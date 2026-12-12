@@ -99,7 +99,7 @@ int main(void) {
 | `complex` | ✔ | `Complex<T>` — generic complex / Gaussian integers |
 | `poly` | ✔ | `Poly<T>` — generic univariate polynomials |
 | `matrix` | ✔ | `Matrix<T>` — dense matrices with exact linear algebra |
-| `lattice` | ✔ | `lll_reduce` — exact LLL lattice basis reduction; `lll_reduce_fp` — floating-point L² LLL with a certified result (4–30× faster on large knapsacks, up to ~900× on random bases with big entries; also reduces linearly dependent generating sets, and `lll_reduce_fp_transform` returns the unimodular change of basis); `bkz_reduce` (Schnorr–Euchner BKZ); exact SVP/CVP by enumeration (`shortest_vector`, `closest_vector`); lattice sieving (`sieve_shortest_vector`, `certified_shortest_vector`, `sieve_bkz`) — a G6K-style sieve kernel with progressive sieving, BGJ1 bucketing, dimensions for free, pump-and-jump tours and optional `std`-gated threading (`SieveParams::with_threads`) (implies `rational`) |
+| `lattice` | ✔ | `lll_reduce` — exact LLL lattice basis reduction; `lll_reduce_fp` — floating-point L² LLL with a certified result (4–30× faster on large knapsacks, up to ~900× on random bases with big entries; also reduces linearly dependent generating sets, and `lll_reduce_fp_transform` returns the unimodular change of basis); `bkz_reduce` (Schnorr–Euchner BKZ, running the certified floating-point LLL on row sub-ranges inside its tours); exact SVP/CVP by enumeration (`shortest_vector`, `closest_vector`); lattice sieving (`sieve_shortest_vector`, `certified_shortest_vector`, `sieve_bkz`) — a G6K-style sieve kernel with progressive sieving, BGJ1 bucketing, dimensions for free, pump-and-jump tours and optional `std`-gated threading (`SieveParams::with_threads`) (implies `rational`) |
 | `interval` | ✔ | `Interval` — outward-rounded interval arithmetic (implies `float`) |
 | `ball` | ✔ | `Ball` — midpoint–radius (mid-rad) rigorous arithmetic, Arb-style (implies `interval`) |
 | `algebraic` | ✔ | `Quadratic` (ℚ(√d)) and general real `Algebraic` numbers |
@@ -142,7 +142,10 @@ The exact-algebra layers stack on top of these:
 - `lattice::lll_reduce` is an exact LLL lattice reduction, `lll_reduce_fp` a
   much faster floating-point (Nguyen–Stehlé L²) one whose output is certified
   by interval arithmetic, `bkz_reduce` a
-  block-Korkine–Zolotarev reduction, and `shortest_vector` / `closest_vector`
+  block-Korkine–Zolotarev reduction — which runs that floating-point LLL on row
+  sub-ranges inside its tours when the exact Gram–Schmidt data would be large
+  (2–5× faster per tour at ranks 30–70 for β ≤ 30), re-deriving the exact data
+  only for the rows each call changed — and `shortest_vector` / `closest_vector`
   solve SVP/CVP exactly by enumeration; on top of LLL,
   `find_integer_relation` recognizes constants (e.g. is a number `a·√2 + b`?) and
   `minimal_polynomial` recovers a real algebraic number's defining polynomial.
@@ -219,10 +222,15 @@ available drafts) is the umbrella reference for much of this list.
   (127 ms of `x²⁴⁰ − 1`'s 334 ms), while the lattice phase and per-group
   reconstruction need only the per-factor-degree bound — ~70 bits rather than
   245 there. The trial-recombination fallback needs the same staging.
-- **BKZ on floating-point LLL** — `bkz_reduce` (and `sieve_bkz`) keep exact
-  integer Gram–Schmidt data and run the exact LLL inside each tour, which dominates its time at
-  dimension 50+; carrying floating-point Gram–Schmidt with the interval
-  certificate (`lll_reduce_fp` on row sub-ranges) would remove that cost.
+- **BKZ without exact Gram–Schmidt re-derivation** — the inner LLL now runs in
+  certified floating point on row sub-ranges, but `bkz_reduce` still re-derives
+  the exact integral Gram–Schmidt data (`d_i`, `λ_{i,j}`) of every row a call
+  changed, which is 70–80% of its time at rank 70 with β = 20. Deferring the
+  column refresh of the rows *above* the changed window until they are read,
+  and merging the pending windows so a sliding tour pays for one refresh
+  instead of β, removes most of it; it needs `Gso`'s `d`/`λ` to become
+  accessors so the sieve cannot read a stale column. `sieve_bkz` would also
+  gain from the insert-then-reduce fusion `bkz_reduce` now uses.
 - **Sieve throughput** — the reduction pass buckets BGJ1-style (eight centers
   per database scan), pre-filters pairs with a SimHash and threads its bucket
   search, which puts the crossover against enumeration at rank ≈ 45. BDGL

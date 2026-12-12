@@ -27,8 +27,11 @@
 //! lattice — to the next) when its arithmetic produces a non-finite or
 //! non-positive squared Gram–Schmidt norm, when lazy size-reduction stops
 //! making progress, or when the number of swaps exceeds the bound implied by
-//! the LLL potential. A completed tier's result is then **verified exactly**
-//! with the integral Gram–Schmidt; only a basis that passes the exact
+//! the LLL potential. A completed tier's result is then **certified**: the
+//! Gram–Schmidt data of the exact integer Gram matrix is enclosed with
+//! outward-rounded interval arithmetic (doubles, then — with `float` — a
+//! multiprecision pass), and only if the enclosures cannot decide is the exact
+//! integral Gram–Schmidt computed. Only a basis that provably passes the exact
 //! `(δ, η)` test is returned.
 //!
 //! Reference: P. Q. Nguyen, D. Stehlé, *An LLL Algorithm with Quadratic
@@ -59,8 +62,10 @@ pub fn lll_reduce_fp(basis: &[Vec<Int>]) -> Vec<Vec<Int>> {
 ///
 /// The parameters must satisfy `1/4 < δ < 1` and `1/2 ≤ η < √δ` (the fplll
 /// defaults, used by [`lll_reduce_fp`], are `δ = 0.99`, `η = 0.51`). The
-/// returned basis `b₀, …, b_{n−1}` is **guaranteed** — it is verified in exact
-/// integer arithmetic before being returned — to satisfy, with `b*ᵢ` its
+/// returned basis `b₀, …, b_{n−1}` is **guaranteed** — it is certified by
+/// rigorous interval arithmetic on its exact integer Gram matrix (or, if that
+/// is inconclusive, by exact integer arithmetic) before being returned — to
+/// satisfy, with `b*ᵢ` its
 /// Gram–Schmidt vectors and `μ_{i,j} = ⟨bᵢ, b*ⱼ⟩/‖b*ⱼ‖²`:
 ///
 /// - size reduction: `|μ_{i,j}| ≤ η` for all `j < i`;

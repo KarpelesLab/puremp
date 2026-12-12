@@ -39,7 +39,9 @@
 //!
 //! Operations, following the reference:
 //!
-//! * **extend right** (`r += 1`) — free: existing vectors get `x_r = 0`.
+//! * **extend right** (`r += 1`) — free: a vector of the smaller context is
+//!   one of the larger with `x_r = 0`, so the kernel simply opens the context
+//!   at its final `r` and never has to grow rightwards.
 //! * **extend left** (`l −= 1`) — each vector gains the coordinate `y_l`,
 //!   whose coefficient is chosen by Babai's rounding (which keeps it short).
 //! * **shrink left** (`l += 1`) — drop the coordinate `y_l`.
@@ -66,13 +68,12 @@
 //! one position at a time, sieving at each step — progressive sieving, where
 //! each dimension starts from the previous dimension's already reduced
 //! database, which is what makes this affordable — lifting and inserting at
-//! `κ` on the way. It then (optionally, see
-//! [`SieveParams::with_pump_down`]) walks back *down*: shrink left, re-sieve,
-//! insert the database's shortest vector at the new `l`, which leaves the
-//! whole block near-HKZ-reduced rather than only improving `b_κ`.
-//! [`sieve_bkz_with`] runs pumps at positions `κ = 0, jump, 2·jump, …`; the
-//! SVP drivers skip the down phase, which costs several times the pump
-//! without ever shortening the vector they return.
+//! `κ` on the way. It can then walk back *down* — shrink left, re-sieve,
+//! insert the database's shortest vector at the new `l` — which leaves the
+//! whole block near-HKZ-reduced rather than only improving `b_κ`; that phase
+//! is off by default because it does not pay here (see
+//! [`SieveParams::with_pump_down`]). [`sieve_bkz_with`] runs pumps at
+//! positions `κ = 0, jump, 2·jump, …`.
 //!
 //! # Memory
 //!
@@ -144,8 +145,15 @@ pub struct SieveParams {
     /// Maximum reduction passes per sieving dimension (default `8`).
     pub max_loops: usize,
     /// Whether a pump, after sieving up, walks back down inserting the best
-    /// database vector at each position (default `true`), which leaves the
-    /// whole block close to HKZ-reduced instead of only improving `b_κ`.
+    /// database vector at each position, which leaves the whole block close to
+    /// HKZ-reduced instead of only improving `b_κ`.
+    ///
+    /// Default `false`. The paper's pump does walk down, but here it is a poor
+    /// trade: this kernel cannot carry a reduced database through an
+    /// insertion (it reinterprets the coefficients in the new basis and
+    /// re-sieves), so the walk costs 2–3× the pump and, measured on
+    /// Goldstein–Mayer lattices of rank 50–60 at `β = 20…50`, never improved
+    /// `b_1` and sometimes made it worse.
     pub pump_down: bool,
     /// Sieving dimension a pump starts from (default `2`: progressive
     /// sieving from the bottom, as in the reference; clamped to the pump's
@@ -169,7 +177,7 @@ impl SieveParams {
             max_db_size: 1 << 21,
             saturation_ratio: 0.5,
             max_loops: 8,
-            pump_down: true,
+            pump_down: false,
             start_dim: 2,
             seed: 0x5eed_51e7_e000_0001,
         }
@@ -288,8 +296,17 @@ pub fn sieve_shortest_vector_with(basis: &[Vec<Int>], params: &SieveParams) -> O
 /// — this *is* exhaustive enumeration — but a sieve runs first and its norm
 /// becomes the enumeration radius, which prunes the tree from the root. When
 /// the sieve's guess is right (the usual case) the enumeration only has to
-/// confirm it, which is much cheaper than discovering the radius by descending
-/// to shorter and shorter leaves.
+/// confirm it, instead of discovering the radius by descending to shorter and
+/// shorter leaves.
+///
+/// That buys less than it sounds: the sieve's own time is added, and
+/// [`shortest_vector`](super::shortest_vector) already starts from the
+/// `‖b_0‖²` of a BKZ-preprocessed basis, which is within a few percent of
+/// `λ1`. Measured on Goldstein–Mayer lattices the two end up within 10% of
+/// each other at rank 50, even though the sieve alone is ~2.5× faster than the
+/// enumeration it replaces: the proof costs what it costs. Prefer
+/// [`sieve_shortest_vector`] when a heuristic answer is enough, and this when
+/// you want the answer *and* a proof.
 ///
 /// # Panics
 ///
@@ -409,7 +426,7 @@ fn workout(g: &mut Gso, params: &SieveParams) -> (Int, Vec<Int>) {
     let n = g.n();
     // SVP only cares about the shortest vector the pumps find, and the
     // insertion walk back down costs several times the pump while never
-    // improving it (measured), so it is off here whatever the caller set.
+    // improving it (measured), so it is off here whatever the caller asked.
     let params = &SieveParams {
         pump_down: false,
         ..params.clone()

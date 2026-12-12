@@ -195,6 +195,30 @@ fn sieve_bkz_goldstein_mayer_quality() {
     assert!(sq(&red[0]) <= sq(&lll[0]));
 }
 
+/// The sieve's answer equals exact enumeration's up to rank 40 on
+/// Goldstein–Mayer lattices (too slow for a debug run; both drivers).
+#[test]
+#[ignore = "slow in debug; run with --release -- --ignored"]
+fn sieve_svp_matches_enumeration_to_dim_40() {
+    let mut rng = Rng(0x51e7_00a0);
+    for &(n, bits) in &[
+        (24usize, 240u32),
+        (28, 280),
+        (32, 320),
+        (36, 360),
+        (40, 400),
+    ] {
+        let b = goldstein_mayer(&mut rng, n, bits);
+        let want = sq(&shortest_vector(&b).unwrap());
+        let got = sieve_shortest_vector(&b).unwrap();
+        assert_in_lattice(&b, &got);
+        assert_eq!(sq(&got), want, "sieve n={n}");
+        let cert = certified_shortest_vector(&b).unwrap();
+        assert_in_lattice(&b, &cert);
+        assert_eq!(sq(&cert), want, "certified n={n}");
+    }
+}
+
 /// With full-rank blocks the pump is an SVP oracle for the whole lattice, so
 /// `b_1` should come out as a shortest vector.
 #[test]
@@ -220,6 +244,7 @@ fn bench_sieve_vs_enumeration() {
     for &(n, bits) in &[
         (40usize, 400u32),
         (50, 500),
+        (55, 550),
         (60, 600),
         (70, 700),
         (80, 800),
@@ -230,7 +255,9 @@ fn bench_sieve_vs_enumeration() {
         let ts = t.elapsed().as_secs_f64();
         assert_in_lattice(&b, &sv);
         println!("GM n={n}: sieve ‖v‖²={} ({ts:.3}s)", sq(&sv));
-        if n <= 60 {
+        // Rank 60 is out of reach for the enumeration: it ran over 25 minutes
+        // on this machine (against 5.6 s for the sieve) and was abandoned.
+        if n <= 55 {
             let t = Instant::now();
             let ev = shortest_vector(&b).unwrap();
             println!(
@@ -275,7 +302,12 @@ fn bench_sieve_bkz_vs_bkz() {
             if beta > n {
                 continue;
             }
+            // The insertion walk down is measured at the smallest block only:
+            // it costs 2-3x and never won (hence the default being off).
             for down in [false, true] {
+                if down && beta > 20 {
+                    continue;
+                }
                 let t = Instant::now();
                 let p = SieveParams::new(beta).with_pump_down(down);
                 let s = sieve_bkz_with(&b, &p);

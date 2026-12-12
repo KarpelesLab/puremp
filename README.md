@@ -125,7 +125,12 @@ Beyond the base types, `Int`/`Rational` provide a number-theory toolkit —
 The exact-algebra layers stack on top of these:
 
 - `Poly::factor` factors a rational polynomial into irreducible factors over ℚ
-  (Berlekamp–Zassenhaus with **van Hoeij** recombination on the floating-point LLL).
+  (Berlekamp–Zassenhaus with **van Hoeij** recombination on the floating-point
+  LLL, fed gradually: power sums are added a few columns at a time at low
+  p-adic precision, provably factor-free lattice directions are pruned after
+  each round, and the Hensel lift rises only on demand — so highly split inputs
+  like `x¹²⁰ − 1` (39 modular factors) stay polynomial-time instead of falling
+  back to trial recombination).
 - `Algebraic` is a real root of a rational polynomial, with exact `+ − × ÷`,
   comparison, and `sqrt` — and `Algebraic::from_float` recovers one *exactly* from
   a floating-point approximation.
@@ -200,13 +205,12 @@ available drafts) is the umbrella reference for much of this list.
   which caps its winning range; a higher-precision Babai over more primes would
   widen it. Johansson, arXiv:2207.02501.
 
-- **Adaptive van Hoeij traces** — the trace lattice with one power sum per
-  modular factor does not separate some highly split inputs (e.g. `x¹²⁰ − 1`,
-  39 modular factors), which then fall back to exponential trial
-  recombination; adding traces adaptively would close that gap. van Hoeij,
-  J. Number Theory 95 (2002); Belabas, ANTS 2004.
-- **BKZ on floating-point LLL** — `bkz_reduce` (and `sieve_bkz`) keep exact integer Gram–Schmidt
-  data and runs the exact LLL inside each tour, which dominates its time at
+- **van Hoeij CLD bounds** — recombination separates factors with power sums,
+  which is enough for everything benchmarked; the coefficients of the
+  logarithmic derivative give tighter bounds for inputs with large
+  coefficients. Hart–van Hoeij–Novocin, ISSAC 2011.
+- **BKZ on floating-point LLL** — `bkz_reduce` (and `sieve_bkz`) keep exact
+  integer Gram–Schmidt data and run the exact LLL inside each tour, which dominates its time at
   dimension 50+; carrying floating-point Gram–Schmidt with the interval
   certificate (`lll_reduce_fp` on row sub-ranges) would remove that cost.
 - **Sieve throughput** — the pair reduction is a single-threaded Gauss sieve

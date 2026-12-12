@@ -37,7 +37,9 @@ use crate::rational::Rational;
 mod bkz;
 pub use bkz::{BkzParams, bkz_reduce, bkz_reduce_with, closest_vector, shortest_vector};
 mod fplll;
-pub use fplll::{lll_reduce_fp, lll_reduce_fp_with};
+pub use fplll::{
+    lll_reduce_fp, lll_reduce_fp_transform, lll_reduce_fp_transform_with, lll_reduce_fp_with,
+};
 
 /// LLL-reduces `basis` with the classic reduction parameter `δ = 3/4`.
 ///
@@ -73,10 +75,21 @@ pub fn lll_reduce_delta(basis: &[Vec<Int>], delta: &Rational) -> Vec<Vec<Int>> {
     );
 
     let mut b: Vec<Vec<Int>> = basis.to_vec();
+    if !lll_in_place(&mut b, None, delta) {
+        return basis.to_vec(); // linearly dependent input
+    }
+    b
+}
+
+/// The integral LLL loop of [`lll_reduce_delta`] on `b` in place (at least two
+/// rows of equal dimension), applying every row operation to `u` as well when
+/// given (so starting from the identity it accumulates the transformation).
+/// Returns `false`, leaving everything untouched, on linearly dependent input.
+fn lll_in_place(b: &mut [Vec<Int>], mut u: Option<&mut [Vec<Int>]>, delta: &Rational) -> bool {
+    let n = b.len();
     // Integral Gram–Schmidt: `d[0..=n]` (`d[0] = 1`) and `λ[i][j]` for `j < i`.
-    let (mut d, mut lam) = match integral_gram_schmidt(&b) {
-        Some(dl) => dl,
-        None => return basis.to_vec(), // linearly dependent input
+    let Some((mut d, mut lam)) = integral_gram_schmidt(b) else {
+        return false;
     };
     // δ = num/den with den > 0 (Rational is normalized); the Lovász test is
     // cross-multiplied into a pure integer comparison.
@@ -85,7 +98,7 @@ pub fn lll_reduce_delta(basis: &[Vec<Int>], delta: &Rational) -> Vec<Vec<Int>> {
 
     let mut k = 1;
     while k < n {
-        int_size_reduce(&mut b, &mut lam, &d, k, k - 1);
+        int_size_reduce_tracked(b, u.as_deref_mut(), &mut lam, &d, k, k - 1);
 
         // Lovász condition ‖b*_k‖² ≥ (δ − μ_{k,k-1}²)·‖b*_{k-1}‖², cleared of
         // denominators: pass when den·(d_{k+1}·d_{k-1} + λ_{k,k-1}²) ≥ num·d_k².
@@ -95,15 +108,18 @@ pub fn lll_reduce_delta(basis: &[Vec<Int>], delta: &Rational) -> Vec<Vec<Int>> {
         if lhs.cmp(&rhs) != Ordering::Less {
             // Fully size-reduce b_k against the remaining earlier vectors.
             for l in (0..k - 1).rev() {
-                int_size_reduce(&mut b, &mut lam, &d, k, l);
+                int_size_reduce_tracked(b, u.as_deref_mut(), &mut lam, &d, k, l);
             }
             k += 1;
         } else {
-            int_swap(&mut b, &mut lam, &mut d, k, n);
+            if let Some(u) = u.as_deref_mut() {
+                u.swap(k, k - 1);
+            }
+            int_swap(b, &mut lam, &mut d, k, n);
             k = if k > 1 { k - 1 } else { 1 };
         }
     }
-    b
+    true
 }
 
 /// Integral Gram–Schmidt (Bareiss recurrence, Cohen §2.6.3). Returns the Gram
@@ -149,6 +165,18 @@ fn integral_gram_schmidt(b: &[Vec<Int>]) -> Option<(Vec<Int>, Vec<Vec<Int>>)> {
 /// `2·|λ[k][l]| > d[l+1]` — subtract `round(μ_{k,l})·b_l` from `b_k`, updating
 /// `b` and the affected `λ[k][·]` entries integrally. `d` is unchanged.
 fn int_size_reduce(b: &mut [Vec<Int>], lam: &mut [Vec<Int>], d: &[Int], k: usize, l: usize) {
+    int_size_reduce_tracked(b, None, lam, d, k, l);
+}
+
+/// [`int_size_reduce`], applying the same row operation to `u` when given.
+fn int_size_reduce_tracked(
+    b: &mut [Vec<Int>],
+    u: Option<&mut [Vec<Int>]>,
+    lam: &mut [Vec<Int>],
+    d: &[Int],
+    k: usize,
+    l: usize,
+) {
     let dl1 = &d[l + 1];
     // μ_{k,l} = λ[k][l]/d[l+1]; skip unless |μ_{k,l}| > 1/2, i.e. 2|λ| > d[l+1].
     if lam[k][l].abs().mul(&Int::from_i64(2)).cmp(dl1) != Ordering::Greater {
@@ -165,6 +193,12 @@ fn int_size_reduce(b: &mut [Vec<Int>], lam: &mut [Vec<Int>], d: &[Int], k: usize
     let bl = b[l].clone();
     for t in 0..dim {
         b[k][t] = b[k][t].sub(&q.mul(&bl[t]));
+    }
+    if let Some(u) = u {
+        let (lo, hi) = u.split_at_mut(k);
+        for (x, y) in hi[0].iter_mut().zip(&lo[l]) {
+            x.submul(&q, y);
+        }
     }
     let laml = lam[l].clone();
     for j in 0..l {

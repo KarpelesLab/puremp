@@ -5,7 +5,10 @@
 //! `(δ', η')`-reduced for exact rational constants slightly looser than the
 //! requested floating-point ones.
 
-use puremp::lattice::{lll_reduce_delta, lll_reduce_fp, lll_reduce_fp_with};
+use puremp::lattice::{
+    lll_reduce_delta, lll_reduce_fp, lll_reduce_fp_transform, lll_reduce_fp_transform_with,
+    lll_reduce_fp_with,
+};
 use puremp::{Int, Matrix, Rational, Sign};
 
 struct Rng(u64);
@@ -200,15 +203,114 @@ fn near_dependent_bases() {
     }
 }
 
+/// The nonzero rows of the (canonical) row HNF: equal iff same row lattice.
+fn hnf_rows(rows: &[Vec<Int>], dim: usize) -> Vec<Vec<Int>> {
+    if rows.is_empty() {
+        return Vec::new();
+    }
+    let h = Matrix::new(rows.len(), dim, rows.iter().flatten().cloned().collect())
+        .hermite_normal_form();
+    (0..h.rows())
+        .map(|i| (0..dim).map(|j| h.get(i, j).clone()).collect::<Vec<Int>>())
+        .filter(|r| r.iter().any(|x| !x.is_zero()))
+        .collect()
+}
+
+fn mat_mul(a: &[Vec<Int>], b: &[Vec<Int>], cols: usize) -> Vec<Vec<Int>> {
+    a.iter()
+        .map(|row| {
+            let mut out = vec![Int::ZERO; cols];
+            for (x, br) in row.iter().zip(b) {
+                for (o, y) in out.iter_mut().zip(br) {
+                    *o = o.add(&x.mul(y));
+                }
+            }
+            out
+        })
+        .collect()
+}
+
+/// `u` is unimodular and `u·b = [0; out]`.
+fn assert_transform(b: &[Vec<Int>], out: &[Vec<Int>], u: &[Vec<Int>], dim: usize) {
+    let m = b.len();
+    assert_eq!(u.len(), m);
+    if m > 0 {
+        let det = Matrix::new(m, m, u.iter().flatten().cloned().collect()).determinant();
+        assert_eq!(det.abs(), Int::ONE, "transform is not unimodular");
+    }
+    let ub = mat_mul(u, b, dim);
+    let r = out.len();
+    assert!(
+        ub[..m - r].iter().flatten().all(Int::is_zero),
+        "leading rows of u must be relations"
+    );
+    assert_eq!(&ub[m - r..], out, "u·basis must equal the reduced basis");
+}
+
 #[test]
-fn dependent_input_unchanged() {
+fn dependent_input_gives_lattice_basis() {
+    let (delta, eta) = relaxed();
     let iv = |v: &[i64]| -> Vec<Int> { v.iter().map(|&x| Int::from_i64(x)).collect() };
-    for b in [
-        vec![iv(&[2, 4, 6]), iv(&[1, 2, 3]), iv(&[0, 1, 1])],
-        vec![iv(&[1, 0, 0]), iv(&[0, 0, 0]), iv(&[0, 1, 1])],
-        vec![iv(&[3, 1]), iv(&[1, 7]), iv(&[5, 5])],
+    for (b, rank) in [
+        (vec![iv(&[2, 4, 6]), iv(&[1, 2, 3]), iv(&[0, 1, 1])], 2),
+        (vec![iv(&[1, 0, 0]), iv(&[0, 0, 0]), iv(&[0, 1, 1])], 2),
+        (vec![iv(&[3, 1]), iv(&[1, 7]), iv(&[5, 5])], 2),
+        (vec![iv(&[6]), iv(&[10]), iv(&[15])], 1),
+        (vec![iv(&[0, 0]), iv(&[0, 0])], 0),
     ] {
-        assert_eq!(lll_reduce_fp(&b), b);
+        let dim = b[0].len();
+        let out = lll_reduce_fp(&b);
+        assert_eq!(out.len(), rank);
+        if rank > 0 {
+            assert_reduced(&out, &delta, &eta);
+        }
+        assert_eq!(hnf_rows(&out, dim), hnf_rows(&b, dim), "lattice changed");
+        let (out2, u) = lll_reduce_fp_transform(&b);
+        assert_eq!(out2, out);
+        assert_transform(&b, &out, &u, dim);
+    }
+    // Random generating sets: rank-r sublattices given by many combinations.
+    let mut rng = Rng(7);
+    for &(rank, dim, m, bits) in &[
+        (3usize, 6usize, 9usize, 40u32),
+        (6, 6, 12, 80),
+        (10, 14, 16, 60),
+    ] {
+        let gens: Vec<Vec<Int>> = (0..rank)
+            .map(|_| (0..dim).map(|_| rng.big(bits)).collect())
+            .collect();
+        let coeffs: Vec<Vec<Int>> = (0..m)
+            .map(|_| (0..rank).map(|_| rng.big(4)).collect())
+            .collect();
+        let b = mat_mul(&coeffs, &gens, dim);
+        let out = lll_reduce_fp(&b);
+        assert!(out.len() <= rank);
+        assert_reduced(&out, &delta, &eta);
+        assert_eq!(hnf_rows(&out, dim), hnf_rows(&b, dim), "lattice changed");
+        let (out2, u) = lll_reduce_fp_transform(&b);
+        assert_eq!(out2, out);
+        assert_transform(&b, &out, &u, dim);
+    }
+}
+
+#[test]
+fn transform_on_independent_bases() {
+    let (delta, eta) = relaxed();
+    let mut rng = Rng(8);
+    for &(n, bits) in &[(8usize, 400u32), (20, 120), (30, 40)] {
+        let b = knapsack(&mut rng, n, bits);
+        let (out, u) = lll_reduce_fp_transform(&b);
+        assert_eq!(out, lll_reduce_fp(&b));
+        assert_eq!(out.len(), n);
+        assert_reduced(&out, &delta, &eta);
+        assert_transform(&b, &out, &u, n + 1);
+    }
+    for &(n, bits) in &[(6usize, 30u32), (12, 64)] {
+        let b = near_dependent(&mut rng, n, bits);
+        let (out, u) = lll_reduce_fp_transform_with(&b, 0.75, 0.5);
+        assert_eq!(out, lll_reduce_fp_with(&b, 0.75, 0.5));
+        assert_reduced(&out, &q(3, 4), &q(1, 2));
+        assert_transform(&b, &out, &u, n);
     }
 }
 

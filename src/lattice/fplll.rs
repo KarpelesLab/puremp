@@ -34,8 +34,19 @@
 //! integral Gram–Schmidt computed. Only a basis that provably passes the exact
 //! `(δ, η)` test is returned.
 //!
+//! [`lll_reduce_fp_transform`] additionally returns the unimodular change of
+//! basis, accumulated through every tier (including the exact one). Linearly
+//! dependent input is accepted as a *generating set* (MLLL): independence is
+//! first tested by a rank computation modulo a word-size prime, and dependent
+//! rows are handled by reducing the independent embedding `[K·B | I]`, whose
+//! reduced form separates the integer relations among the rows from a basis of
+//! the generated lattice.
+//!
 //! Reference: P. Q. Nguyen, D. Stehlé, *An LLL Algorithm with Quadratic
-//! Complexity*, SIAM J. Comput. 39(3) (2009); the fplll library's `lll.cpp`.
+//! Complexity*, SIAM J. Comput. 39(3) (2009); the fplll library's `lll.cpp`;
+//! for generating sets, M. Pohst, *A modification of the LLL reduction
+//! algorithm*, J. Symbolic Comput. 4 (1987), and H. Cohen, *A Course in
+//! Computational Algebraic Number Theory*, §2.6–2.7.
 
 use alloc::vec;
 use alloc::vec::Vec;
@@ -82,8 +93,17 @@ pub fn lll_reduce_fp(basis: &[Vec<Int>]) -> Vec<Vec<Int>> {
 /// usually needs the exact finishing pass (see below), so expect it to be
 /// slower.
 ///
-/// The vectors must be linearly independent; on linearly dependent input the
-/// basis is returned unchanged, matching [`lll_reduce_delta`](super::lll_reduce_delta).
+/// # Linearly dependent input (MLLL)
+///
+/// The rows may be linearly dependent (or zero, or more numerous than the
+/// dimension): they are then treated as a *generating set*, and the result is
+/// a `(δ, η)`-reduced **basis of the lattice they generate**, with
+/// `rank ≤ basis.len()` rows — zero vectors and dependencies are eliminated
+/// (for an empty or all-zero input the result is empty). This differs from
+/// [`lll_reduce_delta`](super::lll_reduce_delta), which returns dependent
+/// input unchanged. Linearly independent input always yields exactly as many
+/// rows as it has. See [`lll_reduce_fp_transform_with`] for the change of
+/// basis, which also exposes the integer relations among the generators.
 ///
 /// Unlike [`lll_reduce_delta`](super::lll_reduce_delta), the reduced basis is
 /// not canonical: it is *a* reduced basis, which may differ from the exact
@@ -106,10 +126,46 @@ pub fn lll_reduce_fp_with(basis: &[Vec<Int>], delta: f64, eta: f64) -> Vec<Vec<I
     reduce_traced(basis, delta, eta).0
 }
 
+/// [`lll_reduce_fp`] that also returns the change of basis, with the fplll
+/// defaults `δ = 0.99`, `η = 0.51`.
+///
+/// See [`lll_reduce_fp_transform_with`] for the precise contract.
+pub fn lll_reduce_fp_transform(basis: &[Vec<Int>]) -> (Vec<Vec<Int>>, Vec<Vec<Int>>) {
+    lll_reduce_fp_transform_with(basis, FP_DEFAULT_DELTA, FP_DEFAULT_ETA)
+}
+
+/// [`lll_reduce_fp_with`] that also returns the unimodular transformation:
+/// `(reduced, u)` where `reduced` is exactly what [`lll_reduce_fp_with`]
+/// returns for the same arguments and `u` is an `m × m` integer matrix
+/// (`m = basis.len()`) with `det u = ±1` such that
+///
+/// ```text
+/// u · basis = [ 0 (m − r rows) ]
+///             [ reduced (r rows) ]
+/// ```
+///
+/// i.e. the last `r = reduced.len()` rows of `u` express the reduced vectors
+/// in terms of the input rows, and the first `m − r` rows (present only for
+/// linearly dependent input) form a basis of the integer relations
+/// `{x ∈ ℤᵐ : x·basis = 0}` among the input rows. For linearly independent
+/// input `r = m` and `reduced = u · basis`.
+///
+/// # Panics
+///
+/// As [`lll_reduce_fp_with`].
+pub fn lll_reduce_fp_transform_with(
+    basis: &[Vec<Int>],
+    delta: f64,
+    eta: f64,
+) -> (Vec<Vec<Int>>, Vec<Vec<Int>>) {
+    let r = reduce(basis, delta, eta, Tier::Double, true);
+    (r.b, r.u.expect("transform tracked"))
+}
+
 /// Which arithmetic produced the certified result (for tests and benchmarks).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Tier {
-    /// Trivial input (fewer than two rows) or dependent input.
+    /// Trivial input (fewer than two rows, or no nonzero row).
     None,
     /// Hardware `f64` or [`Dpe`].
     Double,
@@ -128,6 +184,33 @@ fn reduce_traced(basis: &[Vec<Int>], delta: f64, eta: f64) -> (Vec<Vec<Int>>, Ti
 /// The tier ladder, starting at `start` (tests use later starts to exercise
 /// the fallbacks).
 fn reduce_from(basis: &[Vec<Int>], delta: f64, eta: f64, start: Tier) -> (Vec<Vec<Int>>, Tier) {
+    let r = reduce(basis, delta, eta, start, false);
+    (r.b, r.tier)
+}
+
+/// A reduced basis, its transformation (when tracked) and the tier that
+/// produced it.
+struct Reduced {
+    b: Vec<Vec<Int>>,
+    /// `u·input = [0; b]` (see [`lll_reduce_fp_transform_with`]).
+    u: Option<Vec<Vec<Int>>>,
+    tier: Tier,
+}
+
+/// The `n × n` identity matrix.
+fn identity(n: usize) -> Vec<Vec<Int>> {
+    (0..n)
+        .map(|i| {
+            let mut row = vec![Int::ZERO; n];
+            row[i] = Int::ONE;
+            row
+        })
+        .collect()
+}
+
+/// Validates the arguments and dispatches between the independent case (the
+/// tier ladder) and the generating-set case ([`mlll`]).
+fn reduce(basis: &[Vec<Int>], delta: f64, eta: f64, start: Tier, track: bool) -> Reduced {
     assert!(
         delta > 0.25 && delta < 1.0,
         "lll_reduce_fp: delta must lie in (1/4, 1)"
@@ -136,17 +219,46 @@ fn reduce_from(basis: &[Vec<Int>], delta: f64, eta: f64, start: Tier) -> (Vec<Ve
         eta >= 0.5 && eta * eta < delta,
         "lll_reduce_fp: eta must lie in [1/2, sqrt(delta))"
     );
+    if let Some(first) = basis.first() {
+        let dim = first.len();
+        assert!(
+            basis.iter().all(|v| v.len() == dim),
+            "lll_reduce_fp: all basis vectors must share the same dimension"
+        );
+    }
+    // A full rank modulo a prime proves independence over ℚ; otherwise (a
+    // genuine dependency, or very rarely an unlucky prime) the generating-set
+    // algorithm handles independent input correctly too.
+    if rank_mod_p(basis) == basis.len()
+        && let Some(r) = reduce_independent(basis, delta, eta, start, track)
+    {
+        return r;
+    }
+    mlll(basis, delta, eta, start, track)
+}
+
+/// The tier ladder on linearly independent rows (validated by the caller).
+/// Returns `None` if the rows turn out to be linearly dependent.
+fn reduce_independent(
+    basis: &[Vec<Int>],
+    delta: f64,
+    eta: f64,
+    start: Tier,
+    track: bool,
+) -> Option<Reduced> {
     let n = basis.len();
     if n <= 1 {
-        return (basis.to_vec(), Tier::None);
+        if basis.iter().flatten().all(Int::is_zero) && n == 1 {
+            return None;
+        }
+        return Some(Reduced {
+            b: basis.to_vec(),
+            u: track.then(|| identity(n)),
+            tier: Tier::None,
+        });
     }
-    let dim = basis[0].len();
-    assert!(
-        basis.iter().all(|v| v.len() == dim),
-        "lll_reduce_fp: all basis vectors must share the same dimension"
-    );
     if basis.iter().any(|v| v.iter().all(Int::is_zero)) {
-        return (basis.to_vec(), Tier::None); // a zero row: linearly dependent
+        return None; // a zero row: linearly dependent
     }
 
     // Internal parameters a little stricter than the requested ones, so that
@@ -155,7 +267,14 @@ fn reduce_from(basis: &[Vec<Int>], delta: f64, eta: f64, start: Tier) -> (Vec<Ve
     let delta_fp = delta + (1.0 - delta) / 16.0;
     let eta_fp = eta - (eta - 0.5) / 4.0;
 
-    let mut st = State::new(basis);
+    let mut st = State::new(basis, track);
+    let done = |st: State, tier: Tier| {
+        Some(Reduced {
+            b: st.b,
+            u: st.u,
+            tier,
+        })
+    };
 
     // Tier 1: hardware doubles if the Gram matrix fits comfortably in the f64
     // exponent range, otherwise exponent-extended doubles.
@@ -166,8 +285,8 @@ fn reduce_from(basis: &[Vec<Int>], delta: f64, eta: f64, start: Tier) -> (Vec<Ve
             l2::<Dpe>(&mut st, delta_fp, eta_fp, ())
         };
         match certify(&mut st, first, delta, eta) {
-            Verdict::Reduced => return (st.b, Tier::Double),
-            Verdict::Dependent => return (basis.to_vec(), Tier::None),
+            Verdict::Reduced => return done(st, Tier::Double),
+            Verdict::Dependent => return None,
             Verdict::Retry => {}
         }
     }
@@ -181,8 +300,8 @@ fn reduce_from(basis: &[Vec<Int>], delta: f64, eta: f64, start: Tier) -> (Vec<Ve
         for prec in [p1, 2 * p1] {
             let out = l2::<MpFloat>(&mut st, delta_fp, eta_fp, prec);
             match certify(&mut st, out, delta, eta) {
-                Verdict::Reduced => return (st.b, Tier::Multi),
-                Verdict::Dependent => return (basis.to_vec(), Tier::None),
+                Verdict::Reduced => return done(st, Tier::Multi),
+                Verdict::Dependent => return None,
                 Verdict::Retry => {}
             }
         }
@@ -190,13 +309,175 @@ fn reduce_from(basis: &[Vec<Int>], delta: f64, eta: f64, start: Tier) -> (Vec<Ve
 
     // Last resort: the exact integral LLL from the (same-lattice) partially
     // reduced basis. Its output has |μ| ≤ 1/2 ≤ η and satisfies Lovász with δ.
-    if super::integral_gram_schmidt(&st.b).is_none() {
-        return (basis.to_vec(), Tier::None);
+    if !super::lll_in_place(&mut st.b, st.u.as_deref_mut(), &f64_to_rational(delta)) {
+        return None;
     }
-    (
-        super::lll_reduce_delta(&st.b, &f64_to_rational(delta)),
-        Tier::Exact,
-    )
+    done(st, Tier::Exact)
+}
+
+/// The Mersenne prime `2^61 − 1` used by [`rank_mod_p`].
+const RANK_PRIME: u64 = (1 << 61) - 1;
+
+/// `a·b mod 2^61 − 1` for `a, b < 2^61 − 1`.
+#[inline]
+fn mul_mod_rank_prime(a: u64, b: u64) -> u64 {
+    let x = u128::from(a) * u128::from(b);
+    let s = (x as u64 & RANK_PRIME) + (x >> 61) as u64;
+    let s = if s >= RANK_PRIME { s - RANK_PRIME } else { s };
+    if s >= RANK_PRIME { s - RANK_PRIME } else { s }
+}
+
+/// Rank of the rows modulo `2^61 − 1`, a lower bound for their rank over ℚ
+/// (so `rank_mod_p(rows) == rows.len()` proves linear independence).
+fn rank_mod_p(rows: &[Vec<Int>]) -> usize {
+    let n = rows.len();
+    let Some(first) = rows.first() else {
+        return 0;
+    };
+    let dim = first.len();
+    if n > dim {
+        return 0; // certainly dependent; the exact value is not needed
+    }
+    let p_int = Int::from_u64(RANK_PRIME);
+    let mut a: Vec<Vec<u64>> = rows
+        .iter()
+        .map(|r| {
+            r.iter()
+                .map(|x| x.rem_euclid(&p_int).to_u64().expect("residue fits"))
+                .collect()
+        })
+        .collect();
+    let mut rank = 0;
+    for col in 0..dim {
+        if rank == n {
+            break;
+        }
+        let Some(piv) = (rank..n).find(|&i| a[i][col] != 0) else {
+            continue;
+        };
+        a.swap(rank, piv);
+        // Normalize the pivot row by the inverse of its pivot (Fermat).
+        let (mut inv, mut base, mut e) = (1u64, a[rank][col], RANK_PRIME - 2);
+        while e > 0 {
+            if e & 1 == 1 {
+                inv = mul_mod_rank_prime(inv, base);
+            }
+            base = mul_mod_rank_prime(base, base);
+            e >>= 1;
+        }
+        let (top, rest) = a.split_at_mut(rank + 1);
+        let prow = &mut top[rank];
+        for x in prow[col..].iter_mut() {
+            *x = mul_mod_rank_prime(*x, inv);
+        }
+        for row in rest.iter_mut() {
+            let f = row[col];
+            if f == 0 {
+                continue;
+            }
+            for (x, &y) in row[col..].iter_mut().zip(&prow[col..]) {
+                let t = mul_mod_rank_prime(f, y);
+                *x = if *x >= t { *x - t } else { *x + RANK_PRIME - t };
+            }
+        }
+        rank += 1;
+    }
+    rank
+}
+
+/// LLL on a **generating set** (MLLL): returns a reduced basis of the lattice
+/// generated by the rows, which may be linearly dependent.
+///
+/// Rather than run LLL through the degenerate (zero-length) Gram–Schmidt
+/// vectors of a dependent set, this reduces the *independent* rows
+/// `[K·bᵢ | eᵢ]` (the embedding used for integer-kernel computations, cf.
+/// Cohen §2.7 and Pohst's MLLL): the unimodular transformations of this
+/// lattice are exactly those of the generators, the tail records them, and for
+/// `K` large the short vectors — those that LLL moves to the front — are the
+/// integer relations `(0, x)`, `x·B = 0`. Whatever `K` is, the head parts of
+/// the reduced rows generate the input lattice, so as soon as the nonzero ones
+/// are linearly independent they form a basis; until then `K` is squared and
+/// the reduction resumed. A final certified reduction of that basis gives the
+/// `(δ, η)` guarantee in the original geometry.
+fn mlll(basis: &[Vec<Int>], delta: f64, eta: f64, start: Tier, track: bool) -> Reduced {
+    let m = basis.len();
+    let Some(first) = basis.first() else {
+        return Reduced {
+            b: Vec::new(),
+            u: track.then(Vec::new),
+            tier: Tier::None,
+        };
+    };
+    let dim = first.len();
+    let max_bits = basis.iter().flatten().map(Int::bit_len).max().unwrap_or(0);
+    // A first guess generous for typical (small) relations; squared on demand.
+    let mut kbits = u64::from(max_bits) + m as u64 / 2 + 16;
+    let mut rows: Vec<Vec<Int>> = basis
+        .iter()
+        .enumerate()
+        .map(|(i, v)| {
+            let mut row: Vec<Int> = v.iter().map(|x| x.mul_2k(kbits)).collect();
+            row.extend((0..m).map(|j| if i == j { Int::ONE } else { Int::ZERO }));
+            row
+        })
+        .collect();
+    loop {
+        // The identity tail keeps the rows independent.
+        rows = reduce_independent(&rows, delta, eta, start, false)
+            .expect("augmented rows are independent")
+            .b;
+        let (kernel, image): (Vec<&Vec<Int>>, Vec<&Vec<Int>>) =
+            rows.iter().partition(|r| r[..dim].iter().all(Int::is_zero));
+        let parts: Vec<Vec<Int>> = image
+            .iter()
+            .map(|r| r[..dim].iter().map(|x| x.div_2k_floor(kbits)).collect())
+            .collect();
+        let independent = parts.len() <= dim
+            && (rank_mod_p(&parts) == parts.len()
+                || super::integral_gram_schmidt(&parts).is_some());
+        if independent {
+            let tail = |r: &Vec<Int>| r[dim..].to_vec();
+            let fin = if parts.is_empty() {
+                Reduced {
+                    b: Vec::new(),
+                    u: track.then(Vec::new),
+                    tier: Tier::None,
+                }
+            } else {
+                reduce_independent(&parts, delta, eta, start, track)
+                    .expect("independent by the check above")
+            };
+            let u = fin.u.map(|u2| {
+                let t_image: Vec<Vec<Int>> = image.iter().map(|r| tail(r)).collect();
+                let mut u: Vec<Vec<Int>> = kernel.iter().map(|r| tail(r)).collect();
+                u.extend(u2.iter().map(|c| {
+                    let mut row = vec![Int::ZERO; m];
+                    for (x, t) in c.iter().zip(&t_image) {
+                        if x.is_zero() {
+                            continue;
+                        }
+                        for (e, y) in row.iter_mut().zip(t) {
+                            e.addmul(x, y);
+                        }
+                    }
+                    row
+                }));
+                u
+            });
+            return Reduced {
+                b: fin.b,
+                u,
+                tier: fin.tier,
+            };
+        }
+        // K too small for the relations: square it and resume.
+        for row in rows.iter_mut() {
+            for x in row[..dim].iter_mut() {
+                *x = x.mul_2k(kbits);
+            }
+        }
+        kbits *= 2;
+    }
 }
 
 /// Largest Gram-entry bit length for which the hardware-`f64` tier is used.
@@ -708,10 +989,13 @@ struct State {
     known: usize,
     /// `max_i bitlen(‖b_i‖²)` of the input.
     max_norm_bits: u64,
+    /// The accumulated transformation (when tracked): every row operation on
+    /// `b` is applied to it too.
+    u: Option<Vec<Vec<Int>>>,
 }
 
 impl State {
-    fn new(basis: &[Vec<Int>]) -> State {
+    fn new(basis: &[Vec<Int>], track: bool) -> State {
         let b = basis.to_vec();
         let max_norm_bits = b
             .iter()
@@ -723,6 +1007,7 @@ impl State {
             b,
             known: 0,
             max_norm_bits,
+            u: track.then(|| identity(basis.len())),
         }
     }
 
@@ -791,6 +1076,12 @@ impl State {
             for (bk, bj) in hi[0].iter_mut().zip(&lo[j]) {
                 bk.submul(x, bj);
             }
+            if let Some(u) = &mut self.u {
+                let (lo, hi) = u.split_at_mut(k);
+                for (uk, uj) in hi[0].iter_mut().zip(&lo[j]) {
+                    uk.submul(x, uj);
+                }
+            }
         }
     }
 
@@ -798,6 +1089,9 @@ impl State {
     /// `b_kappa..b_{k−1}` up by one, and permutes the known Gram rows to match.
     fn insert(&mut self, kappa: usize, k: usize) {
         self.b[kappa..=k].rotate_right(1);
+        if let Some(u) = &mut self.u {
+            u[kappa..=k].rotate_right(1);
+        }
         // New position a holds old index perm(a).
         let perm = |a: usize| -> usize {
             if a < kappa || a > k {
@@ -1536,11 +1830,20 @@ mod tests {
         let out = lll_reduce_fp(&b);
         assert_eq!(exact_check(&out, 0.99, 0.51), Check::Reduced);
         assert_eq!(gram_det(&out), gram_det(&b));
-        // Dependent input is returned unchanged.
+        // Dependent input yields a reduced basis of the generated lattice.
         let dep = vec![iv(&[2, 4, 6]), iv(&[1, 2, 3]), iv(&[0, 1, 1])];
-        assert_eq!(lll_reduce_fp(&dep), dep);
+        let out = lll_reduce_fp(&dep);
+        assert_eq!(out.len(), 2);
+        assert_eq!(exact_check(&out, 0.99, 0.51), Check::Reduced);
+        assert_eq!(gram_det(&out), gram_det(&dep[1..]));
         let dep2 = vec![iv(&[1, 0]), iv(&[0, 1]), iv(&[3, 7])];
-        assert_eq!(lll_reduce_fp(&dep2), dep2);
+        let out = lll_reduce_fp(&dep2);
+        assert_eq!(gram_det(&out), Some(Int::ONE));
+        assert_eq!(
+            lll_reduce_fp(&[iv(&[6]), iv(&[10]), iv(&[15])]),
+            vec![iv(&[1])]
+        );
+        assert!(lll_reduce_fp(&[iv(&[0, 0]), iv(&[0, 0])]).is_empty());
         // Trivial sizes.
         assert!(lll_reduce_fp(&[]).is_empty());
         assert_eq!(lll_reduce_fp(&[iv(&[5, 0])]), vec![iv(&[5, 0])]);
@@ -1561,7 +1864,7 @@ mod tests {
                 assert_eq!(gram_det(&out), gram_det(&b));
                 // Each arithmetic on its own (a completed run is reduced).
                 for which in 0..3 {
-                    let mut st = State::new(&b);
+                    let mut st = State::new(&b, false);
                     let o = match which {
                         0 => l2::<f64>(&mut st, 0.99, 0.505, ()),
                         1 => l2::<Dpe>(&mut st, 0.99, 0.505, ()),
@@ -1635,7 +1938,10 @@ mod tests {
             for start in starts {
                 let (out, tier) = reduce_from(&b, 0.99, 0.51, start);
                 if !indep {
-                    assert_eq!((out, tier), (b.clone(), Tier::None));
+                    // Generating set: a reduced basis of the generated lattice.
+                    assert_eq!(tier, start);
+                    assert_eq!(exact_check(&out, 0.99, 0.51), Check::Reduced);
+                    assert_eq!(gram_det(&out), gram_det(&b[1..]));
                     continue;
                 }
                 assert_eq!(tier, start);
@@ -1666,7 +1972,7 @@ mod tests {
                 swapped.swap(0, n - 1);
                 for basis in [&b, &reduced, &swapped] {
                     for &(delta, eta) in &[(0.99, 0.51), (0.75, 0.5), (0.99, 0.6)] {
-                        let mut st = State::new(basis);
+                        let mut st = State::new(basis, false);
                         st.discover(n - 1);
                         total += 1;
                         let want = exact_check(basis, delta, eta);
@@ -1697,7 +2003,7 @@ mod tests {
     fn insert_permutes_gram() {
         let mut rng = Rng(77);
         let b = random_basis(&mut rng, 6, 50);
-        let mut st = State::new(&b);
+        let mut st = State::new(&b, false);
         st.discover(5);
         st.insert(1, 4);
         for i in 0..6 {
@@ -1708,6 +2014,131 @@ mod tests {
         assert_eq!(st.b[1], b[4]);
         assert_eq!(st.b[2], b[1]);
         assert_eq!(st.b[5], b[5]);
+    }
+
+    fn mat_mul(a: &[Vec<Int>], b: &[Vec<Int>]) -> Vec<Vec<Int>> {
+        a.iter()
+            .map(|row| {
+                let mut out = vec![Int::ZERO; b.first().map_or(0, Vec::len)];
+                for (x, br) in row.iter().zip(b) {
+                    for (o, y) in out.iter_mut().zip(br) {
+                        o.addmul(x, y);
+                    }
+                }
+                out
+            })
+            .collect()
+    }
+
+    /// Checks the transform contract: `u` square unimodular, `u·b = [0; out]`,
+    /// `out` independent and `(0.99, 0.51)`-reduced.
+    fn assert_transform(b: &[Vec<Int>], out: &[Vec<Int>], u: &[Vec<Int>]) {
+        let m = b.len();
+        assert_eq!(u.len(), m);
+        assert!(u.iter().all(|r| r.len() == m));
+        if m > 0 {
+            assert_eq!(gram_det(u), Some(Int::ONE), "u must be unimodular");
+        }
+        let ub = mat_mul(u, b);
+        let r = out.len();
+        assert!(ub[..m - r].iter().flatten().all(Int::is_zero));
+        assert_eq!(&ub[m - r..], out);
+        if r > 0 {
+            assert_eq!(exact_check(out, 0.99, 0.51), Check::Reduced);
+        }
+    }
+
+    #[test]
+    fn transform_matches_reduction_all_tiers() {
+        let mut rng = Rng(0x7a3f_19c2_55e1_0b4d);
+        for (n, bits) in [(2usize, 10u32), (6, 40), (10, 120), (16, 300), (24, 700)] {
+            let b = knapsack(&mut rng, n, bits);
+            for start in [Tier::Double, Tier::Multi, Tier::Exact] {
+                let r = reduce(&b, 0.99, 0.51, start, true);
+                let u = r.u.expect("tracked");
+                assert_transform(&b, &r.b, &u);
+                assert_eq!(r.b.len(), n);
+                // Tracking does not change the reduced basis.
+                assert_eq!(reduce(&b, 0.99, 0.51, start, false).b, r.b);
+            }
+            let b = random_basis(&mut rng, n, 1 << 20);
+            let (out, u) = lll_reduce_fp_transform(&b);
+            assert_transform(&b, &out, &u);
+            assert_eq!(out, lll_reduce_fp(&b));
+        }
+    }
+
+    #[test]
+    fn generating_sets() {
+        let mut rng = Rng(0x1d2c_3b4a_5968_7786);
+        // Random combinations of `rank` random vectors in dimension `dim`, some
+        // zero rows and duplicates; big entries force K to be squared.
+        for (rank, dim, extra, bits) in [
+            (1usize, 1usize, 2usize, 8u32),
+            (2, 3, 3, 20),
+            (3, 5, 4, 60),
+            (5, 5, 1, 64),
+            (4, 7, 6, 30),
+            (8, 10, 5, 100),
+        ] {
+            let gens: Vec<Vec<Int>> = (0..rank)
+                .map(|_| (0..dim).map(|_| rng.big(bits)).collect())
+                .collect();
+            let mut b: Vec<Vec<Int>> = gens.clone();
+            for _ in 0..extra {
+                let c: Vec<Vec<Int>> =
+                    vec![(0..rank).map(|_| Int::from_i64(rng.signed(5))).collect()];
+                b.push(mat_mul(&c, &gens).remove(0));
+            }
+            b.push(vec![Int::ZERO; dim]);
+            b.push(gens[0].clone());
+            // Shuffle deterministically.
+            for i in (1..b.len()).rev() {
+                let j = (rng.next() % (i as u64 + 1)) as usize;
+                b.swap(i, j);
+            }
+            let (out, u) = lll_reduce_fp_transform(&b);
+            assert_eq!(out.len(), rank);
+            assert_transform(&b, &out, &u);
+            assert_eq!(lll_reduce_fp(&b), out);
+        }
+        // Independent rows whose relations are huge (Cramer minors): `dim + 1`
+        // random generators in dimension `dim`.
+        for (dim, bits) in [(4usize, 64u32), (6, 128)] {
+            let b: Vec<Vec<Int>> = (0..=dim)
+                .map(|_| (0..dim).map(|_| rng.big(bits)).collect())
+                .collect();
+            let (out, u) = lll_reduce_fp_transform(&b);
+            assert_eq!(out.len(), dim);
+            assert_transform(&b, &out, &u);
+        }
+        // Degenerate sizes.
+        let iv = |v: &[i64]| -> Vec<Int> { v.iter().map(|&x| Int::from_i64(x)).collect() };
+        let (out, u) = lll_reduce_fp_transform(&[iv(&[0, 0, 0])]);
+        assert!(out.is_empty());
+        assert_eq!(u, vec![iv(&[1])]);
+        let (out, u) = lll_reduce_fp_transform(&[]);
+        assert!(out.is_empty() && u.is_empty());
+        let b = vec![iv(&[0, 0]), iv(&[0, 0]), iv(&[0, 0])];
+        let (out, u) = lll_reduce_fp_transform(&b);
+        assert!(out.is_empty());
+        assert_transform(&b, &out, &u);
+    }
+
+    #[test]
+    fn rank_mod_p_small() {
+        let iv = |v: &[i64]| -> Vec<Int> { v.iter().map(|&x| Int::from_i64(x)).collect() };
+        assert_eq!(rank_mod_p(&[iv(&[1, 2]), iv(&[2, 4])]), 1);
+        assert_eq!(rank_mod_p(&[iv(&[1, 2]), iv(&[2, -4])]), 2);
+        assert_eq!(rank_mod_p(&[iv(&[0, 0, 0]), iv(&[0, 0, 5])]), 1);
+        assert_eq!(rank_mod_p(&[]), 0);
+        let p = Int::from_u64(RANK_PRIME);
+        // Dependent modulo the prime only: the fallback still treats it right.
+        let b = vec![vec![Int::ONE, Int::ZERO], vec![Int::ZERO, p.clone()]];
+        assert_eq!(rank_mod_p(&b), 1);
+        let (out, u) = lll_reduce_fp_transform(&b);
+        assert_transform(&b, &out, &u);
+        assert_eq!(out.len(), 2);
     }
 }
 
@@ -1790,7 +2221,7 @@ mod bench {
                     .collect()
             };
             let t = Instant::now();
-            let mut st = State::new(&b);
+            let mut st = State::new(&b, false);
             let tg = t.elapsed();
             let t = Instant::now();
             let o = if st.max_norm_bits <= F64_GRAM_BITS {

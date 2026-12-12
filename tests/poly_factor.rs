@@ -164,3 +164,99 @@ fn highly_split_cyclotomic_products() {
     assert_eq!(facs.len(), 4);
     assert_eq!(reconstruct(&facs), f);
 }
+
+/// A deterministic batch of polynomials whose `factor()` output is dumped
+/// verbatim, so that a refactor of the recombination can be diffed against a
+/// previous build byte for byte (`cargo test --release --test poly_factor
+/// differential_factor_dump -- --ignored --nocapture > out.txt`).
+///
+/// The batch mixes small random products (the common case), repeated factors
+/// (square-free decomposition), non-monic leading coefficients, cyclotomic
+/// `xⁿ ± 1` (many modular factors), and products with 64/128/256-bit random
+/// coefficients (where the CLD columns take over from the power sums).
+#[test]
+#[ignore = "differential dump; run with --release -- --ignored --nocapture"]
+fn differential_factor_dump() {
+    let mut x = 0x2545_F491_4F6C_DD1Du64;
+    let mut next = move || {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        x
+    };
+    // A `bits`-bit signed pseudo-random integer.
+    let big = |bits: u32, next: &mut dyn FnMut() -> u64| {
+        let mut v = Int::ZERO;
+        for _ in 0..bits.div_ceil(64) {
+            v = v
+                .mul(&Int::from_u64(1 << 32))
+                .mul(&Int::from_u64(1 << 32))
+                .add(&Int::from_u64(next()));
+        }
+        v = v.rem_euclid(&Int::ONE.mul(&Int::from_u64(2)).pow(u64::from(bits)));
+        if next() & 1 == 0 { v.neg() } else { v }
+    };
+    let mut polys: Vec<Poly<Rational>> = Vec::new();
+    // Small random products, some non-monic, some with repeated factors.
+    for t in 0..240 {
+        let k = 2 + (next() % 4) as usize;
+        let mut f = rp(&[1]);
+        for _ in 0..k {
+            let d = 1 + (next() % 3) as usize;
+            let mut c: Vec<i64> = (0..d).map(|_| (next() % 21) as i64 - 10).collect();
+            c.push(if t % 5 == 0 {
+                1 + (next() % 4) as i64
+            } else {
+                1
+            });
+            let g = rp(&c);
+            f = f.mul(&g);
+            if t % 7 == 0 {
+                f = f.mul(&g); // a repeated factor
+            }
+        }
+        polys.push(f);
+    }
+    // xⁿ ± 1.
+    for n in [12usize, 24, 30, 36, 48, 60, 72, 84, 90, 105, 120] {
+        polys.push(binomial(n, -1));
+        polys.push(binomial(n, 1));
+    }
+    // Products with large random coefficients.
+    for (degs, bits) in [
+        (&[6usize, 6usize][..], 64u32),
+        (&[10, 10][..], 64),
+        (&[8, 8][..], 128),
+        (&[12, 12][..], 128),
+        (&[6, 6, 6][..], 192),
+        (&[10, 10][..], 256),
+        (&[5, 5, 5][..], 256),
+    ] {
+        for _ in 0..4 {
+            let mut f = Poly::constant(Rational::ONE);
+            for &d in degs {
+                let mut c: Vec<Rational> = (0..d)
+                    .map(|_| Rational::from_integer(big(bits, &mut next)))
+                    .collect();
+                c.push(Rational::ONE);
+                f = f.mul(&Poly::new(c));
+            }
+            polys.push(f);
+        }
+    }
+    let mut total = 0usize;
+    for (i, f) in polys.iter().enumerate() {
+        let mut lines: Vec<String> = f
+            .factor()
+            .iter()
+            .map(|(g, m)| {
+                let cs: Vec<String> = g.coeffs().iter().map(|c| c.to_string()).collect();
+                format!("^{m} [{}]", cs.join(","))
+            })
+            .collect();
+        lines.sort();
+        total += lines.len();
+        println!("{i} deg {:?} -> {}", f.degree(), lines.join(" "));
+    }
+    println!("{} polys, {total} factors", polys.len());
+}

@@ -1702,6 +1702,91 @@ mod vh_tests {
         assert!(log2_root_bound(&x_n_minus_1(120)) <= 1.0 + 1e-6);
     }
 
+    #[test]
+    fn recip_root_bound_covers_reciprocal_roots() {
+        // f(0) = 0: the reciprocal roots are unbounded.
+        assert!(log2_recip_root_bound(&ints(&[0, -1, 1])).is_none());
+        // `max 1/|α|` for each: the bound must not fall below it.
+        for (f, truth) in [
+            (ints(&[-4, 0, 1]), 0.5),                   // roots ±2
+            (ints(&[-1, 6, 1]), 6.162_277_7),           // ≈0.162, −6.162
+            (ints(&[6, -5, 0, 0, 1]), 0.70),            // (x²−2)(x²−3)
+            (swinnerton_dyer(&[2, 3, 5]), 1.098_684_1), // √5−√3−√2 ≈ −0.910
+            (x_n_minus_1(24), 1.0),                     // the unit circle
+        ] {
+            let lg = log2_recip_root_bound(&f).expect("f(0) ≠ 0");
+            assert!(lg >= log2_f64(truth) - 1e-9, "{lg} < log2({truth})");
+        }
+        // The two bounds agree on a reciprocal polynomial (α ↔ 1/α).
+        let recip = ints(&[1, -3, 5, -3, 1]);
+        let (b, rb) = (
+            log2_root_bound(&recip),
+            log2_recip_root_bound(&recip).unwrap(),
+        );
+        assert!((b - rb).abs() < 1e-6, "{b} vs {rb}");
+    }
+
+    /// Derivative of an integer polynomial (test helper).
+    fn ip_derivative(g: &[Int]) -> Vec<Int> {
+        (1..g.len())
+            .map(|i| Int::from_u64(i as u64).mul(&g[i]))
+            .collect()
+    }
+
+    /// `cld_bot_rows` reproduces the exact integer `f·g'/g` of every modular
+    /// factor that happens to be a true factor, and the rows always sum to
+    /// `f'` (since `Σ_j f·g'ⱼ/gⱼ = f·f'/f`).
+    #[test]
+    fn cld_rows_match_exact_log_derivative() {
+        let cases = [
+            // ∏(x − a): every modular factor is linear and true, so
+            // f·g'/g = f/(x−a) exactly.
+            ip_mul(
+                &ip_mul(&ints(&[-1, 1]), &ints(&[-2, 1])),
+                &ip_mul(&ints(&[-3, 1]), &ints(&[-5, 1])),
+            ),
+            // f(0) ≡ 0 mod 3 (the prime picked): one modular factor is `x`,
+            // whose constant term is not invertible, so the row is computed by
+            // the full-division fallback.
+            ip_mul(&ip_mul(&ints(&[3, 1]), &ints(&[1, 1])), &ints(&[5, 1])),
+            // Nonlinear modular factors.
+            ip_mul(
+                &ints(&[1, 0, 1]),
+                &ip_mul(&ints(&[-2, 0, 1]), &ints(&[-3, 0, 1])),
+            ),
+            swinnerton_dyer(&[2, 3, 5]),
+        ];
+        for f in cases {
+            let n = f.len() - 1;
+            let lift = lift_for_recombination(&f).expect("reducible mod p");
+            let m = &lift.m;
+            let fm: Vec<Int> = f.iter().map(|c| c.rem_euclid(m)).collect();
+            let rows = cld_bot_rows(&fm, &lift.lifted, m, n - 1);
+            // The rows sum to f' (mod m).
+            let fprime: Vec<Int> = ip_derivative(&f).iter().map(|c| c.rem_euclid(m)).collect();
+            for i in 0..n {
+                let sum = rows
+                    .iter()
+                    .fold(Int::ZERO, |a, row| a.add(&row[i]))
+                    .rem_euclid(m);
+                assert_eq!(sum, fprime[i], "Σ_j CLD_j[{i}] ≠ f'[{i}] for {f:?}");
+            }
+            // For a modular factor that divides f over ℤ, the row is exactly
+            // g'·(f/g).
+            for (j, g) in lift.lifted.iter().enumerate() {
+                let (q, rem) = ip_divmod_monic(&f, g);
+                if !rem.is_empty() {
+                    continue;
+                }
+                let want = ip_mul(&q, &ip_trim(ip_derivative(g)));
+                for (i, have) in rows[j].iter().enumerate().take(n) {
+                    let w = want.get(i).cloned().unwrap_or(Int::ZERO).rem_euclid(m);
+                    assert_eq!(*have, w, "CLD_{j}[{i}] for {f:?}");
+                }
+            }
+        }
+    }
+
     /// `x^n − 1` as a coefficient vector.
     fn x_n_minus_1(n: usize) -> Vec<Int> {
         let mut c = vec![Int::ZERO; n + 1];
@@ -1810,6 +1895,49 @@ mod vh_tests {
     #[test]
     fn differential_vh_vs_trial_small() {
         differential(&random_products(0x5151_7a7a_0102_0304, 12, 3, 4));
+    }
+
+    /// Products with large random coefficients: the root moduli spread over
+    /// many orders of magnitude, so the column pool feeds **CLD** columns and
+    /// the Mignotte-bound precision the modular stage already paid for is
+    /// enough — where the power sums alone needed 3–4× that. Checked against
+    /// trial recombination, the reference.
+    #[test]
+    fn differential_cld_large_coefficients() {
+        let cases = [
+            big_coeff_product(2, &[10, 10], 128),
+            big_coeff_product(3, &[12, 12], 256),
+            big_coeff_product(5, &[8, 8, 8], 256),
+            big_coeff_product(7, &[10, 10, 10], 192),
+        ];
+        let sorted = |mut fs: Vec<Vec<Int>>| {
+            fs.sort();
+            fs
+        };
+        let mut with_clds = 0;
+        for f in &cases {
+            let mut lift = lift_for_recombination(f).expect("reducible mod p");
+            let r = lift.lifted.len();
+            let exp0 = lift.exp;
+            let (vh, stats) = van_hoeij_traced(f, &mut lift);
+            let vh = vh.unwrap_or_else(|| panic!("van Hoeij unresolved, {stats:?}"));
+            if stats.clds > 0 {
+                with_clds += 1;
+            }
+            assert!(
+                stats.exp <= exp0 + exp0 / 2,
+                "precision blew up: {exp0} -> {}, {stats:?}",
+                stats.exp
+            );
+            assert_eq!(prod(&sorted(vh.clone())), *f);
+            assert!(r <= 14, "the trial reference would be too slow: r = {r}");
+            assert_eq!(
+                sorted(recombine(f, &lift.lifted, &lift.m)),
+                sorted(vh),
+                "van Hoeij and trial recombination differ, {stats:?}"
+            );
+        }
+        assert!(with_clds >= 3, "CLD columns were never used");
     }
 
     #[test]

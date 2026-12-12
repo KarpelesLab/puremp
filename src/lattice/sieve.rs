@@ -1183,9 +1183,10 @@ impl<'a> Sieve<'a> {
         let buckets = (m / bt).max(1) * 2;
         let groups = buckets.div_ceil(BUCKET_CENTERS);
         let mut centers: Vec<u32> = Vec::with_capacity(groups * BUCKET_CENTERS);
+        let per = BUCKET_CENTERS.min(m);
         for _ in 0..groups {
             let from = centers.len();
-            while centers.len() < from + BUCKET_CENTERS {
+            while centers.len() < from + per {
                 // Distinct within a group: a repeat would sieve one bucket
                 // twice and leave another unopened.
                 let c = order[self.rng.below(m as u64) as usize];
@@ -1239,14 +1240,18 @@ impl<'a> Sieve<'a> {
         gs: &mut [Vec<u32>],
     ) {
         let d = self.dim();
-        let mut cn = [0.0f64; BUCKET_CENTERS];
+        // `∞` for a center this group does not have (only the last group can
+        // be short): nothing enters that bucket.
+        let mut cn = [f64::INFINITY; BUCKET_CENTERS];
+        for g in gs.iter_mut() {
+            g.clear();
+        }
         for (c, &ci) in cs.iter().enumerate() {
             let y = self.ys(ci as usize);
             for i in 0..d {
                 cmat[i * BUCKET_CENTERS + c] = y[i];
             }
             cn[c] = alpha2 * self.nrm[ci as usize];
-            gs[c].clear();
         }
         let mut dots = [0.0f64; BUCKET_CENTERS];
         for &ki in order {

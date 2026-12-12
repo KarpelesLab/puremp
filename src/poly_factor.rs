@@ -9,14 +9,17 @@
 //!
 //! Recombination uses **van Hoeij's LLL knapsack** when the `lattice` feature is
 //! enabled: the true factors correspond to short vectors of a lattice built from
-//! the power sums (traces) of the modular factors, found in polynomial time
-//! rather than by the worst-case-exponential subset search. The traces are fed
-//! gradually — a few leading p-adic digits of a few power sums per LLL round,
-//! with a provable Gram–Schmidt cut after each — and the Hensel lift is raised
-//! on demand, until the lattice exhibits the factor partition (in the spirit of
-//! Hart–van Hoeij–Novocin). Every candidate is division-verified, so an
-//! under-resolved lattice safely falls back to trial recombination — which is
-//! also the path when `lattice` is off.
+//! bounded integer data of the modular factors, found in polynomial time rather
+//! than by the worst-case-exponential subset search. Two families supply that
+//! data — the power sums (traces) of the roots, and the **CLDs**, the
+//! coefficients of the logarithmic derivative `f·g'/g` — and each round feeds
+//! whichever has the cheaper bound, so the fewest p-adic digits buy the most
+//! information (the Hart–van Hoeij–Novocin heuristic). The columns are fed
+//! gradually, a few leading p-adic digits of a few columns per LLL round, with a
+//! provable Gram–Schmidt cut after each, and the Hensel lift is raised on
+//! demand, until the lattice exhibits the factor partition. Every candidate is
+//! division-verified, so an under-resolved lattice safely falls back to trial
+//! recombination — which is also the path when `lattice` is off.
 //!
 //! All modular work uses machine-word `𝔽ₚ` arithmetic; the recombination and the
 //! final results are exact `Int`/`Rational`. References: Knuth, *TAOCP* Vol. 2
@@ -772,6 +775,213 @@ fn power_sums_mod(u: &[Int], l: usize, m: &Int) -> Vec<Int> {
     p
 }
 
+/// The coefficients of `x^i`, `i = 0, …, i_max`, of the logarithmic derivative
+/// data `f·g'ⱼ/gⱼ = g'ⱼ·(f/gⱼ)` modulo `m`, for each lifted monic factor `gⱼ`
+/// — the low-order **CLDs** of van Hoeij's knapsack.
+///
+/// For a true factor `g = ∏_{j∈S} gⱼ` of `f` one has
+/// `f·g'/g = Σ_{j∈S} f·g'ⱼ/gⱼ`, and the left side is the integer polynomial
+/// `g'·(f/g)`, whose coefficients are bounded — exactly the knapsack structure
+/// the power sums provide, but bounded from the *other* end of `f`.
+///
+/// Only the low `i_max + 1` coefficients of the quotient `f/gⱼ` are formed, so
+/// the cost is `O(r·i_max·deg gⱼ)` rather than that of a full division.
+#[cfg(feature = "lattice")]
+fn cld_bot_rows(fm: &[Int], lifted: &[Vec<Int>], m: &Int, i_max: usize) -> Vec<Vec<Int>> {
+    let n = fm.len() - 1;
+    lifted
+        .iter()
+        .map(|g| {
+            let d = g.len() - 1;
+            let gc = |i: usize| -> Int { g[i].rem_euclid(m) };
+            // h = f/g from the bottom: h_i = (f_i − Σ_{1≤k≤d} g_k·h_{i−k})/g_0,
+            // which needs g(0) to be a unit mod m — true unless p | g(0). Since
+            // f is square-free mod p that can happen for at most one modular
+            // factor, which falls back to the full top-down division.
+            let h: Vec<Int> = match gc(0).modinv(m) {
+                Some(inv0) => {
+                    let mut h: Vec<Int> = Vec::with_capacity(i_max + 1);
+                    for i in 0..=i_max {
+                        let mut acc = fm.get(i).cloned().unwrap_or(Int::ZERO);
+                        for k in 1..=d.min(i) {
+                            acc = acc.sub(&gc(k).mul(&h[i - k]));
+                        }
+                        h.push(acc.mul(&inv0).rem_euclid(m));
+                    }
+                    h
+                }
+                None => {
+                    let mut q = alloc::vec![Int::ZERO; n - d + 1];
+                    let mut rem: Vec<Int> = fm.to_vec();
+                    for t in 0..=(n - d) {
+                        let c = rem[n - t].rem_euclid(m);
+                        q[n - d - t] = c.clone();
+                        for (j, gj) in g.iter().enumerate() {
+                            let at = n - d - t + j;
+                            rem[at] = rem[at].sub(&c.mul(gj));
+                        }
+                    }
+                    (0..=i_max)
+                        .map(|i| q.get(i).cloned().unwrap_or(Int::ZERO))
+                        .collect()
+                }
+            };
+            let gp = |a: usize| -> Int { Int::from_u64(a as u64 + 1).mul(&gc(a + 1)) };
+            (0..=i_max)
+                .map(|i| {
+                    let mut acc = Int::ZERO;
+                    for k in 0..=(d - 1).min(i) {
+                        acc = acc.add(&gp(k).mul(&h[i - k]));
+                    }
+                    acc.rem_euclid(m)
+                })
+                .collect()
+        })
+        .collect()
+}
+
+/// A candidate knapsack column of the van Hoeij lattice.
+#[cfg(feature = "lattice")]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Col {
+    /// The power sum `p_j` of the roots (`j ≥ 1`).
+    Trace(usize),
+    /// The coefficient of `x^i` in `f·g'/g` (see [`cld_bot_rows`]).
+    Cld(usize),
+}
+
+/// The candidate columns of `f`, each paired with a `log₂` upper bound on the
+/// integer value `Σ_{j∈S} cⱼ` it takes on a true factor, **cheapest bound
+/// first**. The bound is what the p-adic precision has to cover before a column
+/// carries information, so this ordering is the Hart–van Hoeij–Novocin
+/// "bound-to-precision" heuristic: each round feeds the columns that buy the
+/// most information per lifted digit.
+///
+/// With `B ≥ max|α|` and `b ≥ max 1/|α|` over the roots of `f` (Fujiwara, on
+/// `f` and on its reversal):
+///
+/// * `p_j` is bounded by `n·B^j`;
+/// * writing `f·g'/g = Σ_{i∈S} ∏_{l≠i}(x−α_l)`, the coefficient of `x^t` is a
+///   sum of at most `n` elementary symmetric functions `e_{n−1−t}`, so it is
+///   bounded both by `n·C(n−1,n−1−t)·B^{n−1−t}` (top side) and — using
+///   `e_m(α) = (∏α)·e_{n−1−m}(1/α)` and `|∏_{l≠i} α_l| ≤ |f₀|·b` — by
+///   `n·|f₀|·C(n−1,t)·b^{t+1}` (bottom side).
+///
+/// Only the **low-order** CLDs enter the pool, and only when the bottom bound
+/// is decisively better. Two facts make the rest worthless:
+///
+/// * the top of `f·g'/g` is `Σ_{t≤s} f_{n−s+t}·P_t`, a ℤ-combination of the
+///   power sums — no new information (for `x^N − 1` it *is* `P_s`), and its
+///   bound carries an extra `C(n−1,s)`, so it would only displace a trace
+///   column by a weaker copy of it;
+/// * the low-order CLDs are the mirror statement for the *reciprocal* roots,
+///   which is genuinely new — unless `f` is reciprocal-like, where `α^{-1}` is
+///   again a root and they degrade to power sums once more.
+///
+/// The second case is caught by comparing the two families at the depth the
+/// knapsack is likely to need (`r` columns): the CLDs are kept only when
+/// `Cld(r)`'s bound is below ¾ of `p_r`'s. That is the regime where `b ≪ B` —
+/// root moduli spread over many orders of magnitude, as for a product with
+/// large random coefficients — and there the power sums would need `j·log₂B`
+/// digits for the `j`-th column while the CLDs need `log₂|f₀| + j·log₂b`.
+/// Fed unconditionally instead, they cost x²⁴⁰ − 1 some 70% more time.
+///
+/// The `x^{n−1}` CLD is left out in any case: its column is the vector of
+/// modular-factor degrees, which the digit scaling always flattens to zero.
+#[cfg(feature = "lattice")]
+fn column_pool(f: &[Int], lg_n: f64, lg_root: f64, r: usize) -> Vec<(f64, Col)> {
+    let n = f.len() - 1;
+    let mut out: Vec<(f64, Col)> = Vec::with_capacity(2 * n);
+    for j in 1..=n {
+        out.push((lg_n + j as f64 * lg_root, Col::Trace(j)));
+    }
+    // log₂ C(n−1, k), rounded up.
+    let mut lgbin = alloc::vec![0.0f64; n.max(1)];
+    for k in 1..n {
+        lgbin[k] = lgbin[k - 1] + log2_f64((n - k) as f64) - log2_f64(k as f64) + 1e-8;
+    }
+    // The bottom side needs the reciprocal roots to be bounded, i.e. f(0) ≠ 0.
+    if let Some((lg_f0, lg_b)) = log2_recip_root_bound(f).map(|b| (lg_abs_up(&f[0]), b)) {
+        let d = r.min(n - 1);
+        let cld_at = |i: usize| lg_f0 + lgbin[i] + (i + 1) as f64 * lg_b;
+        if cld_at(d) < 0.75 * (d as f64 * lg_root) {
+            for i in 0..n.saturating_sub(1) {
+                let top = lgbin[n - 1 - i] + (n - 1 - i) as f64 * lg_root;
+                let bot = cld_at(i);
+                if bot.is_finite() && bot < top {
+                    out.push((lg_n + bot, Col::Cld(i)));
+                }
+            }
+        }
+    }
+    out.sort_by(|a, b| {
+        a.0.total_cmp(&b.0)
+            .then_with(|| col_key(a.1).cmp(&col_key(b.1)))
+    });
+    out
+}
+
+/// A deterministic tie-break key for [`Col`] (traces before CLDs).
+#[cfg(feature = "lattice")]
+fn col_key(c: Col) -> (u8, usize) {
+    match c {
+        Col::Trace(j) => (0, j),
+        Col::Cld(i) => (1, i),
+    }
+}
+
+/// The column values of the lifted modular factors at one p-adic precision,
+/// grown on demand and dropped whenever the precision is raised.
+#[cfg(feature = "lattice")]
+#[derive(Default)]
+struct ColCache {
+    /// `f` reduced mod `m` (the dividend of the CLD divisions).
+    fm: Vec<Int>,
+    /// Power sums `1..=traces[j].len()` of each lifted factor.
+    traces: Vec<Vec<Int>>,
+    /// `cld[j][i]` = coefficient of `x^i` in `f·g'ⱼ/gⱼ`.
+    cld: Vec<Vec<Int>>,
+}
+
+#[cfg(feature = "lattice")]
+impl ColCache {
+    fn clear(&mut self) {
+        self.fm.clear();
+        self.traces.clear();
+        self.cld.clear();
+    }
+
+    /// The raw (unscaled) value of column `c` for each modular factor,
+    /// computing and caching whatever it reads from. Rows are grown to twice
+    /// the depth asked for, since the next rounds go deeper.
+    fn raw(&mut self, c: Col, f: &[Int], lift: &Lift, n: usize) -> Vec<Int> {
+        let (rows, at) = match c {
+            Col::Trace(j) => {
+                if self.traces.first().is_none_or(|t| t.len() < j) {
+                    let l = (2 * j).max(16).min(n);
+                    self.traces = lift
+                        .lifted
+                        .iter()
+                        .map(|u| power_sums_mod(u, l, &lift.m))
+                        .collect();
+                }
+                (&self.traces, j - 1)
+            }
+            Col::Cld(i) => {
+                if self.fm.is_empty() {
+                    self.fm = f.iter().map(|c| c.rem_euclid(&lift.m)).collect();
+                }
+                if self.cld.first().is_none_or(|t| t.len() <= i) {
+                    let depth = (2 * i + 1).min(n - 1);
+                    self.cld = cld_bot_rows(&self.fm, &lift.lifted, &lift.m, depth);
+                }
+                (&self.cld, i)
+            }
+        };
+        rows.iter().map(|row| row[at].clone()).collect()
+    }
+}
+
 /// `log₂ x` for finite `x > 0` (normal), to within about `1e-11` — by
 /// repeated squaring of the mantissa, as bare `no_std` has no `libm`.
 #[cfg(feature = "lattice")]
@@ -799,6 +1009,29 @@ fn ceil_u32(x: f64) -> u32 {
     if (t as f64) < x { t + 1 } else { t }
 }
 
+/// An upper bound on `log₂|a|` for nonzero `a` (the `f64` conversion is within
+/// one ulp; a huge `a` falls back to its bit length).
+#[cfg(feature = "lattice")]
+fn lg_abs_up(a: &Int) -> f64 {
+    let bl = a.bit_len();
+    if bl <= 1000 {
+        log2_f64(a.abs().to_f64()) * (1.0 + 1e-12) + 1e-9
+    } else {
+        f64::from(bl)
+    }
+}
+
+/// A lower bound on `log₂|a|` for nonzero `a`.
+#[cfg(feature = "lattice")]
+fn lg_abs_down(a: &Int) -> f64 {
+    let bl = a.bit_len();
+    if bl <= 1000 {
+        log2_f64(a.abs().to_f64()) * (1.0 - 1e-12) - 1e-9
+    } else {
+        f64::from(bl) - 1.0
+    }
+}
+
 /// An upper bound on `log₂ max|α|` over the complex roots `α` of monic `f`
 /// (degree ≥ 1), from Fujiwara's bound `|α| ≤ 2·max(|f_{n−1}|, |f_{n−2}|^{1/2},
 /// …, |f_1|^{1/(n−1)}, |f_0/2|^{1/n})`. Much tighter than Cauchy's `1 + max|fᵢ|`
@@ -814,13 +1047,7 @@ fn log2_root_bound(f: &[Int]) -> f64 {
         if a.is_zero() {
             continue;
         }
-        let bl = a.bit_len();
-        // log₂|a| rounded up (the `f64` conversion is within one ulp).
-        let mut lg = if bl <= 1000 {
-            log2_f64(a.abs().to_f64()) * (1.0 + 1e-12) + 1e-9
-        } else {
-            f64::from(bl)
-        };
+        let mut lg = lg_abs_up(a);
         if k == n {
             lg -= 1.0; // the |f_0/2| term
         }
@@ -830,6 +1057,32 @@ fn log2_root_bound(f: &[Int]) -> f64 {
         best = 0.0;
     }
     1.0 + best + 1e-9
+}
+
+/// An upper bound on `log₂ max 1/|α|` over the complex roots of monic `f`, i.e.
+/// Fujiwara's bound for the reversed polynomial `x^n·f(1/x)/f(0)` (whose roots
+/// are the `1/α`). `None` when `f(0) = 0`. This is the second half of the
+/// two-sided CLD bounds: it governs how large the **low-order** coefficients of
+/// `f·g'/g` can be.
+#[cfg(feature = "lattice")]
+fn log2_recip_root_bound(f: &[Int]) -> Option<f64> {
+    let n = f.len() - 1;
+    if f[0].is_zero() {
+        return None;
+    }
+    let lg0 = lg_abs_down(&f[0]);
+    let mut best = f64::NEG_INFINITY;
+    for (k, c) in f.iter().enumerate().skip(1) {
+        if c.is_zero() {
+            continue;
+        }
+        let mut lg = lg_abs_up(c) - lg0;
+        if k == n {
+            lg -= 1.0; // the |f_n/(2 f_0)| term
+        }
+        best = best.max(lg / k as f64);
+    }
+    Some(1.0 + best + 1e-9)
 }
 
 /// Leading principal minors `D₁, …, D_d` of the Gram matrix of `rows` (exact,
@@ -879,20 +1132,22 @@ fn gram_minors(rows: &[Vec<Int>]) -> Vec<Int> {
 }
 
 /// van Hoeij recombination: recover the true monic integer factors of monic `f`
-/// from its Hensel-lifted modular factors by LLL on a knapsack lattice of their
-/// power sums. Returns `Some(factors)` only when a complete, division-verified
-/// factorization is found; otherwise `None` (caller falls back to trial
-/// recombination).
+/// from its Hensel-lifted modular factors by LLL on a knapsack lattice of
+/// bounded integer data. Returns `Some(factors)` only when a complete,
+/// division-verified factorization is found; otherwise `None` (caller falls
+/// back to trial recombination).
 ///
-/// The traces are fed **gradually**, in the style of van Hoeij (2002) and
+/// The columns are fed **gradually**, in the style of van Hoeij (2002) and
 /// Hart–van Hoeij–Novocin (ISSAC 2011). A basis `M` (rows in `ℤʳ`, initially the
 /// identity) of a lattice `L ⊇ W` is maintained, where `W` is spanned by the
 /// 0/1 indicator vectors of the true factors. Each round appends a small batch
-/// of new trace columns, each holding only a few *leading* p-adic digits of a
-/// power sum: for a genuine factor `g` and trace `j`, the sum of the column
-/// entries of `g`'s modular factors is a small integer (≤ `r/2 + 1`) modulo
-/// `p^dd`, because `|Tr_j(g)| ≤ n·B^j` is absorbed by the dropped low digits
-/// (`B` a root bound). The lattice `[M | M·C ; 0 | p^dd·I]` is LLL-reduced
+/// of columns drawn from [`column_pool`] — power sums of the roots, or
+/// coefficients of the logarithmic derivative `f·g'/g` — each holding only a
+/// few *leading* p-adic digits of its value: for a genuine factor `g`, the sum
+/// of the column entries of `g`'s modular factors is a small integer
+/// (≤ `r/2 + 1`) modulo `p^dd`, because the column's a-priori bound (`n·B^j`
+/// for trace `j`, the two-sided root bounds for a CLD) is absorbed by the
+/// dropped low digits. The lattice `[M | M·C ; 0 | p^dd·I]` is LLL-reduced
 /// (floating-point L², started from the reduced `M`), and trailing vectors
 /// whose Gram–Schmidt norm exceeds the bound on the true-factor indicators —
 /// checked **exactly** from the Gram minors — are discarded: every lattice
@@ -900,11 +1155,14 @@ fn gram_minors(rows: &[Vec<Int>]) -> Vec<Int> {
 /// survives. The process stops as soon as the columns of `M` take exactly
 /// `dim L` distinct values (then `L` is spanned by the indicators of those
 /// groups, each a union of true factors) and every group's product divides
-/// `f` (so each is a true factor). New traces keep coming — up to degree `n`,
+/// `f` (so each is a true factor). New columns keep coming — the whole pool,
 /// with more digits per column on a second pass — and the Hensel lift is
-/// raised on demand when a column needs more precision.
+/// raised on demand when a column needs more precision. A column whose entries
+/// all come out zero is skipped without spending a round on it: its values lie
+/// far below their bound, so the dropped digits took everything (the low traces
+/// of `x³² + 1` are like that).
 ///
-/// One trace per modular factor at a fixed precision can genuinely fail: for
+/// One column per modular factor at a fixed precision can genuinely fail: for
 /// `x¹²⁰ − 1` modulo 7 the product of the modular factors of `x⁴⁰ − ζ₃`
 /// (ζ₃ ∈ ℤ₇) has power sums `0` for `j = 1, …, 39`, so with the 39 traces
 /// `1..=r` its indicator is indistinguishable from a true factor at any
@@ -918,10 +1176,16 @@ fn van_hoeij(f: &[Int], lift: &mut Lift) -> Option<Vec<Vec<Int>>> {
 #[cfg(feature = "lattice")]
 #[derive(Clone, Copy, Debug, Default)]
 struct VhTrace {
-    /// LLL rounds (trace batches fed).
+    /// LLL rounds (column batches fed).
     rounds: usize,
     /// Highest power sum used.
     max_trace: usize,
+    /// Power-sum columns fed.
+    traces: usize,
+    /// CLD columns fed.
+    clds: usize,
+    /// Columns skipped as carrying no information (all entries zero).
+    empty: usize,
     /// Final Hensel exponent.
     exp: u32,
 }
@@ -941,9 +1205,9 @@ fn van_hoeij_traced(f: &[Int], lift: &mut Lift) -> (Option<Vec<Vec<Int>>>, VhTra
         ..VhTrace::default()
     };
 
-    // Power sums 1..=traces[i].len() of each lifted factor, recomputed when
-    // the precision is raised (`lift.raise`) or more traces are needed.
-    let mut traces: Vec<Vec<Int>> = Vec::new();
+    // Column data at the current precision (cleared when the precision is
+    // raised), grown on demand.
+    let mut cache = ColCache::default();
 
     // M = identity: every modular factor on its own. If they are all true
     // factors this resolves immediately.
@@ -961,83 +1225,103 @@ fn van_hoeij_traced(f: &[Int], lift: &mut Lift) -> (Option<Vec<Vec<Int>>>, VhTra
     // Each true-factor indicator has at most r ones and per-column entries of
     // absolute value at most ⌈(r+2)/2⌉.
     let col_bound = (r as u64).div_ceil(2) + 1;
+    // The candidate columns, cheapest p-adic bound first.
+    let pool = column_pool(f, lg_n, lg_b, r);
+    let mut cursor = 0usize;
     let mut extra_bits = 0.0f64; // raised when a round makes no progress
     let mut stall = 1usize; // batch-size multiplier, doubled when a round stalls
     let mut pass = 0u32;
-    let mut j_next = 1usize;
+    // Digits a column has to drop before its leading digits are informative.
+    let drop_of = |lg: f64| ceil_u32((lg + 1.0) / lg_p);
     loop {
         let s = basis.len();
         if s <= 1 {
             // s == 1 resolves in vh_partition; s == 0 cannot happen (W ⊆ L).
             return (None, stats);
         }
-        if j_next > n {
+        if cursor >= pool.len() {
             pass += 1;
             if pass >= 2 {
                 return (None, stats);
             }
-            j_next = 1;
+            cursor = 0;
             extra_bits += 16.0;
         }
         // Batch size and digits per column: enough fresh bits in total to cut
         // the s − dim W spurious directions (heuristically ~ log₂ of the bound
         // per dimension), spread over 2–8 columns — more after a round that
-        // cut nothing (low traces can carry no information at all, e.g. for
+        // cut nothing (low columns can carry no information at all, e.g. for
         // cyclotomic factors).
         let k = {
             let lg_bw = 0.5 * log2_f64((r as f64) + 8.0 * (col_bound * col_bound) as f64);
             let want = (s as f64) * (lg_bw + 1.0);
             let base = (ceil_u32(want / 24.0) as usize).clamp(4, 8);
-            (base * stall).min(n + 1 - j_next)
+            (base * stall).min(pool.len() - cursor)
         };
-        let bw2 = Int::from_u64(r as u64 + k as u64 * col_bound * col_bound);
-        let lg_bw = 0.5 * log2_f64(bw2.to_f64());
-        let d_bits = lg_bw + 12.0 + (s as f64) / 2.0 + extra_bits;
-        let dd = ceil_u32(d_bits / lg_p);
-        let js: Vec<usize> = (j_next..j_next + k).collect();
-        j_next += k;
-        // Digits to drop per trace so that n·B^j vanishes below them.
-        let drops: Vec<u32> = js
+        let dd = {
+            let bw2 = Int::from_u64(r as u64 + k as u64 * col_bound * col_bound);
+            let lg_bw = 0.5 * log2_f64(bw2.to_f64());
+            ceil_u32((lg_bw + 12.0 + (s as f64) / 2.0 + extra_bits) / lg_p)
+        };
+        let need = pool[cursor..cursor + k]
             .iter()
-            .map(|&j| ceil_u32((lg_n + j as f64 * lg_b + 1.0) / lg_p))
-            .collect();
-        let need = drops.iter().max().unwrap() + dd;
+            .map(|&(lg, _)| drop_of(lg))
+            .max()
+            .unwrap()
+            + dd;
         if need > lift.exp {
-            // Lift ahead: enough for traces up to about twice the current one,
-            // so later rounds rarely relift.
-            let j_ahead = (2 * js[js.len() - 1]).min(n);
-            let ahead = ceil_u32((lg_n + j_ahead as f64 * lg_b + 1.0) / lg_p) + dd;
-            lift.raise(f, need.max(ahead).max(lift.exp + lift.exp / 2));
-            traces.clear();
+            // Lift a little ahead — as far as the next batch of columns would
+            // need, capped at 1.5× — so later rounds rarely relift. Capping
+            // matters: a blind doubling costs far more than the whole lattice
+            // phase once the coefficients (hence `B`) are large.
+            let ahead = pool[(cursor + k).min(pool.len())..(cursor + 2 * k).min(pool.len())]
+                .iter()
+                .map(|&(lg, _)| drop_of(lg) + dd)
+                .max()
+                .unwrap_or(need);
+            lift.raise(f, need.max(ahead.min(need + need / 2)));
+            cache.clear();
             stats.exp = lift.exp;
         }
-        let j_last = js[js.len() - 1];
-        if traces.first().is_none_or(|t| t.len() < j_last) {
-            let l = (2 * j_last).max(16).min(n);
-            traces = lift
-                .lifted
-                .iter()
-                .map(|u| power_sums_mod(u, l, &lift.m))
-                .collect();
-        }
-        stats.rounds += 1;
-        stats.max_trace = stats.max_trace.max(*js.last().unwrap());
 
-        // Column entries: the leading dd digits (rounded) above the dropped ones.
+        // Column entries: the leading dd digits (rounded) above the dropped
+        // ones. A column whose entries are all zero carries no information at
+        // all — its values sit far below their a-priori bound, so the dropped
+        // digits took everything — and is left out of the lattice; when a whole
+        // batch is like that, the next one is taken without spending an LLL
+        // round on nothing.
         let big_p = pp.pow(u64::from(dd));
-        let cols: Vec<Vec<Int>> = js
-            .iter()
-            .zip(&drops)
-            .map(|(&j, &b)| {
-                let pb = pp.pow(u64::from(b));
-                let window = pb.mul(&big_p);
-                let half = pb.div_floor(&Int::from_u64(2));
-                traces
-                    .iter()
-                    .map(|tr| tr[j - 1].rem_euclid(&window).add(&half).div_floor(&pb))
-                    .collect()
-            })
-            .collect();
+        let mut cols: Vec<Vec<Int>> = Vec::with_capacity(k);
+        let batch = &pool[cursor..cursor + k];
+        cursor += k;
+        for &(lg, c) in batch {
+            let pb = pp.pow(u64::from(drop_of(lg)));
+            let window = pb.mul(&big_p);
+            let half = pb.div_floor(&Int::from_u64(2));
+            let col: Vec<Int> = cache
+                .raw(c, f, lift, n)
+                .iter()
+                .map(|v| v.rem_euclid(&window).add(&half).div_floor(&pb))
+                .collect();
+            if col.iter().all(Int::is_zero) {
+                stats.empty += 1;
+                continue;
+            }
+            match c {
+                Col::Trace(j) => {
+                    stats.traces += 1;
+                    stats.max_trace = stats.max_trace.max(j);
+                }
+                Col::Cld(_) => stats.clds += 1,
+            }
+            cols.push(col);
+        }
+        if cols.is_empty() {
+            continue; // every column was uninformative: take the next ones
+        }
+        let k = cols.len();
+        let bw2 = Int::from_u64(r as u64 + k as u64 * col_bound * col_bound);
+        stats.rounds += 1;
         let dim = r + k;
         let mut lat: Vec<Vec<Int>> = Vec::with_capacity(s + k);
         for row in &basis {
@@ -1932,6 +2216,9 @@ mod vh_tests {
             None => "UNRES".into(),
         };
         assert_eq!(prod(&sorted(whole)), *f, "{name}: product differs");
+        if std::env::var("PUREMP_VH_VERBOSE").is_ok() {
+            std::println!("  {name}: {stats:?}");
+        }
         let m0 = Int::from_u64(lift.p).pow(u64::from(exp0)).bit_len();
         let m1 = Int::from_u64(lift.p).pow(u64::from(stats.exp)).bit_len();
         std::println!(
@@ -2040,6 +2327,9 @@ mod vh_tests {
             let t_whole = t.elapsed().as_secs_f64() * 1e3;
             assert_eq!(sorted(whole), vh, "{name}: factor() differs");
             assert_eq!(prod(&vh), f, "{name}: product differs");
+            if std::env::var("PUREMP_VH_VERBOSE").is_ok() {
+                std::println!("  {name}: {stats:?}");
+            }
             std::println!(
                 "{name:<26} {:>4} {:>4} {t_lift:>10.2} {t_vh:>10.2} {:>6} {:>5} {:>7} {t_whole:>10.2}",
                 lift.lifted.len(),

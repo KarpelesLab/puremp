@@ -586,11 +586,7 @@ fn verify_n_minus_1(n: &Int, factors: &[FactorWitness], cofactor: &Int, bound: B
     }
 
     // A BLS proof additionally needs the discriminant test to close the case.
-    if bound == Bound::Cbrt && matches!(bls_discriminant(n, &f, cofactor), Disc::Composite) {
-        return false;
-    }
-
-    true
+    !(bound == Bound::Cbrt && matches!(bls_discriminant(n, &f, cofactor), Disc::Composite))
 }
 
 #[cfg(test)]

@@ -3237,8 +3237,8 @@ impl BernoulliTable {
             // B_m = −1/(m+1) Σ_{j=0}^{m−1} C(m+1, j) B_j.
             let mut sum = Rational::from_integer(Int::ZERO);
             let mut c = Int::ONE; // C(m+1, 0)
-            for j in 0..m as usize {
-                sum = sum.add(&self.b[j].mul(&Rational::from_integer(c.clone())));
+            for (j, bj) in self.b.iter().enumerate().take(m as usize) {
+                sum = sum.add(&bj.mul(&Rational::from_integer(c.clone())));
                 // C(m+1, j+1) = C(m+1, j) · (m+1−j) / (j+1).
                 c = c
                     .mul(&Int::from_u64(m + 1 - j as u64))

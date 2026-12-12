@@ -1676,18 +1676,27 @@ mod tests {
     /// Exact cross-checks of the f64 search on mid-size instances: the
     /// BKZ output passes an exact-rational block check, and f64 SVP agrees
     /// with exact-rational SVP. Slow in debug builds.
+    ///
+    /// The knapsack instances stay on the exact inner LLL (small volume, see
+    /// [`FP_GSO_BITS_PER_ROW`]); the q-ary ones exercise the floating-point
+    /// one, against the same exact checks.
     #[test]
     #[ignore = "slow; run with --release -- --ignored"]
     fn f64_search_matches_exact_mid_size() {
         let mut rng = Rng(0x5eed_0007);
         let delta = Rational::new(Int::from_i64(99), Int::from_i64(100));
-        for &(n, bits, beta) in &[(24usize, 30u32, 12usize), (36, 42, 20), (30, 36, 30)] {
-            let b = knapsack(&mut rng, n, bits);
+        let check = |b: Vec<Vec<Int>>, beta: usize| {
             let red = bkz_reduce(&b, beta);
             assert_bkz_reduced(&red, beta, &delta);
             let g = lll99(&red);
             let sv = shortest_vector(&b).unwrap();
-            assert_eq!(svp_exact(&g), sq_norm(&sv), "n={n}");
+            assert_eq!(svp_exact(&g), sq_norm(&sv), "n={}", b.len());
+        };
+        for &(n, bits, beta) in &[(24usize, 30u32, 12usize), (36, 42, 20), (30, 36, 30)] {
+            check(knapsack(&mut rng, n, bits), beta);
+        }
+        for &(n, beta) in &[(26usize, 12usize), (30, 20)] {
+            check(goldstein_mayer(&mut rng, n, 10 * n as u32), beta);
         }
     }
 }

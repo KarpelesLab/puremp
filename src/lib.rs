@@ -85,8 +85,18 @@
 //! the pieces that genuinely need the operating system — the CLI, `std::error`
 //! integration, and system I/O. Build with `--no-default-features` for a bare
 //! `no_std` target.
+//!
+//! # SIMD (nightly only)
+//!
+//! The opt-in `simd` feature switches the internal `f64` vector kernels used by
+//! the floating-point lattice code to `core::simd`. It requires a **nightly**
+//! toolchain (`portable_simd`) and is excluded from the stable feature set;
+//! without it the same kernels use portable scalar code. Floating-point
+//! reductions may differ in the last bits between the two back ends; all
+//! lattice results are re-verified exactly, so this never affects outputs.
 
 #![no_std]
+#![cfg_attr(feature = "simd", feature(portable_simd))]
 
 #[cfg(feature = "alloc")]
 extern crate alloc;
@@ -97,6 +107,8 @@ extern crate std;
 pub mod error;
 
 pub mod ring;
+
+mod simd_kernels;
 
 #[cfg(feature = "int")]
 mod limb;

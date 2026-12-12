@@ -93,6 +93,15 @@ elliptic = ["rational", "poly"]
 # Hensel-lifted algebraic square root). Built on the number field machinery.
 gnfs = ["numberfield"]
 
+# NIGHTLY ONLY. Use `core::simd` (`#![feature(portable_simd)]`) for the internal
+# f64 vector kernels behind the floating-point lattice code (dot products,
+# norms, axpy). Without it the same kernels use portable scalar code, so stable
+# builds are unaffected. Not in `default`, and excluded from CI's stable
+# feature list (`STABLE_FEATURES` in .github/workflows/ci.yml) — so
+# `cargo +stable build --all-features` fails by design; use
+# `cargo +nightly ... --features simd`.
+simd = []
+
 # C ABI: builds the `ffi` module (the only place `unsafe` is allowed). Build a
 # C library with `cargo rustc --lib --features ffi --crate-type staticlib`
 # (or `--crate-type cdylib`). The generated symbols are declared in

@@ -460,7 +460,7 @@ impl Gso {
         target: Option<&[Int]>,
     ) -> Option<(Vec<Vec<T>>, Vec<T>, Vec<T>)> {
         let m = h - k;
-        let mut mu = vec![Vec::new(); m];
+        let mut mu = Vec::with_capacity(m);
         let mut bn = Vec::with_capacity(m);
         for i in 0..m {
             let r = k + i;
@@ -469,9 +469,11 @@ impl Gso {
                 &self.d[r].mul(&self.d[k + 1]),
             )?;
             bn.push(bi);
-            mu[i] = (0..i)
-                .map(|j| T::from_coord_ratio(&self.lam[r][k + j], &self.d[k + j + 1]))
-                .collect::<Option<Vec<T>>>()?;
+            mu.push(
+                (0..i)
+                    .map(|j| T::from_coord_ratio(&self.lam[r][k + j], &self.d[k + j + 1]))
+                    .collect::<Option<Vec<T>>>()?,
+            );
         }
         let t = match target {
             Some(lt) => (0..m)
@@ -1272,5 +1274,45 @@ mod tests {
             closest_vector(&b, &t),
             vec![Int::from_i64(5), big.mul_u64(2), Int::ZERO]
         );
+    }
+
+    /// Knapsack lattice (2eᵢ, N·aᵢ), (1,…,1, N·S) with random weights.
+    fn knapsack(rng: &mut Rng, n: usize, bits: u32) -> Vec<Vec<Int>> {
+        let big = Int::ONE.mul_2k(u64::from(bits / 2 + 8));
+        let mask = (1u64 << bits) - 1;
+        let a: Vec<Int> = (0..n).map(|_| Int::from_u64(rng.next() & mask)).collect();
+        let mut sum = Int::ZERO;
+        let mut rows = Vec::new();
+        for i in 0..n {
+            if rng.next() & 1 == 1 {
+                sum = sum.add(&a[i]);
+            }
+            let mut row = vec![Int::ZERO; n + 1];
+            row[i] = Int::from_i64(2);
+            row[n] = big.mul(&a[i]);
+            rows.push(row);
+        }
+        let mut last = vec![Int::ONE; n + 1];
+        last[n] = big.mul(&sum);
+        rows.push(last);
+        rows
+    }
+
+    /// Exact cross-checks of the f64 search on mid-size instances: the
+    /// BKZ output passes an exact-rational block check, and f64 SVP agrees
+    /// with exact-rational SVP. Slow in debug builds.
+    #[test]
+    #[ignore = "slow; run with --release -- --ignored"]
+    fn f64_search_matches_exact_mid_size() {
+        let mut rng = Rng(0x5eed_0007);
+        let delta = Rational::new(Int::from_i64(99), Int::from_i64(100));
+        for &(n, bits, beta) in &[(24usize, 30u32, 12usize), (36, 42, 20), (30, 36, 30)] {
+            let b = knapsack(&mut rng, n, bits);
+            let red = bkz_reduce(&b, beta);
+            assert_bkz_reduced(&red, beta, &delta);
+            let g = lll99(&red);
+            let sv = shortest_vector(&b).unwrap();
+            assert_eq!(svp_exact(&g), sq_norm(&sv), "n={n}");
+        }
     }
 }

@@ -1167,9 +1167,7 @@ impl<'a> Sieve<'a> {
         if !filter {
             return self.reduce_group(&order, false);
         }
-        for kk in 0..m {
-            self.resketch(kk);
-        }
+        self.resketch_all();
         // Spherical-cap filter: a bucket around a random center `c` holds the
         // vectors with `|⟨v, c⟩| ≥ α·‖v‖·‖c‖`; such a cap has relative measure
         // ≈ `(1 − α²)^{d/2}`, so `α = √(1 − φ^{2/d})` gives buckets of about a
@@ -1474,29 +1472,57 @@ impl<'a> Sieve<'a> {
         for _ in 0..SK_BITS * SK_TAPS {
             self.taps.push(self.rng.below(d as u64) as u32);
         }
-        for kk in 0..self.len() {
-            self.resketch(kk);
-        }
+        self.resketch_all();
     }
 
-    /// Recomputes the sketch of vector `kk`: one bit per tap group, the sign
-    /// of an alternating sum of four coordinates.
+    /// Recomputes the sketch of vector `kk`.
     fn resketch(&mut self, kk: usize) {
         if self.taps.is_empty() {
             return;
         }
-        let y = &self.y[kk * self.stride + self.lo..(kk + 1) * self.stride];
-        for w in 0..SK_WORDS {
-            let mut word = 0u64;
-            for bit in 0..64 {
-                let t = (w * 64 + bit) * SK_TAPS;
-                let v = y[self.taps[t] as usize] - y[self.taps[t + 1] as usize]
-                    + y[self.taps[t + 2] as usize]
-                    - y[self.taps[t + 3] as usize];
-                word |= u64::from(v > 0.0) << bit;
-            }
-            self.sk[kk * SK_WORDS + w] = word;
+        let (st, lo) = (self.stride, self.lo);
+        sketch_chunk(
+            &self.y[kk * st..(kk + 1) * st],
+            &mut self.sk[kk * SK_WORDS..(kk + 1) * SK_WORDS],
+            &self.taps,
+            lo,
+            st,
+        );
+    }
+
+    /// Recomputes every sketch — `O(N)`, but with [`SK_BITS`]·[`SK_TAPS`]
+    /// coordinate reads per vector it is one of a pass's larger terms, so it
+    /// is shared over the workers like [`Sieve::refresh`].
+    fn resketch_all(&mut self) {
+        if self.taps.is_empty() {
+            return;
         }
+        #[cfg(feature = "std")]
+        let threads = self.params.threads;
+        let Sieve {
+            stride,
+            lo,
+            y,
+            nrm,
+            sk,
+            taps,
+            ..
+        } = self;
+        let (st, lo) = (*stride, *lo);
+        #[cfg(feature = "std")]
+        if threads > 1 && nrm.len() >= THREAD_MIN_DB {
+            let chunk = nrm.len().div_ceil(threads).max(1);
+            std::thread::scope(|sc| {
+                let yc = y.chunks(chunk * st);
+                let sc2 = sk.chunks_mut(chunk * SK_WORDS);
+                for (ys, ss) in yc.zip(sc2) {
+                    let taps = &*taps;
+                    sc.spawn(move || sketch_chunk(ys, ss, taps, lo, st));
+                }
+            });
+            return;
+        }
+        sketch_chunk(y, sk, taps, lo, st);
     }
 
     /// Lifts every database vector to the base position by Babai's nearest
@@ -1574,6 +1600,26 @@ fn project_coeffs(g: &Gso, base: usize, r: usize, v: &[Int]) -> Option<Vec<i64>>
         c[i - base] = q.to_i64()?;
     }
     Some(c)
+}
+
+/// Sketches the database vectors whose coordinates are `y` (`stride` entries
+/// per vector, the context being `[lo, stride)`): one bit per tap group, the
+/// sign of an alternating sum of four coordinates (Charikar's SimHash over a
+/// sparse random projection).
+fn sketch_chunk(y: &[f64], sk: &mut [u64], taps: &[u32], lo: usize, stride: usize) {
+    for (ys, ss) in y.chunks(stride).zip(sk.chunks_mut(SK_WORDS)) {
+        let v = &ys[lo..];
+        for (w, word) in ss.iter_mut().enumerate() {
+            let mut bits = 0u64;
+            for bit in 0..64 {
+                let t = (w * 64 + bit) * SK_TAPS;
+                let e = v[taps[t] as usize] - v[taps[t + 1] as usize] + v[taps[t + 2] as usize]
+                    - v[taps[t + 3] as usize];
+                bits |= u64::from(e > 0.0) << bit;
+            }
+            *word = bits;
+        }
+    }
 }
 
 /// Recomputes the coordinates `y` and squared norms `nrm` of the database

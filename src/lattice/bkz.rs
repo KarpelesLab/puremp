@@ -26,6 +26,16 @@
 //! GCDs), which keeps the basis independent and the exact Gram–Schmidt data
 //! valid throughout.
 //!
+//! The *work* of the inner LLL, however, is not done in that formulation from
+//! rank [`FP_LLL_RANK`] on: the determinants `d_i` grow with the lattice
+//! volume, and maintaining them dominated the run. [`Gso`] therefore also
+//! carries the exact integer Gram matrix and hands each row sub-range to the
+//! certified floating-point L² of [`fplll`](super::fplll), which works from
+//! that Gram matrix alone; the exact data is re-derived for the rows the
+//! floating-point pass changed, and the exact loop then finishes the
+//! reduction, so every condition the output has to satisfy is still *checked*
+//! in exact integers.
+//!
 //! References: C. P. Schnorr, M. Euchner, *Lattice basis reduction: Improved
 //! practical algorithms and solving subset sum problems*, Math. Programming 66
 //! (1994); N. Gama, P. Q. Nguyen, O. Regev, *Lattice Enumeration Using Extreme
@@ -125,8 +135,11 @@ pub fn bkz_reduce_with(basis: &[Vec<Int>], params: &BkzParams) -> Vec<Vec<Int>> 
 /// instances small enough to verify exactly).
 fn bkz_reduce_inner(basis: &[Vec<Int>], params: &BkzParams, fp: Option<bool>) -> Vec<Vec<Int>> {
     let rows = independent_basis(basis);
-    let fp = fp.unwrap_or(rows.len() >= FP_LLL_RANK);
-    let rows = fp_prereduce(rows, fp);
+    // The pre-reduction goes by rank alone: whatever the inner LLL ends up
+    // doing, building the exact Gram–Schmidt data of an unreduced basis is
+    // expensive (see `fp_prereduce`).
+    let pre = fp.unwrap_or(rows.len() >= FP_LLL_RANK);
+    let rows = fp_prereduce(rows, pre);
     let Some(mut g) = Gso::new_with(rows, fp) else {
         return Vec::new();
     };
@@ -164,7 +177,7 @@ fn bkz_reduce_inner(basis: &[Vec<Int>], params: &BkzParams, fp: Option<bool>) ->
 pub fn shortest_vector(basis: &[Vec<Int>]) -> Option<Vec<Int>> {
     let rows = independent_basis(basis);
     let fp = rows.len() >= FP_LLL_RANK;
-    let mut g = Gso::new_with(fp_prereduce(rows, fp), fp)?;
+    let mut g = Gso::new_with(fp_prereduce(rows, fp), None)?;
     let n = g.n();
     let lll = Delta::new(&Rational::new(Int::from_i64(99), Int::from_i64(100)));
     g.lll(0, n, &lll);
@@ -195,7 +208,7 @@ pub fn closest_vector(basis: &[Vec<Int>], target: &[Int]) -> Vec<Int> {
     );
     let rows = independent_basis(basis);
     let fp = rows.len() >= FP_LLL_RANK;
-    let Some(mut g) = Gso::new_with(fp_prereduce(rows, fp), fp) else {
+    let Some(mut g) = Gso::new_with(fp_prereduce(rows, fp), None) else {
         return vec![Int::ZERO; target.len()];
     };
     let n = g.n();
@@ -221,6 +234,17 @@ const FP_DELTA: f64 = 0.99;
 /// Size-reduction parameter of the floating-point sub-range calls (the exact
 /// pass that follows tightens `|μ| ≤ η` to `|μ| ≤ 1/2`).
 const FP_ETA: f64 = 0.51;
+/// Smallest average size of the exact Gram–Schmidt data, in bits per row, for
+/// which [`Gso::lll`] delegates: `log₂ d_n / n`, where `d_n = det(B·Bᵀ)` is the
+/// largest integer the exact algorithm carries.
+///
+/// Those integers are what the floating-point route avoids, so it only pays
+/// when they are large. Measured on knapsack lattices, whose volume — and
+/// therefore whose `d_i` — stays small (5–6 bits a row at ranks 25–41): the
+/// exact algorithm is the faster one there, by up to 2× at `β ≥ 30`. The exact
+/// data of a Goldstein–Mayer basis is 20 bits a row at rank 50 and 40 at rank
+/// 70, where the floating-point route wins 1.3–5×.
+const FP_GSO_BITS_PER_ROW: u64 = 10;
 /// Rank from which [`shortest_vector`] BKZ-preprocesses before enumerating.
 const SVP_PREPROCESS_RANK: usize = 30;
 /// Block size of that preprocessing.
@@ -290,17 +314,22 @@ pub(super) struct Gso {
 impl Gso {
     /// `None` for an empty or linearly dependent basis.
     pub(super) fn new(b: Vec<Vec<Int>>) -> Option<Gso> {
-        let fp = b.len() >= FP_LLL_RANK;
-        Gso::new_with(b, fp)
+        Gso::new_with(b, None)
     }
 
-    /// [`Gso::new`], choosing explicitly whether [`Gso::lll`] delegates to the
-    /// floating-point L² (which needs the exact Gram matrix).
-    fn new_with(b: Vec<Vec<Int>>, fp: bool) -> Option<Gso> {
+    /// [`Gso::new`] with [`Gso::lll`]'s delegation to the floating-point L²
+    /// (which needs the exact Gram matrix) forced on or off; `None` decides by
+    /// rank and by the size of the exact data, the two things that make the
+    /// exact algorithm expensive.
+    fn new_with(b: Vec<Vec<Int>>, fp: Option<bool>) -> Option<Gso> {
         if b.is_empty() {
             return None;
         }
+        let n = b.len();
         let (d, lam) = integral_gram_schmidt(&b)?;
+        let fp = fp.unwrap_or_else(|| {
+            n >= FP_LLL_RANK && u64::from(d[n].bit_len()) >= FP_GSO_BITS_PER_ROW * n as u64
+        });
         let gram = if fp {
             super::fplll::gram_lower(&b)
         } else {
@@ -1449,6 +1478,44 @@ mod tests {
         }
     }
 
+    /// Which inner LLL [`Gso::new`] picks: the floating-point one for a
+    /// Goldstein–Mayer basis, whose Gram determinants are hundreds of bits a
+    /// row, and the exact one for a knapsack lattice of the same rank, whose
+    /// volume — and so whose exact data — stays small (the measured crossover;
+    /// see [`FP_GSO_BITS_PER_ROW`]).
+    #[test]
+    fn inner_lll_choice_follows_the_data_size() {
+        let mut rng = Rng(0x5eed_000a);
+        let ks = knapsack(&mut rng, 30, 36);
+        let n = ks.len();
+        let g = Gso::new(ks).unwrap();
+        assert!(
+            u64::from(g.d[n].bit_len()) < FP_GSO_BITS_PER_ROW * n as u64,
+            "knapsack volume unexpectedly large"
+        );
+        assert!(g.gram.is_empty(), "knapsack should stay on the exact LLL");
+
+        let big = Int::ONE.mul_2k(300);
+        let gm: Vec<Vec<Int>> = (0..30)
+            .map(|i| {
+                let mut row = vec![Int::ZERO; 30];
+                if i == 0 {
+                    row[0] = big.clone();
+                } else {
+                    row[0] = Int::from_u64(rng.next()).mul_2k(200).add(&Int::ONE);
+                    row[i] = Int::ONE;
+                }
+                row
+            })
+            .collect();
+        let g = Gso::new(gm).unwrap();
+        assert!(!g.gram.is_empty(), "q-ary basis should use the fp LLL");
+        // Below the rank threshold the exact algorithm is kept whatever the
+        // size of the data.
+        let small = vec![vec![big.clone(), Int::ZERO], vec![Int::ONE, big.clone()]];
+        assert!(Gso::new(small).unwrap().gram.is_empty());
+    }
+
     /// The floating-point inner LLL only engages from [`FP_LLL_RANK`], past
     /// the ranks where exact cross-checks are affordable, so force it here
     /// instead: it must keep the contract — same lattice, exactly LLL-reduced,
@@ -1488,7 +1555,7 @@ mod tests {
             assert_bkz_reduced(&red, n, &Rational::ONE);
             // The Gram matrix the floating-point path keeps stays exact, and
             // the exact data re-derived from it supports the exact search.
-            let mut g = Gso::new_with(b.clone(), true).unwrap();
+            let mut g = Gso::new_with(b.clone(), Some(true)).unwrap();
             g.lll(
                 0,
                 n,
@@ -1556,13 +1623,19 @@ mod tests {
     /// The exact and the floating-point inner LLL on the *same* instance, back
     /// to back in one process, so that a loaded machine moves both timings
     /// together and the ratio stays meaningful (`fp = false` reproduces the
-    /// all-exact algorithm). Run with
+    /// all-exact algorithm).
+    ///
+    /// Timed over a *fixed* number of tours, not to convergence: how many tours
+    /// BKZ needs is a chaotic function of the basis it starts from, so two
+    /// reduced bases that are equally good by every guarantee can still differ
+    /// several-fold in time to converge, which drowns out the cost of the inner
+    /// LLL. Run with
     /// `cargo test --release --lib -- --ignored --nocapture bench_fp_inner_lll`.
     #[test]
     #[ignore = "heavy; run in release with --ignored --nocapture"]
     fn bench_fp_inner_lll() {
-        let run = |tag: &str, b: &[Vec<Int>], beta: usize| {
-            let params = BkzParams::new(beta);
+        let run = |tag: &str, b: &[Vec<Int>], beta: usize, tours: usize| {
+            let params = BkzParams::new(beta).with_max_tours(tours);
             let mut out = [(0.0, Int::ZERO), (0.0, Int::ZERO)];
             for (i, fp) in [false, true].into_iter().enumerate() {
                 let t = std::time::Instant::now();
@@ -1570,7 +1643,8 @@ mod tests {
                 out[i] = (t.elapsed().as_secs_f64(), sq_norm(&red[0]));
             }
             std::eprintln!(
-                "{tag} n={} BKZ-{beta:<2} exact={:8.3}s fp={:8.3}s {:5.2}x  ‖b1‖² {} -> {}",
+                "{tag} n={} BKZ-{beta:<2} {tours} tour(s): exact={:8.3}s fp={:8.3}s {:5.2}x  \
+                 ‖b1‖² {} -> {}",
                 b.len(),
                 out[0].0,
                 out[1].0,
@@ -1583,14 +1657,18 @@ mod tests {
             let mut rng = Rng(0x9e37_79b9 + n as u64);
             let b = goldstein_mayer(&mut rng, n, 10 * n as u32);
             for &beta in &[10usize, 20, 30, 40] {
-                run("GM", &b, beta);
+                for &tours in &[1usize, 4] {
+                    run("GM", &b, beta, tours);
+                }
             }
         }
         for &(n, bits) in &[(24usize, 32u32), (30, 36), (36, 42), (40, 48)] {
             let mut rng = Rng(0x7117 + n as u64);
             let b = knapsack(&mut rng, n, bits);
             for &beta in &[10usize, 20, 30, 40] {
-                run("KS", &b, beta);
+                for &tours in &[1usize, 4] {
+                    run("KS", &b, beta, tours);
+                }
             }
         }
     }

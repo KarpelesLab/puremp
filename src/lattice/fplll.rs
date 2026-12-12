@@ -393,7 +393,7 @@ pub(super) fn lll_range_fp(
             }
         }
     }
-    let _ = ok;
+    let _ = ok; // no tier left: the caller's exact pass takes it from here
     *b = core::mem::take(&mut st.b);
     *g = core::mem::take(&mut st.g);
     (st.lowest != usize::MAX).then_some((st.lowest, st.highest))

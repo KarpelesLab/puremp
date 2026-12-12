@@ -126,11 +126,16 @@ The exact-algebra layers stack on top of these:
 
 - `Poly::factor` factors a rational polynomial into irreducible factors over ℚ
   (Berlekamp–Zassenhaus with **van Hoeij** recombination on the floating-point
-  LLL, fed gradually: power sums are added a few columns at a time at low
-  p-adic precision, provably factor-free lattice directions are pruned after
-  each round, and the Hensel lift rises only on demand — so highly split inputs
-  like `x¹²⁰ − 1` (39 modular factors) stay polynomial-time instead of falling
-  back to trial recombination).
+  LLL, fed gradually: each round adds whichever columns carry the most
+  information per lifted p-adic digit — **power sums** of the modular factors'
+  roots, or **CLDs**, coefficients of the logarithmic derivative `f·g'/g`
+  bounded from both ends of `f` — provably factor-free lattice directions are
+  pruned after each round, and the Hensel lift rises only on demand. So highly
+  split inputs like `x¹²⁰ − 1` (39 modular factors) stay polynomial-time
+  instead of falling back to trial recombination, and products with large
+  random coefficients, where power sums would relift far past the Mignotte
+  bound, are 7–8× faster (two degree-20 factors with 256-bit coefficients:
+  27 ms, from 212 ms).
 - `Algebraic` is a real root of a rational polynomial, with exact `+ − × ÷`,
   comparison, and `sqrt` — and `Algebraic::from_float` recovers one *exactly* from
   a floating-point approximation.
@@ -205,10 +210,11 @@ available drafts) is the umbrella reference for much of this list.
   which caps its winning range; a higher-precision Babai over more primes would
   widen it. Johansson, arXiv:2207.02501.
 
-- **van Hoeij CLD bounds** — recombination separates factors with power sums,
-  which is enough for everything benchmarked; the coefficients of the
-  logarithmic derivative give tighter bounds for inputs with large
-  coefficients. Hart–van Hoeij–Novocin, ISSAC 2011.
+- **Stage the Hensel lift by factor degree** — the lift goes to the global
+  Mignotte bound `2^{n+1}‖f‖₁`, which now dominates the large factorizations
+  (127 ms of `x²⁴⁰ − 1`'s 334 ms), while the lattice phase and per-group
+  reconstruction need only the per-factor-degree bound — ~70 bits rather than
+  245 there. The trial-recombination fallback needs the same staging.
 - **BKZ on floating-point LLL** — `bkz_reduce` (and `sieve_bkz`) keep exact
   integer Gram–Schmidt data and run the exact LLL inside each tour, which dominates its time at
   dimension 50+; carrying floating-point Gram–Schmidt with the interval

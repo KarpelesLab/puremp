@@ -82,6 +82,20 @@ pub(crate) fn dot2(a: &[f64], b: &[f64], c: &[f64]) -> (f64, f64) {
     }
 }
 
+/// `out[c] ← Σᵢ a[i]·mat[i·C + c]` for `C = out.len()`: the dot products of
+/// `a` with `C` vectors at once, whose coordinates must be *interleaved* in
+/// `mat` (coordinate-major, `C` consecutive entries per coordinate).
+///
+/// One pass over `a` serves every `c`, so the kernel reads `a` — the long
+/// operand, e.g. a whole sieve database streamed vector by vector — `C` times
+/// less often than `C` separate [`dot`] calls, and does `C` fused
+/// multiply-adds per element loaded instead of one. That is what makes a
+/// bucketing pass compute-bound rather than bandwidth-bound.
+#[inline]
+pub(crate) fn dot_many(a: &[f64], mat: &[f64], out: &mut [f64]) {
+    scalar::dot_many(a, mat, out)
+}
+
 /// `y ← y + α·x` (use `-μ` for the size-reduction update `y ← y − μ·x`).
 #[inline]
 pub(crate) fn axpy(y: &mut [f64], alpha: f64, x: &[f64]) {
@@ -128,6 +142,34 @@ mod scalar {
             }
         }
         s[0]
+    }
+
+    /// Interleaved multi-dot. The `C = ACC` case is spelled out so that the
+    /// inner loop has a constant trip count and LLVM turns it into one
+    /// broadcast plus a fused multiply-add per vector accumulator; the general
+    /// case is the same loop with a runtime width.
+    #[inline]
+    pub(super) fn dot_many(a: &[f64], mat: &[f64], out: &mut [f64]) {
+        let c = out.len();
+        assert_eq!(mat.len(), a.len() * c, "dot_many: shape mismatch");
+        if c == ACC {
+            let mut s = [0.0f64; ACC];
+            for (i, &v) in a.iter().enumerate() {
+                let row = &mat[i * ACC..i * ACC + ACC];
+                for j in 0..ACC {
+                    s[j] += v * row[j];
+                }
+            }
+            out.copy_from_slice(&s);
+            return;
+        }
+        out.fill(0.0);
+        for (i, &v) in a.iter().enumerate() {
+            let row = &mat[i * c..(i + 1) * c];
+            for (o, &w) in out.iter_mut().zip(row) {
+                *o += v * w;
+            }
+        }
     }
 
     #[inline]

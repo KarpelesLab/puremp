@@ -52,7 +52,12 @@
 //!   bucket are tried, which drops a pass from `O(N²d)` to about
 //!   `O(N^{3/2}d)`), and inside a bucket by a 128-bit SimHash of the
 //!   coordinates, which rejects nearly-orthogonal pairs for two `popcount`s
-//!   instead of a `d`-term inner product.
+//!   instead of a `d`-term inner product. The buckets are filled eight centers
+//!   at a time, so that the scan — which reads the whole database and is what
+//!   a large pass mostly costs — does eight fused multiply-adds per
+//!   coordinate loaded instead of one, and with
+//!   [`SieveParams::with_threads`] several groups of eight are scanned at
+//!   once.
 //! * **saturation** — the sieve stops when the database holds the
 //!   heuristically expected number of vectors below `4/3·gh²` (`gh` = the
 //!   Gaussian heuristic of the context), or after `max_loops` passes.
@@ -62,7 +67,11 @@
 //!   `d`-dimensional lattice ("dimensions for free").
 //! * **insert** — a lifted candidate shorter than `δ·‖b*_κ‖²` (checked
 //!   exactly) is inserted at position `κ` by the unimodular extended-GCD
-//!   transform used by [`bkz_reduce`](super::bkz_reduce).
+//!   transform used by [`bkz_reduce`](super::bkz_reduce). The database
+//!   survives it: the stored coefficients are rewritten over the new rows
+//!   (exactly, in `Int`) so that every vector stays the very vector it was,
+//!   instead of being reinterpreted in the new basis, so the reduction work of
+//!   every dimension sieved so far is kept.
 //!
 //! The **pump** chains these: from an empty context at `r` it extends left
 //! one position at a time, sieving at each step — progressive sieving, where
@@ -71,7 +80,8 @@
 //! `κ` on the way. It can then walk back *down* — shrink left, re-sieve,
 //! insert the database's shortest vector at the new `l` — which leaves the
 //! whole block near-HKZ-reduced rather than only improving `b_κ`; that phase
-//! is off by default because it does not pay here (see
+//! is off by default because it does not pay here, even now that the database
+//! is carried through its insertions (see
 //! [`SieveParams::with_pump_down`]). [`sieve_bkz_with`] runs pumps at
 //! positions `κ = 0, jump, 2·jump, …`.
 //!
@@ -162,6 +172,17 @@ pub struct SieveParams {
     pub start_dim: usize,
     /// Seed of the internal sampler (the sieve is deterministic given it).
     pub seed: u64,
+    /// Worker threads the kernel may use (default `1`).
+    ///
+    /// Only the two kernel loops that dominate a large sieve are threaded —
+    /// the bucketed reduction pass and the coordinate refresh — and only once
+    /// the database is large enough for it to pay
+    /// (`THREAD_MIN_DB` vectors); everything else stays sequential. Requires
+    /// the `std` feature: without it the field is ignored and the kernel is
+    /// single-threaded.
+    ///
+    /// See [`SieveParams::with_threads`] for what this does to determinism.
+    pub threads: usize,
 }
 
 impl SieveParams {
@@ -180,6 +201,7 @@ impl SieveParams {
             pump_down: false,
             start_dim: 2,
             seed: 0x5eed_51e7_e000_0001,
+            threads: 1,
         }
     }
 
@@ -250,6 +272,29 @@ impl SieveParams {
     /// Sets the sampler seed.
     pub fn with_seed(mut self, seed: u64) -> SieveParams {
         self.seed = seed;
+        self
+    }
+
+    /// Sets the number of worker threads (at least `1`; `1` disables
+    /// threading). The default is `1`, not the available parallelism: a
+    /// library should not take over the machine, and a single thread is what
+    /// makes the kernel's own arithmetic reproducible bit for bit.
+    ///
+    /// **Determinism.** The result is deterministic given the seed *and*
+    /// whether threading is on: a threaded pass searches the database
+    /// read-only and then applies the reductions it found sequentially, in a
+    /// fixed bucket order, so the outcome does not depend on how the work was
+    /// split or on thread scheduling — every `threads ≥ 2` gives the same
+    /// answer as every other. It need not be the `threads == 1` answer,
+    /// because a sequential pass instead reduces in place and so chains
+    /// reductions within one pass. Both are exact lattice vectors either way:
+    /// everything the kernel returns is re-derived from integer coefficients
+    /// and compared in [`Int`] arithmetic.
+    ///
+    /// Without the `std` feature this is ignored (there are no threads to
+    /// spawn) and the kernel behaves as if it were `1`.
+    pub fn with_threads(mut self, threads: usize) -> SieveParams {
+        self.threads = threads.max(1);
         self
     }
 }
@@ -619,6 +664,28 @@ fn enumerate_below(g: &Gso, radius2: &Int, seed: Vec<Int>) -> Vec<Int> {
 const BUCKET_MIN_DB: usize = 2048;
 /// Sieving dimension below which neither pre-filter is worth it.
 const FILTER_MIN_DIM: usize = 20;
+/// Centers whose buckets one pass over the database fills at once (see
+/// [`Sieve::bucket_group`]). Eight is [`simd_kernels::dot_many`]'s widest
+/// fused case and already brings the scan's `C` fused multiply-adds per loaded
+/// coordinate well past the point where it is bandwidth-bound.
+const BUCKET_CENTERS: usize = 8;
+/// Error budget of a vector's coordinates, in halvings of the `f64`
+/// significand: once the reductions it has taken have cost it this much
+/// relative accuracy (`2^20·ε ≈ 2·10⁻¹⁰`), they are recomputed from its exact
+/// coefficients. A wrong norm would derail the pair test of every later pass,
+/// and a wrong lift would cost the pump its candidate.
+///
+/// A reduction `b ← b ∓ a` charges `b` one rounding plus
+/// `log₂(‖b‖²/‖b ∓ a‖²)` — the cancellation amplifies whatever relative error
+/// `b` had — and inherits `a`'s budget, because `a`'s absolute error enters
+/// `b` and is amplified by the same cancellation. Leaving that inheritance out
+/// (an earlier version did) under-charges chains of reductions by orders of
+/// magnitude.
+const REFRESH_AFTER: u8 = 20;
+/// Database size from which [`SieveParams::threads`] workers are used: below
+/// it a pass is shorter than the thread spawns would cost.
+#[cfg(feature = "std")]
+const THREAD_MIN_DB: usize = 8192;
 /// SimHash: 64-bit words per sketch, taps per bit, and the `popcount`
 /// acceptance threshold (a pair is tried when the Hamming distance of the two
 /// sketches is at most `XPC` or at least `bits − XPC`; the reduction
@@ -650,6 +717,9 @@ struct Sieve<'a> {
     y: Vec<f64>,
     /// `‖π_l(v)‖²` per vector.
     nrm: Vec<f64>,
+    /// Reductions each vector's coordinates have taken since they were last
+    /// recomputed from its coefficients (see [`Sieve::refresh_one`]).
+    aged: Vec<u8>,
     /// SimHash sketches, [`SK_WORDS`] per vector (only kept while filtering).
     sk: Vec<u64>,
     /// Sketch taps: `SK_TAPS` slot indices per bit, alternately added and
@@ -657,12 +727,10 @@ struct Sieve<'a> {
     taps: Vec<u32>,
     params: &'a SieveParams,
     rng: Rng,
-    /// Scratch: a copy of one vector's coefficients and coordinates, a second
-    /// coordinate buffer (for the two-center bucket pass) and one new
-    /// coefficient vector.
+    /// Scratch: a copy of one vector's coefficients and coordinates, and one
+    /// new coefficient vector.
     sx: Vec<i32>,
     sy: Vec<f64>,
-    sy2: Vec<f64>,
     nx: Vec<i32>,
 }
 
@@ -690,13 +758,13 @@ impl<'a> Sieve<'a> {
             x: Vec::new(),
             y: Vec::new(),
             nrm: Vec::new(),
+            aged: Vec::new(),
             sk: Vec::new(),
             taps: Vec::new(),
             params,
             rng: Rng::new(seed),
             sx: vec![0; stride],
             sy: vec![0.0; stride],
-            sy2: vec![0.0; stride],
             nx: vec![0; stride],
         }
     }
@@ -776,15 +844,18 @@ impl<'a> Sieve<'a> {
         let mut nx = Vec::with_capacity(want * st);
         let mut ny = Vec::with_capacity(want * st);
         let mut nn = Vec::with_capacity(want);
+        let mut na = Vec::with_capacity(want);
         for &ki in &order {
             let s = ki as usize * st;
             nx.extend_from_slice(&self.x[s..s + st]);
             ny.extend_from_slice(&self.y[s..s + st]);
             nn.push(self.nrm[ki as usize]);
+            na.push(self.aged[ki as usize]);
         }
         self.x = nx;
         self.y = ny;
         self.nrm = nn;
+        self.aged = na;
         self.sk.truncate(want * SK_WORDS);
         self.taps.clear(); // the sketches no longer match their vectors
     }
@@ -926,22 +997,55 @@ impl<'a> Sieve<'a> {
     /// coefficients. The coordinates are updated in place by the reduction
     /// passes, so they slowly drift (each reduction is a near-cancellation);
     /// `x` is the source of truth, and this restores agreement. Costs
-    /// `O(N·d²)`, well under the cost of a pass.
+    /// `O(N·d²)`, i.e. as much as a whole bucketing pass, so it runs once per
+    /// sieving dimension and otherwise only per vector, on
+    /// [`REFRESH_AFTER`] reductions.
     fn refresh(&mut self) {
-        for kk in 0..self.len() {
-            let s = kk * self.stride;
-            for i in self.lo..self.stride {
-                let mut c = 0.0;
-                for j in i + 1..self.stride {
-                    let xj = self.x[s + j];
-                    if xj != 0 {
-                        c += f64::from(xj) * self.mu[j][i];
-                    }
+        self.aged.fill(0);
+        #[cfg(feature = "std")]
+        let threads = self.params.threads;
+        let Sieve {
+            mu,
+            rn,
+            stride,
+            lo,
+            x,
+            y,
+            nrm,
+            ..
+        } = self;
+        let (st, lo) = (*stride, *lo);
+        #[cfg(feature = "std")]
+        if threads > 1 && nrm.len() >= THREAD_MIN_DB {
+            let chunk = nrm.len().div_ceil(threads).max(1);
+            std::thread::scope(|sc| {
+                let xc = x.chunks(chunk * st);
+                let yc = y.chunks_mut(chunk * st);
+                let nc = nrm.chunks_mut(chunk);
+                for ((xs, ys), ns) in xc.zip(yc).zip(nc) {
+                    let (mu, rn) = (&*mu, &*rn);
+                    sc.spawn(move || refresh_chunk(xs, ys, ns, mu, rn, lo, st));
                 }
-                self.y[s + i] = (f64::from(self.x[s + i]) + c) * self.rn[i];
-            }
-            self.nrm[kk] = k::norm2(&self.y[s + self.lo..s + self.stride]);
+            });
+            return;
         }
+        refresh_chunk(x, y, nrm, mu, rn, lo, st);
+    }
+
+    /// [`Sieve::refresh`] for the single vector `kk`.
+    fn refresh_one(&mut self, kk: usize) {
+        let (st, lo) = (self.stride, self.lo);
+        let s = kk * st;
+        refresh_chunk(
+            &self.x[s..s + st],
+            &mut self.y[s..s + st],
+            &mut self.nrm[kk..kk + 1],
+            &self.mu,
+            &self.rn,
+            lo,
+            st,
+        );
+        self.aged[kk] = 0;
     }
 
     /// Target database size in the current dimension.
@@ -966,8 +1070,10 @@ impl<'a> Sieve<'a> {
             self.x.extend(core::iter::repeat_n(0, self.stride));
             self.y.extend(core::iter::repeat_n(0.0, self.stride));
             self.nrm.push(0.0);
+            self.aged.push(0);
             self.sk.extend(core::iter::repeat_n(0u64, SK_WORDS));
         }
+        self.aged[kk] = 0;
         let s = kk * self.stride;
         self.x[s..s + self.stride].fill(0);
         self.y[s..s + self.stride].fill(0.0);
@@ -1020,8 +1126,8 @@ impl<'a> Sieve<'a> {
         } else {
             usize::MAX
         };
+        self.refresh();
         for _ in 0..self.params.max_loops {
-            self.refresh();
             // At least one pass, and the stall test before the saturation
             // test: in low dimension the expected number of lattice points
             // below `4/3·gh²` is a handful, which a *random* database already
@@ -1072,39 +1178,80 @@ impl<'a> Sieve<'a> {
         let bt = bucket_size(m);
         let phi = bt as f64 / m as f64;
         let alpha2 = (1.0 - fexp(2.0 * fln(phi) / d as f64)).clamp(0.0, 0.9);
-        let rounds = (m / bt).max(1);
+        // About `m/bt` buckets cover the database, so each vector lands in a
+        // couple of them per pass. They are filled [`BUCKET_CENTERS`] at a
+        // time, which is what keeps the scan compute-bound: the database is
+        // read once per *group* of centers, not once per center.
+        let buckets = (m / bt).max(1) * 2;
+        let groups = buckets.div_ceil(BUCKET_CENTERS);
+        let mut centers: Vec<u32> = Vec::with_capacity(groups * BUCKET_CENTERS);
+        for _ in 0..groups {
+            let from = centers.len();
+            while centers.len() < from + BUCKET_CENTERS {
+                // Distinct within a group: a repeat would sieve one bucket
+                // twice and leave another unopened.
+                let c = order[self.rng.below(m as u64) as usize];
+                if !centers[from..].contains(&c) {
+                    centers.push(c);
+                }
+            }
+        }
+        #[cfg(feature = "std")]
+        if self.params.threads > 1 && m >= THREAD_MIN_DB {
+            let props = self.propose(&order, &centers, alpha2);
+            return self.apply(&props, true);
+        }
         let mut total = 0usize;
-        let mut g1: Vec<u32> = Vec::with_capacity(2 * bt);
-        let mut g2: Vec<u32> = Vec::with_capacity(2 * bt);
-        for _ in 0..rounds {
-            let c1 = order[self.rng.below(m as u64) as usize] as usize;
-            let c2 = order[self.rng.below(m as u64) as usize] as usize;
-            if c1 == c2 {
-                continue;
+        let mut gs: Vec<Vec<u32>> = vec![Vec::with_capacity(2 * bt); BUCKET_CENTERS];
+        let mut cmat = vec![0.0f64; BUCKET_CENTERS * d];
+        for cs in centers.chunks(BUCKET_CENTERS) {
+            self.bucket_group(&order, cs, alpha2, &mut cmat, &mut gs);
+            for g in 0..BUCKET_CENTERS {
+                total += self.reduce_group(&gs[g], true);
             }
-            let st = self.stride;
-            self.sy[self.lo..].copy_from_slice(&self.y[c1 * st + self.lo..(c1 + 1) * st]);
-            self.sy2[self.lo..].copy_from_slice(&self.y[c2 * st + self.lo..(c2 + 1) * st]);
-            let (n1, n2) = (self.nrm[c1], self.nrm[c2]);
-            g1.clear();
-            g2.clear();
-            for &ki in &order {
-                let kk = ki as usize;
-                let (d1, d2) = k::dot2(self.ys(kk), &self.sy[self.lo..], &self.sy2[self.lo..]);
-                let nk = self.nrm[kk];
-                // A center passes its own test, so each bucket contains it and
-                // stays sorted by norm (which `reduce_group` relies on).
-                if d1 * d1 >= alpha2 * n1 * nk {
-                    g1.push(ki);
-                }
-                if d2 * d2 >= alpha2 * n2 * nk {
-                    g2.push(ki);
-                }
-            }
-            total += self.reduce_group(&g1, true);
-            total += self.reduce_group(&g2, true);
         }
         total
+    }
+
+    /// Fills the [`BUCKET_CENTERS`] buckets of the centers `cs` in one pass
+    /// over the database: `gs[c]` collects the indices, in `order` (so by
+    /// increasing norm), whose coordinate vector lies in the spherical cap
+    /// `|⟨v, cs[c]⟩|² ≥ α²·‖v‖²·‖cs[c]‖²`. `cmat` is scratch of
+    /// `BUCKET_CENTERS·dim()` entries.
+    ///
+    /// Purely a read of the database, so the buckets of several groups can be
+    /// built at once.
+    fn bucket_group(
+        &self,
+        order: &[u32],
+        cs: &[u32],
+        alpha2: f64,
+        cmat: &mut [f64],
+        gs: &mut [Vec<u32>],
+    ) {
+        let d = self.dim();
+        let mut cn = [0.0f64; BUCKET_CENTERS];
+        for (c, &ci) in cs.iter().enumerate() {
+            let y = self.ys(ci as usize);
+            for i in 0..d {
+                cmat[i * BUCKET_CENTERS + c] = y[i];
+            }
+            cn[c] = alpha2 * self.nrm[ci as usize];
+            gs[c].clear();
+        }
+        let mut dots = [0.0f64; BUCKET_CENTERS];
+        for &ki in order {
+            let kk = ki as usize;
+            k::dot_many(self.ys(kk), cmat, &mut dots);
+            let nk = self.nrm[kk];
+            for c in 0..BUCKET_CENTERS {
+                // A center passes its own test, so each bucket contains it and
+                // stays sorted by norm (which `reduce_group` relies on).
+                if dots[c] * dots[c] >= cn[c] * nk {
+                    gs[c].push(ki);
+                }
+            }
+        }
     }
 
     /// Pairwise Gauss reduction inside a group of database indices, which must
@@ -1129,9 +1276,108 @@ impl<'a> Sieve<'a> {
                         continue;
                     }
                 }
-                if self.fold(an, b, filter) {
+                if self.fold(an, self.aged[a], b, filter) {
                     reductions += 1;
                 }
+            }
+        }
+        reductions
+    }
+
+    /// The reductions a group (sorted by increasing norm) offers, found
+    /// read-only: for every vector of the group, the one partner that would
+    /// shorten it most, as a `(reduced, partner)` index pair appended to
+    /// `out`. The caller applies them with [`Sieve::apply`].
+    ///
+    /// This is [`Sieve::reduce_group`] turned inside out — the reduced vector
+    /// in the outer loop — so that it never writes to the database and several
+    /// groups can be searched at once. It does mean a vector is reduced at
+    /// most once per group instead of once per partner.
+    #[cfg(feature = "std")]
+    fn propose_group(&self, group: &[u32], out: &mut Vec<(u32, u32)>) {
+        for (bi, &bki) in group.iter().enumerate() {
+            let b = bki as usize;
+            let bn = self.nrm[b];
+            let ys = self.ys(b);
+            let bsk = &self.sk[b * SK_WORDS..(b + 1) * SK_WORDS];
+            // Beat `b`'s own norm, by the same margin `fold` insists on.
+            let mut best = (bn * (1.0 - 1e-9), u32::MAX);
+            for &aki in &group[..bi] {
+                let a = aki as usize;
+                let an = self.nrm[a]; // ≤ bn: the group is sorted
+                let h = k::xor_popcount(bsk, &self.sk[a * SK_WORDS..(a + 1) * SK_WORDS]);
+                if h > XPC && h < SK_BITS as u32 - XPC {
+                    continue;
+                }
+                let adot = 2.0 * k::dot(ys, self.ys(a)).abs();
+                if adot <= an {
+                    continue;
+                }
+                let new_norm = bn + an - adot;
+                if new_norm < best.0 {
+                    best = (new_norm, aki);
+                }
+            }
+            if best.1 != u32::MAX {
+                out.push((bki, best.1));
+            }
+        }
+    }
+
+    /// Searches the database for reductions in parallel over the bucket
+    /// rounds, returning them in round order (so independently of how the
+    /// rounds were split between the workers).
+    #[cfg(feature = "std")]
+    fn propose(&self, order: &[u32], centers: &[u32], alpha2: f64) -> Vec<(u32, u32)> {
+        let groups = centers.len() / BUCKET_CENTERS;
+        let threads = self.params.threads.min(groups).max(1);
+        let chunk = groups.div_ceil(threads).max(1) * BUCKET_CENTERS;
+        let mut parts: Vec<Vec<(u32, u32)>> = Vec::new();
+        std::thread::scope(|sc| {
+            let handles: Vec<_> = centers
+                .chunks(chunk)
+                .map(|ch| {
+                    sc.spawn(move || {
+                        let mut out = Vec::new();
+                        let mut gs: Vec<Vec<u32>> = vec![Vec::new(); BUCKET_CENTERS];
+                        let mut cmat = vec![0.0f64; BUCKET_CENTERS * self.dim()];
+                        for cs in ch.chunks(BUCKET_CENTERS) {
+                            self.bucket_group(order, cs, alpha2, &mut cmat, &mut gs);
+                            for g in &gs {
+                                self.propose_group(g, &mut out);
+                            }
+                        }
+                        out
+                    })
+                })
+                .collect();
+            parts = handles
+                .into_iter()
+                .map(|h| h.join().expect("sieve worker panicked"))
+                .collect();
+        });
+        parts.concat()
+    }
+
+    /// Applies the reductions [`Sieve::propose_group`] found, in order,
+    /// re-deciding each one against the current state of the database (the
+    /// vectors may have moved since, and a stale pair is simply skipped).
+    /// Returns how many were applied.
+    #[cfg(feature = "std")]
+    fn apply(&mut self, props: &[(u32, u32)], filter: bool) -> usize {
+        let mut reductions = 0usize;
+        for &(bki, aki) in props {
+            let (a, b) = (aki as usize, bki as usize);
+            if a == b {
+                continue;
+            }
+            let an = self.nrm[a];
+            if self.nrm[b] < an {
+                continue;
+            }
+            self.load(a);
+            if self.fold(an, self.aged[a], b, filter) {
+                reductions += 1;
             }
         }
         reductions
@@ -1146,9 +1392,9 @@ impl<'a> Sieve<'a> {
     }
 
     /// Replaces vector `b` by `b ∓ a` — `a` being in the scratch buffers with
-    /// squared norm `a_norm` — when that shortens `b`, which is exactly when
-    /// `2|⟨a, b⟩| > ‖a‖²`. Returns whether it did.
-    fn fold(&mut self, a_norm: f64, b: usize, filter: bool) -> bool {
+    /// squared norm `a_norm` and error budget `a_aged` — when that shortens
+    /// `b`, which is exactly when `2|⟨a, b⟩| > ‖a‖²`. Returns whether it did.
+    fn fold(&mut self, a_norm: f64, a_aged: u8, b: usize, filter: bool) -> bool {
         let bn = self.nrm[b];
         let dot = k::dot(self.ys(b), &self.sy[self.lo..]);
         let adot = 2.0 * dot.abs();
@@ -1192,6 +1438,16 @@ impl<'a> Sieve<'a> {
         // near-cancellation), and a wrong norm derails the pair test of every
         // later pass.
         self.nrm[b] = k::norm2(&self.y[t + self.lo..t + self.stride]);
+        // A reduction cancels: the coordinates' relative error is multiplied
+        // by `‖b‖²/‖b ∓ a‖²` (and one more rounding is added). Charge that to
+        // the vector's error budget and recompute its coordinates from its
+        // coefficients when the budget runs out, which is what keeps the
+        // database's norms trustworthy without a full `refresh` per pass.
+        let amp = frexp(bn / self.nrm[b].max(f64::MIN_POSITIVE)).1.clamp(0, 60) as u8;
+        self.aged[b] = self.aged[b].max(a_aged).saturating_add(1 + amp);
+        if self.aged[b] >= REFRESH_AFTER {
+            self.refresh_one(b);
+        }
         if filter {
             self.resketch(b);
         }
@@ -1305,6 +1561,34 @@ fn project_coeffs(g: &Gso, base: usize, r: usize, v: &[Int]) -> Option<Vec<i64>>
         c[i - base] = q.to_i64()?;
     }
     Some(c)
+}
+
+/// Recomputes the coordinates `y` and squared norms `nrm` of the database
+/// vectors whose coefficients are `x` (`stride` entries per vector, the
+/// context being `[lo, stride)`), the kernel shared by the sequential and the
+/// threaded [`Sieve::refresh`].
+fn refresh_chunk(
+    x: &[i32],
+    y: &mut [f64],
+    nrm: &mut [f64],
+    mu: &[Vec<f64>],
+    rn: &[f64],
+    lo: usize,
+    stride: usize,
+) {
+    for ((xs, ys), n) in x.chunks(stride).zip(y.chunks_mut(stride)).zip(nrm) {
+        for i in lo..stride {
+            let mut c = 0.0;
+            for j in i + 1..stride {
+                let xj = xs[j];
+                if xj != 0 {
+                    c += f64::from(xj) * mu[j][i];
+                }
+            }
+            ys[i] = (f64::from(xs[i]) + c) * rn[i];
+        }
+        *n = k::norm2(&ys[lo..]);
+    }
 }
 
 /// Target bucket size of a BGJ1 pass: balancing the `m·rounds·d` filter cost

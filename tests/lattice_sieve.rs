@@ -372,3 +372,44 @@ fn bench_pump_down() {
         }
     }
 }
+
+/// Threaded throughput of the sieve kernel: sieve SVP at growing rank with 1,
+/// 2, 4 and 8 workers. Every thread count above one must return the very same
+/// vector (the threaded kernel is deterministic), which this asserts. Run with
+/// `cargo test --release --test lattice_sieve -- --ignored --nocapture bench_sieve_threads`.
+#[test]
+#[ignore = "heavy; run in release with --ignored --nocapture"]
+fn bench_sieve_threads() {
+    use std::time::Instant;
+    let mut rng = Rng(0x51e7_bb05);
+    for &(n, bits) in &[(60usize, 600u32), (70, 700), (80, 800)] {
+        let b = goldstein_mayer(&mut rng, n, bits);
+        let mut single = 0.0f64;
+        let mut threaded: Option<Vec<Int>> = None;
+        for t in [1usize, 2, 4, 8] {
+            let p = SieveParams::new(0).with_threads(t);
+            let st = Instant::now();
+            let sv = sieve_shortest_vector_with(&b, &p).unwrap();
+            let el = st.elapsed().as_secs_f64();
+            assert_in_lattice(&b, &sv);
+            if t == 1 {
+                single = el;
+                println!("GM n={n} threads=1: |v|^2={} ({el:.3}s)", sq(&sv));
+            } else {
+                println!(
+                    "GM n={n} threads={t}: |v|^2={} ({el:.3}s, {:.2}x)",
+                    sq(&sv),
+                    single / el
+                );
+            }
+            if t > 1 {
+                // Every thread count above one buckets and reduces in the same
+                // order, so the answers must agree exactly.
+                match &threaded {
+                    None => threaded = Some(sv),
+                    Some(w) => assert_eq!(&sv, w, "n={n} threads={t} is not deterministic"),
+                }
+            }
+        }
+    }
+}

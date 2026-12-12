@@ -99,7 +99,7 @@ int main(void) {
 | `complex` | ✔ | `Complex<T>` — generic complex / Gaussian integers |
 | `poly` | ✔ | `Poly<T>` — generic univariate polynomials |
 | `matrix` | ✔ | `Matrix<T>` — dense matrices with exact linear algebra |
-| `lattice` | ✔ | `lll_reduce` — exact LLL lattice basis reduction (implies `rational`) |
+| `lattice` | ✔ | `lll_reduce` — exact LLL lattice basis reduction; `bkz_reduce` (Schnorr–Euchner BKZ); exact SVP/CVP by enumeration (`shortest_vector`, `closest_vector`) (implies `rational`) |
 | `interval` | ✔ | `Interval` — outward-rounded interval arithmetic (implies `float`) |
 | `ball` | ✔ | `Ball` — midpoint–radius (mid-rad) rigorous arithmetic, Arb-style (implies `interval`) |
 | `algebraic` | ✔ | `Quadratic` (ℚ(√d)) and general real `Algebraic` numbers |
@@ -128,7 +128,9 @@ The exact-algebra layers stack on top of these:
 - `Algebraic` is a real root of a rational polynomial, with exact `+ − × ÷`,
   comparison, and `sqrt` — and `Algebraic::from_float` recovers one *exactly* from
   a floating-point approximation.
-- `lattice::lll_reduce` is an exact LLL lattice reduction; on top of it,
+- `lattice::lll_reduce` is an exact LLL lattice reduction, `bkz_reduce` a
+  block-Korkine–Zolotarev reduction, and `shortest_vector` / `closest_vector`
+  solve SVP/CVP exactly by enumeration; on top of LLL,
   `find_integer_relation` recognizes constants (e.g. is a number `a·√2 + b`?) and
   `minimal_polynomial` recovers a real algebraic number's defining polynomial.
 - `Poly<T>` and `Matrix<T>` are generic over any `Ring` — including the
@@ -186,6 +188,11 @@ available drafts) is the umbrella reference for much of this list.
   path finds the reducing prime-log combination with an f64 Babai nearest-plane,
   which caps its winning range; a higher-precision Babai over more primes would
   widen it. Johansson, arXiv:2207.02501.
+
+- **BKZ 2.0** — `bkz_reduce` enumerates each block exhaustively; extreme
+  pruning, in-block preprocessing and Gram–Schmidt-slope early abort would make
+  block sizes past ~30 practical. Chen–Nguyen, ASIACRYPT 2011; Gama–Nguyen–Regev,
+  EUROCRYPT 2010.
 
 **Candidate new capabilities** (new operations / types):
 

@@ -262,11 +262,18 @@ fn equal_degree(f: &[u64], d: usize, p: u64) -> Vec<Vec<u64>> {
     factors
 }
 
-/// `a^((p^d − 1)/2) mod f` for odd `p`, computed as `(a·a^p·…·a^{p^{d−1}})^((p−1)/2)`
-/// (since `(p^d − 1)/2 = (p−1)/2·(1 + p + … + p^{d−1})`), so `p^d` itself — which
-/// overflows a machine word once `d` is moderately large, e.g. the degree-36
-/// factors of `x²⁷⁰ − 1` modulo 7 — is never formed.
+/// `a^((p^d − 1)/2) mod f` for odd `p`. When `p^d` fits a machine word this is a
+/// single exponentiation; otherwise — e.g. the degree-36 factors of `x²⁷⁰ − 1`
+/// modulo 7 — it is computed as `(a·a^p·…·a^{p^{d−1}})^((p−1)/2)` (since
+/// `(p^d − 1)/2 = (p−1)/2·(1 + p + … + p^{d−1})`), never forming `p^d`.
 fn fp_pow_half_pd(a: &[u64], d: usize, f: &[u64], p: u64) -> Vec<u64> {
+    let mut pd = Some(1u64);
+    for _ in 0..d {
+        pd = pd.and_then(|x| x.checked_mul(p));
+    }
+    if let Some(pd) = pd {
+        return fp_powmod(a, (pd - 1) / 2, f, p);
+    }
     let mut ai = fp_rem(a, f, p); // a^{p^i}
     let mut t = ai.clone();
     for _ in 1..d {

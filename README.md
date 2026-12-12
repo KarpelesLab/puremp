@@ -99,7 +99,7 @@ int main(void) {
 | `complex` | ✔ | `Complex<T>` — generic complex / Gaussian integers |
 | `poly` | ✔ | `Poly<T>` — generic univariate polynomials |
 | `matrix` | ✔ | `Matrix<T>` — dense matrices with exact linear algebra |
-| `lattice` | ✔ | `lll_reduce` — exact LLL lattice basis reduction; `lll_reduce_fp` — floating-point L² LLL with a certified result (4–30× faster on large knapsacks, up to ~900× on random bases with big entries; also reduces linearly dependent generating sets, and `lll_reduce_fp_transform` returns the unimodular change of basis); `bkz_reduce` (Schnorr–Euchner BKZ); exact SVP/CVP by enumeration (`shortest_vector`, `closest_vector`); lattice sieving (`sieve_shortest_vector`, `certified_shortest_vector`, `sieve_bkz`) — a G6K-style sieve kernel with progressive sieving, BGJ1 bucketing, dimensions for free and pump-and-jump tours (implies `rational`) |
+| `lattice` | ✔ | `lll_reduce` — exact LLL lattice basis reduction; `lll_reduce_fp` — floating-point L² LLL with a certified result (4–30× faster on large knapsacks, up to ~900× on random bases with big entries; also reduces linearly dependent generating sets, and `lll_reduce_fp_transform` returns the unimodular change of basis); `bkz_reduce` (Schnorr–Euchner BKZ); exact SVP/CVP by enumeration (`shortest_vector`, `closest_vector`); lattice sieving (`sieve_shortest_vector`, `certified_shortest_vector`, `sieve_bkz`) — a G6K-style sieve kernel with progressive sieving, BGJ1 bucketing, dimensions for free, pump-and-jump tours and optional `std`-gated threading (`SieveParams::with_threads`) (implies `rational`) |
 | `interval` | ✔ | `Interval` — outward-rounded interval arithmetic (implies `float`) |
 | `ball` | ✔ | `Ball` — midpoint–radius (mid-rad) rigorous arithmetic, Arb-style (implies `interval`) |
 | `algebraic` | ✔ | `Quadratic` (ℚ(√d)) and general real `Algebraic` numbers |
@@ -148,12 +148,16 @@ The exact-algebra layers stack on top of these:
   `minimal_polynomial` recovers a real algebraic number's defining polynomial.
 - `lattice::sieve_shortest_vector` takes the sieving route instead of
   enumeration (a kernel following *The General Sieve Kernel*, Albrecht et al.
-  2019: progressive sieving, BGJ1 bucketing, a SimHash pre-filter, dimensions
-  for free, pumps, and pump-and-jump BKZ via `sieve_bkz`). It is heuristic —
-  always an exact lattice vector, shortest with high probability — and
-  overtakes exact enumeration around rank 45 (2.7× at rank 50, >250× at rank
-  60); `certified_shortest_vector` proves the answer by re-enumerating with the
-  sieve's norm as the radius.
+  2019: progressive sieving, BGJ1 bucketing eight centers to a database scan, a
+  SimHash pre-filter, dimensions for free, pumps, and pump-and-jump BKZ via
+  `sieve_bkz`). It is heuristic — always an exact lattice vector, shortest with
+  high probability — and overtakes exact enumeration around rank 45 (2.8× at
+  rank 50, 23× at rank 55, >250× at rank 60; rank 80 in 52 s, or 24 s with
+  `SieveParams::with_threads(8)`, which buys time only: the answer depends on
+  the seed alone). The database is carried through each insertion by an exact
+  unimodular rewrite of its coefficients, so a pump keeps the reduction work of
+  every dimension it has sieved. `certified_shortest_vector` proves the answer
+  by re-enumerating with the sieve's norm as the radius.
 - `Poly<T>` and `Matrix<T>` are generic over any `Ring` — including the
   context-carrying `ModInt` (ℤ/nℤ) and `GfElement` (GF(pᵏ)), so polynomials and
   matrices over finite fields and modular integers work, not just over `Int`/`Rational`.
@@ -219,17 +223,19 @@ available drafts) is the umbrella reference for much of this list.
   integer Gram–Schmidt data and run the exact LLL inside each tour, which dominates its time at
   dimension 50+; carrying floating-point Gram–Schmidt with the interval
   certificate (`lll_reduce_fp` on row sub-ranges) would remove that cost.
-- **Sieve throughput** — the pair reduction is a single-threaded Gauss sieve
-  with BGJ1 bucketing and a SimHash filter, which puts the crossover against
-  enumeration at rank ≈ 45. BDGL multi-level bucketing, triple sieving and a
-  `std`-gated thread pool are what move it to the ranks the paper reaches.
+- **Sieve throughput** — the reduction pass buckets BGJ1-style (eight centers
+  per database scan), pre-filters pairs with a SimHash and threads its bucket
+  search, which puts the crossover against enumeration at rank ≈ 45. BDGL
+  multi-level bucketing and triple sieving are what move it to the ranks the
+  paper reaches; after the center batching the scan is compute-bound, and the
+  read-only search is the only part BDGL has to replace.
   Becker–Ducas–Gama–Laarhoven, SODA 2016; Herold–Kirshanova–Laarhoven, PKC 2018.
-- **Sieve database across insertions** — the pump's down phase reinterprets
-  database coefficients in the new basis instead of transforming them by the
-  insertion's unimodular matrix, throwing away reduction work (so it is off by
-  default); carrying the transform would make pump-down, and pump-and-jump at
-  large β, pay for itself. Better saturation would also let dimensions for free
-  approach Ducas's bound (`f` is capped at `d/8` today).
+- **Dimensions for free** — `f` is capped at `d/8`, well under Ducas's
+  `d·ln(4/3)/ln(d/2πe)`, because lifted vectors start missing `λ1` beyond that;
+  better saturation would let the cap rise. The pump's down phase is also still
+  off by default: carrying the database through insertions (now exact) did not
+  make it pay — a reduced database keeps yielding reductions, so the stall test
+  no longer cuts the re-sieves short. Ducas, EUROCRYPT 2018.
 - **BKZ 2.0** — `bkz_reduce` enumerates each block exhaustively; extreme
   pruning, in-block preprocessing and Gram–Schmidt-slope early abort would make
   block sizes past ~30 practical. Chen–Nguyen, ASIACRYPT 2011; Gama–Nguyen–Regev,

@@ -1,0 +1,1276 @@
+//! Lattice enumeration (exact SVP / CVP) and block Korkine–Zolotarev (BKZ)
+//! reduction.
+//!
+//! * [`shortest_vector`] finds a shortest nonzero vector of a lattice by
+//!   Schnorr–Euchner enumeration over an LLL-reduced basis.
+//! * [`closest_vector`] finds a lattice vector closest to a target (Babai's
+//!   nearest plane followed by enumeration around it).
+//! * [`bkz_reduce`] / [`bkz_reduce_with`] run classic Schnorr–Euchner BKZ: for
+//!   every window `[k, k+β)` of the basis, the shortest vector of the projected
+//!   block lattice is enumerated and, if it beats `‖b*_k‖²` by the factor `δ`,
+//!   inserted at position `k`.
+//!
+//! The basis and its Gram–Schmidt data are kept **exactly**, in the integral
+//! formulation used by [`lll_reduce_delta`](super::lll_reduce_delta) (Gram
+//! determinants `d_i` and `λ_{i,j} = d_{j+1}·μ_{i,j}`). Only the enumeration
+//! tree search runs in `f64`, on values correctly rounded from that exact data
+//! and normalized so they stay in range; when they cannot be represented (an
+//! extreme Gram–Schmidt profile), the search runs in exact rationals instead.
+//! Every candidate the floating-point search produces is re-checked in exact
+//! integer arithmetic, so results are always genuine lattice vectors and every
+//! "shorter" decision is exact.
+//!
+//! An inserted block vector `v = Σ xⱼ·bⱼ` has coprime coefficients, so instead
+//! of running LLL on a linearly *dependent* generating set (MLLL), the block is
+//! transformed by a unimodular matrix with first row `x` (built from extended
+//! GCDs), which keeps the basis independent and the exact Gram–Schmidt data
+//! valid throughout.
+//!
+//! References: C. P. Schnorr, M. Euchner, *Lattice basis reduction: Improved
+//! practical algorithms and solving subset sum problems*, Math. Programming 66
+//! (1994); N. Gama, P. Q. Nguyen, O. Regev, *Lattice Enumeration Using Extreme
+//! Pruning*, EUROCRYPT 2010 (§2 for the enumeration recurrence); H. Cohen,
+//! *A Course in Computational Algebraic Number Theory*, §2.6.
+
+use alloc::vec;
+use alloc::vec::Vec;
+use core::cmp::Ordering;
+
+use super::{int_size_reduce, int_swap, integral_gram_schmidt};
+use crate::int::Int;
+use crate::rational::Rational;
+
+// ---------------------------------------------------------------------------
+// Public API
+// ---------------------------------------------------------------------------
+
+/// Parameters for [`bkz_reduce_with`].
+///
+/// Build with [`BkzParams::new`] and adjust with the `with_*` methods.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct BkzParams {
+    /// Block size `β` (≥ 2 to do anything beyond LLL; clamped to the rank).
+    pub block_size: usize,
+    /// Reduction parameter `δ ∈ (1/4, 1]` (default `99/100`): a block vector
+    /// is inserted when its projected squared length is below `δ·‖b*_k‖²`.
+    /// The inner LLL uses `min(δ, 99/100)`.
+    pub delta: Rational,
+    /// Maximum number of tours (`None`, the default, runs until a full tour
+    /// changes nothing).
+    pub max_tours: Option<usize>,
+}
+
+impl BkzParams {
+    /// BKZ with block size `block_size`, `δ = 99/100` and no tour limit.
+    pub fn new(block_size: usize) -> BkzParams {
+        BkzParams {
+            block_size,
+            delta: Rational::new(Int::from_i64(99), Int::from_i64(100)),
+            max_tours: None,
+        }
+    }
+
+    /// Sets the reduction parameter `δ ∈ (1/4, 1]`.
+    pub fn with_delta(mut self, delta: Rational) -> BkzParams {
+        self.delta = delta;
+        self
+    }
+
+    /// Caps the number of BKZ tours (early abort).
+    pub fn with_max_tours(mut self, max_tours: usize) -> BkzParams {
+        self.max_tours = Some(max_tours);
+        self
+    }
+}
+
+/// BKZ-reduces `basis` (rows = vectors) with block size `block_size` and
+/// `δ = 99/100`, running tours until one makes no change.
+///
+/// See [`bkz_reduce_with`] for the full contract.
+pub fn bkz_reduce(basis: &[Vec<Int>], block_size: usize) -> Vec<Vec<Int>> {
+    bkz_reduce_with(basis, &BkzParams::new(block_size))
+}
+
+/// BKZ-reduces `basis` (rows = vectors, all of equal dimension) with the given
+/// [`BkzParams`].
+///
+/// The result spans the same lattice and is LLL-reduced (with
+/// `δ_LLL = min(δ, 99/100)`) and size-reduced. When the run ends because a
+/// full tour made no change (always, unless `max_tours` cut it short), it is
+/// also `δ`-BKZ-reduced: for every `k`, `δ·‖b*_k‖²` is at most the squared
+/// length of the shortest nonzero vector of the block lattice
+/// `π_k(L(b_k, …, b_{min(k+β, n)−1}))`. With `β ≥ n` and `δ = 1` this is an
+/// HKZ-reduced basis, whose first vector is a shortest vector of the lattice.
+/// `β ≤ 1` performs plain LLL.
+///
+/// **Dependent input** is accepted: the rows are first turned into a basis of
+/// the lattice they generate (zero rows dropped), so the output may have fewer
+/// rows than the input. An empty or all-zero input returns an empty basis.
+///
+/// # Panics
+///
+/// If the rows do not all have the same length, or `δ ∉ (1/4, 1]`.
+pub fn bkz_reduce_with(basis: &[Vec<Int>], params: &BkzParams) -> Vec<Vec<Int>> {
+    let quarter = Rational::new(Int::ONE, Int::from_i64(4));
+    assert!(
+        params.delta > quarter && params.delta <= Rational::ONE,
+        "bkz_reduce: delta must lie in (1/4, 1]"
+    );
+    let rows = independent_basis(basis);
+    let Some(mut g) = Gso::new(rows) else {
+        return Vec::new();
+    };
+    let n = g.n();
+    let bkz = Delta::new(&params.delta);
+    let lll = bkz.capped();
+    g.lll(0, n, &lll);
+    let beta = params.block_size.min(n);
+    if beta >= 2 {
+        g.bkz_tours(beta, &bkz, &lll, params.max_tours);
+    }
+    g.lll(0, n, &lll); // final full size-reduction of the trailing rows
+    g.b
+}
+
+/// Returns a shortest nonzero vector of the lattice generated by the rows of
+/// `basis`, or `None` if that lattice is `{0}` (empty or all-zero input).
+///
+/// The basis is LLL-reduced (and, from rank 30 on, BKZ-20 preprocessed), then
+/// searched exhaustively by Schnorr–Euchner enumeration with the radius shrunk
+/// to the best vector found so far. Dependent rows are allowed.
+///
+/// **Guarantee.** The returned vector is always a nonzero lattice vector, and
+/// each improvement is decided by exact integer comparison of squared norms.
+/// The tree search itself runs in `f64` over Gram–Schmidt data rounded from
+/// exact values, with its pruning radius inflated by a relative margin of
+/// `10⁻⁶` — many orders of magnitude above the accumulated `f64` error at any
+/// rank where exhaustive enumeration is feasible — so no shorter vector is
+/// pruned. Where the Gram–Schmidt profile does not fit `f64`, the search
+/// falls back to exact rationals. Running time is exponential in the rank.
+///
+/// # Panics
+///
+/// If the rows do not all have the same length.
+pub fn shortest_vector(basis: &[Vec<Int>]) -> Option<Vec<Int>> {
+    let mut g = Gso::new(independent_basis(basis))?;
+    let n = g.n();
+    let lll = Delta::new(&Rational::new(Int::from_i64(99), Int::from_i64(100)));
+    g.lll(0, n, &lll);
+    if n >= SVP_PREPROCESS_RANK {
+        g.bkz_tours(SVP_PREPROCESS_BLOCK, &lll, &lll, Some(8));
+        g.lll(0, n, &lll);
+    }
+    Some(g.svp())
+}
+
+/// Returns a vector of the lattice generated by the rows of `basis` that is
+/// closest (in Euclidean norm) to `target`. The target may lie outside the
+/// lattice's span; only its distance matters. Ties are broken arbitrarily.
+///
+/// Babai's nearest-plane vector over an LLL-reduced basis seeds the search,
+/// then Schnorr–Euchner enumeration around the target finds the exact closest
+/// vector, with the same exact-verification guarantee as [`shortest_vector`].
+/// Dependent rows are allowed; for an empty or all-zero basis the zero vector
+/// is returned. Running time is exponential in the rank.
+///
+/// # Panics
+///
+/// If the rows and `target` do not all have the same length.
+pub fn closest_vector(basis: &[Vec<Int>], target: &[Int]) -> Vec<Int> {
+    assert!(
+        basis.iter().all(|v| v.len() == target.len()),
+        "closest_vector: basis vectors and target must share the same dimension"
+    );
+    let Some(mut g) = Gso::new(independent_basis(basis)) else {
+        return vec![Int::ZERO; target.len()];
+    };
+    let n = g.n();
+    let lll = Delta::new(&Rational::new(Int::from_i64(99), Int::from_i64(100)));
+    g.lll(0, n, &lll);
+    g.cvp(target)
+}
+
+// ---------------------------------------------------------------------------
+// Tunables
+// ---------------------------------------------------------------------------
+
+/// Rank from which [`shortest_vector`] BKZ-preprocesses before enumerating.
+const SVP_PREPROCESS_RANK: usize = 30;
+/// Block size of that preprocessing.
+const SVP_PREPROCESS_BLOCK: usize = 20;
+/// Relative safety margin on `f64` enumeration radii.
+const F64_MARGIN: f64 = 1e-6;
+/// Normalized `‖b*_i‖²` values are capped here (a smaller value only loosens
+/// pruning, so this is safe) to keep `f64` sums finite.
+const F64_NORM_CAP: f64 = 3.273390607896142e150; // 2^500
+/// Below this normalized `‖b*_i‖²` (or above [`F64_COORD_MAX`] in a
+/// coefficient), the enumeration switches to exact rationals.
+const F64_NORM_MIN: f64 = 1.4708983551653345e-271; // 2^-900
+const F64_COORD_MAX: f64 = 1_099_511_627_776.0; // 2^40
+
+/// `δ = num/den` with `den > 0`.
+struct Delta {
+    num: Int,
+    den: Int,
+}
+
+impl Delta {
+    fn new(r: &Rational) -> Delta {
+        Delta {
+            num: r.numerator().clone(),
+            den: r.denominator().clone(),
+        }
+    }
+
+    /// `min(δ, 99/100)`, the δ used for the inner LLL calls.
+    fn capped(&self) -> Delta {
+        let cap = Delta {
+            num: Int::from_i64(99),
+            den: Int::from_i64(100),
+        };
+        if self.num.mul(&cap.den) > cap.num.mul(&self.den) {
+            cap
+        } else {
+            Delta {
+                num: self.num.clone(),
+                den: self.den.clone(),
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Exact integral Gram–Schmidt state
+// ---------------------------------------------------------------------------
+
+/// A basis together with its exact integral Gram–Schmidt data
+/// (`d[0..=n]`, `lam[i][j]` for `j < i`; see the parent module).
+///
+/// The inner LLL ([`Gso::lll`]) works on a prefix of the rows and keeps the
+/// data of all rows consistent, so it can later be swapped for a faster
+/// (e.g. floating-point) LLL that re-derives this state on exit.
+struct Gso {
+    b: Vec<Vec<Int>>,
+    d: Vec<Int>,
+    lam: Vec<Vec<Int>>,
+}
+
+impl Gso {
+    /// `None` for an empty or linearly dependent basis.
+    fn new(b: Vec<Vec<Int>>) -> Option<Gso> {
+        if b.is_empty() {
+            return None;
+        }
+        let (d, lam) = integral_gram_schmidt(&b)?;
+        Some(Gso { b, d, lam })
+    }
+
+    fn n(&self) -> usize {
+        self.b.len()
+    }
+
+    /// LLL-reduces the rows `[0, end)`, assuming `[0, start)` already are.
+    /// The Gram–Schmidt data of the rows past `end` is kept up to date
+    /// (they are not size-reduced).
+    fn lll(&mut self, start: usize, end: usize, delta: &Delta) {
+        let n = self.n();
+        let mut k = start.max(1);
+        while k < end {
+            int_size_reduce(&mut self.b, &mut self.lam, &self.d, k, k - 1);
+            let lamkk = &self.lam[k][k - 1];
+            let lhs = delta
+                .den
+                .mul(&self.d[k + 1].mul(&self.d[k - 1]).add(&lamkk.mul(lamkk)));
+            let rhs = delta.num.mul(&self.d[k].mul(&self.d[k]));
+            if lhs.cmp(&rhs) != Ordering::Less {
+                for l in (0..k - 1).rev() {
+                    int_size_reduce(&mut self.b, &mut self.lam, &self.d, k, l);
+                }
+                k += 1;
+            } else {
+                int_swap(&mut self.b, &mut self.lam, &mut self.d, k, n);
+                k = (k - 1).max(1);
+            }
+        }
+    }
+
+    /// Recomputes the Gram–Schmidt data after the rows `[k, h)` were replaced
+    /// by a unimodular combination of themselves: rows `[k, h)` entirely, and
+    /// the columns `[k, h)` of the later rows (everything else is unchanged,
+    /// because the spans of every prefix outside `(k, h)` are unchanged).
+    fn recompute(&mut self, k: usize, h: usize) {
+        let n = self.n();
+        for r in k..n {
+            let cols = if r < h { 0..r + 1 } else { k..h };
+            for j in cols {
+                let mut u = Int::ZERO;
+                for (x, y) in self.b[r].iter().zip(&self.b[j]) {
+                    u.addmul(x, y);
+                }
+                for i in 0..j {
+                    u = self.d[i + 1]
+                        .mul(&u)
+                        .sub(&self.lam[r][i].mul(&self.lam[j][i]))
+                        .div_exact(&self.d[i]);
+                }
+                if j < r {
+                    self.lam[r][j] = u;
+                } else {
+                    debug_assert!(!u.is_zero());
+                    self.d[r + 1] = u;
+                }
+            }
+        }
+    }
+
+    /// `Σ xⱼ·b_{k+j}`.
+    fn combine(&self, k: usize, x: &[i64]) -> Vec<Int> {
+        let mut v = vec![Int::ZERO; self.b[0].len()];
+        for (j, &xj) in x.iter().enumerate() {
+            if xj != 0 {
+                let c = Int::from_i64(xj);
+                for (vt, bt) in v.iter_mut().zip(&self.b[k + j]) {
+                    vt.addmul(&c, bt);
+                }
+            }
+        }
+        v
+    }
+
+    /// Whether `‖π_k(Σ xⱼ·b_{k+j})‖² < δ·‖b*_k‖²`, decided exactly:
+    /// `‖π_k(v)‖² = Σ_{i≥k} Λᵢ²/(dᵢ·d_{i+1})` with
+    /// `Λᵢ = Σ_{j≥i} xⱼ·λ_{j,i}` (`λ_{i,i} = d_{i+1}`).
+    fn projected_below(&self, k: usize, x: &[i64], delta: &Delta) -> bool {
+        let h = k + x.len();
+        let mut sum = Rational::ZERO;
+        for i in k..h {
+            let mut big = Int::from_i64(x[i - k]).mul(&self.d[i + 1]);
+            for j in i + 1..h {
+                if x[j - k] != 0 {
+                    big.addmul(&Int::from_i64(x[j - k]), &self.lam[j][i]);
+                }
+            }
+            if !big.is_zero() {
+                let term = Rational::new(big.mul(&big), self.d[i].mul(&self.d[i + 1]));
+                sum = sum.add(&term);
+            }
+        }
+        let bound = Rational::new(delta.num.mul(&self.d[k + 1]), delta.den.mul(&self.d[k]));
+        sum < bound
+    }
+
+    /// Replaces the block `[k, k+len(x))` by a basis of the same block lattice
+    /// whose first vector is `Σ xⱼ·b_{k+j}` (divided by `gcd(x)`), via
+    /// extended-GCD row operations (unimodular), and refreshes the GSO data.
+    fn insert(&mut self, k: usize, x: &[i64]) {
+        let h = k + x.len();
+        let mut x: Vec<i128> = x.iter().map(|&v| i128::from(v)).collect();
+        let g = x.iter().fold(0i128, |g, &v| ext_gcd(g, v).0);
+        debug_assert!(g > 0);
+        for v in &mut x {
+            *v /= g;
+        }
+        let p = x.iter().position(|&v| v != 0).expect("nonzero vector");
+        for j in p + 1..x.len() {
+            if x[j] == 0 {
+                continue;
+            }
+            let (a, c) = (x[p], x[j]);
+            let (g, s, t) = ext_gcd(a, c);
+            // [new_p; new_j] = [[a/g, c/g], [−t, s]]·[b_p; b_j], determinant 1.
+            let (ag, cg) = (Int::from_i128(a / g), Int::from_i128(c / g));
+            let (ti, si) = (Int::from_i128(-t), Int::from_i128(s));
+            let (bp, bj) = (&self.b[k + p], &self.b[k + j]);
+            let mut np = Vec::with_capacity(bp.len());
+            let mut nj = Vec::with_capacity(bp.len());
+            for (u, w) in bp.iter().zip(bj) {
+                let mut e = ag.mul(u);
+                e.addmul(&cg, w);
+                np.push(e);
+                let mut f = ti.mul(u);
+                f.addmul(&si, w);
+                nj.push(f);
+            }
+            self.b[k + p] = np;
+            self.b[k + j] = nj;
+            x[p] = g;
+            x[j] = 0;
+        }
+        debug_assert!(x[p] == 1 || x[p] == -1);
+        if x[p] < 0 {
+            for e in &mut self.b[k + p] {
+                *e = e.neg();
+            }
+        }
+        let row = self.b.remove(k + p);
+        self.b.insert(k, row);
+        self.recompute(k, h);
+    }
+
+    /// Classic Schnorr–Euchner BKZ tours over the whole basis, which must be
+    /// LLL-reduced on entry.
+    fn bkz_tours(&mut self, beta: usize, bkz: &Delta, lll: &Delta, max_tours: Option<usize>) {
+        let n = self.n();
+        let mut tours = 0usize;
+        while max_tours.is_none_or(|t| tours < t) {
+            tours += 1;
+            let mut changed = false;
+            for k in 0..n - 1 {
+                let h = (k + beta).min(n);
+                self.lll(k, h, lll);
+                if let Some(x) = self.block_svp(k, h, bkz)
+                    && self.projected_below(k, &x, bkz)
+                {
+                    self.insert(k, &x);
+                    self.lll(k, h, lll);
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+    }
+
+    /// Enumerates the block `[k, h)` for a projected vector shorter than
+    /// `δ·‖b*_k‖²`, returning the coefficients of the shortest one found.
+    fn block_svp(&self, k: usize, h: usize, delta: &Delta) -> Option<Vec<i64>> {
+        match self.block_data::<f64>(k, h, None) {
+            Some((mu, bn, _)) => {
+                let bound = ratio_f64(&delta.num, &delta.den);
+                enumerate_best(&mu, &bn, bound)
+            }
+            None => {
+                let (mu, bn, _) = self.block_data::<Rational>(k, h, None).unwrap();
+                let bound = Rational::new(delta.num.clone(), delta.den.clone());
+                enumerate_best(&mu, &bn, bound)
+            }
+        }
+    }
+
+    /// Enumeration data of block `[k, h)`: in-block `μ`, `‖b*_i‖²/‖b*_k‖²`
+    /// and (for CVP) the target's coordinates `λ_t[i]/d_{i+1}`. `None` when
+    /// `T` cannot represent it faithfully (only possible for `f64`).
+    #[allow(clippy::type_complexity)]
+    fn block_data<T: Scalar>(
+        &self,
+        k: usize,
+        h: usize,
+        target: Option<&[Int]>,
+    ) -> Option<(Vec<Vec<T>>, Vec<T>, Vec<T>)> {
+        let m = h - k;
+        let mut mu = vec![Vec::new(); m];
+        let mut bn = Vec::with_capacity(m);
+        for i in 0..m {
+            let r = k + i;
+            let bi = T::from_norm_ratio(
+                &self.d[r + 1].mul(&self.d[k]),
+                &self.d[r].mul(&self.d[k + 1]),
+            )?;
+            bn.push(bi);
+            mu[i] = (0..i)
+                .map(|j| T::from_coord_ratio(&self.lam[r][k + j], &self.d[k + j + 1]))
+                .collect::<Option<Vec<T>>>()?;
+        }
+        let t = match target {
+            Some(lt) => (0..m)
+                .map(|i| T::from_coord_ratio(&lt[k + i], &self.d[k + i + 1]))
+                .collect::<Option<Vec<T>>>()?,
+            None => Vec::new(),
+        };
+        Some((mu, bn, t))
+    }
+
+    /// Exact SVP over the whole (LLL-reduced) basis.
+    fn svp(&self) -> Vec<Int> {
+        let n = self.n();
+        let mut best_norm = self.d[1].clone(); // ‖b_0‖²
+        let mut best = self.b[0].clone();
+        let mut on_leaf = |x: &[i64]| -> bool {
+            let v = self.combine(0, x);
+            let nv = sq_norm(&v);
+            if nv < best_norm {
+                best_norm = nv;
+                best = v;
+                true
+            } else {
+                false
+            }
+        };
+        match self.block_data::<f64>(0, n, None) {
+            Some((mu, bn, _)) => enumerate_verified(&mu, &bn, None, 1.0, &mut on_leaf),
+            None => {
+                let (mu, bn, _) = self.block_data::<Rational>(0, n, None).unwrap();
+                enumerate_verified(&mu, &bn, None, Rational::ONE, &mut on_leaf);
+            }
+        }
+        best
+    }
+
+    /// Exact CVP over the whole (LLL-reduced) basis.
+    fn cvp(&self, target: &[Int]) -> Vec<Int> {
+        let n = self.n();
+        // Integral coordinates of the target: λ_t[j] = d_{j+1}·μ_{t,j}.
+        let mut lt = vec![Int::ZERO; n];
+        for j in 0..n {
+            let mut u = Int::ZERO;
+            for (x, y) in target.iter().zip(&self.b[j]) {
+                u.addmul(x, y);
+            }
+            for i in 0..j {
+                u = self.d[i + 1]
+                    .mul(&u)
+                    .sub(&lt[i].mul(&self.lam[j][i]))
+                    .div_exact(&self.d[i]);
+            }
+            lt[j] = u;
+        }
+        // Babai's nearest plane: afterwards |μ_{t',i}| ≤ 1/2 for t' = t − v.
+        let mut babai = vec![Int::ZERO; target.len()];
+        let two = Int::from_i64(2);
+        for i in (0..n).rev() {
+            let di1 = &self.d[i + 1];
+            let q = lt[i].mul(&two).add(di1).div_floor(&di1.mul(&two));
+            if q.is_zero() {
+                continue;
+            }
+            for (v, b) in babai.iter_mut().zip(&self.b[i]) {
+                v.addmul(&q, b);
+            }
+            for j in 0..i {
+                lt[j].submul(&q, &self.lam[i][j]);
+            }
+            lt[i].submul(&q, di1);
+        }
+        let shifted: Vec<Int> = target.iter().zip(&babai).map(|(t, v)| t.sub(v)).collect();
+        let mut best_dist = sq_norm(&shifted);
+        if best_dist.is_zero() {
+            return babai;
+        }
+        let mut best_w: Option<Vec<Int>> = None;
+        let mut on_leaf = |x: &[i64]| -> bool {
+            let w = self.combine(0, x);
+            let diff: Vec<Int> = shifted.iter().zip(&w).map(|(a, b)| a.sub(b)).collect();
+            let dist = sq_norm(&diff);
+            if dist < best_dist {
+                best_dist = dist;
+                best_w = Some(w);
+                true
+            } else {
+                false
+            }
+        };
+        match self.block_data::<f64>(0, n, Some(&lt)) {
+            Some((mu, bn, t)) => {
+                let bound = babai_partial(&bn, &t);
+                enumerate_verified(&mu, &bn, Some(&t), bound, &mut on_leaf);
+            }
+            None => {
+                let (mu, bn, t) = self.block_data::<Rational>(0, n, Some(&lt)).unwrap();
+                let bound = babai_partial(&bn, &t);
+                enumerate_verified(&mu, &bn, Some(&t), bound, &mut on_leaf);
+            }
+        }
+        match best_w {
+            Some(w) => babai.iter().zip(&w).map(|(a, b)| a.add(b)).collect(),
+            None => babai,
+        }
+    }
+}
+
+/// The enumeration distance of the zero coefficient vector, `Σ tᵢ²·Bᵢ`.
+fn babai_partial<T: Scalar>(bn: &[T], t: &[T]) -> T {
+    bn.iter()
+        .zip(t)
+        .fold(T::zero(), |acc, (b, c)| acc.add(&c.mul(c).mul(b)))
+}
+
+fn sq_norm(v: &[Int]) -> Int {
+    let mut s = Int::ZERO;
+    for x in v {
+        s.addmul(x, x);
+    }
+    s
+}
+
+/// `(g, s, t)` with `g = gcd(a, b) ≥ 0` and `s·a + t·b = g`.
+fn ext_gcd(a: i128, b: i128) -> (i128, i128, i128) {
+    let (mut r0, mut r1) = (a, b);
+    let (mut s0, mut s1) = (1i128, 0i128);
+    let (mut t0, mut t1) = (0i128, 1i128);
+    while r1 != 0 {
+        let q = r0 / r1;
+        (r0, r1) = (r1, r0 - q * r1);
+        (s0, s1) = (s1, s0 - q * s1);
+        (t0, t1) = (t1, t0 - q * t1);
+    }
+    if r0 < 0 {
+        (-r0, -s0, -t0)
+    } else {
+        (r0, s0, t0)
+    }
+}
+
+/// A basis of the lattice generated by `gens` (zero rows dropped): `gens`
+/// itself when its nonzero rows are independent, otherwise an echelon form
+/// computed with unimodular extended-GCD row operations.
+fn independent_basis(gens: &[Vec<Int>]) -> Vec<Vec<Int>> {
+    if let Some(first) = gens.first() {
+        let dim = first.len();
+        assert!(
+            gens.iter().all(|v| v.len() == dim),
+            "lattice: all basis vectors must share the same dimension"
+        );
+    }
+    let mut rows: Vec<Vec<Int>> = gens
+        .iter()
+        .filter(|r| r.iter().any(|x| !x.is_zero()))
+        .cloned()
+        .collect();
+    if rows.is_empty() || integral_gram_schmidt(&rows).is_some() {
+        return rows;
+    }
+    let dim = rows[0].len();
+    let mut out = Vec::new();
+    for col in 0..dim {
+        let Some(p) = rows.iter().position(|r| !r[col].is_zero()) else {
+            continue;
+        };
+        let mut pivot = rows.swap_remove(p);
+        for r in rows.iter_mut() {
+            if r[col].is_zero() {
+                continue;
+            }
+            let (g, s, t) = pivot[col].extended_gcd(&r[col]);
+            let a = pivot[col].div_exact(&g);
+            let c = r[col].div_exact(&g);
+            // [pivot; r] ← [[s, t], [−c, a]]·[pivot; r], determinant 1.
+            for (pe, re) in pivot.iter_mut().zip(r.iter_mut()) {
+                let mut np = s.mul(pe);
+                np.addmul(&t, re);
+                let mut nr = a.mul(re);
+                nr.submul(&c, pe);
+                *pe = np;
+                *re = nr;
+            }
+        }
+        rows.retain(|r| r.iter().any(|x| !x.is_zero()));
+        out.push(pivot);
+    }
+    out
+}
+
+// ---------------------------------------------------------------------------
+// Enumeration
+// ---------------------------------------------------------------------------
+
+/// Arithmetic for the enumeration tree search: `f64` (fast) or exact
+/// [`Rational`] (fallback).
+trait Scalar: Clone {
+    fn zero() -> Self;
+    fn from_i64(v: i64) -> Self;
+    /// A positive normalized `‖b*‖²` ratio, or `None` if unrepresentable.
+    fn from_norm_ratio(num: &Int, den: &Int) -> Option<Self>;
+    /// A coordinate (`μ` or target) ratio, or `None` if unrepresentable.
+    fn from_coord_ratio(num: &Int, den: &Int) -> Option<Self>;
+    fn add(&self, o: &Self) -> Self;
+    fn sub(&self, o: &Self) -> Self;
+    fn mul(&self, o: &Self) -> Self;
+    fn lt(&self, o: &Self) -> bool;
+    /// Nearest integer.
+    fn round(&self) -> i64;
+    /// The radius after an exactly verified improvement of enumeration
+    /// distance `self`: inflated by the safety margin for `f64`.
+    fn widen(&self) -> Self;
+}
+
+impl Scalar for f64 {
+    fn zero() -> f64 {
+        0.0
+    }
+    fn from_i64(v: i64) -> f64 {
+        v as f64
+    }
+    fn from_norm_ratio(num: &Int, den: &Int) -> Option<f64> {
+        let r = ratio_f64(num, den);
+        (r >= F64_NORM_MIN).then_some(r.min(F64_NORM_CAP))
+    }
+    fn from_coord_ratio(num: &Int, den: &Int) -> Option<f64> {
+        let r = ratio_f64(num, den);
+        (-F64_COORD_MAX..=F64_COORD_MAX).contains(&r).then_some(r)
+    }
+    fn add(&self, o: &f64) -> f64 {
+        self + o
+    }
+    fn sub(&self, o: &f64) -> f64 {
+        self - o
+    }
+    fn mul(&self, o: &f64) -> f64 {
+        self * o
+    }
+    fn lt(&self, o: &f64) -> bool {
+        self < o
+    }
+    fn round(&self) -> i64 {
+        // ⌊x + 1/2⌋ without `f64::floor` (unavailable in `core`); |x| < 2^62.
+        let y = self + 0.5;
+        let t = y as i64;
+        if (t as f64) > y { t - 1 } else { t }
+    }
+    fn widen(&self) -> f64 {
+        self * (1.0 + F64_MARGIN)
+    }
+}
+
+impl Scalar for Rational {
+    fn zero() -> Rational {
+        Rational::ZERO
+    }
+    fn from_i64(v: i64) -> Rational {
+        Rational::from_integer(Int::from_i64(v))
+    }
+    fn from_norm_ratio(num: &Int, den: &Int) -> Option<Rational> {
+        Some(Rational::new(num.clone(), den.clone()))
+    }
+    fn from_coord_ratio(num: &Int, den: &Int) -> Option<Rational> {
+        Some(Rational::new(num.clone(), den.clone()))
+    }
+    fn add(&self, o: &Rational) -> Rational {
+        Rational::add(self, o)
+    }
+    fn sub(&self, o: &Rational) -> Rational {
+        Rational::sub(self, o)
+    }
+    fn mul(&self, o: &Rational) -> Rational {
+        Rational::mul(self, o)
+    }
+    fn lt(&self, o: &Rational) -> bool {
+        self < o
+    }
+    fn round(&self) -> i64 {
+        Rational::round(self)
+            .to_i64()
+            .expect("enumeration coefficient overflows i64")
+    }
+    fn widen(&self) -> Rational {
+        self.clone()
+    }
+}
+
+/// `num/den` (`den > 0`) as an `f64`, with relative error ≲ 2^-52 and no
+/// intermediate overflow; `±∞`/`0` only when the true value is out of range.
+fn ratio_f64(num: &Int, den: &Int) -> f64 {
+    if num.is_zero() {
+        return 0.0;
+    }
+    let e = i64::from(num.bit_len()) - i64::from(den.bit_len());
+    let s = 65 - e; // quotient lands in [2^64, 2^66)
+    let q = if s >= 0 {
+        num.mul_2k(s as u64).div_trunc(den)
+    } else {
+        num.div_trunc(&den.mul_2k(s.unsigned_abs()))
+    };
+    ldexp(q.to_f64(), -s)
+}
+
+/// `x·2^e` without `f64::powi` (unavailable in `core`).
+fn ldexp(mut x: f64, mut e: i64) -> f64 {
+    let pow2 = |k: i64| f64::from_bits(((k + 1023) as u64) << 52); // −1022 ≤ k ≤ 1023
+    while e > 1000 && x.is_finite() && x != 0.0 {
+        x *= pow2(1000);
+        e -= 1000;
+    }
+    while e < -1000 && x != 0.0 {
+        x *= pow2(-1000);
+        e += 1000;
+    }
+    if x == 0.0 || !x.is_finite() {
+        return x;
+    }
+    x * pow2(e.clamp(-1000, 1000))
+}
+
+/// Enumeration that keeps the best vector: every leaf below the radius becomes
+/// the new best and the radius shrinks to its distance. Returns the
+/// coefficients of the last (shortest) one, if any.
+fn enumerate_best<T: Scalar>(mu: &[Vec<T>], bn: &[T], bound: T) -> Option<Vec<i64>> {
+    let mut best = None;
+    enumerate(mu, bn, None, bound, |x, l| {
+        best = Some(x.to_vec());
+        Some(l.clone())
+    });
+    best
+}
+
+/// Enumeration whose leaves are checked by `accept` (exactly); accepted
+/// leaves shrink the radius to their (widened) enumeration distance.
+fn enumerate_verified<T: Scalar>(
+    mu: &[Vec<T>],
+    bn: &[T],
+    target: Option<&[T]>,
+    bound: T,
+    accept: &mut impl FnMut(&[i64]) -> bool,
+) {
+    enumerate(mu, bn, target, bound.widen(), |x, l| {
+        accept(x).then(|| l.widen())
+    });
+}
+
+/// Schnorr–Euchner enumeration of the integer vectors `x` with
+/// `Σᵢ (xᵢ − cᵢ)²·Bᵢ < bound`, where `cᵢ = tᵢ − Σ_{j>i} xⱼ·μ_{j,i}`
+/// (`tᵢ = 0` without a target), visiting each level in zig-zag order of
+/// increasing distance to its center.
+///
+/// Without a target (SVP) the zero vector is skipped and only one of `±x` is
+/// visited (the topmost nonzero coordinate is positive). `on_leaf(x, dist)` is
+/// called for each leaf within the current bound and may return a new bound.
+fn enumerate<T: Scalar>(
+    mu: &[Vec<T>],
+    bn: &[T],
+    target: Option<&[T]>,
+    mut bound: T,
+    mut on_leaf: impl FnMut(&[i64], &T) -> Option<T>,
+) {
+    let m = bn.len();
+    if m == 0 {
+        return;
+    }
+    let svp = target.is_none();
+    let mut x = vec![0i64; m];
+    let mut c = vec![T::zero(); m];
+    let mut l = vec![T::zero(); m + 1]; // l[i] = Σ_{j≥i} partial distance
+    let mut dx = vec![0i64; m];
+    let mut ddx = vec![0i64; m];
+    // nz_above[i]: some x_j ≠ 0 with j > i.
+    let mut nz_above = vec![false; m];
+
+    let center = |x: &[i64], i: usize| -> T {
+        let mut ci = target.map_or_else(T::zero, |t| t[i].clone());
+        for j in i + 1..m {
+            if x[j] != 0 {
+                ci = ci.sub(&T::from_i64(x[j]).mul(&mu[j][i]));
+            }
+        }
+        ci
+    };
+    let start = |x: &mut [i64], dx: &mut [i64], ddx: &mut [i64], c: &T, i: usize| {
+        let xi = c.round();
+        x[i] = xi;
+        dx[i] = 0;
+        // First zig-zag step goes toward the side of the center.
+        ddx[i] = if c.lt(&T::from_i64(xi)) { 1 } else { -1 };
+    };
+
+    let mut i = m - 1;
+    c[i] = center(&x, i);
+    start(&mut x, &mut dx, &mut ddx, &c[i], i);
+    loop {
+        let diff = T::from_i64(x[i]).sub(&c[i]);
+        let li = l[i + 1].add(&diff.mul(&diff).mul(&bn[i]));
+        if li.lt(&bound) {
+            if i > 0 {
+                l[i] = li;
+                nz_above[i - 1] = nz_above[i] || x[i] != 0;
+                i -= 1;
+                c[i] = center(&x, i);
+                start(&mut x, &mut dx, &mut ddx, &c[i], i);
+                continue;
+            }
+            if !(svp && !nz_above[0] && x[0] == 0)
+                && let Some(nb) = on_leaf(&x, &li)
+            {
+                bound = nb;
+            }
+        } else {
+            i += 1;
+            if i == m {
+                return;
+            }
+        }
+        // Next sibling at level i.
+        if svp && !nz_above[i] {
+            x[i] += 1; // sign symmetry: topmost nonzero coordinate positive
+        } else {
+            ddx[i] = -ddx[i];
+            dx[i] = ddx[i] - dx[i];
+            x[i] += dx[i];
+        }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::needless_range_loop)]
+mod tests {
+    use super::*;
+
+    struct Rng(u64);
+    impl Rng {
+        fn next(&mut self) -> u64 {
+            let mut x = self.0;
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            self.0 = x;
+            x
+        }
+        fn signed(&mut self, range: i64) -> i64 {
+            (self.next() % (2 * range + 1) as u64) as i64 - range
+        }
+    }
+
+    fn iv(v: &[i64]) -> Vec<Int> {
+        v.iter().map(|&x| Int::from_i64(x)).collect()
+    }
+
+    fn to_i64(rows: &[Vec<Int>]) -> Vec<Vec<i64>> {
+        rows.iter()
+            .map(|r| r.iter().map(|x| x.to_i64().unwrap()).collect())
+            .collect()
+    }
+
+    /// Determinant and adjugate of a small square integer matrix (i128).
+    fn det_adj(m: &[Vec<i64>]) -> (i128, Vec<Vec<i128>>) {
+        fn det(m: &[Vec<i128>]) -> i128 {
+            let n = m.len();
+            if n == 1 {
+                return m[0][0];
+            }
+            (0..n)
+                .map(|j| {
+                    let minor: Vec<Vec<i128>> = m[1..]
+                        .iter()
+                        .map(|r| (0..n).filter(|&c| c != j).map(|c| r[c]).collect())
+                        .collect();
+                    let s = if j % 2 == 0 { 1 } else { -1 };
+                    s * m[0][j] * det(&minor)
+                })
+                .sum()
+        }
+        let n = m.len();
+        let mm: Vec<Vec<i128>> = m
+            .iter()
+            .map(|r| r.iter().map(|&x| i128::from(x)).collect())
+            .collect();
+        let d = det(&mm);
+        let mut adj = vec![vec![0i128; n]; n];
+        for i in 0..n {
+            for j in 0..n {
+                if n == 1 {
+                    adj[0][0] = 1;
+                    continue;
+                }
+                let minor: Vec<Vec<i128>> = (0..n)
+                    .filter(|&r| r != i)
+                    .map(|r| (0..n).filter(|&c| c != j).map(|c| mm[r][c]).collect())
+                    .collect();
+                let s = if (i + j) % 2 == 0 { 1 } else { -1 };
+                adj[j][i] = s * det(&minor); // transpose of cofactors
+            }
+        }
+        (d, adj)
+    }
+
+    /// All lattice vectors `v` with `‖v − center‖² ≤ r2` (square full-rank
+    /// basis), by brute force over the integer ball and an adjugate
+    /// membership test — independent of the enumeration code.
+    fn ball_points(basis: &[Vec<i64>], center: &[i64], r2: i64) -> Vec<Vec<i64>> {
+        let n = basis.len();
+        let (d, adj) = det_adj(basis);
+        assert!(d != 0);
+        let mut out = Vec::new();
+        let mut v = vec![0i64; n];
+        fn rec(
+            i: usize,
+            left: i64,
+            v: &mut Vec<i64>,
+            center: &[i64],
+            d: i128,
+            adj: &[Vec<i128>],
+            out: &mut Vec<Vec<i64>>,
+        ) {
+            let n = v.len();
+            if i == n {
+                // v ∈ L ⇔ v·adj(B) ≡ 0 (mod det B).
+                let member = (0..n).all(|j| {
+                    (0..n)
+                        .map(|t| i128::from(v[t]) * adj[t][j])
+                        .sum::<i128>()
+                        .rem_euclid(d.abs())
+                        == 0
+                });
+                if member {
+                    out.push(v.clone());
+                }
+                return;
+            }
+            let mut r = 0i64;
+            while (r + 1) * (r + 1) <= left {
+                r += 1;
+            }
+            for e in -r..=r {
+                v[i] = center[i] + e;
+                rec(i + 1, left - e * e, v, center, d, adj, out);
+            }
+        }
+        rec(0, r2, &mut v, center, d, &adj, &mut out);
+        out
+    }
+
+    fn nrm(v: &[i64]) -> i64 {
+        v.iter().map(|x| x * x).sum()
+    }
+
+    fn random_full_rank(rng: &mut Rng, n: usize, range: i64) -> Vec<Vec<Int>> {
+        loop {
+            let b: Vec<Vec<Int>> = (0..n)
+                .map(|_| (0..n).map(|_| Int::from_i64(rng.signed(range))).collect())
+                .collect();
+            if integral_gram_schmidt(&b).is_some() {
+                return b;
+            }
+        }
+    }
+
+    fn lll99(b: &[Vec<Int>]) -> Gso {
+        let mut g = Gso::new(b.to_vec()).unwrap();
+        let n = g.n();
+        g.lll(
+            0,
+            n,
+            &Delta::new(&Rational::new(Int::from_i64(99), Int::from_i64(100))),
+        );
+        g
+    }
+
+    /// SVP through the exact-rational enumeration path.
+    fn svp_exact(g: &Gso) -> Int {
+        let n = g.n();
+        let mut best = g.d[1].clone();
+        let (mu, bn, _) = g.block_data::<Rational>(0, n, None).unwrap();
+        enumerate_verified(&mu, &bn, None, Rational::ONE, &mut |x: &[i64]| {
+            let nv = sq_norm(&g.combine(0, x));
+            if nv < best {
+                best = nv;
+                true
+            } else {
+                false
+            }
+        });
+        best
+    }
+
+    #[test]
+    fn svp_matches_brute_force() {
+        let mut rng = Rng(0x5eed_0001);
+        for n in 1..=6usize {
+            let range = if n <= 4 { 6 } else { 3 };
+            for _ in 0..12 {
+                let b = random_full_rank(&mut rng, n, range);
+                let bi = to_i64(&b);
+                // Independent radius: the shortest input row.
+                let r2 = bi.iter().map(|r| nrm(r)).min().unwrap();
+                let pts = ball_points(&bi, &vec![0; n], r2);
+                let lambda1 = pts.iter().map(|v| nrm(v)).filter(|&x| x > 0).min().unwrap();
+                let sv = shortest_vector(&b).unwrap();
+                let svi: Vec<i64> = sv.iter().map(|x| x.to_i64().unwrap()).collect();
+                assert_eq!(nrm(&svi), lambda1, "n={n} basis={bi:?}");
+                assert!(pts.contains(&svi), "not a lattice vector: {svi:?}");
+                // Exact-rational enumeration agrees.
+                assert_eq!(svp_exact(&lll99(&b)), Int::from_i64(lambda1));
+            }
+        }
+    }
+
+    #[test]
+    fn cvp_matches_brute_force() {
+        let mut rng = Rng(0x5eed_0002);
+        for n in 1..=4usize {
+            for _ in 0..12 {
+                let b = random_full_rank(&mut rng, n, 5);
+                let bi = to_i64(&b);
+                let t: Vec<i64> = (0..n).map(|_| rng.signed(12)).collect();
+                // Radius: distance to the nearest of 0 and the rows.
+                let r2 = core::iter::once(vec![0; n])
+                    .chain(bi.iter().cloned())
+                    .map(|v| nrm(&v.iter().zip(&t).map(|(a, b)| a - b).collect::<Vec<_>>()))
+                    .min()
+                    .unwrap();
+                let pts = ball_points(&bi, &t, r2);
+                let dist =
+                    |v: &[i64]| nrm(&v.iter().zip(&t).map(|(a, b)| a - b).collect::<Vec<_>>());
+                let best = pts.iter().map(|v| dist(v)).min().unwrap();
+                let cv = closest_vector(&b, &iv(&t));
+                let cvi: Vec<i64> = cv.iter().map(|x| x.to_i64().unwrap()).collect();
+                assert_eq!(dist(&cvi), best, "n={n} basis={bi:?} t={t:?}");
+                assert!(pts.contains(&cvi));
+            }
+        }
+    }
+
+    #[test]
+    fn cvp_off_span_and_degenerate() {
+        // Rank-1 lattice in Z³, target off the span.
+        let b = vec![iv(&[3, 0, 0])];
+        assert_eq!(closest_vector(&b, &iv(&[5, 7, -3])), iv(&[6, 0, 0]));
+        // Target in the lattice.
+        let b = vec![iv(&[3, 1]), iv(&[1, 4])];
+        assert_eq!(closest_vector(&b, &iv(&[4, 5])), iv(&[4, 5]));
+        // Empty / zero basis.
+        assert_eq!(closest_vector(&[], &iv(&[1, 2])), iv(&[0, 0]));
+        assert_eq!(closest_vector(&[iv(&[0, 0])], &iv(&[1, 2])), iv(&[0, 0]));
+    }
+
+    #[test]
+    fn dependent_inputs() {
+        assert_eq!(shortest_vector(&[]), None);
+        assert_eq!(shortest_vector(&[iv(&[0, 0, 0])]), None);
+        let sv = shortest_vector(&[iv(&[2, 4]), iv(&[1, 2])]).unwrap();
+        assert!(sv == iv(&[1, 2]) || sv == iv(&[-1, -2]));
+        // ⟨(2,0), (0,2), (1,1)⟩ = {(a,b): a ≡ b mod 2}, volume 2, λ1² = 2.
+        let gens = vec![iv(&[2, 0]), iv(&[0, 2]), iv(&[1, 1])];
+        let sv = shortest_vector(&gens).unwrap();
+        assert_eq!(sq_norm(&sv), Int::from_i64(2));
+        let red = bkz_reduce(&gens, 2);
+        assert_eq!(red.len(), 2);
+        let (d, _) = integral_gram_schmidt(&red).unwrap();
+        assert_eq!(d[2], Int::from_i64(4)); // det² = 2²
+        // Random dependent sets: the rank and Gram volume match the echelon basis.
+        let mut rng = Rng(0x5eed_0003);
+        for _ in 0..20 {
+            let rows: Vec<Vec<Int>> = (0..3)
+                .map(|_| (0..4).map(|_| Int::from_i64(rng.signed(4))).collect())
+                .collect();
+            let mut gens = rows.clone();
+            let mut comb = vec![Int::ZERO; 4];
+            for r in &rows {
+                let c = Int::from_i64(rng.signed(3));
+                for (a, x) in comb.iter_mut().zip(r) {
+                    a.addmul(&c, x);
+                }
+            }
+            gens.push(comb);
+            gens.push(vec![Int::ZERO; 4]);
+            let basis = independent_basis(&gens);
+            let red = bkz_reduce(&gens, 3);
+            assert_eq!(red.len(), basis.len());
+            let (d1, _) = integral_gram_schmidt(&basis).unwrap();
+            let (d2, _) = integral_gram_schmidt(&red).unwrap();
+            assert_eq!(d1.last(), d2.last());
+        }
+    }
+
+    #[test]
+    fn insertion_is_unimodular() {
+        let mut rng = Rng(0x5eed_0004);
+        for _ in 0..30 {
+            let b = random_full_rank(&mut rng, 5, 9);
+            let mut g = lll99(&b);
+            let vol = g.d[5].clone();
+            let x: Vec<i64> = (0..4).map(|_| rng.signed(6)).collect();
+            if x.iter().all(|&v| v == 0) {
+                continue;
+            }
+            let gx = x.iter().fold(0i128, |a, &v| ext_gcd(a, i128::from(v)).0) as i64;
+            let want: Vec<Int> = g.combine(1, &x.iter().map(|v| v / gx).collect::<Vec<_>>());
+            g.insert(1, &x);
+            assert_eq!(g.b[1], want);
+            assert_eq!(g.d[5], vol);
+            let (d, lam) = integral_gram_schmidt(&g.b).unwrap();
+            assert_eq!(d, g.d);
+            for i in 0..5 {
+                assert_eq!(lam[i][..i], g.lam[i][..i]);
+            }
+        }
+    }
+
+    /// Exact block-δ-HKZ check: no block has a projected vector shorter than
+    /// `δ·‖b*_k‖²` (exact-rational enumeration).
+    fn assert_bkz_reduced(b: &[Vec<Int>], beta: usize, delta: &Rational) {
+        let g = Gso::new(b.to_vec()).unwrap();
+        let n = g.n();
+        for k in 0..n.saturating_sub(1) {
+            let h = (k + beta).min(n);
+            let (mu, bn, _) = g.block_data::<Rational>(k, h, None).unwrap();
+            assert_eq!(
+                enumerate_best(&mu, &bn, delta.clone()),
+                None,
+                "block {k}..{h}"
+            );
+        }
+    }
+
+    #[test]
+    fn bkz_blocks_are_reduced() {
+        let mut rng = Rng(0x5eed_0005);
+        let delta = Rational::new(Int::from_i64(99), Int::from_i64(100));
+        for &(n, beta) in &[(6usize, 2usize), (6, 3), (8, 4), (8, 8), (10, 5)] {
+            for _ in 0..3 {
+                let b = random_full_rank(&mut rng, n, 40);
+                let red = bkz_reduce(&b, beta);
+                let (d0, _) = integral_gram_schmidt(&b).unwrap();
+                let (d1, _) = integral_gram_schmidt(&red).unwrap();
+                assert_eq!(d0[n], d1[n], "volume");
+                assert_bkz_reduced(&red, beta, &delta);
+            }
+        }
+    }
+
+    #[test]
+    fn hkz_first_vector_is_shortest() {
+        let mut rng = Rng(0x5eed_0006);
+        for n in 2..=8usize {
+            let b = random_full_rank(&mut rng, n, 30);
+            let red = bkz_reduce_with(&b, &BkzParams::new(n).with_delta(Rational::ONE));
+            let sv = shortest_vector(&b).unwrap();
+            assert_eq!(sq_norm(&red[0]), sq_norm(&sv), "n={n}");
+            assert_bkz_reduced(&red, n, &Rational::ONE);
+        }
+    }
+
+    #[test]
+    fn ratio_and_round_helpers() {
+        let big = Int::ONE.mul_2k(3000);
+        assert_eq!(ratio_f64(&Int::from_i64(3), &Int::from_i64(4)), 0.75);
+        assert_eq!(ratio_f64(&big.mul_u64(5), &big.mul_u64(2)), 2.5);
+        assert_eq!(
+            ratio_f64(&Int::from_i64(-1), &Int::ONE.mul_2k(10)),
+            -1.0 / 1024.0
+        );
+        assert_eq!(ratio_f64(&big, &Int::ONE), f64::INFINITY);
+        assert_eq!(ratio_f64(&Int::ONE, &big), 0.0);
+        for (x, r) in [
+            (0.49, 0),
+            (0.5, 1),
+            (-0.5, 0),
+            (-0.51, -1),
+            (2.7, 3),
+            (-2.7, -3),
+        ] {
+            assert_eq!(<f64 as Scalar>::round(&x), r, "{x}");
+        }
+    }
+
+    #[test]
+    fn exact_fallback_on_extreme_profiles() {
+        // Gram–Schmidt norms spanning ~2^2000 (beyond f64): the normalized
+        // norms are capped, which only loosens pruning, and the exact-rational
+        // path agrees.
+        let big = Int::ONE.mul_2k(1000);
+        let b = vec![
+            iv(&[1, 0, 0]),
+            vec![Int::from_i64(3), big.clone(), Int::ZERO],
+            vec![Int::from_i64(1), Int::from_i64(7), big.mul(&big)],
+        ];
+        let g = lll99(&b);
+        let (_, bn, _) = g.block_data::<f64>(0, 3, None).unwrap();
+        assert_eq!(bn[2], F64_NORM_CAP);
+        assert_eq!(svp_exact(&g), Int::ONE);
+        assert_eq!(shortest_vector(&b).unwrap(), iv(&[1, 0, 0]));
+        let t = vec![Int::from_i64(5), big.mul_u64(2).add(&Int::ONE), Int::ZERO];
+        assert_eq!(
+            closest_vector(&b, &t),
+            vec![Int::from_i64(5), big.mul_u64(2), Int::ZERO]
+        );
+    }
+}

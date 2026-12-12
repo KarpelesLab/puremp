@@ -14,6 +14,10 @@
 //! exact division keeps every `d_i` and `λ_{i,j}` an integer bounded by a Gram
 //! determinant (Hadamard), so no rational normalization or GCD work is needed.
 //!
+//! On top of LLL, [`bkz_reduce`] provides block Korkine–Zolotarev reduction,
+//! and [`shortest_vector`] / [`closest_vector`] solve SVP / CVP exactly by
+//! Schnorr–Euchner enumeration.
+//!
 //! LLL underpins integer-relation detection, minimal-polynomial recovery for
 //! algebraic numbers, Diophantine approximation, and polynomial factorization.
 //!
@@ -29,6 +33,9 @@ use core::cmp::Ordering;
 
 use crate::int::Int;
 use crate::rational::Rational;
+
+mod bkz;
+pub use bkz::{BkzParams, bkz_reduce, bkz_reduce_with, closest_vector, shortest_vector};
 
 /// LLL-reduces `basis` with the classic reduction parameter `δ = 3/4`.
 ///

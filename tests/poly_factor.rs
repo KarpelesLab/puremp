@@ -123,3 +123,24 @@ fn stress_random_products() {
         }
     }
 }
+
+/// `x^n + c`.
+fn binomial(n: usize, c: i64) -> Poly<Rational> {
+    let mut coeffs = vec![0i64; n + 1];
+    coeffs[0] = c;
+    coeffs[n] = 1;
+    rp(&coeffs)
+}
+
+#[test]
+fn prime_cyclotomic_with_large_degree_modular_factors() {
+    // x⁸³ − 1 = (x − 1)·Φ₈₃: modulo 3, Φ₈₃ splits into two factors of degree
+    // 41, whose equal-degree splitting exponent (3⁴¹ − 1)/2 exceeds a machine
+    // word.
+    let f = binomial(83, -1);
+    let facs = f.factor();
+    assert_eq!(reconstruct(&facs), f);
+    let mut degs: Vec<usize> = facs.iter().map(|(g, _)| g.degree().unwrap()).collect();
+    degs.sort_unstable();
+    assert_eq!(degs, [1, 82]);
+}

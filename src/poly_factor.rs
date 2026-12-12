@@ -232,8 +232,6 @@ fn equal_degree(f: &[u64], d: usize, p: u64) -> Vec<Vec<u64>> {
             .wrapping_add(1442695040888963407);
         seed
     };
-    let pd_half = pd_minus_one_over_two(p, d); // (p^d − 1)/2
-
     while factors.len() < r {
         // Build a random polynomial a of degree < deg(f).
         let n = f.len() - 1;
@@ -243,7 +241,7 @@ fn equal_degree(f: &[u64], d: usize, p: u64) -> Vec<Vec<u64>> {
             continue;
         }
         // b = a^((p^d - 1)/2) - 1 mod f
-        let b = fp_sub(&fp_powmod(&a, pd_half, f, p), &[1], p);
+        let b = fp_sub(&fp_pow_half_pd(&a, d, f, p), &[1], p);
         let mut new_factors = Vec::with_capacity(factors.len());
         for h in factors.into_iter() {
             if deg(&h) == d as isize {
@@ -264,13 +262,18 @@ fn equal_degree(f: &[u64], d: usize, p: u64) -> Vec<Vec<u64>> {
     factors
 }
 
-/// Exact `(p^d - 1)/2` as a `u64`, for the modest `p^d` that arises here.
-fn pd_minus_one_over_two(p: u64, d: usize) -> u64 {
-    let mut pd = 1u128;
-    for _ in 0..d {
-        pd *= p as u128;
+/// `a^((p^d − 1)/2) mod f` for odd `p`, computed as `(a·a^p·…·a^{p^{d−1}})^((p−1)/2)`
+/// (since `(p^d − 1)/2 = (p−1)/2·(1 + p + … + p^{d−1})`), so `p^d` itself — which
+/// overflows a machine word once `d` is moderately large, e.g. the degree-36
+/// factors of `x²⁷⁰ − 1` modulo 7 — is never formed.
+fn fp_pow_half_pd(a: &[u64], d: usize, f: &[u64], p: u64) -> Vec<u64> {
+    let mut ai = fp_rem(a, f, p); // a^{p^i}
+    let mut t = ai.clone();
+    for _ in 1..d {
+        ai = fp_powmod(&ai, p, f, p);
+        t = fp_rem(&fp_mul(&t, &ai, p), f, p);
     }
-    ((pd - 1) / 2) as u64
+    fp_powmod(&t, (p - 1) / 2, f, p)
 }
 
 /// Full factorization of a square-free monic `f` in 𝔽ₚ[x] into monic irreducibles.
@@ -936,6 +939,25 @@ mod tests {
         assert_eq!(fp_monic(&prod(&facs, p), p), fm, "product mismatch");
         assert_eq!(facs.len(), 3, "expected 3 irreducible factors: {facs:?}");
         assert_eq!(facs.iter().filter(|g| deg(g) == 2).count(), 1);
+    }
+
+    #[test]
+    fn equal_degree_beyond_word_size_pd() {
+        // x²⁷⁰ − 1 mod 7 has irreducible factors of degree 36 (7 has order 36
+        // modulo 135 and 270): the splitting exponent (7³⁶ − 1)/2 does not fit
+        // a machine word (formerly truncated, so the splitting never ended).
+        let p = 7;
+        let mut f = vec![0u64; 271];
+        f[0] = p - 1;
+        f[270] = 1;
+        let facs = factor_mod_p(&f, p);
+        assert_eq!(facs.len(), 28);
+        assert_eq!(facs.iter().filter(|g| deg(g) == 36).count(), 4);
+        assert!(
+            facs.iter()
+                .all(|g| deg(&fp_gcd(g, &fp_derivative(g, p), p)) == 0)
+        );
+        assert_eq!(fp_monic(&prod(&facs, p), p), f);
     }
 
     #[test]

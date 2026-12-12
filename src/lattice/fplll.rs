@@ -267,8 +267,15 @@ fn interval_check(g: &[Vec<Int>], delta: f64, eta: f64) -> Option<Check> {
     };
     #[cfg(feature = "float")]
     if first.is_none() {
+        // The exact check works with integers of up to log₂ det(G) bits
+        // (bounded by Hadamard: Σ log₂ G_ii); intervals at `prec` bits are
+        // only worth it when that is much larger (e.g. random bases with
+        // huge entries, but not knapsack-like lattices of small volume).
         let prec = 4 * g.len() as u64 + 64;
-        return interval_check_in::<MpFloat>(g, delta, eta, prec);
+        let hadamard: u64 = (0..g.len()).map(|i| u64::from(g[i][i].bit_len())).sum();
+        if hadamard > 8 * prec {
+            return interval_check_in::<MpFloat>(g, delta, eta, prec);
+        }
     }
     first
 }
@@ -853,6 +860,20 @@ trait Fp: Clone + Sized {
     fn rint(&self, c: Self::Ctx) -> Self;
     /// Exact conversion of an integral value.
     fn to_int(&self) -> Int;
+    /// `acc − Σ aᵢ·bᵢ`.
+    #[inline]
+    fn sub_dot(acc: Self, a: &[Self], b: &[Self], c: Self::Ctx) -> Self {
+        a.iter()
+            .zip(b)
+            .fold(acc, |acc, (x, y)| acc.sub(&x.mul(y, c), c))
+    }
+    /// `y ← y − α·x`.
+    #[inline]
+    fn sub_scaled(y: &mut [Self], alpha: &Self, x: &[Self], c: Self::Ctx) {
+        for (yi, xi) in y.iter_mut().zip(x) {
+            *yi = yi.sub(&alpha.mul(xi, c), c);
+        }
+    }
 }
 
 /// Runs L² on `st` with Lovász parameter `delta` and size-reduction parameter
@@ -895,10 +916,7 @@ fn l2<F: Fp>(st: &mut State, delta: f64, eta: f64, c: F::Ctx) -> Outcome {
             // Row k of the Cholesky factor from the exact Gram matrix:
             // r_{k,j} = G_{k,j} − Σ_{i<j} μ_{j,i}·r_{k,i},  μ_{k,j} = r_{k,j}/r_{j,j}.
             for j in 0..k {
-                let mut acc = F::from_int(&st.g[k][j], c);
-                for i in 0..j {
-                    acc = acc.sub(&mu[j][i].mul(&r[k][i], c), c);
-                }
+                let acc = F::sub_dot(F::from_int(&st.g[k][j], c), &mu[j][..j], &r[k][..j], c);
                 mu[k][j] = acc.div(&r[j][j], c);
                 r[k][j] = acc;
             }
@@ -934,9 +952,8 @@ fn l2<F: Fp>(st: &mut State, delta: f64, eta: f64, c: F::Ctx) -> Outcome {
                 if x.is_zero() {
                     continue;
                 }
-                for i in 0..j {
-                    mu[k][i] = mu[k][i].sub(&x.mul(&mu[j][i], c), c);
-                }
+                let (lo, hi) = mu.split_at_mut(k);
+                F::sub_scaled(&mut hi[0][..j], &x, &lo[j][..j], c);
                 xs.push((j, x.to_int()));
             }
             st.sub_combination(k, &xs);
@@ -1151,6 +1168,14 @@ impl Fp for f64 {
     #[inline]
     fn rint(&self, _: ()) -> f64 {
         round_f64(*self)
+    }
+    #[inline]
+    fn sub_dot(acc: f64, a: &[f64], b: &[f64], _: ()) -> f64 {
+        acc - crate::simd_kernels::dot(a, b)
+    }
+    #[inline]
+    fn sub_scaled(y: &mut [f64], alpha: &f64, x: &[f64], _: ()) {
+        crate::simd_kernels::axpy(y, -alpha, x);
     }
     fn to_int(&self) -> Int {
         if fabs(*self) < 9.0e18 {

@@ -10,14 +10,20 @@
 //! Recombination uses **van Hoeij's LLL knapsack** when the `lattice` feature is
 //! enabled: the true factors correspond to short vectors of a lattice built from
 //! the power sums (traces) of the modular factors, found in polynomial time
-//! rather than by the worst-case-exponential subset search. Every candidate is
-//! division-verified, so an under-resolved lattice safely falls back to trial
-//! recombination — which is also the path when `lattice` is off.
+//! rather than by the worst-case-exponential subset search. The traces are fed
+//! gradually — a few leading p-adic digits of a few power sums per LLL round,
+//! with a provable Gram–Schmidt cut after each — and the Hensel lift is raised
+//! on demand, until the lattice exhibits the factor partition (in the spirit of
+//! Hart–van Hoeij–Novocin). Every candidate is division-verified, so an
+//! under-resolved lattice safely falls back to trial recombination — which is
+//! also the path when `lattice` is off.
 //!
 //! All modular work uses machine-word `𝔽ₚ` arithmetic; the recombination and the
 //! final results are exact `Int`/`Rational`. References: Knuth, *TAOCP* Vol. 2
 //! §4.6.2; Brent & Zimmermann, *Modern Computer Arithmetic* §3; van Hoeij,
-//! *Factoring polynomials and the knapsack problem*, J. Number Theory (2002).
+//! *Factoring polynomials and the knapsack problem*, J. Number Theory 95
+//! (2002); Hart, van Hoeij & Novocin, *Practical polynomial factoring in
+//! polynomial time*, ISSAC 2011.
 
 use alloc::vec;
 use alloc::vec::Vec;
@@ -410,35 +416,46 @@ fn ip_primitive(a: &[Int]) -> Vec<Int> {
 // Hensel lifting and recombination (monic case).
 // ---------------------------------------------------------------------------
 
-/// Linear Hensel lift of a coprime monic pair. Given monic `g0·h0 ≡ f (mod p)`
-/// with `g0, h0` coprime in 𝔽ₚ, returns monic `(G, H)` over ℤ with `f ≡ G·H
-/// (mod p^exp)`, `G ≡ g0`, `H ≡ h0 (mod p)`. Lifts one power at a time using the
-/// fixed mod-`p` Bézout coefficients (`s·g0 + t·h0 ≡ 1`).
-fn hensel_lift_two(f: &[Int], g0: &[u64], h0: &[u64], p: u64, exp: u32) -> (Vec<Int>, Vec<Int>) {
-    let (s, _t) = fp_bezout(g0, h0, p);
-    let mut g = fp_to_ip(g0);
-    let mut h = fp_to_ip(h0);
-    let mut pk = Int::from_u64(p);
-    for _ in 1..exp {
+/// Linear Hensel lift of a coprime monic pair, continued from `p^from` to
+/// `p^to`. Given monic `g0·h0 ≡ f (mod p)` with `g0, h0` coprime in 𝔽ₚ, the
+/// mod-`p` Bézout coefficient `s` (`s·g0 + t·h0 ≡ 1`) and monic `G ≡ g0`,
+/// `H ≡ h0 (mod p)` with `f ≡ G·H (mod p^from)`, updates `(G, H)` in place so
+/// that `f ≡ G·H (mod p^to)`. Lifts one power at a time using the fixed mod-`p`
+/// Bézout coefficients; the lift is unique, so continuing an earlier lift gives
+/// exactly what a lift from scratch would.
+#[allow(clippy::too_many_arguments)]
+fn hensel_continue(
+    f: &[Int],
+    g0: &[u64],
+    h0: &[u64],
+    s: &[u64],
+    g: &mut Vec<Int>,
+    h: &mut Vec<Int>,
+    p: u64,
+    from: u32,
+    to: u32,
+) {
+    let pp = Int::from_u64(p);
+    let mut pk = pp.pow(u64::from(from));
+    for _ in from..to {
         // e = f − g·h ≡ 0 (mod pk); ē = (e / pk) reduced mod p.
-        let e = ip_sub(f, &ip_mul(&g, &h));
+        let e = ip_sub(f, &ip_mul(g, h));
         let ebar_fp: Vec<u64> = trim(
             e.iter()
                 .map(|c| {
                     let q = c.div_exact(&pk); // exact: e ≡ 0 (mod pk)
-                    q.rem_euclid(&Int::from_u64(p)).to_u64().unwrap_or(0)
+                    q.rem_euclid(&pp).to_u64().unwrap_or(0)
                 })
                 .collect(),
         );
         // Solve g0·u + h0·v = ē in 𝔽ₚ with deg u < deg h0, deg v < deg g0.
-        let u = fp_rem(&fp_mul(&s, &ebar_fp, p), h0, p);
+        let u = fp_rem(&fp_mul(s, &ebar_fp, p), h0, p);
         let v = fp_divmod(&fp_sub(&ebar_fp, &fp_mul(g0, &u, p), p), h0, p).0;
         // g += pk·v ; h += pk·u  (corrections lift the factors by one power).
-        g = ip_add_scaled(&g, &v, &pk);
-        h = ip_add_scaled(&h, &u, &pk);
-        pk = pk.mul(&Int::from_u64(p));
+        *g = ip_add_scaled(g, &v, &pk);
+        *h = ip_add_scaled(h, &u, &pk);
+        pk = pk.mul(&pp);
     }
-    (g, h)
 }
 
 /// `a + scale·(b as ℤ-poly)`.
@@ -456,23 +473,65 @@ fn ip_add_scaled(a: &[Int], b: &[u64], scale: &Int) -> Vec<Int> {
     ip_trim(r)
 }
 
-/// Lifts the full mod-`p` factorization of monic `f` to monic factors mod
-/// `p^exp`, by a recursive subproduct split.
-fn lift_all(f: &[Int], modfacs: &[Vec<u64>], p: u64, exp: u32, m: &Int) -> Vec<Vec<Int>> {
-    if modfacs.len() == 1 {
-        return vec![ip_sym_mod(f, m)];
+/// The Hensel lifting tree of a mod-`p` factorization (a recursive subproduct
+/// split), keeping each split's lifted pair so the lift can later be continued
+/// to a higher precision without starting over.
+enum LiftTree {
+    Leaf,
+    Split {
+        /// The split `g0·h0` mod `p` and the Bézout coefficient `s` of `g0`.
+        g0: Vec<u64>,
+        h0: Vec<u64>,
+        s: Vec<u64>,
+        /// The pair lifted to the current precision.
+        g: Vec<Int>,
+        h: Vec<Int>,
+        left: alloc::boxed::Box<LiftTree>,
+        right: alloc::boxed::Box<LiftTree>,
+    },
+}
+
+impl LiftTree {
+    /// The (unlifted, precision `p¹`) tree of `modfacs`.
+    fn new(modfacs: &[Vec<u64>], p: u64) -> LiftTree {
+        if modfacs.len() == 1 {
+            return LiftTree::Leaf;
+        }
+        let mid = modfacs.len() / 2;
+        let prod = |fs: &[Vec<u64>]| fs.iter().fold(vec![1u64 % p], |acc, g| fp_mul(&acc, g, p));
+        let (g0, h0) = (prod(&modfacs[..mid]), prod(&modfacs[mid..]));
+        let (s, _t) = fp_bezout(&g0, &h0, p);
+        LiftTree::Split {
+            g: fp_to_ip(&g0),
+            h: fp_to_ip(&h0),
+            g0,
+            h0,
+            s,
+            left: alloc::boxed::Box::new(LiftTree::new(&modfacs[..mid], p)),
+            right: alloc::boxed::Box::new(LiftTree::new(&modfacs[mid..], p)),
+        }
     }
-    let mid = modfacs.len() / 2;
-    let gl = modfacs[..mid]
-        .iter()
-        .fold(vec![1u64 % p], |acc, g| fp_mul(&acc, g, p));
-    let hr = modfacs[mid..]
-        .iter()
-        .fold(vec![1u64 % p], |acc, g| fp_mul(&acc, g, p));
-    let (g, h) = hensel_lift_two(f, &gl, &hr, p, exp);
-    let mut out = lift_all(&ip_sym_mod(&g, m), &modfacs[..mid], p, exp, m);
-    out.extend(lift_all(&ip_sym_mod(&h, m), &modfacs[mid..], p, exp, m));
-    out
+
+    /// Continues the lift of monic `f` (`f` known mod `m = p^to`) from `p^from`
+    /// to `p^to`, appending the lifted leaves (symmetric residues mod `m`).
+    fn lift(&mut self, f: &[Int], p: u64, from: u32, to: u32, m: &Int, out: &mut Vec<Vec<Int>>) {
+        match self {
+            LiftTree::Leaf => out.push(ip_sym_mod(f, m)),
+            LiftTree::Split {
+                g0,
+                h0,
+                s,
+                g,
+                h,
+                left,
+                right,
+            } => {
+                hensel_continue(f, g0, h0, s, g, h, p, from, to);
+                left.lift(&ip_sym_mod(g, m), p, from, to, m, out);
+                right.lift(&ip_sym_mod(h, m), p, from, to, m, out);
+            }
+        }
+    }
 }
 
 /// Recombines lifted monic factors (mod `m`) into the true monic integer factors
@@ -539,8 +598,9 @@ fn reduce_mod_p(f: &[Int], p: u64) -> Vec<u64> {
 /// Factors a **monic square-free** `f ∈ ℤ[x]` (degree ≥ 1) into monic irreducible
 /// integer factors, by Berlekamp–Zassenhaus.
 fn factor_monic_squarefree(f: &[Int]) -> Vec<Vec<Int>> {
-    let (lifted, m) = match lift_for_recombination(f) {
-        Ok(lm) => lm,
+    #[cfg_attr(not(feature = "lattice"), allow(unused_mut))]
+    let mut lift = match lift_for_recombination(f) {
+        Ok(l) => l,
         Err(irreducible) => return irreducible,
     };
 
@@ -548,17 +608,47 @@ fn factor_monic_squarefree(f: &[Int]) -> Vec<Vec<Int>> {
     // candidate by division, so a `None` (under-resolved lattice) is safe to fall
     // back from.
     #[cfg(feature = "lattice")]
-    if let Some(factors) = van_hoeij(f, &lifted, &m) {
+    if let Some(factors) = van_hoeij(f, &mut lift) {
         return factors;
     }
-    recombine(f, &lifted, &m)
+    recombine(f, &lift.lifted, &lift.m)
+}
+
+/// The Hensel-lifted modular factorization of a monic square-free `f`: the
+/// prime `p` and the monic irreducible factors of `f mod p` lifted modulo
+/// `m = p^exp` (with `m` exceeding twice the Mignotte bound, so a true factor is
+/// the symmetric residue of the product of its modular factors), plus the
+/// lifting tree to raise the precision later.
+struct Lift {
+    #[cfg_attr(not(feature = "lattice"), allow(dead_code))]
+    p: u64,
+    #[cfg_attr(not(feature = "lattice"), allow(dead_code))]
+    exp: u32,
+    m: Int,
+    lifted: Vec<Vec<Int>>,
+    #[cfg_attr(not(feature = "lattice"), allow(dead_code))]
+    tree: LiftTree,
+}
+
+impl Lift {
+    /// Raises the precision to `p^exp` (no-op if already there).
+    #[cfg(feature = "lattice")]
+    fn raise(&mut self, f: &[Int], exp: u32) {
+        if exp <= self.exp {
+            return;
+        }
+        self.m = Int::from_u64(self.p).pow(u64::from(exp));
+        let mut out = Vec::with_capacity(self.lifted.len());
+        self.tree.lift(f, self.p, self.exp, exp, &self.m, &mut out);
+        self.lifted = out;
+        self.exp = exp;
+    }
 }
 
 /// The modular stage of [`factor_monic_squarefree`]: the modular factors of `f`
-/// Hensel-lifted modulo `m` (returned with `m`), or `Err([f])` when `f` is
-/// already known to be irreducible.
-#[allow(clippy::type_complexity)]
-fn lift_for_recombination(f: &[Int]) -> Result<(Vec<Vec<Int>>, Int), Vec<Vec<Int>>> {
+/// Hensel-lifted modulo `m`, or `Err([f])` when `f` is already known to be
+/// irreducible.
+fn lift_for_recombination(f: &[Int]) -> Result<Lift, Vec<Vec<Int>>> {
     let n = f.len() - 1;
     if n <= 1 {
         return Err(alloc::vec![f.to_vec()]);
@@ -583,31 +673,26 @@ fn lift_for_recombination(f: &[Int]) -> Result<(Vec<Vec<Int>>, Int), Vec<Vec<Int
     if r == 1 {
         return Err(alloc::vec![f.to_vec()]); // irreducible over ℤ
     }
-    // Lift to a modulus exceeding twice the Mignotte bound 2^n·‖f‖₂ ≤ 2^n·‖f‖₁ —
-    // and, when van Hoeij is available, also large enough that its trace lattice
-    // separates the true factors (m ≳ (2n·Rᵐᵗ·2^{r+mt})² with mt = r traces).
+    // Lift to a modulus exceeding twice the Mignotte bound 2^n·‖f‖₂ ≤ 2^n·‖f‖₁.
+    // van Hoeij lifts further on demand (`Lift::raise`).
     let norm1 = f.iter().fold(Int::ZERO, |a, c| a.add(&c.abs()));
-    #[cfg_attr(not(feature = "lattice"), allow(unused_mut))]
-    let mut bound = Int::ONE.mul_2k(u64::from(n as u32 + 1)).mul(&norm1);
-    #[cfg(feature = "lattice")]
-    {
-        let rb = root_bound(f);
-        let inner = Int::from_u64(2 * n as u64)
-            .mul(&rb.pow(r as u64))
-            .mul(&Int::ONE.mul_2k(u64::from(2 * r as u32)));
-        let sq = inner.mul(&inner);
-        let b_vh = sq.mul(&sq); // 4th power → a clear trace/residue gap for LLL
-        if b_vh.cmp(&bound) == core::cmp::Ordering::Greater {
-            bound = b_vh;
-        }
-    }
+    let bound = Int::ONE.mul_2k(u64::from(n as u32 + 1)).mul(&norm1);
     let mut m = Int::from_u64(p);
     let mut exp = 1u32;
     while m.cmp(&bound) != core::cmp::Ordering::Greater {
         m = m.mul(&Int::from_u64(p));
         exp += 1;
     }
-    Ok((lift_all(f, &modfacs, p, exp, &m), m))
+    let mut tree = LiftTree::new(&modfacs, p);
+    let mut lifted = Vec::with_capacity(r);
+    tree.lift(f, p, 1, exp, &m, &mut lifted);
+    Ok(Lift {
+        p,
+        exp,
+        m,
+        lifted,
+        tree,
+    })
 }
 
 /// Factors a **primitive square-free** `f ∈ ℤ[x]` (possibly non-monic) into
@@ -649,8 +734,10 @@ fn factor_primitive_squarefree(f: &[Int]) -> Vec<Vec<Int>> {
 
 // ---------------------------------------------------------------------------
 // van Hoeij recombination (LLL knapsack). Optional; requires the `lattice`
-// feature. Correctness is guaranteed by dividing every candidate into f, so an
-// under-resolved lattice simply returns `None` and the caller uses trial.
+// feature. Correctness is guaranteed by dividing every candidate into f (and by
+// only ever discarding lattice directions that provably contain no true-factor
+// indicator), so an under-resolved lattice simply returns `None` and the caller
+// uses trial recombination.
 // ---------------------------------------------------------------------------
 
 /// Power sums `p_1, …, p_L` of the roots of monic `u`, reduced mod `m` into
@@ -685,130 +772,363 @@ fn power_sums_mod(u: &[Int], l: usize, m: &Int) -> Vec<Int> {
     p
 }
 
-/// Cauchy root bound for monic `f`: every complex root satisfies `|α| ≤ 1 +
-/// max|fᵢ|`.
+/// `log₂ x` for finite `x > 0` (normal), to within about `1e-11` — by
+/// repeated squaring of the mantissa, as bare `no_std` has no `libm`.
 #[cfg(feature = "lattice")]
-fn root_bound(f: &[Int]) -> Int {
-    let mx = f[..f.len() - 1]
-        .iter()
-        .map(Int::abs)
-        .fold(Int::ZERO, |a, b| {
-            if a.cmp(&b) == core::cmp::Ordering::Less {
-                b
-            } else {
-                a
+fn log2_f64(x: f64) -> f64 {
+    let bits = x.to_bits();
+    let e = ((bits >> 52) & 0x7ff) as i64 - 1023;
+    let mut m = f64::from_bits((bits & ((1u64 << 52) - 1)) | (1023u64 << 52)); // [1, 2)
+    let mut frac = 0.0;
+    let mut w = 0.5;
+    for _ in 0..40 {
+        m *= m;
+        if m >= 2.0 {
+            m *= 0.5;
+            frac += w;
+        }
+        w *= 0.5;
+    }
+    e as f64 + frac
+}
+
+/// `⌈x⌉` for `0 ≤ x < 2³²`.
+#[cfg(feature = "lattice")]
+fn ceil_u32(x: f64) -> u32 {
+    let t = x as u32;
+    if (t as f64) < x { t + 1 } else { t }
+}
+
+/// An upper bound on `log₂ max|α|` over the complex roots `α` of monic `f`
+/// (degree ≥ 1), from Fujiwara's bound `|α| ≤ 2·max(|f_{n−1}|, |f_{n−2}|^{1/2},
+/// …, |f_1|^{1/(n−1)}, |f_0/2|^{1/n})`. Much tighter than Cauchy's `1 + max|fᵢ|`
+/// on polynomials with large coefficients but small roots (Swinnerton–Dyer,
+/// cyclotomic products), which directly shrinks the precision the trace
+/// columns need.
+#[cfg(feature = "lattice")]
+fn log2_root_bound(f: &[Int]) -> f64 {
+    let n = f.len() - 1;
+    let mut best = f64::NEG_INFINITY;
+    for k in 1..=n {
+        let a = &f[n - k];
+        if a.is_zero() {
+            continue;
+        }
+        let bl = a.bit_len();
+        // log₂|a| rounded up (the `f64` conversion is within one ulp).
+        let mut lg = if bl <= 1000 {
+            log2_f64(a.abs().to_f64()) * (1.0 + 1e-12) + 1e-9
+        } else {
+            f64::from(bl)
+        };
+        if k == n {
+            lg -= 1.0; // the |f_0/2| term
+        }
+        best = best.max(lg / k as f64);
+    }
+    if best == f64::NEG_INFINITY {
+        best = 0.0;
+    }
+    1.0 + best + 1e-9
+}
+
+/// Leading principal minors `D₁, …, D_d` of the Gram matrix of `rows` (exact,
+/// by fraction-free Bareiss elimination of the symmetric Gram matrix). For
+/// linearly independent rows `‖b*ᵢ‖² = Dᵢ / Dᵢ₋₁` (`D₀ = 1`).
+#[cfg(feature = "lattice")]
+fn gram_minors(rows: &[Vec<Int>]) -> Vec<Int> {
+    let d = rows.len();
+    let dot = |a: &[Int], b: &[Int]| -> Int {
+        a.iter()
+            .zip(b)
+            .fold(Int::ZERO, |acc, (x, y)| acc.add(&x.mul(y)))
+    };
+    // Upper triangle only (the Schur complements stay symmetric).
+    let mut a: Vec<Vec<Int>> = (0..d)
+        .map(|i| {
+            (0..d)
+                .map(|j| {
+                    if j >= i {
+                        dot(&rows[i], &rows[j])
+                    } else {
+                        Int::ZERO
+                    }
+                })
+                .collect()
+        })
+        .collect();
+    let mut out = Vec::with_capacity(d);
+    let mut prev = Int::ONE;
+    for k in 0..d {
+        let piv = a[k][k].clone();
+        out.push(piv.clone());
+        if piv.is_zero() {
+            // Dependent rows (never produced by the callers); stop here.
+            break;
+        }
+        for i in k + 1..d {
+            let aki = a[k][i].clone();
+            for j in i..d {
+                let v = piv.mul(&a[i][j]).sub(&aki.mul(&a[k][j]));
+                a[i][j] = v.div_exact(&prev);
             }
-        });
-    mx.add(&Int::ONE)
+        }
+        prev = piv;
+    }
+    out
 }
 
 /// van Hoeij recombination: recover the true monic integer factors of monic `f`
-/// from its lifted modular factors (`mod m`) by LLL on the trace lattice. Returns
-/// `Some(factors)` only when a complete, division-verified factorization is found;
-/// otherwise `None` (caller falls back to trial recombination).
+/// from its Hensel-lifted modular factors by LLL on a knapsack lattice of their
+/// power sums. Returns `Some(factors)` only when a complete, division-verified
+/// factorization is found; otherwise `None` (caller falls back to trial
+/// recombination).
 ///
-/// The trace lattice (dimension `2r`, entries of `log₂ m` bits — hundreds to
-/// thousands) is reduced with the floating-point L² LLL, which is far faster
-/// there than the exact integral LLL (e.g. 4.2 s → 55 ms on a degree-16
-/// Swinnerton–Dyer polynomial). Its basis differs from the exact one, so when
-/// it does not separate the factors the exact reduction is tried as before;
-/// either way every factor is division-verified, so the factorization itself
-/// does not depend on the reduction.
+/// The traces are fed **gradually**, in the style of van Hoeij (2002) and
+/// Hart–van Hoeij–Novocin (ISSAC 2011). A basis `M` (rows in `ℤʳ`, initially the
+/// identity) of a lattice `L ⊇ W` is maintained, where `W` is spanned by the
+/// 0/1 indicator vectors of the true factors. Each round appends a small batch
+/// of new trace columns, each holding only a few *leading* p-adic digits of a
+/// power sum: for a genuine factor `g` and trace `j`, the sum of the column
+/// entries of `g`'s modular factors is a small integer (≤ `r/2 + 1`) modulo
+/// `p^dd`, because `|Tr_j(g)| ≤ n·B^j` is absorbed by the dropped low digits
+/// (`B` a root bound). The lattice `[M | M·C ; 0 | p^dd·I]` is LLL-reduced
+/// (floating-point L², started from the reduced `M`), and trailing vectors
+/// whose Gram–Schmidt norm exceeds the bound on the true-factor indicators —
+/// checked **exactly** from the Gram minors — are discarded: every lattice
+/// vector at most that long lies in the span of the kept ones, so `W ⊆ L`
+/// survives. The process stops as soon as the columns of `M` take exactly
+/// `dim L` distinct values (then `L` is spanned by the indicators of those
+/// groups, each a union of true factors) and every group's product divides
+/// `f` (so each is a true factor). New traces keep coming — up to degree `n`,
+/// with more digits per column on a second pass — and the Hensel lift is
+/// raised on demand when a column needs more precision.
+///
+/// One trace per modular factor at a fixed precision can genuinely fail: for
+/// `x¹²⁰ − 1` modulo 7 the product of the modular factors of `x⁴⁰ − ζ₃`
+/// (ζ₃ ∈ ℤ₇) has power sums `0` for `j = 1, …, 39`, so with the 39 traces
+/// `1..=r` its indicator is indistinguishable from a true factor at any
+/// precision; trace 40 separates it.
 #[cfg(feature = "lattice")]
-fn van_hoeij(f: &[Int], lifted: &[Vec<Int>], m: &Int) -> Option<Vec<Vec<Int>>> {
-    van_hoeij_with(f, lifted, m, crate::lattice::lll_reduce_fp)
-        .or_else(|| van_hoeij_with(f, lifted, m, crate::lattice::lll_reduce))
+fn van_hoeij(f: &[Int], lift: &mut Lift) -> Option<Vec<Vec<Int>>> {
+    van_hoeij_traced(f, lift).0
 }
 
-/// [`van_hoeij`] with the lattice reduction as a parameter (benchmarks compare
-/// reductions on the same lattice).
+/// Diagnostics of one [`van_hoeij`] run (tests and benchmarks).
 #[cfg(feature = "lattice")]
-fn van_hoeij_with(
-    f: &[Int],
-    lifted: &[Vec<Int>],
-    m: &Int,
-    lll: impl Fn(&[Vec<Int>]) -> Vec<Vec<Int>>,
-) -> Option<Vec<Vec<Int>>> {
-    let r = lifted.len();
-    let m_t = r; // one trace per factor is enough to separate at adequate precision
-    let dim = r + m_t;
-    let traces: Vec<Vec<Int>> = lifted.iter().map(|u| power_sums_mod(u, m_t, m)).collect();
+#[derive(Clone, Copy, Debug, Default)]
+struct VhTrace {
+    /// LLL rounds (trace batches fed).
+    rounds: usize,
+    /// Highest power sum used.
+    max_trace: usize,
+    /// Final Hensel exponent.
+    exp: u32,
+}
 
-    // Rows i<r: eᵢ ‖ traces of uᵢ. Rows r+k: m in trace column k (mod-m reduction).
-    let mut basis: Vec<Vec<Int>> = Vec::with_capacity(dim);
-    for (i, tr) in traces.iter().enumerate() {
-        let mut row = alloc::vec![Int::ZERO; dim];
-        row[i] = Int::ONE;
-        for (k, t) in tr.iter().enumerate() {
-            row[r + k] = t.clone();
-        }
-        basis.push(row);
-    }
-    for k in 0..m_t {
-        let mut row = alloc::vec![Int::ZERO; dim];
-        row[r + k] = m.clone();
-        basis.push(row);
-    }
+/// [`van_hoeij`], also reporting [`VhTrace`] diagnostics.
+#[cfg(feature = "lattice")]
+fn van_hoeij_traced(f: &[Int], lift: &mut Lift) -> (Option<Vec<Vec<Int>>>, VhTrace) {
+    let n = f.len() - 1;
+    let r = lift.lifted.len();
+    let p = lift.p;
+    let pp = Int::from_u64(p);
+    let lg_p = log2_f64(p as f64) - 1e-9; // rounded down: digits are counted up
+    let lg_b = log2_root_bound(f);
+    let lg_n = log2_f64(n as f64) + 1e-9;
+    let mut stats = VhTrace {
+        exp: lift.exp,
+        ..VhTrace::default()
+    };
 
-    let reduced = lll(&basis);
+    // Power sums 1..=traces[i].len() of each lifted factor, recomputed when
+    // the precision is raised (`lift.raise`) or more traces are needed.
+    let mut traces: Vec<Vec<Int>> = Vec::new();
 
-    // Reduced vectors whose trace part is small span the *solution lattice* L —
-    // the ℤ-combinations of the true-factor indicators (a genuine combination has
-    // integer, hence bounded, power sums; a spurious one leaves a large residue).
-    // Separate the two populations by the largest gap in trace magnitude (falling
-    // back to "everything below m" when they are all small, i.e. every modular
-    // factor is already a true factor).
-    let tbits: Vec<u64> = reduced
-        .iter()
-        .map(|row| {
-            row[r..]
-                .iter()
-                .map(|e| u64::from(e.bit_len()))
-                .max()
-                .unwrap_or(0)
+    // M = identity: every modular factor on its own. If they are all true
+    // factors this resolves immediately.
+    let mut basis: Vec<Vec<Int>> = (0..r)
+        .map(|i| {
+            let mut row = alloc::vec![Int::ZERO; r];
+            row[i] = Int::ONE;
+            row
         })
         .collect();
-    let mut sorted = tbits.clone();
-    sorted.sort_unstable();
+    if let Some(fs) = vh_partition(f, &basis, &lift.lifted, &lift.m) {
+        return (Some(fs), stats);
+    }
 
-    // The solution vectors are the *smallest*: take the prefix ending at the first
-    // pronounced gap (the jump from the L cluster up to the generic/mod-row
-    // vectors). If no such gap, every sub-m vector is a solution (all modular
-    // factors are already true factors).
-    let gap_min = (m.bit_len() as u64 / 8).max(2);
-    let mut threshold = m.bit_len() as u64;
-    for w in sorted.windows(2) {
-        if w[1] - w[0] >= gap_min {
-            threshold = w[1];
-            break;
+    // Each true-factor indicator has at most r ones and per-column entries of
+    // absolute value at most ⌈(r+2)/2⌉.
+    let col_bound = (r as u64).div_ceil(2) + 1;
+    let mut extra_bits = 0.0f64; // raised when a round makes no progress
+    let mut stall = 1usize; // batch-size multiplier, doubled when a round stalls
+    let mut pass = 0u32;
+    let mut j_next = 1usize;
+    loop {
+        let s = basis.len();
+        if s <= 1 {
+            // s == 1 resolves in vh_partition; s == 0 cannot happen (W ⊆ L).
+            return (None, stats);
+        }
+        if j_next > n {
+            pass += 1;
+            if pass >= 2 {
+                return (None, stats);
+            }
+            j_next = 1;
+            extra_bits += 16.0;
+        }
+        // Batch size and digits per column: enough fresh bits in total to cut
+        // the s − dim W spurious directions (heuristically ~ log₂ of the bound
+        // per dimension), spread over 2–8 columns — more after a round that
+        // cut nothing (low traces can carry no information at all, e.g. for
+        // cyclotomic factors).
+        let k = {
+            let lg_bw = 0.5 * log2_f64((r as f64) + 8.0 * (col_bound * col_bound) as f64);
+            let want = (s as f64) * (lg_bw + 1.0);
+            let base = (ceil_u32(want / 24.0) as usize).clamp(4, 8);
+            (base * stall).min(n + 1 - j_next)
+        };
+        let bw2 = Int::from_u64(r as u64 + k as u64 * col_bound * col_bound);
+        let lg_bw = 0.5 * log2_f64(bw2.to_f64());
+        let d_bits = lg_bw + 12.0 + (s as f64) / 2.0 + extra_bits;
+        let dd = ceil_u32(d_bits / lg_p);
+        let js: Vec<usize> = (j_next..j_next + k).collect();
+        j_next += k;
+        // Digits to drop per trace so that n·B^j vanishes below them.
+        let drops: Vec<u32> = js
+            .iter()
+            .map(|&j| ceil_u32((lg_n + j as f64 * lg_b + 1.0) / lg_p))
+            .collect();
+        let need = drops.iter().max().unwrap() + dd;
+        if need > lift.exp {
+            // Lift ahead: enough for traces up to about twice the current one,
+            // so later rounds rarely relift.
+            let j_ahead = (2 * js[js.len() - 1]).min(n);
+            let ahead = ceil_u32((lg_n + j_ahead as f64 * lg_b + 1.0) / lg_p) + dd;
+            lift.raise(f, need.max(ahead).max(lift.exp + lift.exp / 2));
+            traces.clear();
+            stats.exp = lift.exp;
+        }
+        let j_last = js[js.len() - 1];
+        if traces.first().is_none_or(|t| t.len() < j_last) {
+            let l = (2 * j_last).max(16).min(n);
+            traces = lift
+                .lifted
+                .iter()
+                .map(|u| power_sums_mod(u, l, &lift.m))
+                .collect();
+        }
+        stats.rounds += 1;
+        stats.max_trace = stats.max_trace.max(*js.last().unwrap());
+
+        // Column entries: the leading dd digits (rounded) above the dropped ones.
+        let big_p = pp.pow(u64::from(dd));
+        let cols: Vec<Vec<Int>> = js
+            .iter()
+            .zip(&drops)
+            .map(|(&j, &b)| {
+                let pb = pp.pow(u64::from(b));
+                let window = pb.mul(&big_p);
+                let half = pb.div_floor(&Int::from_u64(2));
+                traces
+                    .iter()
+                    .map(|tr| tr[j - 1].rem_euclid(&window).add(&half).div_floor(&pb))
+                    .collect()
+            })
+            .collect();
+        let dim = r + k;
+        let mut lat: Vec<Vec<Int>> = Vec::with_capacity(s + k);
+        for row in &basis {
+            let mut v = Vec::with_capacity(dim);
+            v.extend(row.iter().cloned());
+            for col in &cols {
+                let dotv = row
+                    .iter()
+                    .zip(col)
+                    .fold(Int::ZERO, |acc, (x, c)| acc.add(&x.mul(c)));
+                v.push(ip_sym_mod(&[dotv], &big_p).pop().unwrap_or(Int::ZERO));
+            }
+            lat.push(v);
+        }
+        for t in 0..k {
+            let mut v = alloc::vec![Int::ZERO; dim];
+            v[r + t] = big_p.clone();
+            lat.push(v);
+        }
+        let reduced = crate::lattice::lll_reduce_fp(&lat);
+
+        // Exact cut: drop the longest suffix whose Gram–Schmidt norms all exceed
+        // the bound (every lattice vector of norm ≤ √bw2 then lies in the span of
+        // the kept prefix).
+        let minors = gram_minors(&reduced);
+        let mut keep = reduced.len();
+        if minors.len() == reduced.len() {
+            while keep > 0 {
+                let prev = if keep >= 2 {
+                    minors[keep - 2].clone()
+                } else {
+                    Int::ONE
+                };
+                if minors[keep - 1].cmp(&bw2.mul(&prev)) == core::cmp::Ordering::Greater {
+                    keep -= 1;
+                } else {
+                    break;
+                }
+            }
+        }
+        let proj: Vec<Vec<Int>> = reduced[..keep].iter().map(|v| v[..r].to_vec()).collect();
+        // The projection may (rarely) be dependent; reduce it as a generating set.
+        let new_basis = crate::lattice::lll_reduce_fp(&proj);
+        if new_basis.len() >= s {
+            // No progress: more columns and digits per column next time.
+            extra_bits += 8.0;
+            stall = (stall * 2).min(4);
+        } else {
+            stall = 1;
+        }
+        basis = new_basis;
+        if basis.is_empty() {
+            return (None, stats);
+        }
+        if let Some(fs) = vh_partition(f, &basis, &lift.lifted, &lift.m) {
+            return (Some(fs), stats);
         }
     }
-    let sol: Vec<&Vec<Int>> = reduced
-        .iter()
-        .zip(&tbits)
-        .filter(|(_, tb)| **tb < threshold)
-        .map(|(row, _)| row)
-        .collect();
-    if sol.is_empty() {
-        return None;
-    }
+}
 
-    // Two modular factors lie in the same true factor iff they share the same
-    // coordinate in *every* solution vector (an indicator is constant on its
-    // group). Group indices by that signature; each group is a candidate factor.
+/// Tries to read the factorization off a basis of `L ⊇ W`: groups the modular
+/// factors by their column in `basis` (an indicator of a group is constant on
+/// it); when there are exactly `dim L` groups, `L` is spanned by the group
+/// indicators, so each true factor is a union of groups, and if every group's
+/// product divides `f` the groups are exactly the true factors.
+#[cfg(feature = "lattice")]
+fn vh_partition(
+    f: &[Int],
+    basis: &[Vec<Int>],
+    lifted: &[Vec<Int>],
+    m: &Int,
+) -> Option<Vec<Vec<Int>>> {
+    let r = lifted.len();
     let mut labels = alloc::vec![0usize; r];
-    let mut sigs: Vec<Vec<Int>> = Vec::new();
+    let mut sigs: Vec<Vec<&Int>> = Vec::new();
     for (i, label) in labels.iter_mut().enumerate() {
-        let sig: Vec<Int> = sol.iter().map(|v| v[i].clone()).collect();
+        let sig: Vec<&Int> = basis.iter().map(|v| &v[i]).collect();
         *label = match sigs.iter().position(|s| *s == sig) {
             Some(idx) => idx,
             None => {
+                if sigs.len() >= basis.len() {
+                    return None; // more groups than dim L
+                }
                 sigs.push(sig);
                 sigs.len() - 1
             }
         };
     }
-
+    if sigs.len() != basis.len() {
+        return None;
+    }
     let mut factors = Vec::with_capacity(sigs.len());
     for g in 0..sigs.len() {
         let mut cand = alloc::vec![Int::ONE];
@@ -817,7 +1137,11 @@ fn van_hoeij_with(
                 cand = ip_sym_mod(&ip_mul(&cand, &lifted[i]), m);
             }
         }
-        // Every candidate is division-verified, so a wrong partition fails safely.
+        // Cheap necessary condition before the division: the constant term
+        // divides f's (when that is nonzero).
+        if !f[0].is_zero() && (cand[0].is_zero() || !f[0].rem_euclid(&cand[0].abs()).is_zero()) {
+            return None;
+        }
         if (f.len() as isize) < (cand.len() as isize) || !ip_divmod_monic(f, &cand).1.is_empty() {
             return None;
         }
@@ -993,35 +1317,10 @@ mod vh_tests {
     /// Runs the pipeline up to (and including) van Hoeij only — no trial fallback —
     /// so a `Some` result proves the LLL recombination itself resolved the factors.
     fn run_vh(f: &[Int]) -> Option<Vec<Vec<Int>>> {
-        let n = f.len() - 1;
-        for &p in &[
-            3u64, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53, 59,
-        ] {
-            let fp = reduce_mod_p(f, p);
-            if deg(&fp) != n as isize || deg(&fp_gcd(&fp, &fp_derivative(&fp, p), p)) != 0 {
-                continue;
-            }
-            let modfacs = factor_mod_p(&fp, p);
-            if modfacs.len() == 1 {
-                return Some(alloc::vec![f.to_vec()]);
-            }
-            let r = modfacs.len();
-            let rb = root_bound(f);
-            let inner = Int::from_u64(2 * n as u64)
-                .mul(&rb.pow(r as u64))
-                .mul(&Int::ONE.mul_2k(u64::from(2 * r as u32)));
-            let sq = inner.mul(&inner);
-            let bound = sq.mul(&sq);
-            let mut m = Int::from_u64(p);
-            let mut exp = 1u32;
-            while m.cmp(&bound) != core::cmp::Ordering::Greater {
-                m = m.mul(&Int::from_u64(p));
-                exp += 1;
-            }
-            let lifted = lift_all(f, &modfacs, p, exp, &m);
-            return (modfacs.len(), van_hoeij(f, &lifted, &m)).1;
+        match lift_for_recombination(f) {
+            Ok(mut lift) => van_hoeij(f, &mut lift),
+            Err(irreducible) => Some(irreducible),
         }
-        None
     }
 
     fn prod(fs: &[Vec<Int>]) -> Vec<Int> {
@@ -1094,6 +1393,60 @@ mod vh_tests {
         assert_eq!(res.len(), 1, "should be irreducible: {res:?}");
     }
 
+    #[test]
+    fn log2_and_root_bound() {
+        for (x, want) in [
+            (1.0, 0.0),
+            (8.0, 3.0),
+            (7.0, 2.807_354_922_057_604),
+            (1000.0, 9.965_784_284_662_087),
+            (1e300, 996.578_428_466_208_7),
+            (0.75, -0.415_037_499_278_843_8),
+        ] {
+            assert!((log2_f64(x) - want).abs() < 1e-9, "log2({x})");
+        }
+        // x² − 4: roots ±2, Fujiwara gives 2·√(4/2) = 2^1.5.
+        let lb = log2_root_bound(&ints(&[-4, 0, 1]));
+        assert!((1.5..1.5 + 1e-6).contains(&lb), "{lb}");
+        // x² + 6x − 1: roots ≈ 0.16, −6.16; bound 2·6 = 12.
+        let lb = log2_root_bound(&ints(&[-1, 6, 1]));
+        assert!(
+            (log2_f64(12.0)..log2_f64(12.0) + 1e-6).contains(&lb),
+            "{lb}"
+        );
+        // x¹²⁰ − 1: 2·(1/2)^{1/120} < 2.
+        assert!(log2_root_bound(&x_n_minus_1(120)) <= 1.0 + 1e-6);
+    }
+
+    /// `x^n − 1` as a coefficient vector.
+    fn x_n_minus_1(n: usize) -> Vec<Int> {
+        let mut c = vec![Int::ZERO; n + 1];
+        c[0] = Int::from_i64(-1);
+        c[n] = Int::ONE;
+        c
+    }
+
+    #[test]
+    fn van_hoeij_needs_traces_beyond_r() {
+        // x¹²⁰ − 1 mod 7: 39 modular factors, 16 true factors. The modular
+        // factors of x⁴⁰ − ζ₃ (ζ₃ ∈ ℤ₇) have power sums 0 for j < 40, so the
+        // traces 1..=39 alone cannot exclude that spurious combination; the
+        // gradual feeding goes on to higher traces and resolves it.
+        let f = x_n_minus_1(120);
+        let mut lift = lift_for_recombination(&f).ok().unwrap();
+        assert_eq!(lift.lifted.len(), 39);
+        let (res, stats) = van_hoeij_traced(&f, &mut lift);
+        let mut res = res.expect("van Hoeij must resolve x^120 - 1");
+        assert_eq!(res.len(), 16);
+        assert!(stats.max_trace >= 40, "{stats:?}");
+        res.sort();
+        assert_eq!(prod(&res), f);
+        let mut degs: Vec<usize> = res.iter().map(|g| g.len() - 1).collect();
+        degs.sort_unstable();
+        // φ(d) for the 16 divisors d of 120.
+        assert_eq!(degs, [1, 1, 2, 2, 2, 4, 4, 4, 4, 8, 8, 8, 8, 16, 16, 32]);
+    }
+
     /// Deterministic pseudo-random monic square-free products of small factors.
     fn random_products(
         seed: u64,
@@ -1133,56 +1486,208 @@ mod vh_tests {
         out
     }
 
-    /// The factorization through the old (exact-LLL) van Hoeij path and the
-    /// current one agree, as sorted factor lists.
+    /// The factorization through van Hoeij agrees with trial recombination (the
+    /// reference, run when it is affordable), as sorted factor lists, and
+    /// van Hoeij resolves without the trial fallback.
     fn differential(polys: &[Vec<Int>]) {
         let sorted = |mut fs: Vec<Vec<Int>>| {
             fs.sort();
             fs
         };
         for f in polys {
-            let (lifted, m) = match lift_for_recombination(f) {
-                Ok(lm) => lm,
+            let mut lift = match lift_for_recombination(f) {
+                Ok(l) => l,
                 Err(_) => continue,
             };
-            let exact = van_hoeij_with(f, &lifted, &m, crate::lattice::lll_reduce);
-            #[cfg(feature = "std")]
-            let exact_ok = exact.is_some();
-            let old = exact.unwrap_or_else(|| recombine(f, &lifted, &m));
-            let new = factor_monic_squarefree(f);
+            let (vh, stats) = van_hoeij_traced(f, &mut lift);
+            let vh = vh.unwrap_or_else(|| panic!("van Hoeij unresolved for {f:?}"));
             #[cfg(feature = "std")]
             if std::env::var("PUREMP_VH_VERBOSE").is_ok() {
-                let fp_ok = van_hoeij_with(f, &lifted, &m, crate::lattice::lll_reduce_fp).is_some();
                 std::eprintln!(
-                    "deg {} r {} m bits {} van Hoeij resolves: exact {exact_ok}, fp {fp_ok}",
+                    "deg {} r {} van Hoeij: {stats:?}",
                     f.len() - 1,
-                    lifted.len(),
-                    m.bit_len()
+                    lift.lifted.len(),
                 );
             }
-            assert_eq!(
-                sorted(old),
-                sorted(new.clone()),
-                "factorizations differ for {f:?}"
-            );
-            assert_eq!(prod(&new), *f);
+            let _ = stats;
+            if lift.lifted.len() <= 12 {
+                let trial = recombine(f, &lift.lifted, &lift.m);
+                assert_eq!(
+                    sorted(trial),
+                    sorted(vh.clone()),
+                    "factorizations differ for {f:?}"
+                );
+            }
+            assert_eq!(sorted(factor_monic_squarefree(f)), sorted(vh.clone()));
+            assert_eq!(prod(&vh), *f);
         }
     }
 
     #[test]
-    fn differential_fp_vs_exact_small() {
+    fn differential_vh_vs_trial_small() {
         differential(&random_products(0x5151_7a7a_0102_0304, 12, 3, 4));
     }
 
     #[test]
     #[ignore = "differential batch; run with --release -- --ignored"]
-    fn differential_fp_vs_exact_batch() {
+    fn differential_vh_vs_trial_batch() {
         differential(&random_products(0x0dd_ba11_c0ff_ee00, 200, 4, 4));
         differential(&[
             swinnerton_dyer(&[2, 3, 5]),
             swinnerton_dyer(&[2, 3, 5, 7]),
             swinnerton_dyer(&[3, 5, 7, 11]),
         ]);
+    }
+
+    /// The monic associate `l^{n−1}·f(x/l)` of a primitive `f` (as factored by
+    /// [`factor_primitive_squarefree`]).
+    fn monic_associate(f: &[Int]) -> Vec<Int> {
+        let n = f.len() - 1;
+        let l = f[n].clone();
+        let mut out: Vec<Int> = (0..n)
+            .map(|k| f[k].mul(&l.pow((n - 1 - k) as u64)))
+            .collect();
+        out.push(Int::ONE);
+        out
+    }
+
+    /// Harder inputs that van Hoeij must resolve on its own (no trial
+    /// fallback): many modular factors, large coefficients, non-monic
+    /// associates, cyclotomic and Swinnerton–Dyer products.
+    #[test]
+    #[ignore = "stress; run with --release -- --ignored --nocapture"]
+    fn stress_van_hoeij_resolves() {
+        extern crate std;
+        let mut polys: Vec<(alloc::string::String, Vec<Int>)> = Vec::new();
+        let mut x = 0x9e37_79b9_7f4a_7c15u64;
+        let mut next = move || {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x
+        };
+        // Random products with large coefficients, some non-monic.
+        for t in 0..150 {
+            let k = 2 + (next() % 7) as usize;
+            let mut f = ints(&[1]);
+            for _ in 0..k {
+                let d = 1 + (next() % 8) as usize;
+                let mut g: Vec<Int> = (0..d)
+                    .map(|_| Int::from_i64((next() % 2001) as i64 - 1000))
+                    .collect();
+                g.push(Int::from_i64(if t % 4 == 0 {
+                    1 + (next() % 9) as i64
+                } else {
+                    1
+                }));
+                f = ip_mul(&f, &g);
+            }
+            let f = ip_primitive(&f);
+            let poly = Poly::new(
+                f.iter()
+                    .map(|c| Rational::from_integer(c.clone()))
+                    .collect(),
+            );
+            let sf = yun(&poly.monic());
+            if sf.len() == 1 && sf[0].1 == 1 {
+                polys.push((alloc::format!("random#{t}"), monic_associate(&f)));
+            }
+        }
+        // x^n ± 1 and products of cyclotomic-like pieces.
+        for n in (60..=300).step_by(30) {
+            for c0 in [-1i64, 1] {
+                let mut c = vec![Int::ZERO; n + 1];
+                c[0] = Int::from_i64(c0);
+                c[n] = Int::ONE;
+                polys.push((alloc::format!("x^{n}{c0:+}"), c));
+            }
+        }
+        // (x^a − 1)(x^b + 2): mixed.
+        for (a, b) in [(60usize, 7usize), (72, 9), (90, 5)] {
+            let mut u = vec![Int::ZERO; a + 1];
+            u[0] = Int::from_i64(-1);
+            u[a] = Int::ONE;
+            let mut v = vec![Int::ZERO; b + 1];
+            v[0] = Int::from_i64(2);
+            v[b] = Int::ONE;
+            polys.push((alloc::format!("(x^{a}-1)(x^{b}+2)"), ip_mul(&u, &v)));
+        }
+        // Swinnerton–Dyer products and shifts.
+        let sd = [
+            swinnerton_dyer(&[2, 3, 5, 7]),
+            swinnerton_dyer(&[2, 3, 7, 11]),
+            swinnerton_dyer(&[5, 7, 11, 13]),
+        ];
+        polys.push(("SD16^3".into(), ip_mul(&ip_mul(&sd[0], &sd[1]), &sd[2])));
+        let shift = |f: &[Int], a: i64| -> Vec<Int> {
+            // f(x + a)
+            let mut out = vec![Int::ZERO];
+            for c in f.iter().rev() {
+                out = ip_mul(&out, &ints(&[a, 1]));
+                if out.is_empty() {
+                    out.push(Int::ZERO);
+                }
+                out[0] = out[0].add(c);
+            }
+            ip_trim(out)
+        };
+        polys.push((
+            "SD16(x)·SD16(x+1)".into(),
+            ip_mul(&sd[0], &shift(&sd[0], 1)),
+        ));
+        polys.push((
+            "SD32(x+3)".into(),
+            shift(&swinnerton_dyer(&[2, 3, 5, 7, 11]), 3),
+        ));
+        let mut unresolved = 0;
+        let t_all = std::time::Instant::now();
+        let verbose = std::env::var("PUREMP_VH_VERBOSE").is_ok();
+        for (name, f) in &polys {
+            if verbose {
+                std::println!("start {name} deg {}", f.len() - 1);
+            }
+            let t = std::time::Instant::now();
+            let mut lift = match lift_for_recombination(f) {
+                Ok(l) => l,
+                Err(_) => continue,
+            };
+            let r = lift.lifted.len();
+            let (res, stats) = van_hoeij_traced(f, &mut lift);
+            let ms = t.elapsed().as_secs_f64() * 1e3;
+            match res {
+                Some(fs) => {
+                    assert_eq!(
+                        prod(&{
+                            let mut v = fs.clone();
+                            v.sort();
+                            v
+                        }),
+                        *f,
+                        "{name}: product differs"
+                    );
+                    if ms > 50.0 {
+                        std::println!(
+                            "{name}: deg {} r {r} -> {} factors, {ms:.1} ms {stats:?}",
+                            f.len() - 1,
+                            fs.len()
+                        );
+                    }
+                }
+                None => {
+                    unresolved += 1;
+                    std::println!(
+                        "{name}: deg {} r {r} UNRESOLVED {ms:.1} ms {stats:?}",
+                        f.len() - 1
+                    );
+                }
+            }
+        }
+        std::println!(
+            "{} polys, {unresolved} unresolved, {:.1} ms",
+            polys.len(),
+            t_all.elapsed().as_secs_f64() * 1e3
+        );
+        assert_eq!(unresolved, 0);
     }
 
     /// Swinnerton–Dyer polynomial: the minimal polynomial of `Σ √pᵢ`
@@ -1242,12 +1747,21 @@ mod vh_tests {
             quad = ip_mul(&quad, &ints(&[-q, 0, 1]));
         }
         v.push(("Π(x²−q) 12 quads deg24".into(), quad));
-        for n in [60usize, 105, 120] {
-            let mut c = vec![Int::ZERO; n + 1];
-            c[0] = Int::from_i64(-1);
-            c[n] = Int::ONE;
-            v.push((format!("x^{n}−1"), c));
+        let cyclo: &[usize] = if heavy {
+            &[60, 105, 120, 180, 210, 240]
+        } else {
+            &[60, 105, 120, 180, 210]
+        };
+        for &n in cyclo {
+            v.push((format!("x^{n}−1"), x_n_minus_1(n)));
         }
+        let sd8 = swinnerton_dyer(&[2, 3, 5]);
+        let sd8b = swinnerton_dyer(&[2, 5, 7]);
+        let sd8c = swinnerton_dyer(&[3, 5, 7]);
+        v.push((
+            "SD8·SD8'·SD8'' deg24".into(),
+            ip_mul(&ip_mul(&sd8, &sd8b), &sd8c),
+        ));
         if heavy {
             v.push((
                 "SD(2..13) deg64".into(),
@@ -1257,79 +1771,61 @@ mod vh_tests {
         v
     }
 
-    /// van Hoeij recombination with the exact LLL versus the floating-point
-    /// LLL on the same trace lattices: timings and identical factorizations.
-    /// `PUREMP_VH_HEAVY=1` adds degree 64.
+    /// Timings of the modular stage and of van Hoeij recombination (gradual
+    /// trace feeding) on the benchmark polynomials, checked against `factor`.
+    /// `PUREMP_VH_HEAVY=1` adds degree 64 and larger cyclotomic cases.
     #[test]
     #[ignore = "benchmark; run with --release -- --ignored --nocapture"]
     fn bench_van_hoeij_lll() {
         extern crate std;
         use std::time::Instant;
         let heavy = std::env::var("PUREMP_VH_HEAVY").is_ok();
-        // Exact LLL only up to this many modular factors (it takes seconds at
-        // r = 8 and grows steeply); `PUREMP_VH_EXACT_MAX_R` overrides.
-        let max_r: usize = std::env::var("PUREMP_VH_EXACT_MAX_R")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(8);
         let sorted = |mut fs: Vec<Vec<Int>>| {
             fs.sort();
             fs
         };
         std::println!(
-            "{:<26} {:>4} {:>7} {:>10} {:>10} {:>10} {:>8} {:>10}",
+            "{:<26} {:>4} {:>4} {:>10} {:>10} {:>6} {:>5} {:>7} {:>10}",
             "poly",
             "r",
-            "m bits",
+            "true",
             "lift ms",
-            "exact ms",
-            "fp ms",
-            "speedup",
+            "vH ms",
+            "rounds",
+            "trace",
+            "m bits",
             "factor ms"
         );
         for (name, f) in bench_polys(heavy) {
             let t = Instant::now();
-            let Ok((lifted, m)) = lift_for_recombination(&f) else {
+            let Ok(mut lift) = lift_for_recombination(&f) else {
                 std::println!("{name:<26} irreducible mod p");
                 continue;
             };
             let t_lift = t.elapsed().as_secs_f64() * 1e3;
             let t = Instant::now();
-            let fp = van_hoeij_with(&f, &lifted, &m, crate::lattice::lll_reduce_fp);
-            let t_fp = t.elapsed().as_secs_f64() * 1e3;
-            if fp.is_none() {
-                // The trace lattice does not separate the factors (the exact
-                // reduction fails too on the cases seen); factor() falls back
-                // to trial recombination.
+            let (vh, stats) = van_hoeij_traced(&f, &mut lift);
+            let t_vh = t.elapsed().as_secs_f64() * 1e3;
+            let Some(vh) = vh.map(sorted) else {
                 std::println!(
-                    "{name:<26} {:>4} {:>7} {t_lift:>10.2} unresolved (fp {t_fp:.2} ms)",
-                    lifted.len(),
-                    m.bit_len()
+                    "{name:<26} {:>4} {:>4} {t_lift:>10.2} unresolved ({t_vh:.2} ms, {stats:?})",
+                    lift.lifted.len(),
+                    "-"
                 );
                 continue;
-            }
-            let fp = fp.map(sorted);
-            // Through the public entry point too (whatever LLL it uses).
+            };
             let t = Instant::now();
             let whole = factor_monic_squarefree(&f);
             let t_whole = t.elapsed().as_secs_f64() * 1e3;
-            assert_eq!(Some(sorted(whole)), fp, "{name}: factor() differs");
-            let (t_ex, speedup) = if lifted.len() <= max_r {
-                let t = Instant::now();
-                let ex = van_hoeij_with(&f, &lifted, &m, crate::lattice::lll_reduce);
-                let t_ex = t.elapsed().as_secs_f64() * 1e3;
-                assert_eq!(ex.map(sorted), fp, "{name}: factorizations differ");
-                (
-                    std::format!("{t_ex:.2}"),
-                    std::format!("{:.1}x", t_ex / t_fp),
-                )
-            } else {
-                ("-".into(), "-".into())
-            };
+            assert_eq!(sorted(whole), vh, "{name}: factor() differs");
+            assert_eq!(prod(&vh), f, "{name}: product differs");
             std::println!(
-                "{name:<26} {:>4} {:>7} {t_lift:>10.2} {t_ex:>10} {t_fp:>10.2} {speedup:>8} {t_whole:>10.2}",
-                lifted.len(),
-                m.bit_len(),
+                "{name:<26} {:>4} {:>4} {t_lift:>10.2} {t_vh:>10.2} {:>6} {:>5} {:>7} {t_whole:>10.2}",
+                lift.lifted.len(),
+                vh.len(),
+                stats.rounds,
+                stats.max_trace,
+                Int::from_u64(lift.p).pow(u64::from(stats.exp)).bit_len(),
             );
         }
     }

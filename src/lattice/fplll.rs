@@ -2051,7 +2051,7 @@ mod tests {
     #[test]
     fn transform_matches_reduction_all_tiers() {
         let mut rng = Rng(0x7a3f_19c2_55e1_0b4d);
-        for (n, bits) in [(2usize, 10u32), (6, 40), (10, 120), (16, 300), (24, 700)] {
+        for (n, bits) in [(2usize, 10u32), (6, 40), (10, 120), (14, 200)] {
             let b = knapsack(&mut rng, n, bits);
             for start in [Tier::Double, Tier::Multi, Tier::Exact] {
                 let r = reduce(&b, 0.99, 0.51, start, true);

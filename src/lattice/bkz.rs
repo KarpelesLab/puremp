@@ -117,8 +117,14 @@ pub fn bkz_reduce_with(basis: &[Vec<Int>], params: &BkzParams) -> Vec<Vec<Int>> 
         params.delta > quarter && params.delta <= Rational::ONE,
         "bkz_reduce: delta must lie in (1/4, 1]"
     );
-    let rows = independent_basis(basis);
-    let Some(mut g) = Gso::new(rows) else {
+    bkz_reduce_inner(basis, params, basis.len() >= FP_LLL_RANK)
+}
+
+/// [`bkz_reduce_with`] with the floating-point inner LLL forced on or off
+/// (tests compare the two paths on instances small enough to check exactly).
+fn bkz_reduce_inner(basis: &[Vec<Int>], params: &BkzParams, fp: bool) -> Vec<Vec<Int>> {
+    let rows = fp_prereduce(independent_basis(basis), fp);
+    let Some(mut g) = Gso::new_with(rows, fp) else {
         return Vec::new();
     };
     let n = g.n();
@@ -153,7 +159,9 @@ pub fn bkz_reduce_with(basis: &[Vec<Int>], params: &BkzParams) -> Vec<Vec<Int>> 
 ///
 /// If the rows do not all have the same length.
 pub fn shortest_vector(basis: &[Vec<Int>]) -> Option<Vec<Int>> {
-    let mut g = Gso::new(independent_basis(basis))?;
+    let rows = independent_basis(basis);
+    let fp = rows.len() >= FP_LLL_RANK;
+    let mut g = Gso::new_with(fp_prereduce(rows, fp), fp)?;
     let n = g.n();
     let lll = Delta::new(&Rational::new(Int::from_i64(99), Int::from_i64(100)));
     g.lll(0, n, &lll);
@@ -182,7 +190,9 @@ pub fn closest_vector(basis: &[Vec<Int>], target: &[Int]) -> Vec<Int> {
         basis.iter().all(|v| v.len() == target.len()),
         "closest_vector: basis vectors and target must share the same dimension"
     );
-    let Some(mut g) = Gso::new(independent_basis(basis)) else {
+    let rows = independent_basis(basis);
+    let fp = rows.len() >= FP_LLL_RANK;
+    let Some(mut g) = Gso::new_with(fp_prereduce(rows, fp), fp) else {
         return vec![Int::ZERO; target.len()];
     };
     let n = g.n();
@@ -194,6 +204,20 @@ pub fn closest_vector(basis: &[Vec<Int>], target: &[Int]) -> Vec<Int> {
 // ---------------------------------------------------------------------------
 // Tunables
 // ---------------------------------------------------------------------------
+
+/// Rank from which [`Gso::lll`] delegates the bulk of the work to the
+/// certified floating-point L² (and [`Gso`] therefore keeps an exact Gram
+/// matrix). Below it the exact integral LLL is at least as fast: the Gram
+/// determinants it carries are still small, while the floating-point algorithm
+/// pays for its Gram matrix, its Cholesky factor and its certificate.
+const FP_LLL_RANK: usize = 24;
+/// Lovász parameter of the floating-point sub-range calls. The exact pass that
+/// follows enforces the caller's own `δ ≤ 99/100`, so this only has to be at
+/// least as strong.
+const FP_DELTA: f64 = 0.99;
+/// Size-reduction parameter of the floating-point sub-range calls (the exact
+/// pass that follows tightens `|μ| ≤ η` to `|μ| ≤ 1/2`).
+const FP_ETA: f64 = 0.51;
 
 /// Rank from which [`shortest_vector`] BKZ-preprocesses before enumerating.
 const SVP_PREPROCESS_RANK: usize = 30;
@@ -254,16 +278,32 @@ pub(super) struct Gso {
     pub(super) b: Vec<Vec<Int>>,
     pub(super) d: Vec<Int>,
     pub(super) lam: Vec<Vec<Int>>,
+    /// Lower triangle of the exact Gram matrix `⟨b_i, b_j⟩`, kept up to date
+    /// alongside `b` — empty below [`FP_LLL_RANK`], where the exact integral
+    /// LLL is cheaper than the floating-point one and no Gram matrix is needed.
+    gram: Vec<Vec<Int>>,
 }
 
 impl Gso {
     /// `None` for an empty or linearly dependent basis.
     pub(super) fn new(b: Vec<Vec<Int>>) -> Option<Gso> {
+        let fp = b.len() >= FP_LLL_RANK;
+        Gso::new_with(b, fp)
+    }
+
+    /// [`Gso::new`], choosing explicitly whether [`Gso::lll`] delegates to the
+    /// floating-point L² (which needs the exact Gram matrix).
+    fn new_with(b: Vec<Vec<Int>>, fp: bool) -> Option<Gso> {
         if b.is_empty() {
             return None;
         }
         let (d, lam) = integral_gram_schmidt(&b)?;
-        Some(Gso { b, d, lam })
+        let gram = if fp {
+            super::fplll::gram_lower(&b)
+        } else {
+            Vec::new()
+        };
+        Some(Gso { b, d, lam, gram })
     }
 
     pub(super) fn n(&self) -> usize {
@@ -273,11 +313,49 @@ impl Gso {
     /// LLL-reduces the rows `[0, end)`, assuming `[0, start)` already are.
     /// The Gram–Schmidt data of the rows past `end` is kept up to date
     /// (they are not size-reduced).
+    ///
+    /// From rank [`FP_LLL_RANK`] on, the bulk of the work is done by the
+    /// certified floating-point L² on the same row sub-range
+    /// ([`lll_range_fp`](super::fplll::lll_range_fp)), which never forms the
+    /// Gram determinants `d_i` — the integers that make the exact algorithm
+    /// expensive. The exact data is then re-derived for the rows it changed and
+    /// the exact loop below finishes the job, so the contract (an exactly
+    /// `δ`-LLL-reduced, `|μ| ≤ 1/2` prefix with exact `d`/`λ`) is unchanged;
+    /// only *which* reduced basis comes out may differ.
     pub(super) fn lll(&mut self, start: usize, end: usize, delta: &Delta) {
+        let mut from = start;
+        if !self.gram.is_empty()
+            && start + 2 <= end
+            && let Some((lo, hi)) = super::fplll::lll_range_fp(
+                &mut self.b,
+                &mut self.gram,
+                start,
+                end,
+                FP_DELTA,
+                FP_ETA,
+                super::fplll::RangeGoal::BestEffort,
+            )
+        {
+            self.recompute(lo, hi);
+            from = from.min(lo); // a swap cascade may have reached below `start`
+        }
+        if let Some((lo, hi)) = self.lll_exact(from, end, delta)
+            && !self.gram.is_empty()
+        {
+            super::fplll::gram_refresh(&mut self.gram, &self.b, lo, hi);
+        }
+    }
+
+    /// The exact integral LLL loop (Cohen §2.6.3) over the rows `[start, end)`,
+    /// returning the range `[lowest, highest)` of rows it changed.
+    fn lll_exact(&mut self, start: usize, end: usize, delta: &Delta) -> Option<(usize, usize)> {
         let n = self.n();
+        let (mut lo, mut hi) = (usize::MAX, 0);
         let mut k = start.max(1);
         while k < end {
-            int_size_reduce(&mut self.b, &mut self.lam, &self.d, k, k - 1);
+            if int_size_reduce(&mut self.b, &mut self.lam, &self.d, k, k - 1) {
+                (lo, hi) = (lo.min(k), hi.max(k + 1));
+            }
             let lamkk = &self.lam[k][k - 1];
             let lhs = delta
                 .den
@@ -285,14 +363,18 @@ impl Gso {
             let rhs = delta.num.mul(&self.d[k].mul(&self.d[k]));
             if lhs.cmp(&rhs) != Ordering::Less {
                 for l in (0..k - 1).rev() {
-                    int_size_reduce(&mut self.b, &mut self.lam, &self.d, k, l);
+                    if int_size_reduce(&mut self.b, &mut self.lam, &self.d, k, l) {
+                        (lo, hi) = (lo.min(k), hi.max(k + 1));
+                    }
                 }
                 k += 1;
             } else {
                 int_swap(&mut self.b, &mut self.lam, &mut self.d, k, n);
+                (lo, hi) = (lo.min(k - 1), hi.max(k + 1));
                 k = (k - 1).max(1);
             }
         }
+        (lo != usize::MAX).then_some((lo, hi))
     }
 
     /// Recomputes the Gram–Schmidt data after the rows `[k, h)` were replaced
@@ -304,10 +386,15 @@ impl Gso {
         for r in k..n {
             let cols = if r < h { 0..r + 1 } else { k..h };
             for j in cols {
-                let mut u = Int::ZERO;
-                for (x, y) in self.b[r].iter().zip(&self.b[j]) {
-                    u.addmul(x, y);
-                }
+                let mut u = if self.gram.is_empty() {
+                    let mut u = Int::ZERO;
+                    for (x, y) in self.b[r].iter().zip(&self.b[j]) {
+                        u.addmul(x, y);
+                    }
+                    u
+                } else {
+                    self.gram[r][j].clone()
+                };
                 for i in 0..j {
                     u = self.d[i + 1]
                         .mul(&u)
@@ -364,7 +451,46 @@ impl Gso {
     /// whose first vector is `Σ xⱼ·b_{k+j}` (divided by `gcd(x)`), via
     /// extended-GCD row operations (unimodular), and refreshes the GSO data.
     pub(super) fn insert(&mut self, k: usize, x: &[i64]) {
-        let h = k + x.len();
+        let h = self.insert_rows(k, x);
+        self.recompute(k, h);
+    }
+
+    /// [`Gso::insert`] immediately followed by an LLL of the rows `[k, end)`,
+    /// re-deriving the exact Gram–Schmidt data **once** instead of twice: the
+    /// floating-point LLL reduces the freshly inserted block from the exact
+    /// Gram matrix alone, so the data the insertion invalidated need not be
+    /// rebuilt before it runs.
+    fn insert_and_lll(&mut self, k: usize, x: &[i64], end: usize, delta: &Delta) {
+        if self.gram.is_empty() {
+            self.insert(k, x);
+            self.lll(k, end, delta);
+            return;
+        }
+        let h = self.insert_rows(k, x);
+        let (mut lo, mut hi) = (k, h);
+        if let Some((flo, fhi)) = super::fplll::lll_range_fp(
+            &mut self.b,
+            &mut self.gram,
+            k,
+            end,
+            FP_DELTA,
+            FP_ETA,
+            super::fplll::RangeGoal::BestEffort,
+        ) {
+            (lo, hi) = (lo.min(flo), hi.max(fhi));
+        }
+        self.recompute(lo, hi);
+        if let Some((elo, ehi)) = self.lll_exact(lo, end, delta) {
+            super::fplll::gram_refresh(&mut self.gram, &self.b, elo, ehi);
+        }
+    }
+
+    /// The unimodular block rewrite of [`Gso::insert`], without re-deriving
+    /// the exact Gram–Schmidt data (the Gram matrix is kept up to date).
+    /// Returns one past the last row it changed: the rows above the support of
+    /// `x` keep their value, and so does their Gram–Schmidt data.
+    fn insert_rows(&mut self, k: usize, x: &[i64]) -> usize {
+        let h = k + 1 + x.iter().rposition(|&v| v != 0).expect("nonzero vector");
         let mut x: Vec<i128> = x.iter().map(|&v| i128::from(v)).collect();
         let g = x.iter().fold(0i128, |g, &v| ext_gcd(g, v).0);
         debug_assert!(g > 0);
@@ -405,7 +531,10 @@ impl Gso {
         }
         let row = self.b.remove(k + p);
         self.b.insert(k, row);
-        self.recompute(k, h);
+        if !self.gram.is_empty() {
+            super::fplll::gram_refresh(&mut self.gram, &self.b, k, h);
+        }
+        h
     }
 
     /// Classic Schnorr–Euchner BKZ tours over the whole basis, which must be
@@ -422,8 +551,7 @@ impl Gso {
                 if let Some(x) = self.block_svp(k, h, bkz)
                     && self.projected_below(k, &x, bkz)
                 {
-                    self.insert(k, &x);
-                    self.lll(k, h, lll);
+                    self.insert_and_lll(k, &x, h, lll);
                     changed = true;
                 }
             }
@@ -612,6 +740,23 @@ fn ext_gcd(a: i128, b: i128) -> (i128, i128, i128) {
     } else {
         (r0, s0, t0)
     }
+}
+
+/// Pre-reduces an (independent) basis with the certified floating-point LLL
+/// before its exact integral Gram–Schmidt data is built.
+///
+/// The determinants `d_i` of that data are the products of the first `i`
+/// Gram–Schmidt norms, so on an unreduced basis they carry the *input* row
+/// sizes — orders of magnitude more bits than on a reduced one, where they
+/// carry the (much smaller) norms of a reduced basis. Reducing first therefore
+/// makes both [`integral_gram_schmidt`] and everything that later works with
+/// `d`/`λ` cheaper, at no cost to the contract: the exact LLL pass still runs
+/// afterwards.
+fn fp_prereduce(rows: Vec<Vec<Int>>, fp: bool) -> Vec<Vec<Int>> {
+    if !fp || rows.len() < 2 {
+        return rows;
+    }
+    super::fplll::lll_reduce_fp_with(&rows, FP_DELTA, FP_ETA)
 }
 
 /// A basis of the lattice generated by `gens` (zero rows dropped): `gens`
@@ -1274,6 +1419,76 @@ mod tests {
             closest_vector(&b, &t),
             vec![Int::from_i64(5), big.mul_u64(2), Int::ZERO]
         );
+    }
+
+    /// Exact size-reducedness (`|λ_{i,j}| ≤ d_{j+1}/2`) and the Lovász
+    /// condition with `δ`, from an independent Gram–Schmidt of the rows.
+    fn assert_lll_reduced(b: &[Vec<Int>], delta: &Rational) {
+        let (d, lam) = integral_gram_schmidt(b).unwrap();
+        let (num, den) = (delta.numerator(), delta.denominator());
+        for i in 1..b.len() {
+            for j in 0..i {
+                assert!(
+                    lam[i][j].abs().mul_2k(1) <= d[j + 1],
+                    "not size-reduced at ({i},{j})"
+                );
+            }
+            let l = &lam[i][i - 1];
+            let lhs = den.mul(&d[i + 1].mul(&d[i - 1]).add(&l.mul(l)));
+            assert!(lhs >= num.mul(&d[i].mul(&d[i])), "Lovász fails at {i}");
+        }
+    }
+
+    /// The same contract as the tests above, with the floating-point inner LLL
+    /// forced on (it only engages from [`FP_LLL_RANK`] in production, past the
+    /// ranks where these exact cross-checks are affordable): same lattice,
+    /// exactly LLL-reduced, exactly block-reduced, and a first vector no longer
+    /// than the exact path's LLL.
+    #[test]
+    fn fp_inner_lll_keeps_the_contract() {
+        let mut rng = Rng(0x5eed_0008);
+        let delta = Rational::new(Int::from_i64(99), Int::from_i64(100));
+        for &(n, beta) in &[(5usize, 2usize), (6, 3), (8, 4), (8, 8), (10, 5), (12, 6)] {
+            for _ in 0..3 {
+                let b = random_full_rank(&mut rng, n, 60);
+                let (d0, _) = integral_gram_schmidt(&b).unwrap();
+                let red = bkz_reduce_inner(&b, &BkzParams::new(beta), true);
+                let (d1, _) = integral_gram_schmidt(&red).unwrap();
+                assert_eq!(d0[n], d1[n], "volume n={n} beta={beta}");
+                assert_lll_reduced(&red, &delta);
+                assert_bkz_reduced(&red, beta, &delta);
+                let exact = bkz_reduce_inner(&b, &BkzParams::new(beta), false);
+                assert_eq!(sq_norm(&red[0]), sq_norm(&exact[0]), "n={n} beta={beta}");
+            }
+        }
+    }
+
+    /// Forced floating-point inner LLL with `β = n`, `δ = 1`: HKZ, so the first
+    /// vector must be a shortest vector, and SVP over the floating-point path's
+    /// own Gram–Schmidt data must agree with the exact one.
+    #[test]
+    fn fp_inner_lll_hkz_and_svp() {
+        let mut rng = Rng(0x5eed_0009);
+        for n in 2..=8usize {
+            let b = random_full_rank(&mut rng, n, 30);
+            let params = BkzParams::new(n).with_delta(Rational::ONE);
+            let red = bkz_reduce_inner(&b, &params, true);
+            let sv = shortest_vector(&b).unwrap();
+            assert_eq!(sq_norm(&red[0]), sq_norm(&sv), "n={n}");
+            assert_bkz_reduced(&red, n, &Rational::ONE);
+            // The Gram matrix the floating-point path keeps stays exact, and
+            // the exact data re-derived from it supports the exact search.
+            let mut g = Gso::new_with(b.clone(), true).unwrap();
+            g.lll(
+                0,
+                n,
+                &Delta::new(&Rational::new(Int::from_i64(99), Int::from_i64(100))),
+            );
+            assert_eq!(g.gram, super::super::fplll::gram_lower(&g.b));
+            let (d, lam) = integral_gram_schmidt(&g.b).unwrap();
+            assert_eq!((d, lam), (g.d.clone(), g.lam.clone()));
+            assert_eq!(sq_norm(&g.svp()), sq_norm(&sv));
+        }
     }
 
     /// Knapsack lattice (2eᵢ, N·aᵢ), (1,…,1, N·S) with random weights.

@@ -315,6 +315,135 @@ fn reduce_independent(
     done(st, Tier::Exact)
 }
 
+/// Floating-point L² on the row sub-range `[start, end)` of `b`, whose exact
+/// lower-triangular Gram matrix `g` (all `b.len()` rows known) is updated in
+/// place and stays exact.
+///
+/// The rows `[0, start)` must already be `(δ, η)`-reduced; the rows
+/// `[start, end)` are reduced in the geometry projected orthogonally to them
+/// (see [`l2_range`]), and the rows `[end, n)` keep their value. Returns the
+/// range `(lowest, highest)` of rows that changed — every row outside it is
+/// untouched — or `None` if the basis was left alone entirely. Whatever the
+/// arithmetic does, `b` still spans the input lattice.
+///
+/// It escalates through the same arithmetic tiers as [`lll_reduce_fp_with`]
+/// (hardware `f64`, exponent-extended [`Dpe`], multiprecision `Float`), and
+/// `goal` says what it must achieve before it stops — see [`RangeGoal`].
+pub(super) fn lll_range_fp(
+    b: &mut Vec<Vec<Int>>,
+    g: &mut Vec<Vec<Int>>,
+    start: usize,
+    end: usize,
+    delta: f64,
+    eta: f64,
+    goal: RangeGoal,
+) -> Option<(usize, usize)> {
+    let n = b.len();
+    debug_assert!(start <= end && end <= n && g.len() == n);
+    if end < 2 {
+        return None;
+    }
+    // Internal parameters a little stricter than the requested ones, as in
+    // `reduce_independent`, so the certificate usually passes on the first try.
+    let delta_fp = delta + (1.0 - delta) / 16.0;
+    let eta_fp = eta - (eta - 0.5) / 4.0;
+    let max_norm_bits = (0..end)
+        .map(|i| u64::from(g[i][i].bit_len()))
+        .max()
+        .unwrap_or(0);
+    let mut st = State {
+        b: core::mem::take(b),
+        g: core::mem::take(g),
+        known: n,
+        max_norm_bits,
+        u: None,
+        lowest: usize::MAX,
+        highest: 0,
+    };
+    let huge = max_norm_bits > F64_GRAM_BITS;
+    let out = if huge {
+        l2_range::<Dpe>(&mut st, delta_fp, eta_fp, (), start, end)
+    } else {
+        l2_range::<f64>(&mut st, delta_fp, eta_fp, (), start, end)
+    };
+    let mut ok = done_range(&st, out, end, delta, eta, goal);
+    if !ok && !huge {
+        // Hardware doubles ran out of range or precision: extended exponent.
+        let out = l2_range::<Dpe>(&mut st, delta_fp, eta_fp, (), start, end);
+        ok = done_range(&st, out, end, delta, eta, goal);
+    }
+    #[cfg(feature = "float")]
+    if !ok && eta > 0.5 {
+        let p1 = (8 * end as u64) / 5 + 64;
+        for prec in [p1, 2 * p1] {
+            let out = l2_range::<MpFloat>(&mut st, delta_fp, eta_fp, prec, start, end);
+            ok = done_range(&st, out, end, delta, eta, goal);
+            if ok {
+                break;
+            }
+        }
+    }
+    let _ = ok;
+    *b = core::mem::take(&mut st.b);
+    *g = core::mem::take(&mut st.g);
+    (st.lowest != usize::MAX).then_some((st.lowest, st.highest))
+}
+
+/// Lower triangle of the exact Gram matrix of `b`: `g[i][j] = ⟨b_i, b_j⟩`
+/// for `j ≤ i`.
+pub(super) fn gram_lower(b: &[Vec<Int>]) -> Vec<Vec<Int>> {
+    (0..b.len())
+        .map(|i| (0..=i).map(|j| dot(&b[i], &b[j])).collect())
+        .collect()
+}
+
+/// Recomputes the Gram entries involving the rows `[lo, hi)` of `b` after they
+/// changed: those rows' own entries, and their columns in the later rows.
+pub(super) fn gram_refresh(g: &mut [Vec<Int>], b: &[Vec<Int>], lo: usize, hi: usize) {
+    for i in lo..b.len() {
+        if i < hi {
+            for j in 0..=i {
+                g[i][j] = dot(&b[i], &b[j]);
+            }
+        } else {
+            for j in lo..hi {
+                g[i][j] = dot(&b[i], &b[j]);
+            }
+        }
+    }
+}
+
+/// What [`lll_range_fp`] has to achieve before it stops escalating.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum RangeGoal {
+    /// Keep escalating until the rows `[0, end)` are *proved* `(δ, η)`-reduced
+    /// by the rigorous interval certificate of [`interval_check`] (the
+    /// guarantee [`lll_reduce_fp_with`] gives), or no tier is left.
+    #[cfg_attr(not(test), allow(dead_code))]
+    Certified,
+    /// Stop as soon as a tier completes without detecting a precision problem.
+    ///
+    /// This is for a caller that finishes the reduction exactly afterwards,
+    /// and whose exact pass therefore *verifies* every condition anyway — a
+    /// stronger guarantee than the certificate, which the certificate cannot
+    /// improve on. It also cannot replace it: at the ranks BKZ runs at, the
+    /// interval enclosures of a Cholesky factorization are regularly too wide
+    /// to decide, and escalating to the multiprecision tiers on that account
+    /// costs far more than the whole exact pass.
+    BestEffort,
+}
+
+/// Whether a [`lll_range_fp`] tier has met `goal`.
+fn done_range(st: &State, out: Outcome, end: usize, delta: f64, eta: f64, goal: RangeGoal) -> bool {
+    out == Outcome::Done
+        && (goal == RangeGoal::BestEffort
+            || st.lowest == usize::MAX
+            || matches!(
+                interval_check(&st.g[..end], delta, eta),
+                Some(Check::Reduced)
+            ))
+}
+
 /// The Mersenne prime `2^61 − 1` used by [`rank_mod_p`].
 const RANK_PRIME: u64 = (1 << 61) - 1;
 
@@ -992,6 +1121,11 @@ struct State {
     /// The accumulated transformation (when tracked): every row operation on
     /// `b` is applied to it too.
     u: Option<Vec<Vec<Int>>>,
+    /// Lowest row index any row operation has touched (`usize::MAX` while the
+    /// basis is untouched), for callers that keep their own data per row.
+    lowest: usize,
+    /// One past the highest row index any row operation has touched.
+    highest: usize,
 }
 
 impl State {
@@ -1008,6 +1142,8 @@ impl State {
             known: 0,
             max_norm_bits,
             u: track.then(|| identity(basis.len())),
+            lowest: usize::MAX,
+            highest: 0,
         }
     }
 
@@ -1049,6 +1185,10 @@ impl State {
     /// `k < known`) exactly to the basis and the known Gram rows.
     fn sub_combination(&mut self, k: usize, xs: &[(usize, Int)]) {
         let known = self.known;
+        if !xs.is_empty() {
+            self.lowest = self.lowest.min(k);
+            self.highest = self.highest.max(k + 1);
+        }
         for (j, x) in xs {
             let j = *j;
             // G_kk ← G_kk − 2X·G_kj + X²·G_jj = G_kk + X·(X·G_jj − 2·G_kj).
@@ -1088,6 +1228,8 @@ impl State {
     /// Moves `b_k` to position `kappa < k` (`k < known`), shifting
     /// `b_kappa..b_{k−1}` up by one, and permutes the known Gram rows to match.
     fn insert(&mut self, kappa: usize, k: usize) {
+        self.lowest = self.lowest.min(kappa);
+        self.highest = self.highest.max(k + 1);
         self.b[kappa..=k].rotate_right(1);
         if let Some(u) = &mut self.u {
             u[kappa..=k].rotate_right(1);
@@ -1173,8 +1315,30 @@ trait Fp: Clone + Sized {
 /// Runs L² on `st` with Lovász parameter `delta` and size-reduction parameter
 /// `eta` in the arithmetic `F`. On every return path `st.b` is a basis of the
 /// input lattice and `st.g` its exact Gram matrix.
-#[allow(clippy::needless_range_loop)] // parallel triangular arrays
 fn l2<F: Fp>(st: &mut State, delta: f64, eta: f64, c: F::Ctx) -> Outcome {
+    let n = st.b.len();
+    l2_range::<F>(st, delta, eta, c, 0, n)
+}
+
+/// [`l2`] restricted to the rows `[start, end)`, which it reduces **in the
+/// geometry projected orthogonally to the rows before them** — the natural
+/// behaviour of the L² loop, whose row-`k` step size-reduces `b_k` against all
+/// earlier rows and then moves it down past the rows it is shorter than. The
+/// rows `[0, start)` are assumed reduced; their Cholesky factor is recomputed
+/// from the exact Gram matrix on entry, which costs no exact arithmetic. Rows
+/// `[end, n)` are left alone except that their Gram entries stay exact.
+///
+/// A swap cascade may still reach below `start` (as in the exact integral LLL,
+/// which also walks back down); [`State::lowest`] records how far.
+#[allow(clippy::needless_range_loop)] // parallel triangular arrays
+fn l2_range<F: Fp>(
+    st: &mut State,
+    delta: f64,
+    eta: f64,
+    c: F::Ctx,
+    start: usize,
+    end: usize,
+) -> Outcome {
     let n = st.b.len();
     let delta_f = F::from_f64(delta, c);
     let eta_f = F::from_f64(eta, c);
@@ -1183,10 +1347,23 @@ fn l2<F: Fp>(st: &mut State, delta: f64, eta: f64, c: F::Ctx) -> Outcome {
     let mut s: Vec<F> = vec![F::zero(c); n];
     let mut xs: Vec<(usize, Int)> = Vec::new();
 
-    st.discover(1);
+    st.discover(start.max(1));
     r[0][0] = F::from_int(&st.g[0][0], c);
     if !r[0][0].is_safe_positive() {
         return Outcome::Failed;
+    }
+    // Cholesky factor of the rows already reduced, from the exact Gram matrix.
+    for i in 1..start {
+        for j in 0..i {
+            let acc = F::sub_dot(F::from_int(&st.g[i][j], c), &mu[j][..j], &r[i][..j], c);
+            mu[i][j] = acc.div(&r[j][j], c);
+            r[i][j] = acc;
+        }
+        let acc = F::sub_dot(F::from_int(&st.g[i][i], c), &mu[i][..i], &r[i][..i], c);
+        if !acc.is_safe_positive() {
+            return Outcome::Failed;
+        }
+        r[i][i] = acc;
     }
     let swap_cap = st.swap_bound(delta);
     // Each lazy size-reduction pass removes many bits of |μ| (roughly the
@@ -1200,8 +1377,8 @@ fn l2<F: Fp>(st: &mut State, delta: f64, eta: f64, c: F::Ctx) -> Outcome {
             .unwrap_or(0) as usize;
     let sr_cap = 64 + max_entry_bits;
     let mut swaps: u64 = 0;
-    let mut k = 1;
-    while k < n {
+    let mut k = start.max(1);
+    while k < end {
         st.discover(k);
         // --- lazy size reduction of b_k against b_0..b_{k-1} ---
         let mut prev_max: Option<F> = None;
@@ -1997,6 +2174,49 @@ mod tests {
         }
         // The certificate must decide the vast majority of cases.
         assert!(decided * 10 >= total * 8, "decided {decided}/{total}");
+    }
+
+    /// The sub-range entry point: the Gram matrix stays exact, the rows outside
+    /// the reported range are untouched, the lattice is unchanged, and the rows
+    /// `[0, end)` come out `(δ, η)`-reduced. Run with both goals, and with a
+    /// prefix that is already reduced (as BKZ calls it).
+    #[test]
+    fn range_reduces_a_sub_range() {
+        let mut rng = Rng(0x5a9e_0001);
+        for &(n, start, end) in &[(8usize, 0usize, 8usize), (10, 3, 8), (12, 5, 12), (9, 7, 9)] {
+            for goal in [RangeGoal::BestEffort, RangeGoal::Certified] {
+                let input = random_basis(&mut rng, n, 1 << 20);
+                // Reduce the prefix first, as the contract asks.
+                let mut b = input.clone();
+                let head = lll_reduce_fp_with(&b[..start], FP_DEFAULT_DELTA, FP_DEFAULT_ETA);
+                b[..start].clone_from_slice(&head);
+                let mut g = gram_lower(&b);
+                let before = b.clone();
+                let det = gram_det(&b).unwrap();
+                let moved = lll_range_fp(
+                    &mut b,
+                    &mut g,
+                    start,
+                    end,
+                    FP_DEFAULT_DELTA,
+                    FP_DEFAULT_ETA,
+                    goal,
+                );
+                assert_eq!(g, gram_lower(&b), "gram stale: n={n} {start}..{end}");
+                assert_eq!(gram_det(&b).unwrap(), det, "lattice changed");
+                let (lo, hi) = moved.unwrap_or((end, end));
+                for i in (0..lo).chain(hi..n) {
+                    assert_eq!(b[i], before[i], "row {i} touched outside {lo}..{hi}");
+                }
+                assert_eq!(
+                    exact_check(&b[..end], FP_DEFAULT_DELTA, FP_DEFAULT_ETA),
+                    Check::Reduced,
+                    "not reduced: n={n} {start}..{end} goal={goal:?}"
+                );
+                // The rows past `end` keep their value (they are not reduced).
+                assert_eq!(b[end..], before[end..]);
+            }
+        }
     }
 
     #[test]

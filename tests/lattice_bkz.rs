@@ -423,7 +423,14 @@ fn bench_bkz_sweep() {
     };
     let ranks = list("BKZ_SWEEP_RANKS", &[30, 40, 50, 60, 70]);
     let betas = list("BKZ_SWEEP_BETAS", &[10, 20, 30, 40]);
+    // `BKZ_SWEEP_PARTS` selects among: `conv` (tours until convergence),
+    // `tour1` (a single tour, a fixed amount of work) and `ks` (knapsacks).
+    let parts = std::env::var("BKZ_SWEEP_PARTS").unwrap_or_else(|_| "conv,tour1,ks".to_string());
+    let want = |p: &str| parts.split(',').any(|x| x.trim() == p);
     for &n in &ranks {
+        if !want("conv") {
+            break;
+        }
         let mut rng = Rng(0x5117 + n as u64);
         let b = goldstein_mayer(&mut rng, n, 10 * n as u32);
         let t = Instant::now();
@@ -444,7 +451,29 @@ fn bench_bkz_sweep() {
             assert!(sq(&bkz[0]) <= sq(&lll[0]));
         }
     }
+    for &n in &ranks {
+        if !want("tour1") {
+            break;
+        }
+        let mut rng = Rng(0x5117 + n as u64);
+        let b = goldstein_mayer(&mut rng, n, 10 * n as u32);
+        for &beta in &betas {
+            // One tour from the same input: the cost of a fixed amount of BKZ
+            // work, independent of how many tours convergence happens to take.
+            let params = BkzParams::new(beta).with_max_tours(1);
+            let t = Instant::now();
+            let bkz = bkz_reduce_with(&b, &params);
+            println!(
+                "GM n={n} tour1-{beta:<2} t={:8.3}s ‖b1‖²={}",
+                t.elapsed().as_secs_f64(),
+                sq(&bkz[0])
+            );
+        }
+    }
     for &(n, bits) in &[(24usize, 32u32), (30, 36), (36, 42), (40, 48)] {
+        if !want("ks") {
+            break;
+        }
         let mut rng = Rng(0x7117 + n as u64);
         let (b, sol) = knapsack(&mut rng, n, bits);
         let neg: Vec<Int> = sol.iter().map(Int::neg).collect();

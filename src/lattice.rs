@@ -169,8 +169,15 @@ fn integral_gram_schmidt(b: &[Vec<Int>]) -> Option<(Vec<Int>, Vec<Vec<Int>>)> {
 /// Integral size-reduction (`RED`, Cohen §2.6.3): if `|μ_{k,l}| > 1/2` — i.e.
 /// `2·|λ[k][l]| > d[l+1]` — subtract `round(μ_{k,l})·b_l` from `b_k`, updating
 /// `b` and the affected `λ[k][·]` entries integrally. `d` is unchanged.
-fn int_size_reduce(b: &mut [Vec<Int>], lam: &mut [Vec<Int>], d: &[Int], k: usize, l: usize) {
-    int_size_reduce_tracked(b, None, lam, d, k, l);
+/// Returns whether `b_k` changed.
+fn int_size_reduce(
+    b: &mut [Vec<Int>],
+    lam: &mut [Vec<Int>],
+    d: &[Int],
+    k: usize,
+    l: usize,
+) -> bool {
+    int_size_reduce_tracked(b, None, lam, d, k, l)
 }
 
 /// [`int_size_reduce`], applying the same row operation to `u` when given.
@@ -181,18 +188,18 @@ fn int_size_reduce_tracked(
     d: &[Int],
     k: usize,
     l: usize,
-) {
+) -> bool {
     let dl1 = &d[l + 1];
     // μ_{k,l} = λ[k][l]/d[l+1]; skip unless |μ_{k,l}| > 1/2, i.e. 2|λ| > d[l+1].
     if lam[k][l].abs().mul(&Int::from_i64(2)).cmp(dl1) != Ordering::Greater {
-        return;
+        return false;
     }
     // q = round(λ[k][l]/d[l+1]) with ties toward +∞ = ⌊(2λ + d[l+1]) / (2·d[l+1])⌋
     // (bit-for-bit the rational `round_to_int`, whose floor is scale-invariant).
     let two = Int::from_i64(2);
     let q = lam[k][l].mul(&two).add(dl1).div_floor(&dl1.mul(&two));
     if q.is_zero() {
-        return;
+        return false;
     }
     let dim = b[k].len();
     let bl = b[l].clone();
@@ -210,6 +217,7 @@ fn int_size_reduce_tracked(
         lam[k][j] = lam[k][j].sub(&q.mul(&laml[j]));
     }
     lam[k][l] = lam[k][l].sub(&q.mul(dl1));
+    true
 }
 
 /// Integral swap (`SWAP`, Cohen §2.6.3): exchanges `b_k` and `b_{k-1}` and

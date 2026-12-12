@@ -343,10 +343,20 @@ pub(super) fn lll_range_fp(
     if end < 2 {
         return None;
     }
-    // Internal parameters a little stricter than the requested ones, as in
-    // `reduce_independent`, so the certificate usually passes on the first try.
-    let delta_fp = delta + (1.0 - delta) / 16.0;
+    // The size-reduction parameter is tightened as in `reduce_independent`, so
+    // that the floating-point rounding leaves the result inside the requested
+    // `η`. The Lovász parameter is tightened only when the result has to be
+    // certified: a caller that finishes exactly reduces with the exact `δ`
+    // afterwards, and deciding here with a *stricter* `δ` would make the two
+    // passes undo each other's swaps on every call — the exact pass leaves the
+    // basis `δ`-reduced, a stricter test finds that wanting, and each swap it
+    // makes costs a re-derivation of the exact data.
     let eta_fp = eta - (eta - 0.5) / 4.0;
+    let slack = (1.0 - delta) / 16.0;
+    let delta_fp = match goal {
+        RangeGoal::Certified => delta + slack,
+        RangeGoal::BestEffort => delta - slack,
+    };
     let max_norm_bits = (0..end)
         .map(|i| u64::from(g[i][i].bit_len()))
         .max()
@@ -2208,8 +2218,16 @@ mod tests {
                 for i in (0..lo).chain(hi..n) {
                     assert_eq!(b[i], before[i], "row {i} touched outside {lo}..{hi}");
                 }
+                // `BestEffort` decides just below the requested δ (its caller
+                // is expected to finish with the exact δ), `Certified` proves
+                // the requested one.
+                let slack = (1.0 - FP_DEFAULT_DELTA) / 16.0;
+                let want = match goal {
+                    RangeGoal::Certified => FP_DEFAULT_DELTA,
+                    RangeGoal::BestEffort => FP_DEFAULT_DELTA - slack,
+                };
                 assert_eq!(
-                    exact_check(&b[..end], FP_DEFAULT_DELTA, FP_DEFAULT_ETA),
+                    exact_check(&b[..end], want, FP_DEFAULT_ETA),
                     Check::Reduced,
                     "not reduced: n={n} {start}..{end} goal={goal:?}"
                 );

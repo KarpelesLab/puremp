@@ -117,13 +117,16 @@ pub fn bkz_reduce_with(basis: &[Vec<Int>], params: &BkzParams) -> Vec<Vec<Int>> 
         params.delta > quarter && params.delta <= Rational::ONE,
         "bkz_reduce: delta must lie in (1/4, 1]"
     );
-    bkz_reduce_inner(basis, params, basis.len() >= FP_LLL_RANK)
+    bkz_reduce_inner(basis, params, None)
 }
 
 /// [`bkz_reduce_with`] with the floating-point inner LLL forced on or off
-/// (tests compare the two paths on instances small enough to check exactly).
-fn bkz_reduce_inner(basis: &[Vec<Int>], params: &BkzParams, fp: bool) -> Vec<Vec<Int>> {
-    let rows = fp_prereduce(independent_basis(basis), fp);
+/// (`None` picks by rank; the tests check both paths against each other on
+/// instances small enough to verify exactly).
+fn bkz_reduce_inner(basis: &[Vec<Int>], params: &BkzParams, fp: Option<bool>) -> Vec<Vec<Int>> {
+    let rows = independent_basis(basis);
+    let fp = fp.unwrap_or(rows.len() >= FP_LLL_RANK);
+    let rows = fp_prereduce(rows, fp);
     let Some(mut g) = Gso::new_with(rows, fp) else {
         return Vec::new();
     };
@@ -218,7 +221,6 @@ const FP_DELTA: f64 = 0.99;
 /// Size-reduction parameter of the floating-point sub-range calls (the exact
 /// pass that follows tightens `|μ| ≤ η` to `|μ| ≤ 1/2`).
 const FP_ETA: f64 = 0.51;
-
 /// Rank from which [`shortest_vector`] BKZ-preprocesses before enumerating.
 const SVP_PREPROCESS_RANK: usize = 30;
 /// Block size of that preprocessing.
@@ -279,8 +281,9 @@ pub(super) struct Gso {
     pub(super) d: Vec<Int>,
     pub(super) lam: Vec<Vec<Int>>,
     /// Lower triangle of the exact Gram matrix `⟨b_i, b_j⟩`, kept up to date
-    /// alongside `b` — empty below [`FP_LLL_RANK`], where the exact integral
-    /// LLL is cheaper than the floating-point one and no Gram matrix is needed.
+    /// alongside `b` — the source of truth of the floating-point LLL, and
+    /// empty when it is not in use (below [`FP_LLL_RANK`], where the exact
+    /// integral LLL is cheaper and needs no Gram matrix).
     gram: Vec<Vec<Int>>,
 }
 
@@ -462,8 +465,15 @@ impl Gso {
     /// rebuilt before it runs.
     fn insert_and_lll(&mut self, k: usize, x: &[i64], end: usize, delta: &Delta) {
         if self.gram.is_empty() {
+            // A wide block: re-deriving the exact data of every row it spans
+            // costs more than the floating-point pass saves (see
+            // [`FP_BLOCK_MAX`]), so reduce it exactly, in place.
             self.insert(k, x);
-            self.lll(k, end, delta);
+            if let Some((lo, hi)) = self.lll_exact(k, end, delta)
+                && !self.gram.is_empty()
+            {
+                super::fplll::gram_refresh(&mut self.gram, &self.b, lo, hi);
+            }
             return;
         }
         let h = self.insert_rows(k, x);
@@ -1439,11 +1449,11 @@ mod tests {
         }
     }
 
-    /// The same contract as the tests above, with the floating-point inner LLL
-    /// forced on (it only engages from [`FP_LLL_RANK`] in production, past the
-    /// ranks where these exact cross-checks are affordable): same lattice,
-    /// exactly LLL-reduced, exactly block-reduced, and a first vector no longer
-    /// than the exact path's LLL.
+    /// The floating-point inner LLL only engages from [`FP_LLL_RANK`], past
+    /// the ranks where exact cross-checks are affordable, so force it here
+    /// instead: it must keep the contract — same lattice, exactly LLL-reduced,
+    /// exactly block-reduced — and reach the same first-vector norm as the
+    /// exact path.
     #[test]
     fn fp_inner_lll_keeps_the_contract() {
         let mut rng = Rng(0x5eed_0008);
@@ -1452,12 +1462,12 @@ mod tests {
             for _ in 0..3 {
                 let b = random_full_rank(&mut rng, n, 60);
                 let (d0, _) = integral_gram_schmidt(&b).unwrap();
-                let red = bkz_reduce_inner(&b, &BkzParams::new(beta), true);
+                let exact = bkz_reduce_inner(&b, &BkzParams::new(beta), Some(false));
+                let red = bkz_reduce_inner(&b, &BkzParams::new(beta), Some(true));
                 let (d1, _) = integral_gram_schmidt(&red).unwrap();
                 assert_eq!(d0[n], d1[n], "volume n={n} beta={beta}");
                 assert_lll_reduced(&red, &delta);
                 assert_bkz_reduced(&red, beta, &delta);
-                let exact = bkz_reduce_inner(&b, &BkzParams::new(beta), false);
                 assert_eq!(sq_norm(&red[0]), sq_norm(&exact[0]), "n={n} beta={beta}");
             }
         }
@@ -1472,7 +1482,7 @@ mod tests {
         for n in 2..=8usize {
             let b = random_full_rank(&mut rng, n, 30);
             let params = BkzParams::new(n).with_delta(Rational::ONE);
-            let red = bkz_reduce_inner(&b, &params, true);
+            let red = bkz_reduce_inner(&b, &params, Some(true));
             let sv = shortest_vector(&b).unwrap();
             assert_eq!(sq_norm(&red[0]), sq_norm(&sv), "n={n}");
             assert_bkz_reduced(&red, n, &Rational::ONE);
@@ -1511,6 +1521,78 @@ mod tests {
         last[n] = big.mul(&sum);
         rows.push(last);
         rows
+    }
+
+    /// Goldstein–Mayer-style q-ary lattice: rows `(q, 0, …)` and `(xᵢ, eᵢ)`.
+    #[cfg(any(test, feature = "std"))]
+    fn goldstein_mayer(rng: &mut Rng, n: usize, bits: u32) -> Vec<Vec<Int>> {
+        let mut draw = |bits: u32| {
+            let mut x = Int::ZERO;
+            let mut left = bits;
+            while left > 0 {
+                let take = left.min(32);
+                x = x
+                    .mul_2k(u64::from(take))
+                    .add(&Int::from_u64(rng.next() & ((1u64 << take) - 1)));
+                left -= take;
+            }
+            x
+        };
+        let q = draw(bits).add(&Int::ONE.mul_2k(u64::from(bits)));
+        (0..n)
+            .map(|i| {
+                let mut row = vec![Int::ZERO; n];
+                if i == 0 {
+                    row[0] = q.clone();
+                } else {
+                    row[0] = draw(bits).div_rem(&q).unwrap().1;
+                    row[i] = Int::ONE;
+                }
+                row
+            })
+            .collect()
+    }
+
+    /// The exact and the floating-point inner LLL on the *same* instance, back
+    /// to back in one process, so that a loaded machine moves both timings
+    /// together and the ratio stays meaningful (`fp = false` reproduces the
+    /// all-exact algorithm). Run with
+    /// `cargo test --release --lib -- --ignored --nocapture bench_fp_inner_lll`.
+    #[test]
+    #[ignore = "heavy; run in release with --ignored --nocapture"]
+    fn bench_fp_inner_lll() {
+        let run = |tag: &str, b: &[Vec<Int>], beta: usize| {
+            let params = BkzParams::new(beta);
+            let mut out = [(0.0, Int::ZERO), (0.0, Int::ZERO)];
+            for (i, fp) in [false, true].into_iter().enumerate() {
+                let t = std::time::Instant::now();
+                let red = bkz_reduce_inner(b, &params, Some(fp));
+                out[i] = (t.elapsed().as_secs_f64(), sq_norm(&red[0]));
+            }
+            std::eprintln!(
+                "{tag} n={} BKZ-{beta:<2} exact={:8.3}s fp={:8.3}s {:5.2}x  ‖b1‖² {} -> {}",
+                b.len(),
+                out[0].0,
+                out[1].0,
+                out[0].0 / out[1].0,
+                out[0].1,
+                out[1].1,
+            );
+        };
+        for &n in &[30usize, 40, 50, 60, 70] {
+            let mut rng = Rng(0x9e37_79b9 + n as u64);
+            let b = goldstein_mayer(&mut rng, n, 10 * n as u32);
+            for &beta in &[10usize, 20, 30, 40] {
+                run("GM", &b, beta);
+            }
+        }
+        for &(n, bits) in &[(24usize, 32u32), (30, 36), (36, 42), (40, 48)] {
+            let mut rng = Rng(0x7117 + n as u64);
+            let b = knapsack(&mut rng, n, bits);
+            for &beta in &[10usize, 20, 30, 40] {
+                run("KS", &b, beta);
+            }
+        }
     }
 
     /// Exact cross-checks of the f64 search on mid-size instances: the

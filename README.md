@@ -99,7 +99,7 @@ int main(void) {
 | `complex` | ✔ | `Complex<T>` — generic complex / Gaussian integers |
 | `poly` | ✔ | `Poly<T>` — generic univariate polynomials |
 | `matrix` | ✔ | `Matrix<T>` — dense matrices with exact linear algebra |
-| `lattice` | ✔ | `lll_reduce` — exact LLL lattice basis reduction; `lll_reduce_fp` — floating-point L² LLL with a certified result (4–30× faster on large knapsacks, up to ~900× on random bases with big entries); `bkz_reduce` (Schnorr–Euchner BKZ); exact SVP/CVP by enumeration (`shortest_vector`, `closest_vector`) (implies `rational`) |
+| `lattice` | ✔ | `lll_reduce` — exact LLL lattice basis reduction; `lll_reduce_fp` — floating-point L² LLL with a certified result (4–30× faster on large knapsacks, up to ~900× on random bases with big entries; also reduces linearly dependent generating sets, and `lll_reduce_fp_transform` returns the unimodular change of basis); `bkz_reduce` (Schnorr–Euchner BKZ); exact SVP/CVP by enumeration (`shortest_vector`, `closest_vector`) (implies `rational`) |
 | `interval` | ✔ | `Interval` — outward-rounded interval arithmetic (implies `float`) |
 | `ball` | ✔ | `Ball` — midpoint–radius (mid-rad) rigorous arithmetic, Arb-style (implies `interval`) |
 | `algebraic` | ✔ | `Quadratic` (ℚ(√d)) and general real `Algebraic` numbers |
@@ -125,7 +125,7 @@ Beyond the base types, `Int`/`Rational` provide a number-theory toolkit —
 The exact-algebra layers stack on top of these:
 
 - `Poly::factor` factors a rational polynomial into irreducible factors over ℚ
-  (Berlekamp–Zassenhaus with **van Hoeij** LLL recombination).
+  (Berlekamp–Zassenhaus with **van Hoeij** recombination on the floating-point LLL).
 - `Algebraic` is a real root of a rational polynomial, with exact `+ − × ÷`,
   comparison, and `sqrt` — and `Algebraic::from_float` recovers one *exactly* from
   a floating-point approximation.
@@ -192,6 +192,11 @@ available drafts) is the umbrella reference for much of this list.
   which caps its winning range; a higher-precision Babai over more primes would
   widen it. Johansson, arXiv:2207.02501.
 
+- **Adaptive van Hoeij traces** — the trace lattice with one power sum per
+  modular factor does not separate some highly split inputs (e.g. `x¹²⁰ − 1`,
+  39 modular factors), which then fall back to exponential trial
+  recombination; adding traces adaptively would close that gap. van Hoeij,
+  J. Number Theory 95 (2002); Belabas, ANTS 2004.
 - **BKZ on floating-point LLL** — `bkz_reduce` keeps exact integer Gram–Schmidt
   data and runs the exact LLL inside each tour, which dominates its time at
   dimension 50+; carrying floating-point Gram–Schmidt with the interval

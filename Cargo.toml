@@ -94,10 +94,10 @@ elliptic = ["rational", "poly"]
 gnfs = ["numberfield"]
 
 # NIGHTLY ONLY. Use `core::simd` (`#![feature(portable_simd)]`) for the internal
-# f64 vector kernels behind the floating-point lattice code (dot products,
-# norms, axpy). Without it the same kernels use portable scalar code, so stable
+# f64 vector kernels behind the floating-point lattice code (dot products and
+# norms). Without it the same kernels use portable scalar code, so stable
 # builds are unaffected. Not in `default`, and excluded from CI's stable
-# feature list (`STABLE_FEATURES` in .github/workflows/ci.yml) — so
+# feature list (`NIGHTLY_ONLY_FEATURES` in .github/workflows/ci.yml) — so
 # `cargo +stable build --all-features` fails by design; use
 # `cargo +nightly ... --features simd`.
 simd = []

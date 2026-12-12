@@ -10,6 +10,10 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
+  # Comma-separated Cargo features that require a nightly toolchain. Stable jobs
+  # build every *other* feature (see "Derive stable feature list"); the
+  # `nightly-simd` job covers these with `--all-features`.
+  NIGHTLY_ONLY_FEATURES: simd
 
 jobs:
   test:
@@ -35,6 +39,40 @@ jobs:
       - name: Format
         if: runner.os == 'Linux' # formatting is platform-independent
         run: cargo fmt --all --check
+
+      # Every Cargo feature except the nightly-only ones, derived from
+      # Cargo.toml so the list cannot drift (`--all-features` would pull in
+      # nightly-only features and fail on stable).
+      - name: Derive stable feature list
+        shell: bash
+        run: |
+          features=$(cargo metadata --no-deps --format-version 1 \
+            | jq -r --arg skip "default,$NIGHTLY_ONLY_FEATURES" \
+              '.packages[] | select(.name == "puremp") | .features | keys - ($skip | split(",")) | join(",")')
+          echo "STABLE_FEATURES=$features" >> "$GITHUB_ENV"
+          echo "stable features: $features"
+
+      - name: Clippy (all stable features, warnings denied)
+        run: cargo clippy --all-targets --features "${{ env.STABLE_FEATURES }}" -- -D warnings
+
+      - name: Test (all stable features)
+        run: cargo test --features "${{ env.STABLE_FEATURES }}"
+
+  nightly-simd:
+    name: Nightly (all features incl. simd)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Install Rust nightly
+        uses: dtolnay/rust-toolchain@nightly
+        with:
+          components: clippy
+
+      - name: Cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: nightly
 
       - name: Clippy (all features, warnings denied)
         run: cargo clippy --all-targets --all-features -- -D warnings
@@ -92,8 +130,20 @@ jobs:
         with:
           key: msrv
 
-      - name: cargo check --all-features --all-targets
-        run: cargo check --all-features --all-targets
+      # Every Cargo feature except the nightly-only ones, derived from
+      # Cargo.toml so the list cannot drift (`--all-features` would pull in
+      # nightly-only features and fail on stable).
+      - name: Derive stable feature list
+        shell: bash
+        run: |
+          features=$(cargo metadata --no-deps --format-version 1 \
+            | jq -r --arg skip "default,$NIGHTLY_ONLY_FEATURES" \
+              '.packages[] | select(.name == "puremp") | .features | keys - ($skip | split(",")) | join(",")')
+          echo "STABLE_FEATURES=$features" >> "$GITHUB_ENV"
+          echo "stable features: $features"
+
+      - name: cargo check (all stable features, all targets)
+        run: cargo check --features "${{ env.STABLE_FEATURES }}" --all-targets
 
   c_abi:
     name: C ABI smoke test
@@ -132,5 +182,17 @@ jobs:
       - name: Cache
         uses: Swatinem/rust-cache@v2
 
-      - name: cargo doc --no-deps --all-features
-        run: cargo doc --no-deps --all-features
+      # Every Cargo feature except the nightly-only ones, derived from
+      # Cargo.toml so the list cannot drift (`--all-features` would pull in
+      # nightly-only features and fail on stable).
+      - name: Derive stable feature list
+        shell: bash
+        run: |
+          features=$(cargo metadata --no-deps --format-version 1 \
+            | jq -r --arg skip "default,$NIGHTLY_ONLY_FEATURES" \
+              '.packages[] | select(.name == "puremp") | .features | keys - ($skip | split(",")) | join(",")')
+          echo "STABLE_FEATURES=$features" >> "$GITHUB_ENV"
+          echo "stable features: $features"
+
+      - name: cargo doc --no-deps (all stable features)
+        run: cargo doc --no-deps --features "${{ env.STABLE_FEATURES }}"

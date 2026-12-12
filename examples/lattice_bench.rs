@@ -7,10 +7,16 @@
 //! (the classic large-entry workload) and square random bases with `bits`-bit
 //! entries. Exact runs whose predecessor in a row took longer than
 //! `max_exact_secs` (default 20) are skipped and shown as `-`.
+//!
+//! A last table times `lll_reduce_fp_transform` (change of basis tracked)
+//! and generating sets (`2n` random combinations of `n` random vectors, i.e.
+//! linearly dependent input) against plain `lll_reduce_fp` on a basis.
 
 use std::time::Instant;
 
-use puremp::lattice::{lll_reduce_delta, lll_reduce_fp_with};
+use puremp::lattice::{
+    lll_reduce_delta, lll_reduce_fp, lll_reduce_fp_transform, lll_reduce_fp_with,
+};
 use puremp::{Int, Rational, Sign};
 
 struct Rng(u64);
@@ -93,6 +99,41 @@ fn main() {
                     None => println!("{n:>4} {bits:>6} {:>12.2} {:>12} {:>9}", tf * 1e3, "-", "-"),
                 }
             }
+        }
+    }
+
+    println!("\n== transform tracking and generating sets (fp, δ = 0.99) ==");
+    println!(
+        "{:>4} {:>6} {:>12} {:>12} {:>14}",
+        "dim", "bits", "basis (ms)", "+U (ms)", "2n gens (ms)"
+    );
+    for &bits in &[10u32, 100, 500] {
+        for &n in &[10usize, 20, 40] {
+            let mut rng = Rng(0xfeed ^ (n as u64) << 20 ^ u64::from(bits));
+            let gens = square(&mut rng, n, bits);
+            let (_, tb) = time(|| lll_reduce_fp(&gens));
+            let (_, tu) = time(|| lll_reduce_fp_transform(&gens));
+            // 2n small combinations of the n generators: rank n, dependent.
+            let dep: Vec<Vec<Int>> = (0..2 * n)
+                .map(|_| {
+                    let mut v = vec![Int::ZERO; n];
+                    for g in &gens {
+                        let c = Int::from_i64((rng.next() % 7) as i64 - 3);
+                        for (x, y) in v.iter_mut().zip(g) {
+                            *x = x.add(&c.mul(y));
+                        }
+                    }
+                    v
+                })
+                .collect();
+            let (out, td) = time(|| lll_reduce_fp(&dep));
+            assert!(out.len() <= n);
+            println!(
+                "{n:>4} {bits:>6} {:>12.2} {:>12.2} {:>14.2}",
+                tb * 1e3,
+                tu * 1e3,
+                td * 1e3
+            );
         }
     }
 }

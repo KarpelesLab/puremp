@@ -99,7 +99,7 @@ int main(void) {
 | `complex` | ✔ | `Complex<T>` — generic complex / Gaussian integers |
 | `poly` | ✔ | `Poly<T>` — generic univariate polynomials |
 | `matrix` | ✔ | `Matrix<T>` — dense matrices with exact linear algebra |
-| `lattice` | ✔ | `lll_reduce` — exact LLL lattice basis reduction; `lll_reduce_fp` — floating-point L² LLL with a certified result (4–30× faster on large knapsacks, up to ~900× on random bases with big entries; also reduces linearly dependent generating sets, and `lll_reduce_fp_transform` returns the unimodular change of basis); `bkz_reduce` (Schnorr–Euchner BKZ); exact SVP/CVP by enumeration (`shortest_vector`, `closest_vector`) (implies `rational`) |
+| `lattice` | ✔ | `lll_reduce` — exact LLL lattice basis reduction; `lll_reduce_fp` — floating-point L² LLL with a certified result (4–30× faster on large knapsacks, up to ~900× on random bases with big entries; also reduces linearly dependent generating sets, and `lll_reduce_fp_transform` returns the unimodular change of basis); `bkz_reduce` (Schnorr–Euchner BKZ); exact SVP/CVP by enumeration (`shortest_vector`, `closest_vector`); lattice sieving (`sieve_shortest_vector`, `certified_shortest_vector`, `sieve_bkz`) — a G6K-style sieve kernel with progressive sieving, BGJ1 bucketing, dimensions for free and pump-and-jump tours (implies `rational`) |
 | `interval` | ✔ | `Interval` — outward-rounded interval arithmetic (implies `float`) |
 | `ball` | ✔ | `Ball` — midpoint–radius (mid-rad) rigorous arithmetic, Arb-style (implies `interval`) |
 | `algebraic` | ✔ | `Quadratic` (ℚ(√d)) and general real `Algebraic` numbers |
@@ -136,6 +136,14 @@ The exact-algebra layers stack on top of these:
   solve SVP/CVP exactly by enumeration; on top of LLL,
   `find_integer_relation` recognizes constants (e.g. is a number `a·√2 + b`?) and
   `minimal_polynomial` recovers a real algebraic number's defining polynomial.
+- `lattice::sieve_shortest_vector` takes the sieving route instead of
+  enumeration (a kernel following *The General Sieve Kernel*, Albrecht et al.
+  2019: progressive sieving, BGJ1 bucketing, a SimHash pre-filter, dimensions
+  for free, pumps, and pump-and-jump BKZ via `sieve_bkz`). It is heuristic —
+  always an exact lattice vector, shortest with high probability — and
+  overtakes exact enumeration around rank 45 (2.7× at rank 50, >250× at rank
+  60); `certified_shortest_vector` proves the answer by re-enumerating with the
+  sieve's norm as the radius.
 - `Poly<T>` and `Matrix<T>` are generic over any `Ring` — including the
   context-carrying `ModInt` (ℤ/nℤ) and `GfElement` (GF(pᵏ)), so polynomials and
   matrices over finite fields and modular integers work, not just over `Int`/`Rational`.
@@ -197,10 +205,21 @@ available drafts) is the umbrella reference for much of this list.
   39 modular factors), which then fall back to exponential trial
   recombination; adding traces adaptively would close that gap. van Hoeij,
   J. Number Theory 95 (2002); Belabas, ANTS 2004.
-- **BKZ on floating-point LLL** — `bkz_reduce` keeps exact integer Gram–Schmidt
+- **BKZ on floating-point LLL** — `bkz_reduce` (and `sieve_bkz`) keep exact integer Gram–Schmidt
   data and runs the exact LLL inside each tour, which dominates its time at
   dimension 50+; carrying floating-point Gram–Schmidt with the interval
   certificate (`lll_reduce_fp` on row sub-ranges) would remove that cost.
+- **Sieve throughput** — the pair reduction is a single-threaded Gauss sieve
+  with BGJ1 bucketing and a SimHash filter, which puts the crossover against
+  enumeration at rank ≈ 45. BDGL multi-level bucketing, triple sieving and a
+  `std`-gated thread pool are what move it to the ranks the paper reaches.
+  Becker–Ducas–Gama–Laarhoven, SODA 2016; Herold–Kirshanova–Laarhoven, PKC 2018.
+- **Sieve database across insertions** — the pump's down phase reinterprets
+  database coefficients in the new basis instead of transforming them by the
+  insertion's unimodular matrix, throwing away reduction work (so it is off by
+  default); carrying the transform would make pump-down, and pump-and-jump at
+  large β, pay for itself. Better saturation would also let dimensions for free
+  approach Ducas's bound (`f` is capped at `d/8` today).
 - **BKZ 2.0** — `bkz_reduce` enumerates each block exhaustively; extreme
   pruning, in-block preprocessing and Gram–Schmidt-slope early abort would make
   block sizes past ~30 practical. Chen–Nguyen, ASIACRYPT 2011; Gama–Nguyen–Regev,

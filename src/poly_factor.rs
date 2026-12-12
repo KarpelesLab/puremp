@@ -1771,6 +1771,227 @@ mod vh_tests {
         v
     }
 
+    /// A deterministic xorshift stream.
+    fn rng(seed: u64) -> impl FnMut() -> u64 {
+        let mut x = seed | 1;
+        move || {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x
+        }
+    }
+
+    /// A pseudo-random `Int` in `(−2^bits, 2^bits)`.
+    fn rand_int(next: &mut impl FnMut() -> u64, bits: u32) -> Int {
+        let mut v = Int::ZERO;
+        let mut got = 0;
+        while got < bits {
+            v = v.mul_2k(64).add(&Int::from_u64(next()));
+            got += 64;
+        }
+        v = v.rem_euclid(&Int::ONE.mul_2k(u64::from(bits)));
+        if next() & 1 == 0 { v.neg() } else { v }
+    }
+
+    /// `∏ gᵢ` with monic `gᵢ` of degree `degs[i]` and `bits`-bit coefficients.
+    fn big_coeff_product(seed: u64, degs: &[usize], bits: u32) -> Vec<Int> {
+        let mut next = rng(seed);
+        let mut f = ints(&[1]);
+        for &d in degs {
+            let mut g: Vec<Int> = (0..d).map(|_| rand_int(&mut next, bits)).collect();
+            g.push(Int::ONE);
+            f = ip_mul(&f, &g);
+        }
+        f
+    }
+
+    /// `∏ (x⁴ − aᵢx³ + bᵢx² − aᵢx + 1)`: reciprocal quartics with `bits`-bit
+    /// coefficients, so `f₀ = 1` and the root moduli spread over `2^±bits`.
+    /// Both ends of `f` are then "cheap" for the CLD bounds while the power
+    /// sums grow like `bits·j`.
+    fn recip_product(seed: u64, k: usize, bits: u32) -> Vec<Int> {
+        let mut next = rng(seed);
+        let mut f = ints(&[1]);
+        for _ in 0..k {
+            let a = rand_int(&mut next, bits);
+            let b = rand_int(&mut next, bits);
+            let g = alloc::vec![Int::ONE, a.neg(), b, a.neg(), Int::ONE];
+            f = ip_mul(&f, &g);
+        }
+        f
+    }
+
+    /// `f(x + a)` for an arbitrary-precision shift `a`.
+    fn shift_int(f: &[Int], a: &Int) -> Vec<Int> {
+        let lin = alloc::vec![a.clone(), Int::ONE];
+        let mut out = alloc::vec![Int::ZERO];
+        for c in f.iter().rev() {
+            out = ip_mul(&out, &lin);
+            if out.is_empty() {
+                out.push(Int::ZERO);
+            }
+            out[0] = out[0].add(c);
+        }
+        ip_trim(out)
+    }
+
+    /// Small/medium polynomials with **large coefficients** (where the trace
+    /// columns need high p-adic precision) plus the small cases that the
+    /// gradual feeding used to make slower than trial recombination.
+    fn bench_polys_wide() -> Vec<(alloc::string::String, Vec<Int>)> {
+        use alloc::format;
+        use alloc::string::String;
+        let mut v: Vec<(String, Vec<Int>)> = Vec::new();
+        // --- small cases: few modular factors, uninformative low traces ---
+        for n in [16usize, 32, 48, 64] {
+            let mut c = vec![Int::ZERO; n + 1];
+            c[0] = Int::ONE;
+            c[n] = Int::ONE;
+            v.push((format!("x^{n}+1"), c));
+        }
+        v.push(("x^4−10x²+1".into(), ints(&[1, 0, -10, 0, 1])));
+        v.push(("SD(2,3,5) deg8".into(), swinnerton_dyer(&[2, 3, 5])));
+        // --- large coefficients ---
+        v.push((
+            "rand 2^64 (12,12)".into(),
+            big_coeff_product(1, &[12, 12], 64),
+        ));
+        v.push((
+            "rand 2^64 (20,20)".into(),
+            big_coeff_product(2, &[20, 20], 64),
+        ));
+        v.push((
+            "rand 2^256 (12,12)".into(),
+            big_coeff_product(3, &[12, 12], 256),
+        ));
+        v.push((
+            "rand 2^256 (20,20)".into(),
+            big_coeff_product(4, &[20, 20], 256),
+        ));
+        v.push((
+            "rand 2^256 (8,8,8)".into(),
+            big_coeff_product(5, &[8, 8, 8], 256),
+        ));
+        v.push(("recip 2^64 ×6 deg24".into(), recip_product(6, 6, 64)));
+        v.push(("recip 2^64 ×10 deg40".into(), recip_product(7, 10, 64)));
+        v.push(("recip 2^256 ×6 deg24".into(), recip_product(8, 6, 256)));
+        v.push(("recip 2^256 ×10 deg40".into(), recip_product(9, 10, 256)));
+        // Swinnerton–Dyer shifted by a large constant: irreducible, 8/16
+        // modular factors, root bound ≈ the shift.
+        let sd16 = swinnerton_dyer(&[2, 3, 5, 7]);
+        let sd32 = swinnerton_dyer(&[2, 3, 5, 7, 11]);
+        for (lbl, k) in [("2^20", 20u64), ("2^64", 64), ("2^256", 256)] {
+            let a = Int::ONE.mul_2k(k);
+            v.push((format!("SD16(x+{lbl}) deg16"), shift_int(&sd16, &a)));
+        }
+        v.push((
+            "SD32(x+2^64) deg32".into(),
+            shift_int(&sd32, &Int::ONE.mul_2k(64)),
+        ));
+        // Large-prime Swinnerton–Dyer: huge coefficients, many modular factors.
+        v.push((
+            "SD(big primes) deg16".into(),
+            swinnerton_dyer(&[1000003, 1000033, 1000037, 1000039]),
+        ));
+        v.push((
+            "SD(big primes) deg32".into(),
+            swinnerton_dyer(&[1000003, 1000033, 1000037, 1000039, 1000081]),
+        ));
+        v
+    }
+
+    /// One line of the recombination benchmark for `f`.
+    #[cfg(feature = "std")]
+    fn bench_one(name: &str, f: &[Int]) {
+        extern crate std;
+        use std::time::Instant;
+        let sorted = |mut fs: Vec<Vec<Int>>| {
+            fs.sort();
+            fs
+        };
+        let t = Instant::now();
+        let Ok(mut lift) = lift_for_recombination(f) else {
+            std::println!("{name:<24} {:>4} irreducible mod p", f.len() - 1);
+            return;
+        };
+        let t_lift = t.elapsed().as_secs_f64() * 1e3;
+        let r = lift.lifted.len();
+        let exp0 = lift.exp;
+        let t = Instant::now();
+        let (vh, stats) = van_hoeij_traced(f, &mut lift);
+        let t_vh = t.elapsed().as_secs_f64() * 1e3;
+        let t = Instant::now();
+        let whole = factor_monic_squarefree(f);
+        let t_whole = t.elapsed().as_secs_f64() * 1e3;
+        let nf = match &vh {
+            Some(fs) => {
+                assert_eq!(sorted(whole.clone()), sorted(fs.clone()), "{name}: differs");
+                alloc::format!("{}", fs.len())
+            }
+            None => "UNRES".into(),
+        };
+        assert_eq!(prod(&sorted(whole)), *f, "{name}: product differs");
+        let m0 = Int::from_u64(lift.p).pow(u64::from(exp0)).bit_len();
+        let m1 = Int::from_u64(lift.p).pow(u64::from(stats.exp)).bit_len();
+        std::println!(
+            "{name:<24} {:>4} {:>4} {nf:>6} {t_lift:>9.2} {t_vh:>9.2} {:>6} {:>6} {m0:>7} {m1:>7} {t_whole:>10.2}",
+            f.len() - 1,
+            r,
+            stats.rounds,
+            stats.max_trace,
+        );
+    }
+
+    #[cfg(feature = "std")]
+    fn bench_header() {
+        extern crate std;
+        std::println!(
+            "{:<24} {:>4} {:>4} {:>6} {:>9} {:>9} {:>6} {:>6} {:>7} {:>7} {:>10}",
+            "poly",
+            "deg",
+            "r",
+            "true",
+            "lift ms",
+            "vH ms",
+            "rounds",
+            "col",
+            "m0 bit",
+            "m1 bit",
+            "factor ms"
+        );
+    }
+
+    /// Large-coefficient and small-case recombination timings (the regime CLD
+    /// columns target).
+    #[test]
+    #[ignore = "benchmark; run with --release -- --ignored --nocapture"]
+    fn bench_van_hoeij_wide() {
+        bench_header();
+        for (name, f) in bench_polys_wide() {
+            bench_one(&name, &f);
+        }
+    }
+
+    /// Total wall time of `factor_monic_squarefree` over a 542-polynomial batch
+    /// of pseudo-random products (the end-to-end regression guard).
+    #[test]
+    #[ignore = "benchmark; run with --release -- --ignored --nocapture"]
+    fn bench_batch_total() {
+        extern crate std;
+        let polys = random_products(0x0dd_ba11_c0ff_ee00, 542, 4, 4);
+        let t = std::time::Instant::now();
+        let mut nf = 0usize;
+        for f in &polys {
+            nf += factor_monic_squarefree(f).len();
+        }
+        std::println!(
+            "{} polys, {nf} factors, {:.1} ms total",
+            polys.len(),
+            t.elapsed().as_secs_f64() * 1e3
+        );
+    }
+
     /// Timings of the modular stage and of van Hoeij recombination (gradual
     /// trace feeding) on the benchmark polynomials, checked against `factor`.
     /// `PUREMP_VH_HEAVY=1` adds degree 64 and larger cyclotomic cases.

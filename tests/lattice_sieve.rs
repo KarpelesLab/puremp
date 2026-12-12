@@ -318,7 +318,10 @@ fn bench_sieve_bkz_vs_bkz() {
                     t.elapsed().as_secs_f64()
                 );
             }
-            if beta <= 30 {
+            // Classic BKZ at β = 40 is the interesting comparison (it is where
+            // the enumeration oracle starts to cost more than a pump), but it
+            // is only affordable up to rank 60.
+            if beta <= 30 || (beta == 40 && n <= 60) {
                 let t = Instant::now();
                 let e = bkz_reduce(&b, beta);
                 println!(

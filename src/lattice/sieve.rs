@@ -551,10 +551,12 @@ fn pump(
 /// rank, where the formula overshoots wildly, and even in the 40–60 range it
 /// is optimistic for a sieve as simple as this one (around `f = d/6` the
 /// lifted vectors start to miss `λ1` on some instances). It is therefore
-/// capped at `d/8`, which recovered `λ1` on every Goldstein–Mayer and random
-/// instance measured up to rank 60, and dropped altogether below rank 16,
-/// where sieving is cheap anyway. Pass [`SieveParams::with_dims_for_free`] to
-/// trade that margin for speed.
+/// capped at `d/8` — which recovered `λ1` on every Goldstein–Mayer and random
+/// instance measured up to rank 50, and on all but one up to rank 70 (a rank
+/// 55 lattice where the answer came out 1.1% long) — and dropped altogether
+/// below rank 16, where sieving is cheap anyway. Pass
+/// [`SieveParams::with_dims_for_free`] to trade that margin for speed, or
+/// `0` to buy certainty back by sieving the full rank.
 fn free_dims(d: usize, params: &SieveParams) -> usize {
     if let Some(f) = params.dims_for_free {
         return f.min(d.saturating_sub(2));

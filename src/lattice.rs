@@ -36,6 +36,8 @@ use crate::rational::Rational;
 
 mod bkz;
 pub use bkz::{BkzParams, bkz_reduce, bkz_reduce_with, closest_vector, shortest_vector};
+mod fplll;
+pub use fplll::{lll_reduce_fp, lll_reduce_fp_with};
 
 /// LLL-reduces `basis` with the classic reduction parameter `δ = 3/4`.
 ///

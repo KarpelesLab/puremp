@@ -190,6 +190,10 @@ required-features = ["std", "float"]
 name = "alg_bench"
 required-features = ["std", "algebraic"]
 
+[[example]]
+name = "lattice_bench"
+required-features = ["std", "lattice"]
+
 [lints.rust]
 # Keep the public surface documented and the internal/external boundary honest.
 missing_docs = "warn"

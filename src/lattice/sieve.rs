@@ -424,13 +424,6 @@ const WORKOUT_STEP: usize = 8;
 /// shortest exactly verified vector seen (never longer than `b_0`).
 fn workout(g: &mut Gso, params: &SieveParams) -> (Int, Vec<Int>) {
     let n = g.n();
-    // SVP only cares about the shortest vector the pumps find, and the
-    // insertion walk back down costs several times the pump while never
-    // improving it (measured), so it is off here whatever the caller asked.
-    let params = &SieveParams {
-        pump_down: false,
-        ..params.clone()
-    };
     let lll = Delta::new(&Rational::new(Int::from_i64(99), Int::from_i64(100)));
     g.lll(0, n, &lll);
     let mut best = g.b[0].clone();
@@ -514,6 +507,11 @@ fn pump(
     }
     let norm = sq_norm(&v);
     let mut inserted = false;
+    let mut old = if params.pump_down {
+        g.b[kappa..r].to_vec()
+    } else {
+        Vec::new()
+    };
     if g.projected_below(kappa, &x, insert) {
         g.insert(kappa, &x);
         g.lll(kappa, r, lll);
@@ -525,7 +523,7 @@ fn pump(
         // short vectors of every projected sublattice `π_l`, so this reduces
         // the whole block rather than only `b_κ`.
         if inserted {
-            s.rebuild(g);
+            s.carry_or_rebuild(g, &old);
         }
         while s.dim() > 2 {
             s.shrink_left();
@@ -534,9 +532,14 @@ fn pump(
             if let Some(x) = s.best_in_db()
                 && g.projected_below(l, &x, insert)
             {
+                old.clear();
+                old.extend_from_slice(&g.b[kappa..r]);
                 g.insert(l, &x);
                 g.lll(l, r, lll);
-                s.rebuild(g);
+                // An insertion at `l` leaves the rows left of `l` alone, so
+                // `π_l` is unchanged and the carry is exactly norm-preserving:
+                // the walk re-sieves an already reduced database.
+                s.carry_or_rebuild(g, &old);
                 inserted = true;
             }
         }
@@ -786,12 +789,8 @@ impl<'a> Sieve<'a> {
         self.taps.clear(); // the sketches no longer match their vectors
     }
 
-    /// Re-reads the Gram–Schmidt data from `g` (after an insertion changed the
-    /// basis) and re-derives every vector's coordinates. The coefficients are
-    /// kept and simply reinterpreted in the new basis, so the database stays a
-    /// set of genuine — if no longer equally short — vectors of the new
-    /// projected lattice, which the next sieve pass reduces again.
-    fn rebuild(&mut self, g: &Gso) {
+    /// Re-reads the Gram–Schmidt data of the block from `g`.
+    fn read_gso(&mut self, g: &Gso) {
         let base = self.base;
         for i in 0..self.stride {
             let a = base + i;
@@ -801,7 +800,107 @@ impl<'a> Sieve<'a> {
                 self.mu[i][j] = ratio_f64(&g.lam[a][base + j], &g.d[base + j + 1]);
             }
         }
+    }
+
+    /// Re-reads the Gram–Schmidt data from `g` (after an insertion changed the
+    /// basis) and re-derives every vector's coordinates. The coefficients are
+    /// kept and simply *reinterpreted* in the new basis, so the database stays
+    /// a set of genuine — but no longer short — vectors of the new projected
+    /// lattice, which the next sieve pass has to reduce from scratch. Prefer
+    /// [`Sieve::carry`], which keeps the reduction work.
+    fn rebuild(&mut self, g: &Gso) {
+        self.read_gso(g);
         self.refresh();
+        self.taps.clear();
+    }
+
+    /// Carries the database through a change of basis of the block: rewrites
+    /// every stored coefficient vector over the *new* rows so that it still
+    /// denotes the same vector of the projected lattice, instead of being
+    /// reinterpreted as [`Sieve::rebuild`] does. The reduction work of every
+    /// sieving dimension so far is thereby kept across an insertion.
+    ///
+    /// `g` must already hold the new basis and `old` the block rows
+    /// `[base, r)` as they were when the coefficients were last written (i.e.
+    /// a snapshot taken just before the insertion). Only the current context
+    /// `π_l` is preserved: coefficients below `l` are dropped, which is what
+    /// makes each vector the canonical representative of its class in `π_l`,
+    /// exactly as [`Sieve::shrink_left`] leaves them.
+    ///
+    /// Returns `false`, having changed nothing, when the rewrite is impossible
+    /// — when the *lattice* `π_l(L)` changed rather than only its basis, which
+    /// an LLL step across the left end of the block can do — or when the new
+    /// coefficients would not fit; the caller must then [`Sieve::rebuild`].
+    fn carry(&mut self, g: &Gso, old: &[Vec<Int>]) -> bool {
+        let (st, lo) = (self.stride, self.lo);
+        // Row `j − lo` of `v` holds the coefficients of the old row `base + j`
+        // over the new rows: `old = V·new` (modulo the rows left of `base`),
+        // so a vector `x·old` becomes `(x·V)·new`.
+        let mut v = vec![0i64; (st - lo) * st];
+        let mut vmax = 0i64;
+        for j in lo..st {
+            let Some(c) = project_coeffs(g, self.base, self.base + st, &old[j]) else {
+                return false;
+            };
+            for &e in &c {
+                vmax = vmax.max(e.abs());
+            }
+            v[(j - lo) * st..(j - lo + 1) * st].copy_from_slice(&c);
+        }
+        let xmax = self
+            .x
+            .iter()
+            .fold(0i64, |m, &e| m.max(i64::from(e).abs()))
+            .max(1);
+        // One bound instead of a checked multiply-add per term.
+        if i128::from(vmax) * i128::from(xmax) * (st - lo) as i128 > i128::from(i64::MAX) {
+            return false;
+        }
+        let mut bad: Vec<u32> = Vec::new();
+        let mut acc = vec![0i64; st];
+        for kk in 0..self.len() {
+            let s = kk * st;
+            acc[lo..].fill(0);
+            for j in lo..st {
+                let xj = i64::from(self.x[s + j]);
+                if xj == 0 {
+                    continue;
+                }
+                let row = &v[(j - lo) * st..(j - lo + 1) * st];
+                for (a, &e) in acc[lo..].iter_mut().zip(&row[lo..]) {
+                    *a += xj * e;
+                }
+            }
+            let mut zero = true;
+            let mut fits = true;
+            for &a in &acc[lo..] {
+                zero &= a == 0;
+                fits &= a <= i64::from(i32::MAX) && a >= i64::from(i32::MIN);
+            }
+            if zero || !fits {
+                bad.push(kk as u32);
+                continue;
+            }
+            self.x[s..s + lo].fill(0);
+            for (xe, &a) in self.x[s + lo..s + st].iter_mut().zip(&acc[lo..]) {
+                *xe = a as i32;
+            }
+        }
+        self.read_gso(g);
+        self.refresh();
+        self.taps.clear();
+        for kk in bad {
+            self.sample(kk as usize);
+        }
+        true
+    }
+
+    /// [`Sieve::carry`], falling back to [`Sieve::rebuild`] when the database
+    /// cannot be carried.
+    fn carry_or_rebuild(&mut self, g: &Gso, old: &[Vec<Int>]) {
+        if !self.carry(g, old) {
+            self.rebuild(g);
+        }
     }
 
     /// The coefficients (over the rows `[l, r)`) of the shortest database
@@ -1016,15 +1115,12 @@ impl<'a> Sieve<'a> {
         for (ai, &aki) in group.iter().enumerate() {
             let a = aki as usize;
             let an = self.nrm[a];
-            let s = a * self.stride;
-            self.sx[self.lo..].copy_from_slice(&self.x[s + self.lo..s + self.stride]);
-            self.sy[self.lo..].copy_from_slice(&self.y[s + self.lo..s + self.stride]);
+            self.load(a);
             let mut ask = [0u64; SK_WORDS];
             ask.copy_from_slice(&self.sk[a * SK_WORDS..(a + 1) * SK_WORDS]);
             for &bki in &group[ai + 1..] {
                 let b = bki as usize;
-                let bn = self.nrm[b];
-                if bn < an {
+                if self.nrm[b] < an {
                     continue; // only the longer vector of a pair is replaced
                 }
                 if filter {
@@ -1033,60 +1129,73 @@ impl<'a> Sieve<'a> {
                         continue;
                     }
                 }
-                let dot = k::dot(self.ys(b), &self.sy[self.lo..]);
-                let adot = 2.0 * dot.abs();
-                if adot <= an {
-                    continue;
+                if self.fold(an, b, filter) {
+                    reductions += 1;
                 }
-                let new_norm = bn + an - adot;
-                if new_norm >= bn * (1.0 - 1e-9) {
-                    continue;
-                }
-                let sign: i32 = if dot > 0.0 { 1 } else { -1 };
-                // Coefficients first: skip the reduction if they would outgrow
-                // `i32` (which does not happen in practice).
-                let t = b * self.stride;
-                let mut zero = true;
-                let mut fits = true;
-                for j in self.lo..self.stride {
-                    let v = i64::from(self.x[t + j]) - i64::from(sign) * i64::from(self.sx[j]);
-                    if v > i64::from(i32::MAX) || v < i64::from(i32::MIN) {
-                        fits = false;
-                        break;
-                    }
-                    zero &= v == 0;
-                    self.nx[j] = v as i32;
-                }
-                if !fits {
-                    continue;
-                }
-                if zero {
-                    // Collision: this slot is resampled and left alone.
-                    self.sample(b);
-                    continue;
-                }
-                self.x[t + self.lo..t + self.stride].copy_from_slice(&self.nx[self.lo..]);
-                let (ys, sy) = (
-                    &mut self.y[t + self.lo..t + self.stride],
-                    &self.sy[self.lo..],
-                );
-                if sign > 0 {
-                    k::sub_into(ys, sy);
-                } else {
-                    k::add_into(ys, sy);
-                }
-                // Recomputed, not updated to `new_norm`: the incremental
-                // formula drifts badly over a chain of reductions (each one
-                // is a near-cancellation), and a wrong norm derails the pair
-                // test of every later pass.
-                self.nrm[b] = k::norm2(&self.y[t + self.lo..t + self.stride]);
-                if filter {
-                    self.resketch(b);
-                }
-                reductions += 1;
             }
         }
         reductions
+    }
+
+    /// Copies vector `a` into the scratch buffers, where [`Sieve::fold`] reads
+    /// it (the database it writes to aliases it otherwise).
+    fn load(&mut self, a: usize) {
+        let s = a * self.stride;
+        self.sx[self.lo..].copy_from_slice(&self.x[s + self.lo..s + self.stride]);
+        self.sy[self.lo..].copy_from_slice(&self.y[s + self.lo..s + self.stride]);
+    }
+
+    /// Replaces vector `b` by `b ∓ a` — `a` being in the scratch buffers with
+    /// squared norm `a_norm` — when that shortens `b`, which is exactly when
+    /// `2|⟨a, b⟩| > ‖a‖²`. Returns whether it did.
+    fn fold(&mut self, a_norm: f64, b: usize, filter: bool) -> bool {
+        let bn = self.nrm[b];
+        let dot = k::dot(self.ys(b), &self.sy[self.lo..]);
+        let adot = 2.0 * dot.abs();
+        if adot <= a_norm {
+            return false;
+        }
+        let new_norm = bn + a_norm - adot;
+        if new_norm >= bn * (1.0 - 1e-9) {
+            return false;
+        }
+        let sign: i32 = if dot > 0.0 { 1 } else { -1 };
+        // Coefficients first: skip the reduction if they would outgrow `i32`
+        // (which does not happen in practice).
+        let t = b * self.stride;
+        let mut zero = true;
+        for j in self.lo..self.stride {
+            let v = i64::from(self.x[t + j]) - i64::from(sign) * i64::from(self.sx[j]);
+            if v > i64::from(i32::MAX) || v < i64::from(i32::MIN) {
+                return false;
+            }
+            zero &= v == 0;
+            self.nx[j] = v as i32;
+        }
+        if zero {
+            // Collision: this slot is resampled and left alone.
+            self.sample(b);
+            return false;
+        }
+        self.x[t + self.lo..t + self.stride].copy_from_slice(&self.nx[self.lo..]);
+        let (ys, sy) = (
+            &mut self.y[t + self.lo..t + self.stride],
+            &self.sy[self.lo..],
+        );
+        if sign > 0 {
+            k::sub_into(ys, sy);
+        } else {
+            k::add_into(ys, sy);
+        }
+        // Recomputed, not updated to `new_norm`: the incremental formula
+        // drifts badly over a chain of reductions (each one is a
+        // near-cancellation), and a wrong norm derails the pair test of every
+        // later pass.
+        self.nrm[b] = k::norm2(&self.y[t + self.lo..t + self.stride]);
+        if filter {
+            self.resketch(b);
+        }
+        true
     }
 
     /// Draws the SimHash taps for the current context.
@@ -1151,6 +1260,51 @@ impl<'a> Sieve<'a> {
         }
         best
     }
+}
+
+/// The exact integer coefficients of `v` over the rows `[base, r)` of `g` in
+/// the projected lattice `π_base`, i.e. the `c_i` with
+/// `π_base(v) = Σ c_i·π_base(b_i)`.
+///
+/// `None` when no such integers exist — `π_base(v)` is then not in
+/// `π_base(L(b_base, …, b_{r−1}))` at all — or when one does not fit in `i64`.
+fn project_coeffs(g: &Gso, base: usize, r: usize, v: &[Int]) -> Option<Vec<i64>> {
+    // `Λ_i = ⟨v, dᵢ·b*ᵢ⟩ ∈ ℤ`, by the same exact recursion the integral
+    // Gram–Schmidt update uses (which is where the divisions' exactness comes
+    // from): `Λ_i = (d_t·Λ_i − Λ_t·λ_{i,t})/d_t` unrolled over `t < i`.
+    let mut lamv: Vec<Int> = Vec::with_capacity(r);
+    for i in 0..r {
+        let mut u = Int::ZERO;
+        for (a, b) in v.iter().zip(&g.b[i]) {
+            u.addmul(a, b);
+        }
+        for t in 0..i {
+            u = g.d[t + 1]
+                .mul(&u)
+                .sub(&lamv[t].mul(&g.lam[i][t]))
+                .div_exact(&g.d[t]);
+        }
+        lamv.push(u);
+    }
+    // `⟨v, b*ᵢ⟩/‖b*ᵢ‖² = Σ_{j≥i} c_j·μ_{j,i}` (with `μ_{i,i} = 1`), solved from
+    // the top down: `c_i = (Λ_i − Σ_{j>i} c_j·λ_{j,i})/d_{i+1}`. Only indices
+    // `≥ base` appear because `b*ᵢ ⊥ b_0, …, b_{base−1}` for those.
+    let mut c = vec![0i64; r - base];
+    for i in (base..r).rev() {
+        let mut num = lamv[i].clone();
+        for j in i + 1..r {
+            let cj = c[j - base];
+            if cj != 0 {
+                num = num.sub(&Int::from_i64(cj).mul(&g.lam[j][i]));
+            }
+        }
+        let (q, rem) = num.div_rem(&g.d[i + 1])?;
+        if !rem.is_zero() {
+            return None;
+        }
+        c[i - base] = q.to_i64()?;
+    }
+    Some(c)
 }
 
 /// Target bucket size of a BGJ1 pass: balancing the `m·rounds·d` filter cost
@@ -1426,6 +1580,45 @@ mod tests {
             let v = g.combine(0, &x);
             let exact = sq_norm(&v).to_f64();
             assert!((nrm / exact - 1.0).abs() < 1e-6, "{nrm} vs {exact}");
+        }
+    }
+
+    /// Carrying the database through an insertion keeps every vector: with the
+    /// context at the whole block (`π_0`, so the projection itself cannot
+    /// change) the multiset of norms is preserved, which is exactly the
+    /// reduction work `rebuild` throws away.
+    #[test]
+    fn carry_preserves_the_database() {
+        let mut rng = Rng::new(0x5eed_a005);
+        let params = SieveParams::new(0);
+        let lll = Delta::new(&Rational::new(Int::from_i64(99), Int::from_i64(100)));
+        for n in [12usize, 20] {
+            let b = rng_basis(&mut rng, n, 30);
+            let mut g = lll99(&b);
+            let mut s = Sieve::new(&g, 0, n, &params, 11);
+            for _ in 0..n {
+                s.extend_left();
+            }
+            s.sieve();
+            let mut before: Vec<f64> = s.nrm.clone();
+            before.sort_by(f64::total_cmp);
+            let x = s.best_in_db().expect("nonempty database");
+            let old = g.b.clone();
+            g.insert(0, &x);
+            g.lll(0, n, &lll);
+            assert!(s.carry(&g, &old), "n={n}: carry failed");
+            let mut after: Vec<f64> = s.nrm.clone();
+            after.sort_by(f64::total_cmp);
+            assert_eq!(before.len(), after.len());
+            for (p, q) in before.iter().zip(&after) {
+                assert!((p / q - 1.0).abs() < 1e-6, "n={n}: {p} vs {q}");
+            }
+            // The rewritten coefficients still denote those very vectors.
+            for kk in 0..s.len().min(20) {
+                let xs: Vec<i64> = (0..n).map(|j| i64::from(s.x[kk * n + j])).collect();
+                let exact = sq_norm(&g.combine(0, &xs)).to_f64();
+                assert!((s.nrm[kk] / exact - 1.0).abs() < 1e-9, "n={n} k={kk}");
+            }
         }
     }
 

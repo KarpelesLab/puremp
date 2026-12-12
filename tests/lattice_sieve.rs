@@ -333,3 +333,42 @@ fn bench_sieve_bkz_vs_bkz() {
         }
     }
 }
+
+/// The `pump_down` verdict: sieve SVP and pump-and-jump BKZ with the pump's
+/// insertion walk back down on and off, now that the database is carried
+/// through an insertion instead of rebuilt. Run with
+/// `cargo test --release --test lattice_sieve -- --ignored --nocapture bench_pump_down`.
+#[test]
+#[ignore = "heavy; run in release with --ignored --nocapture"]
+fn bench_pump_down() {
+    use std::time::Instant;
+    let mut rng = Rng(0x51e7_bb04);
+    for &(n, bits) in &[(50usize, 500u32), (60, 600)] {
+        let b = goldstein_mayer(&mut rng, n, bits);
+        for down in [false, true] {
+            let p = SieveParams::new(0).with_pump_down(down);
+            let st = Instant::now();
+            let sv = sieve_shortest_vector_with(&b, &p).unwrap();
+            println!(
+                "SVP  GM n={n} down={down}: |v|^2={} ({:.3}s)",
+                sq(&sv),
+                st.elapsed().as_secs_f64()
+            );
+            assert_in_lattice(&b, &sv);
+        }
+        for beta in [30usize, 40] {
+            for down in [false, true] {
+                let p = SieveParams::new(beta)
+                    .with_pump_down(down)
+                    .with_max_tours(1);
+                let st = Instant::now();
+                let red = sieve_bkz_with(&b, &p);
+                println!(
+                    "BKZ-{beta} GM n={n} down={down}: |b1|^2={} ({:.3}s)",
+                    sq(&red[0]),
+                    st.elapsed().as_secs_f64()
+                );
+            }
+        }
+    }
+}

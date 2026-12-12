@@ -2519,7 +2519,9 @@ fn hgcd_apply_split(child: &HgcdMat, px: &Nat, py: &Nat, xl: &Int, yl: &Int, k: 
 /// asserted on every [`hgcd`] return in debug builds and used by the tests;
 /// the release drivers use the `O(n)` residue check
 /// [`hgcd_reduction_ok_fast`].
-#[cfg(any(test, debug_assertions))]
+// Its only caller is the `debug_assert!` in `hgcd`, so a release test build
+// (`cfg(test)` without `debug_assertions`) would see it as dead.
+#[cfg(debug_assertions)]
 fn hgcd_reduction_ok(r: &HgcdMat, m: &Nat, n: &Nat, va: &Nat, vb: &Nat) -> bool {
     if !r.a.mul(&r.d).sub(&r.b.mul(&r.c)).abs().is_one() {
         return false;

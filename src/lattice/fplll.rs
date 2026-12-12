@@ -244,18 +244,31 @@ fn certify(st: &mut State, out: Outcome, delta: f64, eta: f64) -> Verdict {
 
 /// Rigorous `(δ, η)`-reducedness test by **interval arithmetic** on the exact
 /// Gram matrix (lower triangle `g`): the Cholesky recurrence of [`l2`] is
-/// evaluated on intervals of exponent-extended doubles whose every endpoint is
-/// rounded outward, so each computed interval provably contains the exact
-/// Gram–Schmidt quantity. Returns `Some(Reduced)` / `Some(NotReduced)` when the
-/// enclosures decide every condition, and `None` when they are too wide (then
-/// the exact check must decide).
+/// evaluated on intervals whose every endpoint is rounded outward (one ulp
+/// past the round-to-nearest result), so each computed interval provably
+/// contains the exact Gram–Schmidt quantity. Hardware doubles are used when
+/// the Gram entries are far from the `f64` range limits, exponent-extended
+/// doubles otherwise. Returns `Some(Reduced)` / `Some(NotReduced)` when the
+/// enclosures decide every condition, and `None` when they are too wide or a
+/// non-finite value appears (then the exact check must decide).
 fn interval_check(g: &[Vec<Int>], delta: f64, eta: f64) -> Option<Check> {
+    let max_bits = (0..g.len()).map(|i| g[i][i].bit_len()).max().unwrap_or(0);
+    if u64::from(max_bits) <= F64_GRAM_BITS {
+        interval_check_in::<f64>(g, delta, eta)
+    } else {
+        interval_check_in::<Dpe>(g, delta, eta)
+    }
+}
+
+#[allow(clippy::needless_range_loop)] // parallel triangular arrays
+fn interval_check_in<B: Bound>(g: &[Vec<Int>], delta: f64, eta: f64) -> Option<Check> {
     let n = g.len();
-    let eta_iv = Iv::point(Dpe::from_f64(eta, ()));
-    let delta_iv = Iv::point(Dpe::from_f64(delta, ()));
-    let zero = Iv::point(Dpe::zero(()));
-    let mut r: Vec<Vec<Iv>> = vec![vec![zero; n]; n];
-    let mut mu: Vec<Vec<Iv>> = vec![vec![zero; n]; n];
+    let eta_hi = B::exact(eta);
+    let eta_lo = eta_hi.neg();
+    let delta_iv = Iv::point(B::exact(delta));
+    let zero = B::exact(0.0);
+    let mut r: Vec<Vec<Iv<B>>> = vec![vec![Iv::point(zero); n]; n];
+    let mut mu: Vec<Vec<Iv<B>>> = vec![vec![Iv::point(zero); n]; n];
     let mut decided = true;
     for i in 0..n {
         for j in 0..i {
@@ -265,9 +278,9 @@ fn interval_check(g: &[Vec<Int>], delta: f64, eta: f64) -> Option<Check> {
             }
             let m = acc.div_pos(&r[j][j]);
             r[i][j] = acc;
-            // |μ_{i,j}| ≤ η ?
-            if eta_iv.lo.lt(&m.hi) || m.lo.lt(&eta_iv.lo.neg()) {
-                if eta_iv.lo.lt(&m.lo) || m.hi.lt(&eta_iv.lo.neg()) {
+            // |μ_{i,j}| ≤ η ? (conditions phrased so that NaN never certifies)
+            if !(m.hi.le(&eta_hi) && eta_lo.le(&m.lo)) {
+                if eta_hi.lt(&m.lo) || m.hi.lt(&eta_lo) {
                     return Some(Check::NotReduced);
                 }
                 decided = false;
@@ -278,7 +291,7 @@ fn interval_check(g: &[Vec<Int>], delta: f64, eta: f64) -> Option<Check> {
         for k in 0..i {
             acc = acc.sub(&mu[i][k].mul(&r[i][k]));
         }
-        if !Dpe::zero(()).lt(&acc.lo) {
+        if !zero.lt(&acc.lo) {
             return None; // cannot certify a positive ‖b*_i‖²
         }
         r[i][i] = acc;
@@ -288,8 +301,8 @@ fn interval_check(g: &[Vec<Int>], delta: f64, eta: f64) -> Option<Check> {
             let lov = r[i][i]
                 .add(&mu[i][i - 1].sqr().mul(p))
                 .sub(&delta_iv.mul(p));
-            if lov.lo.lt(&Dpe::zero(())) {
-                if lov.hi.lt(&Dpe::zero(())) {
+            if !zero.le(&lov.lo) {
+                if lov.hi.lt(&zero) {
                     return Some(Check::NotReduced);
                 }
                 decided = false;
@@ -299,93 +312,230 @@ fn interval_check(g: &[Vec<Int>], delta: f64, eta: f64) -> Option<Check> {
     decided.then_some(Check::Reduced)
 }
 
-/// A closed interval `[lo, hi]` of [`Dpe`] values with outward rounding.
-#[derive(Clone, Copy, Debug)]
-struct Iv {
-    lo: Dpe,
-    hi: Dpe,
+/// Endpoint arithmetic for [`Iv`]: round-to-nearest operations whose error is
+/// at most one ulp of the result, plus one-ulp outward nudges.
+trait Bound: Copy {
+    /// Exact conversion of an `f64` (only used for 0, δ and η).
+    fn exact(x: f64) -> Self;
+    /// Round-to-nearest conversion and whether it is exact.
+    fn from_int_rn(x: &Int) -> (Self, bool);
+    fn add_rn(&self, o: &Self) -> Self;
+    fn mul_rn(&self, o: &Self) -> Self;
+    fn div_rn(&self, o: &Self) -> Self;
+    fn neg(&self) -> Self;
+    /// A value `≤` every real whose round-to-nearest image is `self`.
+    fn down(&self) -> Self;
+    /// A value `≥` every real whose round-to-nearest image is `self`.
+    fn up(&self) -> Self;
+    fn is_nan(&self) -> bool;
+    /// `self < o` (`false` with NaN).
+    fn lt(&self, o: &Self) -> bool;
+    /// `self ≤ o` (`false` with NaN).
+    fn le(&self, o: &Self) -> bool;
 }
 
-impl Iv {
-    fn point(x: Dpe) -> Iv {
+impl Bound for f64 {
+    fn exact(x: f64) -> f64 {
+        x
+    }
+    fn from_int_rn(x: &Int) -> (f64, bool) {
+        (x.to_f64(), x.bit_len() <= 53)
+    }
+    #[inline]
+    fn add_rn(&self, o: &f64) -> f64 {
+        self + o
+    }
+    #[inline]
+    fn mul_rn(&self, o: &f64) -> f64 {
+        self * o
+    }
+    #[inline]
+    fn div_rn(&self, o: &f64) -> f64 {
+        self / o
+    }
+    #[inline]
+    fn neg(&self) -> f64 {
+        -self
+    }
+    #[inline]
+    fn down(&self) -> f64 {
+        let x = *self;
+        if x.is_nan() || x == f64::NEG_INFINITY {
+            x
+        } else if x == 0.0 {
+            -f64::from_bits(1) // round-to-nearest may have flushed a tiny value
+        } else if x > 0.0 {
+            f64::from_bits(x.to_bits() - 1) // +∞ ↦ f64::MAX, still a lower bound
+        } else {
+            f64::from_bits(x.to_bits() + 1)
+        }
+    }
+    #[inline]
+    fn up(&self) -> f64 {
+        -(-*self).down()
+    }
+    #[inline]
+    fn is_nan(&self) -> bool {
+        f64::is_nan(*self)
+    }
+    #[inline]
+    fn lt(&self, o: &f64) -> bool {
+        *self < *o
+    }
+    #[inline]
+    fn le(&self, o: &f64) -> bool {
+        *self <= *o
+    }
+}
+
+impl Bound for Dpe {
+    fn exact(x: f64) -> Dpe {
+        Dpe::from_f64(x, ())
+    }
+    fn from_int_rn(x: &Int) -> (Dpe, bool) {
+        (Dpe::from_int(x, ()), x.bit_len() <= 53)
+    }
+    #[inline]
+    fn add_rn(&self, o: &Dpe) -> Dpe {
+        Dpe::add_impl(self, o)
+    }
+    #[inline]
+    fn mul_rn(&self, o: &Dpe) -> Dpe {
+        Fp::mul(self, o, ())
+    }
+    #[inline]
+    fn div_rn(&self, o: &Dpe) -> Dpe {
+        Fp::div(self, o, ())
+    }
+    #[inline]
+    fn neg(&self) -> Dpe {
+        Dpe::neg(self)
+    }
+    #[inline]
+    fn down(&self) -> Dpe {
+        self.next_down()
+    }
+    #[inline]
+    fn up(&self) -> Dpe {
+        self.next_up()
+    }
+    #[inline]
+    fn is_nan(&self) -> bool {
+        self.m.is_nan()
+    }
+    #[inline]
+    fn lt(&self, o: &Dpe) -> bool {
+        Fp::lt(self, o)
+    }
+    #[inline]
+    fn le(&self, o: &Dpe) -> bool {
+        !self.m.is_nan() && !o.m.is_nan() && !Fp::lt(o, self)
+    }
+}
+
+/// A closed interval `[lo, hi]` with outward rounding (NaN endpoints poison
+/// every later test, so they never certify anything).
+#[derive(Clone, Copy, Debug)]
+struct Iv<B> {
+    lo: B,
+    hi: B,
+}
+
+impl<B: Bound> Iv<B> {
+    fn point(x: B) -> Iv<B> {
         Iv { lo: x, hi: x }
     }
 
-    fn from_int(x: &Int) -> Iv {
-        let v = Dpe::from_int(x, ());
-        if x.bit_len() <= 53 {
-            Iv::point(v) // exact
+    fn from_int(x: &Int) -> Iv<B> {
+        let (v, exact) = B::from_int_rn(x);
+        if exact {
+            Iv::point(v)
         } else {
             Iv {
-                lo: v.next_down(),
-                hi: v.next_up(),
+                lo: v.down(),
+                hi: v.up(),
             }
         }
     }
 
-    fn add(&self, o: &Iv) -> Iv {
+    #[inline]
+    fn add(&self, o: &Iv<B>) -> Iv<B> {
         Iv {
-            lo: Dpe::add_impl(&self.lo, &o.lo).next_down(),
-            hi: Dpe::add_impl(&self.hi, &o.hi).next_up(),
+            lo: self.lo.add_rn(&o.lo).down(),
+            hi: self.hi.add_rn(&o.hi).up(),
         }
     }
 
-    fn sub(&self, o: &Iv) -> Iv {
+    #[inline]
+    fn sub(&self, o: &Iv<B>) -> Iv<B> {
         Iv {
-            lo: Dpe::add_impl(&self.lo, &o.hi.neg()).next_down(),
-            hi: Dpe::add_impl(&self.hi, &o.lo.neg()).next_up(),
+            lo: self.lo.add_rn(&o.hi.neg()).down(),
+            hi: self.hi.add_rn(&o.lo.neg()).up(),
         }
     }
 
-    fn hull4(a: Dpe, b: Dpe, c: Dpe, d: Dpe) -> Iv {
-        let min = |x: Dpe, y: Dpe| if y.lt(&x) { y } else { x };
-        let max = |x: Dpe, y: Dpe| if x.lt(&y) { y } else { x };
+    #[inline]
+    fn hull4(a: B, b: B, c: B, d: B) -> Iv<B> {
+        if a.is_nan() || b.is_nan() || c.is_nan() || d.is_nan() {
+            return Iv { lo: a, hi: a }.poison(&[a, b, c, d]);
+        }
+        let min = |x: B, y: B| if y.lt(&x) { y } else { x };
+        let max = |x: B, y: B| if x.lt(&y) { y } else { x };
         Iv {
-            lo: min(min(a, b), min(c, d)).next_down(),
-            hi: max(max(a, b), max(c, d)).next_up(),
+            lo: min(min(a, b), min(c, d)).down(),
+            hi: max(max(a, b), max(c, d)).up(),
         }
     }
 
-    fn mul(&self, o: &Iv) -> Iv {
-        let m = |x: &Dpe, y: &Dpe| x.mul(y, ());
+    /// An interval with NaN endpoints (taken from whichever input is NaN).
+    fn poison(self, xs: &[B]) -> Iv<B> {
+        let nan = xs.iter().copied().find(B::is_nan).unwrap_or(self.lo);
+        Iv { lo: nan, hi: nan }
+    }
+
+    #[inline]
+    fn mul(&self, o: &Iv<B>) -> Iv<B> {
         Iv::hull4(
-            m(&self.lo, &o.lo),
-            m(&self.lo, &o.hi),
-            m(&self.hi, &o.lo),
-            m(&self.hi, &o.hi),
+            self.lo.mul_rn(&o.lo),
+            self.lo.mul_rn(&o.hi),
+            self.hi.mul_rn(&o.lo),
+            self.hi.mul_rn(&o.hi),
         )
     }
 
     /// `self / o` for an interval `o` of strictly positive values.
-    fn div_pos(&self, o: &Iv) -> Iv {
-        let d = |x: &Dpe, y: &Dpe| x.div(y, ());
+    #[inline]
+    fn div_pos(&self, o: &Iv<B>) -> Iv<B> {
         Iv::hull4(
-            d(&self.lo, &o.lo),
-            d(&self.lo, &o.hi),
-            d(&self.hi, &o.lo),
-            d(&self.hi, &o.hi),
+            self.lo.div_rn(&o.lo),
+            self.lo.div_rn(&o.hi),
+            self.hi.div_rn(&o.lo),
+            self.hi.div_rn(&o.hi),
         )
     }
 
     /// `{x² : x ∈ self}`.
-    fn sqr(&self) -> Iv {
-        let zero = Dpe::zero(());
-        let a = self.lo.mul(&self.lo, ());
-        let b = self.hi.mul(&self.hi, ());
-        if !self.lo.lt(&zero) {
+    fn sqr(&self) -> Iv<B> {
+        let zero = B::exact(0.0);
+        let a = self.lo.mul_rn(&self.lo);
+        let b = self.hi.mul_rn(&self.hi);
+        if a.is_nan() || b.is_nan() {
+            return Iv { lo: a, hi: a }.poison(&[a, b]);
+        }
+        if zero.le(&self.lo) {
             Iv {
-                lo: a.next_down(),
-                hi: b.next_up(),
+                lo: a.down(),
+                hi: b.up(),
             }
-        } else if !zero.lt(&self.hi) {
+        } else if self.hi.le(&zero) {
             Iv {
-                lo: b.next_down(),
-                hi: a.next_up(),
+                lo: b.down(),
+                hi: a.up(),
             }
         } else {
             Iv {
                 lo: zero,
-                hi: if a.lt(&b) { b } else { a }.next_up(),
+                hi: if a.lt(&b) { b } else { a }.up(),
             }
         }
     }
@@ -1212,7 +1362,7 @@ mod tests {
         assert_eq!(a.sub(&b, ()).to_f64(), 3.75);
         assert_eq!(a.mul(&b, ()).to_f64(), -2.25);
         assert_eq!(a.div(&b, ()).to_f64(), -4.0);
-        assert!(b.lt(&a) && !a.lt(&b) && !a.lt(&a));
+        assert!(Fp::lt(&b, &a) && !Fp::lt(&a, &b) && !Fp::lt(&a, &a));
         assert_eq!(Dpe::from_f64(2.5, ()).rint(()).to_int(), Int::from_i64(3));
         assert_eq!(Dpe::from_f64(-2.5, ()).rint(()).to_int(), Int::from_i64(-3));
         assert_eq!(Dpe::from_f64(0.49, ()).rint(()).to_int(), Int::ZERO);
@@ -1223,7 +1373,7 @@ mod tests {
         assert_eq!(x.e, 5001);
         assert_eq!(x.rint(()).to_int(), Int::ONE.mul_2k(5000));
         let y = Dpe::from_int(&big.neg(), ());
-        assert!(y.lt(&x) && y.abs().sub(&x, ()).is_zero());
+        assert!(Fp::lt(&y, &x) && y.abs().sub(&x, ()).is_zero());
         let sq = x.mul(&x, ());
         assert_eq!(sq.e, 10001);
         assert_eq!(sq.div(&x, ()).sub(&x, ()).m, 0.0);
@@ -1388,9 +1538,14 @@ mod tests {
                         let mut st = State::new(basis);
                         st.discover(n - 1);
                         total += 1;
+                        let want = exact_check(basis, delta, eta);
                         if let Some(c) = interval_check(&st.g, delta, eta) {
                             decided += 1;
-                            assert_eq!(c, exact_check(basis, delta, eta), "n={n} t={t}");
+                            assert_eq!(c, want, "n={n} t={t}");
+                        }
+                        // The exponent-extended path must agree too.
+                        if let Some(c) = interval_check_in::<Dpe>(&st.g, delta, eta) {
+                            assert_eq!(c, want, "dpe n={n} t={t}");
                         }
                     }
                 }

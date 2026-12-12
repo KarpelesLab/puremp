@@ -20,11 +20,21 @@
 //! `Σ eᵢ·√pᵢ` group operations — dramatically cheaper than the `√order` of the
 //! square-root methods whenever `order` is *smooth* (all prime factors small).
 //!
-//! [`discrete_log`] dispatches between all three: [`pohlig_hellman`] when the
-//! order is composite (so the per-subgroup work is much smaller), otherwise
-//! baby-step giant-step for small orders (where the table fits comfortably in
-//! memory) and Pollard's rho for large ones, falling back to baby-step
-//! giant-step if rho fails to converge.
+//! For a prime modulus `p` and a subgroup of prime order `q ∥ p − 1`,
+//! [`IndexCalculus`] (and the one-shot [`index_calculus`]) exploits the fact
+//! that elements of `𝔽_p*` are integers that can be factored: it collects
+//! relations among the logarithms of small primes, solves them modulo `q`, and
+//! then needs only one smooth relation per target. Its cost is subexponential
+//! in the size of `p` and independent of `q`, so it beats the square-root
+//! methods once `q` is large — e.g. a 64-bit `p` with a 56-bit `q` takes about
+//! 50 ms where Pollard's rho would need minutes.
+//!
+//! [`discrete_log`] dispatches between all of them: [`pohlig_hellman`] when the
+//! order is composite (so the per-subgroup work is much smaller); for a prime
+//! order, index calculus when the modulus is prime and its estimated cost is
+//! below that of a square-root search, otherwise baby-step giant-step for small
+//! orders (where the table fits comfortably in memory) and Pollard's rho for
+//! large ones, falling back to baby-step giant-step if rho fails to converge.
 //!
 //! The base is assumed to be a unit modulo `n` (i.e. `gcd(g, n) == 1`), the
 //! usual setting for discrete logarithms; a non-invertible base yields `None`.
@@ -46,6 +56,9 @@ use alloc::vec::Vec;
 use crate::int::Int;
 use crate::mod_int::ModInt;
 use crate::nat::{MontCtx, Nat};
+
+mod index_calculus;
+pub use index_calculus::{IndexCalculus, index_calculus};
 
 /// Orders with a bit length up to this threshold use [`bsgs`] inside
 /// [`discrete_log`]; larger ones use [`pollard_rho`]. A 40-bit order needs a
@@ -592,6 +605,15 @@ pub fn discrete_log(base: &Int, target: &Int, modulus: &Int, order: &Int) -> Opt
         }
         // If PH is skipped (prime order) or misses (a randomized subgroup walk
         // failed to converge), fall through to the generic square-root search.
+    }
+    // Large prime order in a prime field ⇒ index calculus (subexponential, and
+    // it verifies its answer; on any mismatch of its preconditions it declines
+    // and the generic search below takes over).
+    if order.is_positive()
+        && index_calculus::preferred(modulus.abs().bit_len().into(), order.bit_len().into())
+        && let Some(x) = index_calculus(base, target, &modulus.abs(), order)
+    {
+        return Some(x);
     }
     if order.is_positive() && order.magnitude().bit_len() <= BSGS_MAX_ORDER_BITS {
         return bsgs(base, target, modulus, order);

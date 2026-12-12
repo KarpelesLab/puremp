@@ -109,7 +109,7 @@ int main(void) {
 | `identify` | ✔ | Inverse symbolic calculator (`identify`, `machin_like`) via PSLQ (implies `lattice` + `float`) |
 | `primality` | ✔ | Primality proving with auditable certificates — Pocklington + BLS `n∓1`, and Atkin–Morain **ECPP** for the general case (implies `int` + `poly`) |
 | `float` | ✔ | Separable `Float` + `FixedFloat` layer (implies `int`); not part of the core contract, disable via `--no-default-features` |
-| `dlog` | | Discrete logarithm — BSGS, Pollard rho, Pohlig–Hellman (implies `int`) |
+| `dlog` | | Discrete logarithm — BSGS, Pollard rho, Pohlig–Hellman, index calculus in `𝔽_p*` (implies `int`) |
 | `gnfs` | | General Number Field Sieve integer factorization (implies `numberfield`) |
 | `num-traits` | | Implements `num-traits` interfaces for `Int`/`Rational`/`Nat`/`Decimal`/`Complex` |
 | `ffi` | | The C ABI module (`include/puremp.h`) |
@@ -236,6 +236,12 @@ available drafts) is the umbrella reference for much of this list.
   it uses plain base-`m` polynomial selection and line sieving. Kleinjung-style
   selection, lattice sieving, and large-prime relations are the path from a
   correct pipeline to the ~100+ digit range SIQS can't reach.
+- **Index calculus at scale** — `dlog::IndexCalculus` finds relations by
+  rational reconstruction and trial division, which is practical to ~100-bit
+  `p` (about 5 s at 96 bits). Sieving (the linear sieve or the Gaussian-integer
+  method of Coppersmith–Odlyzko–Schroeppel), and later NFS-DL reusing the GNFS
+  pipeline, would carry it to cryptographic sizes. Subgroups with `q² | p − 1`
+  are also not handled yet.
 - **SEA at cryptographic sizes** — the Elkies improvement to Schoof is implemented
   (exact point counting to ~64-bit `p` with a modular-polynomial table for
   `ℓ ≤ 31`). The Atkin match-and-sort step and a larger `Φ_ℓ` table would extend

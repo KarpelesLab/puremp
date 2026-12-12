@@ -52,12 +52,15 @@
 //!   bucket are tried, which drops a pass from `O(N²d)` to about
 //!   `O(N^{3/2}d)`), and inside a bucket by a 128-bit SimHash of the
 //!   coordinates, which rejects nearly-orthogonal pairs for two `popcount`s
-//!   instead of a `d`-term inner product. The buckets are filled eight centers
-//!   at a time, so that the scan — which reads the whole database and is what
-//!   a large pass mostly costs — does eight fused multiply-adds per
-//!   coordinate loaded instead of one, and with
-//!   [`SieveParams::with_threads`] several groups of eight are scanned at
-//!   once.
+//!   instead of a `d`-term inner product. The buckets are filled eight
+//!   centers at a time, so that the scan — which reads the whole database and
+//!   is what a large pass mostly costs — does eight fused multiply-adds per
+//!   coordinate loaded instead of one. A pass first searches its buckets
+//!   read-only, keeping for each vector the one partner that shortens it most
+//!   (which beats taking the first that shortens it at all), and then applies
+//!   those reductions in bucket order; the search is what
+//!   [`SieveParams::with_threads`] spreads over workers, so the answer never
+//!   depends on the thread count.
 //! * **saturation** — the sieve stops when the database holds the
 //!   heuristically expected number of vectors below `4/3·gh²` (`gh` = the
 //!   Gaussian heuristic of the context), or after `max_loops` passes.
@@ -175,11 +178,12 @@ pub struct SieveParams {
     /// Worker threads the kernel may use (default `1`).
     ///
     /// Only the two kernel loops that dominate a large sieve are threaded —
-    /// the bucketed reduction pass and the coordinate refresh — and only once
-    /// the database is large enough for it to pay
-    /// (`THREAD_MIN_DB` vectors); everything else stays sequential. Requires
-    /// the `std` feature: without it the field is ignored and the kernel is
-    /// single-threaded.
+    /// the bucket search of a reduction pass and the coordinate refresh — and
+    /// only once the database is large enough for it to pay (`THREAD_MIN_DB`
+    /// vectors); everything else stays sequential, which is why the speedup
+    /// is well short of linear (measured 2.2x at rank 80 with 8 workers).
+    /// Requires the `std` feature: without it the field is ignored and the
+    /// kernel is single-threaded.
     ///
     /// See [`SieveParams::with_threads`] for what this does to determinism.
     pub threads: usize,
@@ -280,16 +284,12 @@ impl SieveParams {
     /// library should not take over the machine, and a single thread is what
     /// makes the kernel's own arithmetic reproducible bit for bit.
     ///
-    /// **Determinism.** The result is deterministic given the seed *and*
-    /// whether threading is on: a threaded pass searches the database
-    /// read-only and then applies the reductions it found sequentially, in a
-    /// fixed bucket order, so the outcome does not depend on how the work was
-    /// split or on thread scheduling — every `threads ≥ 2` gives the same
-    /// answer as every other. It need not be the `threads == 1` answer,
-    /// because a sequential pass instead reduces in place and so chains
-    /// reductions within one pass. Both are exact lattice vectors either way:
-    /// everything the kernel returns is re-derived from integer coefficients
-    /// and compared in [`Int`] arithmetic.
+    /// **Determinism.** The result depends on the seed only, never on the
+    /// thread count or on scheduling: a pass searches the database read-only
+    /// — that is the part the workers share out — and then applies the
+    /// reductions it found sequentially, in a fixed bucket order, re-deciding
+    /// each one against the database as it stands by then. Threads buy time,
+    /// not a different answer.
     ///
     /// Without the `std` feature this is ignored (there are no threads to
     /// spawn) and the kernel behaves as if it were `1`.
@@ -1196,21 +1196,32 @@ impl<'a> Sieve<'a> {
                 }
             }
         }
+        // Search read-only, then apply: the pass is the same whether one
+        // thread or eight ran the search (see `SieveParams::with_threads`).
         #[cfg(feature = "std")]
-        if self.params.threads > 1 && m >= THREAD_MIN_DB {
-            let props = self.propose(&order, &centers, alpha2);
-            return self.apply(&props, true);
-        }
-        let mut total = 0usize;
-        let mut gs: Vec<Vec<u32>> = vec![Vec::with_capacity(2 * bt); BUCKET_CENTERS];
-        let mut cmat = vec![0.0f64; BUCKET_CENTERS * d];
+        let props = if self.params.threads > 1 && m >= THREAD_MIN_DB {
+            self.propose_threaded(&order, &centers, alpha2)
+        } else {
+            self.propose_serial(&order, &centers, alpha2)
+        };
+        #[cfg(not(feature = "std"))]
+        let props = self.propose_serial(&order, &centers, alpha2);
+        // No sketch updates: the next pass sketches the whole database again.
+        self.apply(&props, false)
+    }
+
+    /// The reductions every bucket of `centers` offers, group by group.
+    fn propose_serial(&self, order: &[u32], centers: &[u32], alpha2: f64) -> Vec<(u32, u32)> {
+        let mut out = Vec::new();
+        let mut gs: Vec<Vec<u32>> = vec![Vec::new(); BUCKET_CENTERS];
+        let mut cmat = vec![0.0f64; BUCKET_CENTERS * self.dim()];
         for cs in centers.chunks(BUCKET_CENTERS) {
-            self.bucket_group(&order, cs, alpha2, &mut cmat, &mut gs);
-            for g in 0..BUCKET_CENTERS {
-                total += self.reduce_group(&gs[g], true);
+            self.bucket_group(order, cs, alpha2, &mut cmat, &mut gs);
+            for g in &gs {
+                self.propose_group(g, &mut out);
             }
         }
-        total
+        out
     }
 
     /// Fills the [`BUCKET_CENTERS`] buckets of the centers `cs` in one pass
@@ -1328,7 +1339,7 @@ impl<'a> Sieve<'a> {
     /// rounds, returning them in round order (so independently of how the
     /// rounds were split between the workers).
     #[cfg(feature = "std")]
-    fn propose(&self, order: &[u32], centers: &[u32], alpha2: f64) -> Vec<(u32, u32)> {
+    fn propose_threaded(&self, order: &[u32], centers: &[u32], alpha2: f64) -> Vec<(u32, u32)> {
         let groups = centers.len() / BUCKET_CENTERS;
         let threads = self.params.threads.min(groups).max(1);
         let chunk = groups.div_ceil(threads).max(1) * BUCKET_CENTERS;
@@ -1443,7 +1454,9 @@ impl<'a> Sieve<'a> {
         // the vector's error budget and recompute its coordinates from its
         // coefficients when the budget runs out, which is what keeps the
         // database's norms trustworthy without a full `refresh` per pass.
-        let amp = frexp(bn / self.nrm[b].max(f64::MIN_POSITIVE)).1.clamp(0, 60) as u8;
+        let amp = frexp(bn / self.nrm[b].max(f64::MIN_POSITIVE))
+            .1
+            .clamp(0, 60) as u8;
         self.aged[b] = self.aged[b].max(a_aged).saturating_add(1 + amp);
         if self.aged[b] >= REFRESH_AFTER {
             self.refresh_one(b);

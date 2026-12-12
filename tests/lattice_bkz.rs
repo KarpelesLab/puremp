@@ -404,3 +404,60 @@ fn bench_bkz_hard_instances() {
         }
     }
 }
+
+/// Timing sweep over Goldstein–Mayer ranks and block sizes, plus the knapsack
+/// instances: one line per configuration, so two runs can be diffed.
+///
+/// `BKZ_SWEEP_RANKS` / `BKZ_SWEEP_BETAS` (comma-separated) restrict the sweep.
+/// Run with `cargo test --release --test lattice_bkz -- --ignored --nocapture
+/// bench_bkz_sweep`.
+#[test]
+#[ignore = "heavy; run in release with --ignored --nocapture"]
+fn bench_bkz_sweep() {
+    use std::time::Instant;
+    let list = |var: &str, def: &[usize]| -> Vec<usize> {
+        match std::env::var(var) {
+            Ok(s) => s.split(',').filter_map(|x| x.trim().parse().ok()).collect(),
+            Err(_) => def.to_vec(),
+        }
+    };
+    let ranks = list("BKZ_SWEEP_RANKS", &[30, 40, 50, 60, 70]);
+    let betas = list("BKZ_SWEEP_BETAS", &[10, 20, 30, 40]);
+    for &n in &ranks {
+        let mut rng = Rng(0x5117 + n as u64);
+        let b = goldstein_mayer(&mut rng, n, 10 * n as u32);
+        let t = Instant::now();
+        let lll = lll_reduce_delta(&b, &r(99, 100));
+        println!(
+            "GM n={n} LLL      t={:8.3}s ‖b1‖²={}",
+            t.elapsed().as_secs_f64(),
+            sq(&lll[0])
+        );
+        for &beta in &betas {
+            let t = Instant::now();
+            let bkz = bkz_reduce(&b, beta);
+            println!(
+                "GM n={n} BKZ-{beta:<2}   t={:8.3}s ‖b1‖²={}",
+                t.elapsed().as_secs_f64(),
+                sq(&bkz[0])
+            );
+            assert!(sq(&bkz[0]) <= sq(&lll[0]));
+        }
+    }
+    for &(n, bits) in &[(24usize, 32u32), (30, 36), (36, 42), (40, 48)] {
+        let mut rng = Rng(0x7117 + n as u64);
+        let (b, sol) = knapsack(&mut rng, n, bits);
+        let neg: Vec<Int> = sol.iter().map(Int::neg).collect();
+        let found = |m: &[Vec<Int>]| m.iter().any(|v| *v == sol || *v == neg);
+        for &beta in &betas {
+            let t = Instant::now();
+            let bkz = bkz_reduce(&b, beta);
+            println!(
+                "KS n={n} BKZ-{beta:<2}   t={:8.3}s solved={} ‖b1‖²={}",
+                t.elapsed().as_secs_f64(),
+                found(&bkz),
+                sq(&bkz[0])
+            );
+        }
+    }
+}

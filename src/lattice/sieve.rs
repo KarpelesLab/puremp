@@ -62,19 +62,25 @@
 //!   exactly) is inserted at position `κ` by the unimodular extended-GCD
 //!   transform used by [`bkz_reduce`](super::bkz_reduce).
 //!
-//! The **pump** chains these: from an empty context at `r` it extends left one
-//! position at a time, sieving at each step — progressive sieving, where each
-//! dimension starts from the previous dimension's already reduced database,
-//! which is what makes this affordable — then lifts and inserts.
-//! [`sieve_bkz_with`] runs pumps at positions `κ = 0, jump, 2·jump, …`.
+//! The **pump** chains these: from an empty context at `r` it extends left
+//! one position at a time, sieving at each step — progressive sieving, where
+//! each dimension starts from the previous dimension's already reduced
+//! database, which is what makes this affordable — lifting and inserting at
+//! `κ` on the way. It then (optionally, see
+//! [`SieveParams::with_pump_down`]) walks back *down*: shrink left, re-sieve,
+//! insert the database's shortest vector at the new `l`, which leaves the
+//! whole block near-HKZ-reduced rather than only improving `b_κ`.
+//! [`sieve_bkz_with`] runs pumps at positions `κ = 0, jump, 2·jump, …`; the
+//! SVP drivers skip the down phase, which costs several times the pump
+//! without ever shortening the vector they return.
 //!
 //! # Memory
 //!
-//! The database holds about `3.2·(4/3)^{d/2}` vectors of `d` `f64`
-//! coordinates plus `d` `i32` coefficients, i.e. roughly
-//! `12·d·(4/3)^{d/2}` bytes: ~3 MB at `d = 50`, ~45 MB at `d = 70`,
-//! ~800 MB at `d = 90`. [`SieveParams::with_max_db_size`] caps it, at the
-//! cost of the sieve's quality.
+//! The database holds about `3.2·(4/3)^{d/2}` vectors, each one `f64`
+//! coordinate plus one `i32` coefficient per position of the block, i.e.
+//! roughly `38·β·(4/3)^{d/2}` bytes: ~2.5 MB at `d = 50`, ~75 MB at
+//! `d = 70`, ~2 GB at `d = 90`. [`SieveParams::with_max_db_size`] caps it, at
+//! the cost of the sieve's quality.
 //!
 //! References: M. R. Albrecht, L. Ducas, G. Herold, E. Kirshanova,
 //! E. W. Postlethwaite, M. Stevens, *The General Sieve Kernel and New Records
@@ -95,9 +101,7 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use super::bkz::{
-    Delta, Gso, enumerate_verified, independent_basis, ratio_f64, sq_norm,
-};
+use super::bkz::{Delta, Gso, enumerate_verified, independent_basis, ratio_f64, sq_norm};
 use crate::int::Int;
 use crate::rational::Rational;
 use crate::simd_kernels as k;
@@ -139,8 +143,14 @@ pub struct SieveParams {
     pub saturation_ratio: f64,
     /// Maximum reduction passes per sieving dimension (default `8`).
     pub max_loops: usize,
-    /// Sieving dimension a pump starts from (default `30`, clamped to the
-    /// pump's largest sieving dimension).
+    /// Whether a pump, after sieving up, walks back down inserting the best
+    /// database vector at each position (default `true`), which leaves the
+    /// whole block close to HKZ-reduced instead of only improving `b_κ`.
+    pub pump_down: bool,
+    /// Sieving dimension a pump starts from (default `2`: progressive
+    /// sieving from the bottom, as in the reference; clamped to the pump's
+    /// largest sieving dimension). Raising it skips the — very cheap — low
+    /// dimensions at the cost of a colder start.
     pub start_dim: usize,
     /// Seed of the internal sampler (the sieve is deterministic given it).
     pub seed: u64,
@@ -159,7 +169,8 @@ impl SieveParams {
             max_db_size: 1 << 21,
             saturation_ratio: 0.5,
             max_loops: 8,
-            start_dim: 30,
+            pump_down: true,
+            start_dim: 2,
             seed: 0x5eed_51e7_e000_0001,
         }
     }
@@ -202,13 +213,23 @@ impl SieveParams {
 
     /// Sets the saturation ratio (clamped to `(0, 1]`).
     pub fn with_saturation_ratio(mut self, ratio: f64) -> SieveParams {
-        self.saturation_ratio = if ratio > 0.0 && ratio < 1.0 { ratio } else { 1.0 };
+        self.saturation_ratio = if ratio > 0.0 && ratio < 1.0 {
+            ratio
+        } else {
+            1.0
+        };
         self
     }
 
     /// Sets the maximum number of reduction passes per sieving dimension.
     pub fn with_max_loops(mut self, max_loops: usize) -> SieveParams {
         self.max_loops = max_loops.max(1);
+        self
+    }
+
+    /// Turns the pump's insertion walk back down on or off.
+    pub fn with_pump_down(mut self, pump_down: bool) -> SieveParams {
+        self.pump_down = pump_down;
         self
     }
 
@@ -288,6 +309,16 @@ pub fn certified_shortest_vector_with(
 ) -> Option<Vec<Int>> {
     let mut g = Gso::new(independent_basis(basis))?;
     let (norm, v) = workout(&mut g, params);
+    // Enumeration is very sensitive to the Gram–Schmidt profile, far more so
+    // than to the basis having a short `b_0`, so preprocess the sieve's output
+    // the same way `shortest_vector` does before searching. The radius is a
+    // property of the lattice, not of the basis, so it carries over.
+    let g = if g.n() >= CERT_PREPROCESS_RANK {
+        let params = super::BkzParams::new(CERT_PREPROCESS_BLOCK).with_max_tours(8);
+        Gso::new(super::bkz_reduce_with(&g.b, &params)).expect("independent basis")
+    } else {
+        g
+    };
     Some(enumerate_below(&g, &norm, v))
 }
 
@@ -340,8 +371,9 @@ pub fn sieve_bkz_with(basis: &[Vec<Int>], params: &SieveParams) -> Vec<Vec<Int>>
             let mut kappa = 0usize;
             while kappa + MIN_BLOCK <= n {
                 let r = (kappa + beta).min(n);
-                let p = pump(&mut g, kappa, r, params, &bkz, &lll, &mut rng, usize::MAX);
-                changed |= p.is_some();
+                let (_, inserted) =
+                    pump(&mut g, kappa, r, params, &bkz, &lll, &mut rng, usize::MAX);
+                changed |= inserted;
                 kappa += params.jump;
             }
             g.lll(0, n, &lll);
@@ -358,6 +390,12 @@ pub fn sieve_bkz_with(basis: &[Vec<Int>], params: &SieveParams) -> Vec<Vec<Int>>
 // Drivers
 // ---------------------------------------------------------------------------
 
+/// Rank from which [`certified_shortest_vector`] BKZ-preprocesses the sieve's
+/// basis before enumerating, and the block size it uses (the same choice as
+/// [`shortest_vector`](super::shortest_vector)).
+const CERT_PREPROCESS_RANK: usize = 30;
+const CERT_PREPROCESS_BLOCK: usize = 20;
+
 /// Smallest block a pump is run on (below this, sieving is pointless and
 /// enumeration is instant).
 const MIN_BLOCK: usize = 4;
@@ -369,6 +407,13 @@ const WORKOUT_STEP: usize = 8;
 /// shortest exactly verified vector seen (never longer than `b_0`).
 fn workout(g: &mut Gso, params: &SieveParams) -> (Int, Vec<Int>) {
     let n = g.n();
+    // SVP only cares about the shortest vector the pumps find, and the
+    // insertion walk back down costs several times the pump while never
+    // improving it (measured), so it is off here whatever the caller set.
+    let params = &SieveParams {
+        pump_down: false,
+        ..params.clone()
+    };
     let lll = Delta::new(&Rational::new(Int::from_i64(99), Int::from_i64(100)));
     g.lll(0, n, &lll);
     let mut best = g.b[0].clone();
@@ -383,7 +428,7 @@ fn workout(g: &mut Gso, params: &SieveParams) -> (Int, Vec<Int>) {
     let top = n - free_dims(n, params);
     let mut dim = params.start_dim.clamp(2, top);
     loop {
-        if let Some((norm, v)) = pump(g, 0, n, params, &insert, &lll, &mut rng, dim)
+        if let (Some((norm, v)), _) = pump(g, 0, n, params, &insert, &lll, &mut rng, dim)
             && norm < best_norm
         {
             best_norm = norm;
@@ -405,7 +450,8 @@ fn workout(g: &mut Gso, params: &SieveParams) -> (Int, Vec<Int>) {
 /// One pump over the block `[kappa, r)`: a progressive sieve up to sieving
 /// dimension `min(r − kappa − f, cap)`, lifting to `kappa` at every step, then
 /// an exact insertion of the best candidate if it beats `δ·‖b*_kappa‖²`.
-/// Returns the exact squared norm and the vector of the best candidate found.
+/// Returns the exact squared norm and the vector of the best candidate found,
+/// and whether anything was inserted (which is what makes a BKZ tour).
 #[allow(clippy::too_many_arguments)]
 fn pump(
     g: &mut Gso,
@@ -416,10 +462,10 @@ fn pump(
     lll: &Delta,
     rng: &mut Rng,
     cap: usize,
-) -> Option<(Int, Vec<Int>)> {
+) -> (Option<(Int, Vec<Int>)>, bool) {
     let beta = r - kappa;
     if beta < MIN_BLOCK {
-        return None;
+        return (None, false);
     }
     let top = (beta - free_dims(beta, params)).max(2).min(cap);
     let start = params.start_dim.clamp(2, top);
@@ -441,33 +487,72 @@ fn pump(
         }
         s.extend_left();
     }
-    let (x, _) = best?;
-    // Exact verification, then insertion.
+    let Some((x, _)) = best else {
+        return (None, false);
+    };
+    // Exact verification, then insertion at the pump's own position.
     let v = g.combine(kappa, &x);
     if v.iter().all(|c| c.is_zero()) {
-        return None;
+        return (None, false);
     }
     let norm = sq_norm(&v);
+    let mut inserted = false;
     if g.projected_below(kappa, &x, insert) {
         g.insert(kappa, &x);
         g.lll(kappa, r, lll);
+        inserted = true;
     }
-    Some((norm, v))
+    if params.pump_down {
+        // Walk the context back up (`l` increasing), inserting the best
+        // database vector at each position in turn: the sieve already holds
+        // short vectors of every projected sublattice `π_l`, so this reduces
+        // the whole block rather than only `b_κ`.
+        if inserted {
+            s.rebuild(g);
+        }
+        while s.dim() > 2 {
+            s.shrink_left();
+            s.sieve();
+            let l = kappa + s.lo;
+            if let Some(x) = s.best_in_db()
+                && g.projected_below(l, &x, insert)
+            {
+                g.insert(l, &x);
+                g.lll(l, r, lll);
+                s.rebuild(g);
+                inserted = true;
+            }
+        }
+    }
+    (Some((norm, v)), inserted)
 }
 
 /// `f ≈ d·ln(4/3)/ln(d/(2πe))`, the number of "free" dimensions (Ducas 2018),
-/// or the value fixed in `params`. At least two dimensions are always sieved.
+/// or the value fixed in `params`.
+///
+/// That estimate is asymptotic: `ln(d/2πe)` is small (even negative) in low
+/// rank, where the formula overshoots wildly, and even in the 40–60 range it
+/// is optimistic for a sieve as simple as this one (around `f = d/6` the
+/// lifted vectors start to miss `λ1` on some instances). It is therefore
+/// capped at `d/8`, which recovered `λ1` on every Goldstein–Mayer and random
+/// instance measured up to rank 60, and dropped altogether below rank 16,
+/// where sieving is cheap anyway. Pass [`SieveParams::with_dims_for_free`] to
+/// trade that margin for speed.
 fn free_dims(d: usize, params: &SieveParams) -> usize {
     if let Some(f) = params.dims_for_free {
         return f.min(d.saturating_sub(2));
     }
-    let x = d as f64 / (2.0 * core::f64::consts::PI * core::f64::consts::E);
-    if x <= 1.2 {
+    if d < 16 {
         return 0;
     }
-    let f = d as f64 * LN_4_3 / fln(x);
-    let f = if f > 0.0 { f as usize } else { 0 };
-    f.min(d.saturating_sub(2))
+    let x = d as f64 / (2.0 * core::f64::consts::PI * core::f64::consts::E);
+    let f = if x > 1.2 {
+        let f = d as f64 * LN_4_3 / fln(x);
+        if f > 0.0 { f as usize } else { 0 }
+    } else {
+        0
+    };
+    f.min(d / 8)
 }
 
 /// Exhaustive Schnorr–Euchner enumeration of the whole lattice with the
@@ -526,6 +611,8 @@ const XPC: u32 = 51;
 /// position vectors may be lifted to: slots exist for every position in
 /// `[base, r)`, and those below `l` stay zero until a lift fills them in.
 struct Sieve<'a> {
+    /// Leftmost position vectors may be lifted to (`κ`).
+    base: usize,
     /// `μ_{i,j}` for `base ≤ j < i < r`, indexed relative to `base`.
     mu: Vec<Vec<f64>>,
     /// `‖b*_i‖` and `‖b*_i‖²`, indexed relative to `base`.
@@ -572,6 +659,7 @@ impl<'a> Sieve<'a> {
                 .collect();
         }
         Sieve {
+            base,
             mu,
             rn,
             rn2,
@@ -608,6 +696,7 @@ impl<'a> Sieve<'a> {
     /// vector a Babai-rounded coefficient there.
     fn extend_left(&mut self) {
         debug_assert!(self.lo > 0);
+        self.taps.clear(); // the sketches index into the context
         self.lo -= 1;
         let o = self.lo;
         let rn = self.rn[o];
@@ -626,6 +715,93 @@ impl<'a> Sieve<'a> {
             self.y[s + o] = yi;
             self.nrm[kk] += yi * yi;
         }
+    }
+
+    /// Drops the leftmost coordinate of the context (`l += 1`), i.e. projects
+    /// the database one step further. The dropped coefficient is cleared, so
+    /// every vector stays the canonical representative of its class in
+    /// `π_{l+1}`; vectors that become zero are resampled.
+    fn shrink_left(&mut self) {
+        debug_assert!(self.lo < self.stride);
+        self.taps.clear(); // the sketches index into the context
+        let o = self.lo;
+        self.lo += 1;
+        for kk in 0..self.len() {
+            let s = kk * self.stride;
+            self.x[s + o] = 0;
+            self.y[s + o] = 0.0;
+            if self.x[s + self.lo..s + self.stride].iter().all(|&v| v == 0) {
+                self.sample(kk);
+            } else {
+                self.nrm[kk] = k::norm2(&self.y[s + self.lo..s + self.stride]);
+            }
+        }
+        // One dimension lower needs a smaller database: drop the longest
+        // vectors rather than sieve a database sized for the dimension above.
+        self.truncate_best(self.target_size());
+    }
+
+    /// Keeps the `want` shortest database vectors, dropping the rest.
+    fn truncate_best(&mut self, want: usize) {
+        let m = self.len();
+        if m <= want {
+            return;
+        }
+        let mut order: Vec<u32> = (0..m as u32).collect();
+        order.sort_unstable_by(|&a, &b| self.nrm[a as usize].total_cmp(&self.nrm[b as usize]));
+        order.truncate(want);
+        let st = self.stride;
+        let mut nx = Vec::with_capacity(want * st);
+        let mut ny = Vec::with_capacity(want * st);
+        let mut nn = Vec::with_capacity(want);
+        for &ki in &order {
+            let s = ki as usize * st;
+            nx.extend_from_slice(&self.x[s..s + st]);
+            ny.extend_from_slice(&self.y[s..s + st]);
+            nn.push(self.nrm[ki as usize]);
+        }
+        self.x = nx;
+        self.y = ny;
+        self.nrm = nn;
+        self.sk.truncate(want * SK_WORDS);
+        self.taps.clear(); // the sketches no longer match their vectors
+    }
+
+    /// Re-reads the Gram–Schmidt data from `g` (after an insertion changed the
+    /// basis) and re-derives every vector's coordinates. The coefficients are
+    /// kept and simply reinterpreted in the new basis, so the database stays a
+    /// set of genuine — if no longer equally short — vectors of the new
+    /// projected lattice, which the next sieve pass reduces again.
+    fn rebuild(&mut self, g: &Gso) {
+        let base = self.base;
+        for i in 0..self.stride {
+            let a = base + i;
+            self.rn2[i] = ratio_f64(&g.d[a + 1], &g.d[a]);
+            self.rn[i] = fsqrt(self.rn2[i]);
+            for j in 0..i {
+                self.mu[i][j] = ratio_f64(&g.lam[a][base + j], &g.d[base + j + 1]);
+            }
+        }
+        self.refresh();
+    }
+
+    /// The coefficients (over the rows `[l, r)`) of the shortest database
+    /// vector, for insertion at `l`.
+    fn best_in_db(&self) -> Option<Vec<i64>> {
+        let mut best = (f64::INFINITY, 0usize);
+        for (kk, &n) in self.nrm.iter().enumerate() {
+            if n < best.0 {
+                best = (n, kk);
+            }
+        }
+        if !best.0.is_finite() {
+            return None;
+        }
+        let s = best.1 * self.stride;
+        let x: Vec<i64> = (self.lo..self.stride)
+            .map(|j| i64::from(self.x[s + j]))
+            .collect();
+        x.iter().any(|&v| v != 0).then_some(x)
     }
 
     /// Recomputes every vector's coordinates and norm from its integer
@@ -728,11 +904,13 @@ impl<'a> Sieve<'a> {
         };
         for _ in 0..self.params.max_loops {
             self.refresh();
-            if self.saturated(sat_bound, target) {
-                break;
-            }
+            // At least one pass, and the stall test before the saturation
+            // test: in low dimension the expected number of lattice points
+            // below `4/3·gh²` is a handful, which a *random* database already
+            // meets, so saturation alone would stop the sieve before it had
+            // reduced anything.
             let reductions = self.pass(filter);
-            if reductions * 200 < self.len() {
+            if reductions * 200 < self.len() || self.saturated(sat_bound, target) {
                 break;
             }
         }
@@ -796,15 +974,15 @@ impl<'a> Sieve<'a> {
                 let kk = ki as usize;
                 let (d1, d2) = k::dot2(self.ys(kk), &self.sy[self.lo..], &self.sy2[self.lo..]);
                 let nk = self.nrm[kk];
-                if kk != c1 && d1 * d1 >= alpha2 * n1 * nk {
+                // A center passes its own test, so each bucket contains it and
+                // stays sorted by norm (which `reduce_group` relies on).
+                if d1 * d1 >= alpha2 * n1 * nk {
                     g1.push(ki);
                 }
-                if kk != c2 && d2 * d2 >= alpha2 * n2 * nk {
+                if d2 * d2 >= alpha2 * n2 * nk {
                     g2.push(ki);
                 }
             }
-            g1.push(c1 as u32);
-            g2.push(c2 as u32);
             total += self.reduce_group(&g1, true);
             total += self.reduce_group(&g2, true);
         }
@@ -822,7 +1000,8 @@ impl<'a> Sieve<'a> {
             let s = a * self.stride;
             self.sx[self.lo..].copy_from_slice(&self.x[s + self.lo..s + self.stride]);
             self.sy[self.lo..].copy_from_slice(&self.y[s + self.lo..s + self.stride]);
-            let ask = [self.sk[a * SK_WORDS], self.sk[a * SK_WORDS + 1]];
+            let mut ask = [0u64; SK_WORDS];
+            ask.copy_from_slice(&self.sk[a * SK_WORDS..(a + 1) * SK_WORDS]);
             for &bki in &group[ai + 1..] {
                 let b = bki as usize;
                 let bn = self.nrm[b];
@@ -1014,11 +1193,11 @@ fn frexp(x: f64) -> (f64, i64) {
 /// Square root (`f64::sqrt` is unavailable in `core`): exponent halving plus
 /// Newton iterations, accurate to a few ulp.
 fn fsqrt(x: f64) -> f64 {
-    if !(x > 0.0) {
-        return 0.0;
-    }
-    if !x.is_finite() {
+    if x.is_nan() || !x.is_finite() {
         return x;
+    }
+    if x <= 0.0 {
+        return 0.0;
     }
     let (m, e) = frexp(x);
     // An even exponent makes the halving exact.
@@ -1033,11 +1212,11 @@ fn fsqrt(x: f64) -> f64 {
 /// Natural logarithm (`f64::ln` is unavailable in `core`): `ln(m·2^e)` with
 /// `ln m` from the `atanh` series, whose argument is at most `1/3`.
 fn fln(x: f64) -> f64 {
-    if !(x > 0.0) {
-        return f64::NEG_INFINITY;
-    }
-    if !x.is_finite() {
+    if x.is_nan() || x == f64::INFINITY {
         return x;
+    }
+    if x <= 0.0 {
+        return f64::NEG_INFINITY;
     }
     let (m, e) = frexp(x);
     let t = (m - 1.0) / (m + 1.0);

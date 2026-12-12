@@ -801,9 +801,9 @@ impl State {
             .iter_mut()
             .map(core::mem::take)
             .collect();
-        for a in kappa..known {
+        for (a, row) in self.g.iter_mut().enumerate().take(known).skip(kappa) {
             let pa = perm(a);
-            self.g[a] = (0..=a)
+            *row = (0..=a)
                 .map(|c| {
                     let pc = perm(c);
                     let (r, s) = if pa >= pc { (pa, pc) } else { (pc, pa) };
@@ -1577,7 +1577,7 @@ mod tests {
         let b = knapsack(&mut rng, 10, 300);
         for &(delta, eta) in &[(0.75, 0.5), (0.75, 0.55), (0.3, 0.5), (0.999, 0.501)] {
             let (out, tier) = reduce_traced(&b, delta, eta);
-            std::eprintln!("delta={delta} eta={eta}: {tier:?}");
+            assert_eq!(tier, Tier::Double);
             assert_eq!(
                 exact_check(&out, delta, eta),
                 Check::Reduced,
@@ -1681,7 +1681,7 @@ mod tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "std"))]
 mod bench {
     use super::*;
     use std::time::Instant;

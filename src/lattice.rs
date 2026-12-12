@@ -40,6 +40,11 @@ mod fplll;
 pub use fplll::{
     lll_reduce_fp, lll_reduce_fp_transform, lll_reduce_fp_transform_with, lll_reduce_fp_with,
 };
+mod sieve;
+pub use sieve::{
+    SieveParams, certified_shortest_vector, certified_shortest_vector_with, sieve_bkz,
+    sieve_bkz_with, sieve_shortest_vector, sieve_shortest_vector_with,
+};
 
 /// LLL-reduces `basis` with the classic reduction parameter `δ = 3/4`.
 ///

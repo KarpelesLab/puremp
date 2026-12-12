@@ -114,6 +114,7 @@ int main(void) {
 | `num-traits` | | Implements `num-traits` interfaces for `Int`/`Rational`/`Nat`/`Decimal`/`Complex` |
 | `ffi` | | The C ABI module (`include/puremp.h`) |
 | `cli` | ✔ | The `puremp` binary |
+| `simd` | | **Nightly only.** `core::simd` for the f64 vector kernels used by the lattice code (`cargo +nightly build --features simd`); stable builds use autovectorized scalar kernels. Because of it, `--all-features` needs nightly — on stable, list the features explicitly |
 
 Beyond the base types, `Int`/`Rational` provide a number-theory toolkit —
 `factorize` (trial division → Pollard rho → Lenstra ECM → quadratic sieve),

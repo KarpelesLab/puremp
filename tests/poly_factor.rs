@@ -144,3 +144,23 @@ fn prime_cyclotomic_with_large_degree_modular_factors() {
     degs.sort_unstable();
     assert_eq!(degs, [1, 82]);
 }
+
+#[cfg(feature = "lattice")]
+#[test]
+fn highly_split_cyclotomic_products() {
+    // x^n − 1 = ∏_{d | n} Φ_d: many more modular factors than true ones (39
+    // modular factors modulo 7 for n = 120), resolved by van Hoeij with
+    // gradually fed traces.
+    for (n, divisors) in [(120usize, 16usize), (180, 18), (210, 16)] {
+        let f = binomial(n, -1);
+        let facs = f.factor();
+        assert_eq!(facs.len(), divisors, "x^{n} - 1");
+        assert_eq!(reconstruct(&facs), f, "x^{n} - 1");
+        assert!(facs.iter().all(|(_, m)| *m == 1));
+    }
+    // x¹²⁰ + 1 = ∏ Φ_d over d | 240, d ∤ 120.
+    let f = binomial(120, 1);
+    let facs = f.factor();
+    assert_eq!(facs.len(), 4);
+    assert_eq!(reconstruct(&facs), f);
+}

@@ -1307,7 +1307,6 @@ impl<'a> Sieve<'a> {
     /// in the outer loop — so that it never writes to the database and several
     /// groups can be searched at once. It does mean a vector is reduced at
     /// most once per group instead of once per partner.
-    #[cfg(feature = "std")]
     fn propose_group(&self, group: &[u32], out: &mut Vec<(u32, u32)>) {
         for (bi, &bki) in group.iter().enumerate() {
             let b = bki as usize;
@@ -1377,7 +1376,6 @@ impl<'a> Sieve<'a> {
     /// re-deciding each one against the current state of the database (the
     /// vectors may have moved since, and a stale pair is simply skipped).
     /// Returns how many were applied.
-    #[cfg(feature = "std")]
     fn apply(&mut self, props: &[(u32, u32)], filter: bool) -> usize {
         let mut reductions = 0usize;
         for &(bki, aki) in props {
@@ -1508,15 +1506,14 @@ impl<'a> Sieve<'a> {
             stride,
             lo,
             y,
-            nrm,
             sk,
             taps,
             ..
         } = self;
         let (st, lo) = (*stride, *lo);
         #[cfg(feature = "std")]
-        if threads > 1 && nrm.len() >= THREAD_MIN_DB {
-            let chunk = nrm.len().div_ceil(threads).max(1);
+        if threads > 1 && y.len() / st >= THREAD_MIN_DB {
+            let chunk = (y.len() / st).div_ceil(threads).max(1);
             std::thread::scope(|sc| {
                 let yc = y.chunks(chunk * st);
                 let sc2 = sk.chunks_mut(chunk * SK_WORDS);

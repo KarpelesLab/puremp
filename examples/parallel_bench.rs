@@ -7,7 +7,8 @@ use puremp::{
     parallel::{threads, with_threads},
     stats::{
         anderson_darling_test, anderson_darling_test_parallel, bootstrap_interval,
-        bootstrap_interval_parallel, variance,
+        bootstrap_interval_parallel, correlation, correlation_parallel, linear_regression,
+        linear_regression_parallel, variance, variance_parallel,
     },
 };
 use std::{hint::black_box, time::Instant};
@@ -64,6 +65,29 @@ fn main() {
         || Int::binomial(131072, 65536),
         || Int::binomial_parallel(131072, 65536),
     );
+    let mut rng = SeedRng::new(42);
+    let a = Int::random_bits(4194304, &mut rng);
+    let b = Int::random_bits(4194304, &mut rng);
+    compare(
+        "Integer multiply (4194304)",
+        || a.mul(&b),
+        || a.mul_parallel(&b),
+    );
+    compare(
+        "Pi (65536 bits)",
+        || Float::pi(65536, Nearest),
+        || Float::pi_parallel(65536, Nearest),
+    );
+    compare(
+        "Catalan (65536 bits)",
+        || Float::catalan(65536, Nearest),
+        || Float::catalan_parallel(65536, Nearest),
+    );
+    compare(
+        "Euler gamma (16384 bits)",
+        || Float::euler_gamma(16384, Nearest),
+        || Float::euler_gamma_parallel(16384, Nearest),
+    );
     let f = |i: usize| Float::from_f64((i % 101) as f64 / 17. - 2., 128, Nearest);
     let x: Vec<_> = (0..65536).map(f).collect();
     let y: Vec<_> = (0..65536).map(|i| f(7 * i)).collect();
@@ -93,12 +117,24 @@ fn main() {
         || a.checked_mul(&a, 128, Nearest).unwrap(),
         || a.checked_mul_parallel(&a, 128, Nearest).unwrap(),
     );
+    let row = Matrix::new(1, 256, x[..256].to_vec());
+    let wide = Matrix::new(256, 256, y.to_vec());
+    compare(
+        "Float row x matrix (256)",
+        || row.checked_mul(&wide, 128, Nearest).unwrap(),
+        || row.checked_mul_parallel(&wide, 128, Nearest).unwrap(),
+    );
     let z: Vec<_> = (0..2048).map(|i| Complex::new(f(i), f(i * 7))).collect();
     let plan = FftPlan::new(z.len(), 128).unwrap();
     compare(
         "Planned FFT (2048)",
         || plan.fft(&z).unwrap(),
         || plan.fft_parallel(&z).unwrap(),
+    );
+    compare(
+        "Unplanned FFT (997)",
+        || puremp::fft(&z[..997], 128).unwrap(),
+        || puremp::fft_parallel(&z[..997], 128).unwrap(),
     );
     let poly = Poly::new(
         (0..2048)
@@ -116,6 +152,22 @@ fn main() {
         "Horner (128 x 512)",
         || small.eval_many(&points),
         || small.eval_many_parallel(&points),
+    );
+    let (xs, ys) = (&x[..32768], &y[..32768]);
+    compare(
+        "Variance (32768)",
+        || variance(xs, 128).unwrap(),
+        || variance_parallel(xs, 128).unwrap(),
+    );
+    compare(
+        "Correlation (32768)",
+        || correlation(xs, ys, 128).unwrap(),
+        || correlation_parallel(xs, ys, 128).unwrap(),
+    );
+    compare(
+        "Linear regression (32768)",
+        || linear_regression(xs, ys, 128).unwrap(),
+        || linear_regression_parallel(xs, ys, 128).unwrap(),
     );
     let confidence = Float::from_f64(0.95, 128, Nearest);
     let bootstrap = |par| {

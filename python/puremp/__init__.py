@@ -131,8 +131,13 @@ else:
 
 # Optional symbols keep earlier wheels usable for existing operations.
 for _names, _arity, _rounded in (
+    ("checked_round checked_sqrt checked_ln checked_exp checked_sin checked_cos checked_tan cbrt recip_sqrt log10 exp10", 1, True),
+    ("checked_add checked_sub checked_mul checked_div agm", 2, True),
     ("exp2 expm1 log2 log1p sinpi cospi asin acos atan sinh cosh tanh asinh acosh atanh erf erfc gamma ln_gamma zeta", 1, True),
     ("e ln2 euler_gamma catalan", 0, True),
+    ("lambert_w lambert_wm1 ei e1 fresnel_c fresnel_s elliptic_k elliptic_e", 1, True),
+    ("gamma_p_inv gamma_q_inv elliptic_pi elliptic_f incomplete_elliptic_e jacobi_sn jacobi_cn jacobi_dn", 2, True),
+    ("regularized_beta_inv regularized_beta_complement_inv incomplete_elliptic_pi", 3, True),
     ("riemann_zeta digamma airy_ai airy_bi", 1, True),
     ("hypot pow hurwitz_zeta", 2, True),
     ("atan2", 2, True),
@@ -160,6 +165,12 @@ _d.bind("pow", _D, _D, _U32)
 
 
 _Size = _ct.c_size_t
+if hasattr(_lib, "puremp_float_rootn"):
+    _f.bind("rootn", _F, _F, _U32, _U64, _CInt)
+for _name, _arity in (("sum", 1), ("dot", 2)):
+    if hasattr(_lib, "puremp_float_" + _name):
+        _f.bind(_name, _F, *([_ct.POINTER(_F)] * _arity), _Size, _U64, _CInt)
+
 _c, _v, _m = (_API(name, aggregate=True) for name in ("complex", "interval", "matrix"))
 _C, _V, _M = _c.ptr, _v.ptr, _m.ptr
 if hasattr(_c, "free"):
@@ -616,7 +627,8 @@ class Float(_Number):
     def __abs__(self):
         return -self if self.to_exact_string().startswith("-") else self
 
-    def _coerce(self, other):
+    @staticmethod
+    def _coerce(other):
         if isinstance(other, Float):
             return other
         if isinstance(other, (Int, int)):
@@ -694,6 +706,85 @@ class Float(_Number):
         modes = () if rounding is None else (_mode(rounding, RoundingMode),)
         return self._own(operation(self, *values, bits, *modes), ValueError)
 
+    def checked_round(self, precision=None, rounding=RoundingMode.NEAREST):
+        return self._math("checked_round", (), precision, rounding)
+
+    def checked_sqrt(self, precision=None, rounding=RoundingMode.NEAREST):
+        return self._math("checked_sqrt", (), precision, rounding)
+
+    def checked_ln(self, precision=None, rounding=RoundingMode.NEAREST):
+        return self._math("checked_ln", (), precision, rounding)
+
+    def checked_exp(self, precision=None, rounding=RoundingMode.NEAREST):
+        return self._math("checked_exp", (), precision, rounding)
+
+    def checked_sin(self, precision=None, rounding=RoundingMode.NEAREST):
+        return self._math("checked_sin", (), precision, rounding)
+
+    def checked_cos(self, precision=None, rounding=RoundingMode.NEAREST):
+        return self._math("checked_cos", (), precision, rounding)
+
+    def checked_tan(self, precision=None, rounding=RoundingMode.NEAREST):
+        return self._math("checked_tan", (), precision, rounding)
+
+    def cbrt(self, precision=None, rounding=RoundingMode.NEAREST):
+        return self._math("cbrt", (), precision, rounding)
+
+    def recip_sqrt(self, precision=None, rounding=RoundingMode.NEAREST):
+        return self._math("recip_sqrt", (), precision, rounding)
+
+    def log10(self, precision=None, rounding=RoundingMode.NEAREST):
+        return self._math("log10", (), precision, rounding)
+
+    def exp10(self, precision=None, rounding=RoundingMode.NEAREST):
+        return self._math("exp10", (), precision, rounding)
+
+    def checked_add(self, other, precision=None, rounding=RoundingMode.NEAREST):
+        return self._math("checked_add", (other,), precision, rounding)
+
+    def checked_sub(self, other, precision=None, rounding=RoundingMode.NEAREST):
+        return self._math("checked_sub", (other,), precision, rounding)
+
+    def checked_mul(self, other, precision=None, rounding=RoundingMode.NEAREST):
+        return self._math("checked_mul", (other,), precision, rounding)
+
+    def checked_div(self, other, precision=None, rounding=RoundingMode.NEAREST):
+        return self._math("checked_div", (other,), precision, rounding)
+
+    def agm(self, other, precision=None, rounding=RoundingMode.NEAREST):
+        return self._math("agm", (other,), precision, rounding)
+
+    def rootn(self, n, precision=None, rounding=RoundingMode.NEAREST):
+        """Real nth root for a positive integer n."""
+        return self._ordered("rootn", n, precision, rounding)
+
+    @classmethod
+    def _reduce(cls, name, vectors, precision, rounding):
+        operation = getattr(_f, name, None)
+        if operation is None:
+            raise NotImplementedError(f"Rebuild the puremp library to enable Float.{name}()")
+        # Hold strong references to converted inputs while C borrows the handles.
+        values = [[cls._coerce(x) for x in vector] for vector in vectors]
+        n = len(values[0])
+        if any(len(v) != n for v in values):
+            raise ValueError("dot product requires equal lengths")
+        if any(x is NotImplemented for v in values for x in v):
+            raise TypeError("expected Float, integer or native float operands")
+        bits = (_precision(precision) if precision is not None else
+                max((x.precision for v in values for x in v), default=53))
+        arrays = [(_F * n)(*(x._as_parameter_ for x in v)) for v in values]
+        return cls._own(operation(*arrays, n, bits, _mode(rounding, RoundingMode)), ValueError)
+
+    @classmethod
+    def sum(cls, values, precision=None, rounding=RoundingMode.NEAREST):
+        """Sum finite inputs exactly with one final rounding. Empty inputs give +0."""
+        return cls._reduce("sum", (values,), precision, rounding)
+
+    @classmethod
+    def dot(cls, xs, ys, precision=None, rounding=RoundingMode.NEAREST):
+        """Dot product of equal length iterables with one final rounding."""
+        return cls._reduce("dot", (xs, ys), precision, rounding)
+
     def exp2(self, precision=None, rounding=RoundingMode.NEAREST):
         return self._math("exp2", (), precision, rounding)
 
@@ -766,6 +857,82 @@ class Float(_Number):
     def zeta(self, precision=None, rounding=RoundingMode.NEAREST):
         return self._math("zeta", (), precision, rounding)
 
+    def gamma_p_inv(self, q, precision=None, rounding=RoundingMode.NEAREST):
+        """Find x with regularized lower gamma P(self, x) = q."""
+        return self._math("gamma_p_inv", (q,), precision, rounding)
+
+    def gamma_q_inv(self, q, precision=None, rounding=RoundingMode.NEAREST):
+        """Find x with regularized upper gamma Q(self, x) = q."""
+        return self._math("gamma_q_inv", (q,), precision, rounding)
+
+    def regularized_beta_inv(self, b, q, precision=None, rounding=RoundingMode.NEAREST):
+        """Find x with regularized beta I_x(self, b) = q."""
+        return self._math("regularized_beta_inv", (b, q), precision, rounding)
+
+    def regularized_beta_complement_inv(self, b, q, precision=None, rounding=RoundingMode.NEAREST):
+        """Invert the upper beta tail at q without subtracting q from one."""
+        return self._math("regularized_beta_complement_inv", (b, q), precision, rounding)
+
+    def lambert_w(self, precision=None, rounding=RoundingMode.NEAREST):
+        """Return the principal real branch of Lambert W, for x >= -1/e."""
+        return self._math("lambert_w", (), precision, rounding)
+
+    def lambert_wm1(self, precision=None, rounding=RoundingMode.NEAREST):
+        """Return the lower real branch of Lambert W, for -1/e <= x < 0."""
+        return self._math("lambert_wm1", (), precision, rounding)
+
+    def ei(self, precision=None, rounding=RoundingMode.NEAREST):
+        """Return the real exponential integral Ei(x) for nonzero x."""
+        return self._math("ei", (), precision, rounding)
+
+    def e1(self, precision=None, rounding=RoundingMode.NEAREST):
+        """Return the exponential integral E1(x) = -Ei(-x) for x > 0."""
+        return self._math("e1", (), precision, rounding)
+
+    def fresnel_c(self, precision=None, rounding=RoundingMode.NEAREST):
+        """Integrate cos(pi*t**2/2) from zero to x."""
+        return self._math("fresnel_c", (), precision, rounding)
+
+    def fresnel_s(self, precision=None, rounding=RoundingMode.NEAREST):
+        """Integrate sin(pi*t**2/2) from zero to x."""
+        return self._math("fresnel_s", (), precision, rounding)
+
+    def elliptic_k(self, precision=None, rounding=RoundingMode.NEAREST):
+        """Return the complete first elliptic integral K(m) with m = self = k**2."""
+        return self._math("elliptic_k", (), precision, rounding)
+
+    def elliptic_e(self, precision=None, rounding=RoundingMode.NEAREST):
+        """Return the complete second elliptic integral E(m) with m = self = k**2."""
+        return self._math("elliptic_e", (), precision, rounding)
+
+    def elliptic_pi(self, n, precision=None, rounding=RoundingMode.NEAREST):
+        """Return the complete third elliptic integral with characteristic n < 1 and m = self."""
+        return self._math("elliptic_pi", (n,), precision, rounding)
+
+    def elliptic_f(self, phi, precision=None, rounding=RoundingMode.NEAREST):
+        """Return F(phi | m) for parameter m = self and amplitude phi in radians."""
+        return self._math("elliptic_f", (phi,), precision, rounding)
+
+    def incomplete_elliptic_e(self, phi, precision=None, rounding=RoundingMode.NEAREST):
+        """Return E(phi | m) for parameter m = self and amplitude phi in radians."""
+        return self._math("incomplete_elliptic_e", (phi,), precision, rounding)
+
+    def incomplete_elliptic_pi(self, n, phi, precision=None, rounding=RoundingMode.NEAREST):
+        """Return the third elliptic integral at amplitude phi in radians, n < 1, m = self."""
+        return self._math("incomplete_elliptic_pi", (n, phi), precision, rounding)
+
+    def jacobi_sn(self, u, precision=None, rounding=RoundingMode.NEAREST):
+        """Return Jacobi sn(u | m) with m = self in [0, 1]."""
+        return self._math("jacobi_sn", (u,), precision, rounding)
+
+    def jacobi_cn(self, u, precision=None, rounding=RoundingMode.NEAREST):
+        """Return Jacobi cn(u | m) with m = self in [0, 1]."""
+        return self._math("jacobi_cn", (u,), precision, rounding)
+
+    def jacobi_dn(self, u, precision=None, rounding=RoundingMode.NEAREST):
+        """Return Jacobi dn(u | m) with m = self in [0, 1]."""
+        return self._math("jacobi_dn", (u,), precision, rounding)
+
     def riemann_zeta(self, precision=None, rounding=RoundingMode.NEAREST):
         return self._math("riemann_zeta", (), precision, rounding)
 
@@ -785,7 +952,8 @@ class Float(_Number):
         operation = getattr(_f, name, None)
         if operation is None:
             raise NotImplementedError(f"Rebuild the puremp library to enable Float.{name}()")
-        n = _integer(order, 64, signed=name != "polygamma")
+        n = (_integer(order, 32) if name == "rootn" else
+             _integer(order, 64, signed=name != "polygamma"))
         bits = self.precision if precision is None else _precision(precision)
         return self._own(operation(self, n, bits, _mode(rounding, RoundingMode)), ValueError)
 

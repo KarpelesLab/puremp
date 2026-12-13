@@ -164,7 +164,31 @@ PurempFloat *puremp_float_tan(const PurempFloat *a, uint64_t precision, int roun
 /* Checked functions require finite inputs, a precision of 1 to 2^30-1
  * bits, and a rounding code from 0 through 4. Domain, exponent or working
  * precision errors return NULL. Angles are in radians except sinpi/cospi.
- * atan2(y,x) takes the ordinate first. fma(a,b,c) computes a*b+c. */
+ * atan2(y,x) takes the ordinate first. fma(a,b,c) computes a*b+c.
+ * rootn requires n > 0. */
+PurempFloat *puremp_float_checked_round(const PurempFloat *a, uint64_t precision, int rounding);
+PurempFloat *puremp_float_checked_sqrt(const PurempFloat *a, uint64_t precision, int rounding);
+PurempFloat *puremp_float_checked_ln(const PurempFloat *a, uint64_t precision, int rounding);
+PurempFloat *puremp_float_checked_exp(const PurempFloat *a, uint64_t precision, int rounding);
+PurempFloat *puremp_float_checked_sin(const PurempFloat *a, uint64_t precision, int rounding);
+PurempFloat *puremp_float_checked_cos(const PurempFloat *a, uint64_t precision, int rounding);
+PurempFloat *puremp_float_checked_tan(const PurempFloat *a, uint64_t precision, int rounding);
+PurempFloat *puremp_float_cbrt(const PurempFloat *a, uint64_t precision, int rounding);
+PurempFloat *puremp_float_recip_sqrt(const PurempFloat *a, uint64_t precision, int rounding);
+PurempFloat *puremp_float_log10(const PurempFloat *a, uint64_t precision, int rounding);
+PurempFloat *puremp_float_exp10(const PurempFloat *a, uint64_t precision, int rounding);
+PurempFloat *puremp_float_checked_add(const PurempFloat *a, const PurempFloat *b, uint64_t precision, int rounding);
+PurempFloat *puremp_float_checked_sub(const PurempFloat *a, const PurempFloat *b, uint64_t precision, int rounding);
+PurempFloat *puremp_float_checked_mul(const PurempFloat *a, const PurempFloat *b, uint64_t precision, int rounding);
+PurempFloat *puremp_float_checked_div(const PurempFloat *a, const PurempFloat *b, uint64_t precision, int rounding);
+PurempFloat *puremp_float_agm(const PurempFloat *a, const PurempFloat *b, uint64_t precision, int rounding);
+PurempFloat *puremp_float_rootn(const PurempFloat *a, uint32_t n, uint64_t precision, int rounding);
+
+/* Round the exact sum or dot product once. Each borrowed array has len
+ * live finite handles. For len == 0, NULL arrays are allowed and yield +0. */
+PurempFloat *puremp_float_sum(const PurempFloat *const *xs, size_t len, uint64_t precision, int rounding);
+PurempFloat *puremp_float_dot(const PurempFloat *const *xs, const PurempFloat *const *ys, size_t len, uint64_t precision, int rounding);
+
 PurempFloat *puremp_float_exp2(const PurempFloat *a, uint64_t precision, int rounding);
 PurempFloat *puremp_float_expm1(const PurempFloat *a, uint64_t precision, int rounding);
 PurempFloat *puremp_float_log2(const PurempFloat *a, uint64_t precision, int rounding);
@@ -195,11 +219,41 @@ PurempFloat *puremp_float_ln2(uint64_t precision, int rounding);
 PurempFloat *puremp_float_euler_gamma(uint64_t precision, int rounding);
 PurempFloat *puremp_float_catalan(uint64_t precision, int rounding);
 
+/* Positive shapes and probability q in [0,1]. Inverses solve for x.
+ * P_inv(a,1) and Q_inv(a,0) return +infinity. Invalid inputs return NULL. */
+PurempFloat *puremp_float_gamma_p_inv(const PurempFloat *a, const PurempFloat *q, uint64_t precision, int rounding);
+PurempFloat *puremp_float_gamma_q_inv(const PurempFloat *a, const PurempFloat *q, uint64_t precision, int rounding);
+PurempFloat *puremp_float_regularized_beta_inv(const PurempFloat *a, const PurempFloat *b, const PurempFloat *q, uint64_t precision, int rounding);
+PurempFloat *puremp_float_regularized_beta_complement_inv(const PurempFloat *a, const PurempFloat *b, const PurempFloat *q, uint64_t precision, int rounding);
+
+/* Real W branches 0 and -1, real Ei, E1(x) for x > 0, and Fresnel
+ * integrals of cos(pi*t*t/2) or sin(pi*t*t/2) from zero to x. */
+PurempFloat *puremp_float_lambert_w(const PurempFloat *x, uint64_t precision, int rounding);
+PurempFloat *puremp_float_lambert_wm1(const PurempFloat *x, uint64_t precision, int rounding);
+PurempFloat *puremp_float_ei(const PurempFloat *x, uint64_t precision, int rounding);
+PurempFloat *puremp_float_e1(const PurempFloat *x, uint64_t precision, int rounding);
+PurempFloat *puremp_float_fresnel_c(const PurempFloat *x, uint64_t precision, int rounding);
+PurempFloat *puremp_float_fresnel_s(const PurempFloat *x, uint64_t precision, int rounding);
+
+/* Elliptic parameter m = k^2. Legendre integrals take m < 1, n < 1 and
+ * amplitude phi in radians. At m = 1, both forms of E are defined, and
+ * F and incomplete Pi require |phi| < pi/2. Jacobi sn, cn, dn take m in [0,1]. */
+PurempFloat *puremp_float_elliptic_k(const PurempFloat *m, uint64_t precision, int rounding);
+PurempFloat *puremp_float_elliptic_e(const PurempFloat *m, uint64_t precision, int rounding);
+PurempFloat *puremp_float_elliptic_pi(const PurempFloat *m, const PurempFloat *n, uint64_t precision, int rounding);
+PurempFloat *puremp_float_elliptic_f(const PurempFloat *m, const PurempFloat *phi, uint64_t precision, int rounding);
+PurempFloat *puremp_float_incomplete_elliptic_e(const PurempFloat *m, const PurempFloat *phi, uint64_t precision, int rounding);
+PurempFloat *puremp_float_incomplete_elliptic_pi(const PurempFloat *m, const PurempFloat *n, const PurempFloat *phi, uint64_t precision, int rounding);
+PurempFloat *puremp_float_jacobi_sn(const PurempFloat *m, const PurempFloat *u, uint64_t precision, int rounding);
+PurempFloat *puremp_float_jacobi_cn(const PurempFloat *m, const PurempFloat *u, uint64_t precision, int rounding);
+PurempFloat *puremp_float_jacobi_dn(const PurempFloat *m, const PurempFloat *u, uint64_t precision, int rounding);
+
 /* Correctly rounded finite real functions. riemann_zeta includes negative
- * arguments. hurwitz_zeta(s,a) takes a > 0. Airy arguments have |x| <= 256.
- * Bessel orders have |n| <= 65536. Y and K require x > 0. Polylogarithms
- * have |n| <= 256, with real x <= 1 for positive order. Poles and unsupported
- * working ranges return NULL. */
+ * arguments. hurwitz_zeta(s,a) takes a > 0. Airy arguments have |x| <= 2^32.
+ * Bessel orders have |n| <= 65536, |x| <= 2^40, and n^2 <= |x| when
+ * |x| > 16384. Y and K require x > 0. Polylogarithms have |n| <= 256,
+ * with real x <= 1 for positive order. Poles and unsupported working
+ * ranges return NULL. */
 PurempFloat *puremp_float_riemann_zeta(const PurempFloat *x, uint64_t precision, int rounding);
 PurempFloat *puremp_float_digamma(const PurempFloat *x, uint64_t precision, int rounding);
 PurempFloat *puremp_float_airy_ai(const PurempFloat *x, uint64_t precision, int rounding);

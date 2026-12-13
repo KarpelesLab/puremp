@@ -108,9 +108,9 @@ impl Accumulator {
 }
 
 impl Float {
-    fn reduce(
-        xs: &[Self],
-        ys: Option<&[Self]>,
+    pub(crate) fn reduce<T: core::borrow::Borrow<Self>>(
+        xs: &[T],
+        ys: Option<&[T]>,
         p: u64,
         mode: RoundingMode,
         checked: bool,
@@ -121,7 +121,8 @@ impl Float {
         let mut acc = Accumulator::default();
         let mut infinity = None;
         for (i, x) in xs.iter().enumerate() {
-            let y = ys.map(|ys| &ys[i]);
+            let x = x.borrow();
+            let y = ys.map(|ys| ys[i].borrow());
             let neg = x.is_sign_negative() ^ y.is_some_and(Self::is_sign_negative);
             if !x.is_finite() || y.is_some_and(|v| !v.is_finite()) {
                 if checked

@@ -177,6 +177,11 @@ pub mod symbolic;
 #[cfg(feature = "symbolic")]
 pub use symbolic::Expr;
 
+#[cfg(feature = "series")]
+pub mod series;
+#[cfg(feature = "series")]
+pub use series::{Taylor, TaylorCoefficient};
+
 mod simd_kernels;
 
 #[cfg(feature = "int")]

@@ -1,9 +1,10 @@
 //! Serial and threaded lattice reductions and vector searches.
 use super::{Rng, knapsack, square, time};
 use puremp::lattice::{
-    BkzParams, CvpPlan, bkz_reduce_with, bkz_reduce_with_parallel, closest_vector,
-    closest_vector_parallel, lll_reduce_fp, lll_reduce_fp_parallel, lll_reduce_fp_transform,
-    lll_reduce_fp_transform_parallel, shortest_vector, shortest_vector_parallel,
+    BkzParams, CvpPlan, bkz_reduce_with, bkz_reduce_with_batch_parallel, bkz_reduce_with_parallel,
+    closest_vector, closest_vector_parallel, lll_reduce_fp, lll_reduce_fp_batch_parallel,
+    lll_reduce_fp_parallel, lll_reduce_fp_transform, lll_reduce_fp_transform_parallel,
+    shortest_vector, shortest_vector_parallel,
 };
 use puremp::{Int, parallel};
 
@@ -92,9 +93,20 @@ pub(super) fn run() {
     );
     let batch: Vec<_> = (0..16).map(|_| square(&mut rng, 32, 128)).collect();
     compare(
-        "16 bases 32x32, 128 bits",
+        "LLL 16 bases 32x32, 128 bits",
         || batch.iter().map(|b| lll_reduce_fp(b)).collect::<Vec<_>>(),
-        || parallel::map(&batch, |b| lll_reduce_fp(b)),
+        || lll_reduce_fp_batch_parallel(&batch),
+    );
+    let batch: Vec<_> = (0..8).map(|_| square(&mut rng, 20, 16)).collect();
+    compare(
+        "BKZ-12 8 bases 20x20, one tour",
+        || {
+            batch
+                .iter()
+                .map(|b| bkz_reduce_with(b, &params))
+                .collect::<Vec<_>>()
+        },
+        || bkz_reduce_with_batch_parallel(&batch, &params),
     );
     vector_search();
 }

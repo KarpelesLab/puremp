@@ -34,6 +34,13 @@ use core::cmp::Ordering;
 use crate::int::Int;
 use crate::rational::Rational;
 
+#[cfg(feature = "parallel")]
+mod batch;
+#[cfg(feature = "parallel")]
+pub use batch::{
+    bkz_reduce_batch_parallel, bkz_reduce_with_batch_parallel, lll_reduce_fp_batch_parallel,
+    lll_reduce_fp_with_batch_parallel,
+};
 mod bkz;
 pub use bkz::{
     BkzParams, CvpPlan, babai_nearest_plane, bkz_reduce, bkz_reduce_with, closest_vector,

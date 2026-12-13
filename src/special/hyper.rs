@@ -1,0 +1,191 @@
+//! Generalized hypergeometric series with at most two upper parameters
+//! and exactly one lower parameter. Finite series use exact arithmetic.
+use super::{
+    bounds::{Bounds as B, certify},
+    *,
+};
+use crate::Rational;
+use RoundingMode::{TowardNegative as Down, TowardPositive as Up};
+
+fn degree(v: &Float) -> Option<u64> {
+    if v.is_zero() {
+        return Some(0);
+    }
+    if !v.is_sign_negative() {
+        return None;
+    }
+    let k = v.trunc()?;
+    if Float::from_int(&k, v.precision(), Nearest) != *v {
+        return None;
+    }
+    Some(k.abs().to_u64().unwrap_or(u64::MAX))
+}
+
+fn finite(
+    x: &Float,
+    params: &[&Float],
+    c: &Float,
+    n: u64,
+    p: u64,
+    mode: RoundingMode,
+) -> Result<Float> {
+    if n > 4096 {
+        return Err(Error::ResourceLimit);
+    }
+    let mut bits = 16;
+    let convert = |x: &Float| x.to_rational().ok_or(Error::Domain);
+    for v in params.iter().copied().chain([c, x]) {
+        bits += v.precision() + v.exponent().unwrap_or(0).unsigned_abs();
+    }
+    if bits * n > 1 << 22 {
+        return Err(Error::ResourceLimit);
+    }
+    let x = convert(x)?;
+    let c = convert(c)?;
+    let a = convert(params[0])?;
+    let b = params.get(1).map(|v| convert(v)).transpose()?;
+    let mut sum = Rational::ONE;
+    for j in (0..n as i64).rev() {
+        let k = Rational::from(j);
+        let mut t = sum.mul(&x).mul(&a.add(&k));
+        if let Some(b) = &b {
+            t = t.mul(&b.add(&k));
+        }
+        let den = c.add(&k).mul(&Rational::from(j + 1));
+        sum = Rational::ONE.add(&t.div(&den));
+    }
+    Ok(Float::from_rational(&sum, p, mode))
+}
+
+// Bound the absolute ratio of consecutive terms for every index j ≥ n.
+// Each factor |j+a|/(j+b) is bounded by its value at n or its limit 1
+// once n+b>0. Missing numerators instead give a decreasing reciprocal.
+fn ratio(a: Option<&B>, den: &B, n: &B, w: u64) -> Result<Float> {
+    let r = match a {
+        Some(a) => a.add(n).magnitude().checked_div(&den.lo, w, Up)?,
+        None => return num(1, w).checked_div(&den.lo, w, Up),
+    };
+    Ok(if r < num(1, w) { num(1, w) } else { r })
+}
+
+fn series(x: &B, a: Option<&B>, b: Option<&B>, c: &B, w: u64) -> Result<B> {
+    let one = B::integer(1, w);
+    let mut term = one.clone();
+    let mut sum = one.clone();
+    let abs = x.magnitude();
+    for j in 0..(128 * w + 1024).min(1 << 20) {
+        let n = B::integer(j, w);
+        let next = B::integer(j + 1, w);
+        let d = c.add(&n);
+        let mut t = term.mul(x)?;
+        for v in [a, b].into_iter().flatten() {
+            t = t.mul(&v.add(&n))?;
+        }
+        term = if d.hi.is_sign_negative() {
+            t.neg().div(&d.neg())?
+        } else {
+            t.div(&d)?
+        }
+        .div(&next)?;
+        if d.lo > Float::zero(w) && !sum.hi.is_zero() && term.magnitude() <= sum.hi.ulp() {
+            let rho = abs
+                .checked_mul(&ratio(a, &next, &n, w)?, w, Up)?
+                .checked_mul(&ratio(b, &d, &n, w)?, w, Up)?;
+            if rho < one.lo {
+                let r = term
+                    .magnitude()
+                    .checked_div(&one.lo.sub(&rho, w, Down), w, Up)?;
+                return Ok(sum.widen(&r));
+            }
+        }
+        sum = sum.add(&term);
+    }
+    Err(Error::NoConvergence)
+}
+
+fn hyper(x: &Float, params: &[&Float], c: &Float, p: u64, mode: RoundingMode) -> Result<Float> {
+    let mut base = work(p, &[], x)?;
+    for v in params.iter().copied().chain([c]) {
+        base = base.max(work(p, &[], v)?);
+    }
+    if degree(c).is_some() {
+        return Err(Error::Domain);
+    }
+    if x.is_zero() {
+        return Ok(num(1, p));
+    }
+    if let Some(n) = params.iter().filter_map(|v| degree(v)).min() {
+        return finite(x, params, c, n, p, mode);
+    }
+    if params.len() == 2 && x.abs() >= num(1, 1) {
+        return Err(Error::Domain);
+    }
+    if params == [c] {
+        return x.checked_exp(p, mode);
+    }
+    if params.len() == 2 && params.contains(&c) {
+        let a = if params[0] == c { params[1] } else { params[0] };
+        return certify(base, p, mode, |w| {
+            let arg = B::integer(1, w).sub(&B::point(&x.round(w, Nearest)));
+            let (lo, hi) = if a.is_sign_negative() {
+                (&arg.lo, &arg.hi)
+            } else {
+                (&arg.hi, &arg.lo)
+            };
+            Ok(Some(B {
+                lo: lo.checked_pow(&a.neg(), w, Down)?,
+                hi: hi.checked_pow(&a.neg(), w, Up)?,
+            }))
+        });
+    }
+    certify(base, p, mode, |w| {
+        let z = |v: &Float| B::point(&v.round(w, Nearest));
+        let a = params.first().map(|v| z(v));
+        let b = params.get(1).map(|v| z(v));
+        let result = series(&z(x), a.as_ref(), b.as_ref(), &z(c), w)?;
+        Ok(Some(result))
+    })
+}
+
+impl Float {
+    /// Correctly rounded confluent hypergeometric limit function ₀F₁(; b; x)
+    /// at x = self. A nonpositive integer lower parameter gives [`Error::Domain`].
+    /// The series has a budget of min(128w + 1024, 2²⁰) terms at w working bits.
+    pub fn checked_hypergeometric_0f1(
+        &self,
+        b: &Float,
+        p: u64,
+        mode: RoundingMode,
+    ) -> Result<Float> {
+        hyper(self, &[], b, p, mode)
+    }
+    /// Correctly rounded Kummer function ₁F₁(a; b; x) at x = self.
+    /// See [`Self::checked_hypergeometric_0f1`] for the series budget and
+    /// lower parameter restriction. Terminating series use the exact
+    /// polynomial with the limits of [`Self::checked_hypergeometric_2f1`].
+    pub fn checked_hypergeometric_1f1(
+        &self,
+        a: &Float,
+        b: &Float,
+        p: u64,
+        mode: RoundingMode,
+    ) -> Result<Float> {
+        hyper(self, &[a], b, p, mode)
+    }
+    /// Correctly rounded Gauss function ₂F₁(a,b; c; x) at x = self.
+    /// Requires |x| < 1 unless an upper parameter is a nonpositive integer.
+    /// Terminating polynomials permit degree ≤ 4096 and a bound of 2²²
+    /// bits on degree times the estimated input size. A nonpositive
+    /// integer c always gives [`Error::Domain`]. Near |x| = 1 the series
+    /// budget may be exhausted, yielding [`Error::NoConvergence`].
+    pub fn checked_hypergeometric_2f1(
+        &self,
+        a: &Float,
+        b: &Float,
+        c: &Float,
+        p: u64,
+        mode: RoundingMode,
+    ) -> Result<Float> {
+        hyper(self, &[a, b], c, p, mode)
+    }
+}

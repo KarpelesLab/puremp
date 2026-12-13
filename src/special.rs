@@ -5,7 +5,8 @@
 //! inverse error functions, incomplete gamma and beta functions and their
 //! regularized inverses. They also cover both real branches of Lambert W,
 //! exponential and Fresnel integrals, Legendre elliptic integrals and
-//! Jacobi elliptic functions.
+//! Jacobi elliptic functions, Dawson’s integral, ₀F₁, ₁F₁, ₂F₁ and
+//! classical orthogonal polynomials.
 //! The shorter inverse error functions round to nearest. The shorter
 //! incomplete gamma and beta functions use numerical approximations.
 //! Use complementary methods for small upper tails.
@@ -28,10 +29,13 @@ mod airy;
 mod asymptotic;
 pub(crate) mod bounds;
 mod cylindrical;
+mod dawson;
 mod elliptic;
+mod hyper;
 mod integrals;
 mod invert;
 mod lambert;
+mod orthogonal;
 mod tails;
 #[cfg(feature = "stats")]
 pub(crate) use tails::upper_series;

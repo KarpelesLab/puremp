@@ -1259,6 +1259,20 @@ macro_rules! float_binop {
                 Float::$inherent(&self, &rhs, p, RoundingMode::Nearest)
             }
         }
+        impl core::ops::$tr<&Float> for Float {
+            type Output = Float;
+            #[inline]
+            fn $method(self, rhs: &Float) -> Float {
+                core::ops::$tr::$method(&self, rhs)
+            }
+        }
+        impl core::ops::$tr<Float> for &Float {
+            type Output = Float;
+            #[inline]
+            fn $method(self, rhs: Float) -> Float {
+                core::ops::$tr::$method(self, &rhs)
+            }
+        }
         impl core::ops::$tr<&Float> for &Float {
             type Output = Float;
             #[inline]

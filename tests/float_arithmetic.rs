@@ -243,3 +243,14 @@ fn direct_f32_rounding_retains_a_distant_sticky_bit() {
     assert_eq!(x.to_f32_round(TowardNegative), 1.0);
     assert_eq!(x.neg().to_f32_round(TowardPositive), -1.0);
 }
+
+#[test]
+fn mixed_owned_and_borrowed_operators() {
+    let a = Float::from_f64(3.5, 100, Nearest);
+    let b = Float::from_f64(1.25, 15, Nearest);
+    assert_eq!(&a + b.clone(), a.clone() + &b);
+    assert_eq!(a.clone() - &b, &a - b.clone());
+    assert_eq!(a.clone() * &b, &a * b.clone());
+    assert_eq!(&b / a.clone(), b.clone() / &a);
+    assert_eq!((&b / a).precision(), 100);
+}

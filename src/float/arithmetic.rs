@@ -92,6 +92,29 @@ pub(super) fn sqrt_scaled(sig: &Nat, exp: i128, p: u64, mode: RoundingMode) -> R
     if p <= 63 {
         return sqrt_word(sig, exp, p, mode);
     }
+    // Align to whole limbs so the integer root needs no normalization.
+    // Its remainder resolves rounding without another full square.
+    if p <= crate::nat::SQRT_SLICE_LIMBS as u64 * 64 {
+        let width = p.next_multiple_of(64);
+        let bits = i128::from(sig.bit_len());
+        let shift = 2 * i128::from(width) - ((exp + bits) & 1) - bits;
+        if shift >= 0 {
+            let (mut root, above, inexact) =
+                crate::nat::sqrt_aligned(sig, shift as u64, (width / 64) as usize);
+            let drop = width - p;
+            let (guard, sticky) = if drop == 0 {
+                // (s + 1/2)^2 = s^2 + s + 1/4. The radicand is an integer,
+                // so a remainder greater than s rounds up with no ties.
+                (above, inexact)
+            } else {
+                let (guard, lower) = crate::binary::discarded(root.as_limbs(), drop);
+                root.shr_assign_bits(drop);
+                (guard, lower || inexact)
+            };
+            let scale = (exp - shift) / 2 + i128::from(drop);
+            return Float::finish_limbs(false, root, scale, p, mode, (guard, sticky));
+        }
+    }
     // Leave an even exponent and at least two extra root bits.
     // Truncating the radicand preserves the integer square root.
     // Any discarded tail makes an otherwise exact square inexact.

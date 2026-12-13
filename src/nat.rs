@@ -1443,7 +1443,7 @@ fn bz_div_half(a: &mut [Limb], b: &[Limb], q: &mut [Limb], ws: &mut [Limb]) {
 /// Largest root size (limbs) handled by the allocation-free slice square
 /// root [`sqrtrem_slice`]; above it the `Nat`-based recursion (whose divisions
 /// and squarings use the sub-quadratic kernels) takes over.
-const SQRT_SLICE_LIMBS: usize = 96;
+pub(crate) const SQRT_SLICE_LIMBS: usize = 96;
 
 /// Allocation-free Karatsuba square root (Zimmermann, "Karatsuba Square
 /// Root", INRIA RR-3805) on limb slices.
@@ -1602,6 +1602,77 @@ fn sqrtrem_slice(s: &mut [Limb], r: &mut [Limb], a: &[Limb], scratch: &mut [Limb
     }
     debug_assert!((0..=1).contains(&carry));
     carry as Limb
+}
+
+/// Trial root with one extra low limb. Return its guard bit only when
+/// both the retained root and guard are certain and the tail is nonzero.
+#[cfg(feature = "float")]
+fn sqrt_trial(
+    root: &mut [Limb],
+    rem: &mut [Limb],
+    a: &[Limb],
+    scratch: &mut [Limb],
+) -> Option<bool> {
+    // As in sqrtrem_slice, but for A = a·β². Write A = (s₁² + R)·β^(2l)
+    // + a₁·β^l + a₀, where the top 2h limbs provide the exact s₁ and R.
+    let n = root.len() + 1;
+    let l = n / 2;
+    let h = n - l;
+    let (lo, hi) = root.split_at_mut(l - 1);
+    let high = sqrtrem_slice(hi, &mut rem[..h], &a[2 * l - 2..], scratch);
+    let (num, rest) = scratch.split_at_mut(n + 1);
+    let q = &mut rest[..l + 1];
+    num[..l].copy_from_slice(&a[l - 2..2 * l - 2]);
+    num[l..n].copy_from_slice(&rem[..h]);
+    num[n] = high;
+    div_schoolbook_normalized::<true>(num, hi, q);
+
+    // t = floor((R·β^l + a₁)/(2s₁)) = q >> 1. Require t < β^l.
+    // With s = s₁·β^l + t, −(β^l−1)² ≤ A − s² < 2s₁·β^l.
+    // Since 2s ≥ β^(2l), s−1 < √A < s+1. Only a multiple of β/2
+    // can touch a rounding boundary or be exact in that open interval.
+    if q[l] >= 2 || q[0] >> 1 == 0 {
+        return None;
+    }
+    for (x, pair) in lo.iter_mut().zip(q[1..].windows(2)) {
+        *x = (pair[0] >> 1) | (pair[1] << 63);
+    }
+    Some(q[1] & 1 != 0)
+}
+
+/// Square root for a left-shifted significand whose top bit will be
+/// one of the top two bits of a 2n-limb number. Return the n-limb floor
+/// root s, whether the remainder exceeds s and whether it is nonzero.
+#[cfg(feature = "float")]
+pub(crate) fn sqrt_aligned(a: &Nat, shift: u64, n: usize) -> (Nat, bool, bool) {
+    debug_assert!((1..=SQRT_SLICE_LIMBS).contains(&n));
+    debug_assert!(matches!(128 * n as u64 - (a.bit_len() + shift), 0 | 1));
+
+    // Two n-limb halves for the radicand, n limbs for the remainder,
+    // and 3n + 8 limbs for sqrtrem_slice. Only the returned root escapes.
+    #[inline(never)]
+    fn stack<const SIZE: usize>(a: &[Limb], shift: u64, n: usize) -> (Nat, bool, bool) {
+        let mut work = [0; SIZE];
+        let (buf, rest) = work.split_at_mut(2 * n);
+        let (rem, scratch) = rest.split_at_mut(n);
+        shl_limbs_into(a, (shift % 64) as u32, &mut buf[(shift / 64) as usize..]);
+        let mut root = alloc::vec![0; n];
+        if n >= 8
+            && let Some(guard) = sqrt_trial(&mut root, rem, buf, scratch)
+        {
+            return (Nat { limbs: root }, guard, true);
+        }
+        let carry = sqrtrem_slice(&mut root, rem, buf, scratch);
+        let above = carry != 0 || cmp_limbs(rem, &root).is_gt();
+        let nonzero = above || rem.iter().any(|&x| x != 0);
+        (Nat { limbs: root }, above, nonzero)
+    }
+
+    match n {
+        1..=8 => stack::<{ 6 * 8 + 8 }>(&a.limbs, shift, n),
+        9..=32 => stack::<{ 6 * 32 + 8 }>(&a.limbs, shift, n),
+        _ => stack::<{ 6 * SQRT_SLICE_LIMBS + 8 }>(&a.limbs, shift, n),
+    }
 }
 
 /// Inputs up to this many limbs take [`isqrt_stack`].

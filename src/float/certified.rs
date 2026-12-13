@@ -87,6 +87,8 @@ mod power;
 mod trigonometry;
 mod two_over_pi;
 mod zeta;
+#[cfg(feature = "complex")]
+pub(crate) use zeta::bernoulli_coefficients;
 
 impl Float {
     checked_function!(

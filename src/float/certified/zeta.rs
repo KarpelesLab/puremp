@@ -4,6 +4,15 @@
 mod hurwitz;
 mod polylog;
 
+// Exact B_{2k}/(2k) for the complex Euler–Maclaurin expansions.
+#[cfg(feature = "complex")]
+pub(crate) fn bernoulli_coefficients(n: u64) -> impl Iterator<Item = crate::Rational> {
+    gamma::tangent_numbers(n)
+        .into_iter()
+        .enumerate()
+        .map(|(i, t)| hurwitz::coefficient(i as u64 + 1, t))
+}
+
 use super::*;
 use crate::float::{CERTIFICATION_GUARD, iflt, is_integral};
 use RoundingMode::Nearest;

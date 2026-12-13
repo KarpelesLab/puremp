@@ -22,11 +22,11 @@ fn reversed(mode: RoundingMode) -> RoundingMode {
     }
 }
 
-fn mul((a, b): &Pair, (c, d): &Pair) -> Result<Pair> {
+pub(super) fn mul((a, b): &Pair, (c, d): &Pair) -> Result<Pair> {
     Ok((a.mul(c)?.sub(&b.mul(d)?), a.mul(d)?.add(&b.mul(c)?)))
 }
 
-fn div((a, b): Pair, d: &B) -> Result<Pair> {
+pub(super) fn div((a, b): Pair, d: &B) -> Result<Pair> {
     Ok((a.div(d)?, b.div(d)?))
 }
 

@@ -3,6 +3,7 @@
 //! together until both lower and upper bounds round identically.
 
 use super::Complex;
+mod euler;
 mod inverse;
 mod power;
 mod special;

@@ -45,8 +45,15 @@ fn power(z: &C, y: &C, w: u64) -> Result<Pair> {
     let (r, angle) = ln(z, w)?;
     let a = B::point(&y.re.round(w, Nearest));
     let b = B::point(&y.im.round(w, Nearest));
-    let amplitude = r.mul(&a)?.sub(&angle.mul(&b)?).exp()?;
-    let phase = r.mul(&b)?.add(&angle.mul(&a)?);
+    exp_bounds(
+        &r.mul(&a)?.sub(&angle.mul(&b)?),
+        &r.mul(&b)?.add(&angle.mul(&a)?),
+    )
+}
+
+pub(super) fn exp_bounds(real: &B, phase: &B) -> Result<Pair> {
+    let w = real.lo.precision();
+    let amplitude = real.exp()?;
     let (mut s, mut c) = sin_cos(&phase.lo, w)?;
     // Both derivatives have magnitude ≤ 1, so adding the phase
     // uncertainty is valid even across extrema and whole periods.

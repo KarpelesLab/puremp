@@ -486,8 +486,57 @@ impl Float {
             }
             (Zero(_), _) => rhs.round_ternary(precision, mode),
             (_, Zero(_)) => self.round_ternary(precision, mode),
-            (Normal { .. }, Normal { .. }) => self.add_normal(rhs, precision, mode),
+            (Normal { exp: ea, .. }, Normal { exp: eb, .. }) => {
+                let (a, b) = if ea >= eb { (self, rhs) } else { (rhs, self) };
+                let gap = ea.abs_diff(*eb);
+                // The smaller operand fits below the larger operand's low
+                // bit and below every rounding boundary, including midpoints
+                // in the finer binade immediately below a power of two.
+                if gap >= b.precision
+                    && gap - b.precision
+                        >= (precision.max(1).saturating_add(2)).saturating_sub(a.precision)
+                {
+                    return a.round_perturbed(b.is_sign_negative(), precision.max(1), mode);
+                }
+                self.add_normal(rhs, precision, mode)
+            }
         }
+    }
+
+    // The perturbation is smaller than one unit on the common grid of
+    // the input significand and rounding breakpoints. Its sign can only
+    // affect a result on a breakpoint (exact value or halfway tie).
+    fn round_perturbed(
+        &self,
+        negative: bool,
+        precision: u64,
+        mode: RoundingMode,
+    ) -> (Float, Ordering) {
+        let Repr::Normal { neg, sig, exp } = &self.repr else {
+            unreachable!()
+        };
+        let discarded = self.precision.saturating_sub(precision);
+        if discarded > 1 && sig.trailing_zeros() < discarded - 1 {
+            return self.round_ternary(precision, mode);
+        }
+
+        // Keep three extra bits. Subtracting one from a power of two can
+        // consume one of them, leaving a guard bit and a sticky bit.
+        let shift = i128::from(precision) + 3 - i128::from(self.precision);
+        let mut m = shifted_magnitude(sig, shift).expect("Float precision too large");
+        if *neg == negative {
+            m.add_assign_u64(1);
+        } else {
+            m.sub_assign_u64_unchecked(1);
+        }
+        Self::round_sig(
+            *neg,
+            Cow::Owned(m),
+            i128::from(*exp) - shift,
+            precision,
+            mode,
+        )
+        .expect("Float exponent out of range")
     }
 
     fn add_normal(&self, rhs: &Float, precision: u64, mode: RoundingMode) -> (Float, Ordering) {

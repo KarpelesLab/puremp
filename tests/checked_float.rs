@@ -163,3 +163,62 @@ fn small_square_roots_on_both_sides_of_midpoints() {
         }
     }
 }
+
+#[test]
+fn separated_addends_match_exact_integer_rounding() {
+    // Include powers of two, half-way cases, carry-out and general mantissas.
+    for a in [1, 3, 5, 7, 9, 25, 31, 63, 65, 129, 131, 241] {
+        for b in [-3, -1, 1, 3] {
+            for gap in [2, 3, 4, 7, 17, 180] {
+                let lhs = Float::from_int_exp(&Int::from(a), gap, 32, Nearest);
+                let rhs = Float::from_int(&Int::from(b), 2, Nearest);
+                let exact = Int::from(a).mul_2k(gap as u64).add(&Int::from(b));
+                let exact_float = Float::from_int(&exact, 192, Nearest);
+                // Exercise inputs with and without trailing precision padding.
+                let narrow = Float::from_int_exp(
+                    &Int::from(a),
+                    gap,
+                    u64::from(Int::from(a).bit_len()),
+                    Nearest,
+                );
+                for p in [1, 2, 3, 6, 19, 64] {
+                    for mode in [
+                        Nearest,
+                        TowardNegative,
+                        TowardPositive,
+                        TowardZero,
+                        AwayFromZero,
+                    ] {
+                        let expected = exact_float.round_ternary(p, mode);
+                        assert_eq!(lhs.add_ternary(&rhs, p, mode), expected);
+                        assert_eq!(rhs.add_ternary(&narrow, p, mode), expected);
+                        assert_eq!(
+                            narrow.neg().add_ternary(&rhs.neg(), p, mode),
+                            exact_float.neg().round_ternary(p, mode)
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn opposite_exponent_limits_keep_the_sticky_bit() {
+    use core::cmp::Ordering;
+    let huge = Float::from_int_exp(&Int::ONE, i64::MAX, 1, Nearest);
+    let tiny = Float::from_int_exp(&Int::ONE, i64::MIN, 1, Nearest);
+    let below = Float::from_int_exp(&Int::ONE, i64::MAX - 1, 1, Nearest);
+    assert_eq!(
+        huge.add_ternary(&tiny, 1, Nearest),
+        (huge.clone(), Ordering::Less)
+    );
+    assert_eq!(
+        tiny.neg().add_ternary(&huge, 1, Nearest),
+        (huge.clone(), Ordering::Greater)
+    );
+    assert_eq!(
+        huge.sub_ternary(&tiny, 1, TowardZero),
+        (below, Ordering::Less)
+    );
+}

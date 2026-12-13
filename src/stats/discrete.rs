@@ -690,6 +690,12 @@ impl Multinomial {
         self.trials
     }
 
+    /// Probability of the zero-based category, rounded to nearest.
+    pub fn probability(&self, index: usize, p: u64) -> Result<Float> {
+        let weight = self.weights.get(index).ok_or(Error::Domain)?;
+        exact_probability(weight, &self.total, false, p, Nearest)
+    }
+
     /// Category probabilities individually rounded to nearest. Their
     /// rounded values can have a sum slightly different from one.
     pub fn probabilities(&self, p: u64) -> Result<Vec<Float>> {

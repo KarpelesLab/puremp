@@ -1,9 +1,13 @@
 //! Immutable probability distributions own copies of their parameters.
 use super::*;
 use crate::stats::{
-    Beta, Binomial, Cauchy, ChiSquared, Exponential, FisherF, Gamma, LogNormal, Logistic,
-    NegativeBinomial, Normal, Poisson, StudentT, Uniform, Weibull,
+    Beta, Binomial, Cauchy, ChiSquared, Exponential, FisherF, Gamma, Geometric, Hypergeometric,
+    LogNormal, Logistic, Multinomial, NegativeBinomial, Normal, Pareto, Poisson, StudentT, Uniform,
+    Weibull,
 };
+
+mod fit;
+pub use fit::*;
 
 /// Immutable distribution with arbitrary-precision parameters.
 pub struct PurempDistribution(Distribution);
@@ -21,6 +25,7 @@ enum Distribution {
     LogNormal(LogNormal),
     Cauchy(Cauchy),
     Logistic(Logistic),
+    Pareto(Pareto),
 }
 
 operation! {
@@ -79,6 +84,7 @@ macro_rules! dispatch {
             Distribution::Weibull(v) => v.$method($($arg),+),
             Distribution::LogNormal(v) => v.$method($($arg),+),
             Distribution::Cauchy(v) => v.$method($($arg),+),
+            Distribution::Pareto(v) => v.$method($($arg),+),
             Distribution::Logistic(v) => v.$method($($arg),+),
             Distribution::Normal(v) => v.$method($($arg),+),
             Distribution::Uniform(v) => v.$method($($arg),+),
@@ -180,6 +186,12 @@ operation! {
         Some(Distribution::Logistic(Logistic::new(location.clone(), scale.clone()).ok()?))
     }
 }
+operation! {
+    /// Type I Pareto distribution with positive minimum and shape.
+    fn puremp_distribution_pareto(minimum:PurempFloat, shape:PurempFloat) -> PurempDistribution {
+        Some(Distribution::Pareto(Pareto::new(minimum.clone(), shape.clone()).ok()?))
+    }
+}
 evaluate!(
     puremp_distribution_logpdf,
     logpdf,
@@ -209,6 +221,8 @@ enum Discrete {
     Binomial(Binomial),
     Poisson(Poisson),
     NegativeBinomial(NegativeBinomial),
+    Geometric(Geometric),
+    Hypergeometric(Hypergeometric),
 }
 
 /// Releases a discrete distribution. Null is ignored.
@@ -240,10 +254,35 @@ operation! {
         Some(Discrete::NegativeBinomial(NegativeBinomial::new(r.clone(),p.clone()).ok()?))
     }
 }
+operation! {
+    /// Failures before the first success with probability p per trial.
+    fn puremp_discrete_geometric(p:PurempFloat) -> PurempDiscrete {
+        Some(Discrete::Geometric(Geometric::new(p.clone()).ok()?))
+    }
+}
+
+/// Successes among draws from a finite population without replacement.
+/// Returns null when either successes or draws exceeds the population.
+#[unsafe(no_mangle)]
+pub extern "C" fn puremp_discrete_hypergeometric(
+    population: u64,
+    successes: u64,
+    draws: u64,
+) -> *mut PurempDiscrete {
+    catch_pointer(|| {
+        let law = Hypergeometric::new(population, successes, draws).ok()?;
+        Some(Box::into_raw(Box::new(PurempDiscrete(
+            Discrete::Hypergeometric(law),
+        ))))
+    })
+}
+
 macro_rules! count_law {
     ($d:ident,$method:ident,$($arg:expr),+) => {
         match $d {
             Discrete::Binomial(law) => law.$method($($arg),+),
+            Discrete::Geometric(law) => law.$method($($arg),+),
+            Discrete::Hypergeometric(law) => law.$method($($arg),+),
             Discrete::Poisson(law) => law.$method($($arg),+),
             Discrete::NegativeBinomial(law) => law.$method($($arg),+),
         }.ok()

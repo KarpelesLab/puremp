@@ -213,6 +213,9 @@ jobs:
           cc -Wall -Wextra -Werror tests/ffi_solvers.c -I include target/release/libpuremp.a \
              -lpthread -ldl -lm -o ffi_solvers
           ./ffi_solvers
+          cc -Wall -Wextra -Werror tests/ffi_stats_fit.c -I include target/release/libpuremp.a \
+             -lpthread -ldl -lm -o ffi_stats_fit
+          ./ffi_stats_fit
 
       - uses: actions/setup-python@v6
         with:

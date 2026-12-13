@@ -573,6 +573,9 @@ PurempDistribution *puremp_distribution_log_normal(const PurempFloat *mu, const 
 PurempDistribution *puremp_distribution_cauchy(const PurempFloat *location, const PurempFloat *scale);
 PurempDistribution *puremp_distribution_logistic(const PurempFloat *location, const PurempFloat *scale);
 
+/* Type I Pareto with positive minimum and shape. */
+PurempDistribution *puremp_distribution_pareto(const PurempFloat *minimum, const PurempFloat *shape);
+
 /* Natural logarithms of densities and tails. Zero gives minus infinity. */
 PurempFloat *puremp_distribution_logpdf(const PurempDistribution *d, const PurempFloat *x, uint64_t precision);
 PurempFloat *puremp_distribution_logpdf_rounded(const PurempDistribution *d, const PurempFloat *x, uint64_t precision, int rounding);
@@ -590,6 +593,10 @@ void puremp_discrete_free(PurempDiscrete *d);
 PurempDiscrete *puremp_discrete_binomial(const PurempFloat *p, uint64_t n);
 PurempDiscrete *puremp_discrete_poisson(const PurempFloat *rate);
 PurempDiscrete *puremp_discrete_negative_binomial(const PurempFloat *r, const PurempFloat *p);
+/* Geometric counts failures before the first success. Hypergeometric
+ * counts successes in draws without replacement. */
+PurempDiscrete *puremp_discrete_geometric(const PurempFloat *p);
+PurempDiscrete *puremp_discrete_hypergeometric(uint64_t population, uint64_t successes, uint64_t draws);
 PurempFloat *puremp_discrete_pmf(const PurempDiscrete *d, uint64_t k, uint64_t precision, int rounding);
 PurempFloat *puremp_discrete_logpmf(const PurempDiscrete *d, uint64_t k, uint64_t precision, int rounding);
 PurempFloat *puremp_discrete_cdf(const PurempDiscrete *d, uint64_t k, uint64_t precision, int rounding);
@@ -598,6 +605,46 @@ PurempFloat *puremp_discrete_logcdf(const PurempDiscrete *d, uint64_t k, uint64_
 PurempFloat *puremp_discrete_logsf(const PurempDiscrete *d, uint64_t k, uint64_t precision, int rounding);
 PurempInt *puremp_discrete_quantile(const PurempDiscrete *d, const PurempFloat *q);
 PurempInt *puremp_discrete_isf(const PurempDiscrete *d, const PurempFloat *q);
+
+/* Maximum likelihood fits borrow len independent observations. A successful
+ * fit owns copies of its parameters. Invalid samples, missing finite optima,
+ * work limits and convergence failures return NULL. Use the usual distribution
+ * or discrete free function for results. Parameter access returns an owned
+ * float by zero-based position in the C constructor (binomial uses p then n).
+ * Integer parameters are represented exactly with 64 bits. */
+PurempFloat *puremp_distribution_parameter(const PurempDistribution *d, size_t index);
+PurempFloat *puremp_discrete_parameter(const PurempDiscrete *d, size_t index);
+PurempDistribution *puremp_distribution_fit_normal(const PurempFloat *const *data, size_t len, uint64_t precision);
+PurempDistribution *puremp_distribution_fit_uniform(const PurempFloat *const *data, size_t len, uint64_t precision);
+PurempDistribution *puremp_distribution_fit_exponential(const PurempFloat *const *data, size_t len, uint64_t precision);
+PurempDistribution *puremp_distribution_fit_student_t(const PurempFloat *const *data, size_t len, uint64_t precision);
+PurempDistribution *puremp_distribution_fit_chi_squared(const PurempFloat *const *data, size_t len, uint64_t precision);
+PurempDistribution *puremp_distribution_fit_fisher_f(const PurempFloat *const *data, size_t len, uint64_t precision);
+PurempDistribution *puremp_distribution_fit_gamma(const PurempFloat *const *data, size_t len, uint64_t precision);
+PurempDistribution *puremp_distribution_fit_beta(const PurempFloat *const *data, size_t len, uint64_t precision);
+PurempDistribution *puremp_distribution_fit_weibull(const PurempFloat *const *data, size_t len, uint64_t precision);
+PurempDistribution *puremp_distribution_fit_log_normal(const PurempFloat *const *data, size_t len, uint64_t precision);
+PurempDistribution *puremp_distribution_fit_cauchy(const PurempFloat *const *data, size_t len, uint64_t precision);
+PurempDistribution *puremp_distribution_fit_logistic(const PurempFloat *const *data, size_t len, uint64_t precision);
+PurempDistribution *puremp_distribution_fit_pareto(const PurempFloat *const *data, size_t len, uint64_t precision);
+PurempDiscrete *puremp_discrete_fit_poisson(const uint64_t *data, size_t len, uint64_t precision);
+PurempDiscrete *puremp_discrete_fit_geometric(const uint64_t *data, size_t len, uint64_t precision);
+PurempDiscrete *puremp_discrete_fit_binomial(const uint64_t *data, size_t len, uint64_t trials, uint64_t precision);
+PurempDiscrete *puremp_discrete_fit_negative_binomial(const uint64_t *data, size_t len, const PurempFloat *shape, uint64_t precision);
+PurempDiscrete *puremp_discrete_fit_hypergeometric(const uint64_t *data, size_t len, uint64_t population, uint64_t draws);
+
+/* Joint category counts. Use new for probabilities summing to one exactly,
+ * from_weights to normalize nonnegative weights, or fit for a single vector
+ * of observed counts. The category index starts at zero. All inputs are
+ * borrowed. Returned probabilities are owned, as are the distributions. */
+typedef struct PurempMultinomial PurempMultinomial;
+void puremp_multinomial_free(PurempMultinomial *d);
+PurempMultinomial *puremp_multinomial_new(uint64_t trials, const PurempFloat *const *probabilities, size_t len);
+PurempMultinomial *puremp_multinomial_from_weights(uint64_t trials, const PurempFloat *const *weights, size_t len);
+PurempMultinomial *puremp_multinomial_fit(const uint64_t *counts, size_t len);
+PurempFloat *puremp_multinomial_probability(const PurempMultinomial *d, size_t index, uint64_t precision);
+PurempFloat *puremp_multinomial_pmf(const PurempMultinomial *d, const uint64_t *counts, size_t len, uint64_t precision, int rounding);
+PurempFloat *puremp_multinomial_logpmf(const PurempMultinomial *d, const uint64_t *counts, size_t len, uint64_t precision, int rounding);
 
 #ifdef __cplusplus
 } /* extern "C" */

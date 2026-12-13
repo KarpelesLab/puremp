@@ -17,7 +17,7 @@ macro_rules! monotone {
 }
 
 impl Interval {
-    fn finite_precision(&self) -> Result<u64> {
+    pub(super) fn finite_precision(&self) -> Result<u64> {
         if !self.lo.is_finite() || !self.hi.is_finite() || self.lo > self.hi {
             return Err(Error::Domain);
         }

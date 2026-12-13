@@ -22,6 +22,7 @@
 mod certified;
 mod elementary;
 mod refine;
+mod special;
 pub use refine::CertifiedZero;
 
 use core::fmt;

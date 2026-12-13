@@ -65,8 +65,8 @@ by `cargo test` as well.
 The separate MPFR job compares both the checked and ordinary Rust methods for
 `exp`, `exp2`, `expm1`, `ln`, `log1p`, `log2`, `sqrt`, `sin`, `cos`, `tan`,
 `sin_cos`, `asin`, `acos`, `atan`, `atan2`, `sinh`, `cosh`, `tanh`, `asinh`, `acosh`,
-`atanh`, `pow`, `erf`, `erfc`, `gamma`, `ln_gamma`, `zeta`, `fma` and `hypot` against MPFR. It also verifies all five
-mathematical constants (`pi`, `ln2`, `e`, `euler_gamma`, `catalan`) in every
+`atanh`, `pow`, `erf`, `erfc`, `gamma`, `ln_gamma`, `zeta`, `fma` and `hypot` against
+MPFR. It also verifies all five mathematical constants (`pi`, `ln2`, `e`, `euler_gamma`, `catalan`) in every
 rounding mode through 32,768 bits. MPFR 4.2 or newer also checks
 `sinpi` and `cospi` around multiples of a half turn. The reference program
 exports the exact input and result as signed binary significands, exponents
@@ -96,7 +96,10 @@ of additional random inputs. All five rounding modes are exercised for each
 applicable function. Replay a scheduled run with its GitHub run ID as the
 seed and 10000 cases. Ordinary Cargo tests skip this external comparison.
 
-The random error and gamma function checks go through 1024 bits. Zeta
+The reference executable streams one result at a time, so larger seeded
+runs do not require loading the entire corpus into memory. Random error
+and gamma function checks go through 1024 bits. Fixed cases include
+4096-bit results, `erfc(2^14)` and `ln_gamma(2^1024)`. Zeta
 uses random samples through 256 bits and fixed inputs through 2048 bits.
 Each run also checks integer powers of negative bases, exact dyadic roots,
 integer zeta values and points within 2⁻²⁰⁰ of 1 and −1. A separate sample

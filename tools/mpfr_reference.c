@@ -191,6 +191,39 @@ static void special_cases(mpfr_ptr x, mpfr_ptr epsilon) {
     }
 }
 
+static void high_precision_special_cases(mpfr_ptr x, mpfr_ptr epsilon) {
+    /* Exercise wide Stirling coefficients, long positive series and the
+     * large-argument continued fraction on either side of the crossover. */
+    static const mpfr_prec_t bits[] = {1024, 2048, 4096};
+    for (size_t i = 0; i < sizeof bits / sizeof bits[0]; ++i) {
+        mpfr_prec_t p = bits[i];
+        mpfr_set_ui_2exp(x, 37, -5, MPFR_RNDN);
+        emit("gamma", mpfr_gamma, x, p);
+        emit("ln_gamma", mpfr_lngamma, x, p);
+        emit("erf", mpfr_erf, x, p);
+        emit("erfc", mpfr_erfc, x, p);
+        mpfr_set_ui_2exp(epsilon, 31, -4, MPFR_RNDN);
+        power(x, epsilon, p);
+        mpfr_neg(x, x, MPFR_RNDN);
+        emit("gamma", mpfr_gamma, x, p);
+        mpfr_set_ui(x, 23, MPFR_RNDN);
+        emit("erfc", mpfr_erfc, x, p);
+        mpfr_set_ui(x, 43, MPFR_RNDN);
+        emit("erfc", mpfr_erfc, x, p);
+    }
+    /* MPFR's default exponent range can still represent these tails. */
+    mpfr_set_ui_2exp(x, 1, 14, MPFR_RNDN);
+    emit("erfc", mpfr_erfc, x, 113);
+    mpfr_set_ui_2exp(x, 1, 1024, MPFR_RNDN);
+    emit("ln_gamma", mpfr_lngamma, x, 113);
+    mpfr_set_ui_2exp(x, 1, -1024, MPFR_RNDN);
+    emit("gamma", mpfr_gamma, x, 113);
+    emit("ln_gamma", mpfr_lngamma, x, 113);
+    emit("erf", mpfr_erf, x, 113);
+    emit("erfc", mpfr_erfc, x, 113);
+    emit("zeta", mpfr_zeta, x, 113);
+}
+
 int main(int argc, char **argv) {
     static const mpfr_prec_t bits[] = {1, 2, 8, 24, 53, 63, 64, 65, 113, 192, 256, 512, 1024};
     unsigned long seed = argc > 1 ? strtoul(argv[1], NULL, 10) : 1729;
@@ -279,6 +312,7 @@ int main(int argc, char **argv) {
     mpfr_clears(b, c, (mpfr_ptr)0);
     mpfr_set_prec(x, 321);
     special_cases(x, epsilon);
+    high_precision_special_cases(x,epsilon);
     for (int k = 2; k <= 64; ++k) {
         mpfr_set_ui(x, k, MPFR_RNDN);
         emit("zeta", mpfr_zeta, x, 113);

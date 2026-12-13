@@ -2,7 +2,8 @@
 #![cfg(feature = "float")]
 
 use puremp::{Float, RoundingMode::*};
-use std::process::Command;
+use std::io::{BufRead, BufReader};
+use std::process::{Command, Stdio};
 
 #[test]
 #[ignore = "requires the MPFR reference program, see docs/differential.md"]
@@ -10,9 +11,14 @@ fn compare_with_mpfr() {
     let exe = std::env::var_os("PUREMP_MPFR_REFERENCE").expect("set PUREMP_MPFR_REFERENCE");
     let seed = std::env::var("MPFR_SEED").unwrap_or_else(|_| "1729".into());
     let count = std::env::var("MPFR_CASES").unwrap_or_else(|_| "64".into());
-    let data = Command::new(exe).args([&seed, &count]).output().unwrap();
-    assert!(data.status.success());
-    let data = String::from_utf8(data.stdout).unwrap();
+    let mut reference = Command::new(exe)
+        .args([&seed, &count])
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    // Read one exact record at a time. The seeded corpus can be hundreds
+    // of megabytes, and the two programs can make progress concurrently.
+    let data = BufReader::new(reference.stdout.take().unwrap());
     let modes = [
         Nearest,
         TowardZero,
@@ -23,6 +29,7 @@ fn compare_with_mpfr() {
     let mut failures = 0;
     let mut checks = 0;
     for line in data.lines() {
+        let line = line.expect("reading an MPFR record");
         let mut fields = line.split_whitespace();
         let op = fields.next().unwrap();
         let mode = modes[fields.next().unwrap().parse::<usize>().unwrap()];
@@ -126,6 +133,7 @@ fn compare_with_mpfr() {
         }
         checks += 1;
     }
+    assert!(reference.wait().unwrap().success());
     eprintln!("{checks} MPFR comparisons, seed {seed}");
     assert!(checks >= 250);
     assert_eq!(failures, 0);

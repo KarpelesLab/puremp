@@ -235,14 +235,52 @@ fn reduce_from(basis: &[Vec<Int>], delta: f64, eta: f64, start: Tier) -> (Vec<Ve
 /// A reduced basis, its transformation (when tracked) and the tier that
 /// produced it.
 struct Reduced {
+    swaps: u64,
     b: Vec<Vec<Int>>,
     /// `u·input = [0; b]` (see [`lll_reduce_fp_transform_with`]).
     u: Option<Vec<Vec<Int>>>,
     tier: Tier,
 }
 
+// Pre-reduction for BKZ. A nontrivial initial map is needed only if
+// dependency elimination has already removed some input rows.
+pub(super) fn pre_reduce(
+    basis: &[Vec<Int>],
+    delta: f64,
+    eta: f64,
+    parallel: bool,
+    u: &mut Option<Vec<Vec<Int>>>,
+    swaps: &mut u64,
+) -> Vec<Vec<Int>> {
+    let reduced = reduce(basis, delta, eta, Tier::Double, u.is_some(), parallel);
+    *swaps = swaps.saturating_add(reduced.swaps);
+    if let Some(t) = reduced.u {
+        let initial = u.as_ref().unwrap();
+        *u = Some(if initial.first().is_some_and(|r| r.len() > basis.len()) {
+            compose(&t, initial).collect()
+        } else {
+            t
+        });
+    }
+    reduced.b
+}
+
+fn compose<'a>(left: &'a [Vec<Int>], right: &'a [Vec<Int>]) -> impl Iterator<Item = Vec<Int>> + 'a {
+    left.iter().map(move |c| {
+        let mut row = vec![Int::ZERO; right[0].len()];
+        for (x, t) in c.iter().zip(right) {
+            if !x.is_zero() {
+                for (e, y) in row.iter_mut().zip(t) {
+                    e.addmul(x, y);
+                }
+            }
+        }
+        row
+    })
+}
+
 /// The `n × n` identity matrix.
-fn identity(n: usize) -> Vec<Vec<Int>> {
+pub(super) fn identity(n: usize) -> Vec<Vec<Int>> {
     (0..n)
         .map(|i| {
             let mut row = vec![Int::ZERO; n];
@@ -307,6 +345,7 @@ fn reduce_independent(
             b: basis.to_vec(),
             u: track.then(|| identity(n)),
             tier: Tier::None,
+            swaps: 0,
         });
     }
     if basis.iter().any(|v| v.iter().all(Int::is_zero)) {
@@ -324,6 +363,7 @@ fn reduce_independent(
         Some(Reduced {
             b: st.b,
             u: st.u,
+            swaps: st.swaps,
             tier,
         })
     };
@@ -361,7 +401,12 @@ fn reduce_independent(
 
     // Last resort: the exact integral LLL from the (same-lattice) partially
     // reduced basis. Its output has |μ| ≤ 1/2 ≤ η and satisfies Lovász with δ.
-    if !super::lll_in_place(&mut st.b, st.u.as_deref_mut(), &f64_to_rational(delta)) {
+    if !super::lll_in_place(
+        &mut st.b,
+        st.u.as_deref_mut(),
+        &f64_to_rational(delta),
+        &mut st.swaps,
+    ) {
         return None;
     }
     done(st, Tier::Exact)
@@ -385,6 +430,8 @@ fn reduce_independent(
 pub(super) fn lll_range_fp(
     b: &mut Vec<Vec<Int>>,
     g: &mut Vec<Vec<Int>>,
+    u: &mut Option<Vec<Vec<Int>>>,
+    swaps: &mut u64,
     start: usize,
     end: usize,
     delta: f64,
@@ -421,7 +468,8 @@ pub(super) fn lll_range_fp(
         known: n,
         parallel,
         max_norm_bits,
-        u: None,
+        u: u.take(),
+        swaps: 0,
         lowest: usize::MAX,
         highest: 0,
     };
@@ -451,6 +499,8 @@ pub(super) fn lll_range_fp(
     let _ = ok; // no tier left: the caller's exact pass takes it from here
     *b = core::mem::take(&mut st.b);
     *g = core::mem::take(&mut st.g);
+    *u = st.u;
+    *swaps = swaps.saturating_add(st.swaps);
     (st.lowest != usize::MAX).then_some((st.lowest, st.highest))
 }
 
@@ -656,6 +706,7 @@ fn mlll(
             b: Vec::new(),
             u: track.then(Vec::new),
             tier: Tier::None,
+            swaps: 0,
         };
     };
     let dim = first.len();
@@ -671,11 +722,13 @@ fn mlll(
             row
         })
         .collect();
+    let mut swaps = 0u64;
     loop {
         // The identity tail keeps the rows independent.
-        rows = reduce_independent(&rows, delta, eta, start, false, parallel)
-            .expect("augmented rows are independent")
-            .b;
+        let reduced = reduce_independent(&rows, delta, eta, start, false, parallel)
+            .expect("augmented rows are independent");
+        swaps = swaps.saturating_add(reduced.swaps);
+        rows = reduced.b;
         let (kernel, image): (Vec<&Vec<Int>>, Vec<&Vec<Int>>) =
             rows.iter().partition(|r| r[..dim].iter().all(Int::is_zero));
         let parts: Vec<Vec<Int>> = image
@@ -692,6 +745,7 @@ fn mlll(
                     b: Vec::new(),
                     u: track.then(Vec::new),
                     tier: Tier::None,
+                    swaps: 0,
                 }
             } else {
                 reduce_independent(&parts, delta, eta, start, track, parallel)
@@ -700,24 +754,14 @@ fn mlll(
             let u = fin.u.map(|u2| {
                 let t_image: Vec<Vec<Int>> = image.iter().map(|r| tail(r)).collect();
                 let mut u: Vec<Vec<Int>> = kernel.iter().map(|r| tail(r)).collect();
-                u.extend(u2.iter().map(|c| {
-                    let mut row = vec![Int::ZERO; m];
-                    for (x, t) in c.iter().zip(&t_image) {
-                        if x.is_zero() {
-                            continue;
-                        }
-                        for (e, y) in row.iter_mut().zip(t) {
-                            e.addmul(x, y);
-                        }
-                    }
-                    row
-                }));
+                u.extend(compose(&u2, &t_image));
                 u
             });
             return Reduced {
                 b: fin.b,
                 u,
                 tier: fin.tier,
+                swaps: swaps.saturating_add(fin.swaps),
             };
         }
         // K too small for the relations: square it and resume.
@@ -1438,6 +1482,7 @@ fn check_integral(gs: Option<(Vec<Int>, Vec<Vec<Int>>)>, delta: f64, eta: f64) -
 // ---------------------------------------------------------------------------
 
 struct State {
+    swaps: u64,
     parallel: bool,
     /// Basis rows.
     b: Vec<Vec<Int>>,
@@ -1469,6 +1514,7 @@ impl State {
             .max()
             .unwrap_or(0);
         State {
+            swaps: 0,
             parallel,
             g,
             b: basis.to_vec(),
@@ -1591,6 +1637,7 @@ impl State {
     /// Moves `b_k` to position `kappa < k` (`k < known`), shifting
     /// `b_kappa..b_{k−1}` up by one, and permutes the known Gram rows to match.
     fn insert(&mut self, kappa: usize, k: usize) {
+        self.swaps = self.swaps.saturating_add((k - kappa) as u64);
         self.lowest = self.lowest.min(kappa);
         self.highest = self.highest.max(k + 1);
         self.b[kappa..=k].rotate_right(1);
@@ -2611,6 +2658,8 @@ mod tests {
                 let moved = lll_range_fp(
                     &mut b,
                     &mut g,
+                    &mut None,
+                    &mut 0,
                     start,
                     end,
                     FP_DEFAULT_DELTA,

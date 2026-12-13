@@ -13,6 +13,11 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
   approximation and exact membership tests, including dependent generators.
 - `vectors_within` and `vectors_within_with` enumerate an inclusive ball
   with optional node and result limits and cooperative cancellation.
+- `bkz_reduce_transform` returns a unimodular change of basis, including
+  relations among dependent rows. `bkz_reduce_with_stats` counts LLL swaps,
+  enumeration nodes, insertions and completed tours. Both support parallel runs.
+- `FloatScratch::fma_into` for single-rounding fused multiply-add and
+  `ArithmeticScratch::rem_into` for reusable integer remainders.
 - `ArithmeticScratch::div_exact_into` for repeated exact divisions.
 - `ArithmeticScratch::isqrt_into` and `isqrt_rem_into` reuse square root buffers.
 - Ordered parallel batches of independent floating-point LLL and BKZ reductions.
@@ -38,6 +43,9 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
 
 ### Fixed
 
+- Large dependent generating sets near full rank use certified LLL to
+  avoid runaway coefficient growth during row elimination.
+- `Nat::low_bits` handles bit counts larger than `usize` on 32-bit targets.
 - Lattice enumeration retries with rational distances and unbounded
   integer coefficients on uncertain floating-point bounds or extreme
   scales. This avoids excessive searches along short axes and removes

@@ -102,7 +102,17 @@ pub(super) fn enumerate(
     mu: &[Vec<Rational>],
     bn: &[Rational],
     target: Option<&[Rational]>,
+    bound: Rational,
+) -> Option<Vec<Int>> {
+    enumerate_counted(mu, bn, target, bound, &mut 0)
+}
+
+pub(super) fn enumerate_counted(
+    mu: &[Vec<Rational>],
+    bn: &[Rational],
+    target: Option<&[Rational]>,
     mut bound: Rational,
+    visits: &mut u64,
 ) -> Option<Vec<Int>> {
     let n = bn.len();
     if n == 0 || !bound.is_positive() {
@@ -120,6 +130,7 @@ pub(super) fn enumerate(
     levels[i].symmetric = target.is_none();
     let mut descend = true;
     loop {
+        *visits = visits.saturating_add(1);
         let a = &axes[i];
         let l = &mut levels[i];
         if descend {

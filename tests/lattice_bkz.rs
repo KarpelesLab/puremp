@@ -500,3 +500,96 @@ fn bench_bkz_sweep() {
         }
     }
 }
+
+#[test]
+fn transforms_reconstruct_all_input_rows() {
+    use puremp::lattice::{bkz_reduce_transform, bkz_reduce_transform_with, bkz_reduce_with_stats};
+    let mut rng = Rng(0x9988);
+    let mut cases = vec![
+        vec![],
+        vec![vec![], vec![]],
+        vec![iv(&[0, 0]), iv(&[0, 0])],
+        vec![
+            iv(&[12, 3]),
+            iv(&[0, 0]),
+            iv(&[20, 5]),
+            iv(&[4, -1]),
+            iv(&[8, -2]),
+        ],
+    ];
+    for n in [5, 12, 24] {
+        let mut b: Vec<Vec<_>> = (0..n)
+            .map(|_| (0..n).map(|_| rng.bits(16)).collect())
+            .collect();
+        cases.push(b.clone());
+        b.push(b[0].iter().zip(&b[1]).map(|(x, y)| x.add(y)).collect());
+        b.insert(3, vec![Int::ZERO; n]);
+        cases.push(b);
+    }
+    let params = BkzParams::new(6).with_max_tours(2);
+    let mut insertions = 0;
+    for b in cases {
+        let m = b.len();
+        let (reduced, u) = bkz_reduce_transform_with(&b, &params);
+        assert_eq!(u.len(), m);
+        assert!(u.iter().all(|r| r.len() == m));
+        let matrix = Matrix::<Int>::new(m, m, u.iter().flatten().cloned().collect());
+        assert!(matrix.determinant().abs().is_one());
+        let (plain, stats) = bkz_reduce_with_stats(&b, &params);
+        insertions += stats.insertions;
+        assert!(stats.tours <= 2);
+        assert_eq!(plain, reduced);
+        assert_eq!(reduced, bkz_reduce_with(&b, &params));
+        for (i, r) in u.iter().enumerate() {
+            let mut v = vec![Int::ZERO; b[0].len()];
+            for (q, x) in r.iter().zip(&b) {
+                for (t, y) in v.iter_mut().zip(x) {
+                    t.addmul(q, y);
+                }
+            }
+            if i < m - reduced.len() {
+                assert!(v.iter().all(Int::is_zero));
+            } else {
+                assert_eq!(v, reduced[i - (m - reduced.len())]);
+            }
+        }
+        if m < 10 {
+            assert_eq!(
+                bkz_reduce_transform(&b, 6),
+                bkz_reduce_transform_with(&b, &BkzParams::new(6))
+            );
+        }
+        #[cfg(feature = "parallel")]
+        puremp::parallel::with_threads(3, || {
+            use puremp::lattice::{
+                bkz_reduce_transform_with_parallel, bkz_reduce_with_stats_parallel,
+            };
+            assert_eq!(
+                bkz_reduce_transform_with_parallel(&b, &params),
+                (reduced, u)
+            );
+            assert_eq!(bkz_reduce_with_stats_parallel(&b, &params), (plain, stats));
+        });
+    }
+    assert!(insertions > 0);
+}
+
+#[test]
+fn bkz_counts_swaps_visits_and_finished_tours() {
+    use puremp::lattice::bkz_reduce_with_stats;
+    let b = [iv(&[4, 0]), iv(&[0, 1])];
+    let (_, stats) = bkz_reduce_with_stats(&b, &BkzParams::new(2));
+    assert_eq!(stats.swaps, 1);
+    assert_eq!(stats.tours, 1);
+    assert_eq!(stats.insertions, 0);
+    assert!(stats.visited_nodes > 0);
+    let (_, stats) = bkz_reduce_with_stats(&b, &BkzParams::new(2).with_max_tours(0));
+    assert_eq!(stats.swaps, 1);
+    assert_eq!((stats.visited_nodes, stats.tours), (0, 0));
+    let b = [
+        vec![Int::ONE, Int::ZERO],
+        vec![Int::ZERO, Int::ONE.mul_2k(1050)],
+    ];
+    let (_, stats) = bkz_reduce_with_stats(&b, &BkzParams::new(2));
+    assert!(stats.visited_nodes > 0); // exact fallback
+}

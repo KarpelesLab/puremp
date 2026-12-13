@@ -46,7 +46,7 @@ use alloc::vec::Vec;
 use core::cmp::Ordering;
 
 use super::gram::{bareiss, dot, gram_lower, gram_refresh, gram_schmidt_columns};
-use super::{int_size_reduce, int_swap, integral_gram_schmidt};
+use super::{int_size_reduce_tracked, int_swap, integral_gram_schmidt};
 use crate::int::Int;
 use crate::rational::Rational;
 
@@ -152,6 +152,93 @@ pub fn bkz_reduce_with_parallel(basis: &[Vec<Int>], params: &BkzParams) -> Vec<V
     bkz_reduce_inner(basis, params, None, true)
 }
 
+/// Work performed by a BKZ reduction, including initial and final LLL.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct BkzStats {
+    /// Adjacent row swaps in LLL. Moving a row by k positions counts as k.
+    /// Block insertions are counted separately.
+    pub swaps: u64,
+    /// Trial coefficients in block enumeration, including rejected branches,
+    /// retries and parallel scheduling work. Counts may vary with scheduling.
+    pub visited_nodes: u64,
+    /// Successful block vector insertions.
+    pub insertions: u64,
+    /// Completed passes over all blocks, including the final unchanged pass.
+    pub tours: usize,
+}
+
+/// Like [`bkz_reduce_with`], returning reduction statistics alongside the basis.
+pub fn bkz_reduce_with_stats(basis: &[Vec<Int>], params: &BkzParams) -> (Vec<Vec<Int>>, BkzStats) {
+    let r = reduce(basis, params, None, false, false);
+    (r.basis, r.stats)
+}
+
+/// Parallel [`bkz_reduce_with_stats`] under the current [thread budget](crate::parallel).
+#[cfg(feature = "parallel")]
+pub fn bkz_reduce_with_stats_parallel(
+    basis: &[Vec<Int>],
+    params: &BkzParams,
+) -> (Vec<Vec<Int>>, BkzStats) {
+    let r = reduce(basis, params, None, true, false);
+    (r.basis, r.stats)
+}
+
+/// Like [`bkz_reduce`], returning the unimodular transformation as well.
+/// See [`bkz_reduce_transform_with`] for the layout on dependent input.
+pub fn bkz_reduce_transform(
+    basis: &[Vec<Int>],
+    block_size: usize,
+) -> (Vec<Vec<Int>>, Vec<Vec<Int>>) {
+    bkz_reduce_transform_with(basis, &BkzParams::new(block_size))
+}
+
+/// Returns `(reduced, U)` with the same reduced rows as [`bkz_reduce_with`].
+/// For m input rows of rank r, U is an m × m unimodular integer matrix.
+/// Its product with the input has m − r leading zero rows followed by
+/// `reduced`. This includes zero and dependent input rows.
+///
+/// ```
+/// use puremp::{Int, lattice::bkz_reduce_transform};
+/// let b = [vec![Int::from(6)], vec![Int::from(4)]];
+/// let (r, u) = bkz_reduce_transform(&b, 2);
+/// assert_eq!(r.len(), 1);
+/// assert_eq!(u[0][0].mul(&b[0][0]).add(&u[0][1].mul(&b[1][0])), Int::ZERO);
+/// ```
+pub fn bkz_reduce_transform_with(
+    basis: &[Vec<Int>],
+    params: &BkzParams,
+) -> (Vec<Vec<Int>>, Vec<Vec<Int>>) {
+    let r = reduce(basis, params, None, false, true);
+    (r.basis, r.transform)
+}
+
+/// Parallel [`bkz_reduce_transform`] with identical reduced rows and transformation.
+#[cfg(feature = "parallel")]
+pub fn bkz_reduce_transform_parallel(
+    basis: &[Vec<Int>],
+    block_size: usize,
+) -> (Vec<Vec<Int>>, Vec<Vec<Int>>) {
+    bkz_reduce_transform_with_parallel(basis, &BkzParams::new(block_size))
+}
+
+/// Parallel [`bkz_reduce_transform_with`] under the current [thread budget](crate::parallel).
+#[cfg(feature = "parallel")]
+pub fn bkz_reduce_transform_with_parallel(
+    basis: &[Vec<Int>],
+    params: &BkzParams,
+) -> (Vec<Vec<Int>>, Vec<Vec<Int>>) {
+    let r = reduce(basis, params, None, true, true);
+    (r.basis, r.transform)
+}
+
+#[derive(Default)]
+struct Reduction {
+    basis: Vec<Vec<Int>>,
+    transform: Vec<Vec<Int>>,
+    stats: BkzStats,
+}
+
 /// The tests can force either inner LLL on small, exactly verifiable inputs.
 fn bkz_reduce_inner(
     basis: &[Vec<Int>],
@@ -159,20 +246,51 @@ fn bkz_reduce_inner(
     fp: Option<bool>,
     parallel: bool,
 ) -> Vec<Vec<Int>> {
+    reduce(basis, params, fp, parallel, false).basis
+}
+
+fn reduce(
+    basis: &[Vec<Int>],
+    params: &BkzParams,
+    fp: Option<bool>,
+    parallel: bool,
+    track: bool,
+) -> Reduction {
     let quarter = Rational::new(Int::ONE, Int::from_i64(4));
     assert!(
         params.delta > quarter && params.delta <= Rational::ONE,
         "bkz_reduce: delta must lie in (1/4, 1]"
     );
-    let rows = independent_basis_impl(basis, parallel);
+    let mut result = Reduction::default();
+    let mut u = track.then(Vec::new);
+    let rows = independent_tracked(
+        basis,
+        parallel,
+        &mut u,
+        &mut result.transform,
+        &mut result.stats.swaps,
+    );
     // The pre-reduction goes by rank alone: whatever the inner LLL ends up
     // doing, building the exact Gram–Schmidt data of an unreduced basis is
     // expensive (see `fp_prereduce`).
     let pre = fp.unwrap_or(rows.len() >= FP_LLL_RANK);
-    let rows = fp_prereduce(rows, pre, parallel);
-    let Some(mut g) = Gso::new_impl(rows, fp, parallel) else {
-        return Vec::new();
+    let rows = if pre && rows.len() >= 2 {
+        super::fplll::pre_reduce(
+            &rows,
+            FP_DELTA,
+            FP_ETA,
+            parallel,
+            &mut u,
+            &mut result.stats.swaps,
+        )
+    } else {
+        rows
     };
+    let Some(mut g) = Gso::new_impl(rows, fp, parallel) else {
+        return result;
+    };
+    g.u = u;
+    g.stats = result.stats;
     let n = g.n();
     let bkz = Delta::new(&params.delta);
     let lll = bkz.capped();
@@ -182,7 +300,16 @@ fn bkz_reduce_inner(
         g.bkz_tours(beta, &bkz, &lll, params.max_tours);
     }
     g.lll(0, n, &lll); // final full size-reduction of the trailing rows
-    g.b
+    result.basis = g.b;
+    result.stats = g.stats;
+    if let Some(u) = g.u {
+        if result.transform.is_empty() {
+            result.transform = u;
+        } else {
+            result.transform.extend(u);
+        }
+    }
+    result
 }
 
 /// Returns a shortest nonzero vector of the lattice generated by the rows of
@@ -341,6 +468,8 @@ impl Delta {
 /// [`Gso::lll`] keeps the active prefix exact. The tail is refreshed on
 /// demand in row order so both inputs of each Bareiss step are current.
 pub(super) struct Gso {
+    u: Option<Vec<Vec<Int>>>,
+    stats: BkzStats,
     pub(super) b: Vec<Vec<Int>>,
     parallel: bool,
     d: Vec<Int>,
@@ -440,6 +569,8 @@ impl Gso {
             n >= FP_LLL_RANK && u64::from(d[n].bit_len()) >= FP_GSO_BITS_PER_ROW * n as u64
         });
         Some(Gso {
+            u: None,
+            stats: BkzStats::default(),
             b,
             parallel,
             d,
@@ -474,6 +605,8 @@ impl Gso {
             && let Some((lo, hi)) = super::fplll::lll_range_fp(
                 &mut self.b,
                 &mut self.gram,
+                &mut self.u,
+                &mut self.stats.swaps,
                 start,
                 end,
                 FP_DELTA,
@@ -506,7 +639,14 @@ impl Gso {
         let (mut lo, mut hi) = (usize::MAX, 0);
         let mut k = start.max(1);
         while k < end {
-            if int_size_reduce(&mut self.b, &mut self.lam, &self.d, k, k - 1) {
+            if int_size_reduce_tracked(
+                &mut self.b,
+                self.u.as_deref_mut(),
+                &mut self.lam,
+                &self.d,
+                k,
+                k - 1,
+            ) {
                 (lo, hi) = (lo.min(k), hi.max(k + 1));
             }
             let lamkk = &self.lam[k][k - 1];
@@ -516,12 +656,23 @@ impl Gso {
             let rhs = delta.num.mul(&self.d[k].mul(&self.d[k]));
             if lhs.cmp(&rhs) != Ordering::Less {
                 for l in (0..k - 1).rev() {
-                    if int_size_reduce(&mut self.b, &mut self.lam, &self.d, k, l) {
+                    if int_size_reduce_tracked(
+                        &mut self.b,
+                        self.u.as_deref_mut(),
+                        &mut self.lam,
+                        &self.d,
+                        k,
+                        l,
+                    ) {
                         (lo, hi) = (lo.min(k), hi.max(k + 1));
                     }
                 }
                 k += 1;
             } else {
+                self.stats.swaps = self.stats.swaps.saturating_add(1);
+                if let Some(u) = &mut self.u {
+                    u.swap(k, k - 1);
+                }
                 int_swap(&mut self.b, &mut self.lam, &mut self.d, k, n, self.parallel);
                 self.defer_columns(n, k - 1, k + 1);
                 (lo, hi) = (lo.min(k - 1), hi.max(k + 1));
@@ -709,6 +860,8 @@ impl Gso {
         if let Some((flo, fhi)) = super::fplll::lll_range_fp(
             &mut self.b,
             &mut self.gram,
+            &mut self.u,
+            &mut self.stats.swaps,
             k,
             end,
             FP_DELTA,
@@ -757,28 +910,32 @@ impl Gso {
             // [new_p; new_j] = [[a/g, c/g], [−t, s]]·[b_p; b_j], determinant 1.
             let (ag, cg) = (a.div_exact(&g), c.div_exact(&g));
             let ti = t.neg();
-            let (bp, bj) = (&self.b[k + p], &self.b[k + j]);
-            let mut np = Vec::with_capacity(bp.len());
-            let mut nj = Vec::with_capacity(bp.len());
-            for (u, w) in bp.iter().zip(bj) {
-                let mut e = ag.mul(u);
-                e.addmul(&cg, w);
-                np.push(e);
-                let mut f = ti.mul(u);
-                f.addmul(&si, w);
-                nj.push(f);
+            for rows in core::iter::once(&mut self.b).chain(self.u.iter_mut()) {
+                let (bp, bj) = (&rows[k + p], &rows[k + j]);
+                let mut np = Vec::with_capacity(bp.len());
+                let mut nj = Vec::with_capacity(bp.len());
+                for (u, w) in bp.iter().zip(bj) {
+                    let mut e = ag.mul(u);
+                    e.addmul(&cg, w);
+                    np.push(e);
+                    let mut f = ti.mul(u);
+                    f.addmul(&si, w);
+                    nj.push(f);
+                }
+                rows[k + p] = np;
+                rows[k + j] = nj;
             }
-            self.b[k + p] = np;
-            self.b[k + j] = nj;
             x[p] = g;
         }
         debug_assert!(x[p].abs().is_one());
-        if x[p].is_negative() {
-            for e in &mut self.b[k + p] {
-                *e = e.neg();
+        for rows in core::iter::once(&mut self.b).chain(self.u.iter_mut()) {
+            if x[p].is_negative() {
+                for e in &mut rows[k + p] {
+                    *e = e.neg();
+                }
             }
+            rows[k..=k + p].rotate_right(1);
         }
-        self.b[k..=k + p].rotate_right(1);
         if !self.gram.is_empty() {
             gram_refresh(&mut self.gram, &self.b, k, h, self.parallel);
         }
@@ -810,10 +967,19 @@ impl Gso {
             for (v, b) in rows[0].iter_mut().zip(&prefix[j]) {
                 v.addmul(coeff, b);
             }
+            if let Some(u) = &mut self.u {
+                let (top, dest) = u.split_at_mut(r);
+                for (v, b) in dest[0].iter_mut().zip(&top[j]) {
+                    v.addmul(coeff, b);
+                }
+            }
             for (a, b) in lam[0][..j].iter_mut().zip(&top[j]) {
                 a.addmul(coeff, b);
             }
             lam[0][j].addmul(coeff, &self.d[j + 1]);
+        }
+        if let Some(u) = &mut self.u {
+            u[k..=r].rotate_right(1);
         }
         for j in (k + 1..=r).rev() {
             int_swap(
@@ -859,12 +1025,14 @@ impl Gso {
                     reduced = h;
                 }
                 if let Some(x) = self.block_svp(k, h, bkz, &mut block) {
+                    self.stats.insertions = self.stats.insertions.saturating_add(1);
                     self.insert_block(k, &x, h, lll);
                     reduced = h;
                     block.valid = false;
                     changed = true;
                 }
             }
+            self.stats.tours += 1;
             if !changed {
                 break;
             }
@@ -873,7 +1041,13 @@ impl Gso {
 
     /// Enumerates the block `[k, h)` for a projected vector shorter than
     /// `δ·‖b*_k‖²`, returning the coefficients of the shortest one found.
-    fn block_svp(&self, k: usize, h: usize, delta: &Delta, block: &mut Block) -> Option<Vec<Int>> {
+    fn block_svp(
+        &mut self,
+        k: usize,
+        h: usize,
+        delta: &Delta,
+        block: &mut Block,
+    ) -> Option<Vec<Int>> {
         if block.update(self, k, h).is_some() {
             let search = Search {
                 mu: &block.mu,
@@ -881,19 +1055,24 @@ impl Gso {
                 target: None,
             };
             let bound = ratio_f64(&delta.num, &delta.den);
-            if let Ok(best) = search.run(bound, &mut block.search, self.parallel, |x| {
+            let found = search.run(bound, &mut block.search, self.parallel, |x| {
                 if x[1..].iter().all(|&c| c == 0) {
                     return None; // A multiple of b_k cannot improve a δ ≤ 1 bound.
                 }
                 let norm = self.projected_numerator(k, x);
                 (norm.mul(&delta.den) < delta.num.mul(&self.d[k + 1])).then_some(norm)
-            }) {
+            });
+            self.stats.visited_nodes = self
+                .stats
+                .visited_nodes
+                .saturating_add(block.search.visited_nodes);
+            if let Ok(best) = found {
                 return best;
             }
         }
         let (mu, bn, _) = self.block_data::<Rational>(k, h, None).unwrap();
         let bound = Rational::new(delta.num.clone(), delta.den.clone());
-        exact::enumerate(&mu, &bn, None, bound)
+        exact::enumerate_counted(&mu, &bn, None, bound, &mut self.stats.visited_nodes)
     }
 
     /// Enumeration data of block `[k, h)`: in-block `μ`, `‖b*_i‖²/‖b*_k‖²`
@@ -994,13 +1173,25 @@ fn fp_prereduce(rows: Vec<Vec<Int>>, fp: bool, _parallel: bool) -> Vec<Vec<Int>>
 }
 
 /// A basis of the lattice generated by `gens` (zero rows dropped): `gens`
-/// itself when its nonzero rows are independent, otherwise an echelon form
-/// computed with unimodular extended-GCD row operations.
+/// itself when its nonzero rows are independent. On dependent inputs use
+/// extended-GCD elimination or a certified generating-set reduction.
 pub(super) fn independent_basis(gens: &[Vec<Int>]) -> Vec<Vec<Int>> {
     independent_basis_impl(gens, false)
 }
 
 fn independent_basis_impl(gens: &[Vec<Int>], parallel: bool) -> Vec<Vec<Int>> {
+    independent_tracked(gens, parallel, &mut None, &mut Vec::new(), &mut 0)
+}
+
+// Carry identity columns through dependency elimination. Split them off
+// before Gram products so the extra coordinates never alter the geometry.
+fn independent_tracked(
+    gens: &[Vec<Int>],
+    parallel: bool,
+    u: &mut Option<Vec<Vec<Int>>>,
+    kernel: &mut Vec<Vec<Int>>,
+    swaps: &mut u64,
+) -> Vec<Vec<Int>> {
     if let Some(first) = gens.first() {
         let dim = first.len();
         assert!(
@@ -1013,6 +1204,15 @@ fn independent_basis_impl(gens: &[Vec<Int>], parallel: bool) -> Vec<Vec<Int>> {
         .filter(|r| r.iter().any(|x| !x.is_zero()))
         .cloned()
         .collect();
+    if let Some(active) = u.as_mut() {
+        for (r, id) in gens.iter().zip(super::fplll::identity(gens.len())) {
+            if r.iter().all(Int::is_zero) {
+                kernel.push(id);
+            } else {
+                active.push(id);
+            }
+        }
+    }
     // Full modular rank proves independence. Reserve the more expensive
     // integral check for inconclusive primes and small inputs. More rows
     // than columns prove dependence without either calculation.
@@ -1024,6 +1224,22 @@ fn independent_basis_impl(gens: &[Vec<Int>], parallel: bool) -> Vec<Vec<Int>> {
         return rows;
     }
     let dim = rows[0].len();
+    // Unreduced Bezout coefficients can grow exponentially through the
+    // later columns of a dense generating set. On larger, nearly square
+    // inputs use the scaled generating-set LLL, whose identity tail also
+    // gives all relations needed for the transform.
+    if rows.len() >= 10 && dim >= 8 && rows.len() <= dim.saturating_mul(2) {
+        let image = super::fplll::pre_reduce(&rows, FP_DELTA, FP_ETA, parallel, u, swaps);
+        if let Some(active) = u.as_mut() {
+            kernel.extend(active.drain(..rows.len() - image.len()));
+        }
+        return image;
+    }
+    if let Some(active) = u.as_mut() {
+        for (r, coeffs) in rows.iter_mut().zip(active.drain(..)) {
+            r.extend(coeffs);
+        }
+    }
     let mut out = Vec::new();
     for col in 0..dim {
         let Some(p) = rows.iter().position(|r| !r[col].is_zero()) else {
@@ -1047,7 +1263,16 @@ fn independent_basis_impl(gens: &[Vec<Int>], parallel: bool) -> Vec<Vec<Int>> {
                 *re = nr;
             }
         }
-        rows.retain(|r| r.iter().any(|x| !x.is_zero()));
+        rows.retain_mut(|r| {
+            let zero = r[..dim].iter().all(Int::is_zero);
+            if zero && u.is_some() {
+                kernel.push(r.split_off(dim));
+            }
+            !zero
+        });
+        if let Some(active) = u.as_mut() {
+            active.push(pivot.split_off(dim));
+        }
         out.push(pivot);
     }
     out
@@ -1565,7 +1790,12 @@ mod tests {
                 .to_i64()
                 .unwrap();
             let want: Vec<Int> = g.combine(1, &x.iter().map(|v| v / gx).collect::<Vec<_>>());
+            let before = Gso::new(g.b.clone()).unwrap();
+            g.u = Some(super::super::fplll::identity(g.n()));
             g.insert(1, &x);
+            for (coeffs, row) in g.u.as_ref().unwrap().iter().zip(&g.b) {
+                assert_eq!(&before.combine(0, coeffs), row);
+            }
             assert_eq!(g.b[1], want);
             assert_eq!(g.d[5], vol);
             let (d, lam) = integral_gram_schmidt(&g.b).unwrap();

@@ -46,6 +46,7 @@ pub use bkz::{
     BkzParams, CvpPlan, babai_nearest_plane, bkz_reduce, bkz_reduce_with, closest_vector,
     lattice_contains, lattice_coordinates, shortest_vector,
 };
+pub use bkz::{BkzStats, bkz_reduce_transform, bkz_reduce_transform_with, bkz_reduce_with_stats};
 pub use bkz::{
     EnumerationLimits, EnumerationResult, EnumerationStatus, vectors_within, vectors_within_with,
 };
@@ -53,6 +54,11 @@ pub use bkz::{
 pub use bkz::{
     bkz_reduce_parallel, bkz_reduce_with_parallel, closest_vector_parallel,
     shortest_vector_parallel,
+};
+#[cfg(feature = "parallel")]
+pub use bkz::{
+    bkz_reduce_transform_parallel, bkz_reduce_transform_with_parallel,
+    bkz_reduce_with_stats_parallel,
 };
 mod fplll;
 mod gram;
@@ -104,7 +110,7 @@ pub fn lll_reduce_delta(basis: &[Vec<Int>], delta: &Rational) -> Vec<Vec<Int>> {
     );
 
     let mut b: Vec<Vec<Int>> = basis.to_vec();
-    if !lll_in_place(&mut b, None, delta) {
+    if !lll_in_place(&mut b, None, delta, &mut 0) {
         return basis.to_vec(); // linearly dependent input
     }
     b
@@ -114,7 +120,12 @@ pub fn lll_reduce_delta(basis: &[Vec<Int>], delta: &Rational) -> Vec<Vec<Int>> {
 /// rows of equal dimension), applying every row operation to `u` as well when
 /// given (so starting from the identity it accumulates the transformation).
 /// Returns `false`, leaving everything untouched, on linearly dependent input.
-fn lll_in_place(b: &mut [Vec<Int>], mut u: Option<&mut [Vec<Int>]>, delta: &Rational) -> bool {
+fn lll_in_place(
+    b: &mut [Vec<Int>],
+    mut u: Option<&mut [Vec<Int>]>,
+    delta: &Rational,
+    swaps: &mut u64,
+) -> bool {
     let n = b.len();
     // Integral Gram–Schmidt: `d[0..=n]` (`d[0] = 1`) and `λ[i][j]` for `j < i`.
     let Some((mut d, mut lam)) = integral_gram_schmidt(b) else {
@@ -144,6 +155,7 @@ fn lll_in_place(b: &mut [Vec<Int>], mut u: Option<&mut [Vec<Int>]>, delta: &Rati
             if let Some(u) = u.as_deref_mut() {
                 u.swap(k, k - 1);
             }
+            *swaps = swaps.saturating_add(1);
             int_swap(b, &mut lam, &mut d, k, n, false);
             k = if k > 1 { k - 1 } else { 1 };
         }
@@ -183,17 +195,7 @@ fn integral_gram_schmidt(b: &[Vec<Int>]) -> Option<(Vec<Int>, Vec<Vec<Int>>)> {
 /// `2·|λ[k][l]| > d[l+1]` — subtract `round(μ_{k,l})·b_l` from `b_k`, updating
 /// `b` and the affected `λ[k][·]` entries integrally. `d` is unchanged.
 /// Returns whether `b_k` changed.
-fn int_size_reduce(
-    b: &mut [Vec<Int>],
-    lam: &mut [Vec<Int>],
-    d: &[Int],
-    k: usize,
-    l: usize,
-) -> bool {
-    int_size_reduce_tracked(b, None, lam, d, k, l)
-}
-
-/// [`int_size_reduce`], applying the same row operation to `u` when given.
+/// Also apply the row operation to the transformation when given.
 fn int_size_reduce_tracked(
     b: &mut [Vec<Int>],
     u: Option<&mut [Vec<Int>]>,

@@ -1,5 +1,5 @@
-#![cfg(all(feature = "float", feature = "algebraic"))]
 //! P2: Float→Int rounding, Rational::round (half-even), Algebraic exactness/to_f64.
+#![cfg(all(feature = "float", feature = "algebraic"))]
 
 use core::str::FromStr;
 use puremp::{Algebraic, Float, Int, Rational, RoundingMode};

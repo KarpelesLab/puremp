@@ -1,7 +1,7 @@
-#![cfg(all(feature = "lattice", feature = "matrix"))]
-#![allow(clippy::needless_range_loop)] // explicit indices track parallel vectors/matrices
 //! BKZ / SVP / CVP: check outputs against an independent Gram–Schmidt, a
 //! unimodularity test, brute force, and LLL on classic hard instances.
+#![cfg(all(feature = "lattice", feature = "matrix"))]
+#![allow(clippy::needless_range_loop)] // explicit indices track parallel vectors/matrices
 
 use puremp::lattice::{
     BkzParams, bkz_reduce, bkz_reduce_with, closest_vector, lll_reduce_delta, shortest_vector,

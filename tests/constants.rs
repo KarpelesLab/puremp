@@ -1,5 +1,5 @@
-#![cfg(feature = "float")]
 //! Euler–Mascheroni γ and Catalan's constant against known digits.
+#![cfg(feature = "float")]
 use puremp::{Float, RoundingMode};
 const M: RoundingMode = RoundingMode::Nearest;
 

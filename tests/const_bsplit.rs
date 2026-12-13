@@ -1,7 +1,7 @@
-#![cfg(feature = "float")]
 //! Differential tests: the binary-split Catalan (Pilehrood series) and
 //! Euler–Mascheroni (refined Brent–McMillan) constants against the original
 //! term-by-term implementations, for many precisions and every rounding mode.
+#![cfg(feature = "float")]
 use puremp::{Float, RoundingMode};
 
 const MODES: [RoundingMode; 5] = [

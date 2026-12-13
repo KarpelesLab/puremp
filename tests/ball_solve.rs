@@ -1,4 +1,3 @@
-#![cfg(feature = "ball")]
 //! Rigorous root solving and monotone transcendentals on [`Ball`].
 //!
 //! Every check here is *rigorous*: the ball returned by a solver, or produced by
@@ -6,6 +5,7 @@
 //! transcendental values are bracketed by directed-rounded references
 //! (`f(x, DOWN) ≤ true ≤ f(x, UP)`) and all comparisons are done on exact
 //! rationals so no floating-point slop can hide a violation.
+#![cfg(feature = "ball")]
 
 use puremp::{Ball, Float, Int, Rational, RoundingMode, bisect_root};
 

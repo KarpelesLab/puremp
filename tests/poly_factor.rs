@@ -1,5 +1,5 @@
-#![cfg(all(feature = "poly", feature = "rational"))]
 //! Polynomial factorization over ℚ: reconstruction and known factorizations.
+#![cfg(all(feature = "poly", feature = "rational"))]
 
 use puremp::{Int, Poly, Rational};
 

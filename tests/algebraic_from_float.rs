@@ -1,6 +1,6 @@
-#![cfg(all(feature = "algebraic", feature = "lattice"))]
 //! `Algebraic::from_float`: recover exact algebraic numbers from Float
 //! approximations via LLL minimal-polynomial recovery + root isolation.
+#![cfg(all(feature = "algebraic", feature = "lattice"))]
 
 use puremp::{Algebraic, Float, Int, Rational, RoundingMode};
 

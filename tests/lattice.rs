@@ -1,7 +1,7 @@
-#![cfg(all(feature = "lattice", feature = "matrix"))]
-#![allow(clippy::needless_range_loop)] // explicit indices track parallel vectors/matrices
 //! LLL reduction: verify the output is genuinely reduced and spans the same
 //! lattice, using an independent Gram–Schmidt and a unimodularity check.
+#![cfg(all(feature = "lattice", feature = "matrix"))]
+#![allow(clippy::needless_range_loop)] // explicit indices track parallel vectors/matrices
 
 use puremp::lattice::{lll_reduce, lll_reduce_delta};
 use puremp::{Int, Matrix, Rational};

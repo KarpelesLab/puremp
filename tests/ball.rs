@@ -1,6 +1,6 @@
-#![cfg(feature = "ball")]
 //! Ball (mid-rad) arithmetic — soundness (the ball must always enclose the true
 //! value, checked against exact rational computation) plus ergonomics.
+#![cfg(feature = "ball")]
 
 use puremp::{Ball, Float, Int, Rational, RoundingMode};
 

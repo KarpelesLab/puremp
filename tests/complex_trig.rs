@@ -1,7 +1,7 @@
-#![cfg(all(feature = "complex", feature = "float"))]
 //! Complex<Float> trigonometric / hyperbolic transcendentals and their inverses,
 //! checked against Pythagorean identities, defining formulas, real-axis values,
 //! and principal-branch round-trips (tolerance ~1e-12).
+#![cfg(all(feature = "complex", feature = "float"))]
 
 use puremp::{Complex, Float, RoundingMode};
 

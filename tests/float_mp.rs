@@ -1,6 +1,6 @@
-#![cfg(feature = "float")]
 //! Multi-prime exp fast path: must match the series path (bit-for-bit) across
 //! the precision band where it engages, over many arguments.
+#![cfg(feature = "float")]
 
 use core::str::FromStr;
 use puremp::{Float, RoundingMode};

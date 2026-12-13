@@ -1,8 +1,8 @@
-#![cfg(all(feature = "lattice", feature = "matrix"))]
 //! Lattice sieving: check that every vector the sieve returns is an exact
 //! lattice vector, that its norm matches exact enumeration where enumeration
 //! is still feasible, and that sieve-driven BKZ keeps the lattice and beats
 //! LLL.
+#![cfg(all(feature = "lattice", feature = "matrix"))]
 
 use puremp::lattice::{
     SieveParams, bkz_reduce, certified_shortest_vector, lll_reduce_delta, shortest_vector,

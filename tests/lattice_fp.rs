@@ -1,9 +1,9 @@
-#![cfg(all(feature = "lattice", feature = "matrix"))]
-#![allow(clippy::needless_range_loop)] // explicit indices track parallel arrays
 //! Floating-point LLL (`lll_reduce_fp`): verify with an independent exact
 //! checker that the output spans the same lattice and is genuinely
 //! `(δ', η')`-reduced for exact rational constants slightly looser than the
 //! requested floating-point ones.
+#![cfg(all(feature = "lattice", feature = "matrix"))]
+#![allow(clippy::needless_range_loop)] // explicit indices track parallel arrays
 
 use puremp::lattice::{
     lll_reduce_delta, lll_reduce_fp, lll_reduce_fp_transform, lll_reduce_fp_transform_with,

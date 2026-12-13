@@ -1,9 +1,9 @@
-#![cfg(feature = "lattice")]
-#![cfg(feature = "float")]
 //! PSLQ integer-relation detection: recover known relations and verify each
 //! returned vector `a` genuinely satisfies `|Σ aᵢ·xᵢ|` tiny, that rationally
 //! independent inputs yield `None`, and that PSLQ agrees with the LLL-based
 //! [`find_integer_relation`] where both find a relation.
+#![cfg(feature = "lattice")]
+#![cfg(feature = "float")]
 
 use puremp::lattice::{find_integer_relation, pslq};
 use puremp::{Float, Int, RoundingMode};

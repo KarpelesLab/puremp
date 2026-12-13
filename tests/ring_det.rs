@@ -1,7 +1,7 @@
-#![cfg(all(feature = "matrix", feature = "int"))]
 //! Division-free determinant & characteristic polynomial (Samuelson–Berkowitz)
 //! over commutative rings — including non-field rings where Bareiss/Gaussian
 //! cannot be used.
+#![cfg(all(feature = "matrix", feature = "int"))]
 
 use puremp::{Int, Matrix, RingMatrix};
 

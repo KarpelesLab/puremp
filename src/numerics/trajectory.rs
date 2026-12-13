@@ -334,6 +334,8 @@ impl OdeTrajectory {
     /// At a shared node the preceding step determines multiplicity.
     ///
     /// Requires `roots`. Each cubic receives the given bisection budget.
+    /// A Bernstein coefficient sign test rules out many empty steps
+    /// without bisection. Other steps use exact polynomial isolation.
     /// A component fixed at the requested level for an entire step, a
     /// zero-length trajectory, an invalid index or zero bits gives
     /// [`crate::Error::Domain`]. Stored exponents outside ±2²⁰ give
@@ -356,18 +358,56 @@ impl OdeTrajectory {
         if component >= self.nodes[0].y.len() || self.nodes.len() < 2 || bits == 0 {
             return Err(Error::Domain);
         }
+        if bits >= 1 << 30 {
+            return Err(Error::ResourceLimit);
+        }
         let level = rat(level)?;
+        let node = |n: &Node| -> crate::Result<_> {
+            Ok((
+                rat(&n.t)?,
+                &rat(&n.y[component])? - &level,
+                rat(&n.dy[component])?,
+            ))
+        };
+        let three = R::from(3);
         let mut out = Vec::new();
-        for (k, pair) in self.nodes.windows(2).enumerate() {
-            let (a, b) = (&pair[0], &pair[1]);
-            let start = rat(&a.t)?;
-            let span = &rat(&b.t)? - &start;
-            let x = &rat(&a.y[component])? - &level;
-            let y = &rat(&b.y[component])? - &level;
-            let left = &rat(&a.dy[component])? * &span;
-            let right = &rat(&b.dy[component])? * &span;
+        let mut current = node(&self.nodes[0])?;
+        for (k, next) in self.nodes[1..].iter().enumerate() {
+            let (start, x, dx) = current;
+            current = node(next)?;
+            let (end, y, dy) = &current;
+            let span = end - &start;
+            let left = &dx * &span;
+            let right = dy * &span;
+            // In the Bernstein basis the cubic has coefficients
+            // x, x + left/3, y - right/3, y. All basis functions are
+            // positive inside the step. Like signs exclude interior
+            // roots and endpoint zero runs give their multiplicities.
+            let signs = [
+                x.signum(),
+                x.mul(&three).add(&left).signum(),
+                y.mul(&three).sub(&right).signum(),
+                y.signum(),
+            ];
+            if !signs.contains(&1) || !signs.contains(&-1) {
+                let first = signs.iter().position(|&s| s != 0).ok_or(Error::Domain)?;
+                let last = signs.iter().rev().position(|&s| s != 0).unwrap();
+                for (time, multiplicity) in [(&start, if k == 0 { first } else { 0 }), (end, last)]
+                {
+                    if multiplicity != 0 {
+                        out.push(CertifiedRoot {
+                            lower: time.clone(),
+                            upper: time.clone(),
+                            midpoint: time.clone(),
+                            error: R::ZERO,
+                            multiplicity,
+                        });
+                    }
+                }
+                continue;
+            }
             // Coefficients in normalized time s=(t-start)/span.
-            let delta = &y - &x;
+            let delta = y - &x;
             let cubic = (&left + &right) - (&delta + &delta);
             let quadratic = &(&delta - &left) - &cubic;
             let poly = Poly::new(alloc::vec![x, left, quadratic, cubic]);

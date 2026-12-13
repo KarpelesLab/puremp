@@ -121,3 +121,49 @@ fn endpoint_multiplicity_survives_backward_integration() {
     assert_eq!(roots[0].midpoint, Rational::ONE);
     assert_eq!(roots[0].multiplicity, 2);
 }
+
+#[test]
+#[cfg(feature = "roots")]
+fn outside_roots_need_no_bisection_on_a_sign_definite_step() {
+    // The real roots of y = t² − 2 both lie outside [0, 1].
+    let path = ode_dopri5_dense(
+        |t, _| vec![t + t],
+        &f(0.),
+        &f(1.),
+        &[f(-2.)],
+        112,
+        &f(1e-18),
+        7,
+    )
+    .unwrap();
+    assert!(path.component_roots(0, &f(0.), 80, 0).unwrap().is_empty());
+    assert_eq!(
+        path.component_roots(0, &f(0.), 1 << 30, 0),
+        Err(puremp::Error::ResourceLimit)
+    );
+    let roots = path.component_roots(0, &f(-2.), 80, 0).unwrap();
+    assert_eq!(roots.len(), 1);
+    assert_eq!(roots[0].multiplicity, 2);
+    assert_eq!(roots[0].midpoint, puremp::Rational::ZERO);
+}
+
+#[test]
+#[cfg(feature = "roots")]
+fn three_hits_in_one_cubic() {
+    let path = ode_dopri5_dense(
+        |t, _| vec![f(3.) * t * (t - f(1.)) + f(0.6875)],
+        &f(0.),
+        &f(1.),
+        &[f(-0.09375)],
+        112,
+        &f(1e-18),
+        7,
+    )
+    .unwrap();
+    let roots = path.component_roots(0, &f(0.), 80, 512).unwrap();
+    assert_eq!(roots.len(), 3);
+    for (r, t) in roots.iter().zip([0.25, 0.5, 0.75]) {
+        assert_eq!(r.multiplicity, 1);
+        assert!((Float::from_rational(&r.midpoint, 112, Nearest) - f(t)).abs() < f(1e-23));
+    }
+}

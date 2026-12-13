@@ -30,6 +30,16 @@ fn check_samples(xs: &[Float], p: u64) -> Result<u64> {
     Ok(w)
 }
 
+mod profile;
+
+fn fit_work(xs: &[Float], p: u64) -> Result<u64> {
+    let w = 2 * check_samples(xs, p)? + 64;
+    if w > 1 << 24 {
+        return Err(Error::ResourceLimit);
+    }
+    Ok(w)
+}
+
 fn average(xs: &[Float], w: u64) -> Result<Float> {
     Float::checked_sum(xs, w, Nearest)?.checked_div(&num(xs.len(), w), w, Nearest)
 }

@@ -120,6 +120,13 @@ use crate::int::Int;
 use crate::rational::Rational;
 use crate::simd_kernels as k;
 
+#[cfg(feature = "parallel")]
+use crate::parallel::scope;
+// The sieve also supports explicit threads with just std.
+#[cfg(all(feature = "std", not(feature = "parallel")))]
+#[path = "../parallel/scope.rs"]
+mod scope;
+
 // ---------------------------------------------------------------------------
 // Parameters
 // ---------------------------------------------------------------------------
@@ -175,15 +182,10 @@ pub struct SieveParams {
     pub start_dim: usize,
     /// Seed of the internal sampler (the sieve is deterministic given it).
     pub seed: u64,
-    /// Worker threads the kernel may use (default `1`).
-    ///
-    /// Only the two kernel loops that dominate a large sieve are threaded —
-    /// the bucket search of a reduction pass and the coordinate refresh — and
-    /// only once the database is large enough for it to pay (`THREAD_MIN_DB`
-    /// vectors); everything else stays sequential, which is why the speedup
-    /// is well short of linear (measured 2.2x at rank 80 with 8 workers).
-    /// Requires the `std` feature: without it the field is ignored and the
-    /// kernel is single-threaded.
+    /// Maximum threads, including the caller, for large bucket searches,
+    /// coordinate refreshes and sketch updates. Defaults to one. With
+    /// `parallel` this is also capped by the current scoped thread budget.
+    /// Without `std` execution is always serial.
     ///
     /// See [`SieveParams::with_threads`] for what this does to determinism.
     pub threads: usize,
@@ -279,10 +281,9 @@ impl SieveParams {
         self
     }
 
-    /// Sets the number of worker threads (at least `1`; `1` disables
-    /// threading). The default is `1`, not the available parallelism: a
-    /// library should not take over the machine, and a single thread is what
-    /// makes the kernel's own arithmetic reproducible bit for bit.
+    /// Set the maximum thread count including the caller. Zero and one
+    /// select serial execution. With `parallel`, `parallel::with_threads`
+    /// can lower this limit and nested workers run serially.
     ///
     /// **Determinism.** The result depends on the seed only, never on the
     /// thread count or on scheduling: a pass searches the database read-only
@@ -685,6 +686,29 @@ const REFRESH_AFTER: u8 = 20;
 /// it a pass is shorter than the thread spawns would cost.
 #[cfg(feature = "std")]
 const THREAD_MIN_DB: usize = 8192;
+
+#[cfg(feature = "std")]
+fn sieve_threads(requested: usize, rows: usize) -> usize {
+    if requested <= 1 || rows < THREAD_MIN_DB {
+        return 1;
+    }
+    #[cfg(feature = "parallel")]
+    let requested = requested.min(crate::parallel::threads());
+    requested.min(rows)
+}
+
+// Move disjoint mutable slices to workers. The lock is taken once per
+// worker and released before processing its chunk.
+#[cfg(feature = "std")]
+fn run_chunks<I: ExactSizeIterator + Send>(chunks: I, f: impl Fn(I::Item) + Sync) {
+    let count = chunks.len();
+    let pending = std::sync::Mutex::new(chunks);
+    scope::run(count, |_| {
+        let chunk = pending.lock().unwrap().next().unwrap();
+        f(chunk);
+    });
+}
+
 /// SimHash: 64-bit words per sketch, taps per bit, and the `popcount`
 /// acceptance threshold (a pair is tried when the Hamming distance of the two
 /// sketches is at most `XPC` or at least `bits − XPC`; the reduction
@@ -1004,7 +1028,7 @@ impl<'a> Sieve<'a> {
     fn refresh(&mut self) {
         self.aged.fill(0);
         #[cfg(feature = "std")]
-        let threads = self.params.threads;
+        let threads = sieve_threads(self.params.threads, self.len());
         let Sieve {
             mu,
             rn,
@@ -1017,16 +1041,13 @@ impl<'a> Sieve<'a> {
         } = self;
         let (st, lo) = (*stride, *lo);
         #[cfg(feature = "std")]
-        if threads > 1 && nrm.len() >= THREAD_MIN_DB {
-            let chunk = nrm.len().div_ceil(threads).max(1);
-            std::thread::scope(|sc| {
-                let xc = x.chunks(chunk * st);
-                let yc = y.chunks_mut(chunk * st);
-                let nc = nrm.chunks_mut(chunk);
-                for ((xs, ys), ns) in xc.zip(yc).zip(nc) {
-                    let (mu, rn) = (&*mu, &*rn);
-                    sc.spawn(move || refresh_chunk(xs, ys, ns, mu, rn, lo, st));
-                }
+        if threads > 1 {
+            let chunk = nrm.len().div_ceil(threads);
+            let xc = x.chunks(chunk * st);
+            let yc = y.chunks_mut(chunk * st);
+            let nc = nrm.chunks_mut(chunk);
+            run_chunks(xc.zip(yc).zip(nc), |((xs, ys), ns)| {
+                refresh_chunk(xs, ys, ns, mu, rn, lo, st);
             });
             return;
         }
@@ -1198,14 +1219,7 @@ impl<'a> Sieve<'a> {
         }
         // Search read-only, then apply: the pass is the same whether one
         // thread or eight ran the search (see `SieveParams::with_threads`).
-        #[cfg(feature = "std")]
-        let props = if self.params.threads > 1 && m >= THREAD_MIN_DB {
-            self.propose_threaded(&order, &centers, alpha2)
-        } else {
-            self.propose_serial(&order, &centers, alpha2)
-        };
-        #[cfg(not(feature = "std"))]
-        let props = self.propose_serial(&order, &centers, alpha2);
+        let props = self.propose(&order, &centers, alpha2);
         // No sketch updates: the next pass sketches the whole database again.
         self.apply(&props, false)
     }
@@ -1345,39 +1359,23 @@ impl<'a> Sieve<'a> {
         }
     }
 
-    /// Searches the database for reductions in parallel over the bucket
-    /// rounds, returning them in round order (so independently of how the
-    /// rounds were split between the workers).
-    #[cfg(feature = "std")]
-    fn propose_threaded(&self, order: &[u32], centers: &[u32], alpha2: f64) -> Vec<(u32, u32)> {
-        let groups = centers.len() / BUCKET_CENTERS;
-        let threads = self.params.threads.min(groups).max(1);
-        let chunk = groups.div_ceil(threads).max(1) * BUCKET_CENTERS;
-        let mut parts: Vec<Vec<(u32, u32)>> = Vec::new();
-        std::thread::scope(|sc| {
-            let handles: Vec<_> = centers
-                .chunks(chunk)
-                .map(|ch| {
-                    sc.spawn(move || {
-                        let mut out = Vec::new();
-                        let mut gs: Vec<Vec<u32>> = vec![Vec::new(); BUCKET_CENTERS];
-                        let mut cmat = vec![0.0f64; BUCKET_CENTERS * self.dim()];
-                        for cs in ch.chunks(BUCKET_CENTERS) {
-                            self.bucket_group(order, cs, alpha2, &mut cmat, &mut gs);
-                            for g in &gs {
-                                self.propose_group(g, &mut out);
-                            }
-                        }
-                        out
-                    })
+    /// Split only between complete bucket groups. Keep proposals in
+    /// group order so applying them gives the same result for every split.
+    fn propose(&self, order: &[u32], centers: &[u32], alpha2: f64) -> Vec<(u32, u32)> {
+        #[cfg(feature = "std")]
+        {
+            let groups = centers.len().div_ceil(BUCKET_CENTERS);
+            let threads = sieve_threads(self.params.threads, self.len()).min(groups);
+            if threads > 1 {
+                let chunk = groups.div_ceil(threads) * BUCKET_CENTERS;
+                return scope::run(centers.len().div_ceil(chunk), |i| {
+                    let end = ((i + 1) * chunk).min(centers.len());
+                    self.propose_serial(order, &centers[i * chunk..end], alpha2)
                 })
-                .collect();
-            parts = handles
-                .into_iter()
-                .map(|h| h.join().expect("sieve worker panicked"))
-                .collect();
-        });
-        parts.concat()
+                .concat();
+            }
+        }
+        self.propose_serial(order, centers, alpha2)
     }
 
     /// Applies the reductions [`Sieve::propose_group`] found, in order,
@@ -1509,7 +1507,7 @@ impl<'a> Sieve<'a> {
             return;
         }
         #[cfg(feature = "std")]
-        let threads = self.params.threads;
+        let threads = sieve_threads(self.params.threads, self.len());
         let Sieve {
             stride,
             lo,
@@ -1520,16 +1518,11 @@ impl<'a> Sieve<'a> {
         } = self;
         let (st, lo) = (*stride, *lo);
         #[cfg(feature = "std")]
-        if threads > 1 && y.len() / st >= THREAD_MIN_DB {
-            let chunk = (y.len() / st).div_ceil(threads).max(1);
-            std::thread::scope(|sc| {
-                let yc = y.chunks(chunk * st);
-                let sc2 = sk.chunks_mut(chunk * SK_WORDS);
-                for (ys, ss) in yc.zip(sc2) {
-                    let taps = &*taps;
-                    sc.spawn(move || sketch_chunk(ys, ss, taps, lo, st));
-                }
-            });
+        if threads > 1 {
+            let chunk = (y.len() / st).div_ceil(threads);
+            let yc = y.chunks(chunk * st);
+            let sc = sk.chunks_mut(chunk * SK_WORDS);
+            run_chunks(yc.zip(sc), |(ys, ss)| sketch_chunk(ys, ss, taps, lo, st));
             return;
         }
         sketch_chunk(y, sk, taps, lo, st);
@@ -1861,6 +1854,52 @@ mod tests {
             &Delta::new(&Rational::new(Int::from_i64(99), Int::from_i64(100))),
         );
         g
+    }
+
+    #[cfg(feature = "parallel")]
+    #[test]
+    fn worker_budget_counts_caller_and_caps_nested_sieves() {
+        use crate::parallel::{threads, with_threads};
+        let caller = std::thread::current().id();
+        with_threads(3, || {
+            let n = sieve_threads(8, THREAD_MIN_DB);
+            assert_eq!(n, threads());
+            assert_eq!(sieve_threads(8, THREAD_MIN_DB - 1), 1);
+            assert_eq!(sieve_threads(0, THREAD_MIN_DB), 1);
+            let ids = scope::run(n, |_| {
+                assert_eq!(sieve_threads(8, THREAD_MIN_DB), 1);
+                std::thread::current().id()
+            });
+            assert_eq!(ids.len(), n);
+            assert_eq!(ids[0], caller);
+        });
+    }
+
+    #[cfg(feature = "std")]
+    #[test]
+    fn threaded_sieve_preserves_coordinates_sketches_and_proposal_order() {
+        let g = lll99(&rng_basis(&mut Rng::new(7), 12, 30));
+        let compute = |threads| {
+            let params = SieveParams::new(12).with_threads(threads);
+            let mut s = Sieve::new(&g, 0, 12, &params, 42);
+            for _ in 0..12 {
+                s.extend_left();
+            }
+            for i in 0..THREAD_MIN_DB + 3 {
+                s.sample(i);
+            }
+            s.refresh();
+            s.build_taps();
+            let mut order: Vec<u32> = (0..256).collect();
+            order.sort_unstable_by(|&i, &j| s.nrm[i as usize].total_cmp(&s.nrm[j as usize]));
+            let props = s.propose(&order, &order[..5 * BUCKET_CENTERS], 0.1);
+            assert!(!props.is_empty());
+            (s.y, s.nrm, s.sk, props)
+        };
+        let expected = compute(1);
+        assert_eq!(compute(3), expected);
+        #[cfg(feature = "parallel")]
+        assert_eq!(crate::parallel::with_threads(1, || compute(3)), expected);
     }
 
     #[test]

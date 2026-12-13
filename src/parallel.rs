@@ -16,6 +16,8 @@ use core::cell::Cell;
 use core::ops::Range;
 use std::thread;
 
+pub(crate) mod scope;
+
 std::thread_local! {
     static LIMIT: Cell<Option<usize>> = const { Cell::new(None) };
 }
@@ -68,29 +70,8 @@ pub(crate) fn chunks<T: Send>(
         return Vec::new();
     }
     let count = workers(len, min_per_worker);
-    if count == 1 {
-        return alloc::vec![scoped(1, || f(0..len))];
-    }
     let start = |i: usize| (len / count) * i + i.min(len % count);
-    let run = |i| scoped(1, || f(start(i)..start(i + 1)));
-    thread::scope(|scope| {
-        let mut handles = Vec::with_capacity(count - 1);
-        for i in 1..count {
-            let run = &run;
-            handles.push(thread::Builder::new().spawn_scoped(scope, move || run(i)));
-        }
-        let mut output = Vec::with_capacity(count);
-        output.push(run(0));
-        for (i, handle) in handles.into_iter().enumerate() {
-            output.push(match handle {
-                Ok(handle) => handle
-                    .join()
-                    .unwrap_or_else(|e| std::panic::resume_unwind(e)),
-                Err(_) => run(i + 1),
-            });
-        }
-        output
-    })
+    scope::run(count, |i| f(start(i)..start(i + 1)))
 }
 
 /// Evaluate `f(i)` for indices `0..len`, preserving index order. Each

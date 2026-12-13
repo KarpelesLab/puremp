@@ -42,6 +42,7 @@ use crate::matrix::{Matrix, RingMatrix};
 use crate::poly::Poly;
 use crate::rational::Rational;
 use crate::ring::{Field, Ring};
+mod compositum;
 mod embedding;
 pub use embedding::NumberFieldEmbedding;
 

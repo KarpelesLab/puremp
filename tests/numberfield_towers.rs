@@ -72,3 +72,43 @@ fn checks_field_compatibility_and_trivial_towers() {
     assert_eq!(scalars.relative_degree(), 4);
     assert_eq!(scalars.relative_trace(&l.one()).unwrap().trace(), 4.into());
 }
+
+#[test]
+fn exact_composita_distinguish_shared_subfields() {
+    let k = radical(2);
+    let l = radical(3);
+    let pairs = k.composita(&l, 1).unwrap();
+    assert_eq!(pairs.len(), 1);
+    let (a, b) = &pairs[0];
+    assert_eq!(a.target().degree(), 6);
+    assert_eq!(a.generator_image().pow(2), b.generator_image().pow(3));
+    assert_eq!(
+        a.generator_image().add(b.generator_image()),
+        b.target().generator()
+    );
+
+    // α+β is not primitive for two copies of the same quadratic.
+    assert_eq!(
+        k.composita(&k, 1).unwrap_err(),
+        puremp::Error::NoConvergence
+    );
+    let pairs = k.composita(&k, 2).unwrap();
+    assert_eq!(pairs.len(), 2);
+    assert!(pairs.iter().all(|(a, b)| a.target().degree() == 2
+        && a.generator_image().pow(2) == b.generator_image().pow(2)));
+    assert!(
+        pairs
+            .iter()
+            .any(|(a, b)| a.generator_image() == b.generator_image())
+    );
+    assert!(
+        pairs
+            .iter()
+            .any(|(a, b)| a.generator_image().neg() == *b.generator_image())
+    );
+
+    let q = NumberField::new(Poly::new(vec![Rational::ZERO, Rational::ONE])).unwrap();
+    let pair = q.composita(&k, 1).unwrap().pop().unwrap();
+    assert!(pair.0.generator_image().is_zero());
+    assert_eq!(pair.1.target().degree(), 2);
+}

@@ -235,7 +235,10 @@ fn evaluate(x: &Float, op: Function, p: u64, mode: RoundingMode, limit: u64) -> 
                 return perturb(&d, d.is_sign_negative(), p, mode);
             }
         }
-        return refine(p, limit, |w| {
+        // AGM evaluates an integral of size O(w) before subtracting the
+        // normalization term. Cover that scale on the first attempt.
+        let scale_bits = if p >= 1536 { u64::from(p.ilog2()) } else { 0 };
+        return refine((p + scale_bits).min(limit), limit, |w| {
             let (mid, radius) = logarithm(x, w)?;
             agree(mid, radius, -i128::from(w), p, mode)
         });
@@ -490,7 +493,7 @@ fn logarithm(x: &Float, w: u64) -> Result<(Int, Int)> {
         i128::from(w + 1) - i128::from(x.precision()),
     )?;
     if w >= 1536 {
-        return Ok(log_agm(m, top(x), w));
+        return log_agm(m, top(x), w);
     }
     let (mut power, _) = m
         .checked_sub(&unit)
@@ -524,7 +527,7 @@ fn logarithm(x: &Float, w: u64) -> Result<(Int, Int)> {
 // at most b²∫_{√b}^∞ t^-3 dt = b/2, using (1+z)^(-1/2) ≥ 1−z/2.
 // The resulting 2 asinh(1/√b) exceeds ln(4/b) by 2 ln((1+√(1+b))/2)
 // in [0,b/2]. Thus |I−ln(4/b)| ≤ b/2, less than one unit.
-fn log_agm(m: Nat, e: i128, w: u64) -> (Int, Int) {
+fn log_agm(m: Nat, e: i128, w: u64) -> Result<(Int, Int)> {
     use RoundingMode::TowardNegative as down;
     let mut a = Float::from_int(&Int::ONE, w, down);
     let mut b = a.div(&Float::from_int(&Int::from(m), w + 1, down), w, down);
@@ -532,35 +535,39 @@ fn log_agm(m: Nat, e: i128, w: u64) -> (Int, Int) {
     // Both means are monotone and homogeneous. With u=2^(1−w),
     // each computed component therefore lies between (1−u)^(2n+1)
     // times its ideal value and that value (≤2 roundings per step).
-    // Convergence only affects tightness, never validity.
-    while n < 2 * u64::from(w.ilog2()) + 8 {
+    let mean = loop {
         let next = a.add(&b, w, down).scale_pow2(-1);
         b = a.mul(&b, w, down).sqrt(w, down);
         a = next;
         n += 1;
         let diff = a.sub(&b, w, down);
-        if diff.is_zero() || top(&diff) < top(&a) - i128::from(w) + 5 {
-            break;
+        if diff.is_zero() || top(&diff) < top(&a) - i128::from(w.div_ceil(2)) - 1 {
+            // |a−b| ≤ 2^(-w/2)·a, including rounding of the difference.
+            // For A=(a+b)/2, G=√(ab), A−G=(a−b)²/(4(A+G)) ≤ 2^-w A.
+            // One arithmetic mean gives full precision without another
+            // product and square root. Write D for its rounded-down value.
+            break a.add(&b, w, down).scale_pow2(-1);
         }
-    }
-    let pi = constant(true, w);
-    let quotient = |num: Int, d: &Float| {
-        num.mul_2k(d.exponent().unwrap().unsigned_abs())
-            .div_trunc(&Int::from(d.significand().unwrap().clone()))
+        if n >= 2 * u64::from(w.ilog2()) + 8 {
+            return Err(Error::ResourceLimit);
+        }
     };
-    let err = constant_error(true, w);
-    let lo = quotient(pi.sub_u64(err), &a);
-    let hi = quotient(pi.add_u64(err), &b).add_u64(1);
-    // Bernoulli: (1−u)^(2n+1) ≥ 1−(2n+1)u, so the lower
-    // bound need only be reduced by ceil((2n+1)u·lo).
-    let correction = lo.mul_u64(4 * n + 2).div_2k_trunc(w).add_u64(1);
+    // The ideal AGM lies between (1−2^-w)D and D/(1−u)^(2n+2).
+    // For P approximating π/2, |P−π/2| ≤ 20·2^-w and P ≥ 1.
+    // Thus I relative to P/D is at least 1−(4n+4+20)·2^-w
+    // by Bernoulli, and at most 1+42·2^-w by the geometric bound.
+    // Use one integer division and charge its truncation to the radius.
+    let q = constant(true, w)
+        .mul_2k(mean.exponent().unwrap().unsigned_abs())
+        .div_trunc(&Int::from(mean.significand().unwrap().clone()));
     let factor = Int::from_i128(e - i128::from(w) - 2);
-    let radius = hi
-        .sub(&lo)
-        .add(&correction)
+    let radius = q
+        .add_u64(1)
+        .mul_u64(4 * n + 42)
+        .div_2k_trunc(w)
         .add(&factor.abs().mul_u64(2))
-        .add_u64(2);
-    (lo.add(&factor.mul(&constant(false, w))), radius)
+        .add_u64(4); // division, radius truncation, integral and input errors
+    Ok((q.add(&factor.mul(&constant(false, w))), radius))
 }
 
 fn agree(mid: Int, radius: Int, exp: i128, p: u64, mode: RoundingMode) -> Result<Option<Float>> {

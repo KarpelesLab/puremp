@@ -46,6 +46,54 @@ static void cases(mpfr_srcptr x, mpfr_prec_t p) {
     emit("tan", mpfr_tan, x, p);
 }
 
+/* Deterministic samples for functions whose precision checks remain
+ * heuristic. Keep their corpus separate from the randomized elementary
+ * functions so a failing seed is reproducible. */
+static void adaptive_cases(mpfr_ptr x, mpfr_ptr epsilon) {
+    static const mpfr_prec_t bits[] = {1, 2, 8, 24, 53, 64, 113};
+    for (int i = 0; i < 70; ++i) {
+        int k = (i * 83 + 11) % 2048 - 1024;
+        if (k % 256 == 0) continue;
+        mpfr_prec_t p = bits[i % (sizeof bits / sizeof bits[0])];
+        mpfr_set_si_2exp(x, k, -8, MPFR_RNDN);
+        emit("atan", mpfr_atan, x, p);
+        emit("sinh", mpfr_sinh, x, p);
+        emit("cosh", mpfr_cosh, x, p);
+        emit("tanh", mpfr_tanh, x, p);
+        emit("asinh", mpfr_asinh, x, p);
+        emit("erf", mpfr_erf, x, p);
+        emit("erfc", mpfr_erfc, x, p);
+        if (abs(k) < 256) {
+            emit("asin", mpfr_asin, x, p);
+            emit("acos", mpfr_acos, x, p);
+            emit("atanh", mpfr_atanh, x, p);
+        }
+        if (k > 256) emit("acosh", mpfr_acosh, x, p);
+        emit("gamma", mpfr_gamma, x, p);
+        emit("digamma", mpfr_digamma, x, p);
+        if (k > 0) {
+            emit("ln_gamma", mpfr_lngamma, x, p);
+            emit("zeta", mpfr_zeta, x, p);
+        }
+    }
+    for (int sign = -1; sign <= 1; sign += 2) {
+        mpfr_set_si_2exp(epsilon, sign, -200, MPFR_RNDN);
+        mpfr_add_ui(x, epsilon, 1, MPFR_RNDN);
+        if (sign == 1) {
+            emit("acosh", mpfr_acosh, x, 53);
+        } else {
+            emit("asin", mpfr_asin, x, 53);
+            emit("acos", mpfr_acos, x, 53);
+            emit("atanh", mpfr_atanh, x, 53);
+        }
+        emit("zeta", mpfr_zeta, x, 53);
+        emit("ln_gamma", mpfr_lngamma, x, 53);
+        mpfr_sub_ui(x, epsilon, 1, MPFR_RNDN);
+        emit("gamma", mpfr_gamma, x, 53);
+        emit("digamma", mpfr_digamma, x, 53);
+    }
+}
+
 int main(int argc, char **argv) {
     static const mpfr_prec_t bits[] = {1, 2, 8, 24, 53, 63, 64, 65, 113, 192, 256, 512, 1024};
     unsigned long seed = argc > 1 ? strtoul(argv[1], NULL, 10) : 1729;
@@ -76,6 +124,11 @@ int main(int argc, char **argv) {
         mpfr_urandomb(x, rng);
         mpfr_add_ui(x, x, 3, MPFR_RNDN);
         cases(x, large[i]);
+        mpfr_set_d(x, 0.7123, MPFR_RNDN);
+        emit("ln", mpfr_log, x, large[i]);
+        mpfr_set_ui_2exp(epsilon, 1, -250, MPFR_RNDN);
+        mpfr_ui_sub(x, 1, epsilon, MPFR_RNDN);
+        emit("ln", mpfr_log, x, large[i]);
     }
     for (unsigned long i = 0; i < n; ++i) {
         mpfr_urandomb(x, rng);
@@ -83,6 +136,7 @@ int main(int argc, char **argv) {
         if (i % 3 == 0) mpfr_neg(x, x, MPFR_RNDN);
         cases(x, bits[i % (sizeof bits / sizeof bits[0])]);
     }
+    adaptive_cases(x, epsilon);
     mpfr_clears(x, epsilon, (mpfr_ptr)0);
     gmp_randclear(rng);
     mpfr_free_cache();

@@ -6,7 +6,7 @@ use std::process::Command;
 
 #[test]
 #[ignore = "requires the MPFR reference program, see docs/differential.md"]
-fn correctly_rounded_elementary_functions() {
+fn compare_with_mpfr() {
     let exe = std::env::var_os("PUREMP_MPFR_REFERENCE").expect("set PUREMP_MPFR_REFERENCE");
     let seed = std::env::var("MPFR_SEED").unwrap_or_else(|_| "1729".into());
     let count = std::env::var("MPFR_CASES").unwrap_or_else(|_| "64".into());
@@ -30,32 +30,41 @@ fn correctly_rounded_elementary_functions() {
         let expected = fields.next().unwrap();
         let (_, precision) = expected.rsplit_once('@').unwrap();
         let p: u64 = precision.parse().unwrap();
-        let result = match op {
-            "exp" => x.checked_exp(p, mode),
-            "ln" => x.checked_ln(p, mode),
-            "sqrt" => x.checked_sqrt(p, mode),
-            "sin" => x.checked_sin(p, mode),
-            "cos" => x.checked_cos(p, mode),
-            "tan" => x.checked_tan(p, mode),
+        type Unary = fn(&Float, u64, puremp::RoundingMode) -> Float;
+        type Checked = fn(&Float, u64, puremp::RoundingMode) -> puremp::Result<Float>;
+        let (ordinary, checked): (Unary, Option<Checked>) = match op {
+            "exp" => (Float::exp, Some(Float::checked_exp)),
+            "ln" => (Float::ln, Some(Float::checked_ln)),
+            "sqrt" => (Float::sqrt, Some(Float::checked_sqrt)),
+            "sin" => (Float::sin, Some(Float::checked_sin)),
+            "cos" => (Float::cos, Some(Float::checked_cos)),
+            "tan" => (Float::tan, Some(Float::checked_tan)),
+            "atan" => (Float::atan, None),
+            "asin" => (Float::asin, None),
+            "acos" => (Float::acos, None),
+            "sinh" => (Float::sinh, None),
+            "cosh" => (Float::cosh, None),
+            "tanh" => (Float::tanh, None),
+            "asinh" => (Float::asinh, None),
+            "acosh" => (Float::acosh, None),
+            "atanh" => (Float::atanh, None),
+            "erf" => (Float::erf, None),
+            "erfc" => (Float::erfc, None),
+            "gamma" => (Float::gamma, None),
+            "ln_gamma" => (Float::ln_gamma, None),
+            "digamma" => (Float::digamma, None),
+            "zeta" => (Float::zeta, None),
             _ => panic!("unexpected operation {op}"),
         };
-        let got = result.map(|value| value.to_exact_string());
-        if got.as_deref() != Ok(expected) {
+        let got = ordinary(&x, p, mode).to_exact_string();
+        let matches_checked = checked
+            .is_none_or(|f| f(&x, p, mode).map(|v| v.to_exact_string()).as_deref() == Ok(expected));
+        if got != expected || !matches_checked {
             if failures < 10 {
-                eprintln!("MPFR {line}, puremp {got:?}");
+                eprintln!("MPFR {line}, puremp {got}, checked match {matches_checked}");
             }
             failures += 1;
         }
-        let ordinary = match op {
-            "exp" => x.exp(p, mode),
-            "ln" => x.ln(p, mode),
-            "sqrt" => x.sqrt(p, mode),
-            "sin" => x.sin(p, mode),
-            "cos" => x.cos(p, mode),
-            "tan" => x.tan(p, mode),
-            _ => unreachable!(),
-        };
-        assert_eq!(ordinary.to_exact_string(), expected, "MPFR {line}");
         checks += 1;
     }
     eprintln!("{checks} MPFR comparisons, seed {seed}");

@@ -85,3 +85,9 @@ bits and six larger samples through 32768 bits. `MPFR_CASES` controls the number
 of additional random inputs. All five rounding modes are exercised for each
 applicable function. Replay a scheduled run with its GitHub run ID as the
 seed and 10000 cases. Ordinary Cargo tests skip this external comparison.
+
+The same run also checks a fixed sample of inverse trigonometric and
+hyperbolic functions, the error functions, gamma, log gamma, digamma and
+zeta. Inputs include dyadics within 2⁻²⁰⁰ of 1 and −1. These comparisons
+guard against regressions in the adaptive algorithms. They give no general
+rounding guarantee for those functions.

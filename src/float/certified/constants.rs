@@ -94,15 +94,38 @@ fn ln2_bounds(w: u64) -> Result<(Int, Int)> {
 fn e_bounds(w: u64) -> Result<(Int, Int)> {
     // Sum 1/k! by exact binary splitting. After k!, the omitted tail
     // is below 2/(k+1)!, hence below 2^-w once k! exceeds 2^w.
-    let mut k = 2;
-    // The last half of k factors are each ≥ k/2.
-    while (k / 2) * u64::from((k / 2u64).ilog2()) <= w {
-        k += k / 2;
+    // ln(k!) > k(ln k−1) by integration. Since e < 2^1.5, choose
+    // the least k with k·(floor(log₂ k)−1.5) > w.
+    let (mut lo, mut k) = (3u64, 2 * w + 4);
+    while k - lo > 1 {
+        let mid = (k + lo) / 2;
+        if mid * (2 * u64::from(mid.ilog2()) - 3) > 2 * w {
+            k = mid;
+        } else {
+            lo = mid;
+        }
     }
-    let (_, q, t) =
-        crate::float::split_pqt(1, k + 1, &|_| Nat::one(), &Nat::from_u64, &|_| Nat::one());
+    let (q, t) = split_factorial(1, k + 1);
     let m = t.shl(w).div_rem(&q).unwrap().0;
     Ok((Int::from(m).add(&Int::ONE.mul_2k(w)), Int::from(2)))
+}
+
+// Return Q=∏_{a≤j<b} j and T=Σ_{a≤k<b} ∏_{k<j<b} j.
+// T ≤ 2Q by comparison with the factorial series, so a leaf
+// with at most 126 product bits fits in two machine words.
+fn split_factorial(a: u64, b: u64) -> (Nat, Nat) {
+    if (b - a) * u64::from(b.ilog2() + 1) <= 126 {
+        let (mut q, mut t) = (1u128, 0u128);
+        for k in a..b {
+            q *= u128::from(k);
+            t = t * u128::from(k) + 1;
+        }
+        return (Nat::from_u128(q), Nat::from_u128(t));
+    }
+    let m = (a + b) / 2;
+    let (q1, t1) = split_factorial(a, m);
+    let (q2, t2) = split_factorial(m, b);
+    (q1.mul(&q2), t1.mul(&q2).add(&t2))
 }
 
 fn catalan_bounds(w: u64) -> Result<(Int, Int)> {
@@ -120,17 +143,29 @@ fn catalan_bounds(w: u64) -> Result<(Int, Int)> {
 // The Bessel series give A/B−ln N = γ + K₀(2N)/I₀(2N).
 // Use cosh(t)≥1+t²/2 in K₀'s integral to get K₀ ≤ e^(-2N)√(π/(4N)).
 // Integrating e^(2N cos t)/π just over [0,1/√N] gives
-// I₀ ≥ e^(2N−1)/(π√N). Their ratio is below 8 e^(-4N) < 8·2^(-5N).
+// I₀ ≥ e^(2N−1)/(π√N). Their ratio is below 8 e^(-4N).
 //
-// Both partial sums are exact. Beyond 2N each term t_k shrinks
-// by ≥4. For m=5N+8 the error in A/B from truncation is bounded by
-// Σ_{k>m} k·4^(2N−k) < (m+1)·4^(2N−m) < 2^(-5N), since H_k ≤ k
-// and the partial denominator includes t_{2N}.
+// Bound t_{4N}/t_N by integrating ln(t/N) from N to 4N,
+// obtaining exp(−2N(4ln 4−3)) < exp(−5N). Beyond 4N the
+// ratio is ≤1/16. After m=4N+4 the error in A/B is below
+// Σ_{k>m} k·16^(4N−k)·exp(−5N) < exp(−4N), since H_k ≤ k
+// and the denominator includes t_N.
 pub(super) fn euler_bounds(w: u64) -> Result<(Int, Int)> {
-    let n = (w + 4).div_ceil(5);
-    let (.., d, t, _, v) = split_bm(1, 5 * n + 9, &Nat::from_u64(n).square());
+    let n = ((w + 4) * 710).div_ceil(4096); // ln 2 < 710/1024
+    let m = 4 * n + 4;
+    let (_, d, t, _, v) = split_bm(1, m + 1, &Nat::from_u64(n).square());
     let denominator = d.mul(&d.square().add(&t));
-    let ratio = Int::from(v.shl(w).div_rem(&denominator).unwrap().0);
+    // A/B ≤ H_m ≤ 1+log₂(m). Truncating both numerator and
+    // denominator by the same power of two leaves denominator ≥
+    // 2^(w−1), costing at most 2(1+H_m) units in the quotient.
+    let chop = denominator.bit_len().saturating_sub(w);
+    let ratio = Int::from(
+        v.shr(chop)
+            .shl(w)
+            .div_rem(&denominator.shr(chop))
+            .unwrap()
+            .0,
+    );
     let (ln, radius) = logarithm(&iflt(n as i64, 32), w)?;
-    Ok((ratio.sub(&ln), radius.add_u64(2)))
+    Ok((ratio.sub(&ln), radius.add_u64(8 + 2 * u64::from(m.ilog2()))))
 }

@@ -121,7 +121,24 @@ fn evaluate_error(
     if t >= 32 {
         return Err(Error::Overflow);
     }
-    refine(p, limit, |w| {
+    // Reserve a first estimate of the bits lost in 1−erf(x).
+    // A loose first enclosure still triggers the usual refinement.
+    let extra = if complement && !neg && (0..16).contains(&t) {
+        let a = x
+            .mul(x, 32, RoundingMode::TowardPositive)
+            .ceil()
+            .unwrap()
+            .to_u64()
+            .unwrap();
+        if 4 * a <= p + 24 {
+            (a * 3).div_ceil(2) + t as u64 + 2
+        } else {
+            0
+        }
+    } else {
+        0
+    };
+    refine((p + extra).min(limit), limit, |w| {
         if w < 4 {
             return Ok(None);
         }
@@ -174,7 +191,9 @@ fn evaluate_error(
                 .0;
             (l, h, e - t - i128::from(w))
         } else {
-            let (u, v) = kummer(&a, &b, w);
+            let Some((u, v)) = kummer(&a, &radius, w) else {
+                return Ok(None);
+            };
             let l = el.into_magnitude().mul(&u).mul(&m).div_rem(&sh).unwrap().0;
             let h = eh
                 .into_magnitude()
@@ -207,22 +226,28 @@ fn evaluate_error(
 }
 
 // erf(x) = (2x/√π) exp(−x²) Σ (2x²)^k/(2k+1)!!
-// Each recurrence rounds outwards. When the lower term vanishes and
-// the next ratio is ≤ 1/2 the omitted tail is at most the current term.
-fn kummer(a: &Nat, b: &Nat, w: u64) -> (Nat, Nat) {
-    let mut tl = Nat::one().shl(w);
-    let mut th = tl.clone();
-    let (mut lo, mut hi) = (tl.clone(), tl.clone());
+// At each step rounding down the term loses <1 unit. The sum of
+// that loss and its propagated losses in all later terms is bounded
+// by one unit times the exact series F(a), because the ratios decrease.
+// At the first zero (step k), this accounts for the whole remaining
+// tail. Thus the relative shortfall is ≤k/S with S=2^w. Moreover
+// F(a)=∫₀¹ exp(a(1−t²))dt, so F(a+δ)/F(a) ≤ exp(δ). For
+// r=δS ≤ S/2 and k≤S/2, exp(δ)/(1−k/S) ≤ 1+4(r+k)/S.
+fn kummer(a: &Nat, radius: &Int, w: u64) -> Option<(Nat, Nat)> {
+    let mut term = Nat::one().shl(w);
+    let mut sum = term.clone();
     for k in 1u64.. {
-        tl = tl.mul(a).shr(w - 1).divmod_small(2 * k + 1).0;
-        th = th.mul(b).shr(w - 1).divmod_small(2 * k + 1).0;
-        th.add_assign_u64(1);
-        lo.add_assign_limbs(tl.as_limbs());
-        hi.add_assign_limbs(th.as_limbs());
-        if tl.is_zero() && *b <= Nat::from_u64(2 * k + 3).shl(w - 2) {
-            hi.add_assign_limbs(th.as_limbs());
-            return (lo, hi);
+        term = term.mul(a).shr(w - 1).divmod_small(2 * k + 1).0;
+        if term.is_zero() {
+            if w < 64 && k > 1u64 << (w - 1) {
+                return None;
+            }
+            let mut delta = sum.mul(&radius.add_u64(k).magnitude_ref()).shr(w - 2);
+            delta.add_assign_u64(1);
+            let hi = sum.add(&delta);
+            return Some((sum, hi));
         }
+        sum.add_assign_limbs(term.as_limbs());
     }
     unreachable!()
 }
@@ -235,12 +260,8 @@ fn kummer(a: &Nat, b: &Nat, w: u64) -> (Nat, Nat) {
 // erfc(x) = exp(−x²) u_1 / (x√π). The chosen depth affects speed
 // only. A loose enclosure forces the outer loop to refine.
 fn fraction(a: &Nat, b: &Nat, w: u64) -> (Nat, Nat) {
-    let gap = a.bit_len().saturating_sub(w + u64::from(w.ilog2()) + 1);
-    let n = if gap >= 2 {
-        w.div_ceil(gap - 1) + 2
-    } else {
-        2 * w + 8
-    };
+    let gap = a.bit_len().saturating_sub(w + u64::from(w.ilog2())).max(1);
+    let n = w.div_ceil(gap) + 4;
     let mut l = Nat::zero();
     let mut h = Nat::one().shl(w);
     let (a, b) = (a.shl(1), b.shl(1));

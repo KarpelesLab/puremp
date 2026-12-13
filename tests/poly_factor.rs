@@ -12,6 +12,18 @@ fn rp(coeffs: &[i64]) -> Poly<Rational> {
     )
 }
 
+#[test]
+fn factors_even_when_the_first_primes_all_merge_two_roots() {
+    // x and x + 97! coincide modulo every prime through 97.
+    let x = rp(&[0, 1]);
+    let y = Poly::new(vec![Rational::from(Int::factorial(97)), Rational::ONE]);
+    let f = x.mul(&y);
+    let factors = f.factor();
+    assert_eq!(factors.len(), 2);
+    assert!(factors.contains(&(x, 1)));
+    assert!(factors.contains(&(y, 1)));
+}
+
 fn reconstruct(factors: &[(Poly<Rational>, usize)]) -> Poly<Rational> {
     let mut prod = Poly::constant(Rational::ONE);
     for (f, m) in factors {

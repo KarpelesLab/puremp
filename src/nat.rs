@@ -1082,55 +1082,13 @@ const BZ_THRESHOLD: usize = crate::performance::Thresholds::DEFAULT.burnikel_zie
 /// the addmul_2 basecase (larger Knuth blocks now beat recursion overhead).
 const BZ_BASE: usize = 96;
 
-/// Extracts block `i` (limbs `[i·n, (i+1)·n)`) of `x` as a [`Nat`].
-fn bz_block(x: &Nat, i: usize, n: usize) -> Nat {
-    let lo = i * n;
-    let l = x.limbs.len();
-    if lo >= l {
-        Nat::zero()
-    } else {
-        Nat::from_limbs(&x.limbs[lo..(lo + n).min(l)])
-    }
-}
-
-/// Burnikel–Ziegler top level: normalize the divisor, then process the dividend
-/// in `n`-limb blocks from the top, dividing each `≤ 2n`-limb window. Requires
-/// `a > b` and `b.limbs.len() >= 2`.
+/// Burnikel–Ziegler division. The normalized dividend doubles as the
+/// remainder buffer. Process overlapping windows from high to low, writing
+/// quotient blocks directly to their final positions.
 fn bz_div_rem(a: &Nat, b: &Nat) -> (Nat, Nat) {
-    let n = b.limbs.len();
-    // Use a block size that stays even through every recursive split so the
-    // recursion never bails to quadratic Knuth early. Padding the divisor to `n2`
-    // limbs by an extra left shift is value-preserving: shifting both operands
-    // left by the same amount leaves the quotient unchanged and only scales the
-    // remainder, which the final `shr` undoes.
-    // Smallest block n2 ≥ n that halves evenly k times down to the base case
-    // (n2 = ⌈n/2^k⌉·2^k with ⌈n/2^k⌉ < BZ_BASE): pads by < 2^k limbs rather
-    // than up to 2× for a next-power-of-two block.
-    let mut k = 0;
-    while n.div_ceil(1 << k) >= BZ_BASE {
-        k += 1;
-    }
-    let n2 = n.div_ceil(1 << k) << k;
-    let s = b.limbs[n - 1].leading_zeros() as u64;
-    let shift = s + (n2 - n) as u64 * LIMB_BITS as u64;
-    let bn = b.shl(shift); // exactly n2 limbs, top bit set
-    let an = a.shl(shift);
-    let nbits = n2 as u64 * LIMB_BITS as u64;
-    let t = an.limbs.len().div_ceil(n2).max(2);
-
-    let mut r = Nat::zero();
-    let mut parts: Vec<Nat> = Vec::with_capacity(t);
-    for i in (0..t).rev() {
-        let cur = r.shl(nbits).add(&bz_block(&an, i, n2));
-        let (qi, ri) = bz_div_2n_1n(&cur, &bn, n2);
-        parts.push(qi);
-        r = ri;
-    }
-    let mut q = Nat::zero();
-    for (j, part) in parts.into_iter().enumerate() {
-        q = q.add(&part.shl((t - 1 - j) as u64 * nbits));
-    }
-    (q, r.shr(shift))
+    let (mut q, mut r) = (Nat::zero(), Nat::zero());
+    ArithmeticScratch::new().bz_into(&mut q, &mut r, a, b);
+    (q, r)
 }
 
 // --- Newton-reciprocal division (Brent & Zimmermann, MCA §3.4–3.5) ---------
@@ -1417,67 +1375,66 @@ fn newton_div_rem(a: &Nat, b: &Nat) -> (Nat, Nat) {
     PreInv::new(b).div_rem(a)
 }
 
-/// Divide a `≤ 2n`-limb value by the `n`-limb normalized divisor `b`
-/// (`quotient < 2^(64n)`).
-fn bz_div_2n_1n(a: &Nat, b: &Nat, n: usize) -> (Nat, Nat) {
-    if a.cmp_ref(b) == Ordering::Less {
-        return (Nat::zero(), a.clone());
-    }
-    if n < BZ_BASE || n % 2 == 1 {
-        if a.cmp_ref(b) == Ordering::Equal {
-            return (Nat::one(), Nat::zero());
-        }
-        if b.limbs.len() == 1 {
-            let (q, rr) = a.divmod_small(b.limbs[0]);
-            return (q, Nat::from_u64(rr));
-        }
-        return a.div_rem_knuth(b);
+/// Divide `a` by the normalized `n`-limb `b`, leaving the remainder in
+/// `a[..n]`. The top `n` limbs of `a` are less than `b`, so its quotient
+/// fits in `q` (up to `n` limbs). Partial blocks occur at the high end.
+fn bz_div_window(a: &mut [Limb], b: &[Limb], q: &mut [Limb], ws: &mut [Limb]) {
+    let n = b.len();
+    debug_assert_eq!(a.len(), n + q.len());
+    debug_assert!(q.len() <= n);
+    debug_assert!(a[q.len()..].iter().rev().cmp(b.iter().rev()).is_lt());
+    if n < BZ_BASE || q.len() < BZ_BASE / 2 || n % 2 == 1 {
+        div_schoolbook_normalized(a, b, q);
+        return;
     }
     let half = n / 2;
-    let hbits = half as u64 * LIMB_BITS as u64;
-    let (q1, r1) = bz_div_3n_2n(&a.shr(hbits), b, half);
-    let (q2, r2) = bz_div_3n_2n(&r1.shl(hbits).add(&a.low_bits(hbits)), b, half);
-    (q1.shl(hbits).add(&q2), r2)
+    if q.len() > half {
+        bz_div_half(&mut a[half..], b, &mut q[half..], ws);
+    }
+    let lo = half.min(q.len());
+    bz_div_half(&mut a[..n + lo], b, &mut q[..lo], ws);
 }
 
-/// Divide a `≤ 3·half`-limb value by the `2·half`-limb normalized divisor `b`.
-fn bz_div_3n_2n(a: &Nat, b: &Nat, half: usize) -> (Nat, Nat) {
-    use crate::int::Int;
-    let hbits = half as u64 * LIMB_BITS as u64;
-    let b1 = b.shr(hbits);
-    let b2 = b.low_bits(hbits);
-    let a12 = a.shr(hbits);
-    let a3 = a.low_bits(hbits);
-
-    let (q_nat, r_pre): (Nat, Int) = if a12.shr(hbits).cmp_ref(&b1) == Ordering::Less {
-        let (q, r) = bz_div_2n_1n(&a12, &b1, half);
-        (q, Int::from(r))
+/// A Burnikel–Ziegler 3-by-2 step with an `m ≤ h` limb quotient and a
+/// `2h` limb divisor. Estimate the quotient by ignoring the low `h` limbs,
+/// subtract the missing product, then correct an overestimate (at most 2).
+fn bz_div_half(a: &mut [Limb], b: &[Limb], q: &mut [Limb], ws: &mut [Limb]) {
+    let h = b.len() / 2;
+    let m = q.len();
+    let (lo, hi) = b.split_at(h);
+    let high = &mut a[h..];
+    let carry = if &high[m..] == hi {
+        // The estimate would overflow. For q = β^m − 1 the high
+        // remainder is the low m limbs of high plus hi, possibly h+1 limbs.
+        q.fill(Limb::MAX);
+        high[m..h].fill(0);
+        add_n(&mut high[..h], hi)
     } else {
-        // q = 2^(64·half) − 1; R = A12 − q·B1.
-        let q = Nat::one()
-            .shl(hbits)
-            .checked_sub(&Nat::one())
-            .expect("2^k >= 1");
-        let r = Int::from(a12).sub(&Int::from(q.mul(&b1)));
-        (q, r)
+        bz_div_window(high, hi, q, ws);
+        false
     };
-
-    // R = R·2^(64·half) + A3 − q·B2, corrected to be non-negative.
-    let mut r_int = r_pre
-        .mul_2k(hbits)
-        .add(&Int::from(a3))
-        .sub(&Int::from(q_nat.mul(&b2)));
-    let mut q_int = Int::from(q_nat);
-    // The estimate is at most two too large, so this correction almost never
-    // runs — only clone the (full-width) divisor into an `Int` when it does.
-    if r_int.is_negative() {
-        let b_int = Int::from(b.clone());
-        while r_int.is_negative() {
-            q_int = q_int.sub(&Int::ONE);
-            r_int = r_int.add(&b_int);
+    // All child calls are complete, so their scratch is available again.
+    let (product, scratch) = ws.split_at_mut(h + m);
+    if ntt_worthwhile(h, m, false) {
+        let p = Nat::from_limbs(q).mul(&Nat::from_limbs(lo));
+        product[..p.limbs.len()].copy_from_slice(&p.limbs);
+        product[p.limbs.len()..].fill(0);
+    } else {
+        mul_slices(q, lo, product, scratch);
+    }
+    let r = &mut a[..2 * h];
+    let borrow = sub_n(r, product) && decr(&mut r[product.len()..]);
+    debug_assert!(!carry || borrow);
+    if borrow && !carry {
+        loop {
+            let underflow = decr(q);
+            debug_assert!(!underflow);
+            if add_n(r, b) {
+                break;
+            }
         }
     }
-    (q_int.magnitude(), r_int.magnitude())
+    debug_assert!(r.iter().rev().cmp(b.iter().rev()).is_lt());
 }
 
 /// Largest root size (limbs) handled by the allocation-free slice square
@@ -1654,23 +1611,34 @@ const ISQRT_STACK_LIMBS: usize = 2 * SQRT_SLICE_LIMBS;
 fn isqrt_stack<const N: usize>(a: &[Limb]) -> Nat {
     let len = a.len();
     debug_assert!(len >= 3 && len <= 2 * N - 2);
-    let sh = a[len - 1].leading_zeros() & !1;
-    let odd = len % 2;
-    let total = len + odd;
+    let n = len.div_ceil(2);
     let mut buf = [[0 as Limb; N]; 2];
-    let buf = buf.as_flattened_mut();
-    shl_limbs_into(a, sh, &mut buf[odd..odd + len]);
-    let n = total / 2;
     let mut sroot = [0 as Limb; N];
     let mut rem = [0 as Limb; N];
     let mut scratch = [[0 as Limb; N]; 4];
-    let scratch = scratch.as_flattened_mut();
-    sqrtrem_slice(&mut sroot[..n], &mut rem[..n], &buf[..total], scratch);
-    // Undo the scaling: shift right by sh/2 + 32·odd bits.
-    let back = sh / 2 + 32 * odd as u32;
-    let root = &mut sroot[..n];
-    shr_limbs_in_place(root, back);
-    Nat::from_limbs(root)
+    isqrt_slices(
+        a,
+        &mut sroot[..n],
+        &mut buf.as_flattened_mut()[..2 * n],
+        &mut rem[..n],
+        scratch.as_flattened_mut(),
+    );
+    Nat::from_limbs(&sroot[..n])
+}
+
+fn isqrt_slices(
+    a: &[Limb],
+    root: &mut [Limb],
+    buf: &mut [Limb],
+    rem: &mut [Limb],
+    scratch: &mut [Limb],
+) {
+    let sh = a[a.len() - 1].leading_zeros() & !1;
+    let odd = a.len() % 2;
+    buf[..odd].fill(0);
+    shl_limbs_into(a, sh, &mut buf[odd..]);
+    sqrtrem_slice(root, rem, buf, scratch);
+    shr_limbs_in_place(root, sh / 2 + 32 * odd as u32);
 }
 
 /// `(⌊√a⌋, a − ⌊√a⌋²)` via [`sqrtrem_slice`] for a normalized `a` (top limb
@@ -3449,13 +3417,134 @@ impl ArithmeticScratch {
             }
         } else {
             let m = a.limbs.len() - n;
-            if newton_div_worthwhile(n, m) || n.min(m) >= BZ_THRESHOLD {
+            if newton_div_worthwhile(n, m) {
                 (*q, *r) = a.div_rem(b).expect("nonzero divisor");
+            } else if n.min(m) >= BZ_THRESHOLD {
+                self.bz_into(q, r, a, b);
             } else {
                 self.knuth_into(q, r, a, b);
             }
         }
         Ok(())
+    }
+
+    /// Write `gcd(a, b)` into `out`. Lehmer reduction reuses the output
+    /// and scratch buffers. Half-GCD and full division steps allocate
+    /// their own intermediates.
+    pub fn gcd_into(&mut self, out: &mut Nat, a: &Nat, b: &Nat) {
+        if a.is_zero() || b.is_zero() {
+            out.limbs
+                .clone_from(if a.is_zero() { &b.limbs } else { &a.limbs });
+        } else if a.is_one() || b.is_one() {
+            out.limbs.clear();
+            out.limbs.push(1);
+        } else if a.limbs.len().min(b.limbs.len()) >= HGCD_GCD_THRESHOLD {
+            *out = a.gcd_hgcd(b, HGCD_GCD_THRESHOLD);
+        } else {
+            self.lehmer_into(out, a, b);
+        }
+    }
+
+    fn lehmer_into(&mut self, out: &mut Nat, a: &Nat, b: &Nat) {
+        let (big, small) = if a < b { (b, a) } else { (a, b) };
+        let u = &mut out.limbs;
+        let v = &mut self.limbs;
+        u.clone_from(&big.limbs);
+        v.resize(u.len(), 0);
+        v[..small.limbs.len()].copy_from_slice(&small.limbs);
+        v[small.limbs.len()..].fill(0);
+        let mut n = u.len();
+        loop {
+            // Invariant: u[..n] ≥ v[..n], u[n-1] ≠ 0.
+            let vn = sig_len(v, n);
+            if vn == 0 {
+                u.truncate(n);
+                return;
+            }
+            if n <= 2 {
+                let gcd = u128_gcd_euclid(limbs_u128(&u[..n]), limbs_u128(&v[..n]));
+                u[0] = gcd as u64;
+                if gcd > u64::MAX as u128 {
+                    u[1] = (gcd >> 64) as u64;
+                    u.truncate(2);
+                } else {
+                    u.truncate(1);
+                }
+                return;
+            }
+            let m = if vn + 1 >= n {
+                let s = u[n - 1].leading_zeros();
+                lehmer_mat(top128(u, n, s), top128(v, n, s), 0)
+            } else {
+                None
+            };
+            if let Some(m) = m {
+                lehmer_apply(&mut u[..n], &mut v[..n], &m);
+                n = sig_len(u, n);
+                debug_assert!(cmp_limbs(&u[..n], &v[..sig_len(v, n)]) == Ordering::Greater);
+            } else {
+                n = lehmer_div_step(u, v, n, vn).0;
+            }
+        }
+    }
+
+    /// Write `⌊√a⌋` into `out`. Through 192 input limbs the normalized
+    /// input, remainder and Karatsuba square root share this workspace.
+    /// Larger inputs use the same recursive path as [`Nat::isqrt`].
+    pub fn isqrt_into(&mut self, out: &mut Nat, a: &Nat) {
+        let len = a.limbs.len();
+        if let Some(x) = a.to_u128() {
+            out.limbs.clear();
+            if x != 0 {
+                out.limbs.push(isqrt_u128(x) as Limb);
+            }
+        } else if len <= ISQRT_STACK_LIMBS {
+            let n = len.div_ceil(2);
+            self.limbs.resize(6 * n + 8, 0);
+            let (buf, rest) = self.limbs.split_at_mut(2 * n);
+            let (rem, scratch) = rest.split_at_mut(n);
+            out.limbs.resize(n, 0);
+            isqrt_slices(&a.limbs, &mut out.limbs, buf, rem, scratch);
+            out.normalize();
+        } else {
+            *out = a.isqrt();
+        }
+    }
+
+    fn bz_into(&mut self, q: &mut Nat, r: &mut Nat, a: &Nat, b: &Nat) {
+        let n = b.limbs.len();
+        let shift = b.limbs[n - 1].leading_zeros();
+        // Pad by the minimum number of low zero limbs that allows even
+        // splits down to the Knuth leaves. Scale both operands identically.
+        let mut block = 1;
+        while n.div_ceil(block) >= BZ_BASE {
+            block *= 2;
+        }
+        let width = n.next_multiple_of(block);
+        let pad = width - n;
+        let qlen = a.limbs.len() + 1 - n;
+        let need = 2 * width + toom_scratch_len(width / 2);
+        if self.limbs.len() < need {
+            self.limbs.resize(need, 0);
+        }
+        let (d, ws) = self.limbs.split_at_mut(width);
+        d[..pad].fill(0);
+        shl_limbs_into(&b.limbs, shift, &mut d[pad..]);
+        r.limbs.resize(qlen + width, 0);
+        r.limbs[..pad].fill(0);
+        r.limbs[qlen + width - 1] = 0;
+        shl_limbs_into(&a.limbs, shift, &mut r.limbs[pad..]);
+        q.limbs.resize(qlen, 0);
+        for (i, part) in q.limbs.chunks_mut(width).enumerate().rev() {
+            let start = i * width;
+            let window = &mut r.limbs[start..start + width + part.len()];
+            bz_div_window(window, d, part, ws);
+        }
+        q.normalize();
+        r.limbs.copy_within(pad..width, 0);
+        r.limbs.truncate(n);
+        shr_limbs_in_place(&mut r.limbs, shift);
+        r.normalize();
     }
 
     fn knuth_into(&mut self, q: &mut Nat, r: &mut Nat, a: &Nat, b: &Nat) {
@@ -4698,40 +4787,14 @@ impl Nat {
     /// certify a quotient (a huge quotient) takes one full division instead.
     /// Precondition: both operands non-zero.
     fn gcd_lehmer(&self, rhs: &Nat) -> Nat {
-        let (big, small) = if self.cmp_ref(rhs) == Ordering::Less {
-            (rhs, self)
-        } else {
-            (self, rhs)
-        };
-        let mut u = big.limbs.clone();
-        let mut v = Vec::with_capacity(u.len());
-        v.extend_from_slice(&small.limbs);
-        v.resize(u.len(), 0);
-        let mut n = u.len();
-        loop {
-            // Invariant: u[..n] ≥ v[..n], u[n-1] ≠ 0.
-            let vn = sig_len(&v, n);
-            if vn == 0 {
-                u.truncate(n);
-                return Nat { limbs: u };
-            }
-            if n <= 2 {
-                return Nat::from_u128(u128_gcd_euclid(limbs_u128(&u[..n]), limbs_u128(&v[..n])));
-            }
-            let m = if vn + 1 >= n {
-                let s = u[n - 1].leading_zeros();
-                lehmer_mat(top128(&u, n, s), top128(&v, n, s), 0)
-            } else {
-                None
-            };
-            if let Some(m) = m {
-                lehmer_apply(&mut u[..n], &mut v[..n], &m);
-                n = sig_len(&u, n);
-                debug_assert!(cmp_limbs(&u[..n], &v[..sig_len(&v, n)]) == Ordering::Greater);
-            } else {
-                n = lehmer_div_step(&mut u, &mut v, n, vn).0;
-            }
+        let mut result = Nat::zero();
+        ArithmeticScratch::new().lehmer_into(&mut result, self, rhs);
+        // A GCD is usually tiny. Do not retain a full input buffer in a
+        // returned value when the caller did not request reusable storage.
+        if result.limbs.len() <= 2 {
+            result.limbs.shrink_to_fit();
         }
+        result
     }
 
     /// Returns `(g, x)` with `g = gcd(self, rhs)` and `x·self ≡ g (mod rhs)`
@@ -5676,7 +5739,7 @@ impl Nat {
 
     /// Returns the minimal (no leading zeros) base-`radix` digit string; see
     /// [`Nat::append_radix_digits`].
-    fn to_radix_string(&self, radix: u32) -> String {
+    pub(crate) fn to_radix_string(&self, radix: u32) -> String {
         let mut out = Vec::new();
         self.append_radix_digits(radix, &mut out);
         String::from_utf8(out).unwrap_or_default()
@@ -5827,14 +5890,7 @@ pub(crate) const RADIX_RECURSION_LIMBS: usize = 16;
 pub(crate) fn simple_radix_string(limbs: &[Limb], radix: u32, width: usize, out: &mut Vec<u8>) {
     debug_assert!(limbs.len() <= RADIX_RECURSION_LIMBS);
     // Largest `chunk` with `radix^chunk` fitting a u64, and that power itself.
-    let (chunk, base) = {
-        let (mut d, mut p) = (0usize, 1u64);
-        while let Some(next) = p.checked_mul(radix as u64) {
-            p = next;
-            d += 1;
-        }
-        (d, p)
-    };
+    let (chunk, base) = radix_chunk(radix);
     // The base exceeds 2^32 for every radix, so each limb yields < 2 chunks.
     let mut x = [0 as Limb; RADIX_RECURSION_LIMBS];
     let mut len = limbs.len();
@@ -5861,7 +5917,9 @@ pub(crate) fn simple_radix_string(limbs: &[Limb], radix: u32, width: usize, out:
     }
     // Digits of the leading chunk, then `chunk` per remaining chunk.
     let top = if nchunks == 0 { 0 } else { chunks[nchunks - 1] };
-    let top_digits = {
+    let top_digits = if radix == 10 && top != 0 {
+        top.ilog10() as usize + 1
+    } else {
         let (mut t, mut c) = (top, 0usize);
         while t != 0 {
             t /= radix as u64;
@@ -5877,13 +5935,35 @@ pub(crate) fn simple_radix_string(limbs: &[Limb], radix: u32, width: usize, out:
     // Fill each chunk's digits right to left; the specialized arms let the
     // compiler turn the per-digit division into a multiplication.
     let fill = |dst: &mut [u8], r: Limb| match radix {
-        10 => fill_digits::<10>(dst, r),
+        10 => fill_decimal(dst, r),
         16 => fill_digits::<16>(dst, r),
         _ => fill_digits_dyn(dst, r, radix as u64),
     };
     fill(&mut dst[..top_digits], top);
     for (i, slot) in dst[top_digits..].chunks_exact_mut(chunk).enumerate() {
         fill(slot, chunks[nchunks - 2 - i]);
+    }
+}
+
+/// Emit pairs of digits, reducing the chain of dependent divisions by half.
+#[inline]
+pub(crate) fn fill_decimal(dst: &mut [u8], mut word: u64) {
+    const PAIRS: [[u8; 2]; 100] = {
+        let mut pairs = [[0; 2]; 100];
+        let mut i = 0;
+        while i < 100 {
+            pairs[i] = [b'0' + i as u8 / 10, b'0' + i as u8 % 10];
+            i += 1;
+        }
+        pairs
+    };
+    let mut pairs = dst.rchunks_exact_mut(2);
+    for pair in &mut pairs {
+        pair.copy_from_slice(&PAIRS[(word % 100) as usize]);
+        word /= 100;
+    }
+    if let [first] = pairs.into_remainder() {
+        *first = b'0' + word as u8;
     }
 }
 
@@ -5994,6 +6074,9 @@ pub(crate) fn parse_radix(s: &str, radix: u32) -> Result<Nat> {
 
 /// [`parse_radix`] on ASCII bytes.
 pub(crate) fn parse_radix_bytes(bytes: &[u8], radix: u32) -> Result<Nat> {
+    if radix == 10 && (1..=19).contains(&bytes.len()) {
+        return decimal_chunk(bytes).map(Nat::from_u64);
+    }
     let (level, base) = pack_radix_chunks(bytes, radix)?;
     Ok(match level.as_slice() {
         [single] => Nat::from_u64(*single),
@@ -6003,6 +6086,9 @@ pub(crate) fn parse_radix_bytes(bytes: &[u8], radix: u32) -> Result<Nat> {
 
 /// `(chunk, B)`: the largest `chunk` with `B = radix^chunk` fitting a `u64`.
 pub(crate) fn radix_chunk(radix: u32) -> (usize, u64) {
+    if radix == 10 {
+        return (19, DECIMAL_BASE);
+    }
     let (mut d, mut p) = (0usize, 1u64);
     while let Some(next) = p.checked_mul(radix as u64) {
         p = next;
@@ -6011,11 +6097,76 @@ pub(crate) fn radix_chunk(radix: u32) -> (usize, u64) {
     (d, p)
 }
 
+const DECIMAL_BASE: u64 = 10_000_000_000_000_000_000;
+
+/// Parse up to 19 ASCII digits, including an empty run at a decimal point.
+/// Validate and combine eight digits in parallel. Once the high nibbles
+/// are all 3, adding 6 in each byte cannot carry into the next byte and
+/// changes its high nibble exactly when the low nibble exceeds 9.
+#[inline]
+pub(crate) fn decimal_chunk(bytes: &[u8]) -> Result<u64> {
+    debug_assert!(bytes.len() <= 19);
+    let (groups, rest) = bytes.as_chunks::<8>();
+    let mut value = 0;
+    for &group in groups {
+        const HIGH: u64 = 0xf0f0_f0f0_f0f0_f0f0;
+        const ZERO: u64 = 0x3030_3030_3030_3030;
+        const PAIR: u64 = 0x00ff_00ff_00ff_00ff;
+        const QUAD: u64 = 0x0000_ffff_0000_ffff;
+        let word = u64::from_be_bytes(group);
+        if word & HIGH != ZERO || (word + 0x0606_0606_0606_0606) & HIGH != ZERO {
+            return Err(Error::Parse);
+        }
+        let digits = word - ZERO;
+        let pairs = ((digits >> 8) & PAIR) * 10 + (digits & PAIR);
+        let quads = ((pairs >> 16) & QUAD) * 100 + (pairs & QUAD);
+        value = value * 100_000_000 + (quads >> 32) * 10_000 + (quads & 0xffff_ffff);
+    }
+    for &b in rest {
+        let digit = b.wrapping_sub(b'0');
+        if digit > 9 {
+            return Err(Error::Parse);
+        }
+        value = value * 10 + u64::from(digit);
+    }
+    Ok(value)
+}
+
+/// Packs two digit runs as though concatenated. Only the single chunk
+/// spanning the decimal point needs to combine both runs.
+fn decimal_chunks(mut high: &[u8], low: &[u8]) -> Result<Vec<Limb>> {
+    let mut chunks = Vec::with_capacity((high.len() + low.len()).div_ceil(19));
+    let mut groups = low.rchunks_exact(19);
+    for group in &mut groups {
+        chunks.push(decimal_chunk(group)?);
+    }
+    let tail = groups.remainder();
+    if !tail.is_empty() {
+        let (rest, head) = high.split_at(high.len().saturating_sub(19 - tail.len()));
+        chunks.push(decimal_chunk(head)? * 10u64.pow(tail.len() as u32) + decimal_chunk(tail)?);
+        high = rest;
+    }
+    for group in high.rchunks(19) {
+        chunks.push(decimal_chunk(group)?);
+    }
+    Ok(chunks)
+}
+
+pub(crate) fn decimal_magnitude(high: &[u8], low: &[u8]) -> Result<Nat> {
+    Ok(nat_from_base_chunks(
+        &decimal_chunks(high, low)?,
+        DECIMAL_BASE,
+    ))
+}
+
 /// Validates ASCII digits in `radix` (2–62) and packs them into base-`B`
 /// chunks, least significant first; returns the chunks and `B`.
 pub(crate) fn pack_radix_chunks(bytes: &[u8], radix: u32) -> Result<(Vec<Limb>, u64)> {
     if !(2..=62).contains(&radix) || bytes.is_empty() {
         return Err(Error::Parse);
+    }
+    if radix == 10 {
+        return Ok((decimal_chunks(bytes, &[])?, DECIMAL_BASE));
     }
     let (chunk, base) = radix_chunk(radix);
     // Validate and pack `chunk` digits at a time in one pass (`rchunks` walks
@@ -6825,8 +6976,8 @@ impl FromStr for Nat {
 
 impl fmt::Display for Nat {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if self.is_zero() {
-            return f.write_str("0");
+        if let Some(n) = self.to_u128() {
+            return write!(f, "{n}");
         }
         f.write_str(&self.to_radix_string(10))
     }

@@ -23,7 +23,7 @@
 use core::cmp::Ordering;
 use core::fmt;
 
-use alloc::string::{String, ToString};
+use alloc::string::String;
 
 use crate::binary::{Direction, F32, F64, Format};
 use crate::error::{Error, Result};
@@ -809,20 +809,18 @@ impl core::str::FromStr for Decimal {
             .checked_sub(frac_part.len() as i128)
             .and_then(|e| i64::try_from(e).ok())
             .ok_or(Error::Parse)?;
-        let mut digits = String::with_capacity(int_part.len() + frac_part.len());
-        digits.push_str(int_part);
-        digits.push_str(frac_part);
-        let mag = digits.parse()?;
-        let coeff = Int::from_sign_magnitude(
-            if neg {
-                crate::int::Sign::Negative
-            } else {
-                crate::int::Sign::Positive
-            },
-            mag,
-        );
+        let coeff = Int::from_decimal_parts(neg, int_part.as_bytes(), frac_part.as_bytes())?;
         Ok(Decimal::new(coeff, exp))
     }
+}
+
+fn write_zeros(f: &mut fmt::Formatter<'_>, mut n: u64) -> fmt::Result {
+    const ZEROS: &str = "0000000000000000000000000000000000000000000000000000000000000000";
+    while n >= ZEROS.len() as u64 {
+        f.write_str(ZEROS)?;
+        n -= ZEROS.len() as u64;
+    }
+    f.write_str(&ZEROS[..n as usize])
 }
 
 impl fmt::Display for Decimal {
@@ -834,13 +832,11 @@ impl fmt::Display for Decimal {
         if self.coeff.is_negative() {
             f.write_str("-")?;
         }
-        let digits = self.coeff.magnitude_ref().to_string();
+        let mut buf = [0; 20];
+        let digits = self.coeff.decimal_digits(&mut buf);
         if self.exp >= 0 {
             f.write_str(&digits)?;
-            for _ in 0..self.exp {
-                f.write_str("0")?;
-            }
-            Ok(())
+            write_zeros(f, self.exp as u64)
         } else {
             let k = self.exp.unsigned_abs();
             if digits.len() as u64 > k {
@@ -850,9 +846,7 @@ impl fmt::Display for Decimal {
                 f.write_str(&digits[point..])
             } else {
                 f.write_str("0.")?;
-                for _ in 0..k - digits.len() as u64 {
-                    f.write_str("0")?;
-                }
+                write_zeros(f, k - digits.len() as u64)?;
                 f.write_str(&digits)
             }
         }

@@ -1708,17 +1708,50 @@ impl Int {
     /// Parses an integer in the given `radix` (2–62), with an optional leading
     /// `+`/`-`. See [`Nat::write_radix`] for the digit alphabet.
     pub fn from_str_radix(s: &str, radix: u32) -> Result<Int> {
-        let (sign, digits) = match s.strip_prefix('-') {
-            Some(rest) => (Sign::Negative, rest),
-            None => (Sign::Positive, s.strip_prefix('+').unwrap_or(s)),
-        };
-        let mag = crate::nat::parse_radix(digits, radix)?;
-        Ok(Int::from_sign_magnitude(sign, mag))
+        Self::from_ascii_radix(s.as_bytes(), radix)
+    }
+
+    /// Parse the coefficient of a decimal literal without concatenating
+    /// the digit runs or allocating a temporary Nat for inline values.
+    pub(crate) fn from_decimal_parts(neg: bool, high: &[u8], low: &[u8]) -> Result<Int> {
+        use crate::nat::{decimal_chunk, decimal_magnitude};
+        if high.is_empty() && low.is_empty() {
+            return Err(Error::Parse);
+        }
+        if high.len() + low.len() <= 19 {
+            let mut n = decimal_chunk(high)?;
+            if !low.is_empty() {
+                n = n * 10u64.pow(low.len() as u32) + decimal_chunk(low)?;
+            }
+            return Ok(Self::small(neg, n));
+        }
+        let sign = if neg { Sign::Negative } else { Sign::Positive };
+        Ok(Self::from_sign_magnitude(
+            sign,
+            decimal_magnitude(high, low)?,
+        ))
+    }
+
+    /// Borrow inline decimal digits from the supplied stack buffer or take
+    /// ownership of the conversion's output buffer for a large coefficient.
+    #[cfg(feature = "decimal")]
+    pub(crate) fn decimal_digits<'a>(&self, buf: &'a mut [u8; 20]) -> Cow<'a, str> {
+        match &self.0 {
+            Repr::Small { mag, .. } => {
+                let n = mag.checked_ilog10().unwrap_or(0) as usize + 1;
+                crate::nat::fill_decimal(&mut buf[..n], *mag);
+                Cow::Borrowed(core::str::from_utf8(&buf[..n]).expect("ASCII digits"))
+            }
+            Repr::Large { mag, .. } => Cow::Owned(mag.to_radix_string(10)),
+        }
     }
 
     /// Writes `self` in the given `radix` (2–62) to `out`. See
     /// [`Nat::write_radix`] for the digit alphabet.
     pub fn write_radix(&self, out: &mut impl fmt::Write, radix: u32) -> fmt::Result {
+        if radix == 10 {
+            return write!(out, "{self}");
+        }
         if self.is_negative() {
             out.write_str("-")?;
         }
@@ -1734,6 +1767,9 @@ impl Int {
             [b'+', rest @ ..] => (Sign::Positive, rest),
             _ => (Sign::Positive, bytes),
         };
+        if radix == 10 {
+            return Self::from_decimal_parts(sign == Sign::Negative, digits, &[]);
+        }
         let mag = crate::nat::parse_radix_bytes(digits, radix)?;
         Ok(Int::from_sign_magnitude(sign, mag))
     }
@@ -1743,6 +1779,14 @@ impl Int {
     pub fn write_ascii_radix(&self, out: &mut Vec<u8>, radix: u32) {
         if self.is_negative() {
             out.push(b'-');
+        }
+        if radix == 10
+            && let Repr::Small { mag, .. } = &self.0
+        {
+            let pos = out.len();
+            out.resize(pos + mag.checked_ilog10().unwrap_or(0) as usize + 1, 0);
+            crate::nat::fill_decimal(&mut out[pos..], *mag);
+            return;
         }
         self.magnitude_ref().write_ascii_radix(out, radix);
     }

@@ -21,8 +21,10 @@
 //! division-verified, so an under-resolved lattice safely falls back to trial
 //! recombination — which is also the path when `lattice` is off.
 //!
-//! All modular work uses machine-word `𝔽ₚ` arithmetic; the recombination and the
-//! final results are exact `Int`/`Rational`. References: Knuth, *TAOCP* Vol. 2
+//! The lift doubles its precision until each new block fits a machine word,
+//! then continues in blocks of the same width. The factor corrections use
+//! machine-word residues and the products use exact `Int` coefficients.
+//! References: Knuth, *TAOCP* Vol. 2
 //! §4.6.2; Brent & Zimmermann, *Modern Computer Arithmetic* §3; van Hoeij,
 //! *Factoring polynomials and the knapsack problem*, J. Number Theory 95
 //! (2002); Hart, van Hoeij & Novocin, *Practical polynomial factoring in
@@ -137,7 +139,10 @@ fn fp_divmod(a: &[u64], b: &[u64], p: u64) -> (Vec<u64>, Vec<u64>) {
     if deg(&r) < db {
         return (Vec::new(), trim(r));
     }
-    let inv_lc = invmod(*b.last().unwrap(), p);
+    // Monic division works over a composite prime power during lifting.
+    // Fermat's inverse is used only by the finite field algorithms.
+    let lc = *b.last().unwrap();
+    let inv_lc = if lc == 1 { 1 } else { invmod(lc, p) };
     let mut q = vec![0u64; (deg(&r) - db + 1) as usize];
     while deg(&r) >= db && !r.is_empty() {
         let d = (deg(&r) - db) as usize;
@@ -341,7 +346,7 @@ fn ip_mul(a: &[Int], b: &[Int]) -> Vec<Int> {
     let mut r = vec![Int::ZERO; a.len() + b.len() - 1];
     for (i, ai) in a.iter().enumerate() {
         for (j, bj) in b.iter().enumerate() {
-            r[i + j] = r[i + j].add(&ai.mul(bj));
+            r[i + j].addmul(ai, bj);
         }
     }
     ip_trim(r)
@@ -351,9 +356,9 @@ fn ip_sub(a: &[Int], b: &[Int]) -> Vec<Int> {
     let n = a.len().max(b.len());
     let mut r = vec![Int::ZERO; n];
     for (i, slot) in r.iter_mut().enumerate() {
-        let x = a.get(i).cloned().unwrap_or(Int::ZERO);
-        let y = b.get(i).cloned().unwrap_or(Int::ZERO);
-        *slot = x.sub(&y);
+        let x = a.get(i).unwrap_or(&Int::ZERO);
+        let y = b.get(i).unwrap_or(&Int::ZERO);
+        *slot = x.sub(y);
     }
     ip_trim(r)
 }
@@ -419,61 +424,84 @@ fn ip_primitive(a: &[Int]) -> Vec<Int> {
 // Hensel lifting and recombination (monic case).
 // ---------------------------------------------------------------------------
 
-/// Linear Hensel lift of a coprime monic pair, continued from `p^from` to
-/// `p^to`. Given monic `g0·h0 ≡ f (mod p)` with `g0, h0` coprime in 𝔽ₚ, the
-/// mod-`p` Bézout coefficient `s` (`s·g0 + t·h0 ≡ 1`) and monic `G ≡ g0`,
-/// `H ≡ h0 (mod p)` with `f ≡ G·H (mod p^from)`, updates `(G, H)` in place so
-/// that `f ≡ G·H (mod p^to)`. Lifts one power at a time using the fixed mod-`p`
-/// Bézout coefficients; the lift is unique, so continuing an earlier lift gives
-/// exactly what a lift from scratch would.
-#[allow(clippy::too_many_arguments)]
-fn hensel_continue(
-    f: &[Int],
-    g0: &[u64],
-    h0: &[u64],
-    s: &[u64],
-    g: &mut Vec<Int>,
-    h: &mut Vec<Int>,
-    p: u64,
-    from: u32,
-    to: u32,
-) {
-    let pp = Int::from_u64(p);
-    let mut pk = pp.pow(u64::from(from));
-    for _ in from..to {
-        // e = f − g·h ≡ 0 (mod pk); ē = (e / pk) reduced mod p.
-        let e = ip_sub(f, &ip_mul(g, h));
-        let ebar_fp: Vec<u64> = trim(
-            e.iter()
-                .map(|c| {
-                    let q = c.div_exact(&pk); // exact: e ≡ 0 (mod pk)
-                    q.rem_euclid(&pp).to_u64().unwrap_or(0)
-                })
-                .collect(),
-        );
-        // Solve g0·u + h0·v = ē in 𝔽ₚ with deg u < deg h0, deg v < deg g0.
-        let u = fp_rem(&fp_mul(s, &ebar_fp, p), h0, p);
-        let v = fp_divmod(&fp_sub(&ebar_fp, &fp_mul(g0, &u, p), p), h0, p).0;
-        // g += pk·v ; h += pk·u  (corrections lift the factors by one power).
-        *g = ip_add_scaled(g, &v, &pk);
-        *h = ip_add_scaled(h, &u, &pk);
-        pk = pk.mul(&pp);
-    }
+/// A lifted monic pair `g·h ≡ f (mod p^k)`, and the low digits needed
+/// for the next correction. The inverse satisfies `s·g ≡ 1 (mod h, p^width)`.
+/// Taking at most 63 bits keeps additions in `addmod` and `submod` in range.
+struct HenselPair {
+    g: Vec<Int>,
+    h: Vec<Int>,
+    low_g: Vec<u64>,
+    low_h: Vec<u64>,
+    s: Vec<u64>,
+    width: u32,
 }
 
-/// `a + scale·(b as ℤ-poly)`.
-fn ip_add_scaled(a: &[Int], b: &[u64], scale: &Int) -> Vec<Int> {
-    let n = a.len().max(b.len());
-    let mut r = vec![Int::ZERO; n];
-    for (i, slot) in r.iter_mut().enumerate() {
-        let x = a.get(i).cloned().unwrap_or(Int::ZERO);
-        let add = b
-            .get(i)
-            .map(|&c| Int::from_u64(c).mul(scale))
-            .unwrap_or(Int::ZERO);
-        *slot = x.add(&add);
+impl HenselPair {
+    fn new(low_g: Vec<u64>, low_h: Vec<u64>, p: u64) -> Self {
+        let (s, _) = fp_bezout(&low_g, &low_h, p);
+        Self {
+            g: fp_to_ip(&low_g),
+            h: fp_to_ip(&low_h),
+            low_g,
+            low_h,
+            s,
+            width: 1,
+        }
     }
-    ip_trim(r)
+
+    /// Newton iteration in (ℤ/p^wℤ)[x]/h. Since the error 1 − g·s
+    /// squares at every step, at most twice as many digits become valid.
+    /// Once the modulus fills a word this cache never changes again.
+    fn prepare(&mut self, p: u64, width: u32) {
+        while self.width < width {
+            self.width = width.min(2 * self.width);
+            let m = p.pow(self.width);
+            self.low_g = reduce_mod_p(&self.g, m);
+            self.low_h = reduce_mod_p(&self.h, m);
+            let gs = fp_mul(&self.low_g, &self.s, m);
+            let correction = fp_rem(&fp_sub(&[2], &gs, m), &self.low_h, m);
+            self.s = fp_rem(&fp_mul(&self.s, &correction, m), &self.low_h, m);
+        }
+    }
+
+    /// Continue from p^k to p^to without repeating an earlier stage.
+    /// For t ≤ k the cross term p^(2k)·u·v vanishes modulo p^(k+t),
+    /// so g·u + h·v = (f − g·h)/p^k mod p^t determines the next t digits.
+    fn lift(&mut self, f: &[Int], p: u64, mut k: u32, to: u32) {
+        let max_width = (i64::MAX as u64).ilog(p);
+        let mut pk = Int::from_u64(p).pow(u64::from(k));
+        while k < to {
+            let t = k.min(to - k).min(max_width);
+            self.prepare(p, t);
+            // A final short block can use a wider cached inverse. Its
+            // corrections are reduced to the requested width below.
+            let m = p.pow(self.width);
+            let step = p.pow(t);
+            let e = ip_sub(f, &ip_mul(&self.g, &self.h));
+            let error = trim(
+                e.iter()
+                    .map(|c| word_residue(&c.div_exact(&pk), m))
+                    .collect(),
+            );
+            let u = fp_rem(&fp_mul(&self.s, &error, m), &self.low_h, m);
+            let residual = fp_sub(&error, &fp_mul(&self.low_g, &u, m), m);
+            let (v, rem) = fp_divmod(&residual, &self.low_h, m);
+            debug_assert!(rem.is_empty());
+            for (poly, correction) in [(&mut self.g, v), (&mut self.h, u)] {
+                debug_assert!(correction.len() < poly.len());
+                for (a, c) in poly.iter_mut().zip(correction) {
+                    let digit = if m == step { c } else { c % step };
+                    if digit != 0 {
+                        a.addmul(&pk, &Int::from_u64(digit));
+                    }
+                }
+            }
+            k += t;
+            if k < to {
+                pk.mul_assign_u64(step);
+            }
+        }
+    }
 }
 
 /// The Hensel lifting tree of a mod-`p` factorization (a recursive subproduct
@@ -482,13 +510,7 @@ fn ip_add_scaled(a: &[Int], b: &[u64], scale: &Int) -> Vec<Int> {
 enum LiftTree {
     Leaf,
     Split {
-        /// The split `g0·h0` mod `p` and the Bézout coefficient `s` of `g0`.
-        g0: Vec<u64>,
-        h0: Vec<u64>,
-        s: Vec<u64>,
-        /// The pair lifted to the current precision.
-        g: Vec<Int>,
-        h: Vec<Int>,
+        pair: HenselPair,
         left: alloc::boxed::Box<LiftTree>,
         right: alloc::boxed::Box<LiftTree>,
     },
@@ -503,13 +525,8 @@ impl LiftTree {
         let mid = modfacs.len() / 2;
         let prod = |fs: &[Vec<u64>]| fs.iter().fold(vec![1u64 % p], |acc, g| fp_mul(&acc, g, p));
         let (g0, h0) = (prod(&modfacs[..mid]), prod(&modfacs[mid..]));
-        let (s, _t) = fp_bezout(&g0, &h0, p);
         LiftTree::Split {
-            g: fp_to_ip(&g0),
-            h: fp_to_ip(&h0),
-            g0,
-            h0,
-            s,
+            pair: HenselPair::new(g0, h0, p),
             left: alloc::boxed::Box::new(LiftTree::new(&modfacs[..mid], p)),
             right: alloc::boxed::Box::new(LiftTree::new(&modfacs[mid..], p)),
         }
@@ -520,18 +537,10 @@ impl LiftTree {
     fn lift(&mut self, f: &[Int], p: u64, from: u32, to: u32, m: &Int, out: &mut Vec<Vec<Int>>) {
         match self {
             LiftTree::Leaf => out.push(ip_sym_mod(f, m)),
-            LiftTree::Split {
-                g0,
-                h0,
-                s,
-                g,
-                h,
-                left,
-                right,
-            } => {
-                hensel_continue(f, g0, h0, s, g, h, p, from, to);
-                left.lift(&ip_sym_mod(g, m), p, from, to, m, out);
-                right.lift(&ip_sym_mod(h, m), p, from, to, m, out);
+            LiftTree::Split { pair, left, right } => {
+                pair.lift(f, p, from, to);
+                left.lift(&pair.g, p, from, to, m, out);
+                right.lift(&pair.h, p, from, to, m, out);
             }
         }
     }
@@ -590,12 +599,15 @@ fn recombine(f: &[Int], lifted: &[Vec<Int>], m: &Int) -> Vec<Vec<Int>> {
 
 /// Reduces an ℤ-polynomial mod `p` into `𝔽ₚ` (coefficients in `[0, p)`).
 fn reduce_mod_p(f: &[Int], p: u64) -> Vec<u64> {
-    let pp = Int::from_u64(p);
-    trim(
-        f.iter()
-            .map(|c| c.rem_euclid(&pp).to_u64().unwrap_or(0))
-            .collect(),
-    )
+    trim(f.iter().map(|c| word_residue(c, p)).collect())
+}
+
+/// Euclidean residue without allocating a full quotient.
+fn word_residue(c: &Int, m: u64) -> u64 {
+    let r = c.limbs().iter().rev().fold(0u64, |r, &word| {
+        (((u128::from(r) << 64) | u128::from(word)) % u128::from(m)) as u64
+    });
+    if c.is_negative() && r != 0 { m - r } else { r }
 }
 
 /// Factors a **monic square-free** `f ∈ ℤ[x]` (degree ≥ 1) into monic irreducible
@@ -660,9 +672,15 @@ fn lift_for_recombination(f: &[Int]) -> Result<Lift, Vec<Vec<Int>>> {
     const PRIMES: [u64; 24] = [
         3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53, 59, 61, 67, 71, 73, 79, 83, 89, 97,
     ];
+    // A square-free input can have a discriminant divisible by every
+    // prime in the short list. Continue the search in that case.
+    let extra = (101..=i64::MAX as u64)
+        .step_by(2)
+        .filter(|&p| crate::Nat::from_u64(p).is_prime_bpsw());
     let (p, fp) = PRIMES
-        .iter()
-        .find_map(|&p| {
+        .into_iter()
+        .chain(extra)
+        .find_map(|p| {
             let fp = reduce_mod_p(f, p);
             if deg(&fp) != n as isize {
                 return None;
@@ -679,11 +697,19 @@ fn lift_for_recombination(f: &[Int]) -> Result<Lift, Vec<Vec<Int>>> {
     // Lift to a modulus exceeding twice the Mignotte bound 2^n·‖f‖₂ ≤ 2^n·‖f‖₁.
     // van Hoeij lifts further on demand (`Lift::raise`).
     let norm1 = f.iter().fold(Int::ZERO, |a, c| a.add(&c.abs()));
-    let bound = Int::ONE.mul_2k(u64::from(n as u32 + 1)).mul(&norm1);
+    let bound = norm1.mul_2k(n as u64 + 1);
     let mut m = Int::from_u64(p);
     let mut exp = 1u32;
-    while m.cmp(&bound) != core::cmp::Ordering::Greater {
-        m = m.mul(&Int::from_u64(p));
+    // Skip whole blocks only while their product is certainly below
+    // the bound. Finish one digit at a time for the least valid exponent.
+    let width = (i64::MAX as u64).ilog(p);
+    let step = p.pow(width);
+    while m.bit_len().saturating_add(63) < bound.bit_len() {
+        m.mul_assign_u64(step);
+        exp += width;
+    }
+    while m <= bound {
+        m.mul_assign_u64(p);
         exp += 1;
     }
     let mut tree = LiftTree::new(&modfacs, p);
@@ -1541,6 +1567,45 @@ mod tests {
 
     fn prod(fs: &[Vec<u64>], p: u64) -> Vec<u64> {
         fs.iter().fold(vec![1u64], |acc, g| fp_mul(&acc, g, p))
+    }
+
+    #[test]
+    fn staged_lift_matches_single_digits_and_can_resume() {
+        for p in [3, 5, 7, 13, 97, 101] {
+            // h = x*g + 1, so these two monic factors are coprime for all p.
+            let pair = || HenselPair::new(vec![1, 0, 1], vec![1, 1, 0, 1], p);
+            let mut staged = pair();
+            let mut linear = pair();
+            let mut f = ip_mul(&staged.g, &staged.h);
+            for (i, c) in f[..5].iter_mut().enumerate() {
+                let delta = Int::from_u64(p).mul_2k(81 * i as u64 + 7);
+                *c = if i % 2 == 0 {
+                    c.add(&delta)
+                } else {
+                    c.sub(&delta)
+                };
+            }
+            let mut from = 1;
+            for to in [2, 5, 13, 14, 31, 40, 79, 80, 163] {
+                staged.lift(&f, p, from, to);
+                for k in from..to {
+                    linear.lift(&f, p, k, k + 1);
+                }
+                assert_eq!(staged.g, linear.g);
+                assert_eq!(staged.h, linear.h);
+                let modulus = Int::from_u64(p).pow(u64::from(to));
+                let error = ip_sub(&f, &ip_mul(&staged.g, &staged.h));
+                assert!(error.iter().all(|c| modulus.divides(c)));
+                let m = p.pow(staged.width);
+                let gs = fp_mul(&staged.low_g, &staged.s, m);
+                assert_eq!(fp_rem(&gs, &staged.low_h, m), vec![1]);
+                from = to;
+            }
+            let mut direct = pair();
+            direct.lift(&f, p, 1, from);
+            assert_eq!(direct.g, staged.g);
+            assert_eq!(direct.h, staged.h);
+        }
     }
 
     #[test]

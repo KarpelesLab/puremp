@@ -1,0 +1,71 @@
+name: Arithmetic calibration
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [master]
+    paths:
+      - 'src/nat.rs'
+      - 'src/limb.rs'
+      - 'src/performance.rs'
+      - 'examples/tune.rs'
+      - '.github/workflows/calibrate.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    env:
+      CARGO_TARGET_DIR: target
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04-arm
+            arch: aarch64
+          - runner: ubuntu-24.04
+            arch: x86_64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Verify native architecture and record CPU and compiler
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          test "$(uname -m)" = "$ARCH"
+          rustc -vV | grep -F "host: $ARCH-unknown-linux-gnu"
+          mkdir -p calibration
+          {
+            echo "$GITHUB_SHA"
+            rustc -vV
+            lscpu
+          } > calibration/environment.txt
+      - name: Compare arithmetic algorithms on native hardware
+        run: |
+          cargo run --release --no-default-features --features std,int \
+            --example tune -- --calibrate calibration
+          cat calibration/summary.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Check that the proposed profile compiles
+        run: |
+          cat > calibration/check.rs <<'RUST'
+          const PROFILE: puremp::Thresholds = include!("thresholds.rs");
+          fn main() {
+              let x = puremp::Nat::from_u64(7);
+              assert_eq!(PROFILE.mul(&x, &x), x.square());
+          }
+          RUST
+          cargo build --release --no-default-features --features std,int --lib
+          rustc --edition 2024 calibration/check.rs -o target/check-profile \
+            --extern puremp=target/release/libpuremp.rlib -L dependency=target/release/deps
+          target/check-profile
+      - uses: actions/upload-artifact@v4
+        with:
+          name: calibration-${{ matrix.arch }}-${{ github.sha }}
+          path: calibration/
+          if-no-files-found: error
+          retention-days: 30

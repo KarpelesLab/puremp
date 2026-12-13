@@ -162,3 +162,71 @@ fn parallel_factorization_is_sorted_and_complete() {
         }
     }
 }
+
+#[test]
+fn recursive_division_overwrites_partial_blocks_and_corrects_estimates() {
+    let mut scratch = ArithmeticScratch::new();
+    let (mut q, mut r) = (Nat::zero(), Nat::zero());
+    for &n in &[161, 192, 255, 384, 389, 770, 160] {
+        for seed in [1, 1924, 3456] {
+            let mut limbs = sample(n, seed).into_limbs();
+            limbs[n - 1] = match seed {
+                1 => 1, // maximum normalization shift
+                1924 => u64::MAX,
+                _ => limbs[n - 1],
+            };
+            let divisor = Nat::from_limb_vec(limbs);
+            // The high estimate can overflow by one when dividing d*β^m - 1.
+            for m in [n, n + 47, n + 80, 2 * n - 1, 3 * n + 5] {
+                let quotient = Nat::from_limb_vec(vec![u64::MAX; m]);
+                let remainder = divisor.checked_sub(&Nat::one()).unwrap();
+                let dividend = divisor.shl(64 * m as u64).checked_sub(&Nat::one()).unwrap();
+                scratch
+                    .div_rem_into(&mut q, &mut r, &dividend, &divisor)
+                    .unwrap();
+                assert_eq!(q, quotient);
+                assert_eq!(r, remainder);
+
+                let dividend = sample(m + n, seed + m as u64);
+                scratch
+                    .div_rem_into(&mut q, &mut r, &dividend, &divisor)
+                    .unwrap();
+                assert_eq!(q.mul(&divisor).add(&r), dividend);
+                assert!(r < divisor);
+            }
+        }
+    }
+}
+
+#[test]
+fn shared_scratch_across_roots_gcd_and_products() {
+    let mut scratch = ArithmeticScratch::new();
+    let mut out = Nat::zero();
+    for n in (0..=194).rev().chain([3, 192, 23, 2, 192, 1]) {
+        let a = sample(n, 1047 + n as u64);
+        let b = sample(n, 2789);
+        scratch.mul_into(&mut out, &a, &b);
+        scratch.isqrt_into(&mut out, &a);
+        assert_eq!(out, a.isqrt());
+        assert!(out.square() <= a && out.add_u64(1).square() > a);
+        for x in [&a, &b, &Nat::one(), &Nat::zero()] {
+            scratch.gcd_into(&mut out, &a, x);
+            assert_eq!(out, a.gcd(x));
+        }
+        scratch.isqrt_into(&mut out, &a.square());
+        assert_eq!(out, a);
+    }
+    let big = sample(331, 19);
+    let divisor = sample(165, 7);
+    let mut r = Nat::zero();
+    scratch
+        .div_rem_into(&mut out, &mut r, &big, &divisor)
+        .unwrap();
+    let cap = scratch.capacity();
+    scratch.gcd_into(&mut out, &big, &divisor);
+    scratch.isqrt_into(&mut out, &divisor);
+    scratch
+        .div_rem_into(&mut out, &mut r, &big, &divisor)
+        .unwrap();
+    assert_eq!(scratch.capacity(), cap);
+}

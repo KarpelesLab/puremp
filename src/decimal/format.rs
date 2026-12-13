@@ -1,7 +1,7 @@
 //! Compact decimal notation without expanding the stored exponent.
 
 use super::{Decimal, Rounding};
-use alloc::string::{String, ToString};
+use alloc::string::String;
 use core::fmt::{self, Write};
 
 impl Decimal {
@@ -50,9 +50,9 @@ impl Decimal {
             let rounded = Self::from_int(self.coeff.abs())
                 .round_to_digits(n.saturating_add(1), Rounding::HalfEven);
             exp += i128::from(rounded.exp);
-            rounded.coeff.to_string()
+            rounded.coeff.decimal_digits(&mut [0; 20]).into_owned()
         } else {
-            self.coeff.magnitude_ref().to_string()
+            self.coeff.decimal_digits(&mut [0; 20]).into_owned()
         };
         exp += digits.len() as i128 - 1;
         let offset = if engineering { exp.rem_euclid(3) } else { 0 };

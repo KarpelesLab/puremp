@@ -1,7 +1,8 @@
 //! Explicit workspaces and target-specific arithmetic tuning.
 //!
-//! Run `cargo run --release --example tune` on the deployment CPU. The
-//! example checks the results of both algorithms before timing them. A
+//! Run `cargo run --release --example tune -- --calibrate results` on
+//! the deployment CPU to generate a candidate profile and paired timings.
+//! The example checks both algorithms before measuring speed. A
 //! [`Thresholds`] value applies only to the calls made through it, so a
 //! benchmark never changes process-wide state.
 
@@ -12,11 +13,12 @@ use crate::Nat;
 use crate::mont::Mont;
 use crate::nat::{Reciprocal, modpow_windowed};
 
-/// Reusable workspace for [`Nat`] products, squares and quotient/remainder pairs.
+/// Reusable workspace for [`Nat`] products, squares, division, GCD and square roots.
 ///
 /// Keep the workspace and output values alive across calls. Schoolbook,
-/// Karatsuba and Toom products and Knuth division reuse their limb buffers.
-/// The NTT and the recursive division algorithms still manage their own
+/// Karatsuba and Toom products, Knuth and Burnikel–Ziegler division, Lehmer
+/// reduction and small square roots reuse their limb buffers. NTT products,
+/// Newton division, Half-GCD and large square roots still manage their own
 /// allocations. A workspace contains no references to its operands.
 ///
 /// ```
@@ -28,6 +30,9 @@ use crate::nat::{Reciprocal, modpow_windowed};
 /// scratch.div_rem_into(&mut q, &mut r, &out, &n).unwrap();
 /// assert_eq!(q, n);
 /// assert!(r.is_zero());
+/// scratch.gcd_into(&mut r, &out, &n);
+/// scratch.isqrt_into(&mut q, &out);
+/// assert_eq!(q, r);
 /// ```
 #[derive(Default)]
 pub struct ArithmeticScratch {
@@ -75,14 +80,14 @@ impl Thresholds {
     };
 
     /// Target profile used by [`Nat::mul`], [`Nat::div_rem`] and [`Nat::gcd`].
-    // The tune example on an x86-64 Ryzen Threadripper 9970X gave Toom-3
-    // wins at 96 and 104 limbs, a 6–7% BZ gain at 160 limbs (only 1–2%
-    // at 128), and a 7–8% Half-GCD gain at 1536 limbs across three runs.
+    // Three runs of the paired tune example on an x86-64 Ryzen Threadripper
+    // 9970X selected these crossovers. The in-place BZ kernel ran 1.13× as
+    // fast as Knuth at 96 limbs and Half-GCD 1.04× as fast at 1280 limbs.
     pub const DEFAULT: Self = if cfg!(target_arch = "x86_64") {
         Self {
             toom3: 96,
-            burnikel_ziegler: 160,
-            half_gcd: 1536,
+            burnikel_ziegler: 96,
+            half_gcd: 1280,
         }
     } else {
         Self::PORTABLE

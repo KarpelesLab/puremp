@@ -422,7 +422,7 @@ impl Gso {
         let n = b.len();
         // If the floating-point loop may run, build the Gram matrix just
         // once. Its final determinant decides whether to keep it for tours.
-        let mut gram = if fp.unwrap_or(n >= FP_LLL_RANK) {
+        let gram = if fp.unwrap_or(n >= FP_LLL_RANK) {
             gram_lower(&b, parallel)
         } else {
             Vec::new()
@@ -435,15 +435,12 @@ impl Gso {
         let fp = fp.unwrap_or_else(|| {
             n >= FP_LLL_RANK && u64::from(d[n].bit_len()) >= FP_GSO_BITS_PER_ROW * n as u64
         });
-        if !fp {
-            gram = Vec::new();
-        }
         Some(Gso {
             b,
             parallel,
             d,
             lam,
-            gram,
+            gram: if fp { gram } else { Vec::new() },
             ready: n,
             pending: vec![0..0; n],
         })

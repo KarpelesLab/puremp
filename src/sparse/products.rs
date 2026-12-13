@@ -102,8 +102,7 @@ fn matrix_rows<'a>(
             // A single long dot can occur at a different slot on
             // every row. Bound retained capacity per slot.
             if xs.len() > 64 {
-                *xs = Vec::new();
-                *ys = Vec::new();
+                terms[slot] = Default::default();
             } else {
                 xs.clear();
                 ys.clear();

@@ -9,8 +9,12 @@
 //! The precision is the number of bits in each output component. Guard bits
 //! reduce roundoff from the butterflies and the recurrence generating the
 //! complex phases. Cancellation can still lose relative accuracy. These are
-//! approximate numerical transforms, including on integral inputs. As with
-//! [`Float`] arithmetic, intermediate exponents must fit in `i64`.
+//! approximate numerical transforms, including on integral inputs.
+//!
+//! Working precision above `2^30 − 1` bits, including guards, yields
+//! [`Error::ResourceLimit`]. Inputs whose leading binary exponent exceeds
+//! `2^59 − 1` in magnitude yield [`Error::Overflow`], leaving room for
+//! products and precision changes.
 //!
 //! ```
 //! use puremp::{Float, Int, RoundingMode::Nearest, fft::convolve_real};
@@ -43,6 +47,13 @@ fn validate(data: &[C]) -> Result<()> {
     if data.iter().any(|z| !z.re.is_finite() || !z.im.is_finite()) {
         return Err(Error::Domain);
     }
+    for x in data.iter().flat_map(|z| [&z.re, &z.im]) {
+        if x.exponent()
+            .is_some_and(|e| (i128::from(e) + i128::from(x.precision()) - 1).abs() >= 1 << 59)
+        {
+            return Err(Error::Overflow);
+        }
+    }
     Ok(())
 }
 
@@ -51,9 +62,13 @@ fn working_precision(precision: u64, n: usize) -> Result<u64> {
         return Err(Error::Domain);
     }
     // The phase error of the second-order chirp recurrence can grow as n².
-    precision
+    let w = precision
         .checked_add(24 + 2 * u64::from(usize::BITS - n.leading_zeros()))
-        .ok_or(Error::Overflow)
+        .ok_or(Error::Overflow)?;
+    if w >= 1 << 30 {
+        return Err(Error::ResourceLimit);
+    }
+    Ok(w)
 }
 
 fn padded_length(n: usize) -> Result<usize> {

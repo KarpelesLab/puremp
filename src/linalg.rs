@@ -15,8 +15,11 @@
 //!
 //! All three routines accept empty matrices. They return [`Error::Domain`]
 //! for nonfinite inputs or zero precision and [`Error::Overflow`] if the
-//! working precision cannot be represented. As with [`Float`] arithmetic,
-//! the exponents of all intermediates must fit in `i64`.
+//! working precision cannot be represented. Working precision above
+//! `2^30 − 1` bits, including guards, yields [`Error::ResourceLimit`].
+//! Inputs whose leading binary exponent exceeds `2^59 − 1` in magnitude
+//! yield [`Error::Overflow`], leaving room for squared norms, rotations and
+//! precision changes. Intermediate exponents must still fit in `i64`.
 //!
 //! ```
 //! use puremp::{Float, Int, Matrix, RoundingMode::Nearest, linalg::symmetric_eigen};
@@ -69,10 +72,19 @@ fn working_precision(a: &Matrix<Float>, precision: u64) -> Result<u64> {
         return Err(Error::Domain);
     }
     let dim_bits = u64::from(usize::BITS - a.rows().max(a.cols()).leading_zeros());
-    precision
+    let w = precision
         .checked_add(32 + dim_bits)
-        .filter(|&w| w <= i64::MAX as u64 / 2)
-        .ok_or(Error::Overflow)
+        .ok_or(Error::Overflow)?;
+    if w >= 1 << 30 {
+        return Err(Error::ResourceLimit);
+    }
+    if a.as_slice().iter().any(|x| {
+        x.exponent()
+            .is_some_and(|e| (i128::from(e) + i128::from(x.precision()) - 1).abs() >= 1 << 59)
+    }) {
+        return Err(Error::Overflow);
+    }
+    Ok(w)
 }
 
 // The sweeps target a relative tolerance 24 bits above the working
@@ -200,6 +212,37 @@ impl Rotation {
             a.set(row, j, y);
         }
     }
+
+    // Exactly dependent columns can leave tiny parallel residuals that
+    // never pass a relative orthogonality test. Deflate only when every
+    // component cancels into the guard bits relative to its own old value.
+    // A small but independent component must survive, even if its entire
+    // column is tiny relative to the matrix norm.
+    fn svd_columns(&self, a: &mut Matrix<Float>, i: usize, j: usize, p: u64) {
+        let canceled = |new: &Float, old: &Float| {
+            new.is_zero()
+                || old
+                    .exponent()
+                    .zip(new.exponent())
+                    .is_some_and(|(a, b)| a.saturating_sub(b) > p as i64 + 24)
+        };
+        let (mut drop_i, mut drop_j) = (true, true);
+        for row in 0..a.rows() {
+            let (x, y) = (a.get(row, i), a.get(row, j));
+            let (u, v) = self.pair(x, y);
+            drop_i = drop_i && canceled(&u, x);
+            drop_j = drop_j && canceled(&v, y);
+            a.set(row, i, u);
+            a.set(row, j, v);
+        }
+        for (col, drop) in [(i, drop_i), (j, drop_j)] {
+            if drop {
+                for row in 0..a.rows() {
+                    a.set(row, col, Float::zero(self.cos.precision()));
+                }
+            }
+        }
+    }
 }
 
 // A sweep visits every unordered pair once. The last pass only tests
@@ -229,8 +272,10 @@ fn sweeps(n: usize, limit: usize, mut visit: impl FnMut(usize, usize, bool) -> b
 /// is checked at the original precision, before rounding.
 ///
 /// Each sweep visits all pairs of coordinates. Convergence requires every
-/// off-diagonal entry to be smaller in magnitude than the largest input
-/// entry times the relative tolerance (at most `2^(-precision-8)`), or zero.
+/// off-diagonal entry to be at most the geometric mean of its corresponding
+/// diagonal magnitudes times a relative tolerance of at most
+/// `2^(-precision-8)`. This comparison is local to each pair, preserving
+/// small blocks when independent blocks differ widely in scale.
 /// Returns [`Error::NoConvergence`] if this has not happened after
 /// `max_sweeps` sweeps. A diagonal input needs no sweeps.
 pub fn symmetric_eigen(
@@ -245,20 +290,14 @@ pub fn symmetric_eigen(
     }
     let mut d = rounded(a, w);
     let mut vectors = Matrix::identity_like(&one(w), n);
-    let scale = d
-        .as_slice()
-        .iter()
-        .map(Float::abs)
-        .max_by(|a, b| a.partial_cmp(b).unwrap())
-        .unwrap_or_else(|| Float::zero(w));
-    let threshold = tolerance(w) * scale;
+    let eps = tolerance(w);
     sweeps(n, max_sweeps, |i, j, rotate| {
         let c = d.get(i, j);
-        if c.abs() <= threshold {
+        let (a, b) = (d.get(i, i), d.get(j, j));
+        if c.is_zero() || c.abs() <= &eps * &(a * b).abs().sqrt(w, Nearest) {
             return false;
         }
         if rotate {
-            let (a, b) = (d.get(i, i), d.get(j, j));
             let rot = Rotation::new(a, b, c);
             let shift = &rot.tan * c;
             let (ai, bj) = (a - &shift, b + &shift);
@@ -349,8 +388,11 @@ fn complete_column(u: &mut Matrix<Float>, j: usize, w: u64) -> Result<()> {
 /// to be at most the product of their norms times a relative tolerance
 /// no larger than `2^(-precision-8)`. Returns [`Error::NoConvergence`] if
 /// `max_sweeps` does not suffice or a null space basis cannot be completed.
-/// Singular values are never cut off at a fixed threshold. An exact rank
-/// deficiency may appear numerically as very small positive values.
+/// A rotated column is treated as zero if each component vanishes or
+/// loses more than `precision + 24` binary orders of magnitude through
+/// cancellation relative to its own previous value. There is no global
+/// cutoff for small singular values. An exact rank deficiency may still
+/// appear numerically as very small positive values.
 pub fn svd(a: &Matrix<Float>, precision: u64, max_sweeps: usize) -> Result<Svd> {
     let w = working_precision(a, precision)?;
     // An empty matrix may have an arbitrarily large other dimension.
@@ -383,7 +425,7 @@ pub fn svd(a: &Matrix<Float>, precision: u64, max_sweeps: usize) -> Result<Svd> 
         }
         if rotate {
             let rot = Rotation::new(&ai, &bj, &c);
-            rot.columns(&mut b, i, j);
+            rot.svd_columns(&mut b, i, j, precision);
             rot.columns(&mut v, i, j);
         }
         true

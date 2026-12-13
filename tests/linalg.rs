@@ -179,3 +179,44 @@ fn convergence_and_invalid_input() {
         assert_eq!(symmetric_eigen(&bad, P, 16), Err(Error::Domain));
     }
 }
+
+#[test]
+fn local_convergence_and_componentwise_deflation() {
+    let mut blocks = matrix(3, 3, &[0, 0, 0, 0, 0, 1, 0, 1, 0]);
+    blocks.set(0, 0, pow2(5000));
+    let eigen = symmetric_eigen(&blocks, P, 1).unwrap();
+    assert_eq!(eigen.values, [num(-1), num(1), pow2(5000)]);
+
+    // Exactly collinear integer columns can leave parallel roundoff
+    // residuals that never become relatively orthogonal.
+    let rank_one = Matrix::new(
+        6,
+        6,
+        (1..=6)
+            .flat_map(|i| (1..=6).map(move |j| num(i * j)))
+            .collect(),
+    );
+    for p in [32, 64, 135] {
+        let s = svd(&rank_one, p, 8).unwrap();
+        assert_eq!(s.singular_values[0], num(91));
+        assert!(s.singular_values[1..].iter().all(Float::is_zero));
+    }
+    check_svd(&rank_one);
+}
+
+#[test]
+fn checked_exponents_and_working_precision() {
+    let input = matrix(1, 1, &[1]);
+    assert_eq!(qr(&input, 1 << 30), Err(Error::ResourceLimit));
+    assert_eq!(svd(&input, 1 << 30, 1), Err(Error::ResourceLimit));
+    assert_eq!(
+        symmetric_eigen(&input, 1 << 30, 1),
+        Err(Error::ResourceLimit)
+    );
+    for e in [i64::MIN, i64::MAX] {
+        let extreme = Matrix::new(1, 1, vec![Float::from_int_exp(&Int::ONE, e, 1, Nearest)]);
+        assert_eq!(qr(&extreme, P), Err(Error::Overflow));
+        assert_eq!(svd(&extreme, P, 1), Err(Error::Overflow));
+        assert_eq!(symmetric_eigen(&extreme, P, 1), Err(Error::Overflow));
+    }
+}

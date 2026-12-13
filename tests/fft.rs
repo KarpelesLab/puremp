@@ -109,3 +109,19 @@ fn empty_and_invalid_inputs() {
         assert_eq!(convolve(&signal(1), &bad, P), Err(Error::Domain));
     }
 }
+
+#[test]
+fn extreme_precision_and_exponents_are_rejected() {
+    assert_eq!(fft(&signal(1), 1 << 30), Err(Error::ResourceLimit));
+    assert_eq!(
+        convolve(&signal(1), &signal(2), 1 << 30),
+        Err(Error::ResourceLimit)
+    );
+    for e in [i64::MIN, i64::MAX] {
+        let x = Float::from_int_exp(&Int::ONE, e, 1, Nearest);
+        let input = [C::new(x.clone(), num(0))];
+        assert_eq!(fft(&input, P), Err(Error::Overflow));
+        assert_eq!(ifft(&input, P), Err(Error::Overflow));
+        assert_eq!(convolve_real(&[num(1)], &[x], P), Err(Error::Overflow));
+    }
+}

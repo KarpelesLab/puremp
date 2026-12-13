@@ -244,15 +244,17 @@ pub mod numerics;
 #[cfg(feature = "numerics")]
 pub use numerics::{
     ConstrainedResult, Constraint, Estimate, EventDirection, NumericalError, OdeEvent,
-    OdeTrajectory, OptimizationResult, brent_root, integrate, minimize_bfgs, minimize_bounded,
-    minimize_brent, minimize_constrained, minimize_lbfgs, ode_dopri5, ode_dopri5_dense,
-    ode_dopri5_system, solve_ivp,
+    OdeTrajectory, OptimizationResult, brent_root, integrate, integrate_gauss_kronrod,
+    integrate_tanh_sinh, minimize_bfgs, minimize_bounded, minimize_brent, minimize_constrained,
+    minimize_lbfgs, ode_dopri5, ode_dopri5_dense, ode_dopri5_system, solve_ivp,
 };
 #[cfg(all(feature = "numerics", feature = "linalg"))]
 pub use numerics::{
     NonlinearSolution, constrained_least_squares, levenberg_marquardt, minimize_trust_region,
     ode_bdf2, ode_bdf2_system, ode_sdirk2, ode_sdirk2_system, solve_nonlinear,
 };
+#[cfg(all(feature = "numerics", feature = "parallel"))]
+pub use numerics::{integrate_gauss_kronrod_parallel, integrate_tanh_sinh_parallel};
 #[cfg(feature = "int")]
 mod checked;
 #[cfg(feature = "int")]

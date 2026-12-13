@@ -446,3 +446,8 @@ pub use trust::{constrained_least_squares, minimize_trust_region};
 
 mod brent;
 pub use brent::{brent_root, minimize_brent};
+
+mod quadrature;
+pub use quadrature::{integrate_gauss_kronrod, integrate_tanh_sinh};
+#[cfg(feature = "parallel")]
+pub use quadrature::{integrate_gauss_kronrod_parallel, integrate_tanh_sinh_parallel};

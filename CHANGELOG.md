@@ -7,47 +7,12 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
 
 ## [Unreleased]
 
+### Fixed
+
+- Updated the standalone comparison and WebAssembly lockfiles for v0.3.7.
+  Release notes link to the full commit history alongside the curated changes.
+
 ## [0.3.7](https://github.com/KarpelesLab/puremp/compare/v0.3.6...v0.3.7) - 2026-12-13
-
-### Other
-
-- Defer low products in quotient-only division with a bounded exact correction
-- Document rounding guarantees, numerical APIs, sampling and language bindings
-- Evaluate certified error function series in blocks at higher precisions
-- Share complex trigonometric work and scale tangent to retain tiny components
-- Expose zeta and remaining certified constants to WebAssembly callers
-- Resolve cancellation in LU and Cholesky pivots by exact elimination
-- Tighten certified series bounds and accelerate constants and error functions
-- Round both complex quotient components directly and handle extreme product scales
-- Propagate checked gamma and error function failures through tails and quantiles
-- Bind gamma, log-gamma, zeta and certified constants in Python and C
-- Stream MPFR reference records and check higher precisions and extreme arguments
-- Lower measured allocation limits for integer arithmetic and float division
-- Provide WebAssembly arithmetic bindings for Node and browser ES modules
-- Add Python FloatMatrix solvers, statistics and precision-preserving NumPy exchange
-- Pair Montgomery square and reduction products and streamline sparse exponentiation
-- Certify positive real zeta with bounded Chebyshev approximation errors
-- Avoid temporary magnitudes and remainder buffers in integer division
-- Add a floating matrix C handle for dense solvers and sample statistics
-- Certify gamma and log-gamma with explicit Stirling and reflection bounds
-- Expose checked scalar functions and incomplete distribution tails in Python
-- Expose fused arithmetic, elementary functions and distribution tails in C
-- Add BFGS minimization and damped Newton solves with residual checks
-- Evaluate incomplete gamma and beta tails and invert error functions
-- Guard the reduced division and logarithm allocations in CI
-- Bound error-function series and continued fractions for certified erf and erfc
-- Accelerate sparse products and add conjugate gradient and BiCGSTAB solvers
-- Support mixed owned and borrowed Float operands
-- Accelerate certified logarithms with fixed-point kernels and prime-log reduction
-- Isolate distinct real polynomial roots with rational bounds and multiplicities
-- Certify real powers including fractional dyadic roots and rounding ties
-- Multiply integer, real and complex polynomials by modular and numerical Fourier transforms
-- Certify rounding for mathematical constants with bounded working precision
-- Divide single-limb floats directly with exact remainder rounding
-- Sample normal, uniform and exponential distributions at arbitrary precision
-- Factor and solve dense systems with pivoted LU and Cholesky
-- Check cross-library arithmetic and allocation budgets in CI
-- Refresh the benchmark lockfile for puremp 0.3.6 and document release updates
 
 ### Added
 

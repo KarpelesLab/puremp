@@ -1,0 +1,7 @@
+# Keep the curated entries under [Unreleased]. The release heading links to
+# the full diff, so listing each commit again would duplicate those entries.
+[changelog]
+body = '''
+## [{{ version }}]{% if release_link %}({{ release_link }}){% endif %} - {{ timestamp | date(format="%Y-%m-%d") }}
+
+'''

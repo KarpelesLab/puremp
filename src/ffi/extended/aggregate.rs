@@ -29,6 +29,7 @@ macro_rules! release {
         }
     };
 }
+pub(super) use release;
 release!(puremp_complex_free, PurempComplex);
 release!(puremp_interval_free, PurempInterval);
 release!(puremp_matrix_free, PurempMatrix);

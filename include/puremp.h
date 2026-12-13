@@ -485,6 +485,39 @@ PurempMatrix *puremp_matrix_add(const PurempMatrix *a, const PurempMatrix *b);
 PurempMatrix *puremp_matrix_sub(const PurempMatrix *a, const PurempMatrix *b);
 PurempMatrix *puremp_matrix_mul(const PurempMatrix *a, const PurempMatrix *b);
 
+/* Integer lattice operations. Each row is one generator or target. Supply
+ * rows*cols integer handles in row-major order. Coordinates start at zero.
+ * Dimension queries return SIZE_MAX on NULL. All outputs own their data.
+ * Zero and dependent generators are allowed. Widths must match, except
+ * that a 0-by-0 matrix leaves the ambient dimension unspecified.
+ *
+ * threads = 1 selects serial execution, 0 chooses automatically and larger
+ * limits require the parallel feature. Enumeration time can be exponential
+ * in the lattice rank or the BKZ block size. */
+typedef struct PurempIMatrix PurempIMatrix;
+typedef struct PurempCvpPlan PurempCvpPlan;
+PurempIMatrix *puremp_imatrix_new(size_t rows, size_t cols, const PurempInt *const *data, size_t count);
+void puremp_imatrix_free(PurempIMatrix *a);
+size_t puremp_imatrix_rows(const PurempIMatrix *a);
+size_t puremp_imatrix_cols(const PurempIMatrix *a);
+PurempInt *puremp_imatrix_get(const PurempIMatrix *a, size_t row, size_t col);
+/* Certified floating-point LLL and BKZ drop dependent rows. */
+PurempIMatrix *puremp_imatrix_lll_reduce_fp(const PurempIMatrix *basis, size_t threads);
+PurempIMatrix *puremp_imatrix_bkz_reduce(const PurempIMatrix *basis, size_t block_size, size_t threads);
+/* Vector results have one row. The shortest-vector result has zero rows
+ * for the zero lattice. A single target must have exactly one row. */
+PurempIMatrix *puremp_imatrix_shortest_vector(const PurempIMatrix *basis, size_t threads);
+PurempIMatrix *puremp_imatrix_closest_vector(const PurempIMatrix *basis, const PurempIMatrix *target,
+                                            size_t threads);
+/* The plan retains its own reduced basis. The original matrix may be freed
+ * immediately. Batch results follow the order of the target rows. */
+PurempCvpPlan *puremp_cvp_plan_new(const PurempIMatrix *basis, size_t threads);
+void puremp_cvp_plan_free(PurempCvpPlan *plan);
+PurempIMatrix *puremp_cvp_plan_closest_vector(const PurempCvpPlan *plan, const PurempIMatrix *target,
+                                             size_t threads);
+PurempIMatrix *puremp_cvp_plan_closest_vectors(const PurempCvpPlan *plan, const PurempIMatrix *targets,
+                                              size_t threads);
+
 /* Dense floating matrices own copies of their finite inputs. Dimensions,
  * coordinates, count, null errors and ownership follow PurempMatrix.
  * Solvers take a single column b and return a column of coefficients.

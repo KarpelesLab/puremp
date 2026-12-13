@@ -192,8 +192,75 @@ static void check_aggregates(void) {
     puremp_rat_free(empty_sum);
 }
 
+static void check_lattice(void) {
+    PurempInt *zero = puremp_int_from_i64(0);
+    PurempInt *three = puremp_int_from_i64(3);
+    PurempInt *five = puremp_int_from_i64(5);
+    const PurempInt *entries[] = {three, zero, zero, five};
+    const PurempInt *queries[] = {five, three, zero, five};
+    PurempIMatrix *basis = puremp_imatrix_new(2, 2, entries, 4);
+    PurempIMatrix *targets = puremp_imatrix_new(2, 2, queries, 4);
+    PurempIMatrix *target = puremp_imatrix_new(1, 2, queries, 2);
+    PurempIMatrix *wrong = puremp_imatrix_new(1, 1, entries, 1);
+    entries[1] = NULL;
+    if (!basis || !targets || !target || !wrong ||
+        puremp_imatrix_new(2, 2, entries, 4) || puremp_imatrix_new(2, 2, NULL, 4) ||
+        puremp_imatrix_new(1, 2, entries, 4) || puremp_imatrix_new(SIZE_MAX, 2, NULL, 0) ||
+        puremp_imatrix_rows(NULL) != SIZE_MAX || puremp_imatrix_cols(NULL) != SIZE_MAX ||
+        puremp_imatrix_get(basis, 0, 2) || puremp_imatrix_get(basis, 2, 0))
+        failures++;
+    puremp_int_free(zero);
+    puremp_int_free(three);
+    puremp_int_free(five);
+
+    PurempIMatrix *lll = puremp_imatrix_lll_reduce_fp(basis, 0);
+    PurempIMatrix *bkz = puremp_imatrix_bkz_reduce(basis, 2, 1);
+    PurempIMatrix *shortest = puremp_imatrix_shortest_vector(basis, 1);
+    PurempIMatrix *closest = puremp_imatrix_closest_vector(basis, target, 0);
+    PurempCvpPlan *plan = puremp_cvp_plan_new(basis, 0);
+    if (!plan || puremp_cvp_plan_new(NULL, 1) || puremp_imatrix_closest_vector(basis, wrong, 1) ||
+        puremp_imatrix_closest_vector(basis, targets, 0))
+        failures++;
+    puremp_imatrix_free(basis);
+    PurempIMatrix *single = puremp_cvp_plan_closest_vector(plan, target, 1);
+    PurempIMatrix *batch = puremp_cvp_plan_closest_vectors(plan, targets, 0);
+    if (puremp_cvp_plan_closest_vectors(plan, wrong, 1) ||
+        puremp_cvp_plan_closest_vector(plan, targets, 1) ||
+        puremp_cvp_plan_closest_vector(plan, NULL, 1) ||
+        puremp_cvp_plan_closest_vectors(NULL, targets, 1))
+        failures++;
+    puremp_cvp_plan_free(plan);
+    puremp_imatrix_free(target);
+    puremp_imatrix_free(targets);
+    puremp_imatrix_free(wrong);
+    if (puremp_imatrix_rows(lll) != 2 || puremp_imatrix_rows(bkz) != 2 ||
+        puremp_imatrix_rows(shortest) != 1 || puremp_imatrix_cols(shortest) != 2 ||
+        puremp_imatrix_rows(closest) != 1 || puremp_imatrix_rows(single) != 1 ||
+        puremp_imatrix_rows(batch) != 2 || puremp_imatrix_cols(batch) != 2)
+        failures++;
+    PurempInt *x = puremp_imatrix_get(batch, 0, 0);
+    PurempInt *y = puremp_imatrix_get(batch, 1, 1);
+    puremp_imatrix_free(batch);
+    check_str("first closest vector, x", puremp_int_to_string(x), "6");
+    check_str("second closest vector, y", puremp_int_to_string(y), "5");
+    puremp_int_free(x);
+    puremp_int_free(y);
+    puremp_imatrix_free(lll);
+    puremp_imatrix_free(bkz);
+    puremp_imatrix_free(shortest);
+    puremp_imatrix_free(closest);
+    puremp_imatrix_free(single);
+    PurempIMatrix *empty = puremp_imatrix_new(0, 7, NULL, 0);
+    PurempIMatrix *none = puremp_imatrix_shortest_vector(empty, 1);
+    if (puremp_imatrix_rows(none) != 0 || puremp_imatrix_cols(none) != 7)
+        failures++;
+    puremp_imatrix_free(none);
+    puremp_imatrix_free(empty);
+}
+
 int main(void) {
     check_aggregates();
+    check_lattice();
     printf("puremp version: %s\n", puremp_version());
 
     /* 2^100 via repeated FFI multiplication of a parsed base. */

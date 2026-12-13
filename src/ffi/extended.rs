@@ -330,6 +330,9 @@ operation! {
 mod aggregate;
 pub use aggregate::*;
 
+mod lattice;
+pub use lattice::*;
+
 mod math;
 pub use math::*;
 

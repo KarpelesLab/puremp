@@ -15,15 +15,21 @@ or Jacobians inside a callback.
 | Real symmetric A, positive definite B in A x = λ B x | `generalized_symmetric_eigen` | `linalg` |
 | Hermitian eigensystem | `hermitian_eigen`, `generalized_hermitian_eigen` | `linalg,complex` |
 | General A x = λ B x with invertible B | `generalized_eigen`, `complex_generalized_eigen` | `linalg,complex` |
+| Generalized Schur form, including singular B | `generalized_schur`, `complex_generalized_schur` | `linalg,complex` |
 | Complex singular values and vectors | `complex_svd` | `linalg,complex` |
 | Complex spectrum, Schur form or right eigenvectors | `complex_eigenvalues`, `complex_schur`, `complex_eigen` | `linalg,complex` |
 | Sparse matrix and vector products | `SparseMatrix::checked_mul`, `checked_mul_vec` | `sparse,float` |
+| Large-magnitude eigenpairs of a sparse symmetric matrix | `sparse::lanczos` | `sparse,linalg` |
 | Sparse least squares | `sparse::lsqr`, `sparse::lsmr` | `sparse,float` |
 | Sparse square system with a residual bound | `sparse::sparse_solve_refined`, `SparseRefiner` | `sparse,float` |
+| Finite interval with locally varying smoothness | `numerics::integrate_gauss_kronrod` | `numerics` |
+| Integrable endpoint singularities | `integrate_tanh_sinh` | `numerics` |
+| Bracketed scalar root or unimodal minimum | `brent_root`, `minimize_brent` | `numerics` |
 | Smooth ODE with interpolation or event location | `numerics::ode_dopri5_dense` | `numerics` |
 | All level crossings and tangencies of one interpolated state component | `OdeTrajectory::component_roots` | `numerics,roots` |
 | Stiff scalar or vector ODE | `ode_sdirk2`, `ode_bdf2` and their `_system` variants | `numerics,linalg` |
 | Smooth minimization with an explicit Hessian | `minimize_trust_region` | `numerics,linalg` |
+| Derivatives of a vector residual | `automatic_jacobian`, `finite_difference_jacobian` | `numerics,linalg` |
 | Nonlinear least squares | `levenberg_marquardt`, `constrained_least_squares` | `numerics,linalg` |
 | Nonlinear equality and inequality constraints | `numerics::minimize_constrained` | `numerics` |
 
@@ -132,8 +138,34 @@ fn main() -> puremp::Result<()> {
 For general real or complex square inputs with invertible B, use
 `generalized_eigen` or `complex_generalized_eigen`. They solve B C = A
 and compute the right eigenvectors of C. This reduction can lose accuracy
-when B is poorly conditioned. Singular B and infinite eigenvalues are
-unsupported. Check the residual A x − λ B x in the original coordinates.
+when B is poorly conditioned. Check the residual A x − λ B x in the
+original coordinates.
+
+For a singular or poorly conditioned B, use `generalized_schur` or
+`complex_generalized_schur`. The QZ algorithm works directly on the pair
+and returns unitary Q and Z with A ≈ Q S Z* and B ≈ Q T Z*. Both S and T
+are complex upper triangular matrices, even for real inputs. Read each
+eigenvalue as the pair (α, β) = (Sᵢᵢ, Tᵢᵢ). Divide α by β for a finite
+eigenvalue. If β is zero, a nonzero α denotes an infinite eigenvalue of a
+regular pencil. A zero pair is indeterminate. A very small β may be
+indistinguishable from zero at working precision. The solver does not test
+regularity. The columns of Z are Schur vectors and generally require
+additional triangular solves to obtain eigenvectors.
+
+```rust
+use puremp::{Float, Matrix, RoundingMode::Nearest, linalg::generalized_schur};
+
+fn main() -> puremp::Result<()> {
+    let f = |v| Float::from_f64(v, 96, Nearest);
+    let a = Matrix::new(2, 2, [3., 1., 0., 2.].map(f).to_vec());
+    let b = Matrix::new(2, 2, [1., 0., 0., 0.].map(f).to_vec());
+    let pair = generalized_schur(&a, &b, 96, 64)?;
+    assert_eq!(pair.steps, 0);
+    assert!(pair.t.get(1, 1).abs().is_zero());
+    assert!(!pair.s.get(1, 1).abs().is_zero());
+    Ok(())
+}
+```
 
 ## Sparse least squares and residual bounds
 
@@ -174,6 +206,63 @@ distance. To refine multiple right-hand sides, construct
 `SparseRefiner::new(&a, factor_precision)` once. Each
 `solve(&b, output_precision, max_steps)` reuses the factors and checks
 the rounded result against the original matrix.
+
+## Sparse eigenpairs
+
+For an exactly symmetric sparse matrix use `lanczos` to seek a few
+large-magnitude eigenvalues. It builds an orthonormal basis from repeated
+matrix-vector products and diagonalizes the projected tridiagonal matrix.
+Each returned column v passes the numerical test ‖A v − λ v‖₂ ≤ tolerance
+after rounding. Check that the starting vector overlaps each desired
+eigenspace. A single run can miss eigenvalues or recover only one direction
+in a repeated eigenspace. At step k, storage beyond A is O(kn + k²).
+
+```rust
+use puremp::{Float, RoundingMode::Nearest, SparseMatrix, sparse::lanczos};
+
+fn main() -> puremp::Result<()> {
+    let f = |v| Float::from_f64(v, 96, Nearest);
+    let a = SparseMatrix::new(3, 3, [(0, 0, f(-7.)), (1, 1, f(2.)), (2, 2, f(4.))]);
+    let tol = f(1e-20);
+    let eig = lanczos(&a, &[f(1.), f(1.), f(1.)], 2, 96, &tol, 3)?;
+    assert!((&eig.values[0] + f(7.)).abs() < tol);
+    assert!((&eig.values[1] - f(4.)).abs() < tol);
+    Ok(())
+}
+```
+
+## Adaptive quadrature and scalar search
+
+For smooth integrands, `integrate_gauss_kronrod` shares 15 samples between
+two polynomial rules, then bisects the interval with the largest estimated
+error. Each split uses 30 more samples. For logarithmic or inverse square
+root singularities at an endpoint, try `integrate_tanh_sinh`. It clusters
+nodes near the ends and reuses old samples as the mesh is halved.
+Both rules avoid evaluating the endpoints. Their error estimates can miss
+narrow peaks and rapid oscillations. Split the interval at known changes
+in the integrand.
+
+For a continuous scalar function bracket a sign change and call
+`brent_root`. For a unimodal objective over a closed interval, use
+`minimize_brent`. Both return a coordinate in `value`. The tolerance
+applies to that coordinate and includes final rounding. The accuracy of
+the bracket depends on the signs and comparisons in callback arithmetic.
+
+```rust
+use puremp::{Float, RoundingMode::Nearest, numerics::{brent_root, integrate_tanh_sinh}};
+
+fn main() -> puremp::Result<()> {
+    let f = |v| Float::from_f64(v, 96, Nearest);
+    let tol = f(1e-20);
+    let area = integrate_tanh_sinh(
+        |x| x.recip_sqrt(x.precision(), Nearest), &f(0.), &f(1.), 96, &tol, 1000,
+    )?;
+    assert!((area.value - f(2.)).abs() < tol);
+    let root = brent_root(|x| x * x - f(2.), &f(0.), &f(2.), 96, &tol, 100)?;
+    assert!((root.value - f(2.).sqrt(96, Nearest)).abs() < tol);
+    Ok(())
+}
+```
 
 ## ODE output and event location
 
@@ -299,6 +388,51 @@ constraint gradients, so Jᵀr can be nonzero at a constrained solution.
 For unconstrained residual fitting, `levenberg_marquardt` uses QR of an
 augmented Jacobian for damped steps.
 
+## Constructing Jacobians
+
+Wrap a dual-valued residual with `automatic_jacobian` for
+`solve_nonlinear` or `levenberg_marquardt`. Each solver evaluation
+propagates one forward seed per input coordinate. The residual should give
+consistent values across calls.
+
+```rust
+use puremp::{Dual, Float, RoundingMode::Nearest, numerics::{automatic_jacobian, solve_nonlinear}};
+
+fn main() -> puremp::Result<()> {
+    let f = |v| Float::from_f64(v, 96, Nearest);
+    let residual = automatic_jacobian(|x| {
+        vec![x[0].pow(2) - Dual::constant(f(2.))]
+    });
+    let result = solve_nonlinear(residual, &[f(1.)], 96, &f(1e-20), 20)?;
+    assert!((&result.solution[0] - f(2.).sqrt(96, Nearest)).abs() < f(1e-20));
+    Ok(())
+}
+```
+
+For a callback that accepts only ordinary floats,
+`finite_difference_jacobian(f, x, p)` computes the value and derivative
+matrix from 2n + 1 evaluations. Central differences assume a smooth
+function. Keep the higher precision provided to the callback through all
+its calculations. Low precision or noisy evaluations can swamp the change
+between neighboring points.
+
+## Using multiple threads
+
+Enable the optional `parallel` feature for explicit parallel entry points.
+Use `puremp::parallel::with_threads(n, || ...)` to limit concurrency for a
+group of calls. The serial APIs remain useful for small workloads. Parallel
+callbacks must be deterministic and safe to share across threads. If a
+callback fails, other calls in the same batch may still complete.
+
+| Independent work | Parallel API |
+|---|---|
+| Sparse product rows | `SparseMatrix::checked_mul_parallel`, `checked_mul_vec_parallel` |
+| Sparse products within each Lanczos step | `sparse::lanczos_parallel` |
+| Right-hand sides sharing one dense or sparse LU or Cholesky factorization | `solve_matrix_parallel` |
+| Forward seeds and second derivatives | `dual::gradient_parallel`, `jacobian_parallel`, `hessian_parallel`, `hessian_vector_product_parallel` |
+| Solver Jacobian columns | `numerics::automatic_jacobian_parallel`, `finite_difference_jacobian_parallel` |
+| Quadrature nodes within each sampling batch | `numerics::integrate_gauss_kronrod_parallel`, `integrate_tanh_sinh_parallel` |
+
 ## Independent accuracy checks
 
 With Python and mpmath installed, run
@@ -312,8 +446,11 @@ The driver sends results as exact fractions. The script compares them
 with analytic solutions or mpmath computations at two higher precisions.
 The table reports the largest entrywise error divided by the larger of
 one and the largest reference magnitude. Complex eigenvalues are matched
-independently of their order. Matrix, sparse and event checks allow
-2^(4−p) scaled error for p output bits. Optimization allows 2^(10−p).
+independently of their order, including the ratios from QZ. The checks
+include the known discrete Laplacian spectrum, analytic Jacobians,
+scalar roots and minima, and integrals with a cusp or singular endpoints.
+Matrix, sparse, derivative and event checks allow 2^(4−p) scaled error for
+p output bits. Quadrature, Brent searches and optimization allow 2^(10−p).
 The stiff solvers use a fixed absolute tolerance of 2^−18 and a check
 threshold of 2^−15. These are regression thresholds for the chosen
 examples. They give no guarantees for other inputs or conditioning.

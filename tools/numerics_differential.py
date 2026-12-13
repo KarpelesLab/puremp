@@ -56,7 +56,16 @@ def reference(inputs):
         # Exact solution of y' = k(t² - y) at t=1 with y(0)=0.
         k = mp.mpf(128)
         y = 1 - 2 / k + 2 * (1 - mp.exp(-k)) / k**2
+        x0, x1 = mp.mpf('0.75'), mp.mpf('-1.5')
+        jac = [x1 * mp.exp(x0 * x1), x0 * mp.exp(x0 * x1)] + [mp.cos(x0 + x1)] * 2
         return {
+            "brent_root": [mp.findroot(lambda x: mp.cos(x) - x, (0, 1))],
+            "minimize_brent": [mp.sqrt(2)],
+            "integrate_gauss_kronrod": [mp.mpf(1) / 7],
+            "integrate_tanh_sinh": [mp.beta(mp.mpf('0.5'), mp.mpf('0.5'))],
+            "automatic_jacobian": jac,
+            "finite_difference_jacobian": jac,
+            "lanczos": [2 + 2 * mp.cos(j * mp.pi / 7) for j in (1, 2, 3)],
             "ode_bdf2": [y],
             "ode_sdirk2": [y],
             "component_roots": [mp.sqrt(2)],
@@ -79,13 +88,15 @@ def reference(inputs):
 
     # For the generalized spectra use a general eigensolver on B^-1 H,
     # independently of the Rust Cholesky and Jacobi reduction.
+    spectrum = mp.eig(b**-1 * a, right=False)
     return {
         "complex_matrix_exp": flatten(mp.expm(a)),
         "complex_matrix_sqrt": flatten(mp.sqrtm(a)),
         "complex_matrix_log": flatten(mp.logm(a)),
         "hermitian_eigen": list(mp.eighe(h, eigvals_only=True)),
         "generalized_hermitian_eigen": sorted(mp.eig(b**-1 * h, right=False), key=mp.re),
-        "complex_generalized_eigen": mp.eig(b**-1 * a, right=False),
+        "complex_generalized_eigen": spectrum,
+        "complex_generalized_schur": spectrum,
         "generalized_symmetric_eigen": sorted(mp.eig(br**-1 * hr, right=False), key=mp.re),
         "sparse_refinement": list(mp.lu_solve(br, mp.matrix([1, -2, 3]))),
     }
@@ -102,7 +113,8 @@ def error(name, actual, expected):
     # General eigenvalues can be returned in any order. The fixed 3x3
     # test shape keeps exhaustive matching inexpensive.
     diff = (min(map(distance, permutations(actual)))
-            if name == "complex_generalized_eigen" else distance(actual))
+            if name in ("complex_generalized_eigen", "complex_generalized_schur")
+            else distance(actual))
     return diff / max(1, max(map(abs, expected)))
 
 
@@ -124,10 +136,13 @@ def compare(case, request, results):
                 values = [mp.mpc(x, y) for x, y in zip(values[::2], values[1::2])]
             observed = error(name, values, target)
             # ODE integration uses absolute tolerance 2^-18 regardless
-            # of output precision. Optimization uses 2^(8-bits).
+            # of output precision. The scalar solvers, quadrature and
+            # optimization routines use absolute tolerance 2^(8-bits).
             if name.startswith("ode_"):
                 required = 15
-            elif name in ("minimize_trust_region", "constrained_least_squares"):
+            elif name in ("minimize_trust_region", "constrained_least_squares",
+                          "brent_root", "minimize_brent", "integrate_gauss_kronrod",
+                          "integrate_tanh_sinh"):
                 required = bits - 10
             else:
                 required = bits - 4

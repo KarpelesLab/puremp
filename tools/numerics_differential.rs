@@ -5,14 +5,16 @@ use puremp::{
     RoundingMode::Nearest,
     SparseMatrix,
     linalg::{
-        complex_generalized_eigen, complex_matrix_exp, complex_matrix_log, complex_matrix_sqrt,
-        generalized_hermitian_eigen, generalized_symmetric_eigen, hermitian_eigen,
+        complex_generalized_eigen, complex_generalized_schur, complex_matrix_exp,
+        complex_matrix_log, complex_matrix_sqrt, generalized_hermitian_eigen,
+        generalized_symmetric_eigen, hermitian_eigen,
     },
     numerics::{
-        Constraint, constrained_least_squares, minimize_trust_region, ode_bdf2, ode_dopri5_dense,
-        ode_sdirk2,
+        Constraint, automatic_jacobian, brent_root, constrained_least_squares,
+        finite_difference_jacobian, integrate_gauss_kronrod, integrate_tanh_sinh, minimize_brent,
+        minimize_trust_region, ode_bdf2, ode_dopri5_dense, ode_sdirk2,
     },
-    sparse::SparseRefiner,
+    sparse::{SparseRefiner, lanczos},
 };
 use std::io::{self, BufRead};
 
@@ -82,6 +84,12 @@ fn matrices(case: usize, p: u64, inputs: &[i32]) -> Result<()> {
         "complex_generalized_eigen",
         &complex_generalized_eigen(&a, &b, p, 512)?.values,
     );
+    // Here B = I + Z Z* is positive definite, so all ratios are finite.
+    let qz = complex_generalized_schur(&a, &b, p, 512)?;
+    let spectrum = (0..3)
+        .map(|i| qz.s.get(i, i).checked_div(qz.t.get(i, i), p, Nearest))
+        .collect::<Result<Vec<_>>>()?;
+    emit_complex(case, "complex_generalized_schur", &spectrum);
     let real =
         |m: &Matrix<C>| Matrix::new(3, 3, m.as_slice().iter().map(|v| v.re.clone()).collect());
     let (hr, br) = (real(&h), real(&b));
@@ -100,6 +108,81 @@ fn matrices(case: usize, p: u64, inputs: &[i32]) -> Result<()> {
 fn solvers(case: usize, p: u64) -> Result<()> {
     let f = |v| Float::from_f64(v, p, Nearest);
     let tol = f(1.).checked_ldexp(8 - p as i64)?;
+    let zero = f(0.);
+    let one = f(1.);
+    let root = brent_root(
+        |x| x.cos(x.precision(), Nearest) - x,
+        &zero,
+        &one,
+        p,
+        &tol,
+        4096,
+    )?;
+    emit(case, "brent_root", &[root.value]);
+    let minimum = minimize_brent(
+        |x| {
+            let y = x * x - f(2.);
+            &y * &y
+        },
+        &zero,
+        &f(2.),
+        p,
+        &tol,
+        4096,
+    )?;
+    emit(case, "minimize_brent", &[minimum.value]);
+    // |x|^13 is polynomial on each half. Splitting at zero exercises
+    // adaptive subdivision even at high precision without huge budgets.
+    let gauss = integrate_gauss_kronrod(
+        |x| x.abs().pow(&f(13.), x.precision(), Nearest),
+        &f(-1.),
+        &one,
+        p,
+        &tol,
+        45,
+    )?;
+    emit(case, "integrate_gauss_kronrod", &[gauss.value]);
+    let tanh = integrate_tanh_sinh(
+        |x| (x * (&one - x)).recip_sqrt(x.precision(), Nearest),
+        &zero,
+        &one,
+        p,
+        &tol,
+        32768,
+    )?;
+    emit(case, "integrate_tanh_sinh", &[tanh.value]);
+    let x = [f(0.75), f(-1.5)];
+    let (_, ad) = automatic_jacobian(|x| {
+        vec![
+            (x[0].clone() * x[1].clone()).exp(),
+            (x[0].clone() + x[1].clone()).sin(),
+        ]
+    })(&x)?;
+    emit(case, "automatic_jacobian", ad.as_slice());
+    let (_, fd) = finite_difference_jacobian(
+        |x| {
+            let w = x[0].precision();
+            vec![
+                (&x[0] * &x[1]).exp(w, Nearest),
+                (&x[0] + &x[1]).sin(w, Nearest),
+            ]
+        },
+        &x,
+        p,
+    )?;
+    emit(case, "finite_difference_jacobian", fd.as_slice());
+    // Discrete Dirichlet Laplacian on six interior points.
+    let mut entries = Vec::new();
+    for i in 0..6 {
+        entries.push((i, i, f(2.)));
+        if i > 0 {
+            entries.extend([(i - 1, i, f(-1.)), (i, i - 1, f(-1.))]);
+        }
+    }
+    let mut seed = vec![zero; 6];
+    seed[0] = one;
+    let eig = lanczos(&SparseMatrix::new(6, 6, entries), &seed, 3, p, &tol, 6)?;
+    emit(case, "lanczos", &eig.values);
     let stationary = minimize_trust_region(
         |x| {
             let x = &x[0];

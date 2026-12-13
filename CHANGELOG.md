@@ -7,6 +7,36 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
 
 ## [Unreleased]
 
+## [0.3.6](https://github.com/KarpelesLab/puremp/compare/v0.3.5...v0.3.6) - 2026-12-13
+
+### Other
+
+- Preserve complex logarithms near the unit circle and inverse trig on the real axis
+- Share certified sine and cosine work in transforms, roots, series and complex functions
+- Document numerical guarantees, feature selection, bindings and performance tools
+- Retain small residuals in SVD projections, complex linear roots and sample statistics
+- Bind complex, interval and rational matrix operations in Python
+- Test minimal calculator and wire builds and compile numerical APIs on embedded targets
+- Certify hyperbolic functions and their inverses with explicit precision budgets
+- Expose complex numbers, real intervals and rational matrices through the C ABI
+- Fuzz canonical wire decoding, nested types and resource limits
+- Compare arithmetic throughput and allocation counts with GMP, MPFR, Rug and num-bigint
+- Expand the calculator with exact functions, real approximations and script support
+- Preserve small components and signed zeros in complex square roots
+- Certify inverse trigonometric rounding and handle signed axes in atan2
+- Share certified sin and cos evaluation and reduce large and pi-scaled angles exactly
+- Encode typed numbers and matrices with a portable versioned binary format and bounded decoder
+- Pair sieve projections across eight SIMD lanes with a scalar fallback
+- Compute high-precision statistics and normal, exponential and uniform distributions
+- Find real and complex polynomial roots with multiplicities and residual checks
+- Certify expm1, log1p, exp2 and log2 and preserve near-one logarithms
+- Reuse radix-two roots and Bluestein kernels across in-place FFTs
+- Defer and coalesce exact Gram-Schmidt updates in BKZ and sieve tours
+- Enclose definite integrals using interval extensions and bounded Simpson remainders
+- Round fused multiply-add and hypot once and expose adjacent floats and ulps
+- Solve least-squares systems and compute pseudoinverses and condition numbers with rank cutoffs
+- Preserve rounding directions, enclose ball operations and check matrix, interval and BKZ boundaries
+
 ### Added
 
 - `Float::from_int_ternary`, `from_rational_ternary`, `from_f32_ternary`, and

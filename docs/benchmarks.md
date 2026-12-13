@@ -30,8 +30,13 @@ The paired runner checks expected values before timing these workloads.
 - At 4096 bits, a product lies one integer unit below a rounding midpoint
   and a radicand lies one unit above a squared midpoint. Both cases exercise
   decisions that can require more work than random dense operands.
-- A 16384-bit divisor divides a value one unit below an exact multiple.
-  This case checks the quotient correction after deferred products.
+- Equal-exponent sums at 53 and 4096 bits and a 1024-bit floating-point
+  product are compared with rounding the exact rational result.
+- A 1024-bit integer product is divided back by one factor. A 512-bit
+  dividend divided by a 256-bit divisor checks the quotient-only path
+  against the full quotient and remainder.
+- A 16384-bit divisor divides an exact multiple and the two adjacent
+  integers. These cases check quotient correction after deferred products.
 
 Both revisions must support the benchmark APIs. The current suite can
 compare against revision `c7d2b58` or later. Wall-clock timings can vary

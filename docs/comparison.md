@@ -125,6 +125,56 @@ root must fit in one request each. Their reused variants and reused
 addition must make zero requests after warm-up.
 Review the count and byte deltas when changing a budget.
 
+## Aligned arithmetic and quotient corrections
+
+The following measurements compare 0.3.8 (`ef035d7`) with `251db1f` on
+an AMD Ryzen Threadripper 9970X, Rust 1.100, GMP 6.3.0 and MPFR 4.2.2.
+For each revision the ratios are medians of nine puremp/native time ratios
+on the dense operands above. Runs alternated between binaries on one
+logical CPU using Linux thread time. The timing pass selected the relevant
+addition, multiplication and division rows. A separate full run verified
+results and allocation limits. Treat differences of a few percent as
+sensitive to machine load.
+
+| Operation | Bits | 0.3.8 ratio | Updated ratio | Updated requests | Updated bytes |
+|---|---:|---:|---:|---:|---:|
+| Float addition | 53 | 1.048 | 0.953 | 1 | 8 |
+| Float addition | 4096 | 1.203 | 1.099 | 1 | 512 |
+| Float multiplication | 1024 | 1.483 | 0.762 | 1 | 128 |
+| Integer multiplication | 1024 | 1.192 | 1.145 | 1 | 256 |
+| Integer quotient | 256 | 1.461 | 1.056 | 1 | 40 |
+| Integer quotient | 16384 | 1.094 | 1.066 | 2 | 22784 |
+
+Equal-exponent addition now handles whole-limb precisions through 4096
+bits. At 1024 bits the float product can skip low partial products when
+a carry bound proves that the retained bits determine rounding. Ambiguous
+cases use the existing precision-independent path. Fixed-size temporary
+buffers keep the ordinary heap request to the result itself for the
+first five rows. For repeated arithmetic, the warmed scratch paths use
+zero allocations on their measured inputs.
+
+For one dense 16384-bit divisor, an exact multiple and its two neighbors
+take more time than an ordinary dividend. The algorithm needs to resolve
+a possible correction of one quotient unit. It now splits the omitted
+triangle of products into rectangular blocks and smaller triangles.
+Even recursive division windows can split down to 48 limbs without
+padding the divisor further.
+
+The following medians use eleven runs with the [paired benchmark
+operands](benchmarks.md#workload-and-rounding-checks), 800 divisions per
+sample, an integer-only optimized build with `std` and process CPU time.
+The ordinary dividend is `operand(512, 59)`. The divisor is
+`d = operand(256, 23)` and the multiplier is `q = operand(256, 47)`.
+The exact and adjacent cases are close to the earlier timings before
+quotient-only division, while ordinary dividends retain the faster path.
+
+| Dividend | 0.3.8 (µs) | Updated (µs) |
+|---|---:|---:|
+| d × q − 1 | 21.71 | 20.87 |
+| d × q | 21.83 | 20.83 |
+| d × q + 1 | 21.74 | 20.80 |
+| Ordinary | 14.68 | 14.30 |
+
 ## Fixed-width arithmetic measurements
 
 These runs used one logical CPU of an AMD Ryzen Threadripper 9970X with
@@ -145,7 +195,7 @@ integer row compares the same baseline with a later run of `daed5dd`.
 These cases use the dense inputs described above. The 53-bit root uses
 a hardware estimate under `std` and verifies the integer residual before
 rounding. The equal-exponent addition shortcut applies to equal precision
-in whole limbs through 2048 bits. For additional cases near rounding
+in whole limbs through 2048 bits in these revisions. For additional cases near rounding
 boundaries see the [paired workloads](benchmarks.md#workload-and-rounding-checks).
 Native timings varied under load, especially for very short calls.
 

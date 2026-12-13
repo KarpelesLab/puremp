@@ -19,7 +19,8 @@
 //! assert_eq!(a.regularized_beta(&f(2.), &f(0.5), 96)?, f(0.75));
 //! # Ok::<(), puremp::Error>(())
 //! ```
-mod bounds;
+pub(crate) mod bounds;
+mod cylindrical;
 mod tails;
 
 use crate::{

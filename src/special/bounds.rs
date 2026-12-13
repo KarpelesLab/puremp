@@ -5,39 +5,39 @@ use super::*;
 use RoundingMode::{TowardNegative as Down, TowardPositive as Up};
 
 #[derive(Clone)]
-pub(super) struct Bounds {
-    pub(super) lo: Float,
-    pub(super) hi: Float,
+pub(crate) struct Bounds {
+    pub(crate) lo: Float,
+    pub(crate) hi: Float,
 }
 
 impl Bounds {
-    pub(super) fn point(x: &Float) -> Self {
+    pub(crate) fn point(x: &Float) -> Self {
         Self {
             lo: x.clone(),
             hi: x.clone(),
         }
     }
 
-    pub(super) fn integer(n: u64, w: u64) -> Self {
+    pub(crate) fn integer(n: u64, w: u64) -> Self {
         debug_assert!(64 - n.leading_zeros() as u64 <= w);
         Self::point(&num(n, w))
     }
 
-    pub(super) fn at(mut f: impl FnMut(RoundingMode) -> Result<Float>) -> Result<Self> {
+    pub(crate) fn at(mut f: impl FnMut(RoundingMode) -> Result<Float>) -> Result<Self> {
         Ok(Self {
             lo: f(Down)?,
             hi: f(Up)?,
         })
     }
 
-    pub(super) fn neg(&self) -> Self {
+    pub(crate) fn neg(&self) -> Self {
         Self {
             lo: self.hi.neg(),
             hi: self.lo.neg(),
         }
     }
 
-    pub(super) fn add(&self, b: &Self) -> Self {
+    pub(crate) fn add(&self, b: &Self) -> Self {
         let w = self.lo.precision();
         Self {
             lo: self.lo.add(&b.lo, w, Down),
@@ -45,7 +45,7 @@ impl Bounds {
         }
     }
 
-    pub(super) fn sub(&self, b: &Self) -> Self {
+    pub(crate) fn sub(&self, b: &Self) -> Self {
         let w = self.lo.precision();
         Self {
             lo: self.lo.sub(&b.hi, w, Down),
@@ -53,7 +53,7 @@ impl Bounds {
         }
     }
 
-    pub(super) fn mul(&self, b: &Self) -> Result<Self> {
+    pub(crate) fn mul(&self, b: &Self) -> Result<Self> {
         let w = self.lo.precision();
         if !b.lo.is_sign_negative() {
             let bl = if self.lo.is_sign_negative() {
@@ -86,7 +86,7 @@ impl Bounds {
     }
 
     // Divisors in these series are strictly positive.
-    pub(super) fn div(&self, b: &Self) -> Result<Self> {
+    pub(crate) fn div(&self, b: &Self) -> Result<Self> {
         if b.lo.is_zero() || b.lo.is_sign_negative() {
             return Err(Error::Domain);
         }
@@ -107,7 +107,7 @@ impl Bounds {
         })
     }
 
-    pub(super) fn exp(&self) -> Result<Self> {
+    pub(crate) fn exp(&self) -> Result<Self> {
         let w = self.lo.precision();
         Ok(Self {
             lo: self.lo.checked_exp(w, Down)?,
@@ -115,7 +115,7 @@ impl Bounds {
         })
     }
 
-    pub(super) fn widen(&self, r: &Float) -> Self {
+    pub(crate) fn widen(&self, r: &Float) -> Self {
         let w = self.lo.precision();
         Self {
             lo: self.lo.sub(r, w, Down),
@@ -123,14 +123,14 @@ impl Bounds {
         }
     }
 
-    pub(super) fn magnitude(&self) -> Float {
+    pub(crate) fn magnitude(&self) -> Float {
         let a = self.lo.abs();
         let b = self.hi.abs();
         if a >= b { a } else { b }
     }
 }
 
-pub(super) fn certify(
+pub(crate) fn certify(
     w: u64,
     p: u64,
     mode: RoundingMode,

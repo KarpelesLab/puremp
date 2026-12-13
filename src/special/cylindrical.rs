@@ -1,0 +1,163 @@
+//! Integer-order Bessel functions. Use the real ascending series from
+//! DLMF 10.2.2, 10.8.1, 10.25.2 and 10.31.1. The normal and harmonic-
+//! weighted sums share the same term recurrence and tail estimate.
+use super::bounds::{Bounds as B, certify};
+use super::*;
+use RoundingMode::TowardPositive as Up;
+
+#[derive(Clone, Copy)]
+enum Kind {
+    J,
+    I,
+    Y,
+    K,
+}
+
+fn evaluate(x: &Float, order: i64, p: u64, mode: RoundingMode, kind: Kind) -> Result<Float> {
+    let alternate = matches!(kind, Kind::J | Kind::Y);
+    let second = matches!(kind, Kind::Y | Kind::K);
+    let n = order.unsigned_abs();
+    let base = work(p, &[], x)?;
+    if second && (x.is_sign_negative() || x.is_zero()) {
+        return Err(Error::Domain);
+    }
+    if x.is_zero() {
+        return Ok(if n == 0 { num(1, p) } else { Float::zero(p) });
+    }
+    let negative = n % 2 == 1 && (x.is_sign_negative() ^ (order < 0 && alternate));
+    let x = x.abs();
+    if n > 65536 || x > num(16384, 32) {
+        return Err(Error::ResourceLimit);
+    }
+    // K loses about 2 log₂(e)·x bits. Extra working bits accelerate
+    // the proof, but the final endpoint test alone decides the result.
+    let guard = if alternate || second {
+        3 * x.trunc().unwrap().to_u64().unwrap()
+    } else {
+        0
+    };
+    let factorial = Int::factorial(n);
+    certify(base + guard, p, mode, |w| {
+        let one = B::integer(1, w);
+        let two = B::integer(2, w);
+        let z = x.checked_div(&two.lo, w, Nearest)?;
+        let z2 = B::at(|m| z.checked_mul(&z, w, m))?;
+        let power = B::at(|m| z.checked_pow(&num(n, w), w, m))?;
+        let fact = B::at(|m| Ok(Float::from_int(&factorial, w, m)))?;
+        let factor = power.div(&fact)?;
+        let mut t = one.clone();
+        let mut sum = t.clone();
+        let mut h = B::integer(0, w);
+        if second {
+            let euler = B::at(|m| Float::checked_euler_gamma(w, m))?;
+            h = two.mul(&euler)?.neg();
+            for k in 1..=n {
+                h = h.add(&one.div(&B::integer(k, w))?);
+            }
+        }
+        let mut weighted = h.clone();
+        let half = Float::from_f64(0.5, w, Nearest);
+        let eps = one.hi.ulp();
+        for k in 1..=8 * w + 128 {
+            let ratio = z2.div(&B::integer(k * (k + n), w))?;
+            t = t.mul(&ratio)?;
+            if second {
+                h = h
+                    .add(&one.div(&B::integer(k, w))?)
+                    .add(&one.div(&B::integer(k + n, w))?);
+            }
+            if ratio.hi <= half && t.hi <= eps {
+                // Subsequent terms shrink by at least ½. The harmonic
+                // weight h grows by at most 2 per term in absolute value.
+                // Σ 2^(-j) (|h| + 2j) = 2|h| + 4.
+                let r = t.hi.checked_mul(&two.hi, w, Up)?;
+                sum = sum.widen(&r);
+                if second {
+                    let size = h.magnitude().add(&two.hi, w, Up);
+                    weighted = weighted.widen(&r.checked_mul(&size, w, Up)?);
+                }
+                let primary = sum.mul(&factor)?;
+                let value = if !second {
+                    primary
+                } else {
+                    let mut finite = B::integer(0, w);
+                    if n != 0 {
+                        // First term (n−1)! / z^n.
+                        let mut t = fact.div(&B::integer(n, w))?.div(&power)?;
+                        finite = t.clone();
+                        for j in 1..n {
+                            t = t.mul(&z2)?.div(&B::integer(j * (n - j), w))?;
+                            finite = if !alternate && j % 2 == 1 {
+                                finite.sub(&t)
+                            } else {
+                                finite.add(&t)
+                            };
+                        }
+                    }
+                    let log = B::at(|m| z.checked_ln(w, m))?;
+                    let part = weighted.mul(&factor)?.sub(&two.mul(&log)?.mul(&primary)?);
+                    if alternate {
+                        part.neg()
+                            .sub(&finite)
+                            .div(&B::at(|m| Float::checked_pi(w, m))?)?
+                    } else {
+                        let total = if n % 2 == 1 {
+                            finite.sub(&part)
+                        } else {
+                            finite.add(&part)
+                        };
+                        total.div(&two)?
+                    }
+                };
+                return Ok(Some(if negative { value.neg() } else { value }));
+            }
+            let signed = if alternate && k % 2 == 1 {
+                t.neg()
+            } else {
+                t.clone()
+            };
+            sum = sum.add(&signed);
+            if second {
+                weighted = weighted.add(&signed.mul(&h)?);
+            }
+        }
+        Err(Error::NoConvergence)
+    })
+}
+
+macro_rules! cylindrical {
+    ($name:ident, $kind:ident, $description:literal) => {
+        #[doc=$description]
+        ///
+        /// The ascending series supports moderate arguments. Orders with
+        /// magnitude over 65,536 or arguments of magnitude over 16,384
+        /// return [`Error::ResourceLimit`]. See [`crate::special`] for
+        /// the other error conditions.
+        pub fn $name(&self, n: i64, p: u64, mode: RoundingMode) -> Result<Float> {
+            evaluate(self, n, p, mode, Kind::$kind)
+        }
+    };
+}
+
+impl Float {
+    cylindrical!(
+        checked_bessel_j,
+        J,
+        "Correctly rounded Bessel Jₙ(x) for finite real x."
+    );
+    cylindrical!(
+        checked_bessel_i,
+        I,
+        "Correctly rounded modified Bessel Iₙ(x) for finite real x."
+    );
+    cylindrical!(
+        checked_bessel_y,
+        Y,
+        "Correctly rounded Bessel Yₙ(x) for finite x > 0."
+    );
+    cylindrical!(
+        checked_bessel_k,
+        K,
+        "Correctly rounded modified Bessel Kₙ(x) for finite x > 0."
+    );
+}

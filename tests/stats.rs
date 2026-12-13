@@ -65,6 +65,23 @@ fn empirical_quantiles_and_domain_errors() {
 }
 
 #[test]
+fn quantiles_match_sorted_ranks_and_interpolation() {
+    // Dyadic probabilities make all rank and interpolation arithmetic exact.
+    for n in [1, 2, 3, 4, 17, 32, 64, 111] {
+        let mut data: Vec<_> = (0..n).map(|i| (19 * i + 13) % 29 - 12).collect();
+        let values: Vec<_> = data.iter().copied().map(f).collect();
+        data.sort_unstable();
+        for k in 0..=64 {
+            let (i, r) = (k * (n - 1) / 64, k * (n - 1) % 64);
+            let a = data[i as usize];
+            let b = data[(i + 1).min(n - 1) as usize];
+            let expected = ratio((64 - r) * a + r * b, 64);
+            assert_eq!(quantile(&values, &ratio(k, 64), P).unwrap(), expected);
+        }
+    }
+}
+
+#[test]
 fn gaussian_center_and_tails() {
     let n = Normal::standard(P).unwrap();
     assert_eq!(n.cdf(&f(0), P).unwrap(), ratio(1, 2));

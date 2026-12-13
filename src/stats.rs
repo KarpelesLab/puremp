@@ -265,7 +265,7 @@ fn interpolate(a: &Float, b: &Float, t: Float, p: u64) -> Result<Float> {
 
 /// Sample quantile with linear interpolation at zero-based index
 /// `q (n − 1)` in sorted order (Hyndman–Fan type 7). Requires `0 ≤ q ≤ 1`.
-/// Leaves the input untouched and sorts an array of references.
+/// Selects the required ranks in linear time without moving the input.
 pub fn quantile(xs: &[Float], q: &Float, precision: u64) -> Result<Float> {
     if xs.is_empty() {
         return Err(Error::Domain);
@@ -276,13 +276,42 @@ pub fn quantile(xs: &[Float], q: &Float, precision: u64) -> Result<Float> {
         .floor()
         .and_then(|n| n.to_u64())
         .ok_or(Error::Overflow)? as usize;
-    let mut ordered: Vec<_> = xs.iter().collect();
-    ordered.sort_unstable_by(|a, b| a.partial_cmp(b).unwrap());
     let t = index - num(i, w);
-    if t.is_zero() {
-        return Ok(ordered[i].round(precision, Nearest));
+    // Validation above excludes NaNs. The two endpoints need no scratch.
+    let cmp = |a: &&Float, b: &&Float| a.partial_cmp(b).unwrap();
+    if t.is_zero() && (i == 0 || i == xs.len() - 1) {
+        let x = if i == 0 {
+            xs.iter().min_by(cmp)
+        } else {
+            xs.iter().max_by(cmp)
+        };
+        return Ok(x.unwrap().round(precision, Nearest));
     }
-    interpolate(ordered[i], ordered[i + 1], t, precision)
+    let mut refs: Vec<_> = xs.iter().collect();
+    if t.is_zero() {
+        return Ok(refs
+            .select_nth_unstable_by(i, cmp)
+            .1
+            .round(precision, Nearest));
+    }
+    // Find the adjacent rank by scanning just the smaller partition.
+    if i < xs.len() / 2 {
+        let (left, upper, _) = refs.select_nth_unstable_by(i + 1, cmp);
+        interpolate(
+            left.iter().copied().max_by(cmp).unwrap(),
+            upper,
+            t,
+            precision,
+        )
+    } else {
+        let (_, lower, right) = refs.select_nth_unstable_by(i, cmp);
+        interpolate(
+            lower,
+            right.iter().copied().min_by(cmp).unwrap(),
+            t,
+            precision,
+        )
+    }
 }
 
 /// Median. For even lengths this averages the two central observations.

@@ -1,9 +1,6 @@
 //! Polynomial multiplication by numerical or modular Fourier transforms.
 
-use super::{
-    C, Error, Float, Int, Nearest, Result, Vec, convolve, convolve_real, padded_length, rounded,
-    vec,
-};
+use super::{C, Error, Float, Int, Nearest, Result, Vec, padded_length, rounded, vec};
 use crate::Poly;
 
 impl Poly<Float> {
@@ -13,10 +10,20 @@ impl Poly<Float> {
     ///
     /// Other coefficients can have small absolute roundoff errors even
     /// at exact zeros. Input restrictions and errors are those of
-    /// [`convolve_real`]. Enable both `fft` and `poly`.
+    /// [`super::convolve_real`]. Enable both `fft` and `poly`.
     pub fn mul_fft(&self, rhs: &Self, precision: u64) -> Result<Self> {
+        self.fft_product::<false>(rhs, precision)
+    }
+
+    /// Parallel [`Self::mul_fft`] with the same endpoint corrections.
+    #[cfg(feature = "parallel")]
+    pub fn mul_fft_parallel(&self, rhs: &Self, precision: u64) -> Result<Self> {
+        self.fft_product::<true>(rhs, precision)
+    }
+
+    fn fft_product<const PAR: bool>(&self, rhs: &Self, precision: u64) -> Result<Self> {
         let (a, b) = (self.coeffs(), rhs.coeffs());
-        let mut c = convolve_real(a, b, precision)?;
+        let mut c = super::real_product::<PAR>(a, b, precision)?;
         if !c.is_empty() {
             c[0] = a[0].checked_mul(&b[0], precision, Nearest)?;
             *c.last_mut().unwrap() =
@@ -32,11 +39,21 @@ impl Poly<C> {
     /// Multiplies complex polynomials by a zero-padded FFT. The constant
     /// and leading terms are computed directly with guard bits. Interior
     /// coefficients near zero may have large relative errors. Input
-    /// restrictions and errors are those of [`convolve`]. Enable both
+    /// restrictions and errors are those of [`super::convolve`]. Enable both
     /// `fft` and `poly`.
     pub fn mul_fft(&self, rhs: &Self, precision: u64) -> Result<Self> {
+        self.fft_product::<false>(rhs, precision)
+    }
+
+    /// Parallel [`Self::mul_fft`] with the same endpoint corrections.
+    #[cfg(feature = "parallel")]
+    pub fn mul_fft_parallel(&self, rhs: &Self, precision: u64) -> Result<Self> {
+        self.fft_product::<true>(rhs, precision)
+    }
+
+    fn fft_product<const PAR: bool>(&self, rhs: &Self, precision: u64) -> Result<Self> {
         let (a, b) = (self.coeffs(), rhs.coeffs());
-        let mut c = convolve(a, b, precision)?;
+        let mut c = super::convolution::<PAR>(a, b, precision)?;
         if !c.is_empty() {
             let mul = |x: &C, y: &C| {
                 let w = precision + 16;
@@ -136,6 +153,17 @@ impl Poly<Int> {
     /// # Ok::<(), puremp::Error>(())
     /// ```
     pub fn mul_fft(&self, rhs: &Self) -> Result<Self> {
+        self.fft_product::<false>(rhs)
+    }
+
+    /// Evaluate independent modular transforms in parallel. Reconstruct
+    /// in prime order, with at most eight outstanding residue vectors.
+    #[cfg(feature = "parallel")]
+    pub fn mul_fft_parallel(&self, rhs: &Self) -> Result<Self> {
+        self.fft_product::<true>(rhs)
+    }
+
+    fn fft_product<const PAR: bool>(&self, rhs: &Self) -> Result<Self> {
         let (a, b) = (self.coeffs(), rhs.coeffs());
         if a.is_empty() || b.is_empty() {
             return Ok(Self::zero());
@@ -156,7 +184,7 @@ impl Poly<Int> {
         }
         let mut out = vec![Int::ZERO; len];
         let mut m = Int::ONE;
-        for (p, root) in primes(n) {
+        let compute = |&(p, root): &(u64, u64)| {
             let forward = |a: &[Int]| {
                 let mut values = Vec::with_capacity(n);
                 values.extend(a.iter().map(|v| residue(v, p)));
@@ -169,24 +197,57 @@ impl Poly<Int> {
                 *x = *x * y % p;
             }
             transform(&mut x, pow(root, p - 2, p), p);
+            (p, x)
+        };
+        let mut reconstruct = |m: &mut Int, (p, x): (u64, Vec<u64>)| {
             let scale = pow(n as u64, p - 2, p);
-            let inverse = pow(residue(&m, p), p - 2, p);
+            let inverse = pow(residue(m, p), p - 2, p);
             for (c, r) in out.iter_mut().zip(x) {
                 // c + m*t = r/n (mod p); c remains canonical mod m*p.
                 let diff = (r * scale % p + p - residue(c, p)) % p;
                 *c = c.add(&m.mul_u64(diff * inverse % p));
             }
             m.mul_assign_u64(p);
-            if u64::from(m.bit_len()) > bound {
-                let half = m.div_2k_trunc(1);
-                for c in &mut out {
-                    if *c > half {
-                        *c = c.sub(&m);
+        };
+        let mut moduli = primes(n);
+        #[cfg(feature = "parallel")]
+        let batch = if PAR && n >= 512 {
+            crate::parallel::threads().min(8)
+        } else {
+            1
+        };
+        while u64::from(m.bit_len()) <= bound {
+            #[cfg(feature = "parallel")]
+            if batch > 1 {
+                // Bound both scratch and wasted work on the last batch.
+                let mut entries = Vec::with_capacity(batch);
+                let mut next = m.clone();
+                for _ in 0..batch {
+                    let Some(prime) = moduli.next() else {
+                        return Ok(self.mul_kronecker(rhs));
+                    };
+                    entries.push(prime);
+                    next.mul_assign_u64(prime.0);
+                    if u64::from(next.bit_len()) > bound {
+                        break;
                     }
                 }
-                return Ok(Self::new(out));
+                for result in crate::parallel::map(&entries, compute) {
+                    reconstruct(&mut m, result);
+                }
+                continue;
+            }
+            let Some(prime) = moduli.next() else {
+                return Ok(self.mul_kronecker(rhs));
+            };
+            reconstruct(&mut m, compute(&prime));
+        }
+        let half = m.div_2k_trunc(1);
+        for c in &mut out {
+            if *c > half {
+                *c = c.sub(&m);
             }
         }
-        Ok(self.mul_kronecker(rhs))
+        Ok(Self::new(out))
     }
 }

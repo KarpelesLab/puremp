@@ -113,7 +113,7 @@ fn roots(n: usize, w: u64) -> Vec<C> {
     roots
 }
 
-fn radix_two(data: &mut [C], roots: &[C]) {
+fn radix_two<const PAR: bool>(data: &mut [C], roots: &[C]) {
     let n = data.len();
     if n < 2 {
         return;
@@ -125,7 +125,26 @@ fn radix_two(data: &mut [C], roots: &[C]) {
             data.swap(i, j);
         }
     }
-    for level in 1..=levels {
+    // After bit reversal the first stages of every aligned subtransform
+    // are independent. Run them together to avoid spawning at every level.
+    #[cfg(feature = "parallel")]
+    if PAR && n >= 256 {
+        let jobs = crate::parallel::workers(n, 128);
+        if jobs > 1 {
+            let shared = jobs.ilog2();
+            let block = n >> shared;
+            crate::parallel::for_each_chunk_mut(data, block, |_, part| {
+                stages(part, roots, n, 1, levels - shared);
+            });
+            stages(data, roots, n, levels - shared + 1, levels);
+            return;
+        }
+    }
+    stages(data, roots, n, 1, levels);
+}
+
+fn stages(data: &mut [C], roots: &[C], n: usize, first: u32, last: u32) {
+    for level in first..=last {
         let width = 1usize << level;
         let stride = n / width;
         for chunk in data.chunks_exact_mut(width) {
@@ -152,12 +171,12 @@ fn finish_inverse(data: &mut [C], w: u64) {
 }
 
 // Multiply by an already transformed kernel and transform back.
-fn spectral_product(a: &mut [C], spectrum: &[C], roots: &[C], w: u64) {
-    radix_two(a, roots);
+fn spectral_product<const PAR: bool>(a: &mut [C], spectrum: &[C], roots: &[C], w: u64) {
+    radix_two::<PAR>(a, roots);
     for (x, y) in a.iter_mut().zip(spectrum) {
         *x = x.mul(y).conj();
     }
-    radix_two(a, roots);
+    radix_two::<PAR>(a, roots);
     finish_inverse(a, w);
 }
 
@@ -185,7 +204,7 @@ impl Chirp {
             phase.push(z);
             ratio = ratio.mul(&rotation);
         }
-        radix_two(&mut spectrum, roots);
+        radix_two::<false>(&mut spectrum, roots);
         Ok(Self { phase, spectrum })
     }
 }
@@ -310,7 +329,7 @@ impl FftPlan {
         z
     }
 
-    fn execute(&self, data: &mut [C], work: &mut FftWorkspace, inverse: bool) {
+    fn execute<const PAR: bool>(&self, data: &mut [C], work: &mut FftWorkspace, inverse: bool) {
         if self.is_empty() {
             return;
         }
@@ -323,12 +342,12 @@ impl FftPlan {
             buffer.reserve(c.spectrum.len());
             buffer.extend(data.iter().zip(&c.phase).map(|(z, phase)| z.mul(phase)));
             buffer.resize(c.spectrum.len(), zero(w));
-            spectral_product(buffer, &c.spectrum, &self.roots, w);
+            spectral_product::<PAR>(buffer, &c.spectrum, &self.roots, w);
             for ((z, t), phase) in data.iter_mut().zip(buffer).zip(&c.phase) {
                 *z = phase.mul(t);
             }
         } else {
-            radix_two(data, &self.roots);
+            radix_two::<PAR>(data, &self.roots);
         }
         if inverse {
             finish_inverse(data, w);
@@ -338,48 +357,80 @@ impl FftPlan {
         }
     }
 
-    fn in_place(&self, data: &mut [C], work: &mut FftWorkspace, inverse: bool) -> Result<()> {
+    fn in_place<const PAR: bool>(
+        &self,
+        data: &mut [C],
+        work: &mut FftWorkspace,
+        inverse: bool,
+    ) -> Result<()> {
         self.check(data)?;
         for z in data.iter_mut() {
             *z = self.prepare(z, inverse);
         }
-        self.execute(data, work, inverse);
+        self.execute::<PAR>(data, work, inverse);
         Ok(())
     }
 
     /// Forward transform. Errors leave the input unchanged. A mismatched
     /// length or a nonfinite component yields [`Error::Domain`].
     pub fn fft_in_place(&self, data: &mut [C], work: &mut FftWorkspace) -> Result<()> {
-        self.in_place(data, work, false)
+        self.in_place::<false>(data, work, false)
     }
 
     /// Normalized inverse transform. Validation is as for [`Self::fft_in_place`].
     pub fn ifft_in_place(&self, data: &mut [C], work: &mut FftWorkspace) -> Result<()> {
-        self.in_place(data, work, true)
+        self.in_place::<false>(data, work, true)
     }
 
     /// Allocates a new vector containing the forward transform.
     pub fn fft(&self, input: &[C]) -> Result<Vec<C>> {
         self.check(input)?;
-        Ok(self.transform(input, false))
+        Ok(self.transform::<false>(input, false))
     }
 
     /// Allocates a new vector containing the normalized inverse transform.
     pub fn ifft(&self, input: &[C]) -> Result<Vec<C>> {
         self.check(input)?;
-        Ok(self.transform(input, true))
+        Ok(self.transform::<false>(input, true))
     }
 
-    fn transform(&self, input: &[C], inverse: bool) -> Vec<C> {
+    /// Parallel forward transform. The plan, working precision, butterflies
+    /// and rounding sequence match [`Self::fft`].
+    #[cfg(feature = "parallel")]
+    pub fn fft_parallel(&self, input: &[C]) -> Result<Vec<C>> {
+        self.check(input)?;
+        Ok(self.transform::<true>(input, false))
+    }
+
+    /// Parallel normalized inverse transform.
+    #[cfg(feature = "parallel")]
+    pub fn ifft_parallel(&self, input: &[C]) -> Result<Vec<C>> {
+        self.check(input)?;
+        Ok(self.transform::<true>(input, true))
+    }
+
+    /// Parallel [`Self::fft_in_place`] with caller-owned scratch.
+    #[cfg(feature = "parallel")]
+    pub fn fft_in_place_parallel(&self, data: &mut [C], work: &mut FftWorkspace) -> Result<()> {
+        self.in_place::<true>(data, work, false)
+    }
+
+    /// Parallel [`Self::ifft_in_place`] with caller-owned scratch.
+    #[cfg(feature = "parallel")]
+    pub fn ifft_in_place_parallel(&self, data: &mut [C], work: &mut FftWorkspace) -> Result<()> {
+        self.in_place::<true>(data, work, true)
+    }
+
+    fn transform<const PAR: bool>(&self, input: &[C], inverse: bool) -> Vec<C> {
         let mut data: Vec<_> = input.iter().map(|x| self.prepare(x, inverse)).collect();
-        self.execute(&mut data, &mut self.workspace(), inverse);
+        self.execute::<PAR>(&mut data, &mut self.workspace(), inverse);
         data
     }
 }
 
 fn transform(input: &[C], precision: u64, inverse: bool) -> Result<Vec<C>> {
     validate(input)?;
-    Ok(FftPlan::new(input.len(), precision)?.transform(input, inverse))
+    Ok(FftPlan::new(input.len(), precision)?.transform::<false>(input, inverse))
 }
 
 /// Computes `X[k] = Σ x[j] exp(-2πi jk/n)` at any input length.
@@ -398,6 +449,20 @@ pub fn ifft(input: &[Complex<Float>], precision: u64) -> Result<Vec<Complex<Floa
     transform(input, precision, true)
 }
 
+/// Parallel [`fft`]. For repeated transforms reuse a [`FftPlan`].
+#[cfg(feature = "parallel")]
+pub fn fft_parallel(input: &[C], precision: u64) -> Result<Vec<C>> {
+    validate(input)?;
+    Ok(FftPlan::new(input.len(), precision)?.transform::<true>(input, false))
+}
+
+/// Parallel [`ifft`]. See [`fft_parallel`].
+#[cfg(feature = "parallel")]
+pub fn ifft_parallel(input: &[C], precision: u64) -> Result<Vec<C>> {
+    validate(input)?;
+    Ok(FftPlan::new(input.len(), precision)?.transform::<true>(input, true))
+}
+
 /// Computes the linear convolution `c[k] = Σ a[j] b[k-j]`, with samples
 /// outside the inputs treated as zero. For two nonempty inputs the output
 /// has length `a.len() + b.len() - 1`. Otherwise it is empty. Uses a single
@@ -407,6 +472,16 @@ pub fn convolve(
     b: &[Complex<Float>],
     precision: u64,
 ) -> Result<Vec<Complex<Float>>> {
+    convolution::<false>(a, b, precision)
+}
+
+/// Parallel [`convolve`] for complex sequences.
+#[cfg(feature = "parallel")]
+pub fn convolve_parallel(a: &[C], b: &[C], precision: u64) -> Result<Vec<C>> {
+    convolution::<true>(a, b, precision)
+}
+
+fn convolution<const PAR: bool>(a: &[C], b: &[C], precision: u64) -> Result<Vec<C>> {
     validate(a)?;
     validate(b)?;
     if precision == 0 {
@@ -427,8 +502,8 @@ pub fn convolve(
     let mut x = pad(a);
     let mut y = pad(b);
     let roots = roots(m, w);
-    radix_two(&mut y, &roots);
-    spectral_product(&mut x, &y, &roots, w);
+    radix_two::<PAR>(&mut y, &roots);
+    spectral_product::<PAR>(&mut x, &y, &roots, w);
     x.truncate(n);
     for z in &mut x {
         *z = rounded(z, precision);
@@ -439,12 +514,22 @@ pub fn convolve(
 /// Real-valued linear convolution, with the same precision and length
 /// rules as [`convolve`]. Discards the imaginary roundoff residual.
 pub fn convolve_real(a: &[Float], b: &[Float], precision: u64) -> Result<Vec<Float>> {
+    real_product::<false>(a, b, precision)
+}
+
+/// Parallel [`convolve_real`] preserving the serial transform order.
+#[cfg(feature = "parallel")]
+pub fn convolve_real_parallel(a: &[Float], b: &[Float], precision: u64) -> Result<Vec<Float>> {
+    real_product::<true>(a, b, precision)
+}
+
+fn real_product<const PAR: bool>(a: &[Float], b: &[Float], precision: u64) -> Result<Vec<Float>> {
     let embed = |x: &[Float]| {
         x.iter()
             .map(|v| C::new(v.clone(), Float::zero(v.precision())))
             .collect::<Vec<_>>()
     };
-    Ok(convolve(&embed(a), &embed(b), precision)?
+    Ok(convolution::<PAR>(&embed(a), &embed(b), precision)?
         .into_iter()
         .map(|z| z.re)
         .collect())

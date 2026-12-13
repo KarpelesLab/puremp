@@ -1120,9 +1120,8 @@ struct State {
     /// Basis rows.
     b: Vec<Vec<Int>>,
     /// Lower triangle of the Gram matrix: `g[i][j] = ⟨b_i, b_j⟩` for
-    /// `j ≤ i < known`; rows `≥ known` are empty until first reached (as in
-    /// fplll, rows the reduction has not yet reached are left alone, which
-    /// spares updating their often huge entries at every size reduction).
+    /// `j ≤ i < known`. Until first reached, a row stores just its
+    /// squared norm. The diagonal remains the last entry in either case.
     g: Vec<Vec<Int>>,
     /// Number of leading rows whose Gram entries are maintained.
     known: usize,
@@ -1140,15 +1139,16 @@ struct State {
 
 impl State {
     fn new(basis: &[Vec<Int>], track: bool) -> State {
-        let b = basis.to_vec();
-        let max_norm_bits = b
+        // Keep the norms for the swap bound and later Gram discovery.
+        let g: Vec<_> = basis.iter().map(|v| vec![dot(v, v)]).collect();
+        let max_norm_bits = g
             .iter()
-            .map(|v| u64::from(dot(v, v).bit_len()))
+            .map(|row| u64::from(row[0].bit_len()))
             .max()
             .unwrap_or(0);
         State {
-            g: vec![Vec::new(); b.len()],
-            b,
+            g,
+            b: basis.to_vec(),
             known: 0,
             max_norm_bits,
             u: track.then(|| identity(basis.len())),
@@ -1161,8 +1161,11 @@ impl State {
     fn discover(&mut self, i: usize) {
         while self.known <= i {
             let k = self.known;
-            let row = (0..=k).map(|j| dot(&self.b[k], &self.b[j])).collect();
-            self.g[k] = row;
+            let row = &mut self.g[k];
+            let norm = row.pop().expect("undiscovered row has a norm");
+            row.reserve_exact(k + 1);
+            row.extend(self.b[..k].iter().map(|v| dot(&self.b[k], v)));
+            row.push(norm);
             self.known += 1;
         }
     }
@@ -1175,10 +1178,12 @@ impl State {
     fn swap_bound(&self, delta: f64) -> u64 {
         let n = self.b.len() as u64;
         let log_d: u64 = self
-            .b
+            .g
             .iter()
             .enumerate()
-            .map(|(j, v)| (n - j as u64) * u64::from(dot(v, v).bit_len()))
+            .map(|(j, row)| {
+                (n - j as u64) * u64::from(row.last().expect("Gram diagonal").bit_len())
+            })
             .sum();
         // −log₂ δ ≥ (1 − δ)/ln 2 > 1.44·(1 − δ); halve it for slack.
         let per_swap = 0.72 * (1.0 - delta);
@@ -1244,31 +1249,17 @@ impl State {
         if let Some(u) = &mut self.u {
             u[kappa..=k].rotate_right(1);
         }
-        // New position a holds old index perm(a).
-        let perm = |a: usize| -> usize {
-            if a < kappa || a > k {
-                a
-            } else if a == kappa {
-                k
-            } else {
-                a - 1
-            }
-        };
-        let known = self.known;
-        let mut old: Vec<Vec<Int>> = self.g[kappa..known]
-            .iter_mut()
-            .map(core::mem::take)
-            .collect();
-        for (a, row) in self.g.iter_mut().enumerate().take(known).skip(kappa) {
-            let pa = perm(a);
-            *row = (0..=a)
-                .map(|c| {
-                    let pc = perm(c);
-                    let (r, s) = if pa >= pc { (pa, pc) } else { (pc, pa) };
-                    // Every entry of the moved rows has its row index ≥ kappa.
-                    core::mem::take(&mut old[r - kappa][s])
-                })
-                .collect();
+        // Each row below the moving block permutes only its affected columns.
+        for row in &mut self.g[k + 1..self.known] {
+            row[kappa..=k].rotate_right(1);
+        }
+        // The old last row keeps its prefix and diagonal. Its other
+        // entries move into the new column kappa of the shifted rows.
+        self.g[kappa..=k].rotate_right(1);
+        let (moved, rows) = self.g[kappa..=k].split_first_mut().unwrap();
+        moved[kappa..].rotate_right(1);
+        for (row, entry) in rows.iter_mut().zip(moved.drain(kappa + 1..)) {
+            row.insert(kappa, entry);
         }
     }
 }
@@ -1349,12 +1340,13 @@ fn l2_range<F: Fp>(
     start: usize,
     end: usize,
 ) -> Outcome {
-    let n = st.b.len();
     let delta_f = F::from_f64(delta, c);
     let eta_f = F::from_f64(eta, c);
-    let mut r: Vec<Vec<F>> = vec![vec![F::zero(c); n]; n];
-    let mut mu: Vec<Vec<F>> = vec![vec![F::zero(c); n]; n];
-    let mut s: Vec<F> = vec![F::zero(c); n];
+    // Only the lower triangles of the active prefix are read. In
+    // particular, the orthogonalization of a BKZ block ends at `end`.
+    let mut r: Vec<_> = (1..=end).map(|len| vec![F::zero(c); len]).collect();
+    let mut mu: Vec<_> = (0..end).map(|len| vec![F::zero(c); len]).collect();
+    let mut s: Vec<F> = vec![F::zero(c); end];
     let mut xs: Vec<(usize, Int)> = Vec::new();
 
     st.discover(start.max(1));
@@ -1464,9 +1456,11 @@ fn l2_range<F: Fp>(
                 return Outcome::Failed;
             }
             st.insert(kappa, k);
-            for j in 0..kappa {
-                mu[kappa][j] = mu[k][j].clone();
-                r[kappa][j] = r[k][j].clone();
+            // The old row k is overwritten before its next use, so
+            // transfer the prefix without cloning multiprecision values.
+            for table in [&mut mu, &mut r] {
+                let (low, high) = table.split_at_mut(k);
+                low[kappa][..kappa].swap_with_slice(&mut high[0][..kappa]);
             }
         }
         r[kappa][kappa] = s[kappa].clone();

@@ -19,7 +19,8 @@ pub(super) struct Scratch {
     l: Vec<f64>,
     dx: Vec<i64>,
     ddx: Vec<i64>,
-    nz_above: Vec<bool>,
+    // Next nonzero coefficient above each index, or the rank.
+    next: Vec<usize>,
 }
 
 #[derive(Default)]
@@ -230,7 +231,7 @@ impl Search<'_> {
             l,
             dx,
             ddx,
-            nz_above,
+            next,
         } = scratch;
         x.resize(m, 0);
         x[top..].copy_from_slice(&job.suffix);
@@ -239,8 +240,11 @@ impl Search<'_> {
         l[top] = job.partial;
         dx.resize(m, 0);
         ddx.resize(m, 0);
-        nz_above.resize(m, false);
-        nz_above[top - 1] = job.suffix.iter().any(|&v| v != 0);
+        next.resize(m, m);
+        next[m - 1] = m;
+        for j in (top..m).rev() {
+            next[j - 1] = if x[j] == 0 { next[j] } else { j };
+        }
 
         // The center is a sum of at most m rounded products. Bound its
         // absolute error using their absolute sum, including conversion
@@ -260,12 +264,14 @@ impl Search<'_> {
             if descend {
                 let mut ci = self.target.map_or(0.0, |t| t[i]);
                 let mut magnitude = ci.abs();
-                for j in i + 1..m {
-                    if x[j] != 0 {
-                        let term = x[j] as f64 * self.mu[j][i];
-                        ci -= term;
-                        magnitude += term.abs();
-                    }
+                // Skip runs of zero coefficients without scanning them at
+                // every level. The chain is built in the order of descent.
+                let mut j = next[i];
+                while j < m {
+                    let term = x[j] as f64 * self.mu[j][i];
+                    ci -= term;
+                    magnitude += term.abs();
+                    j = next[j];
                 }
                 risk = risk.max(magnitude * magnitude * self.bn[i] * factor);
                 if risk > best.radius || !(-F64_COORD_MAX..=F64_COORD_MAX).contains(&ci) {
@@ -281,12 +287,12 @@ impl Search<'_> {
             if li < best.radius {
                 if i > stop {
                     l[i] = li;
-                    nz_above[i - 1] = nz_above[i] || x[i] != 0;
+                    next[i - 1] = if x[i] == 0 { next[i] } else { i };
                     i -= 1;
                     descend = true;
                     continue;
                 }
-                if !(svp && stop == 0 && !nz_above[0] && x[0] == 0) {
+                if !(svp && stop == 0 && next[0] == m && x[0] == 0) {
                     if !visit(best, x, li) {
                         return Ok(false);
                     }
@@ -304,7 +310,7 @@ impl Search<'_> {
             descend = false;
             // Starts are bounded by 2^40. Reject the first step outside
             // that range, before either zigzag increment could overflow.
-            if svp && !nz_above[i] {
+            if svp && next[i] == m {
                 x[i] += 1;
             } else {
                 ddx[i] = -ddx[i];

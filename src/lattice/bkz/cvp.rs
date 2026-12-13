@@ -20,6 +20,7 @@ pub struct CvpPlan {
 }
 
 struct Profile {
+    orthogonal: bool,
     mu: Vec<Vec<f64>>,
     bn: Vec<f64>,
 }
@@ -53,8 +54,17 @@ impl CvpPlan {
             // No more row updates. Discard the LLL workspace.
             g.gram = Vec::new();
             g.pending = Vec::new();
-            let (mu, bn, _) = g.block_data::<f64>(0, g.n(), None).unwrap_or_default();
-            (g, Profile { mu, bn })
+            let orthogonal = g
+                .lam
+                .iter()
+                .enumerate()
+                .all(|(i, row)| row[..i].iter().all(Int::is_zero));
+            let (mu, bn, _) = if orthogonal {
+                Default::default()
+            } else {
+                g.block_data::<f64>(0, g.n(), None).unwrap_or_default()
+            };
+            (g, Profile { orthogonal, mu, bn })
         });
         Self {
             dimension: basis.first().map(Vec::len),
@@ -135,12 +145,14 @@ impl Gso {
             }
             lt[i].submul(&q, di1);
         }
-        let shifted: Vec<Int> = target.iter().zip(&babai).map(|(t, v)| t.sub(v)).collect();
-        let best_dist = sq_norm(&shifted);
-        if best_dist.is_zero() || lt.iter().all(Int::is_zero) {
+        // On an orthogonal basis the coordinate-wise minimizers are
+        // jointly optimal, including ties. Avoid enumerating 2^n corners.
+        if profile.orthogonal || lt.iter().all(Int::is_zero) {
             return babai;
         }
-        let Profile { mu, bn } = profile;
+        let shifted: Vec<Int> = target.iter().zip(&babai).map(|(t, v)| t.sub(v)).collect();
+        let best_dist = sq_norm(&shifted);
+        let Profile { mu, bn, .. } = profile;
         let exact = || {
             let (mu, bn, t) = self.block_data::<Rational>(0, n, Some(lt)).unwrap();
             let bound = babai_partial(&bn, &t);
@@ -194,6 +206,20 @@ mod tests {
 
     fn row(x: i64, y: i64) -> Vec<Int> {
         vec![Int::from_i64(x), Int::from_i64(y)]
+    }
+
+    #[test]
+    fn orthogonal_midpoints_need_no_tree_search() {
+        let n = 48;
+        let mut basis = vec![vec![Int::ZERO; n]; n];
+        for (i, row) in basis.iter_mut().enumerate() {
+            row[i] = Int::from(2);
+        }
+        let plan = CvpPlan::new(&basis);
+        assert_eq!(
+            plan.closest_vector(&vec![Int::ONE; n]),
+            vec![Int::from(2); n]
+        );
     }
 
     #[test]

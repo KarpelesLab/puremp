@@ -35,8 +35,12 @@ fn compare_with_mpfr() {
         let mode = modes[fields.next().unwrap().parse::<usize>().unwrap()];
         let x = Float::from_exact_string(fields.next().unwrap()).unwrap();
         let mut operand = || Float::from_exact_string(fields.next().unwrap()).unwrap();
-        let second = matches!(op, "fma" | "hypot" | "atan2" | "pow").then(&mut operand);
-        let third = (op == "fma").then(operand);
+        let second = matches!(
+            op,
+            "fma" | "sum" | "dot" | "agm" | "hypot" | "atan2" | "pow"
+        )
+        .then(&mut operand);
+        let third = matches!(op, "fma" | "sum" | "dot").then(operand);
         let expected = fields.next().unwrap();
         assert!(fields.next().is_none());
         let (_, precision) = expected.rsplit_once('@').unwrap();
@@ -53,6 +57,26 @@ fn compare_with_mpfr() {
                 Float::catalan(p, mode),
                 Some(Float::checked_catalan(p, mode)),
             ),
+            "agm" => {
+                let y = second.unwrap();
+                (x.agm(&y, p, mode), Some(x.checked_agm(&y, p, mode)))
+            }
+            "sum" | "dot" => {
+                let a = [x.clone(), second.unwrap(), third.unwrap()];
+                if op == "sum" {
+                    (
+                        Float::sum(&a, p, mode),
+                        Some(Float::checked_sum(&a, p, mode)),
+                    )
+                } else {
+                    let mut b = a.clone();
+                    b.rotate_left(1);
+                    (
+                        Float::dot(&a, &b, p, mode),
+                        Some(Float::checked_dot(&a, &b, p, mode)),
+                    )
+                }
+            }
             "fma" => {
                 let y = second.unwrap();
                 let z = third.unwrap();
@@ -83,6 +107,10 @@ fn compare_with_mpfr() {
                     "log1p" => (Float::log1p, Some(Float::checked_log1p)),
                     "log2" => (Float::log2, Some(Float::checked_log2)),
                     "ln" => (Float::ln, Some(Float::checked_ln)),
+                    "log10" => (Float::log10, Some(Float::checked_log10)),
+                    "exp10" => (Float::exp10, Some(Float::checked_exp10)),
+                    "cbrt" => (Float::cbrt, Some(Float::checked_cbrt)),
+                    "recip_sqrt" => (Float::recip_sqrt, Some(Float::checked_recip_sqrt)),
                     "sqrt" => (Float::sqrt, Some(Float::checked_sqrt)),
                     "sin" => (Float::sin, Some(Float::checked_sin)),
                     "sinpi" => (Float::sinpi, Some(Float::checked_sinpi)),

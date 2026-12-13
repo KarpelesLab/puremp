@@ -72,10 +72,22 @@ static void power(mpfr_srcptr a, mpfr_srcptr b, mpfr_prec_t p) {
     mpfr_clear(y);
 }
 
-static void arithmetic(mpfr_srcptr a, mpfr_srcptr b, mpfr_srcptr c, mpfr_prec_t p) {
+static void arithmetic(mpfr_ptr a, mpfr_ptr b, mpfr_ptr c, mpfr_prec_t p) {
     mpfr_t r;
     mpfr_init2(r, p);
     for (int i = 0; i < 5; ++i) {
+        mpfr_ptr xs[] = {a, b, c}, ys[] = {b, c, a};
+        mpfr_sum(r, xs, 3, modes[i]);
+        printf("sum %d ", i);
+        exact(a); putchar(' '); exact(b); putchar(' '); exact(c); putchar(' '); exact(r); putchar('\n');
+        mpfr_dot(r, xs, ys, 3, modes[i]);
+        printf("dot %d ", i);
+        exact(a); putchar(' '); exact(b); putchar(' '); exact(c); putchar(' '); exact(r); putchar('\n');
+        if (mpfr_sgn(a) > 0 && mpfr_sgn(b) > 0) {
+            mpfr_agm(r, a, b, modes[i]);
+            printf("agm %d ", i);
+            exact(a); putchar(' '); exact(b); putchar(' '); exact(r); putchar('\n');
+        }
         mpfr_fma(r, a, b, c, modes[i]);
         printf("fma %d ", i);
         exact(a); putchar(' '); exact(b); putchar(' '); exact(c); putchar(' '); exact(r); putchar('\n');
@@ -108,6 +120,7 @@ static void cases(mpfr_srcptr x, mpfr_prec_t p) {
     if (mpfr_cmpabs_ui(x, 128) <= 0) {
         emit("exp", mpfr_exp, x, p);
         emit("exp2", mpfr_exp2, x, p);
+        emit("exp10", mpfr_exp10, x, p);
         emit("expm1", mpfr_expm1, x, p);
         emit("sinh", mpfr_sinh, x, p);
         emit("cosh", mpfr_cosh, x, p);
@@ -123,9 +136,12 @@ static void cases(mpfr_srcptr x, mpfr_prec_t p) {
     if (mpfr_sgn(x) > 0) {
         emit("ln", mpfr_log, x, p);
         emit("log2", mpfr_log2, x, p);
+        emit("log10", mpfr_log10, x, p);
+        emit("recip_sqrt", mpfr_rec_sqrt, x, p);
     }
     if (mpfr_cmp_si(x, -1) > 0) emit("log1p", mpfr_log1p, x, p);
     if (mpfr_sgn(x) >= 0) emit("sqrt", mpfr_sqrt, x, p);
+    emit("cbrt", mpfr_cbrt, x, p);
     emit("sin", mpfr_sin, x, p);
     emit("cos", mpfr_cos, x, p);
     emit("tan", mpfr_tan, x, p);

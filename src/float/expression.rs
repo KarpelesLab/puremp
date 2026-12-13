@@ -15,11 +15,11 @@ impl Float {
     /// signs, so `-2^2` is −4. Multiplication always requires `*`.
     ///
     /// - Constants are `pi`, `e`, `ln2`, `euler_gamma` and `catalan`.
-    /// - Unary functions are `abs`, `sqrt`, `exp`, `exp2`, `expm1`, `ln`, `log2`,
+    /// - Unary functions are `abs`, `sqrt`, `cbrt`, `recip_sqrt`, `exp`, `exp2`, `exp10`, `expm1`, `ln`, `log2`, `log10`,
     ///   `log1p`, `sin`, `cos`, `tan`, `sinpi`, `cospi`, `asin`, `acos`, `atan`,
     ///   `sinh`, `cosh`, `tanh`, `asinh`, `acosh`, `atanh`, `erf`, `erfc`, `gamma`,
     ///   `ln_gamma` and `zeta`. Circular functions use radians.
-    /// - Also accepts `atan2(y,x)`, `hypot(x,y)`, `pow(x,y)` and `fma(x,y,z)`.
+    /// - Also accepts `agm(x,y)`, `atan2(y,x)`, `hypot(x,y)`, `pow(x,y)` and `fma(x,y,z)`.
     ///
     /// Malformed expressions and unknown names yield [`Error::Parse`].
     /// Zero precision yields [`Error::Domain`]. Errors from checked arithmetic
@@ -144,7 +144,7 @@ impl<'a> Parser<'a> {
         }
         self.require(b'(')?;
         let x = self.expr(0, depth + 1)?;
-        if matches!(name, "atan2" | "hypot" | "pow" | "fma") {
+        if matches!(name, "agm" | "atan2" | "hypot" | "pow" | "fma") {
             self.require(b',')?;
             let y = self.expr(0, depth + 1)?;
             if name == "fma" {
@@ -155,6 +155,7 @@ impl<'a> Parser<'a> {
             }
             self.require(b')')?;
             return match name {
+                "agm" => x.checked_agm(&y, p, m),
                 "atan2" => x.checked_atan2(&y, p, m),
                 "hypot" => x.checked_hypot(&y, p, m),
                 _ => x.checked_pow(&y, p, m),
@@ -163,6 +164,10 @@ impl<'a> Parser<'a> {
         self.require(b')')?;
         match name {
             "abs" => Ok(x.abs()),
+            "cbrt" => x.checked_cbrt(p, m),
+            "recip_sqrt" => x.checked_recip_sqrt(p, m),
+            "exp10" => x.checked_exp10(p, m),
+            "log10" => x.checked_log10(p, m),
             "sqrt" => x.checked_sqrt(p, m),
             "exp" => x.checked_exp(p, m),
             "exp2" => x.checked_exp2(p, m),

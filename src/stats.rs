@@ -2,8 +2,9 @@
 //!
 //! Each computation takes an output precision in binary bits. Inputs and
 //! parameters retain their own precision internally, with additional guard
-//! bits and nearest-even arithmetic. Means use compensated summation and
-//! moments use centered data. Ordinary methods give estimates. Severe cancellation,
+//! bits and nearest-even arithmetic. Batch moments use exact sums and products
+//! or compensated centering for wide exponent ranges. Ordinary methods give
+//! estimates. Severe cancellation,
 //! ill-conditioned data and extreme distribution tails can cost accuracy.
 //!
 //! For correctly rounded univariate distribution results, use `checked_pdf` (or
@@ -66,12 +67,20 @@ pub use goodness::{GoodnessOfFit, anderson_darling_test, kolmogorov_smirnov_test
 #[cfg(feature = "parallel")]
 pub use goodness::{anderson_darling_test_parallel, kolmogorov_smirnov_test_parallel};
 mod inference;
+mod moments;
 pub use inference::{
     Alternative, LinearRegression, TestResult, bootstrap_interval, bootstrap_mean_interval,
     chi_square_test, linear_regression, one_sample_t_test, welch_t_test,
 };
 #[cfg(feature = "parallel")]
-pub use inference::{bootstrap_interval_parallel, bootstrap_mean_interval_parallel};
+pub use inference::{
+    bootstrap_interval_parallel, bootstrap_mean_interval_parallel, linear_regression_parallel,
+};
+#[cfg(feature = "parallel")]
+pub use moments::{
+    correlation_parallel, covariance_parallel, mean_parallel, sample_covariance_parallel,
+    sample_std_dev_parallel, sample_variance_parallel, std_dev_parallel, variance_parallel,
+};
 #[cfg(feature = "linalg")]
 mod multivariate;
 #[cfg(feature = "linalg")]
@@ -150,10 +159,7 @@ fn sum(values: impl Iterator<Item = Float>, w: u64) -> Float {
 }
 
 fn average(xs: &[Float], w: u64) -> Result<Float> {
-    if xs.is_empty() {
-        return Err(Error::Domain);
-    }
-    Ok(sum(xs.iter().map(|x| x.round(w, Nearest)), w) / num(xs.len(), w))
+    moments::average_at::<false>(xs, w, w)
 }
 
 // A mean can be orders of magnitude larger than the deviations. Keep
@@ -166,28 +172,21 @@ fn centered(xs: &[Float], w: u64) -> Result<impl Iterator<Item = Float> + '_> {
 
 /// Arithmetic mean of a nonempty sample.
 pub fn mean(xs: &[Float], precision: u64) -> Result<Float> {
-    let w = working(precision, xs)?;
-    Ok(average(xs, w)?.round(precision, Nearest))
+    moments::average_at::<false>(xs, working(precision, xs)?, precision)
 }
 
 fn second(xs: &[Float], sample: bool, w: u64) -> Result<Float> {
-    if xs.len() <= usize::from(sample) {
-        return Err(Error::Domain);
-    }
-    let s = sum(centered(xs, w)?.map(|d| &d * &d), w);
-    Ok(s / num(xs.len() - usize::from(sample), w))
+    moments::variance_at::<false>(xs, sample, w, w)
 }
 
 /// Population variance, dividing the centered sum of squares by `n`.
 pub fn variance(xs: &[Float], precision: u64) -> Result<Float> {
-    let w = working(precision, xs)?;
-    Ok(second(xs, false, w)?.round(precision, Nearest))
+    moments::variance_at::<false>(xs, false, working(precision, xs)?, precision)
 }
 
 /// Sample variance with Bessel's correction. Requires at least two observations.
 pub fn sample_variance(xs: &[Float], precision: u64) -> Result<Float> {
-    let w = working(precision, xs)?;
-    Ok(second(xs, true, w)?.round(precision, Nearest))
+    moments::variance_at::<false>(xs, true, working(precision, xs)?, precision)
 }
 
 /// Population standard deviation.
@@ -212,35 +211,18 @@ fn cross(xs: &[Float], ys: &[Float], w: u64) -> Result<Float> {
 
 /// Population covariance of equally sized paired samples, with divisor `n`.
 pub fn covariance(xs: &[Float], ys: &[Float], precision: u64) -> Result<Float> {
-    let w = working(precision, xs.iter().chain(ys))?;
-    cross(xs, ys, w)?.checked_div(&num(xs.len(), w), precision, Nearest)
+    moments::covariance_at::<false>(xs, ys, false, precision)
 }
 
 /// Covariance with divisor `n-1`. Requires at least two pairs.
 pub fn sample_covariance(xs: &[Float], ys: &[Float], precision: u64) -> Result<Float> {
-    let w = working(precision, xs.iter().chain(ys))?;
-    if xs.len() < 2 {
-        return Err(Error::Domain);
-    }
-    cross(xs, ys, w)?.checked_div(&num(xs.len() - 1, w), precision, Nearest)
+    moments::covariance_at::<false>(xs, ys, true, precision)
 }
 
 /// Pearson correlation. Returns [`Error::Domain`] when either sample is
 /// constant or there are fewer than two pairs.
 pub fn correlation(xs: &[Float], ys: &[Float], precision: u64) -> Result<Float> {
-    let w = working(precision, xs.iter().chain(ys))?;
-    let numerator = cross(xs, ys, w)?;
-    let den = (second(xs, false, w)? * second(ys, false, w)?).sqrt(w, Nearest) * num(xs.len(), w);
-    if den.is_zero() {
-        return Err(Error::Domain);
-    }
-    let r = numerator.checked_div(&den, precision, Nearest)?;
-    let limit = num(1, precision);
-    if r.abs() > limit {
-        Ok(if r.is_sign_negative() { -limit } else { limit })
-    } else {
-        Ok(r)
-    }
+    moments::correlation_at::<false>(xs, ys, precision)
 }
 
 // Start at the nearer endpoint. Computing (1-t)*a + t*b directly would

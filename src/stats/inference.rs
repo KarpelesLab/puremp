@@ -151,13 +151,57 @@ impl LinearRegression {
     }
 }
 
-/// Fits a line with an intercept by centering both columns and accumulating
-/// the inner products exactly before division. Requires two or more pairs,
+/// Fits a line with an intercept using centered inner products.
+/// Requires two or more pairs,
 /// equal lengths and a nonconstant predictor.
 pub fn linear_regression(xs: &[Float], ys: &[Float], bits: u64) -> Result<LinearRegression> {
+    line_fit::<false>(xs, ys, bits)
+}
+
+/// Parallel [`linear_regression`] with identical results. Long columns
+/// share a worker scope for their sums, squares and cross products.
+#[cfg(feature = "parallel")]
+pub fn linear_regression_parallel(
+    xs: &[Float],
+    ys: &[Float],
+    bits: u64,
+) -> Result<LinearRegression> {
+    line_fit::<true>(xs, ys, bits)
+}
+
+fn line_fit<const PAR: bool>(xs: &[Float], ys: &[Float], bits: u64) -> Result<LinearRegression> {
     let w = working(bits, xs.iter().chain(ys))?.max(96);
     if xs.len() < 2 || xs.len() != ys.len() {
         return Err(Error::Domain);
+    }
+    if let Some(s) = moments::paired::<PAR>(xs, ys)? {
+        if s.xx.is_zero() {
+            return Err(Error::Domain);
+        }
+        // The centered sums xx, xy and yy all include a factor n.
+        // Keep products and differences exact through the final divisions.
+        // Computing RSS from this determinant also avoids materializing
+        // the fitted values and rounding a nearly perfect fit to zero.
+        let p = 2 * s.xx.precision() + 1;
+        let denom = s.xx.checked_mul(&num(xs.len(), p), p, Nearest)?;
+        let intercept = s.y.checked_mul(&s.xx, p, Nearest)?.checked_sub(
+            &s.x.checked_mul(&s.xy, p, Nearest)?,
+            p,
+            Nearest,
+        )?;
+        let diagonal = s.xx.checked_mul(&s.yy, p, Nearest)?;
+        let off = s.xy.checked_mul(&s.xy, p, Nearest)?;
+        let rss = diagonal.checked_sub(&off, p, Nearest)?;
+        return Ok(LinearRegression {
+            slope: s.xy.checked_div(&s.xx, bits, Nearest)?,
+            intercept: intercept.checked_div(&denom, bits, Nearest)?,
+            r_squared: if diagonal.is_zero() {
+                num(1, bits)
+            } else {
+                off.checked_div(&diagonal, bits, Nearest)?
+            },
+            residual_sum_squares: rss.checked_div(&denom, bits, Nearest)?,
+        });
     }
     let x: Vec<_> = centered(xs, w)?.collect();
     let y: Vec<_> = centered(ys, w)?.collect();

@@ -369,7 +369,9 @@ pub use stats::{
 #[cfg(all(feature = "stats", feature = "parallel"))]
 pub use stats::{
     anderson_darling_test_parallel, bootstrap_interval_parallel, bootstrap_mean_interval_parallel,
-    kolmogorov_smirnov_test_parallel,
+    correlation_parallel, covariance_parallel, kolmogorov_smirnov_test_parallel,
+    linear_regression_parallel, mean_parallel, sample_covariance_parallel, sample_std_dev_parallel,
+    sample_variance_parallel, std_dev_parallel, variance_parallel,
 };
 
 #[cfg(feature = "integral")]

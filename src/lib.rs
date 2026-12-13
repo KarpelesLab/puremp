@@ -601,7 +601,7 @@ pub use ball::Ball;
 #[cfg(feature = "ball")]
 pub use ball_solve::bisect_root;
 #[cfg(feature = "interval")]
-pub use interval::Interval;
+pub use interval::{CertifiedZero, Interval};
 
 /// The crate version string (`CARGO_PKG_VERSION`), exposed for the C ABI and CLI.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

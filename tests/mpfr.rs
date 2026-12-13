@@ -37,7 +37,16 @@ fn compare_with_mpfr() {
         let mut operand = || Float::from_exact_string(fields.next().unwrap()).unwrap();
         let second = matches!(
             op,
-            "fma" | "sum" | "dot" | "agm" | "hypot" | "atan2" | "pow"
+            "fma"
+                | "sum"
+                | "dot"
+                | "agm"
+                | "hypot"
+                | "atan2"
+                | "pow"
+                | "fmod"
+                | "remainder"
+                | "atan2pi"
         )
         .then(&mut operand);
         let third = matches!(op, "fma" | "sum" | "dot").then(operand);
@@ -86,6 +95,21 @@ fn compare_with_mpfr() {
                 let y = second.unwrap();
                 (x.atan2(&y, p, mode), Some(x.checked_atan2(&y, p, mode)))
             }
+            "atan2pi" => {
+                let y = second.unwrap();
+                (x.atan2pi(&y, p, mode), Some(x.checked_atan2pi(&y, p, mode)))
+            }
+            "fmod" => {
+                let y = second.unwrap();
+                (x.fmod(&y, p, mode), Some(x.checked_fmod(&y, p, mode)))
+            }
+            "remainder" => {
+                let y = second.unwrap();
+                (
+                    x.remainder(&y, p, mode),
+                    Some(x.checked_remainder(&y, p, mode)),
+                )
+            }
             "pow" => {
                 let y = second.unwrap();
                 (x.pow(&y, p, mode), Some(x.checked_pow(&y, p, mode)))
@@ -115,6 +139,10 @@ fn compare_with_mpfr() {
                     "sin" => (Float::sin, Some(Float::checked_sin)),
                     "sinpi" => (Float::sinpi, Some(Float::checked_sinpi)),
                     "cospi" => (Float::cospi, Some(Float::checked_cospi)),
+                    "asinpi" => (Float::asinpi, Some(Float::checked_asinpi)),
+                    "acospi" => (Float::acospi, Some(Float::checked_acospi)),
+                    "atanpi" => (Float::atanpi, Some(Float::checked_atanpi)),
+                    "tanpi" => (Float::tanpi, Some(Float::checked_tanpi)),
                     "cos" => (Float::cos, Some(Float::checked_cos)),
                     "tan" => (Float::tan, Some(Float::checked_tan)),
                     "atan" => (Float::atan, Some(Float::checked_atan)),
@@ -140,7 +168,10 @@ fn compare_with_mpfr() {
         let got = got.to_exact_string();
         let matches_checked =
             checked.is_none_or(|r| r.map(|v| v.to_exact_string()).as_deref() == Ok(expected));
-        let matches_pair = if op == "sin" || op == "cos" {
+        let matches_pair = if op == "sinpi" || op == "cospi" {
+            let (s, c) = x.sin_cospi(p, mode);
+            (if op == "sinpi" { s } else { c }).to_exact_string() == expected
+        } else if op == "sin" || op == "cos" {
             let component = |(s, c): (Float, Float)| if op == "sin" { s } else { c };
             component(x.sin_cos(p, mode)).to_exact_string() == expected
                 && x.checked_sin_cos(p, mode)

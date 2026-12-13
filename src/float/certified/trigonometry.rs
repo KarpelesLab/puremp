@@ -358,3 +358,227 @@ fn regenerate_reciprocal() {
         );
     }
 }
+
+// Prove the quotient by π only after handling dyadic outputs. For these
+// inverse functions the rational multiples of π with dyadic coordinates
+// that can be exact binary results are the axes and diagonals.
+fn in_pi_units(
+    p: u64,
+    m: RoundingMode,
+    mut angle: impl FnMut(u64, RoundingMode) -> Result<Float>,
+) -> Result<Float> {
+    use crate::special::bounds::{Bounds as B, certify};
+    certify(p.saturating_add(48), p, m, |w| {
+        let a = B::at(|d| angle(w, d))?;
+        let pi = B::at(|d| Float::checked_pi(w, d))?;
+        Ok(Some(a.div(&pi)?))
+    })
+}
+
+fn quarters(n: i64, p: u64, m: RoundingMode) -> Float {
+    Float::from_int_exp(&Int::from_i64(n), -2, p, m)
+}
+
+impl Float {
+    /// Sine and cosine of πx. Returns two NaNs for a nonfinite x.
+    pub fn sin_cospi(&self, p: u64, m: RoundingMode) -> (Self, Self) {
+        if !self.is_finite() {
+            return (Self::nan(p), Self::nan(p));
+        }
+        self.checked_sin_cospi(p, m)
+            .expect("sin_cospi evaluation failed")
+    }
+
+    /// Correctly rounded sine and cosine in half turns. The two components
+    /// share an exact quadrant reduction and series for ordinary arguments.
+    pub fn checked_sin_cospi(&self, p: u64, m: RoundingMode) -> Result<(Self, Self)> {
+        if !self.is_finite() {
+            return Err(Error::Domain);
+        }
+        let p = p.max(1);
+        let limit = p.saturating_add(EXTRA_BITS).min(MAX_BITS);
+        if p > limit {
+            return Err(Error::ResourceLimit);
+        }
+        if self.is_zero() {
+            return Ok((Self::zero_signed(self.is_sign_negative(), p), iflt(1, p)));
+        }
+        let (q, f, negative, d) = turns(self);
+        let e = i128::from(f.bit_len()) - 1 - i128::from(d);
+        if f.is_zero() || e < -32 {
+            return Ok((self.checked_sinpi(p, m)?, self.checked_cospi(p, m)?));
+        }
+        let j = halvings(p, 0, limit, false);
+        refine(p + 2 * j, limit, |w| {
+            let r = shifted_magnitude(&f, i128::from(w) - i128::from(d))?;
+            let r = Int::from_sign_magnitude(sign_of(negative), r)
+                .mul(&constant(true, w))
+                .div_2k_trunc(w);
+            let (s, c, radius) =
+                reconstruct(r, Int::from_u64(3 + constant_error(true, w) / 2), w, j);
+            let (s, c) = match q {
+                0 => (s, c),
+                1 => (c, s.neg()),
+                2 => (s.neg(), c.neg()),
+                _ => (c.neg(), s),
+            };
+            let Some(s) = agree(s, radius.clone(), -i128::from(w), p, m)? else {
+                return Ok(None);
+            };
+            Ok(agree(c, radius, -i128::from(w), p, m)?.map(|c| (s, c)))
+        })
+    }
+
+    /// Correctly rounded tan(πx). Half-integer poles and nonfinite inputs
+    /// give [`Error::Domain`]. Integers and quarter turns reduce exactly.
+    pub fn checked_tanpi(&self, p: u64, m: RoundingMode) -> Result<Self> {
+        use crate::special::bounds::{Bounds as B, certify};
+        use RoundingMode::{TowardNegative as Down, TowardPositive as Up};
+        if !self.is_finite() {
+            return Err(Error::Domain);
+        }
+        let p = p.max(1);
+        if self.is_zero() {
+            return self.checked_round(p, m);
+        }
+        let (q, f, neg, d) = turns(self);
+        if f.is_zero() {
+            if q % 2 == 1 {
+                return Err(Error::Domain);
+            }
+            return Ok(Self::zero_signed(self.is_sign_negative() ^ (q == 2), p));
+        }
+        if f.trailing_zeros() == d - 1 {
+            return Ok(iflt(if neg ^ (q % 2 == 1) { -1 } else { 1 }, p));
+        }
+        certify(p.saturating_add(48), p, m, |w| {
+            let (sl, cl) = self.checked_sin_cospi(w, Down)?;
+            let (sh, ch) = self.checked_sin_cospi(w, Up)?;
+            let (mut s, mut c) = (B { lo: sl, hi: sh }, B { lo: cl, hi: ch });
+            if c.hi.is_sign_negative() {
+                s = s.neg();
+                c = c.neg();
+            }
+            if c.lo.is_sign_negative() || c.lo.is_zero() {
+                return Ok(None);
+            }
+            Ok(Some(s.div(&c)?))
+        })
+    }
+
+    /// Tangent in half turns. Half-integer poles give signed infinity
+    /// with the sine's sign. Nonfinite inputs give NaN.
+    pub fn tanpi(&self, p: u64, m: RoundingMode) -> Self {
+        if !self.is_finite() {
+            return Self::nan(p);
+        }
+        match self.checked_tanpi(p, m) {
+            Err(Error::Domain) => Self::inf_signed(turns(self).0 == 3, p),
+            result => result.expect("tanpi evaluation failed"),
+        }
+    }
+
+    /// Principal arcsine divided by π for finite x in [−1, 1].
+    pub fn checked_asinpi(&self, p: u64, m: RoundingMode) -> Result<Self> {
+        if !self.is_finite() {
+            return Err(Error::Domain);
+        }
+        if self.is_zero() {
+            return self.checked_round(p, m);
+        }
+        if self.abs() == iflt(1, 1) {
+            return Ok(quarters(if self.is_sign_negative() { -2 } else { 2 }, p, m));
+        }
+        in_pi_units(p.max(1), m, |w, d| self.checked_asin(w, d))
+    }
+
+    /// Principal arcsine divided by π. Out-of-domain inputs give NaN.
+    pub fn asinpi(&self, p: u64, m: RoundingMode) -> Self {
+        match self.checked_asinpi(p, m) {
+            Err(Error::Domain) => Self::nan(p),
+            r => r.expect("asinpi evaluation failed"),
+        }
+    }
+
+    /// Principal arccosine divided by π for finite x in [−1, 1].
+    pub fn checked_acospi(&self, p: u64, m: RoundingMode) -> Result<Self> {
+        if !self.is_finite() {
+            return Err(Error::Domain);
+        }
+        if self.is_zero() {
+            return Ok(quarters(2, p, m));
+        }
+        if self.abs() == iflt(1, 1) {
+            return Ok(iflt(i64::from(self.is_sign_negative()), p.max(1)));
+        }
+        in_pi_units(p.max(1), m, |w, d| self.checked_acos(w, d))
+    }
+
+    /// Principal arccosine divided by π. Out-of-domain inputs give NaN.
+    pub fn acospi(&self, p: u64, m: RoundingMode) -> Self {
+        match self.checked_acospi(p, m) {
+            Err(Error::Domain) => Self::nan(p),
+            r => r.expect("acospi evaluation failed"),
+        }
+    }
+
+    /// Correctly rounded arctangent divided by π for finite x.
+    pub fn checked_atanpi(&self, p: u64, m: RoundingMode) -> Result<Self> {
+        self.checked_atan2pi(&iflt(1, 1), p, m)
+    }
+
+    /// Arctangent divided by π. Signed infinities map to ±1/2.
+    pub fn atanpi(&self, p: u64, m: RoundingMode) -> Self {
+        self.atan2pi(&iflt(1, 1), p, m)
+    }
+
+    /// Correctly rounded argument of (x, self) divided by π for finite
+    /// coordinates. Signed zeros choose the side of the negative axis.
+    pub fn checked_atan2pi(&self, x: &Self, p: u64, m: RoundingMode) -> Result<Self> {
+        if !self.is_finite() || !x.is_finite() {
+            return Err(Error::Domain);
+        }
+        self.atan2pi_inner(x, p.max(1), m)
+    }
+
+    /// Two-argument arctangent divided by π. The receiver is the ordinate.
+    pub fn atan2pi(&self, x: &Self, p: u64, m: RoundingMode) -> Self {
+        if self.is_nan() || x.is_nan() {
+            return Self::nan(p);
+        }
+        self.atan2pi_inner(x, p.max(1), m)
+            .expect("atan2pi evaluation failed")
+    }
+
+    fn atan2pi_inner(&self, x: &Self, p: u64, m: RoundingMode) -> Result<Self> {
+        let neg = self.is_sign_negative();
+        let a = if neg { -1 } else { 1 };
+        let left = x.is_sign_negative();
+        if self.is_zero() || (x.is_infinite() && !self.is_infinite()) {
+            return Ok(if left {
+                quarters(4 * a, p, m)
+            } else {
+                Self::zero_signed(neg, p)
+            });
+        }
+        if x.is_zero() || (self.is_infinite() && !x.is_infinite()) {
+            return Ok(quarters(2 * a, p, m));
+        }
+        if self.abs() == x.abs() {
+            return Ok(quarters(if left { 3 * a } else { a }, p, m));
+        }
+        if p > MAX_BITS {
+            return Err(Error::ResourceLimit);
+        }
+        let gap = top(self) - top(x);
+        // atan(t) < t for t > 0. Near either axis the correction is
+        // below half of either adjacent spacing.
+        if gap > i128::from(p) + 4 {
+            return perturb(&quarters(2 * a, 2, m), left, p, m);
+        }
+        if left && -gap > i128::from(p) + 4 {
+            return perturb(&quarters(4 * a, 2, m), false, p, m);
+        }
+        in_pi_units(p, m, |w, d| self.checked_atan2(x, w, d))
+    }
+}

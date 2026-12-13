@@ -18,8 +18,11 @@ impl Float {
     /// - Unary functions are `abs`, `sqrt`, `cbrt`, `recip_sqrt`, `exp`, `exp2`, `exp10`, `expm1`, `ln`, `log2`, `log10`,
     ///   `log1p`, `sin`, `cos`, `tan`, `sinpi`, `cospi`, `asin`, `acos`, `atan`,
     ///   `sinh`, `cosh`, `tanh`, `asinh`, `acosh`, `atanh`, `erf`, `erfc`, `gamma`,
-    ///   `ln_gamma` and `zeta`. Circular functions use radians.
-    /// - Also accepts `agm(x,y)`, `atan2(y,x)`, `hypot(x,y)`, `pow(x,y)` and `fma(x,y,z)`.
+    ///   `ln_gamma`, `zeta`, `tanpi`, `asinpi`, `acospi`, `atanpi`, `erfcx`
+    ///   and `log1mexp`. Circular functions use radians except for the
+    ///   `pi` suffix, which denotes angles in half turns.
+    /// - Also accepts `agm(x,y)`, `atan2(y,x)`, `atan2pi(y,x)`, `logaddexp(x,y)`,
+    ///   `fmod(x,y)`, `remainder(x,y)`, `hypot(x,y)`, `pow(x,y)` and `fma(x,y,z)`.
     ///
     /// Malformed expressions and unknown names yield [`Error::Parse`].
     /// Zero precision yields [`Error::Domain`]. Errors from checked arithmetic
@@ -144,7 +147,18 @@ impl<'a> Parser<'a> {
         }
         self.require(b'(')?;
         let x = self.expr(0, depth + 1)?;
-        if matches!(name, "agm" | "atan2" | "hypot" | "pow" | "fma") {
+        if matches!(
+            name,
+            "agm"
+                | "remainder"
+                | "fmod"
+                | "logaddexp"
+                | "atan2pi"
+                | "atan2"
+                | "hypot"
+                | "pow"
+                | "fma"
+        ) {
             self.require(b',')?;
             let y = self.expr(0, depth + 1)?;
             if name == "fma" {
@@ -155,6 +169,10 @@ impl<'a> Parser<'a> {
             }
             self.require(b')')?;
             return match name {
+                "atan2pi" => x.checked_atan2pi(&y, p, m),
+                "logaddexp" => x.checked_logaddexp(&y, p, m),
+                "fmod" => x.checked_fmod(&y, p, m),
+                "remainder" => x.checked_remainder(&y, p, m),
                 "agm" => x.checked_agm(&y, p, m),
                 "atan2" => x.checked_atan2(&y, p, m),
                 "hypot" => x.checked_hypot(&y, p, m),
@@ -178,6 +196,12 @@ impl<'a> Parser<'a> {
             "sin" => x.checked_sin(p, m),
             "cos" => x.checked_cos(p, m),
             "tan" => x.checked_tan(p, m),
+            "tanpi" => x.checked_tanpi(p, m),
+            "asinpi" => x.checked_asinpi(p, m),
+            "acospi" => x.checked_acospi(p, m),
+            "atanpi" => x.checked_atanpi(p, m),
+            "erfcx" => x.checked_erfcx(p, m),
+            "log1mexp" => x.checked_log1mexp(p, m),
             "sinpi" => x.checked_sinpi(p, m),
             "cospi" => x.checked_cospi(p, m),
             "asin" => x.checked_asin(p, m),

@@ -94,6 +94,21 @@ static void arithmetic(mpfr_ptr a, mpfr_ptr b, mpfr_ptr c, mpfr_prec_t p) {
         mpfr_atan2(r, a, b, modes[i]);
         printf("atan2 %d ", i);
         exact(a); putchar(' '); exact(b); putchar(' '); exact(r); putchar('\n');
+#if MPFR_VERSION >= MPFR_VERSION_NUM(4, 2, 0)
+            mpfr_atan2pi(r, a, b, modes[i]);
+            printf("atan2pi %d ", i);
+            exact(a); putchar(' '); exact(b); putchar(' '); exact(r); putchar('\n');
+#endif
+        if (!mpfr_zero_p(b)) {
+            mpfr_fmod(r, a, b, modes[i]);
+            printf("fmod %d ", i);
+            exact(a); putchar(' '); exact(b); putchar(' '); exact(r); putchar('\n');
+        }
+        if (!mpfr_zero_p(b)) {
+            mpfr_remainder(r, a, b, modes[i]);
+            printf("remainder %d ", i);
+            exact(a); putchar(' '); exact(b); putchar(' '); exact(r); putchar('\n');
+        }
         mpfr_hypot(r, a, b, modes[i]);
         printf("hypot %d ", i);
         exact(a); putchar(' '); exact(b); putchar(' '); exact(r); putchar('\n');
@@ -157,6 +172,16 @@ static void cases(mpfr_srcptr x, mpfr_prec_t p) {
 #if MPFR_VERSION >= MPFR_VERSION_NUM(4, 2, 0)
     emit("sinpi", mpfr_sinpi, x, p);
     emit("cospi", mpfr_cospi, x, p);
+    emit("atanpi", mpfr_atanpi, x, p);
+    if (mpfr_cmpabs_ui(x, 1) <= 0) {
+        emit("asinpi", mpfr_asinpi, x, p);
+        emit("acospi", mpfr_acospi, x, p);
+    }
+    mpfr_t t;
+    mpfr_init2(t, p);
+    mpfr_tanpi(t, x, MPFR_RNDN);
+    if (mpfr_number_p(t)) emit("tanpi", mpfr_tanpi, x, p);
+    mpfr_clear(t);
 #endif
 }
 

@@ -1,6 +1,7 @@
 //! Dense real matrix factorizations at arbitrary binary precision.
 //!
 //! * [`lu`] and [`cholesky`] factor square matrices for repeated solves.
+//! * [`solve_refined`] verifies residual and forward error bounds after refinement.
 //! * [`qr`] computes a thin Householder QR factorization.
 //! * [`svd`] computes a thin singular value decomposition by one-sided Jacobi
 //!   rotations.
@@ -704,3 +705,6 @@ mod functions;
 pub use functions::{
     matrix_exp, matrix_log, matrix_pow, matrix_powi, matrix_sqrt, solve_sylvester,
 };
+
+mod refine;
+pub use refine::{RefinedSolution, solve_refined};

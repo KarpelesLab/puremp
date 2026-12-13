@@ -112,8 +112,18 @@ impl Float {
         if self.is_zero() {
             return Ok(iflt(1, p));
         }
-        certify(work(p)?, p, m, |w| {
-            let top = i128::from(self.exponent().unwrap()) + i128::from(self.precision()) - 1;
+        let base = work(p)?;
+        let top = i128::from(self.exponent().unwrap()) + i128::from(self.precision()) - 1;
+        if top < -i128::from(p) - 4 {
+            // On |x| < 1/32, 0 < erfcx(x) < 3, so its derivative
+            // 2x erfcx(x) − 2/√π is strictly between −2 and 0.
+            // The result is within 2^(-p-3) of one, on a known side.
+            // Avoid squaring x, which may be below the exponent range.
+            return iflt(1, 1)
+                .round_perturbed(!self.is_sign_negative(), p, m)
+                .map(|r| r.0);
+        }
+        certify(base, p, m, |w| {
             if !self.is_sign_negative() && top >= 0 && (top >= 32 || (1u64 << (2 * top)) >= 4 * w) {
                 return Ok(Some(erfcx_tail(self, top, w)?));
             }

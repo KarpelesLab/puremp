@@ -64,6 +64,38 @@ fn tails_in_all_modes() {
 }
 
 #[test]
+fn erfcx_resolves_both_sides_of_one_for_tiny_arguments() {
+    for p in [1, 53, 128] {
+        let one = Float::from_int(&Int::ONE, p, Nearest);
+        for e in [-(p as i64) - 5, -10000, i64::MIN] {
+            let x = Float::from_int_exp(&Int::ONE, e, 1, Nearest);
+            for m in [
+                Nearest,
+                TowardZero,
+                TowardNegative,
+                TowardPositive,
+                AwayFromZero,
+            ] {
+                let below = match m {
+                    TowardNegative | TowardZero => one.next_down(),
+                    _ => one.clone(),
+                };
+                let above = match m {
+                    TowardPositive | AwayFromZero => one.next_up(),
+                    _ => one.clone(),
+                };
+                assert_eq!(x.checked_erfcx(p, m), Ok(below), "p={p} e={e} m={m:?}");
+                assert_eq!(
+                    x.neg().checked_erfcx(p, m),
+                    Ok(above),
+                    "p={p} e={e} m={m:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn exponential_sums_avoid_oversized_intermediates() {
     let x = Float::from_int_exp(&Int::ONE, 1000, 53, Nearest);
     let z = Float::zero(53);

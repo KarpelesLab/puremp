@@ -139,30 +139,68 @@ pub fn conjugate_gradient(
     max_iterations: usize,
 ) -> Result<IterativeSolution> {
     let sys = System::new(a, b, precision, tolerance)?;
-    let w = sys.w;
-    if a.entries().any(|(i, j, v)| a.get(j, i) != Some(v)) {
-        return Err(Error::Domain);
-    }
-    let diagonal = (0..b.len())
-        .map(|i| {
-            a.get(i, i)
-                .filter(|x| !x.is_sign_negative())
-                .ok_or(Error::Domain)
-        })
-        .collect::<Result<Vec<_>>>()?;
-    let precondition = |r: &[Float]| {
+    super::positive::validate(a)?;
+    let diagonal: Vec<_> = (0..b.len()).map(|i| a.get(i, i).unwrap()).collect();
+    cg(sys, max_iterations, |r, w| {
         r.iter()
             .zip(&diagonal)
             .map(|(x, d)| x.checked_div(d, w, Nearest))
             .collect::<Result<Vec<_>>>()
+    })
+}
+
+/// Conjugate gradients with a fixed symmetric positive definite
+/// preconditioner. The callback computes its inverse applied to the
+/// residual at the supplied working precision. See [`super::ichol0`] and
+/// [`super::Ssor`] for examples of suitable preconditioners.
+///
+/// As in [`conjugate_gradient`], success requires a residual within
+/// `tolerance` after final rounding. Callback errors propagate. Invalid
+/// lengths, nonfinite results and detected negative curvature give
+/// [`Error::Domain`]. A vanishing inner product during iteration yields
+/// [`Error::NoConvergence`].
+pub fn conjugate_gradient_preconditioned(
+    a: &SparseMatrix<Float>,
+    b: &[Float],
+    precision: u64,
+    tolerance: &Float,
+    max_iterations: usize,
+    inverse: impl FnMut(&[Float], u64) -> Result<Vec<Float>>,
+) -> Result<IterativeSolution> {
+    let sys = System::new(a, b, precision, tolerance)?;
+    super::positive::validate(a)?;
+    cg(sys, max_iterations, inverse)
+}
+
+fn cg(
+    sys: System<'_>,
+    max_iterations: usize,
+    mut inverse: impl FnMut(&[Float], u64) -> Result<Vec<Float>>,
+) -> Result<IterativeSolution> {
+    let (w, b) = (sys.w, sys.b);
+    let mut precondition = |r: &[Float]| {
+        let z = inverse(r, w)?;
+        if z.len() != b.len() || z.iter().any(|v| !v.is_finite()) {
+            return Err(Error::Domain);
+        }
+        let rho = dot(r, &z, w)?;
+        if rho.is_zero() {
+            return Err(Error::NoConvergence);
+        }
+        if rho.is_sign_negative() {
+            return Err(Error::Domain);
+        }
+        Ok((z, rho))
     };
     let mut x = vec![Float::zero(w); b.len()];
     let mut r = b.to_vec();
     if let Some(y) = sys.done(&x, &r, 0)? {
         return Ok(y);
     }
-    let mut p = precondition(&r)?;
-    let mut rho = dot(&r, &p, w)?;
+    if max_iterations == 0 {
+        return Err(Error::NoConvergence);
+    }
+    let (mut p, mut rho) = precondition(&r)?;
     for i in 1..=max_iterations {
         let v = sys.apply(&p)?;
         let curvature = dot(&p, &v, w)?;
@@ -175,11 +213,10 @@ pub fn conjugate_gradient(
         if let Some(y) = sys.done(&x, &r, i)? {
             return Ok(y);
         }
-        let z = precondition(&r)?;
-        let next = dot(&r, &z, w)?;
-        if next.is_zero() {
-            return Err(Error::NoConvergence);
+        if i == max_iterations {
+            break;
         }
+        let (z, next) = precondition(&r)?;
         p = update(&z, &ratio(&next, &rho, w)?, &p, w)?;
         rho = next;
     }

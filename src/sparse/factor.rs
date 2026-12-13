@@ -22,7 +22,11 @@ pub struct Jacobi {
     diagonal: Vec<Float>,
 }
 
-fn work<'a>(n: usize, precision: u64, values: impl Iterator<Item = &'a Float>) -> Result<u64> {
+pub(super) fn work<'a>(
+    n: usize,
+    precision: u64,
+    values: impl Iterator<Item = &'a Float>,
+) -> Result<u64> {
     if precision == 0 {
         return Err(Error::Domain);
     }

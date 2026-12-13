@@ -20,7 +20,7 @@ fn is_zero(z: &C) -> bool {
     z.re.is_zero() && z.im.is_zero()
 }
 
-fn mag(z: &C, w: u64) -> Result<Float> {
+pub(super) fn mag(z: &C, w: u64) -> Result<Float> {
     z.re.checked_hypot(&z.im, w, Nearest)
 }
 
@@ -28,41 +28,70 @@ fn combine(x: &C, u: &C, y: &C, v: &C, w: u64) -> Result<C> {
     accumulate(&accumulate(&zero(w), u, x, w)?, v, y, w)
 }
 
-// A unitary plane rotation G = [u, -conj(v); v, conj(u)] taking e₁
-// to the normalized vector (x,y). Apply G* on the left and G on the
-// right, then accumulate the Schur basis Q G.
-fn rotate(t: &mut M, q: &mut M, i: usize, col: usize, x: &C, y: &C, w: u64) -> Result<()> {
-    if is_zero(y) {
-        return Ok(());
-    }
-    let norm = mag(x, w)?.checked_hypot(&mag(y, w)?, w, Nearest)?;
-    let u = divide(x, &norm, w)?;
-    let v = divide(y, &norm, w)?;
-    let (uc, vc, minus_v, minus_vc) = (u.conj(), v.conj(), v.neg(), v.conj().neg());
-    for j in col..t.cols() {
-        let a = t.get(i, j);
-        let b = t.get(i + 1, j);
-        let r = combine(a, &uc, b, &vc, w)?;
-        let s = combine(a, &minus_v, b, &u, w)?;
-        t.set(i, j, r);
-        t.set(i + 1, j, s);
-    }
-    for m in [t, q] {
-        for j in 0..m.rows() {
-            let a = m.get(j, i);
-            let b = m.get(j, i + 1);
-            let r = combine(a, &u, b, &v, w)?;
-            let s = combine(a, &minus_vc, b, &uc, w)?;
-            m.set(j, i, r);
-            m.set(j, i + 1, s);
+// G = [u, -conj(v); v, conj(u)] takes e₁ to the normalized
+// vector (x,y). QR uses a similarity and QZ uses independent rotations.
+pub(super) struct Plane {
+    u: C,
+    v: C,
+    uc: C,
+    vc: C,
+    w: u64,
+}
+
+impl Plane {
+    pub(super) fn new(x: &C, y: &C, w: u64) -> Result<Option<Self>> {
+        if is_zero(y) {
+            return Ok(None);
         }
+        let norm = mag(x, w)?.checked_hypot(&mag(y, w)?, w, Nearest)?;
+        let u = divide(x, &norm, w)?;
+        let v = divide(y, &norm, w)?;
+        Ok(Some(Self {
+            uc: u.conj(),
+            vc: v.conj(),
+            u,
+            v,
+            w,
+        }))
+    }
+    pub(super) fn left(&self, t: &mut M, i: usize, col: usize) -> Result<()> {
+        let minus_v = self.v.neg();
+        for j in col..t.cols() {
+            let a = t.get(i, j);
+            let b = t.get(i + 1, j);
+            let r = combine(a, &self.uc, b, &self.vc, self.w)?;
+            let s = combine(a, &minus_v, b, &self.u, self.w)?;
+            t.set(i, j, r);
+            t.set(i + 1, j, s);
+        }
+        Ok(())
+    }
+    pub(super) fn right(&self, t: &mut M, i: usize) -> Result<()> {
+        let minus_vc = self.vc.neg();
+        for j in 0..t.rows() {
+            let a = t.get(j, i);
+            let b = t.get(j, i + 1);
+            let r = combine(a, &self.u, b, &self.v, self.w)?;
+            let s = combine(a, &minus_vc, b, &self.uc, self.w)?;
+            t.set(j, i, r);
+            t.set(j, i + 1, s);
+        }
+        Ok(())
+    }
+}
+
+fn rotate(t: &mut M, q: &mut M, i: usize, col: usize, x: &C, y: &C, w: u64) -> Result<()> {
+    if let Some(g) = Plane::new(x, y, w)? {
+        g.left(t, i, col)?;
+        g.right(t, i)?;
+        g.right(q, i)?;
     }
     Ok(())
 }
 
 // Eigenvalue nearest d in the trailing 2×2 block. Rationalizing the
 // smaller correction to d avoids cancellation in delta ± sqrt(delta²+bc).
-fn shift(t: &M, i: usize, w: u64, exceptional: bool) -> Result<C> {
+pub(super) fn shift(t: &M, i: usize, w: u64, exceptional: bool) -> Result<C> {
     let d = t.get(i, i);
     let c = t.get(i, i - 1);
     if exceptional {
@@ -97,7 +126,7 @@ fn shift(t: &M, i: usize, w: u64, exceptional: bool) -> Result<C> {
     Ok(d.sub(&bc.checked_div(&den, w, Nearest)?))
 }
 
-fn negligible(t: &M, i: usize, eps: &Float, w: u64) -> Result<bool> {
+pub(super) fn negligible(t: &M, i: usize, eps: &Float, w: u64) -> Result<bool> {
     let c = mag(t.get(i, i - 1), w)?;
     if c.is_zero() {
         return Ok(true);

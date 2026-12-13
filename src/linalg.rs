@@ -761,3 +761,8 @@ pub use hermitian::{
     HermitianEigen, complex_generalized_eigen, generalized_eigen, generalized_hermitian_eigen,
     hermitian_eigen,
 };
+
+#[cfg(feature = "complex")]
+mod qz;
+#[cfg(feature = "complex")]
+pub use qz::{GeneralizedSchur, complex_generalized_schur, generalized_schur};

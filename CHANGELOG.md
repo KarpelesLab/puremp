@@ -7,6 +7,35 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
 
 ## [Unreleased]
 
+## [0.3.5](https://github.com/KarpelesLab/puremp/compare/v0.3.4...v0.3.5) - 2026-12-13
+
+### Other
+
+- Add truncated Taylor series for exact and floating-point higher derivatives
+- Support named symbolic polynomials, exact simplification, substitution and derivatives
+- Add exact unit conversions and checked SI dimensional arithmetic
+- Add arbitrary-length high-precision FFTs and linear convolution
+- Bundle the native library in Python wheels and publish tested assets with GitHub releases
+- Round separated Float addends without allocating across the exponent gap
+- Compute Float square roots up to 63 output bits with an exact u128 radicand window
+- Propagate solver diagnostics through puremp results and support core error handling
+- Compile polynomial benchmark helpers in standalone number field test builds
+- Respect optional features in tests, examples and no_std unit builds
+- Explain fixed-scale rounding, algebra, solver accuracy, Python and performance options
+- Provide Python numeric bindings with exact conversions and round-trip tests in CI
+- Document the new arithmetic layers and exercise solvers in bare-metal CI
+- Extend the C ABI with decimals, exact conversions, integer division and transcendental functions
+- Report finite Float domain and normalized exponent errors through checked operations
+- Integrate smooth functions and solve initial value problems at caller-selected precision
+- Preserve tiny logarithms near one and compare arithmetic with independent seeded oracles
+- Track paired arithmetic benchmark regressions and archive CI measurements
+- Check arithmetic domains and modular compatibility and add configurable size limits
+- Reuse arithmetic scratch space and modular reductions, tune thresholds and add parallel paths
+- Add sparse algebra, multivariate Gröbner bases and exact two-phase simplex
+- Add single-rounding decimal division, roots, powers, contexts and compact formatting
+- Merge remote-tracking branch 'origin/master'
+- Add forward-mode automatic differentiation over generic rings and Float
+
 ### Added
 
 - Added fixed-scale decimal division, square roots, powers, reciprocals,

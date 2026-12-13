@@ -216,17 +216,32 @@ impl Butterfly {
         }
     }
 
+    // Evaluate the four products in the same order as Complex::mul.
+    // The caller swaps the output with an old destination of precision w.
+    fn product(&mut self, a: &C, b: &C) {
+        self.mul
+            .mul_into(&mut self.ac, &a.re, &b.re, Nearest)
+            .unwrap();
+        self.mul
+            .mul_into(&mut self.bd, &a.im, &b.im, Nearest)
+            .unwrap();
+        self.scratch
+            .sub_into(&mut self.temp.re, &self.ac, &self.bd, Nearest)
+            .unwrap();
+        self.mul
+            .mul_into(&mut self.ac, &a.re, &b.im, Nearest)
+            .unwrap();
+        self.mul
+            .mul_into(&mut self.bd, &a.im, &b.re, Nearest)
+            .unwrap();
+        self.scratch
+            .add_into(&mut self.temp.im, &self.ac, &self.bd, Nearest)
+            .unwrap();
+    }
+
     // All values are finite, at the working precision. The exponent
     // bounds checked before a transform leave room for every intermediate.
     fn apply(&mut self, left: &mut [C], right: &mut [C], roots: &[C], stride: usize, start: usize) {
-        let Self {
-            scratch,
-            mul,
-            ac,
-            bd,
-            temp,
-            sum,
-        } = self;
         for (k, (a, b)) in (start..).zip(left.iter_mut().zip(right)) {
             if k != 0 {
                 // At a quarter-turn the root is exactly -i. Keep the
@@ -236,15 +251,13 @@ impl Butterfly {
                     core::mem::swap(&mut b.re, &mut b.im);
                     b.im.neg_assign();
                 } else {
-                    mul.mul_into(ac, &b.re, &r.re, Nearest).unwrap();
-                    mul.mul_into(bd, &b.im, &r.im, Nearest).unwrap();
-                    scratch.sub_into(&mut temp.re, ac, bd, Nearest).unwrap();
-                    mul.mul_into(ac, &b.re, &r.im, Nearest).unwrap();
-                    mul.mul_into(bd, &b.im, &r.re, Nearest).unwrap();
-                    scratch.add_into(&mut temp.im, ac, bd, Nearest).unwrap();
-                    core::mem::swap(b, temp);
+                    self.product(b, r);
+                    core::mem::swap(b, &mut self.temp);
                 }
             }
+            let Self {
+                temp, sum, scratch, ..
+            } = self;
             scratch
                 .add_into(&mut sum.re, &a.re, &b.re, Nearest)
                 .unwrap();
@@ -263,37 +276,59 @@ impl Butterfly {
     }
 }
 
-// IFFT(x) = conj(FFT(conj(x))) / n. Fuse conjugation and scaling.
-fn finish_inverse(data: &mut [C], w: u64) {
-    if data.len().is_power_of_two() {
-        // Exact scaling preserves precision and signed zeros.
-        let shift = -i64::from(data.len().ilog2());
-        for x in data {
-            x.re.checked_ldexp_assign(shift).unwrap();
-            x.im.checked_ldexp_assign(shift).unwrap();
-            x.im.neg_assign();
+// Provide each worker with a contiguous range, including its offset.
+fn batches<const PAR: bool>(data: &mut [C], grain: usize, f: impl Fn(usize, &mut [C]) + Sync) {
+    #[cfg(feature = "parallel")]
+    if PAR {
+        let jobs = crate::parallel::workers(data.len(), grain);
+        if jobs > 1 {
+            let size = data.len().div_ceil(jobs);
+            crate::parallel::for_each_chunk_mut(data, size, |i, part| f(i * size, part));
+            return;
         }
+    }
+    #[cfg(not(feature = "parallel"))]
+    let _ = grain;
+    f(0, data)
+}
+
+// IFFT(x) = conj(FFT(conj(x))) / n. Fuse conjugation and scaling.
+fn finish_inverse<const PAR: bool>(data: &mut [C], w: u64) {
+    if data.len().is_power_of_two() {
+        let shift = -i64::from(data.len().ilog2());
+        batches::<PAR>(data, 8192, |_, part| {
+            for x in part {
+                x.re.checked_ldexp_assign(shift).unwrap();
+                x.im.checked_ldexp_assign(shift).unwrap();
+                x.im.neg_assign();
+            }
+        });
         return;
     }
     let n = Float::from_int(&Int::from(data.len()), w, Nearest);
-    for x in data {
-        x.re = x.re.div(&n, w, Nearest);
-        x.im.neg_assign();
-        x.im = x.im.div(&n, w, Nearest);
-    }
+    batches::<PAR>(data, 512, |_, part| {
+        for x in part {
+            x.re = x.re.div(&n, w, Nearest);
+            x.im.neg_assign();
+            x.im = x.im.div(&n, w, Nearest);
+        }
+    });
 }
 
 // Multiply by an already transformed kernel and transform back.
 fn spectral_product<const PAR: bool>(a: &mut [C], spectrum: Option<&[C]>, roots: &[C], w: u64) {
     radix_two::<PAR>(a, roots);
     // For self-convolution the second spectrum is already in a.
-    for (i, x) in a.iter_mut().enumerate() {
-        let y = spectrum.map_or(&*x, |s| &s[i]);
-        *x = product(x, y);
-        x.im.neg_assign();
-    }
+    batches::<PAR>(a, 512, |start, part| {
+        let mut op = Butterfly::new(w);
+        for (i, x) in (start..).zip(part) {
+            op.product(x, spectrum.map_or(&*x, |s| &s[i]));
+            core::mem::swap(x, &mut op.temp);
+            x.im.neg_assign();
+        }
+    });
     radix_two::<PAR>(a, roots);
-    finish_inverse(a, w);
+    finish_inverse::<PAR>(a, w);
 }
 
 struct Chirp {
@@ -466,23 +501,32 @@ impl FftPlan {
             // 2jk = j² + k² - (j-k)². Never reuse the old padding
             // after a convolution or a change of transform length.
             let buffer = &mut work.buffer;
-            buffer.clear();
-            buffer.reserve(c.spectrum.len());
-            buffer.extend(
-                data.iter()
-                    .zip(&c.phase)
-                    .map(|(z, phase)| product(z, phase)),
-            );
-            buffer.resize(c.spectrum.len(), zero(w));
-            spectral_product::<PAR>(buffer, Some(&c.spectrum), &self.roots, w);
-            for ((z, t), phase) in data.iter_mut().zip(buffer).zip(&c.phase) {
-                *z = product(phase, t);
+            if buffer.first().is_some_and(|z| z.re.precision() != w) {
+                buffer.clear();
             }
+            buffer.resize(c.spectrum.len(), zero(w));
+            let (signal, pad) = buffer.split_at_mut(data.len());
+            pad.fill(zero(w));
+            batches::<PAR>(signal, 512, |start, part| {
+                let mut op = Butterfly::new(w);
+                for (i, out) in (start..).zip(part) {
+                    op.product(&data[i], &c.phase[i]);
+                    core::mem::swap(out, &mut op.temp);
+                }
+            });
+            spectral_product::<PAR>(buffer, Some(&c.spectrum), &self.roots, w);
+            batches::<PAR>(data, 512, |start, part| {
+                let mut op = Butterfly::new(w);
+                for (i, out) in (start..).zip(part) {
+                    op.product(&c.phase[i], &buffer[i]);
+                    core::mem::swap(out, &mut op.temp);
+                }
+            });
         } else {
             radix_two::<PAR>(data, &self.roots);
         }
         if inverse {
-            finish_inverse(data, w);
+            finish_inverse::<PAR>(data, w);
         }
         for z in data {
             round_output(z, self.precision);

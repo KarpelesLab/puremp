@@ -44,8 +44,12 @@ fn basis(z: &B, odd: bool) -> Result<B> {
 
 fn airy(x: &Float, p: u64, mode: RoundingMode, bi: bool) -> Result<Float> {
     let base = work(p, &[], x)?;
-    if x.abs() > num(256, 16) {
+    let magnitude = x.abs();
+    if magnitude > num(1 << 32, 64) {
         return Err(Error::ResourceLimit);
+    }
+    if magnitude > num(256, 16) || magnitude >= num(base, 64) {
+        return asymptotic::airy(x, base, p, mode, bi);
     }
     let n = x.abs().trunc().unwrap().to_u64().unwrap() + 1;
     let guard = 2 * n * (n.isqrt() + 1);
@@ -64,14 +68,14 @@ fn airy(x: &Float, p: u64, mode: RoundingMode, bi: bool) -> Result<Float> {
 }
 
 impl Float {
-    /// Correctly rounded real Airy function Ai(x). The two ascending
-    /// series support finite |x| ≤ 256. Larger magnitudes or unresolved
-    /// cancellation return [`Error::ResourceLimit`]. See [`crate::special`].
+    /// Correctly rounded real Airy function Ai(x) for finite |x| ≤ 2³².
+    /// Beyond |x| = 256, the asymptotic expansion may not resolve
+    /// very high precisions. Unresolved rounds and larger arguments return [`Error::ResourceLimit`]. See [`crate::special`].
     pub fn checked_airy_ai(&self, p: u64, mode: RoundingMode) -> Result<Float> {
         airy(self, p, mode, false)
     }
 
-    /// Correctly rounded real Airy function Bi(x) for finite |x| ≤ 256.
+    /// Correctly rounded real Airy function Bi(x) for finite |x| ≤ 2³².
     /// See [`Float::checked_airy_ai`] for limits and error conditions.
     pub fn checked_airy_bi(&self, p: u64, mode: RoundingMode) -> Result<Float> {
         airy(self, p, mode, true)

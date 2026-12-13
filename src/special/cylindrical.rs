@@ -13,6 +13,34 @@ enum Kind {
     K,
 }
 
+fn large(x: &Float, n: u64, w: u64, kind: Kind) -> Result<B> {
+    use super::asymptotic::{Series, expansion, sin_cos, sqrt};
+    let x = B::point(&x.round(w, Nearest));
+    let pi = B::at(|m| Float::checked_pi(w, m))?;
+    let two = B::integer(2, w);
+    match kind {
+        Kind::J | Kind::Y => {
+            let (a, b) = expansion(&x, Some(n), Series::Oscillatory)?;
+            let shift = pi.mul(&B::integer(2 * n + 1, w))?.div(&B::integer(4, w))?;
+            let (s, c) = sin_cos(&x.sub(&shift))?;
+            let y = if matches!(kind, Kind::J) {
+                c.mul(&a)?.sub(&s.mul(&b)?)
+            } else {
+                s.mul(&a)?.add(&c.mul(&b)?)
+            };
+            y.mul(&sqrt(&two.div(&pi.mul(&x)?)?)?)
+        }
+        Kind::I => {
+            let a = expansion(&x, Some(n), Series::Alternating)?.0;
+            a.mul(&x.exp()?)?.div(&sqrt(&two.mul(&pi)?.mul(&x)?)?)
+        }
+        Kind::K => {
+            let a = expansion(&x, Some(n), Series::Plain)?.0;
+            a.mul(&x.neg().exp()?)?.mul(&sqrt(&pi.div(&two.mul(&x)?)?)?)
+        }
+    }
+}
+
 fn evaluate(x: &Float, order: i64, p: u64, mode: RoundingMode, kind: Kind) -> Result<Float> {
     let alternate = matches!(kind, Kind::J | Kind::Y);
     let second = matches!(kind, Kind::Y | Kind::K);
@@ -26,7 +54,16 @@ fn evaluate(x: &Float, order: i64, p: u64, mode: RoundingMode, kind: Kind) -> Re
     }
     let negative = n % 2 == 1 && (x.is_sign_negative() ^ (order < 0 && alternate));
     let x = x.abs();
-    if n > 65536 || x > num(16384, 32) {
+    if n > 65536 || x > num(1 << 40, 64) {
+        return Err(Error::ResourceLimit);
+    }
+    if x >= num(n * n, 64) && (x > num(16384, 32) || x >= num(base, 64)) {
+        return certify(base, p, mode, |w| {
+            let value = large(&x, n, w, kind)?;
+            Ok(Some(if negative { value.neg() } else { value }))
+        });
+    }
+    if x > num(16384, 32) {
         return Err(Error::ResourceLimit);
     }
     // K loses about 2 log₂(e)·x bits. Extra working bits accelerate
@@ -129,10 +166,10 @@ macro_rules! cylindrical {
     ($name:ident, $kind:ident, $description:literal) => {
         #[doc=$description]
         ///
-        /// The ascending series supports moderate arguments. Orders with
-        /// magnitude over 65,536 or arguments of magnitude over 16,384
-        /// return [`Error::ResourceLimit`]. See [`crate::special`] for
-        /// the other error conditions.
+        /// Supports |n| ≤ 65,536 and |x| ≤ 2⁴⁰. Beyond |x| = 16,384
+        /// the large-argument expansion also requires n² ≤ |x|.
+        /// Unsupported inputs and unresolved high precisions return
+        /// [`Error::ResourceLimit`]. See [`crate::special`] for other errors.
         pub fn $name(&self, n: i64, p: u64, mode: RoundingMode) -> Result<Float> {
             evaluate(self, n, p, mode, Kind::$kind)
         }

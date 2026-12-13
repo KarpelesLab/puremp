@@ -1,0 +1,91 @@
+# Checked real special functions
+
+Enable the `float` feature to use these methods, including in a
+`no_std` build with an allocator. Each checked method takes the desired
+precision in bits and a rounding mode. On success it returns the correctly
+rounded value for the stored binary inputs. A decimal rounded on input
+can change the answer, especially near a pole or a branch point.
+
+## Inverting probabilities
+
+Use the smaller probability directly. Suppose the upper tail probability
+of a gamma variable with shape 1 and unit scale is 2⁻¹⁰⁰⁰. At 128 bits,
+subtracting it from one would give exactly one.
+
+```rust
+use puremp::{Float, Int, RoundingMode::Nearest};
+fn main() -> puremp::Result<()> {
+    let q = Float::from_int_exp(&Int::ONE, -1000, 1, Nearest);
+    let a = Float::from_int(&Int::ONE, 128, Nearest);
+    let cutoff = a.checked_gamma_q_inv(&q, 128, Nearest)?;
+    assert_eq!(cutoff, -q.ln(128, Nearest));
+    Ok(())
+}
+```
+
+| Forward operation on shape `a` | Inverse with respect to `x` |
+|---|---|
+| `checked_gamma_p(&x, p, m)` | `checked_gamma_p_inv(&q, p, m)` |
+| `checked_gamma_q(&x, p, m)` | `checked_gamma_q_inv(&q, p, m)` |
+| `checked_regularized_beta(&b, &x, p, m)` | `checked_regularized_beta_inv(&b, &q, p, m)` |
+| `checked_regularized_beta_complement(&b, &x, p, m)` | `checked_regularized_beta_complement_inv(&b, &q, p, m)` |
+
+Positive shapes and probabilities in [0, 1] are required. The search
+compares each candidate with the exact root through directed evaluations
+of the forward function. It first brackets the binary exponent, then
+determines the significand one bit at a time. In nearest mode it explicitly
+checks the midpoint, including ties. The search interval for interior
+roots is 2⁻⁶⁵⁵³⁶ to 2⁶⁵⁵³⁶. Special cases can bypass the search.
+
+## Branches and normalizations
+
+- `x.checked_lambert_w(p, mode)` selects the real solution of w exp(w) = x
+  with w ≥ −1. For −1/e ≤ x < 0, `checked_lambert_wm1` selects w ≤ −1.
+- `checked_ei` evaluates the real exponential integral at nonzero x,
+  taking the principal value on the positive axis. `checked_e1` evaluates
+  E₁(x) = −Ei(−x) for x > 0.
+- `checked_fresnel_s` and `checked_fresnel_c` use phase πt²/2 and
+  integrate from zero to x. Both approach 1/2 as x tends to +∞.
+
+## Elliptic functions
+
+The receiver is the parameter **m = k²**. For a modulus k = 1/2, pass
+m = 1/4. Amplitudes φ are in radians. The characteristic n must be
+less than one.
+
+| Function | Call on parameter `m` |
+|---|---|
+| K(m), E(m), Π(n\|m) | `checked_elliptic_k(p, mode)`, `checked_elliptic_e(p, mode)`, `checked_elliptic_pi(&n, p, mode)` |
+| F(φ\|m), E(φ\|m), Π(n;φ\|m) | `checked_elliptic_f(&phi, p, mode)`, `checked_incomplete_elliptic_e(&phi, p, mode)`, `checked_incomplete_elliptic_pi(&n, &phi, p, mode)` |
+| sn(u\|m), cn(u\|m), dn(u\|m) | `checked_jacobi_sn(&u, p, mode)`, `checked_jacobi_cn(&u, p, mode)`, `checked_jacobi_dn(&u, p, mode)` |
+
+The Legendre integrals accept m < 1, including negative m. At m = 1
+both forms of E exist. F and incomplete Π require |φ| < π/2 in that
+case. The algorithm reduces arbitrary real amplitudes by whole periods
+and applies [Carlson's symmetric forms](https://dlmf.nist.gov/19.25)
+and [duplication identities](https://dlmf.nist.gov/19.26.iii).
+Monotonicity in each positive argument bounds the final integrals
+between two explicit diagonal values.
+
+The Jacobi functions accept 0 ≤ m ≤ 1. The small positive argument t
+satisfies t − t³/3 ≤ sn(t|m) ≤ t. This initial enclosure propagates
+through [Jacobi duplication](https://dlmf.nist.gov/22.8), with explicit
+trigonometric and hyperbolic formulas at the endpoints.
+
+## Large arguments and limits
+
+For |x| ≤ 256, the Airy functions can use ascending series. Larger
+arguments up to 2³² use [real Airy asymptotics and remainder bounds](https://dlmf.nist.gov/9.7.iii).
+Integer-order Bessel J, Y, I and K support |n| ≤ 65,536 and |x| ≤ 2⁴⁰.
+For |x| > 16,384, they require n² ≤ |x|. Y and K require positive x.
+The [Hankel remainder](https://dlmf.nist.gov/10.17.iv) bounds J and Y.
+The [modified Bessel remainder](https://dlmf.nist.gov/10.40.iii) bounds
+K directly and I through [continuation of K](https://dlmf.nist.gov/10.34.E5).
+A large argument can still fail to support a high requested precision
+because the asymptotic series reach a smallest term and then diverge.
+
+These methods reject invalid inputs with `Error::Domain`. They can return
+`Error::ResourceLimit` or `Error::NoConvergence` when the proof does
+not fit their budgets. In particular, all working precisions are bounded
+by 2²⁴ bits and input leading exponents by ±65,536. Exponents outside
+the representable range can give `Error::Overflow`.

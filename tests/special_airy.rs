@@ -49,7 +49,7 @@ fn airy() {
         }
     }
     assert_eq!(
-        Float::from_f64(300., 53, Nearest).checked_airy_ai(53, Nearest),
+        Float::from_f64(4294967297., 53, Nearest).checked_airy_ai(53, Nearest),
         Err(Error::ResourceLimit)
     );
     assert_eq!(

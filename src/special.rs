@@ -2,7 +2,10 @@
 //!
 //! Methods on [`Float`] take a positive output precision in bits. Checked
 //! methods certify rounding for Airy functions, integer-order Bessel functions,
-//! inverse error functions and incomplete gamma and beta functions.
+//! inverse error functions, incomplete gamma and beta functions and their
+//! regularized inverses. They also cover both real branches of Lambert W,
+//! exponential and Fresnel integrals, Legendre elliptic integrals and
+//! Jacobi elliptic functions.
 //! The shorter inverse error functions round to nearest. The shorter
 //! incomplete gamma and beta functions use numerical approximations.
 //! Use complementary methods for small upper tails.
@@ -22,6 +25,7 @@
 //! # Ok::<(), puremp::Error>(())
 //! ```
 mod airy;
+mod asymptotic;
 pub(crate) mod bounds;
 mod cylindrical;
 mod elliptic;

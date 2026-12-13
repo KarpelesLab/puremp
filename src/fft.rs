@@ -149,80 +149,237 @@ fn finish_inverse(data: &mut [C], w: u64) {
     }
 }
 
-// Cyclic convolution on equal-length, power-of-two buffers. Reuse the
-// forward transform and its roots for all three transforms.
-fn cyclic_product(a: &mut [C], b: &mut [C], w: u64) {
-    let roots = roots(a.len(), w);
-    radix_two(a, &roots);
-    radix_two(b, &roots);
-    for (x, y) in a.iter_mut().zip(b) {
+// Multiply by an already transformed kernel and transform back.
+fn spectral_product(a: &mut [C], spectrum: &[C], roots: &[C], w: u64) {
+    radix_two(a, roots);
+    for (x, y) in a.iter_mut().zip(spectrum) {
         *x = x.mul(y).conj();
     }
-    radix_two(a, &roots);
+    radix_two(a, roots);
     finish_inverse(a, w);
 }
 
-fn bluestein(data: &mut [C], w: u64) -> Result<()> {
-    let n = data.len();
-    let m = padded_length(n.checked_add(n - 1).ok_or(Error::Overflow)?)?;
-    let angle = Float::pi(w, Nearest).div(&Float::from_int(&Int::from(n), w, Nearest), w, Nearest);
-    // chirp[k] = exp(-πi k²/n). Consecutive ratios differ by a fixed
-    // rotation, so only one evaluation each of sin and cos is needed.
-    let mut ratio = C::new(
-        angle.checked_cos(w, Nearest)?,
-        angle.checked_sin(w, Nearest)?.neg(),
-    );
-    let rotation = ratio.mul(&ratio);
-    let mut phase = one(w);
-    let mut a = vec![zero(w); m];
-    let mut b = vec![zero(w); m];
-    for k in 0..n {
-        // 2jk = j² + k² - (j-k)². Use data as storage for the final phases.
-        a[k] = data[k].mul(&phase);
-        b[k] = phase.conj();
-        if k != 0 {
-            b[m - k] = b[k].clone();
+struct Chirp {
+    phase: Vec<C>,
+    spectrum: Vec<C>,
+}
+
+impl Chirp {
+    fn new(n: usize, m: usize, w: u64, roots: &[C]) -> Result<Self> {
+        let angle =
+            Float::pi(w, Nearest).div(&Float::from_int(&Int::from(n), w, Nearest), w, Nearest);
+        // Consecutive ratios of exp(-πi k²/n) differ by a fixed rotation.
+        let mut ratio = C::new(
+            angle.checked_cos(w, Nearest)?,
+            angle.checked_sin(w, Nearest)?.neg(),
+        );
+        let rotation = ratio.mul(&ratio);
+        let mut phase = Vec::with_capacity(n);
+        let mut spectrum = vec![zero(w); m];
+        phase.push(one(w));
+        spectrum[0] = one(w);
+        for k in 1..n {
+            let z = phase[k - 1].mul(&ratio);
+            spectrum[k] = z.conj();
+            spectrum[m - k] = spectrum[k].clone();
+            phase.push(z);
+            ratio = ratio.mul(&rotation);
         }
-        data[k] = phase;
-        phase = data[k].mul(&ratio);
-        ratio = ratio.mul(&rotation);
+        radix_two(&mut spectrum, roots);
+        Ok(Self { phase, spectrum })
     }
-    cyclic_product(&mut a, &mut b, w);
-    for (z, t) in data.iter_mut().zip(a) {
-        *z = z.mul(&t);
+}
+
+/// Temporary storage for in-place Fourier transforms.
+///
+/// One workspace can serve successive transforms of different sizes. It
+/// retains its largest buffer. Each concurrent transform needs its own
+/// workspace. Arbitrary-precision arithmetic can still allocate.
+#[derive(Default)]
+pub struct FftWorkspace {
+    buffer: Vec<C>,
+}
+
+impl FftWorkspace {
+    /// Creates an empty workspace that grows on demand.
+    pub const fn new() -> Self {
+        Self { buffer: Vec::new() }
     }
-    Ok(())
+
+    /// Current capacity in complex entries.
+    pub fn capacity(&self) -> usize {
+        self.buffer.capacity()
+    }
+}
+
+/// Reusable forward and inverse transforms at one length and output precision.
+///
+/// Roots of unity and, for non-power-of-two lengths, the Bluestein phases
+/// and transformed convolution kernel are computed once. A plan is immutable
+/// and can be shared by multiple threads.
+///
+/// ```
+/// use puremp::{Complex, FftPlan, Float, RoundingMode::Nearest};
+/// let plan = FftPlan::new(3, 96)?;
+/// let mut work = plan.workspace();
+/// let z = Float::zero(96);
+/// let mut data = vec![Complex::new(z.clone(), z); 3];
+/// data[0].re = Float::from_f64(1.0, 96, Nearest);
+/// plan.fft_in_place(&mut data, &mut work)?;
+/// assert!(data.iter().all(|x| x.re.to_f64() == 1.0));
+/// plan.ifft_in_place(&mut data, &mut work)?;
+/// # Ok::<(), puremp::Error>(())
+/// ```
+pub struct FftPlan {
+    len: usize,
+    precision: u64,
+    working: u64,
+    roots: Vec<C>,
+    chirp: Option<Chirp>,
+}
+
+impl FftPlan {
+    /// Precomputes a plan using O(len) complex entries. Zero length is valid.
+    /// Precision and workspace errors are as for [`fft`].
+    pub fn new(len: usize, precision: u64) -> Result<Self> {
+        let working = working_precision(precision, len)?;
+        let padded = len > 0 && !len.is_power_of_two();
+        let m = if padded {
+            padded_length(len.checked_add(len - 1).ok_or(Error::Overflow)?)?
+        } else {
+            padded_length(len)?
+        };
+        let roots = if m <= 2 {
+            Vec::new()
+        } else {
+            roots(m, working)
+        };
+        let chirp = if padded {
+            Some(Chirp::new(len, m, working, &roots)?)
+        } else {
+            None
+        };
+        Ok(Self {
+            len,
+            precision,
+            working,
+            roots,
+            chirp,
+        })
+    }
+
+    /// Number of input and output samples.
+    pub fn len(&self) -> usize {
+        self.len
+    }
+
+    /// Whether this plan transforms an empty slice.
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    /// Precision in bits of each output component.
+    pub fn precision(&self) -> u64 {
+        self.precision
+    }
+
+    /// Number of temporary complex entries. Radix-two plans require none.
+    pub fn workspace_len(&self) -> usize {
+        self.chirp.as_ref().map_or(0, |c| c.spectrum.len())
+    }
+
+    /// Creates scratch storage sized for this plan.
+    pub fn workspace(&self) -> FftWorkspace {
+        FftWorkspace {
+            buffer: Vec::with_capacity(self.workspace_len()),
+        }
+    }
+
+    fn check(&self, input: &[C]) -> Result<()> {
+        if input.len() != self.len {
+            return Err(Error::Domain);
+        }
+        validate(input)
+    }
+
+    fn prepare(&self, v: &C, inverse: bool) -> C {
+        let mut z = rounded(v, self.working);
+        if inverse {
+            z.im = z.im.neg();
+        }
+        z
+    }
+
+    fn execute(&self, data: &mut [C], work: &mut FftWorkspace, inverse: bool) {
+        if self.is_empty() {
+            return;
+        }
+        let w = self.working;
+        if let Some(c) = &self.chirp {
+            // 2jk = j² + k² - (j-k)². Never reuse the old padding
+            // after a convolution or a change of transform length.
+            let buffer = &mut work.buffer;
+            buffer.clear();
+            buffer.reserve(c.spectrum.len());
+            buffer.extend(data.iter().zip(&c.phase).map(|(z, phase)| z.mul(phase)));
+            buffer.resize(c.spectrum.len(), zero(w));
+            spectral_product(buffer, &c.spectrum, &self.roots, w);
+            for ((z, t), phase) in data.iter_mut().zip(buffer).zip(&c.phase) {
+                *z = phase.mul(t);
+            }
+        } else {
+            radix_two(data, &self.roots);
+        }
+        if inverse {
+            finish_inverse(data, w);
+        }
+        for z in data {
+            *z = rounded(z, self.precision);
+        }
+    }
+
+    fn in_place(&self, data: &mut [C], work: &mut FftWorkspace, inverse: bool) -> Result<()> {
+        self.check(data)?;
+        for z in data.iter_mut() {
+            *z = self.prepare(z, inverse);
+        }
+        self.execute(data, work, inverse);
+        Ok(())
+    }
+
+    /// Forward transform. Errors leave the input unchanged. A mismatched
+    /// length or a nonfinite component yields [`Error::Domain`].
+    pub fn fft_in_place(&self, data: &mut [C], work: &mut FftWorkspace) -> Result<()> {
+        self.in_place(data, work, false)
+    }
+
+    /// Normalized inverse transform. Validation is as for [`Self::fft_in_place`].
+    pub fn ifft_in_place(&self, data: &mut [C], work: &mut FftWorkspace) -> Result<()> {
+        self.in_place(data, work, true)
+    }
+
+    /// Allocates a new vector containing the forward transform.
+    pub fn fft(&self, input: &[C]) -> Result<Vec<C>> {
+        self.check(input)?;
+        Ok(self.transform(input, false))
+    }
+
+    /// Allocates a new vector containing the normalized inverse transform.
+    pub fn ifft(&self, input: &[C]) -> Result<Vec<C>> {
+        self.check(input)?;
+        Ok(self.transform(input, true))
+    }
+
+    fn transform(&self, input: &[C], inverse: bool) -> Vec<C> {
+        let mut data: Vec<_> = input.iter().map(|x| self.prepare(x, inverse)).collect();
+        self.execute(&mut data, &mut self.workspace(), inverse);
+        data
+    }
 }
 
 fn transform(input: &[C], precision: u64, inverse: bool) -> Result<Vec<C>> {
-    let n = input.len();
-    let w = working_precision(precision, n)?;
     validate(input)?;
-    if n == 0 {
-        return Ok(Vec::new());
-    }
-    let mut data: Vec<_> = input
-        .iter()
-        .map(|z| {
-            let mut z = rounded(z, w);
-            if inverse {
-                z.im = z.im.neg();
-            }
-            z
-        })
-        .collect();
-    if n.is_power_of_two() {
-        radix_two(&mut data, &roots(n, w));
-    } else {
-        bluestein(&mut data, w)?;
-    }
-    if inverse {
-        finish_inverse(&mut data, w);
-    }
-    for z in &mut data {
-        *z = rounded(z, precision);
-    }
-    Ok(data)
+    Ok(FftPlan::new(input.len(), precision)?.transform(input, inverse))
 }
 
 /// Computes `X[k] = Σ x[j] exp(-2πi jk/n)` at any input length.
@@ -269,7 +426,9 @@ pub fn convolve(
     };
     let mut x = pad(a);
     let mut y = pad(b);
-    cyclic_product(&mut x, &mut y, w);
+    let roots = roots(m, w);
+    radix_two(&mut y, &roots);
+    spectral_product(&mut x, &y, &roots, w);
     x.truncate(n);
     for z in &mut x {
         *z = rounded(z, precision);

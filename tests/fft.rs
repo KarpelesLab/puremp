@@ -125,3 +125,53 @@ fn extreme_precision_and_exponents_are_rejected() {
         assert_eq!(convolve_real(&[num(1)], &[x], P), Err(Error::Overflow));
     }
 }
+
+#[test]
+fn reuse_plans_and_scratch_without_carrying_samples() {
+    use puremp::{FftPlan, FftWorkspace};
+    let mut work = FftWorkspace::new();
+    for n in [0, 1, 2, 8, 73, 17, 4, 3, 71] {
+        let plan = FftPlan::new(n, P).unwrap();
+        assert_eq!(plan.len(), n);
+        assert_eq!(plan.precision(), P);
+        assert_eq!(plan.is_empty(), n == 0);
+        assert_eq!(plan.workspace_len() == 0, n == 0 || n.is_power_of_two());
+        for scale in [1, -1, 0] {
+            let mut data = signal(n);
+            for z in &mut data {
+                z.re = z.re.mul(&num(scale), REF, Nearest);
+                z.im = z.im.mul(&num(scale), REF, Nearest);
+            }
+            let original = data.clone();
+            let expected = plan.fft(&data).unwrap();
+            let before = work.capacity();
+            plan.fft_in_place(&mut data, &mut work).unwrap();
+            assert_eq!(data, expected);
+            assert!(work.capacity() >= plan.workspace_len());
+            if before >= plan.workspace_len() {
+                assert_eq!(work.capacity(), before);
+            }
+            plan.ifft_in_place(&mut data, &mut work).unwrap();
+            assert_eq!(data, plan.ifft(&expected).unwrap());
+            for (x, y) in data.iter().zip(original) {
+                close(x, &y);
+            }
+        }
+    }
+}
+
+#[test]
+fn plan_checks_before_mutation() {
+    use puremp::FftPlan;
+    assert!(matches!(FftPlan::new(usize::MAX, P), Err(Error::Overflow)));
+    let plan = FftPlan::new(3, P).unwrap();
+    let mut work = plan.workspace();
+    let mut data = signal(2);
+    let original = data.clone();
+    assert_eq!(plan.fft_in_place(&mut data, &mut work), Err(Error::Domain));
+    assert_eq!(data, original);
+    data.push(C::new(num(0), Float::infinity(P)));
+    let original = data.clone();
+    assert_eq!(plan.ifft_in_place(&mut data, &mut work), Err(Error::Domain));
+    assert_eq!(data, original);
+}

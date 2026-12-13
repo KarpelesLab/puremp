@@ -174,7 +174,7 @@ pub use simplex::{LinearProgram, LpResult, Relation, simplex};
 #[cfg(feature = "fft")]
 pub mod fft;
 #[cfg(feature = "fft")]
-pub use fft::{convolve, convolve_real, fft, ifft};
+pub use fft::{FftPlan, FftWorkspace, convolve, convolve_real, fft, ifft};
 
 #[cfg(feature = "units")]
 pub mod units;

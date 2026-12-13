@@ -1662,7 +1662,11 @@ fn sub_product(dest: &mut Int, x: &Int, src: &Int) {
     if src.is_zero() {
         return;
     }
-    if x.is_one() {
+    // Keep small entries on the fused multiply-subtract path. A
+    // unit times a large source would allocate a temporary magnitude.
+    if src.limbs().len() == 1 {
+        dest.submul(x, src);
+    } else if x.is_one() {
         *dest -= src;
     } else if x.is_minus_one() {
         *dest += src;

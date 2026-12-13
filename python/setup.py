@@ -26,7 +26,7 @@ class NativeBuild(build_py):
         subprocess.run(
             [
                 "cargo", "rustc", "--lib", "--release", "--no-default-features",
-                "--features", "ffi", "--crate-type", "cdylib", "--target-dir", str(target),
+                "--features", "ffi,parallel", "--crate-type", "cdylib", "--target-dir", str(target),
             ],
             cwd=ROOT,
             check=True,

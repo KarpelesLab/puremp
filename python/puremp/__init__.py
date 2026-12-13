@@ -15,7 +15,7 @@ import sys as _sys
 
 __all__ = [
     "Int", "Rational", "Float", "Decimal", "Complex", "Interval", "Matrix", "FloatMatrix",
-    "RoundingMode", "Rounding", "RefinedSolution", "__version__",
+    "RoundingMode", "Rounding", "RefinedSolution", "parallel_threads", "__version__",
 ]
 
 
@@ -172,6 +172,20 @@ _d.bind("pow", _D, _D, _U32)
 
 
 _Size = _ct.c_size_t
+_threads = (_bind("parallel_threads", _Size)
+            if hasattr(_lib, "puremp_parallel_threads") else None)
+
+
+def parallel_threads():
+    """Return the native thread budget including the calling thread."""
+    return _threads() if _threads else 1
+
+
+def _thread_args(name, threads):
+    limit = _integer(threads, 8 * _ct.sizeof(_Size))
+    return (name, ()) if limit == 1 else (name + "_parallel", (limit,))
+
+
 _U32_ORDERS = ("rootn", "legendre", "laguerre", "hermite", "chebyshev_t", "chebyshev_u",
                "spherical_bessel_j", "spherical_bessel_y", "spherical_bessel_i", "spherical_bessel_k")
 for _name in _U32_ORDERS:
@@ -188,6 +202,9 @@ if hasattr(_lib, "puremp_float_hypergeometric_pfq"):
 for _name, _arity in (("sum", 1), ("dot", 2), ("norm", 1), ("logsumexp", 1), ("weighted_sum", 2)):
     if hasattr(_lib, "puremp_float_" + _name):
         _f.bind(_name, _F, *([_ct.POINTER(_F)] * _arity), _Size, _U64, _CInt)
+    if hasattr(_lib, "puremp_float_" + _name + "_parallel"):
+        _f.bind(_name + "_parallel", _F, *([_ct.POINTER(_F)] * _arity),
+                _Size, _U64, _CInt, _Size)
 
 _c, _v, _m = (_API(name, aggregate=True) for name in ("complex", "interval", "matrix"))
 _C, _V, _M = _c.ptr, _v.ptr, _m.ptr
@@ -235,6 +252,8 @@ if hasattr(_fm, "free"):
     for _name in ("add", "sub", "mul"):
         if hasattr(_lib, "puremp_fmatrix_" + _name):
             _fm.bind(_name, _FM, _FM, _FM, _U64, _CInt)
+    if hasattr(_lib, "puremp_fmatrix_mul_parallel"):
+        _fm.bind("mul_parallel", _FM, _FM, _FM, _U64, _CInt, _Size)
     _fm.bind("transpose", _FM, _FM)
     if hasattr(_lib, "puremp_fmatrix_exp"):
         _fm.bind("exp", _FM, _FM, _U64)
@@ -800,7 +819,8 @@ class Float(_Number):
         return self._ordered("rootn", n, precision, rounding)
 
     @classmethod
-    def _reduce(cls, name, vectors, precision, rounding):
+    def _reduce(cls, name, vectors, precision, rounding, threads):
+        name, args = _thread_args(name, threads)
         operation = getattr(_f, name, None)
         if operation is None:
             raise NotImplementedError(f"Rebuild the puremp library to enable Float.{name}()")
@@ -814,17 +834,17 @@ class Float(_Number):
         bits = (_precision(precision) if precision is not None else
                 max((x.precision for v in values for x in v), default=53))
         arrays = [(_F * n)(*(x._as_parameter_ for x in v)) for v in values]
-        return cls._own(operation(*arrays, n, bits, _mode(rounding, RoundingMode)), ValueError)
+        return cls._own(operation(*arrays, n, bits, _mode(rounding, RoundingMode), *args), ValueError)
 
     @classmethod
-    def sum(cls, values, precision=None, rounding=RoundingMode.NEAREST):
+    def sum(cls, values, precision=None, rounding=RoundingMode.NEAREST, *, threads=1):
         """Sum finite inputs exactly with one final rounding. Empty inputs give +0."""
-        return cls._reduce("sum", (values,), precision, rounding)
+        return cls._reduce("sum", (values,), precision, rounding, threads)
 
     @classmethod
-    def dot(cls, xs, ys, precision=None, rounding=RoundingMode.NEAREST):
+    def dot(cls, xs, ys, precision=None, rounding=RoundingMode.NEAREST, *, threads=1):
         """Dot product of equal length iterables with one final rounding."""
-        return cls._reduce("dot", (xs, ys), precision, rounding)
+        return cls._reduce("dot", (xs, ys), precision, rounding, threads)
 
     def log1mexp(self, precision=None, rounding=RoundingMode.NEAREST):
         return self._math("log1mexp", (), precision, rounding)
@@ -914,19 +934,19 @@ class Float(_Number):
 
 
     @classmethod
-    def weighted_sum(cls, values, weights, precision=None, rounding=RoundingMode.NEAREST):
+    def weighted_sum(cls, values, weights, precision=None, rounding=RoundingMode.NEAREST, *, threads=1):
         """Sum of products with a single rounding."""
-        return cls._reduce("weighted_sum", (values, weights), precision, rounding)
+        return cls._reduce("weighted_sum", (values, weights), precision, rounding, threads)
 
     @classmethod
-    def norm(cls, values, precision=None, rounding=RoundingMode.NEAREST):
+    def norm(cls, values, precision=None, rounding=RoundingMode.NEAREST, *, threads=1):
         """Euclidean norm with a single rounding."""
-        return cls._reduce("norm", (values,), precision, rounding)
+        return cls._reduce("norm", (values,), precision, rounding, threads)
 
     @classmethod
-    def logsumexp(cls, values, precision=None, rounding=RoundingMode.NEAREST):
+    def logsumexp(cls, values, precision=None, rounding=RoundingMode.NEAREST, *, threads=1):
         """Natural logarithm of a nonempty sum of exponentials."""
-        return cls._reduce("logsumexp", (values,), precision, rounding)
+        return cls._reduce("logsumexp", (values,), precision, rounding, threads)
 
     def frexp(self):
         """Return a normalized fraction and a Python integer exponent."""
@@ -1730,7 +1750,8 @@ class FloatMatrix(_MatrixBase):
     def _bits(self, precision):
         return (self.precision or 53) if precision is None else _precision(precision)
 
-    def _binary(self, name, other, precision, rounding):
+    def _binary(self, name, other, precision, rounding, threads=1):
+        name, args = _thread_args(name, threads)
         if not isinstance(other, FloatMatrix):
             raise TypeError("expected a FloatMatrix")
         if not hasattr(_fm, name):
@@ -1738,7 +1759,7 @@ class FloatMatrix(_MatrixBase):
         bits = ((max(self.precision, other.precision) or 53) if precision is None
                 else _precision(precision))
         operation = getattr(_fm, name)
-        return self._own(operation(self, other, bits, _mode(rounding, RoundingMode)), ValueError)
+        return self._own(operation(self, other, bits, _mode(rounding, RoundingMode), *args), ValueError)
 
     def add(self, other, precision=None, rounding=RoundingMode.NEAREST):
         """Add matrices with one rounding per entry."""
@@ -1748,9 +1769,9 @@ class FloatMatrix(_MatrixBase):
         """Subtract matrices with one rounding per entry."""
         return self._binary("sub", other, precision, rounding)
 
-    def matmul(self, other, precision=None, rounding=RoundingMode.NEAREST):
+    def matmul(self, other, precision=None, rounding=RoundingMode.NEAREST, *, threads=1):
         """Multiply matrices with one rounding per exact dot product."""
-        return self._binary("mul", other, precision, rounding)
+        return self._binary("mul", other, precision, rounding, threads)
 
     def __add__(self, other):
         return self.add(other) if isinstance(other, FloatMatrix) else NotImplemented

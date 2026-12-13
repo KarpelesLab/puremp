@@ -30,7 +30,7 @@ To test a separate development build without installing the package, run
 these commands from the repository root on Linux.
 
 ```sh
-cargo rustc --lib --release --features ffi --crate-type cdylib
+cargo rustc --lib --release --features ffi,parallel --crate-type cdylib
 export PUREMP_LIBRARY="$PWD/target/release/libpuremp.so"
 PYTHONPATH=python python3 -m unittest discover -s python/tests
 PYTHONPATH=python python3 -m doctest python/README.md
@@ -39,6 +39,27 @@ PYTHONPATH=python python3 -m doctest python/README.md
 On macOS, use `libpuremp.dylib`. On Windows, set `$env:PUREMP_LIBRARY` in
 PowerShell to the full path of `puremp.dll`. Adjust the path if Cargo uses a
 custom target directory.
+
+## Native worker limits
+
+Wheels enable the Rust `parallel` feature. The keyword-only `threads` setting
+applies to `Float.sum`, `dot`, `weighted_sum`, `norm`, `logsumexp`,
+`FloatMatrix.matmul` and `stats.bootstrap_mean_interval`. The default of
+one uses the serial path. Zero chooses automatically. Larger limits include
+the calling thread and require a threaded library. Small inputs can still
+run serially. Python converts iterables before the native workers start.
+
+```python
+>>> from puremp import Float, FloatMatrix, parallel_threads
+>>> parallel_threads() >= 1
+True
+>>> Float.dot([1, 2], [3, 4], precision=53, threads=0) == 11
+True
+>>> a = FloatMatrix([[1, 2], [3, 4]])
+>>> a.matmul(a, threads=0)[1, 1] == 22
+True
+
+```
 
 ## Integers and exact fractions
 

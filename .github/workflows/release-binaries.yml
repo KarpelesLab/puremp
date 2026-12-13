@@ -83,8 +83,8 @@ jobs:
           CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: ${{ matrix.linker }}
         run: |
           cargo build --release --bin puremp --target ${{ matrix.target }}
-          cargo rustc --lib --release --features ffi --crate-type staticlib --target ${{ matrix.target }}
-          cargo rustc --lib --release --features ffi --crate-type cdylib --target ${{ matrix.target }}
+          cargo rustc --lib --release --features ffi,parallel --crate-type staticlib --target ${{ matrix.target }}
+          cargo rustc --lib --release --features ffi,parallel --crate-type cdylib --target ${{ matrix.target }}
 
       - name: Stage archive contents
         shell: bash
@@ -147,8 +147,8 @@ jobs:
         run: |
           for t in x86_64-apple-darwin aarch64-apple-darwin; do
             cargo build --release --bin puremp --target "$t"
-            cargo rustc --lib --release --features ffi --crate-type staticlib --target "$t"
-            cargo rustc --lib --release --features ffi --crate-type cdylib --target "$t"
+            cargo rustc --lib --release --features ffi,parallel --crate-type staticlib --target "$t"
+            cargo rustc --lib --release --features ffi,parallel --crate-type cdylib --target "$t"
           done
 
       - name: Lipo into universal artifacts

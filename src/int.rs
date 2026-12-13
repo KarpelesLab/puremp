@@ -591,29 +591,35 @@ impl Int {
     /// rounded toward zero and the remainder taking the sign of `self`, or
     /// `None` if `d` is zero.
     pub fn div_rem(&self, d: &Int) -> Option<(Int, Int)> {
-        let (sa, sb) = (self.sign(), d.sign());
-        let (q, r) = match (&self.0, &d.0) {
-            (_, Repr::Small { mag: 0, .. }) => return None,
-            (Repr::Small { mag: a, .. }, Repr::Small { mag: b, .. }) => {
-                (Nat::from_u64(a / b), Nat::from_u64(a % b))
+        // Keep single-word quotients and remainders inline. Constructing
+        // temporary Naturals here would allocate just to demote them again.
+        match (&self.0, &d.0) {
+            (_, Repr::Small { mag: 0, .. }) => None,
+            (Repr::Small { mag: a, neg: na }, Repr::Small { mag: b, neg: nb }) => {
+                Some((Self::small(na ^ nb, a / b), Self::small(*na, a % b)))
             }
             // |self| < 2^64 ≤ |d|.
-            (Repr::Small { mag: a, .. }, Repr::Large { .. }) => (Nat::zero(), Nat::from_u64(*a)),
-            (Repr::Large { mag: a, .. }, Repr::Small { mag: b, .. }) => {
+            (Repr::Small { .. }, Repr::Large { .. }) => Some((Self::ZERO, self.clone())),
+            (Repr::Large { mag: a, sign }, Repr::Small { mag: b, neg }) => {
                 let (q, r) = a.divmod_small(*b);
-                (q, Nat::from_u64(r))
+                Some((
+                    Self::from_sign_magnitude(if *neg { -*sign } else { *sign }, q),
+                    Self::small(*sign == Sign::Negative, r),
+                ))
             }
-            (Repr::Large { mag: a, .. }, Repr::Large { mag: b, .. }) => a.div_rem(b)?,
-        };
-        let q_sign = match (sa, sb) {
-            (Sign::Zero, _) => Sign::Zero,
-            (x, y) if x == y => Sign::Positive,
-            _ => Sign::Negative,
-        };
-        Some((
-            Int::from_sign_magnitude(q_sign, q),
-            Int::from_sign_magnitude(sa, r),
-        ))
+            (Repr::Large { mag: a, sign: sa }, Repr::Large { mag: b, sign: sb }) => {
+                let (q, r) = a.div_rem(b)?;
+                let sign = if sa == sb {
+                    Sign::Positive
+                } else {
+                    Sign::Negative
+                };
+                Some((
+                    Self::from_sign_magnitude(sign, q),
+                    Self::from_sign_magnitude(*sa, r),
+                ))
+            }
+        }
     }
 
     /// Truncated `(quotient, remainder)`; panics if `d` is zero.
@@ -625,6 +631,16 @@ impl Int {
     /// Truncated quotient (rounds toward zero); panics if `d` is zero.
     #[inline]
     pub fn div_trunc(&self, d: &Int) -> Int {
+        if let (Repr::Large { mag: a, sign: sa }, Repr::Large { mag: b, sign: sb }) =
+            (&self.0, &d.0)
+        {
+            let sign = if sa == sb {
+                Sign::Positive
+            } else {
+                Sign::Negative
+            };
+            return Self::from_sign_magnitude(sign, a.quotient_large(b));
+        }
         self.div_rem_trunc(d).0
     }
 

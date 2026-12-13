@@ -3566,15 +3566,24 @@ impl ArithmeticScratch {
     fn knuth_into(&mut self, q: &mut Nat, r: &mut Nat, a: &Nat, b: &Nat) {
         let n = b.limbs.len();
         let shift = b.limbs[n - 1].leading_zeros();
-        // Normalize into the workspace and the eventual remainder. With
-        // shift zero the shifter leaves the extra high word untouched.
-        self.limbs.resize(n, 0);
-        shl_limbs_into(&b.limbs, shift, &mut self.limbs);
-        r.limbs.resize(a.limbs.len() + 1, 0);
-        r.limbs[a.limbs.len()] = 0;
-        shl_limbs_into(&a.limbs, shift, &mut r.limbs);
-        q.limbs.resize(a.limbs.len() + 1 - n, 0);
-        div_schoolbook_normalized(&mut r.limbs, &self.limbs, &mut q.limbs);
+        let m = a.limbs.len() - n;
+        q.limbs.resize(m + 1, 0);
+        r.limbs.resize(a.limbs.len() + usize::from(shift != 0), 0);
+        if shift == 0 {
+            knuth_aligned(&a.limbs, &b.limbs, &mut q.limbs, &mut r.limbs);
+        } else {
+            // Small shifted divisors fit in a fixed-size stack buffer.
+            let mut local = [0; 16];
+            let d = if n <= local.len() {
+                &mut local[..n]
+            } else {
+                self.limbs.resize(n, 0);
+                &mut self.limbs[..]
+            };
+            shl_limbs_into(&b.limbs, shift, d);
+            shl_limbs_into(&a.limbs, shift, &mut r.limbs);
+            div_schoolbook_normalized(&mut r.limbs, d, &mut q.limbs);
+        }
         q.normalize();
         r.limbs.truncate(n);
         shr_limbs_in_place(&mut r.limbs, shift);
@@ -4967,6 +4976,41 @@ impl Nat {
         self.div_rem_tuned(rhs, BZ_THRESHOLD)
     }
 
+    /// Quotient only, for a divisor with at least two limbs. Ordinary
+    /// sizes need just the output allocation. Larger operands retain
+    /// division dispatch to Burnikel-Ziegler and Newton.
+    pub(crate) fn quotient_large(&self, rhs: &Nat) -> Nat {
+        let (a, b) = (&self.limbs, &rhs.limbs);
+        let n = b.len();
+        debug_assert!(n >= 2);
+        if self < rhs {
+            return Nat::zero();
+        }
+        let shift = b[n - 1].leading_zeros();
+        const STACK_LIMBS: usize = 128;
+        // Only a shifted divisor needs scratch of its own and one extra
+        // high limb for the dividend. These sizes are below the crossover
+        // for divide-and-conquer division.
+        let need = a.len() + if shift == 0 { 0 } else { n + 1 };
+        if need > STACK_LIMBS {
+            return self.div_rem(rhs).expect("nonzero divisor").0;
+        }
+        let mut q = Nat {
+            limbs: alloc::vec![0; a.len() + 1 - n],
+        };
+        let mut local = [0; STACK_LIMBS];
+        if shift == 0 {
+            knuth_aligned(a, b, &mut q.limbs, &mut local[..a.len()]);
+        } else {
+            let (d, u) = local[..need].split_at_mut(n);
+            shl_limbs_into(b, shift, d);
+            shl_limbs_into(a, shift, u);
+            div_schoolbook_normalized(u, d, &mut q.limbs);
+        }
+        q.normalize();
+        q
+    }
+
     pub(crate) fn div_rem_tuned(&self, rhs: &Nat, bz: usize) -> Option<(Nat, Nat)> {
         if rhs.is_zero() {
             return None;
@@ -5302,6 +5346,24 @@ fn shr_limbs_in_place(x: &mut [Limb], shift: u32) {
     }
     let last = x.len() - 1;
     x[last] >>= shift;
+}
+
+/// Borrow an already normalized divisor. Compare the leading n limbs
+/// once to obtain the top quotient digit (0 or 1), leaving the high
+/// remainder strictly below b, as required by the division kernel.
+fn knuth_aligned(a: &[Limb], b: &[Limb], q: &mut [Limb], u: &mut [Limb]) {
+    u.copy_from_slice(a);
+    let m = a.len() - b.len();
+    let top = &mut u[m..];
+    let ge = cmp_limbs(top, b) != Ordering::Less;
+    if ge {
+        let borrow = sub_n(top, b);
+        debug_assert!(!borrow);
+    }
+    q[m] = Limb::from(ge);
+    if m != 0 {
+        div_schoolbook_normalized(u, b, &mut q[..m]);
+    }
 }
 
 /// Schoolbook division core (Knuth Algorithm D with the 3-by-2 quotient

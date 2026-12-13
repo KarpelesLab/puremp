@@ -45,6 +45,9 @@ jobs:
           - fft_convolution
           - series_identities
           - wire_roundtrip
+          - float_expression
+          - special_functions
+          - numerical_solvers
     steps:
       - uses: actions/checkout@v6
 

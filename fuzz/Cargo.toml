@@ -13,7 +13,7 @@ libfuzzer-sys = "0.4"
 [dependencies.puremp]
 path = ".."
 default-features = false
-features = ["decimal", "dyadic", "fft", "interval", "series", "sparse", "wire"]
+features = ["decimal", "dyadic", "fft", "interval", "linalg", "numerics", "series", "sparse", "wire"]
 
 [[bin]]
 name = "nat_roundtrip"
@@ -88,6 +88,27 @@ bench = false
 [[bin]]
 name = "wire_roundtrip"
 path = "fuzz_targets/wire_roundtrip.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "float_expression"
+path = "fuzz_targets/float_expression.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "special_functions"
+path = "fuzz_targets/special_functions.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "numerical_solvers"
+path = "fuzz_targets/numerical_solvers.rs"
 test = false
 doc = false
 bench = false

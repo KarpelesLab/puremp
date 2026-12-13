@@ -4,8 +4,8 @@ import math
 import pickle
 import unittest
 
-from puremp import Float
-from puremp.stats import ChiSquared, FisherF, Normal, StudentT
+from puremp import Float, RoundingMode
+from puremp.stats import ChiSquared, Exponential, FisherF, Normal, StudentT, Uniform
 
 
 class DistributionTests(unittest.TestCase):
@@ -69,3 +69,30 @@ class DistributionTests(unittest.TestCase):
                 method(x)
         with self.assertRaises(ValueError):
             dist.pdf(0, 0)
+
+    def test_uniform_and_exponential(self):
+        for dist in (Uniform(-2, 5), Exponential(Float(3, 90))):
+            q = Float(0.125, 80)
+            self.assertEqual(dist.cdf(dist.quantile(q, 100), 80), q)
+            self.assertEqual(dist.sf(dist.isf(q, 100), 80), q)
+            self.assertEqual(pickle.loads(pickle.dumps(dist)).pdf(2), dist.pdf(2))
+        self.assertEqual(Uniform().isf(0.25), 0.75)
+        self.assertEqual(Exponential().pdf(0), 1)
+        for make in (lambda: Uniform(1, 1), lambda: Exponential(0)):
+            with self.assertRaises(ValueError):
+                make()
+
+    def test_directed_results(self):
+        up = RoundingMode.TOWARD_POSITIVE
+        down = RoundingMode.TOWARD_NEGATIVE
+        self.assertEqual(Exponential().cdf(1, 3, up), 0.75)
+        self.assertEqual(Exponential().cdf(1, 3, down), 0.625)
+        self.assertEqual(StudentT(1).sf(1, rounding=up), 0.25)
+        self.assertEqual(Uniform(-1, 1).pdf(1, rounding=down), 0.5)
+        self.assertEqual(Normal().quantile(0.5, rounding=down), 0)
+        self.assertEqual(FisherF(2, 2).isf(0.25, rounding=up), 3)
+        self.assertEqual(ChiSquared(2).isf(0.5, 96, up), Float.ln2(96, up) * 2)
+        with self.assertRaises(TypeError):
+            Exponential().cdf(1, rounding=3)
+        with self.assertRaises(ValueError):
+            Uniform().isf(-1, rounding=up)

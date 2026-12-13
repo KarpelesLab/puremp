@@ -387,6 +387,19 @@ PurempFloat *puremp_distribution_sf(const PurempDistribution *d, const PurempFlo
 PurempFloat *puremp_distribution_quantile(const PurempDistribution *d, const PurempFloat *q, uint64_t precision);
 PurempFloat *puremp_distribution_isf(const PurempDistribution *d, const PurempFloat *q, uint64_t precision);
 
+/* Uniform endpoints must satisfy lower < upper. The exponential rate
+ * must be positive. The same distribution evaluation methods apply. */
+PurempDistribution *puremp_distribution_uniform(const PurempFloat *lower, const PurempFloat *upper);
+PurempDistribution *puremp_distribution_exponential(const PurempFloat *rate);
+
+/* Correctly rounded variants. Return NULL for an invalid rounding mode or
+ * argument, or if the requested rounding cannot be certified. */
+PurempFloat *puremp_distribution_pdf_rounded(const PurempDistribution *d, const PurempFloat *x, uint64_t precision, int rounding);
+PurempFloat *puremp_distribution_cdf_rounded(const PurempDistribution *d, const PurempFloat *x, uint64_t precision, int rounding);
+PurempFloat *puremp_distribution_sf_rounded(const PurempDistribution *d, const PurempFloat *x, uint64_t precision, int rounding);
+PurempFloat *puremp_distribution_quantile_rounded(const PurempDistribution *d, const PurempFloat *q, uint64_t precision, int rounding);
+PurempFloat *puremp_distribution_isf_rounded(const PurempDistribution *d, const PurempFloat *q, uint64_t precision, int rounding);
+
 #ifdef __cplusplus
 } /* extern "C" */
 #endif

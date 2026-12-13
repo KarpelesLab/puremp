@@ -1468,6 +1468,9 @@ fn product_range(lo: u64, hi: u64) -> Int {
     }
 }
 
+#[cfg(feature = "parallel")]
+mod products;
+
 /// `top·(top-1)·…·(top-count+1)` for `count ≥ 1`, as a balanced product tree.
 fn falling_product(top: &Int, count: u64) -> Int {
     if count == 1 {

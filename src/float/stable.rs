@@ -1,0 +1,218 @@
+//! Elementary combinations evaluated without forming an overflowing or
+//! nearly cancelling intermediate at the requested precision.
+use super::{Float, RoundingMode, iflt};
+use crate::{
+    Error, Int, Result,
+    special::bounds::{Bounds as B, certify},
+};
+use RoundingMode::{TowardNegative as Down, TowardPositive as Up};
+use alloc::vec::Vec;
+
+fn work(p: u64) -> Result<u64> {
+    if p > (1 << 24) - 64 {
+        Err(Error::ResourceLimit)
+    } else {
+        Ok(p.max(1) + 64)
+    }
+}
+
+impl Float {
+    /// Correctly rounded ln(1 − exp(x)) for finite x < 0. Uses expm1
+    /// near zero and log1p in the negative tail.
+    pub fn checked_log1mexp(&self, p: u64, m: RoundingMode) -> Result<Self> {
+        if !self.is_finite() || self.is_zero() || !self.is_sign_negative() {
+            return Err(Error::Domain);
+        }
+        let p = p.max(1);
+        certify(work(p)?, p, m, |w| {
+            let range = if self < &iflt(-1, 1) {
+                B {
+                    lo: self.checked_exp(w, Up)?.neg().checked_log1p(w, Down)?,
+                    hi: self.checked_exp(w, Down)?.neg().checked_log1p(w, Up)?,
+                }
+            } else {
+                B {
+                    lo: self.checked_expm1(w, Up)?.neg().checked_ln(w, Down)?,
+                    hi: self.checked_expm1(w, Down)?.neg().checked_ln(w, Up)?,
+                }
+            };
+            Ok(Some(range))
+        })
+    }
+
+    /// ln(1 − exp(x)). Returns −∞ at zero and NaN for positive inputs.
+    pub fn log1mexp(&self, p: u64, m: RoundingMode) -> Self {
+        if self.is_zero() {
+            return Self::inf_signed(true, p);
+        }
+        if self.is_nan() || !self.is_sign_negative() {
+            return Self::nan(p);
+        }
+        if self.is_infinite() {
+            return Self::zero_signed(true, p);
+        }
+        self.checked_log1mexp(p, m)
+            .expect("log1mexp evaluation failed")
+    }
+
+    /// Correctly rounded ln(exp(x) + exp(y)) for finite operands.
+    pub fn checked_logaddexp(&self, y: &Self, p: u64, m: RoundingMode) -> Result<Self> {
+        log_sum(&[self, y], p.max(1), m)
+    }
+
+    /// ln(exp(x) + exp(y)), with a shared scale for the exponentials.
+    pub fn logaddexp(&self, y: &Self, p: u64, m: RoundingMode) -> Self {
+        if self.is_nan() || y.is_nan() {
+            return Self::nan(p);
+        }
+        if self.is_infinite() && self.is_sign_negative() {
+            return y.round(p, m);
+        }
+        if y.is_infinite() && y.is_sign_negative() {
+            return self.round(p, m);
+        }
+        if self.is_infinite() || y.is_infinite() {
+            return Self::inf_signed(false, p);
+        }
+        self.checked_logaddexp(y, p, m)
+            .expect("logaddexp evaluation failed")
+    }
+
+    /// Correctly rounded natural logarithm of a sum of exponentials.
+    /// The slice must be nonempty and finite. One maximum term is kept
+    /// separate so the other terms are summed before calling log1p.
+    pub fn checked_logsumexp(xs: &[Self], p: u64, m: RoundingMode) -> Result<Self> {
+        log_sum(&xs.iter().collect::<Vec<_>>(), p.max(1), m)
+    }
+
+    /// Natural logarithm of a sum of exponentials. An empty sum gives −∞.
+    pub fn logsumexp(xs: &[Self], p: u64, m: RoundingMode) -> Self {
+        if xs.iter().any(Self::is_nan) {
+            return Self::nan(p);
+        }
+        if xs.iter().any(|x| x.is_infinite() && !x.is_sign_negative()) {
+            return Self::inf_signed(false, p);
+        }
+        let finite: Vec<_> = xs.iter().filter(|x| x.is_finite()).collect();
+        if finite.is_empty() {
+            return Self::inf_signed(true, p);
+        }
+        log_sum(&finite, p.max(1), m).expect("logsumexp evaluation failed")
+    }
+
+    /// Correctly rounded scaled complementary error function exp(x²) erfc(x).
+    /// A positive tail uses the alternating expansion with first-omitted-term
+    /// bounds. Returns an error for nonfinite x, exponent overflow or if the
+    /// requested rounding is unresolved within the working precision limit.
+    pub fn checked_erfcx(&self, p: u64, m: RoundingMode) -> Result<Self> {
+        if !self.is_finite() {
+            return Err(Error::Domain);
+        }
+        let p = p.max(1);
+        if self.is_zero() {
+            return Ok(iflt(1, p));
+        }
+        certify(work(p)?, p, m, |w| {
+            let top = i128::from(self.exponent().unwrap()) + i128::from(self.precision()) - 1;
+            if !self.is_sign_negative() && top >= 0 && (top >= 32 || (1u64 << (2 * top)) >= 4 * w) {
+                return Ok(Some(erfcx_tail(self, top, w)?));
+            }
+            let square = B::at(|d| self.checked_mul(self, w, d))?;
+            let factor = B::at(|d| self.checked_erfc(w, d))?;
+            Ok(Some(factor.mul(&square.exp()?)?))
+        })
+    }
+
+    /// Scaled complementary error function, tending to zero as x → +∞.
+    pub fn erfcx(&self, p: u64, m: RoundingMode) -> Self {
+        if self.is_nan() {
+            return Self::nan(p);
+        }
+        if self.is_infinite() {
+            return if self.is_sign_negative() {
+                Self::inf_signed(false, p)
+            } else {
+                Self::zero(p)
+            };
+        }
+        self.checked_erfcx(p, m).expect("erfcx evaluation failed")
+    }
+}
+
+fn log_sum(xs: &[&Float], p: u64, m: RoundingMode) -> Result<Float> {
+    if xs.is_empty() || xs.iter().any(|x| !x.is_finite()) {
+        return Err(Error::Domain);
+    }
+    if xs.len() == 1 {
+        return xs[0].checked_round(p, m);
+    }
+    let mut index = 0;
+    for i in 1..xs.len() {
+        if xs[i] > xs[index] {
+            index = i;
+        }
+    }
+    let pivot = xs[index];
+    // If every positive correction together is strictly smaller than
+    // the distance between grid points, only an exact tie can change.
+    if !pivot.is_zero() {
+        let top = i128::from(pivot.exponent().unwrap()) + i128::from(pivot.precision());
+        // The correction is at most ln(xs.len()) < 64. This also
+        // covers coincident maxima with very large exponents.
+        if top > i128::from(p.max(pivot.precision())) + 10 {
+            return pivot.round_perturbed(false, p, m).map(|r| r.0);
+        }
+        let cutoff = (i128::from(p.max(pivot.precision())) - top).max(0) + 70;
+        let cutoff = Float::from_int(&Int::from(cutoff), 128, Up);
+        if xs.iter().enumerate().all(|(i, x)| {
+            i == index
+                || pivot
+                    .checked_sub(x, 128, Down)
+                    .is_ok_and(|gap| gap >= cutoff)
+        }) {
+            return pivot.round_perturbed(false, p, m).map(|r| r.0);
+        }
+    }
+    certify(work(p)?, p, m, |w| {
+        let mut terms = Vec::with_capacity(xs.len() - 1);
+        let range = B::at(|d| {
+            terms.clear();
+            for (i, x) in xs.iter().enumerate() {
+                if i != index {
+                    terms.push(x.checked_sub(pivot, w, d)?.checked_exp(w, d)?);
+                }
+            }
+            let correction = Float::checked_sum(&terms, w, d)?.checked_log1p(w, d)?;
+            pivot.checked_add(&correction, w, d)
+        })?;
+        Ok(Some(range))
+    })
+}
+
+// Repeated integration by parts in the Gaussian tail gives alternating
+// terms with ratio (2k−1)/(2x²). The integral remainder has the next
+// term's sign and is bounded by its magnitude.
+fn erfcx_tail(x: &Float, top: i128, w: u64) -> Result<B> {
+    let one = B::integer(1, w);
+    let reciprocal = B::at(|d| one.lo.checked_div(x, w, d))?;
+    let factor = reciprocal.div(&B::at(|d| Float::checked_pi(w, d)?.checked_sqrt(w, d))?)?;
+    let eps = Float::from_int_exp(&Int::ONE, -(w as i64) + 4, w, Up);
+    if top >= i128::from(w) {
+        return factor.mul(&one.widen(&eps));
+    }
+    let ratio = reciprocal.mul(&reciprocal)?.div(&B::integer(2, w))?;
+    let mut sum = one.clone();
+    let mut term = one;
+    for k in 1..=w {
+        term = term.mul(&ratio)?.mul(&B::integer(2 * k - 1, w))?;
+        if term.hi <= eps {
+            return factor.mul(&sum.widen(&term.hi));
+        }
+        sum = if k % 2 == 1 {
+            sum.sub(&term)
+        } else {
+            sum.add(&term)
+        };
+    }
+    Err(Error::ResourceLimit)
+}

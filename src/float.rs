@@ -53,6 +53,7 @@ mod expression;
 mod more;
 mod reduce;
 mod scratch;
+mod stable;
 pub use scratch::FloatScratch;
 
 use core::cmp::Ordering;

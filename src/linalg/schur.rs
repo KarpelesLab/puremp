@@ -142,7 +142,12 @@ fn negligible(t: &Matrix<Float>, i: usize, eps: &Float) -> bool {
     c <= threshold && c * t.get(i - 1, i).abs() <= threshold * scale
 }
 
-fn compute(a: &Matrix<Float>, precision: u64, max_steps: usize, vectors: bool) -> Result<Schur> {
+pub(super) fn compute(
+    a: &Matrix<Float>,
+    precision: u64,
+    max_steps: usize,
+    vectors: bool,
+) -> Result<Schur> {
     if !a.is_square() {
         return Err(Error::Domain);
     }
@@ -243,12 +248,16 @@ pub fn eigenvalues(
     max_steps: usize,
 ) -> Result<Vec<crate::Complex<Float>>> {
     let f = compute(a, precision, max_steps, false)?;
-    let t = f.t;
+    extract(&f.t, precision)
+}
+
+#[cfg(feature = "complex")]
+pub(super) fn extract(t: &Matrix<Float>, precision: u64) -> Result<Vec<crate::Complex<Float>>> {
     let mut out = Vec::with_capacity(t.rows());
     let mut i = 0;
     while i < t.rows() {
         if i + 1 < t.rows() && !t.get(i + 1, i).is_zero() {
-            let [a, b, c, d] = block(&t, i, t.get(i, i).precision());
+            let [a, b, c, d] = block(t, i, t.get(i, i).precision());
             let half = Float::from_int_exp(&Int::ONE, -1, a.precision(), Nearest);
             let delta = (&a - &d) * &half;
             let re = ((a + d) * half).round(precision, Nearest);

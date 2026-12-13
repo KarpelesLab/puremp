@@ -1,4 +1,4 @@
-//! Dense real matrix factorizations at arbitrary binary precision.
+//! Dense matrix factorizations at arbitrary binary precision.
 //!
 //! * [`lu`] and [`cholesky`] factor square matrices for repeated solves.
 //! * [`solve_refined`] verifies residual and forward error bounds after refinement.
@@ -6,6 +6,8 @@
 //! * [`svd`] computes a thin singular value decomposition by one-sided Jacobi
 //!   rotations.
 //! * [`schur`] reduces a general square matrix to real Schur form.
+//! * With `complex`, `eigen` returns complex right eigenvectors of a real matrix.
+//!   `complex_qr` and `complex_cholesky` accept complex input matrices.
 //! * [`matrix_exp`], [`matrix_log`], [`matrix_sqrt`], [`matrix_pow`] and
 //!   [`matrix_powi`] compute real matrix functions.
 //! * [`solve_sylvester`] solves `AX + XB = C` using real Schur forms.
@@ -708,3 +710,13 @@ pub use functions::{
 
 mod refine;
 pub use refine::{RefinedSolution, solve_refined};
+
+#[cfg(feature = "complex")]
+mod complex;
+#[cfg(feature = "complex")]
+pub use complex::{ComplexCholesky, ComplexQr, complex_cholesky, complex_qr};
+
+#[cfg(feature = "complex")]
+mod eigen;
+#[cfg(feature = "complex")]
+pub use eigen::{Eigen, eigen};

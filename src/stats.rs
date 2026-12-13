@@ -1,0 +1,481 @@
+//! Descriptive statistics and continuous probability distributions.
+//!
+//! Each computation takes an output precision in binary bits. Inputs and
+//! parameters retain their own precision internally, with additional guard
+//! bits and nearest-even arithmetic. Means use compensated summation and
+//! moments use centered data. Results are approximations. Severe cancellation,
+//! ill-conditioned data and extreme distribution tails can cost accuracy.
+//!
+//! Empty data, unequal sample lengths, nonfinite observations or arguments,
+//! zero precision and invalid distribution parameters return [`Error::Domain`].
+//! Working precision at or above `2^30` bits returns [`Error::ResourceLimit`].
+//! [`Error::Overflow`] covers size arithmetic, input leading binary exponents
+//! of magnitude at least `2^56`, and unrepresentable tail probabilities.
+//! Checked elementary function errors propagate.
+//!
+//! ```
+//! use puremp::{Float, Int, RoundingMode::Nearest, stats::{mean, variance, Normal}};
+//! let values = [2, 4, 6, 8].map(|n| Float::from_int(&Int::from(n), 100, Nearest));
+//! assert_eq!(mean(&values, 100)?, variance(&values, 100)?); // both 5
+//! let standard = Normal::standard(100)?;
+//! assert_eq!(standard.cdf(&Float::zero(100), 100)?.to_f64(), 0.5);
+//! # Ok::<(), puremp::Error>(())
+//! ```
+
+use crate::{Error, Float, Int, Result, RoundingMode::Nearest};
+use alloc::vec::Vec;
+
+fn top(x: &Float) -> Option<i128> {
+    x.exponent()
+        .map(|e| i128::from(e) + i128::from(x.precision()) - 1)
+}
+fn working<'a>(p: u64, values: impl IntoIterator<Item = &'a Float>) -> Result<u64> {
+    if p == 0 {
+        return Err(Error::Domain);
+    }
+    let mut w = p;
+    let mut count = 0usize;
+    for x in values {
+        if !x.is_finite() {
+            return Err(Error::Domain);
+        }
+        if top(x).is_some_and(|e| e.abs() >= 1 << 56) {
+            return Err(Error::Overflow);
+        }
+        w = w.max(x.precision());
+        count += 1;
+    }
+    let w = w
+        .checked_add(32 + u64::from(usize::BITS - count.leading_zeros()))
+        .ok_or(Error::Overflow)?;
+    if w >= 1 << 30 {
+        return Err(Error::ResourceLimit);
+    }
+    Ok(w)
+}
+fn num(n: usize, p: u64) -> Float {
+    Float::from_int(&Int::from(n), p, Nearest)
+}
+fn half(p: u64) -> Float {
+    Float::from_int_exp(&Int::ONE, -1, p, Nearest)
+}
+fn probability(q: &Float, w: u64) -> Result<Float> {
+    if (q.is_sign_negative() && !q.is_zero()) || q > &num(1, w) {
+        return Err(Error::Domain);
+    }
+    Ok(q.round(w, Nearest))
+}
+
+// Neumaier summation retains a low-order correction when either the
+// accumulator or the new term is the larger one.
+fn sum(values: impl Iterator<Item = Float>, w: u64) -> Float {
+    let mut sum = Float::zero(w);
+    let mut correction = Float::zero(w);
+    for x in values {
+        let next = &sum + &x;
+        let low = if sum.abs() >= x.abs() {
+            (&sum - &next) + x
+        } else {
+            (&x - &next) + sum
+        };
+        correction = correction + low;
+        sum = next;
+    }
+    sum + correction
+}
+
+fn average(xs: &[Float], w: u64) -> Result<Float> {
+    if xs.is_empty() {
+        return Err(Error::Domain);
+    }
+    Ok(sum(xs.iter().map(|x| x.round(w, Nearest)), w) / num(xs.len(), w))
+}
+
+/// Arithmetic mean of a nonempty sample.
+pub fn mean(xs: &[Float], precision: u64) -> Result<Float> {
+    let w = working(precision, xs)?;
+    Ok(average(xs, w)?.round(precision, Nearest))
+}
+
+fn second(xs: &[Float], sample: bool, w: u64) -> Result<Float> {
+    if xs.len() <= usize::from(sample) {
+        return Err(Error::Domain);
+    }
+    let center = average(xs, w)?;
+    let s = sum(
+        xs.iter().map(|x| {
+            let d = x - &center;
+            &d * &d
+        }),
+        w,
+    );
+    Ok(s / num(xs.len() - usize::from(sample), w))
+}
+
+/// Population variance, dividing the centered sum of squares by `n`.
+pub fn variance(xs: &[Float], precision: u64) -> Result<Float> {
+    let w = working(precision, xs)?;
+    Ok(second(xs, false, w)?.round(precision, Nearest))
+}
+
+/// Sample variance with Bessel's correction. Requires at least two observations.
+pub fn sample_variance(xs: &[Float], precision: u64) -> Result<Float> {
+    let w = working(precision, xs)?;
+    Ok(second(xs, true, w)?.round(precision, Nearest))
+}
+
+/// Population standard deviation.
+pub fn std_dev(xs: &[Float], precision: u64) -> Result<Float> {
+    let w = working(precision, xs)?;
+    second(xs, false, w)?.checked_sqrt(precision, Nearest)
+}
+
+/// Square root of [`sample_variance`]. Requires at least two observations.
+pub fn sample_std_dev(xs: &[Float], precision: u64) -> Result<Float> {
+    let w = working(precision, xs)?;
+    second(xs, true, w)?.checked_sqrt(precision, Nearest)
+}
+
+fn cross(xs: &[Float], ys: &[Float], w: u64) -> Result<Float> {
+    if xs.len() != ys.len() {
+        return Err(Error::Domain);
+    }
+    let (a, b) = (average(xs, w)?, average(ys, w)?);
+    Ok(sum(xs.iter().zip(ys).map(|(x, y)| (x - &a) * (y - &b)), w))
+}
+
+/// Population covariance of equally sized paired samples, with divisor `n`.
+pub fn covariance(xs: &[Float], ys: &[Float], precision: u64) -> Result<Float> {
+    let w = working(precision, xs.iter().chain(ys))?;
+    cross(xs, ys, w)?.checked_div(&num(xs.len(), w), precision, Nearest)
+}
+
+/// Covariance with divisor `n-1`. Requires at least two pairs.
+pub fn sample_covariance(xs: &[Float], ys: &[Float], precision: u64) -> Result<Float> {
+    let w = working(precision, xs.iter().chain(ys))?;
+    if xs.len() < 2 {
+        return Err(Error::Domain);
+    }
+    cross(xs, ys, w)?.checked_div(&num(xs.len() - 1, w), precision, Nearest)
+}
+
+/// Pearson correlation. Returns [`Error::Domain`] when either sample is
+/// constant or there are fewer than two pairs.
+pub fn correlation(xs: &[Float], ys: &[Float], precision: u64) -> Result<Float> {
+    let w = working(precision, xs.iter().chain(ys))?;
+    let numerator = cross(xs, ys, w)?;
+    let den = (second(xs, false, w)? * second(ys, false, w)?).sqrt(w, Nearest) * num(xs.len(), w);
+    if den.is_zero() {
+        return Err(Error::Domain);
+    }
+    let r = numerator.checked_div(&den, precision, Nearest)?;
+    let limit = num(1, precision);
+    if r.abs() > limit {
+        Ok(if r.is_sign_negative() { -limit } else { limit })
+    } else {
+        Ok(r)
+    }
+}
+
+/// Sample quantile with linear interpolation at zero-based index
+/// `q (n − 1)` in sorted order (Hyndman–Fan type 7). Requires `0 ≤ q ≤ 1`.
+/// Leaves the input untouched and sorts an array of references.
+pub fn quantile(xs: &[Float], q: &Float, precision: u64) -> Result<Float> {
+    if xs.is_empty() {
+        return Err(Error::Domain);
+    }
+    let w = working(precision, xs.iter().chain([q]))?;
+    let index = probability(q, w)? * num(xs.len() - 1, w);
+    let i = index
+        .floor()
+        .and_then(|n| n.to_u64())
+        .ok_or(Error::Overflow)? as usize;
+    let mut ordered: Vec<_> = xs.iter().collect();
+    ordered.sort_unstable_by(|a, b| a.partial_cmp(b).unwrap());
+    let t = index - num(i, w);
+    if t.is_zero() {
+        return Ok(ordered[i].round(precision, Nearest));
+    }
+    let y = &(num(1, w) - t.clone()) * ordered[i] + &t * ordered[i + 1];
+    Ok(y.round(precision, Nearest))
+}
+
+/// Median. For even lengths this averages the two central observations.
+pub fn median(xs: &[Float], precision: u64) -> Result<Float> {
+    quantile(xs, &half(1), precision)
+}
+
+/// Normal distribution with finite mean and strictly positive standard deviation.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Normal {
+    mean: Float,
+    std_dev: Float,
+}
+
+impl Normal {
+    /// Constructs a normal distribution with the given mean and standard deviation.
+    pub fn new(mean: Float, std_dev: Float) -> Result<Self> {
+        working(1, [&mean, &std_dev])?;
+        if std_dev.is_sign_negative() || std_dev.is_zero() {
+            return Err(Error::Domain);
+        }
+        Ok(Self { mean, std_dev })
+    }
+    /// Standard normal, with mean zero and standard deviation one.
+    pub fn standard(precision: u64) -> Result<Self> {
+        working(precision, [])?;
+        Self::new(Float::zero(precision), num(1, precision))
+    }
+    /// Mean parameter.
+    pub fn mean(&self) -> &Float {
+        &self.mean
+    }
+    /// Standard deviation parameter.
+    pub fn std_dev(&self) -> &Float {
+        &self.std_dev
+    }
+    fn standardized(&self, x: &Float, p: u64) -> Result<(Float, u64)> {
+        let w = working(p, [x, &self.mean, &self.std_dev])?;
+        let diff = x.sub(&self.mean, w, Nearest);
+        Ok((&diff / &self.std_dev, w))
+    }
+    /// Probability density.
+    pub fn pdf(&self, x: &Float, precision: u64) -> Result<Float> {
+        let (z, w) = self.standardized(x, precision)?;
+        let exponent = -(&z * &z) * half(w);
+        let denominator = &(num(2, w) * Float::pi(w, Nearest)).sqrt(w, Nearest) * &self.std_dev;
+        exponent
+            .checked_exp(w, Nearest)?
+            .checked_div(&denominator, precision, Nearest)
+    }
+    fn tail(&self, x: &Float, p: u64, upper: bool) -> Result<Float> {
+        let (z, w) = self.standardized(x, p)?;
+        let a = if upper { z } else { -z } / num(2, w).sqrt(w, Nearest);
+        if top(&a).is_some_and(|e| e >= 31) {
+            return if a.is_sign_negative() {
+                Ok(num(1, p))
+            } else {
+                Err(Error::Overflow)
+            };
+        }
+        Ok((a.erfc(w, Nearest) * half(w)).round(p, Nearest))
+    }
+    /// Cumulative probability `P(X ≤ x)`, using erfc to preserve the lower tail.
+    pub fn cdf(&self, x: &Float, precision: u64) -> Result<Float> {
+        self.tail(x, precision, false)
+    }
+    /// Survival probability `P(X > x)`, evaluated directly in the upper tail.
+    pub fn sf(&self, x: &Float, precision: u64) -> Result<Float> {
+        self.tail(x, precision, true)
+    }
+    /// Inverse cumulative probability. The endpoints map to negative and
+    /// positive infinity. Bisection uses erf near the center and erfc in
+    /// the tails so small probabilities are never subtracted from one.
+    pub fn quantile(&self, q: &Float, precision: u64) -> Result<Float> {
+        let w = working(precision, [q, &self.mean, &self.std_dev])?;
+        let q = probability(q, w)?;
+        let one = num(1, w);
+        if q.is_zero() {
+            return Ok(Float::neg_infinity(precision));
+        }
+        if q == one {
+            return Ok(Float::infinity(precision));
+        }
+        if q == half(w) {
+            return Ok(self.mean.round(precision, Nearest));
+        }
+        let negative = q < half(w);
+        let tail = if negative { q } else { &one - &q } * num(2, w);
+        let center = tail > half(w);
+        let target = if center { &one - &tail } else { tail };
+        let mut lo = Float::zero(w);
+        let mut hi = if center { &target + &target } else { one };
+        while !center && hi.erfc(w, Nearest) > target {
+            lo = hi;
+            hi = &lo + &lo;
+            if top(&hi).is_some_and(|e| e >= 31) {
+                return Err(Error::Overflow);
+            }
+        }
+        let h = half(w);
+        for _ in 0..w + 2 {
+            let mid = &(&lo + &hi) * &h;
+            if mid == lo || mid == hi {
+                break;
+            }
+            let left = if center {
+                mid.erf(w, Nearest) < target
+            } else {
+                mid.erfc(w, Nearest) > target
+            };
+            if left {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        let z = (&lo + &hi) * h * num(2, w).sqrt(w, Nearest);
+        let offset = &z * &self.std_dev;
+        Ok(self
+            .mean
+            .add(&if negative { -offset } else { offset }, precision, Nearest))
+    }
+}
+
+/// Exponential distribution parameterized by a strictly positive rate.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Exponential {
+    rate: Float,
+}
+
+impl Exponential {
+    /// Creates a distribution with density `λ exp(−λ x)` on `x ≥ 0`.
+    pub fn new(rate: Float) -> Result<Self> {
+        working(1, [&rate])?;
+        if rate.is_sign_negative() || rate.is_zero() {
+            return Err(Error::Domain);
+        }
+        Ok(Self { rate })
+    }
+    /// Rate parameter `λ`.
+    pub fn rate(&self) -> &Float {
+        &self.rate
+    }
+    fn scaled(&self, x: &Float, p: u64) -> Result<(Float, u64)> {
+        let w = working(p, [x, &self.rate])?;
+        Ok((x.mul(&self.rate, w, Nearest), w))
+    }
+    /// Probability density, zero below the support.
+    pub fn pdf(&self, x: &Float, precision: u64) -> Result<Float> {
+        let (t, w) = self.scaled(x, precision)?;
+        if t.is_sign_negative() && !t.is_zero() {
+            return Ok(Float::zero(precision));
+        }
+        (-t).checked_exp(w, Nearest)?
+            .checked_mul(&self.rate, precision, Nearest)
+    }
+    /// Survival probability `P(X > x)` without subtraction from one.
+    pub fn sf(&self, x: &Float, precision: u64) -> Result<Float> {
+        let (t, _) = self.scaled(x, precision)?;
+        if t.is_sign_negative() {
+            return Ok(num(1, precision));
+        }
+        (-t).checked_exp(precision, Nearest)
+    }
+    /// Cumulative probability `P(X ≤ x)`. A Taylor recurrence avoids
+    /// cancellation for small positive `λ x`.
+    pub fn cdf(&self, x: &Float, precision: u64) -> Result<Float> {
+        let (t, w) = self.scaled(x, precision)?;
+        if t.is_zero() || t.is_sign_negative() {
+            return Ok(Float::zero(precision));
+        }
+        if t > num(w as usize, w) {
+            return Ok(num(1, precision));
+        }
+        if t > half(w) {
+            return Ok((num(1, w) - (-t).checked_exp(w, Nearest)?).round(precision, Nearest));
+        }
+        let mut term = t.clone();
+        let mut sum = t.clone();
+        let neg = -t;
+        for k in 2..=w + 2 {
+            term = (&term * &neg) / num(k as usize, w);
+            let next = &sum + &term;
+            if sum == next {
+                return Ok(sum.round(precision, Nearest));
+            }
+            sum = next;
+        }
+        Err(Error::NoConvergence)
+    }
+    /// Inverse cumulative probability `−ln(1−q)/λ`, with `q=1` mapping
+    /// to positive infinity. Preserves the small difference from one.
+    pub fn quantile(&self, q: &Float, precision: u64) -> Result<Float> {
+        let w = working(precision, [q, &self.rate])?;
+        let q = probability(q, w)?;
+        if q.is_zero() {
+            return Ok(Float::zero(precision));
+        }
+        if q == num(1, w) {
+            return Ok(Float::infinity(precision));
+        }
+        let loss = (-top(&q).unwrap()) as u64;
+        let t = if loss > w + 2 {
+            q
+        } else {
+            let complement = num(1, w).sub(&q, w + loss, Nearest);
+            -complement.checked_ln(w, Nearest)?
+        };
+        t.checked_div(&self.rate, precision, Nearest)
+    }
+}
+
+/// Continuous uniform distribution over a finite interval of positive length.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Uniform {
+    lower: Float,
+    upper: Float,
+}
+
+impl Uniform {
+    /// Constructs a uniform distribution on `[lower, upper]`.
+    pub fn new(lower: Float, upper: Float) -> Result<Self> {
+        working(1, [&lower, &upper])?;
+        if lower >= upper {
+            return Err(Error::Domain);
+        }
+        Ok(Self { lower, upper })
+    }
+    /// Lower endpoint.
+    pub fn lower(&self) -> &Float {
+        &self.lower
+    }
+    /// Upper endpoint.
+    pub fn upper(&self) -> &Float {
+        &self.upper
+    }
+    fn width(&self, x: &Float, p: u64) -> Result<(Float, u64)> {
+        let w = working(p, [x, &self.lower, &self.upper])?;
+        Ok((self.upper.sub(&self.lower, w, Nearest), w))
+    }
+    /// Density `1/(upper-lower)` on the closed interval, zero outside.
+    pub fn pdf(&self, x: &Float, precision: u64) -> Result<Float> {
+        let (width, w) = self.width(x, precision)?;
+        if x < &self.lower || x > &self.upper {
+            return Ok(Float::zero(precision));
+        }
+        num(1, w).checked_div(&width, precision, Nearest)
+    }
+    /// Cumulative probability `P(X ≤ x)`.
+    pub fn cdf(&self, x: &Float, precision: u64) -> Result<Float> {
+        let (width, w) = self.width(x, precision)?;
+        if x <= &self.lower {
+            return Ok(Float::zero(precision));
+        }
+        if x >= &self.upper {
+            return Ok(num(1, precision));
+        }
+        x.sub(&self.lower, w, Nearest)
+            .checked_div(&width, precision, Nearest)
+    }
+    /// Survival probability `P(X > x)`, avoiding cancellation near the upper endpoint.
+    pub fn sf(&self, x: &Float, precision: u64) -> Result<Float> {
+        let (width, w) = self.width(x, precision)?;
+        if x <= &self.lower {
+            return Ok(num(1, precision));
+        }
+        if x >= &self.upper {
+            return Ok(Float::zero(precision));
+        }
+        self.upper
+            .sub(x, w, Nearest)
+            .checked_div(&width, precision, Nearest)
+    }
+    /// Inverse cumulative probability by linear interpolation.
+    pub fn quantile(&self, q: &Float, precision: u64) -> Result<Float> {
+        let (_, w) = self.width(q, precision)?;
+        let q = probability(q, w)?;
+        let result = &(num(1, w) - q.clone()) * &self.lower + &q * &self.upper;
+        Ok(result.round(precision, Nearest))
+    }
+}

@@ -204,6 +204,14 @@ pub mod roots;
 #[cfg(feature = "roots")]
 pub use roots::{complex_roots, polynomial_roots};
 
+#[cfg(feature = "stats")]
+pub mod stats;
+#[cfg(feature = "stats")]
+pub use stats::{
+    Exponential, Normal, Uniform, correlation, covariance, mean, median, quantile,
+    sample_covariance, sample_std_dev, sample_variance, std_dev, variance,
+};
+
 #[cfg(feature = "integral")]
 pub mod integral;
 #[cfg(feature = "integral")]

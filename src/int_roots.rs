@@ -9,7 +9,7 @@
 use alloc::vec::Vec;
 
 use crate::int::{Int, Sign};
-use crate::nat::Nat;
+use crate::nat::{Nat, isqrt_u128};
 
 /// Trial-division bound for [`Int::is_perfect_power`]: a value with no prime
 /// factor below it can only be a `k`th power for `k ≤ bits / log2(BOUND)`.
@@ -67,6 +67,9 @@ impl Int {
     /// If `self` is negative.
     pub fn isqrt(&self) -> Int {
         assert!(!self.is_negative(), "isqrt of a negative integer");
+        if let Some(v) = self.to_u128() {
+            return Int::from_u64(isqrt_u128(v) as u64);
+        }
         Int::from(self.magnitude_ref().isqrt())
     }
 
@@ -76,9 +79,13 @@ impl Int {
     ///
     /// If `self` is negative.
     pub fn isqrt_rem(&self) -> (Int, Int) {
-        let r = self.isqrt();
-        let rem = self.sub(&r.square());
-        (r, rem)
+        assert!(!self.is_negative(), "isqrt of a negative integer");
+        if let Some(v) = self.to_u128() {
+            let s = isqrt_u128(v);
+            return (Int::from_u64(s as u64), Int::from_u128(v - s * s));
+        }
+        let (r, rem) = self.magnitude_ref().isqrt_rem();
+        (Int::from(r), Int::from(rem))
     }
 
     /// Returns the `n`th root truncated toward zero, `sgn(self)·⌊|self|^(1/n)⌋`
@@ -93,6 +100,9 @@ impl Int {
             !(self.is_negative() && n.is_multiple_of(2)),
             "root: even root of a negative integer"
         );
+        if n == 2 {
+            return self.isqrt();
+        }
         Int::from_sign_magnitude(self.sign(), nat_root(&self.magnitude_ref(), n))
     }
 
@@ -103,6 +113,9 @@ impl Int {
     ///
     /// As [`Int::root`].
     pub fn root_rem(&self, n: u64) -> (Int, Int) {
+        if n == 2 {
+            return self.isqrt_rem();
+        }
         let r = self.root(n);
         let rem = self.sub(&r.pow(n));
         (r, rem)

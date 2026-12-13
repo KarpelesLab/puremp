@@ -1054,15 +1054,14 @@ impl Int {
         }
     }
 
-    /// Returns `⌊√self⌋²`-checked exact square root, `Some(r)` iff `self == r²`
-    /// (`self ≥ 0`); `None` for negatives or non-squares.
+    /// Returns `Some(r)` if `self == r²` for a nonnegative `r`, or `None`
+    /// for negatives and non-squares.
     pub fn sqrt_exact(&self) -> Option<Int> {
         if self.is_negative() {
             return None;
         }
-        let m = self.magnitude();
-        let r = m.isqrt();
-        (r.mul(&r) == m).then(|| Int::from(r))
+        let (r, rem) = self.isqrt_rem();
+        rem.is_zero().then_some(r)
     }
 
     /// Returns the exact `n`th root, `Some(r)` iff `self == rⁿ`. Even roots of
@@ -1073,6 +1072,9 @@ impl Int {
         }
         if n == 1 {
             return Some(self.clone());
+        }
+        if n == 2 {
+            return self.sqrt_exact();
         }
         let neg = self.is_negative();
         if neg && n.is_multiple_of(2) {

@@ -1493,6 +1493,32 @@ fn bz_div_half(a: &mut [Limb], b: &[Limb], q: &mut [Limb], ws: &mut [Limb]) {
 /// and squarings use the sub-quadratic kernels) takes over.
 pub(crate) const SQRT_SLICE_LIMBS: usize = 96;
 
+/// Two-limb base case of `sqrtrem_slice`. With β = 2^64 and the top
+/// half H = x² + t, split the low root digit off with a single division
+/// by x. The numerator (t·β + a₁)/2 fits in u128 because t ≤ 2x.
+fn sqrtrem_two(a: &[Limb]) -> (u128, u128, Limb) {
+    let hi = limbs_u128(&a[2..4]);
+    let x = isqrt_u128(hi);
+    let half = ((hi - x * x) << 63) | (a[1] >> 1) as u128;
+    let q = (half / x).min(Limb::MAX as u128);
+    let u = ((half - x * q) << 1) | (a[1] & 1) as u128;
+    // For S = x·β + q, R = a − S² = u·β + a₀ − q². The quotient
+    // cannot underestimate the low digit. Even when capped, the next
+    // root would have high digit x+1. R > −β² and 2S ≥ β², so at
+    // most one decrement is necessary.
+    let s = (x << 64) | q;
+    let (r, borrow) = ((u << 64) | a[0] as u128).overflowing_sub(q * q);
+    let carry = (u >> 64) as Limb;
+    if borrow && carry == 0 {
+        // R is negative, so q > 0 and 2S−1 has high digit 1. This
+        // cancels the borrow, leaving only the carry of the low sum.
+        let root = s - 1;
+        let (rem, carry) = r.overflowing_add((root << 1) | 1);
+        return (root, rem, carry as Limb);
+    }
+    (s, r, carry - borrow as Limb)
+}
+
 /// Allocation-free Karatsuba square root (Zimmermann, "Karatsuba Square
 /// Root", INRIA RR-3805) on limb slices.
 ///
@@ -1513,6 +1539,12 @@ fn sqrtrem_slice(s: &mut [Limb], r: &mut [Limb], a: &[Limb], scratch: &mut [Limb
         r[0] = rem as Limb;
         return (rem >> 64) as Limb;
     }
+    if n == 2 {
+        let (root, rem, carry) = sqrtrem_two(a);
+        s.copy_from_slice(&[root as Limb, (root >> 64) as Limb]);
+        r.copy_from_slice(&[rem as Limb, (rem >> 64) as Limb]);
+        return carry;
+    }
     let l = n / 2;
     let h = n - l;
     // Top half: s₁ = ⌊√(a div β^(2l))⌋ into s[l..], R₁ into r[l..] (+ c1·β^h).
@@ -1528,18 +1560,19 @@ fn sqrtrem_slice(s: &mut [Limb], r: &mut [Limb], a: &[Limb], scratch: &mut [Limb
     nb[..l].copy_from_slice(&a[l..2 * l]);
     nb[l..n].copy_from_slice(&r[l..]);
     nb[n] = c1;
-    {
-        let s1 = &s[l..];
-        if h == 1 {
-            let d = s1[0];
-            let v = recip_2by1(d);
-            let rem = divrem_1_normalized_in_place(nb, d, 0, v);
-            qq.copy_from_slice(&nb[..l + 1]);
-            nb[0] = rem;
-        } else {
-            // The top h limbs of N are R₁ div β < s₁, as the kernel requires.
-            div_schoolbook_normalized::<false>(nb, s1, qq);
+    // The top h limbs of N are R₁ div β < s₁, as the kernel requires.
+    if h == 2 {
+        // A two-word divisor leaves the complete remainder in div_3by2.
+        let (d1, d0) = (s[l + 1], s[l]);
+        let v = recip_3by2(d1, d0);
+        let mut rem = limbs_u128(&nb[l + 1..]);
+        for j in (0..=l).rev() {
+            (qq[j], rem) = div_3by2((rem >> 64) as Limb, rem as Limb, nb[j], d1, d0, v);
         }
+        nb[0] = rem as Limb;
+        nb[1] = (rem >> 64) as Limb;
+    } else {
+        div_schoolbook_normalized::<false>(nb, &s[l..], qq);
     }
     // (q, u) = N divmod 2s₁: halve the quotient, and fold its low bit back
     // into the remainder as one more s₁.
@@ -1582,71 +1615,18 @@ fn sqrtrem_slice(s: &mut [Limb], r: &mut [Limb], a: &[Limb], scratch: &mut [Limb
         borrow = b;
     }
     carry -= borrow as i64;
-    // s one too large: R += 2s − 1 (old s), then s −= 1.
-    while carry < 0 {
-        let c = add_n_in_place(r, s) + add_n_in_place(r, s);
+    // Before capping, R = u·β^l + a₀ − q² < 2s₁·β^l ≤ 2s.
+    // Capping cannot underestimate the root either, because the high
+    // digit s₁ is exact. And R > −β^(2l) ≥ −2s, so a single decrement
+    // suffices when negative. Add 2·(s−1)+1 to the remainder in one pass.
+    if carry < 0 {
+        let underflow = decr(s);
+        debug_assert!(!underflow);
+        let mut c = 1;
+        for (dst, &x) in r.iter_mut().zip(s.iter()) {
+            (*dst, c) = mac(*dst, x, 2, c);
+        }
         carry += c as i64;
-        // R −= 1
-        let mut b = 1;
-        for ri in r.iter_mut() {
-            let (d, bb) = sbb(*ri, 0, b);
-            *ri = d;
-            b = bb;
-            if b == 0 {
-                break;
-            }
-        }
-        carry -= b as i64;
-        // s −= 1 (s ≥ 1 here)
-        for si in s.iter_mut() {
-            let (d, bb) = sbb(*si, 0, 1);
-            *si = d;
-            if bb == 0 {
-                break;
-            }
-        }
-    }
-    // s one too small (only after capping q): while R > 2s, R −= 2s + 1, s += 1.
-    loop {
-        // Compare R (carry, r) with 2s (top bit of s, s << 1).
-        let top2 = (s[n - 1] >> 63) as i64;
-        let ord = match carry.cmp(&top2) {
-            Ordering::Equal => {
-                let mut o = Ordering::Equal;
-                for i in (0..n).rev() {
-                    let twice = (s[i] << 1) | if i > 0 { s[i - 1] >> 63 } else { 0 };
-                    if r[i] != twice {
-                        o = r[i].cmp(&twice);
-                        break;
-                    }
-                }
-                o
-            }
-            o => o,
-        };
-        if ord != Ordering::Greater {
-            break;
-        }
-        // R −= 2s + 1, then s += 1.
-        let b = submul_1(r, s, 2);
-        carry -= b as i64;
-        let mut bb = 1;
-        for ri in r.iter_mut() {
-            let (d, b2) = sbb(*ri, 0, bb);
-            *ri = d;
-            bb = b2;
-            if bb == 0 {
-                break;
-            }
-        }
-        carry -= bb as i64;
-        for si in s.iter_mut() {
-            let (d, c) = adc(*si, 0, 1);
-            *si = d;
-            if c == 0 {
-                break;
-            }
-        }
     }
     debug_assert!((0..=1).contains(&carry));
     carry as Limb
@@ -1797,6 +1777,20 @@ fn isqrt_stack<const N: usize>(a: &[Limb]) -> Nat {
     Nat::from_limbs(&sroot[..n])
 }
 
+/// Return the normalized input and the number of bits to shift the
+/// root back down. Borrow already normalized inputs directly.
+#[inline]
+fn normalize_sqrt<'a>(a: &'a [Limb], buf: &'a mut [Limb]) -> (&'a [Limb], u32) {
+    let sh = a[a.len() - 1].leading_zeros() & !1;
+    let odd = a.len() % 2;
+    if sh == 0 && odd == 0 {
+        return (a, 0);
+    }
+    buf[..odd].fill(0);
+    shl_limbs_into(a, sh, &mut buf[odd..]);
+    (buf, sh / 2 + 32 * odd as u32)
+}
+
 fn isqrt_slices(
     a: &[Limb],
     root: &mut [Limb],
@@ -1804,45 +1798,48 @@ fn isqrt_slices(
     rem: &mut [Limb],
     scratch: &mut [Limb],
 ) {
-    let sh = a[a.len() - 1].leading_zeros() & !1;
-    let odd = a.len() % 2;
-    buf[..odd].fill(0);
-    shl_limbs_into(a, sh, &mut buf[odd..]);
+    let (input, k) = normalize_sqrt(a, buf);
     if root.len() < 8 {
-        sqrtrem_slice(root, rem, buf, scratch);
+        sqrtrem_slice(root, rem, input, scratch);
     } else {
-        sqrt_trial(root, rem, buf, scratch);
+        sqrt_trial(root, rem, input, scratch);
     }
-    shr_limbs_in_place(root, sh / 2 + 32 * odd as u32);
+    shr_limbs_in_place(root, k);
 }
 
-/// `(⌊√a⌋, a − ⌊√a⌋²)` via [`sqrtrem_slice`] for a normalized `a` (top limb
-/// `≥ 2^62`) of at most `2·SQRT_SLICE_LIMBS` limbs. An odd limb count is
-/// handled as `a·β` (root `s'`, `s = s' >> 32`, remainder recovered exactly).
-fn sqrt_rem_small(a: &Nat) -> (Nat, Nat) {
-    let len = a.limbs.len();
-    let odd = len % 2 == 1;
-    let mut buf: Vec<Limb> = Vec::with_capacity(len + 1);
-    if odd {
-        buf.push(0);
+/// Undo a scaling by 4^k of the radicand without squaring the root.
+/// With S² + R = a·4^k and z = S mod 2^k, the desired remainder is
+/// (R + 2zS − z²) / 4^k. Since k ≤ 63, 2z fits a single limb.
+fn unscale_sqrt_rem(mut s: Nat, mut r: Nat, k: u32) -> (Nat, Nat) {
+    let z = s.limbs[0] & ((1 << k) - 1);
+    if z != 0 {
+        let n = s.limbs.len();
+        r.limbs.resize(n + 1, 0);
+        let mut carry = 0;
+        for (dst, &x) in r.limbs.iter_mut().zip(&s.limbs) {
+            (*dst, carry) = mac(*dst, x, 2 * z, carry);
+        }
+        // The incoming high limb is at most 1, and carry ≤ 2z ≤ β−2.
+        r.limbs[n] += carry;
+        let zz = z as u128 * z as u128;
+        sub_in_place(&mut r.limbs, &[zz as Limb, (zz >> 64) as Limb]);
     }
-    buf.extend_from_slice(&a.limbs);
-    let n = buf.len() / 2;
-    let mut s = alloc::vec![0 as Limb; n];
-    let mut r = alloc::vec![0 as Limb; n + 1];
-    let mut scratch = alloc::vec![0 as Limb; 3 * n + 8];
-    let c = sqrtrem_slice(&mut s, &mut r[..n], &buf, &mut scratch);
-    r[n] = c;
-    let s = Nat::from_limb_vec(s);
-    let r = Nat::from_limb_vec(r);
-    if !odd {
-        return (s, r);
-    }
-    // a·β = s'² + r', s' = s·2^32 + t  ⇒  a − s² = (2·s·t·2^32 + t² + r') / β.
-    let t = s.limbs[0] & 0xffff_ffff;
-    let root = s.shr(32);
-    let num = root.mul_u64(t).shl(33).add_u64(t * t).add(&r);
-    (root, num.shr(64))
+    shr_limbs_in_place(&mut s.limbs, k);
+    r.shr_assign_bits(2 * k as u64);
+    (s, r)
+}
+
+/// Normalize 3..=2N limbs on the stack, retaining only the root and
+/// remainder allocations. A low zero limb adds 32 to the root shift.
+fn sqrt_rem_small<const N: usize>(a: &Nat) -> (Nat, Nat) {
+    let n = a.limbs.len().div_ceil(2);
+    let mut work = [[0; N]; 6];
+    let (buf, scratch) = work.as_flattened_mut().split_at_mut(2 * n);
+    let (input, k) = normalize_sqrt(&a.limbs, buf);
+    let mut s = alloc::vec![0; n];
+    let mut r = alloc::vec![0; n + 1];
+    r[n] = sqrtrem_slice(&mut s, &mut r[..n], input, scratch);
+    unscale_sqrt_rem(Nat { limbs: s }, Nat { limbs: r }, k)
 }
 
 // Root only for large normalized inputs. Repeat the trial bound above
@@ -1889,42 +1886,22 @@ fn sqrt_floor(a: &Nat) -> Nat {
 /// Recursive square root with remainder (Zimmermann's "Karatsuba square root"):
 /// returns `(s, r)` with `s = ⌊√a⌋` and `r = a − s²`.
 ///
-/// Precondition: `a` is normalized so its top limb is `≥ 2^62` (ensured by an
-/// even shift in [`Nat::isqrt`]). With `l = ⌊n/4⌋` that guarantees the root of
-/// the high part satisfies `2·s₁ ≥ 2^(64l)`, so the quotient below fits `l`
-/// limbs (+1) and the correction loops run O(1) times.
+/// Precondition for large inputs: `a` is normalized so its top limb is
+/// `≥ 2^62` (ensured by an even shift at the call site). With `l = ⌊n/4⌋`
+/// that guarantees the root of the high part satisfies `2·s₁ ≥ 2^(64l)`,
+/// so the quotient fits `l` limbs (+1) and corrections take O(1) iterations.
 fn sqrt_rem(a: &Nat) -> (Nat, Nat) {
     let n = a.limbs.len();
-    if n > 2 && n <= 2 * SQRT_SLICE_LIMBS {
-        return sqrt_rem_small(a);
-    }
     if n <= 2 {
         let v = a.to_u128().expect("<= 2 limbs");
         let s = isqrt_u128(v);
         return (Nat::from_u128(s), Nat::from_u128(v - s * s));
     }
-    if n == 3 {
-        // Too small for an l ≥ 1, n ≥ 4l split: one guarded Newton step from a
-        // 128-bit seed, then exact ±1 adjustment (cheap at this size).
-        let b = a.bit_len();
-        let c = b / 4;
-        let seed = a.shr(2 * c).to_u128().expect("~b/2 <= 96 bits");
-        let s0 = Nat::from_u128(isqrt_u128(seed)).shl(c);
-        let q = a.div_rem(&s0).expect("s0 > 0").0;
-        let mut x = s0.add(&q).shr(1);
-        while x.square().cmp_ref(a) == Ordering::Greater {
-            x = x.checked_sub(&Nat::one()).expect("x >= 1");
-        }
-        loop {
-            let x1 = x.add(&Nat::one());
-            if x1.square().cmp_ref(a) != Ordering::Greater {
-                x = x1;
-            } else {
-                break;
-            }
-        }
-        let r = a.checked_sub(&x.square()).expect("x = floor(sqrt(a))");
-        return (x, r);
+    if n <= 16 {
+        return sqrt_rem_small::<8>(a);
+    }
+    if n <= 2 * SQRT_SLICE_LIMBS {
+        return sqrt_rem_small::<SQRT_SLICE_LIMBS>(a);
     }
 
     // a = H·B^(2l) + a₁·B^l + a₀ with B = 2^64; recurse on the (normalized)
@@ -2006,22 +1983,26 @@ pub(crate) fn isqrt_u128(v: u128) -> u128 {
     if v >> 64 == 0 {
         return isqrt_u64(v as u64) as u128;
     }
-    // Seed from the top 62–64 bits (an even shift 2k): with t = ⌊√(v >> 2k)⌋ ≥ 2^31,
-    // x₀ = (t + 1)·2^k exceeds √v by less than 2^k, so one Newton step leaves
-    // an error below 2^(2k)/2^(k+32) ≤ 1 (k ≤ 32); then fix up exactly.
-    let bits = 128 - v.leading_zeros();
-    let k = (bits - 64).div_ceil(2);
-    let top = isqrt_u64((v >> (2 * k)) as u64) as u128;
-    let x0 = (top + 1) << k; // > √v, and ≤ 2^64
-    let mut x = (x0 + v / x0) / 2; // ≥ ⌊√v⌋ (AM-GM), and close to it
-    // x < 2^64 + small; x·x may need checking without overflow.
-    while x.checked_mul(x).is_none_or(|sq| sq > v) {
-        x -= 1;
-    }
-    while (x + 1).checked_mul(x + 1).is_some_and(|sq| sq <= v) {
-        x += 1;
-    }
-    x
+    #[cfg(feature = "std")]
+    // For s = √v ≥ 2^32, conversion and hardware sqrt give a seed
+    // with |x₀−s| ≤ 1 + 2^−50·s including truncation. One Newton
+    // step has error (x₀−s)²/(2x₀) < 1, even if x₀ was below s.
+    let x0 = (v as f64).sqrt() as u64 as u128;
+    #[cfg(not(feature = "std"))]
+    let x0 = {
+        // The top 63–64 bits have root ≥ 2^31, so rounding that root
+        // up leaves an error ≤ 2^k. The Newton error is then below
+        // 2^(2k)/2^(k+32) ≤ 1.
+        let bits = 128 - v.leading_zeros();
+        let k = (bits - 64).div_ceil(2);
+        let top = isqrt_u64((v >> (2 * k)) as u64) as u128;
+        (top + 1) << k
+    };
+    let x = (x0 + v / x0) / 2;
+    // AM-GM gives x ≥ ⌊√v⌋. The error bound above allows only one
+    // excess unit, possibly x = 2^64. Test that before squaring.
+    let lo = x as u64 as u128;
+    x - u128::from(lo == 0 || lo * lo > v)
 }
 
 /// `⌊√v⌋` for a `u64`: the hardware `f64` square root (with `std`) or an
@@ -6595,6 +6576,27 @@ impl Nat {
         }
     }
 
+    /// Returns the floor square root and remainder `(s, r)`, satisfying
+    /// `self = s² + r` and `0 ≤ r ≤ 2s`. Both outputs come from the same
+    /// square-root computation.
+    ///
+    /// ```
+    /// use puremp::Nat;
+    /// let (s, r) = Nat::from_u64(120).isqrt_rem();
+    /// assert_eq!(s, Nat::from_u64(10));
+    /// assert_eq!(r, Nat::from_u64(20));
+    /// ```
+    pub fn isqrt_rem(&self) -> (Nat, Nat) {
+        if self.limbs.len() > ISQRT_STACK_LIMBS {
+            let sh = self.limbs.last().unwrap().leading_zeros() & !1;
+            if sh != 0 {
+                let (s, r) = sqrt_rem(&self.shl(sh as u64));
+                return unscale_sqrt_rem(s, r, sh / 2);
+            }
+        }
+        sqrt_rem(self)
+    }
+
     /// Returns the floor of the `k`th root, `⌊self^(1/k)⌋`, for `k >= 1`.
     /// For `k > 2`, uses integer Newton steps with an exact final check.
     pub fn nth_root_floor(&self, k: u32) -> Nat {
@@ -8270,6 +8272,39 @@ mod tests {
                         check(&x);
                     }
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn public_isqrt_rem_normalization_and_boundaries() {
+        let mut state = 0xeac4_2873_b11a_f213;
+        let check = |a: Nat| {
+            let (s, r) = a.isqrt_rem();
+            assert_eq!(s.square().add(&r), a);
+            assert!(r <= s.shl(1));
+            assert_eq!(s, a.isqrt());
+            let x = Int::from(a);
+            let pair = (Int::from(s), Int::from(r));
+            assert_eq!(x.isqrt_rem(), pair);
+            assert_eq!(x.root_rem(2), pair);
+            assert_eq!(x.sqrt_exact(), pair.1.is_zero().then_some(pair.0));
+        };
+        check(Nat::zero());
+        // Exercise each possible shift (including a 63-bit root shift),
+        // capped low digits, and both sides of the stack cutoffs.
+        for n in [1, 2, 3, 4, 5, 6, 7, 8, 15, 16, 17, 18, 191, 192, 193, 194] {
+            check(Nat::from_limb_vec(alloc::vec![Limb::MAX; n]));
+            for shift in 0..64 {
+                let mut v = edgy_limbs(&mut state, n);
+                v[n - 1] = (v[n - 1] | (1 << 63)) >> shift;
+                let a = Nat::from_limb_vec(v);
+                if shift % 16 == 0 {
+                    let sq = a.isqrt().square();
+                    check(sq.checked_sub_u64(1).unwrap());
+                    check(sq);
+                }
+                check(a);
             }
         }
     }

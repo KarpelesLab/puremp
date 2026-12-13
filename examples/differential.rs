@@ -54,6 +54,7 @@ fn main() {
                 let a: Int = a.parse().unwrap();
                 let b: Int = b.parse().unwrap();
                 let (q, r) = a.div_rem_trunc(&b);
+                assert_eq!(a.div_trunc(&b), q, "quotient-only division disagreed");
                 println!(
                     "{} {} {} {q} {r} {}",
                     a.add(&b),

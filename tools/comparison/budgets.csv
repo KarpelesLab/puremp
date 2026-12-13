@@ -22,7 +22,7 @@ nat.mul,4096,2,7427
 nat.mul_reused,4096,0,0
 int.add,16384,1,2261
 int.mul,16384,2,32524
-int.div,16384,2,6767
+int.div,16384,2,25062
 int.gcd,16384,3,4514
 int.modpow,16384,6,43800
 nat.mul,16384,2,32524

@@ -1090,7 +1090,7 @@ const BZ_BASE: usize = 96;
 /// quotient blocks directly to their final positions.
 fn bz_div_rem(a: &Nat, b: &Nat) -> (Nat, Nat) {
     let (mut q, mut r) = (Nat::zero(), Nat::zero());
-    ArithmeticScratch::new().bz_into(&mut q, &mut r, a, b);
+    ArithmeticScratch::new().bz_into::<false>(&mut q, &mut r, a, b);
     (q, r)
 }
 
@@ -3531,7 +3531,7 @@ impl ArithmeticScratch {
             if newton_div_worthwhile(n, m) {
                 (*q, *r) = a.div_rem(b).expect("nonzero divisor");
             } else if n.min(m) >= BZ_THRESHOLD {
-                self.bz_into(q, r, a, b);
+                self.bz_into::<false>(q, r, a, b);
             } else {
                 self.knuth_into(q, r, a, b);
             }
@@ -3622,7 +3622,7 @@ impl ArithmeticScratch {
         }
     }
 
-    fn bz_into(&mut self, q: &mut Nat, r: &mut Nat, a: &Nat, b: &Nat) {
+    fn bz_into<const QUOTIENT_ONLY: bool>(&mut self, q: &mut Nat, r: &mut Nat, a: &Nat, b: &Nat) {
         let n = b.limbs.len();
         let shift = b.limbs[n - 1].leading_zeros();
         // Pad by the minimum number of low zero limbs that allows even
@@ -3635,23 +3635,50 @@ impl ArithmeticScratch {
         let pad = width - n;
         let qlen = a.limbs.len() + 1 - n;
         let need = 2 * width + toom_scratch_len(width / 2);
-        if self.limbs.len() < need {
-            self.limbs.resize(need, 0);
+        // For a quotient alone keep the temporary dividend in the same
+        // allocation as the multiplication scratch. Full division keeps
+        // this buffer in r to reuse its storage for the returned remainder.
+        let len = qlen + width;
+        let total = if QUOTIENT_ONLY { need + len } else { need };
+        if self.limbs.len() < total {
+            self.limbs.resize(total, 0);
         }
-        let (d, ws) = self.limbs.split_at_mut(width);
+        let (work, tail) = self.limbs.split_at_mut(need);
+        let (d, ws) = work.split_at_mut(width);
         d[..pad].fill(0);
         shl_limbs_into(&b.limbs, shift, &mut d[pad..]);
-        r.limbs.resize(qlen + width, 0);
-        r.limbs[..pad].fill(0);
-        r.limbs[qlen + width - 1] = 0;
-        shl_limbs_into(&a.limbs, shift, &mut r.limbs[pad..]);
+        let dividend = if QUOTIENT_ONLY {
+            &mut tail[..len]
+        } else {
+            r.limbs.resize(len, 0);
+            &mut r.limbs[..]
+        };
+        dividend[..pad].fill(0);
+        dividend[len - 1] = 0;
+        shl_limbs_into(&a.limbs, shift, &mut dividend[pad..]);
         q.limbs.resize(qlen, 0);
         for (i, part) in q.limbs.chunks_mut(width).enumerate().rev() {
             let start = i * width;
-            let window = &mut r.limbs[start..start + width + part.len()];
-            bz_div_window(window, d, part, ws);
+            let window = &mut dividend[start..start + width + part.len()];
+            if QUOTIENT_ONLY && i == 0 {
+                // All earlier blocks need exact remainders. In the final
+                // block only the high half still needs one, so the low
+                // half can defer products below the quotient boundary.
+                debug_assert!(width.is_multiple_of(2));
+                let half = width / 2;
+                if part.len() > half {
+                    bz_div_half(&mut window[half..], d, &mut part[half..], ws);
+                }
+                let k = half.min(part.len());
+                div_schoolbook_impl::<true>(ws, &mut window[..width + k], d, &mut part[..k]);
+            } else {
+                bz_div_window(window, d, part, ws);
+            }
         }
         q.normalize();
+        if QUOTIENT_ONLY {
+            return;
+        }
         r.limbs.copy_within(pad..width, 0);
         r.limbs.truncate(n);
         shr_limbs_in_place(&mut r.limbs, shift);
@@ -5274,10 +5301,16 @@ impl Nat {
         // Only a shifted divisor needs scratch of its own and one extra
         // high limb for the dividend.
         let need = a.len() + if shift == 0 { 0 } else { n + 1 };
-        // Up to 256 divisor limbs the omitted low triangle can cost less
-        // than constructing a full divide-and-conquer remainder. Keep the
-        // extra scratch off the stack for these larger inputs.
-        if need > STACK_LIMBS && (need > 769 || n > 256 || a.len() < n + n / 2) {
+        // For balanced inputs near 256 limbs a recursive high block
+        // avoids a long schoolbook pass. Its workspace also serves the
+        // correction at (or immediately beside) an exact multiple.
+        if (2 * BZ_BASE..=256).contains(&n) && (n / 2..=n).contains(&(a.len() - n)) {
+            let mut q = Nat::zero();
+            ArithmeticScratch::new().bz_into::<true>(&mut q, &mut Nat::zero(), self, rhs);
+            return q;
+        }
+        // Smaller balanced dividends can defer products directly.
+        if need > STACK_LIMBS && (n >= 2 * BZ_BASE || a.len() > 2 * n || a.len() < n + n / 2) {
             return self.div_rem(rhs).expect("nonzero divisor").0;
         }
         let mut q = Nat {
@@ -5288,7 +5321,7 @@ impl Nat {
         let local = if need <= STACK_LIMBS {
             &mut stack[..need]
         } else {
-            heap = alloc::vec![0;need];
+            heap = alloc::vec![0; need];
             &mut heap[..]
         };
         if shift == 0 {
@@ -5683,6 +5716,17 @@ fn div_schoolbook_normalized<const QUOTIENT_ONLY: bool>(
     d: &[Limb],
     q: &mut [Limb],
 ) {
+    div_schoolbook_impl::<QUOTIENT_ONLY>(&mut [], u, d, q);
+}
+
+// A final half-block from Burnikel–Ziegler can reuse its product buffer
+// and multiplication scratch if the deferred terms must be evaluated.
+fn div_schoolbook_impl<const QUOTIENT_ONLY: bool>(
+    ws: &mut [Limb],
+    u: &mut [Limb],
+    d: &[Limb],
+    q: &mut [Limb],
+) {
     let n = d.len();
     debug_assert!(n >= 2 && d[n - 1] >> (LIMB_BITS - 1) == 1);
     debug_assert_eq!(q.len() + n, u.len());
@@ -5737,12 +5781,22 @@ fn div_schoolbook_normalized<const QUOTIENT_ONLY: bool>(
     }
     if defer && u[n - 1] < q.len() as Limb {
         // R = dividend − q·d + E, with 0 ≤ R < d and E the deferred
-        // products. E < q.len()·β^(n−1) < d for these stack-sized divisions.
+        // products. E < q.len()·β^(n−1) < d for these block sizes.
         // Only a small R can have R < E. Subtract the omitted triangle in
         // place, collecting the borrows into the top two limbs of R.
         let mut borrow = 0u128;
+        let mut prefix = 0;
+        if !ws.is_empty() && first == 0 && q.len() == n / 2 {
+            // Every row j skipped d[..n-2-j]. The common prefix
+            // times q is a rectangular product that ends at n-2.
+            // Its borrow has the same weight as the row borrows.
+            prefix = n - q.len() - 2;
+            let (product, scratch) = ws.split_at_mut(n - 2);
+            mul_slices(q, &d[..prefix], product, scratch);
+            borrow = u128::from(sub_n(&mut u[..n - 2], product));
+        }
         for (j, &digit) in q.iter().take(n - 2).enumerate().skip(first) {
-            borrow += submul_1(&mut u[j..n - 2], &d[..n - 2 - j], digit) as u128;
+            borrow += submul_1(&mut u[prefix + j..n - 2], &d[prefix..n - 2 - j], digit) as u128;
         }
         if borrow > limbs_u128(&u[n - 2..n]) {
             let underflow = decr(q);

@@ -89,6 +89,14 @@ impl Thresholds {
             burnikel_ziegler: 96,
             half_gcd: 1280,
         }
+    } else if cfg!(target_arch = "aarch64") {
+        // Native ARM64 Linux calibration, nine paired inputs per size.
+        // See docs/calibration.md for the raw timing source.
+        Self {
+            toom3: 192,
+            burnikel_ziegler: 96,
+            half_gcd: 1792,
+        }
     } else {
         Self::PORTABLE
     };

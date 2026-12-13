@@ -71,3 +71,11 @@ selected Toom-3 at 96 limbs, Burnikel–Ziegler at 96 and Half-GCD at 1280.
 At 96 limbs, the in-place division kernel measured 1.13× the throughput of
 Knuth division in all three runs. For other CPUs, use the native report
 and repeat the measurements before changing an architecture default.
+
+The [native Linux ARM64 run](https://github.com/KarpelesLab/puremp/actions/runs/49062638397)
+selected 192 limbs for Toom-3, 96 for Burnikel–Ziegler and 1792 for Half-GCD.
+At the selected sizes the median speedups were 1.035×, 1.148× and 1.039×,
+respectively, with all nine paired inputs favoring the candidate at each
+size. The timing step completed before a separate link check failed. That
+check now runs through Cargo so the example and library use the same
+release profile. These ARM64 defaults are a starting point for other chips.

@@ -52,18 +52,17 @@ jobs:
           cat calibration/summary.md >> "$GITHUB_STEP_SUMMARY"
       - name: Check that the proposed profile compiles
         run: |
-          cat > calibration/check.rs <<'RUST'
-          const PROFILE: puremp::Thresholds = include!("thresholds.rs");
+          cat > examples/check_profile.rs <<'RUST'
+          //! Exercise the profile produced by the native calibration job.
+          const PROFILE: puremp::Thresholds = include!("../calibration/thresholds.rs");
           fn main() {
               let x = puremp::Nat::from_u64(7);
               assert_eq!(PROFILE.mul(&x, &x), x.square());
           }
           RUST
-          cargo build --release --no-default-features --features std,int --lib
-          rustc --edition 2024 calibration/check.rs -o target/check-profile \
-            --extern puremp=target/release/libpuremp.rlib -L dependency=target/release/deps
-          target/check-profile
+          cargo run --release --no-default-features --features std,int --example check_profile
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: calibration-${{ matrix.arch }}-${{ github.sha }}
           path: calibration/

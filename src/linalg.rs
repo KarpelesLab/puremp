@@ -690,3 +690,8 @@ fn condition(
 
 mod direct;
 pub use direct::{Cholesky, Lu, cholesky, lu};
+
+mod schur;
+#[cfg(feature = "complex")]
+pub use schur::eigenvalues;
+pub use schur::{Schur, schur};

@@ -164,4 +164,21 @@ fn vector_search() {
         || plan.closest_vector(&target),
         || plan.closest_vector_parallel(&target),
     );
+
+    // Long trailing directions leave almost all the work in the zero suffix.
+    // The first off-diagonal row gives a much smaller radius once discovered.
+    let mut basis = vec![vec![Int::ZERO; 36]; 36];
+    for (i, row) in basis.iter_mut().enumerate() {
+        row[i] = Int::from(if i <= 21 { 16 } else { 28 });
+    }
+    basis[21][..21].fill(Int::from(7));
+    let mut target = vec![Int::ZERO; 36];
+    target[..21].fill(Int::from(7));
+    let plan = CvpPlan::new(&basis);
+    assert_eq!(plan.closest_vector(&target), basis[21]);
+    compare(
+        "CVP skewed 36x36, planned",
+        || plan.closest_vector(&target),
+        || plan.closest_vector_parallel(&target),
+    );
 }

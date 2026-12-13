@@ -1,6 +1,8 @@
 //! Schnorr–Euchner search on a normalized profile. Each job fixes a
 //! suffix of the coefficient vector, leaving an independent subtree.
 use super::*;
+#[cfg(feature = "parallel")]
+use std::sync::{Arc, Mutex};
 
 /// Escalate to exact enumeration before using an unreliable distance.
 #[derive(Debug)]
@@ -32,9 +34,16 @@ struct Budget<'a> {
     total: &'a mut u64,
 }
 
+impl Budget<'_> {
+    fn record(&mut self) {
+        *self.total = self.total.saturating_add((self.initial - self.left) as u64);
+        self.left = self.initial;
+    }
+}
+
 impl Drop for Budget<'_> {
     fn drop(&mut self) {
-        *self.total = self.total.saturating_add((self.initial - self.left) as u64);
+        self.record();
     }
 }
 
@@ -55,9 +64,34 @@ struct Best {
     // Maximum error so far, including any prefix shared with worker jobs.
     risk: f64,
     hit: Option<Hit>,
+    #[cfg(feature = "parallel")]
+    shared: Option<Arc<Mutex<f64>>>,
 }
 
 impl Best {
+    fn new(radius: f64) -> Self {
+        Self {
+            radius,
+            risk: 0.0,
+            hit: None,
+            #[cfg(feature = "parallel")]
+            shared: None,
+        }
+    }
+
+    // A stale (larger) radius only costs work. Before pruning with a new
+    // radius, check it against all rounding risk accumulated by this worker.
+    #[cfg(feature = "parallel")]
+    fn refresh(&mut self) -> Result<(), Retry> {
+        if let Some(shared) = &self.shared {
+            self.radius = self.radius.min(*shared.lock().unwrap());
+            if self.risk > self.radius {
+                return Err(Retry);
+            }
+        }
+        Ok(())
+    }
+
     fn consider(&mut self, x: &[i64], dist: f64, score: Option<Int>, job: usize) {
         if let Some(score) = score
             && self
@@ -65,7 +99,16 @@ impl Best {
                 .as_ref()
                 .is_none_or(|h| (&score, job) < (&h.score, h.job))
         {
-            self.radius = self.radius.min(dist * (1.0 + F64_MARGIN));
+            let candidate = dist * (1.0 + F64_MARGIN);
+            if candidate < self.radius {
+                self.radius = candidate;
+                // Only an exact improvement can publish a tighter bound.
+                #[cfg(feature = "parallel")]
+                if let Some(shared) = &self.shared {
+                    let mut radius = shared.lock().unwrap();
+                    *radius = radius.min(candidate);
+                }
+            }
             self.hit = Some(Hit {
                 score,
                 job,
@@ -105,11 +148,7 @@ impl Search<'_> {
         {
             return Err(Retry);
         }
-        let mut best = Best {
-            radius: bound * (1.0 + F64_MARGIN),
-            risk: 0.0,
-            hit: None,
-        };
+        let mut best = Best::new(bound * (1.0 + F64_MARGIN));
         #[cfg(feature = "parallel")]
         let workers = if parallel && m >= if self.target.is_some() { 14 } else { 26 } {
             crate::parallel::threads().min(32)
@@ -145,10 +184,71 @@ impl Search<'_> {
         Ok(best.coefficients())
     }
 
-    /// Generate a bounded frontier in serial traversal order. Jobs claim
-    /// increasing indices dynamically, so an expensive branch cannot stall
-    /// an entire static range. Merge ties by traversal order, including the
-    /// incumbent from the initial serial prefix.
+    /// Generate a bounded frontier in serial traversal order. Subtrees with
+    /// little radius left tend to be small. Leave those intact and split the
+    /// promising branches further until there are enough for all workers.
+    #[cfg(feature = "parallel")]
+    fn frontier(
+        &self,
+        scratch: &mut Scratch,
+        workers: usize,
+        best: &mut Best,
+    ) -> Result<Vec<Job>, Retry> {
+        let m = self.bn.len();
+        let mut jobs = vec![Job::default()];
+        // A long suffix can have dozens of cheap alternatives before the
+        // first useful split, even with just two workers. Bound both the
+        // number of queued jobs and the serial work spent discovering them.
+        let limit = (workers * 16).max(128);
+        let cutoff = scratch.visited_nodes.saturating_add(8192);
+        for _ in 1..m {
+            let min = jobs.iter().map(|j| j.partial).fold(best.radius, f64::min);
+            // Count a job as promising if it retains at least 3/4 of the
+            // largest available squared radius. This affects scheduling only.
+            let threshold = min + (best.radius - min) * 0.25;
+            if scratch.visited_nodes >= cutoff
+                || jobs.len() >= limit
+                || jobs.iter().filter(|j| j.partial <= threshold).count() >= 4 * workers
+            {
+                break;
+            }
+            let mut next = Vec::with_capacity(jobs.len() * 2);
+            let mut remaining = jobs.into_iter();
+            let mut changed = false;
+            while let Some(job) = remaining.next() {
+                let stop = m - 1 - job.suffix.len();
+                let available = limit - remaining.len();
+                if stop == 0 || job.partial > threshold || next.len() + 1 >= available {
+                    next.push(job);
+                    continue;
+                }
+                let first = next.len();
+                let complete =
+                    self.walk(scratch, &job, stop, best, usize::MAX, |_, x, partial| {
+                        next.push(Job {
+                            suffix: x[stop..].to_vec(),
+                            partial,
+                        });
+                        next.len() <= available
+                    })?;
+                if complete {
+                    changed = true;
+                } else {
+                    // The whole subtree must be retained if it did not fit.
+                    next.truncate(first);
+                    next.push(job);
+                }
+            }
+            jobs = next;
+            if !changed {
+                break;
+            }
+        }
+        Ok(jobs)
+    }
+
+    /// Schedule larger subtrees first. Job indices keep the original
+    /// traversal order for ties, after the incumbent from the serial prefix.
     #[cfg(feature = "parallel")]
     fn split(
         &self,
@@ -158,41 +258,21 @@ impl Search<'_> {
         score: &(impl Fn(&[i64]) -> Option<Int> + Sync),
     ) -> Result<(), Retry> {
         use core::sync::atomic::{AtomicUsize, Ordering};
-        let m = self.bn.len();
-        let mut jobs = Vec::new();
-        let limit = workers * 16;
-        for depth in 1..=m / 2 {
-            let stop = m - depth;
-            let mut next = Vec::new();
-            let complete = self.walk(
-                scratch,
-                &Job::default(),
-                stop,
-                best,
-                8192,
-                |_, x, partial| {
-                    next.push(Job {
-                        suffix: x[stop..].to_vec(),
-                        partial,
-                    });
-                    next.len() <= limit
-                },
-            )?;
-            if !complete {
-                break;
-            }
-            jobs = next;
-            if jobs.len() >= 4 * workers {
-                break;
-            }
+        let jobs = self.frontier(scratch, workers, best)?;
+        if jobs.is_empty() {
+            return Ok(());
         }
-        if jobs.len() < 2 {
-            self.walk(scratch, &Job::default(), 0, best, usize::MAX, |b, x, l| {
+        if let [job] = jobs.as_slice() {
+            self.walk(scratch, job, 0, best, usize::MAX, |b, x, l| {
                 b.consider(x, l, score(x), 0);
                 true
             })?;
             return Ok(());
         }
+        let mut order: Vec<_> = (0..jobs.len()).collect();
+        order
+            .sort_unstable_by(|&i, &j| jobs[i].partial.total_cmp(&jobs[j].partial).then(i.cmp(&j)));
+        let radius = Arc::new(Mutex::new(best.radius));
         let index = AtomicUsize::new(0);
         let results = crate::parallel::scope::run(workers.min(jobs.len()), |_| {
             let mut scratch = Scratch::default();
@@ -200,15 +280,20 @@ impl Search<'_> {
                 radius: best.radius,
                 risk: best.risk,
                 hit: None,
+                shared: Some(Arc::clone(&radius)),
             };
             loop {
-                let i = index.fetch_add(1, Ordering::Relaxed);
-                let Some(job) = jobs.get(i) else { break };
+                let slot = index.fetch_add(1, Ordering::Relaxed);
+                let Some(&i) = order.get(slot) else { break };
+                let job = &jobs[i];
+                if local.refresh().is_err() {
+                    return (Err(Retry), scratch.visited_nodes);
+                }
                 if job.partial >= local.radius {
-                    continue;
+                    break;
                 }
                 if self
-                    .walk(&mut scratch, job, 0, &mut local, usize::MAX, |b, x, l| {
+                    .walk(&mut scratch, job, 0, &mut local, 2048, |b, x, l| {
                         b.consider(x, l, score(x), i + 1);
                         true
                     })
@@ -217,13 +302,19 @@ impl Search<'_> {
                     return (Err(Retry), scratch.visited_nodes);
                 }
             }
-            (Ok(local.hit), scratch.visited_nodes)
+            (Ok(local), scratch.visited_nodes)
         });
         for (_, visits) in &results {
             scratch.visited_nodes = scratch.visited_nodes.saturating_add(*visits);
         }
+        best.radius = *radius.lock().unwrap();
         for (result, _) in results {
-            if let Some(hit) = result?
+            let local = result?;
+            best.risk = best.risk.max(local.risk);
+            if best.risk > best.radius {
+                return Err(Retry);
+            }
+            if let Some(hit) = local.hit
                 && best
                     .hit
                     .as_ref()
@@ -289,6 +380,13 @@ impl Search<'_> {
         loop {
             if budget.left == 0 {
                 best.risk = risk;
+                // Reuse the budget check to poll even inside long jobs.
+                #[cfg(feature = "parallel")]
+                if best.shared.is_some() {
+                    best.refresh()?;
+                    budget.record();
+                    continue;
+                }
                 return Ok(false);
             }
             budget.left -= 1;
@@ -325,6 +423,7 @@ impl Search<'_> {
                 }
                 if !(svp && stop == 0 && next[0] == m && x[0] == 0) {
                     if !visit(best, x, li) {
+                        best.risk = risk;
                         return Ok(false);
                     }
                     if risk > best.radius {
@@ -384,6 +483,90 @@ mod tests {
 
     #[cfg(feature = "parallel")]
     #[test]
+    fn workers_share_only_verified_improvements_and_recheck_risk() {
+        let mut worker = Best::new(4.0);
+        let radius = Arc::new(Mutex::new(worker.radius));
+        worker.shared = Some(Arc::clone(&radius));
+        worker.consider(&[1], 0.1, None, 2);
+        assert_eq!(*radius.lock().unwrap(), 4.0);
+        worker.consider(&[1], 1.0, Some(Int::ONE), 2);
+        assert_eq!(*radius.lock().unwrap(), 1.0 + F64_MARGIN);
+        let mut other = Best::new(4.0);
+        other.shared = Some(radius);
+        other.risk = 2.0;
+        assert!(other.refresh().is_err());
+    }
+
+    #[cfg(feature = "parallel")]
+    #[test]
+    fn skewed_tree_splits_the_heavy_suffix() {
+        // Most nonzero trailing choices leave hardly any radius for the
+        // first 21 coordinates. The zero suffix should span several jobs.
+        let m = 36;
+        let mu: Vec<_> = (0..m).map(|i| vec![0.0; i]).collect();
+        let mut bn = vec![1.0; m];
+        bn[21..].fill(3.0);
+        let mut target = vec![0.0; m];
+        target[..21].fill(7.0 / 16.0);
+        let search = Search {
+            mu: &mu,
+            bn: &bn,
+            target: Some(&target),
+        };
+        let jobs = search
+            .frontier(&mut Scratch::default(), 4, &mut Best::new(4.1))
+            .unwrap();
+        assert!(jobs.iter().any(|j| j.suffix.len() < m - 21));
+        assert!(jobs.iter().filter(|j| j.suffix.len() > m - 21).count() >= 4);
+        assert!(jobs.len() <= 128);
+    }
+
+    #[cfg(feature = "parallel")]
+    #[test]
+    fn too_many_suffixes_keeps_the_complete_subtree() {
+        let search = Search {
+            mu: &[vec![], vec![0.0]],
+            bn: &[1.0, 0.0001],
+            target: Some(&[0.0; 2]),
+        };
+        let jobs = search
+            .frontier(&mut Scratch::default(), 2, &mut Best::new(1.0))
+            .unwrap();
+        assert_eq!(jobs.len(), 1);
+        assert!(jobs[0].suffix.is_empty());
+    }
+
+    #[cfg(feature = "parallel")]
+    #[test]
+    fn refreshing_inside_a_job_preserves_node_counts() {
+        let search = Search {
+            mu: &[vec![], vec![0.0]],
+            bn: &[1.0, 1.0],
+            target: Some(&[0.0, 0.0]),
+        };
+        let mut scratch = Scratch::default();
+        search.run(8.0, &mut scratch, false, |_| None).unwrap();
+        let expected = scratch.visited_nodes;
+        let mut local = Best::new(8.0 * (1.0 + F64_MARGIN));
+        local.shared = Some(Arc::new(Mutex::new(local.radius)));
+        scratch.visited_nodes = 0;
+        assert!(
+            search
+                .walk(
+                    &mut scratch,
+                    &Job::default(),
+                    0,
+                    &mut local,
+                    3,
+                    |_, _, _| true
+                )
+                .unwrap()
+        );
+        assert_eq!(scratch.visited_nodes, expected);
+    }
+
+    #[cfg(feature = "parallel")]
+    #[test]
     fn split_matches_exact_minima_including_ties_and_zero_suffix() {
         // Force the frontier even on small trees that finish in the serial prefix.
         let m = 6;
@@ -436,11 +619,7 @@ mod tests {
                     expected
                 );
                 for workers in [2, 4] {
-                    let mut best = Best {
-                        radius: 3.0 * (1.0 + F64_MARGIN),
-                        risk: 0.0,
-                        hit: None,
-                    };
+                    let mut best = Best::new(3.0 * (1.0 + F64_MARGIN));
                     search
                         .split(&mut scratch, workers, &mut best, &score)
                         .unwrap();

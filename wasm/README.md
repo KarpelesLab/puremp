@@ -281,6 +281,9 @@ absolute tolerance are the method, Jacobian and budget. The default
 `"dopri5"` needs no Jacobian. Both `"sdirk2"` and `"bdf2"` require a
 function `(t, y) => Float` returning the derivative with respect to y.
 
+For coupled equations, see [vector initial value problems](NUMERICS.md)
+for `solveSystem` and its vector and matrix callbacks.
+
 ### Fitting distributions
 
 `Distribution.fitMLE(family, samples, precision)` accepts a FloatVector

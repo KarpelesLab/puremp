@@ -487,6 +487,76 @@ test('scalar integration and ODE solvers preserve handles and callback errors', 
     assert.equal(integrate(x => x, a, b, 90, tol).value.toNumber(), 0.5);
 });
 
+function vector(...entries) {
+    const out = new FloatVector();
+    for (const x of entries) out.push(x);
+    return out;
+}
+
+test('solveSystem integrates coupled states and copies callback arguments and results', () => {
+    const { solveSystem } = require('..');
+    const a = f(0), b = f(1), tol = f('0.000000001');
+    const initial = vector(a, b);
+    const seen = [];
+    const result = solveSystem((t, y) => {
+        seen.push(y);
+        return vector(y.get(1), y.get(0).neg());
+    }, a, b, initial, 96, tol);
+    assert.equal(result.evaluations, seen.length);
+    assert.ok(result.error.compare(tol) <= 0);
+    const state = result.value;
+    result.value.push(a);
+    assert.equal(result.value.length, 2);
+    result.free();
+    assert.equal(seen[0].get(1).compare(b), 0);
+    assert.equal(initial.get(0).compare(a), 0);
+    assert.ok(Math.abs(state.get(0).toNumber() - Math.sin(1)) < 1e-8);
+    assert.ok(Math.abs(state.get(1).toNumber() - Math.cos(1)) < 1e-8);
+    const exact = solveSystem(() => initial, b, a, initial, 160, tol);
+    assert.equal(exact.value.get(1).compare(a), 0);
+    assert.equal(initial.length, 2);
+    const same = solveSystem(() => assert.fail(), a, a, initial, 96, tol);
+    assert.equal(same.evaluations, 0);
+});
+
+test('solveSystem accepts reusable Jacobian handles and counts derivative pairs', () => {
+    const { solveSystem } = require('..');
+    const a = f(0), b = f(1), tol = f('0.000000001');
+    const initial = vector(b, b), jac = matrix(2, 2, [0, 1, -1, 0]);
+    for (const method of ['sdirk2', 'bdf2']) {
+        let calls = 0;
+        const result = solveSystem((t, y) => vector(y.get(1), t.add(b).sub(y.get(0))),
+            a, b, initial, 96, tol, method, () => { ++calls; return jac; });
+        assert.equal(result.evaluations, calls);
+        assert.equal(result.value.get(0).compare(f(2)), 0);
+        assert.equal(result.value.get(1).compare(b), 0);
+        assert.equal(jac.get(0, 1).compare(b), 0);
+    }
+});
+
+test('solveSystem reports bad dimensions, invalid controls and original callback errors', () => {
+    const { solveSystem } = require('..');
+    const a = f(0), b = f(1), tol = f('0.000000001');
+    const initial = vector(a, b);
+    const run = (fn, ...args) => solveSystem(fn, a, b, initial, 96, tol, ...args);
+    const error = new Error('stop');
+    let calls = 0;
+    const stop = () => { ++calls; throw error; };
+    assert.throws(() => run(stop), e => e === error);
+    assert.equal(calls, 1);
+    assert.throws(() => run(stop, 'bdf2', stop), e => e === error);
+    assert.equal(calls, 2);
+    assert.throws(() => run(() => initial, 'sdirk2', stop), e => e === error);
+    assert.equal(calls, 3);
+    assert.throws(() => run(() => b));
+    assert.throws(() => run(() => vector(b)));
+    assert.throws(() => run(() => initial, 'bdf2'));
+    assert.throws(() => run(() => initial, 'bdf2', () => matrix(1, 1, [0])));
+    assert.throws(() => run(() => initial, 'sdirk2', () => initial));
+    assert.throws(() => run(() => initial, 'dopri5', undefined, 1.5));
+    assert.throws(() => run(() => initial, 'dopri5', undefined, 1));
+});
+
 test('generalized series and spherical and Struve functions', () => {
     const v = new FloatVector(), x = f(1, 120);
     assert.equal(x.hypergeometricPFQ(v, v).compare(x.exp()), 0);

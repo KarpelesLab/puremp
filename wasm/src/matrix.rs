@@ -16,7 +16,7 @@ fn limit(x: Option<f64>, default: usize) -> JsResult<usize> {
     })
 }
 
-fn shape(rows: usize, cols: usize) -> JsResult<usize> {
+pub(crate) fn shape(rows: usize, cols: usize) -> JsResult<usize> {
     rows.checked_mul(cols)
         .filter(|&n| n <= MAX_ENTRIES as usize)
         .ok_or_else(|| JsError::new("matrix size limit exceeded"))
@@ -32,6 +32,11 @@ fn entry(value: Option<&F>) -> JsResult<Float> {
 
 #[wasm_bindgen]
 impl FloatVector {
+    /// An independent handle containing a copy of every entry.
+    pub fn copy(&self) -> FloatVector {
+        FloatVector(self.0.clone())
+    }
+
     /// Copy an entry with a zero-based index.
     pub fn get(&self, i: f64) -> JsResult<Float> {
         entry(self.0.get(index(i)?))
@@ -40,7 +45,7 @@ impl FloatVector {
 
 /// A row-major matrix of finite binary floats.
 #[wasm_bindgen]
-pub struct FloatMatrix(M);
+pub struct FloatMatrix(pub(crate) M);
 
 impl FloatMatrix {
     fn wrap(a: M) -> JsResult<Self> {
@@ -69,6 +74,11 @@ impl FloatMatrix {
 
 #[wasm_bindgen]
 impl FloatMatrix {
+    /// An independent handle containing a copy of every entry.
+    pub fn copy(&self) -> FloatMatrix {
+        FloatMatrix(self.0.clone())
+    }
+
     /// Copy a row-major vector. The input retains ownership of its entries.
     #[wasm_bindgen(constructor)]
     pub fn new(rows: f64, cols: f64, data: &FloatVector) -> JsResult<FloatMatrix> {

@@ -69,9 +69,16 @@ The separate MPFR job compares both the checked and ordinary Rust methods for
 `exp`, `exp2`, `expm1`, `ln`, `log1p`, `log2`, `sqrt`, `sin`, `cos`, `tan`,
 `sin_cos`, `asin`, `acos`, `atan`, `atan2`, `sinh`, `cosh`, `tanh`, `asinh`, `acosh`,
 `atanh`, `pow`, `erf`, `erfc`, `gamma`, `ln_gamma`, `zeta`, `fma` and `hypot` against
-MPFR. It also verifies all five mathematical constants (`pi`, `ln2`, `e`, `euler_gamma`, `catalan`) in every
-rounding mode through 32,768 bits. MPFR 4.2 or newer also checks
-`sinpi` and `cospi` around multiples of a half turn. The reference program
+MPFR. It checks `fmod` and `remainder` and verifies all five mathematical
+constants (`pi`, `ln2`, `e`, `euler_gamma`, `catalan`) in every rounding mode
+through 32,768 bits. With MPFR 4.2 or newer it checks `sinpi`, `cospi`,
+`sin_cospi`, `tanpi`, `asinpi`, `acospi`, `atanpi` and `atan2pi`, including
+arguments near multiples of a half turn.
+
+Inputs with aligned exponents exercise addition, multiplication, division
+and square root at 53, 128, 256, 1024, 2048 and 4096 bits. They include
+products near rounding boundaries and both signs of same-sign sums.
+The reference program
 exports the exact input and result as signed binary significands, exponents
 and precisions. This catches a one-bit error, a lost zero sign or a changed
 output precision without using decimal approximations.
@@ -163,7 +170,10 @@ PYTHONPATH=python PUREMP_LIBRARY="$PWD/target/release/libpuremp.so" \
 
 Use `--cases 0` for the fixed examples alone. These include large Airy,
 Bessel, Fresnel and exponential integral arguments, a Lambert W input
-near the branch point, and examples for all six probability distributions.
+near the branch point and cases for all twelve continuous and three
+discrete distributions. The fixed checks include direct and inverse tails,
+logarithmic probabilities, `erfcx`, log-domain arithmetic, Dawson's integral,
+three hypergeometric series and five families of orthogonal polynomials.
 The default run adds 12 seeded inputs per sampled function at 96 bits.
 
 The seeded corpus covers incomplete gamma and beta integrals and their
@@ -188,7 +198,15 @@ precision and the absolute reference lies in [2^(e − 1), 2^e). Errors
 use the higher precision mpmath approximation. The measurements are
 empirical and cannot prove a global error bound.
 
-CI publishes the Markdown table in the job summary and the
+The report has a separate section for numerical matrix operations. It
+checks QR and SVD reconstruction, orthogonality of Q, singular values,
+eigenpairs, matrix functions and the Sylvester equation. At p bits the
+driver scales each absolute error by 2ᵖ / max(1, |reference|). It allows
+up to 256 on these small, well-conditioned cases, using at least 32 bits.
+For each refined solve, exact rational arithmetic independently checks
+the reported residual and forward error bounds.
+
+CI publishes the Markdown tables in the job summary and the
 `special-accuracy-<commit>` artifact. Pushes and pull requests run the
 default corpus. Scheduled and manual runs use 24 sampled inputs per
 function at 128 bits and the workflow run ID as seed.

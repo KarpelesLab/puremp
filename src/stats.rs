@@ -40,6 +40,7 @@
 //! assert_eq!(standard.checked_sf(&cutoff, 100, Nearest)?, tail);
 //! # Ok::<(), puremp::Error>(())
 //! ```
+#![doc = include_str!("../docs/stats.md")]
 
 use crate::{Error, Float, Int, Result, RoundingMode::Nearest};
 use alloc::vec::Vec;

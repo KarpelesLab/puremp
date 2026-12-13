@@ -14,9 +14,17 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
   buffers across operations. In-place methods return the rounding direction.
 - Real nth roots, cube roots, reciprocal square roots, base-10 logarithms
   and exponentials, and the arithmetic–geometric mean.
+- Exact binary scaling with `frexp` and `ldexp`, three remainder operations
+  (`fmod`, `remainder`, `remquo`) and single-rounding weighted sums and
+  Euclidean norms.
+- Half-turn trigonometric pairs, tangent and inverse angles, `logaddexp`,
+  `logsumexp`, `log1mexp` and `erfcx`. Finite intervals now enclose powers,
+  fused multiply-add, logarithms, hyperbolic functions, error functions and
+  half-turn trigonometric ranges with interior extrema and pole checks.
 - [Checked special functions](docs/special.md) for both real branches of
   Lambert W, exponential and Fresnel integrals, Legendre elliptic integrals,
-  Jacobi functions and inverse regularized gamma and beta tails.
+  Jacobi functions, inverse regularized gamma and beta tails, Dawson's
+  integral, ₀F₁, ₁F₁, ₂F₁ and five families of orthogonal polynomials.
 - Correctly rounded inverse error functions, checked incomplete gamma and
   beta tails, digamma and polygamma, Hurwitz zeta, integer-order real
   polylogarithms, Airy Ai and Bi, and integer-order Bessel J, Y, I and K.
@@ -26,18 +34,26 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
   side of a branch cut and each component rounds independently.
 - Student t, chi-squared and F distributions with densities, direct tails,
   quantiles and inverse survival functions. `Normal::isf` also accepts a
-  small upper-tail probability directly. All six distributions offer
-  checked rounding for densities, both tails and both inverse tails.
+  small upper-tail probability directly.
+- Gamma, beta, Weibull, log-normal, Cauchy, logistic, binomial, Poisson and
+  negative binomial distributions. All fifteen laws support checked log
+  probabilities. The [statistics guide](docs/stats.md) covers eight maximum
+  likelihood estimators and four confidence intervals.
 - Real Schur decomposition, complex right eigenvectors of real matrices,
   complex QR and Cholesky factors, matrix exponential, logarithm, square
   root and powers, and Sylvester solves. `solve_refined` returns rigorous
   residual and forward error bounds for the stored binary inputs.
 - Sparse LU and Cholesky, restarted GMRES, preconditioned conjugate
   gradients, Jacobi, SSOR and incomplete LU and Cholesky factors.
+- Complex SVD, Schur form and right eigenpairs, matrix trigonometric and
+  hyperbolic functions, Fréchet derivatives, sparse LSQR and LSMR, and
+  sparse iterative refinement with a rigorous residual bound.
 - L-BFGS, box-constrained minimization, Levenberg–Marquardt least squares,
   gradients, Jacobians, Hessians, Hessian-vector products and higher
   directional derivatives. Reverse-mode differentiation supports weighted
   outputs. Adaptive Dormand–Prince 5(4) integrates scalar and vector ODEs.
+- [Numerical solvers](docs/numerics.md) for smooth nonlinear constraints,
+  dense ODE output, event crossings and stiff systems using SDIRK2.
 - Certified complex root isolation with disjoint rational disks and
   multiplicities. Number fields support embeddings, generated subfields,
   composita, relative traces, norms and characteristic polynomials.
@@ -45,9 +61,13 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
   Python and WebAssembly. The bindings expose single-rounding reductions,
   special functions and directed probabilities. C and Python add matrix
   functions and Sylvester solves.
+- Floating matrix arithmetic, QR, SVD, complex eigenpairs of real matrices
+  and refined solves in C, Python and WebAssembly. Python supports `+`, `-`
+  and `@` on `FloatMatrix`. CI checks the exported C symbols against the header.
 - Fuzz tests for expressions, complementary tails and solver error bounds.
   [Accuracy reports](docs/differential.md) compare all five rounding modes
-  with independent references.
+  with independent references. Matrix reports separately check numerical
+  residuals and use exact rational arithmetic to verify solve bounds.
 - [NumPy object arrays](python/NUMPY.md), eight executable
   [cookbook examples](docs/cookbook.md), MPC and mpmath comparisons, and
   [benchmark reports](docs/comparison.md#public-reports) with native
@@ -55,6 +75,11 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
 
 ### Performance
 
+- Specialize aligned floating-point addition, four-limb multiplication and
+  53-bit square roots. Defer more partial products in large integer division.
+  The [measurements](docs/comparison.md#fixed-width-arithmetic-measurements)
+  include native timing ratios and allocation counts. Paired benchmarks
+  also cover rounding boundaries, cancellation, reused LU and inverse tails.
 - Accelerate Lehmer GCD with high-word bounds. Compute fewer low limbs
   for large floating-point products, round aligned quotients from residual
   bounds and use a bounded trial quotient for square roots. Ambiguous

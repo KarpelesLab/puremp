@@ -46,6 +46,59 @@ roots is 2⁻⁶⁵⁵³⁶ to 2⁶⁵⁵³⁶. Special cases can bypass the sea
   E₁(x) = −Ei(−x) for x > 0.
 - `checked_fresnel_s` and `checked_fresnel_c` use phase πt²/2 and
   integrate from zero to x. Both approach 1/2 as x tends to +∞.
+- `checked_dawson` evaluates exp(−x²) ∫₀ˣ exp(t²) dt and preserves signed
+  zero. The related `checked_erfcx` evaluates exp(x²) erfc(x). Use the
+  scaled function directly for large positive x to avoid overflow in exp(x²).
+
+## Hypergeometric series
+
+The receiver is the argument x. Pass parameters in the order shown below,
+then the output precision and rounding mode.
+
+| Function | Rust call |
+|---|---|
+| Confluent limit ₀F₁ | `x.checked_hypergeometric_0f1(&b, p, mode)` |
+| Kummer ₁F₁ | `x.checked_hypergeometric_1f1(&a, &b, p, mode)` |
+| Gauss ₂F₁ | `x.checked_hypergeometric_2f1(&a, &b, &c, p, mode)` |
+
+The last parameter before the precision is the lower parameter. A
+nonpositive integer there gives `Error::Domain`. A nonpositive integer
+upper parameter terminates the series, so the method can evaluate an
+exact polynomial even outside the usual convergence radius. For example,
+₂F₁(−2, 1, 1, x) = (1 − x)².
+
+```rust
+use puremp::{Float, RoundingMode::Nearest};
+fn main() -> puremp::Result<()> {
+    let f = |x| Float::from_f64(x, 80, Nearest);
+    let x = f(3.0);
+    let value = x.checked_hypergeometric_2f1(&f(-2.0), &f(1.0), &f(1.0), 80, Nearest)?;
+    assert_eq!(value, f(4.0));
+    Ok(())
+}
+```
+
+A nonterminating ₂F₁ requires |x| < 1. Near the endpoints the series may
+exhaust its budget of min(128w + 1024, 2²⁰) terms at w working bits and
+return `Error::NoConvergence`.
+
+## Orthogonal polynomials
+
+Call the method on x with the degree `n: u32`, precision and rounding mode.
+The following normalizations determine which polynomial you get.
+
+| Method | Normalization |
+|---|---|
+| `checked_legendre` | Pₙ(1) = 1 |
+| `checked_laguerre` | Ordinary Lₙ(0) = 1 |
+| `checked_hermite` | Physicists' H₁(x) = 2x |
+| `checked_chebyshev_t` | First kind, T₁(x) = x |
+| `checked_chebyshev_u` | Second kind, U₁(x) = 2x |
+
+The recurrences use integers and round once at the end. Both these
+polynomials and terminating hypergeometric series have a maximum degree
+of 4096 and a work limit of 2²² bits on the estimated size of the
+intermediate values. Exceeding a limit gives `Error::ResourceLimit`.
 
 ## Elliptic functions
 
@@ -107,7 +160,8 @@ assert shape.gamma_q(x, precision=96, rounding=RoundingMode.NEAREST) == q
 ```
 
 With the `ffi` feature, C callers pass the receiver as the first argument.
-The [header](../include/puremp.h) lists the rounding modes. Forward gamma
+The [header](https://github.com/KarpelesLab/puremp/blob/master/include/puremp.h)
+lists the rounding modes. Forward gamma
 and beta tails with a rounding argument have a `_rounded` suffix. Every
 successful call returns a new handle. A failed evaluation returns `NULL`.
 
@@ -128,5 +182,5 @@ int main(void) {
 }
 ```
 
-See [the accuracy checks](differential.md#special-functions-and-distributions-with-mpmath)
+See [the accuracy checks](https://github.com/KarpelesLab/puremp/blob/master/docs/differential.md#special-functions-and-distributions-with-mpmath)
 to compare the bindings with independent reference values.

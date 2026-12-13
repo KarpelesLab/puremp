@@ -14,7 +14,7 @@ cannot recover digits lost while constructing the input.
 | `Exponential::new(rate)` | Mean 1/rate |
 | `Gamma::new(shape, scale)` | Mean shape × scale |
 | `Weibull::new(shape, scale)` | Survival probability exp(−(x/scale)^shape) for x ≥ 0 |
-| `Beta::new(alpha, beta)` | Positive shapes on [0,1] |
+| `Beta::new(alpha, beta)` | Positive shapes on `[0, 1]` |
 | `Cauchy::new(location, scale)` | Median location and positive scale |
 | `Logistic::new(location, scale)` | Mean location and positive scale |
 | `StudentT::new(df)`, `ChiSquared::new(df)`, `FisherF::new(df1, df2)` | Positive degrees of freedom |

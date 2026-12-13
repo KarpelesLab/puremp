@@ -25,6 +25,8 @@
 //! assert_eq!(a.regularized_beta(&f(2.), &f(0.5), 96)?, f(0.75));
 //! # Ok::<(), puremp::Error>(())
 //! ```
+#![doc = include_str!("../docs/special.md")]
+
 mod airy;
 mod asymptotic;
 pub(crate) mod bounds;

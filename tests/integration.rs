@@ -3,8 +3,11 @@
 //! These check behaviour against values computed independently (by hand or with
 //! another arbitrary-precision tool). No arithmetic oracle crate is used — the
 //! crate ships no foreign code, and the same discipline extends to its tests.
+#![cfg(feature = "int")]
 
-use puremp::{Int, Nat, Rational, SeedRng, Sign};
+#[cfg(feature = "rational")]
+use puremp::Rational;
+use puremp::{Int, Nat, SeedRng, Sign};
 
 fn nat(s: &str) -> Nat {
     s.parse().expect("valid natural literal")
@@ -201,6 +204,7 @@ fn int_truncated_div_rem() {
     assert_eq!(r.to_string(), "-1");
 }
 
+#[cfg(feature = "rational")]
 #[test]
 fn rational_reduces_and_computes() {
     let half = Rational::new(int("2"), int("4"));
@@ -227,6 +231,7 @@ fn rational_reduces_and_computes() {
     assert!(Rational::checked_new(int("1"), int("0")).is_none());
 }
 
+#[cfg(feature = "rational")]
 #[test]
 fn rational_sign_is_canonical() {
     // Negative denominator moves the sign to the numerator.
@@ -236,6 +241,7 @@ fn rational_sign_is_canonical() {
     assert_eq!(r.denominator().to_string(), "2");
 }
 
+#[cfg(feature = "rational")]
 #[test]
 fn rational_full_surface() {
     // Constructors and consts.
@@ -283,6 +289,7 @@ fn rational_full_surface() {
     assert_eq!(x.denominator().to_string(), "4");
 }
 
+#[cfg(feature = "rational")]
 #[test]
 fn rational_write_decimal() {
     let mut out = String::new();
@@ -1160,6 +1167,7 @@ fn factorization_differential_batch() {
     }
 }
 
+#[cfg(feature = "rational")]
 #[test]
 fn continued_fractions() {
     let r = |s: &str| -> Rational { s.parse().unwrap() };

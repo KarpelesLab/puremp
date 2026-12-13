@@ -7,6 +7,7 @@
 //! `(a+b)ᵖ = aᵖ + bᵖ`, Rabin irreducibility (including rejection of reducible
 //! moduli and non-prime characteristics), and exhaustive checks over the small
 //! fields `GF(2³)` and `GF(3²)`.
+#![cfg(feature = "galois")]
 
 use puremp::galois::{GaloisField, GfElement};
 use puremp::{Int, ModInt};

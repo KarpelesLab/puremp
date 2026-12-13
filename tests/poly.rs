@@ -1,11 +1,14 @@
 //! Tests for generic polynomials.
-#![cfg(all(feature = "poly", feature = "rational"))]
+#![cfg(all(feature = "poly", feature = "int"))]
 
-use puremp::{Int, Poly, Rational};
+#[cfg(feature = "rational")]
+use puremp::Rational;
+use puremp::{Int, Poly};
 
 fn pint(cs: &[i64]) -> Poly<Int> {
     Poly::new(cs.iter().map(|&c| Int::from(c)).collect())
 }
+#[cfg(feature = "rational")]
 fn prat(cs: &[i64]) -> Poly<Rational> {
     Poly::new(cs.iter().map(|&c| Rational::from(c)).collect())
 }
@@ -30,6 +33,7 @@ fn ring_operations() {
     assert_eq!(pint(&[-1, 0, 1]).to_string(), "1·x^2 + -1");
 }
 
+#[cfg(feature = "rational")]
 #[test]
 fn field_division_and_gcd() {
     // (x^2 - 1) / (x - 1) = x + 1, remainder 0
@@ -51,29 +55,20 @@ fn field_division_and_gcd() {
     assert!(g.leading().unwrap().is_one());
 }
 
+#[cfg(feature = "rational")]
 #[test]
-fn real_root_isolation_and_approximation() {
-    use puremp::{Float, RoundingMode};
-    let n = RoundingMode::Nearest;
-
+fn real_root_isolation() {
     // (x-1)(x-2)(x-3) = x^3 - 6x^2 + 11x - 6 : three real roots
     let p = prat(&[-6, 11, -6, 1]);
     assert_eq!(p.real_root_count(), 3);
-    let roots = p.real_roots(53, n);
-    assert_eq!(roots.len(), 3);
-    let vals: Vec<f64> = roots.iter().map(Float::to_f64).collect();
-    assert_eq!(vals, vec![1.0, 2.0, 3.0]);
+    assert_eq!(p.isolate_real_roots().len(), 3);
 
     // x^2 - 2 : two irrational roots ±√2
     let p2 = prat(&[-2, 0, 1]);
     assert_eq!(p2.real_root_count(), 2);
-    let r = p2.real_roots(60, n);
-    assert!((r[0].to_f64() + core::f64::consts::SQRT_2).abs() < 1e-15);
-    assert!((r[1].to_f64() - core::f64::consts::SQRT_2).abs() < 1e-15);
 
     // x^2 + 1 : no real roots
     assert_eq!(prat(&[1, 0, 1]).real_root_count(), 0);
-    assert!(prat(&[1, 0, 1]).real_roots(30, n).is_empty());
 
     // count in a sub-interval: (x-1)(x-2)(x-3), roots in (1.5, 3.5] -> 2
     assert_eq!(
@@ -88,6 +83,22 @@ fn real_root_isolation_and_approximation() {
     assert_eq!(prat(&[1, -2, 1]).real_root_count(), 1);
 }
 
+#[cfg(feature = "float")]
+#[test]
+fn real_root_approximation() {
+    use puremp::{Float, RoundingMode};
+    let n = RoundingMode::Nearest;
+    let roots = prat(&[-6, 11, -6, 1]).real_roots(53, n);
+    assert_eq!(roots.len(), 3);
+    let vals: Vec<f64> = roots.iter().map(Float::to_f64).collect();
+    assert_eq!(vals, vec![1.0, 2.0, 3.0]);
+    let r = prat(&[-2, 0, 1]).real_roots(60, n);
+    assert!((r[0].to_f64() + core::f64::consts::SQRT_2).abs() < 1e-15);
+    assert!((r[1].to_f64() - core::f64::consts::SQRT_2).abs() < 1e-15);
+    assert!(prat(&[1, 0, 1]).real_roots(30, n).is_empty());
+}
+
+#[cfg(feature = "rational")]
 #[test]
 fn karatsuba_matches_schoolbook_large() {
     // Above the Karatsuba threshold, verify against an independent naive product

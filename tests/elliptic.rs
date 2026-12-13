@@ -6,6 +6,7 @@
 //! (checked against the known 19 and the Hasse bound), `is_on_curve`, the
 //! singular-curve rejection, `scalar_mul`, and — over `ℚ` — the doublings of the
 //! rational point `(3, 5)` on `y² = x³ − 2`.
+#![cfg(feature = "elliptic")]
 
 use puremp::mod_int::ModInt;
 use puremp::rational::Rational;

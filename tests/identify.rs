@@ -5,6 +5,7 @@
 //! Each test drives a *known* closed form to a few hundred bits and checks that
 //! PSLQ recovers it (as a rendered `Display` or exact coefficients), plus a
 //! negative case that must not be mis-identified.
+#![cfg(feature = "identify")]
 
 use puremp::identify::{identify, identify_with, machin_like};
 use puremp::{Float, Int, RoundingMode};

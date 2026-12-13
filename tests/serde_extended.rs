@@ -1,7 +1,7 @@
 //! serde round-trip tests for the extended numeric types.
 #![cfg(feature = "serde")]
 
-use puremp::{Int, Rational};
+use puremp::Int;
 
 fn roundtrip<T>(v: &T) -> T
 where
@@ -59,20 +59,28 @@ fn complex() {
     use puremp::Complex;
     let c = Complex::new(Int::from(3), Int::from(-4));
     assert_eq!(roundtrip(&c), c);
-    let cr = Complex::new(Rational::new(1.into(), 2.into()), Rational::from(3));
-    assert_eq!(roundtrip(&cr), cr);
+    #[cfg(feature = "rational")]
+    {
+        use puremp::Rational;
+        let cr = Complex::new(Rational::new(1.into(), 2.into()), Rational::from(3));
+        assert_eq!(roundtrip(&cr), cr);
+    }
 }
 
 #[cfg(feature = "poly")]
 #[test]
 fn poly() {
     use puremp::Poly;
-    let p: Poly<Rational> = Poly::new(vec![
-        Rational::from(1),
-        Rational::from(-2),
-        Rational::from(1),
-    ]);
-    assert_eq!(roundtrip(&p), p);
+    #[cfg(feature = "rational")]
+    {
+        use puremp::Rational;
+        let p: Poly<Rational> = Poly::new(vec![
+            Rational::from(1),
+            Rational::from(-2),
+            Rational::from(1),
+        ]);
+        assert_eq!(roundtrip(&p), p);
+    }
     let pi: Poly<Int> = Poly::new(vec![Int::from(5), Int::from(0), Int::from(7)]);
     assert_eq!(roundtrip(&pi), pi);
 }
@@ -92,7 +100,7 @@ fn matrix() {
 #[cfg(feature = "algebraic")]
 #[test]
 fn algebraic_types() {
-    use puremp::{Algebraic, Poly, Quadratic};
+    use puremp::{Algebraic, Poly, Quadratic, Rational};
     let q = Quadratic::sqrt(Int::from(2)).add(&Quadratic::from(Int::ONE)); // 1 + √2
     assert_eq!(roundtrip(&q), q);
 
@@ -112,8 +120,7 @@ fn algebraic_types() {
 #[cfg(feature = "float")]
 #[test]
 fn fixed_float_and_interval() {
-    use puremp::{FixedFloat, Float, Interval, RoundingMode};
-    let n = RoundingMode::Nearest;
+    use puremp::{FixedFloat, RoundingMode};
     let f = FixedFloat::from_f64(1.5, 64, RoundingMode::TowardPositive);
     let back: FixedFloat = roundtrip(&f);
     assert_eq!(back, f);
@@ -121,6 +128,8 @@ fn fixed_float_and_interval() {
 
     #[cfg(feature = "interval")]
     {
+        use puremp::{Float, Interval};
+        let n = RoundingMode::Nearest;
         let iv = Interval::new(Float::from_f64(1.0, 53, n), Float::from_f64(2.0, 53, n), 53);
         let bk: Interval = roundtrip(&iv);
         assert_eq!(bk.lower().to_f64(), 1.0);

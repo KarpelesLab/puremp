@@ -9,6 +9,7 @@
 //! - every prime `ℓ ≡ 4, 7, 8 (mod 9)` is a sum of two rational cubes (OpenAI,
 //!   *The Selmer converse for elliptic curves at every prime*, preprint
 //!   September 24, 2026, §10 — not refereed).
+#![cfg(feature = "elliptic")]
 
 use puremp::cubes::{
     cube_sum_curve, cube_sum_to_curve, curve_to_cube_sum, search_quartic_points, sum_of_two_cubes,

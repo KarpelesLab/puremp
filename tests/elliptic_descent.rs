@@ -12,6 +12,7 @@
 //! - `y² = x³ + 17x`: the isogenous quartic `u⁴ − 17v⁴ = 2w²` (Lind–Reichardt)
 //!   is everywhere locally soluble but has no rational point, so the Selmer
 //!   bound exceeds the rank and the result must be `Bounds`.
+#![cfg(feature = "elliptic")]
 
 use puremp::elliptic_descent::{
     certificate_from_descent, quartic_is_locally_soluble, quartic_is_real_soluble,

@@ -166,6 +166,10 @@ name = "galois_bench"
 required-features=["std","poly","galois"]
 
 [[example]]
+name = "gf_kronecker_bench"
+required-features = ["std", "poly", "galois"]
+
+[[example]]
 name = "rational_xreduce_bench"
 required-features=["std","rational"]
 

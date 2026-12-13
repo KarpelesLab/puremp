@@ -2,6 +2,7 @@
 //! two's-complement bit access, rounding shifts, radixes up to 62, roots and
 //! perfect powers, byte import/export. Expected values were cross-checked
 //! against GMP 6 (`mpz_*`) as a black box.
+#![cfg(feature = "int")]
 
 use puremp::{Int, Nat};
 

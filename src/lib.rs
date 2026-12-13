@@ -82,7 +82,8 @@
 //! # Example
 //!
 //! ```
-//! use puremp::{Int, Rational};
+//! # #[cfg(feature = "int")] {
+//! use puremp::Int;
 //!
 //! // Arbitrary-precision integers.
 //! let big = Int::from(2).pow(128);
@@ -90,10 +91,14 @@
 //! assert_eq!(Int::from(1071).gcd(&Int::from(462)).to_string(), "21");
 //! assert_eq!(Int::from(2).modpow(&Int::from(10), &Int::from(1000)).to_string(), "24");
 //!
+//! # #[cfg(feature = "rational")] {
 //! // Exact rationals, always in lowest terms.
+//! use puremp::Rational;
 //! let third = Rational::new(Int::from(1), Int::from(3));
 //! let sum = &(&third + &third) + &third;
 //! assert_eq!(sum.to_string(), "1");
+//! # }
+//! # }
 //! ```
 //!
 //! # `no_std`
@@ -120,7 +125,7 @@
 #[cfg(feature = "alloc")]
 extern crate alloc;
 
-#[cfg(feature = "std")]
+#[cfg(any(feature = "std", test))]
 extern crate std;
 
 pub mod error;

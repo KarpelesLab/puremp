@@ -194,7 +194,10 @@ pub use series::{Taylor, TaylorCoefficient};
 #[cfg(feature = "linalg")]
 pub mod linalg;
 #[cfg(feature = "linalg")]
-pub use linalg::{Qr, Svd, SymmetricEigen, qr, svd, symmetric_eigen};
+pub use linalg::{
+    Qr, Svd, SymmetricEigen, condition_number, condition_number_with_rcond, least_squares,
+    least_squares_with_rcond, pseudoinverse, pseudoinverse_with_rcond, qr, svd, symmetric_eigen,
+};
 
 mod simd_kernels;
 

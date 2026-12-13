@@ -220,3 +220,95 @@ fn checked_exponents_and_working_precision() {
         assert_eq!(symmetric_eigen(&extreme, P, 1), Err(Error::Overflow));
     }
 }
+
+#[test]
+fn minimum_norm_least_squares() {
+    use puremp::linalg::least_squares;
+    // The residual [1,-2,1] is perpendicular to both columns.
+    let a = matrix(3, 2, &[1, 0, 1, 1, 1, 2]);
+    let x = least_squares(&a, &[num(3), num(3), num(9)], P, 24).unwrap();
+    assert_eq!(x, [num(2), num(3)]);
+    let wide = matrix(2, 3, &[1, 0, 1, 0, 1, 1]);
+    let x = least_squares(&wide, &[num(4), num(5)], P, 24).unwrap();
+    assert_eq!(x, [num(1), num(2), num(3)]);
+    let singular = matrix(3, 2, &[1, 2, 2, 4, 3, 6]);
+    let x = least_squares(&singular, &[num(5), num(10), num(15)], P, 24).unwrap();
+    assert_eq!(x, [num(1), num(2)]);
+    assert_eq!(least_squares(&a, &[num(1)], P, 24), Err(Error::Domain));
+    assert_eq!(
+        least_squares(&a, &[num(1), num(0), Float::nan(P)], P, 24),
+        Err(Error::Domain)
+    );
+    assert_eq!(
+        least_squares(&a, &[num(1), num(0), num(0)], P, 0),
+        Err(Error::NoConvergence)
+    );
+    assert_eq!(
+        least_squares(&M::new(0, 3, vec![]), &[], P, 0).unwrap(),
+        vec![num(0); 3]
+    );
+    assert_eq!(
+        least_squares(&M::new(0, usize::MAX, vec![]), &[], P, 0),
+        Err(Error::ResourceLimit)
+    );
+}
+
+#[test]
+fn penrose_identities() {
+    use puremp::linalg::pseudoinverse;
+    for a in [
+        matrix(3, 2, &[1, 2, 2, 4, 3, 6]),
+        matrix(2, 3, &[4, 1, -3, 2, 7, 4]),
+        matrix(3, 3, &[1, 2, 3, -1, 6, 4, 7, 8, 9]),
+        M::filled(num(0), 2, 4),
+    ] {
+        let b = pseudoinverse(&a, P, 24).unwrap();
+        let ab = a.mul(&b);
+        let ba = b.mul(&a);
+        close(&ab.mul(&a), &a);
+        close(&ba.mul(&b), &b);
+        close(&ab, &ab.transpose());
+        close(&ba, &ba.transpose());
+    }
+    assert_eq!(
+        shape(&pseudoinverse(&M::new(usize::MAX, 0, vec![]), P, 0).unwrap()),
+        (0, usize::MAX)
+    );
+}
+
+#[test]
+fn condition_and_rank_cutoff() {
+    use puremp::linalg::{
+        condition_number, condition_number_with_rcond, least_squares_with_rcond,
+        pseudoinverse_with_rcond,
+    };
+    let a = diagonal(&[num(4), num(-1)]);
+    assert_eq!(condition_number(&a, P, 0).unwrap(), num(4));
+    assert!(
+        condition_number(&matrix(2, 2, &[1, 2, 2, 4]), P, 12)
+            .unwrap()
+            .is_infinite()
+    );
+    let ill = diagonal(&[num(1), pow2(-5000)]);
+    assert!(condition_number(&ill, P, 0).unwrap().is_infinite());
+    assert_eq!(
+        condition_number_with_rcond(&ill, P, 0, &num(0)).unwrap(),
+        pow2(5000)
+    );
+    assert_eq!(
+        pseudoinverse_with_rcond(&ill, P, 0, &num(0)).unwrap(),
+        diagonal(&[num(1), pow2(5000)])
+    );
+    let x = least_squares_with_rcond(&a, &[num(4), num(3)], P, 0, &pow2(-2)).unwrap();
+    assert_eq!(x, [num(1), num(0)]);
+    for r in [num(-1), num(2), Float::nan(P), Float::infinity(P)] {
+        assert_eq!(
+            condition_number_with_rcond(&a, P, 0, &r),
+            Err(Error::Domain)
+        );
+    }
+    assert_eq!(
+        condition_number(&matrix(0, 0, &[]), P, 0),
+        Err(Error::Domain)
+    );
+}

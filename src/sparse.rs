@@ -557,4 +557,9 @@ impl<T: Ring> Matrix<T> {
 #[cfg(feature = "float")]
 mod iterative;
 #[cfg(feature = "float")]
-pub use iterative::{IterativeSolution, bicgstab, conjugate_gradient};
+pub use iterative::{IterativeSolution, bicgstab, conjugate_gradient, gmres, gmres_preconditioned};
+
+#[cfg(feature = "float")]
+mod factor;
+#[cfg(feature = "float")]
+pub use factor::{Jacobi, SparseLu, ilu0, sparse_lu};

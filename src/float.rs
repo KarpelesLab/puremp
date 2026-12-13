@@ -52,6 +52,7 @@ mod certified;
 mod expression;
 mod more;
 mod reduce;
+mod scaling;
 mod scratch;
 mod stable;
 pub use scratch::FloatScratch;

@@ -470,6 +470,8 @@ fn rectangular(r: &Int, mag: &Nat, w: u64, exponential: bool) -> (Int, Int, u64)
     )
 }
 
+mod logarithms;
+
 // x = 2^e·m, 1 ≤ m < 2. Replacing m by its truncation costs < 1 unit
 // in ln(m). Then y = (m-1)/(m+1) ≤ 1/3, so rounding down y costs < 3
 // units in 2·atanh(y). Truncating y² and each subsequent multiplication
@@ -477,14 +479,22 @@ fn rectangular(r: &Int, mag: &Nat, w: u64, exponential: bool) -> (Int, Int, u64)
 // Each divided term costs < 3 units and the tail after a zero power
 // costs < 2/(1-1/9) units, before doubling.
 fn logarithm(x: &Float, w: u64) -> Result<(Int, Int)> {
-    let unit = Nat::one().shl(w);
+    if (64..=96).contains(&w)
+        && let [a] = x.significand().unwrap().as_limbs()
+    {
+        return Ok(logarithms::word(*a, top(x), w));
+    }
     let m = shifted_magnitude(
         x.significand().unwrap(),
         i128::from(w + 1) - i128::from(x.precision()),
     )?;
-    if w >= 1536 {
+    if w > crate::float_mp_consts::PLOG_BITS {
         return log_agm(m, top(x), w);
     }
+    if w >= 96 {
+        return Ok(logarithms::reduced(&m, top(x), w));
+    }
+    let unit = Nat::one().shl(w);
     let (mut power, _) = m
         .checked_sub(&unit)
         .unwrap()

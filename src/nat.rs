@@ -3395,6 +3395,22 @@ impl ArithmeticScratch {
         self.mul_into(out, a, a);
     }
 
+    /// Write `floor(a * b / 2^bits)`, retaining the full product's storage
+    /// for the next call. Useful for fixed-point recurrence relations.
+    pub fn mul_shr_into(&mut self, out: &mut Nat, a: &Nat, b: &Nat, bits: u64) {
+        self.mul_into(out, a, b);
+        let words = bits / u64::from(LIMB_BITS);
+        if words >= out.limbs.len() as u64 {
+            out.limbs.clear();
+            return;
+        }
+        let words = words as usize;
+        out.limbs.copy_within(words.., 0);
+        out.limbs.truncate(out.limbs.len() - words);
+        shr_limbs_in_place(&mut out.limbs, (bits % u64::from(LIMB_BITS)) as u32);
+        out.normalize();
+    }
+
     /// Write the quotient and remainder of `a / b` to `q` and `r`.
     /// Returns [`Error::DivisionByZero`] without changing either output for `b = 0`.
     pub fn div_rem_into(&mut self, q: &mut Nat, r: &mut Nat, a: &Nat, b: &Nat) -> Result<()> {
@@ -4984,6 +5000,19 @@ impl Nat {
         let (mut q, mut r) = (Nat::zero(), Nat::zero());
         ArithmeticScratch::new().knuth_into(&mut q, &mut r, self, rhs);
         (q, r)
+    }
+
+    /// Store the quotient by a nonzero word, retaining the destination's
+    /// allocation across the term divisions of a fixed-point series.
+    #[cfg(feature = "float")]
+    pub(crate) fn assign_div_word(&mut self, x: &Nat, d: Limb) {
+        self.limbs.clone_from(&x.limbs);
+        if !self.limbs.is_empty() && d != 1 {
+            let shift = d.leading_zeros();
+            let dn = d << shift;
+            divrem_1_normalized_in_place(&mut self.limbs, dn, shift, recip_2by1(dn));
+            self.normalize();
+        }
     }
 
     /// Divides by a single-limb value, returning `(quotient, remainder)`.

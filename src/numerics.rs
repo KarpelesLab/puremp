@@ -1,8 +1,9 @@
 //! Arbitrary-precision numerical quadrature, initial-value problems and local optimization.
 //!
-//! [`minimize_bfgs`] solves smooth unconstrained minimization problems.
-//! With `linalg`, `solve_nonlinear` applies damped Newton iterations to
-//! systems of nonlinear equations. Both check the rounded result.
+//! [`minimize_bfgs`] and [`minimize_lbfgs`] solve smooth unconstrained
+//! minimization problems, and [`minimize_bounded`] enforces box constraints.
+//! With `linalg`, `solve_nonlinear` applies damped Newton iteration and
+//! `levenberg_marquardt` fits nonlinear least squares. All check the rounded result.
 //!
 //! The integration and ODE algorithms refine a grid and extrapolate in the squared mesh size.
 //! The requested precision is the **output** precision in bits. The callback
@@ -407,6 +408,8 @@ pub fn solve_ivp(
 }
 
 mod optimize;
-pub use optimize::{Evaluation, OptimizationResult, minimize_bfgs};
+pub use optimize::{
+    Evaluation, OptimizationResult, minimize_bfgs, minimize_bounded, minimize_lbfgs,
+};
 #[cfg(feature = "linalg")]
-pub use optimize::{NonlinearSolution, solve_nonlinear};
+pub use optimize::{NonlinearSolution, levenberg_marquardt, solve_nonlinear};

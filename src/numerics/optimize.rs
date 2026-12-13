@@ -3,7 +3,7 @@
 use crate::{Error, Float, Int, Result, RoundingMode::Nearest};
 #[cfg(feature = "linalg")]
 use crate::{Matrix, linalg::lu};
-use alloc::vec::Vec;
+use alloc::{collections::VecDeque, vec::Vec};
 
 /// A numerical callback may return its output directly or use
 /// [`crate::Result`] to propagate an evaluation error.
@@ -22,14 +22,15 @@ impl<T> Evaluation<T> for Result<T> {
     }
 }
 
-/// Result of an unconstrained BFGS minimization.
+/// Result of local minimization.
 #[derive(Clone, Debug, PartialEq)]
 pub struct OptimizationResult {
     /// Final coordinates, rounded to the requested precision.
     pub point: Vec<Float>,
     /// Objective at the returned point, rounded to the requested precision.
     pub value: Float,
-    /// Largest absolute gradient coordinate evaluated at the returned point.
+    /// Largest absolute gradient coordinate at the returned point. For box
+    /// constraints this uses the feasible projected gradient.
     pub gradient_norm: Float,
     /// Number of objective and gradient evaluations, including rejected steps.
     pub evaluations: usize,
@@ -167,6 +168,126 @@ fn update(h: &mut [Float], s: &[Float], y: &[Float], w: u64) -> Result<()> {
     Ok(())
 }
 
+struct Pair {
+    step: Vec<Float>,
+    change: Vec<Float>,
+    curvature: Float,
+}
+
+enum Inverse {
+    Dense(Vec<Float>),
+    Limited {
+        capacity: usize,
+        pairs: VecDeque<Pair>,
+    },
+}
+
+impl Inverse {
+    fn reset(&mut self, n: usize, w: u64) -> Result<()> {
+        match self {
+            Self::Dense(h) => *h = identity(n, w)?,
+            Self::Limited { pairs, .. } => pairs.clear(),
+        }
+        Ok(())
+    }
+
+    fn observe(&mut self, step: Vec<Float>, change: Vec<Float>, w: u64) -> Result<()> {
+        match self {
+            Self::Dense(h) => update(h, &step, &change, w),
+            Self::Limited { capacity, pairs } => {
+                let curvature = dot(&step, &change, w)?;
+                if !curvature.is_zero() && !curvature.is_sign_negative() {
+                    if pairs.len() == *capacity {
+                        pairs.pop_front();
+                    }
+                    pairs.push_back(Pair {
+                        step,
+                        change,
+                        curvature,
+                    });
+                } else {
+                    // Backtracking enforces sufficient decrease only. Restart
+                    // after a curvature failure to avoid retaining a stale
+                    // scale through a long nonconvex section.
+                    pairs.clear();
+                }
+                Ok(())
+            }
+        }
+    }
+
+    fn apply(&mut self, g: &[Float], w: u64) -> Result<Vec<Float>> {
+        match self {
+            Self::Dense(h) => {
+                if h.is_empty() {
+                    *h = identity(g.len(), w)?;
+                }
+                matvec(h, g, w)
+            }
+            Self::Limited { pairs, .. } => {
+                // L-BFGS two-loop recursion, starting the inverse with
+                // (sᵀy / yᵀy) I from the most recent accepted pair.
+                let mut q = g.to_vec();
+                let mut alpha = Vec::with_capacity(pairs.len());
+                for pair in pairs.iter().rev() {
+                    let a = dot(&pair.step, &q, w)?.checked_div(&pair.curvature, w, Nearest)?;
+                    let neg = a.neg();
+                    for (v, y) in q.iter_mut().zip(&pair.change) {
+                        *v = neg.checked_fma(y, v, w, Nearest)?;
+                    }
+                    alpha.push(a);
+                }
+                if let Some(last) = pairs.back() {
+                    let scale = last.curvature.checked_div(
+                        &dot(&last.change, &last.change, w)?,
+                        w,
+                        Nearest,
+                    )?;
+                    for v in &mut q {
+                        *v = v.checked_mul(&scale, w, Nearest)?;
+                    }
+                }
+                for (pair, a) in pairs.iter().zip(alpha.into_iter().rev()) {
+                    let b = dot(&pair.change, &q, w)?.checked_div(&pair.curvature, w, Nearest)?;
+                    let coeff = a - b;
+                    for (v, s) in q.iter_mut().zip(&pair.step) {
+                        *v = coeff.checked_fma(s, v, w, Nearest)?;
+                    }
+                }
+                Ok(q)
+            }
+        }
+    }
+}
+
+type Bounds<'a> = Option<&'a [(Float, Float)]>;
+
+// Remove gradient components whose negative points outside the box.
+fn projected(x: &[Float], g: &[Float], bounds: Bounds<'_>) -> Vec<Float> {
+    let mut out = g.to_vec();
+    if let Some(boxes) = bounds {
+        for ((v, t), (lo, hi)) in out.iter_mut().zip(x).zip(boxes) {
+            if (t == lo && !v.is_sign_negative()) || (t == hi && v.is_sign_negative()) {
+                *v = Float::zero(v.precision());
+            }
+        }
+    }
+    out
+}
+
+fn project_point(x: &mut [Float], bounds: Bounds<'_>, w: u64) {
+    if let Some(boxes) = bounds {
+        for (t, (lo, hi)) in x.iter_mut().zip(boxes) {
+            if *t < *lo {
+                *t = lo.round(w, Nearest);
+            }
+            if *t > *hi {
+                *t = hi.round(w, Nearest);
+            }
+        }
+    }
+}
+
 /// Minimizes a smooth unconstrained real objective by inverse BFGS with
 /// Armijo backtracking. The callback returns `(value, gradient)` or a
 /// [`crate::Result`] containing that pair. Use the precision of the input
@@ -195,13 +316,111 @@ fn update(h: &mut [Float], s: &[Float], y: &[Float], w: u64) -> Result<()> {
 /// # Ok::<(), puremp::Error>(())
 /// ```
 pub fn minimize_bfgs<T: Evaluation<(Float, Vec<Float>)>>(
-    mut f: impl FnMut(&[Float]) -> T,
+    f: impl FnMut(&[Float]) -> T,
     initial: &[Float],
     precision: u64,
     tolerance: &Float,
     max_evaluations: usize,
 ) -> Result<OptimizationResult> {
+    minimize(
+        f,
+        initial,
+        None,
+        precision,
+        tolerance,
+        max_evaluations,
+        Inverse::Dense(Vec::new()),
+    )
+}
+
+/// Minimizes a smooth objective using the last `memory` positive-curvature
+/// secant pairs. Each iteration uses `O(memory × dimension)` storage and
+/// arithmetic in addition to callback costs. Zero memory returns
+/// [`Error::Domain`]. The stopping test and errors are as in [`minimize_bfgs`].
+pub fn minimize_lbfgs<T: Evaluation<(Float, Vec<Float>)>>(
+    f: impl FnMut(&[Float]) -> T,
+    initial: &[Float],
+    precision: u64,
+    tolerance: &Float,
+    max_evaluations: usize,
+    memory: usize,
+) -> Result<OptimizationResult> {
+    if memory == 0 {
+        return Err(Error::Domain);
+    }
+    minimize(
+        f,
+        initial,
+        None,
+        precision,
+        tolerance,
+        max_evaluations,
+        Inverse::Limited {
+            capacity: memory,
+            pairs: VecDeque::new(),
+        },
+    )
+}
+
+/// Locally minimizes a smooth objective on a closed box by projected
+/// limited-memory BFGS with up to eight secant pairs and Armijo backtracking.
+/// Each coordinate has a finite inclusive `(lower, upper)` pair. Fixed
+/// coordinates are allowed. The initial point must be feasible and each
+/// endpoint exactly representable at the requested precision. Invalid boxes
+/// return [`Error::Domain`]. All callback points stay in the box.
+///
+/// At a lower bound a nonnegative gradient component counts as zero.
+/// At an upper bound a nonpositive component counts as zero. The maximum
+/// remaining absolute component must be at most `tolerance` at the rounded
+/// output. Other errors and restrictions are as in [`minimize_bfgs`].
+pub fn minimize_bounded<T: Evaluation<(Float, Vec<Float>)>>(
+    f: impl FnMut(&[Float]) -> T,
+    initial: &[Float],
+    bounds: &[(Float, Float)],
+    precision: u64,
+    tolerance: &Float,
+    max_evaluations: usize,
+) -> Result<OptimizationResult> {
+    minimize(
+        f,
+        initial,
+        Some(bounds),
+        precision,
+        tolerance,
+        max_evaluations,
+        Inverse::Limited {
+            capacity: 8,
+            pairs: VecDeque::new(),
+        },
+    )
+}
+
+fn minimize<T: Evaluation<(Float, Vec<Float>)>>(
+    mut f: impl FnMut(&[Float]) -> T,
+    initial: &[Float],
+    bounds: Bounds<'_>,
+    precision: u64,
+    tolerance: &Float,
+    max_evaluations: usize,
+    mut inverse: Inverse,
+) -> Result<OptimizationResult> {
     let (mut x, w) = start(initial, precision, tolerance)?;
+    if let Some(boxes) = bounds {
+        if boxes.len() != x.len() {
+            return Err(Error::Domain);
+        }
+        for ((lo, hi), t) in boxes.iter().zip(&x) {
+            check(lo)?;
+            check(hi)?;
+            if t < lo
+                || t > hi
+                || lo.round(precision, Nearest) != *lo
+                || hi.round(precision, Nearest) != *hi
+            {
+                return Err(Error::Domain);
+            }
+        }
+    }
     let mut count = 0;
     let mut eval = |x: &[Float]| {
         if count == max_evaluations {
@@ -216,14 +435,15 @@ pub fn minimize_bfgs<T: Evaluation<(Float, Vec<Float>)>>(
     let one = Float::from_int(&Int::ONE, w, Nearest);
     let half = Float::from_int_exp(&Int::ONE, -1, w, Nearest);
     let armijo = Float::from_int_exp(&Int::ONE, -12, w, Nearest);
-    let mut h = Vec::new();
     loop {
-        if norm(&g) <= *tolerance {
+        let pg = bounds.map(|_| projected(&x, &g, bounds));
+        let pg = pg.as_deref().unwrap_or(&g);
+        if norm(pg) <= *tolerance {
             let point = round(&x, precision);
             if point != x {
                 (value, g) = eval(&round(&point, w))?;
             }
-            let gradient_norm = norm(&g);
+            let gradient_norm = norm(&projected(&point, &g, bounds));
             if gradient_norm > *tolerance {
                 return Err(Error::NoConvergence);
             }
@@ -234,31 +454,39 @@ pub fn minimize_bfgs<T: Evaluation<(Float, Vec<Float>)>>(
                 evaluations: count,
             });
         }
-        if h.is_empty() {
-            h = identity(x.len(), w)?;
-        }
-        let mut d = matvec(&h, &g, w)?
-            .iter()
-            .map(Float::neg)
-            .collect::<Vec<_>>();
-        let mut slope = dot(&d, &g, w)?;
-        if !slope.is_sign_negative() || slope.is_zero() {
-            h = identity(x.len(), w)?;
-            d = g.iter().map(Float::neg).collect();
-            slope = dot(&d, &g, w)?;
-        }
+        let mut direction = inverse.apply(pg, w)?;
+        // A projected full step defines a feasible segment. If clipping or
+        // roundoff destroyed descent, restart with the projected gradient.
+        let mut fallback = false;
+        let (d, slope) = loop {
+            let mut d: Vec<_> = direction.iter().map(Float::neg).collect();
+            if bounds.is_some() {
+                let mut endpoint = x.iter().zip(&d).map(|(t, s)| t + s).collect::<Vec<_>>();
+                project_point(&mut endpoint, bounds, w);
+                d = difference(&endpoint, &x);
+            }
+            let slope = dot(&d, &g, w)?;
+            if slope.is_sign_negative() && !slope.is_zero() {
+                break (d, slope);
+            }
+            if fallback {
+                return Err(Error::NoConvergence);
+            }
+            inverse.reset(x.len(), w)?;
+            direction = pg.to_vec();
+            fallback = true;
+        };
         let descent = armijo.checked_mul(&slope, w, Nearest)?;
         let mut step = one.clone();
         loop {
-            let next = trial(&x, &d, &step, w)?;
+            let mut next = trial(&x, &d, &step, w)?;
+            project_point(&mut next, bounds, w);
+            if next == x {
+                return Err(Error::NoConvergence);
+            }
             let (v, gradient) = eval(&next)?;
             if v <= step.checked_fma(&descent, &value, w, Nearest)? {
-                update(
-                    &mut h,
-                    &difference(&next, &x),
-                    &difference(&gradient, &g),
-                    w,
-                )?;
+                inverse.observe(difference(&next, &x), difference(&gradient, &g), w)?;
                 (x, value, g) = (next, v, gradient);
                 break;
             }
@@ -338,4 +566,136 @@ pub fn solve_nonlinear<T: Evaluation<(Vec<Float>, Matrix<Float>)>>(
             step = step.checked_mul(&half, w, Nearest)?;
         }
     }
+}
+
+#[cfg(feature = "linalg")]
+struct Residuals {
+    residual: Vec<Float>,
+    jacobian: Matrix<Float>,
+    value: Float,
+    gradient_norm: Float,
+}
+
+#[cfg(feature = "linalg")]
+impl Residuals {
+    fn new(residual: Vec<Float>, jacobian: Matrix<Float>, n: usize, w: u64) -> Result<Self> {
+        if jacobian.cols() != n || residual.is_empty() {
+            return Err(Error::Domain);
+        }
+        jacobian.as_slice().iter().try_for_each(check)?;
+        let residual = vector(residual, jacobian.rows(), w)?;
+        let half = Float::from_int_exp(&Int::ONE, -1, w, Nearest);
+        let value = dot(&residual, &residual, w)?.checked_mul(&half, w, Nearest)?;
+        let mut gradient_norm = Float::zero(w);
+        for j in 0..n {
+            let mut g = Float::zero(w);
+            for (i, r) in residual.iter().enumerate() {
+                g = r.checked_fma(jacobian.get(i, j), &g, w, Nearest)?;
+            }
+            if g.abs() > gradient_norm {
+                gradient_norm = g.abs();
+            }
+        }
+        Ok(Self {
+            residual,
+            jacobian,
+            value,
+            gradient_norm,
+        })
+    }
+
+    // Solve [ J ; μ I ] d ≈ [ −r ; 0 ] by thin QR, avoiding the squared
+    // condition number of explicit normal equations. μ² is the damping.
+    fn step(&self, mu: &Float, w: u64) -> Result<Vec<Float>> {
+        let j = &self.jacobian;
+        let n = j.cols();
+        let rows = j.rows().checked_add(n).ok_or(Error::Overflow)?;
+        let len = rows.checked_mul(n).ok_or(Error::Overflow)?;
+        let mut a = Vec::new();
+        a.try_reserve_exact(len).map_err(|_| Error::ResourceLimit)?;
+        a.extend_from_slice(j.as_slice());
+        a.resize(len, Float::zero(w));
+        for i in 0..n {
+            a[(i + j.rows()) * n + i] = mu.clone();
+        }
+        let qr = crate::linalg::qr(&Matrix::new(rows, n, a), w)?;
+        let mut d = alloc::vec![Float::zero(w);n];
+        for i in (0..n).rev() {
+            let mut sum = Float::zero(w);
+            for (k, r) in self.residual.iter().enumerate() {
+                sum = r.checked_fma(qr.q.get(k, i), &sum, w, Nearest)?;
+            }
+            for (k, v) in d.iter().enumerate().skip(i + 1) {
+                sum = v.checked_fma(qr.r.get(i, k), &sum, w, Nearest)?;
+            }
+            let diag = qr.r.get(i, i);
+            if diag.is_zero() {
+                return Err(Error::NoConvergence);
+            }
+            d[i] = sum.neg().checked_div(diag, w, Nearest)?;
+        }
+        Ok(d)
+    }
+}
+
+/// Minimizes `½ ‖r(x)‖₂²` by Levenberg–Marquardt iteration with a damped
+/// least-squares step computed by QR. The callback returns a nonempty vector
+/// of residuals and its Jacobian, one row per residual, optionally wrapped
+/// in [`crate::Result`]. Both dimensions must stay fixed. A rejected step
+/// quadruples the damping and an accepted step quarters it.
+///
+/// The infinity norm of `Jᵀr` at the rounded point must be at most
+/// `tolerance`. Stationarity may occur with nonzero residuals. Errors,
+/// callback precision and evaluation limits follow [`minimize_bfgs`].
+/// Requires `numerics` and `linalg`.
+#[cfg(feature = "linalg")]
+pub fn levenberg_marquardt<T: Evaluation<(Vec<Float>, Matrix<Float>)>>(
+    mut f: impl FnMut(&[Float]) -> T,
+    initial: &[Float],
+    precision: u64,
+    tolerance: &Float,
+    max_evaluations: usize,
+) -> Result<OptimizationResult> {
+    let (mut x, w) = start(initial, precision, tolerance)?;
+    let mut count = 0;
+    let mut rows = None;
+    let mut eval = |x: &[Float]| {
+        if count == max_evaluations {
+            return Err(Error::ResourceLimit);
+        }
+        count += 1;
+        let (r, j) = f(x).evaluate()?;
+        if *rows.get_or_insert(r.len()) != r.len() {
+            return Err(Error::Domain);
+        }
+        Residuals::new(r, j, x.len(), w)
+    };
+    let mut state = eval(&x)?;
+    let mut mu = norm(state.jacobian.as_slice()) * Float::from_int_exp(&Int::ONE, -5, w, Nearest);
+    let one = Float::from_int(&Int::ONE, w, Nearest);
+    while state.gradient_norm > *tolerance {
+        check(&mu)?;
+        let next = trial(&x, &state.step(&mu, w)?, &one, w)?;
+        let candidate = eval(&next)?;
+        if candidate.value < state.value {
+            state = candidate;
+            x = next;
+            mu = mu * Float::from_int_exp(&Int::ONE, -1, w, Nearest);
+        } else {
+            mu = &mu + &mu;
+        }
+    }
+    let point = round(&x, precision);
+    if point != x {
+        state = eval(&round(&point, w))?;
+    }
+    if state.gradient_norm > *tolerance {
+        return Err(Error::NoConvergence);
+    }
+    Ok(OptimizationResult {
+        point,
+        value: state.value.round(precision, Nearest),
+        gradient_norm: state.gradient_norm,
+        evaluations: count,
+    })
 }

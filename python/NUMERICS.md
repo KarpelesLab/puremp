@@ -1,4 +1,4 @@
-# Scalar integration and differential equations
+# Integration and differential equations
 
 Specify an absolute tolerance and the number of bits in the output.
 The result contains a value, an empirical absolute error estimate and
@@ -32,5 +32,21 @@ counts one pair of calls.
 ...                    jacobian=lambda t, y: -1, tolerance=1e-10)
 >>> result.value == 2
 True
+
+```
+
+## Vector initial value problems
+
+Pass a sequence of initial values to `solve_system`. The callback receives
+a tuple of independent `Float` objects and returns one derivative per
+component. The error estimate uses the maximum absolute component error.
+For either implicit method, return the Jacobian as rows or a `FloatMatrix`.
+
+```python
+>>> from puremp.numerics import solve_system
+>>> result = solve_system(lambda t, y: (y[1], -y[0]), 0, 1, [0, 1],
+...                       precision=96, tolerance=1e-10)
+>>> [x.to_string(6) for x in result.value]
+['0.841471', '0.540302']
 
 ```

@@ -2,7 +2,7 @@ import math
 import unittest
 
 from puremp import Float
-from puremp.numerics import integrate, solve_ivp
+from puremp.numerics import integrate, solve_ivp, solve_system
 
 
 class NumericsTests(unittest.TestCase):
@@ -59,3 +59,29 @@ class NumericsTests(unittest.TestCase):
             integrate(lambda t: t, 0, 1, tolerance=-1)
         with self.assertRaises(TypeError):
             integrate(lambda t: None, 0, 1, tolerance=1e-7)
+
+    def test_system(self):
+        saved = []
+
+        def rotate(t, y):
+            saved.append((t, y))
+            return y[1], -y[0]
+
+        r = solve_system(rotate, 0, 1, (0, 1), tolerance=1e-11, precision=96)
+        self.assertEqual(len(saved), r.evaluations)
+        self.assertEqual(float(saved[0][1][1]), 1)
+        self.assertAlmostEqual(float(r.value[0]), math.sin(1), places=9)
+        self.assertAlmostEqual(float(r.value[1]), math.cos(1), places=9)
+        for method in ("sdirk2", "bdf2"):
+            r = solve_system(lambda t, y: (1, 2), 0, 1, [2, 3], method=method,
+                             jacobian=lambda t, y: [[0, 0], [0, 0]], tolerance=1e-8)
+            self.assertEqual(tuple(map(float, r.value)), (3, 5))
+
+    def test_system_invalid(self):
+        with self.assertRaises(ArithmeticError):
+            solve_system(lambda t, y: [0], 0, 1, (0, 1), tolerance=1e-8)
+        with self.assertRaises(ArithmeticError):
+            solve_system(lambda t, y: y, 0, 1, (0, 1), method="bdf2",
+                         jacobian=lambda t, y: [[0]], tolerance=1e-8)
+        with self.assertRaises(ZeroDivisionError):
+            solve_system(lambda t, y: 1 / 0, 0, 1, (0, 1), tolerance=1e-8)

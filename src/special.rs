@@ -308,7 +308,7 @@ impl Float {
     pub fn erf_inv(&self, p: u64) -> Result<Float> {
         inverse(self, p, false)
     }
-    /// Inverse complementary error function on [0,2], including infinite endpoints.
+    /// Inverse complementary error function on `[0, 2]`, including infinite endpoints.
     pub fn erfc_inv(&self, p: u64) -> Result<Float> {
         inverse(self, p, true)
     }

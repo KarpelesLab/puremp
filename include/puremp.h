@@ -155,6 +155,44 @@ PurempFloat *puremp_float_sin(const PurempFloat *a, uint64_t precision, int roun
 PurempFloat *puremp_float_cos(const PurempFloat *a, uint64_t precision, int rounding);
 PurempFloat *puremp_float_tan(const PurempFloat *a, uint64_t precision, int rounding);
 
+/* Checked functions require finite inputs, a precision of 1 to 2^30-1
+ * bits, and a rounding code from 0 through 4. Domain, exponent or working
+ * precision errors return NULL. Angles are in radians except sinpi/cospi.
+ * atan2(y,x) takes the ordinate first. fma(a,b,c) computes a*b+c. */
+PurempFloat *puremp_float_exp2(const PurempFloat *a, uint64_t precision, int rounding);
+PurempFloat *puremp_float_expm1(const PurempFloat *a, uint64_t precision, int rounding);
+PurempFloat *puremp_float_log2(const PurempFloat *a, uint64_t precision, int rounding);
+PurempFloat *puremp_float_log1p(const PurempFloat *a, uint64_t precision, int rounding);
+PurempFloat *puremp_float_sinpi(const PurempFloat *a, uint64_t precision, int rounding);
+PurempFloat *puremp_float_cospi(const PurempFloat *a, uint64_t precision, int rounding);
+PurempFloat *puremp_float_asin(const PurempFloat *a, uint64_t precision, int rounding);
+PurempFloat *puremp_float_acos(const PurempFloat *a, uint64_t precision, int rounding);
+PurempFloat *puremp_float_atan(const PurempFloat *a, uint64_t precision, int rounding);
+PurempFloat *puremp_float_sinh(const PurempFloat *a, uint64_t precision, int rounding);
+PurempFloat *puremp_float_cosh(const PurempFloat *a, uint64_t precision, int rounding);
+PurempFloat *puremp_float_tanh(const PurempFloat *a, uint64_t precision, int rounding);
+PurempFloat *puremp_float_asinh(const PurempFloat *a, uint64_t precision, int rounding);
+PurempFloat *puremp_float_acosh(const PurempFloat *a, uint64_t precision, int rounding);
+PurempFloat *puremp_float_atanh(const PurempFloat *a, uint64_t precision, int rounding);
+PurempFloat *puremp_float_erf(const PurempFloat *a, uint64_t precision, int rounding);
+PurempFloat *puremp_float_erfc(const PurempFloat *a, uint64_t precision, int rounding);
+PurempFloat *puremp_float_hypot(const PurempFloat *a, const PurempFloat *b, uint64_t precision, int rounding);
+PurempFloat *puremp_float_atan2(const PurempFloat *a, const PurempFloat *b, uint64_t precision, int rounding);
+PurempFloat *puremp_float_pow(const PurempFloat *a, const PurempFloat *b, uint64_t precision, int rounding);
+PurempFloat *puremp_float_fma(const PurempFloat *a, const PurempFloat *b, const PurempFloat *c, uint64_t precision, int rounding);
+
+/* Approximations rounded to the requested precision. Gamma arguments
+ * are shape and x. Beta arguments are shape a, shape b and x. */
+PurempFloat *puremp_float_erf_inv(const PurempFloat *a, uint64_t precision);
+PurempFloat *puremp_float_erfc_inv(const PurempFloat *a, uint64_t precision);
+PurempFloat *puremp_float_gamma_p(const PurempFloat *a, const PurempFloat *b, uint64_t precision);
+PurempFloat *puremp_float_gamma_q(const PurempFloat *a, const PurempFloat *b, uint64_t precision);
+PurempFloat *puremp_float_lower_incomplete_gamma(const PurempFloat *a, const PurempFloat *b, uint64_t precision);
+PurempFloat *puremp_float_upper_incomplete_gamma(const PurempFloat *a, const PurempFloat *b, uint64_t precision);
+PurempFloat *puremp_float_regularized_beta(const PurempFloat *a, const PurempFloat *b, const PurempFloat *c, uint64_t precision);
+PurempFloat *puremp_float_regularized_beta_complement(const PurempFloat *a, const PurempFloat *b, const PurempFloat *c, uint64_t precision);
+PurempFloat *puremp_float_incomplete_beta(const PurempFloat *a, const PurempFloat *b, const PurempFloat *c, uint64_t precision);
+
 /* Convert to a C double (NaN if the handle is NULL). */
 double puremp_float_to_double(const PurempFloat *a);
 

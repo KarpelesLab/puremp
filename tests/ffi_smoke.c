@@ -47,6 +47,18 @@ static void check_aggregates(void) {
     PurempFloat *four = puremp_float_from_double(4, 80);
     PurempFloat *negative = puremp_float_from_double(-1, 80);
     PurempFloat *inf = puremp_float_from_double(INFINITY, 80);
+    check_component("fma", puremp_float_fma(three, four, negative, 80, 0), 11);
+    check_component("hypot", puremp_float_hypot(three, four, 80, 0), 5);
+    check_component("log2", puremp_float_log2(four, 80, 0), 2);
+    check_component("power", puremp_float_pow(three, four, 80, 0), 81);
+    check_component("erfc", puremp_float_erfc(zero, 80, 0), 1);
+    check_component("inverse erf", puremp_float_erf_inv(zero, 80), 0);
+    check_component("gamma Q", puremp_float_gamma_q(three, zero, 80), 1);
+    check_component("beta", puremp_float_regularized_beta(three, four, zero, 80), 0);
+    if (puremp_float_log1p(negative, 80, 0) || puremp_float_erf(NULL, 80, 0) ||
+        puremp_float_cospi(inf, 80, 0) || puremp_float_exp2(three, 80, 5) ||
+        puremp_float_asin(four, 80, 0) || puremp_float_erf_inv(three, 80))
+        failures++;
     PurempComplex *z = puremp_complex_new(three, four);
     PurempComplex *origin = puremp_complex_new(zero, zero);
     PurempComplex *root = puremp_complex_sqrt(z);

@@ -307,3 +307,6 @@ operation! {
 
 mod aggregate;
 pub use aggregate::*;
+
+mod math;
+pub use math::*;

@@ -422,7 +422,7 @@ fn series(r: &Int, w: u64, exponential: bool) -> (Int, Int, u64) {
 
 fn series_large(r: &Int, w: u64, exponential: bool) -> (Int, Int, u64) {
     let mag = r.magnitude_ref();
-    if w >= 480 && mag.bit_len() < w {
+    if w >= 1152 && mag.bit_len() < w {
         return rectangular(r, &mag, w, exponential);
     }
     let mut even = Nat::one().shl(w);

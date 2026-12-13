@@ -443,3 +443,6 @@ pub use constrained::{ConstrainedResult, Constraint, minimize_constrained};
 mod trust;
 #[cfg(feature = "linalg")]
 pub use trust::{constrained_least_squares, minimize_trust_region};
+
+mod brent;
+pub use brent::{brent_root, minimize_brent};

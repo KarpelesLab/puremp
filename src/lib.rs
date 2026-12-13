@@ -244,9 +244,9 @@ pub mod numerics;
 #[cfg(feature = "numerics")]
 pub use numerics::{
     ConstrainedResult, Constraint, Estimate, EventDirection, NumericalError, OdeEvent,
-    OdeTrajectory, OptimizationResult, integrate, minimize_bfgs, minimize_bounded,
-    minimize_constrained, minimize_lbfgs, ode_dopri5, ode_dopri5_dense, ode_dopri5_system,
-    solve_ivp,
+    OdeTrajectory, OptimizationResult, brent_root, integrate, minimize_bfgs, minimize_bounded,
+    minimize_brent, minimize_constrained, minimize_lbfgs, ode_dopri5, ode_dopri5_dense,
+    ode_dopri5_system, solve_ivp,
 };
 #[cfg(all(feature = "numerics", feature = "linalg"))]
 pub use numerics::{

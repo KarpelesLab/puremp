@@ -66,6 +66,8 @@ impl Ring {
 /// An element of `ℤ/mℤ`. Its canonical residue lives in `[0, m)`; internally the
 /// value is held in Montgomery form for odd moduli (so `*`/`pow` skip the
 /// separate reduction) and as the plain residue for even moduli.
+/// Binary arithmetic requires equal moduli and panics on a mismatch.
+/// The `checked_*` variants return [`crate::Error::Domain`] instead.
 #[derive(Clone)]
 pub struct ModInt {
     value: Nat,
@@ -121,11 +123,58 @@ impl ModInt {
         self.value.is_zero()
     }
 
+    fn compatible(&self, other: &ModInt) -> bool {
+        Rc::ptr_eq(&self.ring, &other.ring) || self.ring.modulus == other.ring.modulus
+    }
+
     fn same_ring(&self, other: &ModInt) {
-        debug_assert!(
-            Rc::ptr_eq(&self.ring, &other.ring) || self.ring.modulus == other.ring.modulus,
+        assert!(
+            self.compatible(other),
             "ModInt: operands have different moduli"
         );
+    }
+
+    /// Constructs a residue, rejecting moduli below two.
+    pub fn checked_new(value: Int, modulus: Int) -> crate::Result<Self> {
+        if modulus <= Int::ONE {
+            return Err(crate::Error::Domain);
+        }
+        Ok(Self::new(value, modulus))
+    }
+
+    /// Adds two residues, rejecting mismatched moduli.
+    pub fn checked_add(&self, rhs: &Self) -> crate::Result<Self> {
+        self.compatible(rhs)
+            .then(|| self.add(rhs))
+            .ok_or(crate::Error::Domain)
+    }
+
+    /// Subtracts two residues, rejecting mismatched moduli.
+    pub fn checked_sub(&self, rhs: &Self) -> crate::Result<Self> {
+        self.compatible(rhs)
+            .then(|| self.sub(rhs))
+            .ok_or(crate::Error::Domain)
+    }
+
+    /// Multiplies two residues, rejecting mismatched moduli.
+    pub fn checked_mul(&self, rhs: &Self) -> crate::Result<Self> {
+        self.compatible(rhs)
+            .then(|| self.mul(rhs))
+            .ok_or(crate::Error::Domain)
+    }
+
+    /// Divides by a unit. Different moduli and nonzero nonunits give
+    /// [`crate::Error::Domain`], and a zero divisor gives [`crate::Error::DivisionByZero`].
+    pub fn checked_div(&self, rhs: &Self) -> crate::Result<Self> {
+        if !self.compatible(rhs) {
+            return Err(crate::Error::Domain);
+        }
+        if rhs.is_zero() {
+            return Err(crate::Error::DivisionByZero);
+        }
+        rhs.inv()
+            .map(|inverse| self.mul(&inverse))
+            .ok_or(crate::Error::Domain)
     }
 
     fn wrap(&self, value: Nat) -> ModInt {

@@ -112,6 +112,12 @@ pub mod dual;
 pub use dual::Dual;
 
 #[cfg(feature = "int")]
+mod checked;
+#[cfg(feature = "int")]
+pub mod limits;
+#[cfg(feature = "int")]
+pub use limits::Limits;
+#[cfg(feature = "int")]
 pub mod performance;
 #[cfg(feature = "int")]
 pub use performance::{ArithmeticScratch, ModContext, Thresholds};

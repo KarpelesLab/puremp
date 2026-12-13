@@ -124,6 +124,21 @@ fn apply(a: &Matrix<Float>, x: &[C], w: u64) -> Result<Vec<C>> {
 /// # Ok::<(),puremp::Error>(())
 /// ```
 pub fn eigen(a: &Matrix<Float>, precision: u64, max_steps: usize) -> Result<Eigen> {
+    eigen_impl::<false>(a, precision, max_steps)
+}
+
+/// As [`eigen`], solving for independent real or conjugate-pair
+/// eigenvectors in parallel after the real Schur decomposition.
+#[cfg(feature = "parallel")]
+pub fn eigen_parallel(a: &Matrix<Float>, precision: u64, max_steps: usize) -> Result<Eigen> {
+    eigen_impl::<true>(a, precision, max_steps)
+}
+
+fn eigen_impl<const PAR: bool>(
+    a: &Matrix<Float>,
+    precision: u64,
+    max_steps: usize,
+) -> Result<Eigen> {
     let s = compute(a, precision, max_steps, true)?;
     let n = a.rows();
     let values = extract(&s.t, precision)?;
@@ -145,7 +160,8 @@ pub fn eigen(a: &Matrix<Float>, precision: u64, max_steps: usize) -> Result<Eige
         }
     }
     let limit = scale.checked_mul(&tolerance(w), w, Nearest)?;
-    for (ix, &(col, width)) in shape.iter().enumerate() {
+    let solve = |ix: usize| -> Result<Vec<C>> {
+        let (col, width) = shape[ix];
         let lambda = &working[col];
         let x = back_substitute(&s.t, &shape[..ix], (col, width), lambda, w)?;
         let mut v = apply(&s.q, &x, w)?;
@@ -156,12 +172,29 @@ pub fn eigen(a: &Matrix<Float>, precision: u64, max_steps: usize) -> Result<Eige
             if residual.re.abs() > limit || residual.im.abs() > limit {
                 return Err(Error::NoConvergence);
             }
-            let z = round(&v[i], precision)?;
+            v[i] = round(&v[i], precision)?;
+        }
+        Ok(v)
+    };
+    let mut place = |ix: usize, values: Vec<C>| {
+        let (col, width) = shape[ix];
+        for (i, z) in values.into_iter().enumerate() {
             if width == 2 {
                 vectors.set(i, col + 1, z.conj());
             }
             vectors.set(i, col, z);
         }
+    };
+    #[cfg(feature = "parallel")]
+    if PAR && crate::parallel::workers(shape.len(), 128usize.div_ceil(n * n)) > 1 {
+        let columns = crate::parallel::map_indices(shape.len(), 128usize.div_ceil(n * n), solve);
+        for (ix, col) in columns.into_iter().enumerate() {
+            place(ix, col?);
+        }
+        return Ok(Eigen { values, vectors });
+    }
+    for ix in 0..shape.len() {
+        place(ix, solve(ix)?);
     }
     Ok(Eigen { values, vectors })
 }

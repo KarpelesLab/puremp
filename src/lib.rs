@@ -323,6 +323,8 @@ pub use series::{Taylor, TaylorCoefficient};
 
 #[cfg(feature = "linalg")]
 pub mod linalg;
+#[cfg(all(feature = "linalg", feature = "parallel", feature = "complex"))]
+pub use linalg::eigen_parallel;
 #[cfg(feature = "linalg")]
 pub use linalg::{
     Cholesky, Lu, Qr, RefinedSolution, Schur, Svd, SymmetricEigen, cholesky, condition_number,
@@ -334,7 +336,10 @@ pub use linalg::{
     solve_sylvester, svd, symmetric_eigen,
 };
 #[cfg(all(feature = "linalg", feature = "parallel"))]
-pub use linalg::{cholesky_parallel, inverse_parallel, lu_parallel};
+pub use linalg::{
+    cholesky_parallel, inverse_parallel, lu_parallel, qr_parallel, svd_parallel,
+    symmetric_eigen_parallel,
+};
 
 #[cfg(all(feature = "linalg", feature = "complex"))]
 pub use linalg::{

@@ -335,17 +335,42 @@ impl Rotation {
         let sin = &cos * &tan;
         Self { cos, sin, tan }
     }
+}
 
-    fn pair(&self, x: &Float, y: &Float) -> (Float, Float) {
-        (&self.cos * x - &self.sin * y, &self.sin * x + &self.cos * y)
-    }
+// Reuse both product buffers and both destinations across a complete
+// sequence of planar rotations. Products still round before addition.
+struct RotationWork {
+    mul: crate::FloatScratch,
+    add: crate::FloatScratch,
+    a: Float,
+    b: Float,
+    first: Float,
+    second: Float,
+}
 
-    fn columns(&self, a: &mut Matrix<Float>, i: usize, j: usize) {
-        for row in 0..a.rows() {
-            let (x, y) = self.pair(a.get(row, i), a.get(row, j));
-            a.set(row, i, x);
-            a.set(row, j, y);
+impl RotationWork {
+    fn new(w: u64) -> Self {
+        Self {
+            mul: crate::FloatScratch::new(),
+            add: crate::FloatScratch::new(),
+            a: Float::zero(w),
+            b: Float::zero(w),
+            first: Float::zero(w),
+            second: Float::zero(w),
         }
+    }
+    fn apply(&mut self, v: &mut [Float], i: usize, j: usize, r: &Rotation) -> Result<()> {
+        self.mul.mul_into(&mut self.a, &r.cos, &v[i], Nearest)?;
+        self.mul.mul_into(&mut self.b, &r.sin, &v[j], Nearest)?;
+        self.add
+            .sub_into(&mut self.first, &self.a, &self.b, Nearest)?;
+        self.mul.mul_into(&mut self.a, &r.sin, &v[i], Nearest)?;
+        self.mul.mul_into(&mut self.b, &r.cos, &v[j], Nearest)?;
+        self.add
+            .add_into(&mut self.second, &self.a, &self.b, Nearest)?;
+        core::mem::swap(&mut v[i], &mut self.first);
+        core::mem::swap(&mut v[j], &mut self.second);
+        Ok(())
     }
 
     // Exactly dependent columns can leave tiny parallel residuals that
@@ -353,49 +378,92 @@ impl Rotation {
     // component cancels into the guard bits relative to its own old value.
     // A small but independent component must survive, even if its entire
     // column is tiny relative to the matrix norm.
-    fn svd_columns(&self, a: &mut Matrix<Float>, i: usize, j: usize, p: u64) {
-        let canceled = |new: &Float, old: &Float| {
+    fn svd_columns(
+        &mut self,
+        a: &mut Matrix<Float>,
+        i: usize,
+        j: usize,
+        p: u64,
+        rot: &Rotation,
+    ) -> Result<()> {
+        let canceled = |new: &Float, old: Option<i64>| {
             new.is_zero()
                 || old
-                    .exponent()
                     .zip(new.exponent())
                     .is_some_and(|(a, b)| a.saturating_sub(b) > p as i64 + 24)
         };
         let (mut drop_i, mut drop_j) = (true, true);
-        for row in 0..a.rows() {
-            let (x, y) = (a.get(row, i), a.get(row, j));
-            let (u, v) = self.pair(x, y);
-            drop_i = drop_i && canceled(&u, x);
-            drop_j = drop_j && canceled(&v, y);
-            a.set(row, i, u);
-            a.set(row, j, v);
+        let n = a.cols();
+        for row in a.as_mut_slice().chunks_exact_mut(n) {
+            let (x, y) = (row[i].exponent(), row[j].exponent());
+            self.apply(row, i, j, rot)?;
+            drop_i = drop_i && canceled(&row[i], x);
+            drop_j = drop_j && canceled(&row[j], y);
         }
         for (col, drop) in [(i, drop_i), (j, drop_j)] {
             if drop {
                 for row in 0..a.rows() {
-                    a.set(row, col, Float::zero(self.cos.precision()));
+                    a.set(row, col, Float::zero(rot.cos.precision()));
                 }
             }
         }
+        Ok(())
     }
 }
 
-// A sweep visits every unordered pair once. The last pass only tests
-// convergence, so an already diagonal input needs a budget of zero.
-fn sweeps(n: usize, limit: usize, mut visit: impl FnMut(usize, usize, bool) -> bool) -> Result<()> {
+// The evolving matrix determines the cyclic pivot order. Accumulating
+// rotations into the orthogonal factor is independent of the next pivot.
+// Replay bounded batches in order on disjoint rows of the factor.
+fn apply_rotations<const PAR: bool>(
+    vectors: &mut Matrix<Float>,
+    rotations: &[(usize, usize, Rotation)],
+) -> Result<()> {
+    let n = vectors.cols();
+    let w = rotations[0].2.cos.precision();
+    update_blocks::<PAR>(
+        vectors.as_mut_slice(),
+        n,
+        rotations.len(),
+        512,
+        |_, block| {
+            let mut work = RotationWork::new(w);
+            for row in block.chunks_exact_mut(n) {
+                for (i, j, rot) in rotations {
+                    work.apply(row, *i, *j, rot)?;
+                }
+            }
+            Ok(())
+        },
+    )
+}
+
+// The last pass only tests convergence, so an already diagonal input
+// needs a budget of zero.
+fn sweeps<const PAR: bool>(
+    vectors: &mut Matrix<Float>,
+    limit: usize,
+    mut visit: impl FnMut(usize, usize, bool) -> Result<Option<Rotation>>,
+) -> Result<()> {
+    let n = vectors.cols();
+    let mut pending = Vec::new();
     for sweep in 0..=limit {
         let mut changed = false;
         for i in 0..n {
             for j in i + 1..n {
-                if visit(i, j, sweep < limit) {
-                    if sweep == limit {
-                        return Err(Error::NoConvergence);
-                    }
+                if let Some(rotation) = visit(i, j, sweep < limit)? {
                     changed = true;
+                    pending.push((i, j, rotation));
+                    if pending.len() == 512 {
+                        apply_rotations::<PAR>(vectors, &pending)?;
+                        pending.clear();
+                    }
                 }
             }
         }
         if !changed {
+            if !pending.is_empty() {
+                apply_rotations::<PAR>(vectors, &pending)?;
+            }
             return Ok(());
         }
     }
@@ -418,6 +486,25 @@ pub fn symmetric_eigen(
     precision: u64,
     max_sweeps: usize,
 ) -> Result<SymmetricEigen> {
+    symmetric_impl::<false>(a, precision, max_sweeps)
+}
+
+/// As [`symmetric_eigen`], applying ordered batches of rotations to
+/// independent eigenvector rows in parallel. The sweep order is unchanged.
+#[cfg(feature = "parallel")]
+pub fn symmetric_eigen_parallel(
+    a: &Matrix<Float>,
+    precision: u64,
+    max_sweeps: usize,
+) -> Result<SymmetricEigen> {
+    symmetric_impl::<true>(a, precision, max_sweeps)
+}
+
+fn symmetric_impl<const PAR: bool>(
+    a: &Matrix<Float>,
+    precision: u64,
+    max_sweeps: usize,
+) -> Result<SymmetricEigen> {
     let w = working_precision(a, precision)?;
     let n = a.rows();
     if !a.is_square() || (0..n).any(|i| (0..i).any(|j| a.get(i, j) != a.get(j, i))) {
@@ -426,33 +513,31 @@ pub fn symmetric_eigen(
     let mut d = rounded(a, w);
     let mut vectors = Matrix::identity_like(&one(w), n);
     let eps = tolerance(w);
-    sweeps(n, max_sweeps, |i, j, rotate| {
+    let mut work = RotationWork::new(w);
+    sweeps::<PAR>(&mut vectors, max_sweeps, |i, j, rotate| {
         let c = d.get(i, j);
         let (a, b) = (d.get(i, i), d.get(j, j));
         if c.is_zero() || c.abs() <= &eps * &(a * b).abs().sqrt(w, Nearest) {
-            return false;
+            return Ok(None);
         }
-        if rotate {
-            let rot = Rotation::new(a, b, c);
-            let shift = &rot.tan * c;
-            let (ai, bj) = (a - &shift, b + &shift);
-            d.set(i, i, ai);
-            d.set(j, j, bj);
-            d.set(i, j, Float::zero(w));
-            d.set(j, i, Float::zero(w));
-            for k in 0..n {
-                if k == i || k == j {
-                    continue;
-                }
-                let (x, y) = rot.pair(d.get(k, i), d.get(k, j));
-                d.set(k, i, x.clone());
-                d.set(i, k, x);
-                d.set(k, j, y.clone());
-                d.set(j, k, y);
+        if !rotate {
+            return Err(Error::NoConvergence);
+        }
+        let rot = Rotation::new(a, b, c);
+        let shift = &rot.tan * c;
+        let (ai, bj) = (a - &shift, b + &shift);
+        d.set(i, i, ai);
+        d.set(j, j, bj);
+        d.set(i, j, Float::zero(w));
+        // Only read and update the upper triangle. Symmetry gives the
+        // other half of each column without duplicating its significands.
+        for k in 0..n {
+            if k != i && k != j {
+                let index = |col: usize| k.min(col) * n + k.max(col);
+                work.apply(d.as_mut_slice(), index(i), index(j), &rot)?;
             }
-            rot.columns(&mut vectors, i, j);
         }
-        true
+        Ok(Some(rot))
     })?;
     let mut order: Vec<_> = (0..n).collect();
     order.sort_by(|&i, &j| d.get(i, i).partial_cmp(d.get(j, j)).unwrap());
@@ -529,6 +614,17 @@ fn complete_column(u: &mut Matrix<Float>, j: usize, w: u64) -> Result<()> {
 /// cutoff for small singular values. An exact rank deficiency may still
 /// appear numerically as very small positive values.
 pub fn svd(a: &Matrix<Float>, precision: u64, max_sweeps: usize) -> Result<Svd> {
+    svd_impl::<false>(a, precision, max_sweeps)
+}
+
+/// As [`svd`], parallelizing the accumulation of the orthogonal factor
+/// while preserving the serial convergence test and rotation order.
+#[cfg(feature = "parallel")]
+pub fn svd_parallel(a: &Matrix<Float>, precision: u64, max_sweeps: usize) -> Result<Svd> {
+    svd_impl::<true>(a, precision, max_sweeps)
+}
+
+fn svd_impl<const PAR: bool>(a: &Matrix<Float>, precision: u64, max_sweeps: usize) -> Result<Svd> {
     let w = working_precision(a, precision)?;
     // An empty matrix may have an arbitrarily large other dimension.
     // Form the thin factors directly, without iterating over empty rows.
@@ -548,22 +644,23 @@ pub fn svd(a: &Matrix<Float>, precision: u64, max_sweeps: usize) -> Result<Svd> 
     let (m, n) = (b.rows(), b.cols());
     let mut v = Matrix::identity_like(&one(w), n);
     let eps = tolerance(w);
-    sweeps(n, max_sweeps, |i, j, rotate| {
+    let mut work = RotationWork::new(w);
+    sweeps::<PAR>(&mut v, max_sweeps, |i, j, rotate| {
         let c = dot(&b, i, j, w);
         if c.is_zero() {
-            return false;
+            return Ok(None);
         }
         let ai = dot(&b, i, i, w);
         let bj = dot(&b, j, j, w);
         if c.abs() <= &eps * &(&ai * &bj).sqrt(w, Nearest) {
-            return false;
+            return Ok(None);
         }
-        if rotate {
-            let rot = Rotation::new(&ai, &bj, &c);
-            rot.svd_columns(&mut b, i, j, precision);
-            rot.columns(&mut v, i, j);
+        if !rotate {
+            return Err(Error::NoConvergence);
         }
-        true
+        let rot = Rotation::new(&ai, &bj, &c);
+        work.svd_columns(&mut b, i, j, precision, &rot)?;
+        Ok(Some(rot))
     })?;
 
     let mut norms: Vec<_> = (0..n)
@@ -843,6 +940,8 @@ pub use complex::{ComplexCholesky, ComplexQr, complex_cholesky, complex_qr};
 
 #[cfg(feature = "complex")]
 mod eigen;
+#[cfg(all(feature = "complex", feature = "parallel"))]
+pub use eigen::eigen_parallel;
 #[cfg(feature = "complex")]
 pub use eigen::{Eigen, eigen};
 

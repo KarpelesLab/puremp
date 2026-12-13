@@ -87,3 +87,56 @@ fn rectangular_qr_preserves_every_reflection() {
         }
     }
 }
+
+#[cfg(feature = "parallel")]
+#[test]
+fn jacobi_rotations_preserve_sweep_order_and_limits() {
+    let n = 19usize;
+    let a = Matrix::new(
+        n,
+        n,
+        (0..n * n)
+            .map(|i| {
+                let (r, c) = (i / n, i % n);
+                f(if r == c {
+                    191
+                } else {
+                    ((r + c + r * c) % 13) as i32 - 6
+                })
+            })
+            .collect(),
+    );
+    for sweeps in [0, 32] {
+        let eig = symmetric_eigen(&a, 79, sweeps);
+        let singular = svd(&a, 79, sweeps);
+        assert_eq!(eig.is_ok(), sweeps != 0);
+        assert_eq!(singular.is_ok(), sweeps != 0);
+        for threads in [1, 3] {
+            puremp::parallel::with_threads(threads, || {
+                assert_eq!(symmetric_eigen_parallel(&a, 79, sweeps), eig);
+                assert_eq!(svd_parallel(&a, 79, sweeps), singular);
+            });
+        }
+    }
+    let empty = Matrix::new(0, 0, vec![]);
+    assert_eq!(
+        symmetric_eigen_parallel(&empty, 53, 0),
+        symmetric_eigen(&empty, 53, 0)
+    );
+    assert_eq!(svd_parallel(&empty, 53, 0), svd(&empty, 53, 0));
+}
+
+#[cfg(all(feature = "complex", feature = "parallel"))]
+#[test]
+fn real_schur_block_order_and_residual_errors() {
+    let n = 12;
+    let mut a = Matrix::filled(f(0), n, n);
+    for i in (0..n).step_by(2) {
+        a.set(i, i + 1, f(-(i as i32 + 1)));
+        a.set(i + 1, i, f(i as i32 + 1));
+    }
+    let serial = eigen(&a, 79, 0).unwrap();
+    assert_eq!(eigen_parallel(&a, 79, 0).unwrap(), serial);
+    let defective = Matrix::new(2, 2, [1, 1, 0, 1].map(f).to_vec());
+    assert_eq!(eigen_parallel(&defective, 53, 0), Err(Error::NoConvergence));
+}

@@ -18,6 +18,25 @@ in nanoseconds per operation, revision IDs, compiler version, features and
 machine information. Timing flags create an advisory warning. Build failures,
 invalid samples and missing workloads fail the job.
 
+## Workload and rounding checks
+
+The paired runner checks expected values before timing these workloads.
+
+- A dot product cancels 64 pairs of terms with widely separated exponents
+  and retains the contribution of a single unit entry.
+- A 16 × 16 second-difference system uses an existing LU factorization
+  to measure repeated solves. The expected solution is the all-ones vector.
+- A normal inverse survival function takes a probability of 2⁻²⁰⁰ directly.
+- At 4096 bits, a product lies one integer unit below a rounding midpoint
+  and a radicand lies one unit above a squared midpoint. Both cases exercise
+  decisions that can require more work than random dense operands.
+- A 16384-bit divisor divides a value one unit below an exact multiple.
+  This case checks the quotient correction after deferred products.
+
+Both revisions must support the benchmark APIs. The current suite can
+compare against revision `c7d2b58` or later. Wall-clock timings can vary
+under load. Inspect the paired samples before attributing a change to code.
+
 ## Repeating a comparison locally
 
 Use Python 3.12 or later, Git, and the Rust toolchain required by both revisions.

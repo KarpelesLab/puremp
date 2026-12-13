@@ -37,6 +37,8 @@ fn measure<T>(name: &str, f: impl Fn() -> T) {
 }
 
 fn main() {
+    rounding_boundaries();
+    workloads();
     for (label, limbs) in [("mul 32 limbs", 32), ("mul 4096 limbs", 4096)] {
         let (a, b) = (operand(limbs, 23), operand(limbs, 47));
         measure(label, || black_box(&a).mul(black_box(&b)));
@@ -99,4 +101,89 @@ fn main() {
             .collect(),
     );
     measure("rational determinant", || black_box(&m).determinant());
+}
+
+// Keep setup and checks outside the timed region. Each case is also
+// executable against the baseline via tools/benchmarks.py.
+fn rounding_boundaries() {
+    use RoundingMode::Nearest;
+    let p = 4096;
+    let unit = Int::ONE.mul_2k(p);
+    let high = unit.sub(&Int::ONE);
+    let low = Int::ONE.mul_2k(p - 1).add(&Int::ONE);
+    let a = Float::from_int(&high, p, Nearest);
+    let b = Float::from_int(&low, p, Nearest);
+    // The exact low part is 2^(p-1) - 1, one unit below the midpoint.
+    assert_eq!(
+        a.mul(&b, p, Nearest),
+        Float::from_int(&high.mul(&low), p, Nearest)
+    );
+    measure("4096-bit product just below halfway", || {
+        black_box(&a).mul(&b, p, Nearest)
+    });
+    // The exact root is just over the midpoint 2^p + 1.
+    let square = unit.add(&Int::ONE).square().add(&Int::ONE);
+    let x = Float::from_int(&square, 2 * p + 1, Nearest);
+    assert_eq!(
+        x.sqrt(p, Nearest),
+        Float::from_int(&unit.add(&Int::from(2)), p, Nearest)
+    );
+    measure("4096-bit root just above halfway", || {
+        black_box(&x).sqrt(p, Nearest)
+    });
+    let d = Int::from(operand(256, 23));
+    let q = Int::from(operand(256, 47));
+    let dividend = d.mul(&q).sub(&Int::ONE);
+    assert_eq!(dividend.div_trunc(&d), q.sub(&Int::ONE));
+    measure("quotient just below 16384-bit multiple", || {
+        black_box(&dividend).div_trunc(&d)
+    });
+}
+
+fn workloads() {
+    use RoundingMode::Nearest;
+    let f = |i: i64| Float::from_int(&Int::from(i), 128, Nearest);
+    let xs: Vec<_> = (0..64)
+        .map(|i| Float::from_int_exp(&Int::ONE, i * 500, 128, Nearest))
+        .collect();
+    let mut v = xs.clone();
+    v.push(f(1));
+    v.extend(xs.iter().rev().map(Float::neg));
+    let weights = vec![f(3); v.len()];
+    assert_eq!(Float::dot(&v, &weights, 128, Nearest), f(3));
+    measure("129-term dot with cancellation", || {
+        Float::dot(black_box(&v), &weights, 128, Nearest)
+    });
+
+    // Dirichlet second differences on a uniform grid, with constant
+    // solution one for a right-hand side supported at the endpoints.
+    let n = 16;
+    let a = Matrix::new(
+        n,
+        n,
+        (0..n * n)
+            .map(|k| {
+                f(match (k / n).abs_diff(k % n) {
+                    0 => 2,
+                    1 => -1,
+                    _ => 0,
+                })
+            })
+            .collect(),
+    );
+    let rhs: Vec<_> = (0..n).map(|i| f(i64::from(i == 0 || i == n - 1))).collect();
+    let factor = puremp::lu(&a, 160).unwrap();
+    let solution = factor.solve(&rhs, 128).unwrap();
+    assert!(solution.iter().all(|x| x.round(80, Nearest) == f(1)));
+    measure("16 by 16 solve with cached LU", || {
+        factor.solve(black_box(&rhs), 128).unwrap()
+    });
+
+    let normal = puremp::Normal::standard(128).unwrap();
+    let q = Float::from_int_exp(&Int::ONE, -200, 128, Nearest);
+    let cutoff = normal.checked_isf(&q, 128, Nearest).unwrap();
+    assert!(cutoff > f(16) && cutoff < f(17));
+    measure("normal inverse survival at 2^-200", || {
+        normal.checked_isf(black_box(&q), 128, Nearest).unwrap()
+    });
 }

@@ -22,7 +22,7 @@ nat.mul,4096,2,7427
 nat.mul_reused,4096,0,0
 int.add,16384,1,2261
 int.mul,16384,2,32524
-int.div,16384,3,25062
+int.div,16384,2,6767
 int.gcd,16384,3,4514
 int.modpow,16384,6,43800
 nat.mul,16384,2,32524
@@ -32,12 +32,12 @@ float.mul,53,1,8
 float.div,53,1,8
 float.sqrt,53,1,8
 float.ln,53,9,132
-float.add,256,1,44
-float.mul,256,1,70
+float.add,256,1,35
+float.mul,256,1,35
 float.div,256,1,35
 float.sqrt,256,1,35
 float.ln,256,45,2138
-float.add,1024,1,149
+float.add,1024,1,140
 float.mul,1024,1,176
 float.div,1024,1,140
 float.sqrt,1024,1,140

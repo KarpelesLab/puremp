@@ -14,7 +14,7 @@ import tarfile
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-FEATURES = ["std", "rational", "float", "decimal", "poly", "matrix", "ball"]
+FEATURES = ["std", "rational", "float", "decimal", "poly", "matrix", "ball", "linalg", "stats"]
 
 
 def output(*args):

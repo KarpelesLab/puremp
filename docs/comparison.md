@@ -125,7 +125,30 @@ root must fit in one request each. Their reused variants and reused
 addition must make zero requests after warm-up.
 Review the count and byte deltas when changing a budget.
 
-## Example measurements
+## Fixed-width arithmetic measurements
+
+The next run compared revisions `c7d2b58` and `0e35be5` on one logical
+CPU of an AMD Ryzen Threadripper 9970X with Rust 1.100, GMP 6.3.0 and MPFR
+4.2.2. Each ratio is the median of five puremp/native time ratios using
+the Linux thread timer. Both revisions ran in alternating order. Values
+below one indicate lower measured time than the corresponding native call.
+
+| Operation | Bits | Before | After | New heap requests | Requested bytes |
+|---|---:|---:|---:|---:|---:|
+| Float addition | 256 | 1.41 | 0.83 | 1 | 32 |
+| Float addition | 1024 | 1.21 | 1.05 | 1 | 128 |
+| Float multiplication | 256 | 1.33 | 0.66 | 1 | 32 |
+| Float square root | 53 | 1.35 | 0.86 | 1 | 8 |
+| Integer quotient | 16384 | 1.70 | 1.19 | 2 | 6152 |
+
+These cases use the dense inputs described above. The 53-bit root uses
+a hardware estimate under `std` and verifies the integer residual before
+rounding. The equal-exponent addition shortcut applies to equal precision
+in whole limbs through 2048 bits. For additional cases near rounding
+boundaries see the [paired workloads](benchmarks.md#workload-and-rounding-checks).
+Native timings varied under load, especially for very short calls.
+
+## Earlier measurements
 
 On an AMD Ryzen Threadripper 9970X with Rust 1.100, GMP 6.3.0 and MPFR
 4.2.2, the following results used the `cpu-time` command above on Linux.

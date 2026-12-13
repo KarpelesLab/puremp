@@ -146,8 +146,8 @@ refine an enclosure until both bounds round to the same value.
 | Roots and arithmetic–geometric mean | `sqrt`, `cbrt`, `rootn`, `recip_sqrt`, `agm` |
 | Exponentials, powers and logarithms | `exp`, `expm1`, `exp2`, `exp10`, `pow`, `ln`, `log1p`, `log2`, `log10` |
 | Sums and differences in the log domain | `logaddexp`, `logsumexp`, `log1mexp` |
-| Error functions and related integrals | `erf`, `erfc`, `erfcx`, `erf_inv`, `erfc_inv`, `dawson` |
-| Hypergeometric series | `hypergeometric_0f1`, `hypergeometric_1f1`, `hypergeometric_2f1` |
+| Error functions and related integrals | `erf`, `erfc`, `erfcx`, `erfi`, `erf_inv`, `erfc_inv`, `dawson` |
+| Hypergeometric series | `hypergeometric_0f1`, `hypergeometric_1f1`, `hypergeometric_2f1`, `hypergeometric_pfq` |
 | Orthogonal polynomials | `legendre`, `laguerre`, `hermite`, `chebyshev_t`, `chebyshev_u` |
 | Gamma and derivatives | `gamma`, `ln_gamma`, `digamma`, `polygamma` |
 | Incomplete gamma | `lower_incomplete_gamma`, `upper_incomplete_gamma`, `gamma_p`, `gamma_q`, `gamma_p_inv`, `gamma_q_inv` |
@@ -158,6 +158,8 @@ refine an enclosure until both bounds round to the same value.
 | Jacobi elliptic functions | `jacobi_sn`, `jacobi_cn`, `jacobi_dn` |
 | Zeta and polylogarithms | `zeta`, `riemann_zeta`, `hurwitz_zeta`, `polylog` |
 | Airy and integer-order Bessel functions | `airy_ai`, `airy_bi`, `bessel_j`, `bessel_y`, `bessel_i`, `bessel_k` |
+| Spherical Bessel functions | `spherical_bessel_j`, `spherical_bessel_y`, `spherical_bessel_i`, `spherical_bessel_k` |
+| Struve functions | `struve_h`, `struve_l` |
 | Constants | `pi`, `e`, `ln2`, `euler_gamma`, `catalan` |
 | Circular functions and inverses | `sin`, `cos`, `sin_cos`, `tan`, `asin`, `acos`, `atan`, `atan2` |
 | Angles in multiples of π | `sinpi`, `cospi`, `sin_cospi`, `tanpi`, `asinpi`, `acospi`, `atanpi`, `atan2pi` |
@@ -251,6 +253,8 @@ weighted sum of output gradients in one backward pass.
 | Decompose a real matrix | `qr`, `svd`, `symmetric_eigen` | QR and SVD return thin factors. Jacobi methods take a sweep limit and can return `Error::NoConvergence`. |
 | Analyze a nonsymmetric real matrix | `schur`, `eigenvalues`, `eigen` | With `complex`, use `eigen` for right eigenvectors or `eigenvalues` for the spectrum alone. |
 | Factor a complex matrix | `complex_qr`, `complex_cholesky`, `complex_svd`, `complex_schur`, `complex_eigen` | Enable `complex` and `linalg`. Cholesky requires a Hermitian positive definite matrix. |
+| Solve A x = λ B x | `generalized_symmetric_eigen`, `generalized_hermitian_eigen`, `generalized_eigen`, `complex_generalized_eigen` | The structured solvers require positive definite B. The general solvers require invertible B. For Hermitian A alone, use `hermitian_eigen`. |
+| Compute a complex matrix function | `complex_matrix_exp`, `complex_matrix_log`, `complex_matrix_sqrt` | The logarithm and square root use the principal branch. Accuracy can degrade near the branch cut. |
 | Compute a matrix function | `matrix_exp`, `matrix_log`, `matrix_sqrt`, `matrix_pow`, `matrix_powi` | These are numerical. The principal logarithm requires a spectrum disjoint from the nonpositive real axis. Use `matrix_powi` for integer powers. |
 | Compute matrix sines and cosines | `matrix_sin_cos`, `matrix_sinh_cosh` | Use `matrix_tan` or `matrix_tanh` when the corresponding cosine is invertible. |
 | Differentiate a matrix function | `matrix_frechet`, `matrix_exp_frechet`, `matrix_log_frechet`, `matrix_sqrt_frechet` | Supply a direction matrix of the same shape. |
@@ -259,19 +263,24 @@ weighted sum of output gradients in one backward pass.
 | Solve a dense system | `lu`, `cholesky` | Reuse the factor's `solve` method for multiple right-hand sides. Cholesky requires a symmetric positive definite matrix. |
 | Solve a sparse system | `conjugate_gradient`, `bicgstab`, `gmres`, `gmres_preconditioned`, `sparse_lu` | Use conjugate gradient for symmetric positive definite systems. Try Jacobi or `ilu0` to precondition restarted GMRES. |
 | Fit a sparse linear model | `lsqr`, `lsmr` | Solve a rectangular least-squares problem using products with the matrix and its transpose. |
-| Refine a sparse solution | `sparse_solve_refined` | Reuse sparse LU factors to correct a solution and bound its residual. |
+| Multiply sparse matrices | `checked_mul`, `checked_mul_vec` | Round each output entry once. For repeated solves use `solve_matrix` on a sparse LU or Cholesky factor. |
+| Refine a sparse solution | `sparse_solve_refined`, `SparseRefiner` | Reuse sparse LU factors to correct a solution and bound its residual. |
 | Solve a sparse positive definite system | `sparse_cholesky`, `conjugate_gradient_preconditioned` | Reuse a Cholesky factor for repeated solves or precondition with `ichol0` or `Ssor`. |
 | Minimize a differentiable function | `minimize_bfgs`, `minimize_lbfgs`, `minimize_bounded` | Supply a gradient. Choose L-BFGS to limit storage or bounded minimization for box constraints. |
+| Minimize with an explicit Hessian | `minimize_trust_region` | Supply the objective, gradient and Hessian. |
 | Minimize with smooth constraints | `minimize_constrained` | Supply equality and inequality constraints and their gradients for the augmented Lagrangian. |
-| Solve nonlinear equations or fit residuals | `solve_nonlinear`, `levenberg_marquardt` | Supply a Jacobian. The evaluation budget includes rejected steps. |
+| Solve nonlinear equations or fit residuals | `solve_nonlinear`, `levenberg_marquardt`, `constrained_least_squares` | Supply a Jacobian. The evaluation budget includes rejected steps. |
 | Multiply polynomials | `Poly::mul_fft` | With `fft` and `poly`, integer products are exact. Real and complex products use a requested precision. |
 | Fit linear models | `least_squares`, `pseudoinverse`, `condition_number` | The `_with_rcond` variants let you specify the relative singular value cutoff. |
 | Find polynomial roots | `polynomial_roots`, `complex_roots` | Results include multiplicities. Small residuals alone cannot certify the accuracy of a root. |
 | Bound real roots | `isolate_real_roots`, `isolate_float_roots` | Obtain disjoint rational intervals, midpoint error bounds and multiplicities. Float coefficients represent exact binary values. |
 | Bound complex roots | `isolate_complex_roots`, `isolate_gaussian_roots` | Obtain disjoint disks with exact rational centers and radii, and root multiplicities. |
+| Bound a zero of a continuous function | `Interval::bisect_root`, `Interval::newton_root` | Supply enclosing callbacks and a sign bracket. Check `CertifiedZero::unique` for a uniqueness proof. |
+| Summarize data in chunks | `StreamingStats`, `StreamingCovariance` | Use `push` for one observation or `merge` for a partition. |
+| Estimate uncertainty | `bootstrap_interval`, `bootstrap_mean_interval` | Pass a random source for reproducible percentile intervals. |
 | Summarize observations | `mean`, `variance`, `sample_variance`, `covariance`, `correlation`, `quantile` | Choose population or sample moments explicitly. |
 | Evaluate probability tails | `checked_sf`, `checked_isf`, `checked_logsf` | Pass small upper-tail probabilities directly. See the [distribution table](docs/stats.md#selecting-a-distribution) for parameter conventions. |
-| Fit a distribution | `fit_mle` | Maximum likelihood fits are available for five continuous laws and three count models. |
+| Fit a distribution | `fit_mle` | All 13 continuous and six count models support fitting. Some count models require known parameters. |
 | Store mostly zero data | `SparseMatrix<T>`, `SparsePoly<T>` | Repeated entries are summed and zeros are discarded. |
 | Eliminate variables | `MultiPoly<T>`, `groebner_basis` | Choose `Lex`, `GrLex` or `GrevLex` and an exact coefficient field. |
 | Optimize with rational constraints | `LinearProgram` or `simplex` | Variables are nonnegative. `LpResult` distinguishes an optimum, infeasibility and an unbounded ray. |
@@ -283,31 +292,35 @@ rounding. They can miss narrow peaks or oscillations. Split the domain at
 known changes. For a certified integral, supply `integrate_certified` with
 a callback enclosing **all** values on each interval. For smooth functions,
 `integrate_simpson_certified` also uses a fourth-derivative enclosure
-to tighten the error bound.
+to tighten the error bound. `integrate_gauss3_certified` uses a sixth
+derivative enclosure. To round a quantity computed by an interval callback,
+`Float::checked_adaptive` increases working precision until the two bounds
+round identically or the supplied limit is reached.
 
 For adaptive integration of a smooth, nonstiff initial value problem,
 use `ode_dopri5` for one variable or `ode_dopri5_system` for a vector.
 The Dormand–Prince 5(4) pair estimates local error and adjusts the step
 size. Rejected steps also consume the evaluation budget.
 
-Use `ode_dopri5_dense` to interpolate a trajectory and locate directed
-event crossings. Tangencies and multiple crossings in a step can go
-undetected. For stiff systems enable `linalg` and supply a Jacobian to
-`ode_sdirk2` or `ode_sdirk2_system`.
+Use `ode_dopri5_dense` to interpolate a trajectory. `OdeTrajectory::events`
+checks subdivisions for crossings and may miss tangencies. With `roots`,
+`component_roots` isolates every isolated root of a stored cubic component
+at a given level, including repeated roots. Its certificates cover the
+interpolant and exclude integration error. For stiff problems enable
+`linalg` and supply a Jacobian to `ode_sdirk2` or `ode_bdf2`. Use the
+corresponding `_system` methods for vector states.
 
-The twelve continuous distributions offer `checked_pdf` and `checked_logpdf`.
-For counts, `Binomial`, `Poisson` and `NegativeBinomial` offer `checked_pmf`
-and `checked_logpmf`. All fifteen have `checked_cdf`, `checked_sf`,
+The 13 continuous distributions offer `checked_pdf` and `checked_logpdf`.
+The five univariate count laws and `Multinomial` offer `checked_pmf` and
+`checked_logpmf`. All 18 univariate laws have `checked_cdf`, `checked_sf`,
 `checked_logcdf` and `checked_logsf`. Continuous laws round inverse tails
-with `checked_quantile` and `checked_isf`. The discrete methods `quantile`
-and `isf` return integer counts.
-The [statistics guide](docs/stats.md) covers rounding, fitting and confidence
-intervals for means, proportions and rates.
+with `checked_quantile` and `checked_isf`. Discrete `quantile` and `isf`
+return integer counts. The [statistics guide](docs/stats.md) covers
+rounding, fitting, hypothesis tests, linear regression and bootstrap intervals.
 
-For reproducible random draws, pass a `SeedRng` to `Float::random_unit`,
-`Uniform::sample`, `Normal::sample_pair` or `Exponential::sample`.
-The `stats` feature works with any `RandomSource`. The continuous
-distributions use finite dyadic grids, so their sampled tails are finite.
+Each model supports sampling. Pass a `SeedRng` for reproducible draws.
+The `stats` feature works with any `RandomSource`. Continuous models use
+finite dyadic grids, so their sampled tails are finite.
 
 ## Quick start (CLI)
 
@@ -366,6 +379,8 @@ still uses the component type's arithmetic. Complex `sin_cos` and
 For correctly rounded complex components use the `checked_` methods for
 `exp`, `ln`, `sqrt`, `pow`, `sin`, `cos`, `tan`, `cot`, `sinh`, `cosh`, `tanh`
 and the inverse functions `asin`, `acos`, `atan`, `asinh`, `acosh`, `atanh`.
+The same componentwise guarantee applies to `checked_erf`, `checked_erfc`,
+`checked_erfi`, `checked_dawson`, `checked_bessel_j` and `checked_bessel_i`.
 Signed zeros choose the side of a branch cut. For example, the principal
 square roots of −4 + 0i and −4 − 0i are +2i and −2i respectively.
 These methods can return `Error::ResourceLimit` if either component
@@ -450,7 +465,9 @@ error bounds. Other methods include `solve`, `least_squares`, `cholesky`, `pseud
 Both Python matrix types support `from_numpy`
 and `to_numpy`. The default object arrays preserve arbitrary precision.
 The optional [NumPy module](python/NUMPY.md) provides array conversion
-and elementwise functions on arbitrary-precision objects.
+and elementwise functions, reductions and batched matrix multiplication.
+The [scalar solvers](python/NUMERICS.md) work with Python callbacks.
+See [distribution fitting](python/README.md#fitting-distributions) for Python likelihood estimates.
 
 ## JavaScript and WebAssembly
 
@@ -461,6 +478,8 @@ workspace keeps wasm-bindgen out of the Rust library's dependencies.
 Use `FloatVector` to round a sum, dot product or Euclidean norm once.
 `FloatMatrix` supports arithmetic, decompositions and linear solves.
 `Distribution` and `DiscreteDistribution` expose direct and logarithmic tails.
+Both support likelihood fits, as does `Multinomial`. Pass synchronous
+JavaScript callbacks to `integrate` and `solveIVP` for scalar problems.
 The bindings accept all five rounding directions.
 
 ## Saving values
@@ -492,7 +511,7 @@ component order, validation and examples.
 | `sparse` | ✔ | Sparse matrices and univariate polynomials, plus iterative solvers, preconditioners, sparse LU and Cholesky with `float` |
 | `multivariate` | ✔ | Sparse multivariate polynomials and Gröbner bases (implies `sparse`) |
 | `simplex` | ✔ | Two-phase simplex over the rationals |
-| `numerics` | ✔ | Quadrature, ODEs with dense output and events, BFGS, L-BFGS and constrained optimization. Add `linalg` for stiff ODEs, Newton systems and Levenberg–Marquardt (implies `float`) |
+| `numerics` | ✔ | Quadrature, ODEs with dense output and events, BFGS, L-BFGS and constrained optimization. Add `linalg` for stiff ODEs, Newton systems, trust regions and nonlinear least squares (implies `float`) |
 | `integral` | ✔ | Certified quadrature with interval callbacks (implies `interval`) |
 | `stats` | ✔ | Descriptive statistics, continuous and discrete distributions, sampling, fitting and confidence intervals (implies `float`) |
 | `roots` | ✔ | Numerical polynomial roots and certified real and complex root isolation (implies `poly`, `complex` and `float`) |
@@ -503,7 +522,7 @@ component order, validation and examples.
 | `symbolic` | ✔ | Exact polynomial expressions (implies `multivariate`) |
 | `units` | ✔ | SI dimensions and exact quantities (implies `rational`) |
 | `lattice` | ✔ | `lll_reduce` — exact LLL lattice basis reduction; `lll_reduce_fp` — floating-point L² LLL with a certified result (4–30× faster on large knapsacks, up to ~900× on random bases with big entries; also reduces linearly dependent generating sets, and `lll_reduce_fp_transform` returns the unimodular change of basis); `bkz_reduce` (Schnorr–Euchner BKZ, running the certified floating-point LLL on row sub-ranges inside its tours); exact SVP/CVP by enumeration (`shortest_vector`, `closest_vector`); lattice sieving (`sieve_shortest_vector`, `certified_shortest_vector`, `sieve_bkz`) — a G6K-style sieve kernel with progressive sieving, BGJ1 bucketing, dimensions for free, pump-and-jump tours and optional `std`-gated threading (`SieveParams::with_threads`) (implies `rational`) |
-| `interval` | ✔ | `Interval` — outward-rounded interval arithmetic (implies `float`) |
+| `interval` | ✔ | `Interval` — outward-rounded arithmetic, adaptive rounding and certified roots (implies `float`) |
 | `ball` | ✔ | `Ball` — midpoint–radius (mid-rad) rigorous arithmetic, Arb-style (implies `interval`) |
 | `algebraic` | ✔ | `Quadratic` (ℚ(√d)) and general real `Algebraic` numbers |
 | `galois` | ✔ | `GaloisField` / `GfElement` — finite field extensions `GF(pᵏ)` (implies `int`) |

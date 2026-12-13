@@ -32,7 +32,7 @@
 )]
 #![cfg_attr(
     feature = "interval",
-    doc = "- [`Interval`] encloses real values using outward rounding (`interval`)."
+    doc = "- [`Interval`] encloses real values using outward rounding. See [`Float::checked_adaptive`] for precision selection and [`Interval::newton_root`] for certified zeros (`interval`)."
 )]
 #![cfg_attr(
     feature = "ball",
@@ -119,15 +119,15 @@
 )]
 #![cfg_attr(
     feature = "numerics",
-    doc = "- [`integrate`], [`solve_ivp`], [`ode_dopri5`] and [`ode_dopri5_system`] return empirical error estimates. [`minimize_bfgs`], [`minimize_lbfgs`] [`minimize_bounded`] and [`minimize_constrained`] take gradients. [`ode_dopri5_dense`] retains an interpolant for event searches (`numerics`)."
+    doc = "- [`integrate`], [`solve_ivp`], [`ode_dopri5`] and [`ode_dopri5_system`] return empirical error estimates. [`minimize_bfgs`], [`minimize_lbfgs`], [`minimize_bounded`] and [`minimize_constrained`] take gradients. [`ode_dopri5_dense`] retains an interpolant for event searches (`numerics`)."
 )]
 #![cfg_attr(
     all(feature = "numerics", feature = "linalg"),
-    doc = "- [`solve_nonlinear`] solves nonlinear systems. [`levenberg_marquardt`] fits nonlinear least squares. [`ode_sdirk2_system`] integrates stiff systems (`numerics` and `linalg`)."
+    doc = "- [`solve_nonlinear`] solves nonlinear systems. [`levenberg_marquardt`] and [`constrained_least_squares`] fit residuals. [`minimize_trust_region`] uses a Hessian. [`ode_sdirk2_system`] and [`ode_bdf2_system`] integrate stiff systems (`numerics` and `linalg`)."
 )]
 #![cfg_attr(
     feature = "integral",
-    doc = "- [`integrate_certified`] and [`integrate_simpson_certified`] give rigorous bounds from enclosing callbacks (`integral`)."
+    doc = "- [`integrate_certified`], [`integrate_simpson_certified`] and [`integrate_gauss3_certified`] give rigorous bounds from enclosing callbacks (`integral`)."
 )]
 #![cfg_attr(
     feature = "roots",
@@ -135,7 +135,7 @@
 )]
 #![cfg_attr(
     feature = "stats",
-    doc = "- [`stats`] provides descriptive statistics and checked densities, probabilities and quantiles for continuous and discrete distributions. See [`stats::fit`] for maximum likelihood and confidence intervals (`stats`)."
+    doc = "- [`stats`] provides descriptive statistics and checked densities, probabilities and quantiles for continuous and discrete distributions. See [`stats::fit`] for maximum likelihood and confidence intervals, [`StreamingStats`] for running moments and [`linear_regression`] for simple regression (`stats`)."
 )]
 #![cfg_attr(
     feature = "units",
@@ -151,7 +151,7 @@
 )]
 #![cfg_attr(
     all(feature = "linalg", feature = "complex"),
-    doc = "- [`eigen`] finds complex right eigenvectors of real matrices. [`complex_qr`], [`complex_cholesky`], [`complex_schur`] and [`complex_svd`] factor complex matrices (`linalg` and `complex`)."
+    doc = "- [`eigen`] finds complex right eigenvectors of real matrices. [`complex_qr`], [`complex_cholesky`], [`complex_schur`] and [`complex_svd`] factor complex matrices. See also [`hermitian_eigen`], [`generalized_eigen`], [`complex_matrix_exp`], [`complex_matrix_log`] and [`complex_matrix_sqrt`] (`linalg` and `complex`)."
 )]
 #![cfg_attr(
     all(feature = "sparse", feature = "float"),

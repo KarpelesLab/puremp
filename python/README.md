@@ -597,3 +597,10 @@ True
 True
 
 ```
+
+
+## Scalar solvers and arrays
+
+See [integration and initial value problems](NUMERICS.md) for synchronous
+Python callbacks, tolerances and solver diagnostics. The [NumPy guide](NUMPY.md)
+covers object arrays, broadcasting, axis reductions and batched matrix products.

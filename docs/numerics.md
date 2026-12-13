@@ -1,7 +1,7 @@
 # Choosing a numerical solver
 
 The examples below use the default features. With default features disabled
-enable `linalg,complex,numerics,sparse` to run them all. Each routine takes
+enable `linalg,complex,numerics,sparse,roots` to run them all. Each routine takes
 the desired **output precision in bits**. Callbacks receive extra working
 precision. Use the input's `precision()` when building constants, gradients
 or Jacobians inside a callback.
@@ -64,6 +64,8 @@ and `complex_matrix_sqrt`. The exponential scales the matrix down before
 summing a Taylor series and then squares the result repeatedly. For the
 principal logarithm and square root keep the spectrum away from the
 nonpositive real axis. Those functions generally use a Schur reduction.
+For nondiagonal Hermitian inputs they also check positive definiteness
+and preserve Hermitian symmetry in the output.
 Diagonal inputs also support scalar branch choices on the negative real
 axis via the sign of the imaginary zero. The logarithm excludes zero.
 

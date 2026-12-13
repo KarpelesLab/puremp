@@ -65,7 +65,7 @@ by `cargo test` as well.
 The separate MPFR job compares both the checked and ordinary Rust methods for
 `exp`, `exp2`, `expm1`, `ln`, `log1p`, `log2`, `sqrt`, `sin`, `cos`, `tan`,
 `sin_cos`, `asin`, `acos`, `atan`, `atan2`, `sinh`, `cosh`, `tanh`, `asinh`, `acosh`,
-`atanh`, `fma` and `hypot` against MPFR. It also verifies all five
+`atanh`, `pow`, `fma` and `hypot` against MPFR. It also verifies all five
 mathematical constants (`pi`, `ln2`, `e`, `euler_gamma`, `catalan`) in every
 rounding mode through 32,768 bits. MPFR 4.2 or newer also checks
 `sinpi` and `cospi` around multiples of a half turn. The reference program

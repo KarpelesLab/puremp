@@ -81,6 +81,7 @@ mod constants;
 mod elementary;
 mod hyperbolic;
 mod inverse;
+mod power;
 mod trigonometry;
 mod two_over_pi;
 

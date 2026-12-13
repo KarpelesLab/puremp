@@ -18,7 +18,7 @@
 //! arithmetic with explicit errors, see [`Float::checked_from_int_exp`],
 //! [`Float::checked_mul`], [`Float::checked_div`] and [`Float::checked_sqrt`].
 //!
-//! Exponentials (`exp`, `exp2`, `expm1`), logarithms (`ln`, `log2`,
+//! Powers (`pow`), exponentials (`exp`, `exp2`, `expm1`), logarithms (`ln`, `log2`,
 //! `log1p`), circular functions (`sin`, `cos`, `tan`, `sin_cos`, `sinpi`,
 //! `cospi`), inverse circular functions (`asin`, `acos`, `atan`, `atan2`),
 //! hyperbolic functions (`sinh`, `cosh`, `tanh`, `asinh`, `acosh`,
@@ -1621,55 +1621,6 @@ impl Float {
             precision.saturating_add(CERTIFICATION_GUARD),
         )
         .expect("tan evaluation failed")
-    }
-
-    /// Returns `self` raised to the floating exponent `y` via `exp(y·ln self)`.
-    /// Defined for `self > 0`; `self == 0` gives `0` (for `y > 0`), and `self < 0`
-    /// gives `NaN`.
-    pub fn pow(&self, y: &Float, precision: u64, mode: RoundingMode) -> Float {
-        if self.is_nan() || y.is_nan() {
-            return Float::nan(precision);
-        }
-        if y.is_zero() {
-            return Float::from_int(&Int::ONE, precision, mode);
-        }
-        if self.is_zero() {
-            return if y.is_sign_negative() {
-                Float::infinity(precision)
-            } else {
-                Float::zero(precision)
-            };
-        }
-        if self.is_sign_negative() {
-            return Float::nan(precision);
-        }
-        if self == &iflt(1, 1) {
-            return iflt(1, precision);
-        }
-        // Keep exact dyadic results, including ties, off the adaptive
-        // path. Limit the intermediate power to at most one megabit.
-        if let Repr::Normal { sig, exp, .. } = &self.repr
-            && is_integral(y)
-            && float_msb(y) < 63
-        {
-            let k = y.trunc().unwrap().to_i64().unwrap();
-            let (odd, e) = strip_pow2(sig, *exp);
-            if (k > 0 || odd.bit_len() == 1)
-                && odd.bit_len().saturating_mul(k.unsigned_abs()) <= 1 << 20
-            {
-                let m = odd.pow(k.unsigned_abs());
-                return Self::round_sig(false, Cow::Owned(m), e * i128::from(k), precision, mode)
-                    .expect("Float exponent out of range")
-                    .0;
-            }
-        }
-        if y == &rflt(1, 2, 1) {
-            return self.sqrt(precision, mode);
-        }
-        let (base, y) = (self.clone(), y.clone());
-        Float::ziv(precision, mode, move |w| {
-            y.mul(&base.ln(w, NEAR), w, NEAR).exp(w, NEAR)
-        })
     }
 
     /// Returns the error function `erf(self) = (2/√π)∫₀ˣ e^{−t²} dt`.

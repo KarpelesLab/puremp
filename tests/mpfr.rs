@@ -28,7 +28,7 @@ fn compare_with_mpfr() {
         let mode = modes[fields.next().unwrap().parse::<usize>().unwrap()];
         let x = Float::from_exact_string(fields.next().unwrap()).unwrap();
         let mut operand = || Float::from_exact_string(fields.next().unwrap()).unwrap();
-        let second = matches!(op, "fma" | "hypot" | "atan2").then(&mut operand);
+        let second = matches!(op, "fma" | "hypot" | "atan2" | "pow").then(&mut operand);
         let third = (op == "fma").then(operand);
         let expected = fields.next().unwrap();
         assert!(fields.next().is_none());
@@ -54,6 +54,10 @@ fn compare_with_mpfr() {
             "atan2" => {
                 let y = second.unwrap();
                 (x.atan2(&y, p, mode), Some(x.checked_atan2(&y, p, mode)))
+            }
+            "pow" => {
+                let y = second.unwrap();
+                (x.pow(&y, p, mode), Some(x.checked_pow(&y, p, mode)))
             }
             "hypot" => {
                 let y = second.unwrap();

@@ -60,6 +60,18 @@ static void constants(mpfr_prec_t p) {
     mpfr_clear(y);
 }
 
+static void power(mpfr_srcptr a, mpfr_srcptr b, mpfr_prec_t p) {
+    mpfr_t y;
+    mpfr_init2(y, p);
+    for (int i = 0; i < 5; ++i) {
+        mpfr_pow(y, a, b, modes[i]);
+        if (!mpfr_number_p(y)) abort();
+        printf("pow %d ", i);
+        exact(a); putchar(' '); exact(b); putchar(' '); exact(y); putchar('\n');
+    }
+    mpfr_clear(y);
+}
+
 static void arithmetic(mpfr_srcptr a, mpfr_srcptr b, mpfr_srcptr c, mpfr_prec_t p) {
     mpfr_t r;
     mpfr_init2(r, p);
@@ -245,6 +257,12 @@ int main(int argc, char **argv) {
             mpfr_mul_2si(c, c, i % 4 == 1 ? 1024 : -1024, MPFR_RNDN);
         }
         arithmetic(x, b, c, p);
+        if (!mpfr_zero_p(x)) {
+            mpfr_abs(c, x, MPFR_RNDN);
+            power(c, b, p);
+            mpfr_set_si(c, (long)(i % 79) - 39, MPFR_RNDN);
+            power(x, c, p);
+        }
         if (i % 16 == 0 && !mpfr_zero_p(x)) {
             /* Stress reciprocal windows crossing limb boundaries. */
             mpfr_mul_2si(x, x, 271 + (long)(i % 3601), MPFR_RNDN);
@@ -254,6 +272,13 @@ int main(int argc, char **argv) {
     mpfr_clears(b, c, (mpfr_ptr)0);
     mpfr_set_prec(x, 321);
     adaptive_cases(x, epsilon);
+    mpfr_set_ui_2exp(epsilon, 1, -300, MPFR_RNDN);
+    mpfr_add_ui(x, epsilon, 1, MPFR_RNDN);
+    mpfr_set_ui_2exp(epsilon, 1, 300, MPFR_RNDN);
+    power(x, epsilon, 256);
+    mpfr_set_ui(x, 81, MPFR_RNDN);
+    mpfr_set_ui_2exp(epsilon, 3, -2, MPFR_RNDN);
+    power(x, epsilon, 4);
     mpfr_clears(x, epsilon, (mpfr_ptr)0);
     gmp_randclear(rng);
     mpfr_free_cache();

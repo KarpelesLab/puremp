@@ -9,7 +9,10 @@ python3 tools/differential.py
 python3 tools/differential.py --seed 42 --cases 5000
 ```
 
-The fixed cases run every time. `--cases` controls the number of additional
+The fixed cases run every time. They include 704- to 4097-bit arithmetic
+across division algorithm boundaries, testing exact multiples and their
+neighbors as well as all five binary rounding modes.
+`--cases` controls the number of additional
 random cases **per family**, with 250 by default. Use `--cases 0` for just the
 fixed cases. Pass `--runner /path/to/differential` to test a prebuilt adapter.
 The workflow runs the default corpus for pull requests and pushes to master.

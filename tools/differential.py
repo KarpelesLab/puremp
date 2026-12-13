@@ -84,6 +84,14 @@ def rounded_pair(label, exact, p, mode, *, sqrt=False):
     return {label: value, label + "_direction": int(diff > 0) - int(diff < 0)}
 
 
+def integer_row(a, b):
+    q = abs(a) // abs(b) * (-1 if (a < 0) != (b < 0) else 1)
+    return f"int {a} {b}", {
+        "add": a + b, "sub": a - b, "mul": a * b,
+        "trunc": q, "rem": a - q * b, "gcd": math.gcd(a, b),
+    }
+
+
 def binary_row(n, e, m, f, p, mode):
     a, b = n * TWO**e, m * TWO**f
     return f"binary {n} {e} {m} {f} {p} {mode}", {
@@ -163,15 +171,23 @@ def corpus(seed, count):
         yield decimal_row("6.25", "-2", 1, mode, -2)
         yield decimal_row("12451", "10000", 4, mode, -2)
 
+    # Cross the 12-limb quotient optimization and the 4096-bit scratch
+    # boundary with odd significands. Keep the seeded random stream intact.
+    wide = random.Random(0xD1A1DE)
+    for bits in (704, 705, 768, 4095, 4096, 4097):
+        top = 1 << (bits - 1)
+        a = -(top | wide.getrandbits(bits - 1) | 1)
+        b = top | wide.getrandbits(bits - 1) | 1
+        for mode in BINARY:
+            yield binary_row(a, -bits, b, -bits, bits, mode)
+        for delta in (-1, 0, 1):
+            yield integer_row(a * b + delta, b)
+
     for i in range(count):
         mode = BINARY[i % len(BINARY)]
         p = rng.choice((1, 2, 24, 53, 64, 113, 256, rng.randint(2, 256)))
         a, b = signed(rng.randint(1, 2048)), signed(rng.randint(1, 2048))
-        q = abs(a) // abs(b) * (-1 if (a < 0) != (b < 0) else 1)
-        yield f"int {a} {b}", {
-            "add": a + b, "sub": a - b, "mul": a * b,
-            "trunc": q, "rem": a - q * b, "gcd": math.gcd(a, b),
-        }
+        yield integer_row(a, b)
         x, y = Fraction(a, b), Fraction(signed(160), signed(160))
         yield f"rational {x} {y} {p} {mode}", {
             "add": x + y, "sub": x - y, "mul": x * y, "div": x / y,

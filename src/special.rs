@@ -1,9 +1,9 @@
 //! Incomplete gamma and beta functions and inverse error functions.
 //!
 //! Methods on [`Float`] take a positive output precision in bits. They
-//! return numerical approximations, using nearest-even arithmetic with
-//! extra working bits. Convergence tests do not certify rounding. Use the
-//! complementary functions to evaluate small upper tails directly.
+//! certify rounding for the inverse error functions by enclosing the root.
+//! Incomplete gamma and beta methods use nearest-even approximations with
+//! extra working bits. Use the complementary functions for small upper tails.
 //!
 //! Inputs must be finite. Shape parameters must be positive. Invalid
 //! arguments return [`Error::Domain`]. Leading binary exponents outside
@@ -19,7 +19,10 @@
 //! assert_eq!(a.regularized_beta(&f(2.), &f(0.5), 96)?, f(0.75));
 //! # Ok::<(), puremp::Error>(())
 //! ```
-use crate::{Error, Float, Int, Result, RoundingMode::Nearest};
+use crate::{
+    Error, Float, Int, Result,
+    RoundingMode::{self, Nearest, TowardNegative, TowardPositive},
+};
 
 fn num(i: u64, p: u64) -> Float {
     Float::from_int(&Int::from(i), p, Nearest)
@@ -219,7 +222,7 @@ fn beta(a: &Float, b: &Float, x: &Float, p: u64, upper: bool, regular: bool) -> 
     Ok(result.round(p, Nearest))
 }
 
-fn inverse(x: &Float, p: u64, complement: bool) -> Result<Float> {
+fn inverse(x: &Float, p: u64, mode: RoundingMode, complement: bool) -> Result<Float> {
     let w = work(p, &[], x)?;
     let one = num(1, w);
     let half = Float::from_f64(0.5, w, Nearest);
@@ -254,29 +257,50 @@ fn inverse(x: &Float, p: u64, complement: bool) -> Result<Float> {
             Float::zero(p)
         }));
     }
+    // Sterbenz subtraction above leaves an exact dyadic target at w bits.
+    // Thus a correctly rounded lower bound can only coincide with the
+    // target when the true value is at least the target. Test the upper
+    // bound in that one case to distinguish strict inequality from equality.
+    let left = |y: &Float| -> Result<core::cmp::Ordering> {
+        let at = |dir| {
+            if tail {
+                y.checked_erfc(w, dir)
+            } else {
+                y.checked_erf(w, dir)
+            }
+        };
+        let mut order = at(TowardNegative)?.partial_cmp(&target).unwrap();
+        if order.is_eq() {
+            order = at(TowardPositive)?.partial_cmp(&target).unwrap();
+        }
+        Ok(if tail { order.reverse() } else { order })
+    };
+    // erf is concave on [0,1], so erf(2t) ≥ 2t·erf(1) > t for 0<t≤½.
     let mut lo = Float::zero(w);
     let mut hi = if tail { one } else { &target + &target };
-    while tail && hi.checked_erfc(w, Nearest)? > target {
+    while tail && left(&hi)?.is_lt() {
         lo = hi;
         hi = &lo + &lo;
     }
-    for _ in 0..w + 2 {
+    let rounded = |x: &Float| sign(x.clone()).round(p, mode);
+    for i in 0..=w + 2 {
+        if i >= p.saturating_sub(1) {
+            let y = rounded(&lo);
+            if y == rounded(&hi) {
+                return Ok(y);
+            }
+        }
         let mid = (&lo + &hi) * &half;
         if mid == lo || mid == hi {
             break;
         }
-        let left = if tail {
-            mid.checked_erfc(w, Nearest)? > target
-        } else {
-            mid.checked_erf(w, Nearest)? < target
-        };
-        if left {
-            lo = mid;
-        } else {
-            hi = mid;
+        match left(&mid)? {
+            core::cmp::Ordering::Less => lo = mid,
+            core::cmp::Ordering::Greater => hi = mid,
+            core::cmp::Ordering::Equal => return Ok(rounded(&mid)),
         }
     }
-    Ok(sign(((&lo + &hi) * half).round(p, Nearest)))
+    Err(Error::ResourceLimit)
 }
 
 impl Float {
@@ -310,10 +334,23 @@ impl Float {
     }
     /// Inverse error function for −1 ≤ self ≤ 1, including infinite endpoints.
     pub fn erf_inv(&self, p: u64) -> Result<Float> {
-        inverse(self, p, false)
+        self.checked_erf_inv(p, Nearest)
     }
     /// Inverse complementary error function on `[0, 2]`, including infinite endpoints.
     pub fn erfc_inv(&self, p: u64) -> Result<Float> {
-        inverse(self, p, true)
+        self.checked_erfc_inv(p, Nearest)
+    }
+    /// Correctly rounded inverse error function on `[-1, 1]`, preserving
+    /// signed zero. Returns signed infinity at the endpoints, [`Error::Domain`]
+    /// outside the interval and [`Error::ResourceLimit`] on an unresolved round.
+    pub fn checked_erf_inv(&self, p: u64, mode: RoundingMode) -> Result<Float> {
+        inverse(self, p, mode, false)
+    }
+
+    /// Correctly rounded inverse complementary error function on `[0, 2]`.
+    /// Returns +∞ at 0 and −∞ at 2, [`Error::Domain`] outside this interval
+    /// and [`Error::ResourceLimit`] if the root cannot be certified.
+    pub fn checked_erfc_inv(&self, p: u64, mode: RoundingMode) -> Result<Float> {
+        inverse(self, p, mode, true)
     }
 }

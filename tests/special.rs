@@ -88,3 +88,34 @@ fn inverse_error() {
     assert_eq!(f(0.).erfc_inv(P).unwrap(), Float::infinity(P));
     assert_eq!(f(2.).erf_inv(P), Err(Error::Domain));
 }
+
+#[test]
+fn directed_inverse_encloses_input() {
+    use puremp::RoundingMode::{TowardNegative as Down, TowardPositive as Up};
+    for p in [1, 12, 53, 127] {
+        for x in [
+            f(-0.875),
+            f(0.5),
+            f(0.75),
+            f(1.).next_down(),
+            Float::from_int_exp(&Int::ONE, -500, P, Nearest),
+        ] {
+            let lo = x.checked_erf_inv(p, Down).unwrap();
+            let hi = x.checked_erf_inv(p, Up).unwrap();
+            assert_eq!(lo.next_up(), hi);
+            assert!(lo.checked_erf(256, Up).unwrap() <= x);
+            assert!(hi.checked_erf(256, Down).unwrap() >= x);
+        }
+        for x in [
+            f(1.).next_up(),
+            f(1.).next_down(),
+            Float::from_int_exp(&Int::ONE, -500, P, Nearest),
+        ] {
+            let lo = x.checked_erfc_inv(p, Down).unwrap();
+            let hi = x.checked_erfc_inv(p, Up).unwrap();
+            assert_eq!(lo.next_up(), hi);
+            assert!(lo.checked_erfc(256, Down).unwrap() >= x);
+            assert!(hi.checked_erfc(256, Up).unwrap() <= x);
+        }
+    }
+}

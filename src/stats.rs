@@ -6,10 +6,10 @@
 //! moments use centered data. Ordinary methods give estimates. Severe cancellation,
 //! ill-conditioned data and extreme distribution tails can cost accuracy.
 //!
-//! For correctly rounded distribution results, use `checked_pdf` (or
+//! For correctly rounded univariate distribution results, use `checked_pdf` (or
 //! `checked_pmf`), `checked_cdf` and `checked_sf` with a rounding mode.
 //! Logarithmic versions include `checked_logpdf`, `checked_logpmf`,
-//! `checked_logcdf` and `checked_logsf`. Continuous laws also provide
+//! `checked_logcdf` and `checked_logsf`. Continuous univariate laws also provide
 //! `checked_quantile` and `checked_isf`. These methods use directed arithmetic and
 //! certified special functions. They return [`Error::ResourceLimit`] if
 //! rounding cannot be determined with up to 4096 additional bits or the
@@ -20,7 +20,9 @@
 //! [`Binomial`], [`Poisson`], [`Geometric`], [`Hypergeometric`] and
 //! [`NegativeBinomial`] take integer counts. Their `quantile` and `isf`
 //! methods return the least qualifying support point as a u64.
-//! [`Multinomial`] accepts a vector of counts. See [`fit`] for likelihood
+//! [`Categorical`] takes a zero-based index and [`Multinomial`] accepts a vector
+//! of counts. [`Dirichlet`] models the corresponding probability vector.
+//! See [`fit`] for likelihood
 //! estimation and confidence limits. [`StreamingStats`] and
 //! [`StreamingCovariance`] summarize data in a single pass.
 //!

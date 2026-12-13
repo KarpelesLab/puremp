@@ -24,7 +24,10 @@ cannot recover digits lost while constructing the input.
 | `NegativeBinomial::new(r, p)` | Failures before r successes, generalized to real r > 0 and 0 < p ≤ 1 |
 | `Geometric::new(p)` | Failures **before** the first success with 0 < p ≤ 1 |
 | `Hypergeometric::new(population, successes, draws)` | Marked items among draws without replacement |
+| `Categorical::new(probabilities)` | Zero-based index of one category |
 | `Multinomial::new(n, probabilities)` | Counts across mutually exclusive categories in n independent trials |
+| `Dirichlet::new(alpha)` | Random probabilities for at least two categories, with positive concentrations |
+| `MultivariateNormal::new(mean, covariance)` | Joint normal distribution with positive definite covariance, requires `linalg` |
 
 ## Small probabilities and logarithms
 
@@ -50,7 +53,7 @@ fn main() -> puremp::Result<()> {
 The `checked_` methods accept a rounding mode. They return a certified
 result on success. Working precision and special-function budgets still
 apply. The shorter methods on some continuous laws use approximations.
-For univariate discrete laws, `quantile(q)` returns the first support point k with
+For scalar count laws, `quantile(q)` returns the first support point k with
 CDF(k) ≥ q. Similarly `isf(q)` finds the first point with SF(k) ≤ q.
 These searches compare directed values against q at its own precision.
 An infinite endpoint or a required count beyond `u64` gives `Error::Overflow`.
@@ -81,11 +84,59 @@ nontrivial cases to 65,536 trials and 2²² estimated denominator bits.
 The hypergeometric law evaluates exact sums over a support of up to
 4,097 points.
 
+Use `Categorical::from_weights(&weights)` for a single category draw or
+`Categorical::fit_mle(&counts)` to fit relative frequencies. The sampler
+searches cumulative integer weights, so zero-weight categories are skipped
+and rare categories retain their exact relative weights. Supply a valid
+zero-based index to `pmf` and `logpmf`.
+
+## Bayesian updates
+
+Each method returns a new posterior at the requested precision. Use the
+same parameter order as for the prior.
+
+| Prior and update | Observations |
+|---|---|
+| `Beta::posterior_binomial(successes, trials, bits)` | Successes among independent trials |
+| `Gamma::posterior_poisson(events, &exposure, bits)` | Events over a known positive exposure. Gamma uses shape and **scale** |
+| `Normal::posterior_mean(&xs, &std_dev, bits)` | Normal observations with common known standard deviation and unknown mean |
+| `Dirichlet::posterior_multinomial(&counts, bits)` | Aggregate counts in category order |
+
+```rust
+use puremp::{Float, RoundingMode::Nearest, stats::Dirichlet};
+fn main() -> puremp::Result<()> {
+    let f = |x| Float::from_f64(x, 96, Nearest);
+    let prior = Dirichlet::new(vec![f(1.), f(1.), f(1.)])?;
+    let posterior = prior.posterior_multinomial(&[3, 1, 1], 96)?;
+    let next = posterior.predictive()?;
+    assert_eq!(next.pmf(0, 96)?, f(0.5));
+    Ok(())
+}
+```
+
+`Dirichlet::predictive` gives a categorical law for the next observation.
+The Dirichlet density uses the first k−1 coordinates of a probability vector.
+Pass all k positive coordinates to `pdf` and `logpdf`. They must sum to one
+exactly. `sample` normalizes independent gamma draws. The final rounding
+of each component can change the total, so use `logpdf_from_weights` to
+renormalize positive rounded vectors.
+
+## Joint normal data
+
+Enable `linalg` alongside `stats`. Supply a mean vector and a symmetric
+positive definite covariance matrix. `MultivariateNormal` uses a Cholesky
+factor for `pdf`, `logpdf` and correlated sampling. To estimate both parameters
+use `MultivariateNormal::fit_mle(&matrix, bits)` with one independent
+observation per row. The covariance uses divisor n. There must be more rows
+than columns and the centered columns must have full numerical rank.
+
 ## Sampling and streaming
 
 Every law accepts `sample(bits, &mut rng)` with a caller-supplied
-`RandomSource`. Continuous laws return a `Float`. Count laws return
-a `u64`, or a `Vec<u64>` for the multinomial. Use `SeedRng` for repeatable
+`RandomSource`. Continuous laws return a `Float` for scalar observations
+and a `Vec<Float>` for vectors. Count laws return a `u64`, or a `Vec<u64>`
+for the multinomial. A categorical draw gives a `usize` index.
+Use `SeedRng` for repeatable
 experiments. `Float::random_unit` gives a uniform point on a binary grid
 in `[0, 1)`. Distribution samplers that invert a continuous or discrete
 CDF use interior grid points at working precision. Their attainable tails
@@ -121,7 +172,7 @@ use n and require one. Correlation requires both variables to vary.
 
 ## Fitting independent observations
 
-For each continuous law, `fit_mle(&xs, bits)` estimates its parameters
+For each continuous univariate law, `fit_mle(&xs, bits)` estimates its parameters
 from a slice of finite `Float` observations. Use positive observations
 for gamma, lognormal, Weibull, Pareto, chi-squared and F, and observations
 strictly inside `(0, 1)` for beta. Exponential observations may include
@@ -218,6 +269,53 @@ The least-squares fit includes an intercept. It requires equal column
 lengths, at least two pairs and a nonconstant predictor. A constant
 response has `r_squared` equal to one by convention.
 
+### Multiple predictors
+
+With `stats,linalg` enabled, pass a `Matrix<Float>` with one observation per
+row and a response slice of equal length. Both models add an intercept.
+Omit the column of ones. Supply at least one predictor, more rows than
+predictors and linearly independent centered columns.
+
+* `multiple_linear_regression(&matrix, &y, bits)` uses Householder QR.
+  The result includes `intercept`, `coefficients`, `r_squared` and
+  `residual_sum_squares`. Call `predict(&row, bits)` for a fitted response.
+* `logistic_regression(&matrix, &y, bits, max_iterations)` fits binary
+  responses using damped Newton steps. Include both classes as exact
+  zeros and ones. `predict(&row, bits)` gives the probability of class one.
+  The fit reports `log_likelihood` and `iterations`. Separation may prevent a
+  finite optimum. Unresolved curvature or failure to converge within the
+  iteration limit gives `Error::NoConvergence`.
+
+### Continuous goodness of fit
+
+`kolmogorov_smirnov_test` measures the largest absolute CDF discrepancy.
+`anderson_darling_test` puts more weight on discrepancies in the tails.
+Both take independent observations and a fixed continuous null CDF.
+Parameters must be specified independently of the tested data. The CDF
+callback takes an observation and a working precision, and must return a
+nondecreasing probability in `[0, 1]`. For Anderson–Darling a CDF rounded
+to either endpoint gives an infinite statistic.
+
+```rust
+use puremp::{Float, RoundingMode::Nearest, SeedRng, stats::{Normal, kolmogorov_smirnov_test}};
+fn main() -> puremp::Result<()> {
+    let normal = Normal::standard(96)?;
+    let xs = [-1., 0., 1.].map(|x| Float::from_f64(x, 96, Nearest));
+    let result = kolmogorov_smirnov_test(
+        &xs, |x, p| normal.cdf(x, p), 99, 96, &mut SeedRng::new(7),
+    )?;
+    assert_eq!(result.simulations, 99);
+    assert!(result.p_value > Float::zero(96));
+    Ok(())
+}
+```
+
+Both tests estimate the null tail using uniform simulations of the same
+sample size. `GoodnessOfFit` reports the observed statistic and the number
+of simulated statistics at least as large. The Monte Carlo p-value is
+`(exceedances + 1) / (simulations + 1)`. Increase the number of simulations
+to resolve smaller probabilities.
+
 ## Percentile bootstrap
 
 `bootstrap_mean_interval` resamples independent observations with
@@ -243,3 +341,12 @@ fn main() -> puremp::Result<()> {
 At least two replicates are required. Use enough replicates to resolve
 both tails and check sensitivity to the random seed. Increasing arithmetic
 precision alone cannot reduce Monte Carlo variation.
+
+With `stats,parallel` enabled, `bootstrap_mean_interval_parallel` and
+`bootstrap_interval_parallel` accept the same arguments. Use
+`puremp::parallel::with_threads(4, || ...)` to set a worker limit. The
+caller draws indices in order and workers evaluate replicates. A deterministic
+`Fn + Sync` statistic gives the same successful result and final random stream
+position as the serial call. On error the stream may have advanced through
+the current batch. Budget space for one sample per worker, up to 2²⁰ buffered
+indices in total, and one estimate per replicate.

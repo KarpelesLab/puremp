@@ -93,7 +93,7 @@ fn test(
 
 /// Two-sided one-sample Kolmogorov–Smirnov test for independent observations.
 /// The callback evaluates a fixed continuous null CDF at the supplied
-/// working precision. Its results must be nondecreasing and in [0,1].
+/// working precision. Its results must be nondecreasing and in `[0, 1]`.
 ///
 /// Calibrates D on uniform draws of the same sample size via the probability
 /// integral transform. The tail estimate is stochastic. Increasing the number

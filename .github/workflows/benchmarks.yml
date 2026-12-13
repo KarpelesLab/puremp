@@ -45,11 +45,13 @@ jobs:
           cat measurements/summary.md >> "$GITHUB_STEP_SUMMARY"
       - name: Verify threaded results and record worker scaling
         run: |
-          cargo run --release --features parallel --example parallel_bench > measurements/parallel.txt
+          cargo run --release --features parallel-pool --example parallel_bench > measurements/parallel.txt
+          cargo run --release --features parallel-pool --example parallel_bench -- --pool > measurements/pooled.txt
           {
             echo '## Parallel operations'
             echo '```text'
             cat measurements/parallel.txt
+            cat measurements/pooled.txt
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4

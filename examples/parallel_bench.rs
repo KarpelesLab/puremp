@@ -1,5 +1,6 @@
 //! Verify identical results and measure the wall time of complete operations.
 //! Run with `cargo run --release --example parallel_bench --features parallel`.
+//! Use `--features parallel-pool -- --pool` to reuse workers across calls.
 use puremp::{
     Complex, FftPlan, Float, Int, Matrix, Poly,
     RoundingMode::Nearest,
@@ -147,6 +148,11 @@ fn bench() {
         || plan.fft_parallel(&z).unwrap(),
     );
     compare(
+        "Real FFT (4096)",
+        || puremp::rfft(&x[..4096], 128).unwrap(),
+        || puremp::rfft_parallel(&x[..4096], 128).unwrap(),
+    );
+    compare(
         "Unplanned FFT (997)",
         || puremp::fft(&z[..997], 128).unwrap(),
         || puremp::fft_parallel(&z[..997], 128).unwrap(),
@@ -184,6 +190,52 @@ fn bench() {
         || linear_regression(xs, ys, 128).unwrap(),
         || linear_regression_parallel(xs, ys, 128).unwrap(),
     );
+    compare(
+        "Normal fit (32768)",
+        || puremp::stats::Normal::fit_mle(xs, 128).unwrap(),
+        || puremp::stats::Normal::fit_mle_parallel(xs, 128).unwrap(),
+    );
+    let positive: Vec<_> = (1..=4096)
+        .map(|i| Float::from_f64(f64::from(i) / 4096., 128, Nearest))
+        .collect();
+    compare(
+        "Lognormal fit (4096)",
+        || puremp::stats::LogNormal::fit_mle(&positive, 128).unwrap(),
+        || puremp::stats::LogNormal::fit_mle_parallel(&positive, 128).unwrap(),
+    );
+    #[cfg(feature = "linalg")]
+    {
+        // Strict diagonal dominance and symmetry give a positive definite input.
+        let matrix = Matrix::new(
+            64,
+            64,
+            (0..4096)
+                .map(|i: usize| {
+                    let (r, c) = (i / 64, i % 64);
+                    if r == c {
+                        Float::from_f64(512., 128, Nearest)
+                    } else {
+                        f(r.min(c) * 64 + r.max(c))
+                    }
+                })
+                .collect(),
+        );
+        compare(
+            "LU (64 x 64)",
+            || puremp::lu(&matrix, 128).unwrap(),
+            || puremp::lu_parallel(&matrix, 128).unwrap(),
+        );
+        compare(
+            "Cholesky (64 x 64)",
+            || puremp::cholesky(&matrix, 128).unwrap(),
+            || puremp::cholesky_parallel(&matrix, 128).unwrap(),
+        );
+        compare(
+            "QR (64 x 64)",
+            || puremp::qr(&matrix, 128).unwrap(),
+            || puremp::qr_parallel(&matrix, 128).unwrap(),
+        );
+    }
     let confidence = Float::from_f64(0.95, 128, Nearest);
     let bootstrap = |par| {
         let mut rng = SeedRng::new(42);

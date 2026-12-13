@@ -9,6 +9,9 @@ on:
       - 'src/limb.rs'
       - 'src/performance.rs'
       - 'examples/tune.rs'
+      - 'examples/parallel_bench.rs'
+      - 'src/parallel.rs'
+      - 'src/parallel/**'
       - '.github/workflows/calibrate.yml'
 
 permissions:
@@ -50,6 +53,10 @@ jobs:
           cargo run --release --no-default-features --features std,int \
             --example tune -- --calibrate calibration
           cat calibration/summary.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Compare scoped and pooled workers on native hardware
+        run: |
+          cargo run --release --features parallel-pool --example parallel_bench > calibration/scoped.txt
+          cargo run --release --features parallel-pool --example parallel_bench -- --pool > calibration/pooled.txt
       - name: Check that the proposed profile compiles
         run: |
           cat > examples/check_profile.rs <<'RUST'

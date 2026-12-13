@@ -1,0 +1,187 @@
+//! Forward-mode automatic differentiation over an arbitrary [`Ring`].
+//!
+//! Seed a variable with derivative one and constants with derivative zero.
+//! The arithmetic operators propagate derivatives by the chain rule.
+//!
+//! ```
+//! # #[cfg(feature = "rational")] {
+//! use puremp::{Dual, Rational};
+//! let x = Dual::variable(Rational::from(3));
+//! let f = x.pow(3) - x;
+//! assert_eq!(f.value, Rational::from(24));
+//! assert_eq!(f.derivative, Rational::from(26));
+//! # }
+//! ```
+
+use crate::{Field, Ring};
+use core::ops::{Add, Div, Mul, Neg, Sub};
+
+/// The dual number `value + derivative · ε` where `ε² = 0`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Dual<T> {
+    /// Value of the function.
+    pub value: T,
+    /// Derivative in the direction selected by the seed.
+    pub derivative: T,
+}
+
+impl<T> Dual<T> {
+    /// Sets both components, allowing arbitrary directional seeds.
+    pub const fn new(value: T, derivative: T) -> Self {
+        Self { value, derivative }
+    }
+}
+
+impl<T: Ring> Dual<T> {
+    /// Seeds an independent variable with derivative one.
+    pub fn variable(value: T) -> Self {
+        let derivative = value.one();
+        Self::new(value, derivative)
+    }
+
+    /// Seeds a constant with derivative zero.
+    pub fn constant(value: T) -> Self {
+        let derivative = value.zero();
+        Self::new(value, derivative)
+    }
+
+    /// Nonnegative integer power by repeated squaring, including `x^0 = 1`.
+    pub fn pow(&self, mut n: u64) -> Self {
+        let mut result = self.one();
+        let mut x = self.clone();
+        while n != 0 {
+            if n & 1 == 1 {
+                result = result * x.clone();
+            }
+            n >>= 1;
+            if n != 0 {
+                x = x.clone() * x;
+            }
+        }
+        result
+    }
+}
+
+impl<T: Ring> Ring for Dual<T> {
+    const REASSOCIATIVE: bool = T::REASSOCIATIVE;
+    const EXACT: bool = T::EXACT;
+    fn zero(&self) -> Self {
+        Self::constant(self.value.zero())
+    }
+    fn one(&self) -> Self {
+        Self::constant(self.value.one())
+    }
+    fn is_zero(&self) -> bool {
+        self.value.is_zero() && self.derivative.is_zero()
+    }
+}
+
+impl<T: Ring> Add for Dual<T> {
+    type Output = Self;
+    fn add(self, rhs: Self) -> Self {
+        Self::new(self.value + rhs.value, self.derivative + rhs.derivative)
+    }
+}
+
+impl<T: Ring> Sub for Dual<T> {
+    type Output = Self;
+    fn sub(self, rhs: Self) -> Self {
+        Self::new(self.value - rhs.value, self.derivative - rhs.derivative)
+    }
+}
+
+impl<T: Ring> Neg for Dual<T> {
+    type Output = Self;
+    fn neg(self) -> Self {
+        Self::new(-self.value, -self.derivative)
+    }
+}
+
+impl<T: Ring> Mul for Dual<T> {
+    type Output = Self;
+    #[allow(clippy::suspicious_arithmetic_impl)] // product rule
+    fn mul(self, rhs: Self) -> Self {
+        let d = self.derivative * rhs.value.clone() + self.value.clone() * rhs.derivative;
+        Self::new(self.value * rhs.value, d)
+    }
+}
+
+impl<T: Field> Div for Dual<T> {
+    type Output = Self;
+    fn div(self, rhs: Self) -> Self {
+        let value = self.value / rhs.value.clone();
+        let d = (self.derivative - value.clone() * rhs.derivative) / rhs.value;
+        Self::new(value, d)
+    }
+}
+
+#[cfg(feature = "float")]
+mod elementary {
+    use super::Dual;
+    use crate::{Float, Int, RoundingMode::Nearest};
+
+    /// Elementary functions use the larger component precision and nearest-even
+    /// arithmetic. Singular derivatives follow `Float` NaN and infinity rules.
+    impl Dual<Float> {
+        fn bits(&self) -> u64 {
+            self.value.precision().max(self.derivative.precision())
+        }
+
+        /// Exponential and its derivative.
+        pub fn exp(&self) -> Self {
+            let p = self.bits();
+            let y = self.value.exp(p, Nearest);
+            let d = self.derivative.mul(&y, p, Nearest);
+            Self::new(y, d)
+        }
+
+        /// Natural logarithm and its derivative on the positive reals.
+        pub fn ln(&self) -> Self {
+            let p = self.bits();
+            let y = self.value.ln(p, Nearest);
+            let d = if y.is_nan() {
+                Float::nan(p)
+            } else {
+                self.derivative.div(&self.value, p, Nearest)
+            };
+            Self::new(y, d)
+        }
+
+        /// Principal square root and its derivative.
+        pub fn sqrt(&self) -> Self {
+            let p = self.bits();
+            let y = self.value.sqrt(p, Nearest);
+            let d = self.derivative.div(&y.add(&y, p, Nearest), p, Nearest);
+            Self::new(y, d)
+        }
+
+        /// Sine and its derivative, with the argument in radians.
+        pub fn sin(&self) -> Self {
+            let p = self.bits();
+            Self::new(
+                self.value.sin(p, Nearest),
+                self.derivative.mul(&self.value.cos(p, Nearest), p, Nearest),
+            )
+        }
+
+        /// Cosine and its derivative, with the argument in radians.
+        pub fn cos(&self) -> Self {
+            let p = self.bits();
+            Self::new(
+                self.value.cos(p, Nearest),
+                self.derivative
+                    .mul(&self.value.sin(p, Nearest), p, Nearest)
+                    .neg(),
+            )
+        }
+
+        /// Tangent and its derivative, with the argument in radians.
+        pub fn tan(&self) -> Self {
+            let p = self.bits();
+            let y = self.value.tan(p, Nearest);
+            let one = Float::from_int(&Int::ONE, p, Nearest);
+            let slope = one.add(&y.mul(&y, p, Nearest), p, Nearest);
+            Self::new(y, self.derivative.mul(&slope, p, Nearest))
+        }
+    }
+}

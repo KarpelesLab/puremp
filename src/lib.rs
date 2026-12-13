@@ -108,6 +108,9 @@ pub mod error;
 
 pub mod ring;
 
+pub mod dual;
+pub use dual::Dual;
+
 mod simd_kernels;
 
 #[cfg(feature = "int")]

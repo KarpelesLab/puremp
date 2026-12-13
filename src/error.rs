@@ -18,11 +18,20 @@ pub enum Error {
     Unimplemented,
     /// A value did not fit the target type of a conversion.
     Overflow,
+    /// The arguments are outside the mathematical domain of the operation.
+    Domain,
+    /// A caller-supplied size or computation budget would be exceeded.
+    ResourceLimit,
+    /// An iterative algorithm failed to reach the requested tolerance.
+    NoConvergence,
 }
 
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let msg = match self {
+            Error::Domain => "argument outside the mathematical domain",
+            Error::ResourceLimit => "resource limit exceeded",
+            Error::NoConvergence => "requested tolerance not reached",
             Error::Parse => "invalid numeric literal",
             Error::DivisionByZero => "division by zero",
             Error::Unimplemented => "operation not yet implemented",

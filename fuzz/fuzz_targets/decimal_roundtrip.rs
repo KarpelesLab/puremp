@@ -36,5 +36,9 @@ fuzz_target!(|data: &[u8]| {
         a.to_rational().add(&b.to_rational()),
         "to_rational homomorphism"
     );
-    assert_eq!(a.to_string().parse::<Decimal>().unwrap(), a, "Display round-trip");
+    assert_eq!(
+        a.to_string().parse::<Decimal>().unwrap(),
+        a,
+        "Display round-trip"
+    );
 });

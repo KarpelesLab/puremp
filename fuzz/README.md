@@ -1,24 +1,35 @@
 # puremp fuzz targets
 
-Coverage-guided fuzzing via [`cargo-fuzz`](https://github.com/rust-fuzz/cargo-fuzz)
-(libFuzzer). This crate is intentionally **excluded** from the main workspace
-(see the root `Cargo.toml`), because libFuzzer needs nightly Rust.
+This crate uses [cargo-fuzz](https://github.com/rust-fuzz/cargo-fuzz)
+and libFuzzer on nightly Rust. It is excluded from the main workspace.
+Run these commands at the repository root.
 
 ```console
-$ cargo install cargo-fuzz
-$ cargo +nightly fuzz run nat_roundtrip
-$ cargo +nightly fuzz run int_div_rem
-$ cargo +nightly fuzz run rational_reduce
+$ cargo install cargo-fuzz --locked
+$ cargo +nightly fuzz list
+$ cargo +nightly fuzz run float_ties -- -max_total_time=60 -max_len=4096
+$ cargo +nightly fuzz run sparse_dense -- -runs=2000
 ```
 
-Targets assert arithmetic **invariants** on arbitrary inputs rather than
-comparing against a foreign oracle (the crate ships no foreign code):
+| Target | Invariant |
+| --- | --- |
+| `nat_roundtrip` | Formatting a parsed decimal natural removes redundant leading zeros. |
+| `int_div_rem` | Truncated division reconstructs the dividend and bounds the remainder. |
+| `rational_reduce` | Fractions are reduced, with zero represented as 0/1. |
+| `decimal_roundtrip` | Decimal display round-trips and addition agrees with exact rational arithmetic. |
+| `poly_div_rem` | Rational polynomials satisfy the division identity and remainder degree bound. |
+| `float_ties` | Addition, subtraction and rounding near binary midpoints give the expected adjacent value and direction in all five modes. |
+| `decimal_fixed` | Fixed-scale division and context flags match independent `i128` calculations in all seven modes. |
+| `sparse_dense` | Sparse matrix and polynomial products agree with dense arithmetic, including cancellation of duplicate entries. |
+| `fft_convolution` | Transform inversion recovers the input and linear convolution matches an integer reference. |
+| `series_identities` | Exact Taylor coefficients satisfy elementary function, reciprocal and derivative identities. |
 
-- `nat_roundtrip` — `parse(format(n)) == n` for decimal naturals.
-- `int_div_rem` — `q·d + r == n` and `|r| < |d|` for truncated division.
-- `rational_reduce` — constructed rationals are in lowest terms and preserve
-  value under a round trip.
+The [fuzz workflow](../.github/workflows/fuzz.yml) runs all targets weekly
+and on manual dispatch, with 60 seconds per target by default. It limits
+inputs to 4096 bytes. Costlier targets also bound dimensions, degrees or
+precision internally.
 
-CI runs these weekly and on manual dispatch (see `.github/workflows/fuzz.yml`).
-Crashing inputs are uploaded as artifacts; add them to `corpus/<target>/` as
-regression fixtures.
+CI uploads crashes as artifacts. To reproduce a crash, supply the saved input
+path after the target name, for example
+`cargo +nightly fuzz run float_ties path/to/crash-input`. Preserve minimized
+failures as regression tests. Local corpora and artifacts are ignored by Git.

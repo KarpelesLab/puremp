@@ -36,6 +36,9 @@ fuzz_target!(|data: &[u8]| {
                 assert_eq!(g, Nat::one(), "fraction is in lowest terms");
             }
         }
-        None => assert!(den.is_zero(), "construction only fails on a zero denominator"),
+        None => assert!(
+            den.is_zero(),
+            "construction only fails on a zero denominator"
+        ),
     }
 });

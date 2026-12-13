@@ -12,8 +12,9 @@ on:
   workflow_dispatch:
     inputs:
       duration:
-        description: "Seconds to fuzz each target"
+        description: "Seconds per target (positive whole number, up to 5 digits)"
         default: "60"
+        type: string
         required: false
   schedule:
     # Weekly. Offset off the hour so we don't pile onto the :00 cron rush.
@@ -36,6 +37,13 @@ jobs:
           - nat_roundtrip
           - int_div_rem
           - rational_reduce
+          - decimal_roundtrip
+          - poly_div_rem
+          - float_ties
+          - decimal_fixed
+          - sparse_dense
+          - fft_convolution
+          - series_identities
     steps:
       - uses: actions/checkout@v6
 
@@ -52,11 +60,16 @@ jobs:
         run: cargo install cargo-fuzz --locked
 
       - name: Run ${{ matrix.target }}
+        env:
+          TARGET: ${{ matrix.target }}
+          DURATION: ${{ github.event.inputs.duration || '60' }}
         run: |
-          DURATION="${{ github.event.inputs.duration || '60' }}"
-          cd fuzz
-          cargo +nightly fuzz run "${{ matrix.target }}" \
-            -- -max_total_time="$DURATION" -print_final_stats=1
+          if ! [[ "$DURATION" =~ ^[1-9][0-9]{0,4}$ ]]; then
+            echo 'Expected a positive duration with at most five digits.' >&2
+            exit 1
+          fi
+          cargo +nightly fuzz run "$TARGET" \
+            -- -max_total_time="$DURATION" -max_len=4096 -print_final_stats=1
 
       - name: Upload crash artifacts
         if: failure()

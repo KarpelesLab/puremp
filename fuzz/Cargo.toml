@@ -12,6 +12,8 @@ libfuzzer-sys = "0.4"
 
 [dependencies.puremp]
 path = ".."
+default-features = false
+features = ["decimal", "fft", "series", "sparse"]
 
 [[bin]]
 name = "nat_roundtrip"
@@ -38,8 +40,47 @@ bench = false
 name = "decimal_roundtrip"
 path = "fuzz_targets/decimal_roundtrip.rs"
 test = false
+doc = false
+bench = false
 
 [[bin]]
 name = "poly_div_rem"
 path = "fuzz_targets/poly_div_rem.rs"
 test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "float_ties"
+path = "fuzz_targets/float_ties.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "decimal_fixed"
+path = "fuzz_targets/decimal_fixed.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "sparse_dense"
+path = "fuzz_targets/sparse_dense.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fft_convolution"
+path = "fuzz_targets/fft_convolution.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "series_identities"
+path = "fuzz_targets/series_identities.rs"
+test = false
+doc = false
+bench = false

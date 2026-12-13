@@ -14,6 +14,8 @@ fn to_poly(bytes: &[u8]) -> Poly<Rational> {
 
 // Polynomial division identity over ℚ: a = q·b + r with deg(r) < deg(b).
 fuzz_target!(|data: &[u8]| {
+    // Long chains of rational quotients can grow the coefficient sizes.
+    let data = &data[..data.len().min(64)];
     if data.len() < 3 {
         return;
     }

@@ -2,7 +2,7 @@
 //!
 //! The core exposes an in-house [`RandomSource`] trait so callers can plug in
 //! any byte source with no dependency. Enabling the `rand` feature additionally
-//! provides a blanket impl of [`RandomSource`] for every [`rand_core::RngCore`],
+//! provides a blanket impl of [`RandomSource`] for every `rand_core::RngCore`,
 //! bridging to the `rand` ecosystem.
 
 use crate::int::Int;

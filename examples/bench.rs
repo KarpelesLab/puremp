@@ -121,6 +121,24 @@ fn main() {
         da.div(&db, 50, puremp::Rounding::HalfEven)
     });
 
+    #[cfg(feature = "interval")]
+    {
+        use puremp::Interval;
+        let frac = |n, d| Rational::new(Int::from_i64(n), Int::from_i64(d));
+        let a = Interval::from_rational(&frac(3, 7), 1024);
+        let b = Interval::from_rational(&frac(5, 11), 1024);
+        bench("interval mul @ 1024 bits", 15_000, || a.mul(&b));
+        bench("interval div @ 1024 bits", 15_000, || a.div(&b));
+    }
+
+    #[cfg(feature = "ball")]
+    {
+        let r = Rational::new(Int::from_i64(53), Int::from_i64(91));
+        bench("rational to ball @ 1024 bits", 50_000, || {
+            puremp::Ball::from_rational(&r, 1024)
+        });
+    }
+
     #[cfg(feature = "poly")]
     {
         use puremp::Poly;

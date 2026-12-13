@@ -24,6 +24,7 @@ mod certified;
 use core::fmt;
 
 use crate::float::{Float, RoundingMode};
+use crate::int::Sign;
 
 const DOWN: RoundingMode = RoundingMode::TowardNegative;
 const UP: RoundingMode = RoundingMode::TowardPositive;
@@ -41,6 +42,22 @@ fn fmin(a: Float, b: Float) -> Float {
 }
 fn fmax(a: Float, b: Float) -> Float {
     if a >= b { a } else { b }
+}
+
+// Infinite endpoints describe limits of real values, so the endpoint of a
+// product by an exact zero is still zero.
+fn mul_endpoint(a: &Float, b: &Float, p: u64, mode: RoundingMode) -> Float {
+    if (a.is_zero() && b.is_infinite()) || (a.is_infinite() && b.is_zero()) {
+        Float::zero(p)
+    } else {
+        a.mul(b, p, mode)
+    }
+}
+
+enum IntervalSign {
+    Nonnegative,
+    Nonpositive,
+    Mixed,
 }
 
 impl Interval {
@@ -87,10 +104,14 @@ impl Interval {
         self.precision
     }
 
+    /// Returns `true` if `x` lies between the endpoints, including either endpoint.
+    pub fn contains(&self, x: &Float) -> bool {
+        &self.lo <= x && x <= &self.hi
+    }
+
     /// Returns `true` if the interval contains zero.
     pub fn contains_zero(&self) -> bool {
-        let zero = Float::zero(self.precision);
-        self.lo <= zero && zero <= self.hi
+        self.contains(&Float::zero(self.precision))
     }
 
     /// Returns an upper bound on the width `hi − lo`.
@@ -100,17 +121,29 @@ impl Interval {
 
     /// Returns the midpoint (rounded to nearest).
     pub fn midpoint(&self) -> Float {
-        self.lo
-            .add(&self.hi, self.precision, RoundingMode::Nearest)
-            .mul(
-                &Float::from_f64(0.5, self.precision, RoundingMode::Nearest),
-                self.precision,
-                RoundingMode::Nearest,
-            )
+        self.midpoint_at(self.precision)
+    }
+
+    pub(crate) fn midpoint_at(&self, precision: u64) -> Float {
+        self.lo.add(&self.hi, precision, RoundingMode::Nearest).mul(
+            &Float::from_f64(0.5, 1, RoundingMode::Nearest),
+            precision,
+            RoundingMode::Nearest,
+        )
     }
 
     fn prec(&self, rhs: &Interval) -> u64 {
         self.precision.max(rhs.precision)
+    }
+
+    fn sign(&self) -> IntervalSign {
+        if self.lo.sign() != Sign::Negative {
+            IntervalSign::Nonnegative
+        } else if self.hi.sign() != Sign::Positive {
+            IntervalSign::Nonpositive
+        } else {
+            IntervalSign::Mixed
+        }
     }
 
     /// Returns `self + rhs`.
@@ -144,56 +177,76 @@ impl Interval {
 
     /// Returns `self · rhs`.
     pub fn mul(&self, rhs: &Interval) -> Interval {
+        use IntervalSign::{Mixed, Nonnegative, Nonpositive};
+
         let p = self.prec(rhs);
-        let ends = [
-            (&self.lo, &rhs.lo),
-            (&self.lo, &rhs.hi),
-            (&self.hi, &rhs.lo),
-            (&self.hi, &rhs.hi),
-        ];
-        let mut lo = self.lo.mul(&rhs.lo, p, DOWN);
-        let mut hi = self.lo.mul(&rhs.lo, p, UP);
-        for (a, b) in ends {
-            lo = fmin(lo, a.mul(b, p, DOWN));
-            hi = fmax(hi, a.mul(b, p, UP));
+        let (a, b, c, d) = (&self.lo, &self.hi, &rhs.lo, &rhs.hi);
+        if [a, b, c, d].iter().any(|v| v.is_nan()) {
+            return Interval::point(Float::nan(p));
         }
-        Interval {
-            lo,
-            hi,
-            precision: p,
-        }
+        let ((l1, l2), (h1, h2)) = match (self.sign(), rhs.sign()) {
+            (Nonnegative, Nonnegative) => ((a, c), (b, d)),
+            (Nonnegative, Nonpositive) => ((b, c), (a, d)),
+            (Nonnegative, Mixed) => ((b, c), (b, d)),
+            (Nonpositive, Nonnegative) => ((a, d), (b, c)),
+            (Nonpositive, Nonpositive) => ((b, d), (a, c)),
+            (Nonpositive, Mixed) => ((a, d), (a, c)),
+            (Mixed, Nonnegative) => ((a, d), (b, d)),
+            (Mixed, Nonpositive) => ((b, c), (a, c)),
+            (Mixed, Mixed) => {
+                let lo = fmin(mul_endpoint(a, d, p, DOWN), mul_endpoint(b, c, p, DOWN));
+                let hi = fmax(mul_endpoint(a, c, p, UP), mul_endpoint(b, d, p, UP));
+                return Interval::new(lo, hi, p);
+            }
+        };
+        let lo = mul_endpoint(l1, l2, p, DOWN);
+        let hi = mul_endpoint(h1, h2, p, UP);
+        Interval::new(lo, hi, p)
     }
 
     /// Returns `self / rhs`. Panics if `rhs` contains zero.
     pub fn div(&self, rhs: &Interval) -> Interval {
-        assert!(
-            !rhs.contains_zero(),
-            "Interval::div: divisor interval contains zero"
-        );
-        let p = self.prec(rhs);
-        let ends = [
-            (&self.lo, &rhs.lo),
-            (&self.lo, &rhs.hi),
-            (&self.hi, &rhs.lo),
-            (&self.hi, &rhs.hi),
-        ];
-        let mut lo = self.lo.div(&rhs.lo, p, DOWN);
-        let mut hi = self.lo.div(&rhs.lo, p, UP);
-        for (a, b) in ends {
-            lo = fmin(lo, a.div(b, p, DOWN));
-            hi = fmax(hi, a.div(b, p, UP));
-        }
-        Interval {
-            lo,
-            hi,
-            precision: p,
-        }
+        self.checked_div(rhs)
+            .expect("Interval::div: divisor interval contains zero")
     }
 
-    /// Returns `√self` (requires `lo >= 0`).
+    /// Returns `self / rhs`, or `None` when `rhs` contains zero.
+    pub fn checked_div(&self, rhs: &Interval) -> Option<Interval> {
+        if rhs.contains_zero() {
+            return None;
+        }
+        let p = self.prec(rhs);
+        if [&self.lo, &self.hi, &rhs.lo, &rhs.hi]
+            .iter()
+            .any(|v| v.is_nan())
+        {
+            return Some(Interval::point(Float::nan(p)));
+        }
+        let (lo, hi, near, far) = if rhs.lo.sign() == Sign::Positive {
+            (&self.lo, &self.hi, &rhs.lo, &rhs.hi)
+        } else {
+            (&self.hi, &self.lo, &rhs.hi, &rhs.lo)
+        };
+        let sign = near.sign();
+        let lo_den = if lo.sign() == -sign { near } else { far };
+        let hi_den = if hi.sign() == sign { near } else { far };
+        Some(Interval::new(
+            lo.div(lo_den, p, DOWN),
+            hi.div(hi_den, p, UP),
+            p,
+        ))
+    }
+
+    /// Encloses the square roots of the nonnegative members of `self`.
+    /// An interval strictly below zero yields NaN endpoints.
     pub fn sqrt(&self) -> Interval {
+        let lo = if self.lo.sign() == Sign::Negative && self.hi >= Float::zero(self.precision) {
+            Float::zero(self.precision)
+        } else {
+            self.lo.sqrt(self.precision, DOWN)
+        };
         Interval {
-            lo: self.lo.sqrt(self.precision, DOWN),
+            lo,
             hi: self.hi.sqrt(self.precision, UP),
             precision: self.precision,
         }

@@ -7,6 +7,33 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
 
 ## [Unreleased]
 
+### Added
+
+- `Float::from_int_ternary`, `from_rational_ternary`, `from_f32_ternary`, and
+  `from_f64_ternary` report the direction of rounding.
+- `Interval::contains`, `Interval::checked_div`, and checked matrix construction
+  and access through `Matrix::try_new`, `try_get`, and `try_get_mut`.
+
+### Fixed
+
+- Ball conversions enclose inexact inputs at low precision. Division by a ball
+  containing zero returns an indeterminate ball, and square root encloses the
+  defined part of a ball crossing zero.
+- Ball bisection preserves the bracket when the working precision rounds a
+  midpoint out of its interior.
+- Matrix access validates each coordinate and matrix construction checks for
+  dimension overflow.
+- BKZ checks exact improvements whose floating-point norm rounds to the
+  pruning cutoff.
+
+### Performance
+
+- Float addition retains the rounding information from tiny addends without
+  allocating storage proportional to the exponent gap.
+- Interval multiplication and division select the extrema from endpoint signs,
+  reducing the number of directed operations. Rational-to-ball conversion
+  obtains its error bound directly from the rounding flag.
+
 ## [0.3.5](https://github.com/KarpelesLab/puremp/compare/v0.3.4...v0.3.5) - 2026-12-13
 
 ### Other

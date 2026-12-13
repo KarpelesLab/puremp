@@ -35,6 +35,63 @@ fn enclosure() {
 }
 
 #[test]
+fn endpoint_selection_matches_all_four_corners() {
+    let shapes = [(-7, -3), (-7, 0), (-7, 5), (0, 0), (0, 5), (3, 5)];
+    let modes = [RoundingMode::TowardNegative, RoundingMode::TowardPositive];
+    for (a, b) in shapes {
+        for (c, d) in shapes {
+            let x = iv(a as f64, b as f64, 3);
+            let y = iv(c as f64, d as f64, 4);
+            let pairs = [(a, c), (a, d), (b, c), (b, d)];
+            let mut products = pairs.map(|(a, c)| Rational::from(a * c));
+            products.sort();
+            let prod = x.mul(&y);
+            assert_eq!(
+                prod.lower(),
+                &Float::from_rational(&products[0], 4, modes[0])
+            );
+            assert_eq!(
+                prod.upper(),
+                &Float::from_rational(&products[3], 4, modes[1])
+            );
+            assert!(prod.contains(&Float::from_rational(&products[1], 4, modes[0])));
+            if c <= 0 && 0 <= d {
+                assert!(x.checked_div(&y).is_none());
+            } else {
+                let mut quotients = pairs.map(|(a, c)| Rational::new(a.into(), c.into()));
+                quotients.sort();
+                let quot = x.checked_div(&y).unwrap();
+                assert_eq!(
+                    quot.lower(),
+                    &Float::from_rational(&quotients[0], 4, modes[0])
+                );
+                assert_eq!(
+                    quot.upper(),
+                    &Float::from_rational(&quotients[3], 4, modes[1])
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn unbounded_products_and_partial_square_roots() {
+    let entire = Interval::new(Float::neg_infinity(20), Float::infinity(20), 20);
+    let zero = Interval::point(Float::zero(20));
+    let prod = entire.mul(&zero);
+    assert!(prod.lower().is_zero() && prod.upper().is_zero());
+
+    let nonnegative = Interval::new(Float::zero(20), Float::infinity(20), 20);
+    let prod = nonnegative.mul(&nonnegative);
+    assert!(prod.lower().is_zero() && prod.upper().is_infinite());
+
+    let root = iv(-4.0, 9.0, 20).sqrt();
+    assert!(root.lower().is_zero());
+    assert_eq!(root.upper().to_f64(), 3.0);
+    assert!(iv(-4.0, -1.0, 20).sqrt().lower().is_nan());
+}
+
+#[test]
 fn outward_rounding_encloses_third() {
     // 1/3 is not representable; the interval must strictly straddle it.
     let third = Interval::from_rational(&Rational::new(1i64.into(), 3i64.into()), 20);

@@ -23,6 +23,26 @@ fn ring_operations() {
 }
 
 #[test]
+fn checked_dimensions_and_coordinates() {
+    let mut a = Matrix::try_new(2, 2, vec![1, 2, 3, 4]).unwrap();
+    assert!(Matrix::<i32>::try_new(2, 2, vec![]).is_none());
+    assert!(Matrix::<()>::try_new(usize::MAX / 2 + 1, 2, vec![]).is_none());
+    assert_eq!(a.try_get(1, 0), Some(&3));
+    *a.try_get_mut(1, 0).unwrap() = 9;
+    assert_eq!(a.get(1, 0), &9);
+    assert!(a.try_get(0, 2).is_none());
+    assert!(a.try_get_mut(2, 0).is_none());
+    assert!(a.try_get(usize::MAX, 0).is_none());
+    assert!(std::panic::catch_unwind(|| a.get(0, 2)).is_err());
+    assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| a.set(0, 2, 0))).is_err());
+    assert_eq!(a.get(1, 0), &9);
+
+    let empty = Matrix::<i32>::new(usize::MAX, 0, vec![]);
+    assert!(empty.try_get(0, 0).is_none());
+    assert_eq!(empty.transpose().cols(), usize::MAX);
+}
+
+#[test]
 fn integer_determinant_bareiss() {
     assert_eq!(mi(2, 2, &[1, 2, 3, 4]).determinant().to_string(), "-2");
     assert_eq!(

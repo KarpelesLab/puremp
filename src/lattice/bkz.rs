@@ -251,8 +251,8 @@ const SVP_PREPROCESS_RANK: usize = 30;
 const SVP_PREPROCESS_BLOCK: usize = 20;
 /// Relative safety margin on `f64` enumeration radii.
 const F64_MARGIN: f64 = 1e-6;
-/// Normalized `‖b*_i‖²` values are capped here (a smaller value only loosens
-/// pruning, so this is safe) to keep `f64` sums finite.
+/// Largest normalized `‖b*_i‖²` for the `f64` search. Use exact rationals for
+/// larger values so an underestimated norm cannot shrink the search radius.
 const F64_NORM_CAP: f64 = 3.273390607896142e150; // 2^500
 /// Below this normalized `‖b*_i‖²` (or above [`F64_COORD_MAX`] in a
 /// coefficient), the enumeration switches to exact rationals.
@@ -353,9 +353,11 @@ impl Gso {
     /// expensive. The exact data is then re-derived for the rows it changed and
     /// the exact loop below finishes the job, so the contract (an exactly
     /// `δ`-LLL-reduced, `|μ| ≤ 1/2` prefix with exact `d`/`λ`) is unchanged;
-    /// only *which* reduced basis comes out may differ.
-    pub(super) fn lll(&mut self, start: usize, end: usize, delta: &Delta) {
+    /// only *which* reduced basis comes out may differ. Returns `true` if either
+    /// pass changed any rows.
+    pub(super) fn lll(&mut self, start: usize, end: usize, delta: &Delta) -> bool {
         let mut from = start;
+        let mut changed = false;
         if !self.gram.is_empty()
             && start + 2 <= end
             && let Some((lo, hi)) = super::fplll::lll_range_fp(
@@ -370,12 +372,15 @@ impl Gso {
         {
             self.recompute(lo, hi);
             from = from.min(lo); // a swap cascade may have reached below `start`
+            changed = true;
         }
-        if let Some((lo, hi)) = self.lll_exact(from, end, delta)
-            && !self.gram.is_empty()
-        {
-            super::fplll::gram_refresh(&mut self.gram, &self.b, lo, hi);
+        if let Some((lo, hi)) = self.lll_exact(from, end, delta) {
+            if !self.gram.is_empty() {
+                super::fplll::gram_refresh(&mut self.gram, &self.b, lo, hi);
+            }
+            changed = true;
         }
+        changed
     }
 
     /// The exact integral LLL loop (Cohen §2.6.3) over the rows `[start, end)`,
@@ -461,7 +466,12 @@ impl Gso {
     /// `‖π_k(v)‖² = Σ_{i≥k} Λᵢ²/(dᵢ·d_{i+1})` with
     /// `Λᵢ = Σ_{j≥i} xⱼ·λ_{j,i}` (`λ_{i,i} = d_{i+1}`).
     pub(super) fn projected_below(&self, k: usize, x: &[i64], delta: &Delta) -> bool {
-        let h = k + x.len();
+        self.projected_norm(k, x) < self.projected_bound(k, delta)
+    }
+
+    fn projected_norm(&self, k: usize, x: &[i64]) -> Rational {
+        let support = x.iter().rposition(|&c| c != 0).map_or(0, |i| i + 1);
+        let h = k + support;
         let mut sum = Rational::ZERO;
         for i in k..h {
             let mut big = Int::from_i64(x[i - k]).mul(&self.d[i + 1]);
@@ -475,8 +485,11 @@ impl Gso {
                 sum = sum.add(&term);
             }
         }
-        let bound = Rational::new(delta.num.mul(&self.d[k + 1]), delta.den.mul(&self.d[k]));
-        sum < bound
+        sum
+    }
+
+    fn projected_bound(&self, k: usize, delta: &Delta) -> Rational {
+        Rational::new(delta.num.mul(&self.d[k + 1]), delta.den.mul(&self.d[k]))
     }
 
     /// Replaces the block `[k, k+len(x))` by a basis of the same block lattice
@@ -494,15 +507,8 @@ impl Gso {
     /// rebuilt before it runs.
     fn insert_and_lll(&mut self, k: usize, x: &[i64], end: usize, delta: &Delta) {
         if self.gram.is_empty() {
-            // A wide block: re-deriving the exact data of every row it spans
-            // costs more than the floating-point pass saves (see
-            // [`FP_BLOCK_MAX`]), so reduce it exactly, in place.
             self.insert(k, x);
-            if let Some((lo, hi)) = self.lll_exact(k, end, delta)
-                && !self.gram.is_empty()
-            {
-                super::fplll::gram_refresh(&mut self.gram, &self.b, lo, hi);
-            }
+            self.lll_exact(k, end, delta);
             return;
         }
         let h = self.insert_rows(k, x);
@@ -586,10 +592,8 @@ impl Gso {
             let mut changed = false;
             for k in 0..n - 1 {
                 let h = (k + beta).min(n);
-                self.lll(k, h, lll);
-                if let Some(x) = self.block_svp(k, h, bkz)
-                    && self.projected_below(k, &x, bkz)
-                {
+                changed |= self.lll(k, h, lll);
+                if let Some(x) = self.block_svp(k, h, bkz) {
                     self.insert_and_lll(k, &x, h, lll);
                     changed = true;
                 }
@@ -606,7 +610,26 @@ impl Gso {
         match self.block_data::<f64>(k, h, None) {
             Some((mu, bn, _)) => {
                 let bound = ratio_f64(&delta.num, &delta.den);
-                enumerate_best(&mu, &bn, bound)
+                let mut best = None;
+                let mut best_norm = None;
+                // An exact improvement can round to the pruning boundary.
+                // Allow the same margin as SVP/CVP, and shrink the search
+                // radius only after verifying an improvement in exact data.
+                enumerate_verified(&mu, &bn, None, bound, &mut |x| {
+                    if x[1..].iter().all(|&c| c == 0) {
+                        return false; // Multiples of b_k cannot improve a δ ≤ 1 bound.
+                    }
+                    let norm = self.projected_norm(k, x);
+                    let current = best_norm.get_or_insert_with(|| self.projected_bound(k, delta));
+                    if norm < *current {
+                        *current = norm;
+                        best = Some(x.to_vec());
+                        true
+                    } else {
+                        false
+                    }
+                });
+                best
             }
             None => {
                 let (mu, bn, _) = self.block_data::<Rational>(k, h, None).unwrap();
@@ -631,10 +654,14 @@ impl Gso {
         let mut bn = Vec::with_capacity(m);
         for i in 0..m {
             let r = k + i;
-            let bi = T::from_norm_ratio(
-                &self.d[r + 1].mul(&self.d[k]),
-                &self.d[r].mul(&self.d[k + 1]),
-            )?;
+            let bi = if i == 0 {
+                T::from_i64(1)
+            } else {
+                T::from_norm_ratio(
+                    &self.d[r + 1].mul(&self.d[k]),
+                    &self.d[r].mul(&self.d[k + 1]),
+                )?
+            };
             bn.push(bi);
             mu.push(
                 (0..i)
@@ -880,7 +907,7 @@ impl Scalar for f64 {
     }
     fn from_norm_ratio(num: &Int, den: &Int) -> Option<f64> {
         let r = ratio_f64(num, den);
-        (r >= F64_NORM_MIN).then_some(r.min(F64_NORM_CAP))
+        (F64_NORM_MIN..=F64_NORM_CAP).contains(&r).then_some(r)
     }
     fn from_coord_ratio(num: &Int, den: &Int) -> Option<f64> {
         let r = ratio_f64(num, den);
@@ -1439,9 +1466,8 @@ mod tests {
 
     #[test]
     fn exact_fallback_on_extreme_profiles() {
-        // Gram–Schmidt norms spanning ~2^2000 (beyond f64): the normalized
-        // norms are capped, which only loosens pruning, and the exact-rational
-        // path agrees.
+        // The normalized Gram–Schmidt norms span more than the f64 range.
+        // Both public searches must fall back to exact arithmetic.
         let big = Int::ONE.mul_2k(1000);
         let b = vec![
             iv(&[1, 0, 0]),
@@ -1449,8 +1475,7 @@ mod tests {
             vec![Int::from_i64(1), Int::from_i64(7), big.mul(&big)],
         ];
         let g = lll99(&b);
-        let (_, bn, _) = g.block_data::<f64>(0, 3, None).unwrap();
-        assert_eq!(bn[2], F64_NORM_CAP);
+        assert!(g.block_data::<f64>(0, 3, None).is_none());
         assert_eq!(svp_exact(&g), Int::ONE);
         assert_eq!(shortest_vector(&b).unwrap(), iv(&[1, 0, 0]));
         let t = vec![Int::from_i64(5), big.mul_u64(2).add(&Int::ONE), Int::ZERO];

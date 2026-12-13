@@ -42,7 +42,7 @@ pub struct Ball {
 
 /// A non-negative radius `0` at the radius precision.
 fn rad_zero() -> Float {
-    Float::from_int(&Int::ZERO, RAD_PREC, NEAR)
+    Float::zero(RAD_PREC)
 }
 
 /// The midpoint rounding error to fold into the radius: `0` when the operation
@@ -51,24 +51,7 @@ fn round_err(mid: &Float, ord: Ordering) -> Float {
     if ord == Ordering::Equal {
         rad_zero()
     } else {
-        half_ulp(mid)
-    }
-}
-
-/// A rigorous upper bound on the round-to-nearest error of `f` (½ ulp = 2^{e−1}
-/// for a value with least-significant-bit weight `2^e`). Returns `+∞` for a
-/// non-finite midpoint and `0` for zero.
-fn half_ulp(f: &Float) -> Float {
-    if f.is_zero() {
-        return rad_zero();
-    }
-    match f.exponent() {
-        // ½ ulp = 2^{e−1}; an out-of-`i32` exponent is unreachable for any real
-        // value, so fall back to the (still rigorous) unbounded radius.
-        Some(e) => i32::try_from(e - 1)
-            .map(|k| Float::from_rational(&Rational::power_of_two(k), RAD_PREC, UP))
-            .unwrap_or_else(|_| Float::infinity(RAD_PREC)),
-        None => Float::infinity(RAD_PREC), // NaN/∞ midpoint → unbounded
+        mid.half_ulp(RAD_PREC)
     }
 }
 
@@ -88,31 +71,34 @@ impl Ball {
         }
     }
 
-    /// A ball enclosing the integer `n`, midpoint at `precision` bits (exact, so
-    /// radius `0`).
+    /// A ball enclosing the integer `n`, with midpoint rounded to `precision` bits.
+    /// The radius is zero when `n` is exactly representable at that precision.
     pub fn from_int(n: &Int, precision: u64) -> Ball {
-        Ball {
-            mid: Float::from_int(n, precision, NEAR),
-            rad: rad_zero(),
-        }
+        let (mid, ord) = Float::from_int_ternary(n, precision, NEAR);
+        let rad = round_err(&mid, ord);
+        Ball { mid, rad }
     }
 
     /// A ball enclosing the rational `r`, midpoint rounded to `precision` bits and
     /// the rounding error folded into the radius.
     pub fn from_rational(r: &Rational, precision: u64) -> Ball {
-        let mid = Float::from_rational(r, precision, NEAR);
-        let rad = match mid.to_rational() {
-            Some(m) if m == *r => rad_zero(), // exactly representable
-            _ => half_ulp(&mid),
-        };
+        let (mid, ord) = Float::from_rational_ternary(r, precision, NEAR);
+        let rad = round_err(&mid, ord);
         Ball { mid, rad }
     }
 
-    /// A ball enclosing the `f64` value `x` (exact — `f64` is dyadic).
+    /// A ball enclosing the `f64` value `x`, with midpoint rounded to `precision` bits.
+    /// The radius is zero when `x` is exactly representable at that precision.
     pub fn from_f64(x: f64, precision: u64) -> Ball {
+        let (mid, ord) = Float::from_f64_ternary(x, precision, NEAR);
+        let rad = round_err(&mid, ord);
+        Ball { mid, rad }
+    }
+
+    fn indeterminate(precision: u64) -> Ball {
         Ball {
-            mid: Float::from_f64(x, precision, NEAR),
-            rad: rad_zero(),
+            mid: Float::nan(precision),
+            rad: Float::infinity(RAD_PREC),
         }
     }
 
@@ -144,15 +130,25 @@ impl Ball {
         self.mid.add(&self.rad, self.precision(), UP)
     }
 
-    /// Whether the ball certainly contains `x`.
+    /// Whether `x` lies within the ball's midpoint-radius bounds.
     pub fn contains(&self, x: &Float) -> bool {
-        &self.lower() <= x && x <= &self.upper()
+        match x.partial_cmp(&self.mid) {
+            Some(Ordering::Equal) => !self.rad.is_nan(),
+            Some(order) if x.is_finite() && self.mid.is_finite() => {
+                let (hi, lo) = if order == Ordering::Less {
+                    (&self.mid, x)
+                } else {
+                    (x, &self.mid)
+                };
+                hi.sub(lo, RAD_PREC, UP) <= self.rad
+            }
+            _ => false,
+        }
     }
 
     /// Whether the ball certainly contains zero.
     pub fn contains_zero(&self) -> bool {
-        // lower ≤ 0 ≤ upper, checked rigorously via the endpoints.
-        self.lower().sign() != Sign::Positive && self.upper().sign() != Sign::Negative
+        self.mid.is_finite() && self.mid.abs() <= self.rad
     }
 
     /// Whether both midpoint and radius are finite.
@@ -200,15 +196,17 @@ impl Ball {
         Ball { mid, rad }
     }
 
-    /// `self / rhs`. Computed through the interval form so a divisor ball that
-    /// contains zero yields the rigorous unbounded result rather than a wrong one.
+    /// `self / rhs`. A divisor containing zero yields a NaN midpoint and an
+    /// infinite radius.
     pub fn div(&self, rhs: &Ball) -> Ball {
         let p = self.work_precision(rhs);
-        Ball::from_interval(&self.to_interval().div(&rhs.to_interval()), p)
+        self.to_interval()
+            .checked_div(&rhs.to_interval())
+            .map_or_else(|| Ball::indeterminate(p), |iv| Ball::from_interval(&iv, p))
     }
 
-    /// Principal square root, via the interval form. A ball dipping below zero is
-    /// clamped at zero (as `Interval::sqrt` does).
+    /// Encloses the square roots of the nonnegative members of the ball.
+    /// A ball strictly below zero yields a NaN midpoint and an infinite radius.
     pub fn sqrt(&self) -> Ball {
         Ball::from_interval(&self.to_interval().sqrt(), self.precision())
     }
@@ -239,12 +237,11 @@ impl Ball {
     /// unusable enclosure.
     pub fn ln(&self) -> Ball {
         let p = self.precision();
-        if self.lower().sign() != Sign::Positive {
-            // Not strictly positive: ln is undefined at/below zero. Report an
-            // unbounded, indeterminate enclosure rather than a bogus value.
-            return Ball::new(Float::nan(p), Float::infinity(RAD_PREC));
+        let lo = self.lower();
+        if lo.sign() != Sign::Positive {
+            return Ball::indeterminate(p);
         }
-        let lo = self.lower().ln(p, DOWN);
+        let lo = lo.ln(p, DOWN);
         let hi = self.upper().ln(p, UP);
         Ball::from_interval(&Interval::new(lo, hi, p), p)
     }
@@ -254,17 +251,19 @@ impl Ball {
         Interval::new(self.lower(), self.upper(), self.precision())
     }
 
-    /// The tightest ball enclosing an [`Interval`], midpoint at `precision` bits.
+    /// Encloses an [`Interval`] in a ball with the midpoint rounded to `precision` bits.
+    /// Unbounded intervals, reversed endpoints, and NaN endpoints yield a NaN
+    /// midpoint and an infinite radius.
     pub fn from_interval(iv: &Interval, precision: u64) -> Ball {
-        let mid = iv.midpoint().round(precision, NEAR);
+        if !iv.lower().is_finite() || !iv.upper().is_finite() || iv.lower() > iv.upper() {
+            return Ball::indeterminate(precision);
+        }
+        let mid = iv.midpoint_at(precision);
         // rad ≥ max(mid − lo, hi − mid), rounded up, so [mid ± rad] ⊇ [lo, hi].
         let lo_gap = mid.sub(iv.lower(), RAD_PREC, UP);
         let hi_gap = iv.upper().sub(&mid, RAD_PREC, UP);
         let rad = if lo_gap >= hi_gap { lo_gap } else { hi_gap };
-        Ball {
-            mid,
-            rad: rad.abs().round(RAD_PREC, UP),
-        }
+        Ball { mid, rad }
     }
 }
 

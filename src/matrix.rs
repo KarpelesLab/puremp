@@ -49,18 +49,26 @@ pub struct Matrix<T> {
 }
 
 impl<T> Matrix<T> {
-    /// Builds a `rows × cols` matrix from row-major data. Panics on a length
-    /// mismatch.
+    /// Builds a `rows × cols` matrix from row-major data.
+    /// Panics if the dimensions overflow or the data length does not match.
     pub fn new(rows: usize, cols: usize, data: Vec<T>) -> Matrix<T> {
-        assert_eq!(rows * cols, data.len(), "Matrix::new: data length mismatch");
-        Matrix { rows, cols, data }
+        Matrix::try_new(rows, cols, data).expect("Matrix::new: invalid dimensions or data length")
+    }
+
+    /// Builds a matrix from row-major data, or returns `None` if the dimensions
+    /// overflow or the data length does not match.
+    pub fn try_new(rows: usize, cols: usize, data: Vec<T>) -> Option<Matrix<T>> {
+        (rows.checked_mul(cols)? == data.len()).then_some(Matrix { rows, cols, data })
     }
 
     /// Builds a matrix from a list of rows. Panics if the rows differ in length.
     pub fn from_rows(rows: Vec<Vec<T>>) -> Matrix<T> {
         let r = rows.len();
         let c = rows.first().map_or(0, |row| row.len());
-        let mut data = Vec::with_capacity(r * c);
+        let len = r
+            .checked_mul(c)
+            .expect("Matrix::from_rows: dimensions overflow");
+        let mut data = Vec::with_capacity(len);
         for row in rows {
             assert_eq!(row.len(), c, "Matrix::from_rows: ragged rows");
             data.extend(row);
@@ -90,16 +98,40 @@ impl<T> Matrix<T> {
         self.rows == self.cols
     }
 
-    /// Returns the entry at `(row, col)`.
+    /// Returns the entry at `(row, col)`. Panics if either coordinate is out of bounds.
     #[inline]
     pub fn get(&self, row: usize, col: usize) -> &T {
-        &self.data[row * self.cols + col]
+        self.try_get(row, col)
+            .expect("Matrix::get: index out of bounds")
     }
 
-    /// Sets the entry at `(row, col)`.
+    /// Returns the entry at `(row, col)`, or `None` if either coordinate is out of bounds.
+    #[inline]
+    pub fn try_get(&self, row: usize, col: usize) -> Option<&T> {
+        if row < self.rows && col < self.cols {
+            self.data.get(row * self.cols + col)
+        } else {
+            None
+        }
+    }
+
+    /// Returns a mutable reference to an entry, or `None` if either coordinate
+    /// is out of bounds.
+    #[inline]
+    pub fn try_get_mut(&mut self, row: usize, col: usize) -> Option<&mut T> {
+        if row < self.rows && col < self.cols {
+            self.data.get_mut(row * self.cols + col)
+        } else {
+            None
+        }
+    }
+
+    /// Sets the entry at `(row, col)`. Panics if either coordinate is out of bounds.
     #[inline]
     pub fn set(&mut self, row: usize, col: usize, value: T) {
-        self.data[row * self.cols + col] = value;
+        *self
+            .try_get_mut(row, col)
+            .expect("Matrix::set: index out of bounds") = value;
     }
 
     /// Returns the entries in row-major order.
@@ -117,15 +149,21 @@ impl<T: Clone> Matrix<T> {
     /// depends on a runtime context (`ModInt`, `GfElement`) — pass their
     /// [`Ring::zero`].
     pub fn filled(value: T, rows: usize, cols: usize) -> Matrix<T> {
+        let len = rows
+            .checked_mul(cols)
+            .expect("Matrix::filled: dimensions overflow");
         Matrix {
             rows,
             cols,
-            data: alloc::vec![value; rows * cols],
+            data: alloc::vec![value; len],
         }
     }
 
     /// Returns the transpose.
     pub fn transpose(&self) -> Matrix<T> {
+        if self.data.is_empty() {
+            return Matrix::new(self.cols, self.rows, Vec::new());
+        }
         let mut data = self.data.clone();
         for i in 0..self.rows {
             for j in 0..self.cols {
@@ -143,11 +181,7 @@ impl<T: Clone> Matrix<T> {
 impl<T: Clone + Default> Matrix<T> {
     /// Builds a `rows × cols` zero matrix.
     pub fn zeros(rows: usize, cols: usize) -> Matrix<T> {
-        Matrix {
-            rows,
-            cols,
-            data: alloc::vec![T::default(); rows * cols],
-        }
+        Matrix::filled(T::default(), rows, cols)
     }
 }
 
@@ -241,20 +275,22 @@ impl<T: Ring> Matrix<T> {
     /// The classical `O(n³)` triple-loop product — the reference implementation
     /// and the base case of [`strassen_mul`](Matrix::strassen_mul).
     fn naive_mul(&self, rhs: &Matrix<T>) -> Matrix<T> {
-        let out_len = self.rows * rhs.cols;
+        let out_len = self
+            .rows
+            .checked_mul(rhs.cols)
+            .expect("Matrix::mul: dimensions overflow");
+        if out_len == 0 {
+            return Matrix::new(self.rows, rhs.cols, Vec::new());
+        }
         // Accumulator zeros come from a sample cell (the ring's zero). The only
         // way both operands are empty yet a cell is needed is the degenerate
         // `m×0 · 0×n` product, whose ring cannot be inferred.
-        let data: Vec<T> = match self.data.first().or_else(|| rhs.data.first()) {
-            Some(sample) => alloc::vec![sample.zero(); out_len],
-            None => {
-                assert_eq!(
-                    out_len, 0,
-                    "Matrix::mul: cannot infer the ring's zero from empty operands"
-                );
-                Vec::new()
-            }
-        };
+        let sample = self
+            .data
+            .first()
+            .or_else(|| rhs.data.first())
+            .expect("Matrix::mul: cannot infer the ring's zero from empty operands");
+        let data = alloc::vec![sample.zero(); out_len];
         let mut out = Matrix {
             rows: self.rows,
             cols: rhs.cols,
@@ -339,7 +375,7 @@ impl<T: Ring> Matrix<T> {
         let c22 = u2.add(&p5);
 
         // Reassemble into the visible m×n result (dropping the padded row/column).
-        let mut data = alloc::vec![zero; m * n];
+        let mut out = Matrix::filled(zero, m, n);
         for i in 0..m {
             let (bi, ii) = if i < hm { (false, i) } else { (true, i - hm) };
             for j in 0..n {
@@ -350,26 +386,22 @@ impl<T: Ring> Matrix<T> {
                     (true, false) => c21.get(ii, jj),
                     (true, true) => c22.get(ii, jj),
                 };
-                data[i * n + j] = cell.clone();
+                out.data[i * n + j] = cell.clone();
             }
         }
-        Matrix {
-            rows: m,
-            cols: n,
-            data,
-        }
+        out
     }
 
     /// Returns a `rows × cols` copy with `self` in the top-left corner and `zero`
     /// elsewhere (`rows ≥ self.rows`, `cols ≥ self.cols`).
     fn padded(&self, rows: usize, cols: usize, zero: &T) -> Matrix<T> {
-        let mut data = alloc::vec![zero.clone(); rows * cols];
+        let mut out = Matrix::filled(zero.clone(), rows, cols);
         for i in 0..self.rows {
             for j in 0..self.cols {
-                data[i * cols + j] = self.data[i * self.cols + j].clone();
+                out.data[i * cols + j] = self.data[i * self.cols + j].clone();
             }
         }
-        Matrix { rows, cols, data }
+        out
     }
 
     /// Extracts the `hr × hc` sub-block whose top-left corner is `(r0, c0)`.

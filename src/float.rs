@@ -286,6 +286,17 @@ impl Float {
         Ok((Float { repr, precision }, ternary))
     }
 
+    /// Builds a [`Float`] from an integer, rounded to `precision` bits.
+    pub fn from_int(n: &Int, precision: u64, mode: RoundingMode) -> Float {
+        Float::from_int_ternary(n, precision, mode).0
+    }
+
+    /// Like [`Float::from_int`], also comparing the rounded value to the exact input.
+    pub fn from_int_ternary(n: &Int, precision: u64, mode: RoundingMode) -> (Float, Ordering) {
+        Float::round_sig(n.is_negative(), n.magnitude_ref(), 0, precision, mode)
+            .expect("Float exponent out of range")
+    }
+
     /// Builds `n · 2^exp`, rounding once to `precision` bits under `mode`.
     /// The exponent does not affect how much storage is needed.
     ///
@@ -321,53 +332,81 @@ impl Float {
         .map(|(value, _)| value)
     }
 
-    /// Builds a [`Float`] from an integer, rounded to `precision` bits.
-    pub fn from_int(n: &Int, precision: u64, mode: RoundingMode) -> Float {
-        Float::round_raw(n.is_negative(), n.magnitude(), 0, precision, mode).0
-    }
-
     /// Builds a [`Float`] from an exact rational, correctly rounded.
     pub fn from_rational(r: &Rational, precision: u64, mode: RoundingMode) -> Float {
-        if r.is_zero() {
-            return Float::zero(precision);
+        Float::from_rational_ternary(r, precision, mode).0
+    }
+
+    /// Like [`Float::from_rational`], also comparing the rounded value to the exact input.
+    pub fn from_rational_ternary(
+        r: &Rational,
+        precision: u64,
+        mode: RoundingMode,
+    ) -> (Float, Ordering) {
+        if r.is_integer() {
+            return Float::from_int_ternary(r.numerator(), precision, mode);
         }
         let num = r.numerator();
         let den = r.denominator();
-        let work_num = num.magnitude().bit_len().max(1);
-        let work_den = den.magnitude().bit_len().max(1);
+        let work_num = num.magnitude_ref().bit_len();
+        let work_den = den.magnitude_ref().bit_len();
         // Exact integer Floats, then a single correctly-rounded division.
         let fnum = Float::from_int(num, work_num, RoundingMode::TowardZero);
         let fden = Float::from_int(den, work_den, RoundingMode::TowardZero);
-        fnum.div(&fden, precision, mode)
+        fnum.div_ternary(&fden, precision, mode)
     }
 
     /// Builds a [`Float`] from an `f64` (exact then rounded to `precision`).
     pub fn from_f64(x: f64, precision: u64, mode: RoundingMode) -> Float {
+        Float::from_f64_ternary(x, precision, mode).0
+    }
+
+    /// Like [`Float::from_f64`], also comparing the rounded value to the exact input.
+    /// Returns [`Ordering::Equal`] for NaN, infinities, and either signed zero.
+    pub fn from_f64_ternary(x: f64, precision: u64, mode: RoundingMode) -> (Float, Ordering) {
         let bits = x.to_bits();
         let neg = bits >> 63 == 1;
         let exp_field = ((bits >> 52) & 0x7ff) as i64;
         let frac = bits & 0x000f_ffff_ffff_ffff;
         if exp_field == 0x7ff {
-            return if frac == 0 {
+            let value = if frac == 0 {
                 Float::inf_signed(neg, precision)
             } else {
                 Float::nan(precision)
             };
+            return (value, Ordering::Equal);
         }
         let (mantissa, exponent) = if exp_field == 0 {
             if frac == 0 {
-                return Float::zero_signed(neg, precision);
+                return (Float::zero_signed(neg, precision), Ordering::Equal);
             }
             (frac, -1074) // subnormal
         } else {
             ((1u64 << 52) | frac, exp_field - 1075)
         };
-        Float::round_raw(neg, Nat::from_u64(mantissa), exponent, precision, mode).0
+        Float::round_raw(neg, Nat::from_u64(mantissa), exponent, precision, mode)
+    }
+
+    /// Half the spacing implied by the least significant bit of a normal value.
+    #[cfg(feature = "ball")]
+    pub(crate) fn half_ulp(&self, precision: u64) -> Float {
+        match self.exponent() {
+            Some(exp) if i128::from(exp) - i128::from(precision.max(1)) >= i128::from(i64::MIN) => {
+                Float::round_raw(false, Nat::one(), exp - 1, precision, RoundingMode::Nearest).0
+            }
+            _ => Float::infinity(precision),
+        }
     }
 
     /// Builds a [`Float`] from an `f32`.
     pub fn from_f32(x: f32, precision: u64, mode: RoundingMode) -> Float {
-        Float::from_f64(x as f64, precision, mode)
+        Float::from_f32_ternary(x, precision, mode).0
+    }
+
+    /// Like [`Float::from_f32`], also comparing the rounded value to the exact input.
+    /// The flag follows the same conventions as [`Float::from_f64_ternary`].
+    pub fn from_f32_ternary(x: f32, precision: u64, mode: RoundingMode) -> (Float, Ordering) {
+        Float::from_f64_ternary(f64::from(x), precision, mode)
     }
 
     /// Re-rounds `self` to a (possibly different) `precision` under `mode`.
@@ -575,15 +614,34 @@ impl Float {
         else {
             unreachable!("add_normal called on non-normal operands")
         };
-        let emin = (*ea).min(*eb);
-        let a = Int::from_sign_magnitude(sign_of(*na), sa.shl((*ea - emin) as u64));
-        let b = Int::from_sign_magnitude(sign_of(*nb), sb.shl((*eb - emin) as u64));
+        let (na, sa, ea, nb, sb, eb) = if ea >= eb {
+            (*na, sa, *ea, *nb, sb, *eb)
+        } else {
+            (*nb, sb, *eb, *na, sa, *ea)
+        };
+        // Near `a`, every rounding breakpoint is a multiple of 2^(top-p-1)
+        // or is farther away. This grid includes the finer ties immediately
+        // below a power of two. On the common grid of `a` and the breakpoints,
+        // a perturbation smaller than one cell can only break a tie or make
+        // an exact result inexact. Keep its sign and use half a cell instead
+        // of allocating all the bits between `a` and a very small `b`.
+        let top = i128::from(ea) + i128::from(sa.bit_len()) - 1;
+        let grid = (top - i128::from(precision.max(1)) - 1).min(i128::from(ea));
+        let sticky = grid - 1;
+        let b_top = i128::from(eb) + i128::from(sb.bit_len()) - 1;
+        let (emin, b) = if b_top < sticky {
+            (sticky as i64, Nat::one())
+        } else {
+            (eb, sb.clone())
+        };
+        let a = Int::from_sign_magnitude(sign_of(na), sa.shl(ea.abs_diff(emin)));
+        let b = Int::from_sign_magnitude(sign_of(nb), b);
         let s = a.add(&b);
         if s.is_zero() {
             let neg = mode == RoundingMode::TowardNegative;
             (Float::zero_signed(neg, precision), Ordering::Equal)
         } else {
-            Float::round_raw(s.is_negative(), s.magnitude(), emin, precision, mode)
+            Float::round_raw(s.is_negative(), s.into_magnitude(), emin, precision, mode)
         }
     }
 

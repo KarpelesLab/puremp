@@ -86,6 +86,44 @@ fn point_balls_are_exact() {
 }
 
 #[test]
+fn low_precision_conversions_keep_the_exact_input_enclosed() {
+    for n in [-15, -7, 5, 7, 15] {
+        let ball = Ball::from_int(&Int::from(n), 2);
+        assert!(encloses(&ball, &q(n)));
+        assert!(ball.contains(&Float::from_int(&Int::from(n), 53, M)));
+        assert!(!ball.radius().is_zero());
+    }
+    for x in [-1.25, 1.25, f64::from_bits(7)] {
+        let exact = Float::from_f64(x, 53, M);
+        let ball = Ball::from_f64(x, 2);
+        assert!(ball.contains(&exact));
+        assert!(!ball.radius().is_zero());
+    }
+    assert!(Ball::from_f64(0.75, 2).radius().is_zero());
+
+    let narrow = Ball::new(Float::from_f64(1.0, 2, M), Float::from_f64(0.03125, 8, M));
+    let x = Float::from_f64(1.125, 8, M);
+    assert!(narrow.to_interval().contains(&x));
+    assert!(!narrow.contains(&x));
+}
+
+#[test]
+fn division_and_square_root_handle_domain_boundaries() {
+    let one = Ball::from_int(&Int::ONE, 40);
+    let crosses_zero = Ball::new(Float::from_f64(3.0, 40, M), Float::from_f64(6.0, 40, M));
+    let quotient = one.div(&crosses_zero);
+    assert!(quotient.midpoint().is_nan());
+    assert!(quotient.radius().is_infinite());
+
+    let root = crosses_zero.sqrt();
+    assert!(root.contains_zero());
+    assert!(encloses(&root, &q(3)));
+    let negative = Ball::from_int(&Int::from(-4), 40).sqrt();
+    assert!(negative.midpoint().is_nan());
+    assert!(negative.radius().is_infinite());
+}
+
+#[test]
 fn contains_zero_and_endpoints() {
     let straddle = Ball::new(Float::from_f64(0.1, 64, M), Float::from_f64(0.5, 32, M));
     assert!(straddle.contains_zero());

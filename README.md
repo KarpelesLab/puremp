@@ -182,8 +182,34 @@ puremp> (2**64) * (2**64)
 puremp> :quit
 ```
 
-Supports `+ - * / % **`, parentheses, unary minus, decimal literals, and
-`name = expr` variables (`/` and `%` are truncated integer division).
+The CLI evaluates expressions over exact rationals. `/` produces a reduced
+fraction (`1/3 + 1/6` gives `1/2`), and `%` returns the truncated remainder
+of two integers. Literals can be decimal, hexadecimal (`0x`), binary (`0b`),
+or octal (`0o`). Use `:help` for the built-in functions and commands.
+
+## Rounded and rigorous arithmetic
+
+`Float` accepts a precision in bits and a rounding mode. The `from_int_ternary`,
+`from_rational_ternary`, `from_f32_ternary`, and `from_f64_ternary` constructors
+also return an `Ordering` comparing the result to the exact input. Use
+`Interval` or `Ball` when the computation needs bounds on the exact result.
+
+```rust
+use puremp::{Ball, Int, Interval, Rational};
+
+let p = 32;
+let one = Interval::from_rational(&Rational::ONE, p);
+let third = Interval::from_rational(&Rational::new(Int::ONE, Int::from(3)), p);
+assert!(one.checked_div(&third).is_some());
+assert!(one.checked_div(&third.sub(&third)).is_none());
+
+let ball = Ball::from_int(&Int::from(7), 2);
+assert!(!ball.radius().is_zero());  // The two-bit midpoint rounds 7 to 8.
+```
+
+`Ball::div` returns an indeterminate ball (NaN midpoint and infinite radius)
+when the divisor contains zero. Square roots enclose the roots of the
+nonnegative portion of the input.
 
 ## Quick start (C)
 
@@ -242,7 +268,7 @@ component order, validation and examples.
 
 | Feature | Default | Enables |
 |---|:---:|---|
-| `std` | ✔ | System I/O and standard library support (implies `alloc`) |
+| `std` | ✔ | `std::error::Error` and system I/O (implies `alloc`) |
 | `alloc` | ✔ | Heap-backed arbitrary-precision types (required by every layer) |
 | `int` | ✔ | `Nat`, `Int`, `ModInt`, `Limits`, `ArithmeticScratch`, `ModContext` and `Thresholds` |
 | `rational` | ✔ | `Rational` and `InfRational` (implies `int`) |
@@ -267,18 +293,18 @@ component order, validation and examples.
 | `algebraic` | ✔ | `Quadratic` (ℚ(√d)) and general real `Algebraic` numbers |
 | `galois` | ✔ | `GaloisField` / `GfElement` — finite field extensions `GF(pᵏ)` (implies `int`) |
 | `elliptic` | ✔ | `EllipticCurve` / `Point` over GF(p) and ℚ — group law, Jacobian scalar mult, Schoof point counting (implies `rational`) |
-| `numberfield` | ✔ | Algebraic number fields `ℚ(θ)` — element arithmetic, ring of integers, ideals + prime factorization, unit group / regulator, class group (implies `rational` + `poly` + `matrix` + `lattice` + `algebraic`) |
+| `numberfield` | ✔ | Algebraic number fields `ℚ(θ)` — element arithmetic, ring of integers, ideals + prime factorization, unit group / regulator, class group (implies `rational`, `poly`, `matrix`, `complex`, `float`, and `lattice`) |
 | `identify` | ✔ | Inverse symbolic calculator (`identify`, `machin_like`) via PSLQ (implies `lattice` + `float`) |
 | `primality` | ✔ | Primality proving with auditable certificates — Pocklington + BLS `n∓1`, and Atkin–Morain **ECPP** for the general case (implies `int` + `poly`) |
-| `float` | ✔ | Separable `Float` + `FixedFloat` layer (implies `int`); not part of the core contract, disable via `--no-default-features` |
+| `float` | ✔ | `Float` and `FixedFloat` (implies `rational` and `int`) |
 | `dlog` | | Discrete logarithm — BSGS, Pollard rho, Pohlig–Hellman, index calculus in `𝔽_p*` (implies `int`) |
 | `gnfs` | | General Number Field Sieve integer factorization (implies `numberfield`) |
-| `num-traits` | | Implements `num-traits` interfaces for `Int`/`Rational`/`Nat`/`Decimal`/`Complex` |
+| `num-traits` | | Ecosystem numeric traits and primitive conversions for enabled types |
+| `rand` | | Lets `rand_core::RngCore` generators drive `Nat` and `Int` random generation |
+| `serde` | | Serialization for enabled number types |
 | `parallel` | | Explicit threaded multiplication and factorization for `Nat` and `Int` (implies `std` and `int`) |
-| `rand` | | Adapt generators implementing `rand_core::RngCore` |
-| `serde` | | Serialization and deserialization for supported numeric types |
 | `ffi` | | C ABI for integers, rationals, binary floats and decimals, also used by Python |
-| `cli` | ✔ | The `puremp` binary |
+| `cli` | ✔ | The `puremp` binary (implies `std` and `rational`) |
 | `simd` | | **Nightly only.** `core::simd` for the f64 vector kernels used by the lattice code (`cargo +nightly build --features simd`); stable builds use autovectorized scalar kernels. Because of it, `--all-features` needs nightly — on stable, list the features explicitly |
 
 Beyond the base types, `Int`/`Rational` provide a number-theory toolkit —
@@ -336,6 +362,8 @@ The exact-algebra layers stack on top of these:
   field (Cantor–Zassenhaus), and `RingMatrix` gives a division-free determinant
   and characteristic polynomial (Samuelson–Berkowitz) over *any* commutative ring
   — including non-fields like ℤ/nℤ (composite `n`) or `Matrix<Poly<Int>>`.
+  `Matrix::try_new`, `try_get`, and `try_get_mut` provide fallible construction
+  and element access. `get` and `set` panic on an out-of-bounds coordinate.
 
 For a bare `no_std` build: `--no-default-features` (add `--features int` for the
 integer types).

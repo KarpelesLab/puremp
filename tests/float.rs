@@ -8,6 +8,85 @@ fn from_i64(v: i64, prec: u64) -> Float {
 }
 
 #[test]
+fn wide_exponent_addition_matches_exact_rounding() {
+    use RoundingMode::*;
+    for (mantissa, bits) in [(1, 1), (3, 2), (5, 3), (27, 5), (31, 5), (127, 7)] {
+        for sign_a in [-1, 1] {
+            let a = from_i64(sign_a * mantissa, bits);
+            for sign_b in [-1, 1] {
+                for gap in [2, 5, 8, 64, 257, 1024] {
+                    let b = Float::from_exact_string(&format!("{}p-{gap}@8", sign_b * 3)).unwrap();
+                    let exact = a.to_rational().unwrap().add(&b.to_rational().unwrap());
+                    for p in [1, 2, 3, 4, 7, 8, 65] {
+                        for mode in [
+                            Nearest,
+                            TowardZero,
+                            AwayFromZero,
+                            TowardPositive,
+                            TowardNegative,
+                        ] {
+                            let expect = Float::from_rational_ternary(&exact, p, mode);
+                            assert_eq!(a.add_ternary(&b, p, mode), expect);
+                            assert_eq!(b.add_ternary(&a, p, mode), expect);
+                            assert_eq!(expect.1, expect.0.to_rational().unwrap().cmp(&exact));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let one = from_i64(1, 4);
+    let tiny = Float::from_exact_string("1p-1000000000000@1").unwrap();
+    assert_eq!(one.add(&tiny, 4, Nearest), one);
+    assert_eq!(
+        one.add(&tiny, 4, TowardPositive),
+        from_i64(9, 4).div(&from_i64(8, 4), 4, Nearest)
+    );
+    assert_eq!(one.sub(&tiny, 4, TowardNegative).to_f64(), 0.9375);
+}
+
+#[test]
+fn ternary_conversion_and_minimum_precision() {
+    use RoundingMode::Nearest;
+    use core::cmp::Ordering::{Equal, Greater, Less};
+
+    assert_eq!(
+        Float::from_int_ternary(&Int::from(7), 2, Nearest),
+        (from_i64(8, 2), Greater)
+    );
+    assert_eq!(
+        Float::from_f64_ternary(1.25, 2, Nearest),
+        (from_i64(1, 2), Less)
+    );
+    assert_eq!(
+        Float::from_f32_ternary(1.25, 2, Nearest),
+        (from_i64(1, 2), Less)
+    );
+    assert_eq!(
+        Float::from_f64_ternary(-1.25, 2, Nearest),
+        (from_i64(-1, 2), Greater)
+    );
+    assert_eq!(Float::from_f64_ternary(-0.0, 2, Nearest).1, Equal);
+    assert!(
+        Float::from_f64_ternary(-0.0, 2, Nearest)
+            .0
+            .is_sign_negative()
+    );
+
+    let two_thirds = Rational::new(Int::from(2), Int::from(3));
+    let half = Float::from_f64(0.5, 1, Nearest);
+    assert_eq!(
+        Float::from_rational_ternary(&two_thirds, 0, Nearest),
+        (half, Less)
+    );
+    assert_eq!(
+        from_i64(8, 4).sqrt_ternary(0, Nearest),
+        (from_i64(2, 1), Less)
+    );
+}
+
+#[test]
 fn exact_small_arithmetic_matches_f64() {
     let prec = 53;
     let n = RoundingMode::Nearest;

@@ -72,6 +72,20 @@ fn bisect_encloses_sqrt2() {
 }
 
 #[test]
+fn bisect_keeps_the_bracket_when_the_midpoint_rounds_outside() {
+    let a = Float::from_f64(1.125, P, M);
+    let b = Float::from_f64(1.375, P, M);
+    let root = Float::from_f64(1.25, P, M);
+    let other = Ball::from_f64(1.0625, P);
+    let f = |x: &Ball| {
+        assert!(&a <= x.midpoint() && x.midpoint() <= &b);
+        x.sub(&other).mul(&x.sub(&Ball::point(root.clone())))
+    };
+    let result = bisect_root(f, &b, &a, 1, 8).unwrap();
+    assert!(result.contains(&root));
+}
+
+#[test]
 fn bisect_encloses_ln2() {
     // f(x) = exp(x) − 2 has a root at ln 2 in [0, 1].
     let two = int_ball(2, P);

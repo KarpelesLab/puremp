@@ -50,9 +50,9 @@ fn certainly_positive(b: &Ball) -> bool {
 /// Returns `Some(ball)` where `ball` provably contains a true root of `f`, or
 /// `None` if the endpoints do **not** exhibit a certified sign change (so no root
 /// can be guaranteed by this method). The returned ball is refined by bisection
-/// until `max_iters` steps are taken or the midpoint sign can no longer be
-/// decided at `precision` (a "straddle", at which point the current bracket is
-/// returned unchanged).
+/// until `max_iters` steps are taken, the rounded midpoint lies outside the
+/// bracket's interior, or the midpoint sign is undecidable at `precision`.
+/// Either order of finite endpoints is accepted.
 pub fn bisect_root<F: Fn(&Ball) -> Ball>(
     f: F,
     a: &Float,
@@ -60,6 +60,10 @@ pub fn bisect_root<F: Fn(&Ball) -> Ball>(
     precision: u64,
     max_iters: usize,
 ) -> Option<Ball> {
+    if !a.is_finite() || !b.is_finite() || a == b {
+        return None;
+    }
+    let (a, b) = if a < b { (a, b) } else { (b, a) };
     let fa = f(&Ball::point(a.clone()));
     let fb = f(&Ball::point(b.clone()));
 
@@ -75,12 +79,15 @@ pub fn bisect_root<F: Fn(&Ball) -> Ball>(
 
     let mut lo = a.clone();
     let mut hi = b.clone();
-    let half = Float::from_f64(0.5, precision, NEAR);
+    let half = Float::from_f64(0.5, 1, NEAR);
 
     for _ in 0..max_iters {
         // Any evaluation point strictly inside the bracket works for rigor; the
         // arithmetic midpoint keeps the bracket shrinking geometrically.
         let mid = lo.add(&hi, precision, NEAR).mul(&half, precision, NEAR);
+        if mid <= lo || mid >= hi {
+            break;
+        }
         let fm = f(&Ball::point(mid.clone()));
 
         if certainly_negative(&fm) {
@@ -104,8 +111,7 @@ pub fn bisect_root<F: Fn(&Ball) -> Ball>(
         }
     }
 
-    // Rebuild the bracket [lo, hi] as the tightest enclosing ball; it provably
-    // contains a true root.
+    // The final bracket still encloses a true root.
     Some(Ball::from_interval(
         &Interval::new(lo, hi, precision),
         precision,

@@ -240,6 +240,16 @@ fn hkz_first_vector_is_shortest() {
 }
 
 #[test]
+fn hkz_keeps_improvements_that_round_to_the_cutoff() {
+    let long = Int::ONE.mul_2k(60);
+    let short = long.sub(&Int::ONE);
+    let basis = vec![vec![long, Int::ZERO], vec![Int::ZERO, short.clone()]];
+    let reduced = bkz_reduce_with(&basis, &BkzParams::new(2).with_delta(Rational::ONE));
+    assert_eq!(sq(&reduced[0]), short.mul(&short));
+    assert_same_lattice(&basis, &reduced);
+}
+
+#[test]
 fn svp_brute_force_small() {
     // Cross-check against a coefficient-box search over the LLL basis (a
     // generous box for these tiny dimensions; the unit tests also run a

@@ -199,6 +199,11 @@ pub use linalg::{
     least_squares_with_rcond, pseudoinverse, pseudoinverse_with_rcond, qr, svd, symmetric_eigen,
 };
 
+#[cfg(feature = "integral")]
+pub mod integral;
+#[cfg(feature = "integral")]
+pub use integral::{CertifiedIntegral, integrate_certified, integrate_simpson_certified};
+
 mod simd_kernels;
 
 #[cfg(feature = "int")]

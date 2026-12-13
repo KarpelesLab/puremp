@@ -143,3 +143,28 @@ PUREMP_MPC_REFERENCE=/tmp/mpc_reference MPC_SEED=3187 MPC_CASES=1024 \
 
 Use `MPC_CASES=0` to run the fixed cases alone. Scheduled and manual CI
 runs use the workflow run ID as the seed.
+
+## Optional mpmath special-function checks
+
+`tools/special_differential.py` checks the Python bindings against mpmath.
+Install mpmath in a development environment for this check. The following
+example uses Linux and an explicit target directory.
+
+```sh
+cargo rustc --target-dir target --lib --release --features ffi --crate-type cdylib
+PYTHONPATH=python PUREMP_LIBRARY="$PWD/target/release/libpuremp.so" \
+  python3 tools/special_differential.py --seed 42 --precision 128 --cases 16
+```
+
+Use `--cases 0` for the fixed examples alone. The default run adds 12
+seeded inputs per function at 96 output bits. It checks all five rounding
+modes for incomplete gamma and beta integrals and probability tails, inverse
+error functions, Riemann and Hurwitz zeta, digamma, polygamma, Bessel J, I,
+Y and K, both Airy functions and integral-order polylogarithms.
+
+The driver generates exactly representable inputs, recomputes each reference
+at two or more working precisions, and rounds the resulting dyadics with
+Python integer and fraction arithmetic. It compares the full result and
+precision through `Float.to_exact_string()`. Reuse the printed mpmath version,
+seed, precision and case count to replay a mismatch. Reference agreement is
+an empirical check and cannot prove rounding in every case.

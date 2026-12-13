@@ -10,3 +10,6 @@
 
 # Claude Code agent memory (belongs in the scratch memory dir, not the repo)
 /memory/
+
+# Imported by the optional special-function reference driver.
+/tools/__pycache__/

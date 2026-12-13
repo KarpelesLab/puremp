@@ -96,3 +96,67 @@ fn zeros_and_special_values() {
         Err(Error::Domain)
     );
 }
+
+#[test]
+fn products_across_limb_boundaries() {
+    // Exercise the direct one- and two-word products, carry chains,
+    // reused workspace and both directions of dense-window growth.
+    let words = |i: usize| {
+        let width = [1, 53, 64, 65, 127, 128, 129, 255, 512][i % 9];
+        let exp = [0, 1, -63, 65, -355, 777, -1879, 281, 31][(i / 3) % 9];
+        let n = Int::ONE.mul_2k(width).sub(&Int::ONE);
+        Float::from_int_exp(&n, exp, width, Nearest)
+    };
+    for block in 0..9 {
+        let mut xs = Vec::new();
+        let mut ys = Vec::new();
+        let mut dot = Rational::ZERO;
+        let mut sum = Rational::ZERO;
+        for i in 0..19 {
+            let x = words(i + block);
+            let y = words(2 * i + block);
+            let x = if (i + block) % 2 == 1 { -x } else { x };
+            let r = x.to_rational().unwrap();
+            dot = dot.add(&r.mul(&y.to_rational().unwrap()));
+            sum = sum.add(&r);
+            xs.push(x);
+            ys.push(y);
+        }
+        for m in [
+            Nearest,
+            TowardZero,
+            TowardNegative,
+            TowardPositive,
+            AwayFromZero,
+        ] {
+            for p in [1, 53, 128, 129, 300, 4096] {
+                assert_eq!(
+                    Float::dot_ternary(&xs, &ys, p, m),
+                    Float::from_rational_ternary(&dot, p, m)
+                );
+                assert_eq!(
+                    Float::sum_ternary(&xs, p, m),
+                    Float::from_rational_ternary(&sum, p, m)
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn negative_low_limbs_and_cancellation() {
+    let x = Float::from_int_exp(&Int::ONE, -128, 1, Nearest);
+    let lo = Float::from_int_exp(&Int::ONE, -129, 1, Nearest);
+    let high = Float::from_int_exp(&Int::ONE, 1_000_000, 1, Nearest);
+    // Two negative low words carry into the next word.
+    assert_eq!(
+        Float::sum(&[-lo.clone(), -lo.clone()], 1, Nearest),
+        -x.clone()
+    );
+    for gap in [x.clone(), high] {
+        let xs = [lo.clone(), gap.clone(), -lo.clone(), -gap];
+        assert!(Float::sum(&xs, 64, TowardNegative).is_zero());
+        assert!(Float::sum(&xs, 64, TowardNegative).is_sign_negative());
+        assert!(!Float::sum(&xs, 64, Nearest).is_sign_negative());
+    }
+}

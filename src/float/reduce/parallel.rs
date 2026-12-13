@@ -5,9 +5,19 @@ use crate::parallel;
 impl Accumulator {
     // No carry propagation or rounding here. Each merged bin is bounded
     // by the same total number of input limbs as in serial accumulation.
-    fn merge(&mut self, other: Self) {
+    fn merge(&mut self, mut other: Self) {
         self.positive_zero |= other.positive_zero;
         self.negative_zero |= other.negative_zero;
+        if self.dense.is_empty() {
+            self.dense = other.dense;
+            self.base = other.base;
+        } else if self.base == other.base && self.dense.len() == other.dense.len() {
+            for (x, y) in self.dense.iter_mut().zip(other.dense) {
+                *x += y;
+            }
+        } else if !other.dense.is_empty() {
+            other.flush();
+        }
         for (key, value) in other.bins {
             *self.bins.entry(key).or_default() += value;
         }
@@ -25,9 +35,15 @@ impl Float {
         if ys.is_some_and(|y| y.len() != xs.len()) {
             return Err(Error::Domain);
         }
-        // A multiply is more expensive than adding an input to the bins.
-        // Use a conservative grain for small significands.
-        let grain = if ys.is_none() && !root { 8192 } else { 2048 };
+        // Short products stay on the stack and require a larger batch
+        // to amortize thread creation. Use the first precision as a hint.
+        let grain = if (ys.is_none() && !root)
+            || xs.first().is_some_and(|x| x.borrow().precision() <= 128)
+        {
+            8192
+        } else {
+            2048
+        };
         if parallel::workers(xs.len(), grain) == 1 {
             return if root {
                 Self::finite_norm(xs, p, mode).map(|r| r.0)

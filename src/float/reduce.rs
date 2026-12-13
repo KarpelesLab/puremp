@@ -1,6 +1,6 @@
-//! Exact dyadic reductions with sparse base-2^64 bins.
+//! Exact dyadic reductions with dense and sparse base-2^64 bins.
 use super::{Float, Repr, RoundingMode};
-use crate::{Error, Nat, Result};
+use crate::{ArithmeticScratch, Error, Nat, Result};
 use alloc::{borrow::Cow, collections::BTreeMap, vec::Vec};
 use core::cmp::Ordering;
 
@@ -10,6 +10,10 @@ const BASE: i128 = 1 << 64;
 struct Accumulator {
     // A slice contains fewer than 2^63 Floats, and each term contributes
     // at most one u64 per position. Even the carry fits in a signed i128.
+    // Keep the usual cluster of nearby exponents contiguous. Outliers
+    // use the sparse map, so a gap can never force a large allocation.
+    base: i128,
+    dense: Vec<i128>,
     bins: BTreeMap<i128, i128>,
     positive_zero: bool,
     negative_zero: bool,
@@ -24,12 +28,63 @@ impl Accumulator {
         }
     }
 
-    fn add(&mut self, negative: bool, sig: &Nat, exp: i128) {
+    #[inline]
+    fn add(&mut self, negative: bool, words: &[u64], exp: i128) {
+        let pos = exp >> 6;
+        let shift = (exp & 63) as u32;
+        let sign = if negative { -1 } else { 1 };
+        if self.dense.is_empty() {
+            // Room for two words of drift on each side and a carry.
+            self.base = pos - 2;
+            self.dense.resize(words.len() + 5, 0);
+        }
+        let mut offset = pos - self.base;
+        if offset < 0 || offset + words.len() as i128 >= self.dense.len() as i128 {
+            if !self.expand(pos, words.len() + 1) {
+                return self.add_sparse(negative, words, exp);
+            }
+            offset = pos - self.base;
+        }
+        let bins = &mut self.dense[offset as usize..];
+        let mut carry = 0;
+        for (digit, &word) in bins.iter_mut().zip(words) {
+            let wide = (u128::from(word) << shift) | carry;
+            *digit += sign * i128::from(wide as u64);
+            carry = wide >> 64;
+        }
+        bins[words.len()] += sign * carry as i128;
+    }
+
+    // Grow geometrically for nearby terms, but never chase gaps across
+    // more than 128 bins (8192 bits). Both shifts and offsets use i128
+    // until the bound is known to fit even on 32-bit targets.
+    #[cold]
+    fn expand(&mut self, pos: i128, len: usize) -> bool {
+        let old = self.dense.len();
+        let lo = self.base.min(pos);
+        let hi = (self.base + old as i128).max(pos + len as i128);
+        if hi - lo > 128 {
+            return false;
+        }
+        let span = (hi - lo) as usize;
+        let size = span.next_power_of_two();
+        self.dense.resize(size, 0);
+        if lo < self.base {
+            let shift = (self.base - lo) as usize + (size - span) / 2;
+            self.dense.copy_within(..old, shift);
+            self.dense[..shift].fill(0);
+            self.base -= shift as i128;
+        }
+        true
+    }
+
+    #[cold]
+    fn add_sparse(&mut self, negative: bool, words: &[u64], exp: i128) {
         let mut pos = exp.div_euclid(64);
         let shift = exp.rem_euclid(64);
         let sign = if negative { -1 } else { 1 };
         let mut carry = 0;
-        for &word in sig.as_limbs() {
+        for &word in words {
             let wide = (u128::from(word) << shift) | carry;
             *self.bins.entry(pos).or_default() += sign * i128::from(wide as u64);
             carry = wide >> 64;
@@ -40,8 +95,60 @@ impl Accumulator {
         }
     }
 
+    fn flush(&mut self) {
+        for (i, x) in self.dense.drain(..).enumerate() {
+            if x != 0 {
+                *self.bins.entry(self.base + i as i128).or_default() += x;
+            }
+        }
+        // Preserve the distinction between cancellation and all zeros.
+        self.bins.entry(self.base).or_default();
+    }
+
+    fn finish_dense(self, p: u64, mode: RoundingMode, root: bool) -> Result<(Float, Ordering)> {
+        // Carry arithmetic right shifts through the dense window. The
+        // signed final carry fits one limb since there are < 2^63 terms.
+        let mut limbs = Vec::with_capacity(self.dense.len() + 1);
+        let mut carry = 0;
+        let mut base = self.base;
+        for x in self.dense {
+            let v = x + carry;
+            if v as u64 == 0 && limbs.is_empty() {
+                base += 1;
+            } else {
+                limbs.push(v as u64);
+            }
+            carry = v >> 64;
+        }
+        let negative = carry < 0;
+        if carry != 0 {
+            limbs.push(carry as u64);
+        }
+        if limbs.is_empty() {
+            return Ok((
+                Float::zero_signed(mode == RoundingMode::TowardNegative, p),
+                Ordering::Equal,
+            ));
+        }
+        if negative {
+            // Negate the two's complement result. We skipped zero low
+            // limbs, hence the initial +1 cannot carry beyond limb zero.
+            limbs[0] = limbs[0].wrapping_neg();
+            for w in &mut limbs[1..] {
+                *w = !*w;
+            }
+        }
+        Self::round(limbs, negative, base, p, mode, root)
+    }
+
     fn finish(mut self, p: u64, mode: RoundingMode, root: bool) -> Result<(Float, Ordering)> {
         let p = p.max(1);
+        if !self.dense.is_empty() {
+            if self.bins.is_empty() {
+                return self.finish_dense(p, mode, root);
+            }
+            self.flush();
+        }
         let down = mode == RoundingMode::TowardNegative;
         if self.bins.is_empty() {
             let negative = self.negative_zero && (!self.positive_zero || down);
@@ -101,6 +208,17 @@ impl Accumulator {
             }
         }
         limbs[0] |= u64::from(sticky);
+        Self::round(limbs, negative, start, p, mode, root)
+    }
+
+    fn round(
+        limbs: Vec<u64>,
+        negative: bool,
+        start: i128,
+        p: u64,
+        mode: RoundingMode,
+        root: bool,
+    ) -> Result<(Float, Ordering)> {
         let sig = Nat::from_limb_vec(limbs);
         if root {
             debug_assert!(!negative);
@@ -112,6 +230,45 @@ impl Accumulator {
 
 #[cfg(feature = "parallel")]
 mod parallel;
+
+// Single- and double-limb products fit on the stack. Longer products
+// share a workspace across all terms of a dot product or norm.
+#[derive(Default)]
+struct Product {
+    scratch: ArithmeticScratch,
+    value: Nat,
+}
+
+impl Product {
+    #[inline]
+    fn add_to(&mut self, acc: &mut Accumulator, negative: bool, a: &Nat, b: &Nat, exp: i128) {
+        let mul = |a: u64, b: u64| u128::from(a) * u128::from(b);
+        match (a.as_limbs(), b.as_limbs()) {
+            (&[x], &[y]) => {
+                let p = mul(x, y);
+                acc.add(negative, &[p as u64, (p >> 64) as u64], exp);
+            }
+            (&[x, xx], &[y, yy]) => {
+                // Split the middle column to avoid a 129-bit temporary.
+                // The high product plus both carries fits in 128 bits
+                // since (B-1)^2 + 2(B-1) = B^2-1 for B = 2^64.
+                let p = mul(x, y);
+                let q = mul(xx, y) + (p >> 64);
+                let r = mul(x, yy) + u128::from(q as u64);
+                let s = mul(xx, yy) + (q >> 64) + (r >> 64);
+                acc.add(
+                    negative,
+                    &[p as u64, r as u64, s as u64, (s >> 64) as u64],
+                    exp,
+                );
+            }
+            _ => {
+                self.scratch.mul_into(&mut self.value, a, b);
+                acc.add(negative, self.value.as_limbs(), exp);
+            }
+        }
+    }
+}
 
 impl Float {
     pub(crate) fn reduce<T: core::borrow::Borrow<Self>>(
@@ -137,6 +294,7 @@ impl Float {
             return Err(Error::Domain);
         }
         let mut acc = Accumulator::default();
+        let mut product = Product::default();
         let mut infinity = None;
         for (i, x) in xs.iter().enumerate() {
             let x = x.borrow();
@@ -155,9 +313,11 @@ impl Float {
                 continue;
             }
             match (&x.repr, y.map(|v| &v.repr)) {
-                (Repr::Normal { sig, exp, .. }, None) => acc.add(neg, sig, i128::from(*exp)),
+                (Repr::Normal { sig, exp, .. }, None) => {
+                    acc.add(neg, sig.as_limbs(), i128::from(*exp))
+                }
                 (Repr::Normal { sig, exp, .. }, Some(Repr::Normal { sig: b, exp: e, .. })) => {
-                    acc.add(neg, &sig.mul(b), i128::from(*exp) + i128::from(*e))
+                    product.add_to(&mut acc, neg, sig, b, i128::from(*exp) + i128::from(*e))
                 }
                 _ => acc.zero(neg),
             }
@@ -269,10 +429,11 @@ impl Float {
 
     fn squares<T: core::borrow::Borrow<Self>>(xs: &[T]) -> Result<Accumulator> {
         let mut acc = Accumulator::default();
+        let mut product = Product::default();
         for x in xs {
             match &x.borrow().repr {
                 Repr::Normal { sig, exp, .. } => {
-                    acc.add(false, &sig.square(), 2 * i128::from(*exp))
+                    product.add_to(&mut acc, false, sig, sig, 2 * i128::from(*exp))
                 }
                 Repr::Zero(_) => (),
                 _ => return Err(Error::Domain),

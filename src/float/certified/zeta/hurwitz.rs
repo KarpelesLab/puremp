@@ -8,7 +8,7 @@ use crate::special::bounds::{Bounds as B, certify};
 use gamma::tangent_numbers;
 
 // B_{2k}/(2k) in terms of the derivative of order 2k−1 of tan at 0.
-fn coefficient(k: u64, t: Nat) -> Rational {
+pub(super) fn coefficient(k: u64, t: Nat) -> Rational {
     let d = Int::ONE.mul_2k(2 * k).sub_u64(1).mul_2k(2 * k);
     let num = Int::from(t);
     Rational::new(if k % 2 == 1 { num } else { num.neg() }, d)

@@ -2,6 +2,7 @@
 //! against a positive measure with known moments. Its uniform error
 //! immediately bounds the truncation error of the accelerated eta sum.
 mod hurwitz;
+mod polylog;
 
 use super::*;
 use crate::float::{CERTIFICATION_GUARD, iflt, is_integral};

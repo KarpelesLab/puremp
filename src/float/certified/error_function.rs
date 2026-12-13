@@ -234,22 +234,49 @@ fn evaluate_error(
 // F(a)=∫₀¹ exp(a(1−t²))dt, so F(a+δ)/F(a) ≤ exp(δ). For
 // r=δS ≤ S/2 and k≤S/2, exp(δ)/(1−k/S) ≤ 1+4(r+k)/S.
 fn kummer(a: &Nat, radius: &Int, w: u64) -> Option<(Nat, Nat)> {
-    let mut term = Nat::one().shl(w);
-    let mut sum = term.clone();
-    for k in 1u64.. {
-        term = term.mul(a).shr(w - 1).divmod_small(2 * k + 1).0;
-        if term.is_zero() {
-            if w < 64 && k > 1u64 << (w - 1) {
-                return None;
+    let (sum, k) = if w >= 1024 && a.bit_len() >= w / 2 {
+        kummer_blocked(a, w)
+    } else {
+        let mut term = Nat::one().shl(w);
+        let mut sum = term.clone();
+        let mut k = 0u64;
+        loop {
+            k += 1;
+            term = term.mul(a).shr(w - 1).divmod_small(2 * k + 1).0;
+            if term.is_zero() {
+                break;
             }
-            let mut delta = sum.mul(&radius.add_u64(k).magnitude_ref()).shr(w - 2);
-            delta.add_assign_u64(1);
-            let hi = sum.add(&delta);
-            return Some((sum, hi));
+            sum.add_assign_limbs(term.as_limbs());
         }
-        sum.add_assign_limbs(term.as_limbs());
+        (sum, k)
+    };
+    if w < 64 && k > 1u64 << (w - 1) {
+        return None;
     }
-    unreachable!()
+    let mut delta = sum.mul(&radius.add_u64(k).magnitude_ref()).shr(w - 2);
+    delta.add_assign_u64(1);
+    let hi = sum.add(&delta);
+    Some((sum, hi))
+}
+
+// Write z=2a, reduced to the grid 1/S. For z≥1 the baby power z^j
+// has relative shortfall ≤j/S by induction. Thus forming z^k as a
+// product of such powers loses at most k/S relatively. Summing costs
+// at most a·F(a)/S since k·t_k ≤ a·t_{k−1}. For z<1 the absolute
+// power shortfall is ≤k/S, costing <1/S after division by (2k+1)!!.
+//
+// As above, every additional truncation of a block leader costs at
+// most F(a)/S in the infinite sum. Each block sum loses at most 1/S.
+// Since a<ceil(w/4), for k≥2w the bound t_k ≤ (ae/k)^k < 2^-w
+// forces the next leader to vanish. Choose c with 8c²≥2w so the
+// shared routine cannot reach its iteration cap before that happens.
+fn kummer_blocked(a: &Nat, w: u64) -> (Nat, u64) {
+    use crate::float::{power_series_rect, scaled_powers};
+    let c = w.isqrt() / 2 + 1;
+    let powers = scaled_powers(&a.shl(1), w, c as usize);
+    let sum = power_series_rect(w, c as usize, &powers, false, false, |_| 1, |k| 2 * k + 1);
+    let cost = a.shr(w).to_u64().unwrap() + 1 + 2 * (2 * w).div_ceil(c);
+    (sum, cost)
 }
 
 // I_n = ∫₀^∞ t^n exp(−t²−2xt) dt, x>0. Integration by parts gives
@@ -274,4 +301,37 @@ fn fraction(a: &Nat, b: &Nat, w: u64) -> (Nat, Nat) {
         l = lo;
     }
     (l, h)
+}
+
+#[test]
+fn blocked_kummer_contains_directed_recurrence() {
+    // Independently enclose each sum by rounding every term of the
+    // unblocked recurrence both ways. The extra w bits exceed the
+    // growth of the sum even for a near the cutoff, since F(a) ≤ e^a.
+    for w in [1024u64, 2049] {
+        for a in [
+            Nat::one().shl(w - 3),
+            Nat::one().shl(w - 1),
+            Nat::from_u64(37).shl(w - 3),
+            Nat::from_u64(w - 1).shl(w - 2),
+        ] {
+            let (lower, upper) = kummer(&a, &Int::ZERO, w).unwrap();
+            let mut tl = Nat::one().shl(2 * w);
+            let mut th = tl.clone();
+            let (mut lo, mut hi) = (tl.clone(), tl.clone());
+            for k in 1u64.. {
+                tl = tl.mul(&a).shr(w - 1).divmod_small(2 * k + 1).0;
+                th = th.mul(&a).shr(w - 1).divmod_small(2 * k + 1).0;
+                th.add_assign_u64(1);
+                lo.add_assign_limbs(tl.as_limbs());
+                hi.add_assign_limbs(th.as_limbs());
+                if tl.is_zero() && a <= Nat::from_u64(2 * k + 3).shl(w - 2) {
+                    // All subsequent ratios are ≤1/2.
+                    hi.add_assign_limbs(th.as_limbs());
+                    break;
+                }
+            }
+            assert!(lower.shl(w) <= lo && hi <= upper.shl(w));
+        }
+    }
 }

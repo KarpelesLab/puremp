@@ -402,3 +402,58 @@ test('discrete distributions preserve jumps and reject unsafe counts', () => {
     }
     for (const x of [half, d, g, p]) x.free();
 });
+
+test('binary scaling and signed remainders preserve integer parameters', () => {
+    const x = f(-12);
+    const parts = x.frexp();
+    const { fraction, exponent } = parts;
+    parts.free();
+    assert.equal(fraction.toNumber(), -0.75);
+    assert.equal(exponent, 4);
+    assert.equal(fraction.ldexp(exponent).compare(x), 0);
+    assert.throws(() => fraction.ldexp(0.5));
+    const r = f(7).remquo(f(-2));
+    assert.equal(r.quotientBits, -4);
+    assert.equal(r.remainder.toNumber(), -1);
+    assert.equal(f(7).fmod(f(2)).toNumber(), 1);
+    assert.equal(f(7).remainder(f(2)).toNumber(), -1);
+    for (const obj of [r, fraction, x]) obj.free();
+});
+
+test('half turns, stable logarithms, weighted sums and norms', () => {
+    const x = f('0.25'), one = f(1);
+    const v = x.sinCospi();
+    assert.equal(v.get(0).compare(x.sinpi()), 0);
+    assert.equal(v.get(1).compare(x.cospi()), 0);
+    assert.equal(v.norm(80).toNumber(), 1);
+    assert.equal(v.weightedSum(v, 80).toNumber(), 1);
+    assert.equal(x.tanpi().toNumber(), 1);
+    assert.equal(one.asinpi().toNumber(), 0.5);
+    assert.equal(one.acospi().toNumber(), 0);
+    assert.equal(one.atanpi().toNumber(), 0.25);
+    assert.equal(one.atan2pi(f(-1)).toNumber(), 0.75);
+    const u = new FloatVector();
+    assert.throws(() => u.logsumexp(80));
+    u.push(x);
+    u.push(one);
+    assert.equal(u.logsumexp(80).compare(x.logaddexp(one, 80)), 0);
+    assert.ok(Math.abs(f(-1).log1mexp().toNumber() - Math.log1p(-Math.exp(-1))) < 1e-15);
+    for (const obj of [x, one, v, u]) obj.free();
+});
+
+test('orthogonal polynomials and hypergeometric identities', () => {
+    const x = f('0.5'), z = f(0), a = f(1);
+    assert.equal(x.legendre(2).toNumber(), -0.125);
+    assert.equal(x.chebyshevT(3).toNumber(), -1);
+    assert.equal(x.chebyshevU(2).toNumber(), 0);
+    assert.equal(x.hermite(2).toNumber(), -1);
+    assert.equal(x.laguerre(1).toNumber(), 0.5);
+    assert.equal(z.dawson().toNumber(), 0);
+    assert.equal(z.erfcx().toNumber(), 1);
+    assert.equal(z.hypergeometric0F1(a).toNumber(), 1);
+    assert.equal(x.hypergeometric1F1(a, a).compare(x.exp()), 0);
+    assert.equal(x.hypergeometric2F1(a, a, a).toNumber(), 2);
+    assert.throws(() => x.hypergeometric0F1(z));
+    assert.throws(() => x.hermite(-1));
+    for (const obj of [x, z, a]) obj.free();
+});

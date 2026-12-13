@@ -7,6 +7,20 @@ use puremp::stats::{
 use wasm_bindgen::prelude::*;
 
 float_methods! {
+    erfcx => erfcx: checked_erfcx;
+    log1mexp => log1mexp: checked_log1mexp;
+    logaddexp => logaddexp: checked_logaddexp, other;
+    tanpi => tanpi: checked_tanpi;
+    asinpi => asinpi: checked_asinpi;
+    acospi => acospi: checked_acospi;
+    atanpi => atanpi: checked_atanpi;
+    atan2pi => atan2pi: checked_atan2pi, x;
+    fmod => fmod: checked_fmod, other;
+    remainder => remainder: checked_remainder, other;
+    dawson => dawson: checked_dawson;
+    hypergeometric_0f1 => hypergeometric0F1: checked_hypergeometric_0f1, b;
+    hypergeometric_1f1 => hypergeometric1F1: checked_hypergeometric_1f1, a, b;
+    hypergeometric_2f1 => hypergeometric2F1: checked_hypergeometric_2f1, a, b, c;
     erf_inv => erfInv: checked_erf_inv;
     erfc_inv => erfcInv: checked_erfc_inv;
     riemann_zeta => riemannZeta: checked_riemann_zeta;
@@ -40,6 +54,28 @@ float_methods! {
     fresnel_s => fresnelS: checked_fresnel_s;
     lambert_w => lambertW: checked_lambert_w;
     lambert_wm1 => lambertWm1: checked_lambert_wm1;
+}
+
+macro_rules! polynomial {
+    ($($name:ident => $js:ident: $method:ident;)*) => {
+        #[wasm_bindgen]
+        impl Float {
+            $(
+                #[wasm_bindgen(js_name=$js)]
+                pub fn $name(&self, n:f64, precision: Option<f64>, mode: Option<String>) -> JsResult<Float> {
+                    let degree = bounded(n, 0, 4096, "degree")?;
+                    Self::wrap(self.0.$method(degree, self.p(precision)?, rounding(mode)?)?)
+                }
+            )*
+        }
+    }
+}
+polynomial! {
+    legendre => legendre: checked_legendre;
+    laguerre => laguerre: checked_laguerre;
+    hermite => hermite: checked_hermite;
+    chebyshev_t => chebyshevT: checked_chebyshev_t;
+    chebyshev_u => chebyshevU: checked_chebyshev_u;
 }
 
 macro_rules! ordered {

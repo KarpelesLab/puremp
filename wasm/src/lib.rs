@@ -498,3 +498,95 @@ impl FloatVector {
         )?)
     }
 }
+
+/// Fraction and signed exponent returned by frexp().
+#[wasm_bindgen]
+pub struct BinaryParts(F, i32);
+#[wasm_bindgen]
+impl BinaryParts {
+    #[wasm_bindgen(getter)]
+    pub fn fraction(&self) -> JsResult<Float> {
+        Float::wrap(self.0.clone())
+    }
+    #[wasm_bindgen(getter)]
+    pub fn exponent(&self) -> i32 {
+        self.1
+    }
+}
+
+/// Nearest remainder and signed low 31 bits of the quotient.
+#[wasm_bindgen]
+pub struct Remainder(F, i32);
+#[wasm_bindgen]
+impl Remainder {
+    #[wasm_bindgen(getter)]
+    pub fn remainder(&self) -> JsResult<Float> {
+        Float::wrap(self.0.clone())
+    }
+    #[wasm_bindgen(getter, js_name=quotientBits)]
+    pub fn quotient_bits(&self) -> i32 {
+        self.1
+    }
+}
+
+#[wasm_bindgen]
+impl Float {
+    pub fn frexp(&self) -> JsResult<BinaryParts> {
+        let (f, e) = self.0.frexp();
+        Ok(BinaryParts(
+            f,
+            i32::try_from(e).map_err(|_| JsError::new("exponent out of range"))?,
+        ))
+    }
+    /// Scale exactly by a power of two.
+    pub fn ldexp(&self, shift: f64) -> JsResult<Float> {
+        bounded(shift.abs(), 0, i32::MAX as u32, "absolute shift")?;
+        Self::wrap(self.0.checked_ldexp(shift as i32)?)
+    }
+    pub fn remquo(
+        &self,
+        other: &Float,
+        precision: Option<f64>,
+        mode: Option<String>,
+    ) -> JsResult<Remainder> {
+        let p = match precision {
+            Some(p) => bits(p)?,
+            None => self.0.precision().max(other.0.precision()),
+        };
+        let (r, q) = self.0.checked_remquo(&other.0, p, rounding(mode)?)?;
+        Ok(Remainder(Self::wrap(r)?.0, q))
+    }
+    /// Two entries, sine followed by cosine of πx.
+    #[wasm_bindgen(js_name=sinCospi)]
+    pub fn sin_cospi(&self, precision: Option<f64>, mode: Option<String>) -> JsResult<FloatVector> {
+        let (s, c) = self
+            .0
+            .checked_sin_cospi(self.p(precision)?, rounding(mode)?)?;
+        Ok(FloatVector(vec![Self::wrap(s)?.0, Self::wrap(c)?.0]))
+    }
+}
+
+#[wasm_bindgen]
+impl FloatVector {
+    /// A single final rounding of the Euclidean length.
+    pub fn norm(&self, precision: f64, mode: Option<String>) -> JsResult<Float> {
+        Float::wrap(F::checked_norm(&self.0, bits(precision)?, rounding(mode)?)?)
+    }
+    /// Logarithm of the sum of exponentials, for a nonempty vector.
+    pub fn logsumexp(&self, precision: f64, mode: Option<String>) -> JsResult<Float> {
+        Float::wrap(F::checked_logsumexp(
+            &self.0,
+            bits(precision)?,
+            rounding(mode)?,
+        )?)
+    }
+    #[wasm_bindgen(js_name=weightedSum)]
+    pub fn weighted_sum(
+        &self,
+        weights: &FloatVector,
+        precision: f64,
+        mode: Option<String>,
+    ) -> JsResult<Float> {
+        self.dot(weights, precision, mode)
+    }
+}

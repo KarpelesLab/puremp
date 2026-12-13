@@ -112,11 +112,13 @@ precision while rounding up. `x.round(80)` changes precision to 80 bits.
 | Group | Methods |
 | --- | --- |
 | Arithmetic | `sqrt`, `cbrt`, `rootn(n)`, `recipSqrt`, `pow`, `hypot`, `agm`, `fma(multiplier, addend)` with one rounding |
-| Exponentials and logarithms | `exp`, `exp2`, `exp10`, `expm1`, `ln`, `log2`, `log10`, `log1p` |
+| Exponentials and logarithms | `exp`, `exp2`, `exp10`, `expm1`, `ln`, `log2`, `log10`, `log1p`, `log1mexp`, `logaddexp` |
 | Circular functions in radians | `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `y.atan2(x)` |
-| Pi-scaled arguments | `sinpi`, `cospi` |
+| Half turns | `sinpi`, `cospi`, `sinCospi`, `tanpi`, `asinpi`, `acospi`, `atanpi`, `y.atan2pi(x)` |
 | Hyperbolic functions | `sinh`, `cosh`, `tanh`, `asinh`, `acosh`, `atanh` |
-| Special functions | `erf`, `erfc`, `erfInv`, `erfcInv`, `gamma`, `lnGamma`, `digamma`, `polygamma(n)` |
+| Special functions | `erf`, `erfc`, `erfcx`, `dawson`, `erfInv`, `erfcInv`, `gamma`, `lnGamma`, `digamma`, `polygamma(n)` |
+| Hypergeometric functions | `x.hypergeometric0F1(b)`, `x.hypergeometric1F1(a, b)`, `x.hypergeometric2F1(a, b, c)` |
+| Polynomials of degree n | `legendre(n)`, `laguerre(n)`, `hermite(n)` (physicists’), `chebyshevT(n)`, `chebyshevU(n)` |
 | Zeta and polylogarithms | `zeta`, `riemannZeta` (including negative inputs), `s.hurwitzZeta(a)`, `x.polylog(n)` |
 | Airy and Bessel | `airyAi`, `airyBi`, `besselJ(n)`, `besselI(n)`, `besselY(n)`, `besselK(n)` |
 | Gamma tails | `a.gammaP(x)`, `a.gammaQ(x)`, `a.lowerIncompleteGamma(x)`, `a.upperIncompleteGamma(x)` |
@@ -127,6 +129,14 @@ precision while rounding up. `x.round(80)` changes precision to 80 bits.
 | Jacobi elliptic functions | `m.jacobiSn(u)`, `m.jacobiCn(u)`, `m.jacobiDn(u)` |
 | Exponential and Fresnel integrals | `ei`, `e1`, `fresnelC`, `fresnelS` |
 | Real Lambert W branches | `lambertW` (principal), `lambertWm1` (lower) |
+
+`sinCospi()` returns a two-entry FloatVector with sine first. The result
+of `x.frexp()` has a Float `fraction` and a signed integer `exponent`.
+`fraction.ldexp(exponent)` restores x. Use `x.fmod(y)` for the remainder
+with truncated quotient and `x.remainder(y)` for the nearest integer
+quotient. `x.remquo(y)` returns the latter in `remainder` and the signed
+low 31 bits of the quotient in `quotientBits`. These result objects and
+extracted Float handles have independent lifetimes.
 
 `rootn(n)` takes a positive integer index. Negative values require an odd
 index. `recipSqrt()` computes the reciprocal square root with one rounding.
@@ -144,7 +154,10 @@ Use `new FloatVector()` for a sum or dot product with one final rounding.
 `push(x)` copies the stored Float so you can free the original immediately.
 Use `get(i)` to copy entry i and `length` to count entries. `sum(bits, mode?)` and
 `dot(other, bits, mode?)` return new Floats and keep both vectors intact.
-Dot products require equal lengths. Free the vector after use.
+Dot products require equal lengths. `weightedSum(weights, bits, mode?)`
+uses the same rule. For Euclidean length call `norm(bits, mode?)`.
+`logsumexp(bits, mode?)` takes a nonempty vector and returns the logarithm
+of the sum of the exponentials. Free the vector after use.
 
 ```js
 const { Float, FloatVector } = require('.');

@@ -109,3 +109,33 @@ fn worker_partitions_keep_rounding_and_errors() {
         });
     }
 }
+
+#[cfg(feature = "parallel")]
+#[test]
+fn fitted_parameters_match_across_worker_counts() {
+    let data: Vec<_> = (0..16384).map(|i| f(i % 79 + 1, 96)).collect();
+    let xs = &data[..193];
+    puremp::parallel::with_threads(3, || {
+        assert_eq!(
+            Normal::fit_mle_parallel(&data, 64),
+            Normal::fit_mle(&data, 64)
+        );
+        assert_eq!(
+            Exponential::fit_mle_parallel(&data, 64),
+            Exponential::fit_mle(&data, 64)
+        );
+        assert_eq!(Gamma::fit_mle_parallel(xs, 48), Gamma::fit_mle(xs, 48));
+        assert_eq!(
+            LogNormal::fit_mle_parallel(xs, 48),
+            LogNormal::fit_mle(xs, 48)
+        );
+        assert_eq!(
+            Normal::fit_mle_parallel(&[f(2, 96)], 64),
+            Err(Error::Domain)
+        );
+        assert_eq!(
+            LogNormal::fit_mle_parallel(&[f(0, 96)], 64),
+            Err(Error::Domain)
+        );
+    });
+}

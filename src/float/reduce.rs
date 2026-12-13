@@ -241,6 +241,23 @@ struct Product {
 
 impl Product {
     #[inline]
+    fn accumulate_finite(
+        &mut self,
+        acc: &mut Accumulator,
+        x: &Float,
+        y: Option<&Float>,
+        neg: bool,
+    ) {
+        match (&x.repr, y.map(|v| &v.repr)) {
+            (Repr::Normal { sig, exp, .. }, None) => acc.add(neg, sig.as_limbs(), i128::from(*exp)),
+            (Repr::Normal { sig, exp, .. }, Some(Repr::Normal { sig: b, exp: e, .. })) => {
+                self.add_to(acc, neg, sig, b, i128::from(*exp) + i128::from(*e));
+            }
+            _ => acc.zero(neg),
+        }
+    }
+
+    #[inline]
     fn add_to(&mut self, acc: &mut Accumulator, negative: bool, a: &Nat, b: &Nat, exp: i128) {
         let mul = |a: u64, b: u64| u128::from(a) * u128::from(b);
         match (a.as_limbs(), b.as_limbs()) {
@@ -271,6 +288,32 @@ impl Product {
 }
 
 impl Float {
+    // All columns have already been checked by stats::working. Traverse
+    // them together so a sample's significand is still hot for its square
+    // and cross product. One multiplication buffer serves all terms.
+    #[cfg(feature = "stats")]
+    pub(crate) fn moment_sums<const N: usize>(
+        terms: [(&[Self], Option<&[Self]>); N],
+        range: core::ops::Range<usize>,
+        p: u64,
+    ) -> Result<[Self; N]> {
+        let mut bins: [Accumulator; N] = core::array::from_fn(|_| Accumulator::default());
+        let mut product = Product::default();
+        for i in range {
+            for (acc, &(xs, ys)) in bins.iter_mut().zip(&terms) {
+                let x = &xs[i];
+                let y = ys.map(|s| &s[i]);
+                let neg = x.is_sign_negative() ^ y.is_some_and(Self::is_sign_negative);
+                product.accumulate_finite(acc, x, y, neg);
+            }
+        }
+        let mut out = core::array::from_fn(|_| Self::zero(p));
+        for (v, acc) in out.iter_mut().zip(bins) {
+            *v = acc.finish(p, RoundingMode::Nearest, false)?.0;
+        }
+        Ok(out)
+    }
+
     pub(crate) fn reduce<T: core::borrow::Borrow<Self>>(
         xs: &[T],
         ys: Option<&[T]>,
@@ -312,15 +355,7 @@ impl Float {
                 infinity = Some(neg);
                 continue;
             }
-            match (&x.repr, y.map(|v| &v.repr)) {
-                (Repr::Normal { sig, exp, .. }, None) => {
-                    acc.add(neg, sig.as_limbs(), i128::from(*exp))
-                }
-                (Repr::Normal { sig, exp, .. }, Some(Repr::Normal { sig: b, exp: e, .. })) => {
-                    product.add_to(&mut acc, neg, sig, b, i128::from(*exp) + i128::from(*e))
-                }
-                _ => acc.zero(neg),
-            }
+            product.accumulate_finite(&mut acc, x, y, neg);
         }
         Ok((acc, infinity))
     }

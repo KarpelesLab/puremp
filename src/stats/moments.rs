@@ -2,7 +2,6 @@
 //! products from rounded raw sums would lose the low bits of shifted samples.
 //! Very wide samples use the compensated two-pass calculation instead.
 use super::*;
-use core::ops::Range;
 
 // Measured in units of the smallest input exponent, each value is an
 // integer of at most span bits. Add enough bits for the sample count.
@@ -29,13 +28,7 @@ type Term<'a> = (&'a [Float], Option<&'a [Float]>);
 // sum, including the final merge, fits exactly at the supplied width.
 fn totals<const PAR: bool, const N: usize>(terms: [Term<'_>; N], p: u64) -> Result<[Float; N]> {
     let n = terms[0].0.len();
-    let run = |r: Range<usize>| -> Result<[Float; N]> {
-        let mut values = core::array::from_fn(|_| Float::zero(p));
-        for (dst, (xs, ys)) in values.iter_mut().zip(terms) {
-            *dst = Float::reduce(&xs[r.clone()], ys.map(|y| &y[r.clone()]), p, Nearest, true)?.0;
-        }
-        Ok(values)
-    };
+    let run = |r| Float::moment_sums(terms, r, p);
     #[cfg(feature = "parallel")]
     if PAR {
         let grain = 8192usize.div_ceil(N);
@@ -76,6 +69,21 @@ pub(super) fn average_at<const PAR: bool>(xs: &[Float], w: u64, bits: u64) -> Re
         return Ok(Float::zero(bits));
     }
     sum.checked_div(&num(xs.len(), p), bits, Nearest)
+}
+
+// Mean and population standard deviation for normal fits. Keep the
+// centered numerator exact even when subtracting a large location.
+pub(super) fn normal_fit<const PAR: bool>(xs: &[Float], w: u64) -> Result<Option<(Float, Float)>> {
+    let Some(span) = width(xs) else {
+        return Ok(None);
+    };
+    let p = 2 * span + 1;
+    let [x, xx] = totals::<PAR, _>([(xs, None), (xs, Some(xs))], p)?;
+    let n = num(xs.len(), p);
+    let mean = x.checked_div(&n, w, Nearest)?;
+    let numerator = delta(&n, &xx, &x, &x, p)?;
+    let variance = numerator.checked_div(&n.checked_mul(&n, p, Nearest)?, w, Nearest)?;
+    Ok(Some((mean, variance.checked_sqrt(w, Nearest)?)))
 }
 
 pub(super) fn variance_at<const PAR: bool>(

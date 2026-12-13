@@ -46,8 +46,15 @@ fn average(xs: &[Float], w: u64) -> Result<Float> {
 }
 
 fn normal_params(xs: &[Float], w: u64) -> Result<(Float, Float)> {
+    fit_normal::<false>(xs, w)
+}
+
+fn fit_normal<const PAR: bool>(xs: &[Float], w: u64) -> Result<(Float, Float)> {
     if xs.iter().all(|x| x == &xs[0]) {
         return Err(Error::Domain);
+    }
+    if let Some(params) = moments::normal_fit::<PAR>(xs, w)? {
+        return Ok(params);
     }
     let mu = average(xs, w)?;
     let d: Vec<_> = xs.iter().map(|x| x.sub(&mu, w, Nearest)).collect();
@@ -57,14 +64,23 @@ fn normal_params(xs: &[Float], w: u64) -> Result<(Float, Float)> {
 }
 
 fn positive_logs(xs: &[Float], w: u64) -> Result<Vec<Float>> {
-    xs.iter()
-        .map(|x| {
-            if x.is_sign_negative() || x.is_zero() {
-                return Err(Error::Domain);
-            }
-            x.checked_ln(w, Nearest)
-        })
-        .collect()
+    logs::<false>(xs, w)
+}
+
+fn logs<const PAR: bool>(xs: &[Float], w: u64) -> Result<Vec<Float>> {
+    let log = |x: &Float| {
+        if x.is_sign_negative() || x.is_zero() {
+            return Err(Error::Domain);
+        }
+        x.checked_ln(w, Nearest)
+    };
+    #[cfg(feature = "parallel")]
+    if PAR {
+        return crate::parallel::map_indices(xs.len(), 64, |i| log(&xs[i]))
+            .into_iter()
+            .collect();
+    }
+    xs.iter().map(log).collect()
 }
 
 fn exposure(xs: &[Float]) -> Result<()> {
@@ -78,25 +94,60 @@ impl Normal {
     /// Maximum likelihood normal fit. Uses the population divisor n.
     /// A constant sample has no finite optimum with positive variance.
     pub fn fit_mle(xs: &[Float], p: u64) -> Result<Self> {
+        Self::fit_impl::<false>(xs, p)
+    }
+
+    /// Parallel [`Self::fit_mle`] with the same rounding and validation.
+    #[cfg(feature = "parallel")]
+    pub fn fit_mle_parallel(xs: &[Float], p: u64) -> Result<Self> {
+        Self::fit_impl::<true>(xs, p)
+    }
+
+    fn fit_impl<const PAR: bool>(xs: &[Float], p: u64) -> Result<Self> {
         let w = check_samples(xs, p)?;
-        let (mu, sd) = normal_params(xs, w)?;
+        let (mu, sd) = fit_normal::<PAR>(xs, w)?;
         Self::new(mu.checked_round(p, Nearest)?, sd.checked_round(p, Nearest)?)
     }
 }
 impl LogNormal {
     /// Maximum likelihood fit to strictly positive, nonconstant observations.
     pub fn fit_mle(xs: &[Float], p: u64) -> Result<Self> {
+        Self::fit_impl::<false>(xs, p)
+    }
+
+    /// Parallel [`Self::fit_mle`] with the same rounding and validation.
+    #[cfg(feature = "parallel")]
+    pub fn fit_mle_parallel(xs: &[Float], p: u64) -> Result<Self> {
+        Self::fit_impl::<true>(xs, p)
+    }
+
+    fn fit_impl<const PAR: bool>(xs: &[Float], p: u64) -> Result<Self> {
         let w = check_samples(xs, p)?;
-        let logs = positive_logs(xs, w)?;
-        let (mu, sd) = normal_params(&logs, w)?;
+        let logs = logs::<PAR>(xs, w)?;
+        let (mu, sd) = fit_normal::<PAR>(&logs, w)?;
         Self::new(mu.checked_round(p, Nearest)?, sd.checked_round(p, Nearest)?)
     }
 }
 impl Exponential {
     /// Fits the rate n/Σxᵢ for nonnegative observations with positive sum.
     pub fn fit_mle(xs: &[Float], p: u64) -> Result<Self> {
+        Self::fit_impl::<false>(xs, p)
+    }
+
+    /// Parallel [`Self::fit_mle`] with the same rounding and validation.
+    #[cfg(feature = "parallel")]
+    pub fn fit_mle_parallel(xs: &[Float], p: u64) -> Result<Self> {
+        Self::fit_impl::<true>(xs, p)
+    }
+
+    fn fit_impl<const PAR: bool>(xs: &[Float], p: u64) -> Result<Self> {
         let w = check_samples(xs, p)?;
         exposure(xs)?;
+        #[cfg(feature = "parallel")]
+        if PAR {
+            let total = Float::checked_sum_parallel(xs, w, Nearest)?;
+            return Self::new(num(xs.len(), w).checked_div(&total, p, Nearest)?);
+        }
         Self::new(num(xs.len(), w).checked_div(&Float::checked_sum(xs, w, Nearest)?, p, Nearest)?)
     }
 }
@@ -178,6 +229,16 @@ impl Gamma {
     /// extra bits for close samples. Unresolved cancellation returns
     /// [`Error::ResourceLimit`].
     pub fn fit_mle(xs: &[Float], p: u64) -> Result<Self> {
+        Self::fit_impl::<false>(xs, p)
+    }
+
+    /// Parallel [`Self::fit_mle`] with the same rounding and validation.
+    #[cfg(feature = "parallel")]
+    pub fn fit_mle_parallel(xs: &[Float], p: u64) -> Result<Self> {
+        Self::fit_impl::<true>(xs, p)
+    }
+
+    fn fit_impl<const PAR: bool>(xs: &[Float], p: u64) -> Result<Self> {
         let base = check_samples(xs, p)?;
         if xs.iter().all(|x| x == &xs[0]) {
             return Err(Error::Domain);
@@ -186,7 +247,7 @@ impl Gamma {
         if w > 1 << 24 {
             return Err(Error::ResourceLimit);
         }
-        let logs = positive_logs(xs, w)?;
+        let logs = logs::<PAR>(xs, w)?;
         let mu = average(xs, w)?;
         let gap = mu
             .checked_ln(w, Nearest)?

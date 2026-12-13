@@ -42,7 +42,7 @@ let sum = Rational::new(Int::from_i64(1), Int::from_i64(2))   // 1/2
 assert_eq!(sum.to_string(), "5/6");
 ```
 
-The [numerical cookbook](docs/cookbook.md) walks through six examples,
+The [numerical cookbook](docs/cookbook.md) walks through eight examples,
 including inverse tail probabilities, constrained optimization and root
 isolation. Run them with `cargo run --example numerical_cookbook`.
 

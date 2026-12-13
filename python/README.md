@@ -129,6 +129,31 @@ True
 
 ```
 
+`Float.weighted_sum(values, weights)` uses the same one-rounding rule
+as `dot`. `Float.norm(values)` rounds the Euclidean length once.
+`Float.logsumexp(values)` takes a nonempty iterable. Use `x.logaddexp(y)`
+for two terms, `x.log1mexp()` for ln(1 − exp(x)) at x < 0 and `erfcx()`
+for the scaled complementary error function.
+
+`x.frexp()` gives a fraction and integer exponent for exact binary scaling.
+`fmod` uses the truncated quotient, while `remainder` uses the nearest
+integer quotient with ties to even. `remquo` also returns the signed low
+31 bits of that quotient. The methods `sin_cospi`, `tanpi`, `asinpi`,
+`acospi`, `atanpi` and `atan2pi` use half turns.
+
+```pycon
+>>> f, e = Float(-12, 120).frexp()
+>>> f.ldexp(e) == -12
+True
+>>> Float(7).remquo(2) == (-1, 4)
+True
+>>> Float.norm([3, 4, 12], 80) == 13
+True
+>>> Float(0.5).sin_cospi() == (1, 0)
+True
+
+```
+
 `ln`, `exp`, `sin`, `cos` and `tan` raise `ArithmeticError` on exponent overflow
 or when rounding cannot be certified within the requested precision plus
 65,536 working bits, capped at 2³⁰ − 1 bits. Special results such as
@@ -338,6 +363,14 @@ parameter m = k². Call `m.elliptic_k()`, `m.elliptic_e()`,
 `m.elliptic_pi(n)`, `m.elliptic_f(phi)`, `m.incomplete_elliptic_e(phi)`
 or `m.incomplete_elliptic_pi(n, phi)` with amplitudes in radians. Use
 `m.jacobi_sn(u)`, `m.jacobi_cn(u)` and `m.jacobi_dn(u)` for 0 ≤ m ≤ 1.
+
+For Dawson’s integral use `x.dawson()`. The real hypergeometric methods
+are `x.hypergeometric_0f1(b)`, `x.hypergeometric_1f1(a, b)` and
+`x.hypergeometric_2f1(a, b, c)`. The last requires |x| < 1 except for
+terminating series. Lower parameters cannot be nonpositive integers.
+Orthogonal polynomial methods take a nonnegative degree n. They include
+`legendre(n)`, `laguerre(n)`, `hermite(n)` (physicists’ normalization),
+`chebyshev_t(n)` and `chebyshev_u(n)`.
 
 ## Floating matrices and NumPy
 

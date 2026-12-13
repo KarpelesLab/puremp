@@ -91,6 +91,19 @@ def fixed():
     yield "e1", 4096, (), lambda: mp.e1(4096)
     yield "lambert_w", -0.3678794411714423, (), lambda: mp.lambertw(-0.3678794411714423)
 
+    yield "erfcx", 64, (), lambda: mp.exp(4096) * mp.erfc(64)
+    yield "logaddexp", 1000, (999,), lambda: 1000 + mp.log1p(mp.exp(-1))
+    yield "log1mexp", -2.0**-100, (), lambda: mp.log(-mp.expm1(-mp.mpf(2)**-100))
+    yield "dawson", 5, (), lambda: mp.sqrt(mp.pi) * mp.erfi(5) * mp.exp(-25) / 2
+    yield "hypergeometric_0f1", 0.25, (1.5,), lambda: mp.hyp0f1(1.5, 0.25)
+    yield "hypergeometric_1f1", -2, (0.25, 0.75), lambda: mp.hyp1f1(0.25, 0.75, -2)
+    yield "hypergeometric_2f1", 0.5, (0.25, 0.5, 1.5), lambda: mp.hyp2f1(0.25, 0.5, 1.5, 0.5)
+    yield "legendre", 0.25, (7,), lambda: mp.legendre(7, 0.25)
+    yield "hermite", 0.25, (7,), lambda: mp.hermite(7, 0.25)
+    yield "laguerre", 0.25, (7,), lambda: mp.laguerre(7, 0, 0.25)
+    yield "chebyshev_t", 0.25, (7,), lambda: mp.chebyt(7, 0.25)
+    yield "chebyshev_u", 0.25, (7,), lambda: mp.chebyu(7, 0.25)
+
     # Direct and inverse distribution checks, including tails smaller than
     # one ulp at one. Choose parameters with independent elementary identities.
     yield "Normal.sf", stats.Normal(), (8,), lambda: mp.erfc(8 / mp.sqrt(2)) / 2

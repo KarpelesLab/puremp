@@ -185,10 +185,49 @@ PurempFloat *puremp_float_checked_div(const PurempFloat *a, const PurempFloat *b
 PurempFloat *puremp_float_agm(const PurempFloat *a, const PurempFloat *b, uint64_t precision, int rounding);
 PurempFloat *puremp_float_rootn(const PurempFloat *a, uint32_t n, uint64_t precision, int rounding);
 
+/* Checked scalar functions. Angles ending in pi are in half turns.
+ * x is the evaluation point for hypergeometric functions and polynomials.
+ * Hermite uses the physicists' normalization. */
+PurempFloat *puremp_float_log1mexp(const PurempFloat *x, uint64_t precision, int rounding);
+PurempFloat *puremp_float_erfcx(const PurempFloat *x, uint64_t precision, int rounding);
+PurempFloat *puremp_float_atanpi(const PurempFloat *x, uint64_t precision, int rounding);
+PurempFloat *puremp_float_acospi(const PurempFloat *x, uint64_t precision, int rounding);
+PurempFloat *puremp_float_asinpi(const PurempFloat *x, uint64_t precision, int rounding);
+PurempFloat *puremp_float_tanpi(const PurempFloat *x, uint64_t precision, int rounding);
+PurempFloat *puremp_float_dawson(const PurempFloat *x, uint64_t precision, int rounding);
+PurempFloat *puremp_float_logaddexp(const PurempFloat *x, const PurempFloat *other, uint64_t precision, int rounding);
+PurempFloat *puremp_float_remainder(const PurempFloat *x, const PurempFloat *other, uint64_t precision, int rounding);
+PurempFloat *puremp_float_fmod(const PurempFloat *x, const PurempFloat *other, uint64_t precision, int rounding);
+PurempFloat *puremp_float_atan2pi(const PurempFloat *y, const PurempFloat *x, uint64_t precision, int rounding);
+PurempFloat *puremp_float_hypergeometric_0f1(const PurempFloat *x, const PurempFloat *b, uint64_t precision, int rounding);
+PurempFloat *puremp_float_hypergeometric_1f1(const PurempFloat *x, const PurempFloat *a, const PurempFloat *b, uint64_t precision, int rounding);
+PurempFloat *puremp_float_hypergeometric_2f1(const PurempFloat *x, const PurempFloat *a, const PurempFloat *b, const PurempFloat *c, uint64_t precision, int rounding);
+PurempFloat *puremp_float_legendre(const PurempFloat *x, uint32_t n, uint64_t precision, int rounding);
+PurempFloat *puremp_float_laguerre(const PurempFloat *x, uint32_t n, uint64_t precision, int rounding);
+PurempFloat *puremp_float_hermite(const PurempFloat *x, uint32_t n, uint64_t precision, int rounding);
+PurempFloat *puremp_float_chebyshev_t(const PurempFloat *x, uint32_t n, uint64_t precision, int rounding);
+PurempFloat *puremp_float_chebyshev_u(const PurempFloat *x, uint32_t n, uint64_t precision, int rounding);
+
+/* On success the return value and any handle written to an output pointer
+ * are independently owned. Supply non-NULL writable output locations.
+ * Failure returns NULL and leaves the output location unchanged.
+ * frexp returns the fraction and writes an owned integer exponent. */
+PurempFloat *puremp_float_frexp(const PurempFloat *a, PurempInt **exponent);
+PurempFloat *puremp_float_ldexp(const PurempFloat *a, const PurempInt *shift);
+/* Return sine, writing cosine to *cosine. */
+PurempFloat *puremp_float_sin_cospi(const PurempFloat *a, uint64_t precision, int rounding, PurempFloat **cosine);
+/* Return IEEE remainder and write the signed low 31 bits of the quotient. */
+PurempFloat *puremp_float_remquo(const PurempFloat *a, const PurempFloat *b, uint64_t precision, int rounding, int32_t *quotient);
+
 /* Round the exact sum or dot product once. Each borrowed array has len
  * live finite handles. For len == 0, NULL arrays are allowed and yield +0. */
 PurempFloat *puremp_float_sum(const PurempFloat *const *xs, size_t len, uint64_t precision, int rounding);
 PurempFloat *puremp_float_dot(const PurempFloat *const *xs, const PurempFloat *const *ys, size_t len, uint64_t precision, int rounding);
+
+PurempFloat *puremp_float_weighted_sum(const PurempFloat *const *xs, const PurempFloat *const *weights, size_t len, uint64_t precision, int rounding);
+PurempFloat *puremp_float_norm(const PurempFloat *const *xs, size_t len, uint64_t precision, int rounding);
+/* Stable log(sum(exp(xs))). Requires a nonempty array of finite values. */
+PurempFloat *puremp_float_logsumexp(const PurempFloat *const *xs, size_t len, uint64_t precision, int rounding);
 
 PurempFloat *puremp_float_exp2(const PurempFloat *a, uint64_t precision, int rounding);
 PurempFloat *puremp_float_expm1(const PurempFloat *a, uint64_t precision, int rounding);

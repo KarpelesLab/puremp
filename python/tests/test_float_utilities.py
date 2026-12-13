@@ -1,0 +1,67 @@
+"""Binary scaling, stable arithmetic, half turns and special functions."""
+import math
+import unittest
+
+from puremp import Float, RoundingMode
+
+
+class FloatUtilitiesTests(unittest.TestCase):
+    def test_binary_scaling(self):
+        v = Float(-12, 128)
+        x, n = v.frexp()
+        self.assertEqual((x, n), (-0.75, 4))
+        self.assertEqual(x.ldexp(n), v)
+        y = x.ldexp(2**63 + 24)
+        self.assertEqual(y.frexp(), (x, 2**63 + 24))
+        with self.assertRaises(ValueError):
+            v.ldexp(2**128)
+        with self.assertRaises(TypeError):
+            v.ldexp(0.5)
+
+    def test_remainders(self):
+        x = Float(7)
+        self.assertEqual(x.fmod(2), 1)
+        self.assertEqual(x.remainder(2), -1)
+        self.assertEqual(x.remquo(-2), (-1, -4))
+        self.assertEqual(x.remquo(Float(2, 100))[0].precision, 100)
+        with self.assertRaises(ValueError):
+            x.remquo(0)
+
+    def test_reductions(self):
+        self.assertEqual(Float.norm([3, 4, 12], 53), 13)
+        self.assertEqual(Float.norm([], 80), 0)
+        self.assertEqual(Float.weighted_sum([2, 3], [4, 5], 80), 23)
+        self.assertEqual(Float.logsumexp([1000, 1000], 96), Float(1000).logaddexp(1000, 96))
+        self.assertAlmostEqual(float(Float(-0.25).log1mexp()), math.log1p(-math.exp(-0.25)))
+        self.assertEqual(Float(0).erfcx(), 1)
+        with self.assertRaises(ValueError):
+            Float.logsumexp([])
+
+    def test_pi(self):
+        x = Float(0.25, 90)
+        self.assertEqual(x.sin_cospi(), (x.sinpi(), x.cospi()))
+        self.assertEqual(Float(0.5).sin_cospi(), (1, 0))
+        self.assertEqual(x.tanpi(), 1)
+        self.assertEqual(Float(1).atanpi(), 0.25)
+        self.assertEqual(Float(1).atan2pi(-1), 0.75)
+        self.assertEqual(Float(0).acospi(), 0.5)
+        self.assertEqual(Float(-1).asinpi(), -0.5)
+        with self.assertRaises(ValueError):
+            Float(float("nan")).sin_cospi()
+
+    def test_special(self):
+        x = Float(0.5)
+        self.assertEqual(x.legendre(2), -0.125)
+        self.assertEqual(x.hermite(2), -1)
+        self.assertEqual(x.laguerre(1), 0.5)
+        self.assertEqual(x.chebyshev_t(3), -1)
+        self.assertEqual(x.chebyshev_u(2), 0)
+        self.assertEqual(Float(0).dawson(), 0)
+        self.assertEqual(Float(0).hypergeometric_0f1(3), 1)
+        self.assertEqual(x.hypergeometric_1f1(1, 1), x.exp())
+        self.assertEqual(x.hypergeometric_2f1(1, 1, 1), 2)
+        self.assertEqual(x.legendre(2, 2, RoundingMode.TOWARD_ZERO), -0.125)
+        with self.assertRaises(OverflowError):
+            x.legendre(-1)
+        with self.assertRaises(ValueError):
+            x.hypergeometric_0f1(-1)

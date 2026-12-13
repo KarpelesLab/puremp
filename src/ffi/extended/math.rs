@@ -54,11 +54,136 @@ rounded!(puremp_float_checked_div, checked_div, b);
 rounded!(puremp_float_agm, checked_agm, b);
 ordered!(puremp_float_rootn, checked_rootn, u32);
 
+rounded!(puremp_float_log1mexp, checked_log1mexp);
+rounded!(puremp_float_erfcx, checked_erfcx);
+rounded!(puremp_float_atanpi, checked_atanpi);
+rounded!(puremp_float_acospi, checked_acospi);
+rounded!(puremp_float_asinpi, checked_asinpi);
+rounded!(puremp_float_tanpi, checked_tanpi);
+rounded!(puremp_float_dawson, checked_dawson);
+rounded!(puremp_float_logaddexp, checked_logaddexp, arg0);
+rounded!(puremp_float_remainder, checked_remainder, arg0);
+rounded!(puremp_float_fmod, checked_fmod, arg0);
+rounded!(puremp_float_atan2pi, checked_atan2pi, arg0);
+rounded!(
+    puremp_float_hypergeometric_0f1,
+    checked_hypergeometric_0f1,
+    arg0
+);
+rounded!(
+    puremp_float_hypergeometric_1f1,
+    checked_hypergeometric_1f1,
+    arg0,
+    arg1
+);
+rounded!(
+    puremp_float_hypergeometric_2f1,
+    checked_hypergeometric_2f1,
+    arg0,
+    arg1,
+    arg2
+);
+ordered!(puremp_float_legendre, checked_legendre, u32);
+ordered!(puremp_float_laguerre, checked_laguerre, u32);
+ordered!(puremp_float_hermite, checked_hermite, u32);
+ordered!(puremp_float_chebyshev_t, checked_chebyshev_t, u32);
+ordered!(puremp_float_chebyshev_u, checked_chebyshev_u, u32);
+
+operation! {
+    /// Multiply a finite number by two raised to a signed integer power.
+    fn puremp_float_ldexp(a:PurempFloat,shift:PurempInt) -> PurempFloat {
+        a.checked_ldexp(shift.to_i128()?).ok()
+    }
+}
+
+/// Return a normalized fraction and write the owned exponent on success.
+///
+/// # Safety
+/// A non-null input must be a live float. The output must be null or a
+/// writable location for a new handle, disjoint from the input.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn puremp_float_frexp(
+    a: *const PurempFloat,
+    exponent: *mut *mut PurempInt,
+) -> *mut PurempFloat {
+    catch_pointer(|| {
+        if exponent.is_null() {
+            return None;
+        }
+        let (fraction, e) = unsafe { a.as_ref() }?.0.frexp();
+        let n = Int::from_i128(e);
+        let result = flt_handle(fraction);
+        unsafe { exponent.write(to_handle(n)) };
+        Some(result)
+    })
+}
+
+/// Return the sine of πa and write the owned cosine on success.
+///
+/// # Safety
+/// A non-null input must be a live float. The output must be null or a
+/// writable location for a new handle, disjoint from the input.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn puremp_float_sin_cospi(
+    a: *const PurempFloat,
+    p: u64,
+    rounding: c_int,
+    cosine: *mut *mut PurempFloat,
+) -> *mut PurempFloat {
+    catch_pointer(|| {
+        if cosine.is_null() || p == 0 || p >= 1 << 30 || !(0..=4).contains(&rounding) {
+            return None;
+        }
+        let (s, c) = unsafe { a.as_ref() }?
+            .0
+            .checked_sin_cospi(p, rounding_from_c(rounding))
+            .ok()?;
+        let result = flt_handle(s);
+        unsafe { cosine.write(flt_handle(c)) };
+        Some(result)
+    })
+}
+
+/// Return the remainder and write the signed low 31 quotient bits on success.
+///
+/// # Safety
+/// Non-null inputs must be live floats. The output must be null or a
+/// writable i32 location disjoint from both inputs.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn puremp_float_remquo(
+    a: *const PurempFloat,
+    b: *const PurempFloat,
+    p: u64,
+    rounding: c_int,
+    quotient: *mut i32,
+) -> *mut PurempFloat {
+    catch_pointer(|| {
+        if quotient.is_null() || p == 0 || p >= 1 << 30 || !(0..=4).contains(&rounding) {
+            return None;
+        }
+        let b = &unsafe { b.as_ref() }?.0;
+        let (r, q) = unsafe { a.as_ref() }?
+            .0
+            .checked_remquo(b, p, rounding_from_c(rounding))
+            .ok()?;
+        let result = flt_handle(r);
+        unsafe { quotient.write(q) };
+        Some(result)
+    })
+}
+
+enum Reduction {
+    Sum,
+    Dot(*const *const PurempFloat),
+    Norm,
+    LogSumExp,
+}
+
 // Safety: each non-null array holds len readable pointers, each null or a
 // live handle for the duration of the call. References stay in this scope.
 unsafe fn reduce_handles(
     xs: *const *const PurempFloat,
-    ys: Option<*const *const PurempFloat>,
+    op: Reduction,
     len: usize,
     p: u64,
     rounding: c_int,
@@ -86,12 +211,25 @@ unsafe fn reduce_handles(
             Some(refs)
         };
         let x = borrow(xs)?;
-        let y = match ys {
-            Some(ptr) => Some(borrow(ptr)?),
-            None => None,
+        let mode = rounding_from_c(rounding);
+        let value = match op {
+            Reduction::Sum => Float::reduce(&x, None, p, mode, true).ok()?.0,
+            Reduction::Dot(ptr) => {
+                Float::reduce(&x, Some(&borrow(ptr)?), p, mode, true)
+                    .ok()?
+                    .0
+            }
+            Reduction::Norm | Reduction::LogSumExp => {
+                let mut values = alloc::vec::Vec::new();
+                values.try_reserve_exact(x.len()).ok()?;
+                values.extend(x.into_iter().cloned());
+                if matches!(op, Reduction::Norm) {
+                    Float::checked_norm(&values, p, mode).ok()?
+                } else {
+                    Float::checked_logsumexp(&values, p, mode).ok()?
+                }
+            }
         };
-        let (value, _) =
-            Float::reduce(&x, y.as_deref(), p, rounding_from_c(rounding), true).ok()?;
         Some(flt_handle(value))
     })
 }
@@ -108,7 +246,7 @@ pub unsafe extern "C" fn puremp_float_sum(
     rounding: c_int,
 ) -> *mut PurempFloat {
     // SAFETY: The array contract is inherited from this entry point.
-    unsafe { reduce_handles(xs, None, len, precision, rounding) }
+    unsafe { reduce_handles(xs, Reduction::Sum, len, precision, rounding) }
 }
 
 /// Dot product of finite values with one rounding. Empty arrays yield +0.
@@ -124,7 +262,50 @@ pub unsafe extern "C" fn puremp_float_dot(
     rounding: c_int,
 ) -> *mut PurempFloat {
     // SAFETY: The array contracts are inherited from this entry point.
-    unsafe { reduce_handles(xs, Some(ys), len, precision, rounding) }
+    unsafe { reduce_handles(xs, Reduction::Dot(ys), len, precision, rounding) }
+}
+
+/// Weighted sum with the same contract as [`puremp_float_dot`].
+///
+/// # Safety
+/// Each non-null array must contain `len` pointers, each null or a live float.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn puremp_float_weighted_sum(
+    xs: *const *const PurempFloat,
+    weights: *const *const PurempFloat,
+    len: usize,
+    p: u64,
+    rounding: c_int,
+) -> *mut PurempFloat {
+    unsafe { reduce_handles(xs, Reduction::Dot(weights), len, p, rounding) }
+}
+
+/// Euclidean norm with one rounding. An empty array yields +0.
+///
+/// # Safety
+/// A non-null array must contain `len` pointers, each null or a live float.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn puremp_float_norm(
+    xs: *const *const PurempFloat,
+    len: usize,
+    p: u64,
+    rounding: c_int,
+) -> *mut PurempFloat {
+    unsafe { reduce_handles(xs, Reduction::Norm, len, p, rounding) }
+}
+
+/// Natural log of a sum of exponentials for a nonempty array.
+///
+/// # Safety
+/// A non-null array must contain `len` pointers, each null or a live float.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn puremp_float_logsumexp(
+    xs: *const *const PurempFloat,
+    len: usize,
+    p: u64,
+    rounding: c_int,
+) -> *mut PurempFloat {
+    unsafe { reduce_handles(xs, Reduction::LogSumExp, len, p, rounding) }
 }
 
 rounded!(puremp_float_exp2, checked_exp2);

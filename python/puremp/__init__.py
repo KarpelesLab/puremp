@@ -133,6 +133,10 @@ else:
 
 # Optional symbols keep earlier wheels usable for existing operations.
 for _names, _arity, _rounded in (
+    ("log1mexp erfcx atanpi acospi asinpi tanpi dawson", 1, True),
+    ("logaddexp remainder fmod atan2pi hypergeometric_0f1", 2, True),
+    ("hypergeometric_1f1", 3, True),
+    ("hypergeometric_2f1", 4, True),
     ("checked_round checked_sqrt checked_ln checked_exp checked_sin checked_cos checked_tan cbrt recip_sqrt log10 exp10", 1, True),
     ("checked_add checked_sub checked_mul checked_div agm", 2, True),
     ("exp2 expm1 log2 log1p sinpi cospi asin acos atan sinh cosh tanh asinh acosh atanh erf erfc gamma ln_gamma zeta", 1, True),
@@ -167,9 +171,16 @@ _d.bind("pow", _D, _D, _U32)
 
 
 _Size = _ct.c_size_t
-if hasattr(_lib, "puremp_float_rootn"):
-    _f.bind("rootn", _F, _F, _U32, _U64, _CInt)
-for _name, _arity in (("sum", 1), ("dot", 2)):
+_U32_ORDERS = ("rootn", "legendre", "laguerre", "hermite", "chebyshev_t", "chebyshev_u")
+for _name in _U32_ORDERS:
+    if hasattr(_lib, "puremp_float_" + _name):
+        _f.bind(_name, _F, _F, _U32, _U64, _CInt)
+if hasattr(_lib, "puremp_float_frexp"):
+    _f.bind("frexp", _F, _F, _ct.POINTER(_I))
+    _f.bind("ldexp", _F, _F, _I)
+    _f.bind("remquo", _F, _F, _F, _U64, _CInt, _ct.POINTER(_ct.c_int32))
+    _f.bind("sin_cospi", _F, _F, _U64, _CInt, _ct.POINTER(_F))
+for _name, _arity in (("sum", 1), ("dot", 2), ("norm", 1), ("logsumexp", 1), ("weighted_sum", 2)):
     if hasattr(_lib, "puremp_float_" + _name):
         _f.bind(_name, _F, *([_ct.POINTER(_F)] * _arity), _Size, _U64, _CInt)
 
@@ -810,6 +821,115 @@ class Float(_Number):
         """Dot product of equal length iterables with one final rounding."""
         return cls._reduce("dot", (xs, ys), precision, rounding)
 
+    def log1mexp(self, precision=None, rounding=RoundingMode.NEAREST):
+        return self._math("log1mexp", (), precision, rounding)
+
+    def erfcx(self, precision=None, rounding=RoundingMode.NEAREST):
+        return self._math("erfcx", (), precision, rounding)
+
+    def atanpi(self, precision=None, rounding=RoundingMode.NEAREST):
+        return self._math("atanpi", (), precision, rounding)
+
+    def acospi(self, precision=None, rounding=RoundingMode.NEAREST):
+        return self._math("acospi", (), precision, rounding)
+
+    def asinpi(self, precision=None, rounding=RoundingMode.NEAREST):
+        return self._math("asinpi", (), precision, rounding)
+
+    def tanpi(self, precision=None, rounding=RoundingMode.NEAREST):
+        return self._math("tanpi", (), precision, rounding)
+
+    def dawson(self, precision=None, rounding=RoundingMode.NEAREST):
+        return self._math("dawson", (), precision, rounding)
+
+    def logaddexp(self, other, precision=None, rounding=RoundingMode.NEAREST):
+        return self._math("logaddexp", (other,), precision, rounding)
+
+    def remainder(self, other, precision=None, rounding=RoundingMode.NEAREST):
+        return self._math("remainder", (other,), precision, rounding)
+
+    def fmod(self, other, precision=None, rounding=RoundingMode.NEAREST):
+        return self._math("fmod", (other,), precision, rounding)
+
+    def atan2pi(self, x, precision=None, rounding=RoundingMode.NEAREST):
+        return self._math("atan2pi", (x,), precision, rounding)
+
+    def hypergeometric_0f1(self, b, precision=None, rounding=RoundingMode.NEAREST):
+        return self._math("hypergeometric_0f1", (b,), precision, rounding)
+
+    def hypergeometric_1f1(self, a, b, precision=None, rounding=RoundingMode.NEAREST):
+        return self._math("hypergeometric_1f1", (a, b), precision, rounding)
+
+    def hypergeometric_2f1(self, a, b, c, precision=None, rounding=RoundingMode.NEAREST):
+        return self._math("hypergeometric_2f1", (a, b, c), precision, rounding)
+
+    def legendre(self, n, precision=None, rounding=RoundingMode.NEAREST):
+        return self._ordered("legendre", n, precision, rounding)
+
+    def laguerre(self, n, precision=None, rounding=RoundingMode.NEAREST):
+        return self._ordered("laguerre", n, precision, rounding)
+
+    def hermite(self, n, precision=None, rounding=RoundingMode.NEAREST):
+        return self._ordered("hermite", n, precision, rounding)
+
+    def chebyshev_t(self, n, precision=None, rounding=RoundingMode.NEAREST):
+        return self._ordered("chebyshev_t", n, precision, rounding)
+
+    def chebyshev_u(self, n, precision=None, rounding=RoundingMode.NEAREST):
+        return self._ordered("chebyshev_u", n, precision, rounding)
+
+
+    @classmethod
+    def weighted_sum(cls, values, weights, precision=None, rounding=RoundingMode.NEAREST):
+        """Sum of products with a single rounding."""
+        return cls._reduce("weighted_sum", (values, weights), precision, rounding)
+
+    @classmethod
+    def norm(cls, values, precision=None, rounding=RoundingMode.NEAREST):
+        """Euclidean norm with a single rounding."""
+        return cls._reduce("norm", (values,), precision, rounding)
+
+    @classmethod
+    def logsumexp(cls, values, precision=None, rounding=RoundingMode.NEAREST):
+        """Natural logarithm of a nonempty sum of exponentials."""
+        return cls._reduce("logsumexp", (values,), precision, rounding)
+
+    def frexp(self):
+        """Return a normalized fraction and a Python integer exponent."""
+        if not hasattr(_f, "frexp"):
+            raise NotImplementedError("Rebuild puremp for Float.frexp()")
+        e = _I()
+        fraction = self._own(_f.frexp(self, _ct.byref(e)), ValueError)
+        return fraction, int(Int._own(e))
+
+    def ldexp(self, shift):
+        """Scale exactly by a power of two, preserving precision."""
+        if not hasattr(_f, "ldexp"):
+            raise NotImplementedError("Rebuild puremp for Float.ldexp()")
+        return self._own(_f.ldexp(self, Int(_op.index(shift))), ValueError)
+
+    def sin_cospi(self, precision=None, rounding=RoundingMode.NEAREST):
+        """Sine and cosine of pi times the input."""
+        if not hasattr(_f, "sin_cospi"):
+            raise NotImplementedError("Rebuild puremp for Float.sin_cospi()")
+        c = _F()
+        bits = self.precision if precision is None else _precision(precision)
+        sine = _f.sin_cospi(self, bits, _mode(rounding, RoundingMode), _ct.byref(c))
+        return self._own(sine, ValueError), self._own(c)
+
+    def remquo(self, other, precision=None, rounding=RoundingMode.NEAREST):
+        """Nearest remainder and signed low 31 quotient bits."""
+        if not hasattr(_f, "remquo"):
+            raise NotImplementedError("Rebuild puremp for Float.remquo()")
+        bits = (max(self.precision, other.precision) if isinstance(other, Float)
+                else self.precision) if precision is None else _precision(precision)
+        divisor = self._coerce(other)
+        if divisor is NotImplemented:
+            raise TypeError("expected a Float, integer or native float")
+        q = _ct.c_int32()
+        r = _f.remquo(self, divisor, bits, _mode(rounding, RoundingMode), _ct.byref(q))
+        return self._own(r, ValueError), q.value
+
     def exp2(self, precision=None, rounding=RoundingMode.NEAREST):
         return self._math("exp2", (), precision, rounding)
 
@@ -977,7 +1097,7 @@ class Float(_Number):
         operation = getattr(_f, name, None)
         if operation is None:
             raise NotImplementedError(f"Rebuild the puremp library to enable Float.{name}()")
-        n = (_integer(order, 32) if name == "rootn" else
+        n = (_integer(order, 32) if name in _U32_ORDERS else
              _integer(order, 64, signed=name != "polygamma"))
         bits = self.precision if precision is None else _precision(precision)
         return self._own(operation(self, n, bits, _mode(rounding, RoundingMode)), ValueError)

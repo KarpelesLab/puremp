@@ -5,7 +5,9 @@
 //! * [`svd`] computes a thin singular value decomposition by one-sided Jacobi
 //!   rotations.
 //! * [`schur`] reduces a general square matrix to real Schur form.
-//! * [`matrix_exp`] and [`matrix_log`] compute real matrix functions.
+//! * [`matrix_exp`], [`matrix_log`], [`matrix_sqrt`], [`matrix_pow`] and
+//!   [`matrix_powi`] compute real matrix functions.
+//! * [`solve_sylvester`] solves `AX + XB = C` using real Schur forms.
 //! * [`symmetric_eigen`] computes the eigenvalues and eigenvectors of an
 //!   exactly symmetric real matrix by two-sided Jacobi rotations.
 //! * [`least_squares`], [`pseudoinverse`] and [`condition_number`] use
@@ -699,4 +701,6 @@ pub use schur::eigenvalues;
 pub use schur::{Schur, schur};
 
 mod functions;
-pub use functions::{matrix_exp, matrix_log};
+pub use functions::{
+    matrix_exp, matrix_log, matrix_pow, matrix_powi, matrix_sqrt, solve_sylvester,
+};

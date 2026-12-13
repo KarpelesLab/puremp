@@ -19,6 +19,9 @@
 //! * [`solve_sylvester`] solves `AX + XB = C` using real Schur forms.
 //! * [`symmetric_eigen`] computes the eigenvalues and eigenvectors of an
 //!   exactly symmetric real matrix by two-sided Jacobi rotations.
+//!   [`generalized_symmetric_eigen`] accepts a positive definite metric.
+//!   Enable `complex` for `hermitian_eigen`, `generalized_hermitian_eigen`,
+//!   `generalized_eigen` and `complex_generalized_eigen`.
 //! * [`least_squares`], [`pseudoinverse`] and [`condition_number`] use
 //!   the thin SVD with a configurable numerical rank threshold.
 //!
@@ -747,3 +750,14 @@ pub use complex_schur::{ComplexSchur, complex_eigen, complex_eigenvalues, comple
 mod complex_functions;
 #[cfg(feature = "complex")]
 pub use complex_functions::{complex_matrix_exp, complex_matrix_log, complex_matrix_sqrt};
+
+mod generalized;
+pub use generalized::generalized_symmetric_eigen;
+
+#[cfg(feature = "complex")]
+mod hermitian;
+#[cfg(feature = "complex")]
+pub use hermitian::{
+    HermitianEigen, complex_generalized_eigen, generalized_eigen, generalized_hermitian_eigen,
+    hermitian_eigen,
+};

@@ -304,18 +304,20 @@ pub mod linalg;
 #[cfg(feature = "linalg")]
 pub use linalg::{
     Cholesky, Lu, Qr, RefinedSolution, Schur, Svd, SymmetricEigen, cholesky, condition_number,
-    condition_number_with_rcond, least_squares, least_squares_with_rcond, lu, matrix_cos,
-    matrix_cosh, matrix_exp, matrix_exp_frechet, matrix_frechet, matrix_log, matrix_log_frechet,
-    matrix_pow, matrix_powi, matrix_sin, matrix_sin_cos, matrix_sinh, matrix_sinh_cosh,
-    matrix_sqrt, matrix_sqrt_frechet, matrix_tan, matrix_tanh, pseudoinverse,
-    pseudoinverse_with_rcond, qr, schur, solve_refined, solve_sylvester, svd, symmetric_eigen,
+    condition_number_with_rcond, generalized_symmetric_eigen, least_squares,
+    least_squares_with_rcond, lu, matrix_cos, matrix_cosh, matrix_exp, matrix_exp_frechet,
+    matrix_frechet, matrix_log, matrix_log_frechet, matrix_pow, matrix_powi, matrix_sin,
+    matrix_sin_cos, matrix_sinh, matrix_sinh_cosh, matrix_sqrt, matrix_sqrt_frechet, matrix_tan,
+    matrix_tanh, pseudoinverse, pseudoinverse_with_rcond, qr, schur, solve_refined,
+    solve_sylvester, svd, symmetric_eigen,
 };
 
 #[cfg(all(feature = "linalg", feature = "complex"))]
 pub use linalg::{
-    ComplexCholesky, ComplexQr, ComplexSchur, ComplexSvd, Eigen, complex_cholesky, complex_eigen,
-    complex_eigenvalues, complex_matrix_exp, complex_matrix_log, complex_matrix_sqrt, complex_qr,
-    complex_schur, complex_svd, eigen, eigenvalues,
+    ComplexCholesky, ComplexQr, ComplexSchur, ComplexSvd, Eigen, HermitianEigen, complex_cholesky,
+    complex_eigen, complex_eigenvalues, complex_generalized_eigen, complex_matrix_exp,
+    complex_matrix_log, complex_matrix_sqrt, complex_qr, complex_schur, complex_svd, eigen,
+    eigenvalues, generalized_eigen, generalized_hermitian_eigen, hermitian_eigen,
 };
 #[cfg(feature = "roots")]
 pub mod roots;

@@ -40,7 +40,7 @@ fn magnitude(z: &C, w: u64) -> Result<Float> {
 // Rotate x and y·conj(phase), whose inner product is positive real.
 // Restoring phase in the second output gives the unitary plane rotation
 // [c, s·phase; -s·conj(phase), c]. Apply the same transform to V.
-fn rotate(
+pub(super) fn rotate(
     a: &mut M,
     i: usize,
     j: usize,

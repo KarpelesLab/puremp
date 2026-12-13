@@ -16,7 +16,8 @@ fn validate<'a>(p: u64, mut values: impl Iterator<Item = &'a Float>) -> Result<(
 impl SparseMatrix<Float> {
     /// Sparse matrix product with one rounding of each exact dot product.
     /// Works only on matching nonzeros. Scratch stores references to the
-    /// products contributing to one row, independent of the declared width.
+    /// products contributing to one row, with a bounded index for nearby
+    /// columns and sparse storage for the rest.
     /// Exact cancellation removes the entry.
     ///
     /// Incompatible shapes, nonfinite values or zero precision give
@@ -59,21 +60,56 @@ fn matrix_rows<'a>(
     mut emit: impl FnMut((usize, usize), Float),
 ) -> Result<()> {
     let mut left = entries.peekable();
+    // A bounded column-to-slot map avoids a tree lookup per product.
+    // Reuse each slot's contribution buffers across successive rows.
+    // For very wide matrices index only the columns seen in this row.
+    let width = rhs.cols.min(rhs.nnz().saturating_mul(2)).min(1 << 14);
+    let mut slots = alloc::vec![usize::MAX; width];
+    let mut distant = BTreeMap::new();
+    let mut columns = Vec::new();
+    let mut terms = Vec::new();
     while let Some(&(i, _, _)) = left.peek() {
-        let mut terms = BTreeMap::new();
         while let Some((_, k, a)) = left.next_if(|&(row, _, _)| row == i) {
             for (j, b) in rhs.row(k) {
-                let (xs, ys) = terms.entry(j).or_insert_with(|| (Vec::new(), Vec::new()));
+                let slot = if let Some(s) = slots.get_mut(j) {
+                    s
+                } else {
+                    distant.entry(j).or_insert(usize::MAX)
+                };
+                if *slot == usize::MAX {
+                    *slot = columns.len();
+                    columns.push((j, *slot));
+                    if *slot == terms.len() {
+                        terms.push((Vec::new(), Vec::new()));
+                    }
+                }
+                let (xs, ys) = &mut terms[*slot];
                 xs.push(a);
                 ys.push(b);
             }
         }
-        for (j, (xs, ys)) in terms {
-            let value = Float::reduce(&xs, Some(&ys), p, mode, true)?.0;
+        // Emit in lexicographic order, including the first rounding error.
+        columns.sort_unstable();
+        for (j, slot) in columns.drain(..) {
+            if let Some(x) = slots.get_mut(j) {
+                *x = usize::MAX;
+            }
+            let (xs, ys) = &mut terms[slot];
+            let value = Float::reduce(xs, Some(ys), p, mode, true)?.0;
             if !value.is_zero() {
                 emit((i, j), value);
             }
+            // A single long dot can occur at a different slot on
+            // every row. Bound retained capacity per slot.
+            if xs.len() > 64 {
+                *xs = Vec::new();
+                *ys = Vec::new();
+            } else {
+                xs.clear();
+                ys.clear();
+            }
         }
+        distant.clear();
     }
     Ok(())
 }

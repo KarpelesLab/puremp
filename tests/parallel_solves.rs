@@ -107,3 +107,42 @@ fn parallel_products_preserve_implicit_zeros_and_round_once() {
         );
     });
 }
+
+#[cfg(feature = "sparse")]
+#[test]
+fn mixed_column_ranges_reuse_slots_without_carrying_terms() {
+    use puremp::SparseMatrix as S;
+    let far = usize::MAX - 1;
+    let rows = 83;
+    let cols = 102;
+    let mut a = S::zeros(rows, cols);
+    let mut b = S::zeros(cols, usize::MAX);
+    for k in 0..cols {
+        b.set(k, far, f(if k % 2 == 0 { 3. } else { -3. }));
+        b.set(k, if k < 2 { 3 } else { 1 }, f((k % 17 + 1) as f64));
+        b.set(k, 16384, f((k % 11 + 1) as f64));
+    }
+    for i in 0..rows {
+        for k in if i % 3 == 0 { 0..cols } else { i..i + 2 } {
+            a.set(i, k, f((i % 37 + 1) as f64));
+        }
+    }
+    let mut expected = S::zeros(rows, usize::MAX);
+    for i in 0..rows {
+        let x: Vec<_> = a.row(i).map(|(_, x)| x.clone()).collect();
+        for j in [1, 3, 16384, far] {
+            let y: Vec<_> = a
+                .row(i)
+                .map(|(k, _)| b.get(k, j).cloned().unwrap_or_else(|| f(0.)))
+                .collect();
+            expected.set(i, j, Float::dot(&x, &y, 9, TowardPositive));
+        }
+    }
+    assert_eq!(a.checked_mul(&b, 9, TowardPositive).unwrap(), expected);
+    with_threads(4, || {
+        assert_eq!(
+            a.checked_mul_parallel(&b, 9, TowardPositive).unwrap(),
+            expected
+        )
+    });
+}

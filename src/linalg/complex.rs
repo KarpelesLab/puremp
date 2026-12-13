@@ -178,6 +178,36 @@ pub fn complex_qr(a: &M, precision: u64) -> Result<ComplexQr> {
     })
 }
 
+// Interleaving the real and imaginary coordinates preserves products
+// and turns the complex adjoint into a real transpose.
+pub(super) fn embed(a: &M, precision: u64) -> Result<Matrix<Float>> {
+    debug_assert!(a.is_square());
+    let n = a.rows();
+    let len = a
+        .as_slice()
+        .len()
+        .checked_mul(4)
+        .ok_or(Error::ResourceLimit)?;
+    if len > isize::MAX as usize / core::mem::size_of::<Float>() {
+        return Err(Error::ResourceLimit);
+    }
+    let mut b = Matrix::filled(Float::zero(precision), 2 * n, 2 * n);
+    for i in 0..n {
+        for j in 0..n {
+            let z = a.get(i, j);
+            b.set(2 * i, 2 * j, z.re.clone());
+            b.set(2 * i + 1, 2 * j, z.im.clone());
+            b.set(2 * i, 2 * j + 1, z.im.neg());
+            b.set(2 * i + 1, 2 * j + 1, z.re.clone());
+        }
+    }
+    Ok(b)
+}
+
+pub(super) fn hermitian(a: &M) -> bool {
+    a.is_square() && (0..a.rows()).all(|i| (0..=i).all(|j| *a.get(i, j) == a.get(j, i).conj()))
+}
+
 /// Computes the lower triangular Cholesky factor of a Hermitian positive
 /// definite matrix. The input must be exactly Hermitian. Reduces to the
 /// real [`cholesky`] algorithm by interleaving the real and imaginary
@@ -200,27 +230,10 @@ pub fn complex_cholesky(a: &M, precision: u64) -> Result<ComplexCholesky> {
     }
     let n = a.rows();
     work(a.as_slice().iter(), n, precision)?;
-    let len = a
-        .as_slice()
-        .len()
-        .checked_mul(4)
-        .ok_or(Error::ResourceLimit)?;
-    if len > isize::MAX as usize / core::mem::size_of::<Float>() {
-        return Err(Error::ResourceLimit);
+    if !hermitian(a) {
+        return Err(Error::Domain);
     }
-    let mut b = Matrix::filled(Float::zero(precision), 2 * n, 2 * n);
-    for i in 0..n {
-        for j in 0..n {
-            let z = a.get(i, j);
-            if i >= j && *z != a.get(j, i).conj() {
-                return Err(Error::Domain);
-            }
-            b.set(2 * i, 2 * j, z.re.clone());
-            b.set(2 * i + 1, 2 * j, z.im.clone());
-            b.set(2 * i, 2 * j + 1, z.im.neg());
-            b.set(2 * i + 1, 2 * j + 1, z.re.clone());
-        }
-    }
+    let b = embed(a, precision)?;
     let lower = cholesky(&b, precision)?.l;
     let mut l = M::filled(zero(precision), n, n);
     for i in 0..n {

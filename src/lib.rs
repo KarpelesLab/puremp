@@ -314,7 +314,8 @@ pub use linalg::{
 #[cfg(all(feature = "linalg", feature = "complex"))]
 pub use linalg::{
     ComplexCholesky, ComplexQr, ComplexSchur, ComplexSvd, Eigen, complex_cholesky, complex_eigen,
-    complex_eigenvalues, complex_qr, complex_schur, complex_svd, eigen, eigenvalues,
+    complex_eigenvalues, complex_matrix_exp, complex_matrix_log, complex_matrix_sqrt, complex_qr,
+    complex_schur, complex_svd, eigen, eigenvalues,
 };
 #[cfg(feature = "roots")]
 pub mod roots;

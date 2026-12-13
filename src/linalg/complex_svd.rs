@@ -19,7 +19,7 @@ pub struct ComplexSvd {
     pub vh: M,
 }
 
-fn adjoint(a: &M) -> M {
+pub(super) fn adjoint(a: &M) -> M {
     let mut data = Vec::with_capacity(a.as_slice().len());
     for i in 0..a.cols() {
         data.extend((0..a.rows()).map(|j| a.get(j, i).conj()));

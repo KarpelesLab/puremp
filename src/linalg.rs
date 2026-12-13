@@ -9,6 +9,8 @@
 //! * With `complex`, `eigen` returns complex right eigenvectors of a real matrix.
 //!   For complex input use `complex_qr`, `complex_cholesky`, `complex_svd`,
 //!   `complex_schur`, `complex_eigenvalues` and `complex_eigen`.
+//!   `complex_matrix_exp`, `complex_matrix_log` and `complex_matrix_sqrt`
+//!   evaluate functions of complex square matrices.
 //! * [`matrix_exp`], [`matrix_log`], [`matrix_sqrt`], [`matrix_pow`] and
 //!   [`matrix_powi`] compute real matrix functions.
 //! * [`matrix_sin_cos`] and [`matrix_sinh_cosh`] compute pairs of matrix
@@ -740,3 +742,8 @@ pub use complex_svd::{ComplexSvd, complex_svd};
 mod complex_schur;
 #[cfg(feature = "complex")]
 pub use complex_schur::{ComplexSchur, complex_eigen, complex_eigenvalues, complex_schur};
+
+#[cfg(feature = "complex")]
+mod complex_functions;
+#[cfg(feature = "complex")]
+pub use complex_functions::{complex_matrix_exp, complex_matrix_log, complex_matrix_sqrt};

@@ -14,7 +14,9 @@
 //! return the ternary flag (whether the returned value is less than, equal to,
 //! or greater than the exact result), matching MPFR.
 //! The normalized exponent must fit in an `i64`. Basic arithmetic operations
-//! panic if their final rounded result would exceed that range.
+//! panic if their final rounded result would exceed that range. For finite
+//! arithmetic with explicit errors, see [`Float::checked_from_int_exp`],
+//! [`Float::checked_mul`], [`Float::checked_div`] and [`Float::checked_sqrt`].
 //!
 //! This layer is optional and separable — it is not part of the integer/rational
 //! core contract, and lives behind the `float` feature.
@@ -69,13 +71,13 @@ pub struct Float {
 }
 
 /// The integer part of `sig · 2^shift` for the division and square root kernels.
-fn shifted_magnitude(sig: &Nat, shift: i128) -> Nat {
-    let distance = u64::try_from(shift.unsigned_abs()).expect("Float precision too large");
-    if shift < 0 {
+fn shifted_magnitude(sig: &Nat, shift: i128) -> Result<Nat> {
+    let distance = u64::try_from(shift.unsigned_abs()).map_err(|_| Error::Overflow)?;
+    Ok(if shift < 0 {
         sig.shr(distance)
     } else {
         sig.shl(distance)
-    }
+    })
 }
 
 /// Round a signed magnitude after dropping `drop` low bits. The discarded
@@ -221,6 +223,25 @@ impl Float {
     /// # Panics
     /// Panics if the normalized exponent cannot fit in an `i64`.
     pub fn from_int_exp(n: &Int, exp: i64, precision: u64, mode: RoundingMode) -> Float {
+        Self::checked_from_int_exp(n, exp, precision, mode).expect("Float exponent out of range")
+    }
+
+    /// Builds `n · 2^exp` as in [`Float::from_int_exp`]. Returns [`Error::Overflow`]
+    /// if the exponent after rounding and normalization does not fit in `i64`.
+    ///
+    /// ```
+    /// use puremp::{Error, Float, Int, RoundingMode::Nearest};
+    /// let tiny = Float::checked_from_int_exp(&Int::ONE, i64::MIN, 1, Nearest)?;
+    /// let two = Float::from_int(&Int::from(2), 1, Nearest);
+    /// assert_eq!(tiny.checked_div(&two, 1, Nearest), Err(Error::Overflow));
+    /// # Ok::<(), Error>(())
+    /// ```
+    pub fn checked_from_int_exp(
+        n: &Int,
+        exp: i64,
+        precision: u64,
+        mode: RoundingMode,
+    ) -> Result<Self> {
         Float::round_sig(
             n.is_negative(),
             n.magnitude_ref(),
@@ -228,8 +249,7 @@ impl Float {
             precision,
             mode,
         )
-        .expect("Float exponent out of range")
-        .0
+        .map(|(value, _)| value)
     }
 
     /// Builds a [`Float`] from an integer, rounded to `precision` bits.
@@ -469,6 +489,17 @@ impl Float {
         self.mul_ternary(rhs, precision, mode).0
     }
 
+    /// Correctly rounded product of finite operands. Returns [`Error::Domain`]
+    /// for NaN or infinity and [`Error::Overflow`] if the normalized exponent
+    /// is out of range.
+    pub fn checked_mul(&self, rhs: &Float, precision: u64, mode: RoundingMode) -> Result<Self> {
+        if !self.is_finite() || !rhs.is_finite() {
+            return Err(Error::Domain);
+        }
+        self.try_mul_ternary(rhs, precision, mode)
+            .map(|(value, _)| value)
+    }
+
     /// Like [`Float::mul`], also returning the ternary flag.
     pub fn mul_ternary(
         &self,
@@ -476,8 +507,18 @@ impl Float {
         precision: u64,
         mode: RoundingMode,
     ) -> (Float, Ordering) {
+        self.try_mul_ternary(rhs, precision, mode)
+            .expect("Float exponent out of range")
+    }
+
+    fn try_mul_ternary(
+        &self,
+        rhs: &Float,
+        precision: u64,
+        mode: RoundingMode,
+    ) -> Result<(Float, Ordering)> {
         use Repr::*;
-        match (&self.repr, &rhs.repr) {
+        Ok(match (&self.repr, &rhs.repr) {
             (NaN, _) | (_, NaN) => (Float::nan(precision), Ordering::Equal),
             (Inf(_), Zero(_)) | (Zero(_), Inf(_)) => (Float::nan(precision), Ordering::Equal),
             (Inf(a), other) | (other, Inf(a)) => (
@@ -504,15 +545,29 @@ impl Float {
                 // integer-valued operands multiply at their true size.
                 let (sa, ea) = strip_pow2(sa, *ea);
                 let (sb, eb) = strip_pow2(sb, *eb);
-                Float::round_raw(na ^ nb, sa.mul(&sb), ea + eb, precision, mode)
+                Self::round_sig(na ^ nb, Cow::Owned(sa.mul(&sb)), ea + eb, precision, mode)?
             }
-        }
+        })
     }
 
     /// Returns `self / rhs`, correctly rounded. `x/0` is signed infinity and
     /// `0/0` is NaN (no panic).
     pub fn div(&self, rhs: &Float, precision: u64, mode: RoundingMode) -> Float {
         self.div_ternary(rhs, precision, mode).0
+    }
+
+    /// Correctly rounded quotient of finite operands. Returns [`Error::Domain`]
+    /// for NaN or infinity, [`Error::DivisionByZero`] for either signed zero
+    /// divisor and [`Error::Overflow`] if the normalized exponent is out of range.
+    pub fn checked_div(&self, rhs: &Float, precision: u64, mode: RoundingMode) -> Result<Self> {
+        if !self.is_finite() || !rhs.is_finite() {
+            return Err(Error::Domain);
+        }
+        if rhs.is_zero() {
+            return Err(Error::DivisionByZero);
+        }
+        self.try_div_ternary(rhs, precision, mode)
+            .map(|(value, _)| value)
     }
 
     /// Like [`Float::div`], also returning the ternary flag.
@@ -522,9 +577,19 @@ impl Float {
         precision: u64,
         mode: RoundingMode,
     ) -> (Float, Ordering) {
+        self.try_div_ternary(rhs, precision, mode)
+            .expect("Float exponent out of range")
+    }
+
+    fn try_div_ternary(
+        &self,
+        rhs: &Float,
+        precision: u64,
+        mode: RoundingMode,
+    ) -> Result<(Float, Ordering)> {
         let precision = precision.max(1);
         use Repr::*;
-        match (&self.repr, &rhs.repr) {
+        Ok(match (&self.repr, &rhs.repr) {
             (NaN, _) | (_, NaN) => (Float::nan(precision), Ordering::Equal),
             (Inf(_), Inf(_)) | (Zero(_), Zero(_)) => (Float::nan(precision), Ordering::Equal),
             (Inf(a), other) => (
@@ -571,14 +636,14 @@ impl Float {
                 // numerator always discards a nonzero tail.
                 let shift =
                     i128::from(precision) + 2 + i128::from(sb.bit_len()) - i128::from(sa.bit_len());
-                let num = shifted_magnitude(sa, shift);
+                let num = shifted_magnitude(sa, shift)?;
                 let (mut q, r) = num.div_rem(sb).expect("divisor is non-zero");
                 if (shift < 0 || !r.is_zero()) && q.is_even() {
                     q.add_assign_u64(1);
                 }
-                Float::round_raw(na ^ nb, q, ea - eb - shift, precision, mode)
+                Self::round_sig(na ^ nb, Cow::Owned(q), ea - eb - shift, precision, mode)?
             }
-        }
+        })
     }
 
     /// Returns `√self`, correctly rounded. `√(negative)` is NaN, `√(±0) = ±0`.
@@ -586,10 +651,26 @@ impl Float {
         self.sqrt_ternary(precision, mode).0
     }
 
+    /// Correctly rounded square root of a finite nonnegative value. Preserves
+    /// the sign of zero. Returns [`Error::Domain`] for negative, infinite or NaN
+    /// inputs and [`Error::Overflow`] if the normalized exponent is out of range.
+    pub fn checked_sqrt(&self, precision: u64, mode: RoundingMode) -> Result<Self> {
+        if !self.is_finite() || self.sign() == Sign::Negative {
+            return Err(Error::Domain);
+        }
+        self.try_sqrt_ternary(precision, mode)
+            .map(|(value, _)| value)
+    }
+
     /// Like [`Float::sqrt`], also returning the ternary flag.
     pub fn sqrt_ternary(&self, precision: u64, mode: RoundingMode) -> (Float, Ordering) {
+        self.try_sqrt_ternary(precision, mode)
+            .expect("Float exponent out of range")
+    }
+
+    fn try_sqrt_ternary(&self, precision: u64, mode: RoundingMode) -> Result<(Float, Ordering)> {
         let precision = precision.max(1);
-        match &self.repr {
+        Ok(match &self.repr {
             Repr::NaN => (Float::nan(precision), Ordering::Equal),
             Repr::Inf(true) => (Float::nan(precision), Ordering::Equal),
             Repr::Inf(false) => (Float::infinity(precision), Ordering::Equal),
@@ -607,7 +688,7 @@ impl Float {
                 let exp = i128::from(*exp);
                 let shift = 2 * (i128::from(precision) + 2) - i128::from(sig.bit_len());
                 let shift = shift + ((exp - shift) & 1);
-                let radicand = shifted_magnitude(sig, shift);
+                let radicand = shifted_magnitude(sig, shift)?;
                 let mut m = radicand.isqrt();
                 if m.is_even()
                     && ((shift < 0 && sig.trailing_zeros() < (-shift) as u64)
@@ -615,9 +696,9 @@ impl Float {
                 {
                     m.add_assign_u64(1);
                 }
-                Float::round_raw(false, m, (exp - shift) / 2, precision, mode)
+                Self::round_sig(false, Cow::Owned(m), (exp - shift) / 2, precision, mode)?
             }
-        }
+        })
     }
 
     // --- classification & accessors ---

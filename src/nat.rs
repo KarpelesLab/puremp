@@ -5189,23 +5189,18 @@ impl Nat {
     pub(crate) fn aligned_sum(&self, rhs: &Nat) -> (Nat, bool) {
         let (a, b) = (&self.limbs, &rhs.limbs);
         debug_assert_eq!(a.len(), b.len());
-        // A fixed-size addition lets the compiler unroll the carry
-        // chain and vectorize the subsequent one-bit shift.
+        // The extra word holds the known carry. Every output limb
+        // then uses the same shift, which can be vectorized directly
+        // into the result without copying a normalized temporary.
         if a.len() == 64 {
-            let mut buf = [0; 64];
-            let carry = add_n3(&mut buf, &a[..64], &b[..64]);
+            let mut buf = [0; 65];
+            let carry = add_n3(&mut buf[..64], &a[..64], &b[..64]);
             debug_assert!(carry);
+            buf[64] = 1;
             let guard = buf[0] & 1 != 0;
-            for i in 0..63 {
-                buf[i] = (buf[i] >> 1) | (buf[i + 1] << 63);
-            }
-            buf[63] = (buf[63] >> 1) | (1 << 63);
-            return (
-                Nat {
-                    limbs: buf.to_vec(),
-                },
-                guard,
-            );
+            let mut limbs = Vec::with_capacity(64);
+            limbs.extend((0..64).map(|i| (buf[i] >> 1) | (buf[i + 1] << 63)));
+            return (Nat { limbs }, guard);
         }
         let mut limbs = Vec::with_capacity(a.len());
         let mut value = a[0] as u128 + b[0] as u128;

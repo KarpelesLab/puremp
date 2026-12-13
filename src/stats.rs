@@ -64,6 +64,8 @@ pub use inference::{
     Alternative, LinearRegression, TestResult, bootstrap_interval, bootstrap_mean_interval,
     chi_square_test, linear_regression, one_sample_t_test, welch_t_test,
 };
+#[cfg(feature = "parallel")]
+pub use inference::{bootstrap_interval_parallel, bootstrap_mean_interval_parallel};
 #[cfg(feature = "linalg")]
 mod multivariate;
 #[cfg(feature = "linalg")]

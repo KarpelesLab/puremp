@@ -228,18 +228,10 @@ pub fn bootstrap_interval(
     rng: &mut impl RandomSource,
     mut statistic: impl FnMut(&[Float], u64) -> Result<Float>,
 ) -> Result<ConfidenceInterval> {
-    if xs.is_empty() || resamples < 2 {
-        return Err(Error::Domain);
-    }
-    let tail = fit::alpha(confidence, bits)?;
-    let w = working(bits, xs)?.max(tail.precision());
+    let (tail, w, mut estimates) = bootstrap_setup(xs, confidence, resamples, bits)?;
     let mut sample = Vec::new();
-    let mut estimates = Vec::new();
     sample
         .try_reserve_exact(xs.len())
-        .map_err(|_| Error::ResourceLimit)?;
-    estimates
-        .try_reserve_exact(resamples)
         .map_err(|_| Error::ResourceLimit)?;
     for _ in 0..resamples {
         sample.clear();
@@ -250,9 +242,36 @@ pub fn bootstrap_interval(
         working(bits, [&value])?;
         estimates.push(value);
     }
+    bootstrap_bounds(&estimates, &tail, bits, w)
+}
+
+fn bootstrap_setup(
+    xs: &[Float],
+    confidence: &Float,
+    resamples: usize,
+    bits: u64,
+) -> Result<(Float, u64, Vec<Float>)> {
+    if xs.is_empty() || resamples < 2 {
+        return Err(Error::Domain);
+    }
+    let tail = fit::alpha(confidence, bits)?;
+    let w = working(bits, xs)?.max(tail.precision());
+    let mut estimates = Vec::new();
+    estimates
+        .try_reserve_exact(resamples)
+        .map_err(|_| Error::ResourceLimit)?;
+    Ok((tail, w, estimates))
+}
+
+fn bootstrap_bounds(
+    estimates: &[Float],
+    tail: &Float,
+    bits: u64,
+    w: u64,
+) -> Result<ConfidenceInterval> {
     Ok(ConfidenceInterval {
-        lower: quantile(&estimates, &tail, bits)?,
-        upper: quantile(&estimates, &(num(1, w) - tail), bits)?,
+        lower: quantile(estimates, tail, bits)?,
+        upper: quantile(estimates, &(num(1, w) - tail), bits)?,
     })
 }
 
@@ -266,4 +285,78 @@ pub fn bootstrap_mean_interval(
     rng: &mut impl RandomSource,
 ) -> Result<ConfidenceInterval> {
     bootstrap_interval(xs, confidence, resamples, bits, rng, mean)
+}
+
+/// Parallel [`bootstrap_interval`] with a deterministic, bounded batch of
+/// sample indices. The caller consumes random bytes in serial order. For
+/// a deterministic statistic, successful calls return the same interval and
+/// leave the same RNG state at every worker count, including the serial API.
+///
+/// The statistic must support concurrent evaluation. If it fails, other
+/// replicates in the batch may still run and the RNG may have advanced to
+/// the end of that batch. Sample storage is O(n) per worker, plus at most
+/// 2²⁰ indices shared by all workers and one estimate per replicate.
+/// Use [`crate::parallel::with_threads`] to control concurrency.
+#[cfg(feature = "parallel")]
+pub fn bootstrap_interval_parallel(
+    xs: &[Float],
+    confidence: &Float,
+    resamples: usize,
+    bits: u64,
+    rng: &mut impl RandomSource,
+    statistic: impl Fn(&[Float], u64) -> Result<Float> + Sync,
+) -> Result<ConfidenceInterval> {
+    use crate::parallel;
+    let n = xs.len();
+    let capacity = resamples.min((1 << 20) / n.max(1));
+    let grain = 512usize.div_ceil(n.max(1)).clamp(4, 32);
+    if parallel::workers(capacity, grain) == 1 {
+        return parallel::with_threads(1, || {
+            bootstrap_interval(xs, confidence, resamples, bits, rng, statistic)
+        });
+    }
+    let (tail, w, mut estimates) = bootstrap_setup(xs, confidence, resamples, bits)?;
+    let mut draws = Vec::new();
+    draws
+        .try_reserve_exact(capacity * n)
+        .map_err(|_| Error::ResourceLimit)?;
+    while estimates.len() < resamples {
+        let batch = capacity.min(resamples - estimates.len());
+        draws.clear();
+        for _ in 0..batch * n {
+            draws.push(below(n as u64, rng)? as usize);
+        }
+        let chunks = parallel::chunks(batch, grain, |range| -> Result<Vec<Float>> {
+            let mut sample = Vec::new();
+            sample
+                .try_reserve_exact(n)
+                .map_err(|_| Error::ResourceLimit)?;
+            let mut results = Vec::with_capacity(range.len());
+            for k in range {
+                sample.clear();
+                sample.extend(draws[k * n..(k + 1) * n].iter().map(|&i| xs[i].clone()));
+                let result = statistic(&sample, w)?;
+                working(bits, [&result])?;
+                results.push(result);
+            }
+            Ok(results)
+        });
+        for chunk in chunks {
+            estimates.extend(chunk?);
+        }
+    }
+    bootstrap_bounds(&estimates, &tail, bits, w)
+}
+
+/// Parallel [`bootstrap_mean_interval`] with the same seeded draws as the
+/// serial calculation. See [`bootstrap_interval_parallel`] for storage bounds.
+#[cfg(feature = "parallel")]
+pub fn bootstrap_mean_interval_parallel(
+    xs: &[Float],
+    confidence: &Float,
+    resamples: usize,
+    bits: u64,
+    rng: &mut impl RandomSource,
+) -> Result<ConfidenceInterval> {
+    bootstrap_interval_parallel(xs, confidence, resamples, bits, rng, mean)
 }

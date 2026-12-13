@@ -11,12 +11,20 @@ or Jacobians inside a callback.
 | Sine, cosine or tangent of a real matrix | `linalg::matrix_sin_cos`, `matrix_tan` | `linalg` |
 | Hyperbolic functions of a real matrix | `matrix_sinh_cosh`, `matrix_tanh` | `linalg` |
 | Directional change in a matrix function | `matrix_frechet`, `matrix_exp_frechet`, `matrix_log_frechet`, `matrix_sqrt_frechet` | `linalg` |
+| Complex matrix exponential, logarithm or square root | `complex_matrix_exp`, `complex_matrix_log`, `complex_matrix_sqrt` | `linalg,complex` |
+| Real symmetric A, positive definite B in A x = λ B x | `generalized_symmetric_eigen` | `linalg` |
+| Hermitian eigensystem | `hermitian_eigen`, `generalized_hermitian_eigen` | `linalg,complex` |
+| General A x = λ B x with invertible B | `generalized_eigen`, `complex_generalized_eigen` | `linalg,complex` |
 | Complex singular values and vectors | `complex_svd` | `linalg,complex` |
 | Complex spectrum, Schur form or right eigenvectors | `complex_eigenvalues`, `complex_schur`, `complex_eigen` | `linalg,complex` |
+| Sparse matrix and vector products | `SparseMatrix::checked_mul`, `checked_mul_vec` | `sparse,float` |
 | Sparse least squares | `sparse::lsqr`, `sparse::lsmr` | `sparse,float` |
-| Sparse square system with a residual bound | `sparse::sparse_solve_refined` | `sparse,float` |
+| Sparse square system with a residual bound | `sparse::sparse_solve_refined`, `SparseRefiner` | `sparse,float` |
 | Smooth ODE with interpolation or event location | `numerics::ode_dopri5_dense` | `numerics` |
-| Stiff scalar or vector ODE | `numerics::ode_sdirk2`, `ode_sdirk2_system` | `numerics,linalg` |
+| All level crossings and tangencies of one interpolated state component | `OdeTrajectory::component_roots` | `numerics,roots` |
+| Stiff scalar or vector ODE | `ode_sdirk2`, `ode_bdf2` and their `_system` variants | `numerics,linalg` |
+| Smooth minimization with an explicit Hessian | `minimize_trust_region` | `numerics,linalg` |
+| Nonlinear least squares | `levenberg_marquardt`, `constrained_least_squares` | `numerics,linalg` |
 | Nonlinear equality and inequality constraints | `numerics::minimize_constrained` | `numerics` |
 
 ## Matrix functions and sensitivities
@@ -51,6 +59,30 @@ of the same dimensions. The upper-right block contains the derivative.
 The specialized square-root derivative instead solves a Sylvester equation.
 The step limit applies separately to the square root and each Schur reduction.
 
+For a complex square matrix use `complex_matrix_exp`, `complex_matrix_log`
+and `complex_matrix_sqrt`. The exponential scales the matrix down before
+summing a Taylor series and then squares the result repeatedly. For the
+principal logarithm and square root keep the spectrum away from the
+nonpositive real axis. Those functions generally use a Schur reduction.
+Diagonal inputs also support scalar branch choices on the negative real
+axis via the sign of the imaginary zero. The logarithm excludes zero.
+
+```rust
+use puremp::{Complex, Float, Matrix, RoundingMode::Nearest,
+    linalg::{complex_matrix_exp, complex_matrix_log, complex_matrix_sqrt}};
+
+fn main() -> puremp::Result<()> {
+    let f = |v| Float::from_f64(v, 96, Nearest);
+    let z = |a, b| Complex::new(f(a), f(b));
+    let a = Matrix::new(2, 2, vec![z(1.,0.), z(0.,2.), z(0.,0.), z(1.,0.)]);
+    let root = complex_matrix_sqrt(&a, 96, 32)?;
+    assert_eq!(root.mul(&root), a);
+    let log = complex_matrix_log(&a, 96, 32)?;
+    assert_eq!(complex_matrix_exp(&log, 96)?, a);
+    Ok(())
+}
+```
+
 ## Complex factorizations
 
 Write V* for the conjugate transpose of V. A thin complex SVD of an
@@ -69,7 +101,45 @@ and checks the residuals at working precision. It can return
 available. A small residual alone cannot ensure a well-conditioned
 eigenvalue or eigenvector.
 
+## Hermitian and generalized eigenproblems
+
+For Hermitian A, `hermitian_eigen` computes ascending real eigenvalues
+and orthonormal eigenvectors by Jacobi rotations. Supply conjugate pairs
+exactly. For the generalized problem A x = λ B x with Hermitian positive
+definite B, `generalized_hermitian_eigen` uses Cholesky reduction.
+The resulting columns satisfy V* B V ≈ I. The corresponding solver for
+real symmetric inputs uses the same normalization with a transpose.
+
+```rust
+use puremp::{Float, Matrix, RoundingMode::Nearest, linalg::generalized_symmetric_eigen};
+
+fn main() -> puremp::Result<()> {
+    let matrix = |entries: [f64; 4]| {
+        Matrix::new(2, 2, entries.map(|x| Float::from_f64(x, 96, Nearest)).to_vec())
+    };
+    let a = matrix([8., 6., 6., 6.]);
+    let b = matrix([4., 2., 2., 2.]);
+    let eig = generalized_symmetric_eigen(&a, &b, 96, 32)?;
+    let v = eig.vectors;
+    let residual = a.mul(&v).sub(&b.mul(&v).mul(&matrix([1., 0., 0., 3.])));
+    assert!(residual.as_slice().iter().all(|x| x.abs() < Float::from_f64(1e-25, 96, Nearest)));
+    Ok(())
+}
+```
+
+For general real or complex square inputs with invertible B, use
+`generalized_eigen` or `complex_generalized_eigen`. They solve B C = A
+and compute the right eigenvectors of C. This reduction can lose accuracy
+when B is poorly conditioned. Singular B and infinite eigenvalues are
+unsupported. Check the residual A x − λ B x in the original coordinates.
+
 ## Sparse least squares and residual bounds
+
+`checked_mul` and `checked_mul_vec` form sparse products using one
+rounding per output entry. Sparse multiplication groups matching nonzeros
+by output column for one row at a time. A product may still become dense.
+For repeated solves call `solve_matrix` on one sparse LU or Cholesky
+factorization to handle all columns of a dense right-hand side.
 
 LSQR and LSMR use Golub–Kahan bidiagonalization with vectors of length
 m or n. They apply A and Aᵀ directly. LSQR minimizes the residual over
@@ -98,7 +168,10 @@ residual component uses one exact dot product rounded away from zero,
 so `residual_bound` rigorously bounds ‖b − Ax‖∞ for the supplied binary
 values. Conditioning still affects the distance to the exact solution.
 When a dense matrix fits, `linalg::solve_refined` can also bound that
-distance.
+distance. To refine multiple right-hand sides, construct
+`SparseRefiner::new(&a, factor_precision)` once. Each
+`solve(&b, output_precision, max_steps)` reuses the factors and checks
+the rounded result against the original matrix.
 
 ## ODE output and event location
 
@@ -133,14 +206,58 @@ continuous. An even number of crossings in a single step or a tangency
 can go undetected. A narrow bracket describes uncertainty in locating an
 interpolated zero. Check sensitivity to integration tolerance separately.
 
-For stiff equations use the implicit SDIRK solver and supply both the
+Use `events(callback, direction, interior_samples, time_tolerance, budget)`
+to scan for multiple hits. One interior sample checks the midpoint of
+every accepted step. The budget counts all samples and bisections.
+A run of sampled zeros contributes its first point. Direction follows
+integration order, including on backward solves.
+
+With `roots`, `component_roots(index, &level, bits, max_bisections)`
+isolates every polynomial root of the selected component minus the level,
+including repeated roots. The rational brackets apply to the cubic built
+from the stored binary data. They exclude integration and interpolation
+error. Each step gets its own bisection budget. A whole step at the
+requested level gives `Error::Domain` because its roots are not isolated.
+
+## Stiff integration
+
+For stiff equations use `ode_sdirk2` or `ode_bdf2` and supply both the
 derivative and its Jacobian with respect to the state. The scalar version
 takes `(f(t,y), ∂f/∂y)`. The vector version takes a vector and a square
-matrix whose entry (i,j) is ∂fᵢ/∂yⱼ. It uses Newton iteration and compares
+matrix whose entry (i,j) is ∂fᵢ/∂yⱼ. Both methods use Newton iteration and compare
 one full step with two half steps. Rejected steps count against the
 evaluation budget. Compare at tighter tolerances when fast transients matter.
 
-## General constraints
+SDIRK2 is a two-stage implicit Runge–Kutta method. BDF2 uses SDIRK2
+for startup and retains two accepted states to compute variable-step
+backward differences. Step sizes can grow by at most a factor of two.
+Restart integration at known discontinuities.
+
+## Trust regions and constraints
+
+Use `minimize_trust_region` when a smooth objective has a readily available
+symmetric Hessian. Set the initial radius in the same units as the
+coordinates. Truncated conjugate gradients search for a step within
+that Euclidean ball. The solver compares the decrease predicted by the
+quadratic model with the actual decrease and adjusts the next radius.
+A small final gradient can also indicate a saddle point or maximum.
+
+```rust
+use puremp::{Float, Matrix, RoundingMode::Nearest, numerics::minimize_trust_region};
+
+fn main() -> puremp::Result<()> {
+    let f = |v| Float::from_f64(v, 96, Nearest);
+    let result = minimize_trust_region(
+        |x| {
+            let u = &x[0] - f(3.);
+            (&u * &u, vec![&u + &u], Matrix::new(1, 1, vec![f(2.)]))
+        },
+        &[f(0.)], &f(1.), 96, &f(1e-18), 16,
+    )?;
+    assert_eq!(result.point, [f(3.)]);
+    Ok(())
+}
+```
 
 `minimize_constrained` minimizes a smooth objective using an augmented
 Lagrangian with BFGS inner solves. Each evaluation returns the objective,
@@ -171,3 +288,11 @@ slackness after rounding the coordinates and multipliers. These are local
 first-order diagnostics. Their numerical scale depends on the units of the
 objective and constraints. Compare alternative initial points for a
 nonconvex problem.
+
+For residual fitting use `constrained_least_squares` with the same
+constraint convention. Supply a fixed number of residuals and one
+Jacobian row per residual. The solver computes ½ ‖r‖₂² and Jᵀr with one
+rounding per dot product. The returned stationarity check includes the
+constraint gradients, so Jᵀr can be nonzero at a constrained solution.
+For unconstrained residual fitting, `levenberg_marquardt` uses QR of an
+augmented Jacobian for damped steps.

@@ -1,0 +1,111 @@
+//! Numerical transforms compared with a direct, higher-precision DFT.
+#![cfg(feature = "fft")]
+
+use puremp::{
+    Complex, Error, Float, Int,
+    RoundingMode::Nearest,
+    fft::{convolve, convolve_real, fft, ifft},
+};
+
+type C = Complex<Float>;
+const P: u64 = 128;
+const REF: u64 = 200;
+fn num(i: i64) -> Float {
+    Float::from_int(&Int::from(i), REF, Nearest)
+}
+fn signal(n: usize) -> Vec<C> {
+    (0..n)
+        .map(|i| C::new(num((11 * i % 13) as i64 - 6), num((7 * i % 11) as i64 - 5)))
+        .collect()
+}
+fn close(z: &C, target: &C) {
+    let tol = Float::from_int_exp(&Int::ONE, -108, P, Nearest);
+    assert_eq!(z.re.precision(), P);
+    assert_eq!(z.im.precision(), P);
+    assert!(z.re.sub(&target.re, REF, Nearest).abs() < tol);
+    assert!(z.im.sub(&target.im, REF, Nearest).abs() < tol);
+}
+
+#[test]
+fn forward_matches_direct_dft() {
+    for n in [1, 2, 3, 4, 5, 6, 8, 9, 12, 13, 16] {
+        let x = signal(n);
+        let y = fft(&x, P).unwrap();
+        let step =
+            Float::pi(REF, Nearest)
+                .mul(&num(-2), REF, Nearest)
+                .div(&num(n as i64), REF, Nearest);
+        let roots: Vec<_> = (0..n)
+            .map(|k| {
+                let angle = step.mul(&num(k as i64), REF, Nearest);
+                C::new(angle.cos(REF, Nearest), angle.sin(REF, Nearest))
+            })
+            .collect();
+        assert_eq!(y.len(), n);
+        for (k, z) in y.iter().enumerate() {
+            let mut direct = C::new(num(0), num(0));
+            for (j, v) in x.iter().enumerate() {
+                direct += v.mul(&roots[k * j % n]);
+            }
+            close(z, &direct);
+        }
+    }
+}
+
+#[test]
+fn inverse_normalization() {
+    for n in [1, 2, 4, 7, 16, 21, 32, 67, 128] {
+        let x = signal(n);
+        let y = ifft(&fft(&x, P).unwrap(), P).unwrap();
+        for (a, b) in y.iter().zip(x) {
+            close(a, &b);
+        }
+    }
+}
+
+#[test]
+fn convolution_is_linear() {
+    for (m, n) in [(1, 1), (1, 7), (3, 5), (7, 11), (13, 4)] {
+        let (a, b) = (signal(m), signal(n));
+        let mut expected = vec![C::new(num(0), num(0)); m + n - 1];
+        for (i, x) in a.iter().enumerate() {
+            for (j, y) in b.iter().enumerate() {
+                expected[i + j] += x.mul(y);
+            }
+        }
+        let result = convolve(&a, &b, P).unwrap();
+        assert_eq!(result.len(), expected.len());
+        for (z, t) in result.iter().zip(expected) {
+            close(z, &t);
+        }
+    }
+    let actual = convolve_real(&[num(2), num(1)], &[num(3), num(-5), num(4)], P).unwrap();
+    assert_eq!(actual, [num(6), num(-7), num(3), num(4)]);
+}
+
+#[test]
+fn tiny_signal_and_large_exponents() {
+    for exponent in [-5000, 5000] {
+        let x = Float::from_int_exp(&Int::ONE, exponent, P, Nearest);
+        let data = [C::new(x.clone(), num(0)), C::new(num(0), num(0))];
+        let y = fft(&data, P).unwrap();
+        assert_eq!(y[0].re, x);
+        assert_eq!(y[1].re, x);
+    }
+}
+
+#[test]
+fn empty_and_invalid_inputs() {
+    assert!(fft(&[], P).unwrap().is_empty());
+    assert!(ifft(&[], P).unwrap().is_empty());
+    assert!(convolve(&[], &signal(2), P).unwrap().is_empty());
+    assert!(convolve_real(&[num(1)], &[], P).unwrap().is_empty());
+    assert_eq!(fft(&signal(1), 0), Err(Error::Domain));
+    assert_eq!(fft(&signal(1), u64::MAX), Err(Error::Overflow));
+    for invalid in [Float::nan(P), Float::infinity(P), Float::neg_infinity(P)] {
+        let bad = [C::new(num(1), invalid)];
+        assert_eq!(fft(&bad, P), Err(Error::Domain));
+        assert_eq!(ifft(&bad, P), Err(Error::Domain));
+        assert_eq!(convolve(&signal(1), &bad, P), Err(Error::Domain));
+    }
+}

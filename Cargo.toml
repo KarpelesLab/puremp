@@ -28,7 +28,7 @@ name = "puremp"
 # `float` is a separable layer (not part of the core contract) but is enabled
 # by default for convenience; disable it with `--no-default-features`
 # (optionally re-enabling `rational`/`cli`).
-default = ["std", "rational", "float", "dyadic", "padic", "decimal", "complex", "poly", "interval", "ball", "matrix", "lattice", "identify", "algebraic", "primality", "galois", "elliptic", "numberfield", "cli", "sparse", "multivariate", "simplex", "numerics"]
+default = ["std", "rational", "float", "dyadic", "padic", "decimal", "complex", "poly", "interval", "ball", "matrix", "lattice", "identify", "algebraic", "primality", "galois", "elliptic", "numberfield", "cli", "sparse", "multivariate", "simplex", "numerics", "fft"]
 std = ["alloc"]
 alloc = []
 
@@ -38,6 +38,7 @@ sparse = ["matrix", "poly", "rational"]
 multivariate = ["sparse"]
 simplex = ["matrix", "rational"]
 numerics = ["float"]
+fft = ["complex", "float"]
 
 # --- type layers ---
 # Arbitrary-precision naturals (`Nat`) and signed integers (`Int`). Requires a

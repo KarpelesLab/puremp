@@ -162,6 +162,11 @@ pub mod simplex;
 #[cfg(feature = "simplex")]
 pub use simplex::{LinearProgram, LpResult, Relation, simplex};
 
+#[cfg(feature = "fft")]
+pub mod fft;
+#[cfg(feature = "fft")]
+pub use fft::{convolve, convolve_real, fft, ifft};
+
 mod simd_kernels;
 
 #[cfg(feature = "int")]

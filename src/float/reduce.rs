@@ -110,6 +110,9 @@ impl Accumulator {
     }
 }
 
+#[cfg(feature = "parallel")]
+mod parallel;
+
 impl Float {
     pub(crate) fn reduce<T: core::borrow::Borrow<Self>>(
         xs: &[T],
@@ -118,6 +121,18 @@ impl Float {
         mode: RoundingMode,
         checked: bool,
     ) -> Result<(Self, Ordering)> {
+        let (acc, infinity) = Self::accumulate(xs, ys, checked)?;
+        if let Some(neg) = infinity {
+            return Ok((Self::inf_signed(neg, p), Ordering::Equal));
+        }
+        acc.finish(p, mode, false)
+    }
+
+    fn accumulate<T: core::borrow::Borrow<Self>>(
+        xs: &[T],
+        ys: Option<&[T]>,
+        checked: bool,
+    ) -> Result<(Accumulator, Option<bool>)> {
         if ys.is_some_and(|y| y.len() != xs.len()) {
             return Err(Error::Domain);
         }
@@ -147,10 +162,7 @@ impl Float {
                 _ => acc.zero(neg),
             }
         }
-        if let Some(neg) = infinity {
-            return Ok((Self::inf_signed(neg, p), Ordering::Equal));
-        }
-        acc.finish(p, mode, false)
+        Ok((acc, infinity))
     }
 
     /// Sums finite inputs exactly and rounds once. Returns [`Error::Domain`]
@@ -248,6 +260,10 @@ impl Float {
     }
 
     fn finite_norm(xs: &[Self], p: u64, mode: RoundingMode) -> Result<(Self, Ordering)> {
+        Self::squares(xs)?.finish(p, mode, true)
+    }
+
+    fn squares(xs: &[Self]) -> Result<Accumulator> {
         let mut acc = Accumulator::default();
         for x in xs {
             match &x.repr {
@@ -258,7 +274,7 @@ impl Float {
                 _ => return Err(Error::Domain),
             }
         }
-        acc.finish(p, mode, true)
+        Ok(acc)
     }
 
     fn reduction_error(error: Error, p: u64) -> (Self, Ordering) {

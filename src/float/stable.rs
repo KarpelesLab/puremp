@@ -57,7 +57,7 @@ impl Float {
 
     /// Correctly rounded ln(exp(x) + exp(y)) for finite operands.
     pub fn checked_logaddexp(&self, y: &Self, p: u64, m: RoundingMode) -> Result<Self> {
-        log_sum(&[self, y], p.max(1), m)
+        log_sum::<false>(&[self, y], p.max(1), m)
     }
 
     /// ln(exp(x) + exp(y)), with a shared scale for the exponentials.
@@ -82,7 +82,23 @@ impl Float {
     /// The slice must be nonempty and finite. One maximum term is kept
     /// separate so the other terms are summed before calling log1p.
     pub fn checked_logsumexp(xs: &[Self], p: u64, m: RoundingMode) -> Result<Self> {
-        log_sum(&xs.iter().collect::<Vec<_>>(), p.max(1), m)
+        log_sum::<false>(&xs.iter().collect::<Vec<_>>(), p.max(1), m)
+    }
+
+    /// Evaluate the exponentials of [`Self::checked_logsumexp`] in parallel.
+    /// Directed bounds and the final rounding are independent of worker count.
+    #[cfg(feature = "parallel")]
+    pub fn checked_logsumexp_parallel(xs: &[Self], p: u64, m: RoundingMode) -> Result<Self> {
+        log_sum::<true>(&xs.iter().collect::<Vec<_>>(), p.max(1), m)
+    }
+
+    /// Parallel [`Self::logsumexp`], including empty and nonfinite inputs.
+    #[cfg(feature = "parallel")]
+    pub fn logsumexp_parallel(xs: &[Self], p: u64, m: RoundingMode) -> Self {
+        if xs.is_empty() || xs.iter().any(|x| !x.is_finite()) {
+            return Self::logsumexp(xs, p, m);
+        }
+        Self::checked_logsumexp_parallel(xs, p, m).expect("logsumexp evaluation failed")
     }
 
     /// Natural logarithm of a sum of exponentials. An empty sum gives −∞.
@@ -97,7 +113,7 @@ impl Float {
         if finite.is_empty() {
             return Self::inf_signed(true, p);
         }
-        log_sum(&finite, p.max(1), m).expect("logsumexp evaluation failed")
+        log_sum::<false>(&finite, p.max(1), m).expect("logsumexp evaluation failed")
     }
 
     /// Correctly rounded scaled complementary error function exp(x²) erfc(x).
@@ -149,7 +165,7 @@ impl Float {
     }
 }
 
-fn log_sum(xs: &[&Float], p: u64, m: RoundingMode) -> Result<Float> {
+fn log_sum<const PARALLEL: bool>(xs: &[&Float], p: u64, m: RoundingMode) -> Result<Float> {
     if xs.is_empty() || xs.iter().any(|x| !x.is_finite()) {
         return Err(Error::Domain);
     }
@@ -187,10 +203,24 @@ fn log_sum(xs: &[&Float], p: u64, m: RoundingMode) -> Result<Float> {
         let mut terms = Vec::with_capacity(xs.len() - 1);
         let range = B::at(|d| {
             terms.clear();
-            for (i, x) in xs.iter().enumerate() {
-                if i != index {
-                    terms.push(x.checked_sub(pivot, w, d)?.checked_exp(w, d)?);
+            let count = xs.len() - 1;
+            let term = |i: usize| {
+                let x = xs[i + usize::from(i >= index)];
+                x.checked_sub(pivot, w, d)?.checked_exp(w, d)
+            };
+            #[cfg(feature = "parallel")]
+            if PARALLEL && crate::parallel::workers(count, 16) > 1 {
+                for value in crate::parallel::map_indices(count, 16, term) {
+                    terms.push(value?);
                 }
+            } else {
+                for i in 0..count {
+                    terms.push(term(i)?);
+                }
+            }
+            #[cfg(not(feature = "parallel"))]
+            for i in 0..count {
+                terms.push(term(i)?);
             }
             let correction = Float::checked_sum(&terms, w, d)?.checked_log1p(w, d)?;
             pivot.checked_add(&correction, w, d)

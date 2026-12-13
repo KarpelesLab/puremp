@@ -11,7 +11,7 @@ use alloc::vec::Vec;
 
 use crate::Nat;
 use crate::mont::Mont;
-use crate::nat::{Reciprocal, modpow_windowed};
+use crate::nat::{Reciprocal, Wide, modpow_windowed};
 
 /// Reusable workspace for [`Nat`] products, squares, division, GCD and square roots.
 ///
@@ -125,10 +125,10 @@ impl Default for Thresholds {
 
 /// Cached, variable-time modular arithmetic for a fixed nonzero modulus.
 ///
-/// Word-sized moduli use native wide products. For larger moduli this
-/// precomputes the Montgomery conversion and reuses the window table and
-/// scratch buffers (odd), or caches a Barrett reciprocal (even). Inputs
-/// and results are ordinary integers, including for an odd modulus.
+/// Word-sized moduli use native wide products. Moderate sizes use
+/// Montgomery conversion (odd) or a cached Barrett reciprocal (even).
+/// For wide moduli, subquadratic products and recursive division share
+/// workspace. Inputs and results are ordinary integers in all cases.
 ///
 /// ```
 /// use puremp::{Nat, performance::ModContext};
@@ -146,6 +146,7 @@ pub struct ModContext<'a> {
 enum Reduction<'a> {
     Word(u64),
     Barrett(Reciprocal),
+    Wide { kernel: Wide, work: Vec<u64> },
     Montgomery(MontPower<'a>),
 }
 
@@ -160,6 +161,12 @@ impl<'a> ModContext<'a> {
         let backend = match modulus.to_u64() {
             Some(0) => return None,
             Some(m) => Reduction::Word(m),
+            // On x86-64 the product and recursive reduction win by
+            // 160 limbs for both sparse and dense exponents.
+            None if modulus.as_limbs().len() >= 160 => Reduction::Wide {
+                kernel: Wide::new(modulus),
+                work: Vec::new(),
+            },
             None if modulus.is_even() => Reduction::Barrett(Reciprocal::new(modulus)),
             None => Reduction::Montgomery(MontPower::new(modulus)),
         };
@@ -196,6 +203,16 @@ impl<'a> ModContext<'a> {
             Reduction::Barrett(r) => {
                 r.reduce(&reduced(a, self.modulus).mul(&reduced(b, self.modulus)))
             }
+            Reduction::Wide { kernel, work } => {
+                let n = self.modulus.as_limbs().len();
+                work.resize(2 * n, 0);
+                let (x, y) = work.split_at_mut(n);
+                pad(&reduced(a, self.modulus), x);
+                pad(&reduced(b, self.modulus), y);
+                let mut out = alloc::vec![0;n];
+                kernel.product(&mut out, x, Some(y));
+                Nat::from_limb_vec(out)
+            }
             Reduction::Montgomery(ws) => {
                 ws.mul(&reduced(a, self.modulus), &reduced(b, self.modulus))
             }
@@ -227,7 +244,25 @@ impl<'a> ModContext<'a> {
                 let a = reduced(base, self.modulus).into_owned();
                 modpow_windowed(a, Nat::one(), exp, |a, b| r.reduce(&a.mul(b)))
             }
-            Reduction::Montgomery(ws) => ws.pow(&reduced(base, self.modulus), exp),
+            Reduction::Wide { kernel, work } => windowed(
+                &reduced(base, self.modulus),
+                exp,
+                self.modulus.as_limbs().len(),
+                work,
+                None,
+                |out, a, b| kernel.product(out, a, b),
+            ),
+            Reduction::Montgomery(ws) => windowed(
+                &reduced(base, self.modulus),
+                exp,
+                ws.r2.len(),
+                &mut ws.work,
+                Some(&ws.r2),
+                |out, a, b| match b {
+                    Some(b) => ws.mont.mul(out, a, b),
+                    None => ws.mont.sqr(out, a),
+                },
+            ),
         }
     }
 }
@@ -282,84 +317,98 @@ impl<'a> MontPower<'a> {
         self.mont.mul(&mut out, ar, tmp);
         Nat::from_limb_vec(out)
     }
+}
 
-    // Left-to-right sliding-window exponentiation (HAC Algorithm 14.85).
-    fn pow(&mut self, base: &Nat, exp: &Nat) -> Nat {
-        let n = self.r2.len();
-        let bits = exp.bit_len();
-        // Window width minimizing table cost 2^(w−1) plus ≈ bits/(w+1)
-        // window multiplies.
-        // Very sparse exponents (including 65537) cannot amortize
-        // even one precomputed odd power. This is the variable-time path.
-        let w = if exp
-            .as_limbs()
-            .iter()
-            .map(|x| u64::from(x.count_ones()))
-            .sum::<u64>()
-            <= 2
-        {
-            1
-        } else {
-            (1..=8u64)
-                .min_by_key(|&w| (1u64 << (w - 1)) + bits / (w + 1))
-                .expect("non-empty range")
-        };
-        // table[i] = g^(2i+1) (Montgomery form).
-        let half = 1usize << (w - 1);
-        let ws = &mut self.mont;
-        self.work.resize((half + 2) * n, 0);
-        let (table, rest) = self.work.split_at_mut(half * n);
-        let (mut acc, mut tmp) = rest.split_at_mut(n);
+// Left-to-right sliding-window exponentiation (HAC Algorithm 14.85).
+// An absent second input requests a square. Only Montgomery products
+// need conversion into and out of a different residue representation.
+fn windowed(
+    base: &Nat,
+    exp: &Nat,
+    n: usize,
+    work: &mut Vec<u64>,
+    r2: Option<&[u64]>,
+    mut product: impl FnMut(&mut [u64], &[u64], Option<&[u64]>),
+) -> Nat {
+    let bits = exp.bit_len();
+    // Window width minimizing table cost 2^(w−1) plus ≈ bits/(w+1)
+    // window multiplies.
+    // Very sparse exponents (including 65537) cannot amortize
+    // even one precomputed odd power. This is the variable-time path.
+    let w = if exp
+        .as_limbs()
+        .iter()
+        .map(|x| u64::from(x.count_ones()))
+        .sum::<u64>()
+        <= 2
+    {
+        1
+    } else {
+        (1..=8u64)
+            .min_by_key(|&w| (1u64 << (w - 1)) + bits / (w + 1))
+            .expect("non-empty range")
+    };
+    // table[i] = g^(2i+1) in the kernel’s residue representation.
+    let half = 1usize << (w - 1);
+    work.resize((half + 2) * n, 0);
+    let (table, rest) = work.split_at_mut(half * n);
+    let (mut acc, mut tmp) = rest.split_at_mut(n);
+    if let Some(r2) = r2 {
         pad(base, acc);
-        ws.mul(&mut table[..n], acc, &self.r2);
-        if half > 1 {
-            ws.sqr(tmp, &table[..n]);
-            for i in 1..half {
-                let (done, rest) = table.split_at_mut(i * n);
-                ws.mul(&mut rest[..n], &done[(i - 1) * n..], tmp);
-            }
-        }
-
-        let mut first = true;
-        let mut i = bits; // bits i.. are consumed
-        while i > 0 {
-            let hi = i - 1;
-            if !exp.bit(hi) {
-                ws.sqr(tmp, acc);
-                core::mem::swap(&mut acc, &mut tmp);
-                i = hi;
-                continue;
-            }
-            // Longest window [lo, hi] of at most w bits ending in a one.
-            let mut lo = hi.saturating_sub(w - 1);
-            while !exp.bit(lo) {
-                lo += 1;
-            }
-            let mut val = 0usize;
-            for k in (lo..=hi).rev() {
-                val = (val << 1) | exp.bit(k) as usize;
-            }
-            let entry = &table[(val >> 1) * n..((val >> 1) + 1) * n];
-            if first {
-                acc.copy_from_slice(entry);
-                first = false;
-            } else {
-                for _ in lo..=hi {
-                    ws.sqr(tmp, acc);
-                    core::mem::swap(&mut acc, &mut tmp);
-                }
-                ws.mul(tmp, acc, entry);
-                core::mem::swap(&mut acc, &mut tmp);
-            }
-            i = lo;
-        }
-        // The odd-power table can now hold the unit for conversion out.
-        let one = &mut table[..n];
-        one.fill(0);
-        one[0] = 1;
-        ws.mul(tmp, acc, one);
-        Nat::from_limbs(tmp)
+        product(&mut table[..n], acc, Some(r2));
+    } else {
+        pad(base, &mut table[..n]);
     }
+    if half > 1 {
+        product(tmp, &table[..n], None);
+        for i in 1..half {
+            let (done, rest) = table.split_at_mut(i * n);
+            product(&mut rest[..n], &done[(i - 1) * n..], Some(tmp));
+        }
+    }
+
+    let mut first = true;
+    let mut i = bits; // bits i.. are consumed
+    while i > 0 {
+        let hi = i - 1;
+        if !exp.bit(hi) {
+            product(tmp, acc, None);
+            core::mem::swap(&mut acc, &mut tmp);
+            i = hi;
+            continue;
+        }
+        // Longest window [lo, hi] of at most w bits ending in a one.
+        let mut lo = hi.saturating_sub(w - 1);
+        while !exp.bit(lo) {
+            lo += 1;
+        }
+        let mut val = 0usize;
+        for k in (lo..=hi).rev() {
+            val = (val << 1) | exp.bit(k) as usize;
+        }
+        let entry = &table[(val >> 1) * n..((val >> 1) + 1) * n];
+        if first {
+            acc.copy_from_slice(entry);
+            first = false;
+        } else {
+            for _ in lo..=hi {
+                product(tmp, acc, None);
+                core::mem::swap(&mut acc, &mut tmp);
+            }
+            product(tmp, acc, Some(entry));
+            core::mem::swap(&mut acc, &mut tmp);
+        }
+        i = lo;
+    }
+    if r2.is_none() {
+        return Nat::from_limbs(acc);
+    }
+    // The odd-power table can now hold the unit for conversion out.
+    let one = &mut table[..n];
+    one.fill(0);
+    one[0] = 1;
+    product(tmp, acc, Some(one));
+    Nat::from_limbs(tmp)
 }
 
 #[cfg(feature = "parallel")]

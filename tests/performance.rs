@@ -262,3 +262,28 @@ fn montgomery_reuses_storage_across_sparse_and_dense_powers() {
         }
     }
 }
+
+#[test]
+fn wide_reduction_matches_arbitrary_precision_division() {
+    let one = Nat::one();
+    // Exact and padded block lengths. Exercise both extreme normalization
+    // shifts and the change in reduction algorithm at the crossover.
+    for n in [159, 160, 161, 191, 256, 257, 321, 513] {
+        let a = sample(n + 3, 218);
+        let b = sample(n, 616);
+        let high = one.shl(64 * (n as u64 - 1));
+        let max = high.shl(64).checked_sub(&one).unwrap();
+        for modulus in [&max, &high, &high.add(&one), &sample(n, 21)] {
+            let mut ctx = ModContext::new(modulus);
+            assert_eq!(ctx.mul(&a, &b), a.mul(&b).div_rem(modulus).unwrap().1);
+            let last = modulus.checked_sub(&one).unwrap();
+            assert_eq!(ctx.mul(&last, &last), one);
+            for (base, e) in [(&b, 65537), (&a, 3575), (&last, 2), (&one, 3), (modulus, 4)] {
+                let e = Nat::from_u64(e);
+                let want = reference_power(base, &e, modulus);
+                assert_eq!(ctx.pow(base, &e), want);
+                assert_eq!(base.modpow(&e, modulus), want);
+            }
+        }
+    }
+}

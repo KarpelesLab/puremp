@@ -10,6 +10,9 @@
 //! NTT), squaring, division (single-limb, Knuth Algorithm D, and Burnikel–Ziegler),
 //! shifts, GCD (binary → Lehmer), roots, and sub-quadratic radix I/O.
 
+mod wide;
+pub(crate) use wide::Wide;
+
 use core::cmp::Ordering;
 use core::fmt;
 use core::str::FromStr;
@@ -6352,8 +6355,9 @@ pub(crate) fn horner_base_chunks(chunks: &[Limb], base: Limb) -> Nat {
 impl Nat {
     /// Returns `self^exp mod modulus`. Panics if `modulus` is zero.
     ///
-    /// Multi-limb moduli use Montgomery reduction when odd and Barrett when
-    /// even. For repeated operations, reuse a [`crate::performance::ModContext`].
+    /// Multi-limb moduli use Montgomery or Barrett reduction, switching
+    /// to recursive division for large widths. For repeated operations,
+    /// reuse a [`crate::performance::ModContext`].
     pub fn modpow(&self, exp: &Nat, modulus: &Nat) -> Nat {
         assert!(!modulus.is_zero(), "modpow: zero modulus");
         if modulus.is_one() {

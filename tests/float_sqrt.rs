@@ -3,6 +3,7 @@
 
 use core::cmp::Ordering::{Equal, Greater, Less};
 use puremp::{Float, FloatScratch, Int, RoundingMode, RoundingMode::*, Sign};
+use puremp::{Nat, SeedRng};
 
 const MODES: [RoundingMode; 5] = [
     Nearest,
@@ -55,6 +56,48 @@ fn squares_midpoints_and_carries() {
                     );
                     assert_eq!(got.0.precision(), p);
                 }
+            }
+        }
+    }
+}
+
+#[test]
+fn dense_trial_roots_on_either_side_of_a_midpoint() {
+    let mut rng = SeedRng::new(73001);
+    let mut scratch = FloatScratch::new();
+    // Exercise both sides of the deferred division and stack cutoffs.
+    for limbs in (7..=97).chain([128, 193, 256]) {
+        let p = 64 * limbs;
+        let s = Int::from(Nat::random_bits(p - 1, &mut rng)).add(&Int::ONE.mul_2k(p - 1));
+        let lo = Float::from_int(&s, p, Nearest);
+        let hi = Float::from_int(&s.add_u64(1), p, Nearest);
+        let square = s.square();
+        let midpoint = square.add(&s);
+        let tie = midpoint.mul_2k(2).add_u64(1);
+        let mut out = Float::zero(p);
+        for (rad, exp, up) in [
+            (square, 0, None),
+            (midpoint.clone(), 0, Some(false)),
+            (midpoint.add_u64(1), 0, Some(true)),
+            (tie.clone(), -2, Some(s.is_odd())),
+            (tie.mul_2k(1).add_u64(1), -3, Some(true)),
+        ] {
+            let x = Float::from_int_exp(&rad, exp, rad.bit_len().into(), Nearest);
+            for mode in MODES {
+                let want = match up {
+                    None => (&lo, Equal),
+                    Some(round_up)
+                        if (mode == Nearest && round_up)
+                            || matches!(mode, AwayFromZero | TowardPositive) =>
+                    {
+                        (&hi, Greater)
+                    }
+                    _ => (&lo, Less),
+                };
+                let (root, direction) = x.sqrt_ternary(p, mode);
+                assert_eq!((&root, direction), want, "p={p}, mode={mode:?}");
+                let flag = scratch.sqrt_into(&mut out, &x, mode).unwrap();
+                assert_eq!((&out, flag), want, "scratch p={p}, mode={mode:?}");
             }
         }
     }

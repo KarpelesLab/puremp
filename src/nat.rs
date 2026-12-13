@@ -1652,14 +1652,14 @@ fn sqrtrem_slice(s: &mut [Limb], r: &mut [Limb], a: &[Limb], scratch: &mut [Limb
     carry as Limb
 }
 
-/// Trial root with one extra low limb. Return its guard bit only when
-/// both the retained root and guard are certain and the tail is nonzero.
+/// Compute the floor root with one extra trial limb. Return the guard
+/// bit and whether the tail beyond it is nonzero.
 fn sqrt_trial(
     root: &mut [Limb],
     rem: &mut [Limb],
     a: &[Limb],
     scratch: &mut [Limb],
-) -> Option<bool> {
+) -> (bool, bool) {
     // As in sqrtrem_slice, but for A = a·β². Write A = (s₁² + R)·β^(2l)
     // + a₁·β^l + a₀, where the top 2h limbs provide the exact s₁ and R.
     let n = root.len() + 1;
@@ -1672,19 +1672,52 @@ fn sqrt_trial(
     num[..l].copy_from_slice(&a[l - 2..2 * l - 2]);
     num[l..n].copy_from_slice(&rem[..h]);
     num[n] = high;
-    div_schoolbook_normalized::<true>(num, hi, q);
+    div_schoolbook_impl::<true, true>(&mut [], num, hi, q);
 
-    // t = floor((R·β^l + a₁)/(2s₁)) = q >> 1. Require t < β^l.
+    // If t = q >> 1 reaches β^l, S = (s₁+1)·β^l is an upper
+    // bound by construction, and 0 < S²−A ≤ β^(2l) < 2S−1.
+    if q[l] >= 2 {
+        lo.fill(Limb::MAX);
+        return (true, true);
+    }
     // With s = s₁·β^l + t, −(β^l−1)² ≤ A − s² < 2s₁·β^l.
     // Since 2s ≥ β^(2l), s−1 < √A < s+1. Only a multiple of β/2
     // can touch a rounding boundary or be exact in that open interval.
-    if q[l] >= 2 || q[0] >> 1 == 0 {
-        return None;
-    }
     for (x, pair) in lo.iter_mut().zip(q[1..].windows(2)) {
         *x = (pair[0] >> 1) | (pair[1] << 63);
     }
-    Some(q[1] & 1 != 0)
+    let guard = q[1] & 1 != 0;
+    if q[0] >> 1 != 0 {
+        return (guard, true);
+    }
+
+    // Here t/β = lo + guard/2. Division kept the exact remainder.
+    // Fold the odd quotient bit back into it to get u = N − 2s₁·t.
+    // Compare u·β^(l−2) + (a mod β^(l−2)) with (t/β)². Their difference
+    // is (A − s²)/β², so only the low part of the root needs squaring.
+    if (q[0] == 1 && add_n_in_place(&mut num[..h], hi) != 0) || (h > l && num[l] != 0) {
+        return (guard, true);
+    }
+    let sq = &mut rest[..2 * lo.len()];
+    sq.fill(0);
+    sqr_into(lo, sq);
+    if guard {
+        add_at(sq, 0, lo);
+    }
+    let cmp = cmp_limbs(&num[..l], &sq[l - 2..]).then_with(|| cmp_limbs(&a[..l - 2], &sq[..l - 2]));
+    if guard {
+        // The missing 1/4 puts equality strictly below the midpoint.
+        return (cmp.is_gt(), true);
+    }
+    match cmp {
+        Ordering::Less => {
+            let underflow = decr(root);
+            debug_assert!(!underflow);
+            (true, true)
+        }
+        Ordering::Equal => (false, false),
+        Ordering::Greater => (false, true),
+    }
 }
 
 /// Square root for a left-shifted significand whose top bit will be
@@ -1722,10 +1755,9 @@ pub(crate) fn sqrt_aligned<const REUSE: bool>(
         } else {
             alloc::vec![0; n]
         };
-        if n >= 8
-            && let Some(guard) = sqrt_trial(&mut root, rem, buf, scratch)
-        {
-            return (Nat { limbs: root }, guard, true);
+        if n >= 8 {
+            let (guard, sticky) = sqrt_trial(&mut root, rem, buf, scratch);
+            return (Nat { limbs: root }, guard, sticky);
         }
         let carry = sqrtrem_slice(&mut root, rem, buf, scratch);
         let above = carry != 0 || cmp_limbs(rem, &root).is_gt();
@@ -1776,8 +1808,10 @@ fn isqrt_slices(
     let odd = a.len() % 2;
     buf[..odd].fill(0);
     shl_limbs_into(a, sh, &mut buf[odd..]);
-    if root.len() < 8 || sqrt_trial(root, rem, buf, scratch).is_none() {
+    if root.len() < 8 {
         sqrtrem_slice(root, rem, buf, scratch);
+    } else {
+        sqrt_trial(root, rem, buf, scratch);
     }
     shr_limbs_in_place(root, sh / 2 + 32 * odd as u32);
 }
@@ -1824,14 +1858,31 @@ fn sqrt_floor(a: &Nat) -> Nat {
     let mut num = Vec::with_capacity(l + rem.limbs.len());
     num.extend_from_slice(&a.limbs[split - l..split]);
     num.extend_from_slice(&rem.limbs);
-    let mut q = Nat::from_limb_vec(num).quotient_large(&hi.shl(1));
-    let guard = 32 * pad as u32;
-    if q.limbs.len() > l || q.limbs.first().is_none_or(|x| x.trailing_zeros() >= guard) {
-        return sqrt_rem(a).0;
+    let (mut q, u) = Nat::from_limb_vec(num)
+        .div_rem(&hi.shl(1))
+        .expect("nonzero root");
+    let guard = 32 * pad as u64;
+    if q.limbs.len() > l {
+        // As in sqrt_trial, the root lies just below (hi + 1)·β^l.
+        q.limbs.truncate(l);
+        q.limbs.fill(Limb::MAX);
+    } else if !q.is_zero() && q.trailing_zeros() >= guard {
+        // Compare u·β^l + a₀ with q² after dividing both by β^pad.
+        // The quotient can be one too large, never one too small.
+        let mut tail = Vec::with_capacity(l - pad + u.limbs.len());
+        tail.extend_from_slice(&a.limbs[..l - pad]);
+        tail.extend_from_slice(&u.limbs);
+        if Nat::from_limb_vec(tail)
+            .cmp_ref(&q.shr(guard).square())
+            .is_lt()
+        {
+            let underflow = decr(&mut q.limbs);
+            debug_assert!(!underflow);
+        }
     }
     q.limbs.resize(l, 0);
     q.limbs.extend_from_slice(&hi.limbs);
-    q.shr_assign_bits(guard as u64);
+    q.shr_assign_bits(guard);
     q
 }
 
@@ -3803,7 +3854,7 @@ impl ArithmeticScratch {
                     bz_div_half(&mut window[half..], d, &mut part[half..], ws);
                 }
                 let k = half.min(part.len());
-                div_schoolbook_impl::<true>(ws, &mut window[..width + k], d, &mut part[..k]);
+                div_schoolbook_impl::<true, false>(ws, &mut window[..width + k], d, &mut part[..k]);
             } else {
                 bz_div_window(window, d, part, ws);
             }
@@ -6076,13 +6127,13 @@ fn div_schoolbook_normalized<const QUOTIENT_ONLY: bool>(
     d: &[Limb],
     q: &mut [Limb],
 ) {
-    div_schoolbook_impl::<QUOTIENT_ONLY>(&mut [], u, d, q);
+    div_schoolbook_impl::<QUOTIENT_ONLY, false>(&mut [], u, d, q);
 }
 
 // A final half-block from Burnikel–Ziegler can reuse its product buffer
 // and multiplication scratch if the deferred terms must be evaluated.
 #[inline]
-fn div_schoolbook_impl<const QUOTIENT_ONLY: bool>(
+fn div_schoolbook_impl<const QUOTIENT_ONLY: bool, const SQRT_TRIAL: bool>(
     ws: &mut [Limb],
     u: &mut [Limb],
     d: &[Limb],
@@ -6140,7 +6191,10 @@ fn div_schoolbook_impl<const QUOTIENT_ONLY: bool>(
         };
         q[j] = qj;
     }
-    if defer && u[n - 1] < q.len() as Limb {
+    // A trial root needs the exact remainder if the corrected low digit
+    // is 0 or 1. A correction can lower the quotient by at most one.
+    let keep_rem = SQRT_TRIAL && q[0] <= 2;
+    if defer && (keep_rem || u[n - 1] < q.len() as Limb) {
         // R = dividend − q·d + E, with 0 ≤ R < d and E the deferred
         // products. E < q.len()·β^(n−1) < d for these block sizes.
         // Only a small R can have R < E. Subtract the omitted triangle in
@@ -6171,9 +6225,18 @@ fn div_schoolbook_impl<const QUOTIENT_ONLY: bool>(
         for (j, &digit) in q.iter().take(n - 2).enumerate().skip(first) {
             borrow += submul_1(&mut u[prefix + j..n - 2], &d[prefix..n - 2 - j], digit) as u128;
         }
-        if borrow > limbs_u128(&u[n - 2..n]) {
+        let high = limbs_u128(&u[n - 2..n]);
+        if keep_rem {
+            let diff = high.wrapping_sub(borrow);
+            u[n - 2] = diff as Limb;
+            u[n - 1] = (diff >> 64) as Limb;
+        }
+        if borrow > high {
             let underflow = decr(q);
             debug_assert!(!underflow);
+            if keep_rem {
+                add_n_in_place(&mut u[..n], d);
+            }
         }
     }
 }
@@ -8131,6 +8194,7 @@ mod tests {
         };
         let check = |a: &Nat| {
             let (s, r) = sqrt_rem(a);
+            assert_eq!(a.isqrt(), s, "trial root must match full remainder");
             assert_eq!(s.square().add(&r), *a, "s² + r = a");
             assert!(r.cmp_ref(&s.shl(1)) != Ordering::Greater, "r ≤ 2s");
         };

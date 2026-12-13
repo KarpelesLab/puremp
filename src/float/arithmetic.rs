@@ -120,9 +120,16 @@ pub(super) fn sqrt_aligned<const REUSE: bool>(
     // Align to whole limbs so the integer root needs no normalization.
     // Its remainder resolves rounding without another full square.
     if p <= crate::nat::SQRT_SLICE_LIMBS as u64 * 64 {
-        let width = p.next_multiple_of(64);
+        let mut width = p.next_multiple_of(64);
         let bits = i128::from(sig.bit_len());
-        let shift = 2 * i128::from(width) - ((exp + bits) & 1) - bits;
+        let mut shift = 2 * i128::from(width) - ((exp + bits) & 1) - bits;
+        // A radicand just beyond twice the output width can still use
+        // the slice kernel. One more root limb keeps the exact tail and
+        // avoids squaring the whole root to distinguish a tie.
+        if shift < 0 && width < crate::nat::SQRT_SLICE_LIMBS as u64 * 64 {
+            width += 64;
+            shift += 128;
+        }
         if shift >= 0 {
             let (mut root, above, inexact) = crate::nat::sqrt_aligned::<REUSE>(
                 sig,

@@ -91,6 +91,8 @@ mod regression;
 pub use regression::{
     LogisticRegression, MultipleLinearRegression, logistic_regression, multiple_linear_regression,
 };
+#[cfg(all(feature = "linalg", feature = "parallel"))]
+pub use regression::{logistic_regression_parallel, multiple_linear_regression_parallel};
 mod sample;
 mod stream;
 pub use fit::{

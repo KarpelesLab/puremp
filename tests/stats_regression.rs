@@ -98,3 +98,28 @@ fn logistic_two_predictors() {
         z("-6.62326087188428652665686896965797802689919911205397380949999")
     );
 }
+
+#[cfg(feature = "parallel")]
+#[test]
+fn ordered_parallel_regression() {
+    let x = Matrix::new(768, 2, (0..1536).map(|i| f((i % 11) as f64 - 5.)).collect());
+    let y: Vec<_> = (0..768).map(|i| f(f64::from((i % 7) < 3))).collect();
+    let linear = multiple_linear_regression(&x, &y, 80).unwrap();
+    let logistic = logistic_regression(&x, &y, 80, 32).unwrap();
+    for n in [1, 3, 8] {
+        puremp::parallel::with_threads(n, || {
+            assert_eq!(
+                multiple_linear_regression_parallel(&x, &y, 80).unwrap(),
+                linear
+            );
+            assert_eq!(
+                logistic_regression_parallel(&x, &y, 80, 32).unwrap(),
+                logistic
+            );
+            assert_eq!(
+                logistic_regression_parallel(&x, &y[..2], 80, 32),
+                Err(Error::Domain)
+            );
+        });
+    }
+}

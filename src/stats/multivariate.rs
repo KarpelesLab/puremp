@@ -158,14 +158,21 @@ impl MultivariateNormal {
         // A singular sample may appear positive definite after rounding
         // its covariance. Check the centered design before that rounding.
         let centered = Matrix::new(d, n, columns.into_iter().flatten().collect()).transpose();
-        rank_qr(&centered, w)?;
+        rank_qr::<false>(&centered, w)?;
         Self::new(mean, cov)
     }
 }
 
 // Compare each pivot with its original column scale. This also detects
 // a constant predictor after centering without an absolute threshold.
-pub(super) fn rank_qr(x: &Matrix<Float>, w: u64) -> Result<crate::linalg::Qr> {
+pub(super) fn rank_qr<const PAR: bool>(x: &Matrix<Float>, w: u64) -> Result<crate::linalg::Qr> {
+    #[cfg(feature = "parallel")]
+    let qr = if PAR {
+        crate::linalg::qr_parallel(x, w)?
+    } else {
+        crate::linalg::qr(x, w)?
+    };
+    #[cfg(not(feature = "parallel"))]
     let qr = crate::linalg::qr(x, w)?;
     for j in 0..x.cols() {
         let scale = (0..x.rows())

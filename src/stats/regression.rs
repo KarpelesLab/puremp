@@ -15,7 +15,7 @@ struct Design {
 type M = Matrix<Float>;
 
 impl Design {
-    fn new(xs: &M, ys: &[Float], bits: u64) -> Result<(Self, Qr, u64)> {
+    fn new<const PAR: bool>(xs: &M, ys: &[Float], bits: u64) -> Result<(Self, Qr, u64)> {
         let (n, d) = (xs.rows(), xs.cols());
         if n <= d || d == 0 || n != ys.len() {
             return Err(Error::Domain);
@@ -44,7 +44,7 @@ impl Design {
             means.push(mu);
             scales.push(scale);
         }
-        let qr = multivariate::rank_qr(&x, w)?;
+        let qr = multivariate::rank_qr::<PAR>(&x, w)?;
         Ok((Self { x, means, scales }, qr, w))
     }
 
@@ -114,7 +114,26 @@ pub fn multiple_linear_regression(
     response: &[Float],
     bits: u64,
 ) -> Result<MultipleLinearRegression> {
-    let (design, qr, w) = Design::new(predictors, response, bits)?;
+    multiple_linear_regression_impl::<false>(predictors, response, bits)
+}
+
+/// Parallel [`multiple_linear_regression`] using concurrent
+/// QR factorization and residual evaluations.
+#[cfg(feature = "parallel")]
+pub fn multiple_linear_regression_parallel(
+    predictors: &M,
+    response: &[Float],
+    bits: u64,
+) -> Result<MultipleLinearRegression> {
+    multiple_linear_regression_impl::<true>(predictors, response, bits)
+}
+
+fn multiple_linear_regression_impl<const PAR: bool>(
+    predictors: &M,
+    response: &[Float],
+    bits: u64,
+) -> Result<MultipleLinearRegression> {
+    let (design, qr, w) = Design::new::<PAR>(predictors, response, bits)?;
     let d = design.x.cols();
     let y: Vec<_> = centered(response, w)?.collect();
     let qt = qr.q.transpose();
@@ -132,13 +151,10 @@ pub fn multiple_linear_regression(
         beta[i] = v.checked_div(qr.r.get(i, i), w, Nearest)?;
     }
     let (intercept, coefficients) = design.coefficients(&average(response, w)?, &beta, bits, w)?;
-    let residual: Vec<_> = design
-        .x
-        .as_slice()
-        .chunks_exact(d)
-        .zip(&y)
-        .map(|(row, yi)| yi.checked_sub(&Float::checked_dot(row, &beta, w, Nearest)?, w, Nearest))
-        .collect::<Result<_>>()?;
+    let residual = rows::<PAR, _>(y.len(), 256, |i| {
+        let row = &design.x.as_slice()[i * d..(i + 1) * d];
+        y[i].checked_sub(&Float::checked_dot(row, &beta, w, Nearest)?, w, Nearest)
+    })?;
     let rss = Float::checked_dot(&residual, &residual, w, Nearest)?;
     let total = Float::checked_dot(&y, &y, w, Nearest)?;
     let r_squared = if total.is_zero() {
@@ -190,13 +206,33 @@ struct Likelihood {
     weights: Vec<Float>,
 }
 
+// Values are collected in observation order. Each subsequent sum
+// sees exactly the same rounded terms as the serial solver.
+fn rows<const PAR: bool, T: Send>(
+    n: usize,
+    grain: usize,
+    f: impl Fn(usize) -> Result<T> + Sync,
+) -> Result<Vec<T>> {
+    #[cfg(feature = "parallel")]
+    if PAR && crate::parallel::workers(n, grain) > 1 {
+        return crate::parallel::map_indices(n, grain, f)
+            .into_iter()
+            .collect();
+    }
+    #[cfg(not(feature = "parallel"))]
+    let _ = grain;
+    (0..n).map(f).collect()
+}
+
 impl Likelihood {
-    fn evaluate(x: &M, y: &[Float], beta: &[Float], w: u64) -> Result<Self> {
+    fn evaluate<const PAR: bool>(x: &M, y: &[Float], beta: &[Float], w: u64) -> Result<Self> {
         let mut loss = Vec::with_capacity(y.len());
         let mut score = Vec::with_capacity(y.len());
         let mut weights = Vec::with_capacity(y.len());
         let one = num(1, w);
-        for (row, yi) in x.as_slice().chunks_exact(beta.len()).zip(y) {
+        let term = |i: usize| -> Result<_> {
+            let row = &x.as_slice()[i * beta.len()..(i + 1) * beta.len()];
+            let yi = &y[i];
             // Work with the signed margin and exp(-|z|). Avoid the
             // subtraction 1−sigmoid(z) near a confident classification.
             let z = Float::checked_dot(row, beta, w, Nearest)?;
@@ -204,10 +240,28 @@ impl Likelihood {
             let e = z.abs().neg().checked_exp(w, Nearest)?;
             let denom = &one + &e;
             let v = e.checked_log1p(w, Nearest)?;
-            loss.push(if wrong { v + z.abs() } else { v });
+            let loss = if wrong { v + z.abs() } else { v };
             let magnitude = if wrong { &one } else { &e } / &denom;
-            score.push(if yi.is_zero() { -magnitude } else { magnitude });
-            weights.push(e / (&denom * &denom));
+            let score = if yi.is_zero() { -magnitude } else { magnitude };
+            Ok((loss, score, e / (&denom * &denom)))
+        };
+        let mut push = |(l, s, w)| {
+            loss.push(l);
+            score.push(s);
+            weights.push(w);
+        };
+        #[cfg(feature = "parallel")]
+        let parallel = PAR && crate::parallel::workers(y.len(), 32) > 1;
+        #[cfg(not(feature = "parallel"))]
+        let parallel = false;
+        if parallel {
+            for item in rows::<PAR, _>(y.len(), 32, term)? {
+                push(item);
+            }
+        } else {
+            for i in 0..y.len() {
+                push(term(i)?);
+            }
         }
         Ok(Self {
             loss: Float::checked_sum(&loss, w, Nearest)?,
@@ -259,7 +313,28 @@ pub fn logistic_regression(
     bits: u64,
     max_iterations: usize,
 ) -> Result<LogisticRegression> {
-    let (design, _, w) = Design::new(predictors, response, bits)?;
+    logistic_regression_impl::<false>(predictors, response, bits, max_iterations)
+}
+
+/// Parallel [`logistic_regression`] using concurrent
+/// QR factorization and independent observation likelihoods.
+#[cfg(feature = "parallel")]
+pub fn logistic_regression_parallel(
+    predictors: &M,
+    response: &[Float],
+    bits: u64,
+    max_iterations: usize,
+) -> Result<LogisticRegression> {
+    logistic_regression_impl::<true>(predictors, response, bits, max_iterations)
+}
+
+fn logistic_regression_impl<const PAR: bool>(
+    predictors: &M,
+    response: &[Float],
+    bits: u64,
+    max_iterations: usize,
+) -> Result<LogisticRegression> {
+    let (design, _, w) = Design::new::<PAR>(predictors, response, bits)?;
     let one = num(1, w);
     let zeros = response.iter().filter(|y| y.is_zero()).count();
     if zeros == 0 || zeros == response.len() || response.iter().any(|y| !y.is_zero() && y != &one) {
@@ -267,7 +342,7 @@ pub fn logistic_regression(
     }
     let xt = design.x.transpose();
     let mut beta = vec![Float::zero(w); xt.rows()];
-    let mut state = Likelihood::evaluate(&design.x, response, &beta, w)?;
+    let mut state = Likelihood::evaluate::<PAR>(&design.x, response, &beta, w)?;
     let tolerance = one.checked_ldexp(-(bits as i64) - 8)?;
     for iterations in 1..=max_iterations {
         let direction = state.step(&xt, w)?;
@@ -292,7 +367,7 @@ pub fn logistic_regression(
                 .zip(&direction)
                 .map(|(x, d)| d.checked_fma(&scale, x, w, Nearest))
                 .collect::<Result<_>>()?;
-            let candidate = Likelihood::evaluate(&design.x, response, &next, w)?;
+            let candidate = Likelihood::evaluate::<PAR>(&design.x, response, &next, w)?;
             if candidate.loss <= &state.loss + (&state.loss + &one).checked_ldexp(8 - w as i64)? {
                 accepted = Some((next, candidate));
                 break;

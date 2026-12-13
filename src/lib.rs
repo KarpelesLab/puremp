@@ -383,6 +383,8 @@ pub use stats::{
     linear_regression_parallel, mean_parallel, sample_covariance_parallel, sample_std_dev_parallel,
     sample_variance_parallel, std_dev_parallel, variance_parallel,
 };
+#[cfg(all(feature = "stats", feature = "linalg", feature = "parallel"))]
+pub use stats::{logistic_regression_parallel, multiple_linear_regression_parallel};
 
 #[cfg(feature = "integral")]
 pub mod integral;

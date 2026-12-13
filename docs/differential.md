@@ -64,7 +64,7 @@ by `cargo test` as well.
 
 The separate MPFR job compares both the checked and ordinary Rust methods for
 `exp`, `exp2`, `expm1`, `ln`, `log1p`, `log2`, `sqrt`, `sin`, `cos`, `tan`,
-`sin_cos`, `fma` and `hypot` against MPFR. MPFR 4.2 or newer also checks
+`sin_cos`, `asin`, `acos`, `atan`, `atan2`, `fma` and `hypot` against MPFR. MPFR 4.2 or newer also checks
 `sinpi` and `cospi` around multiples of a half turn. The reference program
 exports the exact input and result as signed binary significands, exponents
 and precisions. This catches a one-bit error, a lost zero sign or a changed
@@ -93,8 +93,7 @@ of additional random inputs. All five rounding modes are exercised for each
 applicable function. Replay a scheduled run with its GitHub run ID as the
 seed and 10000 cases. Ordinary Cargo tests skip this external comparison.
 
-The same run also checks a fixed sample of inverse trigonometric and
-hyperbolic functions, the error functions, gamma, log gamma, digamma and
+The same run also checks a fixed sample of hyperbolic functions, the error functions, gamma, log gamma, digamma and
 zeta. Inputs include dyadics within 2⁻²⁰⁰ of 1 and −1. These comparisons
 guard against regressions in the adaptive algorithms. They give no general
 rounding guarantee for those functions.

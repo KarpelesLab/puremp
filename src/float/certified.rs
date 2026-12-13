@@ -23,6 +23,9 @@ enum Function {
     Tan,
     Sinpi,
     Cospi,
+    Atan,
+    Asin,
+    Acos,
 }
 
 // Fractional bits available for extra work, including argument reduction.
@@ -69,6 +72,7 @@ macro_rules! checked_function {
 }
 
 mod elementary;
+mod inverse;
 mod trigonometry;
 mod two_over_pi;
 
@@ -217,6 +221,47 @@ fn perturb(x: &Float, increase_magnitude: bool, p: u64, mode: RoundingMode) -> R
     Float::round_sig(*neg, Cow::Owned(m), i128::from(*exp) - shift, p, mode).map(|(value, _)| value)
 }
 
+// A strict correction below |x|³ can only affect tie breaking
+// once the cubic is smaller than the common rounding grid.
+fn cubic(x: &Float, outward: bool, p: u64, mode: RoundingMode) -> Option<Result<Float>> {
+    let e = top(x);
+    let bits = x.precision() - x.significand().unwrap().trailing_zeros();
+    let grid = e - i128::from(bits.max(p + 2)) + 1;
+    (e < -1 && 3 * (e + 1) <= grid).then(|| perturb(x, outward, p, mode))
+}
+
+// Near one, acos(1−d)=2 asin(sqrt(d/2)) and
+// acosh(1+d)=2 asinh(sqrt(d/2)). If sqrt(2d) is exactly dyadic,
+// the correction is strictly positive/negative and < (sqrt(2d))³.
+fn endpoint(
+    x: &Float,
+    hyperbolic: bool,
+    p: u64,
+    mode: RoundingMode,
+    limit: u64,
+) -> Option<Result<Float>> {
+    if top(x).abs() > 1 || x.precision() < 8 {
+        return None;
+    }
+    let one = Float::from_int(&Int::ONE, 1, mode);
+    let bits = (2 * p + 4).min(limit);
+    let (d, exact) = if hyperbolic {
+        x.sub_ternary(&one, bits, RoundingMode::Nearest)
+    } else {
+        one.sub_ternary(x, bits, RoundingMode::Nearest)
+    };
+    if exact != core::cmp::Ordering::Equal || d.is_zero() || top(&d) > -4 {
+        return None;
+    }
+    let (root, exact) = d
+        .scale_pow2(1)
+        .sqrt_ternary((p + 1).min(limit), RoundingMode::Nearest);
+    if exact != core::cmp::Ordering::Equal {
+        return None;
+    }
+    cubic(&root, !hyperbolic, p, mode)
+}
+
 fn evaluate(x: &Float, op: Function, p: u64, mode: RoundingMode, limit: u64) -> Result<Float> {
     if !x.is_finite()
         || (matches!(op, Function::Ln | Function::Log2) && (x.is_zero() || x.is_sign_negative()))
@@ -225,6 +270,9 @@ fn evaluate(x: &Float, op: Function, p: u64, mode: RoundingMode, limit: u64) -> 
     }
     if p > limit {
         return Err(Error::ResourceLimit);
+    }
+    if matches!(op, Function::Asin | Function::Acos | Function::Atan) {
+        return inverse::evaluate_inverse(x, op, p, mode, limit);
     }
     if x.is_zero() {
         return Ok(match op {

@@ -18,8 +18,13 @@
 //! arithmetic with explicit errors, see [`Float::checked_from_int_exp`],
 //! [`Float::checked_mul`], [`Float::checked_div`] and [`Float::checked_sqrt`].
 //!
-//! Exponential, logarithm, sine, cosine and tangent use certified
-//! enclosures for finite in-domain inputs. For explicit control of the
+//! Exponentials (`exp`, `exp2`, `expm1`), logarithms (`ln`, `log2`,
+//! `log1p`), circular functions (`sin`, `cos`, `tan`, `sin_cos`, `sinpi`,
+//! `cospi`) and their inverses (`asin`, `acos`, `atan`, `atan2`) use
+//! certified enclosures for finite in-domain inputs. Ordinary methods
+//! panic on unrepresentable exponents or unresolved rounding after
+//! 65,536 extra bits. Checked methods return an error instead and use
+//! 4096 extra bits by default. For explicit control of the
 //! working precision, see e.g. [`Float::checked_sin_with_limit`].
 //!
 //! Other transcendental functions and constants use adaptive guard
@@ -1367,6 +1372,11 @@ impl fmt::UpperExp for Float {
 
 impl fmt::Debug for Float {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // Logging an extreme exponent must not materialize a decimal
+        // expansion (or an exact rational) with billions of digits.
+        if self.exponent().is_some_and(|e| e.unsigned_abs() > 65_536) {
+            return write!(f, "Float({})", self.to_exact_string());
+        }
         write!(f, "Float({self} @ {}bit)", self.precision)
     }
 }
@@ -1650,31 +1660,6 @@ impl Float {
         }
     }
 
-    /// Returns `atan(self)`.
-    pub fn atan(&self, precision: u64, mode: RoundingMode) -> Float {
-        if let Some(value) = self.cubic_correction(precision, mode, false) {
-            return value;
-        }
-        match &self.repr {
-            Repr::NaN => Float::nan(precision),
-            Repr::Inf(neg) => {
-                // atan(±∞) = ±π/2
-                let mode = match (*neg, mode) {
-                    (true, RoundingMode::TowardNegative) => RoundingMode::TowardPositive,
-                    (true, RoundingMode::TowardPositive) => RoundingMode::TowardNegative,
-                    _ => mode,
-                };
-                let half_pi = Float::pi(precision, mode).scale_pow2(-1);
-                if *neg { half_pi.neg() } else { half_pi }
-            }
-            Repr::Zero(_) => Float::zero_signed(self.is_sign_negative(), precision),
-            Repr::Normal { .. } => {
-                let x = self.clone();
-                Float::ziv(precision, mode, move |w| atan_at(&x.round(w, NEAR), w))
-            }
-        }
-    }
-
     /// Returns `sinh(self) = (eˣ − e⁻ˣ)/2`.
     pub fn sinh(&self, precision: u64, mode: RoundingMode) -> Float {
         if self.is_nan() {
@@ -1739,72 +1724,6 @@ impl Float {
         let x = self.clone();
         Float::ziv(precision, mode, move |w| {
             x.sinh(w, NEAR).div(&x.cosh(w, NEAR), w, NEAR)
-        })
-    }
-
-    /// Returns `asin(self)` (domain `[-1, 1]`; `NaN` outside).
-    pub fn asin(&self, precision: u64, mode: RoundingMode) -> Float {
-        if !self.is_finite() {
-            return Float::nan(precision);
-        }
-        if let Some(value) = self.cubic_correction(precision, mode, true) {
-            return value;
-        }
-        let x = self.clone();
-        // asin(x) = atan(x / √(1 − x²)); |x| > 1 yields √(negative) = NaN.
-        Float::ziv(precision, mode, move |w| {
-            let one = Float::from_int(&Int::ONE, w, NEAR);
-            // Preserve the distance to either endpoint before rounding.
-            let denom = one
-                .sub(&x, w, NEAR)
-                .mul(&one.add(&x, w, NEAR), w, NEAR)
-                .sqrt(w, NEAR);
-            x.div(&denom, w, NEAR).atan(w, NEAR)
-        })
-    }
-
-    /// Returns `acos(self) = π/2 − asin(self)`.
-    pub fn acos(&self, precision: u64, mode: RoundingMode) -> Float {
-        if !self.is_finite() {
-            return Float::nan(precision);
-        }
-        let x = self.clone();
-        Float::ziv(precision, mode, move |w| {
-            // Half-angle form avoids π/2 − asin(x) cancellation.
-            let one = iflt(1, w);
-            one.sub(&x, w, NEAR)
-                .div(&one.add(&x, w, NEAR), w, NEAR)
-                .sqrt(w, NEAR)
-                .atan(w, NEAR)
-                .scale_pow2(1)
-        })
-    }
-
-    /// Returns `atan2(self, x)` — the angle of the point `(x, self)` in
-    /// `(-π, π]` for finite arguments.
-    pub fn atan2(&self, x: &Float, precision: u64, mode: RoundingMode) -> Float {
-        if self.is_nan() || x.is_nan() {
-            return Float::nan(precision);
-        }
-        let (y, x) = (self.clone(), x.clone());
-        Float::ziv(precision, mode, move |w| {
-            let pi = Float::pi(w, NEAR);
-            if x.is_zero() {
-                // ±π/2 by the sign of y (0 if y is also zero).
-                if y.is_zero() {
-                    return Float::zero(w);
-                }
-                let hp = pi.scale_pow2(-1);
-                return if y.is_sign_negative() { hp.neg() } else { hp };
-            }
-            let base = y.div(&x, w, NEAR).atan(w, NEAR);
-            if !x.is_sign_negative() {
-                base
-            } else if !y.is_sign_negative() {
-                base.add(&pi, w, NEAR)
-            } else {
-                base.sub(&pi, w, NEAR)
-            }
         })
     }
 
@@ -2395,6 +2314,7 @@ fn round_ziv(val: &Float, prec: u64, mode: RoundingMode) -> Option<Float> {
 /// `None` when the series collapses to its first term. The scale is anchored
 /// to `x`'s magnitude so a small argument keeps `w`-bit *relative* precision
 /// (a fixed absolute scale would silently hand Ziv an inaccurate value).
+#[cfg(test)]
 fn odd_series_scale(x: &Float, w: u64) -> Option<u64> {
     if x.is_zero() {
         return None;
@@ -2412,6 +2332,7 @@ fn odd_series_scale(x: &Float, w: u64) -> Option<u64> {
 /// rectangular splitting ([`odd_series_rect`]); below it the term-by-term
 /// `atanh_series_simple`/[`atan_series_simple`] win. From `bench_transc_rect`:
 /// ~0.9× at 1024, ~1.2–1.3× at 1536, rising to ~5–6× at 64k.
+#[cfg(test)]
 const ODD_SERIES_RECT_THRESHOLD: u64 = 1536;
 
 /// `atanh(x) = x + x³/3 + x⁵/5 + …` at working precision `w` (needs
@@ -2452,19 +2373,9 @@ fn atanh_series_simple(x: &Float, w: u64) -> Float {
     Float::round_raw(false, sum, -(n as i64), w, NEAR).0
 }
 
-/// `atan(x) = x − x³/3 + x⁵/5 − …` at working precision `w` (needs
-/// `0 ≤ x ≤ 1/4`, supplied by the halving reduction). Dispatches like
-/// `atanh_series` between the rectangular and term-by-term series.
-fn atan_series(x: &Float, w: u64) -> Float {
-    if w >= ODD_SERIES_RECT_THRESHOLD {
-        odd_series_rect(x, w, true)
-    } else {
-        atan_series_simple(x, w)
-    }
-}
-
 /// Term-by-term `atan` series in scaled integer arithmetic like
 /// `atanh_series_simple`.
+#[cfg(test)]
 fn atan_series_simple(x: &Float, w: u64) -> Float {
     debug_assert!(!x.is_sign_negative(), "atan series needs x >= 0");
     let Some(n) = odd_series_scale(x, w) else {
@@ -2501,6 +2412,7 @@ fn atan_series_simple(x: &Float, w: u64) -> Float {
 /// into [`power_series_rect`]. Same working scale `2^-n` and single final
 /// rounding of the scaled `x·bracket` as the term-by-term versions, so the
 /// correctly-rounded result is identical.
+#[cfg(test)]
 fn odd_series_rect(x: &Float, w: u64, alternating: bool) -> Float {
     debug_assert!(!x.is_sign_negative(), "odd series needs x >= 0");
     let Some(n) = odd_series_scale(x, w) else {
@@ -3388,46 +3300,6 @@ fn series_term_count(z: &Nat, n: u64, p: impl Fn(u64) -> u64, q: impl Fn(u64) ->
             return k;
         }
     }
-}
-
-/// `atan(x)` for finite non-zero `x` at precision `w`.
-///
-/// Reduces `|x| > 1` by the complement `atan(x) = π/2 − atan(1/x)`, then halves
-/// the argument via `atan(t) = 2·atan(t/(1+√(1+t²)))` until it is small enough
-/// for the Taylor series to converge quickly (the raw series is linear near 1).
-fn atan_at(x: &Float, w: u64) -> Float {
-    let one = iflt(1, w);
-    let neg = x.is_sign_negative();
-    let ax = x.abs();
-    // |π/2 − atan(a)| < 1/a. A reciprocal can itself be outside
-    // the exponent range for very large inputs.
-    if i128::from(float_msb(&ax)) > i128::from(w) + 8 {
-        let hp = pi_at(w).scale_pow2(-1);
-        return if neg { hp.neg() } else { hp };
-    }
-    let complement = ax.partial_cmp(&one) == Some(Ordering::Greater);
-    let mut arg = if complement {
-        one.div(&ax, w, NEAR)
-    } else {
-        ax
-    };
-
-    let quarter = rflt(1, 4, w);
-    let mut halvings = 0u32;
-    while arg.partial_cmp(&quarter) == Some(Ordering::Greater) {
-        let root = one.add(&arg.mul(&arg, w, NEAR), w, NEAR).sqrt(w, NEAR);
-        arg = arg.div(&one.add(&root, w, NEAR), w, NEAR);
-        halvings += 1;
-    }
-
-    let mut result = atan_series(&arg, w);
-    for _ in 0..halvings {
-        result = result.scale_pow2(1); // × 2
-    }
-    if complement {
-        result = pi_at(w).scale_pow2(-1).sub(&result, w, NEAR);
-    }
-    if neg { result.neg() } else { result }
 }
 
 // Above these `x²` bounds a method switches: the Kummer series stays cheap and

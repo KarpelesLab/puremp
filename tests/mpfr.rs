@@ -28,7 +28,7 @@ fn compare_with_mpfr() {
         let mode = modes[fields.next().unwrap().parse::<usize>().unwrap()];
         let x = Float::from_exact_string(fields.next().unwrap()).unwrap();
         let mut operand = || Float::from_exact_string(fields.next().unwrap()).unwrap();
-        let second = matches!(op, "fma" | "hypot").then(&mut operand);
+        let second = matches!(op, "fma" | "hypot" | "atan2").then(&mut operand);
         let third = (op == "fma").then(operand);
         let expected = fields.next().unwrap();
         assert!(fields.next().is_none());
@@ -39,6 +39,10 @@ fn compare_with_mpfr() {
                 let y = second.unwrap();
                 let z = third.unwrap();
                 (x.fma(&y, &z, p, mode), Some(x.checked_fma(&y, &z, p, mode)))
+            }
+            "atan2" => {
+                let y = second.unwrap();
+                (x.atan2(&y, p, mode), Some(x.checked_atan2(&y, p, mode)))
             }
             "hypot" => {
                 let y = second.unwrap();
@@ -63,9 +67,9 @@ fn compare_with_mpfr() {
                     "cospi" => (Float::cospi, Some(Float::checked_cospi)),
                     "cos" => (Float::cos, Some(Float::checked_cos)),
                     "tan" => (Float::tan, Some(Float::checked_tan)),
-                    "atan" => (Float::atan, None),
-                    "asin" => (Float::asin, None),
-                    "acos" => (Float::acos, None),
+                    "atan" => (Float::atan, Some(Float::checked_atan)),
+                    "asin" => (Float::asin, Some(Float::checked_asin)),
+                    "acos" => (Float::acos, Some(Float::checked_acos)),
                     "sinh" => (Float::sinh, None),
                     "cosh" => (Float::cosh, None),
                     "tanh" => (Float::tanh, None),

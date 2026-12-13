@@ -43,6 +43,9 @@ static void arithmetic(mpfr_srcptr a, mpfr_srcptr b, mpfr_srcptr c, mpfr_prec_t 
         mpfr_fma(r, a, b, c, modes[i]);
         printf("fma %d ", i);
         exact(a); putchar(' '); exact(b); putchar(' '); exact(c); putchar(' '); exact(r); putchar('\n');
+        mpfr_atan2(r, a, b, modes[i]);
+        printf("atan2 %d ", i);
+        exact(a); putchar(' '); exact(b); putchar(' '); exact(r); putchar('\n');
         mpfr_hypot(r, a, b, modes[i]);
         printf("hypot %d ", i);
         exact(a); putchar(' '); exact(b); putchar(' '); exact(r); putchar('\n');
@@ -80,6 +83,11 @@ static void cases(mpfr_srcptr x, mpfr_prec_t p) {
     emit("sin", mpfr_sin, x, p);
     emit("cos", mpfr_cos, x, p);
     emit("tan", mpfr_tan, x, p);
+    emit("atan", mpfr_atan, x, p);
+    if (mpfr_cmpabs_ui(x, 1) <= 0) {
+        emit("asin", mpfr_asin, x, p);
+        emit("acos", mpfr_acos, x, p);
+    }
 #if MPFR_VERSION >= MPFR_VERSION_NUM(4, 2, 0)
     emit("sinpi", mpfr_sinpi, x, p);
     emit("cospi", mpfr_cospi, x, p);

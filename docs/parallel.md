@@ -34,6 +34,47 @@ assert_eq!(total, Float::from_int(&Int::from(16384), 128, Nearest));
   thread could not be started runs on the caller. Small workloads can
   run serially to avoid thread creation and temporary storage.
 
+## Reusing workers
+
+For repeated calls, enable `parallel-pool`. This feature includes `parallel`
+and adds the optional Rust dependency `rayon-core`. Create one pool outside
+the hot loop. The ordinary `parallel` feature remains dependency-free.
+
+```rust
+use puremp::{Float, RoundingMode::Nearest, parallel::ThreadPool};
+
+fn main() -> puremp::Result<()> {
+    let pool = ThreadPool::new(8)?;
+    let x = vec![Float::from_f64(0.5, 128, Nearest); 65536];
+    let (sum, norm) = pool.install(|| {
+        let sum = Float::sum_parallel(&x, 128, Nearest);
+        let norm = Float::norm_parallel(&x, 128, Nearest);
+        (sum, norm)
+    });
+    assert_eq!((sum.to_f64(), norm.to_f64()), (32768.0, 128.0));
+    Ok(())
+}
+```
+
+`new(8)` starts at most seven background workers. Zero uses the current
+budget and one starts none. A worker creation failure returns
+`Error::ResourceLimit`. Cloning a pool shares its workers. The pool does
+not configure Rayon's global pool. The caller runs the closure and
+participates in each scoped operation. Multiple callers sharing the pool
+each contribute their own calling thread. Avoid callbacks that wait for
+sibling jobs, as those jobs may run sequentially on the same worker.
+
+`parallel::pooled()` reports whether a background pool is installed on
+the current thread. `with_threads` still limits each operation. A smaller
+budget may be faster for short operations. Both pool and limit are
+restored on return or panic. Independent factorization walks can still
+start their own scoped threads within the budget.
+
+Use `parallel::map_init(values, grain, init, f)` when each worker needs
+scratch space for a contiguous range. Each nonempty range constructs its
+own state, reuses it across calls to `f` and drops it before returning.
+The initializer may create a type that does not implement `Send`.
+
 ## Operations
 
 The second column lists additional features when building with
@@ -45,14 +86,16 @@ The second column lists additional features when building with
 | Certified constants | `float` | `Float::pi_parallel`, `ln2_parallel`, `e_parallel`, `catalan_parallel`, `euler_gamma_parallel` and their checked variants |
 | Float reductions | `float` | `sum_parallel`, `dot_parallel`, `weighted_sum_parallel`, `norm_parallel`, `logsumexp_parallel` and their `checked_` variants |
 | Dense matrices | `matrix` | `Matrix::mul_parallel` and, with `float`, `checked_mul_parallel` |
+| Dense factorizations | `linalg` | `lu_parallel`, `cholesky_parallel`, `qr_parallel`, `inverse_parallel`, `svd_parallel`, `symmetric_eigen_parallel`. Add `complex` for `eigen_parallel` |
 | Sparse matrices | `sparse,float` | `checked_mul_parallel`, `checked_mul_vec_parallel` and, with `linalg`, `lanczos_parallel` |
 | Multiple right-hand sides | `linalg` or `sparse,float` | `solve_matrix_parallel` on dense or sparse LU and Cholesky factors |
-| Transforms | `fft` | `fft_parallel`, `ifft_parallel`, `convolve_parallel`, `convolve_real_parallel`, and reusable `FftPlan` methods including `new_parallel`, `fft_in_place_parallel` and `ifft_in_place_parallel` |
+| Transforms | `fft` | `fft_parallel`, `ifft_parallel`, `rfft_parallel`, `irfft_parallel`, `convolve_parallel`, `convolve_real_parallel`, and reusable `FftPlan` methods including `new_parallel`, `fft_in_place_parallel` and `ifft_in_place_parallel` |
 | Polynomials | `poly` | `eval_many_parallel`. Add `fft` for `mul_fft_parallel` on integer, real and complex coefficients |
 | Automatic differentiation | None | `dual::gradient_parallel`, `dual::hessian_vector_product_parallel` and, with `matrix`, `dual::jacobian_parallel` and `dual::hessian_parallel` |
 | Numerical integration | `numerics` | `integrate_gauss_kronrod_parallel` and `integrate_tanh_sinh_parallel` |
 | Solver Jacobians | `numerics,linalg` | `automatic_jacobian_parallel` and `finite_difference_jacobian_parallel` |
 | Batch statistics | `stats` | `mean_parallel`, `variance_parallel`, `std_dev_parallel`, `covariance_parallel`, `correlation_parallel`, `linear_regression_parallel` and the `sample_` variants of variance, standard deviation and covariance |
+| Model fitting | `stats` | `fit_mle_parallel` on `Normal`, `LogNormal`, `Gamma` and `Exponential`. Add `linalg` for `multiple_linear_regression_parallel` and `logistic_regression_parallel` |
 | Monte Carlo inference | `stats` | `bootstrap_interval_parallel`, `bootstrap_mean_interval_parallel`, `kolmogorov_smirnov_test_parallel` and `anderson_darling_test_parallel` |
 | Lattice sieving | `lattice` | `SieveParams::with_threads(n)` sets a separate limit, one by default. The scoped budget also applies |
 
@@ -68,10 +111,22 @@ other than powers of two, `FftPlan::new_parallel` can also parallelize
 the transform of the Bluestein kernel during setup. Either kind of plan
 supports both serial and parallel calls.
 
-Large integer products can run independent input transforms concurrently
+For real samples, `rfft` and `rfft_parallel` return the nonnegative
+frequencies. For an input of length n > 0, the result has ⌊n/2⌋ + 1
+bins. Pass the original length to `irfft(&bins, n, precision)` or
+`irfft_parallel` to distinguish even and odd inputs. The inverse divides
+by n. It requires real values for the DC bin and, for even lengths, the
+Nyquist bin. For powers of two above one, adjacent real samples share
+a half-length complex transform. Other lengths use the general transform.
+
+Balanced integer products can split into three Karatsuba or five Toom
+subproducts with a private workspace for each job. For larger operands,
+number-theoretic transforms can process both inputs concurrently
 and reconstruct blocks of the output in parallel. Allow roughly one
 extra result buffer for block reconstruction. Dense matrix products
 can divide a wide row between workers even if there is only one input row.
+A tiled Float kernel uses eight adjacent columns when it can prove exact
+fixed-point accumulation in 128 bits. Wider inputs use exact bins instead.
 
 ## Accuracy and reproducibility
 
@@ -86,6 +141,9 @@ combine exact integer results in order. The final rounding test and
 precision budget are the same as in the serial versions. For example,
 `Float::checked_pi_parallel_with_limit(65536, Nearest, 66000)` allows up
 to 66,000 working bits. Small requests and table lookups stay serial.
+With `std`, each thread can reuse the last enclosure for each of e,
+Catalan’s constant and Euler’s constant at the same working precision
+through 8216 bits. Each call still applies its own rounding mode.
 
 For [batch moments and regression](stats.md#batch-statistics), workers
 compute exact partial sums when the columns fit the accumulator limit.
@@ -111,37 +169,53 @@ The WebAssembly package runs serially.
 
 ## Example timings
 
-Times are in milliseconds. Each entry is the median of six benchmark
-runs, each reporting the median of seven interleaved measurements per
-configuration, including thread startup. The runs used the release profile
-with LTO disabled and Rust 1.100.0 on eight cores of an AMD Ryzen
-Threadripper 9970X. The harness compares every result with its serial
-reference. Timing varies with input size, precision, processor and system
-load. For short reductions, fewer workers can be faster. The Float vector,
-matrix, FFT and statistics cases use 128-bit precision. The integer
-product uses two pseudorandom 4,194,304-bit inputs. The integer polynomial
-case squares a polynomial with 2,048 coefficients.
+Run both modes with the same executable from a checkout.
 
-| Operation | Serial | 2 threads | 4 threads | 8 threads |
-| --- | ---: | ---: | ---: | ---: |
-| Factorial (131072) | 14.293 | 9.290 | 6.947 | 5.598 |
-| Binomial (131072, 65536) | 13.775 | 8.497 | 7.356 | 6.135 |
-| Integer multiply (4194304) | 11.733 | 8.056 | 6.217 | 4.130 |
-| Pi (65536 bits) | 5.345 | 4.787 | 4.090 | 3.871 |
-| Catalan (65536 bits) | 10.637 | 8.050 | 6.544 | 6.184 |
-| Euler gamma (16384 bits) | 14.500 | 10.497 | 8.928 | 7.938 |
-| Float sum (65536) | 0.320 | 0.185 | 0.151 | 0.149 |
-| Float dot (65536) | 0.611 | 0.349 | 0.225 | 0.227 |
-| Float norm (65536) | 0.567 | 0.389 | 0.222 | 0.206 |
-| LogSumExp (512) | 1.699 | 1.320 | 0.913 | 0.589 |
-| Float matrix (64 x 64) | 2.857 | 1.970 | 1.200 | 0.788 |
-| Float row x matrix (256) | 0.817 | 0.544 | 0.384 | 0.289 |
-| Planned FFT (2048) | 4.143 | 3.072 | 2.423 | 2.125 |
-| Unplanned FFT (997) | 15.188 | 11.622 | 9.067 | 7.611 |
-| Integer polynomial (2048) | 2.333 | 2.114 | 1.405 | 0.976 |
-| Horner (128 x 512) | 1.708 | 1.179 | 0.664 | 0.486 |
-| Variance (32768) | 0.519 | 0.319 | 0.245 | 0.211 |
-| Correlation (32768) | 1.343 | 0.982 | 0.766 | 0.502 |
-| Linear regression (32768) | 1.360 | 1.076 | 0.770 | 0.500 |
-| Bootstrap variance (512) | 1.462 | 1.271 | 0.786 | 0.591 |
-| Anderson-Darling (512) | 38.666 | 19.246 | 10.534 | 7.194 |
+```sh
+cargo run --release --features parallel-pool --example parallel_bench
+cargo run --release --features parallel-pool --example parallel_bench -- --pool
+```
+
+Median milliseconds across seven interleaved runs per configuration on
+eight cores of an AMD Ryzen Threadripper 9970X, Rust 1.100.0, release mode
+with LTO disabled. The scoped column includes starting and joining threads
+on every call. The pooled columns reuse one eight-thread pool and exclude
+its construction. Each heading gives the maximum number of threads,
+including the caller. The harness also tests limits of 16 and 32 when
+available. Each result is checked against the serial implementation.
+
+Float vectors, matrices, transforms and statistics use 128-bit precision.
+The matrix input is made from binary64 values and fits the exact tiled
+kernel. The integer product uses two pseudorandom 4,194,304-bit inputs.
+The polynomial case squares a polynomial with 2,048 integer coefficients.
+Processor load, data distribution and precision all affect timings.
+
+| Operation | Serial | Scoped 8 | Pooled 2 | Pooled 4 | Pooled 8 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Factorial (131072) | 7.635 | 5.166 | 6.008 | 4.277 | 4.131 |
+| Binomial (131072, 65536) | 0.399 | 0.400 | 0.397 | 0.400 | 0.400 |
+| Integer multiply (4194304) | 11.671 | 4.218 | 7.976 | 4.751 | 3.190 |
+| Pi (65536 bits) | 5.265 | 3.977 | 4.195 | 3.869 | 3.469 |
+| Catalan (65536 bits) | 10.589 | 5.502 | 7.150 | 6.206 | 5.337 |
+| Euler gamma (16384 bits) | 14.448 | 8.024 | 10.066 | 8.493 | 7.564 |
+| Float sum (65536) | 0.327 | 0.148 | 0.170 | 0.088 | 0.074 |
+| Float dot (65536) | 0.604 | 0.225 | 0.308 | 0.158 | 0.153 |
+| Float norm (65536) | 0.565 | 0.279 | 0.275 | 0.141 | 0.138 |
+| LogSumExp (512) | 1.681 | 0.795 | 1.062 | 0.476 | 0.472 |
+| Float matrix (64 x 64) | 0.241 | 0.144 | 0.147 | 0.095 | 0.096 |
+| Float row x matrix (256) | 0.804 | 0.386 | 0.432 | 0.235 | 0.227 |
+| Planned FFT (2048) | 4.239 | 2.473 | 2.934 | 2.346 | 2.107 |
+| Real FFT (4096) | 6.015 | 4.367 | 4.209 | 3.648 | 3.093 |
+| Unplanned FFT (997) | 14.623 | 8.211 | 9.327 | 6.736 | 6.542 |
+| Integer polynomial (2048) | 2.314 | 1.146 | 1.959 | 0.909 | 0.754 |
+| Horner (128 x 512) | 1.674 | 0.715 | 0.969 | 0.557 | 0.433 |
+| Variance (32768) | 0.487 | 0.360 | 0.278 | 0.175 | 0.170 |
+| Correlation (32768) | 1.329 | 0.815 | 0.778 | 0.438 | 0.287 |
+| Linear regression (32768) | 1.311 | 0.830 | 0.957 | 0.436 | 0.432 |
+| Normal fit (32768) | 0.489 | 0.347 | 0.277 | 0.174 | 0.148 |
+| Lognormal fit (4096) | 4.090 | 1.641 | 2.874 | 1.899 | 1.055 |
+| LU (64 x 64) | 6.829 | 5.807 | 4.387 | 3.123 | 2.961 |
+| Cholesky (64 x 64) | 3.935 | 3.945 | 2.847 | 2.079 | 2.152 |
+| QR (64 x 64) | 30.683 | 13.261 | 17.766 | 11.153 | 10.158 |
+| Bootstrap variance (512) | 1.453 | 0.569 | 1.180 | 0.713 | 0.692 |
+| Anderson-Darling (512) | 1.961 | 0.668 | 1.320 | 0.852 | 0.674 |

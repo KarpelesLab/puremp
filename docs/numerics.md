@@ -8,6 +8,8 @@ or Jacobians inside a callback.
 
 | Problem | Rust API | Features |
 |---|---|---|
+| Solve a dense real system with one or more right-hand sides | `linalg::lu` or `cholesky`, then `solve` or `solve_matrix` | `linalg` |
+| Form the inverse of a square real matrix | `linalg::inverse` | `linalg` |
 | Sine, cosine or tangent of a real matrix | `linalg::matrix_sin_cos`, `matrix_tan` | `linalg` |
 | Hyperbolic functions of a real matrix | `matrix_sinh_cosh`, `matrix_tanh` | `linalg` |
 | Directional change in a matrix function | `matrix_frechet`, `matrix_exp_frechet`, `matrix_log_frechet`, `matrix_sqrt_frechet` | `linalg` |
@@ -242,6 +244,12 @@ Both rules avoid evaluating the endpoints. Their error estimates can miss
 narrow peaks and rapid oscillations. Split the interval at known changes
 in the integrand.
 
+With `std`, repeated calls at the same working precision can reuse a
+Gauss–Kronrod rule through 4096 bits and tanh–sinh mesh factors through
+2048 bits. Each thread keeps at most one rule and one bounded mesh.
+The caches hold no interval bounds, callbacks or function values. A
+nested integral can safely use a different precision.
+
 For a continuous scalar function bracket a sign change and call
 `brent_root`. For a unimodal objective over a closed interval, use
 `minimize_brent`. Both return a coordinate in `value`. The tolerance
@@ -426,12 +434,20 @@ callback fails, other calls in the same batch may still complete.
 
 | Independent work | Parallel API |
 |---|---|
+| Dense factorizations and inversion | `lu_parallel`, `cholesky_parallel`, `qr_parallel`, `inverse_parallel` |
+| Spectral computations on real matrices | `svd_parallel`, `symmetric_eigen_parallel`, and with `complex`, `eigen_parallel` |
 | Sparse product rows | `SparseMatrix::checked_mul_parallel`, `checked_mul_vec_parallel` |
 | Sparse products within each Lanczos step | `sparse::lanczos_parallel` |
 | Right-hand sides sharing one dense or sparse LU or Cholesky factorization | `solve_matrix_parallel` |
 | Forward seeds and second derivatives | `dual::gradient_parallel`, `jacobian_parallel`, `hessian_parallel`, `hessian_vector_product_parallel` |
 | Solver Jacobian columns | `numerics::automatic_jacobian_parallel`, `finite_difference_jacobian_parallel` |
 | Quadrature nodes within each sampling batch | `numerics::integrate_gauss_kronrod_parallel`, `integrate_tanh_sinh_parallel` |
+
+For repeated solves, factor the matrix once and reuse its `solve_matrix`
+or `solve_matrix_parallel` method. If you need the inverse itself,
+`inverse_parallel` factors the matrix once with pivoted LU and solves for
+the columns of the identity. A [worker pool](parallel.md#reusing-workers)
+can amortize thread startup across these operations.
 
 ## Independent accuracy checks
 

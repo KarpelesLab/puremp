@@ -249,7 +249,7 @@ weighted sum of output gradients in one backward pass.
 | Differentiate a function of several variables | `dual::gradient`, `jacobian`, `hessian`, `hessian_vector_product`, `directional_derivatives` | Use a Hessian-vector product to avoid building the full Hessian. |
 | Simplify or differentiate a polynomial | `Expr`, `derivative`, `substitute` | Products expand into named monomials with exact rational coefficients. |
 | Convert physical quantities | `Unit`, `Quantity`, `Dimension` | Scales are rational and multiplicative. Offset units require a separate conversion. |
-| Transform samples or convolve signals | `fft`, `ifft`, `convolve`, `convolve_real` | Arbitrary lengths are supported. Reuse `FftPlan::new(len, precision)?` and `plan.workspace()` for repeated in-place transforms. |
+| Transform samples or convolve signals | `fft`, `ifft`, `rfft`, `irfft`, `convolve`, `convolve_real` | Arbitrary lengths are supported. Reuse `FftPlan::new(len, precision)?` and `plan.workspace()` for repeated in-place transforms. |
 | Decompose a real matrix | `qr`, `svd`, `symmetric_eigen` | QR and SVD return thin factors. Jacobi methods take a sweep limit and can return `Error::NoConvergence`. |
 | Analyze a nonsymmetric real matrix | `schur`, `eigenvalues`, `eigen` | With `complex`, use `eigen` for right eigenvectors or `eigenvalues` for the spectrum alone. |
 | Factor a complex matrix | `complex_qr`, `complex_cholesky`, `complex_svd`, `complex_schur`, `complex_eigen` | Enable `complex` and `linalg`. Cholesky requires a Hermitian positive definite matrix. |
@@ -260,7 +260,7 @@ weighted sum of output gradients in one backward pass.
 | Differentiate a matrix function | `matrix_frechet`, `matrix_exp_frechet`, `matrix_log_frechet`, `matrix_sqrt_frechet` | Supply a direction matrix of the same shape. |
 | Solve A X + X B = C | `solve_sylvester` | A and B must be square. Uniqueness requires the spectra of A and −B to be disjoint. |
 | Bound the error in A x = b | `solve_refined` | Returns rigorous residual and forward error bounds in the infinity norm for the supplied binary values. |
-| Solve a dense system | `lu`, `cholesky` | Reuse the factor's `solve` method for multiple right-hand sides. Cholesky requires a symmetric positive definite matrix. |
+| Solve a dense system | `lu`, `cholesky`, `inverse` | Reuse the factor's `solve` method for multiple right-hand sides. Cholesky requires a symmetric positive definite matrix. |
 | Solve a sparse system | `conjugate_gradient`, `bicgstab`, `gmres`, `gmres_preconditioned`, `sparse_lu` | Use conjugate gradient for symmetric positive definite systems. Try Jacobi or `ilu0` to precondition restarted GMRES. |
 | Fit a sparse linear model | `lsqr`, `lsmr` | Solve a rectangular least-squares problem using products with the matrix and its transpose. |
 | Multiply sparse matrices | `checked_mul`, `checked_mul_vec` | Round each output entry once. For repeated solves use `solve_matrix` on a sparse LU or Cholesky factor. |
@@ -544,6 +544,7 @@ component order, validation and examples.
 | `rand` | | Lets `rand_core::RngCore` generators drive `Nat` and `Int` random generation |
 | `serde` | | Serialization for enabled number types |
 | `parallel` | | [Scoped CPU workers](docs/parallel.md) for arithmetic, constants, matrix products and solves, transforms, derivatives, quadrature, batch statistics and simulation (implies `std` and `int`) |
+| `parallel-pool` | | [Reusable worker pools](docs/parallel.md#reusing-workers) for repeated parallel operations (implies `parallel`, adds `rayon-core`) |
 | `ffi` | | C and Python bindings for numbers, intervals, rational and floating matrices, solvers and statistics |
 | `cli` | ✔ | The `puremp` binary (implies `std` and `rational`) |
 | `simd` | | **Nightly only.** `core::simd` for the f64 vector kernels used by the lattice code (`cargo +nightly build --features simd`); stable builds use autovectorized scalar kernels. Because of it, `--all-features` needs nightly — on stable, list the features explicitly |
@@ -662,8 +663,11 @@ Enable `parallel` and call an explicit threaded method such as
 `Matrix::mul_parallel` or `stats::linear_regression_parallel`.
 Use `parallel::with_threads(4, || Int::factorial_parallel(100_000))` to
 limit a call to four threads including the caller. Small inputs can run
-serially. The [parallel guide](docs/parallel.md) lists all operations,
-feature combinations, reproducibility guarantees and benchmark results.
+serially. For repeated calls, enable `parallel-pool` and create a
+`parallel::ThreadPool` once. Its `install` method lets the closure use
+the pool while borrowing local inputs. The [parallel guide](docs/parallel.md)
+lists all operations, feature combinations, reproducibility guarantees and
+benchmark results.
 
 The [calibration guide](docs/calibration.md) shows how to measure
 algorithm crossovers on the deployment CPU. `Thresholds::DEFAULT` uses measured

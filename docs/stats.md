@@ -199,6 +199,13 @@ for gamma, lognormal, Weibull, Pareto, chi-squared and F, and observations
 strictly inside `(0, 1)` for beta. Exponential observations may include
 zero if their sum is positive.
 
+With `parallel` enabled, `Normal`, `LogNormal`, `Gamma` and `Exponential`
+also accept `fit_mle_parallel(&xs, bits)`. Normal and lognormal fits use
+the [batch moment accumulator](#batch-statistics) when the data fit its
+bit limit. The logarithms for lognormal and gamma fits can run concurrently.
+The gamma shape iteration still runs in order. Both entry points use the
+same validation and rounding.
+
 * Normal and lognormal use the population divisor n. Uniform rounds its
   endpoints outward. Pareto rounds its fitted minimum downward.
 * Gamma and Weibull solve profile equations for shape before calculating
@@ -307,6 +314,12 @@ predictors and linearly independent centered columns.
   finite optimum. Unresolved curvature or failure to converge within the
   iteration limit gives `Error::NoConvergence`.
 
+Enable `parallel` alongside `stats,linalg` to call
+`multiple_linear_regression_parallel` and `logistic_regression_parallel`
+with the same arguments. Workers share the QR work and evaluate residuals
+or likelihood contributions independently. Results are combined in
+observation order.
+
 ### Continuous goodness of fit
 
 `kolmogorov_smirnov_test` measures the largest absolute CDF discrepancy.
@@ -342,6 +355,11 @@ With `stats,parallel` enabled, `kolmogorov_smirnov_test_parallel` and
 threads. The caller evaluates the CDF and draws random bytes in serial
 order, buffering up to 8 MiB. A successful call gives the same test result
 and final random stream position at every thread count.
+
+Anderson–Darling uses bounded logarithm estimates to decide whether a
+simulated statistic is at least as large as the observed value. For close comparisons
+and extreme probabilities it evaluates the full statistic at working
+precision. The observed statistic always uses the full calculation.
 
 ## Percentile bootstrap
 

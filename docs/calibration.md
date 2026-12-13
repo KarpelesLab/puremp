@@ -64,7 +64,9 @@ runs on native Linux ARM64 and x86-64 runners after relevant pushes to
 and Rust compiler host, then compiles and runs an example using the generated
 profile. The job summary includes the measurements. Each architecture's
 artifact records the commit, CPU and compiler in `environment.txt` alongside
-the report and profile. The workflow has read-only permissions.
+the report and profile. The files `scoped.txt` and `pooled.txt` compare
+[worker scaling](parallel.md#example-timings) on that same architecture.
+The workflow has read-only permissions.
 
 Three local runs on an x86-64 Ryzen Threadripper 9970X with Rust 1.100.0
 selected Toom-3 at 96 limbs, Burnikel–Ziegler at 96 and Half-GCD at 1280.

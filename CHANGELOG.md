@@ -9,6 +9,14 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
 
 ### Added
 
+- Optional `parallel-pool` feature and [reusable worker pools](docs/parallel.md#reusing-workers)
+  for repeated calls. `parallel::map_init` initializes scratch storage per
+  range. Only `parallel-pool` adds the `rayon-core` dependency.
+- Real transforms `rfft` and `irfft` with serial and parallel support for
+  arbitrary signal lengths, plus `Matrix::as_mut_slice` and `inverse`.
+- Parallel LU, Cholesky, QR, inversion, SVD and eigenvector routines,
+  multiple linear and logistic regression, and maximum likelihood fitting
+  for normal, lognormal, gamma and exponential distributions.
 - [Scoped parallel operations](docs/parallel.md) with caller-inclusive
   thread budgets, ordered maps, fallible maps and disjoint mutable chunks.
   The optional `parallel` feature now covers factorials, binomial coefficients,
@@ -38,6 +46,19 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
 
 ### Changed
 
+- Accelerated factorials, central binomial coefficients, integer division,
+  remainders, GCDs, square roots and common Montgomery widths. Large
+  balanced products can run Karatsuba or Toom subproducts concurrently.
+- Reduced temporary storage in Float arithmetic, elementary series and
+  FFTs. Square roots reuse trial division remainders at rounding boundaries.
+  With `std`, bounded per-thread caches reuse constant enclosures and
+  quadrature rules across calls.
+- Improved dense Float and sparse products, fused moment calculations
+  and sped up Anderson–Darling simulations. Normal and lognormal fits
+  can differ in the last bits through more accurate moment calculations.
+- Extended worker benchmarks through 32 threads and added native x86-64
+  and ARM64 scaling reports. Library comparisons now cover integer
+  remainder and square root plus Float exponential, sine and cosine.
 - Batch statistics and simple linear regression accumulate exact sums
   and centered products for bounded input spans. Improved accuracy can
   change the last bits of previous results. Quantiles select the required

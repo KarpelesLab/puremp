@@ -1,0 +1,177 @@
+#!/usr/bin/env python3
+"""Compare Rust numerical solvers against analytic or high-precision mpmath results."""
+
+import argparse
+from fractions import Fraction
+from itertools import permutations
+import json
+from pathlib import Path
+import random
+import subprocess
+import tempfile
+
+try:
+    import mpmath as mp
+except ImportError as exc:
+    raise SystemExit("Install mpmath in the development environment for this check") from exc
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def run(requests):
+    """Compile the batch adapter as an offline, temporary Cargo package."""
+    with tempfile.TemporaryDirectory() as tmp:
+        directory = Path(tmp)
+        (directory / "Cargo.toml").write_text(f"""
+[package]
+name = "numerics-differential"
+version = "0.0.0"
+edition = "2024"
+
+[[bin]]
+name = "numerics-differential"
+path = {json.dumps(str(ROOT / "tools/numerics_differential.rs"))}
+
+[dependencies.puremp]
+path = {json.dumps(str(ROOT))}
+default-features = false
+features = ["linalg", "complex", "numerics", "roots", "sparse"]
+""")
+        data = "".join(" ".join(map(str, request)) + "\n" for request in requests)
+        output = subprocess.check_output(
+            ["cargo", "run", "--release", "--offline"], cwd=directory, text=True, input=data,
+        )
+    results = [{} for _ in requests]
+    for line in output.splitlines():
+        index, name, *fields = line.split()
+        case = int(index)
+        if not 0 <= case < len(results) or name in results[case]:
+            raise ValueError(f"unexpected result {index} {name}")
+        results[case][name] = [Fraction(field) for field in fields]
+    return results
+
+
+def reference(inputs):
+    if not inputs:
+        # Exact solution of y' = k(t² - y) at t=1 with y(0)=0.
+        k = mp.mpf(128)
+        y = 1 - 2 / k + 2 * (1 - mp.exp(-k)) / k**2
+        return {
+            "ode_bdf2": [y],
+            "ode_sdirk2": [y],
+            "component_roots": [mp.sqrt(2)],
+            "minimize_trust_region": [mp.root(2, 3)],
+            "constrained_least_squares": [i / mp.sqrt(13) for i in (2, 3)],
+        }
+
+    # The shift keeps the spectrum away from the logarithm's branch cut.
+    # Inputs in both programs are exact multiples of 1/8.
+    z = mp.matrix(3)
+    for i in range(9):
+        z[i // 3, i % 3] = mp.mpc(*inputs[2 * i:2 * i + 2]) / 8
+    a = z + 4 * mp.eye(3)
+    h = z + z.H
+    b = mp.eye(3) + z * z.H
+    hr, br = h.apply(mp.re), b.apply(mp.re)
+
+    def flatten(matrix):
+        return [matrix[i, j] for i in range(3) for j in range(3)]
+
+    # For the generalized spectra use a general eigensolver on B^-1 H,
+    # independently of the Rust Cholesky and Jacobi reduction.
+    return {
+        "complex_matrix_exp": flatten(mp.expm(a)),
+        "complex_matrix_sqrt": flatten(mp.sqrtm(a)),
+        "complex_matrix_log": flatten(mp.logm(a)),
+        "hermitian_eigen": list(mp.eighe(h, eigvals_only=True)),
+        "generalized_hermitian_eigen": sorted(mp.eig(b**-1 * h, right=False), key=mp.re),
+        "complex_generalized_eigen": mp.eig(b**-1 * a, right=False),
+        "generalized_symmetric_eigen": sorted(mp.eig(br**-1 * hr, right=False), key=mp.re),
+        "sparse_refinement": list(mp.lu_solve(br, mp.matrix([1, -2, 3]))),
+    }
+
+
+def error(name, actual, expected):
+    """Max entry error relative to max(1, largest reference magnitude)."""
+    if len(actual) != len(expected) or not all(map(mp.isfinite, (*actual, *expected))):
+        raise ArithmeticError(f"invalid {name} output")
+
+    def distance(values):
+        return max(abs(x - y) for x, y in zip(values, expected))
+
+    # General eigenvalues can be returned in any order. The fixed 3x3
+    # test shape keeps exhaustive matching inexpensive.
+    diff = (min(map(distance, permutations(actual)))
+            if name == "complex_generalized_eigen" else distance(actual))
+    return diff / max(1, max(map(abs, expected)))
+
+
+def compare(case, request, results):
+    bits, *inputs = request
+    with mp.workprec(bits + 80):
+        check = reference(inputs)
+    with mp.workprec(bits + 160):
+        expected = reference(inputs)
+        if expected.keys() != results.keys():
+            raise ValueError(f"case {case} missing or extra results: {expected.keys() ^ results.keys()}")
+        for name, target in expected.items():
+            if error(name, check[name], target) > mp.ldexp(1, -bits - 32):
+                raise ArithmeticError(f"unstable reference for case {case} {name}")
+            values = [mp.mpf(v.numerator) / v.denominator for v in results[name]]
+            if name.startswith("complex_"):
+                if len(values) % 2:
+                    raise ValueError(f"unpaired complex value in {name}")
+                values = [mp.mpc(x, y) for x, y in zip(values[::2], values[1::2])]
+            observed = error(name, values, target)
+            # ODE integration uses absolute tolerance 2^-18 regardless
+            # of output precision. Optimization uses 2^(8-bits).
+            if name.startswith("ode_"):
+                required = 15
+            elif name in ("minimize_trust_region", "constrained_least_squares"):
+                required = bits - 10
+            else:
+                required = bits - 4
+            yield {
+                "case": case, "name": name, "precision": bits, "required_bits": required,
+                "scaled_error": mp.nstr(observed, 12),
+                "passed": bool(observed <= mp.ldexp(1, -required)),
+            }
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--bits", nargs="+", type=int, default=[53, 113, 256])
+    parser.add_argument("--cases", type=int, default=3, help="random matrices per precision")
+    parser.add_argument("--seed", type=int, default=76081)
+    parser.add_argument("--json", type=Path, help="write per-case errors and inputs")
+    args = parser.parse_args()
+    if any(not 32 <= p <= 1024 for p in args.bits) or not 1 <= args.cases <= 100:
+        parser.error("choose 32..1024 bits and 1..100 cases")
+    rng = random.Random(args.seed)
+    samples = [[]] + [[rng.randint(-4, 4) for _ in range(18)] for _ in range(args.cases)]
+    requests = [[p, *sample] for p in args.bits for sample in samples]
+    print(f"mpmath {mp.__version__}  seed {args.seed}  matrices per precision {args.cases}")
+    results = run(requests)
+    rows = [row for case, request in enumerate(requests)
+            for row in compare(case, request, results[case])]
+    if args.json:
+        args.json.write_text(json.dumps({
+            "mpmath": mp.__version__, "seed": args.seed, "requests": requests, "results": rows,
+        }, indent=2) + "\n")
+    print("bits   solver                           worst scaled error  limit     case")
+    groups = {}
+    for row in rows:
+        groups.setdefault((row["precision"], row["name"]), []).append(row)
+    for (bits, name), group in sorted(groups.items()):
+        worst = max(group, key=lambda r: mp.mpf(r["scaled_error"]))
+        mark = "" if all(r["passed"] for r in group) else " FAIL"
+        print(f"{bits:4}   {name:31} {worst['scaled_error']:>19}  "
+              f"2^-{worst['required_bits']:<6} {worst['case']:4}{mark}")
+    failures = sum(not row["passed"] for row in rows)
+    print(f"{len(rows)} comparisons, {failures} failures")
+    if failures:
+        raise SystemExit(1)
+
+
+if __name__ == "__main__":
+    main()

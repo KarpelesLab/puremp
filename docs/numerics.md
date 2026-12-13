@@ -296,3 +296,23 @@ rounding per dot product. The returned stationarity check includes the
 constraint gradients, so Jᵀr can be nonzero at a constrained solution.
 For unconstrained residual fitting, `levenberg_marquardt` uses QR of an
 augmented Jacobian for damped steps.
+
+## Independent accuracy checks
+
+With Python and mpmath installed, run
+`python3 tools/numerics_differential.py --json /tmp/numerics.json` from
+the checkout. The script builds a temporary Rust driver with Cargo in
+offline mode. It tests 53, 113 and 256 bits by default. Use `--bits` for
+other precisions, `--cases` for the number of random matrices at each
+precision and `--seed` to change the sample.
+
+The driver sends results as exact fractions. The script compares them
+with analytic solutions or mpmath computations at two higher precisions.
+The table reports the largest entrywise error divided by the larger of
+one and the largest reference magnitude. Complex eigenvalues are matched
+independently of their order. Matrix, sparse and event checks allow
+2^(4−p) scaled error for p output bits. Optimization allows 2^(10−p).
+The stiff solvers use a fixed absolute tolerance of 2^−18 and a check
+threshold of 2^−15. These are regression thresholds for the chosen
+examples. They give no guarantees for other inputs or conditioning.
+The optional JSON report includes every request and per-case error.

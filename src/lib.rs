@@ -111,6 +111,19 @@ pub mod ring;
 pub mod dual;
 pub use dual::Dual;
 
+#[cfg(feature = "sparse")]
+pub mod sparse;
+#[cfg(feature = "sparse")]
+pub use sparse::{SparseMatrix, SparsePoly};
+#[cfg(feature = "multivariate")]
+pub mod multivariate;
+#[cfg(feature = "multivariate")]
+pub use multivariate::{MultiPoly, MonomialOrder, groebner_basis};
+#[cfg(feature = "simplex")]
+pub mod simplex;
+#[cfg(feature = "simplex")]
+pub use simplex::{LinearProgram, LpResult, Relation, simplex};
+
 mod simd_kernels;
 
 #[cfg(feature = "int")]

@@ -296,6 +296,31 @@ PurempMatrix *puremp_matrix_add(const PurempMatrix *a, const PurempMatrix *b);
 PurempMatrix *puremp_matrix_sub(const PurempMatrix *a, const PurempMatrix *b);
 PurempMatrix *puremp_matrix_mul(const PurempMatrix *a, const PurempMatrix *b);
 
+/* Dense floating matrices own copies of their finite inputs. Dimensions,
+ * coordinates, count, null errors and ownership follow PurempMatrix.
+ * Solvers take a single column b and return a column of coefficients.
+ * Statistics use all entries. Precision is in bits. Sweeps limit the SVD. */
+typedef struct PurempFMatrix PurempFMatrix;
+PurempFMatrix *puremp_fmatrix_new(size_t rows, size_t cols, const PurempFloat *const *data, size_t count);
+void puremp_fmatrix_free(PurempFMatrix *a);
+size_t puremp_fmatrix_rows(const PurempFMatrix *a);
+size_t puremp_fmatrix_cols(const PurempFMatrix *a);
+uint64_t puremp_fmatrix_precision(const PurempFMatrix *a); /* maximum, 0 if empty or NULL */
+PurempFloat *puremp_fmatrix_get(const PurempFMatrix *a, size_t row, size_t col);
+PurempFMatrix *puremp_fmatrix_transpose(const PurempFMatrix *a);
+PurempFMatrix *puremp_fmatrix_cholesky(const PurempFMatrix *a, uint64_t precision);
+PurempFMatrix *puremp_fmatrix_solve(const PurempFMatrix *a, const PurempFMatrix *b, uint64_t precision);
+PurempFMatrix *puremp_fmatrix_least_squares(const PurempFMatrix *a, const PurempFMatrix *b, uint64_t precision, size_t sweeps);
+PurempFMatrix *puremp_fmatrix_pseudoinverse(const PurempFMatrix *a, uint64_t precision, size_t sweeps);
+PurempFloat *puremp_fmatrix_condition_number(const PurempFMatrix *a, uint64_t precision, size_t sweeps);
+PurempFloat *puremp_fmatrix_mean(const PurempFMatrix *a, uint64_t precision);
+PurempFloat *puremp_fmatrix_median(const PurempFMatrix *a, uint64_t precision);
+PurempFloat *puremp_fmatrix_variance(const PurempFMatrix *a, uint64_t precision);
+PurempFloat *puremp_fmatrix_sample_variance(const PurempFMatrix *a, uint64_t precision);
+PurempFloat *puremp_fmatrix_std_dev(const PurempFMatrix *a, uint64_t precision);
+PurempFloat *puremp_fmatrix_sample_std_dev(const PurempFMatrix *a, uint64_t precision);
+PurempFloat *puremp_fmatrix_quantile(const PurempFMatrix *a, const PurempFloat *q, uint64_t precision);
+
 #ifdef __cplusplus
 } /* extern "C" */
 #endif

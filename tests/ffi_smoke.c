@@ -90,6 +90,34 @@ static void check_aggregates(void) {
         puremp_interval_div(pos, box) || puremp_interval_tan(box) ||
         puremp_interval_sqrt(neg) || puremp_interval_ln(box))
         failures++;
+    const PurempFloat *values[] = {four, zero, zero, four};
+    PurempFMatrix *mat = puremp_fmatrix_new(2, 2, values, 4);
+    PurempFMatrix *rhs = puremp_fmatrix_new(2, 1, values, 2);
+    PurempFMatrix *sol = puremp_fmatrix_solve(mat, rhs, 96);
+    PurempFMatrix *fit = puremp_fmatrix_least_squares(mat, rhs, 96, 64);
+    PurempFMatrix *l = puremp_fmatrix_cholesky(mat, 96);
+    PurempFMatrix *pinv = puremp_fmatrix_pseudoinverse(mat, 96, 64);
+    if (!mat || !sol || !fit || !l || !pinv || puremp_fmatrix_precision(sol) != 96 ||
+        puremp_fmatrix_new(2, 2, values, 2) || puremp_fmatrix_new(1, 1, NULL, 1) ||
+        puremp_fmatrix_rows(NULL) != SIZE_MAX || puremp_fmatrix_solve(mat, mat, 96) ||
+        puremp_fmatrix_get(mat, 0, 2) || puremp_fmatrix_cholesky(rhs, 96) ||
+        puremp_fmatrix_cols(sol) != 1 || puremp_fmatrix_rows(fit) != 2)
+        failures++;
+    check_component("condition", puremp_fmatrix_condition_number(mat, 96, 64), 1);
+    check_component("mean", puremp_fmatrix_mean(mat, 96), 2);
+    check_component("variance", puremp_fmatrix_variance(mat, 96), 4);
+    check_component("quantile", puremp_fmatrix_quantile(mat, zero, 96), 0);
+    puremp_fmatrix_free(mat);
+    puremp_fmatrix_free(rhs);
+    check_component("LU solve", puremp_fmatrix_get(sol, 0, 0), 1);
+    check_component("least squares", puremp_fmatrix_get(fit, 1, 0), 0);
+    check_component("Cholesky", puremp_fmatrix_get(l, 1, 1), 2);
+    check_component("pseudoinverse", puremp_fmatrix_get(pinv, 0, 0), 0.25);
+    puremp_fmatrix_free(sol);
+    puremp_fmatrix_free(fit);
+    puremp_fmatrix_free(l);
+    puremp_fmatrix_free(pinv);
+    puremp_fmatrix_free(NULL);
     puremp_float_free(zero);
     puremp_float_free(negative);
     puremp_float_free(three);

@@ -310,3 +310,6 @@ pub use aggregate::*;
 
 mod math;
 pub use math::*;
+
+mod numerical;
+pub use numerical::*;

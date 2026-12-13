@@ -122,3 +122,37 @@ fn square_root_near_real_axis_and_on_cut() {
         cx(f64::INFINITY, f64::NEG_INFINITY)
     );
 }
+
+#[test]
+fn log_near_the_unit_circle() {
+    use puremp::Int;
+    let tiny = Float::from_int_exp(&Int::ONE, -1000, P, M);
+    let expected = Float::from_int_exp(&Int::ONE, -2001, P, M);
+    for z in [
+        Complex::new(f(1.0), tiny.clone()),
+        Complex::new(tiny.neg(), f(-1.0)),
+    ] {
+        assert_eq!(z.ln().re, expected);
+    }
+    // (1 - 2^-151)^2 + (2^-75)^2 = 1 + 2^-302.
+    let x = f(1.0).sub(&Float::from_int_exp(&Int::ONE, -151, P, M), P, M);
+    let y = Float::from_int_exp(&Int::ONE, -75, P, M);
+    let expected = Float::from_int_exp(&Int::ONE, -303, P, M);
+    assert_eq!(Complex::new(x, y).ln().re, expected);
+}
+
+#[test]
+fn inverse_trig_on_real_axis() {
+    use puremp::Int;
+    let large = Float::from_int_exp(&Int::ONE, 1000, P, M);
+    let a = Complex::new(large.neg(), f(0.0)).asin();
+    assert_eq!(a.re, f(-1.).asin(P, M));
+    assert_eq!(a.im, large.acosh(P, M));
+    let x = f(1.).next_down();
+    let a = Complex::new(x.clone(), f(-0.)).acos();
+    assert_eq!(a.re, x.acos(P, M));
+    assert!(a.im.is_zero());
+    assert_eq!(cx(2., 0.).acos().re, f(0.));
+    assert_eq!(cx(-2., 0.).acos().re, Float::pi(P, M));
+    assert_eq!(cx(-1., -0.).arg(), Float::pi(P, M).neg());
+}

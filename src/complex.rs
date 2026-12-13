@@ -270,7 +270,8 @@ impl Complex<crate::float::Float> {
         )
     }
 
-    /// Argument (phase) `arg(z) = atan2(im, re)`, in `(−π, π]`.
+    /// Argument (phase) `arg(z) = atan2(im, re)`, in `[−π, π]`.
+    /// A negative real with imaginary part `−0` has argument `−π`.
     pub fn arg(&self) -> crate::float::Float {
         self.im.atan2(
             &self.re,
@@ -293,11 +294,30 @@ impl Complex<crate::float::Float> {
 
     /// Principal logarithm `ln(z) = ln|z| + i·arg(z)`.
     pub fn ln(&self) -> Complex<crate::float::Float> {
-        use crate::float::RoundingMode::Nearest;
-        Complex {
-            re: self.abs().ln(self.working_precision(), Nearest),
-            im: self.arg(),
+        use crate::float::{Float, RoundingMode::Nearest};
+        let p = self.working_precision();
+        let (mut x, mut y) = (self.re.abs(), self.im.abs());
+        if x < y {
+            core::mem::swap(&mut x, &mut y);
         }
+        let half = Float::from_f64(0.5, 1, Nearest);
+        let re = if y.is_zero() {
+            x.ln(p, Nearest)
+        } else if x >= half && x <= Float::from_f64(1.5, 2, Nearest) {
+            // Near the unit circle |z| can round to one even when ln|z|
+            // is nonzero. Here x²−1 fits exactly in 2p+2 bits. Fuse the
+            // second square into that difference before rounding.
+            let d = x.fma(&x, &Float::from_f64(-1., 1, Nearest), 2 * p + 2, Nearest);
+            let delta = y
+                .checked_fma(&y, &d, p + 16, Nearest)
+                .unwrap_or_else(|_| y.fma(&y, &d, p, Nearest));
+            Float::mul(&delta.log1p(p, Nearest), &half, p, Nearest)
+        } else {
+            x.checked_hypot(&y, p + 16, Nearest)
+                .unwrap_or_else(|_| self.abs())
+                .ln(p, Nearest)
+        };
+        Self::new(re, self.arg())
     }
 
     /// Principal square root. The imaginary part inherits the sign of
@@ -492,6 +512,32 @@ impl Complex<crate::float::Float> {
         Self::cdiv(&self.sinh(), &self.cosh(), p)
     }
 
+    // Avoid cancellation in the logarithm for large negative real inputs
+    // and in π/2 − asin(x) close to x = 1. On the cuts use the same
+    // principal values as the formula with √(1−x²) on the positive i axis.
+    fn real_asin_acos(&self, cosine: bool) -> Self {
+        use crate::float::{Float, RoundingMode::Nearest};
+        let p = self.working_precision();
+        let one = Float::from_f64(1., 1, Nearest);
+        let x = self.re.abs();
+        if x <= one {
+            return if cosine {
+                Self::new(self.re.acos(p, Nearest), self.im.round(p, Nearest).neg())
+            } else {
+                Self::new(self.re.asin(p, Nearest), self.im.round(p, Nearest))
+            };
+        }
+        let negative = self.re.is_sign_negative();
+        let edge = if negative { one.neg() } else { one };
+        let re = if cosine {
+            edge.acos(p, Nearest)
+        } else {
+            edge.asin(p, Nearest)
+        };
+        let im = x.acosh(p, Nearest);
+        Self::new(re, if negative == cosine { im.neg() } else { im })
+    }
+
     /// Principal inverse sine `asin z = −i·ln(iz + √(1−z²))`.
     ///
     /// Range: `Re ∈ [−π/2, π/2]`. Branch cuts along the real axis outside
@@ -499,6 +545,9 @@ impl Complex<crate::float::Float> {
     /// principal `√` and `ln`.
     pub fn asin(&self) -> Complex<crate::float::Float> {
         use crate::float::{Float, RoundingMode::Nearest};
+        if self.im.is_zero() && !self.re.is_nan() {
+            return self.real_asin_acos(false);
+        }
         let p = self.working_precision();
         let g = p + 16;
         let one = Float::from_f64(1.0, g, Nearest);
@@ -521,6 +570,9 @@ impl Complex<crate::float::Float> {
     /// (DLMF §4.23).
     pub fn acos(&self) -> Complex<crate::float::Float> {
         use crate::float::{Float, RoundingMode::Nearest};
+        if self.im.is_zero() && !self.re.is_nan() {
+            return self.real_asin_acos(true);
+        }
         let p = self.working_precision();
         let g = p + 16;
         let a = self.asin();

@@ -44,6 +44,8 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
   pruning cutoff.
 - Complex square roots preserve tiny components near the real axis and
   respect signed imaginary zeros on the negative real axis.
+- Complex logarithms retain small real parts near the unit circle.
+  Complex inverse sine and cosine avoid cancellation on the real axis.
 - `atan2` handles signed zeros on both axes. Statistics, least squares
   and complex linear roots retain small residuals in cancellation cases.
 

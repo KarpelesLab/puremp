@@ -15,8 +15,8 @@ use std::{hint::black_box, time::Instant};
 
 fn compare<T: PartialEq>(label: &str, serial: impl Fn() -> T, parallel: impl Fn() -> T) {
     let expected = serial();
-    let limits = [0, 1, 2, 4, 8];
-    let mut runs = [Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new()];
+    let limits = [0, 1, 2, 4, 8, 16, 32];
+    let mut runs = limits.map(|_| Vec::new());
     for round in 0..7 {
         for j in 0..limits.len() {
             let i = (j + round) % limits.len();
@@ -47,13 +47,28 @@ fn compare<T: PartialEq>(label: &str, serial: impl Fn() -> T, parallel: impl Fn(
 }
 
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--pool") {
+        #[cfg(feature = "parallel-pool")]
+        {
+            let pool = puremp::parallel::ThreadPool::new(32).unwrap();
+            println!("Reusable pool, up to {} threads", pool.threads());
+            pool.install(bench);
+            return;
+        }
+        #[cfg(not(feature = "parallel-pool"))]
+        panic!("--pool requires --features parallel-pool");
+    }
+    bench();
+}
+
+fn bench() {
     println!(
         "Median milliseconds over seven runs, {} available threads",
         threads()
     );
     println!(
-        "{:28}{:>11}{:>11}{:>11}{:>11}{:>11}",
-        "Operation", "Serial", "1", "2", "4", "8"
+        "{:28}{:>11}{:>11}{:>11}{:>11}{:>11}{:>11}{:>11}",
+        "Operation", "Serial", "1", "2", "4", "8", "16", "32"
     );
     compare(
         "Factorial (131072)",

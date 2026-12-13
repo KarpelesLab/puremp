@@ -119,6 +119,33 @@ a missing workload or an allocation budget overrun fails the job.
 From `tools/comparison`, run `python3 report.py .` after generating both
 CSV files above. The [budgets](../tools/comparison/budgets.csv) count
 allocations plus reallocations and total requested bytes per warmed puremp
-operation. The initial ceilings use the v0.3.6 measurements with 10% headroom
-rounded down. Reused multiplication must keep making zero requests.
+operation. The byte ceilings allow approximately 10% headroom. For the dense,
+fixed-precision inputs above, ordinary multiplication, division and square
+root must fit in one request each. Their reused variants and reused
+addition must make zero requests after warm-up.
 Review the count and byte deltas when changing a budget.
+
+## Example measurements
+
+On an AMD Ryzen Threadripper 9970X with Rust 1.100, GMP 6.3.0 and MPFR
+4.2.2, the following results used the `cpu-time` command above on Linux.
+Each column shows the median of five runs pinned to the same logical CPU
+at revision `38a5ba8`. Each ratio uses the native median from the same run.
+
+| Operation | Bits | puremp (ns) | Native (ns) | Time ratio |
+|---|---:|---:|---:|---:|
+| Integer GCD | 1024 | 1584.0 | 1838.4 | 0.85 |
+| Division | 256 | 45.5 | 54.0 | 0.86 |
+| Division | 1024 | 175.4 | 166.7 | 1.04 |
+| Division | 4096 | 1260.0 | 1280.1 | 0.99 |
+| Square root | 256 | 104.3 | 100.4 | 1.04 |
+| Square root | 1024 | 310.4 | 258.6 | 1.20 |
+| Square root | 4096 | 1139.2 | 1063.1 | 1.08 |
+| Multiplication | 256 | 45.9 | 26.1 | 1.82 |
+| Multiplication | 1024 | 121.4 | 87.4 | 1.34 |
+| Multiplication | 4096 | 888.5 | 753.6 | 1.18 |
+
+The table describes these specific operands. CPU architecture, input
+shape and precision affect the division algorithm and the amount of work
+required to resolve rounding. In particular, a product or square root
+close to a rounding boundary can need an additional exact calculation.

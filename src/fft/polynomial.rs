@@ -100,18 +100,54 @@ fn primes(n: usize) -> impl Iterator<Item = (u64, u64)> {
     })
 }
 
-fn residue(x: &Int, p: u64) -> u64 {
-    let abs = x.limbs().iter().rev().fold(0, |acc, &digit| {
-        (((u128::from(acc) << 64) | u128::from(digit)) % u128::from(p)) as u64
-    });
-    if x.is_negative() && abs != 0 {
-        p - abs
-    } else {
-        abs
+// Carry one reciprocal throughout a transform and its CRT pass.
+// Odd primes below 2^32 allow exact 64-bit products of residues.
+#[derive(Clone, Copy)]
+struct Modulus {
+    p: u64,
+    reciprocal: u64,
+    radix: u64,
+}
+
+impl Modulus {
+    fn new(p: u64) -> Self {
+        // p is odd, so floor((2^64 - 1) / p) also equals floor(2^64 / p).
+        let reciprocal = u64::MAX / p;
+        let radix = 0u64.wrapping_sub(p * reciprocal);
+        Self {
+            p,
+            reciprocal,
+            radix,
+        }
+    }
+
+    #[inline]
+    fn reduce(self, x: u64) -> u64 {
+        // The reciprocal truncation costs less than one in the
+        // quotient, hence at most one subtraction is needed.
+        let q = ((u128::from(x) * u128::from(self.reciprocal)) >> 64) as u64;
+        let r = x - q * self.p;
+        if r >= self.p { r - self.p } else { r }
+    }
+
+    fn residue(self, x: &Int) -> u64 {
+        let mut limbs = x.limbs().iter().rev();
+        let Some(&high) = limbs.next() else { return 0 };
+        let mut abs = self.reduce(high);
+        for &digit in limbs {
+            // (p-1)² + (p-1) fits in u64.
+            abs = self.reduce(abs * self.radix + self.reduce(digit));
+        }
+        if x.is_negative() && abs != 0 {
+            self.p - abs
+        } else {
+            abs
+        }
     }
 }
 
-fn transform(x: &mut [u64], root: u64, p: u64) {
+fn transform(x: &mut [u64], root: u64, modulus: Modulus) {
+    let p = modulus.p;
     let n = x.len();
     for i in 0..n {
         let j = i.reverse_bits() >> (usize::BITS - n.ilog2());
@@ -126,12 +162,31 @@ fn transform(x: &mut [u64], root: u64, p: u64) {
             let (lo, hi) = chunk.split_at_mut(len / 2);
             let mut omega = 1;
             for (a, b) in lo.iter_mut().zip(hi) {
-                let v = *b * omega % p;
+                let v = modulus.reduce(*b * omega);
                 let (sum, diff) = (*a + v, *a + p - v);
                 *a = if sum >= p { sum - p } else { sum };
                 *b = if diff >= p { diff - p } else { diff };
-                omega = omega * step % p;
+                omega = modulus.reduce(omega * step);
             }
+        }
+    }
+}
+
+// Prepare one CRT update in prime order. Individual output coefficients
+// can then be reconstructed independently, including across a whole batch.
+fn crt_update(
+    m: &mut Int,
+    (modulus, x): (Modulus, Vec<u64>),
+) -> impl Fn(usize, &mut [Int]) + use<> {
+    let p = modulus.p;
+    let scale = pow(x.len() as u64, p - 2, p);
+    let inverse = pow(modulus.residue(m), p - 2, p);
+    let previous = core::mem::replace(m, m.mul_u64(p));
+    move |start, out| {
+        for (c, &r) in out.iter_mut().zip(&x[start..]) {
+            // c + m*t = r/n (mod p); c remains canonical mod m*p.
+            let diff = modulus.reduce(modulus.reduce(r * scale) + p - modulus.residue(c));
+            c.addmul(&previous, &Int::from_u64(modulus.reduce(diff * inverse)));
         }
     }
 }
@@ -156,7 +211,8 @@ impl Poly<Int> {
         self.fft_product::<false>(rhs)
     }
 
-    /// Evaluate independent modular transforms in parallel. Reconstruct
+    /// Evaluate modular transforms and reconstruct coefficient blocks
+    /// in parallel. Within each block, apply the CRT updates
     /// in prime order, with at most eight outstanding residue vectors.
     #[cfg(feature = "parallel")]
     pub fn mul_fft_parallel(&self, rhs: &Self) -> Result<Self> {
@@ -185,29 +241,26 @@ impl Poly<Int> {
         let mut out = vec![Int::ZERO; len];
         let mut m = Int::ONE;
         let compute = |&(p, root): &(u64, u64)| {
+            let modulus = Modulus::new(p);
             let forward = |a: &[Int]| {
                 let mut values = Vec::with_capacity(n);
-                values.extend(a.iter().map(|v| residue(v, p)));
+                values.extend(a.iter().map(|v| modulus.residue(v)));
                 values.resize(n, 0);
-                transform(&mut values, root, p);
+                transform(&mut values, root, modulus);
                 values
             };
             let mut x = forward(a);
-            for (x, y) in x.iter_mut().zip(forward(b)) {
-                *x = *x * y % p;
+            if core::ptr::eq(a, b) {
+                for v in &mut x {
+                    *v = modulus.reduce(*v * *v);
+                }
+            } else {
+                for (x, y) in x.iter_mut().zip(forward(b)) {
+                    *x = modulus.reduce(*x * y);
+                }
             }
-            transform(&mut x, pow(root, p - 2, p), p);
-            (p, x)
-        };
-        let mut reconstruct = |m: &mut Int, (p, x): (u64, Vec<u64>)| {
-            let scale = pow(n as u64, p - 2, p);
-            let inverse = pow(residue(m, p), p - 2, p);
-            for (c, r) in out.iter_mut().zip(x) {
-                // c + m*t = r/n (mod p); c remains canonical mod m*p.
-                let diff = (r * scale % p + p - residue(c, p)) % p;
-                *c = c.add(&m.mul_u64(diff * inverse % p));
-            }
-            m.mul_assign_u64(p);
+            transform(&mut x, pow(root, p - 2, p), modulus);
+            (modulus, x)
         };
         let mut moduli = primes(n);
         #[cfg(feature = "parallel")]
@@ -232,15 +285,23 @@ impl Poly<Int> {
                         break;
                     }
                 }
-                for result in crate::parallel::map(&entries, compute) {
-                    reconstruct(&mut m, result);
-                }
+                let updates = crate::parallel::map(&entries, compute)
+                    .into_iter()
+                    .map(|result| crt_update(&mut m, result))
+                    .collect::<Vec<_>>();
+                let workers = crate::parallel::workers(len, 4096usize.div_ceil(updates.len()));
+                let size = len.div_ceil(workers);
+                crate::parallel::for_each_chunk_mut(&mut out, size, |i, chunk| {
+                    for update in &updates {
+                        update(i * size, chunk);
+                    }
+                });
                 continue;
             }
             let Some(prime) = moduli.next() else {
                 return Ok(self.mul_kronecker(rhs));
             };
-            reconstruct(&mut m, compute(&prime));
+            crt_update(&mut m, compute(&prime))(0, &mut out);
         }
         let half = m.div_2k_trunc(1);
         for c in &mut out {
@@ -249,5 +310,48 @@ impl Poly<Int> {
             }
         }
         Ok(Self::new(out))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reciprocal_reduces_full_words_and_signed_coefficients() {
+        for (p, _) in primes(4096).take(12) {
+            let m = Modulus::new(p);
+            for digit in [0, 1, p - 1, p, p + 1, p * p, u64::MAX] {
+                assert_eq!(m.reduce(digit), digit % p);
+                let x = Int::from_u64(digit).mul_2k(138).add_u64(digit);
+                let rem = x
+                    .limbs()
+                    .iter()
+                    .rev()
+                    .fold(0u128, |a, &v| ((a << 64) | u128::from(v)) % u128::from(p))
+                    as u64;
+                assert_eq!(m.residue(&x), rem);
+                assert_eq!(m.residue(&x.neg()), (p - rem) % p);
+            }
+        }
+    }
+
+    #[test]
+    fn square_and_distinct_inputs_across_crt_batches() {
+        let x = Poly::new(
+            (0..1401)
+                .map(|i| Int::from(i - 755).mul_2k((i % 223) as u64))
+                .collect(),
+        );
+        let reference = x.mul(&x);
+        assert_eq!(x.mul_fft(&x).unwrap(), reference);
+        assert_eq!(x.mul_fft(&x.clone()).unwrap(), reference);
+        #[cfg(feature = "parallel")]
+        for n in [2, 4, 8] {
+            assert_eq!(
+                crate::parallel::with_threads(n, || x.mul_fft_parallel(&x)).unwrap(),
+                reference
+            );
+        }
     }
 }

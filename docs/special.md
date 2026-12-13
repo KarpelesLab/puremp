@@ -49,6 +49,24 @@ roots is 2⁻⁶⁵⁵³⁶ to 2⁶⁵⁵³⁶. Special cases can bypass the sea
 - `checked_dawson` evaluates exp(−x²) ∫₀ˣ exp(t²) dt and preserves signed
   zero. The related `checked_erfcx` evaluates exp(x²) erfc(x). Use the
   scaled function directly for large positive x to avoid overflow in exp(x²).
+- `checked_erfi` gives the real value of −i erf(ix). For x large enough
+  to cause overflow in exp(x²), use Dawson's integral to evaluate the
+  scaled quantity √π exp(−x²) erfi(x)/2.
+
+## Complex arguments
+
+With `complex` and `float`, the methods `checked_erf`, `checked_erfc`,
+`checked_erfi`, `checked_dawson`, `checked_bessel_j` and `checked_bessel_i`
+also accept a `Complex<Float>` receiver. Bessel methods take a signed
+integer order of magnitude at most 65,536 before the output precision and
+rounding mode.
+
+Axis arguments use real identities. Elsewhere, the sum of absolute
+components is limited to 32 for the error functions and Dawson, and
+4096 for Bessel J and I. A geometric bound covers omitted terms in
+each component of the power series. Working precision grows with the
+estimated cancellation. Evaluation retries until both components round
+unambiguously or the precision or series budget is exhausted.
 
 ## Hypergeometric series
 

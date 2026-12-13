@@ -26,6 +26,13 @@
 //! working bits). Real primitives can use additional internal guard bits.
 //! [`crate::Error::Overflow`] covers unrepresentable intermediate exponents.
 //!
+//! Checked special functions include erf, erfc, erfi, Dawson's integral
+//! and integer-order Bessel J and I. These methods bound the leading
+//! exponents of nonzero input components by ±65536. They also reserve
+//! argument-dependent precision for cancellation before refinement.
+//! For inputs off the axes, the sum of absolute components is at most
+//! 32 for the error functions and Dawson, and 4096 for the Bessel pair.
+//!
 //! ```
 //! # #[cfg(feature = "float")] {
 //! use puremp::{Complex, Float, RoundingMode::Nearest};

@@ -5,6 +5,7 @@
 use super::Complex;
 mod inverse;
 mod power;
+mod special;
 use crate::{
     Error, Float, Result,
     RoundingMode::{self, Nearest, TowardNegative as Down, TowardPositive as Up},

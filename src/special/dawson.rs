@@ -79,3 +79,22 @@ impl Float {
         })
     }
 }
+
+impl Float {
+    /// Correctly rounded real imaginary error function
+    /// erfi(x) = (2/√π) ∫₀ˣ exp(t²) dt. Preserves the sign of zero.
+    /// For a scaled value, use [`Self::checked_dawson`].
+    pub fn checked_erfi(&self, p: u64, mode: RoundingMode) -> Result<Self> {
+        let base = work(p, &[], self)?;
+        if self.is_zero() {
+            return self.checked_round(p, mode);
+        }
+        certify(base, p, mode, |w| {
+            let factor = B::at(|m| self.checked_mul(self, w, m))?.exp()?;
+            let d = B::at(|m| self.checked_dawson(w, m))?;
+            let root = B::at(|m| Float::checked_pi(w, m)?.checked_sqrt(w, m))?;
+            let value = B::integer(2, w).mul(&factor)?.mul(&d)?.div(&root)?;
+            Ok(Some(value))
+        })
+    }
+}

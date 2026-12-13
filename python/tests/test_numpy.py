@@ -50,3 +50,57 @@ class NumPyTests(unittest.TestCase):
         self.assertEqual(mp.zeta(mp.array([-2, -4])).tolist(), [0, 0])
         self.assertEqual(mp.regularized_beta(1, 2, mp.array(["0.5"]))[0], 0.75)
         self.assertEqual(mp.gamma(b).tolist(), [1, 1, 2])
+
+    def test_axis_reductions(self):
+        big = Float(2**200, 240)
+        data = [[big, 1, -big], [3, 4, 0]]
+        self.assertEqual(mp.sum(data, axis=-1, precision=8).tolist(), [1, 7])
+        self.assertEqual(mp.sum(data, precision=8).precision, 8)
+        self.assertEqual(mp.sum(data, axis=(1, 0), precision=8), 8)
+        self.assertEqual(mp.sum(data, axis=(), precision=8).shape, (2, 3))
+        self.assertEqual(mp.sum(3), 3)
+        self.assertEqual(mp.sum(np.empty((0, 3)), axis=0).tolist(), [0, 0, 0])
+        self.assertEqual(mp.sum(np.empty((0, 3)), axis=1).shape, (0,))
+        self.assertEqual(mp.sum([2**100+3], precision=130), 2**100+3)
+        self.assertEqual(mp.norm(data, axis=1, keepdims=True)[1, 0], 5)
+        self.assertEqual(mp.logsumexp([0, 0], precision=96), Float.ln2(96))
+        self.assertEqual(mp.weighted_sum(data, [2, 1, 2], axis=1).tolist(), [1, 10])
+        self.assertEqual(mp.sum([Float("1.25", 16)], precision=2,
+                                rounding=RoundingMode.TOWARD_POSITIVE), 1.5)
+        with self.assertRaises(ValueError):
+            mp.sum(data, axis=(0, -2))
+        with self.assertRaises((ValueError, IndexError)):
+            mp.norm(data, axis=2)
+        with self.assertRaises(ValueError):
+            mp.logsumexp([])
+
+    def test_products(self):
+        a = np.arange(12).reshape(2, 2, 3)
+        b = np.arange(12).reshape(2, 3, 2)
+        for x, y in [(a, b), (a, b[0]), (a, b[0, :, 0]), (a[0, 0], b),
+                     (a[0, 0], b[0, :, 0]), (a[:, None], b[None, :]),
+                     (np.empty((2, 0)), np.empty((0, 3)))]:
+            for op, ref in [(mp.matmul, np.matmul), (mp.dot, np.dot)]:
+                out = op(x, y, precision=128)
+                expected = ref(x, y)
+                self.assertEqual(np.shape(out), np.shape(expected))
+                self.assertEqual(np.asarray(out).tolist(), expected.tolist())
+        self.assertEqual(mp.dot(3, [1, 2]).tolist(), [3, 6])
+        a = mp.array(["1.25", 1], 3)
+        b = mp.array(["1.25", "-1.5"], 3)
+        self.assertEqual(mp.dot(a, b), 0.0625)
+        self.assertEqual(mp.matmul(a, b), 0.0625)
+        with self.assertRaises(ValueError):
+            mp.matmul(a, 2)
+        with self.assertRaises(ValueError):
+            mp.dot(a, [1])
+
+    def test_more_ufuncs(self):
+        a = mp.array([[0], [1]], 96)
+        b = mp.array([1, 2], 130)
+        self.assertEqual(mp.logaddexp(a, b).shape, (2, 2))
+        self.assertEqual(mp.logaddexp(a, b)[1, 0].precision, 130)
+        self.assertEqual(mp.atan2pi(a, b)[1, 0], 0.25)
+        self.assertEqual(mp.erfcx(a)[0, 0], 1)
+        self.assertEqual(mp.erfi(a)[0, 0], 0)
+        self.assertEqual(mp.hypergeometric_2f1(-3, 1, 1, mp.array([1]))[0], 0.25)

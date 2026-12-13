@@ -62,7 +62,7 @@ jobs:
               assert os.environ["TAG"].removeprefix("v") == puremp.__version__
           PY
           python -m unittest discover -s python/tests
-          python -m doctest python/README.md
+          python -m doctest python/README.md python/NUMERICS.md python/NUMPY.md
       - uses: actions/upload-artifact@v4
         with:
           name: wheel-${{ matrix.os }}

@@ -227,7 +227,7 @@ jobs:
           PYTHONPATH: python
         run: |
           python3 -m unittest discover -s python/tests
-          python3 -m doctest python/README.md
+          python3 -m doctest python/README.md python/NUMERICS.md
 
   docs:
     name: Docs build (warnings denied)

@@ -34,11 +34,45 @@ object ufuncs support broadcasting and the `out` and `where` arguments.
 | Group | Functions in puremp.numpy |
 | --- | --- |
 | Fused arithmetic | `fma(x, y, z)` |
-| Angles | `sinpi`, `cospi` |
-| Error functions | `erf`, `erfc`, `erf_inv`, `erfc_inv` |
+| Angles | `sinpi`, `cospi`, `tanpi`, `asinpi`, `acospi`, `atanpi`, `atan2pi` |
+| Error functions | `erf`, `erfc`, `erf_inv`, `erfc_inv`, `erfi`, `erfcx`, `dawson` |
 | Special functions | `gamma`, `ln_gamma`, `digamma`, `zeta`, `airy_ai`, `airy_bi` |
 | Probability tails | `gamma_p`, `gamma_q`, `regularized_beta`, `regularized_beta_complement` |
+| Stable logarithms | `logaddexp`, `log1mexp` |
+| Remainders | `fmod`, `remainder` |
+| Other special functions | `lambert_w`, `lambert_wm1`, `fresnel_c`, `fresnel_s`, `hypergeometric_0f1`, `hypergeometric_1f1`, `hypergeometric_2f1` |
 
 Pass Float operands to preserve a specific precision throughout. Tail
 functions use the scalar approximation by default. For certified directed
 rounding, use the scalar methods with an explicit rounding mode.
+
+## Reductions and matrix products
+
+`mp.sum`, `mp.weighted_sum` and `mp.norm` round once per result. Supply
+an `axis` or tuple of axes, or omit it to reduce the entire array.
+`keepdims=True` leaves length-one axes in the result. Weights broadcast
+before reduction. `mp.logsumexp` also takes these options and requires
+nonempty slices. `mp.dot` uses NumPy's dot contraction rules and
+`mp.matmul` broadcasts matrix batches. Both sum exact products before
+rounding each entry.
+
+```python
+>>> from puremp import Float
+>>> import puremp.numpy as mp
+>>> big = Float(2**200, 240)
+>>> data = [[big, 1, -big], [3, 4, 0]]
+>>> mp.sum(data, axis=1, precision=8).tolist() == [1, 7]
+True
+>>> mp.matmul(data, [2, 1, 2], precision=8).tolist() == [1, 10]
+True
+>>> mp.norm(data, axis=-1, keepdims=True).shape
+(2, 1)
+
+```
+
+These functions preserve the full precision of existing Float inputs.
+For other inputs, `precision` and `rounding` govern initial conversion
+and output rounding. The defaults use 53 bits for conversion and the
+largest operand precision in each slice for the result. Use `mp.array`
+first when you need a different conversion precision. Object arrays
+and Python loops over output indices carry overhead for large batches.

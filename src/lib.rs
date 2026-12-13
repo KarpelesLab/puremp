@@ -199,6 +199,11 @@ pub use linalg::{
     least_squares_with_rcond, pseudoinverse, pseudoinverse_with_rcond, qr, svd, symmetric_eigen,
 };
 
+#[cfg(feature = "roots")]
+pub mod roots;
+#[cfg(feature = "roots")]
+pub use roots::{complex_roots, polynomial_roots};
+
 #[cfg(feature = "integral")]
 pub mod integral;
 #[cfg(feature = "integral")]

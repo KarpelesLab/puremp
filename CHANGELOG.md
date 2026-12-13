@@ -7,6 +7,73 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
 
 ## [Unreleased]
 
+## [0.3.4](https://github.com/KarpelesLab/puremp/compare/v0.3.3...v0.3.4) - 2026-12-13
+
+### Added
+
+- *(poly)* CLD columns and two-sided bounds in van Hoeij recombination
+- *(dlog)* index calculus in prime fields
+- *(poly)* adaptive van Hoeij recombination with gradual trace feeding
+- *(lattice)* pump down, db truncation, SIMD kernels and sieve tests
+- *(lattice)* G6K-style sieve kernel, pump and pump-and-jump BKZ
+- *(lattice)* transform-returning and generating-set (MLLL) floating-point LLL
+- *(lattice)* floating-point L² LLL with certified output
+- *(simd)* opt-in nightly `simd` feature and shared f64 vector kernels
+- *(lattice)* BKZ reduction with exact SVP/CVP enumeration
+
+### Fixed
+
+- *(lattice)* keep the sieve's bucket search out of the `std` gate
+- *(lattice)* guard the sieve's center draw for a tiny database
+- *(nat)* dead-code warning in release test builds
+- *(poly)* equal-degree splitting exponent overflow in factor_mod_p
+
+### Other
+
+- Detect terminating decimal quotients and skip excess precision work
+- Document conversion and rounding semantics and benchmark numeric I/O
+- Convert dyadics without expanding the scale and parse exact decimals with int alone
+- Round Float directly to native formats and bound mixed-precision division and square root work
+- Round decimal division once and preserve scale across conversions and serde
+- Round integer and rational conversions directly and accelerate rational decimal output
+- *(readme)* BKZ tours on the floating-point LLL
+- *(lattice)* cross-check the floating-point inner LLL on q-ary bases
+- *(lattice)* pick the inner LLL by the size of the exact data
+- *(lattice)* decide sub-range LLL just below the caller's delta
+- *(lattice)* run BKZ's inner LLL in certified floating point
+- *(lattice)* BKZ timing sweep over ranks and block sizes
+- *(readme)* sieve threading and database carry
+- *(lattice)* sketch the whole database in one kernel
+- *(lattice)* one search-then-apply reduction pass, best partner first
+- *(lattice)* thread, batch and age the sieve kernel
+- *(lattice)* carry the sieve database through an insertion
+- *(readme)* CLD columns in van Hoeij recombination
+- *(poly)* CLD column tests and a factor() differential dump
+- *(poly)* benchmark recombination on large-coefficient and small inputs
+- *(readme)* gradual-feeding van Hoeij recombination
+- *(poly)* highly split cyclotomic products factor via van Hoeij
+- *(poly)* single exponentiation for the splitting exponent when p^d fits
+- *(readme)* document the lattice sieve kernel
+- *(lattice)* record the measured dims-for-free margin and BKZ-40 baseline
+- *(lattice)* pump down off by default; sieve test to rank 40
+- *(lattice)* expose bkz internals to sibling modules
+- *(readme)* floating-point LLL generating sets, transform, van Hoeij
+- *(lattice)* keep the transform test fast in debug builds
+- *(lattice)* time transform tracking and generating sets in lattice_bench
+- *(poly)* floating-point LLL for van Hoeij recombination
+- *(readme)* document floating-point LLL
+- *(lattice)* simd kernels for the f64 GSO rows; cost-based certificate choice
+- *(lattice)* describe the interval certificate of lll_reduce_fp
+- *(lattice)* clippy and std-only gating for the fp LLL benches
+- *(lattice)* multiprecision interval certificate before the exact check
+- *(lattice)* independent exact checks for the floating-point LLL
+- *(lattice)* f64 interval certificate and lazily discovered Gram rows
+- *(readme)* document the nightly-only simd feature
+- build stable jobs without nightly-only features; add nightly-simd job
+- *(readme)* document BKZ and SVP/CVP enumeration
+- satisfy new clippy lints (needless_bool, needless_range_loop)
+- *(lattice)* BKZ/SVP/CVP integration tests and hard-instance bench
+
 ### Numeric conversions and rounding
 
 - Added native `f32` and `f64` conversions for integers, rationals, dyadics

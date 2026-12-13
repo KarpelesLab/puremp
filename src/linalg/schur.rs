@@ -142,7 +142,7 @@ fn negligible(t: &Matrix<Float>, i: usize, eps: &Float) -> bool {
     c <= threshold && c * t.get(i - 1, i).abs() <= threshold * scale
 }
 
-fn compute(a: &Matrix<Float>, precision: u64, max_steps: usize) -> Result<Schur> {
+fn compute(a: &Matrix<Float>, precision: u64, max_steps: usize, vectors: bool) -> Result<Schur> {
     if !a.is_square() {
         return Err(Error::Domain);
     }
@@ -157,7 +157,13 @@ fn compute(a: &Matrix<Float>, precision: u64, max_steps: usize) -> Result<Schur>
     let eps = tolerance(w);
     let n = a.rows();
     let mut f = Schur {
-        q: Matrix::identity_like(&one(w), n),
+        // Transforming an empty set of basis rows skips all Q updates
+        // during eigenvalue-only calls and saves a dense workspace.
+        q: if vectors {
+            Matrix::identity_like(&one(w), n)
+        } else {
+            Matrix::filled(Float::zero(w), 0, n)
+        },
         t: rounded(a, w),
     };
     for col in 0..n.saturating_sub(2) {
@@ -165,7 +171,7 @@ fn compute(a: &Matrix<Float>, precision: u64, max_steps: usize) -> Result<Schur>
     }
     let mut hi = n;
     let mut steps = 0;
-    let mut stalled = 0;
+    let mut stalled = 0usize;
     while hi > 1 {
         let mut lo = hi - 1;
         // An isolated pair is cheap to resolve directly. Dropping even
@@ -191,7 +197,7 @@ fn compute(a: &Matrix<Float>, precision: u64, max_steps: usize) -> Result<Schur>
             }
             steps += 1;
             stalled += 1;
-            f.step(lo, hi, w, stalled % 16 == 0);
+            f.step(lo, hi, w, stalled.is_multiple_of(16));
         }
     }
     Ok(f)
@@ -217,7 +223,7 @@ fn compute(a: &Matrix<Float>, precision: u64, max_steps: usize) -> Result<Schur>
 /// # Ok::<(), puremp::Error>(())
 /// ```
 pub fn schur(a: &Matrix<Float>, precision: u64, max_steps: usize) -> Result<Schur> {
-    let f = compute(a, precision, max_steps)?;
+    let f = compute(a, precision, max_steps, true)?;
     Ok(Schur {
         q: rounded(&f.q, precision),
         t: rounded(&f.t, precision),
@@ -228,14 +234,15 @@ pub fn schur(a: &Matrix<Float>, precision: u64, max_steps: usize) -> Result<Schu
 /// reduction. The order is unspecified. Conjugate pairs are consecutive,
 /// with the positive imaginary part first. Computation uses guard bits
 /// through the final extraction of eigenvalues from the diagonal blocks.
-/// See [`schur`] for the step budget and errors. Requires `complex`.
+/// The orthogonal basis is omitted. See [`schur`] for the step budget
+/// and errors. Requires `complex`.
 #[cfg(feature = "complex")]
 pub fn eigenvalues(
     a: &Matrix<Float>,
     precision: u64,
     max_steps: usize,
 ) -> Result<Vec<crate::Complex<Float>>> {
-    let f = compute(a, precision, max_steps)?;
+    let f = compute(a, precision, max_steps, false)?;
     let t = f.t;
     let mut out = Vec::with_capacity(t.rows());
     let mut i = 0;

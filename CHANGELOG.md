@@ -6,6 +6,34 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html) from `1.0.0`
 onward (pre-`1.0`, minor versions may contain breaking changes).
 
 ## [Unreleased]
+
+### Added
+
+- [`CvpPlan`](docs/parallel.md#closest-vector-queries) for repeated
+  closest-vector queries, including ordered parallel batches. Parallel
+  shortest- and closest-vector searches can split a single large tree.
+- Integer lattice reduction, vector search and reusable plans in
+  [C](include/puremp.h), [Python](python/README.md#integer-lattices)
+  and [WebAssembly](wasm/README.md#integer-lattices).
+- `Nat::isqrt_rem` returns the floor square root and remainder together.
+- [Paired sine and cosine comparisons](docs/comparison.md) against MPFR
+  with full-precision checks and allocation budgets.
+
+### Changed
+
+- BKZ reuses overlapping block data and maintains exact Gram–Schmidt
+  entries through unit insertions. Expensive block searches and the final
+  search after sieving can use parallel workers.
+- Faster certified sine and cosine, paired trigonometric evaluation,
+  integer square roots and short-quotient remainders.
+
+### Fixed
+
+- Lattice enumeration retries with rational distances and unbounded
+  integer coefficients on uncertain floating-point bounds or extreme
+  scales. This avoids excessive searches along short axes and removes
+  the previous `i64` limit from the exact fallback.
+
 ## [0.3.10](https://github.com/KarpelesLab/puremp/compare/v0.3.9...v0.3.10) - 2026-12-13
 
 ### Added

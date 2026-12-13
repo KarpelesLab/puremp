@@ -27,8 +27,11 @@ See the [parallel guide](parallel.md) for input sizes and a local example.
 The [lattice benchmark](parallel.md#lattice-reduction) writes
 `lattice-scoped.txt` and `lattice-pooled.txt` in the same artifact. It
 reports the median of five interleaved calls for each available limit
-through eight threads. The last row times a batch of 16 independent
-reductions. Each other row times a single reduction.
+through eight threads. Cases include independent reductions, one-tour
+BKZ at block sizes 6, 12 and 20, shortest-vector search and closest-vector
+queries. The prepared cases exclude plan construction. The one-shot cases
+include preprocessing for every target. The near-diagonal example isolates
+a single query with many plausible branches.
 
 ## Workload and rounding checks
 

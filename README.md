@@ -528,7 +528,7 @@ component order, validation and examples.
 | `series` | ✔ | Truncated Taylor series (implies `rational`) |
 | `symbolic` | ✔ | Exact polynomial expressions (implies `multivariate`) |
 | `units` | ✔ | SI dimensions and exact quantities (implies `rational`) |
-| `lattice` | ✔ | `lll_reduce` — exact LLL lattice basis reduction; `lll_reduce_fp` — floating-point L² LLL with a certified result (4–30× faster on large knapsacks, up to ~900× on random bases with big entries; also reduces linearly dependent generating sets, and `lll_reduce_fp_transform` returns the unimodular change of basis); `bkz_reduce` (Schnorr–Euchner BKZ, running the certified floating-point LLL on row sub-ranges inside its tours); exact SVP/CVP by enumeration (`shortest_vector`, `closest_vector`); lattice sieving (`sieve_shortest_vector`, `certified_shortest_vector`, `sieve_bkz`) — a G6K-style sieve kernel with progressive sieving, BGJ1 bucketing, dimensions for free, pump-and-jump tours and optional `std`-gated threading (`SieveParams::with_threads`) (implies `rational`) |
+| `lattice` | ✔ | Exact LLL, certified floating-point LLL with optional transformation, BKZ, shortest and closest vectors, [reusable closest-vector plans](docs/parallel.md#closest-vector-queries) and sieving (implies `rational`) |
 | `interval` | ✔ | `Interval` — outward-rounded arithmetic, adaptive rounding and certified roots (implies `float`) |
 | `ball` | ✔ | `Ball` — midpoint–radius (mid-rad) rigorous arithmetic, Arb-style (implies `interval`) |
 | `algebraic` | ✔ | `Quadratic` (ℚ(√d)) and general real `Algebraic` numbers |
@@ -543,9 +543,9 @@ component order, validation and examples.
 | `num-traits` | | Ecosystem numeric traits and primitive conversions for enabled types |
 | `rand` | | Lets `rand_core::RngCore` generators drive `Nat` and `Int` random generation |
 | `serde` | | Serialization for enabled number types |
-| `parallel` | | [Scoped CPU workers](docs/parallel.md) for arithmetic, constants, matrix products and solves, LLL and BKZ lattice reduction, transforms, derivatives, quadrature, batch statistics and simulation (implies `std` and `int`) |
+| `parallel` | | [Scoped CPU workers](docs/parallel.md) for arithmetic, constants, matrix products and solves, lattice reduction and vector searches, transforms, derivatives, quadrature, batch statistics and simulation (implies `std` and `int`) |
 | `parallel-pool` | | [Reusable worker pools](docs/parallel.md#reusing-workers) for repeated parallel operations (implies `parallel`, adds `rayon-core`) |
-| `ffi` | | C and Python bindings for numbers, intervals, rational and floating matrices, solvers and statistics |
+| `ffi` | | C and Python bindings for numbers, intervals, matrices, lattice reduction and search, solvers and statistics (includes `lattice`) |
 | `cli` | ✔ | The `puremp` binary (implies `std` and `rational`) |
 | `simd` | | **Nightly only.** `core::simd` for the f64 vector kernels used by the lattice code (`cargo +nightly build --features simd`); stable builds use autovectorized scalar kernels. Because of it, `--all-features` needs nightly — on stable, list the features explicitly |
 
@@ -574,20 +574,19 @@ The exact-algebra layers stack on top of these:
 - `Algebraic` is a real root of a rational polynomial, with exact `+ − × ÷`,
   comparison, and `sqrt` — and `Algebraic::from_float` recovers one *exactly* from
   a floating-point approximation.
-- `lattice::lll_reduce` is an exact LLL lattice reduction, `lll_reduce_fp` a
-  much faster floating-point (Nguyen–Stehlé L²) one whose output is certified
-  by interval arithmetic, `bkz_reduce` a
-  block-Korkine–Zolotarev reduction — which runs that floating-point LLL on row
-  sub-ranges inside its tours when the exact Gram–Schmidt data would be large
-  (2–5× faster per tour at ranks 30–70 for β ≤ 30), re-deriving the exact data
-  only for the rows each call changed — and `shortest_vector` / `closest_vector`
-  solve SVP/CVP exactly by enumeration; on top of LLL,
-  `find_integer_relation` recognizes constants (e.g. is a number `a·√2 + b`?) and
+- `lattice::lll_reduce` applies exact LLL. The faster `lll_reduce_fp`
+  implements Nguyen–Stehlé L², certifies the output and handles dependent
+  generators. Use `lll_reduce_fp_transform` to keep the unimodular change
+  of basis, or `bkz_reduce` for stronger block Korkine–Zolotarev reduction.
+  `find_integer_relation` recognizes constants such as `a·√2 + b`, and
   `minimal_polynomial` recovers a real algebraic number's defining polynomial.
-  With `parallel`, use [threaded LLL and BKZ](docs/parallel.md#lattice-reduction)
-  through `lattice::lll_reduce_fp_parallel`,
-  `lattice::lll_reduce_fp_transform_parallel` and `lattice::bkz_reduce_parallel`.
-  The corresponding `_with_parallel` functions accept custom parameters.
+- `lattice::shortest_vector` finds a shortest nonzero vector.
+  `closest_vector` minimizes Euclidean distance to one target.
+  [`CvpPlan`](docs/parallel.md#closest-vector-queries) reuses the reduction
+  for many targets. The `parallel` feature adds [threaded reduction and
+  search](docs/parallel.md#lattice-reduction), including ordered batches.
+  See [C](tests/ffi_smoke.c), [Python](python/README.md#integer-lattices)
+  and [WebAssembly](wasm/README.md#integer-lattices) for binding examples.
 - `lattice::sieve_shortest_vector` takes the sieving route instead of
   enumeration (a kernel following *The General Sieve Kernel*, Albrecht et al.
   2019: progressive sieving, BGJ1 bucketing eight centers to a database scan, a

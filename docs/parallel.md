@@ -99,6 +99,7 @@ The second column lists additional features when building with
 | Monte Carlo inference | `stats` | `bootstrap_interval_parallel`, `bootstrap_mean_interval_parallel`, `kolmogorov_smirnov_test_parallel` and `anderson_darling_test_parallel` |
 | Certified floating-point LLL | `lattice` | `lll_reduce_fp_parallel`, `lll_reduce_fp_with_parallel`, `lll_reduce_fp_transform_parallel`, `lll_reduce_fp_transform_with_parallel` |
 | BKZ | `lattice` | `bkz_reduce_parallel`, `bkz_reduce_with_parallel` |
+| Vector search | `lattice` | `shortest_vector_parallel`, `closest_vector_parallel`, `CvpPlan::new_parallel`, `CvpPlan::closest_vector_parallel`, `CvpPlan::closest_vectors_parallel` |
 | Lattice sieving | `lattice` | `SieveParams::with_threads(n)` sets a separate limit, one by default. The scoped budget also applies |
 
 For a batch of independent calls, use [`parallel::map` or
@@ -134,7 +135,7 @@ fixed-point accumulation in 128 bits. Wider inputs use exact bins instead.
 
 Enable `lattice,parallel` for a single reduction. The optional `float`
 feature adds multiprecision tiers before the exact fallback. Integer
-rows represent basis vectors in all six APIs. Add `_parallel` to the
+rows represent basis vectors. Add `_parallel` to the
 serial function name and keep its arguments, including any reduction
 parameters or `BkzParams`.
 
@@ -161,10 +162,11 @@ reduced rows.
 For a single large basis, independent work includes modular rank checks,
 exact integer products, coordinate updates and parts of the certificate.
 Decisions about reduction coefficients and row insertions stay in order.
-BKZ keeps block visits and enumeration in order and can share the
-Gram–Schmidt calculations between workers. Within a build, changing the
-thread budget preserves the serial result, including any transformation.
-The sieve's `with_threads` setting is independent of these six APIs.
+BKZ visits blocks in tour order. Adjacent blocks can reuse unchanged
+Gram–Schmidt coefficients. When a block solution ends in a unit coefficient,
+row additions and swaps preserve the exact data without rebuilding the
+whole block. Within a build, changing the thread budget preserves the
+serial result, including any transformation.
 
 For many independent bases, distribute whole reductions. This often
 gives better throughput on small or sparse inputs. With `parallel-pool`,
@@ -181,14 +183,54 @@ fn reduce_batch(
 }
 ```
 
-Use `lattice_bench` to compare both approaches on dense, knapsack,
-transformation and BKZ workloads. It checks every output against the
-serial result, including both matrices when tracking a transformation.
-Pool startup is outside the timed region.
+### Closest-vector queries
+
+Use `closest_vector_parallel(&basis, &target)` for a single target.
+For repeated queries, build a `CvpPlan` once. It owns the reduced basis,
+the exact Gram–Schmidt data and the floating-point search coefficients
+when representable. Choose the worker limit separately at construction
+and query time. The serial methods only need the `lattice` feature.
+
+```rust
+use puremp::{Int, lattice::CvpPlan, parallel};
+
+let row = |x: i32, y: i32| vec![Int::from(x), Int::from(y)];
+let basis = [row(3, 0), row(0, 5), row(6, 0)];
+let plan = CvpPlan::new(&basis);
+let targets = [row(4, 8), row(-8, 1), row(2, -6)];
+let answers = parallel::with_threads(4, || plan.closest_vectors_parallel(&targets));
+assert_eq!(answers, [row(3, 10), row(-9, 0), row(3, -5)]);
+assert_eq!(plan.closest_vector(&targets[0]), answers[0]);
+```
+
+A batch shares the plan and gives each worker private search buffers.
+Results follow input order. The plan accepts dependent rows and targets
+outside the span. An empty basis accepts any target dimension. Otherwise
+each target must match the input width. A zero lattice returns a zero
+vector for each target and `None` from `shortest_vector`.
+
+For one hard search, `shortest_vector_parallel`, `closest_vector_parallel`
+and parallel BKZ first try a short serial search. If it needs more work,
+workers take independent subtrees, verify candidate lengths exactly and
+resolve ties in traversal order. The same search can finish
+`certified_shortest_vector_with` when `SieveParams::with_threads` allows
+more than one thread and `parallel` is enabled.
+
+Time can grow exponentially with the rank or BKZ block size. Orthogonal
+bases need only nearest-plane rounding for CVP. Extreme scales or uncertain
+floating-point bounds trigger a serial search with rational distances and
+arbitrary-precision integer coefficients.
+
+### Lattice benchmarks
+
+The example checks every output against its serial result, including both
+matrices when tracking a transformation. Pool startup and plan construction
+are outside the timed region. One-shot queries include basis reduction.
 
 ```sh
-cargo run --release --features parallel-pool --example lattice_bench -- --parallel
-cargo run --release --features parallel-pool --example lattice_bench -- --pool
+export CARGO_PROFILE_RELEASE_LTO=false
+cargo run --release --no-default-features --features lattice,float,parallel-pool --example lattice_bench -- --parallel
+cargo run --release --no-default-features --features lattice,float,parallel-pool --example lattice_bench -- --pool
 ```
 
 The table shows median milliseconds across five interleaved rounds on
@@ -197,23 +239,38 @@ eight cores of an AMD Ryzen Threadripper 9970X. The benchmark used Rust
 `lattice,float,parallel-pool` enabled. The serial column comes from the
 pooled run. The machine was shared, so small differences may be noise.
 
-| Reduction | Serial | Scoped 8 | Pooled 2 | Pooled 4 | Pooled 8 |
+| Operation | Serial | Scoped 8 | Pooled 2 | Pooled 4 | Pooled 8 |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| LLL 24×24, 64 bits | 0.770 | 0.749 | 0.740 | 0.731 | 0.774 |
-| LLL 64×64, 128 bits | 12.949 | 12.065 | 12.971 | 12.959 | 13.011 |
-| LLL 64×64, 1024 bits | 54.728 | 51.538 | 37.826 | 34.904 | 33.294 |
-| LLL 40×40, 2048 bits | 32.410 | 29.617 | 21.810 | 17.625 | 18.154 |
-| Knapsack 48, 100 bits | 17.769 | 17.334 | 17.963 | 17.839 | 17.482 |
-| Transform 48×48, 512 bits | 14.565 | 14.247 | 12.572 | 12.006 | 12.083 |
-| BKZ-6 32×32, 32 bits, one tour | 16.689 | 16.855 | 16.543 | 16.436 | 16.030 |
-| 16 bases 32×32, 128 bits | 39.781 | 20.235 | 20.657 | 17.995 | 16.013 |
+| LLL 24×24, 64 bits | 0.705 | 0.756 | 0.732 | 0.703 | 0.688 |
+| LLL 64×64, 128 bits | 13.324 | 13.140 | 13.050 | 13.131 | 13.156 |
+| LLL 64×64, 1024 bits | 53.857 | 54.349 | 58.024 | 51.867 | 56.665 |
+| LLL 40×40, 2048 bits | 33.073 | 35.921 | 34.529 | 28.789 | 27.540 |
+| Knapsack 48, 100 bits | 18.465 | 17.177 | 16.859 | 17.979 | 17.836 |
+| Transform 48×48, 512 bits | 15.033 | 14.220 | 15.003 | 14.938 | 13.942 |
+| BKZ-6 32×32, 32 bits, one tour | 9.668 | 9.019 | 9.875 | 9.697 | 9.707 |
+| BKZ-12 32×32, 32 bits, one tour | 12.440 | 12.528 | 13.634 | 13.808 | 13.705 |
+| BKZ-20 32×32, 32 bits, one tour | 18.921 | 19.446 | 14.805 | 19.003 | 17.812 |
+| BKZ-12 32×32, 128 bits, one tour | 61.714 | 69.708 | 77.824 | 53.736 | 51.272 |
+| 16 bases 32×32, 128 bits | 39.658 | 24.974 | 25.971 | 20.811 | 14.516 |
+| SVP 24×24, 32 bits | 2.264 | 2.274 | 2.289 | 2.284 | 2.180 |
+| CVP 16 targets, 24×24, one-shot | 39.493 | 24.530 | 22.929 | 19.221 | 14.770 |
+| CVP 16 targets, 24×24, prepared | 3.966 | 2.990 | 2.105 | 1.932 | 1.522 |
+| CVP near-diagonal 24×24, one-shot | 15.350 | 8.833 | 8.270 | 7.374 | 5.121 |
+| CVP near-diagonal 24×24, prepared | 14.805 | 5.592 | 8.789 | 5.856 | 5.893 |
 
-The largest gains here come from wide coefficients and independent
-bases. At 40×40 with 2048-bit entries, four pooled threads were enough
-to match the eight-thread result within a millisecond. At 64×64 with
-128-bit entries, the lower cost per dot product left little room to
-amortize scheduling. Benchmark with representative inputs before
-choosing a limit.
+The largest gain for 16 targets came from reusing the basis. In serial
+execution the prepared batch took 3.97 ms, compared with 39.49 ms for 16
+independent calls. Eight pooled workers brought the prepared batch to
+1.52 ms. For the single near-diagonal query, where many branches are
+plausible, eight pooled workers cut the one-shot time from 15.35 ms to
+5.12 ms.
+
+The 24-dimensional shortest-vector search and small BKZ blocks showed
+little benefit from threading. Wider BKZ inputs give workers more to do
+when updating exact Gram–Schmidt rows after a swap. The 128-bit BKZ-12
+case improved from 61.71 ms to 51.27 ms with eight pooled workers.
+Several other cases slowed down under load. Benchmark representative
+inputs and thread counts on the deployment machine.
 
 ## Accuracy and reproducibility
 
@@ -247,12 +304,16 @@ methods.
 
 The [C header](../include/puremp.h) declares the `_parallel` reductions,
 `puremp_fmatrix_mul_parallel`, `puremp_parallel_threads` and a thread limit
-on bootstrap mean intervals. Build with `--features ffi,parallel`. The
+on bootstrap mean intervals. The `puremp_imatrix_*` lattice operations
+and `puremp_cvp_plan_*` queries also take a thread limit.
+Build with `--features ffi,parallel`. The
 [Python wheel](../python/README.md#native-worker-limits) supports
 `threads=` on these operations. Zero selects automatic scheduling and one
 selects serial execution. In builds without `parallel`, explicit limits
 above one return a null handle in C and raise an exception in Python.
-The WebAssembly package runs serially.
+See the [Python lattice examples](../python/README.md#integer-lattices)
+for reusable queries. [WebAssembly](../wasm/README.md#integer-lattices)
+runs serially.
 
 ## Example timings
 

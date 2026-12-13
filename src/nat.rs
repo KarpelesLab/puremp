@@ -3395,7 +3395,7 @@ impl Nat {
     pub fn mul_parallel(&self, rhs: &Nat) -> Nat {
         let (la, lb) = (self.limbs.len(), rhs.limbs.len());
         if la + lb >= 8192 && ntt_worthwhile(la, lb, self == rhs) {
-            let workers = std::thread::available_parallelism().map_or(1, usize::from);
+            let workers = crate::parallel::threads();
             mul_ntt_workers(self, rhs, workers)
         } else {
             self.mul(rhs)
@@ -7145,9 +7145,7 @@ fn split_composite_parallel(n: &Nat) -> Nat {
     if n.bit_len() < 48 {
         return split_composite(n);
     }
-    let workers = std::thread::available_parallelism()
-        .map_or(1, usize::from)
-        .min(4);
+    let workers = crate::parallel::threads().min(4);
     if workers == 1 {
         return split_composite(n);
     }

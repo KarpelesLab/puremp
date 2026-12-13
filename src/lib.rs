@@ -162,7 +162,7 @@
 //!
 #![cfg_attr(
     feature = "int",
-    doc = "[`Limits`] bounds inputs for selected operations. [`ArithmeticScratch`] reuses temporary buffers. [`ModContext`] caches reduction data for a fixed modulus. The `parallel` feature adds explicit parallel multiplication and factorization."
+    doc = "[`Limits`] bounds inputs for selected operations. [`ArithmeticScratch`] reuses temporary buffers. [`ModContext`] caches reduction data for a fixed modulus. The `parallel` feature adds scoped worker limits and explicit parallel operations."
 )]
 #![cfg_attr(
     feature = "wire",
@@ -228,6 +228,9 @@ extern crate alloc;
 extern crate std;
 
 pub mod error;
+
+#[cfg(feature = "parallel")]
+pub mod parallel;
 
 pub mod ring;
 
@@ -332,10 +335,10 @@ pub use roots::{
 pub mod stats;
 #[cfg(feature = "stats")]
 pub use stats::{
-    Alternative, Beta, Binomial, Cauchy, ChiSquared, ConfidenceInterval, Exponential, FisherF,
-    Gamma, Geometric, Hypergeometric, LinearRegression, LogNormal, Logistic, Multinomial,
-    NegativeBinomial, Normal, Pareto, Poisson, StreamingCovariance, StreamingStats, StudentT,
-    TestResult, Uniform, Weibull, binomial_proportion_interval, bootstrap_interval,
+    Alternative, Beta, Binomial, Categorical, Cauchy, ChiSquared, ConfidenceInterval, Dirichlet,
+    Exponential, FisherF, Gamma, Geometric, Hypergeometric, LinearRegression, LogNormal, Logistic,
+    Multinomial, NegativeBinomial, Normal, Pareto, Poisson, StreamingCovariance, StreamingStats,
+    StudentT, TestResult, Uniform, Weibull, binomial_proportion_interval, bootstrap_interval,
     bootstrap_mean_interval, chi_square_test, correlation, covariance, exponential_rate_interval,
     linear_regression, mean, median, normal_mean_interval, one_sample_t_test,
     poisson_rate_interval, quantile, sample_covariance, sample_std_dev, sample_variance, std_dev,

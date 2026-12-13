@@ -8,38 +8,59 @@ use core::cmp::Ordering;
 
 type Rounded = Result<(Float, Ordering)>;
 
+/// Round a normalized p-bit word, allowing the increment to carry out of
+/// bit 63. The caller only needs to supply the guard and sticky bits.
+#[inline]
+pub(super) fn finish_word(
+    neg: bool,
+    word: u64,
+    exp: i128,
+    p: u64,
+    mode: RoundingMode,
+    (guard, sticky): (bool, bool),
+) -> Rounded {
+    debug_assert!((1..=64).contains(&p) && word.ilog2() as u64 + 1 == p);
+    let up = crate::binary::increment(mode, neg, word & 1 != 0, guard, sticky);
+    let rounded = u128::from(word) + u128::from(up);
+    let carry = rounded >> p;
+    let repr = Repr::Normal {
+        neg,
+        sig: Nat::from_u64((rounded >> carry) as u64),
+        exp: i64::try_from(exp + carry as i128).map_err(|_| Error::Overflow)?,
+    };
+    let direction = if !(guard || sticky) {
+        Ordering::Equal
+    } else if up != neg {
+        Ordering::Greater
+    } else {
+        Ordering::Less
+    };
+    Ok((Float { repr, precision: p }, direction))
+}
+
 /// One exact nonzero 128-bit sum or product rounded to at most 64 bits.
-/// The low discarded bits decide rounding before allocating the result.
 #[inline]
 pub(super) fn round_wide(neg: bool, value: u128, exp: i128, p: u64, mode: RoundingMode) -> Rounded {
     debug_assert!(value != 0 && (1..=64).contains(&p));
     let bits = 128 - u64::from(value.leading_zeros());
-    let (sig, direction) = if bits > p {
+    let (word, discarded) = if bits > p {
         let drop = bits - p;
         let half = 1u128 << (drop - 1);
-        let high = value >> drop;
-        let guard = value & half != 0;
-        let sticky = value & (half - 1) != 0;
-        let up = crate::binary::increment(mode, neg, high & 1 != 0, guard, sticky);
-        let dir = if !(guard || sticky) {
-            Ordering::Equal
-        } else if up != neg {
-            Ordering::Greater
-        } else {
-            Ordering::Less
-        };
-        (high + u128::from(up), dir)
+        (
+            (value >> drop) as u64,
+            (value & half != 0, value & (half - 1) != 0),
+        )
     } else {
-        (value << (p - bits), Ordering::Equal)
+        ((value << (p - bits)) as u64, (false, false))
     };
-    let carry = sig >> p;
-    let scale = exp + i128::from(bits) - i128::from(p) + carry as i128;
-    let repr = Repr::Normal {
+    finish_word(
         neg,
-        sig: Nat::from_u64((sig >> carry) as u64),
-        exp: i64::try_from(scale).map_err(|_| Error::Overflow)?,
-    };
-    Ok((Float { repr, precision: p }, direction))
+        word,
+        exp + i128::from(bits) - i128::from(p),
+        p,
+        mode,
+        discarded,
+    )
 }
 
 /// Both significands and the rounded quotient fit in one limb. Left-align
@@ -63,23 +84,8 @@ pub(super) fn div_word(
     // Compare r to b/2 without overflowing 2*r. Only equality is a tie.
     let guard = r >= b - r;
     let sticky = r != 0 && r != b - r;
-    let up = crate::binary::increment(mode, neg, q & 1 != 0, guard, sticky);
-    let rounded = q + u128::from(up);
-    let carry = rounded >> p;
-    let scale = exp + i128::from(bz) - i128::from(az) - i128::from(shift) + carry as i128;
-    let repr = Repr::Normal {
-        neg,
-        sig: Nat::from_u64((rounded >> carry) as u64),
-        exp: i64::try_from(scale).map_err(|_| Error::Overflow)?,
-    };
-    let direction = if r == 0 {
-        Ordering::Equal
-    } else if up != neg {
-        Ordering::Greater
-    } else {
-        Ordering::Less
-    };
-    Ok((Float { repr, precision: p }, direction))
+    let scale = exp + i128::from(bz) - i128::from(az) - i128::from(shift);
+    finish_word(neg, q as u64, scale, p, mode, (guard, sticky))
 }
 
 pub(super) fn sqrt_scaled(sig: &Nat, exp: i128, p: u64, mode: RoundingMode) -> Rounded {

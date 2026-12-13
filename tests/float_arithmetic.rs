@@ -49,6 +49,33 @@ fn integer_and_precision_rounding_agree_with_exact_rationals() {
 }
 
 #[test]
+fn one_word_rounding_handles_ties_carries_and_tiny_addends() {
+    for p in [1, 53, 63, 64] {
+        let high = Int::ONE.mul_2k(p).sub(&Int::ONE);
+        for drop in [1, 63, 64, 65, 129, 971] {
+            let half = Int::ONE.mul_2k(drop - 1);
+            for low in [Int::ZERO, half.clone(), half.add(&Int::ONE)] {
+                let n = high.mul_2k(drop).add(&low);
+                let x = Float::from_int_exp(&n, -(drop as i64), p + drop + 1, Nearest);
+                let tiny = Float::from_int_exp(&Int::ONE, -2048, 1, Nearest);
+                for x in [&x, &x.neg()] {
+                    let r = x.to_rational().unwrap();
+                    for mode in MODES {
+                        let want = Float::from_rational_ternary(&r, p, mode);
+                        assert_eq!(x.round_ternary(p, mode), want);
+                        for y in [&tiny, &tiny.neg()] {
+                            let sum = r.add(&y.to_rational().unwrap());
+                            let want = Float::from_rational_ternary(&sum, p, mode);
+                            assert_eq!(x.add_ternary(y, p, mode), want);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn exact_rounding_and_special_values() {
     for mode in MODES {
         for x in [Float::nan(53), Float::infinity(53), Float::neg_infinity(53)] {

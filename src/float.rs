@@ -159,6 +159,7 @@ fn sqrt_word(sig: &Nat, exp: i128, p: u64, mode: RoundingMode) -> Result<(Float,
 
 /// Round a signed magnitude after dropping `drop` low bits. The discarded
 /// part only matters through the guard bit and the OR of the bits below it.
+#[inline]
 fn round_shift(neg: bool, sig: Cow<'_, Nat>, drop: u64, mode: RoundingMode) -> (Nat, Ordering) {
     let (guard, sticky) = crate::binary::discarded(sig.as_limbs(), drop);
     let mut hi = match sig {
@@ -436,6 +437,22 @@ impl Float {
             Repr::Inf(neg) => (Float::inf_signed(*neg, precision), Ordering::Equal),
             Repr::Zero(neg) => (Float::zero_signed(*neg, precision), Ordering::Equal),
             Repr::Normal { neg, sig, exp } => {
+                let p = precision.max(1);
+                if p <= 64 && self.precision > p {
+                    // A borrowed significand is already normalized. Read just
+                    // the desired word and the rounding bits before allocating.
+                    let drop = self.precision - p;
+                    let limbs = sig.as_limbs();
+                    return arithmetic::finish_word(
+                        *neg,
+                        crate::binary::shifted_word(limbs, drop),
+                        i128::from(*exp) + i128::from(drop),
+                        p,
+                        mode,
+                        crate::binary::discarded(limbs, drop),
+                    )
+                    .expect("Float exponent out of range");
+                }
                 Float::round_sig(*neg, Cow::Borrowed(sig), i128::from(*exp), precision, mode)
                     .expect("Float exponent out of range")
             }

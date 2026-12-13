@@ -41,6 +41,19 @@ pub(crate) fn discarded(limbs: &[u64], drop: u64) -> (bool, bool) {
     (guard, sticky)
 }
 
+/// Low word of the remaining magnitude. The caller guarantees that
+/// the shift count in whole limbs fits in usize.
+#[inline]
+pub(crate) fn shifted_word(limbs: &[u64], drop: u64) -> u64 {
+    let i = (drop / 64) as usize;
+    let off = drop % 64;
+    let mut word = limbs.get(i).copied().unwrap_or(0) >> off;
+    if off != 0 && i + 1 < limbs.len() {
+        word |= limbs[i + 1] << (64 - off);
+    }
+    word
+}
+
 /// Rounding direction for the unsigned magnitude, after accounting for sign.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Direction {
@@ -129,13 +142,7 @@ impl Format {
             top << (exp - unit)
         } else {
             let drop = unit.abs_diff(exp);
-            let i = (drop / 64) as usize;
-            let off = drop % 64;
-            // At most 53 bits remain, spanning at most two limbs.
-            let mut q = limbs.get(i).copied().unwrap_or(0) >> off;
-            if off != 0 && i + 1 < limbs.len() {
-                q |= limbs[i + 1] << (64 - off);
-            }
+            let q = shifted_word(limbs, drop);
             let (guard, sticky) = discarded(limbs, drop);
             q + u64::from(dir.increment(q & 1 != 0, guard, sticky))
         };

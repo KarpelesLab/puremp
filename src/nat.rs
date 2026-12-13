@@ -2192,10 +2192,10 @@ fn carry_chain2(
 ) -> bool {
     let dst = &mut dst[..src.len()];
     let mut c = false;
-    let (d8, dt) = dst.as_chunks_mut::<8>();
-    let (s8, st) = src.as_chunks::<8>();
-    for (d, s) in d8.iter_mut().zip(s8) {
-        for i in 0..8 {
+    let (d16, dt) = dst.as_chunks_mut::<16>();
+    let (s16, st) = src.as_chunks::<16>();
+    for (d, s) in d16.iter_mut().zip(s16) {
+        for i in 0..16 {
             (d[i], c) = f(d[i], s[i], c);
         }
     }
@@ -4562,6 +4562,11 @@ impl Nat {
         }
         let bit_shift = (bits % LIMB_BITS as u64) as u32;
         let src = &self.limbs[limb_shift as usize..];
+        // Rounding a wide significand to a machine word often needs just
+        // the high limb. Avoid the general shift loop and normalization.
+        if let [top] = src {
+            return Nat::from_u64(top >> bit_shift);
+        }
         let mut out = Vec::with_capacity(src.len());
         if bit_shift == 0 {
             out.extend_from_slice(src);

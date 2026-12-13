@@ -204,7 +204,7 @@ assert third.to_string(8) == "0.33333333"
 
 | Feature | Default | Enables |
 |---|:---:|---|
-| `std` | ✔ | `std::error::Error`, the CLI, system I/O (implies `alloc`) |
+| `std` | ✔ | System I/O and standard library support (implies `alloc`) |
 | `alloc` | ✔ | Heap-backed arbitrary-precision types (required by every layer) |
 | `int` | ✔ | `Nat`, `Int`, `ModInt`, `Limits`, `ArithmeticScratch`, `ModContext` and `Thresholds` |
 | `rational` | ✔ | `Rational` and `InfRational` (implies `int`) |

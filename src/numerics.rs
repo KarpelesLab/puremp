@@ -68,6 +68,21 @@ impl fmt::Display for NumericalError {
 
 impl core::error::Error for NumericalError {}
 
+/// Allows `?` in functions returning [`crate::Result`]. Retain the original
+/// [`NumericalError`] when the caller needs a specific input diagnostic.
+impl From<NumericalError> for crate::Error {
+    fn from(error: NumericalError) -> Self {
+        match error {
+            NumericalError::EvaluationLimit => Self::ResourceLimit,
+            NumericalError::InsufficientPrecision => Self::NoConvergence,
+            NumericalError::InvalidPrecision
+            | NumericalError::InvalidTolerance
+            | NumericalError::NonFinite
+            | NumericalError::DimensionMismatch => Self::Domain,
+        }
+    }
+}
+
 fn working_precision(
     a: &Float,
     b: &Float,

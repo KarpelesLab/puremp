@@ -249,3 +249,23 @@ fn invalid_inputs_and_callbacks() {
         Err(NonFinite)
     );
 }
+
+#[test]
+fn numerical_errors_propagate_through_crate_results() {
+    use puremp::Error;
+    fn square_integral(precision: u64, budget: usize) -> puremp::Result<Float> {
+        Ok(integrate(
+            |x| x.mul(x, x.precision(), Nearest),
+            &f(0.),
+            &f(1.),
+            precision,
+            &f(1e-20),
+            budget,
+        )?
+        .value)
+    }
+    assert_eq!(square_integral(0, 100), Err(Error::Domain));
+    assert_eq!(square_integral(100, 1), Err(Error::ResourceLimit));
+    assert_eq!(square_integral(4, 100), Err(Error::NoConvergence));
+    assert_eq!(square_integral(P, 100), Ok(f(1.).div(&f(3.), P, Nearest)));
+}

@@ -106,8 +106,8 @@
 //! The crate is `#![no_std]` at its core. Arbitrary-precision types are
 //! heap-backed, so they need the `alloc` crate; the `alloc` feature (implied by
 //! every type layer) pulls it in. The `std` feature (enabled by default) adds
-//! the pieces that genuinely need the operating system — the CLI, `std::error`
-//! integration, and system I/O. Build with `--no-default-features` for a bare
+//! system I/O and enables optional threaded operations. Error types implement
+//! `core::error::Error`. Build with `--no-default-features` for a bare
 //! `no_std` target.
 //!
 //! # SIMD (nightly only)

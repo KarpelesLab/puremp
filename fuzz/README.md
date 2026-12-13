@@ -13,6 +13,10 @@ $ cargo +nightly fuzz run wire_roundtrip -- -runs=20000 -max_len=4096
 $ cargo +nightly fuzz run float_expression -- -runs=5000 -max_len=50
 $ cargo +nightly fuzz run special_functions -- -runs=1000 -max_len=5
 $ cargo +nightly fuzz run numerical_solvers -- -runs=1000 -max_len=22
+$ cargo +nightly fuzz run generalized_series -- -runs=1000 -max_len=8 -len_control=0
+$ cargo +nightly fuzz run complex_special -- -runs=1000 -max_len=5 -len_control=0
+$ cargo +nightly fuzz run finite_counts -- -runs=1000 -max_len=6 -len_control=0
+$ cargo +nightly fuzz run matrix_derivative -- -runs=1000 -max_len=6 -len_control=0
 ```
 
 | Target | Invariant |
@@ -31,6 +35,10 @@ $ cargo +nightly fuzz run numerical_solvers -- -runs=1000 -max_len=22
 | `float_expression` | Grouping preserves the result, including the sign of zero. Generated expressions with mixed precedence and fused operations match direct calls in all five rounding modes. |
 | `special_functions` | Directed results for erf/erfc and regularized gamma and beta tails are equal or adjacent. Exact rational sums of each complementary pair bracket one. |
 | `numerical_solvers` | Iterative refinement bounds cover the exact rational solution and residual. Both ODE solvers reproduce constant-acceleration motion within tolerance and respect the evaluation budget. |
+| `generalized_series` | Terminating ₃F₂ agrees with exact rational summation. The real continuation of ₂F₁ satisfies Pfaff's transformation with an exact power-of-two scale. |
+| `complex_special` | Rotating the input by a quarter turn relates erf to erfi, and Bessel J to I, with the correct directed rounding for each component. |
+| `finite_counts` | Hypergeometric mass, cumulative probability and survival probability agree with counts from binomial coefficients for populations up to 40. |
+| `matrix_derivative` | The Fréchet derivative of exp at a 2×2 matrix N with N² = 0 agrees within tolerance with E + (NE + EN)/2 + NEN/6. |
 
 `wire_roundtrip` exercises raw [version 1 messages](../docs/wire.md) as
 well as arbitrary payloads with an injected descriptor. This lets short

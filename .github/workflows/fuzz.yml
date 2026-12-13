@@ -48,6 +48,10 @@ jobs:
           - float_expression
           - special_functions
           - numerical_solvers
+          - generalized_series
+          - complex_special
+          - finite_counts
+          - matrix_derivative
     steps:
       - uses: actions/checkout@v6
 

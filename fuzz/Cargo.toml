@@ -13,7 +13,7 @@ libfuzzer-sys = "0.4"
 [dependencies.puremp]
 path = ".."
 default-features = false
-features = ["decimal", "dyadic", "fft", "interval", "linalg", "numerics", "series", "sparse", "wire"]
+features = ["decimal", "dyadic", "fft", "interval", "linalg", "numerics", "series", "sparse", "stats", "wire"]
 
 [[bin]]
 name = "nat_roundtrip"
@@ -109,6 +109,34 @@ bench = false
 [[bin]]
 name = "numerical_solvers"
 path = "fuzz_targets/numerical_solvers.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "generalized_series"
+path = "fuzz_targets/generalized_series.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "complex_special"
+path = "fuzz_targets/complex_special.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "finite_counts"
+path = "fuzz_targets/finite_counts.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "matrix_derivative"
+path = "fuzz_targets/matrix_derivative.rs"
 test = false
 doc = false
 bench = false

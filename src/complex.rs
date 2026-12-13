@@ -260,21 +260,14 @@ impl Complex<crate::float::Float> {
         self.re.precision().max(self.im.precision())
     }
 
-    /// Modulus `|z| = √(re² + im²)`.
+    /// Magnitude rounded once, with no intermediate exponent overflow
+    /// from squaring either component.
     pub fn abs(&self) -> crate::float::Float {
-        use crate::float::{Float, RoundingMode::Nearest};
-        let p = self.working_precision();
-        let g = p + 16;
-        let re2 = Float::mul(&self.re, &self.re, g, Nearest);
-        let im2 = Float::mul(&self.im, &self.im, g, Nearest);
-        Float::add(&re2, &im2, g, Nearest).sqrt(p, Nearest)
-    }
-
-    fn abs_at(&self, w: u64) -> crate::float::Float {
-        use crate::float::{Float, RoundingMode::Nearest};
-        let re2 = Float::mul(&self.re, &self.re, w, Nearest);
-        let im2 = Float::mul(&self.im, &self.im, w, Nearest);
-        Float::add(&re2, &im2, w, Nearest).sqrt(w, Nearest)
+        self.re.hypot(
+            &self.im,
+            self.working_precision(),
+            crate::float::RoundingMode::Nearest,
+        )
     }
 
     /// Argument (phase) `arg(z) = atan2(im, re)`, in `(−π, π]`.
@@ -306,32 +299,60 @@ impl Complex<crate::float::Float> {
         }
     }
 
-    /// Principal square root, `√((|z|+re)/2) + i·sgn(im)·√((|z|−re)/2)`.
+    /// Principal square root. The imaginary part inherits the sign of
+    /// the input imaginary part, including signed zero on the branch cut.
     pub fn sqrt(&self) -> Complex<crate::float::Float> {
         use crate::float::{Float, RoundingMode::Nearest};
-        use crate::int::{Int, Sign};
         let p = self.working_precision();
-        let g = p + 16;
-        let modulus = self.abs_at(g);
-        let two = Float::from_int(&Int::from_i64(2), g, Nearest);
-        let re = Float::div(
-            &Float::add(&modulus, &self.re, g, Nearest),
-            &two,
-            g,
-            Nearest,
-        )
-        .sqrt(p, Nearest);
-        let mut im = Float::div(
-            &Float::sub(&modulus, &self.re, g, Nearest),
-            &two,
-            g,
-            Nearest,
-        )
-        .sqrt(p, Nearest);
-        if self.im.sign() == Sign::Negative {
-            im = im.neg();
+        let signed = |x: Float| {
+            if self.im.is_sign_negative() {
+                x.neg()
+            } else {
+                x
+            }
+        };
+        if self.im.is_infinite() {
+            return Self::new(Float::infinity(p), signed(Float::infinity(p)));
         }
-        Complex { re, im }
+        if self.re.is_infinite() {
+            let small = if self.im.is_nan() {
+                Float::nan(p)
+            } else {
+                Float::zero(p)
+            };
+            return if self.re.is_sign_negative() {
+                Self::new(small, signed(Float::infinity(p)))
+            } else {
+                Self::new(Float::infinity(p), signed(small))
+            };
+        }
+        if self.re.is_nan() || self.im.is_nan() {
+            return Self::new(Float::nan(p), Float::nan(p));
+        }
+        let (big, small) = if self.im.is_zero() {
+            (self.re.abs().sqrt(p, Nearest), Float::zero(p))
+        } else {
+            // For sqrt(x+iy) = u+iv, the larger absolute component is
+            // sqrt((|z|+|x|)/2). Derive the other from 2uv=y to avoid
+            // losing it in a subtraction of nearly equal magnitudes.
+            let w = p + 16;
+            let norm = self.re.hypot(&self.im, w, Nearest);
+            let half = Float::from_f64(0.5, 1, Nearest);
+            let sum = Float::add(&norm, &self.re.abs(), w, Nearest);
+            let big = Float::mul(&sum, &half, w, Nearest).sqrt(w, Nearest);
+            let small = Float::div(
+                &self.im.abs(),
+                &Float::add(&big, &big, w, Nearest),
+                p,
+                Nearest,
+            );
+            (big.round(p, Nearest), small)
+        };
+        if self.re.is_sign_negative() {
+            Self::new(small, signed(big))
+        } else {
+            Self::new(big, signed(small))
+        }
     }
 
     /// `z^w = exp(w·ln z)` (principal branch).
@@ -521,7 +542,9 @@ impl Complex<crate::float::Float> {
         let one_minus = Complex {
             // 1 − z²
             re: Float::sub(&one, &z2.re, g, Nearest),
-            im: Float::neg(&z2.im),
+            // The imaginary component of 1 is +0. Subtract explicitly
+            // so an exact zero takes the upper lip of the square-root cut.
+            im: Float::sub(&Float::zero(g), &z2.im, g, Nearest),
         };
         let root = one_minus.sqrt(); // √(1−z²)
         let inner = Self::cadd(&Self::mul_i(self), &root, g); // iz + √(1−z²)

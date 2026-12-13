@@ -98,3 +98,27 @@ fn all_operator_combinations() {
     assert!(cclose(&d, 1.0, 7.0));
     let _ = expect;
 }
+
+#[test]
+fn square_root_near_real_axis_and_on_cut() {
+    use puremp::Int;
+    let eps = Float::from_int_exp(&Int::ONE, -1000, P, M);
+    let half = Float::from_int_exp(&Int::ONE, -1001, P, M);
+    for y in [eps.clone(), eps.neg()] {
+        let positive = Complex::new(f(1.0), y.clone()).sqrt();
+        let negative = Complex::new(f(-1.0), y.clone()).sqrt();
+        assert_eq!(positive.re, f(1.0));
+        assert_eq!(positive.im.abs(), half);
+        assert_eq!(negative.re, half);
+        assert_eq!(negative.im.abs(), f(1.0));
+        assert_eq!(positive.im.is_sign_negative(), y.is_sign_negative());
+        assert_eq!(negative.im.is_sign_negative(), y.is_sign_negative());
+    }
+    assert_eq!(cx(-4., -0.).sqrt(), cx(0., -2.));
+    assert!(cx(0., -0.).sqrt().im.is_sign_negative());
+    assert_eq!(cx(f64::NEG_INFINITY, 1.).sqrt(), cx(0., f64::INFINITY));
+    assert_eq!(
+        cx(0., f64::NEG_INFINITY).sqrt(),
+        cx(f64::INFINITY, f64::NEG_INFINITY)
+    );
+}

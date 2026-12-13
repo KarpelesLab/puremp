@@ -1,0 +1,21 @@
+[package]
+name = "puremp-comparison"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+publish = false
+
+# The native libraries and profiling allocator are exclusive to this binary.
+[workspace]
+
+[features]
+default = ["system"]
+system = ["gmp-mpfr-sys/use-system-libs"]
+allocations = []
+
+[dependencies]
+puremp = { path = "../..", default-features = false, features = ["std", "float"] }
+num-bigint = "0.4"
+num-integer = "0.1"
+rug = { version = "1.30", default-features = false, features = ["integer", "float", "std"] }
+gmp-mpfr-sys = { version = "1.7", default-features = false, features = ["mpfr"] }

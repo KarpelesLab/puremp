@@ -1,0 +1,304 @@
+//! Cross-check and compare identical operations with native and Rust backends.
+//! See docs/comparison.md for the workload, prerequisites and CSV columns.
+
+use gmp_mpfr_sys::{gmp, mpfr};
+use num_bigint::BigInt;
+use num_integer::Integer as _;
+use puremp::{Float, Int, Nat, RoundingMode::Nearest, Sign, performance::ArithmeticScratch};
+use rug::{Float as RFloat, Integer, integer::Order};
+use std::hint::black_box;
+
+#[cfg(feature = "allocations")]
+mod allocations;
+
+#[derive(Clone, Copy)]
+struct Run {
+    check_only: bool,
+}
+
+impl Run {
+    fn measure<T>(self, op: &str, bits: u32, backend: &str, mut f: impl FnMut() -> T) {
+        if self.check_only {
+            return;
+        }
+        let mut once = || drop(black_box(f()));
+        once(); // warm caches and reusable output storage
+        #[cfg(feature = "allocations")]
+        {
+            // The Rust allocator cannot see GMP's or MPFR's allocations.
+            if matches!(backend, "GMP" | "MPFR" | "Rug") {
+                return;
+            }
+            let c = allocations::count(once);
+            println!(
+                "{op},{bits},{backend},{},{},{}",
+                c.allocations, c.reallocations, c.bytes
+            );
+        }
+        #[cfg(not(feature = "allocations"))]
+        {
+            let (iterations, samples) = sample(once);
+            let mut sorted = samples;
+            sorted.sort_by(f64::total_cmp);
+            let median = sorted[sorted.len() / 2];
+            let mut deviations = sorted.map(|x| (x - median).abs());
+            deviations.sort_by(f64::total_cmp);
+            let mad = deviations[deviations.len() / 2];
+            for (index, ns) in samples.iter().enumerate() {
+                println!("{op},{bits},{backend},{iterations},{index},{ns:.3},{median:.3},{mad:.3}");
+            }
+        }
+    }
+}
+
+#[cfg(not(feature = "allocations"))]
+fn sample(mut f: impl FnMut()) -> (u32, [f64; 7]) {
+    use std::time::{Duration, Instant};
+    let mut batch = |n: u32| {
+        let start = Instant::now();
+        for _ in 0..n {
+            f();
+        }
+        start.elapsed()
+    };
+    let mut n = 1;
+    while n < (1 << 26) && batch(n) < Duration::from_millis(3) {
+        n *= 2;
+    }
+    (
+        n,
+        core::array::from_fn(|_| batch(n).as_secs_f64() * 1e9 / f64::from(n)),
+    )
+}
+
+/// Deterministic, dense, odd positive operands with the specified bit length.
+fn operand(bits: u32, seed: u64) -> (Int, Integer, BigInt) {
+    let mut x = 0x9e37_79b9_7f4a_7c15 ^ seed ^ u64::from(bits);
+    let mut words: Vec<u64> = (0..bits.div_ceil(64))
+        .map(|_| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x
+        })
+        .collect();
+    let high = 1u64 << ((bits - 1) % 64);
+    let top = words.last_mut().unwrap();
+    *top = (*top & (high - 1)) | high;
+    words[0] |= 1;
+    let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
+    (
+        Int::from_limb_vec(Sign::Positive, words),
+        Integer::from_digits(&bytes, Order::Lsf),
+        BigInt::from_bytes_le(num_bigint::Sign::Plus, &bytes),
+    )
+}
+
+fn integers(run: Run, bits: u32) {
+    let (a, x, p) = operand(bits, 1);
+    let (b, y, q) = operand(bits, 2);
+    let (wide, z, w) = operand(2 * bits, 3);
+    let (e, exp, power) = (Int::from(65537), Integer::from(65537), BigInt::from(65537));
+
+    // All four paths materialize a new result per call. Rug owns the native
+    // output storage even for direct GMP calls, which bypass Rug arithmetic.
+    macro_rules! case {
+        ($label:literal, $pure:expr, $num:expr, $rug:expr, $op:ident, $($arg:ident),+) => {{
+            let pure = || $pure;
+            let num = || $num;
+            let rug = || Integer::from($rug);
+            let native = || {
+                let mut result = Integer::new();
+                // SAFETY: GMP gets a separate initialized destination and
+                // shared live operands. Divisors and moduli are positive.
+                unsafe { gmp::$op(result.as_raw_mut(), $(black_box(&$arg).as_raw()),+) };
+                result
+            };
+            let reference = native();
+            assert_eq!(rug(), reference, "{} Rug {bits}", $label);
+            let decimal = reference.to_string();
+            assert_eq!(pure().to_string(), decimal, "{} puremp {bits}", $label);
+            assert_eq!(num().to_string(), decimal, "{} num-bigint {bits}", $label);
+            run.measure($label, bits, "puremp", pure);
+            run.measure($label, bits, "num-bigint", num);
+            run.measure($label, bits, "Rug", rug);
+            run.measure($label, bits, "GMP", native);
+        }};
+    }
+    case!(
+        "int.add",
+        black_box(&a).add(&b),
+        black_box(&p) + &q,
+        black_box(&x) + &y,
+        mpz_add,
+        x,
+        y
+    );
+    case!(
+        "int.mul",
+        black_box(&a).mul(&b),
+        black_box(&p) * &q,
+        black_box(&x) * &y,
+        mpz_mul,
+        x,
+        y
+    );
+    case!(
+        "int.div",
+        black_box(&wide).div_trunc(&b),
+        black_box(&w) / &q,
+        black_box(&z) / &y,
+        mpz_tdiv_q,
+        z,
+        y
+    );
+    case!(
+        "int.gcd",
+        black_box(&a).gcd(&b),
+        black_box(&p).gcd(&q),
+        black_box(&x).gcd_ref(&y),
+        mpz_gcd,
+        x,
+        y
+    );
+    case!(
+        "int.modpow",
+        black_box(&a).modpow(&e, &b),
+        black_box(&p).modpow(&power, &q),
+        black_box(&x).pow_mod_ref(&exp, &y).unwrap(),
+        mpz_powm,
+        x,
+        exp,
+        y
+    );
+
+    // Separate workload: retain both the workspace and output buffer.
+    let (a, b) = (a.into_magnitude(), b.into_magnitude());
+    let (mut scratch, mut out) = (ArithmeticScratch::new(), Nat::zero());
+    scratch.mul_into(&mut out, &a, &b);
+    assert_eq!(out, a.mul(&b));
+    run.measure("nat.mul", bits, "puremp", || black_box(&a).mul(&b));
+    run.measure("nat.mul_reused", bits, "puremp", || {
+        scratch.mul_into(&mut out, black_box(&a), &b);
+        black_box(&out);
+    });
+}
+
+fn floats(run: Run, bits: u32) {
+    let prec = u64::from(bits);
+    let make = |seed| {
+        let (n, z, _) = operand(bits, seed);
+        let a = Float::from_int_exp(&n, 1 - i64::from(bits), prec, Nearest);
+        let x = RFloat::with_val(bits, &z) >> (bits - 1);
+        (a, x)
+    };
+    let (a, x) = make(1);
+    let (b, y) = make(2);
+    macro_rules! case {
+        ($label:literal, $pure:expr, $rug:expr, $op:ident, $($arg:ident),+) => {{
+            let pure = || $pure;
+            let rug = || RFloat::with_val(bits, $rug);
+            let native = || {
+                let mut out = RFloat::new(bits);
+                // SAFETY: all operands are initialized, finite and positive,
+                // and the output is disjoint from the borrowed inputs.
+                unsafe { mpfr::$op(out.as_raw_mut(), $(black_box(&$arg).as_raw(),)+ mpfr::rnd_t::RNDN) };
+                out
+            };
+            let reference = native();
+            assert_eq!(rug(), reference, "{} Rug {bits}", $label);
+            // Compare the full rounded significand and exponent, even when
+            // the precision is far beyond that of a hardware float.
+            let (sig, exponent) = reference.to_integer_exp().unwrap();
+            let sig: Int = sig.to_string().parse().unwrap();
+            let exact = Float::from_int_exp(&sig, i64::from(exponent), prec, Nearest);
+            assert_eq!(pure(), exact, "{} puremp {bits}", $label);
+            run.measure($label, bits, "puremp", pure);
+            run.measure($label, bits, "Rug", rug);
+            run.measure($label, bits, "MPFR", native);
+        }};
+    }
+    case!(
+        "float.add",
+        black_box(&a).add(&b, prec, Nearest),
+        black_box(&x) + &y,
+        add,
+        x,
+        y
+    );
+    case!(
+        "float.mul",
+        black_box(&a).mul(&b, prec, Nearest),
+        black_box(&x) * &y,
+        mul,
+        x,
+        y
+    );
+    case!(
+        "float.div",
+        black_box(&a).div(&b, prec, Nearest),
+        black_box(&x) / &y,
+        div,
+        x,
+        y
+    );
+    case!(
+        "float.sqrt",
+        black_box(&a).sqrt(prec, Nearest),
+        black_box(&x).sqrt_ref(),
+        sqrt,
+        x
+    );
+    case!(
+        "float.ln",
+        black_box(&a).ln(prec, Nearest),
+        black_box(&x).ln_ref(),
+        log,
+        x
+    );
+}
+
+fn main() {
+    let check_only = match std::env::args().skip(1).collect::<Vec<_>>().as_slice() {
+        [] => false,
+        [arg] if arg == "--check" => true,
+        _ => {
+            eprintln!("usage: puremp-comparison [--check]");
+            std::process::exit(2);
+        }
+    };
+    eprintln!(
+        "{}-{} GMP {}.{}.{} MPFR {}.{}.{}",
+        std::env::consts::ARCH,
+        std::env::consts::OS,
+        gmp::VERSION,
+        gmp::VERSION_MINOR,
+        gmp::VERSION_PATCHLEVEL,
+        mpfr::VERSION_MAJOR,
+        mpfr::VERSION_MINOR,
+        mpfr::VERSION_PATCHLEVEL
+    );
+    if !check_only {
+        #[cfg(feature = "allocations")]
+        println!("operation,bits,backend,allocations,reallocations,requested_bytes");
+        #[cfg(not(feature = "allocations"))]
+        println!("operation,bits,backend,iterations,sample,ns_per_op,median_ns,mad_ns");
+    }
+    let run = Run { check_only };
+    for bits in [256, 1024, 4096, 16384] {
+        integers(run, bits);
+    }
+    for bits in [53, 256, 1024, 4096] {
+        floats(run, bits);
+    }
+    eprintln!("all results verified");
+}
+
+#[test]
+fn compare_partial_limbs() {
+    let run = Run { check_only: true };
+    for bits in [17, 63, 65, 127, 193, 521] {
+        integers(run, bits);
+        floats(run, bits);
+    }
+}

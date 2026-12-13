@@ -1,0 +1,81 @@
+# Comparing arithmetic libraries
+
+The [comparison executable](../tools/comparison/) checks equal results
+before timing an operation. It compares puremp with num-bigint, Rug and
+direct GMP calls for integers, and with Rug and direct MPFR calls for
+binary floats. Rug uses GMP and MPFR internally. Its rows show the cost of
+the high-level Rust API for the same native libraries.
+
+The executable has its own workspace, lockfile and optional profiling
+allocator. None of its dependencies or native libraries enter puremp.
+
+## Reproducing a run
+
+Install Rust 1.95 or later, a C compiler and the GMP and MPFR development
+headers and libraries. The system configuration was tested with GMP 6.3.0
+and MPFR 4.2.2. If the installed versions are incompatible, add
+`--no-default-features` to the Cargo commands to build the bundled native
+libraries supplied by gmp-mpfr-sys. That build also requires make and m4.
+
+Run these commands from the repository root on a quiet machine.
+
+```sh
+cd tools/comparison
+rustc -vV
+cargo tree --locked
+cargo test --release --locked --features allocations
+cargo run --release --locked -- --check
+cargo run --release --locked > timings.csv
+cargo run --release --locked --features allocations > allocations.csv
+```
+
+The executable reports its architecture, operating system and native
+header versions on standard error. Record these with the revision, CPU,
+Rust version, flags and CSV files. On Linux, pin both runs to the same
+available core using `taskset -c N` before each command. Use the same
+compiler settings for repeated comparisons. A machine-specific
+`RUSTFLAGS="-C target-cpu=native"` affects Rust code, while the installed
+C libraries use their own build configuration.
+
+## What is measured
+
+- Deterministic xorshift operands have their high and low bits set.
+  Integer cases use positive 256-, 1024-, 4096- and 16384-bit operands.
+  Addition, multiplication and GCD use equal sizes. Division uses a
+  double-width dividend and returns the quotient. Modular powers use
+  exponent 65537 and an odd modulus.
+- Floating-point inputs are exact dyadics in [1, 2) at 53, 256, 1024 and
+  4096 bits. Addition, multiplication, division, square root and natural
+  logarithm round to nearest with ties to even. The reference comparison
+  uses the complete MPFR significand and binary exponent.
+- Operands are built once. Each iteration creates, consumes and drops one
+  result. Direct GMP and MPFR calls use fresh Rug-owned destinations.
+  Text conversions and correctness checks occur outside the timed region.
+  `nat.mul_reused` retains a puremp scratch buffer and result between
+  iterations. Compare it with `nat.mul` at the same bit length.
+
+`--check` runs the cross-checks alone. The test suite adds nonstandard
+precisions and partial limbs. A mismatch exits with an error. Keep CSV
+files only after a successful run.
+
+Each timing row records the operation, input size, backend, batch size,
+sample number, nanoseconds per operation, median and median absolute
+deviation. After warmup, each backend doubles the batch size until a batch
+takes at least 3 ms, then measures seven batches of that size. Compare
+medians at matching sizes and inspect the raw samples when the difference
+is near the observed variation. The same fixed inputs repeat in every
+batch, so cached results and warm data can affect the timings.
+
+## Allocation profiling
+
+`--features allocations` builds a separate executable that counts Rust
+allocation requests on the benchmark thread during one warmed operation.
+`allocations` includes zero-initialized allocations. `reallocations` counts
+resize requests separately. `requested_bytes` sums each requested size,
+including the full new size of each reallocation. It does not represent
+peak or retained memory. GMP and MPFR allocate outside the Rust allocator,
+so the profile omits their rows and Rug's. Their correctness checks still
+run.
+
+For revision-to-revision comparisons within puremp, use the
+[paired benchmark workflow](benchmarks.md).

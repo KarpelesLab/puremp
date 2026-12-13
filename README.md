@@ -543,7 +543,7 @@ component order, validation and examples.
 | `num-traits` | | Ecosystem numeric traits and primitive conversions for enabled types |
 | `rand` | | Lets `rand_core::RngCore` generators drive `Nat` and `Int` random generation |
 | `serde` | | Serialization for enabled number types |
-| `parallel` | | [Scoped CPU workers](docs/parallel.md) for arithmetic, matrix products and solves, transforms, derivatives, quadrature and simulation (implies `std` and `int`) |
+| `parallel` | | [Scoped CPU workers](docs/parallel.md) for arithmetic, constants, matrix products and solves, transforms, derivatives, quadrature, batch statistics and simulation (implies `std` and `int`) |
 | `ffi` | | C and Python bindings for numbers, intervals, rational and floating matrices, solvers and statistics |
 | `cli` | ✔ | The `puremp` binary (implies `std` and `rational`) |
 | `simd` | | **Nightly only.** `core::simd` for the f64 vector kernels used by the lattice code (`cargo +nightly build --features simd`); stable builds use autovectorized scalar kernels. Because of it, `--all-features` needs nightly — on stable, list the features explicitly |
@@ -653,9 +653,13 @@ destination unchanged on error. Call `release` to free the buffers.
 The `Float` methods `add_assign_round`, `sub_assign_round`,
 `mul_assign_round`, `div_assign_round`, `sqrt_assign_round` and
 `fma_assign_round` replace the receiver and report the rounding direction.
+Use `round_assign` to change precision in place. `neg_assign` and
+`checked_ldexp_assign` change the sign and binary scale, respectively,
+without copying the significand.
 
 Enable `parallel` and call an explicit threaded method such as
-`Int::factorial_parallel`, `Float::dot_parallel` or `Matrix::mul_parallel`.
+`Int::factorial_parallel`, `Float::dot_parallel`, `Float::pi_parallel`,
+`Matrix::mul_parallel` or `stats::linear_regression_parallel`.
 Use `parallel::with_threads(4, || Int::factorial_parallel(100_000))` to
 limit a call to four threads including the caller. Small inputs can run
 serially. The [parallel guide](docs/parallel.md) lists all operations,

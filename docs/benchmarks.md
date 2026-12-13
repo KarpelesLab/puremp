@@ -19,7 +19,7 @@ machine information. Timing flags create an advisory warning. Build failures,
 invalid samples and missing workloads fail the job.
 
 The workflow also saves `parallel.txt` with serial and threaded wall times
-for twelve workloads. Each timed result must equal the serial result.
+for 21 workloads. Each timed result must equal the serial result.
 Thread creation, allocation and final reductions count toward the time.
 See the [parallel guide](parallel.md) for input sizes and a local example.
 

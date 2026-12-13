@@ -4,6 +4,27 @@ Enable the `stats` feature and import the types from `puremp::stats`.
 Each parameter is a stored binary value. Increasing the result precision
 cannot recover digits lost while constructing the input.
 
+## Batch statistics
+
+Use `mean`, `variance`, `std_dev`, `covariance`, `correlation` and
+`linear_regression` for slices of observations. For sample estimates
+with divisor n−1, use `sample_variance`, `sample_std_dev` or
+`sample_covariance`. All nine functions have [parallel](parallel.md)
+versions with the suffix `_parallel` and the same arguments.
+
+For each column, the implementation counts the bits between the lowest
+and highest input bit positions, including significand precision, and
+adds the bit length of the observation count. If each column needs at
+most 4096 bits, the sums, products and centered differences are exact
+before division or square root. This preserves small variations around
+a large offset. The two columns can have very different scales. If a
+column exceeds this limit, second moments and regression use the serial
+centered calculation to bound temporary storage.
+
+`quantile(&xs, &q, bits)` interpolates between the two ranks around
+`q × (n−1)` in linear time. It leaves the input order unchanged.
+For q = 0 or 1 it scans directly for the minimum or maximum.
+
 ## Selecting a distribution
 
 | Constructor | Interpretation |

@@ -14,7 +14,11 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
   The optional `parallel` feature now covers factorials, binomial coefficients,
   Float reductions, dense and sparse matrix products and solves, transforms,
   polynomial batches, derivatives, quadrature, sparse Lanczos iteration,
-  bootstrap intervals and goodness-of-fit simulations.
+  bootstrap intervals and goodness-of-fit simulations. Parallel methods
+  also cover FFT plan setup, batch moments, simple linear regression and
+  certified evaluation of π, ln 2, e, Catalan’s constant and Euler’s constant.
+- In-place `Float` methods `neg_assign`, `checked_ldexp_assign` and
+  `round_assign` for negation, binary scaling and precision changes.
 - [Numerical solvers](docs/numerics.md) for Gauss–Kronrod and tanh–sinh
   integration, Brent root finding and minimization, automatic and finite
   difference Jacobians, generalized Schur decomposition, homogeneous
@@ -34,6 +38,15 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
 
 ### Changed
 
+- Batch statistics and simple linear regression accumulate exact sums
+  and centered products for bounded input spans. Improved accuracy can
+  change the last bits of previous results. Quantiles select the required
+  ranks in linear time.
+- Reduced allocations in mixed-precision Float comparisons, exact
+  reductions and FFT butterflies. Improved fixed-width multiplication,
+  self-convolution and the final division for several certified constants.
+- Parallelized more of large integer and polynomial transforms and
+  distributed wide matrix products across workers within a row.
 - Improved 1024-bit integer multiplication, aligned 4096-bit Float
   addition and exact polynomial differentiation. C norm and log-sum-exp
   calls now borrow the input values without cloning their significands.

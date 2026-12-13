@@ -61,6 +61,7 @@ rounded!(puremp_float_acospi, checked_acospi);
 rounded!(puremp_float_asinpi, checked_asinpi);
 rounded!(puremp_float_tanpi, checked_tanpi);
 rounded!(puremp_float_dawson, checked_dawson);
+rounded!(puremp_float_erfi, checked_erfi);
 rounded!(puremp_float_logaddexp, checked_logaddexp, arg0);
 rounded!(puremp_float_remainder, checked_remainder, arg0);
 rounded!(puremp_float_fmod, checked_fmod, arg0);
@@ -88,6 +89,40 @@ ordered!(puremp_float_laguerre, checked_laguerre, u32);
 ordered!(puremp_float_hermite, checked_hermite, u32);
 ordered!(puremp_float_chebyshev_t, checked_chebyshev_t, u32);
 ordered!(puremp_float_chebyshev_u, checked_chebyshev_u, u32);
+
+/// Generalized hypergeometric function with argument `x`. Empty parameter
+/// lists may use null pointers. Lists have a maximum of 64 entries each.
+///
+/// # Safety
+/// Each non-null array must contain the specified number of readable
+/// pointers. Every non-null float handle must be live throughout this call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn puremp_float_hypergeometric_pfq(
+    x: *const PurempFloat,
+    upper: *const *const PurempFloat,
+    n_upper: usize,
+    lower: *const *const PurempFloat,
+    n_lower: usize,
+    precision: u64,
+    rounding: c_int,
+) -> *mut PurempFloat {
+    use crate::special::hyper::{MAX_PARAMETERS, hyper};
+    catch_pointer(|| {
+        if n_upper.max(n_lower) > MAX_PARAMETERS
+            || precision == 0
+            || precision >= 1 << 30
+            || !(0..=4).contains(&rounding)
+        {
+            return None;
+        }
+        // SAFETY: All borrowed handles stay within the call.
+        let x = &unsafe { x.as_ref() }?.0;
+        let a = unsafe { float_refs(upper, n_upper) }?;
+        let b = unsafe { float_refs(lower, n_lower) }?;
+        let result = hyper(x, &a, &b, precision, rounding_from_c(rounding)).ok()?;
+        Some(flt_handle(result))
+    })
+}
 
 operation! {
     /// Multiply a finite number by two raised to a signed integer power.
@@ -179,6 +214,26 @@ enum Reduction {
     LogSumExp,
 }
 
+// Safety: a non-null array holds len readable pointers, each null or a
+// live handle for 'a. The array itself need only be live during this call.
+unsafe fn float_refs<'a>(
+    ptr: *const *const PurempFloat,
+    len: usize,
+) -> Option<alloc::vec::Vec<&'a Float>> {
+    let mut refs = alloc::vec::Vec::new();
+    if len != 0 {
+        if ptr.is_null() || len > isize::MAX as usize / size_of::<*const PurempFloat>() {
+            return None;
+        }
+        refs.try_reserve_exact(len).ok()?;
+        // SAFETY: The caller guarantees array validity and handle lifetimes.
+        for &handle in unsafe { core::slice::from_raw_parts(ptr, len) } {
+            refs.push(&unsafe { handle.as_ref() }?.0);
+        }
+    }
+    Some(refs)
+}
+
 // Safety: each non-null array holds len readable pointers, each null or a
 // live handle for the duration of the call. References stay in this scope.
 unsafe fn reduce_handles(
@@ -189,33 +244,15 @@ unsafe fn reduce_handles(
     rounding: c_int,
 ) -> *mut PurempFloat {
     catch_pointer(|| {
-        if p == 0
-            || p >= 1 << 30
-            || !(0..=4).contains(&rounding)
-            || len > isize::MAX as usize / size_of::<*const PurempFloat>()
-        {
+        if p == 0 || p >= 1 << 30 || !(0..=4).contains(&rounding) {
             return None;
         }
-        let borrow = |ptr: *const *const PurempFloat| {
-            let mut refs = alloc::vec::Vec::new();
-            if len != 0 {
-                if ptr.is_null() {
-                    return None;
-                }
-                refs.try_reserve_exact(len).ok()?;
-                // SAFETY: The caller guarantees array validity and handle lifetimes.
-                for &handle in unsafe { core::slice::from_raw_parts(ptr, len) } {
-                    refs.push(&unsafe { handle.as_ref() }?.0);
-                }
-            }
-            Some(refs)
-        };
-        let x = borrow(xs)?;
+        let x = unsafe { float_refs(xs, len) }?;
         let mode = rounding_from_c(rounding);
         let value = match op {
             Reduction::Sum => Float::reduce(&x, None, p, mode, true).ok()?.0,
             Reduction::Dot(ptr) => {
-                Float::reduce(&x, Some(&borrow(ptr)?), p, mode, true)
+                Float::reduce(&x, Some(&unsafe { float_refs(ptr, len) }?), p, mode, true)
                     .ok()?
                     .0
             }
@@ -378,6 +415,28 @@ ordered!(puremp_float_bessel_j, checked_bessel_j, i64);
 ordered!(puremp_float_bessel_i, checked_bessel_i, i64);
 ordered!(puremp_float_bessel_y, checked_bessel_y, i64);
 ordered!(puremp_float_bessel_k, checked_bessel_k, i64);
+ordered!(
+    puremp_float_spherical_bessel_j,
+    checked_spherical_bessel_j,
+    u32
+);
+ordered!(
+    puremp_float_spherical_bessel_y,
+    checked_spherical_bessel_y,
+    u32
+);
+ordered!(
+    puremp_float_spherical_bessel_i,
+    checked_spherical_bessel_i,
+    u32
+);
+ordered!(
+    puremp_float_spherical_bessel_k,
+    checked_spherical_bessel_k,
+    u32
+);
+ordered!(puremp_float_struve_h, checked_struve_h, i64);
+ordered!(puremp_float_struve_l, checked_struve_l, i64);
 ordered!(puremp_float_polygamma, checked_polygamma, u64);
 ordered!(puremp_float_polylog, checked_polylog, i64);
 rounded!(puremp_float_erf_inv_rounded, checked_erf_inv);

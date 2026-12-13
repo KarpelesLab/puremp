@@ -215,6 +215,7 @@ PurempFloat *puremp_float_acospi(const PurempFloat *x, uint64_t precision, int r
 PurempFloat *puremp_float_asinpi(const PurempFloat *x, uint64_t precision, int rounding);
 PurempFloat *puremp_float_tanpi(const PurempFloat *x, uint64_t precision, int rounding);
 PurempFloat *puremp_float_dawson(const PurempFloat *x, uint64_t precision, int rounding);
+PurempFloat *puremp_float_erfi(const PurempFloat *x, uint64_t precision, int rounding);
 PurempFloat *puremp_float_logaddexp(const PurempFloat *x, const PurempFloat *other, uint64_t precision, int rounding);
 PurempFloat *puremp_float_remainder(const PurempFloat *x, const PurempFloat *other, uint64_t precision, int rounding);
 PurempFloat *puremp_float_fmod(const PurempFloat *x, const PurempFloat *other, uint64_t precision, int rounding);
@@ -222,6 +223,13 @@ PurempFloat *puremp_float_atan2pi(const PurempFloat *y, const PurempFloat *x, ui
 PurempFloat *puremp_float_hypergeometric_0f1(const PurempFloat *x, const PurempFloat *b, uint64_t precision, int rounding);
 PurempFloat *puremp_float_hypergeometric_1f1(const PurempFloat *x, const PurempFloat *a, const PurempFloat *b, uint64_t precision, int rounding);
 PurempFloat *puremp_float_hypergeometric_2f1(const PurempFloat *x, const PurempFloat *a, const PurempFloat *b, const PurempFloat *c, uint64_t precision, int rounding);
+/* Generalized pFq allows up to 64 borrowed handles in each parameter list.
+ * An empty list may be NULL. Nonpositive integer lower parameters are poles.
+ * 2F1 includes the continuation for x < 1 and convergent values at x = 1. */
+PurempFloat *puremp_float_hypergeometric_pfq(const PurempFloat *x,
+    const PurempFloat *const *upper, size_t n_upper,
+    const PurempFloat *const *lower, size_t n_lower,
+    uint64_t precision, int rounding);
 PurempFloat *puremp_float_legendre(const PurempFloat *x, uint32_t n, uint64_t precision, int rounding);
 PurempFloat *puremp_float_laguerre(const PurempFloat *x, uint32_t n, uint64_t precision, int rounding);
 PurempFloat *puremp_float_hermite(const PurempFloat *x, uint32_t n, uint64_t precision, int rounding);
@@ -325,6 +333,17 @@ PurempFloat *puremp_float_bessel_y(const PurempFloat *x, int64_t order, uint64_t
 PurempFloat *puremp_float_bessel_k(const PurempFloat *x, int64_t order, uint64_t precision, int rounding);
 PurempFloat *puremp_float_polygamma(const PurempFloat *x, uint64_t order, uint64_t precision, int rounding);
 PurempFloat *puremp_float_polylog(const PurempFloat *x, int64_t order, uint64_t precision, int rounding);
+
+/* Spherical Bessel orders are at most 65536, with |x| <= 2^40.
+ * y requires x != 0. k requires x > 0 and k_0(x) = pi exp(-x)/(2x).
+ * Struve H and modified Struve L take |order| <= 65536, |x| <= 16384.
+ * The origin is a pole for Struve orders below -1. */
+PurempFloat *puremp_float_spherical_bessel_j(const PurempFloat *x, uint32_t order, uint64_t precision, int rounding);
+PurempFloat *puremp_float_spherical_bessel_y(const PurempFloat *x, uint32_t order, uint64_t precision, int rounding);
+PurempFloat *puremp_float_spherical_bessel_i(const PurempFloat *x, uint32_t order, uint64_t precision, int rounding);
+PurempFloat *puremp_float_spherical_bessel_k(const PurempFloat *x, uint32_t order, uint64_t precision, int rounding);
+PurempFloat *puremp_float_struve_h(const PurempFloat *x, int64_t order, uint64_t precision, int rounding);
+PurempFloat *puremp_float_struve_l(const PurempFloat *x, int64_t order, uint64_t precision, int rounding);
 
 /* Directed, certified inverse error functions and incomplete gamma/beta
  * integrals. Gamma and beta shapes are strictly positive. */

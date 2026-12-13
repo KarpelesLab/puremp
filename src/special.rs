@@ -34,7 +34,7 @@ pub(crate) mod bounds;
 mod cylindrical;
 mod dawson;
 mod elliptic;
-mod hyper;
+pub(crate) mod hyper;
 mod integrals;
 mod invert;
 mod lambert;

@@ -10,6 +10,8 @@ use alloc::vec::Vec;
 
 mod continuation;
 
+pub(crate) const MAX_PARAMETERS: usize = 64;
+
 fn degree(v: &Float) -> Option<u64> {
     if v.is_zero() {
         return Some(0);
@@ -109,7 +111,7 @@ fn series(x: &B, upper: &[B], lower: &[B], w: u64) -> Result<B> {
     Err(Error::NoConvergence)
 }
 
-fn hyper(
+pub(crate) fn hyper(
     x: &Float,
     upper: &[&Float],
     lower: &[&Float],
@@ -206,7 +208,7 @@ impl Float {
         p: u64,
         mode: RoundingMode,
     ) -> Result<Float> {
-        if upper.len().max(lower.len()) > 64 {
+        if upper.len().max(lower.len()) > MAX_PARAMETERS {
             return Err(Error::ResourceLimit);
         }
         hyper(

@@ -35,9 +35,12 @@ use crate::int::Int;
 use crate::rational::Rational;
 
 mod bkz;
-pub use bkz::{BkzParams, bkz_reduce, bkz_reduce_with, closest_vector, shortest_vector};
+pub use bkz::{BkzParams, CvpPlan, bkz_reduce, bkz_reduce_with, closest_vector, shortest_vector};
 #[cfg(feature = "parallel")]
-pub use bkz::{bkz_reduce_parallel, bkz_reduce_with_parallel};
+pub use bkz::{
+    bkz_reduce_parallel, bkz_reduce_with_parallel, closest_vector_parallel,
+    shortest_vector_parallel,
+};
 mod fplll;
 mod gram;
 pub use fplll::{

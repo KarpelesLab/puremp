@@ -51,6 +51,9 @@ use super::{int_size_reduce, int_swap, integral_gram_schmidt};
 use crate::int::Int;
 use crate::rational::Rational;
 
+mod cvp;
+pub use cvp::CvpPlan;
+
 // ---------------------------------------------------------------------------
 // Public API
 // ---------------------------------------------------------------------------
@@ -196,12 +199,28 @@ fn bkz_reduce_inner(
 ///
 /// If the rows do not all have the same length.
 pub fn shortest_vector(basis: &[Vec<Int>]) -> Option<Vec<Int>> {
-    let rows = independent_basis(basis);
+    shortest_vector_impl(basis, false)
+}
+
+/// Parallel [`shortest_vector`] with the same result under the current
+/// [thread budget](crate::parallel). Small inputs can run entirely on the caller.
+#[cfg(feature = "parallel")]
+pub fn shortest_vector_parallel(basis: &[Vec<Int>]) -> Option<Vec<Int>> {
+    shortest_vector_impl(basis, true)
+}
+
+fn reduced_basis(basis: &[Vec<Int>], parallel: bool) -> Option<Gso> {
+    let rows = independent_basis_impl(basis, parallel);
     let fp = rows.len() >= FP_LLL_RANK;
-    let mut g = Gso::new(fp_prereduce(rows, fp, false))?;
+    let mut g = Gso::new_impl(fp_prereduce(rows, fp, parallel), None, parallel)?;
+    g.lll(0, g.n(), &Delta::new(&BkzParams::new(0).delta));
+    Some(g)
+}
+
+fn shortest_vector_impl(basis: &[Vec<Int>], parallel: bool) -> Option<Vec<Int>> {
+    let mut g = reduced_basis(basis, parallel)?;
     let n = g.n();
-    let lll = Delta::new(&Rational::new(Int::from_i64(99), Int::from_i64(100)));
-    g.lll(0, n, &lll);
+    let lll = Delta::new(&BkzParams::new(0).delta);
     if n >= SVP_PREPROCESS_RANK {
         g.bkz_tours(SVP_PREPROCESS_BLOCK, &lll, &lll, Some(8));
         g.lll(0, n, &lll);
@@ -223,19 +242,14 @@ pub fn shortest_vector(basis: &[Vec<Int>]) -> Option<Vec<Int>> {
 ///
 /// If the rows and `target` do not all have the same length.
 pub fn closest_vector(basis: &[Vec<Int>], target: &[Int]) -> Vec<Int> {
-    assert!(
-        basis.iter().all(|v| v.len() == target.len()),
-        "closest_vector: basis vectors and target must share the same dimension"
-    );
-    let rows = independent_basis(basis);
-    let fp = rows.len() >= FP_LLL_RANK;
-    let Some(mut g) = Gso::new(fp_prereduce(rows, fp, false)) else {
-        return vec![Int::ZERO; target.len()];
-    };
-    let n = g.n();
-    let lll = Delta::new(&Rational::new(Int::from_i64(99), Int::from_i64(100)));
-    g.lll(0, n, &lll);
-    g.cvp(target)
+    CvpPlan::new(basis).closest_vector(target)
+}
+
+/// Parallel [`closest_vector`] using the current [thread budget](crate::parallel).
+/// Use [`CvpPlan::closest_vectors_parallel`] for multiple targets on one basis.
+#[cfg(feature = "parallel")]
+pub fn closest_vector_parallel(basis: &[Vec<Int>], target: &[Int]) -> Vec<Int> {
+    CvpPlan::new_parallel(basis).closest_vector_parallel(target)
 }
 
 // ---------------------------------------------------------------------------
@@ -827,74 +841,6 @@ impl Gso {
         }
         best
     }
-
-    /// Exact CVP over the whole (LLL-reduced) basis.
-    fn cvp(&self, target: &[Int]) -> Vec<Int> {
-        let n = self.n();
-        let (d, lam) = self.exact(n);
-        // Integral coordinates of the target: λ_t[j] = d_{j+1}·μ_{t,j}.
-        let mut lt = vec![Int::ZERO; n];
-        for j in 0..n {
-            lt[j] = bareiss(dot(target, &self.b[j]), d, &lt[..j], &lam[j][..j]);
-        }
-        // Babai's nearest plane: afterwards |μ_{t',i}| ≤ 1/2 for t' = t − v.
-        let mut babai = vec![Int::ZERO; target.len()];
-        let two = Int::from_i64(2);
-        for i in (0..n).rev() {
-            let di1 = &d[i + 1];
-            let q = lt[i].mul(&two).add(di1).div_floor(&di1.mul(&two));
-            if q.is_zero() {
-                continue;
-            }
-            for (v, b) in babai.iter_mut().zip(&self.b[i]) {
-                v.addmul(&q, b);
-            }
-            for j in 0..i {
-                lt[j].submul(&q, &lam[i][j]);
-            }
-            lt[i].submul(&q, di1);
-        }
-        let shifted: Vec<Int> = target.iter().zip(&babai).map(|(t, v)| t.sub(v)).collect();
-        let mut best_dist = sq_norm(&shifted);
-        if best_dist.is_zero() {
-            return babai;
-        }
-        let mut best_w: Option<Vec<Int>> = None;
-        let mut on_leaf = |x: &[i64]| -> bool {
-            let w = self.combine(0, x);
-            let diff: Vec<Int> = shifted.iter().zip(&w).map(|(a, b)| a.sub(b)).collect();
-            let dist = sq_norm(&diff);
-            if dist < best_dist {
-                best_dist = dist;
-                best_w = Some(w);
-                true
-            } else {
-                false
-            }
-        };
-        match self.block_data::<f64>(0, n, Some(&lt)) {
-            Some((mu, bn, t)) => {
-                let bound = babai_partial(&bn, &t);
-                enumerate_verified(&mu, &bn, Some(&t), bound, &mut on_leaf);
-            }
-            None => {
-                let (mu, bn, t) = self.block_data::<Rational>(0, n, Some(&lt)).unwrap();
-                let bound = babai_partial(&bn, &t);
-                enumerate_verified(&mu, &bn, Some(&t), bound, &mut on_leaf);
-            }
-        }
-        match best_w {
-            Some(w) => babai.iter().zip(&w).map(|(a, b)| a.add(b)).collect(),
-            None => babai,
-        }
-    }
-}
-
-/// The enumeration distance of the zero coefficient vector, `Σ tᵢ²·Bᵢ`.
-fn babai_partial<T: Scalar>(bn: &[T], t: &[T]) -> T {
-    bn.iter()
-        .zip(t)
-        .fold(T::zero(), |acc, (b, c)| acc.add(&c.mul(c).mul(b)))
 }
 
 pub(super) fn sq_norm(v: &[Int]) -> Int {
@@ -1135,7 +1081,7 @@ fn ldexp(mut x: f64, mut e: i64) -> f64 {
 /// coefficients of the last (shortest) one, if any.
 fn enumerate_best<T: Scalar>(mu: &[Vec<T>], bn: &[T], bound: T) -> Option<Vec<i64>> {
     let mut best = None;
-    enumerate(mu, bn, None, bound, |x, l| {
+    enumerate(mu, bn, None, bound, &mut SearchScratch::new(), |x, l| {
         best = Some(x.to_vec());
         Some(l.clone())
     });
@@ -1151,9 +1097,38 @@ pub(super) fn enumerate_verified<T: Scalar>(
     bound: T,
     accept: &mut impl FnMut(&[i64]) -> bool,
 ) {
-    enumerate(mu, bn, target, bound.widen(), |x, l| {
-        accept(x).then(|| l.widen())
-    });
+    enumerate(
+        mu,
+        bn,
+        target,
+        bound.widen(),
+        &mut SearchScratch::new(),
+        |x, l| accept(x).then(|| l.widen()),
+    );
+}
+
+/// Every level is initialized on descent, except the two root sentinels.
+#[derive(Default)]
+struct SearchScratch<T> {
+    x: Vec<i64>,
+    c: Vec<T>,
+    l: Vec<T>,
+    dx: Vec<i64>,
+    ddx: Vec<i64>,
+    nz_above: Vec<bool>,
+}
+
+impl<T> SearchScratch<T> {
+    fn new() -> Self {
+        Self {
+            x: Vec::new(),
+            c: Vec::new(),
+            l: Vec::new(),
+            dx: Vec::new(),
+            ddx: Vec::new(),
+            nz_above: Vec::new(),
+        }
+    }
 }
 
 /// Schnorr–Euchner enumeration of the integer vectors `x` with
@@ -1169,6 +1144,7 @@ fn enumerate<T: Scalar>(
     bn: &[T],
     target: Option<&[T]>,
     mut bound: T,
+    scratch: &mut SearchScratch<T>,
     mut on_leaf: impl FnMut(&[i64], &T) -> Option<T>,
 ) {
     let m = bn.len();
@@ -1176,14 +1152,22 @@ fn enumerate<T: Scalar>(
         return;
     }
     let svp = target.is_none();
-    let mut x = vec![0i64; m];
-    let mut c = vec![T::zero(); m];
-    let mut l = vec![T::zero(); m + 1]; // l[i] = Σ_{j≥i} partial distance
-    let mut dx = vec![0i64; m];
-    let mut ddx = vec![0i64; m];
-    // nz_above[i]: some x_j ≠ 0 with j > i.
-    let mut nz_above = vec![false; m];
-
+    let SearchScratch {
+        x,
+        c,
+        l,
+        dx,
+        ddx,
+        nz_above,
+    } = scratch;
+    x.resize(m, 0);
+    c.resize(m, T::zero());
+    l.resize(m + 1, T::zero());
+    l[m] = T::zero();
+    dx.resize(m, 0);
+    ddx.resize(m, 0);
+    nz_above.resize(m, false);
+    nz_above[m - 1] = false;
     let center = |x: &[i64], i: usize| -> T {
         let mut ci = target.map_or_else(T::zero, |t| t[i].clone());
         for j in i + 1..m {
@@ -1202,8 +1186,8 @@ fn enumerate<T: Scalar>(
     };
 
     let mut i = m - 1;
-    c[i] = center(&x, i);
-    start(&mut x, &mut dx, &mut ddx, &c[i], i);
+    c[i] = center(x, i);
+    start(x, dx, ddx, &c[i], i);
     loop {
         let diff = T::from_i64(x[i]).sub(&c[i]);
         let li = l[i + 1].add(&diff.mul(&diff).mul(&bn[i]));
@@ -1212,12 +1196,12 @@ fn enumerate<T: Scalar>(
                 l[i] = li;
                 nz_above[i - 1] = nz_above[i] || x[i] != 0;
                 i -= 1;
-                c[i] = center(&x, i);
-                start(&mut x, &mut dx, &mut ddx, &c[i], i);
+                c[i] = center(x, i);
+                start(x, dx, ddx, &c[i], i);
                 continue;
             }
             if !(svp && !nz_above[0] && x[0] == 0)
-                && let Some(nb) = on_leaf(&x, &li)
+                && let Some(nb) = on_leaf(x, &li)
             {
                 bound = nb;
             }

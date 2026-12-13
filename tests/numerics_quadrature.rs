@@ -113,3 +113,90 @@ fn ordered_parallel_samples() {
         });
     }
 }
+
+#[test]
+fn recursive_kronrod_changes_precision() {
+    let (a, b, tol) = (f(0.), f(1.), f(1e-18));
+    for bits in [96, 192, 96] {
+        let baseline = integrate_gauss_kronrod(|x| x * x, &a, &b, bits, &tol, 15).unwrap();
+        let mut calls = 0;
+        let actual = integrate_gauss_kronrod(
+            |x| {
+                if calls == 0 {
+                    let inner = integrate_gauss_kronrod(|x| x * x, &a, &b, 256, &tol, 15).unwrap();
+                    assert_eq!(inner.evaluations, 15);
+                }
+                calls += 1;
+                x * x
+            },
+            &a,
+            &b,
+            bits,
+            &tol,
+            15,
+        )
+        .unwrap();
+        assert_eq!(calls, 15);
+        assert_eq!(baseline, actual);
+    }
+}
+
+#[test]
+fn repeated_tanh_sinh_preserves_order_errors_and_budget() {
+    let (a, b, tol) = (f(0.), f(1.), f(1e-18));
+    let mut trace = Vec::new();
+    let full = integrate_tanh_sinh(
+        |x| {
+            trace.push(x.clone());
+            x * x
+        },
+        &a,
+        &b,
+        112,
+        &tol,
+        2000,
+    )
+    .unwrap();
+    let mut calls = 0;
+    let repeated = integrate_tanh_sinh(
+        |x| {
+            assert_eq!(x, &trace[calls]);
+            calls += 1;
+            x * x
+        },
+        &a,
+        &b,
+        112,
+        &tol,
+        full.evaluations,
+    )
+    .unwrap();
+    assert_eq!(repeated, full);
+    assert_eq!(calls, full.evaluations);
+    assert_eq!(
+        integrate_tanh_sinh(|x| x * x, &a, &b, 112, &tol, full.evaluations - 1),
+        Err(Error::ResourceLimit)
+    );
+    let mut calls = 0;
+    assert_eq!(
+        integrate_tanh_sinh(
+            |x| {
+                calls += 1;
+                if calls == 2 {
+                    Err(Error::Domain)
+                } else {
+                    Ok(x * x)
+                }
+            },
+            &a,
+            &b,
+            112,
+            &tol,
+            2000
+        ),
+        Err(Error::Domain)
+    );
+    assert_eq!(calls, 2);
+    let shifted = integrate_tanh_sinh(|_| f(1.), &b, &f(3.), 112, &tol, 2000).unwrap();
+    assert!((shifted.value - f(2.)).abs() < tol);
+}

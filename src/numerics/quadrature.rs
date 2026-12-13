@@ -105,7 +105,16 @@ macro_rules! integrators {
         /// callback fails, the remaining samples of its batch may still run.
         pub fn $parallel<T:Evaluation<Float>>(f:impl Fn(&Float)->T+Sync,a:&Float,b:&Float,precision:u64,tolerance:&Float,max_evaluations:usize)->Result<Estimate<Float>>{
             let q=Problem::new(a,b,precision,tolerance,max_evaluations,$endpoint)?;
-            $algorithm(q,&mut |xs|crate::parallel::map_indices(xs.len(),4,|i|valid(f(&xs[i]))).into_iter().collect())
+            // The first few tanh–sinh meshes have too few nodes to
+            // amortize thread creation. Pools can split these sooner.
+            let grain = if $endpoint && !crate::parallel::pooled() { 16 } else { 4 };
+            $algorithm(q,&mut |xs| {
+                if crate::parallel::workers(xs.len(),grain) == 1 {
+                    crate::parallel::with_threads(1, || xs.iter().map(|x| valid(f(x))).collect())
+                } else {
+                    crate::parallel::map_indices(xs.len(),grain,|i|valid(f(&xs[i]))).into_iter().collect()
+                }
+            })
         }
     };
 }
@@ -204,6 +213,32 @@ struct Rule {
     kronrod: Vec<Float>,
 }
 impl Rule {
+    // The generated rule depends only on working precision. Retain one
+    // small rule per thread. Return a separate handle so a recursive
+    // integral may replace the cache during a user callback.
+    #[cfg(feature = "std")]
+    fn cached(w: u64) -> Result<alloc::rc::Rc<Self>> {
+        use alloc::rc::Rc;
+        use core::cell::RefCell;
+        std::thread_local! {
+            static LAST: RefCell<Option<Rc<Rule>>> = const { RefCell::new(None) };
+        }
+        if w <= 4096
+            && let Ok(Some(rule)) = LAST.try_with(|cell| {
+                cell.borrow()
+                    .as_ref()
+                    .filter(|r| r.nodes[0].precision() == w)
+                    .cloned()
+            })
+        {
+            return Ok(rule);
+        }
+        let rule = Rc::new(Self::new(w)?);
+        if w <= 4096 {
+            let _ = LAST.try_with(|cell| cell.replace(Some(rule.clone())));
+        }
+        Ok(rule)
+    }
     fn new(w: u64) -> Result<Self> {
         let g = [429, -693, 315, -35].map(|n| integer(n, w));
         // K8 is monic and even with integral P7(x) K8(x) x^j = 0
@@ -236,7 +271,8 @@ impl Rule {
         let w = lo.precision();
         let half = (&hi - &lo).ldexp(-1);
         let mid = &lo + &half;
-        let mut xs = vec![mid.clone()];
+        let mut xs = Vec::with_capacity(15);
+        xs.push(mid.clone());
         for t in self.nodes.iter().skip(1) {
             let offset = &half * t;
             let (left, right) = (&mid - &offset, &mid + &offset);
@@ -246,7 +282,8 @@ impl Rule {
             xs.extend([left, right]);
         }
         let ys = eval(&xs)?;
-        let mut pairs = vec![ys[0].clone()];
+        let mut pairs = Vec::with_capacity(8);
+        pairs.push(ys[0].clone());
         for pair in ys[1..].as_chunks::<2>().0 {
             pairs.push(pair[0].checked_add(&pair[1], w, Nearest)?);
         }
@@ -299,6 +336,9 @@ fn kronrod(mut q: Problem<'_>, eval: &mut Batch<'_>) -> Result<Estimate<Float>> 
         return q.zero();
     }
     q.reserve(15)?;
+    #[cfg(feature = "std")]
+    let rule = Rule::cached(q.bits)?;
+    #[cfg(not(feature = "std"))]
     let rule = Rule::new(q.bits)?;
     let first = rule.panel(q.lo.clone(), q.hi.clone(), eval)?;
     let mut sum = first.value.clone();
@@ -328,7 +368,48 @@ fn kronrod(mut q: Problem<'_>, eval: &mut Batch<'_>) -> Result<Estimate<Float>> 
     }
 }
 
-fn tanh_sinh(mut q: Problem<'_>, eval: &mut Batch<'_>) -> Result<Estimate<Float>> {
+// Store only transformed mesh factors, never interval bounds, function
+// values or estimates. Mesh halving starts at h=1 on every call.
+struct Level {
+    exp_h: Float,
+    points: Vec<(Float, Float)>,
+}
+
+#[derive(Default)]
+struct Mesh {
+    levels: Vec<Level>,
+    points: usize,
+}
+
+fn tanh_sinh(q: Problem<'_>, eval: &mut Batch<'_>) -> Result<Estimate<Float>> {
+    #[cfg(feature = "std")]
+    if q.bits <= 2048 {
+        use core::cell::Cell;
+        std::thread_local! {
+            static LAST: Cell<Option<(u64, Mesh)>> = const { Cell::new(None) };
+        }
+        let bits = q.bits;
+        // Take the mesh out while integrating. Recursive calls and panics
+        // leave the slot available. No callback runs under a cache borrow.
+        let mut mesh = LAST
+            .try_with(Cell::take)
+            .ok()
+            .flatten()
+            .filter(|(w, _)| *w == bits)
+            .map(|(_, m)| m)
+            .unwrap_or_default();
+        let answer = integrate_mesh(q, eval, Some(&mut mesh));
+        let _ = LAST.try_with(|slot| slot.set(Some((bits, mesh))));
+        return answer;
+    }
+    integrate_mesh(q, eval, None)
+}
+
+fn integrate_mesh(
+    mut q: Problem<'_>,
+    eval: &mut Batch<'_>,
+    mut cache: Option<&mut Mesh>,
+) -> Result<Estimate<Float>> {
     if q.lo == q.hi {
         return q.zero();
     }
@@ -345,30 +426,59 @@ fn tanh_sinh(mut q: Problem<'_>, eval: &mut Batch<'_>) -> Result<Estimate<Float>
     let mut previous = None;
     let mut previous_delta = None;
     let mut h = one.clone();
+    let mut previous_step = None;
+    let mut level = 0;
     loop {
-        let step = if previous.is_none() {
-            h.clone()
+        let mut mesh = cache.as_deref_mut().filter(|_| level < 32);
+        let mut et = if let Some(item) = mesh.as_deref().and_then(|m| m.levels.get(level)) {
+            item.exp_h.clone()
         } else {
-            h.ldexp(1)
+            h.checked_exp(w, Nearest)?
+        };
+        // After halving, exp(2h) is exactly the previous level's exp(h).
+        let step = previous_step
+            .replace(et.clone())
+            .unwrap_or_else(|| et.clone());
+        if let Some(m) = mesh.as_deref_mut()
+            && m.levels.len() == level
+        {
+            m.levels.push(Level {
+                exp_h: et.clone(),
+                points: Vec::new(),
+            });
         }
-        .checked_exp(w, Nearest)?;
-        let mut et = h.checked_exp(w, Nearest)?;
         let mut nodes = Vec::new();
         let mut weights = Vec::new();
         loop {
             // qₜ=e^(-π sinh t) gives the endpoint offset without a
             // subtraction of nearly equal terms in 1 - tanh(π sinh t/2).
-            let inv = &one / &et;
-            let z = (-&pi * (&et - &inv).ldexp(-1)).checked_exp(w, Nearest)?;
-            let divisor = &one + &z;
-            let delta = &width * &z / &divisor;
+            let i = weights.len();
+            let fresh;
+            let (z, factor) =
+                if let Some(point) = mesh.as_deref().and_then(|m| m.levels[level].points.get(i)) {
+                    point
+                } else {
+                    let inv = &one / &et;
+                    let z = (-&pi * (&et - &inv).ldexp(-1)).checked_exp(w, Nearest)?;
+                    let factor = &pi * (&et + inv).ldexp(-1);
+                    fresh = (z, factor);
+                    if let Some(m) = mesh.as_deref_mut()
+                        && m.points < 512
+                    {
+                        m.levels[level].points.push(fresh.clone());
+                        m.points += 1;
+                    }
+                    &fresh
+                };
+            let divisor = &one + z;
+            let delta = &width * z / &divisor;
             let (left, right) = (&q.lo + &delta, &q.hi - &delta);
             if left <= q.lo || right >= q.hi {
                 break;
             }
             q.reserve(2)?;
             nodes.extend([left, right]);
-            weights.push(&pi * (&et + inv).ldexp(-1) * delta / divisor);
+            weights.push(factor * delta / divisor);
             et = et * &step;
         }
         if weights.is_empty() {
@@ -380,7 +490,9 @@ fn tanh_sinh(mut q: Problem<'_>, eval: &mut Batch<'_>) -> Result<Estimate<Float>
         for (pair, weight) in ys.as_chunks::<2>().0.iter().zip(weights) {
             let x = pair[0].checked_mul(&weight, w, Nearest)?;
             let y = pair[1].checked_mul(&weight, w, Nearest)?;
-            tail = x.abs() + y.abs();
+            if fresh.len() + 2 == ys.len() {
+                tail = x.abs() + y.abs();
+            }
             fresh.extend([x, y]);
         }
         sum = sum + Float::checked_sum(&fresh, w, Nearest)?;
@@ -395,6 +507,7 @@ fn tanh_sinh(mut q: Problem<'_>, eval: &mut Batch<'_>) -> Result<Estimate<Float>
                 }
             }
         }
-        h = h.ldexp(-1);
+        h.checked_ldexp_assign(-1)?;
+        level += 1;
     }
 }

@@ -39,3 +39,59 @@ class ScalarTests(unittest.TestCase):
         self.assertEqual(one.incomplete_beta(2, t), 0.375)
         with self.assertRaises(ValueError):
             one.gamma_q(-1)
+
+
+class MatrixTests(unittest.TestCase):
+    def test_solvers_and_statistics(self):
+        import pickle
+        from puremp import FloatMatrix
+        m = FloatMatrix([[4, 0], [0, 9]], precision=128)
+        self.assertEqual(m.cholesky(), FloatMatrix([[2, 0], [0, 3]]))
+        self.assertEqual(m.solve([8, 27]), FloatMatrix([[2], [3]]))
+        self.assertEqual(m.solve([8, 27], 96).precision, 96)
+        self.assertEqual(m.condition_number(), 2.25)
+        self.assertEqual(m.pseudoinverse()[0, 0], 0.25)
+        a = FloatMatrix([[1], [1], [1]], 96)
+        self.assertEqual(a.least_squares([2, 3, 4])[0, 0], 3)
+        self.assertEqual(pickle.loads(pickle.dumps(m)), m)
+        self.assertEqual(m.T, m)
+        b = FloatMatrix([[2, 4], [6, 8]])
+        self.assertEqual(b.mean(), 5)
+        self.assertEqual(b.variance(), 5)
+        self.assertEqual(b.std_dev(), math.sqrt(5))
+        self.assertEqual(b.median(), 5)
+        self.assertEqual(b.quantile(0.25), 3.5)
+        self.assertEqual(b.variance(sample=True), 20 / 3)
+        with self.assertRaises(ValueError):
+            b.cholesky()
+        with self.assertRaises(ValueError):
+            b.solve([1])
+        with self.assertRaises(ValueError):
+            FloatMatrix([[float('inf')]])
+        with self.assertRaises(ValueError):
+            FloatMatrix([]).mean()
+
+    def test_numpy(self):
+        try:
+            import numpy as np
+        except ImportError:
+            self.skipTest("NumPy is optional")
+        from puremp import FloatMatrix, Matrix
+        a = np.array([[2**63 + 1, 4], [1, 2]], dtype=np.uint64)
+        m = Matrix.from_numpy(a.T)
+        self.assertEqual(m[0, 0], 2**63 + 1)
+        self.assertEqual(m[1, 0], 4)
+        self.assertEqual(Matrix.from_numpy(np.asarray(m)), m)
+        self.assertEqual(np.asarray(m).dtype, object)
+        x = FloatMatrix([[Float("1/3", 200), Float("1/7", 120)]])
+        self.assertEqual(FloatMatrix.from_numpy(x.to_numpy())[0, 1].precision, 120)
+        self.assertEqual(np.asarray(x, dtype=np.float64)[0, 0], 1/3)
+        with self.assertRaises(ValueError):
+            x.__array__(copy=False)
+        for cls in (Matrix, FloatMatrix):
+            for shape in [(0, 4), (2, 0)]:
+                self.assertEqual(np.asarray(cls.from_numpy(np.empty(shape))).shape, shape)
+            with self.assertRaises(ValueError):
+                cls.from_numpy(np.zeros(2))
+            with self.assertRaises(TypeError):
+                cls.from_numpy(np.zeros((2, 2), dtype=complex))

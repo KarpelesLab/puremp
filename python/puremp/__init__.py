@@ -12,7 +12,7 @@ from pathlib import Path as _Path
 import sys as _sys
 
 __all__ = [
-    "Int", "Rational", "Float", "Decimal", "Complex", "Interval", "Matrix",
+    "Int", "Rational", "Float", "Decimal", "Complex", "Interval", "Matrix", "FloatMatrix",
     "RoundingMode", "Rounding", "__version__",
 ]
 
@@ -180,6 +180,25 @@ for _api in (_c, _v, _m):
             _api.bind(_name, _api.ptr, _api.ptr, _api.ptr)
         if _api is not _m:
             _api.bind("div", _api.ptr, _api.ptr, _api.ptr)
+
+
+_fm = _API("fmatrix", aggregate=True)
+_FM = _fm.ptr
+if hasattr(_fm, "free"):
+    _fm.bind("new", _FM, _Size, _Size, _ct.POINTER(_F), _Size)
+    _fm.bind("get", _F, _FM, _Size, _Size)
+    for _name in ("rows", "cols"):
+        _fm.bind(_name, _Size, _FM)
+    _fm.bind("precision", _U64, _FM)
+    _fm.bind("transpose", _FM, _FM)
+    _fm.bind("cholesky", _FM, _FM, _U64)
+    _fm.bind("solve", _FM, _FM, _FM, _U64)
+    _fm.bind("least_squares", _FM, _FM, _FM, _U64, _Size)
+    _fm.bind("pseudoinverse", _FM, _FM, _U64, _Size)
+    _fm.bind("condition_number", _F, _FM, _U64, _Size)
+    for _name in ("mean", "median", "variance", "sample_variance", "std_dev", "sample_std_dev"):
+        _fm.bind(_name, _F, _FM, _U64)
+    _fm.bind("quantile", _F, _FM, _F, _U64)
 
 
 def _text(value):
@@ -1029,16 +1048,11 @@ class Interval(_Pair):
         return self._own(_v.tan(self), ValueError)
 
 
-class Matrix(_Handle):
-    """Immutable rectangular matrix of exact Rational entries."""
-
+class _MatrixBase(_Handle):
     __slots__ = ()
-    _api = _m
 
-    def __new__(cls, rows):
-        cls._require_api()
-        if isinstance(rows, cls):
-            return rows
+    @classmethod
+    def _build(cls, rows, convert):
         if isinstance(rows, (str, bytes)):
             raise TypeError("expected a sequence of matrix rows")
         values = []
@@ -1052,12 +1066,12 @@ class Matrix(_Handle):
                 cols = len(row)
             elif len(row) != cols:
                 raise ValueError("matrix rows must have the same length")
-            values.extend(Rational(x) for x in row)
+            values.extend(convert(x) for x in row)
             count += 1
-        # Keep the owners in values alive while C copies every rational.
-        pointers = (_R * len(values))(*(q._as_parameter_ for q in values))
+        # Keep the owners in values alive while C copies every value.
+        pointers = (cls._scalar._api.ptr * len(values))(*(q._as_parameter_ for q in values))
         pointers._owners = values
-        return cls._own(_m.new(count, cols or 0, pointers, len(values)), ValueError)
+        return cls._own(cls._api.new(count, cols or 0, pointers, len(values)), ValueError)
 
     def _dimension(self, operation):
         result = operation(self)
@@ -1067,11 +1081,11 @@ class Matrix(_Handle):
 
     @property
     def rows(self):
-        return self._dimension(_m.rows)
+        return self._dimension(self._api.rows)
 
     @property
     def cols(self):
-        return self._dimension(_m.cols)
+        return self._dimension(self._api.cols)
 
     @property
     def shape(self):
@@ -1096,24 +1110,69 @@ class Matrix(_Handle):
             i, j = key
             i = self._index(i, self.rows)
             j = self._index(j, self.cols)
-            return Rational._own(_m.get(self, i, j))
+            return self._scalar._own(self._api.get(self, i, j))
         i = self._index(key, self.rows)
-        return tuple(Rational._own(_m.get(self, i, j)) for j in range(self.cols))
+        return tuple(self._scalar._own(self._api.get(self, i, j)) for j in range(self.cols))
 
     def __reduce__(self):
         if not self.rows and self.cols:
-            return Matrix.transpose, (self.transpose(),)
+            return type(self).transpose, (self.transpose(),)
         return type(self), (tuple(self),)
 
     def __repr__(self):
         if not self.rows and self.cols:
             return f"{self.transpose()!r}.transpose()"
-        return f"Matrix({list(self)!r})"
+        return f"{type(self).__name__}({list(self)!r})"
 
     def __eq__(self, other):
-        if not isinstance(other, Matrix):
+        if not isinstance(other, type(self)):
             return NotImplemented
         return self.shape == other.shape and all(a == b for a, b in zip(self, other))
+
+    def transpose(self):
+        return self._own(self._api.transpose(self))
+
+    T = property(transpose)
+
+    @classmethod
+    def from_numpy(cls, array, **options):
+        """Copy a two-dimensional array without routing integers through float."""
+        import numpy as np
+
+        array = np.asarray(array)
+        if array.ndim != 2:
+            raise ValueError("expected a two-dimensional array")
+        if array.dtype.kind not in "biufO" or (array.dtype.kind == "f" and array.itemsize > 8):
+            raise TypeError("expected integer, binary16/32/64 or object entries")
+        if not array.shape[0]:
+            cls._require_api()
+            return cls._own(cls._api.new(0, array.shape[1], None, 0), ValueError)
+        return cls(array.tolist(), **options)
+
+    def to_numpy(self, dtype=None):
+        """Copy to an object array by default. Numeric dtypes can lose precision."""
+        import numpy as np
+
+        return np.array(list(self), dtype=object if dtype is None else dtype).reshape(self.shape)
+
+    def __array__(self, dtype=None, copy=None):
+        if copy is False:
+            raise ValueError("puremp matrices require a copy")
+        return self.to_numpy(dtype)
+
+
+class Matrix(_MatrixBase):
+    """Immutable rectangular matrix of exact Rational entries."""
+
+    __slots__ = ()
+    _api = _m
+    _scalar = Rational
+
+    def __new__(cls, rows):
+        cls._require_api()
+        if isinstance(rows, cls):
+            return rows
+        return cls._build(rows, Rational)
 
     def _binary(self, operation, other):
         if not isinstance(other, Matrix):
@@ -1129,11 +1188,6 @@ class Matrix(_Handle):
     def __matmul__(self, other):
         return self._binary(_m.mul, other)
 
-    def transpose(self):
-        return self._own(_m.transpose(self))
-
-    T = property(transpose)
-
     def rank(self):
         return self._dimension(_m.rank)
 
@@ -1142,3 +1196,81 @@ class Matrix(_Handle):
 
     def inverse(self):
         return self._own(_m.inverse(self), ValueError)
+
+
+class FloatMatrix(_MatrixBase):
+    """Dense finite binary floats, retaining entry precision by default."""
+
+    __slots__ = ()
+    _api = _fm
+    _scalar = Float
+
+    def __new__(cls, rows, precision=None):
+        cls._require_api()
+        if isinstance(rows, cls) and precision is None:
+            return rows
+        if precision is not None:
+            precision = _precision(precision)
+        return cls._build(rows, lambda x: Float(x, precision))
+
+    @property
+    def precision(self):
+        """Largest entry precision in bits, or zero for an empty matrix."""
+        return _fm.precision(self)
+
+    def _bits(self, precision):
+        return (self.precision or 53) if precision is None else _precision(precision)
+
+    def _column(self, rhs, precision):
+        if not isinstance(rhs, FloatMatrix):
+            rhs = FloatMatrix(([x] for x in rhs), precision=self._bits(precision))
+        if rhs.shape != (self.rows, 1):
+            raise ValueError("expected a right-hand side with one entry per row")
+        bits = max(self.precision, rhs.precision, 1) if precision is None else _precision(precision)
+        return rhs, bits
+
+    @staticmethod
+    def _sweeps(count):
+        return _integer(count, 8 * _ct.sizeof(_Size))
+
+    def solve(self, rhs, precision=None):
+        """Solve a square system by pivoted LU and return a column matrix."""
+        rhs, bits = self._column(rhs, precision)
+        return self._own(_fm.solve(self, rhs, bits), ValueError)
+
+    def least_squares(self, rhs, precision=None, max_sweeps=64):
+        """Return the minimum-norm least-squares column using an SVD."""
+        rhs, bits = self._column(rhs, precision)
+        return self._own(_fm.least_squares(self, rhs, bits, self._sweeps(max_sweeps)), ValueError)
+
+    def cholesky(self, precision=None):
+        """Lower factor for a symmetric positive definite matrix."""
+        return self._own(_fm.cholesky(self, self._bits(precision)), ValueError)
+
+    def pseudoinverse(self, precision=None, max_sweeps=64):
+        return self._own(_fm.pseudoinverse(self, self._bits(precision),
+                                           self._sweeps(max_sweeps)), ValueError)
+
+    def condition_number(self, precision=None, max_sweeps=64):
+        return Float._own(_fm.condition_number(self, self._bits(precision),
+                                               self._sweeps(max_sweeps)), ValueError)
+
+    def mean(self, precision=None):
+        return Float._own(_fm.mean(self, self._bits(precision)), ValueError)
+
+    def median(self, precision=None):
+        return Float._own(_fm.median(self, self._bits(precision)), ValueError)
+
+    def quantile(self, q, precision=None):
+        bits = self._bits(precision)
+        if not isinstance(q, Float):
+            q = Float(q, bits)
+        return Float._own(_fm.quantile(self, q, bits), ValueError)
+
+    def variance(self, precision=None, *, sample=False):
+        operation = _fm.sample_variance if sample else _fm.variance
+        return Float._own(operation(self, self._bits(precision)), ValueError)
+
+    def std_dev(self, precision=None, *, sample=False):
+        operation = _fm.sample_std_dev if sample else _fm.std_dev
+        return Float._own(operation(self, self._bits(precision)), ValueError)

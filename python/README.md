@@ -268,3 +268,34 @@ evaluate the incomplete beta and its probability tails. `erf_inv` and
 `erfc_inv` invert the error functions. These approximations take an
 optional `precision=`. For small upper tails use the complementary
 function directly to avoid subtracting nearly equal values.
+
+## Floating matrices and NumPy
+
+`FloatMatrix` stores finite binary floating-point entries. Supply
+`precision=` in bits to round all entries on construction. Otherwise a
+`Float` keeps its precision and ordinary numbers default to 53 bits.
+Use the exact `Matrix` class for rational linear algebra.
+
+```pycon
+>>> from puremp import FloatMatrix
+>>> a = FloatMatrix([[4, 0], [0, 9]], precision=160)
+>>> print(a.cholesky()[1, 1])
+3
+>>> print(a.solve([8, 27])[0, 0])
+2
+>>> print(FloatMatrix([[1], [1], [1]]).least_squares([2, 3, 4])[0, 0])
+3
+
+```
+
+`solve` uses LU with partial pivoting. Both solvers accept a flat sequence
+or a column matrix and return a column matrix. `least_squares`,
+`pseudoinverse` and `condition_number` accept `max_sweeps=` for the SVD.
+`mean`, `median`, `quantile`, `variance` and `std_dev` operate on all
+entries. Pass `sample=True` for the sample variance or standard deviation.
+
+NumPy is optional. With NumPy installed, `Matrix.from_numpy(array)` and
+`FloatMatrix.from_numpy(array, precision=160)` copy two-dimensional integer,
+binary16/32/64 and object arrays. Use `np.asarray(a)` or `a.to_numpy()` to
+retain the original values in an object array. `a.to_numpy(dtype=np.float64)`
+converts each entry and can lose precision. Conversion always makes a copy.

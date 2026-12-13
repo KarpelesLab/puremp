@@ -131,7 +131,8 @@ else:
 for _names, _arity, _rounded in (
     ("exp2 expm1 log2 log1p sinpi cospi asin acos atan sinh cosh tanh asinh acosh atanh erf erfc gamma ln_gamma zeta", 1, True),
     ("e ln2 euler_gamma catalan", 0, True),
-    ("hypot pow", 2, True),
+    ("riemann_zeta digamma airy_ai airy_bi", 1, True),
+    ("hypot pow hurwitz_zeta", 2, True),
     ("atan2", 2, True),
     ("fma", 3, True),
     ("erf_inv erfc_inv", 1, False),
@@ -141,6 +142,12 @@ for _names, _arity, _rounded in (
     for _name in _names.split():
         if hasattr(_lib, "puremp_float_" + _name):
             _f.bind(_name, _F, *([_F] * _arity), _U64, *((_CInt,) if _rounded else ()))
+        if not _rounded and hasattr(_lib, "puremp_float_" + _name + "_rounded"):
+            _f.bind(_name + "_rounded", _F, *([_F] * _arity), _U64, _CInt)
+
+for _name in ("bessel_j", "bessel_i", "bessel_y", "bessel_k", "polygamma", "polylog"):
+    if hasattr(_lib, "puremp_float_" + _name):
+        _f.bind(_name, _F, _F, _U64 if _name == "polygamma" else _I64, _U64, _CInt)
 
 _d.bind("to_scientific_string", _Raw, _D)
 _d.bind("div", _D, _D, _D, _U32, _CInt)
@@ -737,6 +744,47 @@ class Float(_Number):
     def zeta(self, precision=None, rounding=RoundingMode.NEAREST):
         return self._math("zeta", (), precision, rounding)
 
+    def riemann_zeta(self, precision=None, rounding=RoundingMode.NEAREST):
+        return self._math("riemann_zeta", (), precision, rounding)
+
+    def digamma(self, precision=None, rounding=RoundingMode.NEAREST):
+        return self._math("digamma", (), precision, rounding)
+
+    def airy_ai(self, precision=None, rounding=RoundingMode.NEAREST):
+        return self._math("airy_ai", (), precision, rounding)
+
+    def airy_bi(self, precision=None, rounding=RoundingMode.NEAREST):
+        return self._math("airy_bi", (), precision, rounding)
+
+    def hurwitz_zeta(self, a, precision=None, rounding=RoundingMode.NEAREST):
+        return self._math("hurwitz_zeta", (a,), precision, rounding)
+
+    def _ordered(self, name, order, precision, rounding):
+        operation = getattr(_f, name, None)
+        if operation is None:
+            raise NotImplementedError(f"Rebuild the puremp library to enable Float.{name}()")
+        n = _integer(order, 64, signed=name != "polygamma")
+        bits = self.precision if precision is None else _precision(precision)
+        return self._own(operation(self, n, bits, _mode(rounding, RoundingMode)), ValueError)
+
+    def bessel_j(self, order, precision=None, rounding=RoundingMode.NEAREST):
+        return self._ordered("bessel_j", order, precision, rounding)
+
+    def bessel_i(self, order, precision=None, rounding=RoundingMode.NEAREST):
+        return self._ordered("bessel_i", order, precision, rounding)
+
+    def bessel_y(self, order, precision=None, rounding=RoundingMode.NEAREST):
+        return self._ordered("bessel_y", order, precision, rounding)
+
+    def bessel_k(self, order, precision=None, rounding=RoundingMode.NEAREST):
+        return self._ordered("bessel_k", order, precision, rounding)
+
+    def polygamma(self, order, precision=None, rounding=RoundingMode.NEAREST):
+        return self._ordered("polygamma", order, precision, rounding)
+
+    def polylog(self, order, precision=None, rounding=RoundingMode.NEAREST):
+        return self._ordered("polylog", order, precision, rounding)
+
     @classmethod
     def _constant(cls, name, precision, rounding):
         operation = getattr(_f, name, None)
@@ -760,32 +808,41 @@ class Float(_Number):
     def catalan(cls, precision=53, rounding=RoundingMode.NEAREST):
         return cls._constant("catalan", precision, rounding)
 
-    def erf_inv(self, precision=None):
-        return self._math("erf_inv", (), precision, None)
+    def erf_inv(self, precision=None, rounding=None):
+        name = "erf_inv" if rounding is None else "erf_inv_rounded"
+        return self._math(name, (), precision, rounding)
 
-    def erfc_inv(self, precision=None):
-        return self._math("erfc_inv", (), precision, None)
+    def erfc_inv(self, precision=None, rounding=None):
+        name = "erfc_inv" if rounding is None else "erfc_inv_rounded"
+        return self._math(name, (), precision, rounding)
 
-    def gamma_p(self, x, precision=None):
-        return self._math("gamma_p", (x,), precision, None)
+    def gamma_p(self, x, precision=None, rounding=None):
+        name = "gamma_p" if rounding is None else "gamma_p_rounded"
+        return self._math(name, (x,), precision, rounding)
 
-    def gamma_q(self, x, precision=None):
-        return self._math("gamma_q", (x,), precision, None)
+    def gamma_q(self, x, precision=None, rounding=None):
+        name = "gamma_q" if rounding is None else "gamma_q_rounded"
+        return self._math(name, (x,), precision, rounding)
 
-    def lower_incomplete_gamma(self, x, precision=None):
-        return self._math("lower_incomplete_gamma", (x,), precision, None)
+    def lower_incomplete_gamma(self, x, precision=None, rounding=None):
+        name = "lower_incomplete_gamma" if rounding is None else "lower_incomplete_gamma_rounded"
+        return self._math(name, (x,), precision, rounding)
 
-    def upper_incomplete_gamma(self, x, precision=None):
-        return self._math("upper_incomplete_gamma", (x,), precision, None)
+    def upper_incomplete_gamma(self, x, precision=None, rounding=None):
+        name = "upper_incomplete_gamma" if rounding is None else "upper_incomplete_gamma_rounded"
+        return self._math(name, (x,), precision, rounding)
 
-    def regularized_beta(self, b, x, precision=None):
-        return self._math("regularized_beta", (b, x), precision, None)
+    def regularized_beta(self, b, x, precision=None, rounding=None):
+        name = "regularized_beta" if rounding is None else "regularized_beta_rounded"
+        return self._math(name, (b, x), precision, rounding)
 
-    def regularized_beta_complement(self, b, x, precision=None):
-        return self._math("regularized_beta_complement", (b, x), precision, None)
+    def regularized_beta_complement(self, b, x, precision=None, rounding=None):
+        name = "regularized_beta_complement" if rounding is None else "regularized_beta_complement_rounded"
+        return self._math(name, (b, x), precision, rounding)
 
-    def incomplete_beta(self, b, x, precision=None):
-        return self._math("incomplete_beta", (b, x), precision, None)
+    def incomplete_beta(self, b, x, precision=None, rounding=None):
+        name = "incomplete_beta" if rounding is None else "incomplete_beta_rounded"
+        return self._math(name, (b, x), precision, rounding)
 
     def __pow__(self, exponent, modulo=None):
         if modulo is not None:

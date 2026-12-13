@@ -189,8 +189,37 @@ PurempFloat *puremp_float_ln2(uint64_t precision, int rounding);
 PurempFloat *puremp_float_euler_gamma(uint64_t precision, int rounding);
 PurempFloat *puremp_float_catalan(uint64_t precision, int rounding);
 
-/* Approximations rounded to the requested precision. Gamma arguments
- * are shape and x. Beta arguments are shape a, shape b and x. */
+/* Correctly rounded finite real functions. riemann_zeta includes negative
+ * arguments. hurwitz_zeta(s,a) takes a > 0. Airy arguments have |x| <= 256.
+ * Bessel orders have |n| <= 65536. Y and K require x > 0. Polylogarithms
+ * have |n| <= 256, with real x <= 1 for positive order. Poles and unsupported
+ * working ranges return NULL. */
+PurempFloat *puremp_float_riemann_zeta(const PurempFloat *x, uint64_t precision, int rounding);
+PurempFloat *puremp_float_digamma(const PurempFloat *x, uint64_t precision, int rounding);
+PurempFloat *puremp_float_airy_ai(const PurempFloat *x, uint64_t precision, int rounding);
+PurempFloat *puremp_float_airy_bi(const PurempFloat *x, uint64_t precision, int rounding);
+PurempFloat *puremp_float_hurwitz_zeta(const PurempFloat *s, const PurempFloat *a, uint64_t precision, int rounding);
+PurempFloat *puremp_float_bessel_j(const PurempFloat *x, int64_t order, uint64_t precision, int rounding);
+PurempFloat *puremp_float_bessel_i(const PurempFloat *x, int64_t order, uint64_t precision, int rounding);
+PurempFloat *puremp_float_bessel_y(const PurempFloat *x, int64_t order, uint64_t precision, int rounding);
+PurempFloat *puremp_float_bessel_k(const PurempFloat *x, int64_t order, uint64_t precision, int rounding);
+PurempFloat *puremp_float_polygamma(const PurempFloat *x, uint64_t order, uint64_t precision, int rounding);
+PurempFloat *puremp_float_polylog(const PurempFloat *x, int64_t order, uint64_t precision, int rounding);
+
+/* Directed, certified inverse error functions and incomplete gamma/beta
+ * integrals. Gamma and beta shapes are strictly positive. */
+PurempFloat *puremp_float_erf_inv_rounded(const PurempFloat *a, uint64_t precision, int rounding);
+PurempFloat *puremp_float_erfc_inv_rounded(const PurempFloat *a, uint64_t precision, int rounding);
+PurempFloat *puremp_float_gamma_p_rounded(const PurempFloat *a, const PurempFloat *x, uint64_t precision, int rounding);
+PurempFloat *puremp_float_gamma_q_rounded(const PurempFloat *a, const PurempFloat *x, uint64_t precision, int rounding);
+PurempFloat *puremp_float_lower_incomplete_gamma_rounded(const PurempFloat *a, const PurempFloat *x, uint64_t precision, int rounding);
+PurempFloat *puremp_float_upper_incomplete_gamma_rounded(const PurempFloat *a, const PurempFloat *x, uint64_t precision, int rounding);
+PurempFloat *puremp_float_regularized_beta_rounded(const PurempFloat *a, const PurempFloat *b, const PurempFloat *x, uint64_t precision, int rounding);
+PurempFloat *puremp_float_regularized_beta_complement_rounded(const PurempFloat *a, const PurempFloat *b, const PurempFloat *x, uint64_t precision, int rounding);
+PurempFloat *puremp_float_incomplete_beta_rounded(const PurempFloat *a, const PurempFloat *b, const PurempFloat *x, uint64_t precision, int rounding);
+
+/* Short forms preserve the original signatures. Inverse errors use
+ * nearest-even rounding. The gamma and beta forms are approximations. */
 PurempFloat *puremp_float_erf_inv(const PurempFloat *a, uint64_t precision);
 PurempFloat *puremp_float_erfc_inv(const PurempFloat *a, uint64_t precision);
 PurempFloat *puremp_float_gamma_p(const PurempFloat *a, const PurempFloat *b, uint64_t precision);

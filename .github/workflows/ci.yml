@@ -181,6 +181,9 @@ jobs:
           cc -Wall -Wextra -Werror tests/ffi_smoke.c -I include target/release/libpuremp.a \
              -lpthread -ldl -lm -o ffi_smoke
           ./ffi_smoke
+          cc -Wall -Wextra -Werror tests/ffi_special.c -I include target/release/libpuremp.a \
+             -lpthread -ldl -lm -o ffi_special
+          ./ffi_special
 
       - uses: actions/setup-python@v6
         with:

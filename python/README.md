@@ -268,9 +268,29 @@ upper incomplete gamma functions. `lower_incomplete_gamma` and
 `upper_incomplete_gamma` omit normalization. `a.incomplete_beta(b, x)`,
 `a.regularized_beta(b, x)` and `a.regularized_beta_complement(b, x)`
 evaluate the incomplete beta and its probability tails. `erf_inv` and
-`erfc_inv` invert the error functions. These approximations take an
-optional `precision=`. For small upper tails use the complementary
-function directly to avoid subtracting nearly equal values.
+`erfc_inv` invert the error functions. All accept an optional `precision=`.
+Supply a `rounding=` mode to certify rounding, including
+`RoundingMode.NEAREST`. Omitting the mode preserves the faster approximate
+gamma and beta methods. The inverse error methods default to certified
+nearest rounding. Use complementary functions directly for small upper tails.
+
+`riemann_zeta()` includes negative arguments and `s.hurwitz_zeta(a)` takes
+a positive shift. `digamma()`, `polygamma(n)`, `airy_ai()`, `airy_bi()`,
+`bessel_j(n)`, `bessel_i(n)`, `bessel_y(n)`, `bessel_k(n)` and `polylog(n)`
+also support certified `rounding=`, defaulting to nearest. The integer
+argument specifies the order. Arithmetic domain errors and exhausted
+precision budgets raise `ValueError`.
+
+```pycon
+>>> from puremp import Float, RoundingMode
+>>> Float(-2).riemann_zeta() == 0
+True
+>>> Float(0.5).polylog(-3) == 26
+True
+>>> Float(1).gamma_p(1, 3, RoundingMode.TOWARD_POSITIVE) == 0.75
+True
+
+```
 
 ## Floating matrices and NumPy
 

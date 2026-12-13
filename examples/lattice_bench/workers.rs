@@ -82,6 +82,14 @@ pub(super) fn run() {
             || bkz_reduce_with_parallel(&b, &params),
         );
     }
+    // Large Gram determinants make parallel exact swap updates worthwhile.
+    let wide = square(&mut Rng(0x5eed), 32, 128);
+    let params = BkzParams::new(12).with_max_tours(1);
+    compare(
+        "BKZ-12 32x32, 128 bits, one tour",
+        || bkz_reduce_with(&wide, &params),
+        || bkz_reduce_with_parallel(&wide, &params),
+    );
     let batch: Vec<_> = (0..16).map(|_| square(&mut rng, 32, 128)).collect();
     compare(
         "16 bases 32x32, 128 bits",

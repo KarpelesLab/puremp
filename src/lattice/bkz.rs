@@ -13,9 +13,9 @@
 //! The basis and its Gram–Schmidt data are kept **exactly**, in the integral
 //! formulation used by [`lll_reduce_delta`](super::lll_reduce_delta) (Gram
 //! determinants `d_i` and `λ_{i,j} = d_{j+1}·μ_{i,j}`). Only the enumeration
-//! tree search runs in `f64`, on values correctly rounded from that exact data
-//! and normalized so they stay in range; when they cannot be represented (an
-//! extreme Gram–Schmidt profile), the search runs in exact rationals instead.
+//! tree search uses `f64` approximations to normalized Gram–Schmidt data.
+//! An extreme profile, large coordinates or an uncertain pruning radius
+//! trigger exact rational enumeration with arbitrary-precision coefficients.
 //! Every candidate the floating-point search produces is re-checked in exact
 //! integer arithmetic, so results are always genuine lattice vectors and every
 //! "shorter" decision is exact.
@@ -194,7 +194,8 @@ fn bkz_reduce_inner(
 /// exact values, with its pruning radius inflated by a relative margin of
 /// `10⁻⁶`. If the profile, coordinates or accumulated error cannot be
 /// handled within the search limits, enumeration restarts with exact
-/// rationals and arbitrary-precision integer coordinates. Running time is exponential in the rank.
+/// rationals and arbitrary-precision integer coordinates. Running time
+/// is exponential in the rank.
 ///
 /// # Panics
 ///
@@ -520,7 +521,7 @@ impl Gso {
                 }
                 k += 1;
             } else {
-                int_swap(&mut self.b, &mut self.lam, &mut self.d, k, n);
+                int_swap(&mut self.b, &mut self.lam, &mut self.d, k, n, self.parallel);
                 self.defer_columns(n, k - 1, k + 1);
                 (lo, hi) = (lo.min(k - 1), hi.max(k + 1));
                 k = (k - 1).max(1);
@@ -814,7 +815,14 @@ impl Gso {
             lam[0][j].addmul(coeff, &self.d[j + 1]);
         }
         for j in (k + 1..=r).rev() {
-            int_swap(&mut self.b, &mut self.lam, &mut self.d, j, self.ready);
+            int_swap(
+                &mut self.b,
+                &mut self.lam,
+                &mut self.d,
+                j,
+                self.ready,
+                self.parallel,
+            );
         }
         self.defer_columns(self.ready, k, r + 1);
         let (mut lo, mut hi) = (k, r + 1);
@@ -891,7 +899,7 @@ impl Gso {
     /// and (for CVP) the target's coordinates `λ_t[i]/d_{i+1}`. `None` when
     /// `T` cannot represent it faithfully (only possible for `f64`).
     #[allow(clippy::type_complexity)]
-    pub(super) fn block_data<T: Scalar>(
+    fn block_data<T: Scalar>(
         &self,
         k: usize,
         h: usize,
@@ -1050,7 +1058,7 @@ fn independent_basis_impl(gens: &[Vec<Int>], parallel: bool) -> Vec<Vec<Int>> {
 
 /// Arithmetic for the enumeration tree search: `f64` (fast) or exact
 /// [`Rational`] (fallback).
-pub(super) trait Scalar: Clone {
+trait Scalar: Clone {
     fn zero() -> Self;
     fn from_i64(v: i64) -> Self;
     /// A positive normalized `‖b*‖²` ratio, or `None` if unrepresentable.

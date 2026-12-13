@@ -184,7 +184,8 @@ pub struct SieveParams {
     pub seed: u64,
     /// Maximum threads, including the caller, for large bucket searches,
     /// coordinate refreshes and sketch updates. Defaults to one. With
-    /// `parallel` this is also capped by the current scoped thread budget.
+    /// `parallel` this also applies to the final enumeration in
+    /// [`certified_shortest_vector_with`]. The scoped thread budget caps both.
     /// Without `std` execution is always serial.
     ///
     /// See [`SieveParams::with_threads`] for what this does to determinism.

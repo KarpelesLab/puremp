@@ -131,7 +131,7 @@ fn lll_in_place(b: &mut [Vec<Int>], mut u: Option<&mut [Vec<Int>]>, delta: &Rati
             if let Some(u) = u.as_deref_mut() {
                 u.swap(k, k - 1);
             }
-            int_swap(b, &mut lam, &mut d, k, n);
+            int_swap(b, &mut lam, &mut d, k, n, false);
             k = if k > 1 { k - 1 } else { 1 };
         }
     }
@@ -219,34 +219,60 @@ fn int_size_reduce_tracked(
     true
 }
 
-/// Integral swap (`SWAP`, Cohen §2.6.3): exchanges `b_k` and `b_{k-1}` and
-/// updates `b`, `λ` and `d` in place. Only `d[k]` changes among the
-/// determinants; the exact divisions by `d[k]`/`d[k+1]` stay integral.
-#[allow(clippy::needless_range_loop)] // the index drives two distinct λ rows together
-fn int_swap(b: &mut [Vec<Int>], lam: &mut [Vec<Int>], d: &mut [Int], k: usize, n: usize) {
-    let lambda = lam[k][k - 1].clone(); // λ_{k,k-1} is invariant under the swap
+/// Integral swap (`SWAP`, Cohen §2.6.3). Only `d[k]` changes, and the
+/// trailing λ rows can all use the old determinants independently.
+fn int_swap(
+    b: &mut [Vec<Int>],
+    lam: &mut [Vec<Int>],
+    d: &mut [Int],
+    k: usize,
+    n: usize,
+    _parallel: bool,
+) {
     b.swap(k, k - 1);
-    let (prefix, rows) = lam.split_at_mut(k);
-    rows[0][..k - 1].swap_with_slice(&mut prefix[k - 1][..k - 1]);
-    // New d[k] = B = (d[k-1]·d[k+1] + λ²) / d[k] (uses the old d[k]).
-    let bnew = d[k - 1]
-        .mul(&d[k + 1])
-        .add(&lambda.mul(&lambda))
-        .div_exact(&d[k]);
-    for i in k + 1..n {
-        let t = lam[i][k].clone();
-        // λ[i][k]   = (d[k+1]·λ[i][k-1] − λ·t) / d[k]      (old d[k])
-        lam[i][k] = d[k + 1]
-            .mul(&lam[i][k - 1])
-            .sub(&lambda.mul(&t))
-            .div_exact(&d[k]);
-        // λ[i][k-1] = (B·t + λ·λ[i][k]) / d[k+1]           (new λ[i][k])
-        lam[i][k - 1] = bnew
-            .mul(&t)
-            .add(&lambda.mul(&lam[i][k]))
-            .div_exact(&d[k + 1]);
+    let (prefix, rows) = lam[..n].split_at_mut(k);
+    let (pivot, tail) = rows.split_first_mut().unwrap();
+    pivot[..k - 1].swap_with_slice(&mut prefix[k - 1][..k - 1]);
+    let lambda = &pivot[k - 1]; // invariant under the swap
+
+    // Write A, B, C for d[k−1], d[k], d[k+1]. Since B′ = (AC + λ²)/B
+    // and y′ = (Cx − λy)/B, substituting both into x′ = (B′y + λy′)/C
+    // gives x′ = (Ay + λx)/B. Neither new entry needs the other.
+    let mut next = d[k - 1].mul(&d[k + 1]);
+    next.addmul(lambda, lambda);
+    let next = next.div_exact(&d[k]);
+    let update = |part: &mut [Vec<Int>]| {
+        for row in part {
+            let (x, y) = (&row[k - 1], &row[k]);
+            let mut left = d[k - 1].mul(y);
+            left.addmul(lambda, x);
+            let mut right = d[k + 1].mul(x);
+            right.submul(lambda, y);
+            row[k - 1] = left.div_exact(&d[k]);
+            row[k] = right.div_exact(&d[k]);
+        }
+    };
+    #[cfg(feature = "parallel")]
+    if _parallel && tail.len() >= 2 {
+        // Each row performs four products and two exact divisions on
+        // integers about as wide as d[k]. Amortize each worker launch.
+        let limbs = d[k].limbs().len();
+        let grain: usize = if crate::parallel::pooled() {
+            4096
+        } else {
+            131_072
+        };
+        let count =
+            crate::parallel::workers(tail.len(), grain.div_ceil(limbs.saturating_mul(limbs)));
+        if count > 1 {
+            let size = tail.len().div_ceil(count);
+            crate::parallel::for_each_chunk_mut(tail, size, |_, rows| update(rows));
+            d[k] = next;
+            return;
+        }
     }
-    d[k] = bnew;
+    update(tail);
+    d[k] = next;
 }
 
 /// Nearest integer to a rational (ties round up), via `⌊(2p + q) / 2q⌋` with the
@@ -625,6 +651,44 @@ mod tests {
     //! kept solely to prove the integral [`lll_reduce_delta`] returns a
     //! bit-identical basis, and to benchmark the two against each other.
     use super::{Int, Ordering, Rational, Vec, lll_reduce_delta, round_to_int, vec};
+
+    #[test]
+    fn swap_tail_matches_rebuilt_gram_schmidt() {
+        // d[4] has over 3,000 bits, enough for the pooled row split.
+        let n = 9;
+        let k = 4;
+        let basis: Vec<Vec<_>> = (0..n)
+            .map(|i| {
+                (0..n)
+                    .map(|j| {
+                        let entry = Int::from((i * 7 + j * 13) as i64 - 17);
+                        if i == j {
+                            Int::ONE.mul_2k(384).add(&entry)
+                        } else {
+                            entry
+                        }
+                    })
+                    .collect()
+            })
+            .collect();
+        let (d, lam) = super::integral_gram_schmidt(&basis).unwrap();
+        let mut expected = basis.clone();
+        expected.swap(k - 1, k);
+        let rebuilt = super::integral_gram_schmidt(&expected).unwrap();
+        let check = |parallel| {
+            let (mut rows, mut d, mut lam) = (basis.clone(), d.clone(), lam.clone());
+            super::int_swap(&mut rows, &mut lam, &mut d, k, n, parallel);
+            assert_eq!(rows, expected);
+            assert_eq!((d, lam), rebuilt);
+        };
+        check(false);
+        #[cfg(feature = "parallel")]
+        check(true);
+        #[cfg(feature = "parallel-pool")]
+        crate::parallel::ThreadPool::new(2)
+            .unwrap()
+            .install(|| check(true));
+    }
 
     // ----- rational reference implementation (pre-integral) -----
 

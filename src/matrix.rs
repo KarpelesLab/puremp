@@ -223,7 +223,7 @@ impl Matrix<crate::Float> {
         self.checked_product::<false>(rhs, p, mode)
     }
 
-    /// Like [`Self::checked_mul`], with independent row blocks evaluated
+    /// Like [`Self::checked_mul`], with independent output ranges evaluated
     /// in parallel. Every dot product still rounds its exact sum once.
     #[cfg(feature = "parallel")]
     pub fn checked_mul_parallel(
@@ -254,38 +254,71 @@ impl Matrix<crate::Float> {
             data.resize_with(len, || Float::zero(p));
             return Ok(Self::new(self.rows, rhs.cols, data));
         }
-        // Transpose borrowed entries once. Share the stored significands
-        // across all products, even when their precisions differ.
-        let mut columns = Vec::new();
-        columns
-            .try_reserve_exact(rhs.data.len())
-            .map_err(|_| Error::ResourceLimit)?;
-        for j in 0..rhs.cols {
-            columns.extend(rhs.data[j..].iter().step_by(rhs.cols));
+        // A one-column right operand is already contiguous. A single
+        // scalar output can itself use the exact parallel reduction.
+        #[cfg(feature = "parallel")]
+        if PAR && len == 1 {
+            data.push(Float::checked_dot_parallel(&self.data, &rhs.data, p, mode)?);
+            return Ok(Self::new(1, 1, data));
         }
-        let fill = |rows: &[Float], out: &mut Vec<Float>| -> crate::Result<()> {
-            let mut row = Vec::with_capacity(self.cols);
-            for values in rows.chunks_exact(self.cols) {
-                row.clear();
-                row.extend(values.iter());
-                for col in columns.chunks_exact(self.cols) {
-                    out.push(Float::reduce(&row, Some(col), p, mode, true)?.0);
+        // With many rows, transpose borrowed entries once and share the
+        // result. For short, wide products, gather columns on demand in
+        // the worker instead of serially copying the entire right matrix.
+        let mut columns = Vec::new();
+        if rhs.cols > 1 && !(PAR && self.rows <= 4) {
+            columns
+                .try_reserve_exact(rhs.data.len())
+                .map_err(|_| Error::ResourceLimit)?;
+            for j in 0..rhs.cols {
+                columns.extend(rhs.data[j..].iter().step_by(rhs.cols));
+            }
+        }
+        let fill = |r: core::ops::Range<usize>, out: &mut Vec<Float>| -> crate::Result<()> {
+            if rhs.cols == 1 {
+                let values = &self.data[r.start * self.cols..r.end * self.cols];
+                for row in values.chunks_exact(self.cols) {
+                    out.push(Float::checked_dot(row, &rhs.data, p, mode)?);
                 }
+                return Ok(());
+            }
+            let mut row = Vec::with_capacity(self.cols);
+            let mut col = Vec::new();
+            if columns.is_empty() {
+                col.try_reserve_exact(self.cols)
+                    .map_err(|_| Error::ResourceLimit)?;
+            }
+            let mut i = r.start / rhs.cols;
+            let mut j = r.start % rhs.cols;
+            let mut remaining = r.len();
+            while remaining != 0 {
+                row.clear();
+                row.extend(self.data[i * self.cols..(i + 1) * self.cols].iter());
+                let take = remaining.min(rhs.cols - j);
+                for k in j..j + take {
+                    let right = if columns.is_empty() {
+                        col.clear();
+                        col.extend(rhs.data[k..].iter().step_by(rhs.cols));
+                        &col[..]
+                    } else {
+                        &columns[k * self.cols..(k + 1) * self.cols]
+                    };
+                    out.push(Float::reduce(&row, Some(right), p, mode, true)?.0);
+                }
+                i += 1;
+                j = 0;
+                remaining -= take;
             }
             Ok(())
         };
         #[cfg(feature = "parallel")]
         if PAR {
-            let grain = 2048usize.div_ceil(rhs.data.len());
-            if crate::parallel::workers(self.rows, grain) > 1 {
-                let parts = crate::parallel::chunks(self.rows, grain, |r| {
+            let grain = 2048usize.div_ceil(self.cols);
+            if crate::parallel::workers(len, grain) > 1 {
+                let parts = crate::parallel::chunks(len, grain, |r| {
                     let mut part = Vec::new();
-                    part.try_reserve_exact(r.len() * rhs.cols)
+                    part.try_reserve_exact(r.len())
                         .map_err(|_| Error::ResourceLimit)?;
-                    fill(
-                        &self.data[r.start * self.cols..r.end * self.cols],
-                        &mut part,
-                    )?;
+                    fill(r, &mut part)?;
                     Ok::<_, Error>(part)
                 });
                 for part in parts {
@@ -294,7 +327,7 @@ impl Matrix<crate::Float> {
                 return Ok(Self::new(self.rows, rhs.cols, data));
             }
         }
-        fill(&self.data, &mut data)?;
+        fill(0..len, &mut data)?;
         Ok(Self::new(self.rows, rhs.cols, data))
     }
 }
@@ -430,7 +463,7 @@ impl<T: Ring> Matrix<T> {
         self.naive_mul(rhs)
     }
 
-    /// Multiply on disjoint row blocks. Requires the same dimensions
+    /// Multiply on disjoint output blocks. Requires the same dimensions
     /// and ring context as [`Self::mul`]. The order of terms in a row
     /// is unchanged for component types with rounded arithmetic.
     #[cfg(feature = "parallel")]
@@ -448,12 +481,23 @@ impl<T: Ring> Matrix<T> {
         } else {
             8192usize
         };
-        let grain = minimum.div_ceil(rhs.data.len());
-        let workers = crate::parallel::workers(self.rows, grain);
+        let len = self
+            .rows
+            .checked_mul(rhs.cols)
+            .expect("Matrix::mul: dimensions overflow");
+        let workers = crate::parallel::workers(len, minimum.div_ceil(self.cols));
         if workers == 1 {
             return self.mul(rhs);
         }
         let mut out = Self::filled(self.data[0].zero(), self.rows, rhs.cols);
+        if workers > self.rows {
+            // Split a wide row when whole rows cannot use the budget.
+            let size = len.div_ceil(workers);
+            crate::parallel::for_each_chunk_mut(&mut out.data, size, |i, block| {
+                self.multiply_range(rhs, i * size, block);
+            });
+            return out;
+        }
         let rows = self.rows.div_ceil(workers);
         crate::parallel::for_each_chunk_mut(&mut out.data, rows * rhs.cols, |i, block| {
             let begin = i * rows;
@@ -467,7 +511,7 @@ impl<T: Ring> Matrix<T> {
                     *to = from;
                 }
             } else {
-                self.multiply_rows(rhs, begin, block);
+                self.multiply_range(rhs, begin * rhs.cols, block);
             }
         });
         out
@@ -497,21 +541,29 @@ impl<T: Ring> Matrix<T> {
             cols: rhs.cols,
             data,
         };
-        self.multiply_rows(rhs, 0, &mut out.data);
+        self.multiply_range(rhs, 0, &mut out.data);
         out
     }
 
-    // Output entries start at the ring zero. Each worker exclusively owns
-    // a whole number of rows, and retains the serial accumulation order.
-    fn multiply_rows(&self, rhs: &Self, begin: usize, data: &mut [T]) {
-        for (i, row) in data.chunks_exact_mut(rhs.cols).enumerate() {
+    // Output entries start at the ring zero. Each worker exclusively
+    // owns its output cells, retaining the serial accumulation order.
+    fn multiply_range(&self, rhs: &Self, begin: usize, mut data: &mut [T]) {
+        let mut i = begin / rhs.cols;
+        let mut j = begin % rhs.cols;
+        while !data.is_empty() {
+            let take = data.len().min(rhs.cols - j);
+            let (row, rest) = data.split_at_mut(take);
             for k in 0..self.cols {
-                let a = &self.data[(begin + i) * self.cols + k];
-                let right = &rhs.data[k * rhs.cols..(k + 1) * rhs.cols];
+                let a = &self.data[i * self.cols + k];
+                let start = k * rhs.cols + j;
+                let right = &rhs.data[start..start + take];
                 for (slot, b) in row.iter_mut().zip(right) {
                     *slot = slot.clone() + a.clone() * b.clone();
                 }
             }
+            data = rest;
+            i += 1;
+            j = 0;
         }
     }
 

@@ -1,0 +1,315 @@
+//! Incomplete gamma and beta functions and inverse error functions.
+//!
+//! Methods on [`Float`] take a positive output precision in bits. They
+//! return numerical approximations, using nearest-even arithmetic with
+//! extra working bits. Convergence tests do not certify rounding. Use the
+//! complementary functions to evaluate small upper tails directly.
+//!
+//! Inputs must be finite. Shape parameters must be positive. Invalid
+//! arguments return [`Error::Domain`]. Leading binary exponents outside
+//! ±65536 or working precisions above 2²⁴ bits return [`Error::ResourceLimit`].
+//! Iterations are bounded. They can return [`Error::NoConvergence`] for
+//! difficult inputs. Exponent overflow and checked elementary errors propagate.
+//!
+//! ```
+//! use puremp::{Float, RoundingMode::Nearest};
+//! let f = |x| Float::from_f64(x, 96, Nearest);
+//! let a = f(1.);
+//! assert_eq!(a.gamma_q(&f(100.), 96)?, f(-100.).exp(96, Nearest));
+//! assert_eq!(a.regularized_beta(&f(2.), &f(0.5), 96)?, f(0.75));
+//! # Ok::<(), puremp::Error>(())
+//! ```
+use crate::{Error, Float, Int, Result, RoundingMode::Nearest};
+
+fn num(i: u64, p: u64) -> Float {
+    Float::from_int(&Int::from(i), p, Nearest)
+}
+
+fn work(p: u64, shapes: &[&Float], x: &Float) -> Result<u64> {
+    if p == 0 || shapes.iter().any(|a| a.is_zero() || a.is_sign_negative()) {
+        return Err(Error::Domain);
+    }
+    let mut w = p;
+    let mut extra = 0;
+    for (i, y) in shapes.iter().copied().chain([x]).enumerate() {
+        if !y.is_finite() {
+            return Err(Error::Domain);
+        }
+        w = w.max(y.precision());
+        if let Some(e) = y.exponent() {
+            let top = i128::from(e) + i128::from(y.precision()) - 1;
+            if top.abs() > 65536 {
+                return Err(Error::ResourceLimit);
+            }
+            if i < shapes.len() || top > 0 {
+                extra = extra.max(top.unsigned_abs() as u64);
+            }
+        }
+    }
+    // A tiny shape can make a complementary probability very small.
+    // Large shapes cost leading bits when subtracting log-gamma values.
+    let w = w.saturating_add(extra + 48);
+    if w > 1 << 24 {
+        return Err(Error::ResourceLimit);
+    }
+    Ok(w)
+}
+
+// Convergents for 1/(b0 + a1/(b1 + a2/(b2 + ...))). Forward recurrence
+// avoids a made-up tiny denominator when a partial denominator vanishes.
+fn fraction(b0: Float, mut terms: impl FnMut(u64) -> (Float, Float)) -> Result<Float> {
+    let w = b0.precision();
+    let (mut h0, mut h1) = (Float::zero(w), num(1, w));
+    let (mut k0, mut k1) = (num(1, w), b0);
+    let mut prev = None;
+    let mut stable = 0;
+    let tol = Float::from_int_exp(&Int::ONE, 12 - w as i64, w, Nearest);
+    for i in 1..=64 * w + 256 {
+        let (a, b) = terms(i);
+        if a.is_zero() {
+            return h1.checked_div(&k1, w, Nearest);
+        }
+        (h0, h1) = (h1.clone(), &b * &h1 + &a * h0);
+        (k0, k1) = (k1.clone(), &b * &k1 + &a * k0);
+        if k1.is_zero() {
+            prev = None;
+            stable = 0;
+            continue;
+        }
+        let x = &h1 / &k1;
+        if prev
+            .as_ref()
+            .is_some_and(|last: &Float| (&x - last).abs() <= &tol * x.abs())
+        {
+            stable += 1;
+            if stable >= 2 {
+                return Ok(x);
+            }
+        } else {
+            stable = 0;
+        }
+        prev = Some(x);
+    }
+    Err(Error::NoConvergence)
+}
+
+fn gamma(a: &Float, x: &Float, p: u64, upper: bool, regular: bool) -> Result<Float> {
+    let w = work(p, &[a], x)?;
+    if x.is_sign_negative() && !x.is_zero() {
+        return Err(Error::Domain);
+    }
+    let (a, x) = (a.round(w, Nearest), x.round(w, Nearest));
+    let total = || {
+        if regular {
+            Ok(num(1, w))
+        } else {
+            a.ln_gamma(w, Nearest).checked_exp(w, Nearest)
+        }
+    };
+    if x.is_zero() {
+        return if upper {
+            Ok(total()?.round(p, Nearest))
+        } else {
+            Ok(Float::zero(p))
+        };
+    }
+    let one = num(1, w);
+    let direct_upper = x >= &a + &one;
+    let mut power = &a * x.checked_ln(w, Nearest)? - &x;
+    if regular {
+        power = power - a.ln_gamma(w, Nearest);
+    }
+    // DLMF 8.7.1 and 8.9.2. The series terms decrease on this side
+    // of the switch, and the continued fraction gives the opposite tail.
+    let factor = if direct_upper {
+        let b0 = &x + &one - &a;
+        fraction(b0.clone(), |i| {
+            let n = num(i, w);
+            (&n * (&a - &n), &b0 + num(2 * i, w))
+        })?
+    } else {
+        let mut term = &one / &a;
+        let mut sum = term.clone();
+        let mut done = false;
+        for i in 1..=64 * w + 256 {
+            term = (&term * &x) / (&a + num(i, w));
+            let next = &sum + &term;
+            if next == sum {
+                done = true;
+                break;
+            }
+            sum = next;
+        }
+        if !done {
+            return Err(Error::NoConvergence);
+        }
+        sum
+    };
+    let direct = power
+        .checked_exp(w, Nearest)?
+        .checked_mul(&factor, w, Nearest)?;
+    let result = if upper == direct_upper {
+        direct
+    } else {
+        total()? - direct
+    };
+    Ok(result.round(p, Nearest))
+}
+
+fn beta(a: &Float, b: &Float, x: &Float, p: u64, upper: bool, regular: bool) -> Result<Float> {
+    let w = work(p, &[a, b], x)?;
+    let one = num(1, w);
+    if (x.is_sign_negative() && !x.is_zero()) || x > &one {
+        return Err(Error::Domain);
+    }
+    let (mut a, mut b, mut x) = (
+        a.round(w, Nearest),
+        b.round(w, Nearest),
+        x.round(w, Nearest),
+    );
+    let total = |a: &Float, b: &Float| {
+        if regular {
+            num(1, w)
+        } else {
+            Float::beta(a, b, w, Nearest)
+        }
+    };
+    if x.is_zero() || x == one {
+        return if upper == x.is_zero() {
+            Ok(total(&a, &b).round(p, Nearest))
+        } else {
+            Ok(Float::zero(p))
+        };
+    }
+    let direct_upper = &x * (&a + &b + num(2, w)) > &a + &one;
+    if direct_upper {
+        core::mem::swap(&mut a, &mut b);
+        x = &one - x;
+    }
+    let mut power = &a * x.checked_ln(w, Nearest)? + &b * x.neg().checked_log1p(w, Nearest)?;
+    if regular {
+        power = power + (&a + &b).ln_gamma(w, Nearest)
+            - a.ln_gamma(w, Nearest)
+            - b.ln_gamma(w, Nearest);
+    }
+    // DLMF 8.17.22. The symmetry switch keeps x away from the slow endpoint.
+    let cf = fraction(one.clone(), |i| {
+        let m = num(i / 2, w);
+        let t = &a + num(i, w);
+        let n = if i.is_multiple_of(2) {
+            &m * (&b - &m)
+        } else {
+            -(&a + &m) * (&a + &b + &m)
+        };
+        (n * &x / (&t * (&t - &one)), one.clone())
+    })?;
+    let direct = power
+        .checked_exp(w, Nearest)?
+        .checked_mul(&cf, w, Nearest)?
+        .checked_div(&a, w, Nearest)?;
+    let result = if upper == direct_upper {
+        direct
+    } else {
+        total(&a, &b) - direct
+    };
+    Ok(result.round(p, Nearest))
+}
+
+fn inverse(x: &Float, p: u64, complement: bool) -> Result<Float> {
+    let w = work(p, &[], x)?;
+    let one = num(1, w);
+    let half = Float::from_f64(0.5, w, Nearest);
+    let x = x.round(w, Nearest);
+    let (negative, tail, target) = if complement {
+        if (x.is_sign_negative() && !x.is_zero()) || x > num(2, w) {
+            return Err(Error::Domain);
+        }
+        let neg = x > one;
+        let t = if neg { num(2, w) - x } else { x };
+        if t <= half {
+            (neg, true, t)
+        } else {
+            (neg, false, &one - t)
+        }
+    } else {
+        if x.abs() > one {
+            return Err(Error::Domain);
+        }
+        let t = x.abs();
+        if t <= half {
+            (x.is_sign_negative(), false, t)
+        } else {
+            (x.is_sign_negative(), true, &one - t)
+        }
+    };
+    let sign = |y: Float| if negative { -y } else { y };
+    if target.is_zero() {
+        return Ok(sign(if tail {
+            Float::infinity(p)
+        } else {
+            Float::zero(p)
+        }));
+    }
+    let mut lo = Float::zero(w);
+    let mut hi = if tail { one } else { &target + &target };
+    while tail && hi.checked_erfc(w, Nearest)? > target {
+        lo = hi;
+        hi = &lo + &lo;
+    }
+    for _ in 0..w + 2 {
+        let mid = (&lo + &hi) * &half;
+        if mid == lo || mid == hi {
+            break;
+        }
+        let left = if tail {
+            mid.checked_erfc(w, Nearest)? > target
+        } else {
+            mid.checked_erf(w, Nearest)? < target
+        };
+        if left {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    Ok(sign(((&lo + &hi) * half).round(p, Nearest)))
+}
+
+impl Float {
+    /// Lower regularized incomplete gamma P(self,x) for self > 0 and x ≥ 0.
+    pub fn gamma_p(&self, x: &Float, p: u64) -> Result<Float> {
+        gamma(self, x, p, false, true)
+    }
+    /// Upper regularized incomplete gamma Q(self,x) for self > 0 and x ≥ 0.
+    pub fn gamma_q(&self, x: &Float, p: u64) -> Result<Float> {
+        gamma(self, x, p, true, true)
+    }
+    /// Lower incomplete gamma γ(self,x) for self > 0 and x ≥ 0.
+    pub fn lower_incomplete_gamma(&self, x: &Float, p: u64) -> Result<Float> {
+        gamma(self, x, p, false, false)
+    }
+    /// Upper incomplete gamma Γ(self,x) for self > 0 and x ≥ 0.
+    pub fn upper_incomplete_gamma(&self, x: &Float, p: u64) -> Result<Float> {
+        gamma(self, x, p, true, false)
+    }
+    /// Incomplete beta Bₓ(self,b) for positive shapes and 0 ≤ x ≤ 1.
+    pub fn incomplete_beta(&self, b: &Float, x: &Float, p: u64) -> Result<Float> {
+        beta(self, b, x, p, false, false)
+    }
+    /// Regularized incomplete beta Iₓ(self,b) for positive shapes and 0 ≤ x ≤ 1.
+    pub fn regularized_beta(&self, b: &Float, x: &Float, p: u64) -> Result<Float> {
+        beta(self, b, x, p, false, true)
+    }
+    /// Complement 1 − Iₓ(self,b), evaluating small right tails directly.
+    pub fn regularized_beta_complement(&self, b: &Float, x: &Float, p: u64) -> Result<Float> {
+        beta(self, b, x, p, true, true)
+    }
+    /// Inverse error function for −1 ≤ self ≤ 1, including infinite endpoints.
+    pub fn erf_inv(&self, p: u64) -> Result<Float> {
+        inverse(self, p, false)
+    }
+    /// Inverse complementary error function on [0,2], including infinite endpoints.
+    pub fn erfc_inv(&self, p: u64) -> Result<Float> {
+        inverse(self, p, true)
+    }
+}

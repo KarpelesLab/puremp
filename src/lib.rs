@@ -370,6 +370,8 @@ mod float_consts;
 mod float_mp;
 #[cfg(feature = "float")]
 mod float_mp_consts;
+#[cfg(feature = "float")]
+pub mod special;
 
 #[cfg(feature = "float")]
 pub mod fixed_float;

@@ -64,3 +64,6 @@ compares reusable buffers, cached modular powers, parallel NTT multiplication
 and Pollard rho factorization. Omit `--features parallel` to skip threaded
 comparisons. Apply local crossover choices through `Thresholds` for individual
 calls. The example leaves the library defaults unchanged.
+
+Use the [calibration guide](calibration.md) to generate a reusable profile
+and inspect the paired measurements from native ARM64 and x86-64 runners.

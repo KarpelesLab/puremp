@@ -8,6 +8,46 @@ use core::cmp::Ordering;
 
 type Rounded = Result<(Float, Ordering)>;
 
+/// Both significands and the rounded quotient fit in one limb. Left-align
+/// the operands so their ratio is in (1/2, 2). The scaled dividend then
+/// needs at most 128 bits even when the requested precision is 64.
+#[inline]
+pub(super) fn div_word(
+    neg: bool,
+    a: u64,
+    b: u64,
+    exp: i128,
+    p: u64,
+    mode: RoundingMode,
+) -> Rounded {
+    let (az, bz) = (a.leading_zeros(), b.leading_zeros());
+    let (a, b) = (a << az, b << bz);
+    let shift = p - u64::from(a >= b);
+    let numerator = u128::from(a) << shift;
+    let q = numerator / u128::from(b);
+    let r = (numerator - q * u128::from(b)) as u64;
+    // Compare r to b/2 without overflowing 2*r. Only equality is a tie.
+    let guard = r >= b - r;
+    let sticky = r != 0 && r != b - r;
+    let up = crate::binary::increment(mode, neg, q & 1 != 0, guard, sticky);
+    let rounded = q + u128::from(up);
+    let carry = rounded >> p;
+    let scale = exp + i128::from(bz) - i128::from(az) - i128::from(shift) + carry as i128;
+    let repr = Repr::Normal {
+        neg,
+        sig: Nat::from_u64((rounded >> carry) as u64),
+        exp: i64::try_from(scale).map_err(|_| Error::Overflow)?,
+    };
+    let direction = if r == 0 {
+        Ordering::Equal
+    } else if up != neg {
+        Ordering::Greater
+    } else {
+        Ordering::Less
+    };
+    Ok((Float { repr, precision: p }, direction))
+}
+
 pub(super) fn sqrt_scaled(sig: &Nat, exp: i128, p: u64, mode: RoundingMode) -> Rounded {
     if p <= 63 {
         return sqrt_word(sig, exp, p, mode);

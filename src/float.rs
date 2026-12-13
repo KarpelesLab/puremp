@@ -805,6 +805,18 @@ impl Float {
                     exp: eb,
                 },
             ) => {
+                if precision <= 64
+                    && let ([a], [b]) = (sa.as_limbs(), sb.as_limbs())
+                {
+                    return arithmetic::div_word(
+                        na ^ nb,
+                        *a,
+                        *b,
+                        i128::from(*ea) - i128::from(*eb),
+                        precision,
+                        mode,
+                    );
+                }
                 // Trailing zero bits of a significand are an exact power-of-two
                 // factor: fold them into the exponent so integer-valued
                 // divisors (e.g. a series' `n · 2^k` at working precision)

@@ -26,6 +26,8 @@
 use crate::{Error, Float, Int, Result, RoundingMode::Nearest};
 use alloc::vec::Vec;
 
+mod sample;
+
 fn top(x: &Float) -> Option<i128> {
     x.exponent()
         .map(|e| i128::from(e) + i128::from(x.precision()) - 1)
@@ -383,8 +385,7 @@ impl Exponential {
         }
         (-t).checked_exp(precision, Nearest)
     }
-    /// Cumulative probability `P(X ≤ x)`. A Taylor recurrence avoids
-    /// cancellation for small positive `λ x`.
+    /// Cumulative probability computed with `expm1` to preserve small values.
     pub fn cdf(&self, x: &Float, precision: u64) -> Result<Float> {
         let (t, w) = self.scaled(x, precision)?;
         if t.is_zero() || t.is_sign_negative() {
@@ -393,21 +394,7 @@ impl Exponential {
         if t > num(w as usize, w) {
             return Ok(num(1, precision));
         }
-        if t > half(w) {
-            return Ok((num(1, w) - (-t).checked_exp(w, Nearest)?).round(precision, Nearest));
-        }
-        let mut term = t.clone();
-        let mut sum = t.clone();
-        let neg = -t;
-        for k in 2..=w + 2 {
-            term = (&term * &neg) / num(k as usize, w);
-            let next = &sum + &term;
-            if sum == next {
-                return Ok(sum.round(precision, Nearest));
-            }
-            sum = next;
-        }
-        Err(Error::NoConvergence)
+        Ok(-(-t).checked_expm1(precision, Nearest)?)
     }
     /// Inverse cumulative probability `−ln(1−q)/λ`, with `q=1` mapping
     /// to positive infinity. Preserves the small difference from one.
@@ -420,13 +407,7 @@ impl Exponential {
         if q == num(1, w) {
             return Ok(Float::infinity(precision));
         }
-        let loss = (-top(&q).unwrap()) as u64;
-        let t = if loss > w + 2 {
-            q
-        } else {
-            let complement = num(1, w).sub(&q, w + loss, Nearest);
-            -complement.checked_ln(w, Nearest)?
-        };
+        let t = -(-q).checked_log1p(w, Nearest)?;
         t.checked_div(&self.rate, precision, Nearest)
     }
 }

@@ -329,10 +329,10 @@ pub mod stats;
 #[cfg(feature = "stats")]
 pub use stats::{
     Beta, Binomial, Cauchy, ChiSquared, ConfidenceInterval, Exponential, FisherF, Gamma, LogNormal,
-    Logistic, NegativeBinomial, Normal, Poisson, StudentT, Uniform, Weibull,
-    binomial_proportion_interval, correlation, covariance, exponential_rate_interval, mean, median,
-    normal_mean_interval, poisson_rate_interval, quantile, sample_covariance, sample_std_dev,
-    sample_variance, std_dev, variance,
+    Logistic, NegativeBinomial, Normal, Poisson, StreamingCovariance, StreamingStats, StudentT,
+    Uniform, Weibull, binomial_proportion_interval, correlation, covariance,
+    exponential_rate_interval, mean, median, normal_mean_interval, poisson_rate_interval, quantile,
+    sample_covariance, sample_std_dev, sample_variance, std_dev, variance,
 };
 
 #[cfg(feature = "integral")]

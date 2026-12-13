@@ -53,10 +53,12 @@ pub use distributions::{
 };
 pub mod fit;
 mod sample;
+mod stream;
 pub use fit::{
     ConfidenceInterval, binomial_proportion_interval, exponential_rate_interval,
     normal_mean_interval, poisson_rate_interval,
 };
+pub use stream::{StreamingCovariance, StreamingStats};
 
 fn top(x: &Float) -> Option<i128> {
     x.exponent()

@@ -59,7 +59,7 @@ law!(
     true
 );
 law!(
-    /// Beta distribution on [0,1] with two positive shape parameters.
+    /// Beta distribution on `[0,1]` with two positive shape parameters.
     Beta,
     alpha,
     beta,

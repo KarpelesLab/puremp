@@ -38,6 +38,8 @@
 use crate::{Error, Float, Int, Result, RoundingMode::Nearest};
 use alloc::vec::Vec;
 
+mod discrete;
+pub use discrete::{Binomial, NegativeBinomial, Poisson};
 mod distributions;
 pub use distributions::{
     Beta, Cauchy, ChiSquared, FisherF, Gamma, LogNormal, Logistic, StudentT, Weibull,

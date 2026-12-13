@@ -285,3 +285,5 @@ macro_rules! distribution {
 distribution!(StudentT, true);
 distribution!(ChiSquared, false);
 distribution!(FisherF, false);
+
+mod checked;

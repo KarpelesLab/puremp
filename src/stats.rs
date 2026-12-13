@@ -3,8 +3,17 @@
 //! Each computation takes an output precision in binary bits. Inputs and
 //! parameters retain their own precision internally, with additional guard
 //! bits and nearest-even arithmetic. Means use compensated summation and
-//! moments use centered data. Results are approximations. Severe cancellation,
+//! moments use centered data. Ordinary methods give estimates. Severe cancellation,
 //! ill-conditioned data and extreme distribution tails can cost accuracy.
+//!
+//! For correctly rounded distribution results, use `checked_pdf`, `checked_cdf`,
+//! `checked_sf`, `checked_quantile` or `checked_isf` with an explicit rounding
+//! mode. These methods enclose each result using directed operations and
+//! certified special functions. They return [`Error::ResourceLimit`] if
+//! rounding cannot be determined with up to 4096 additional bits or the
+//! working precision exceeds 2²⁴ bits. Limits of [`crate::special`] apply
+//! to intermediate arguments. Direct `sf` and `isf` calls preserve small
+//! upper tails without first forming a probability close to one.
 //!
 //! Empty data, unequal sample lengths, nonfinite observations or arguments,
 //! zero precision and invalid distribution parameters return [`Error::Domain`].
@@ -20,6 +29,9 @@
 //! assert_eq!(mean(&values, 100)?, variance(&values, 100)?); // both 5
 //! let standard = Normal::standard(100)?;
 //! assert_eq!(standard.cdf(&Float::zero(100), 100)?.to_f64(), 0.5);
+//! let tail = Float::from_int_exp(&Int::ONE, -200, 100, Nearest);
+//! let cutoff = standard.checked_isf(&tail, 128, Nearest)?;
+//! assert_eq!(standard.checked_sf(&cutoff, 100, Nearest)?, tail);
 //! # Ok::<(), puremp::Error>(())
 //! ```
 

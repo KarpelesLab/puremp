@@ -41,6 +41,13 @@ impl FloatScratch {
         *self = Self::new();
     }
 
+    // Keep the old destination's significand for the next operation.
+    fn store(&mut self, out: &mut Float, value: Float) {
+        if let Repr::Normal { sig, .. } = mem::replace(out, value).repr {
+            self.value = sig;
+        }
+    }
+
     fn finish(
         &mut self,
         out: &mut Float,
@@ -56,9 +63,7 @@ impl FloatScratch {
             p,
             mode,
         )?;
-        if let Repr::Normal { sig, .. } = mem::replace(out, value).repr {
-            self.value = sig;
-        }
+        self.store(out, value);
         Ok(flag)
     }
 
@@ -107,28 +112,30 @@ impl FloatScratch {
             },
         ) = (&a.repr, &b.repr)
         {
-            let (sa, na, ea, sb, nb, eb) = if ea >= eb {
-                (sa, *na, *ea, sb, *nb ^ sub, *eb)
-            } else {
-                (sb, *nb ^ sub, *eb, sa, *na, *ea)
-            };
-            let gap = ea.abs_diff(eb);
-            if gap <= p.max(sb.bit_len()).saturating_add(2) {
-                self.value.assign_shifted(sa, i128::from(gap))?;
-                let mut neg = na;
-                if na == nb {
-                    self.value.add_assign_limbs(sb.as_limbs());
-                } else if &self.value < sb {
-                    self.value.rsub_assign_limbs(sb.as_limbs());
-                    neg = nb;
-                } else {
-                    self.value.sub_assign_limbs(sb.as_limbs());
-                    if self.value.is_zero() {
-                        neg = mode == RoundingMode::TowardNegative;
-                    }
-                }
-                return self.finish(out, neg, i128::from(eb), mode);
+            if ea == eb && *na == (*nb ^ sub) && p == a.precision && p == b.precision {
+                // Equal-width aligned sums need only one guard bit.
+                // Keep the top carry in place and the low bit separately.
+                self.value.assign_div_word(sa, 1); // Copy into retained storage.
+                let guard = self.value.average_assign(sb);
+                let (value, flag) = Float::finish_limbs(
+                    *na,
+                    mem::take(&mut self.value),
+                    i128::from(*ea) + 1,
+                    p,
+                    mode,
+                    (guard, false),
+                )?;
+                self.store(out, value);
+                return Ok(flag);
             }
+            let (neg, exp) = super::arithmetic::sum_into(
+                &mut self.value,
+                (*na, sa, i128::from(*ea)),
+                (*nb ^ sub, sb, i128::from(*eb)),
+                i128::from(p),
+                mode,
+            )?;
+            return self.finish(out, neg, exp, mode);
         }
         let (answer, flag) = a.try_sum_ternary(b, sub, p, mode)?;
         *out = answer;
@@ -165,6 +172,66 @@ impl FloatScratch {
             *out = a.mul(b, out.precision, mode);
             Ok(Ordering::Equal)
         }
+    }
+
+    /// Writes a × b + c with a single rounding at the output precision.
+    /// The product can have an exponent outside the representable range.
+    /// Returns the same errors as [`Float::checked_fma`].
+    ///
+    /// ```
+    /// use puremp::{Float, FloatScratch, RoundingMode::Nearest};
+    /// let a = Float::from_f64(1.25, 3, Nearest);
+    /// let c = Float::from_f64(-1.5, 3, Nearest);
+    /// let mut out = Float::zero(3);
+    /// FloatScratch::new().fma_into(&mut out, &a, &a, &c, Nearest)?;
+    /// assert_eq!(out.to_f64(), 0.0625);
+    /// # Ok::<(), puremp::Error>(())
+    /// ```
+    pub fn fma_into(
+        &mut self,
+        out: &mut Float,
+        a: &Float,
+        b: &Float,
+        c: &Float,
+        mode: RoundingMode,
+    ) -> Result<Ordering> {
+        if !a.is_finite() || !b.is_finite() || !c.is_finite() {
+            return Err(Error::Domain);
+        }
+        if c.is_zero() && !a.is_zero() && !b.is_zero() {
+            return self.mul_into(out, a, b, mode);
+        }
+        let (
+            Repr::Normal {
+                neg: na,
+                sig: sa,
+                exp: ea,
+            },
+            Repr::Normal {
+                neg: nb,
+                sig: sb,
+                exp: eb,
+            },
+            Repr::Normal {
+                neg: nc,
+                sig: sc,
+                exp: ec,
+            },
+        ) = (&a.repr, &b.repr, &c.repr)
+        else {
+            let (value, flag) = a.try_fma(b, c, out.precision, mode)?;
+            *out = value;
+            return Ok(flag);
+        };
+        self.arithmetic.mul_into(&mut self.aligned, sa, sb);
+        let (neg, exp) = super::arithmetic::sum_into(
+            &mut self.value,
+            (na ^ nb, &self.aligned, i128::from(*ea) + i128::from(*eb)),
+            (*nc, sc, i128::from(*ec)),
+            i128::from(out.precision),
+            mode,
+        )?;
+        self.finish(out, neg, exp, mode)
     }
 
     /// Writes a / b, with the errors of [`Float::checked_div`].
@@ -242,9 +309,7 @@ impl FloatScratch {
             super::arithmetic::sqrt_aligned::<true>(sig, exp, out.precision, mode, &mut self.value)
         {
             let (value, flag) = answer?;
-            if let Repr::Normal { sig, .. } = mem::replace(out, value).repr {
-                self.value = sig;
-            }
+            self.store(out, value);
             return Ok(flag);
         }
         let shift = 2 * (i128::from(out.precision) + 2) - i128::from(a.precision);

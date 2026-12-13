@@ -49,7 +49,11 @@ fn shared_workspace_matches_scalar_rounding() {
                     assert_eq!(z, out);
                     let mut z = a.clone();
                     let flag = z.fma_assign_round(b, &u, m).unwrap();
-                    assert_eq!((z, flag), a.fma_ternary(b, &u, p, m));
+                    let (expected, direction) = a.fma_ternary(b, &u, p, m);
+                    assert_eq!((&z, flag), (&expected, direction));
+                    assert_eq!(ws.fma_into(&mut out, a, b, &u, m), Ok(direction));
+                    assert_eq!(out, expected);
+                    assert_eq!(out.is_sign_negative(), expected.is_sign_negative());
                 }
             }
         }
@@ -68,6 +72,14 @@ fn failed_writes_preserve_output() {
     );
     assert_eq!(
         ws.sqrt_into(&mut out, &x.neg(), Nearest),
+        Err(Error::Domain)
+    );
+    assert_eq!(
+        ws.fma_into(&mut out, &x, &x, &x, Nearest),
+        Err(Error::Overflow)
+    );
+    assert_eq!(
+        ws.fma_into(&mut out, &x, &Float::nan(1), &x, Nearest),
         Err(Error::Domain)
     );
     assert_eq!(out.to_f64(), 1.);
@@ -132,5 +144,51 @@ fn roots_reuse_storage_across_limb_boundaries() {
                 }
             }
         }
+    }
+}
+
+#[test]
+fn fused_workspace_aligns_wide_exponents_and_preserves_zero_signs() {
+    use core::cmp::Ordering::{Equal, Less};
+    let two = |e| Float::from_int_exp(&Int::ONE, e, 1, Nearest);
+    let huge = two(i64::MAX);
+    let tiny = two(i64::MIN);
+    let mut ws = FloatScratch::new();
+    let mut out = Float::zero(1);
+    // Unrepresentable intermediate exponents, representable final values.
+    assert_eq!(
+        ws.fma_into(&mut out, &huge, &two(1), &huge.neg(), Nearest),
+        Ok(Equal)
+    );
+    assert_eq!(out, huge);
+    assert_eq!(
+        ws.fma_into(&mut out, &tiny, &tiny, &huge, TowardZero),
+        Ok(Less)
+    );
+    assert_eq!(out, huge);
+    for m in [
+        Nearest,
+        TowardPositive,
+        TowardNegative,
+        TowardZero,
+        AwayFromZero,
+    ] {
+        assert_eq!(
+            ws.fma_into(&mut out, &two(3), &two(-3), &two(0).neg(), m),
+            Ok(Equal)
+        );
+        assert!(out.is_zero());
+        assert_eq!(out.is_sign_negative(), m == TowardNegative);
+        assert_eq!(
+            ws.fma_into(
+                &mut out,
+                &Float::neg_zero(7),
+                &two(0),
+                &Float::neg_zero(2),
+                m
+            ),
+            Ok(Equal)
+        );
+        assert!(out.is_zero() && out.is_sign_negative());
     }
 }

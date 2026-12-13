@@ -1,8 +1,10 @@
 //! Arithmetic kernels with wide intermediate exponents. Both operations
 //! round only once and never allocate in proportion to an exponent gap.
 
-use super::{Float, Repr, RoundingMode, shifted_magnitude, sign_of, sqrt_word};
-use crate::{Error, Int, Nat, Result};
+use super::{Float, Repr, RoundingMode, shifted_magnitude, sqrt_word};
+#[cfg(feature = "complex")]
+use crate::Int;
+use crate::{Error, Nat, Result};
 use alloc::borrow::Cow;
 use core::cmp::Ordering;
 
@@ -207,17 +209,42 @@ pub(super) fn sqrt_scaled(sig: &Nat, exp: i128, p: u64, mode: RoundingMode) -> R
 // immediately below a power of two. For sqrt, square the breakpoints:
 // if the sum has leading exponent E then their least possible binary
 // place is 2·(floor(E/2)−p) ≥ E−2p−1. Passing twice p suffices.
-fn sum(a: (bool, &Nat, i128), b: (bool, &Nat, i128), bits: i128) -> Result<(Int, i128)> {
+pub(super) fn sum_into(
+    value: &mut Nat,
+    a: (bool, &Nat, i128),
+    b: (bool, &Nat, i128),
+    bits: i128,
+    mode: RoundingMode,
+) -> Result<(bool, i128)> {
     let ((na, a, ea), (nb, b, eb)) = if a.2 >= b.2 { (a, b) } else { (b, a) };
     let top = ea + i128::from(a.bit_len()) - 1;
     let grid = ea.min(top - bits - 1);
-    let (low, small) = if eb + i128::from(b.bit_len()) <= grid {
-        (grid - 1, if nb { Int::MINUS_ONE } else { Int::ONE })
+    if eb + i128::from(b.bit_len()) <= grid {
+        let low = grid - 1;
+        value.assign_shifted(a, ea - low)?;
+        if na == nb {
+            value.add_assign_u64(1);
+        } else {
+            value.sub_assign_u64_unchecked(1);
+        }
+        return Ok((na, low));
+    }
+    value.assign_shifted(a, ea - eb)?;
+    let neg = if na == nb {
+        value.add_assign_limbs(b.as_limbs());
+        na
+    } else if &*value < b {
+        value.rsub_assign_limbs(b.as_limbs());
+        nb
     } else {
-        (eb, Int::from_sign_magnitude(sign_of(nb), b.clone()))
+        value.sub_assign_limbs(b.as_limbs());
+        if value.is_zero() {
+            mode == RoundingMode::TowardNegative
+        } else {
+            na
+        }
     };
-    let large = Int::from_sign_magnitude(sign_of(na), shifted_magnitude(a, ea - low)?);
-    Ok((large.add(&small), low))
+    Ok((neg, eb))
 }
 
 impl Float {
@@ -334,17 +361,17 @@ impl Float {
             };
         };
         let product = sa.mul(sb);
-        let (s, exp) = sum(
+        // At comparable scales the aligned sum needs at most one
+        // carry limb beyond the product.
+        let mut value = Nat::from_limbs_with_capacity(&[], product.as_limbs().len() + 1);
+        let (neg, exp) = sum_into(
+            &mut value,
             (*na ^ *nb, &product, i128::from(*ea) + i128::from(*eb)),
             (*nc, sc, i128::from(*ec)),
             i128::from(p),
+            mode,
         )?;
-        let neg = if s.is_zero() {
-            mode == RoundingMode::TowardNegative
-        } else {
-            s.is_negative()
-        };
-        Self::round_sig(neg, Cow::Owned(s.into_magnitude()), exp, p, mode)
+        Self::round_sig(neg, Cow::Owned(value), exp, p, mode)
     }
 
     /// Correctly rounded `sqrt(self² + other²)`. Infinity takes precedence
@@ -395,12 +422,21 @@ impl Float {
                     sig: b, exp: eb, ..
                 },
             ) => {
-                let (s, exp) = sum(
+                if ea == eb {
+                    // Same scale, so one square can hold the exact sum.
+                    let mut value = a.square();
+                    value.add_assign_limbs(b.square().as_limbs());
+                    return sqrt_scaled(&value, 2 * i128::from(*ea), p, mode);
+                }
+                let mut value = Nat::zero();
+                let (_, exp) = sum_into(
+                    &mut value,
                     (false, &a.square(), 2 * i128::from(*ea)),
                     (false, &b.square(), 2 * i128::from(*eb)),
                     2 * i128::from(p),
+                    mode,
                 )?;
-                sqrt_scaled(&s.into_magnitude(), exp, p, mode)
+                sqrt_scaled(&value, exp, p, mode)
             }
         }
     }

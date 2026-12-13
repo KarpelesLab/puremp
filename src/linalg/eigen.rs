@@ -9,10 +9,10 @@ use super::{
     tolerance,
 };
 
-/// Numerical right eigenpairs of a real square matrix.
+/// Numerical right eigenpairs of a real or complex square matrix.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Eigen {
-    /// Eigenvalues in the order returned by `eigenvalues`.
+    /// Eigenvalues in the order returned by `eigenvalues` or `complex_eigenvalues`.
     pub values: Vec<C>,
     /// Column `j` is a unit right eigenvector for `values[j]`.
     pub vectors: Matrix<C>,

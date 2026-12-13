@@ -731,3 +731,8 @@ pub use calculus::{
 mod complex_svd;
 #[cfg(feature = "complex")]
 pub use complex_svd::{ComplexSvd, complex_svd};
+
+#[cfg(feature = "complex")]
+mod complex_schur;
+#[cfg(feature = "complex")]
+pub use complex_schur::{ComplexSchur, complex_eigen, complex_eigenvalues, complex_schur};

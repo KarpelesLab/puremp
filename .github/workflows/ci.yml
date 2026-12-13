@@ -210,6 +210,9 @@ jobs:
           cc -Wall -Wextra -Werror tests/ffi_matrix_functions.c -I include target/release/libpuremp.a \
              -lpthread -ldl -lm -o ffi_matrix_functions
           ./ffi_matrix_functions
+          cc -Wall -Wextra -Werror tests/ffi_solvers.c -I include target/release/libpuremp.a \
+             -lpthread -ldl -lm -o ffi_solvers
+          ./ffi_solvers
 
       - uses: actions/setup-python@v6
         with:

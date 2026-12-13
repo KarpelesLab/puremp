@@ -133,6 +133,26 @@ uint64_t puremp_float_precision(const PurempFloat *a);
 /* -1, 0, 1 or -2 for unordered (NaN) or NULL. */
 int puremp_float_cmp(const PurempFloat *a, const PurempFloat *b);
 
+/* Scalar numerical solvers. Callback arguments are borrowed only during
+ * the call. Return a NEW float handle (ownership passes to the solver)
+ * or NULL to abort. The state is NULL for quadrature. Never unwind or
+ * longjmp across the ABI. The solver retains no inputs after returning. */
+PurempFloat *puremp_float_clone(const PurempFloat *x);
+typedef struct PurempEstimate PurempEstimate;
+typedef PurempFloat *(*PurempCallback)(const PurempFloat *t, const PurempFloat *state, void *context);
+enum { PUREMP_INTEGRATE = 0, PUREMP_DOPRI5 = 1, PUREMP_SDIRK2 = 2, PUREMP_BDF2 = 3 };
+/* For ODEs provide an initial value. For implicit methods (2 and 3)
+ * supply the derivative of f with respect to state as jacobian.
+ * Returns a new estimate or NULL on any error. */
+PurempEstimate *puremp_solve_scalar(int method, PurempCallback f, PurempCallback jacobian,
+    void *context, const PurempFloat *a, const PurempFloat *b, const PurempFloat *initial,
+    uint64_t precision, const PurempFloat *tolerance, size_t max_evaluations);
+/* Each float accessor returns a new owned handle. The error is estimated. */
+PurempFloat *puremp_estimate_value(const PurempEstimate *e);
+PurempFloat *puremp_estimate_error(const PurempEstimate *e);
+size_t puremp_estimate_evaluations(const PurempEstimate *e);
+void puremp_estimate_free(PurempEstimate *e);
+
 /* Pi rounded to `precision` bits. */
 PurempFloat *puremp_float_pi(uint64_t precision, int rounding);
 

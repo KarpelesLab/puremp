@@ -338,3 +338,6 @@ pub use numerical::*;
 
 mod distributions;
 pub use distributions::*;
+
+mod solvers;
+pub use solvers::*;

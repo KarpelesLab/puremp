@@ -60,9 +60,9 @@ then the output precision and rounding mode.
 | Confluent limit ₀F₁ | `x.checked_hypergeometric_0f1(&b, p, mode)` |
 | Kummer ₁F₁ | `x.checked_hypergeometric_1f1(&a, &b, p, mode)` |
 | Gauss ₂F₁ | `x.checked_hypergeometric_2f1(&a, &b, &c, p, mode)` |
+| Generalized pFq | `x.checked_hypergeometric_pfq(&upper, &lower, p, mode)` |
 
-The last parameter before the precision is the lower parameter. A
-nonpositive integer there gives `Error::Domain`. A nonpositive integer
+A nonpositive integer in any lower parameter gives `Error::Domain`. A nonpositive integer
 upper parameter terminates the series, so the method can evaluate an
 exact polynomial even outside the usual convergence radius. For example,
 ₂F₁(−2, 1, 1, x) = (1 − x)².
@@ -78,9 +78,21 @@ fn main() -> puremp::Result<()> {
 }
 ```
 
-A nonterminating ₂F₁ requires |x| < 1. Near the endpoints the series may
-exhaust its budget of min(128w + 1024, 2²⁰) terms at w working bits and
-return `Error::NoConvergence`.
+For nonterminating ₂F₁, x may be any finite value below 1. At x = 1,
+Gauss's gamma quotient applies when c − a − b > 0. Beyond the central
+region, successive Taylor expansions of the hypergeometric differential
+equation continue both the value and derivative. Bounding pairs of terms
+by a geometric series encloses both tails. This works even when the
+parameters differ by integers. Each attempt has a budget of 2048 steps
+and 2²⁰ Taylor terms.
+
+For pFq, pass two slices of up to 64 `Float` values each. After matching
+upper and lower parameters cancel, nonterminating series with p ≤ q
+converge for all finite x. With p = q + 1 the series needs |x| < 1,
+except for ₁F₀ and ₂F₁ which also allow the negative real axis and
+convergent values at one. The direct series uses up to min(128w + 1024,
+2²⁰) terms at w working bits. Exceeding the term budget gives
+`Error::NoConvergence`.
 
 ## Orthogonal polynomials
 

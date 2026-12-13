@@ -8,6 +8,8 @@ use crate::Rational;
 use RoundingMode::{TowardNegative as Down, TowardPositive as Up};
 use alloc::vec::Vec;
 
+mod continuation;
+
 fn degree(v: &Float) -> Option<u64> {
     if v.is_zero() {
         return Some(0);
@@ -22,14 +24,7 @@ fn degree(v: &Float) -> Option<u64> {
     Some(k.abs().to_u64().unwrap_or(u64::MAX))
 }
 
-fn finite(
-    x: &Float,
-    upper: &[&Float],
-    lower: &[&Float],
-    n: u64,
-    p: u64,
-    mode: RoundingMode,
-) -> Result<Float> {
+fn finite(x: &Float, upper: &[&Float], lower: &[&Float], n: u64) -> Result<Rational> {
     if n > 4096 {
         return Err(Error::ResourceLimit);
     }
@@ -57,7 +52,7 @@ fn finite(
         }
         sum = Rational::ONE.add(&t.div(&den));
     }
-    Ok(Float::from_rational(&sum, p, mode))
+    Ok(sum)
 }
 
 // Bound the absolute ratio of consecutive terms for every index j ≥ n.
@@ -132,7 +127,7 @@ fn hyper(
         return Ok(num(1, p));
     }
     if let Some(n) = upper.iter().filter_map(|v| degree(v)).min() {
-        return finite(x, upper, lower, n, p, mode);
+        return Ok(Float::from_rational(&finite(x, upper, lower, n)?, p, mode));
     }
     // Cancel common parameters only after checking denominator poles.
     let mut a = upper.to_vec();
@@ -148,6 +143,9 @@ fn hyper(
         if a.is_empty() {
             return x.checked_exp(p, mode);
         }
+        if a.len() == 1 && x == &num(1, 1) && a[0].is_sign_negative() {
+            return Ok(Float::zero(p));
+        }
         if a.len() == 1 && x < &num(1, 1) {
             return certify(base, p, mode, |w| {
                 let arg = B::integer(1, w).sub(&B::point(&x.round(w, Nearest)));
@@ -162,6 +160,9 @@ fn hyper(
                 }))
             });
         }
+    }
+    if a.len() == 2 && b.len() == 1 {
+        return continuation::gauss(x, [a[0], a[1], b[0]], base, p, mode);
     }
     if a.len() > b.len() + 1 || (a.len() == b.len() + 1 && x.abs() >= num(1, 1)) {
         return Err(Error::Domain);
@@ -184,7 +185,8 @@ impl Float {
     /// After equal upper and lower parameters cancel, nonterminating
     /// series with at most as many upper as lower parameters accept any
     /// real argument. With one more upper parameter the series requires
-    /// |x| < 1, except for ₁F₀ which also accepts x ≤ −1. Other series
+    /// |x| < 1, except for ₁F₀ and ₂F₁, which also accept x ≤ −1
+    /// and convergent values at x = 1. Other series
     /// return [`Error::Domain`]. A convergent series can still exhaust
     /// the term budget in [`Self::checked_hypergeometric_0f1`].
     ///
@@ -241,11 +243,12 @@ impl Float {
         hyper(self, &[a], &[b], p, mode)
     }
     /// Correctly rounded Gauss function ₂F₁(a,b; c; x) at x = self.
-    /// Requires |x| < 1 unless an upper parameter is a nonpositive integer.
+    /// Accepts finite x < 1 and also x = 1 when c−a−b > 0.
+    /// An upper parameter that is a nonpositive integer permits any x.
     /// Terminating polynomials permit degree ≤ 4096 and a bound of 2²²
     /// bits on degree times the estimated input size. A nonpositive
-    /// integer c always gives [`Error::Domain`]. Near |x| = 1 the series
-    /// budget may be exhausted, yielding [`Error::NoConvergence`].
+    /// integer c always gives [`Error::Domain`]. Continuation uses up
+    /// to 2048 Taylor steps with a total budget of 2²⁰ terms.
     pub fn checked_hypergeometric_2f1(
         &self,
         a: &Float,

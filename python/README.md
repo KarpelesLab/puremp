@@ -366,8 +366,8 @@ or `m.incomplete_elliptic_pi(n, phi)` with amplitudes in radians. Use
 
 For Dawson’s integral use `x.dawson()`. The real hypergeometric methods
 are `x.hypergeometric_0f1(b)`, `x.hypergeometric_1f1(a, b)` and
-`x.hypergeometric_2f1(a, b, c)`. The last requires |x| < 1 except for
-terminating series. Lower parameters cannot be nonpositive integers.
+`x.hypergeometric_2f1(a, b, c)`. The last accepts x < 1, and x = 1 when c − a − b > 0.
+Terminating series also accept larger x. Lower parameters cannot be nonpositive integers.
 Orthogonal polynomial methods take a nonnegative degree n. They include
 `legendre(n)`, `laguerre(n)`, `hermite(n)` (physicists’ normalization),
 `chebyshev_t(n)` and `chebyshev_u(n)`.

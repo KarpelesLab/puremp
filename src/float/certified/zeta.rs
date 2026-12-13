@@ -1,4 +1,4 @@
-//! Positive real zeta. Evaluate a Chebyshev approximation to 1/(1+t)
+//! Real zeta. Negative arguments use reflection. For positive s, evaluate a Chebyshev approximation to 1/(1+t)
 //! against a positive measure with known moments. Its uniform error
 //! immediately bounds the truncation error of the accelerated eta sum.
 use super::*;
@@ -6,9 +6,67 @@ use crate::float::{CERTIFICATION_GUARD, iflt, is_integral};
 use RoundingMode::Nearest;
 
 impl Float {
+    /// Correctly rounded Riemann zeta for any finite real argument except 1.
+    ///
+    /// This extends [`Float::checked_zeta`] to the negative real axis by
+    /// reflection. Negative even integers give exact zero. Returns
+    /// [`Error::Domain`] at the pole or for nonfinite inputs, [`Error::Overflow`]
+    /// if a factor exceeds the exponent range, and [`Error::ResourceLimit`]
+    /// if 4096 extra bits cannot resolve the reflected argument or rounding.
+    pub fn checked_riemann_zeta(&self, p: u64, mode: RoundingMode) -> Result<Float> {
+        use RoundingMode::{
+            AwayFromZero, TowardNegative as Down, TowardPositive as Up, TowardZero,
+        };
+        if !self.is_finite() || self.is_zero() || !self.is_sign_negative() {
+            return self.checked_zeta(p, mode);
+        }
+        let p = p.max(1);
+        if p > MAX_BITS {
+            return Err(Error::ResourceLimit);
+        }
+        let exp = self.exponent().unwrap();
+        if i128::from(exp) + i128::from(self.significand().unwrap().trailing_zeros()) > 0 {
+            return Ok(Float::zero(p));
+        }
+        if exp == i64::MIN {
+            return Err(Error::ResourceLimit);
+        }
+        let half = self.scale_pow2(-1);
+        // ζ(s) = sin(πs/2) Γ(1−s) ζ(1−s) / (π (2π)^(-s)).
+        // Keep 1−s exact. Then every positive magnitude factor is
+        // monotone in its own bound, even arbitrarily close to a zero.
+        refine(p, (p + EXTRA_BITS).min(MAX_BITS), |w| {
+            let (t, direction) = iflt(1, 1).sub_ternary(self, w, Nearest);
+            if !direction.is_eq() {
+                return Ok(None);
+            }
+            let bound = |dir, opposite, radial| -> Result<_> {
+                let sine = half.checked_sinpi(w, radial)?;
+                let pi = Float::checked_pi(w, opposite)?;
+                let scale = pi.scale_pow2(1).checked_pow(&self.neg(), w, opposite)?;
+                let mag = sine
+                    .abs()
+                    .checked_mul(&t.checked_gamma(w, dir)?, w, dir)?
+                    .checked_mul(&t.checked_zeta(w, dir)?, w, dir)?
+                    .checked_div(&pi, w, dir)?
+                    .checked_div(&scale, w, dir)?;
+                Ok(if sine.is_sign_negative() {
+                    mag.neg()
+                } else {
+                    mag
+                }
+                .round(p, mode))
+            };
+            let a = bound(Down, Up, TowardZero)?;
+            let b = bound(Up, Down, AwayFromZero)?;
+            Ok((a == b).then_some(a))
+        })
+    }
+
     /// Correctly rounded Riemann zeta ζ(s) for s≥0, excluding the pole
     /// at one. Returns −½ at zero, +∞ at one, one at +∞ and NaN for
-    /// negative inputs. See [`Float::checked_zeta_with_limit`] to handle
+    /// negative inputs. For negative arguments use [`Float::checked_riemann_zeta`].
+    /// See [`Float::checked_zeta_with_limit`] to handle
     /// overflow or a failed rounding decision without panicking.
     pub fn zeta(&self, p: u64, mode: RoundingMode) -> Float {
         if self.is_nan() || (self.is_sign_negative() && !self.is_zero()) {

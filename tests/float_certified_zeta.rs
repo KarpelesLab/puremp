@@ -65,3 +65,46 @@ fn zeta_two() {
         }
     }
 }
+
+#[test]
+fn reflected_zeta() {
+    let f = |x| Float::from_f64(x, 96, Nearest);
+    for (x, n, d) in [
+        (-1., -1., 12.),
+        (-3., 1., 120.),
+        (-5., -1., 252.),
+        (-11., 691., 32760.),
+    ] {
+        for m in [
+            Nearest,
+            TowardNegative,
+            TowardPositive,
+            AwayFromZero,
+            TowardZero,
+        ] {
+            assert_eq!(f(x).checked_riemann_zeta(91, m), Ok(f(n).div(&f(d), 91, m)));
+        }
+    }
+    assert_eq!(
+        f(-0.5).checked_riemann_zeta(53, Nearest).unwrap().to_f64(),
+        -0.20788622497735457
+    );
+    assert_eq!(f(-2.).checked_riemann_zeta(96, Nearest), Ok(f(0.)));
+    assert_eq!(
+        power(i64::MAX).neg().checked_riemann_zeta(96, Nearest),
+        Ok(f(0.))
+    );
+    assert!(
+        f(-2.)
+            .next_down()
+            .checked_riemann_zeta(96, Nearest)
+            .unwrap()
+            > f(0.)
+    );
+    assert!(f(-2.).next_up().checked_riemann_zeta(96, Nearest).unwrap() < f(0.));
+    assert_eq!(f(1.).checked_riemann_zeta(96, Nearest), Err(Error::Domain));
+    assert_eq!(
+        f(2.).checked_riemann_zeta(96, Nearest),
+        f(2.).checked_zeta(96, Nearest)
+    );
+}

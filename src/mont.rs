@@ -19,7 +19,7 @@
 //!
 //! Larger operands use contiguous forward dot products: the second factor
 //! (and the modulus) are stored reversed so that `bᵢ₋ⱼ` walks forward with
-//! `j`, and each dot product runs two interleaved carry chains.
+//! `j`, and the operand and reduction products run on independent carry chains.
 
 use alloc::vec;
 use alloc::vec::Vec;
@@ -29,7 +29,7 @@ use crate::limb::{DLimb, LIMB_BITS, Limb, sbb};
 /// Below this many limbs, products use the simple column loops.
 const DOT_MUL_THRESHOLD: usize = 12;
 /// Below this many limbs, squarings use the simple column loops.
-const DOT_SQR_THRESHOLD: usize = 32;
+const DOT_SQR_THRESHOLD: usize = 48;
 
 /// `−m⁻¹ mod 2^64` for odd `m0`, by Newton's iteration (fixed step count).
 #[inline]
@@ -116,24 +116,16 @@ fn prod(a: Limb, b: Limb) -> DLimb {
     a as DLimb * b as DLimb
 }
 
-/// `Σ x[k]·y[k]` over `x.len()` terms, with two interleaved carry chains.
+/// `Σ x[k]·y[k]` over `x.len()` terms.
 #[inline(always)]
 fn dot(x: &[Limb], y: &[Limb]) -> Acc {
     let len = x.len();
     let y = &y[..len];
-    let mut e = Acc::ZERO;
-    let mut o = Acc::ZERO;
-    let (x2, xr) = x.split_at(len & !1);
-    let (y2, yr) = y.split_at(len & !1);
-    for (xp, yp) in x2.as_chunks::<2>().0.iter().zip(y2.as_chunks::<2>().0) {
-        e.add(prod(xp[0], yp[0]));
-        o.add(prod(xp[1], yp[1]));
+    let mut acc = Acc::ZERO;
+    for (&a, &b) in x.iter().zip(y) {
+        acc.add(prod(a, b));
     }
-    if let (Some(&xa), Some(&ya)) = (xr.first(), yr.first()) {
-        e.add(prod(xa, ya));
-    }
-    e.merge(o);
-    e
+    acc
 }
 
 /// `(Σ x[k]·y[k], Σ u[k]·v[k])` over `x.len()` terms in one loop.
@@ -297,19 +289,24 @@ fn sqr_dot(
         // Column i pairs j with i − j, i.e. with rev[n − 1 − i + j].
         let off = n - 1 + lo - i;
         let h = i.div_ceil(2).max(lo);
-        let cross = dot(&a[lo..h], &rev[off..]);
+        // The reduction column is about twice as long as the triangle
+        // of square cross products. Pair their common prefix, then finish
+        // the reduction alone. All bounds depend only on the column and n.
+        let split = h - lo;
+        let end = i.min(n);
+        let (cross, mut red) = dot2(&a[lo..h], &rev[off..], &q[lo..h], &mrev[off..]);
+        red.merge(dot(&q[h..end], &mrev[off + split..]));
         acc.merge(cross.doubled());
         if i % 2 == 0 {
             acc.add(prod(a[i / 2], a[i / 2]));
         }
+        acc.merge(red);
         if i < n {
-            acc.merge(dot(&q[..i], &mrev[off..]));
             let qi = (acc.lo as Limb).wrapping_mul(n0inv);
             q[i] = qi;
             acc.add(prod(qi, m[0]));
             acc.shift();
         } else {
-            acc.merge(dot(&q[lo..], mrev));
             q[i - n] = acc.shift();
         }
     }
@@ -325,7 +322,7 @@ pub(crate) struct Mont<'a> {
     /// `m` reversed (dot-product kernels).
     mrev: Vec<Limb>,
     n0inv: Limb,
-    /// `2n` limbs: quotient digits / result, then a reversed operand.
+    /// Quotient digits / result, then a reversed operand for dot products.
     t: Vec<Limb>,
 }
 
@@ -333,11 +330,16 @@ impl<'a> Mont<'a> {
     pub(crate) fn new(m: &'a [Limb]) -> Mont<'a> {
         let n = m.len();
         debug_assert!(n > 0 && m[0] & 1 == 1, "Montgomery needs an odd modulus");
+        let dot = n >= DOT_MUL_THRESHOLD.min(DOT_SQR_THRESHOLD);
         Mont {
             m,
-            mrev: m.iter().rev().copied().collect(),
+            mrev: if dot {
+                m.iter().rev().copied().collect()
+            } else {
+                Vec::new()
+            },
             n0inv: neg_inv(m[0]),
-            t: vec![0; 2 * n],
+            t: vec![0; if dot { 2 * n } else { n }],
         }
     }
 

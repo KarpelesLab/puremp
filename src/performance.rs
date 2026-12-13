@@ -289,9 +289,21 @@ impl<'a> MontPower<'a> {
         let bits = exp.bit_len();
         // Window width minimizing table cost 2^(w−1) plus ≈ bits/(w+1)
         // window multiplies.
-        let w = (1..=8u64)
-            .min_by_key(|&w| (1u64 << (w - 1)) + bits / (w + 1))
-            .expect("non-empty range");
+        // Very sparse exponents (including 65537) cannot amortize
+        // even one precomputed odd power. This is the variable-time path.
+        let w = if exp
+            .as_limbs()
+            .iter()
+            .map(|x| u64::from(x.count_ones()))
+            .sum::<u64>()
+            <= 2
+        {
+            1
+        } else {
+            (1..=8u64)
+                .min_by_key(|&w| (1u64 << (w - 1)) + bits / (w + 1))
+                .expect("non-empty range")
+        };
         // table[i] = g^(2i+1) (Montgomery form).
         let half = 1usize << (w - 1);
         let ws = &mut self.mont;

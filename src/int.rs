@@ -739,7 +739,13 @@ impl Int {
         assert!(!exp.is_negative(), "modpow: negative exponent");
         assert!(!modulus.is_zero(), "modpow: zero modulus");
         let m = modulus.magnitude_ref();
-        let base = self.rem_euclid(modulus).into_magnitude(); // in [0, |m|)
+        // ModContext reduces unsigned bases on demand and can borrow
+        // an already reduced magnitude through the initial conversion.
+        let base = if self.is_negative() {
+            Cow::Owned(self.rem_euclid(modulus).into_magnitude())
+        } else {
+            self.magnitude_ref()
+        };
         Int::from(base.modpow(&exp.magnitude_ref(), &m))
     }
 

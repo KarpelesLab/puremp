@@ -230,3 +230,35 @@ fn shared_scratch_across_roots_gcd_and_products() {
         .unwrap();
     assert_eq!(scratch.capacity(), cap);
 }
+
+#[test]
+fn montgomery_reuses_storage_across_sparse_and_dense_powers() {
+    use puremp::Int;
+    for n in [11, 12, 13, 47, 48, 49, 127, 256] {
+        let m = sample(n, 98_711).shl(1).add_u64(1);
+        let a = sample(n + 1, 796);
+        let mut ctx = ModContext::new(&m);
+        for e in [
+            Nat::from_u64(65537),
+            sample(2, 671),
+            Nat::one().shl(77).add_u64(1),
+            Nat::one().shl(123),
+        ] {
+            let want = reference_power(&a, &e, &m);
+            assert_eq!(ctx.pow(&a, &e), want);
+            let (a, e, m, want) = (
+                Int::from(a.clone()),
+                Int::from(e),
+                Int::from(m.clone()),
+                Int::from(want),
+            );
+            assert_eq!(a.modpow(&e, &m.neg()), want);
+            let negative = if e.is_odd() {
+                want.neg().rem_euclid(&m)
+            } else {
+                want
+            };
+            assert_eq!(a.neg().modpow(&e, &m), negative);
+        }
+    }
+}

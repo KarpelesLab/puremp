@@ -87,13 +87,13 @@ fn reference_modpow(b: &Nat, e: &Nat, m: &Nat) -> Nat {
     acc
 }
 
-/// Odd moduli across the column/dot-product kernel switch-overs (12 and 32
+/// Odd moduli across the column/dot-product kernel switch-overs (12 and 48
 /// limbs), with extreme limb patterns (all-ones modulus, base m − 1, ...).
 #[test]
 fn montgomery_kernel_sizes() {
     let mut rng = Rng(0xFACADE);
     for ml in [
-        2usize, 4, 7, 8, 11, 12, 13, 16, 23, 24, 31, 32, 33, 40, 48, 64,
+        2usize, 4, 7, 8, 11, 12, 13, 16, 23, 24, 31, 32, 33, 40, 47, 48, 49, 64,
     ] {
         let ones = Nat::from_limb_vec(vec![u64::MAX; ml]);
         let mut limbs: Vec<u64> = (0..ml).map(|_| rng.next()).collect();

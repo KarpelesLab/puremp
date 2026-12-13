@@ -46,6 +46,12 @@ fn compare_with_mpc() {
             "sinh" => z.checked_sinh(p, mode),
             "cosh" => z.checked_cosh(p, mode),
             "tanh" => z.checked_tanh(p, mode),
+            "asin" => z.checked_asin(p, mode),
+            "acos" => z.checked_acos(p, mode),
+            "atan" => z.checked_atan(p, mode),
+            "asinh" => z.checked_asinh(p, mode),
+            "acosh" => z.checked_acosh(p, mode),
+            "atanh" => z.checked_atanh(p, mode),
             _ => panic!("unknown operation {op}"),
         }
         .map(|z| (z.re.to_exact_string(), z.im.to_exact_string()));

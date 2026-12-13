@@ -64,3 +64,23 @@ fn invalid_and_too_large_arguments() {
     );
     assert_eq!(a.checked_sqrt(53, Nearest), Err(Error::ResourceLimit));
 }
+
+#[test]
+fn principal_inverses_and_branch_endpoints() {
+    let a = z(2., 0.);
+    let b = z(2., -0.);
+    let up = a.checked_asin(80, Nearest).unwrap();
+    assert!(!up.im.is_sign_negative());
+    assert_eq!(up.conj(), b.checked_asin(80, Nearest).unwrap());
+    assert_eq!(a.checked_acos(80, Nearest).unwrap().im, up.im.neg());
+    assert_eq!(
+        z(-2., -0.).checked_acosh(80, Nearest).unwrap().im,
+        Float::pi(80, Nearest).neg()
+    );
+    assert_eq!(z(0., 1.).checked_atan(80, Nearest), Err(Error::Domain));
+    assert_eq!(z(-1., 0.).checked_atanh(80, Nearest), Err(Error::Domain));
+    let tiny = Float::from_int_exp(&Int::ONE, -10000, 80, Nearest);
+    let z = Complex::new(a.re, tiny);
+    let cos = z.checked_acos(80, Nearest).unwrap();
+    assert!(!cos.re.is_zero() && !cos.re.is_sign_negative());
+}

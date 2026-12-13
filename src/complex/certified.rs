@@ -3,12 +3,14 @@
 //! together until both lower and upper bounds round identically.
 
 use super::Complex;
+mod inverse;
 use crate::{
     Error, Float, Result,
     RoundingMode::{self, Nearest, TowardNegative as Down, TowardPositive as Up},
-    special::bounds::Bounds as B,
 };
+use inverse::{acos, acosh, asin, asinh, atan, atanh};
 
+use crate::special::bounds::Bounds as B;
 type C = Complex<Float>;
 type Pair = (B, B);
 
@@ -198,6 +200,12 @@ macro_rules! checked {
 }
 
 impl C {
+    checked!(checked_asin, asin, "principal inverse sine");
+    checked!(checked_acos, acos, "principal inverse cosine");
+    checked!(checked_atan, atan, "principal inverse tangent");
+    checked!(checked_asinh, asinh, "principal inverse hyperbolic sine");
+    checked!(checked_acosh, acosh, "principal inverse hyperbolic cosine");
+    checked!(checked_atanh, atanh, "principal inverse hyperbolic tangent");
     checked!(checked_exp, exp, "exponential");
     checked!(checked_ln, ln, "principal natural logarithm");
     checked!(checked_sqrt, sqrt, "principal square root");

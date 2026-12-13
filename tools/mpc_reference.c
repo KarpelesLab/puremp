@@ -31,6 +31,8 @@ static void sample(mpc_srcptr z, mpfr_prec_t p) {
         {"exp", mpc_exp}, {"ln", mpc_log}, {"sqrt", mpc_sqrt},
         {"sin", mpc_sin}, {"cos", mpc_cos}, {"tan", mpc_tan},
         {"sinh", mpc_sinh}, {"cosh", mpc_cosh}, {"tanh", mpc_tanh},
+        {"asin", mpc_asin}, {"acos", mpc_acos}, {"atan", mpc_atan},
+        {"asinh", mpc_asinh}, {"acosh", mpc_acosh}, {"atanh", mpc_atanh},
     };
     mpc_t result;
     mpc_init2(result, p);

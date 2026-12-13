@@ -2,8 +2,8 @@
 //!
 //! Methods on [`Float`] take a positive output precision in bits. They
 //! certify rounding for the inverse error functions by enclosing the root.
-//! Incomplete gamma and beta methods use nearest-even approximations with
-//! extra working bits. Use the complementary functions for small upper tails.
+//! Checked gamma and beta tails also certify all rounding modes. Their
+//! shorter names use faster approximations. Use complementary methods for small tails.
 //!
 //! Inputs must be finite. Shape parameters must be positive. Invalid
 //! arguments return [`Error::Domain`]. Leading binary exponents outside
@@ -19,6 +19,9 @@
 //! assert_eq!(a.regularized_beta(&f(2.), &f(0.5), 96)?, f(0.75));
 //! # Ok::<(), puremp::Error>(())
 //! ```
+mod bounds;
+mod tails;
+
 use crate::{
     Error, Float, Int, Result,
     RoundingMode::{self, Nearest, TowardNegative, TowardPositive},

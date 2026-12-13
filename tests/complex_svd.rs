@@ -20,7 +20,7 @@ fn check(a: &M) {
     let k = a.rows().min(a.cols());
     let id = Matrix::identity_like(&z(1., 0.), k);
     let mut s = id.clone();
-    for (i,sigma) in d.singular_values.iter().enumerate() {
+    for (i, sigma) in d.singular_values.iter().enumerate() {
         s.set(i, i, Complex::new(sigma.clone(), f(0.)));
     }
     assert!(d.singular_values.windows(2).all(|p| p[0] >= p[1]));
@@ -59,4 +59,14 @@ fn local_relative_threshold() {
     assert_eq!(d.singular_values, [f(1.), tiny]);
     let d = complex_svd(&M::new(0, usize::MAX, vec![]), 128, 0).unwrap();
     assert_eq!(d.vh.cols(), usize::MAX);
+}
+
+#[test]
+fn complex_phase_with_known_singular_values() {
+    // A = diag(10, 5) V* with V = [3, 4i; 4i, 3] / 5. Neither
+    // column alone determines a singular value before a rotation.
+    let a = M::new(2, 2, vec![z(6., 0.), z(0., -8.), z(0., -4.), z(3., 0.)]);
+    let d = complex_svd(&a, 128, 1).unwrap();
+    assert_eq!(d.singular_values, [f(10.), f(5.)]);
+    check(&a);
 }

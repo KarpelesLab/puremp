@@ -35,6 +35,20 @@ use std::ffi::{CStr, CString};
 use crate::int::{Int, Sign};
 use crate::rational::Rational;
 
+mod extended;
+pub use extended::*;
+
+// Precision is a u64 for ABI compatibility. Bound it to the bit lengths
+// used by the integer conversion APIs, including on 32-bit targets.
+const MAX_PRECISION: u64 = u32::MAX as u64;
+
+fn catch_pointer<T>(f: impl FnOnce() -> Option<*mut T>) -> *mut T {
+    catch_unwind(AssertUnwindSafe(f))
+        .ok()
+        .flatten()
+        .unwrap_or(ptr::null_mut())
+}
+
 /// Opaque handle wrapping an arbitrary-precision signed integer.
 pub struct PurempInt(Int);
 
@@ -145,7 +159,8 @@ pub unsafe extern "C" fn puremp_int_mul(
     unsafe { binop(a, b, |x, y| x.mul(y)) }
 }
 
-/// Returns `base^exp` as a fresh handle, or `NULL` on a null argument.
+/// Returns `base^exp` as a fresh handle. For bases other than 0 and ±1 the
+/// C interface rejects exponents larger than `u32::MAX` before allocating.
 ///
 /// # Safety
 /// `base` must be `NULL` or a valid live handle.
@@ -154,12 +169,12 @@ pub unsafe extern "C" fn puremp_int_pow(base: *const PurempInt, exp: u64) -> *mu
     if base.is_null() {
         return ptr::null_mut();
     }
-    let Ok(exp) = u32::try_from(exp) else {
-        return ptr::null_mut();
-    };
     let r = catch_unwind(AssertUnwindSafe(|| {
         let x = unsafe { &(*base).0 };
-        to_handle(x.pow(u64::from(exp)))
+        if exp > u64::from(u32::MAX) && x.bit_len() > 1 {
+            return ptr::null_mut();
+        }
+        to_handle(x.pow(exp))
     }));
     r.unwrap_or(ptr::null_mut())
 }
@@ -444,7 +459,16 @@ fn rounding_from_c(mode: c_int) -> RoundingMode {
 /// Creates a float from a C `double` at `precision` bits.
 #[unsafe(no_mangle)]
 pub extern "C" fn puremp_float_from_double(x: f64, precision: u64) -> *mut PurempFloat {
-    flt_handle(Float::from_f64(x, precision, RoundingMode::Nearest))
+    if precision > MAX_PRECISION {
+        return ptr::null_mut();
+    }
+    catch_pointer(|| {
+        Some(flt_handle(Float::from_f64(
+            x,
+            precision,
+            RoundingMode::Nearest,
+        )))
+    })
 }
 
 /// Creates a float from an integer handle, rounded to `precision` bits.
@@ -457,6 +481,9 @@ pub unsafe extern "C" fn puremp_float_from_int(
     precision: u64,
     rounding: c_int,
 ) -> *mut PurempFloat {
+    if precision > MAX_PRECISION {
+        return ptr::null_mut();
+    }
     if n.is_null() {
         return ptr::null_mut();
     }
@@ -470,7 +497,10 @@ pub unsafe extern "C" fn puremp_float_from_int(
 /// Returns π rounded to `precision` bits.
 #[unsafe(no_mangle)]
 pub extern "C" fn puremp_float_pi(precision: u64, rounding: c_int) -> *mut PurempFloat {
-    flt_handle(Float::pi(precision, rounding_from_c(rounding)))
+    if precision > MAX_PRECISION {
+        return ptr::null_mut();
+    }
+    catch_pointer(|| Some(flt_handle(Float::pi(precision, rounding_from_c(rounding)))))
 }
 
 /// Frees a float handle. A `NULL` argument is ignored.
@@ -496,6 +526,9 @@ unsafe fn flt_binop<F>(
 where
     F: Fn(&Float, &Float, u64, RoundingMode) -> Float,
 {
+    if precision > MAX_PRECISION {
+        return ptr::null_mut();
+    }
     if a.is_null() || b.is_null() {
         return ptr::null_mut();
     }
@@ -574,6 +607,9 @@ pub unsafe extern "C" fn puremp_float_sqrt(
     precision: u64,
     rounding: c_int,
 ) -> *mut PurempFloat {
+    if precision > MAX_PRECISION {
+        return ptr::null_mut();
+    }
     if a.is_null() {
         return ptr::null_mut();
     }

@@ -11,6 +11,7 @@
  */
 #include "puremp.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -99,6 +100,62 @@ int main(void) {
     PurempFloat *pi = puremp_float_pi(200, 0);
     check_str("pi (5 dp)", puremp_float_to_string(pi, 5), "3.14159");
 
+    PurempInt *minus = puremp_int_neg(five);
+    PurempInt *q = puremp_int_div(minus, two);
+    PurempInt *rem = puremp_int_rem(minus, two);
+    PurempInt *power = puremp_int_modpow(two, three, five);
+    PurempInt *izero = puremp_int_from_i64(0);
+    check_str("truncated division", puremp_int_to_string(q), "-2");
+    check_str("signed remainder", puremp_int_to_string(rem), "-1");
+    check_str("modular power", puremp_int_to_string(power), "3");
+    if (puremp_int_pow(two, UINT64_MAX) || puremp_float_from_double(1.0, UINT64_MAX) ||
+        puremp_float_from_exact_string("1p0@18446744073709551615")) failures++;
+    if (puremp_int_isqrt(minus) || puremp_int_div(two, izero) ||
+        puremp_int_modpow(NULL, two, five) || puremp_int_modpow(two, minus, five))
+        failures++;
+
+    PurempRat *exact = puremp_rat_from_double(0.1);
+    check_str("exact binary64", puremp_rat_to_string(exact),
+              "3602879701896397/36028797018963968");
+    if (puremp_rat_to_double(exact) != 0.1 || puremp_rat_from_double(INFINITY) ||
+        !isnan(puremp_rat_to_double(NULL))) failures++;
+    PurempFloat *fthird = puremp_float_from_rat(third, 173, 0);
+    char *encoding = puremp_float_to_exact_string(fthird);
+    PurempFloat *roundtrip = puremp_float_from_exact_string(encoding);
+    puremp_string_free(encoding);
+    if (puremp_float_precision(roundtrip) != 173 ||
+        puremp_float_cmp(fthird, roundtrip) != 0 ||
+        puremp_float_cmp(NULL, roundtrip) != -2) failures++;
+    PurempFloat *ln = puremp_float_ln(ftwo, 100, 0);
+    check_str("ln(2)", puremp_float_to_string(ln, 8), "0.69314718");
+
+    PurempDecimal *price = puremp_decimal_from_str("12451");
+    PurempDecimal *units = puremp_decimal_from_str("1e4");
+    PurempDecimal *each = puremp_decimal_div_quantized(price, units, -2, PUREMP_HALF_EVEN);
+    check_str("single rounding", puremp_decimal_to_string(each), "1.25");
+    PurempDecimal *dzero = puremp_decimal_from_str("0");
+    PurempDecimal *huge = puremp_decimal_from_str("1e9223372036854775807");
+    check_str("compact scale", puremp_decimal_to_scientific_string(huge),
+              "1e9223372036854775807");
+    if (puremp_decimal_div(price, dzero, 20, 0) ||
+        puremp_decimal_to_string(huge) || puremp_decimal_quantize(each, -1, 7) ||
+        puremp_decimal_cmp(each, NULL) != -2 || puremp_decimal_add(NULL, each))
+        failures++;
+    puremp_decimal_free(NULL);
+    puremp_decimal_free(price);
+    puremp_decimal_free(units);
+    puremp_decimal_free(each);
+    puremp_decimal_free(dzero);
+    puremp_decimal_free(huge);
+    puremp_int_free(minus);
+    puremp_int_free(q);
+    puremp_int_free(rem);
+    puremp_int_free(power);
+    puremp_int_free(izero);
+    puremp_rat_free(exact);
+    puremp_float_free(fthird);
+    puremp_float_free(roundtrip);
+    puremp_float_free(ln);
     puremp_int_free(two);
     puremp_int_free(acc);
     puremp_int_free(big);

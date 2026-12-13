@@ -1,0 +1,284 @@
+//! Additional operations and decimal handles.
+use super::*;
+use crate::{Decimal, Rounding};
+
+/// Opaque handle for an exact decimal coefficient and scale.
+pub struct PurempDecimal(Decimal);
+
+fn decimal_rounding(code: c_int) -> Option<Rounding> {
+    Some(match code {
+        0 => Rounding::HalfEven,
+        1 => Rounding::Down,
+        2 => Rounding::Ceiling,
+        3 => Rounding::Floor,
+        4 => Rounding::Up,
+        5 => Rounding::HalfUp,
+        6 => Rounding::HalfDown,
+        _ => return None,
+    })
+}
+
+// Each entry point validates nulls before borrowing the handles. The closure
+// computes an Option so nulls, arithmetic errors and unwinds share one exit.
+macro_rules! operation {
+    ($(#[$doc:meta])* fn $name:ident($($a:ident : $t:ident),+ $(; $($p:ident : $pt:ty),+)?) -> $out:ident $body:block) => {
+        $(#[$doc])*
+        ///
+        /// Returns a new allocation on success, or `NULL` on error.
+        ///
+        /// # Safety
+        /// Each handle must be `NULL` or a live handle of the indicated type.
+        #[unsafe(no_mangle)]
+        pub unsafe extern "C" fn $name($($a: *const $t),+ $(, $($p: $pt),+)?) -> *mut $out {
+            catch_pointer(|| {
+                $(let $a = &unsafe { $a.as_ref() }?.0;)+
+                let result = $body?;
+                Some(Box::into_raw(Box::new($out(result))))
+            })
+        }
+    };
+}
+
+operation! {
+    /// Integer division toward zero. A zero divisor gives an error.
+    fn puremp_int_div(a: PurempInt, b: PurempInt) -> PurempInt { a.checked_div(b).ok() }
+}
+operation! {
+    /// Remainder with the dividend's sign. A zero divisor gives an error.
+    fn puremp_int_rem(a: PurempInt, b: PurempInt) -> PurempInt { a.checked_rem(b).ok() }
+}
+operation! {
+    /// Nonnegative greatest common divisor.
+    fn puremp_int_gcd(a: PurempInt, b: PurempInt) -> PurempInt { Some(a.gcd(b)) }
+}
+operation! {
+    /// Floor square root of a nonnegative integer.
+    fn puremp_int_isqrt(a: PurempInt) -> PurempInt { a.checked_isqrt().ok() }
+}
+operation! {
+    /// Modular power with nonnegative exponent and nonzero modulus.
+    fn puremp_int_modpow(a: PurempInt, e: PurempInt, m: PurempInt) -> PurempInt {
+        a.checked_modpow(e, m).ok()
+    }
+}
+
+/// Converts a finite binary64 value to a new rational exactly. Returns `NULL`
+/// for infinities or NaNs.
+#[unsafe(no_mangle)]
+pub extern "C" fn puremp_rat_from_double(x: f64) -> *mut PurempRat {
+    catch_pointer(|| Rational::from_f64(x).map(rat_handle))
+}
+
+/// Rounds a rational to binary64, ties to even. Returns NaN on error.
+///
+/// # Safety
+/// `a` must be `NULL` or a live rational handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn puremp_rat_to_double(a: *const PurempRat) -> f64 {
+    catch_unwind(AssertUnwindSafe(|| {
+        unsafe { a.as_ref() }.map(|r| r.0.to_f64())
+    }))
+    .ok()
+    .flatten()
+    .unwrap_or(f64::NAN)
+}
+
+operation! {
+    /// Rounds an exact fraction directly to the requested precision.
+    fn puremp_float_from_rat(a: PurempRat; precision: u64, rounding: c_int) -> PurempFloat {
+        if precision > MAX_PRECISION { return None; }
+        Some(Float::from_rational(a, precision, rounding_from_c(rounding)))
+    }
+}
+
+/// Returns the binary precision in bits, or zero on a null pointer.
+///
+/// # Safety
+/// `a` must be `NULL` or a live float handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn puremp_float_precision(a: *const PurempFloat) -> u64 {
+    unsafe { a.as_ref() }.map_or(0, |x| x.0.precision())
+}
+
+operation! {
+    /// Natural logarithm.
+    fn puremp_float_ln(a: PurempFloat; precision: u64, rounding: c_int) -> PurempFloat {
+        if precision > MAX_PRECISION { return None; }
+        Some(a.ln(precision, rounding_from_c(rounding)))
+    }
+}
+operation! {
+    /// Natural exponential.
+    fn puremp_float_exp(a: PurempFloat; precision: u64, rounding: c_int) -> PurempFloat {
+        if precision > MAX_PRECISION { return None; }
+        Some(a.exp(precision, rounding_from_c(rounding)))
+    }
+}
+operation! {
+    /// Sine in radians.
+    fn puremp_float_sin(a: PurempFloat; precision: u64, rounding: c_int) -> PurempFloat {
+        if precision > MAX_PRECISION { return None; }
+        Some(a.sin(precision, rounding_from_c(rounding)))
+    }
+}
+operation! {
+    /// Cosine in radians.
+    fn puremp_float_cos(a: PurempFloat; precision: u64, rounding: c_int) -> PurempFloat {
+        if precision > MAX_PRECISION { return None; }
+        Some(a.cos(precision, rounding_from_c(rounding)))
+    }
+}
+
+/// Parses an exact float string, including its precision. Returns `NULL` on error.
+///
+/// # Safety
+/// `s` must be `NULL` or point to a NUL-terminated string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn puremp_float_from_exact_string(s: *const c_char) -> *mut PurempFloat {
+    if s.is_null() {
+        return ptr::null_mut();
+    }
+    catch_pointer(|| {
+        let text = unsafe { CStr::from_ptr(s) }.to_str().ok()?;
+        crate::Limits::new(usize::MAX, u64::MAX, MAX_PRECISION)
+            .parse_float(text)
+            .ok()
+            .map(flt_handle)
+    })
+}
+
+/// Parses a decimal (including scientific notation). Returns `NULL` on error.
+///
+/// # Safety
+/// `s` must be `NULL` or point to a NUL-terminated string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn puremp_decimal_from_str(s: *const c_char) -> *mut PurempDecimal {
+    if s.is_null() {
+        return ptr::null_mut();
+    }
+    catch_pointer(|| {
+        let text = unsafe { CStr::from_ptr(s) }.to_str().ok()?;
+        Some(Box::into_raw(Box::new(PurempDecimal(text.parse().ok()?))))
+    })
+}
+
+/// Releases one decimal handle.
+///
+/// # Safety
+/// `a` must be `NULL` or a live decimal allocated by this library. All borrows
+/// of it must have ended. A freed handle must never be used again.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn puremp_decimal_free(a: *mut PurempDecimal) {
+    if !a.is_null() {
+        drop(unsafe { Box::from_raw(a) });
+    }
+}
+
+macro_rules! format_handle {
+    ($name:ident, $t:ty, $method:ident) => {
+        #[doc = concat!("Formats via `", stringify!($method), "`. Free the string with [`puremp_string_free`].")]
+        ///
+        /// # Safety
+        /// `a` must be `NULL` or a live handle of the indicated type.
+        #[unsafe(no_mangle)]
+        pub unsafe extern "C" fn $name(a: *const $t) -> *mut c_char {
+            catch_pointer(|| {
+                let value = &unsafe { a.as_ref() }?.0;
+                CString::new(value.$method()).ok().map(CString::into_raw)
+            })
+        }
+    };
+}
+
+format_handle!(puremp_float_to_exact_string, PurempFloat, to_exact_string);
+format_handle!(
+    puremp_float_to_shortest_string,
+    PurempFloat,
+    to_shortest_string
+);
+format_handle!(
+    puremp_decimal_to_scientific_string,
+    PurempDecimal,
+    to_scientific_string
+);
+
+/// Formats in plain decimal notation, retaining trailing fractional zeros.
+/// Returns `NULL` if the output would require more than `u32::MAX` places
+/// of padding. Use [`puremp_decimal_to_scientific_string`] for large scales.
+///
+/// # Safety
+/// `a` must be `NULL` or a live decimal handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn puremp_decimal_to_string(a: *const PurempDecimal) -> *mut c_char {
+    catch_pointer(|| {
+        let value = &unsafe { a.as_ref() }?.0;
+        if value.exponent().unsigned_abs() > u64::from(u32::MAX) {
+            return None;
+        }
+        CString::new(value.to_string()).ok().map(CString::into_raw)
+    })
+}
+
+macro_rules! compare {
+    ($name:ident, $t:ty) => {
+        /// Compares two values, returning −1, 0, 1, or −2 on error or unordered input.
+        ///
+        /// # Safety
+        /// `a` and `b` must be `NULL` or live handles of the indicated type.
+        #[unsafe(no_mangle)]
+        pub unsafe extern "C" fn $name(a: *const $t, b: *const $t) -> c_int {
+            catch_unwind(AssertUnwindSafe(|| {
+                let a = &unsafe { a.as_ref() }?.0;
+                let b = &unsafe { b.as_ref() }?.0;
+                a.partial_cmp(b).map(|order| order as c_int)
+            }))
+            .ok()
+            .flatten()
+            .unwrap_or(-2)
+        }
+    };
+}
+
+compare!(puremp_float_cmp, PurempFloat);
+compare!(puremp_decimal_cmp, PurempDecimal);
+
+operation! {
+    /// Exact decimal addition.
+    fn puremp_decimal_add(a: PurempDecimal, b: PurempDecimal) -> PurempDecimal { a.checked_add(b).ok() }
+}
+operation! {
+    /// Exact decimal subtraction.
+    fn puremp_decimal_sub(a: PurempDecimal, b: PurempDecimal) -> PurempDecimal { a.checked_sub(b).ok() }
+}
+operation! {
+    /// Exact decimal multiplication.
+    fn puremp_decimal_mul(a: PurempDecimal, b: PurempDecimal) -> PurempDecimal { a.checked_mul(b).ok() }
+}
+operation! {
+    /// Division rounded to significant decimal digits.
+    fn puremp_decimal_div(a: PurempDecimal, b: PurempDecimal; digits: u32, rounding: c_int) -> PurempDecimal {
+        a.checked_div(b, digits, decimal_rounding(rounding)?).ok()
+    }
+}
+operation! {
+    /// Division rounded once at a fixed power of ten.
+    fn puremp_decimal_div_quantized(a: PurempDecimal, b: PurempDecimal; exponent: i64, rounding: c_int) -> PurempDecimal {
+        a.checked_div_quantized(b, exponent, decimal_rounding(rounding)?).ok()
+    }
+}
+operation! {
+    /// Quantizes to a fixed power of ten.
+    fn puremp_decimal_quantize(a: PurempDecimal; exponent: i64, rounding: c_int) -> PurempDecimal {
+        a.checked_quantize(exponent, decimal_rounding(rounding)?).ok()
+    }
+}
+operation! {
+    /// Decimal square root rounded to significant digits.
+    fn puremp_decimal_sqrt(a: PurempDecimal; digits: u32, rounding: c_int) -> PurempDecimal {
+        a.checked_sqrt(digits, decimal_rounding(rounding)?).ok()
+    }
+}
+operation! {
+    /// Exact nonnegative integer power.
+    fn puremp_decimal_pow(a: PurempDecimal; exponent: u32) -> PurempDecimal { a.checked_pow(exponent).ok() }
+}

@@ -22,6 +22,13 @@
 //! enclosures for finite in-domain inputs. For explicit control of the
 //! working precision, see e.g. [`Float::checked_sin_with_limit`].
 //!
+//! Other transcendental functions and constants use adaptive guard
+//! bits. Their rounding checks are heuristic. They can lose accuracy
+//! near singularities or cancellation, especially for extreme arguments.
+//! At the retry limit they use a stable rounded estimate, or NaN if
+//! the last two estimates disagree. Use the checked elementary methods
+//! when a certified result is required.
+//!
 //! ```
 //! use puremp::{Error, Float, Int, RoundingMode::Nearest};
 //! let x = Float::from_int_exp(&Int::ONE, 1000, 1, Nearest);
@@ -1380,20 +1387,34 @@ impl Float {
             .unwrap_or(Int::ZERO)
     }
 
-    /// Ziv driver: evaluate `f(working_precision)` and round to `prec`,
-    /// growing the working precision until the rounding is unambiguous.
+    /// Adaptive evaluation for kernels without an explicit error interval.
+    /// A guard-bit check is a heuristic, not a proof of correct rounding.
     fn ziv<F: Fn(u64) -> Float>(prec: u64, mode: RoundingMode, f: F) -> Float {
         let prec = prec.max(1);
         let mut guard = 48u64;
+        let limit = prec.saturating_add(4096);
+        let mut previous = None;
         loop {
-            let val = f(prec + guard);
+            let Some(w) = prec.checked_add(guard) else {
+                return Float::nan(prec);
+            };
+            let val = f(w);
             if let Some(r) = round_ziv(&val, prec, mode) {
                 return r;
             }
-            if guard > prec + 4096 {
-                return val.round(prec, mode); // give up: best effort
+            let candidate = val.round(prec, mode);
+            if guard >= limit {
+                // Exact dyadic values on a directed rounding boundary
+                // remain ambiguous at every precision. Only retain the
+                // estimate if it agrees with the preceding refinement.
+                return if previous.as_ref() == Some(&candidate) {
+                    candidate
+                } else {
+                    Float::nan(prec)
+                };
             }
-            guard = guard.saturating_mul(2);
+            previous = Some(candidate);
+            guard = guard.saturating_mul(2).min(limit);
         }
     }
 
@@ -1567,14 +1588,46 @@ impl Float {
         .expect("tan evaluation failed")
     }
 
-    /// Returns `atan(self)`, correctly rounded (finite arguments).
+    // For |x| < 1/2, each of atan, asin, sinh, tanh, asinh and atanh
+    // differs from x by less than |x|³. If this correction is smaller
+    // than the common grid of the input and all rounding breakpoints,
+    // only its sign matters. This includes exact and halfway inputs.
+    fn cubic_correction(&self, p: u64, mode: RoundingMode, outward: bool) -> Option<Float> {
+        if self.is_zero() {
+            return Some(self.round(p, mode));
+        }
+        let Repr::Normal { sig, exp, neg } = &self.repr else {
+            return None;
+        };
+        let e = i128::from(*exp) + i128::from(sig.bit_len()) - 1;
+        if e >= -1 {
+            return None;
+        }
+        let grid =
+            (i128::from(*exp) + i128::from(sig.trailing_zeros())).min(e - i128::from(p.max(1)) - 1);
+        if 3 * (e + 1) <= grid {
+            Some(self.round_perturbed(*neg == outward, p.max(1), mode).0)
+        } else {
+            None
+        }
+    }
+
+    /// Returns `atan(self)`.
     pub fn atan(&self, precision: u64, mode: RoundingMode) -> Float {
+        if let Some(value) = self.cubic_correction(precision, mode, false) {
+            return value;
+        }
         match &self.repr {
             Repr::NaN => Float::nan(precision),
             Repr::Inf(neg) => {
                 // atan(±∞) = ±π/2
-                let half_pi = Float::pi(precision + 8, NEAR).scale_pow2(-1);
-                if *neg { half_pi.neg() } else { half_pi }.round(precision, mode)
+                let mode = match (*neg, mode) {
+                    (true, RoundingMode::TowardNegative) => RoundingMode::TowardPositive,
+                    (true, RoundingMode::TowardPositive) => RoundingMode::TowardNegative,
+                    _ => mode,
+                };
+                let half_pi = Float::pi(precision, mode).scale_pow2(-1);
+                if *neg { half_pi.neg() } else { half_pi }
             }
             Repr::Zero(_) => Float::zero_signed(self.is_sign_negative(), precision),
             Repr::Normal { .. } => {
@@ -1584,7 +1637,7 @@ impl Float {
         }
     }
 
-    /// Returns `sinh(self) = (eˣ − e⁻ˣ)/2`, correctly rounded.
+    /// Returns `sinh(self) = (eˣ − e⁻ˣ)/2`.
     pub fn sinh(&self, precision: u64, mode: RoundingMode) -> Float {
         if self.is_nan() {
             return Float::nan(precision);
@@ -1592,21 +1645,33 @@ impl Float {
         if self.is_infinite() {
             return self.clone().round(precision, mode);
         }
+        if let Some(value) = self.cubic_correction(precision, mode, true) {
+            return value;
+        }
         let x = self.clone();
         Float::ziv(precision, mode, move |w| {
+            // Subtraction loses about −log₂|x| bits.
+            let w = w + cancellation_bits(&x, w);
             let ex = x.exp(w, NEAR);
             let emx = x.neg().exp(w, NEAR);
             ex.sub(&emx, w, NEAR).scale_pow2(-1)
         })
     }
 
-    /// Returns `cosh(self) = (eˣ + e⁻ˣ)/2`, correctly rounded.
+    /// Returns `cosh(self) = (eˣ + e⁻ˣ)/2`.
     pub fn cosh(&self, precision: u64, mode: RoundingMode) -> Float {
         if self.is_nan() {
             return Float::nan(precision);
         }
         if self.is_infinite() {
             return Float::infinity(precision);
+        }
+        if self.is_zero() {
+            return iflt(1, precision);
+        }
+        // 0 < cosh(x)−1 < x² for |x| < 1/2.
+        if 2 * (i128::from(float_msb(self)) + 1) < -i128::from(precision.max(1)) {
+            return iflt(1, 1).round_perturbed(false, precision.max(1), mode).0;
         }
         let x = self.clone();
         Float::ziv(precision, mode, move |w| {
@@ -1616,7 +1681,7 @@ impl Float {
         })
     }
 
-    /// Returns `tanh(self) = sinh/cosh`, correctly rounded.
+    /// Returns `tanh(self) = sinh/cosh`.
     pub fn tanh(&self, precision: u64, mode: RoundingMode) -> Float {
         if self.is_nan() {
             return Float::nan(precision);
@@ -1624,41 +1689,61 @@ impl Float {
         if self.is_infinite() {
             return Float::from_int(&Int::from_i64(self.signum_i()), precision, mode);
         }
+        if let Some(value) = self.cubic_correction(precision, mode, false) {
+            return value;
+        }
+        // 0 < 1−tanh(|x|) < 2 exp(−2|x|).
+        if self.abs() >= Float::from_int(&Int::from_u64(precision.saturating_add(3)), 64, NEAR) {
+            return iflt(self.signum_i(), 1)
+                .round_perturbed(!self.is_sign_negative(), precision.max(1), mode)
+                .0;
+        }
         let x = self.clone();
         Float::ziv(precision, mode, move |w| {
             x.sinh(w, NEAR).div(&x.cosh(w, NEAR), w, NEAR)
         })
     }
 
-    /// Returns `asin(self)` (domain `[-1, 1]`; `NaN` outside), correctly rounded.
+    /// Returns `asin(self)` (domain `[-1, 1]`; `NaN` outside).
     pub fn asin(&self, precision: u64, mode: RoundingMode) -> Float {
         if !self.is_finite() {
             return Float::nan(precision);
+        }
+        if let Some(value) = self.cubic_correction(precision, mode, true) {
+            return value;
         }
         let x = self.clone();
         // asin(x) = atan(x / √(1 − x²)); |x| > 1 yields √(negative) = NaN.
         Float::ziv(precision, mode, move |w| {
             let one = Float::from_int(&Int::ONE, w, NEAR);
-            let xr = x.round(w, NEAR);
-            let denom = one.sub(&xr.mul(&xr, w, NEAR), w, NEAR).sqrt(w, NEAR);
-            xr.div(&denom, w, NEAR).atan(w, NEAR)
+            // Preserve the distance to either endpoint before rounding.
+            let denom = one
+                .sub(&x, w, NEAR)
+                .mul(&one.add(&x, w, NEAR), w, NEAR)
+                .sqrt(w, NEAR);
+            x.div(&denom, w, NEAR).atan(w, NEAR)
         })
     }
 
-    /// Returns `acos(self) = π/2 − asin(self)`, correctly rounded.
+    /// Returns `acos(self) = π/2 − asin(self)`.
     pub fn acos(&self, precision: u64, mode: RoundingMode) -> Float {
         if !self.is_finite() {
             return Float::nan(precision);
         }
         let x = self.clone();
         Float::ziv(precision, mode, move |w| {
-            let half_pi = Float::pi(w, NEAR).scale_pow2(-1);
-            half_pi.sub(&x.asin(w, NEAR), w, NEAR)
+            // Half-angle form avoids π/2 − asin(x) cancellation.
+            let one = iflt(1, w);
+            one.sub(&x, w, NEAR)
+                .div(&one.add(&x, w, NEAR), w, NEAR)
+                .sqrt(w, NEAR)
+                .atan(w, NEAR)
+                .scale_pow2(1)
         })
     }
 
     /// Returns `atan2(self, x)` — the angle of the point `(x, self)` in
-    /// `(-π, π]` — correctly rounded (finite arguments).
+    /// `(-π, π]` for finite arguments.
     pub fn atan2(&self, x: &Float, precision: u64, mode: RoundingMode) -> Float {
         if self.is_nan() || x.is_nan() {
             return Float::nan(precision);
@@ -1705,28 +1790,67 @@ impl Float {
         if self.is_sign_negative() {
             return Float::nan(precision);
         }
+        if self == &iflt(1, 1) {
+            return iflt(1, precision);
+        }
+        // Keep exact dyadic results, including ties, off the adaptive
+        // path. Limit the intermediate power to at most one megabit.
+        if let Repr::Normal { sig, exp, .. } = &self.repr
+            && is_integral(y)
+            && float_msb(y) < 63
+        {
+            let k = y.trunc().unwrap().to_i64().unwrap();
+            let (odd, e) = strip_pow2(sig, *exp);
+            if (k > 0 || odd.bit_len() == 1)
+                && odd.bit_len().saturating_mul(k.unsigned_abs()) <= 1 << 20
+            {
+                let m = odd.pow(k.unsigned_abs());
+                return Self::round_sig(false, Cow::Owned(m), e * i128::from(k), precision, mode)
+                    .expect("Float exponent out of range")
+                    .0;
+            }
+        }
+        if y == &rflt(1, 2, 1) {
+            return self.sqrt(precision, mode);
+        }
         let (base, y) = (self.clone(), y.clone());
         Float::ziv(precision, mode, move |w| {
             y.mul(&base.ln(w, NEAR), w, NEAR).exp(w, NEAR)
         })
     }
 
-    /// Returns `asinh(self) = ln(self + √(self² + 1))`, correctly rounded.
+    /// Returns `asinh(self) = ln(self + √(self² + 1))`.
     pub fn asinh(&self, precision: u64, mode: RoundingMode) -> Float {
         if !self.is_finite() {
             return self.clone().round(precision, mode);
         }
+        if let Some(value) = self.cubic_correction(precision, mode, false) {
+            return value;
+        }
         let x = self.clone();
         Float::ziv(precision, mode, move |w| {
-            let one = Float::from_int(&Int::ONE, w, NEAR);
-            let xr = x.round(w, NEAR);
-            let root = xr.mul(&xr, w, NEAR).add(&one, w, NEAR).sqrt(w, NEAR);
-            xr.add(&root, w, NEAR).ln(w, NEAR)
+            let w = w + cancellation_bits(&x, w);
+            let one = iflt(1, w);
+            // Use odd symmetry to avoid subtraction at large negative x.
+            let a = x.abs();
+            let value = if i128::from(float_msb(&a)) * 2 > i128::from(w) + 8 {
+                // |asinh(a)−ln(2a)| ≤ 1/(4a²). Avoid squaring a when
+                // only the exponent of a² would be out of range.
+                a.ln(w, NEAR).add(&ln2_at(w), w, NEAR)
+            } else {
+                let root = a.mul(&a, w, NEAR).add(&one, w, NEAR).sqrt(w, NEAR);
+                a.add(&root, w, NEAR).ln(w, NEAR)
+            };
+            if x.is_sign_negative() {
+                value.neg()
+            } else {
+                value
+            }
         })
     }
 
     /// Returns `acosh(self) = ln(self + √(self² − 1))` for `self ≥ 1` (else
-    /// `NaN`), correctly rounded.
+    /// `NaN`).
     pub fn acosh(&self, precision: u64, mode: RoundingMode) -> Float {
         if self.is_nan() {
             return Float::nan(precision);
@@ -1734,30 +1858,35 @@ impl Float {
         let x = self.clone();
         Float::ziv(precision, mode, move |w| {
             let one = Float::from_int(&Int::ONE, w, NEAR);
-            let xr = x.round(w, NEAR);
-            // √(x²−1) is NaN for x < 1, so the result is NaN there.
-            let root = xr.mul(&xr, w, NEAR).sub(&one, w, NEAR).sqrt(w, NEAR);
-            xr.add(&root, w, NEAR).ln(w, NEAR)
+            // acosh(x) = 2 asinh(sqrt((x−1)/2)), including near x=1.
+            x.sub(&one, w, NEAR)
+                .scale_pow2(-1)
+                .sqrt(w, NEAR)
+                .asinh(w, NEAR)
+                .scale_pow2(1)
         })
     }
 
     /// Returns `atanh(self) = ½·ln((1 + self)/(1 − self))` for `|self| < 1`
-    /// (else `±∞`/`NaN`), correctly rounded.
+    /// (else `±∞`/`NaN`).
     pub fn atanh(&self, precision: u64, mode: RoundingMode) -> Float {
         if !self.is_finite() {
             return Float::nan(precision);
         }
+        if let Some(value) = self.cubic_correction(precision, mode, true) {
+            return value;
+        }
         let x = self.clone();
         Float::ziv(precision, mode, move |w| {
             let one = Float::from_int(&Int::ONE, w, NEAR);
-            let xr = x.round(w, NEAR);
-            let ratio = one.add(&xr, w, NEAR).div(&one.sub(&xr, w, NEAR), w, NEAR);
+            let w = w + cancellation_bits(&x, w);
+            let ratio = one.add(&x, w, NEAR).div(&one.sub(&x, w, NEAR), w, NEAR);
             ratio.ln(w, NEAR).scale_pow2(-1)
         })
     }
 
-    /// Returns the error function `erf(self) = (2/√π)∫₀ˣ e^{−t²} dt`, correctly
-    /// rounded. `erf` is odd, `erf(±0) = ±0` and `erf(±∞) = ±1`.
+    /// Returns the error function `erf(self) = (2/√π)∫₀ˣ e^{−t²} dt`.
+    /// `erf` is odd, `erf(±0) = ±0` and `erf(±∞) = ±1`.
     ///
     /// Moderate arguments use the all-positive (Kummer) series
     /// `erf(x) = (2/√π) e^{−x²} Σ_{n≥0} 2ⁿ x^{2n+1} / (1·3·5···(2n+1))`
@@ -1773,14 +1902,20 @@ impl Float {
             ),
             Repr::Zero(_) => Float::zero_signed(self.is_sign_negative(), precision),
             Repr::Normal { .. } => {
-                let x = self.clone();
-                Float::ziv(precision, mode, move |w| erf_at(&x.round(w, NEAR), w))
+                // erfc(a) < exp(−a²) for a≥1, so very large arguments
+                // approach ±1 from inside without ever reaching it.
+                if negligible_erfc(self, precision) {
+                    return iflt(self.signum_i(), 1)
+                        .round_perturbed(!self.is_sign_negative(), precision.max(1), mode)
+                        .0;
+                }
+                Float::ziv(precision, mode, |w| erf_at(&self.round(w, NEAR), w))
             }
         }
     }
 
     /// Returns the complementary error function `erfc(self) = 1 − erf(self)`,
-    /// correctly rounded. `erfc(0) = 1`, `erfc(+∞) = 0`, `erfc(−∞) = 2`.
+    /// using adaptive precision. `erfc(0) = 1`, `erfc(+∞) = 0`, `erfc(−∞) = 2`.
     ///
     /// For small `|x|` this is `1 − erf(|x|)` (adjusted for sign); for large
     /// `|x|` the DLMF §7.9 continued fraction is used directly, avoiding the
@@ -1792,14 +1927,23 @@ impl Float {
             Repr::Inf(true) => Float::from_int(&Int::from_i64(2), precision, mode),
             Repr::Zero(_) => Float::from_int(&Int::ONE, precision, mode),
             Repr::Normal { .. } => {
-                let x = self.clone();
-                Float::ziv(precision, mode, move |w| erfc_at(&x.round(w, NEAR), w))
+                if self.is_sign_negative() && negligible_erfc(self, precision) {
+                    return iflt(2, 1).round_perturbed(true, precision.max(1), mode).0;
+                }
+                // |erf(x)| < 2|x|. Keep the correction's direction
+                // even when 1−erf(x) rounds to one at working precision.
+                if i128::from(float_msb(self)) + 2 < -i128::from(precision.max(1)) {
+                    return iflt(1, 1)
+                        .round_perturbed(!self.is_sign_negative(), precision.max(1), mode)
+                        .0;
+                }
+                Float::ziv(precision, mode, |w| erfc_at(&self.round(w, NEAR), w))
             }
         }
     }
 
-    /// Returns the Riemann zeta function `ζ(self)` for a real argument, correctly
-    /// rounded. Uses Borwein's acceleration of the alternating eta function
+    /// Returns the Riemann zeta function `ζ(self)` for a real argument.
+    /// Uses Borwein's acceleration of the alternating eta function
     /// `η(s) = Σ_{k≥1} (−1)^{k−1} k^{−s} = (1 − 2^{1−s}) ζ(s)` (P. Borwein, 2000;
     /// Cohen–Rodriguez-Villegas–Zagier, 2000), converging geometrically with
     /// `~0.4·precision` terms, then `ζ(s) = η(s)/(1 − 2^{1−s})`.
@@ -1809,7 +1953,7 @@ impl Float {
     /// `ζ(0) = −1/2` is returned exactly; `s < 0` (and `−∞`) return NaN
     /// (unsupported — the functional equation is not implemented). `ζ(+∞) = 1`.
     /// Near `s = 1` the factor `1 − 2^{1−s}` is tiny, so extra working precision
-    /// is spent to keep the result correctly rounded.
+    /// is spent on the final subtraction.
     pub fn zeta(&self, precision: u64, mode: RoundingMode) -> Float {
         match &self.repr {
             Repr::NaN => Float::nan(precision),
@@ -1829,14 +1973,16 @@ impl Float {
                 {
                     return Float::infinity(precision);
                 }
-                let s = self.clone();
-                Float::ziv(precision, mode, move |w| zeta_at(&s.round(w, NEAR), w))
+                // ζ(s)−1 ≤ 2^-s (1 + 2/(s−1)), by the integral test.
+                if self >= &Float::from_int(&Int::from_u64(precision.saturating_add(5)), 64, NEAR) {
+                    return iflt(1, 1).round_perturbed(false, precision.max(1), mode).0;
+                }
+                Float::ziv(precision, mode, |w| zeta_at(self, w))
             }
         }
     }
 
-    /// Returns the gamma function `Γ(self)` for a real argument, correctly
-    /// rounded.
+    /// Returns the gamma function `Γ(self)` for a real argument.
     ///
     /// # Algorithm
     /// Stirling's asymptotic series for `ln Γ(z)` (DLMF 5.11.1)
@@ -1854,11 +2000,10 @@ impl Float {
     ///
     /// # Domain
     /// Defined for all real `x` except the poles `x = 0, −1, −2, …`, which return
-    /// NaN. `Γ(+∞) = +∞`; `Γ(−∞)` and NaN return NaN. Integer and half-integer
-    /// arguments come out exact after rounding (`Γ(n) = (n−1)!`). Very large
-    /// negative arguments near a pole demand extra working precision (the
-    /// reflection's `sin(πx)` is tiny there); Ziv supplies it, so accuracy is
-    /// maintained for moderate `|x|`.
+    /// NaN. `Γ(+∞) = +∞`; `Γ(−∞)` and NaN return NaN. Bounded positive integer
+    /// arguments use `Γ(n) = (n−1)!` directly. The general case uses adaptive
+    /// precision and has no certified rounding guarantee. Positive inputs
+    /// of at least 2^63 exceed the exponent range and return +∞.
     pub fn gamma(&self, precision: u64, mode: RoundingMode) -> Float {
         match &self.repr {
             Repr::NaN => Float::nan(precision),
@@ -1867,21 +2012,24 @@ impl Float {
             // Γ has a pole at 0.
             Repr::Zero(_) => Float::nan(precision),
             Repr::Normal { .. } => {
-                // Poles at the negative integers.
-                if let Some(r) = self.to_rational()
-                    && r.denominator() == &Int::ONE
-                    && r.numerator().is_negative()
-                {
-                    return Float::nan(precision);
+                if is_integral(self) {
+                    if self.is_sign_negative() {
+                        return Float::nan(precision);
+                    }
+                    // Exact integer arguments may sit on a rounding
+                    // boundary at every precision. Bound factorial work.
+                    if float_msb(self) < 16 {
+                        let k = self.trunc().unwrap().to_u64().unwrap();
+                        return Float::from_int(&Int::factorial(k - 1), precision, mode);
+                    }
                 }
-                let x = self.clone();
-                Float::ziv(precision, mode, move |w| gamma_fn_at(&x.round(w, NEAR), w))
+                Float::ziv(precision, mode, |w| gamma_fn_at(self, w))
             }
         }
     }
 
     /// Returns the natural logarithm of the gamma function `ln Γ(self)` for a
-    /// real argument `x > 0`, correctly rounded.
+    /// real argument `x > 0`.
     ///
     /// Uses the same Stirling core as [`Float::gamma`] (see there). `ln Γ(1) =
     /// ln Γ(2) = 0`; `ln Γ(+∞) = +∞`; `x = 0` returns `+∞` (the pole). Arguments
@@ -1895,14 +2043,16 @@ impl Float {
             Repr::Zero(_) => Float::infinity(precision),
             Repr::Normal { neg: true, .. } => Float::nan(precision),
             Repr::Normal { .. } => {
-                let x = self.clone();
-                Float::ziv(precision, mode, move |w| ln_gamma_at(&x.round(w, NEAR), w))
+                if self == &iflt(1, 1) || self == &iflt(2, 1) {
+                    return Float::zero(precision);
+                }
+                Float::ziv(precision, mode, |w| ln_gamma_at(self, w))
             }
         }
     }
 
     /// Returns the Bessel function of the first kind `Jₙ(self)` for integer order
-    /// `n` and real argument `x`, correctly rounded.
+    /// `n` and real argument `x`.
     ///
     /// # Algorithm
     /// The ascending power series (DLMF 10.2.2)
@@ -1918,7 +2068,7 @@ impl Float {
     ///
     /// # Domain
     /// Any integer `n` and finite real `x`; `Jₙ(0) = 0` for `n ≠ 0`, `J₀(0) = 1`.
-    /// Correctly rounded for moderate `|x|` (the guard budget grows linearly with
+    /// Designed for moderate `|x|` (the guard budget grows linearly with
     /// `|x|`, so very large `|x|` is progressively more expensive). Non-finite `x`
     /// returns NaN.
     pub fn bessel_j(&self, n: i64, precision: u64, mode: RoundingMode) -> Float {
@@ -1926,7 +2076,7 @@ impl Float {
     }
 
     /// Returns the modified Bessel function of the first kind `Iₙ(self)` for
-    /// integer order `n` and real argument `x`, correctly rounded.
+    /// integer order `n` and real argument `x`.
     ///
     /// Same ascending series as [`Float::bessel_j`] but without the `(−1)ᵐ` sign,
     /// so every term is positive and there is **no** cancellation (DLMF 10.25.2):
@@ -1966,7 +2116,7 @@ impl Float {
     }
 
     /// Returns the digamma function `ψ(x) = Γ'(x)/Γ(x)` for a real argument,
-    /// correctly rounded.
+    /// using adaptive precision.
     ///
     /// # Algorithm
     /// The asymptotic series (DLMF 5.11.2)
@@ -1994,14 +2144,13 @@ impl Float {
                 if is_nonpos_int(self) {
                     return Float::nan(precision);
                 }
-                let x = self.clone();
-                Float::ziv(precision, mode, move |w| digamma_at(&x.round(w, NEAR), w))
+                Float::ziv(precision, mode, |w| digamma_at(self, w))
             }
         }
     }
 
     /// Returns the polygamma function `ψ⁽ⁿ⁾(x)`, the `n`-th derivative of the
-    /// digamma function, for a real argument, correctly rounded. `n = 0` is the
+    /// digamma function, for a real argument. `n = 0` is the
     /// digamma function itself.
     ///
     /// # Algorithm
@@ -2032,15 +2181,12 @@ impl Float {
                 if is_nonpos_int(self) {
                     return Float::nan(precision);
                 }
-                let x = self.clone();
-                Float::ziv(precision, mode, move |w| {
-                    polygamma_at(n, &x.round(w, NEAR), w)
-                })
+                Float::ziv(precision, mode, |w| polygamma_at(n, self, w))
             }
         }
     }
 
-    /// Returns the beta function `B(a, b) = Γ(a)Γ(b)/Γ(a+b)`, correctly rounded.
+    /// Returns the beta function `B(a, b) = Γ(a)Γ(b)/Γ(a+b)`.
     ///
     /// # Algorithm
     /// Computed as `sign · exp(ln|Γ(a)| + ln|Γ(b)| − ln|Γ(a+b)|)` so intermediate
@@ -2060,21 +2206,26 @@ impl Float {
             return Float::nan(precision);
         }
         // Denominator pole `Γ(a+b)` with a finite numerator ⇒ `B = 0` exactly.
-        if let (Some(ra), Some(rb)) = (a.to_rational(), b.to_rational()) {
-            let sum = ra.add(&rb);
-            if sum.denominator() == &Int::ONE && !sum.numerator().is_positive() {
+        // A fractional sum can only be integral if both inputs have
+        // the same least binary place. One extra bit covers the carry.
+        if (a.is_sign_negative() || b.is_sign_negative()) && !is_integral(a) && !is_integral(b) {
+            let (sum, exact) = a.add_ternary(b, a.precision.max(b.precision) + 1, NEAR);
+            if exact == Ordering::Equal && is_nonpos_int(&sum) {
                 return Float::zero(precision);
             }
         }
-        let a = a.clone();
-        let b = b.clone();
-        Float::ziv(precision, mode, move |w| {
-            beta_at(&a.round(w, NEAR), &b.round(w, NEAR), w)
-        })
+        let one = iflt(1, 1);
+        if a == &one {
+            return one.div(b, precision, mode);
+        }
+        if b == &one {
+            return one.div(a, precision, mode);
+        }
+        Float::ziv(precision, mode, |w| beta_at(a, b, w))
     }
 
     /// Returns the Bessel function of the second kind `Yₙ(self)` for integer order
-    /// `n` and real argument `x > 0`, correctly rounded.
+    /// `n` and real argument `x > 0`.
     ///
     /// # Algorithm
     /// The ascending series (DLMF 10.8.1)
@@ -2091,7 +2242,7 @@ impl Float {
     /// (−1)ⁿ Yₙ`.
     ///
     /// # Domain
-    /// Any integer `n` and real `x > 0`. Correctly rounded for moderate `x` (the
+    /// Any integer `n` and real `x > 0`. Designed for moderate `x` (the
     /// guard budget grows linearly with `x`, so very large `x` is progressively
     /// more expensive — in practice good to `x` of a few hundred at reasonable
     /// precision). `Yₙ(0) = −∞`; `x < 0` and non-finite `x` return NaN.
@@ -2115,7 +2266,7 @@ impl Float {
     }
 
     /// Returns the modified Bessel function of the second kind `Kₙ(self)` for
-    /// integer order `n` and real argument `x > 0`, correctly rounded.
+    /// integer order `n` and real argument `x > 0`.
     ///
     /// # Algorithm
     /// The ascending series (DLMF 10.31.1)
@@ -2131,7 +2282,7 @@ impl Float {
     /// bits are added. `K₋ₙ = Kₙ`.
     ///
     /// # Domain
-    /// Any integer `n` and real `x > 0`. Correctly rounded for moderate `x` (the
+    /// Any integer `n` and real `x > 0`. Designed for moderate `x` (the
     /// guard budget grows linearly with `x` — in practice good to `x` of about a
     /// hundred at reasonable precision, less for very large `x`). `Kₙ(0) = +∞`;
     /// `x < 0` and non-finite `x` return NaN.
@@ -2162,8 +2313,9 @@ impl Float {
     }
 }
 
-/// Returns `Some(rounded)` if `val` can be rounded to `prec` bits unambiguously,
-/// else `None` (the caller should recompute at higher precision).
+/// Retry when the estimate is close to a rounding boundary. Halve
+/// the guard-bit count to leave room for intermediate roundoff. The
+/// margin as a fraction of an output ulp must shrink on each retry.
 fn round_ziv(val: &Float, prec: u64, mode: RoundingMode) -> Option<Float> {
     match &val.repr {
         Repr::Normal { sig, .. } => {
@@ -2177,7 +2329,7 @@ fn round_ziv(val: &Float, prec: u64, mode: RoundingMode) -> Option<Float> {
                 return None;
             }
             let low = sig.low_bits(drop);
-            let margin = Nat::one().shl(drop - CHECK);
+            let margin = Nat::one().shl(drop / 2);
             let full = Nat::one().shl(drop);
             let ambiguous = if mode == RoundingMode::Nearest {
                 let half = Nat::one().shl(drop - 1);
@@ -2206,10 +2358,10 @@ fn round_ziv(val: &Float, prec: u64, mode: RoundingMode) -> Option<Float> {
 /// to `x`'s magnitude so a small argument keeps `w`-bit *relative* precision
 /// (a fixed absolute scale would silently hand Ziv an inaccurate value).
 fn odd_series_scale(x: &Float, w: u64) -> Option<u64> {
-    let e = match &x.repr {
-        Repr::Normal { sig, exp, .. } => exp + sig.bit_len() as i64 - 1, // ⌊log2 x⌋
-        _ => return None,                                                // ±0: the sum is x itself
-    };
+    if x.is_zero() {
+        return None;
+    }
+    let e = float_msb(x);
     // The next term is below x·2^(2e); once that clears the guarded target
     // precision, x itself is the correctly-rounded-enough sum.
     if e <= -(w as i64) / 2 - 28 {
@@ -3209,6 +3361,12 @@ fn atan_at(x: &Float, w: u64) -> Float {
     let one = iflt(1, w);
     let neg = x.is_sign_negative();
     let ax = x.abs();
+    // |π/2 − atan(a)| < 1/a. A reciprocal can itself be outside
+    // the exponent range for very large inputs.
+    if i128::from(float_msb(&ax)) > i128::from(w) + 8 {
+        let hp = pi_at(w).scale_pow2(-1);
+        return if neg { hp.neg() } else { hp };
+    }
     let complement = ax.partial_cmp(&one) == Some(Ordering::Greater);
     let mut arg = if complement {
         one.div(&ax, w, NEAR)
@@ -3245,10 +3403,21 @@ const ERFC_SERIES_MAX_X2: i64 = 4;
 /// `⌈x²⌉` as an `i64`, saturating to `i64::MAX` when it overflows (only reached
 /// for enormous arguments, which every caller routes to the "large" branch).
 fn ceil_sq_i64(x: &Float, w: u64) -> i64 {
+    match float_msb(x) {
+        ..=-1 => return i64::from(!x.is_zero()),
+        32.. => return i64::MAX,
+        _ => {}
+    }
     x.mul(x, w, NEAR)
         .ceil()
         .and_then(|i| i.to_i64())
         .unwrap_or(i64::MAX)
+}
+
+fn negligible_erfc(x: &Float, p: u64) -> bool {
+    // |x| ≥ ceil(√(p+2)) suffices, using e > 2.
+    let threshold = p.saturating_add(2).isqrt() + 1;
+    x.abs() >= Float::from_int(&Int::from_u64(threshold), 64, NEAR)
 }
 
 /// `erf(x)` for finite non-zero `x` at working precision `w`. Odd in `x`.
@@ -3289,9 +3458,13 @@ fn erfc_at(x: &Float, w: u64) -> Float {
 /// integer multiple of `2^-n`, like [`exp_at`]); its terms peak near `e^{a²}`, so
 /// the scale carries `⌈1.44·a²⌉` bits beyond `w` to keep the result accurate.
 fn erf_series(a: &Float, w: u64) -> Float {
+    if 2 * (i128::from(float_msb(a)) + 1) < -i128::from(w) - 8 {
+        // Relative error of the linear term is bounded by a².
+        return a.mul(&iflt(2, w).div(&pi_at(w).sqrt(w, NEAR), w, NEAR), w, NEAR);
+    }
     let a2c = ceil_sq_i64(a, w).max(0) as u64;
     // 1.4427 ≈ log₂ e, so a2c·185/128 ≥ a²·log₂ e bounds the peak-term growth.
-    let n = w + a2c.saturating_mul(185) / 128 + 16;
+    let n = w + cancellation_bits(a, w) + a2c.saturating_mul(185) / 128 + 16;
     // The Kummer sum `a·Σ (2a²)ⁿ/(1·3···(2n+1))`, scaled by 2ⁿ.
     let as_ = scaled_int(a, n as i64).magnitude();
     let sum = if w >= ERF_RECT_THRESHOLD {
@@ -3437,17 +3610,30 @@ fn zeta_at(s: &Float, w: u64) -> Float {
     let eta = sum.div(&df, w, NEAR);
     // ζ(s) = η(s) / (1 − 2^{1−s}); 2^{1−s} = exp((1−s)·ln2).
     let one = iflt(1, w);
-    let two_pow = one.sub(s, w, NEAR).mul(&ln2, w, NEAR).exp(w, NEAR);
-    let factor = one.sub(&two_pow, w, NEAR);
+    let t = one.sub(s, w, NEAR).mul(&ln2, w, NEAR);
+    // For tiny t the relative correction to 1−exp(t) ≈ −t is
+    // O(|t|). Otherwise explicitly cover the subtraction's lost bits.
+    let factor = if float_msb(&t) < -(w as i64) - 8 {
+        t.neg()
+    } else {
+        let n = w + cancellation_bits(&t, w) + 8;
+        one.sub(&t.exp(n, NEAR), n, NEAR)
+    };
     eta.div(&factor, w, NEAR)
 }
 
 /// `⌊log₂|x|⌋` for a finite non-zero `x`, or `i64::MIN` for ±0/±∞/NaN.
 fn float_msb(x: &Float) -> i64 {
     match &x.repr {
-        Repr::Normal { sig, exp, .. } => exp + sig.bit_len() as i64 - 1,
+        Repr::Normal { sig, exp, .. } => exp.saturating_add((sig.bit_len() - 1) as i64),
         _ => i64::MIN,
     }
+}
+
+// At most w extra bits: a smaller value either takes the linear
+// approximation or is handled as a signed perturbation before this.
+fn cancellation_bits(x: &Float, w: u64) -> u64 {
+    float_msb(x).min(0).unsigned_abs().min(w)
 }
 
 /// An incrementally-extended table of Bernoulli numbers `B₀, B₁, B₂, …` as exact
@@ -3527,13 +3713,33 @@ fn stirling_tail(z: &Float, w: u64) -> Float {
 /// `ln Γ(x)` for finite `x > 0` at working precision `w`, via Stirling with an
 /// upward argument shift `Γ(x) = Γ(z)/∏_{j<m}(x+j)`, `z = x+m ≳ w/4`.
 fn ln_gamma_at(x: &Float, w: u64) -> Float {
+    let mut extra = 0;
+    if (-1..=1).contains(&float_msb(x)) {
+        // Γ(1)=Γ(2)=1. Near these roots of ln Γ the subtraction in
+        // Stirling's formula loses about −log₂|x−k| significant bits.
+        for k in [1, 2] {
+            let d = x.sub(&iflt(k, 1), w, NEAR);
+            if d.is_zero() {
+                return Float::zero(w);
+            }
+            if float_msb(&d) < -(w as i64) - 12 {
+                // ln Γ(k+d) = ψ(k)·d + O(d²), ψ(k) = k−1−γ for k=1,2.
+                return d.mul(&iflt(k - 1, w).sub(&gamma_at(w), w, NEAR), w, NEAR);
+            }
+            extra = extra.max(cancellation_bits(&d, w));
+        }
+    }
     // Guard against the cancellation in ln Γ(z) − ln P (both ≈ z ln z) and the
     // O(m) rounding of the shift product; both are bounded by a few ·bitlen(w).
     let bw = 64 - w.leading_zeros() as u64;
-    let n = w + 2 * bw + 48;
+    let n = w + 2 * bw + 48 + extra;
     // Shift so that z = x + m reaches the numeric threshold Z ≈ n/4.
     let z_thresh = (n / 4 + 8) as i64;
-    let fx = x.floor().and_then(|i| i.to_i64()).unwrap_or(z_thresh);
+    let fx = if float_msb(x) >= 63 {
+        z_thresh
+    } else {
+        x.floor().and_then(|i| i.to_i64()).unwrap_or(z_thresh)
+    };
     let m = if fx >= z_thresh { 0 } else { z_thresh - fx };
     let z = x.add(&iflt(m, n), n, NEAR);
     // P = ∏_{j=0}^{m−1} (x + j); ln Γ(x) = ln Γ(z) − ln P.
@@ -3559,6 +3765,11 @@ fn ln_gamma_at(x: &Float, w: u64) -> Float {
 fn gamma_pos_at(x: &Float, w: u64) -> Float {
     // exp needs its argument to ~2^{-w} absolute; ln Γ(x) can be as large as
     // ≈ x·ln x, so carry log₂|ln Γ(x)| extra bits.
+    // For x ≥ 2^63, even the exponent of Γ(x) exceeds i64::MAX.
+    // Do not allocate a working precision proportional to the exponent.
+    if float_msb(x) >= 63 {
+        return Float::infinity(w);
+    }
     let extra = float_msb(x).max(0) as u64 + 40;
     let ln_g = ln_gamma_at(x, w + extra);
     ln_g.exp(w, NEAR)
@@ -3574,7 +3785,7 @@ fn gamma_fn_at(x: &Float, w: u64) -> Float {
         let one = iflt(1, n);
         let one_minus_x = one.sub(x, n, NEAR);
         let g1 = gamma_pos_at(&one_minus_x, n);
-        let sin_pix = pi_at(n).mul(x, n, NEAR).sin(n, NEAR);
+        let sin_pix = sin_pi(x, n);
         return pi_at(n)
             .div(&sin_pix.mul(&g1, n, NEAR), n, NEAR)
             .round(w, NEAR);
@@ -3708,10 +3919,29 @@ fn harmonic_float(n: u64, w: u64) -> Float {
 
 /// True if `x` is a non-positive integer (`0, −1, −2, …`), i.e. a pole of `Γ`.
 fn is_nonpos_int(x: &Float) -> bool {
-    match x.to_rational() {
-        Some(r) => r.denominator() == &Int::ONE && !r.numerator().is_positive(),
-        None => false,
+    x.is_zero() || (x.is_sign_negative() && is_integral(x))
+}
+
+fn is_integral(x: &Float) -> bool {
+    match &x.repr {
+        Repr::Normal { sig, exp, .. } => *exp >= 0 || sig.trailing_zeros() >= exp.unsigned_abs(),
+        Repr::Zero(_) => true,
+        _ => false,
     }
+}
+
+// Reduce the exact argument modulo one before multiplying by π. This
+// preserves tiny distances from a pole even when x rounds to an integer.
+fn reduced_pi_argument(x: &Float, w: u64) -> (Float, bool) {
+    let k = x.round_to_int().expect("finite argument");
+    let nearest = Float::from_int(&k, u64::from(k.bit_len()).max(1), NEAR);
+    (pi_at(w).mul(&x.sub(&nearest, w, NEAR), w, NEAR), k.is_odd())
+}
+
+fn sin_pi(x: &Float, w: u64) -> Float {
+    let (r, odd) = reduced_pi_argument(x, w);
+    let s = r.sin(w, NEAR);
+    if odd { s.neg() } else { s }
 }
 
 /// Digamma asymptotic tail `Σ_{k≥1} B₂ₖ / (2k·z^{2k})` at precision `w`, for a
@@ -3751,7 +3981,11 @@ fn digamma_pos_at(x: &Float, w: u64) -> Float {
     let bw = 64 - w.leading_zeros() as u64;
     let n = w + 2 * bw + 48;
     let z_thresh = (n / 4 + 8) as i64;
-    let fx = x.floor().and_then(|i| i.to_i64()).unwrap_or(z_thresh);
+    let fx = if float_msb(x) >= 63 {
+        z_thresh
+    } else {
+        x.floor().and_then(|i| i.to_i64()).unwrap_or(z_thresh)
+    };
     let m = if fx >= z_thresh { 0 } else { z_thresh - fx };
     let z = x.add(&iflt(m, n), n, NEAR);
     // Σ_{j=0}^{m−1} 1/(x+j).
@@ -3778,7 +4012,7 @@ fn digamma_at(x: &Float, w: u64) -> Float {
         let one = iflt(1, n);
         let one_minus_x = one.sub(x, n, NEAR);
         let psi1 = digamma_pos_at(&one_minus_x, n);
-        let pix = pi_at(n).mul(x, n, NEAR);
+        let pix = reduced_pi_argument(x, n).0;
         let cot = pix.cos(n, NEAR).div(&pix.sin(n, NEAR), n, NEAR);
         let pcot = pi_at(n).mul(&cot, n, NEAR);
         return psi1.sub(&pcot, n, NEAR).round(w, NEAR);
@@ -3838,7 +4072,11 @@ fn polygamma_at(order: u64, x: &Float, w: u64) -> Float {
     let bw = 64 - w.leading_zeros() as u64;
     let n = w + 2 * bw + 48;
     let z_thresh = ((n / 4 + 8) as i64).max(2 * order as i64 + 8);
-    let fx = x.floor().and_then(|i| i.to_i64()).unwrap_or(z_thresh);
+    let fx = if float_msb(x) >= 63 {
+        z_thresh
+    } else {
+        x.floor().and_then(|i| i.to_i64()).unwrap_or(z_thresh)
+    };
     let m = if fx >= z_thresh { 0 } else { z_thresh - fx };
     let z = x.add(&iflt(m, n), n, NEAR);
     let psi_z = polygamma_asymp(order, &z, n);
@@ -3870,7 +4108,7 @@ fn signed_ln_gamma_at(x: &Float, w: u64) -> (bool, Float) {
     let one = iflt(1, n);
     let one_minus_x = one.sub(x, n, NEAR);
     let lg = ln_gamma_at(&one_minus_x, n);
-    let sinpix = pi_at(n).mul(x, n, NEAR).sin(n, NEAR);
+    let sinpix = sin_pi(x, n);
     let ln_pi = pi_at(n).ln(n, NEAR);
     let ln_abs_sin = sinpix.abs().ln(n, NEAR);
     let lnabs = ln_pi

@@ -306,6 +306,40 @@ impl Float {
         Ok((Float { repr, precision }, ternary))
     }
 
+    /// Finish a normalized p-bit significand with known rounding bits.
+    #[inline]
+    fn finish_limbs(
+        neg: bool,
+        mut sig: Nat,
+        mut exp: i128,
+        p: u64,
+        mode: RoundingMode,
+        (guard, sticky): (bool, bool),
+    ) -> Result<(Self, Ordering)> {
+        debug_assert_eq!(sig.bit_len(), p);
+        let up = crate::binary::increment(mode, neg, !sig.is_even(), guard, sticky);
+        if up {
+            sig.add_assign_u64(1);
+            if sig.bit_len() > p {
+                sig.shr_assign_bits(1);
+                exp += 1;
+            }
+        }
+        let direction = if !(guard || sticky) {
+            Ordering::Equal
+        } else if up != neg {
+            Ordering::Greater
+        } else {
+            Ordering::Less
+        };
+        let repr = Repr::Normal {
+            neg,
+            sig,
+            exp: i64::try_from(exp).map_err(|_| Error::Overflow)?,
+        };
+        Ok((Self { repr, precision: p }, direction))
+    }
+
     /// Builds a [`Float`] from an integer, rounded to `precision` bits.
     pub fn from_int(n: &Int, precision: u64, mode: RoundingMode) -> Float {
         Float::from_int_ternary(n, precision, mode).0
@@ -822,6 +856,18 @@ impl Float {
                 // integer-valued operands multiply at their true size.
                 let (sa, ea) = strip_pow2(sa, *ea);
                 let (sb, eb) = strip_pow2(sb, *eb);
+                if (16..=160).contains(&sa.as_limbs().len())
+                    && (16..=160).contains(&sb.as_limbs().len())
+                    && let Some((product, shift)) = sa.high_product(&sb, precision.max(1))
+                {
+                    return Self::round_sig(
+                        na ^ nb,
+                        Cow::Owned(product),
+                        ea + eb + i128::from(shift),
+                        precision,
+                        mode,
+                    );
+                }
                 Self::round_sig(na ^ nb, Cow::Owned(sa.mul(&sb)), ea + eb, precision, mode)?
             }
         })
@@ -910,6 +956,22 @@ impl Float {
                         i128::from(*ea) - i128::from(*eb),
                         precision,
                         mode,
+                    );
+                }
+                if (128..=6144).contains(&precision)
+                    && precision.is_multiple_of(64)
+                    && self.precision == precision
+                    && rhs.precision == precision
+                    && sb.as_limbs()[0] != 0
+                    && let Some((q, shift, discarded)) = sa.div_aligned(sb)
+                {
+                    return Self::finish_limbs(
+                        na ^ nb,
+                        q,
+                        i128::from(*ea) - i128::from(*eb) - i128::from(shift),
+                        precision,
+                        mode,
+                        discarded,
                     );
                 }
                 // Trailing zero bits of a significand are an exact power-of-two

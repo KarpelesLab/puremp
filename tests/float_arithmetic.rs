@@ -337,3 +337,51 @@ fn quotient_sticky_bit_distinguishes_exact_multiples_and_neighbors() {
         }
     }
 }
+
+#[test]
+fn large_products_and_aligned_quotients_round_once() {
+    // Changing only the input precision leaves the mathematical quotient
+    // alone and forces the general division path. For products compare
+    // directly with the exact integer result, including the ternary flag.
+    let mut seed = 0xaa37_2f6a_bec9_2187u64;
+    for n in [2, 3, 4, 11, 12, 13, 16, 17, 31, 64, 96, 97, 160] {
+        let mut dense = || {
+            let mut limbs: Vec<_> = (0..n)
+                .map(|_| {
+                    seed ^= seed << 13;
+                    seed ^= seed >> 7;
+                    seed ^= seed << 17;
+                    seed
+                })
+                .collect();
+            limbs[0] |= 1;
+            limbs[n - 1] |= 1 << 63;
+            Int::from_limbs(puremp::Sign::Positive, &limbs)
+        };
+        let p = 64 * n as u64;
+        let top = Int::ONE.mul_2k(p).sub(&Int::ONE);
+        let low = Int::ONE.mul_2k(p - 1).add(&Int::ONE);
+        for (a, b) in [
+            (dense(), dense()),
+            (dense().neg(), dense()),
+            (top.clone(), top.clone()),
+            (top.clone(), low.clone()),
+            (low, top.neg()),
+            (top.sub(&Int::ONE), top),
+        ] {
+            let x = Float::from_int(&a, p, Nearest);
+            let y = Float::from_int(&b, p, Nearest);
+            let wider = Float::from_int(&a, p + 1, Nearest);
+            let product = a.mul(&b);
+            for mode in MODES {
+                assert_eq!(x.div_ternary(&y, p, mode), wider.div_ternary(&y, p, mode));
+                for bits in [1, p - 13, p, p + 1] {
+                    assert_eq!(
+                        x.mul_ternary(&y, bits, mode),
+                        Float::from_int_ternary(&product, bits, mode)
+                    );
+                }
+            }
+        }
+    }
+}

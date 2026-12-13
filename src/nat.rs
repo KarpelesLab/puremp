@@ -5064,6 +5064,83 @@ impl Nat {
         self.div_rem_tuned(rhs, BZ_THRESHOLD)
     }
 
+    /// Leading portion of a product, with enough low bits to round in
+    /// every direction. Return None if the omitted terms might affect it.
+    #[cfg(feature = "float")]
+    pub(crate) fn high_product(&self, rhs: &Nat, p: u64) -> Option<(Nat, u64)> {
+        let (a, b) = (&self.limbs, &rhs.limbs);
+        // For each pair of rows before k we discard a prefix of b.
+        // In units of B^k (B = 2^64), each omitted contribution is
+        // strictly less than B². Leave three full limbs below the guard.
+        let bits = self.bit_len() + rhs.bit_len();
+        let k = ((bits.checked_sub(p)?.checked_sub(194)? / 64) as usize)
+            .min(a.len())
+            .min(b.len())
+            & !1;
+        if k < 8 {
+            return None;
+        }
+        let mut out = alloc::vec![0; a.len() + b.len() - k];
+        for i in (0..k).step_by(2) {
+            let tail = &b[k - i..];
+            if !tail.is_empty() {
+                addmul2_row(&mut out[..tail.len() + 2], tail, a[i], a[i + 1]);
+            }
+        }
+        mul_into_schoolbook(&a[k..], b, &mut out);
+        // A carry from the omitted part can add at most k/2 to word 2.
+        // If that word is nonzero and cannot overflow, the leading bits
+        // (including the guard) agree and both sticky bits are set.
+        if out[2] == 0 || out[2] > Limb::MAX - (k / 2) as Limb {
+            return None;
+        }
+        Some((Nat::from_limb_vec(out), k as u64 * 64))
+    }
+
+    /// Equal, full-limb bit lengths. Produce exactly n quotient limbs and
+    /// derive both rounding bits directly from the residual.
+    #[cfg(feature = "float")]
+    pub(crate) fn div_aligned(&self, rhs: &Nat) -> Option<(Nat, u64, (bool, bool))> {
+        let n = self.limbs.len();
+        debug_assert!(self.bit_len() == rhs.bit_len() && self.bit_len() == 64 * n as u64);
+        let less = self < rhs;
+        let mut q = Nat {
+            limbs: alloc::vec![0; n],
+        };
+        let mut local = [0; 192];
+        let u = &mut local[..2 * n];
+        if less {
+            u[n..].copy_from_slice(&self.limbs);
+        } else {
+            shl_limbs_into(&self.limbs, 63, &mut u[n - 1..]);
+        }
+        let d = &rhs.limbs;
+        let bits = if n < 12 {
+            div_schoolbook_normalized::<false>(u, d, &mut q.limbs);
+            let r = &u[..n];
+            let guard = r[n - 1] >> 63 != 0
+                || (0..n)
+                    .rev()
+                    .map(|i| r[i] << 1 | if i > 0 { r[i - 1] >> 63 } else { 0 })
+                    .cmp(d.iter().rev().copied())
+                    != Ordering::Less;
+            // A nonzero exact half would make the reduced denominator
+            // divisible by 2^(64n), larger than any n-limb divisor.
+            (guard, r.iter().any(|&x| x != 0))
+        } else {
+            div_schoolbook_normalized::<true>(u, d, &mut q.limbs);
+            // The deferred products overestimate the remainder by less
+            // than n high-word units. Near zero or half, use full division.
+            let top = u[n - 1];
+            let half = d[n - 1] >> 1;
+            if top < n as Limb || (top >= half && top - half <= n as Limb) {
+                return None;
+            }
+            (top > half, true)
+        };
+        Some((q, n as u64 * 64 - u64::from(!less), bits))
+    }
+
     /// Quotient only, for a divisor with at least two limbs. Ordinary
     /// sizes need just the output allocation. Larger operands retain
     /// division dispatch to Burnikel-Ziegler and Newton.

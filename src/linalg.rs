@@ -720,3 +720,9 @@ pub use complex::{ComplexCholesky, ComplexQr, complex_cholesky, complex_qr};
 mod eigen;
 #[cfg(feature = "complex")]
 pub use eigen::{Eigen, eigen};
+
+mod calculus;
+pub use calculus::{
+    matrix_cos, matrix_cosh, matrix_exp_frechet, matrix_frechet, matrix_log_frechet, matrix_sin,
+    matrix_sin_cos, matrix_sinh, matrix_sinh_cosh, matrix_sqrt_frechet, matrix_tan, matrix_tanh,
+};

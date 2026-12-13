@@ -7,7 +7,7 @@ use super::{
 
 type M = Matrix<Float>;
 
-fn work(a: &M, p: u64) -> Result<u64> {
+pub(super) fn work(a: &M, p: u64) -> Result<u64> {
     if !a.is_square() || p == 0 {
         return Err(Error::Domain);
     }
@@ -15,7 +15,7 @@ fn work(a: &M, p: u64) -> Result<u64> {
     working_precision(a, p.max(precision))
 }
 
-fn diagonal(a: &M) -> bool {
+pub(super) fn diagonal(a: &M) -> bool {
     (0..a.rows()).all(|i| (0..a.cols()).all(|j| i == j || a.get(i, j).is_zero()))
 }
 
@@ -180,7 +180,7 @@ fn schur_root(t: &M, w: u64) -> Result<M> {
     Ok(r)
 }
 
-fn solve(a: &M, b: &M, w: u64) -> Result<M> {
+pub(super) fn solve(a: &M, b: &M, w: u64) -> Result<M> {
     let f = lu(a, w)?;
     let mut out = Matrix::filled(Float::zero(w), a.rows(), b.cols());
     for j in 0..b.cols() {

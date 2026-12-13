@@ -647,11 +647,16 @@ impl Int {
     /// Truncated remainder (sign of `self`); panics if `d` is zero.
     #[inline]
     pub fn rem_trunc(&self, d: &Int) -> Int {
-        if let (Repr::Large { sign, mag }, Repr::Small { mag: b, .. }) = (&self.0, &d.0) {
-            assert!(*b != 0, "division by zero");
-            return Self::small(*sign == Sign::Negative, mag.rem_small(*b));
+        match (&self.0, &d.0) {
+            (Repr::Large { sign, mag }, Repr::Large { mag: b, .. }) => {
+                Self::from_sign_magnitude(*sign, mag.remainder_large(b))
+            }
+            (Repr::Large { sign, mag }, Repr::Small { mag: b, .. }) => {
+                assert!(*b != 0, "division by zero");
+                Self::small(*sign == Sign::Negative, mag.rem_small(*b))
+            }
+            _ => self.div_rem_trunc(d).1,
         }
-        self.div_rem_trunc(d).1
     }
 
     /// Euclidean `(quotient, remainder)` with `0 ≤ remainder < |d|`; panics if

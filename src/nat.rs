@@ -3870,10 +3870,16 @@ impl ArithmeticScratch {
     }
 
     fn knuth_into(&mut self, q: &mut Nat, r: &mut Nat, a: &Nat, b: &Nat) {
+        q.limbs.resize(a.limbs.len() - b.limbs.len() + 1, 0);
+        self.knuth_slices(&mut q.limbs, r, a, b);
+        q.normalize();
+    }
+
+    fn knuth_slices(&mut self, q: &mut [Limb], r: &mut Nat, a: &Nat, b: &Nat) {
         let n = b.limbs.len();
         let shift = b.limbs[n - 1].leading_zeros();
         let m = a.limbs.len() - n;
-        q.limbs.resize(m + 1, 0);
+        debug_assert_eq!(q.len(), m + 1);
         if m == 0 {
             // The ratio of the leading two words overestimates the exact
             // ratio by less than one quotient unit. In these units the
@@ -3893,12 +3899,12 @@ impl ArithmeticScratch {
                 add_n(&mut r.limbs, &b.limbs);
             }
             r.normalize();
-            q.limbs[0] = digit;
+            q[0] = digit;
             return;
         }
         r.limbs.resize(a.limbs.len() + usize::from(shift != 0), 0);
         if shift == 0 {
-            knuth_aligned::<false>(&a.limbs, &b.limbs, &mut q.limbs, &mut r.limbs);
+            knuth_aligned::<false>(&a.limbs, &b.limbs, q, &mut r.limbs);
         } else {
             // Small shifted divisors fit in a fixed-size stack buffer.
             let mut local = [0; 16];
@@ -3910,9 +3916,8 @@ impl ArithmeticScratch {
             };
             shl_limbs_into(&b.limbs, shift, d);
             shl_limbs_into(&a.limbs, shift, &mut r.limbs);
-            div_schoolbook_normalized::<false>(&mut r.limbs, d, &mut q.limbs);
+            div_schoolbook_normalized::<false>(&mut r.limbs, d, q);
         }
-        q.normalize();
         r.limbs.truncate(n);
         shr_limbs_in_place(&mut r.limbs, shift);
         r.normalize();
@@ -5714,6 +5719,46 @@ impl Nat {
         }
         q.normalize();
         q
+    }
+
+    /// Discard the quotient on the stack for short schoolbook divisions.
+    /// Keep the regular dispatch for long quotients and recursive algorithms.
+    pub(crate) fn remainder_large(&self, rhs: &Nat) -> Nat {
+        let (a, b) = (&self.limbs, &rhs.limbs);
+        let n = b.len();
+        debug_assert!(n >= 2);
+        match self.cmp_ref(rhs) {
+            Ordering::Less => return self.clone(),
+            Ordering::Equal => return Nat::zero(),
+            Ordering::Greater => {}
+        }
+        if let Some(bits) = rhs.multiword_power_of_two() {
+            return self.low_bits(bits);
+        }
+        // As in quotient_large, fixed lengths specialize the inner loop.
+        if a.len() == 2 * n && b[n - 1] >> 63 != 0 {
+            macro_rules! fixed {
+                ($n:literal) => {{
+                    let mut u = [0; 2 * $n];
+                    knuth_aligned::<false>(&a[..2 * $n], &b[..$n], &mut [0; $n + 1], &mut u);
+                    return Nat::from_limbs(&u[..$n]);
+                }};
+            }
+            match n {
+                2 => fixed!(2),
+                4 => fixed!(4),
+                8 => fixed!(8),
+                16 => fixed!(16),
+                _ => {}
+            }
+        }
+        let m = a.len() - n;
+        if m <= 64 {
+            let mut r = Nat::zero();
+            ArithmeticScratch::new().knuth_slices(&mut [0; 65][..m + 1], &mut r, self, rhs);
+            return r;
+        }
+        self.div_rem(rhs).expect("nonzero divisor").1
     }
 
     pub(crate) fn div_rem_tuned(&self, rhs: &Nat, bz: usize) -> Option<(Nat, Nat)> {
@@ -10619,6 +10664,30 @@ mod tests {
                 _ => next(),
             })
             .collect()
+    }
+
+    #[test]
+    fn remainder_only_matches_division() {
+        let mut state = 0x9876_1234_abcd_4321;
+        for n in [2, 3, 4, 8, 16, 17, 64] {
+            for m in [0, 1, n, 64, 65] {
+                for top in [1, 1 << 62, 1 << 63, Limb::MAX] {
+                    let mut words = edgy_limbs(&mut state, n);
+                    words[n - 1] = top;
+                    let b = Int::from(Nat::from_limb_vec(words));
+                    let mut words = edgy_limbs(&mut state, n + m);
+                    words[n + m - 1] |= 1 << 63;
+                    let a = Int::from(Nat::from_limb_vec(words));
+                    for (x, y) in [(&a, &b), (&b, &a), (&b, &b)] {
+                        let r = x.div_rem_trunc(y).1;
+                        assert_eq!(x.rem_trunc(&y.neg()), r);
+                        assert_eq!(x.neg().rem_trunc(y), r.neg());
+                    }
+                    let p = Int::from(Nat::one().shl(64 * (n as u64 - 1)));
+                    assert_eq!(a.rem_trunc(&p), a.div_rem_trunc(&p).1);
+                }
+            }
+        }
     }
 
     #[test]

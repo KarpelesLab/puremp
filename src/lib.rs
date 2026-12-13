@@ -247,8 +247,8 @@ pub use numerics::{
 };
 #[cfg(all(feature = "numerics", feature = "linalg"))]
 pub use numerics::{
-    NonlinearSolution, levenberg_marquardt, ode_bdf2, ode_bdf2_system, ode_sdirk2,
-    ode_sdirk2_system, solve_nonlinear,
+    NonlinearSolution, constrained_least_squares, levenberg_marquardt, minimize_trust_region,
+    ode_bdf2, ode_bdf2_system, ode_sdirk2, ode_sdirk2_system, solve_nonlinear,
 };
 #[cfg(feature = "int")]
 mod checked;

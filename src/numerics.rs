@@ -4,7 +4,8 @@
 //! minimization problems, and [`minimize_bounded`] enforces box constraints.
 //! [`minimize_constrained`] accepts smooth equalities and inequalities.
 //! With `linalg`, `solve_nonlinear` applies damped Newton iteration and
-//! `levenberg_marquardt` fits nonlinear least squares. All check the rounded result.
+//! `minimize_trust_region` uses a Hessian. Fit nonlinear residuals using
+//! `levenberg_marquardt` or `constrained_least_squares`. All check the rounded result.
 //!
 //! [`integrate`] and [`solve_ivp`] extrapolate in the squared mesh size.
 //! [`ode_dopri5`] and [`ode_dopri5_system`] adapt the step size locally.
@@ -437,3 +438,8 @@ pub use stiff::{ode_bdf2, ode_bdf2_system, ode_sdirk2, ode_sdirk2_system};
 
 mod constrained;
 pub use constrained::{ConstrainedResult, Constraint, minimize_constrained};
+
+#[cfg(feature = "linalg")]
+mod trust;
+#[cfg(feature = "linalg")]
+pub use trust::{constrained_least_squares, minimize_trust_region};

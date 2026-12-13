@@ -109,7 +109,7 @@ fn difference(x: &[Float], y: &[Float]) -> Vec<Float> {
     x.iter().zip(y).map(|(a, b)| a - b).collect()
 }
 
-fn trial(x: &[Float], d: &[Float], step: &Float, w: u64) -> Result<Vec<Float>> {
+pub(super) fn trial(x: &[Float], d: &[Float], step: &Float, w: u64) -> Result<Vec<Float>> {
     let y = x
         .iter()
         .zip(d)
@@ -568,6 +568,31 @@ pub fn solve_nonlinear<T: Evaluation<(Vec<Float>, Matrix<Float>)>>(
     }
 }
 
+// Objective and Jᵀr shared by the constrained and damped solvers.
+// Round each dot product once, including nearly cancelling columns.
+#[cfg(feature = "linalg")]
+pub(super) fn least_squares_model(
+    r: &[Float],
+    j: &Matrix<Float>,
+    n: usize,
+    w: u64,
+) -> Result<(Float, Vec<Float>)> {
+    if r.is_empty() || j.rows() != r.len() || j.cols() != n {
+        return Err(Error::Domain);
+    }
+    r.iter().chain(j.as_slice()).try_for_each(check)?;
+    let value = Float::checked_dot(r, r, w, Nearest)?.checked_ldexp(-1)?;
+    let terms: Vec<_> = r.iter().collect();
+    let mut column = Vec::with_capacity(r.len());
+    let mut gradient = Vec::with_capacity(n);
+    for k in 0..n {
+        column.clear();
+        column.extend(j.as_slice().chunks_exact(n).map(|row| &row[k]));
+        gradient.push(Float::reduce(&column, Some(&terms), w, Nearest, true)?.0);
+    }
+    Ok((value, gradient))
+}
+
 #[cfg(feature = "linalg")]
 struct Residuals {
     residual: Vec<Float>,
@@ -579,28 +604,12 @@ struct Residuals {
 #[cfg(feature = "linalg")]
 impl Residuals {
     fn new(residual: Vec<Float>, jacobian: Matrix<Float>, n: usize, w: u64) -> Result<Self> {
-        if jacobian.cols() != n || residual.is_empty() {
-            return Err(Error::Domain);
-        }
-        jacobian.as_slice().iter().try_for_each(check)?;
-        let residual = vector(residual, jacobian.rows(), w)?;
-        let half = Float::from_int_exp(&Int::ONE, -1, w, Nearest);
-        let value = dot(&residual, &residual, w)?.checked_mul(&half, w, Nearest)?;
-        let mut gradient_norm = Float::zero(w);
-        for j in 0..n {
-            let mut g = Float::zero(w);
-            for (i, r) in residual.iter().enumerate() {
-                g = r.checked_fma(jacobian.get(i, j), &g, w, Nearest)?;
-            }
-            if g.abs() > gradient_norm {
-                gradient_norm = g.abs();
-            }
-        }
+        let (value, gradient) = least_squares_model(&residual, &jacobian, n, w)?;
         Ok(Self {
-            residual,
+            residual: round(&residual, w),
             jacobian,
             value,
-            gradient_norm,
+            gradient_norm: norm(&gradient),
         })
     }
 

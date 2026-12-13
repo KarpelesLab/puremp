@@ -1426,6 +1426,44 @@ fn newton_div_rem(a: &Nat, b: &Nat) -> (Nat, Nat) {
     PreInv::new(b).div_rem(a)
 }
 
+fn bz_width(n: usize) -> usize {
+    // Pad with low zero limbs for even splits down to BZ_BASE. Let
+    // smaller blocks split only when already even. Scale both operands identically.
+    let mut block = 1;
+    while n.div_ceil(block) >= BZ_BASE {
+        block *= 2;
+    }
+    n.next_multiple_of(block)
+}
+
+/// Divide a normalized dividend one divisor-width block at a time.
+fn bz_windows<const QUOTIENT_ONLY: bool, const TRIAL: bool>(
+    dividend: &mut [Limb],
+    d: &[Limb],
+    q: &mut [Limb],
+    ws: &mut [Limb],
+) {
+    let width = d.len();
+    for (i, part) in q.chunks_mut(width).enumerate().rev() {
+        let start = i * width;
+        let window = &mut dividend[start..start + width + part.len()];
+        if QUOTIENT_ONLY && i == 0 {
+            // All earlier blocks need exact remainders. In the final
+            // block only the high half still needs one, so the low
+            // half can defer products below the quotient boundary.
+            debug_assert!(width.is_multiple_of(2));
+            let half = width / 2;
+            if part.len() > half {
+                bz_div_half(&mut window[half..], d, &mut part[half..], ws);
+            }
+            let k = half.min(part.len());
+            div_schoolbook_impl::<true, TRIAL>(ws, &mut window[..width + k], d, &mut part[..k]);
+        } else {
+            bz_div_window(window, d, part, ws);
+        }
+    }
+}
+
 /// Divide `a` by the normalized `n`-limb `b`, leaving the remainder in
 /// `a[..n]`. The top `n` limbs of `a` are less than `b`, so its quotient
 /// fits in `q` (up to `n` limbs). Partial blocks occur at the high end.
@@ -1488,10 +1526,51 @@ fn bz_div_half(a: &mut [Limb], b: &[Limb], q: &mut [Limb], ws: &mut [Limb]) {
     debug_assert!(r.iter().rev().cmp(b.iter().rev()).is_lt());
 }
 
-/// Largest root size (limbs) handled by the allocation-free slice square
-/// root [`sqrtrem_slice`]; above it the `Nat`-based recursion (whose divisions
-/// and squarings use the sub-quadratic kernels) takes over.
+/// Largest root size (limbs) using stack temporaries.
 pub(crate) const SQRT_SLICE_LIMBS: usize = 96;
+
+/// Up to this size use the slice recursion with a shared heap workspace.
+/// Beyond it the Nat recursion can also dispatch to NTT and Newton division.
+const SQRT_WORK_LIMBS: usize = 2048;
+
+/// Extra space for a recursive division or Toom square at the top level.
+/// Every smaller level reuses the same scratch space.
+fn sqrt_scratch_len(n: usize) -> usize {
+    let h = n / 2 + 1;
+    let base = 3 * n + 8;
+    if h < BZ_BASE {
+        return base;
+    }
+    let width = bz_width(h);
+    base + toom_scratch_len(h).max(4 * width + 1 + toom_scratch_len(width / 2))
+}
+
+/// Divide a normalized square-root remainder window by the high root.
+/// Trial roots need only the quotient except at rounding boundaries.
+fn sqrt_div<const TRIAL: bool>(a: &mut [Limb], d: &[Limb], q: &mut [Limb], scratch: &mut [Limb]) {
+    let n = d.len();
+    // Trial division already skips the low triangle of products.
+    // It stays competitive through twice the usual block size.
+    let cutoff = if TRIAL { 2 * BZ_BASE } else { BZ_BASE };
+    if n < cutoff {
+        div_schoolbook_impl::<TRIAL, TRIAL>(&mut [], a, d, q);
+        return;
+    }
+    let width = bz_width(n);
+    let pad = width - n;
+    if pad == 0 {
+        bz_windows::<TRIAL, TRIAL>(a, d, q, scratch);
+        return;
+    }
+    let (b, rest) = scratch.split_at_mut(width);
+    let (u, ws) = rest.split_at_mut(width + q.len());
+    b[..pad].fill(0);
+    b[pad..].copy_from_slice(d);
+    u[..pad].fill(0);
+    u[pad..].copy_from_slice(a);
+    bz_windows::<TRIAL, TRIAL>(u, b, q, ws);
+    a[..n].copy_from_slice(&u[pad..width]);
+}
 
 /// Two-limb base case of `sqrtrem_slice`. With β = 2^64 and the top
 /// half H = x² + t, split the low root digit off with a single division
@@ -1525,8 +1604,8 @@ fn sqrtrem_two(a: &[Limb]) -> (u128, u128, Limb) {
 /// Preconditions: `a.len() == 2n`, `s.len() == r.len() == n`, `n ≥ 1`, and the
 /// top limb of `a` is `≥ 2^62`. Writes `s = ⌊√a⌋` and the low `n` limbs of
 /// `a − s²` into `r`, returning the remainder's top limb (`0` or `1`, since
-/// the remainder is `≤ 2s`). `scratch` needs `3n + 8` limbs; the recursive call
-/// on the top half reuses it before this level touches it.
+/// the remainder is `≤ 2s`). Size `scratch` with [`sqrt_scratch_len`].
+/// The top half reuses it before this level touches it.
 fn sqrtrem_slice(s: &mut [Limb], r: &mut [Limb], a: &[Limb], scratch: &mut [Limb]) -> Limb {
     let n = s.len();
     debug_assert!(n >= 1 && a.len() == 2 * n && r.len() == n);
@@ -1555,7 +1634,6 @@ fn sqrtrem_slice(s: &mut [Limb], r: &mut [Limb], a: &[Limb], scratch: &mut [Limb
     };
     let (nb, rest) = scratch.split_at_mut(n + 1);
     let (qq, rest) = rest.split_at_mut(l + 1);
-    let (sq, _) = rest.split_at_mut(2 * l + 2);
     // N = R₁·β^l + a₁ (n + 1 limbs), divided by s₁ (normalized: top bit set).
     nb[..l].copy_from_slice(&a[l..2 * l]);
     nb[l..n].copy_from_slice(&r[l..]);
@@ -1572,7 +1650,7 @@ fn sqrtrem_slice(s: &mut [Limb], r: &mut [Limb], a: &[Limb], scratch: &mut [Limb
         nb[0] = rem as Limb;
         nb[1] = (rem >> 64) as Limb;
     } else {
-        div_schoolbook_normalized::<false>(nb, &s[l..], qq);
+        sqrt_div::<false>(nb, &s[l..], qq, rest);
     }
     // (q, u) = N divmod 2s₁: halve the quotient, and fold its low bit back
     // into the remainder as one more s₁.
@@ -1598,8 +1676,8 @@ fn sqrtrem_slice(s: &mut [Limb], r: &mut [Limb], a: &[Limb], scratch: &mut [Limb
     // s = s₁·β^l + q.
     s[..l].copy_from_slice(&qq[..l]);
     // R = u·β^l + a₀ − q², tracked as r (n limbs) plus a signed top `carry`.
-    sq[..2 * l].fill(0);
-    sqr_into(&qq[..l], &mut sq[..2 * l]);
+    let (sq, scratch) = rest.split_at_mut(2 * l);
+    sqr_slices(&qq[..l], sq, scratch);
     r[..l].copy_from_slice(&a[..l]);
     r[l..].copy_from_slice(&nb[..h]);
     let mut carry = cu as i64;
@@ -1648,11 +1726,11 @@ fn sqrt_trial(
     let (lo, hi) = root.split_at_mut(l - 1);
     let high = sqrtrem_slice(hi, &mut rem[..h], &a[2 * l - 2..], scratch);
     let (num, rest) = scratch.split_at_mut(n + 1);
-    let q = &mut rest[..l + 1];
+    let (q, work) = rest.split_at_mut(l + 1);
     num[..l].copy_from_slice(&a[l - 2..2 * l - 2]);
     num[l..n].copy_from_slice(&rem[..h]);
     num[n] = high;
-    div_schoolbook_impl::<true, true>(&mut [], num, hi, q);
+    sqrt_div::<true>(num, hi, q, work);
 
     // If t = q >> 1 reaches β^l, S = (s₁+1)·β^l is an upper
     // bound by construction, and 0 < S²−A ≤ β^(2l) < 2S−1.
@@ -1678,9 +1756,8 @@ fn sqrt_trial(
     if (q[0] == 1 && add_n_in_place(&mut num[..h], hi) != 0) || (h > l && num[l] != 0) {
         return (guard, true);
     }
-    let sq = &mut rest[..2 * lo.len()];
-    sq.fill(0);
-    sqr_into(lo, sq);
+    let (sq, work) = rest.split_at_mut(2 * lo.len());
+    sqr_slices(lo, sq, work);
     if guard {
         add_at(sq, 0, lo);
     }
@@ -1810,7 +1887,7 @@ fn isqrt_slices(
 /// Undo a scaling by 4^k of the radicand without squaring the root.
 /// With S² + R = a·4^k and z = S mod 2^k, the desired remainder is
 /// (R + 2zS − z²) / 4^k. Since k ≤ 63, 2z fits a single limb.
-fn unscale_sqrt_rem(mut s: Nat, mut r: Nat, k: u32) -> (Nat, Nat) {
+fn unscale_sqrt_rem(s: &mut Nat, r: &mut Nat, k: u32) {
     let z = s.limbs[0] & ((1 << k) - 1);
     if z != 0 {
         let n = s.limbs.len();
@@ -1826,20 +1903,29 @@ fn unscale_sqrt_rem(mut s: Nat, mut r: Nat, k: u32) -> (Nat, Nat) {
     }
     shr_limbs_in_place(&mut s.limbs, k);
     r.shr_assign_bits(2 * k as u64);
-    (s, r)
+}
+
+fn sqrt_rem_slices(a: &Nat, s: &mut Nat, r: &mut Nat, work: &mut [Limb]) {
+    let n = a.limbs.len().div_ceil(2);
+    let (buf, scratch) = work.split_at_mut(2 * n);
+    let (input, k) = normalize_sqrt(&a.limbs, buf);
+    r.limbs[n] = sqrtrem_slice(&mut s.limbs, &mut r.limbs[..n], input, scratch);
+    unscale_sqrt_rem(s, r, k);
 }
 
 /// Normalize 3..=2N limbs on the stack, retaining only the root and
 /// remainder allocations. A low zero limb adds 32 to the root shift.
 fn sqrt_rem_small<const N: usize>(a: &Nat) -> (Nat, Nat) {
-    let n = a.limbs.len().div_ceil(2);
     let mut work = [[0; N]; 6];
-    let (buf, scratch) = work.as_flattened_mut().split_at_mut(2 * n);
-    let (input, k) = normalize_sqrt(&a.limbs, buf);
-    let mut s = alloc::vec![0; n];
-    let mut r = alloc::vec![0; n + 1];
-    r[n] = sqrtrem_slice(&mut s, &mut r[..n], input, scratch);
-    unscale_sqrt_rem(Nat { limbs: s }, Nat { limbs: r }, k)
+    let n = a.limbs.len().div_ceil(2);
+    let mut s = Nat {
+        limbs: alloc::vec![0; n],
+    };
+    let mut r = Nat {
+        limbs: alloc::vec![0; n + 1],
+    };
+    sqrt_rem_slices(a, &mut s, &mut r, work.as_flattened_mut());
+    (s, r)
 }
 
 // Root only for large normalized inputs. Repeat the trial bound above
@@ -1902,6 +1988,12 @@ fn sqrt_rem(a: &Nat) -> (Nat, Nat) {
     }
     if n <= 2 * SQRT_SLICE_LIMBS {
         return sqrt_rem_small::<SQRT_SLICE_LIMBS>(a);
+    }
+
+    if n <= 2 * SQRT_WORK_LIMBS {
+        let (mut s, mut r) = (Nat::zero(), Nat::zero());
+        ArithmeticScratch::new().isqrt_rem_into(&mut s, &mut r, a);
+        return (s, r);
     }
 
     // a = H·B^(2l) + a₁·B^l + a₀ with B = 2^64; recurse on the (normalized)
@@ -3818,7 +3910,7 @@ impl ArithmeticScratch {
         }
     }
 
-    /// Write `⌊√a⌋` into `out`. Through 192 input limbs the normalized
+    /// Write `⌊√a⌋` into `out`. Through 4096 input limbs the normalized
     /// input, remainder and Karatsuba square root share this workspace.
     /// Larger inputs use the same recursive path as [`Nat::isqrt`].
     pub fn isqrt_into(&mut self, out: &mut Nat, a: &Nat) {
@@ -3828,9 +3920,9 @@ impl ArithmeticScratch {
             if x != 0 {
                 out.limbs.push(isqrt_u128(x) as Limb);
             }
-        } else if len <= ISQRT_STACK_LIMBS {
+        } else if len <= 2 * SQRT_WORK_LIMBS {
             let n = len.div_ceil(2);
-            self.limbs.resize(6 * n + 8, 0);
+            self.limbs.resize(3 * n + sqrt_scratch_len(n), 0);
             let (buf, rest) = self.limbs.split_at_mut(2 * n);
             let (rem, scratch) = rest.split_at_mut(n);
             out.limbs.resize(n, 0);
@@ -3841,16 +3933,49 @@ impl ArithmeticScratch {
         }
     }
 
+    /// Write the root and remainder from [`Nat::isqrt_rem`] into two
+    /// reusable outputs. Inputs through 4096 limbs share this workspace.
+    /// Larger inputs use the same recursive path as [`Nat::isqrt_rem`].
+    ///
+    /// ```
+    /// use puremp::{ArithmeticScratch, Nat};
+    /// let mut work = ArithmeticScratch::new();
+    /// let (mut root, mut rem) = (Nat::zero(), Nat::zero());
+    /// let a = Nat::one().shl(16_384).add_u64(7);
+    /// work.isqrt_rem_into(&mut root, &mut rem, &a);
+    /// assert_eq!(root, Nat::one().shl(8_192));
+    /// assert_eq!(rem, Nat::from_u64(7));
+    /// ```
+    pub fn isqrt_rem_into(&mut self, root: &mut Nat, rem: &mut Nat, a: &Nat) {
+        if let Some(x) = a.to_u128() {
+            let s = isqrt_u128(x);
+            root.limbs.clear();
+            if s != 0 {
+                root.limbs.push(s as Limb);
+            }
+            let r = x - s * s;
+            rem.limbs.clear();
+            if r != 0 {
+                rem.limbs.push(r as Limb);
+                if r >> 64 != 0 {
+                    rem.limbs.push((r >> 64) as Limb);
+                }
+            }
+        } else if a.limbs.len() <= 2 * SQRT_WORK_LIMBS {
+            let n = a.limbs.len().div_ceil(2);
+            self.limbs.resize(2 * n + sqrt_scratch_len(n), 0);
+            root.limbs.resize(n, 0);
+            rem.limbs.resize(n + 1, 0);
+            sqrt_rem_slices(a, root, rem, &mut self.limbs);
+        } else {
+            (*root, *rem) = a.isqrt_rem();
+        }
+    }
+
     fn bz_into<const QUOTIENT_ONLY: bool>(&mut self, q: &mut Nat, r: &mut Nat, a: &Nat, b: &Nat) {
         let n = b.limbs.len();
         let shift = b.limbs[n - 1].leading_zeros();
-        // Pad with low zero limbs for even splits down to BZ_BASE. Let
-        // smaller blocks split only when already even. Scale both operands identically.
-        let mut block = 1;
-        while n.div_ceil(block) >= BZ_BASE {
-            block *= 2;
-        }
-        let width = n.next_multiple_of(block);
+        let width = bz_width(n);
         let pad = width - n;
         let qlen = a.limbs.len() + 1 - n;
         let need = 2 * width + toom_scratch_len(width / 2);
@@ -3876,24 +4001,7 @@ impl ArithmeticScratch {
         dividend[len - 1] = 0;
         shl_limbs_into(&a.limbs, shift, &mut dividend[pad..]);
         q.limbs.resize(qlen, 0);
-        for (i, part) in q.limbs.chunks_mut(width).enumerate().rev() {
-            let start = i * width;
-            let window = &mut dividend[start..start + width + part.len()];
-            if QUOTIENT_ONLY && i == 0 {
-                // All earlier blocks need exact remainders. In the final
-                // block only the high half still needs one, so the low
-                // half can defer products below the quotient boundary.
-                debug_assert!(width.is_multiple_of(2));
-                let half = width / 2;
-                if part.len() > half {
-                    bz_div_half(&mut window[half..], d, &mut part[half..], ws);
-                }
-                let k = half.min(part.len());
-                div_schoolbook_impl::<true, false>(ws, &mut window[..width + k], d, &mut part[..k]);
-            } else {
-                bz_div_window(window, d, part, ws);
-            }
-        }
+        bz_windows::<QUOTIENT_ONLY, false>(dividend, d, &mut q.limbs, ws);
         q.normalize();
         if QUOTIENT_ONLY {
             return;
@@ -6673,6 +6781,11 @@ impl Nat {
         if self.limbs.len() <= ISQRT_STACK_LIMBS {
             return isqrt_stack::<{ ISQRT_STACK_LIMBS / 2 + 1 }>(&self.limbs);
         }
+        if self.limbs.len() <= 2 * SQRT_WORK_LIMBS {
+            let mut s = Nat::zero();
+            ArithmeticScratch::new().isqrt_into(&mut s, self);
+            return s;
+        }
         // Normalize with an even left shift so the top limb is ≥ 2^62 (the
         // recursion's precondition); `⌊√(v·4^t)⌋ >> t == ⌊√v⌋` undoes it.
         let top = *self.limbs.last().expect("non-zero");
@@ -6695,11 +6808,12 @@ impl Nat {
     /// assert_eq!(r, Nat::from_u64(20));
     /// ```
     pub fn isqrt_rem(&self) -> (Nat, Nat) {
-        if self.limbs.len() > ISQRT_STACK_LIMBS {
+        if self.limbs.len() > 2 * SQRT_WORK_LIMBS {
             let sh = self.limbs.last().unwrap().leading_zeros() & !1;
             if sh != 0 {
-                let (s, r) = sqrt_rem(&self.shl(sh as u64));
-                return unscale_sqrt_rem(s, r, sh / 2);
+                let (mut s, mut r) = sqrt_rem(&self.shl(sh as u64));
+                unscale_sqrt_rem(&mut s, &mut r, sh / 2);
+                return (s, r);
             }
         }
         sqrt_rem(self)
@@ -8415,6 +8529,38 @@ mod tests {
                 check(a);
             }
         }
+    }
+
+    #[test]
+    fn sqrt_workspace_boundaries() {
+        let mut state = 0x8234_d634_be34_9876;
+        let mut work = ArithmeticScratch::new();
+        let (mut root, mut rem) = (Nat::zero(), Nat::zero());
+        let mut check = |a: Nat| {
+            work.isqrt_rem_into(&mut root, &mut rem, &a);
+            assert_eq!(root.square().add(&rem), a);
+            assert!(rem <= root.shl(1));
+            let expected = root.clone();
+            work.isqrt_into(&mut root, &a);
+            assert_eq!(root, expected);
+        };
+        // Include the transition back to Nat recursion, padded and
+        // unpadded division blocks, and the trial-root corrections.
+        for n in [
+            2049, 2048, 1025, 768, 511, 385, 384, 383, 382, 381, 200, 193, 192, 191, 190, 97, 96,
+            3, 2, 1,
+        ] {
+            let mut v = edgy_limbs(&mut state, n);
+            v[n - 1] |= 1;
+            let s = Nat::from_limb_vec(v);
+            let sq = s.square();
+            check(sq.checked_sub_u64(1).unwrap());
+            check(sq.add_u64(1));
+            check(sq);
+            check(Nat::from_limb_vec(edgy_limbs(&mut state, 2 * n - 1)));
+            check(Nat::from_limb_vec(alloc::vec![Limb::MAX; 2 * n]));
+        }
+        check(Nat::zero());
     }
 
     #[test]

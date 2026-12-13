@@ -14,6 +14,8 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
 - `vectors_within` and `vectors_within_with` enumerate an inclusive ball
   with optional node and result limits and cooperative cancellation.
 - `ArithmeticScratch::div_exact_into` for repeated exact divisions.
+- `ArithmeticScratch::isqrt_into` and `isqrt_rem_into` reuse square root buffers.
+- Ordered parallel batches of independent floating-point LLL and BKZ reductions.
 - [`CvpPlan`](docs/parallel.md#closest-vector-queries) for repeated
   closest-vector queries, including ordered parallel batches. Parallel
   shortest- and closest-vector searches can split a single large tree.

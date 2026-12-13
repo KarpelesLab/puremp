@@ -109,6 +109,23 @@ def fixed():
     yield "Uniform.isf", stats.Uniform(-1, 4), (0.125,), lambda: mp.mpf("3.375")
 
 
+    yield "Normal.logcdf", stats.Normal(), (20,), lambda: mp.log1p(-mp.erfc(20 / mp.sqrt(2)) / 2)
+    yield "Gamma.logsf", stats.Gamma(2, 2), (2000,), lambda: mp.log(1001) - 1000
+    yield "Beta.cdf", stats.Beta(2, 3), (0.375,), lambda: mp.mpf(0.375)**2 * (
+        6 - 8 * mp.mpf(0.375) + 3 * mp.mpf(0.375)**2)
+    yield "Weibull.sf", stats.Weibull(2, 3), (1,), lambda: mp.exp(-mp.mpf(1) / 9)
+    yield "LogNormal.logpdf", stats.LogNormal(), (2,), lambda: -(
+        mp.log(2) + mp.log(2 * mp.pi) / 2 + mp.log(2)**2 / 2)
+    yield "Cauchy.sf", stats.Cauchy(), (256,), lambda: mp.atan(mp.mpf(1) / 256) / mp.pi
+    yield "Logistic.logsf", stats.Logistic(), (64,), lambda: -64 - mp.log1p(mp.exp(-64))
+    yield "Binomial.pmf", stats.Binomial(17, 0.25), (7,), lambda: (
+        mp.binomial(17, 7) * mp.mpf(0.25)**7 * mp.mpf(0.75)**10)
+    yield "Poisson.logpmf", stats.Poisson(3), (12,), lambda: 12 * mp.log(3) - 3 - mp.log(mp.factorial(12))
+    yield "Poisson.sf", stats.Poisson(2), (3,), lambda: 1 - mp.exp(-2) * mp.mpf(19) / 3
+    yield "NegativeBinomial.logcdf", stats.NegativeBinomial(1, 0.5), (196,), lambda: (
+        mp.log1p(-mp.mpf(2)**-197))
+
+
 def sample(rng):
     # Odd dyadics avoid integral shapes, poles and most exact rational
     # answers. Both libraries receive the same inputs.

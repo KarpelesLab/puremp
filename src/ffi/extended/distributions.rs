@@ -1,6 +1,9 @@
-//! Immutable continuous probability distributions own copies of their parameters.
+//! Immutable probability distributions own copies of their parameters.
 use super::*;
-use crate::stats::{ChiSquared, Exponential, FisherF, Normal, StudentT, Uniform};
+use crate::stats::{
+    Beta, Binomial, Cauchy, ChiSquared, Exponential, FisherF, Gamma, LogNormal, Logistic,
+    NegativeBinomial, Normal, Poisson, StudentT, Uniform, Weibull,
+};
 
 /// Immutable distribution with arbitrary-precision parameters.
 pub struct PurempDistribution(Distribution);
@@ -12,6 +15,12 @@ enum Distribution {
     StudentT(StudentT),
     ChiSquared(ChiSquared),
     FisherF(FisherF),
+    Gamma(Gamma),
+    Beta(Beta),
+    Weibull(Weibull),
+    LogNormal(LogNormal),
+    Cauchy(Cauchy),
+    Logistic(Logistic),
 }
 
 operation! {
@@ -65,6 +74,12 @@ pub unsafe extern "C" fn puremp_distribution_free(d: *mut PurempDistribution) {
 macro_rules! dispatch {
     ($d:ident, $method:ident, $($arg:expr),+) => {
         match $d {
+            Distribution::Gamma(v) => v.$method($($arg),+),
+            Distribution::Beta(v) => v.$method($($arg),+),
+            Distribution::Weibull(v) => v.$method($($arg),+),
+            Distribution::LogNormal(v) => v.$method($($arg),+),
+            Distribution::Cauchy(v) => v.$method($($arg),+),
+            Distribution::Logistic(v) => v.$method($($arg),+),
             Distribution::Normal(v) => v.$method($($arg),+),
             Distribution::Uniform(v) => v.$method($($arg),+),
             Distribution::Exponential(v) => v.$method($($arg),+),
@@ -129,3 +144,138 @@ evaluate!(
     checked_isf,
     "Inverse survival function at a probability from zero through one."
 );
+operation! {
+    /// Gamma distribution with positive shape and scale.
+    fn puremp_distribution_gamma(shape:PurempFloat, scale:PurempFloat) -> PurempDistribution {
+        Some(Distribution::Gamma(Gamma::new(shape.clone(), scale.clone()).ok()?))
+    }
+}
+operation! {
+    /// Beta distribution on the unit interval with positive shapes.
+    fn puremp_distribution_beta(alpha:PurempFloat, beta:PurempFloat) -> PurempDistribution {
+        Some(Distribution::Beta(Beta::new(alpha.clone(), beta.clone()).ok()?))
+    }
+}
+operation! {
+    /// Weibull distribution with positive shape and scale.
+    fn puremp_distribution_weibull(shape:PurempFloat, scale:PurempFloat) -> PurempDistribution {
+        Some(Distribution::Weibull(Weibull::new(shape.clone(), scale.clone()).ok()?))
+    }
+}
+operation! {
+    /// Lognormal distribution with log mean mu and log standard deviation sigma.
+    fn puremp_distribution_log_normal(mu:PurempFloat, sigma:PurempFloat) -> PurempDistribution {
+        Some(Distribution::LogNormal(LogNormal::new(mu.clone(), sigma.clone()).ok()?))
+    }
+}
+operation! {
+    /// Cauchy distribution with finite location and positive scale.
+    fn puremp_distribution_cauchy(location:PurempFloat, scale:PurempFloat) -> PurempDistribution {
+        Some(Distribution::Cauchy(Cauchy::new(location.clone(), scale.clone()).ok()?))
+    }
+}
+operation! {
+    /// Logistic distribution with finite location and positive scale.
+    fn puremp_distribution_logistic(location:PurempFloat, scale:PurempFloat) -> PurempDistribution {
+        Some(Distribution::Logistic(Logistic::new(location.clone(), scale.clone()).ok()?))
+    }
+}
+evaluate!(
+    puremp_distribution_logpdf,
+    logpdf,
+    puremp_distribution_logpdf_rounded,
+    checked_logpdf,
+    "Log density at a finite observation."
+);
+evaluate!(
+    puremp_distribution_logcdf,
+    logcdf,
+    puremp_distribution_logcdf_rounded,
+    checked_logcdf,
+    "Log cumulative probability at a finite observation."
+);
+evaluate!(
+    puremp_distribution_logsf,
+    logsf,
+    puremp_distribution_logsf_rounded,
+    checked_logsf,
+    "Log survival probability at a finite observation."
+);
+
+/// A probability distribution on nonnegative counts.
+pub struct PurempDiscrete(Discrete);
+
+enum Discrete {
+    Binomial(Binomial),
+    Poisson(Poisson),
+    NegativeBinomial(NegativeBinomial),
+}
+
+/// Releases a discrete distribution. Null is ignored.
+///
+/// # Safety
+/// A non-null handle must be live and must not be reused after this call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn puremp_discrete_free(handle: *mut PurempDiscrete) {
+    if !handle.is_null() {
+        drop(unsafe { Box::from_raw(handle) });
+    }
+}
+
+operation! {
+    /// Binomial with success probability p and n trials.
+    fn puremp_discrete_binomial(p:PurempFloat; n:u64) -> PurempDiscrete {
+        Some(Discrete::Binomial(Binomial::new(n,p.clone()).ok()?))
+    }
+}
+operation! {
+    /// Poisson with a nonnegative rate.
+    fn puremp_discrete_poisson(rate:PurempFloat) -> PurempDiscrete {
+        Some(Discrete::Poisson(Poisson::new(rate.clone()).ok()?))
+    }
+}
+operation! {
+    /// Number of failures before r successes with probability p per trial.
+    fn puremp_discrete_negative_binomial(r:PurempFloat,p:PurempFloat) -> PurempDiscrete {
+        Some(Discrete::NegativeBinomial(NegativeBinomial::new(r.clone(),p.clone()).ok()?))
+    }
+}
+macro_rules! count_law {
+    ($d:ident,$method:ident,$($arg:expr),+) => {
+        match $d {
+            Discrete::Binomial(law) => law.$method($($arg),+),
+            Discrete::Poisson(law) => law.$method($($arg),+),
+            Discrete::NegativeBinomial(law) => law.$method($($arg),+),
+        }.ok()
+    };
+}
+macro_rules! count_op {
+    ($name:ident,$method:ident) => {
+        operation! {
+            #[doc=concat!("Rounds the result of `", stringify!($method), "` at count k.")]
+            fn $name(d:PurempDiscrete; k:u64,precision:u64,rounding:c_int) -> PurempFloat {
+                if !(0..=4).contains(&rounding) || precision==0 || precision>=1<<30 {return None;}
+                count_law!(d,$method,k,precision,rounding_from_c(rounding))
+            }
+        }
+    };
+}
+count_op!(puremp_discrete_pmf, checked_pmf);
+count_op!(puremp_discrete_logpmf, checked_logpmf);
+count_op!(puremp_discrete_cdf, checked_cdf);
+count_op!(puremp_discrete_sf, checked_sf);
+count_op!(puremp_discrete_logcdf, checked_logcdf);
+count_op!(puremp_discrete_logsf, checked_logsf);
+
+operation! {
+    /// Least count with cumulative probability at least q.
+    fn puremp_discrete_quantile(d:PurempDiscrete,q:PurempFloat) -> PurempInt {
+        count_law!(d,quantile,q).map(Int::from_u64)
+    }
+}
+operation! {
+    /// Least count with survival probability at most q.
+    fn puremp_discrete_isf(d:PurempDiscrete,q:PurempFloat) -> PurempInt {
+        count_law!(d,isf,q).map(Int::from_u64)
+    }
+}

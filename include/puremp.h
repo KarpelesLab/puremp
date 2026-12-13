@@ -506,6 +506,40 @@ PurempFloat *puremp_distribution_sf_rounded(const PurempDistribution *d, const P
 PurempFloat *puremp_distribution_quantile_rounded(const PurempDistribution *d, const PurempFloat *q, uint64_t precision, int rounding);
 PurempFloat *puremp_distribution_isf_rounded(const PurempDistribution *d, const PurempFloat *q, uint64_t precision, int rounding);
 
+/* Shape, scale, alpha, beta and sigma must be positive. */
+PurempDistribution *puremp_distribution_gamma(const PurempFloat *shape, const PurempFloat *scale);
+PurempDistribution *puremp_distribution_beta(const PurempFloat *alpha, const PurempFloat *beta);
+PurempDistribution *puremp_distribution_weibull(const PurempFloat *shape, const PurempFloat *scale);
+PurempDistribution *puremp_distribution_log_normal(const PurempFloat *mu, const PurempFloat *sigma);
+PurempDistribution *puremp_distribution_cauchy(const PurempFloat *location, const PurempFloat *scale);
+PurempDistribution *puremp_distribution_logistic(const PurempFloat *location, const PurempFloat *scale);
+
+/* Natural logarithms of densities and tails. Zero gives minus infinity. */
+PurempFloat *puremp_distribution_logpdf(const PurempDistribution *d, const PurempFloat *x, uint64_t precision);
+PurempFloat *puremp_distribution_logpdf_rounded(const PurempDistribution *d, const PurempFloat *x, uint64_t precision, int rounding);
+PurempFloat *puremp_distribution_logcdf(const PurempDistribution *d, const PurempFloat *x, uint64_t precision);
+PurempFloat *puremp_distribution_logcdf_rounded(const PurempDistribution *d, const PurempFloat *x, uint64_t precision, int rounding);
+PurempFloat *puremp_distribution_logsf(const PurempDistribution *d, const PurempFloat *x, uint64_t precision);
+PurempFloat *puremp_distribution_logsf_rounded(const PurempDistribution *d, const PurempFloat *x, uint64_t precision, int rounding);
+
+/* Discrete laws own copies of their parameters. Binomial counts successes,
+ * negative binomial counts failures before r successes. All probabilities
+ * round in the specified mode. Quantiles are support points and return an
+ * owned integer (puremp_int_free) or NULL if unbounded or beyond uint64_t. */
+typedef struct PurempDiscrete PurempDiscrete;
+void puremp_discrete_free(PurempDiscrete *d);
+PurempDiscrete *puremp_discrete_binomial(const PurempFloat *p, uint64_t n);
+PurempDiscrete *puremp_discrete_poisson(const PurempFloat *rate);
+PurempDiscrete *puremp_discrete_negative_binomial(const PurempFloat *r, const PurempFloat *p);
+PurempFloat *puremp_discrete_pmf(const PurempDiscrete *d, uint64_t k, uint64_t precision, int rounding);
+PurempFloat *puremp_discrete_logpmf(const PurempDiscrete *d, uint64_t k, uint64_t precision, int rounding);
+PurempFloat *puremp_discrete_cdf(const PurempDiscrete *d, uint64_t k, uint64_t precision, int rounding);
+PurempFloat *puremp_discrete_sf(const PurempDiscrete *d, uint64_t k, uint64_t precision, int rounding);
+PurempFloat *puremp_discrete_logcdf(const PurempDiscrete *d, uint64_t k, uint64_t precision, int rounding);
+PurempFloat *puremp_discrete_logsf(const PurempDiscrete *d, uint64_t k, uint64_t precision, int rounding);
+PurempInt *puremp_discrete_quantile(const PurempDiscrete *d, const PurempFloat *q);
+PurempInt *puremp_discrete_isf(const PurempDiscrete *d, const PurempFloat *q);
+
 #ifdef __cplusplus
 } /* extern "C" */
 #endif

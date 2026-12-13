@@ -477,3 +477,38 @@ Passing a `rounding=` mode requests a certified result, including for
 approximations, which can lose accuracy through cancellation or in
 extreme tails. Invalid parameters, probabilities
 outside `[0, 1]` and failures to converge raise `ValueError`.
+
+The same methods are available for `Gamma(shape, scale=1)`,
+`Beta(alpha, beta)`, `Weibull(shape, scale=1)`, `LogNormal(mu=0, sigma=1)`,
+`Cauchy(location=0, scale=1)` and `Logistic(location=0, scale=1)`. The gamma
+parameter is a scale. To convert from a rate, pass its reciprocal.
+For logarithms of densities or small tails, use `logpdf`, `logcdf` or
+`logsf` directly. This retains information when a probability rounds to
+one at your output precision.
+
+```pycon
+>>> from puremp.stats import Normal, Logistic
+>>> Normal().cdf(20) == 1 and Normal().logcdf(20) < 0
+True
+>>> Logistic(2, 3).quantile(0.5) == 2
+True
+
+```
+
+`Binomial(n, p)` counts successes in n independent trials, `Poisson(rate)`
+counts events, and `NegativeBinomial(r, p)` counts failures before r
+successes. The last law also accepts positive nonintegral r. Use
+`pmf(k)`, `cdf(k)`, `sf(k)` or their `logpmf`, `logcdf` and `logsf`
+counterparts with a nonnegative integer k. These methods default to
+nearest-even rounding. `quantile(q)` and `isf(q)` return the least integer
+in the support with CDF ≥ q or survival probability ≤ q. Counts and trial
+numbers must fit in unsigned 64 bits. Unbounded quantiles raise `ValueError`.
+
+```pycon
+>>> from puremp.stats import Binomial, NegativeBinomial
+>>> Binomial(4, 0.5).pmf(2) == 0.375
+True
+>>> NegativeBinomial(1, 0.5).isf(2**-100)
+99
+
+```

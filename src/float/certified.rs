@@ -422,7 +422,7 @@ fn series(r: &Int, w: u64, exponential: bool) -> (Int, Int, u64) {
 
 fn series_large(r: &Int, w: u64, exponential: bool) -> (Int, Int, u64) {
     let mag = r.magnitude_ref();
-    if w >= 2048 && mag.bit_len() < w {
+    if w >= 480 && mag.bit_len() < w {
         return rectangular(r, &mag, w, exponential);
     }
     let mut even = Nat::one().shl(w);
@@ -522,6 +522,92 @@ fn fixed_point_series_matches_multiprecision() {
     }
 }
 
+// For a block starting at k, build the numerator with successive word
+// products: W[0] = 1, W[j] = W[j-1]·q(k+j) ± z^j. Dividing W[c−1]
+// by the product of the c−1 denominators gives the entire polynomial.
+// With alternating signs the partial sums are positive because the
+// truncated powers decrease and each q is at least one.
+fn factorial_blocks(powers: &[Nat], w: u64, alternating: bool, q: impl Fn(u64) -> u64) -> Nat {
+    let c = powers.len() - 1;
+    let mut scratch = crate::ArithmeticScratch::new();
+    let mut result = Nat::zero();
+    let mut leader = powers[0].clone();
+    let mut poly = Nat::zero();
+    let mut term = Nat::zero();
+    let mut product = Nat::zero();
+    let mut rem = Nat::zero();
+    let mut base = 0u64;
+    while !leader.is_zero() {
+        // Copy the initial power into the retained buffer.
+        poly.assign_div_word(&powers[0], 1);
+        let mut den = Nat::one();
+        for (j, power) in powers[..c].iter().enumerate().skip(1) {
+            let d = q(base + j as u64);
+            den.mul_assign_u64(d);
+            poly.mul_assign_u64(d);
+            if alternating && j % 2 == 1 {
+                poly.sub_assign_limbs(power.as_limbs());
+            } else {
+                poly.add_assign_limbs(power.as_limbs());
+            }
+        }
+        if base == 0 {
+            scratch
+                .div_rem_into(&mut result, &mut rem, &poly, &den)
+                .unwrap();
+        } else {
+            scratch.mul_shr_into(&mut product, &leader, &poly, w);
+            scratch
+                .div_rem_into(&mut term, &mut rem, &product, &den)
+                .unwrap();
+            if alternating && base % 2 == 1 {
+                // c is odd and ≥3. The first block is ≥1/2, and
+                // subsequent blocks have magnitude at most 2·(1/8)^i.
+                result.sub_assign_limbs(term.as_limbs());
+            } else {
+                result.add_assign_limbs(term.as_limbs());
+            }
+        }
+        base += c as u64;
+        den.mul_assign_u64(q(base));
+        if base == c as u64 {
+            scratch
+                .div_rem_into(&mut leader, &mut rem, &powers[c], &den)
+                .unwrap();
+        } else {
+            scratch.mul_shr_into(&mut product, &leader, &powers[c], w);
+            scratch
+                .div_rem_into(&mut leader, &mut rem, &product, &den)
+                .unwrap();
+        }
+    }
+    result
+}
+
+#[test]
+fn word_weighted_blocks_match_full_denominators() {
+    for (w, gap) in [(511, 1), (1024, 6), (2048, 11), (4096, 123), (8192, 32)] {
+        let z = Nat::one()
+            .shl(w - gap)
+            .checked_sub(&Nat::from_u64(37))
+            .unwrap();
+        let c = super::rect_block_width(w / gap + 1);
+        let powers = super::scaled_powers(&z, w, c);
+        for q in [
+            |k: u64| k,
+            |k: u64| (2 * k - 1) * (2 * k),
+            |k: u64| (2 * k) * (2 * k + 1),
+        ] {
+            for alternating in [false, true] {
+                assert_eq!(
+                    factorial_blocks(&powers, w, alternating, q),
+                    super::power_series_rect(w, c, &powers, alternating, false, |_| 1, q)
+                );
+            }
+        }
+    }
+}
+
 // Evaluate on z ≤ 1/2 in blocks of c terms. All denominator factors
 // are ≥ 1. Each truncated power of z has error < 2 scaled units by
 // induction (1 + 2/2). The error of the block-leading term stays < 4:
@@ -532,10 +618,9 @@ fn fixed_point_series_matches_multiprecision() {
 // Once the block leader truncates to zero the remaining tail costs < 8.
 //
 // The first block starting beyond w / gap must be zero, since the
-// computed leaders are lower bounds and z ≤ 2^-gap. Choosing c² ≥
-// this term count also keeps the internal iteration cap nonbinding.
+// computed leaders are lower bounds and z ≤ 2^-gap.
 fn rectangular(r: &Int, mag: &Nat, w: u64, exponential: bool) -> (Int, Int, u64) {
-    use super::{power_series_rect, rect_block_width, scaled_powers};
+    use super::rect_block_width;
     let z = if exponential {
         mag.clone()
     } else {
@@ -544,12 +629,22 @@ fn rectangular(r: &Int, mag: &Nat, w: u64, exponential: bool) -> (Int, Int, u64)
     let gap = w - z.bit_len();
     let terms = w / gap + 1;
     let c = rect_block_width(terms);
-    let powers = scaled_powers(&z, w, c);
+    let mut powers = alloc::vec::Vec::with_capacity(c + 1);
+    powers.push(Nat::one().shl(w));
+    powers.push(z);
+    let mut scratch = crate::ArithmeticScratch::new();
+    let mut product = Nat::zero();
+    for j in 2..=c {
+        // Squaring every other step is safe: z itself is exact and,
+        // for j ≥ 4, both factors are ≤1/4, giving error <1+2/4+2/4.
+        scratch.mul_into(&mut product, &powers[j / 2], &powers[j.div_ceil(2)]);
+        powers.push(product.shr(w));
+    }
+    drop(product);
+    drop(scratch);
     let blocks = terms.div_ceil(c as u64);
     let error = blocks * (2 * c as u64 + 9) + 8;
-    let sum = |alternating, q: fn(u64) -> u64| {
-        power_series_rect(w, c, &powers, alternating, false, |_| 1, q)
-    };
+    let sum = |alternating, q: fn(u64) -> u64| factorial_blocks(&powers, w, alternating, q);
     if exponential {
         return (Int::from(sum(r.is_negative(), |k| k)), Int::ZERO, error);
     }

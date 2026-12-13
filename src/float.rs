@@ -22,7 +22,7 @@
 //! `log1p`), circular functions (`sin`, `cos`, `tan`, `sin_cos`, `sinpi`,
 //! `cospi`), inverse circular functions (`asin`, `acos`, `atan`, `atan2`),
 //! hyperbolic functions (`sinh`, `cosh`, `tanh`, `asinh`, `acosh`,
-//! `atanh`), `erf`, `erfc` and all five constants use certified enclosures
+//! `atanh`), `erf`, `erfc`, `gamma`, `ln_gamma` and all five constants use certified enclosures
 //! for finite in-domain inputs. Ordinary methods panic on unrepresentable
 //! exponents or unresolved rounding after 65,536 extra bits. Checked methods return an error instead and use
 //! 4096 extra bits by default. For explicit control of the
@@ -1677,75 +1677,6 @@ impl Float {
         }
     }
 
-    /// Returns the gamma function `Γ(self)` for a real argument.
-    ///
-    /// # Algorithm
-    /// Stirling's asymptotic series for `ln Γ(z)` (DLMF 5.11.1)
-    ///
-    /// ```text
-    /// ln Γ(z) = (z − ½) ln z − z + ½ ln(2π) + Σ_{k≥1} B₂ₖ / (2k(2k−1) z^{2k−1})
-    /// ```
-    ///
-    /// with the Bernoulli numbers `B₂ₖ` computed as exact rationals. The argument
-    /// is first shifted upward, `Γ(x) = Γ(x+m)/(x(x+1)···(x+m−1))`, so that
-    /// `z = x+m ≳ precision/4` makes the asymptotic tail fall below the target,
-    /// and `Γ(x)` is recovered by `exp(ln Γ(x))`. For `x < ½` the reflection
-    /// formula `Γ(x) Γ(1−x) = π / sin(πx)` (DLMF 5.5.3) maps the argument into the
-    /// convergent region.
-    ///
-    /// # Domain
-    /// Defined for all real `x` except the poles `x = 0, −1, −2, …`, which return
-    /// NaN. `Γ(+∞) = +∞`; `Γ(−∞)` and NaN return NaN. Bounded positive integer
-    /// arguments use `Γ(n) = (n−1)!` directly. The general case uses adaptive
-    /// precision and has no certified rounding guarantee. Positive inputs
-    /// of at least 2^63 exceed the exponent range and return +∞.
-    pub fn gamma(&self, precision: u64, mode: RoundingMode) -> Float {
-        match &self.repr {
-            Repr::NaN => Float::nan(precision),
-            Repr::Inf(false) => Float::infinity(precision),
-            Repr::Inf(true) => Float::nan(precision),
-            // Γ has a pole at 0.
-            Repr::Zero(_) => Float::nan(precision),
-            Repr::Normal { .. } => {
-                if is_integral(self) {
-                    if self.is_sign_negative() {
-                        return Float::nan(precision);
-                    }
-                    // Exact integer arguments may sit on a rounding
-                    // boundary at every precision. Bound factorial work.
-                    if float_msb(self) < 16 {
-                        let k = self.trunc().unwrap().to_u64().unwrap();
-                        return Float::from_int(&Int::factorial(k - 1), precision, mode);
-                    }
-                }
-                Float::ziv(precision, mode, |w| gamma_fn_at(self, w))
-            }
-        }
-    }
-
-    /// Returns the natural logarithm of the gamma function `ln Γ(self)` for a
-    /// real argument `x > 0`.
-    ///
-    /// Uses the same Stirling core as [`Float::gamma`] (see there). `ln Γ(1) =
-    /// ln Γ(2) = 0`; `ln Γ(+∞) = +∞`; `x = 0` returns `+∞` (the pole). Arguments
-    /// `x < 0` return NaN — this is the real log-gamma on the positive axis, not
-    /// `ln|Γ|`.
-    pub fn ln_gamma(&self, precision: u64, mode: RoundingMode) -> Float {
-        match &self.repr {
-            Repr::NaN => Float::nan(precision),
-            Repr::Inf(false) => Float::infinity(precision),
-            Repr::Inf(true) => Float::nan(precision),
-            Repr::Zero(_) => Float::infinity(precision),
-            Repr::Normal { neg: true, .. } => Float::nan(precision),
-            Repr::Normal { .. } => {
-                if self == &iflt(1, 1) || self == &iflt(2, 1) {
-                    return Float::zero(precision);
-                }
-                Float::ziv(precision, mode, |w| ln_gamma_at(self, w))
-            }
-        }
-    }
-
     /// Returns the Bessel function of the first kind `Jₙ(self)` for integer order
     /// `n` and real argument `x`.
     ///
@@ -3218,38 +3149,6 @@ fn ln_gamma_at(x: &Float, w: u64) -> Float {
         .add(&ln_2pi_half, n, NEAR)
         .add(&stirling_tail(&z, n), n, NEAR);
     ln_gamma_z.sub(&ln_p, n, NEAR).round(w, NEAR)
-}
-
-/// `Γ(x)` for finite `x ≥ ½` at working precision `w`, via `exp(ln Γ(x))`.
-fn gamma_pos_at(x: &Float, w: u64) -> Float {
-    // exp needs its argument to ~2^{-w} absolute; ln Γ(x) can be as large as
-    // ≈ x·ln x, so carry log₂|ln Γ(x)| extra bits.
-    // For x ≥ 2^63, even the exponent of Γ(x) exceeds i64::MAX.
-    // Do not allocate a working precision proportional to the exponent.
-    if float_msb(x) >= 63 {
-        return Float::infinity(w);
-    }
-    let extra = float_msb(x).max(0) as u64 + 40;
-    let ln_g = ln_gamma_at(x, w + extra);
-    ln_g.exp(w, NEAR)
-}
-
-/// `Γ(x)` for finite `x` (not a non-positive integer) at working precision `w`.
-fn gamma_fn_at(x: &Float, w: u64) -> Float {
-    let half = rflt(1, 2, w + 8);
-    if x.partial_cmp(&half) == Some(Ordering::Less) {
-        // Reflection: Γ(x) = π / (sin(πx) · Γ(1−x)), with 1−x > ½.
-        // Extra bits cover the tiny sin(πx) near integer arguments.
-        let n = w + 40 + float_msb(x).max(0) as u64;
-        let one = iflt(1, n);
-        let one_minus_x = one.sub(x, n, NEAR);
-        let g1 = gamma_pos_at(&one_minus_x, n);
-        let sin_pix = sin_pi(x, n);
-        return pi_at(n)
-            .div(&sin_pix.mul(&g1, n, NEAR), n, NEAR)
-            .round(w, NEAR);
-    }
-    gamma_pos_at(x, w)
 }
 
 /// `Jₙ(x)` (`alternating`) or `Iₙ(x)` at working precision `w`, for finite

@@ -114,6 +114,8 @@ static void cases(mpfr_srcptr x, mpfr_prec_t p) {
         if (p <= 1024) {
             emit("erf", mpfr_erf, x, p);
             emit("erfc", mpfr_erfc, x, p);
+            if (mpfr_sgn(x) > 0) emit("ln_gamma", mpfr_lngamma, x, p);
+            if (mpfr_sgn(x) > 0 || !mpfr_integer_p(x)) emit("gamma", mpfr_gamma, x, p);
         }
     }
     if (mpfr_sgn(x) > 0) {

@@ -65,7 +65,7 @@ by `cargo test` as well.
 The separate MPFR job compares both the checked and ordinary Rust methods for
 `exp`, `exp2`, `expm1`, `ln`, `log1p`, `log2`, `sqrt`, `sin`, `cos`, `tan`,
 `sin_cos`, `asin`, `acos`, `atan`, `atan2`, `sinh`, `cosh`, `tanh`, `asinh`, `acosh`,
-`atanh`, `pow`, `erf`, `erfc`, `fma` and `hypot` against MPFR. It also verifies all five
+`atanh`, `pow`, `erf`, `erfc`, `gamma`, `ln_gamma`, `fma` and `hypot` against MPFR. It also verifies all five
 mathematical constants (`pi`, `ln2`, `e`, `euler_gamma`, `catalan`) in every
 rounding mode through 32,768 bits. MPFR 4.2 or newer also checks
 `sinpi` and `cospi` around multiples of a half turn. The reference program
@@ -96,8 +96,7 @@ of additional random inputs. All five rounding modes are exercised for each
 applicable function. Replay a scheduled run with its GitHub run ID as the
 seed and 10000 cases. Ordinary Cargo tests skip this external comparison.
 
-The same run also checks a fixed sample of gamma, log gamma,
-digamma and zeta. Inputs include dyadics within 2⁻²⁰⁰ of 1 and −1. These comparisons
+The same run also checks a fixed sample of digamma and zeta. Inputs include dyadics within 2⁻²⁰⁰ of 1 and −1. These comparisons
 guard against regressions in the adaptive algorithms. They give no general
 rounding guarantee for those functions.
 

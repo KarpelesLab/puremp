@@ -33,7 +33,110 @@ static void check_str(const char *what, char *got, const char *want) {
     puremp_string_free(got);
 }
 
+static void check_component(const char *what, PurempFloat *value, double expected) {
+    if (!value || puremp_float_to_double(value) != expected) {
+        fprintf(stderr, "FAIL %s (expected %.17g)\n", what, expected);
+        failures++;
+    }
+    puremp_float_free(value);
+}
+
+static void check_aggregates(void) {
+    PurempFloat *zero = puremp_float_from_double(0, 80);
+    PurempFloat *three = puremp_float_from_double(3, 80);
+    PurempFloat *four = puremp_float_from_double(4, 80);
+    PurempFloat *negative = puremp_float_from_double(-1, 80);
+    PurempFloat *inf = puremp_float_from_double(INFINITY, 80);
+    PurempComplex *z = puremp_complex_new(three, four);
+    PurempComplex *origin = puremp_complex_new(zero, zero);
+    PurempComplex *root = puremp_complex_sqrt(z);
+    PurempComplex *quot = puremp_complex_div(z, z);
+    if (!z || !root || !quot || puremp_complex_div(z, origin) ||
+        puremp_complex_new(three, inf) || puremp_complex_mul(NULL, z))
+        failures++;
+    check_component("abs(3+4i)", puremp_complex_abs(z), 5);
+    PurempFloat *real = puremp_complex_real(root);
+    check_component("sqrt(3+4i) imaginary", puremp_complex_imag(root), 1);
+    puremp_complex_free(root);
+    check_component("sqrt(3+4i) real", real, 2);
+    check_component("z/z", puremp_complex_real(quot), 1);
+    puremp_complex_free(origin);
+    puremp_complex_free(z);
+    puremp_complex_free(quot);
+    puremp_complex_free(NULL);
+
+    PurempInterval *box = puremp_interval_new(negative, four, 80);
+    PurempInterval *pos = puremp_interval_new(three, inf, 80);
+    PurempInterval *neg = puremp_interval_new(negative, negative, 80);
+    PurempInterval *out = puremp_interval_new(three, three, 1);
+    PurempInterval *sqrt_box = puremp_interval_sqrt(box);
+    if (!box || !pos || !out || puremp_interval_precision(out) != 1 ||
+        puremp_interval_contains(out, three) != 1 ||
+        puremp_interval_contains(pos, zero) != 0 ||
+        puremp_interval_contains(NULL, zero) != -1 ||
+        puremp_interval_new(four, three, 80) || puremp_interval_new(three, four, 0) ||
+        puremp_interval_div(pos, box) || puremp_interval_tan(box) ||
+        puremp_interval_sqrt(neg) || puremp_interval_ln(box))
+        failures++;
+    puremp_float_free(zero);
+    puremp_float_free(negative);
+    puremp_float_free(three);
+    puremp_float_free(four);
+    puremp_float_free(inf);
+    check_component("rounded down", puremp_interval_lower(out), 2);
+    check_component("rounded up", puremp_interval_upper(out), 4);
+    check_component("infinite endpoint", puremp_interval_upper(pos), INFINITY);
+    check_component("sqrt range lower", puremp_interval_lower(sqrt_box), 0);
+    check_component("sqrt range upper", puremp_interval_upper(sqrt_box), 2);
+    puremp_interval_free(box);
+    puremp_interval_free(pos);
+    puremp_interval_free(neg);
+    puremp_interval_free(out);
+    puremp_interval_free(sqrt_box);
+    puremp_interval_free(NULL);
+
+    PurempRat *one = puremp_rat_from_str("1");
+    PurempRat *half = puremp_rat_from_str("1/2");
+    const PurempRat *entries[] = {one, half, half, one};
+    PurempMatrix *m = puremp_matrix_new(2, 2, entries, 4);
+    if (!m || puremp_matrix_new(1, 1, entries, 4) ||
+        puremp_matrix_new(SIZE_MAX, 2, NULL, 0) || puremp_matrix_new(1, 1, NULL, 1))
+        failures++;
+    entries[0] = NULL;
+    if (puremp_matrix_new(2, 2, entries, 4)) failures++;
+    puremp_rat_free(one);
+    puremp_rat_free(half);
+    PurempMatrix *inv = puremp_matrix_inverse(m);
+    PurempMatrix *id = puremp_matrix_mul(inv, m);
+    PurempMatrix *a = puremp_matrix_new(2, 0, NULL, 0);
+    PurempMatrix *b = puremp_matrix_new(0, 3, NULL, 0);
+    PurempMatrix *product = puremp_matrix_mul(a, b);
+    if (!id || !product || puremp_matrix_rows(product) != 2 ||
+        puremp_matrix_cols(product) != 3 || puremp_matrix_rank(m) != 2 ||
+        puremp_matrix_rank(NULL) != SIZE_MAX || puremp_matrix_rank(product) != 0 ||
+        puremp_matrix_get(id, 0, 2) || puremp_matrix_mul(a, m) ||
+        puremp_matrix_add(a, b) || puremp_matrix_determinant(product))
+        failures++;
+    PurempRat *det = puremp_matrix_determinant(m);
+    PurempRat *identity = puremp_matrix_get(id, 1, 1);
+    PurempRat *empty_sum = puremp_matrix_get(product, 1, 2);
+    puremp_matrix_free(m);
+    puremp_matrix_free(inv);
+    puremp_matrix_free(id);
+    puremp_matrix_free(a);
+    puremp_matrix_free(b);
+    puremp_matrix_free(product);
+    puremp_matrix_free(NULL);
+    check_str("determinant", puremp_rat_to_string(det), "3/4");
+    check_str("inverse times matrix", puremp_rat_to_string(identity), "1");
+    check_str("empty inner product", puremp_rat_to_string(empty_sum), "0");
+    puremp_rat_free(det);
+    puremp_rat_free(identity);
+    puremp_rat_free(empty_sum);
+}
+
 int main(void) {
+    check_aggregates();
     printf("puremp version: %s\n", puremp_version());
 
     /* 2^100 via repeated FFI multiplication of a parsed base. */

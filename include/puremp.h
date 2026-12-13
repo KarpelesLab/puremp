@@ -26,6 +26,7 @@
 #ifndef PUREMP_H
 #define PUREMP_H
 
+#include <stddef.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -199,6 +200,63 @@ PurempDecimal *puremp_decimal_sqrt(const PurempDecimal *a, uint32_t digits, int 
 /* Round once to a multiple of 10^exponent. Use exponent -2 for hundredths. */
 PurempDecimal *puremp_decimal_quantize(const PurempDecimal *a, int64_t exponent, int rounding);
 PurempDecimal *puremp_decimal_div_quantized(const PurempDecimal *a, const PurempDecimal *b, int64_t exponent, int rounding);
+
+/* Aggregate handles own copies of their components. All pointer results
+ * are independently owned. Free each with its corresponding _free call.
+ * Inputs remain owned by the caller. Invalid operations return NULL. */
+typedef struct PurempComplex PurempComplex;
+typedef struct PurempInterval PurempInterval;
+typedef struct PurempMatrix PurempMatrix;
+
+/* Complex and interval components use less than 2^30 bits and normalized
+ * binary exponents with magnitude below 2^59. Complex components must be
+ * finite. Arithmetic on components uses nearest-even rounding. */
+PurempComplex *puremp_complex_new(const PurempFloat *re, const PurempFloat *im);
+void puremp_complex_free(PurempComplex *a);
+PurempFloat *puremp_complex_real(const PurempComplex *a);
+PurempFloat *puremp_complex_imag(const PurempComplex *a);
+PurempFloat *puremp_complex_abs(const PurempComplex *a);
+PurempComplex *puremp_complex_conj(const PurempComplex *a);
+PurempComplex *puremp_complex_sqrt(const PurempComplex *a);
+PurempComplex *puremp_complex_add(const PurempComplex *a, const PurempComplex *b);
+PurempComplex *puremp_complex_sub(const PurempComplex *a, const PurempComplex *b);
+PurempComplex *puremp_complex_mul(const PurempComplex *a, const PurempComplex *b);
+PurempComplex *puremp_complex_div(const PurempComplex *a, const PurempComplex *b);
+
+/* The bounds must be ordered. They are rounded outward. Infinite endpoints
+ * are allowed for unbounded real intervals. Precision is a positive bit count. */
+PurempInterval *puremp_interval_new(const PurempFloat *lo, const PurempFloat *hi, uint64_t precision);
+void puremp_interval_free(PurempInterval *a);
+PurempFloat *puremp_interval_lower(const PurempInterval *a);
+PurempFloat *puremp_interval_upper(const PurempInterval *a);
+uint64_t puremp_interval_precision(const PurempInterval *a); /* 0 for NULL */
+int puremp_interval_contains(const PurempInterval *a, const PurempFloat *x); /* 1 or 0, -1 for NULL */
+PurempInterval *puremp_interval_add(const PurempInterval *a, const PurempInterval *b);
+PurempInterval *puremp_interval_sub(const PurempInterval *a, const PurempInterval *b);
+PurempInterval *puremp_interval_mul(const PurempInterval *a, const PurempInterval *b);
+PurempInterval *puremp_interval_div(const PurempInterval *a, const PurempInterval *b); /* NULL if b contains 0 */
+PurempInterval *puremp_interval_sqrt(const PurempInterval *a); /* Nonnegative part only */
+PurempInterval *puremp_interval_exp(const PurempInterval *a);
+PurempInterval *puremp_interval_ln(const PurempInterval *a); /* Requires a strictly positive lower bound */
+PurempInterval *puremp_interval_sin(const PurempInterval *a);
+PurempInterval *puremp_interval_cos(const PurempInterval *a);
+PurempInterval *puremp_interval_tan(const PurempInterval *a); /* NULL across a pole */
+
+/* Exact matrices. Pass rows*cols rational handles in row-major order,
+ * or NULL for zero entries. Dimension and rank queries return SIZE_MAX
+ * on a null handle. Coordinates are zero-based. */
+PurempMatrix *puremp_matrix_new(size_t rows, size_t cols, const PurempRat *const *data, size_t count);
+void puremp_matrix_free(PurempMatrix *a);
+size_t puremp_matrix_rows(const PurempMatrix *a);
+size_t puremp_matrix_cols(const PurempMatrix *a);
+size_t puremp_matrix_rank(const PurempMatrix *a);
+PurempRat *puremp_matrix_get(const PurempMatrix *a, size_t row, size_t col);
+PurempRat *puremp_matrix_determinant(const PurempMatrix *a);
+PurempMatrix *puremp_matrix_inverse(const PurempMatrix *a);
+PurempMatrix *puremp_matrix_transpose(const PurempMatrix *a);
+PurempMatrix *puremp_matrix_add(const PurempMatrix *a, const PurempMatrix *b);
+PurempMatrix *puremp_matrix_sub(const PurempMatrix *a, const PurempMatrix *b);
+PurempMatrix *puremp_matrix_mul(const PurempMatrix *a, const PurempMatrix *b);
 
 #ifdef __cplusplus
 } /* extern "C" */

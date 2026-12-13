@@ -304,3 +304,6 @@ operation! {
     /// Exact nonnegative integer power.
     fn puremp_decimal_pow(a: PurempDecimal; exponent: u32) -> PurempDecimal { a.checked_pow(exponent).ok() }
 }
+
+mod aggregate;
+pub use aggregate::*;

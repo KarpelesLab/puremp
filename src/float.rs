@@ -13,6 +13,8 @@
 //! returns the correctly-rounded result. The `*_ternary` variants additionally
 //! return the ternary flag (whether the returned value is less than, equal to,
 //! or greater than the exact result), matching MPFR.
+//! The normalized exponent must fit in an `i64`. Basic arithmetic operations
+//! panic if their final rounded result would exceed that range.
 //!
 //! This layer is optional and separable — it is not part of the integer/rational
 //! core contract, and lives behind the `float` feature.
@@ -21,6 +23,7 @@ use core::cmp::Ordering;
 use core::fmt;
 use core::str::FromStr;
 
+use alloc::borrow::Cow;
 use alloc::string::{String, ToString};
 
 use crate::error::{Error, Result};
@@ -63,6 +66,37 @@ enum Repr {
 pub struct Float {
     repr: Repr,
     precision: u64,
+}
+
+/// The integer part of `sig · 2^shift` for the division and square root kernels.
+fn shifted_magnitude(sig: &Nat, shift: i128) -> Nat {
+    let distance = u64::try_from(shift.unsigned_abs()).expect("Float precision too large");
+    if shift < 0 {
+        sig.shr(distance)
+    } else {
+        sig.shl(distance)
+    }
+}
+
+/// Round a signed magnitude after dropping `drop` low bits. The discarded
+/// part only matters through the guard bit and the OR of the bits below it.
+fn round_shift(neg: bool, sig: &Nat, drop: u64, mode: RoundingMode) -> (Nat, Ordering) {
+    let (guard, sticky) = crate::binary::discarded(sig.as_limbs(), drop);
+    let mut hi = sig.shr(drop);
+    if !guard && !sticky {
+        return (hi, Ordering::Equal);
+    }
+    let up = crate::binary::increment(mode, neg, !hi.is_even(), guard, sticky);
+    if up {
+        hi.add_assign_u64(1);
+    }
+    // Increasing a negative magnitude decreases the value.
+    let flag = if up != neg {
+        Ordering::Greater
+    } else {
+        Ordering::Less
+    };
+    (hi, flag)
 }
 
 impl Float {
@@ -128,62 +162,74 @@ impl Float {
     fn round_raw(
         neg: bool,
         mant: Nat,
-        exp: i64,
+        exp: impl Into<i128>,
         precision: u64,
         mode: RoundingMode,
     ) -> (Float, Ordering) {
+        Self::round_sig(neg, Cow::Owned(mant), exp.into(), precision, mode)
+            .expect("Float exponent out of range")
+    }
+
+    // Borrow existing significands when changing precision, and reuse the
+    // allocation for an owned significand that is already the right size.
+    // Keep a wide exponent until normalization. Guard bits can temporarily
+    // push the exponent below i64::MIN even when the result is representable.
+    fn round_sig(
+        neg: bool,
+        mant: Cow<'_, Nat>,
+        exp: i128,
+        precision: u64,
+        mode: RoundingMode,
+    ) -> Result<(Float, Ordering)> {
         let precision = precision.max(1);
         if mant.is_zero() {
-            return (Float::zero_signed(neg, precision), Ordering::Equal);
+            return Ok((Float::zero_signed(neg, precision), Ordering::Equal));
         }
         let bits = mant.bit_len();
         if bits <= precision {
             let shift = precision - bits;
+            let exp = i64::try_from(exp - i128::from(shift)).map_err(|_| Error::Overflow)?;
             let repr = Repr::Normal {
                 neg,
-                sig: mant.shl(shift),
-                exp: exp - shift as i64,
+                sig: if shift == 0 {
+                    mant.into_owned()
+                } else {
+                    mant.shl(shift)
+                },
+                exp,
             };
-            return (Float { repr, precision }, Ordering::Equal);
+            return Ok((Float { repr, precision }, Ordering::Equal));
         }
         let drop = bits - precision;
-        let low = mant.low_bits(drop);
-        let mut hi = mant.shr(drop);
-        let mut new_exp = exp + drop as i64;
-        let half = Nat::one().shl(drop - 1);
-        let inexact = !low.is_zero();
-        let round_up = match mode {
-            RoundingMode::TowardZero => false,
-            RoundingMode::AwayFromZero => inexact,
-            RoundingMode::TowardPositive => !neg && inexact,
-            RoundingMode::TowardNegative => neg && inexact,
-            RoundingMode::Nearest => match low.cmp(&half) {
-                Ordering::Greater => true,
-                Ordering::Less => false,
-                Ordering::Equal => !hi.is_even(),
-            },
-        };
-        if round_up {
-            hi = hi.add(&Nat::one());
-            if hi.bit_len() > precision {
-                hi = hi.shr(1);
-                new_exp += 1;
-            }
+        let (mut hi, ternary) = round_shift(neg, &mant, drop, mode);
+        let mut new_exp = exp + i128::from(drop);
+        if hi.bit_len() > precision {
+            hi = hi.shr(1);
+            new_exp += 1;
         }
-        let ternary = if !inexact {
-            Ordering::Equal
-        } else if round_up != neg {
-            // rounded up a positive, or truncated a negative: value > exact.
-            Ordering::Greater
-        } else {
-            Ordering::Less
-        };
         let repr = Repr::Normal {
             neg,
             sig: hi,
-            exp: new_exp,
+            exp: i64::try_from(new_exp).map_err(|_| Error::Overflow)?,
         };
-        (Float { repr, precision }, ternary)
+        Ok((Float { repr, precision }, ternary))
+    }
+
+    /// Builds `n · 2^exp`, rounding once to `precision` bits under `mode`.
+    /// The exponent does not affect how much storage is needed.
+    ///
+    /// # Panics
+    /// Panics if the normalized exponent cannot fit in an `i64`.
+    pub fn from_int_exp(n: &Int, exp: i64, precision: u64, mode: RoundingMode) -> Float {
+        Float::round_sig(
+            n.is_negative(),
+            n.magnitude_ref(),
+            i128::from(exp),
+            precision,
+            mode,
+        )
+        .expect("Float exponent out of range")
+        .0
     }
 
     /// Builds a [`Float`] from an integer, rounded to `precision` bits.
@@ -237,38 +283,66 @@ impl Float {
 
     /// Re-rounds `self` to a (possibly different) `precision` under `mode`.
     pub fn round(&self, precision: u64, mode: RoundingMode) -> Float {
-        self.round_impl(precision, mode).0
+        self.round_ternary(precision, mode).0
     }
 
-    /// Largest integer `≤ self` (`⌊self⌋`), or `None` if `self` is NaN/∞.
-    pub fn floor(&self) -> Option<Int> {
-        self.to_rational().map(|r| r.floor())
-    }
-
-    /// Smallest integer `≥ self` (`⌈self⌉`), or `None` if `self` is NaN/∞.
-    pub fn ceil(&self) -> Option<Int> {
-        self.to_rational().map(|r| r.ceil())
-    }
-
-    /// `self` truncated toward zero, or `None` if `self` is NaN/∞.
-    pub fn trunc(&self) -> Option<Int> {
-        self.to_rational().map(|r| r.trunc())
-    }
-
-    /// Nearest integer, ties to even (Mathematica's `Round`), or `None` if NaN/∞.
-    pub fn round_to_int(&self) -> Option<Int> {
-        self.to_rational().map(|r| r.round())
-    }
-
-    fn round_impl(&self, precision: u64, mode: RoundingMode) -> (Float, Ordering) {
+    /// Like [`Float::round`], also comparing the rounded value to the input.
+    /// The flag is [`Ordering::Equal`] for NaN, infinities and signed zeros.
+    pub fn round_ternary(&self, precision: u64, mode: RoundingMode) -> (Float, Ordering) {
         match &self.repr {
             Repr::NaN => (Float::nan(precision), Ordering::Equal),
             Repr::Inf(neg) => (Float::inf_signed(*neg, precision), Ordering::Equal),
             Repr::Zero(neg) => (Float::zero_signed(*neg, precision), Ordering::Equal),
             Repr::Normal { neg, sig, exp } => {
-                Float::round_raw(*neg, sig.clone(), *exp, precision, mode)
+                Float::round_sig(*neg, Cow::Borrowed(sig), i128::from(*exp), precision, mode)
+                    .expect("Float exponent out of range")
             }
         }
+    }
+
+    /// Rounds to an integer under `mode`, or returns `None` for NaN or infinity.
+    /// [`RoundingMode::Nearest`] rounds ties to even.
+    ///
+    /// ```
+    /// use puremp::{Float, Int, RoundingMode};
+    ///
+    /// let x = Float::from_f64(-2.5, 53, RoundingMode::Nearest);
+    /// assert_eq!(x.to_int(RoundingMode::Nearest), Some(Int::from(-2)));
+    /// assert_eq!(x.to_int(RoundingMode::AwayFromZero), Some(Int::from(-3)));
+    /// ```
+    pub fn to_int(&self, mode: RoundingMode) -> Option<Int> {
+        match &self.repr {
+            Repr::NaN | Repr::Inf(_) => None,
+            Repr::Zero(_) => Some(Int::ZERO),
+            Repr::Normal { neg, sig, exp } => {
+                let mag = if *exp >= 0 {
+                    sig.shl(*exp as u64)
+                } else {
+                    round_shift(*neg, sig, exp.unsigned_abs(), mode).0
+                };
+                Some(Int::from_sign_magnitude(sign_of(*neg), mag))
+            }
+        }
+    }
+
+    /// Largest integer `≤ self` (`⌊self⌋`), or `None` if `self` is NaN/∞.
+    pub fn floor(&self) -> Option<Int> {
+        self.to_int(RoundingMode::TowardNegative)
+    }
+
+    /// Smallest integer `≥ self` (`⌈self⌉`), or `None` if `self` is NaN/∞.
+    pub fn ceil(&self) -> Option<Int> {
+        self.to_int(RoundingMode::TowardPositive)
+    }
+
+    /// `self` truncated toward zero, or `None` if `self` is NaN/∞.
+    pub fn trunc(&self) -> Option<Int> {
+        self.to_int(RoundingMode::TowardZero)
+    }
+
+    /// Nearest integer, ties to even (Mathematica's `Round`), or `None` if NaN/∞.
+    pub fn round_to_int(&self) -> Option<Int> {
+        self.to_int(RoundingMode::Nearest)
     }
 
     /// Returns `-self` (same precision).
@@ -341,8 +415,8 @@ impl Float {
                 };
                 (Float::zero_signed(neg, precision), Ordering::Equal)
             }
-            (Zero(_), _) => rhs.round_impl(precision, mode),
-            (_, Zero(_)) => self.round_impl(precision, mode),
+            (Zero(_), _) => rhs.round_ternary(precision, mode),
+            (_, Zero(_)) => self.round_ternary(precision, mode),
             (Normal { .. }, Normal { .. }) => self.add_normal(rhs, precision, mode),
         }
     }
@@ -448,6 +522,7 @@ impl Float {
         precision: u64,
         mode: RoundingMode,
     ) -> (Float, Ordering) {
+        let precision = precision.max(1);
         use Repr::*;
         match (&self.repr, &rhs.repr) {
             (NaN, _) | (_, NaN) => (Float::nan(precision), Ordering::Equal),
@@ -490,16 +565,18 @@ impl Float {
                 let (sa, ea) = strip_pow2(sa, *ea);
                 let (sb, eb) = strip_pow2(sb, *eb);
                 let (sa, sb) = (sa.as_ref(), sb.as_ref());
-                // Shift so the quotient has ≥ precision + 2 bits regardless of
-                // the operands' own bit lengths (they may differ from `precision`).
-                let guard = (precision as i64 + 2 + sb.bit_len() as i64 - sa.bit_len() as i64)
-                    .max(2) as u64;
-                let num = sa.shl(guard);
+                // Retain at least a guard and a sticky bit in the quotient.
+                // When shrinking a long numerator, floor(floor(x)/b) is
+                // floor(x/b) for integer b > 0. A right shift of the odd
+                // numerator always discards a nonzero tail.
+                let shift =
+                    i128::from(precision) + 2 + i128::from(sb.bit_len()) - i128::from(sa.bit_len());
+                let num = shifted_magnitude(sa, shift);
                 let (mut q, r) = num.div_rem(sb).expect("divisor is non-zero");
-                if !r.is_zero() && q.is_even() {
-                    q = q.add(&Nat::one());
+                if (shift < 0 || !r.is_zero()) && q.is_even() {
+                    q.add_assign_u64(1);
                 }
-                Float::round_raw(na ^ nb, q, ea - eb - guard as i64, precision, mode)
+                Float::round_raw(na ^ nb, q, ea - eb - shift, precision, mode)
             }
         }
     }
@@ -511,6 +588,7 @@ impl Float {
 
     /// Like [`Float::sqrt`], also returning the ternary flag.
     pub fn sqrt_ternary(&self, precision: u64, mode: RoundingMode) -> (Float, Ordering) {
+        let precision = precision.max(1);
         match &self.repr {
             Repr::NaN => (Float::nan(precision), Ordering::Equal),
             Repr::Inf(true) => (Float::nan(precision), Ordering::Equal),
@@ -522,24 +600,22 @@ impl Float {
                 sig,
                 exp,
             } => {
-                let mut s = sig.clone();
-                let mut e = *exp;
-                if e & 1 != 0 {
-                    s = s.shl(1);
-                    e -= 1;
-                }
-                let want = 2 * (precision + 2);
-                let cur = s.bit_len();
-                let mut shift = want.saturating_sub(cur);
-                if shift & 1 != 0 {
-                    shift += 1;
-                }
-                let radicand = s.shl(shift);
+                // Leave an even exponent and at least two extra root bits.
+                // Truncating the radicand preserves the integer square root.
+                // Any discarded nonzero tail makes an otherwise exact square
+                // inexact, so include it in the sticky bit.
+                let exp = i128::from(*exp);
+                let shift = 2 * (i128::from(precision) + 2) - i128::from(sig.bit_len());
+                let shift = shift + ((exp - shift) & 1);
+                let radicand = shifted_magnitude(sig, shift);
                 let mut m = radicand.isqrt();
-                if m.mul(&m) != radicand && m.is_even() {
-                    m = m.add(&Nat::one());
+                if m.is_even()
+                    && ((shift < 0 && sig.trailing_zeros() < (-shift) as u64)
+                        || m.square() != radicand)
+                {
+                    m.add_assign_u64(1);
                 }
-                Float::round_raw(false, m, e / 2 - (shift / 2) as i64, precision, mode)
+                Float::round_raw(false, m, (exp - shift) / 2, precision, mode)
             }
         }
     }
@@ -613,50 +689,66 @@ impl Float {
     pub fn to_rational(&self) -> Option<Rational> {
         match &self.repr {
             Repr::Zero(_) => Some(Rational::ZERO),
-            Repr::Normal { neg, sig, exp } => {
-                let sign = sign_of(*neg);
-                Some(if *exp >= 0 {
-                    Rational::from_integer(Int::from_sign_magnitude(sign, sig.shl(*exp as u64)))
-                } else {
-                    let num = Int::from_sign_magnitude(sign, sig.clone());
-                    let den = Int::ONE.mul_2k((-exp) as u64);
-                    Rational::new(num, den)
-                })
-            }
+            Repr::Normal { neg, sig, exp } => Some(Rational::from_binary(
+                Int::from_sign_magnitude(sign_of(*neg), sig.clone()),
+                *exp,
+            )),
             _ => None,
         }
     }
 
-    /// Returns the value as the nearest `f64` (best-effort; may be `±inf`/`0` on
-    /// extreme exponents). NaN and `±∞` map to `f64` NaN/`±inf`.
+    /// Returns the nearest `f64`, breaking ties to even. Preserves signed
+    /// zero, infinities and NaN. Rounds subnormal results in a single step.
+    #[inline]
     pub fn to_f64(&self) -> f64 {
-        match &self.repr {
-            Repr::NaN => f64::NAN,
-            Repr::Inf(neg) => {
-                if *neg {
-                    f64::NEG_INFINITY
-                } else {
-                    f64::INFINITY
-                }
-            }
-            Repr::Zero(neg) => {
-                if *neg {
-                    -0.0
-                } else {
-                    0.0
-                }
-            }
+        self.to_f64_round(RoundingMode::Nearest)
+    }
+
+    /// Converts directly to `f64` using `mode`, including for underflow and
+    /// overflow. For example, a positive value larger than `f64::MAX` rounds
+    /// to `f64::MAX` toward zero and to infinity toward positive infinity.
+    pub fn to_f64_round(&self, mode: RoundingMode) -> f64 {
+        use crate::binary::{Direction, F64};
+        let magnitude = match &self.repr {
+            Repr::NaN => return f64::NAN,
+            Repr::Inf(_) => f64::INFINITY,
+            Repr::Zero(_) => 0.0,
             Repr::Normal { neg, sig, exp } => {
-                let mant = Int::from(sig.clone()).to_f64();
-                let scaled = mant * exp2(*exp);
-                if *neg { -scaled } else { scaled }
+                let dir = Direction::for_sign(mode, *neg);
+                f64::from_bits(F64.pack(sig.as_limbs(), *exp, dir))
             }
+        };
+        if self.is_sign_negative() {
+            -magnitude
+        } else {
+            magnitude
         }
     }
 
-    /// Returns the value as the nearest `f32` (via `f64`).
+    /// Returns the nearest `f32`, breaking ties to even. The conversion rounds
+    /// only once, even when the input has more than 53 significant bits.
+    #[inline]
     pub fn to_f32(&self) -> f32 {
-        self.to_f64() as f32
+        self.to_f32_round(RoundingMode::Nearest)
+    }
+
+    /// Converts directly to `f32` using `mode`. See [`Float::to_f64_round`].
+    pub fn to_f32_round(&self, mode: RoundingMode) -> f32 {
+        use crate::binary::{Direction, F32};
+        let magnitude = match &self.repr {
+            Repr::NaN => return f32::NAN,
+            Repr::Inf(_) => f32::INFINITY,
+            Repr::Zero(_) => 0.0,
+            Repr::Normal { neg, sig, exp } => {
+                let dir = Direction::for_sign(mode, *neg);
+                f32::from_bits(F32.pack(sig.as_limbs(), *exp, dir) as u32)
+            }
+        };
+        if self.is_sign_negative() {
+            -magnitude
+        } else {
+            magnitude
+        }
     }
 
     /// Returns the shortest decimal string that, parsed back at this value's
@@ -731,6 +823,7 @@ impl Float {
     }
 
     /// Parses the exact encoding produced by [`Float::to_exact_string`].
+    /// Returns [`Error::Overflow`] if normalization puts the exponent outside `i64`.
     pub fn from_exact_string(s: &str) -> Result<Float> {
         let (body, prec_s) = s.rsplit_once('@').ok_or(Error::Parse)?;
         let precision: u64 = prec_s.parse().map_err(|_| Error::Parse)?;
@@ -750,7 +843,14 @@ impl Float {
         let (sig_s, exp_s) = rest.split_once('p').ok_or(Error::Parse)?;
         let sig = Nat::from_str(sig_s)?;
         let exp: i64 = exp_s.parse().map_err(|_| Error::Parse)?;
-        Ok(Float::round_raw(neg, sig, exp, precision, RoundingMode::Nearest).0)
+        Self::round_sig(
+            neg,
+            Cow::Owned(sig),
+            i128::from(exp),
+            precision,
+            RoundingMode::Nearest,
+        )
+        .map(|(value, _)| value)
     }
 
     /// Formats the value as a fixed-point decimal string with `frac_digits`
@@ -761,12 +861,10 @@ impl Float {
             Repr::NaN => String::from("NaN"),
             Repr::Inf(true) => String::from("-inf"),
             Repr::Inf(false) => String::from("inf"),
-            _ => {
-                let r = self.to_rational().expect("finite");
-                let mut out = String::new();
-                let _ = r.write_decimal(&mut out, frac_digits, false);
-                out
-            }
+            _ => self
+                .to_rational()
+                .expect("finite")
+                .to_decimal_string(frac_digits),
         }
     }
 }
@@ -803,12 +901,12 @@ fn format_plain(neg: bool, ds: &str, exp: i64) -> String {
 /// Splits a non-zero significand into its odd part and an adjusted exponent:
 /// trailing zero bits are an exact `2^k` factor folded into `exp`. Returns the
 /// significand borrowed when there is nothing to strip.
-fn strip_pow2(sig: &Nat, exp: i64) -> (alloc::borrow::Cow<'_, Nat>, i64) {
+fn strip_pow2(sig: &Nat, exp: i64) -> (Cow<'_, Nat>, i128) {
     let tz = sig.trailing_zeros();
     if tz == 0 {
-        (alloc::borrow::Cow::Borrowed(sig), exp)
+        (Cow::Borrowed(sig), i128::from(exp))
     } else {
-        (alloc::borrow::Cow::Owned(sig.shr(tz)), exp + tz as i64)
+        (Cow::Owned(sig.shr(tz)), i128::from(exp) + i128::from(tz))
     }
 }
 
@@ -827,22 +925,6 @@ impl Repr {
             Repr::Inf(neg) | Repr::Zero(neg) | Repr::Normal { neg, .. } => *neg,
         }
     }
-}
-
-/// Best-effort `2^e` as an `f64` by repeated squaring (avoids `powi`'s `i32`
-/// range limit).
-fn exp2(e: i64) -> f64 {
-    let mut base = if e < 0 { 0.5 } else { 2.0 };
-    let mut n = e.unsigned_abs();
-    let mut acc = 1.0f64;
-    while n > 0 {
-        if n & 1 == 1 {
-            acc *= base;
-        }
-        base *= base;
-        n >>= 1;
-    }
-    acc
 }
 
 impl Float {
@@ -874,10 +956,17 @@ impl Float {
             },
         ) = (&self.repr, &other.repr)
         {
-            let emin = (*ea).min(*eb);
-            let a = sa.shl((*ea - emin) as u64);
-            let b = sb.shl((*eb - emin) as u64);
-            let m = a.cmp(&b);
+            // The leading bit decides unless the magnitudes share a binade.
+            // In that case alignment needs at most the wider precision.
+            let top_a = i128::from(*ea) + i128::from(self.precision);
+            let top_b = i128::from(*eb) + i128::from(other.precision);
+            let m = top_a
+                .cmp(&top_b)
+                .then_with(|| match self.precision.cmp(&other.precision) {
+                    Ordering::Equal => sa.cmp(sb),
+                    Ordering::Less => sa.shl(other.precision - self.precision).cmp(sb),
+                    Ordering::Greater => sa.cmp(&sb.shl(self.precision - other.precision)),
+                });
             return if *neg { m.reverse() } else { m };
         }
         Ordering::Equal

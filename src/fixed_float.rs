@@ -44,6 +44,11 @@ impl FixedFloat {
         }
     }
 
+    /// Builds from an `f32` at `precision` bits.
+    pub fn from_f32(x: f32, precision: u64, mode: RoundingMode) -> FixedFloat {
+        Self::from_f64(f64::from(x), precision, mode)
+    }
+
     /// Positive zero at `precision` bits.
     pub fn zero(precision: u64, mode: RoundingMode) -> FixedFloat {
         FixedFloat {
@@ -119,6 +124,12 @@ impl FixedFloat {
     #[inline]
     pub fn to_f64(&self) -> f64 {
         self.value.to_f64()
+    }
+
+    /// Returns the nearest `f32`, breaking ties to even.
+    #[inline]
+    pub fn to_f32(&self) -> f32 {
+        self.value.to_f32()
     }
 
     /// Returns the shortest round-tripping decimal string.

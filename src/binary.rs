@@ -1,5 +1,8 @@
 //! Binary floating-point conversions shared by the numeric layers.
 
+#[cfg(feature = "float")]
+use crate::float::RoundingMode;
+
 /// Decompose a finite value as an odd signed integer times a power of two.
 /// Both zeros map to (0, 0). Converting an f32 to f64 first is exact.
 pub(crate) fn decode(x: f64) -> Option<(i64, i32)> {
@@ -47,6 +50,18 @@ pub(crate) enum Direction {
 }
 
 impl Direction {
+    #[cfg(feature = "float")]
+    pub(crate) fn for_sign(mode: RoundingMode, neg: bool) -> Self {
+        match mode {
+            RoundingMode::Nearest => Self::Nearest,
+            RoundingMode::TowardZero => Self::Down,
+            RoundingMode::AwayFromZero => Self::Up,
+            RoundingMode::TowardPositive if !neg => Self::Up,
+            RoundingMode::TowardNegative if neg => Self::Up,
+            _ => Self::Down,
+        }
+    }
+
     #[inline]
     fn increment(self, odd: bool, guard: bool, sticky: bool) -> bool {
         match self {
@@ -55,6 +70,18 @@ impl Direction {
             Self::Up => guard || sticky,
         }
     }
+}
+
+#[cfg(feature = "float")]
+#[inline]
+pub(crate) fn increment(
+    mode: RoundingMode,
+    neg: bool,
+    odd: bool,
+    guard: bool,
+    sticky: bool,
+) -> bool {
+    Direction::for_sign(mode, neg).increment(odd, guard, sticky)
 }
 
 /// IEEE binary format. The largest normal exponent equals the exponent bias.

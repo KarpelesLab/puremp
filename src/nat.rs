@@ -5598,39 +5598,16 @@ impl Nat {
         if rhs.len() > self.limbs.len() {
             self.limbs.resize(rhs.len(), 0);
         }
-        let mut carry = 0;
-        for (a, &b) in self.limbs.iter_mut().zip(rhs) {
-            let (s, c) = adc(*a, b, carry);
-            *a = s;
-            carry = c;
-        }
-        let mut i = rhs.len();
-        while carry != 0 {
-            if i == self.limbs.len() {
-                self.limbs.push(carry);
-                break;
-            }
-            let (s, c) = adc(self.limbs[i], 0, carry);
-            self.limbs[i] = s;
-            carry = c;
-            i += 1;
+        if add_n(&mut self.limbs, rhs) && incr(&mut self.limbs[rhs.len()..]) {
+            self.limbs.push(1);
         }
     }
 
     /// `self −= rhs` in place; the caller guarantees `rhs ≤ self`.
     pub(crate) fn sub_assign_limbs(&mut self, rhs: &[Limb]) {
-        let mut borrow = 0;
-        for (a, &b) in self.limbs.iter_mut().zip(rhs) {
-            let (d, bb) = sbb(*a, b, borrow);
-            *a = d;
-            borrow = bb;
-        }
-        let mut i = rhs.len();
-        while borrow != 0 {
-            let (d, bb) = sbb(self.limbs[i], 0, borrow);
-            self.limbs[i] = d;
-            borrow = bb;
-            i += 1;
+        if sub_n(&mut self.limbs, rhs) {
+            let underflow = decr(&mut self.limbs[rhs.len()..]);
+            debug_assert!(!underflow);
         }
         self.normalize();
     }

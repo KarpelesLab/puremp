@@ -205,6 +205,14 @@ if hasattr(_fm, "free"):
         _fm.bind("exp", _FM, _FM, _U64)
     if hasattr(_lib, "puremp_fmatrix_log"):
         _fm.bind("log", _FM, _FM, _U64, _Size)
+    if hasattr(_lib, "puremp_fmatrix_sqrt"):
+        _fm.bind("sqrt", _FM, _FM, _U64, _Size)
+    if hasattr(_lib, "puremp_fmatrix_powi"):
+        _fm.bind("powi", _FM, _FM, _I64, _U64)
+    if hasattr(_lib, "puremp_fmatrix_pow"):
+        _fm.bind("pow", _FM, _FM, _F, _U64, _Size)
+    if hasattr(_lib, "puremp_fmatrix_solve_sylvester"):
+        _fm.bind("solve_sylvester", _FM, _FM, _FM, _FM, _U64, _Size)
     _fm.bind("cholesky", _FM, _FM, _U64)
     _fm.bind("solve", _FM, _FM, _FM, _U64)
     _fm.bind("least_squares", _FM, _FM, _FM, _U64, _Size)
@@ -1369,6 +1377,49 @@ class FloatMatrix(_MatrixBase):
         if not hasattr(_fm, "log"):
             raise NotImplementedError("Rebuild the puremp library to enable FloatMatrix.log()")
         return self._own(_fm.log(self, self._bits(precision), self._sweeps(max_steps)), ValueError)
+
+    def sqrt(self, precision=None, max_steps=256):
+        """Principal real matrix square root with a QR step limit."""
+        if not hasattr(_fm, "sqrt"):
+            raise NotImplementedError("Rebuild the puremp library to enable FloatMatrix.sqrt()")
+        return self._own(_fm.sqrt(self, self._bits(precision), self._sweeps(max_steps)), ValueError)
+
+    def powi(self, exponent, precision=None):
+        """Integer matrix power. Negative exponents require an invertible matrix."""
+        if not hasattr(_fm, "powi"):
+            raise NotImplementedError("Rebuild the puremp library to enable FloatMatrix.powi()")
+        n = _integer(exponent, 64, signed=True)
+        return self._own(_fm.powi(self, n, self._bits(precision)), ValueError)
+
+    def pow(self, exponent, precision=None, max_steps=256):
+        """Matrix power. Nonintegral exponents use the principal real branch."""
+        steps = self._sweeps(max_steps)
+        if isinstance(exponent, (int, Int)) or hasattr(exponent, "__index__"):
+            return self.powi(exponent, precision)
+        if not hasattr(_fm, "pow"):
+            raise NotImplementedError("Rebuild the puremp library to enable FloatMatrix.pow()")
+        bits = self._bits(precision)
+        if isinstance(exponent, Float):
+            if precision is None:
+                bits = max(bits, exponent.precision)
+        else:
+            exponent = Float(exponent, bits)
+        return self._own(_fm.pow(self, exponent, bits, steps), ValueError)
+
+    def __pow__(self, exponent, modulo=None):
+        if modulo is not None:
+            return NotImplemented
+        return self.pow(exponent)
+
+    def solve_sylvester(self, b, c, precision=None, max_steps=256):
+        """Solve self @ X + X @ b = c. Both arguments must be FloatMatrix objects."""
+        if not hasattr(_fm, "solve_sylvester"):
+            raise NotImplementedError("Rebuild the puremp library to enable solve_sylvester()")
+        if not isinstance(b, FloatMatrix) or not isinstance(c, FloatMatrix):
+            raise TypeError("expected two FloatMatrix arguments")
+        bits = (max(self.precision, b.precision, c.precision) or 53
+                if precision is None else _precision(precision))
+        return self._own(_fm.solve_sylvester(self, b, c, bits, self._sweeps(max_steps)), ValueError)
 
     def cholesky(self, precision=None):
         """Lower factor for a symmetric positive definite matrix."""

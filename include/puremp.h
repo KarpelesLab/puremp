@@ -356,6 +356,15 @@ PurempFMatrix *puremp_fmatrix_transpose(const PurempFMatrix *a);
  * QR steps and square roots separately. A failed evaluation returns NULL. */
 PurempFMatrix *puremp_fmatrix_exp(const PurempFMatrix *a, uint64_t precision);
 PurempFMatrix *puremp_fmatrix_log(const PurempFMatrix *a, uint64_t precision, size_t max_steps);
+/* Principal square root and real powers follow the logarithm branch.
+ * Nonnegative diagonal matrices may have zeros for positive powers.
+ * Integral exponents must fit int64_t. Negative powers need an inverse. */
+PurempFMatrix *puremp_fmatrix_sqrt(const PurempFMatrix *a, uint64_t precision, size_t max_steps);
+PurempFMatrix *puremp_fmatrix_powi(const PurempFMatrix *a, int64_t exponent, uint64_t precision);
+PurempFMatrix *puremp_fmatrix_pow(const PurempFMatrix *a, const PurempFloat *exponent, uint64_t precision, size_t max_steps);
+/* Solve A X + X B = C with square A and B and matching rectangular C. */
+PurempFMatrix *puremp_fmatrix_solve_sylvester(const PurempFMatrix *a, const PurempFMatrix *b,
+                                            const PurempFMatrix *c, uint64_t precision, size_t max_steps);
 PurempFMatrix *puremp_fmatrix_cholesky(const PurempFMatrix *a, uint64_t precision);
 PurempFMatrix *puremp_fmatrix_solve(const PurempFMatrix *a, const PurempFMatrix *b, uint64_t precision);
 PurempFMatrix *puremp_fmatrix_least_squares(const PurempFMatrix *a, const PurempFMatrix *b, uint64_t precision, size_t sweeps);

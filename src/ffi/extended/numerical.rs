@@ -101,6 +101,30 @@ operation! {
     }
 }
 operation! {
+    /// Principal real matrix square root.
+    fn puremp_fmatrix_sqrt(a:PurempFMatrix; precision:u64, max_steps:usize) -> PurempFMatrix {
+        linalg::matrix_sqrt(a,precision,max_steps).ok()
+    }
+}
+operation! {
+    /// Matrix power with an integer exponent. Negative powers require invertibility.
+    fn puremp_fmatrix_powi(a:PurempFMatrix; exponent:i64, precision:u64) -> PurempFMatrix {
+        linalg::matrix_powi(a,exponent,precision).ok()
+    }
+}
+operation! {
+    /// Real matrix power. Nonintegral exponents use the principal branch.
+    fn puremp_fmatrix_pow(a:PurempFMatrix,exponent:PurempFloat; precision:u64, max_steps:usize) -> PurempFMatrix {
+        linalg::matrix_pow(a,exponent,precision,max_steps).ok()
+    }
+}
+operation! {
+    /// Returns the solution X to A X + X B = C.
+    fn puremp_fmatrix_solve_sylvester(a:PurempFMatrix,b:PurempFMatrix,c:PurempFMatrix; precision:u64, max_steps:usize) -> PurempFMatrix {
+        linalg::solve_sylvester(a,b,c,precision,max_steps).ok()
+    }
+}
+operation! {
     /// Lower triangular Cholesky factor.
     fn puremp_fmatrix_cholesky(a:PurempFMatrix; precision:u64) -> PurempFMatrix {
         Some(linalg::cholesky(a,precision).ok()?.l)

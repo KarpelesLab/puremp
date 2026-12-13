@@ -7,6 +7,8 @@ on:
       - 'Cargo.toml'
       - 'tools/benchmarks.*'
       - 'examples/parallel_bench.rs'
+      - 'examples/lattice_bench.rs'
+      - 'examples/lattice_bench/**'
       - '.github/workflows/benchmarks.yml'
   push:
     branches: [master]
@@ -15,6 +17,8 @@ on:
       - 'Cargo.toml'
       - 'tools/benchmarks.*'
       - 'examples/parallel_bench.rs'
+      - 'examples/lattice_bench.rs'
+      - 'examples/lattice_bench/**'
       - '.github/workflows/benchmarks.yml'
   workflow_dispatch:
     inputs:
@@ -47,11 +51,15 @@ jobs:
         run: |
           cargo run --release --features parallel-pool --example parallel_bench > measurements/parallel.txt
           cargo run --release --features parallel-pool --example parallel_bench -- --pool > measurements/pooled.txt
+          cargo run --release --features parallel-pool --example lattice_bench -- --parallel > measurements/lattice-scoped.txt
+          cargo run --release --features parallel-pool --example lattice_bench -- --pool > measurements/lattice-pooled.txt
           {
             echo '## Parallel operations'
             echo '```text'
             cat measurements/parallel.txt
             cat measurements/pooled.txt
+            cat measurements/lattice-scoped.txt
+            cat measurements/lattice-pooled.txt
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4

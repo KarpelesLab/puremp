@@ -11,6 +11,13 @@
 //! A last table times `lll_reduce_fp_transform` (change of basis tracked)
 //! and generating sets (`2n` random combinations of `n` random vectors, i.e.
 //! linearly dependent input) against plain `lll_reduce_fp` on a basis.
+//!
+//! For worker scaling, enable `parallel` and pass `--parallel`. With
+//! `parallel-pool`, pass `--pool` to reuse workers between calls.
+
+#[cfg(feature = "parallel")]
+#[path = "lattice_bench/workers.rs"]
+mod workers;
 
 use std::time::Instant;
 
@@ -60,6 +67,21 @@ fn time<T>(f: impl FnOnce() -> T) -> (T, f64) {
 }
 
 fn main() {
+    match std::env::args().nth(1).as_deref() {
+        #[cfg(feature = "parallel")]
+        Some("--parallel") => return workers::run(),
+        #[cfg(feature = "parallel-pool")]
+        Some("--pool") => {
+            return puremp::parallel::ThreadPool::new(8)
+                .unwrap()
+                .install(workers::run);
+        }
+        #[cfg(not(feature = "parallel"))]
+        Some("--parallel") => panic!("--parallel requires --features parallel"),
+        #[cfg(not(feature = "parallel-pool"))]
+        Some("--pool") => panic!("--pool requires --features parallel-pool"),
+        _ => {}
+    }
     let max_exact: f64 = std::env::args()
         .nth(1)
         .and_then(|s| s.parse().ok())

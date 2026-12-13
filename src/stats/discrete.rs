@@ -121,6 +121,9 @@ impl Binomial {
             .add(&bernoulli_terms(&p, &s, &f, w)?);
         if log { Ok(l) } else { l.exp() }
     }
+    fn log_tail(&self, k: u64, w: u64, upper: bool) -> Result<B> {
+        log_tail(upper, w, |side| self.tail(k, w, side))
+    }
     fn tail(&self, k: u64, w: u64, upper: bool) -> Result<B> {
         let a = successor(k, w);
         let b = count(self.0 - k, w);
@@ -156,6 +159,15 @@ impl Poisson {
             .sub(&B::point(&self.0.round(w, Nearest)))
             .sub(&lgamma(&successor(k, w), w)?);
         if log { Ok(l) } else { l.exp() }
+    }
+    fn log_tail(&self, k: u64, w: u64, upper: bool) -> Result<B> {
+        // P(X≤k) = Q(k+1, λ). Reuse the log-domain large argument
+        // expansion when Q itself would underflow.
+        if !upper && self.0 >= count(4 * w + 16, w) {
+            let gamma = super::Gamma::new(successor(k, w), num(1, w))?;
+            return B::at(|m| gamma.checked_logsf(&self.0, w, m));
+        }
+        log_tail(upper, w, |side| self.tail(k, w, side))
     }
     fn tail(&self, k: u64, w: u64, upper: bool) -> Result<B> {
         let a = successor(k, w);
@@ -221,6 +233,9 @@ impl NegativeBinomial {
             .add(&bernoulli_terms(&p, &r, &f, w)?);
         if log { Ok(l) } else { l.exp() }
     }
+    fn log_tail(&self, k: u64, w: u64, upper: bool) -> Result<B> {
+        log_tail(upper, w, |side| self.tail(k, w, side))
+    }
     fn tail(&self, k: u64, w: u64, upper: bool) -> Result<B> {
         let b = successor(k, w);
         B::at(|m| {
@@ -255,7 +270,7 @@ macro_rules! discrete {
                     let range = match upper {
                         None => self.mass(k, w, log)?,
                         Some(false) if log && k == 0 => self.mass(0, w, true)?,
-                        Some(u) if log => log_tail(u, w, |side| self.tail(k, w, side))?,
+                        Some(u) if log => self.log_tail(k,w,u)?,
                         Some(u) => self.tail(k, w, u)?,
                     };
                     Ok(Some(range))

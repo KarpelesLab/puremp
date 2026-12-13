@@ -109,6 +109,35 @@ impl DirectLog for Logistic {
     fn direct_log(&self, x: &Float, query: Query, w: u64) -> Result<Option<B>> {
         let scale = point(self.scale(), w);
         let z = point(x, w).sub(&point(self.location(), w)).div(&scale)?;
+        if matches!(query, Query::Density) && x == self.location() {
+            return Ok(Some(ln(&scale.mul(&B::integer(4, w))?, w)?.neg()));
+        }
+        let positive = x >= self.location();
+        let u = if positive { z.clone() } else { z.neg() };
+        if u.lo >= num((w + 8) as usize, w)
+            && !matches!(query, Query::Tail(upper) if upper!=positive)
+        {
+            // Both logs are v−δ, with δ equal to one or two times
+            // ln(1+exp(−u)). The correction is strictly positive and
+            // smaller than 2^(-w-6), even when exp(−u) cannot be stored.
+            let v = if matches!(query, Query::Density) {
+                u.neg().sub(&ln(&scale, w)?)
+            } else {
+                u.neg()
+            };
+            let eps = Float::from_int_exp(&Int::ONE, -(w as i64) - 6, w, Nearest);
+            // v.hi is a strict upper bound. Its (w+1)-bit predecessor
+            // and every point strictly between them round the same at p.
+            let hi = if v.hi.is_zero() {
+                v.hi
+            } else {
+                v.hi.round(w + 1, Nearest).next_down()
+            };
+            return Ok(Some(B {
+                lo: v.lo.checked_sub(&eps, w, Down)?,
+                hi,
+            }));
+        }
         let softplus = |t: &B| -> Result<B> {
             let zero = Float::zero(w);
             Ok(B {

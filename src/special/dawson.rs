@@ -53,7 +53,24 @@ impl Float {
         certify(base, p, mode, |w| {
             let x = B::point(&self.abs().round(w, Nearest));
             let t = x.mul(&x)?;
-            let y = if t.lo >= num(16 * w, w) {
+            let tiny = Float::from_int_exp(&Int::ONE, -(w as i64) - 4, w, Nearest);
+            // Rounding boundaries for a p-bit result all lie on the
+            // w-bit grid. For a correction strictly inside one grid gap,
+            // any point inside that gap rounds identically.
+            let y = if t.hi < tiny {
+                // For x>0, 0 < x−D(x) ≤ x(1−exp(−t)) ≤ xt.
+                B::point(&x.lo.round(w + 1, Nearest).next_down())
+            } else if t.lo >= Float::from_int_exp(&Int::ONE, w as i64 + 6, w, Nearest) {
+                // 1 < 2x D(x) < 1 + 3/t for t ≥ 16. Integrate
+                // 1+u/(2t) as a lower bound. For the upper bound use
+                // 1+2u/t up to t/2 and 2t exp(−t/2) < 1/t thereafter.
+                let lead = B::integer(1, w).div(&x.mul(&B::integer(2, w))?)?;
+                if lead.lo == lead.hi {
+                    B::point(&lead.lo.round(w + 1, Nearest).next_up())
+                } else {
+                    large(&x, &t, w)?
+                }
+            } else if t.lo >= num(16 * w, w) {
                 large(&x, &t, w)?
             } else {
                 small(&x, &t, w)?

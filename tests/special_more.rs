@@ -80,3 +80,17 @@ fn termination_and_poles() {
         Err(Error::ResourceLimit)
     );
 }
+
+#[test]
+fn tiny_and_huge_dawson_resolve_open_bounds() {
+    let x = Float::from_int_exp(&puremp::Int::ONE, -10000, 53, Nearest);
+    let y = Float::from_int_exp(&puremp::Int::ONE, 10000, 53, Nearest);
+    assert_eq!(x.checked_dawson(53, TowardNegative).unwrap(), x.next_down());
+    assert_eq!(x.checked_dawson(53, TowardPositive).unwrap(), x);
+    let lead = x.mul(&f(0.5), 53, Nearest);
+    assert_eq!(y.checked_dawson(53, TowardNegative).unwrap(), lead);
+    assert_eq!(
+        y.checked_dawson(53, TowardPositive).unwrap(),
+        lead.next_up()
+    );
+}

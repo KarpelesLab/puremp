@@ -528,7 +528,7 @@ component order, validation and examples.
 | `series` | ✔ | Truncated Taylor series (implies `rational`) |
 | `symbolic` | ✔ | Exact polynomial expressions (implies `multivariate`) |
 | `units` | ✔ | SI dimensions and exact quantities (implies `rational`) |
-| `lattice` | ✔ | Exact LLL, certified floating-point LLL with optional transformation, BKZ, shortest and closest vectors, [reusable closest-vector plans](docs/parallel.md#closest-vector-queries) and sieving (implies `rational`) |
+| `lattice` | ✔ | Exact LLL, certified floating-point LLL, BKZ transforms and statistics, membership, [bounded search](docs/parallel.md#bounded-search), shortest and closest vectors, [reusable closest-vector plans](docs/parallel.md#closest-vector-queries) and sieving (implies `rational`) |
 | `interval` | ✔ | `Interval` — outward-rounded arithmetic, adaptive rounding and certified roots (implies `float`) |
 | `ball` | ✔ | `Ball` — midpoint–radius (mid-rad) rigorous arithmetic, Arb-style (implies `interval`) |
 | `algebraic` | ✔ | `Quadratic` (ℚ(√d)) and general real `Algebraic` numbers |
@@ -543,7 +543,7 @@ component order, validation and examples.
 | `num-traits` | | Ecosystem numeric traits and primitive conversions for enabled types |
 | `rand` | | Lets `rand_core::RngCore` generators drive `Nat` and `Int` random generation |
 | `serde` | | Serialization for enabled number types |
-| `parallel` | | [Scoped CPU workers](docs/parallel.md) for arithmetic, constants, matrix products and solves, lattice reduction and vector searches, transforms, derivatives, quadrature, batch statistics and simulation (implies `std` and `int`) |
+| `parallel` | | [Scoped CPU workers](docs/parallel.md) for arithmetic, constants, matrix products, determinants and solves, lattice reduction and vector searches, transforms, derivatives, quadrature, batch statistics and simulation (implies `std` and `int`) |
 | `parallel-pool` | | [Reusable worker pools](docs/parallel.md#reusing-workers) for repeated parallel operations (implies `parallel`, adds `rayon-core`) |
 | `ffi` | | C and Python bindings for numbers, intervals, matrices, lattice reduction and search, solvers and statistics (includes `lattice`) |
 | `cli` | ✔ | The `puremp` binary (implies `std` and `rational`) |
@@ -577,14 +577,21 @@ The exact-algebra layers stack on top of these:
 - `lattice::lll_reduce` applies exact LLL. The faster `lll_reduce_fp`
   implements Nguyen–Stehlé L², certifies the output and handles dependent
   generators. Use `lll_reduce_fp_transform` to keep the unimodular change
-  of basis, or `bkz_reduce` for stronger block Korkine–Zolotarev reduction.
+  of basis. For stronger block Korkine–Zolotarev reduction, `bkz_reduce`
+  and `bkz_reduce_transform` accept the same generating rows. Use
+  `bkz_reduce_with_stats` to count swaps, insertions, nodes and tours.
   `find_integer_relation` recognizes constants such as `a·√2 + b`, and
   `minimal_polynomial` recovers a real algebraic number's defining polynomial.
 - `lattice::shortest_vector` finds a shortest nonzero vector.
-  `closest_vector` minimizes Euclidean distance to one target.
+  `closest_vector` minimizes Euclidean distance to one target and
+  `babai_nearest_plane` gives a fast approximation. `lattice_contains` tests
+  membership and `lattice_coordinates` recovers integer coefficients.
+  [Bounded search](docs/parallel.md#bounded-search) supports cancellation,
+  node limits and listing all points within a squared radius.
   [`CvpPlan`](docs/parallel.md#closest-vector-queries) reuses the reduction
-  for many targets. The `parallel` feature adds [threaded reduction and
-  search](docs/parallel.md#lattice-reduction), including ordered batches.
+  and projection for many targets. The `parallel` feature adds
+  [threaded reduction and search](docs/parallel.md#lattice-reduction),
+  including ordered batches.
   See [C](tests/ffi_smoke.c), [Python](python/README.md#integer-lattices)
   and [WebAssembly](wasm/README.md#integer-lattices) for binding examples.
 - `lattice::sieve_shortest_vector` takes the sieving route instead of
@@ -646,14 +653,16 @@ core operations and the derived types.
 ## Repeated arithmetic and performance checks
 
 Reuse an `ArithmeticScratch` and its output values for repeated natural
-number products, squares, divisions, GCDs and integer square roots. For a
-fixed modulus, `ModContext` reuses reduction data for `reduce`, `mul` and
-`pow`. Treat these operations as variable time.
+number products, squares, divisions, GCDs and integer square roots.
+Use `div_exact_into` when divisibility is known, `rem_into` for the
+remainder alone, and `isqrt_rem_into` for the floor square root and
+its remainder together. For a fixed modulus, `ModContext` reuses reduction
+data for `reduce`, `mul` and `pow`. Treat these operations as variable time.
 
 For repeated binary floating-point calculations, retain a `FloatScratch`
 and an output `Float`. The methods `add_into`, `sub_into`, `mul_into`,
-`div_into` and `sqrt_into` round to the output precision and leave the
-destination unchanged on error. Call `release` to free the buffers.
+`fma_into`, `div_into` and `sqrt_into` round to the output precision and
+leave the destination unchanged on error. Call `release` to free the buffers.
 The `Float` methods `add_assign_round`, `sub_assign_round`,
 `mul_assign_round`, `div_assign_round`, `sqrt_assign_round` and
 `fma_assign_round` replace the receiver and report the rounding direction.

@@ -5,6 +5,22 @@ use super::*;
 ///
 /// Limits apply to enumeration. Basis preparation and target projection are
 /// not charged as nodes. The callback can read an atomic flag or a deadline.
+/// A closed-form solution, for example a closest point on an orthogonal
+/// basis, can be certified with zero visits.
+///
+/// ```
+/// use puremp::{Int, lattice::{CvpPlan, EnumerationLimits, EnumerationStatus}};
+/// use core::sync::atomic::{AtomicBool, Ordering};
+/// let stop = AtomicBool::new(false);
+/// let cancelled = || stop.load(Ordering::Relaxed);
+/// let limits = EnumerationLimits::new()
+///     .with_max_nodes(5000)
+///     .with_cancellation(&cancelled);
+/// let plan = CvpPlan::new(&[vec![Int::from(3)]]);
+/// let answer = plan.closest_vector_with_limits(&[Int::from(8)], &limits);
+/// assert_eq!(answer.status, EnumerationStatus::Complete);
+/// assert_eq!(answer.vector, [Int::from(9)]);
+/// ```
 #[derive(Clone, Copy, Default)]
 pub struct EnumerationLimits<'a> {
     nodes: Option<u64>,

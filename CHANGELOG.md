@@ -22,7 +22,7 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
 - `FloatScratch::fma_into` for single-rounding fused multiply-add and
   `ArithmeticScratch::rem_into` for reusable integer remainders.
 - `ArithmeticScratch::div_exact_into` for repeated exact divisions.
-- `ArithmeticScratch::isqrt_into` and `isqrt_rem_into` reuse square root buffers.
+- `ArithmeticScratch::isqrt_rem_into` computes a root and remainder together.
 - Ordered parallel batches of independent floating-point LLL and BKZ reductions.
 - [`CvpPlan`](docs/parallel.md#closest-vector-queries) for repeated
   closest-vector queries, including ordered parallel batches. Parallel
@@ -39,8 +39,9 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
 - Parallel lattice searches split promising branches more deeply and share
   pruning bounds after exact verification. Integer determinants, Hermite
   form pivot searches and lattice projections reuse Bareiss product buffers.
-- Faster two-limb remainders, aligned floating-point sums and high-precision
-  trigonometry. The comparison suite checks fused multiply-add against MPFR.
+- Faster two-limb remainders and aligned floating-point sums.
+  `ArithmeticScratch::isqrt_into` reuses larger square root buffers.
+  The comparison suite checks fused multiply-add against MPFR.
 - Exact integer division recovers quotient digits from low limbs.
   `CvpPlan` caches the triangular projection for repeated targets.
 - BKZ reuses overlapping block data and maintains exact Gram–Schmidt

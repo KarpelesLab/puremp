@@ -53,12 +53,12 @@ use crate::rational::Rational;
 mod cvp;
 mod enumeration;
 mod exact;
+mod search;
+pub use cvp::{CvpPlan, babai_nearest_plane, lattice_contains, lattice_coordinates};
 pub use enumeration::{
     EnumerationLimits, EnumerationResult, EnumerationStatus, VectorSearchResult,
     closest_vector_with_limits, shortest_vector_with_limits, vectors_within, vectors_within_with,
 };
-mod search;
-pub use cvp::{CvpPlan, babai_nearest_plane, lattice_contains, lattice_coordinates};
 use search::{Scratch, Search};
 
 // ---------------------------------------------------------------------------

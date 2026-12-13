@@ -16,7 +16,14 @@
 //!
 //! On top of LLL, [`bkz_reduce`] provides block Korkine–Zolotarev reduction,
 //! and [`shortest_vector`] / [`closest_vector`] solve SVP / CVP exactly by
-//! Schnorr–Euchner enumeration.
+//! Schnorr–Euchner enumeration. Use [`bkz_reduce_transform`] to recover
+//! the change of basis and [`bkz_reduce_with_stats`] to measure search work.
+//!
+//! For repeated queries, [`CvpPlan`] caches the basis and exact projection.
+//! [`babai_nearest_plane`] offers a quick approximation. [`lattice_coordinates`]
+//! recovers exact coefficients on the original generators. [`vectors_within`]
+//! includes all points in a closed ball. [`EnumerationLimits`] bounds the
+//! search for one optimum or many nearby points.
 //!
 //! LLL underpins integer-relation detection, minimal-polynomial recovery for
 //! algebraic numbers, Diophantine approximation, and polynomial factorization.
@@ -43,23 +50,17 @@ pub use batch::{
 };
 mod bkz;
 pub use bkz::{
-    BkzParams, CvpPlan, babai_nearest_plane, bkz_reduce, bkz_reduce_with, closest_vector,
-    lattice_contains, lattice_coordinates, shortest_vector,
-};
-pub use bkz::{BkzStats, bkz_reduce_transform, bkz_reduce_transform_with, bkz_reduce_with_stats};
-pub use bkz::{
-    EnumerationLimits, EnumerationResult, EnumerationStatus, VectorSearchResult,
-    closest_vector_with_limits, shortest_vector_with_limits, vectors_within, vectors_within_with,
+    BkzParams, BkzStats, CvpPlan, EnumerationLimits, EnumerationResult, EnumerationStatus,
+    VectorSearchResult, babai_nearest_plane, bkz_reduce, bkz_reduce_transform,
+    bkz_reduce_transform_with, bkz_reduce_with, bkz_reduce_with_stats, closest_vector,
+    closest_vector_with_limits, lattice_contains, lattice_coordinates, shortest_vector,
+    shortest_vector_with_limits, vectors_within, vectors_within_with,
 };
 #[cfg(feature = "parallel")]
 pub use bkz::{
-    bkz_reduce_parallel, bkz_reduce_with_parallel, closest_vector_parallel,
+    bkz_reduce_parallel, bkz_reduce_transform_parallel, bkz_reduce_transform_with_parallel,
+    bkz_reduce_with_parallel, bkz_reduce_with_stats_parallel, closest_vector_parallel,
     shortest_vector_parallel,
-};
-#[cfg(feature = "parallel")]
-pub use bkz::{
-    bkz_reduce_transform_parallel, bkz_reduce_transform_with_parallel,
-    bkz_reduce_with_stats_parallel,
 };
 mod fplll;
 mod gram;

@@ -17,9 +17,14 @@ use crate::nat::{Reciprocal, Wide, modpow_windowed};
 ///
 /// Keep the workspace and output values alive across calls. Schoolbook,
 /// Karatsuba and Toom products, Knuth and Burnikel–Ziegler division, Lehmer
-/// reduction and small square roots reuse their limb buffers. NTT products,
-/// Newton division, Half-GCD and large square roots still manage their own
-/// allocations. A workspace contains no references to its operands.
+/// reduction and square roots through 4096 input limbs reuse their buffers.
+/// NTT products, Newton division, Half-GCD and larger roots still manage
+/// their own allocations. A workspace contains no references to its operands.
+///
+/// Use [`Self::rem_into`] when only the remainder is needed. Use
+/// [`Self::div_exact_into`] only if divisibility is known in advance.
+/// [`Self::isqrt_rem_into`] produces a floor square root and the remaining
+/// difference in one pass.
 ///
 /// ```
 /// use puremp::{Nat, performance::ArithmeticScratch};

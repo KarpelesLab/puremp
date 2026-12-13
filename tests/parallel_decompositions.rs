@@ -140,3 +140,32 @@ fn real_schur_block_order_and_residual_errors() {
     let defective = Matrix::new(2, 2, [1, 1, 0, 1].map(f).to_vec());
     assert_eq!(eigen_parallel(&defective, 53, 0), Err(Error::NoConvergence));
 }
+
+#[cfg(feature = "parallel-pool")]
+#[test]
+fn pooled_uneven_trailing_blocks() {
+    let n = 41usize;
+    let a = Matrix::new(
+        n,
+        n,
+        (0..n * n)
+            .map(|i| {
+                let (r, c) = (i / n, i % n);
+                f(if r == c {
+                    317
+                } else {
+                    ((r + c + r * c) % 11) as i32 - 5
+                })
+            })
+            .collect(),
+    );
+    let pool = puremp::parallel::ThreadPool::new(5).unwrap();
+    pool.install(|| {
+        assert_eq!(lu_parallel(&a, 81).unwrap(), lu(&a, 81).unwrap());
+        assert_eq!(
+            cholesky_parallel(&a, 81).unwrap(),
+            cholesky(&a, 81).unwrap()
+        );
+        assert_eq!(qr_parallel(&a, 81).unwrap(), qr(&a, 81).unwrap());
+    });
+}

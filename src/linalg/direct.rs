@@ -301,7 +301,7 @@ fn lu_impl<const PAR: bool>(a: &Matrix<Float>, precision: u64) -> Result<Lu> {
         }
         let (head, tail) = u.as_mut_slice().split_at_mut((k + 1) * n);
         let pivot_row = &head[k * n..];
-        super::update_blocks::<PAR>(tail, n, n - k, 1024, |_, block| {
+        super::update_blocks::<PAR>(tail, n, super::RowCost::Uniform(n - k), 1024, |_, block| {
             for row in block.chunks_exact_mut(n) {
                 if row[k].is_zero() {
                     continue;
@@ -371,22 +371,28 @@ fn cholesky_impl<const PAR: bool>(a: &Matrix<Float>, precision: u64) -> Result<C
         for row in tail.chunks_exact_mut(n) {
             column.push(core::mem::replace(&mut row[k], Float::zero(precision)));
         }
-        super::update_blocks::<PAR>(tail, n, (n - k).div_ceil(2), 1024, |start, block| {
-            for (i, row) in (start..).zip(block.chunks_exact_mut(n)) {
-                if column[i].is_zero() {
-                    continue;
+        super::update_blocks::<PAR>(
+            tail,
+            n,
+            super::RowCost::Increasing((n - k).div_ceil(2)),
+            1024,
+            |start, block| {
+                for (i, row) in (start..).zip(block.chunks_exact_mut(n)) {
+                    if column[i].is_zero() {
+                        continue;
+                    }
+                    let factor = column[i].checked_div(&d, w, Nearest)?;
+                    row[k] = factor
+                        .checked_mul(&diag, w, Nearest)?
+                        .round(precision, Nearest);
+                    let neg = -factor;
+                    for (x, y) in row[k + 1..].iter_mut().zip(&column[..=i]) {
+                        *x = neg.checked_fma(y, x, w, Nearest)?;
+                    }
                 }
-                let factor = column[i].checked_div(&d, w, Nearest)?;
-                row[k] = factor
-                    .checked_mul(&diag, w, Nearest)?
-                    .round(precision, Nearest);
-                let neg = -factor;
-                for (x, y) in row[k + 1..].iter_mut().zip(&column[..=i]) {
-                    *x = neg.checked_fma(y, x, w, Nearest)?;
-                }
-            }
-            Ok(())
-        })?;
+                Ok(())
+            },
+        )?;
     }
     for (i, row) in l.as_mut_slice().chunks_mut(n.max(1)).enumerate() {
         row[i + 1..].fill(Float::zero(precision));

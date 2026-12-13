@@ -145,30 +145,60 @@ fn reflect(a: &mut Matrix<Float>, v: &[Float], start: usize, first_col: usize) {
     }
 }
 
+// Estimate active entries per row. In a triangular update or a
+// reverse chain of reflectors later rows are much more expensive.
+enum RowCost {
+    Uniform(usize),
+    Increasing(usize),
+}
+
 // Divide contiguous rows (or transposed columns) between workers.
 // Keep errors in row order. One small trailing block runs locally.
 fn update_blocks<const PAR: bool>(
     data: &mut [Float],
     width: usize,
-    work_per_row: usize,
+    cost: RowCost,
     grain: usize,
     run: impl Fn(usize, &mut [Float]) -> Result<()> + Sync,
 ) -> Result<()> {
     if data.is_empty() {
         return Ok(());
     }
+    let (RowCost::Uniform(work_per_row) | RowCost::Increasing(work_per_row)) = cost;
     #[cfg(feature = "parallel")]
     if PAR {
         let rows = data.len() / width;
+        let grain = if crate::parallel::pooled() {
+            grain.div_ceil(4)
+        } else {
+            grain
+        };
         let workers = crate::parallel::workers(rows, grain.div_ceil(work_per_row.max(1)));
         if workers > 1 {
-            let size = rows.div_ceil(workers);
-            let mut blocks: Vec<_> = data.chunks_mut(size * width).map(|b| (b, Ok(()))).collect();
-            crate::parallel::for_each_chunk_mut(&mut blocks, 1, |i, part| {
-                let (block, status) = &mut part[0];
-                *status = run(i * size, block);
+            let mut blocks = Vec::with_capacity(workers);
+            let mut start = 0;
+            let mut rest = &mut *data;
+            for i in 1..=workers {
+                // Cumulative work for increasing rows is approximately
+                // quadratic. Split the area, keeping contiguous ranges.
+                let end = match cost {
+                    // Both increasing shapes have rows² <= input length.
+                    RowCost::Increasing(_) => {
+                        let target = (rows as u128 * rows as u128 * i as u128) / workers as u128;
+                        (target.isqrt() as usize).clamp(start + 1, rows - (workers - i))
+                    }
+                    RowCost::Uniform(_) => (rows / workers) * i + i.min(rows % workers),
+                };
+                let (block, tail) = rest.split_at_mut((end - start) * width);
+                blocks.push((start, block, Ok(())));
+                start = end;
+                rest = tail;
+            }
+            crate::parallel::for_each_chunk_mut(&mut blocks, 1, |_, part| {
+                let (offset, block, status) = &mut part[0];
+                *status = run(*offset, block);
             });
-            return blocks.into_iter().try_for_each(|(_, status)| status);
+            return blocks.into_iter().try_for_each(|(_, _, status)| status);
         }
     }
     #[cfg(not(feature = "parallel"))]
@@ -271,7 +301,7 @@ fn qr_impl<const PAR: bool>(a: &Matrix<Float>, precision: u64) -> Result<Qr> {
         for x in &mut v {
             *x = &*x * &scale;
         }
-        update_blocks::<PAR>(tail, m, m - col, 768, |_, block| {
+        update_blocks::<PAR>(tail, m, RowCost::Uniform(m - col), 768, |_, block| {
             let mut work = ReflectorWork::new(w);
             for column in block.chunks_exact_mut(m) {
                 work.apply(&mut column[col..], &v)?;
@@ -286,16 +316,22 @@ fn qr_impl<const PAR: bool>(a: &Matrix<Float>, precision: u64) -> Result<Qr> {
     // Each column of Q can apply its complete chain independently,
     // avoiding a worker launch per reflector in the reverse pass.
     let mut q = alloc::vec![Float::zero(w); m*k];
-    update_blocks::<PAR>(&mut q, m, m * k, 1024, |start, block| {
-        let mut work = ReflectorWork::new(w);
-        for (j, column) in (start..).zip(block.chunks_exact_mut(m)) {
-            column[j] = one(w);
-            for i in (0..=j).rev() {
-                work.apply(&mut column[i..], &reflectors[i])?;
+    update_blocks::<PAR>(
+        &mut q,
+        m,
+        RowCost::Increasing(m * k),
+        1024,
+        |start, block| {
+            let mut work = ReflectorWork::new(w);
+            for (j, column) in (start..).zip(block.chunks_exact_mut(m)) {
+                column[j] = one(w);
+                for i in (0..=j).rev() {
+                    work.apply(&mut column[i..], &reflectors[i])?;
+                }
             }
-        }
-        Ok(())
-    })?;
+            Ok(())
+        },
+    )?;
     let unpack = |mut columns: Vec<Float>, rows, cols| -> Result<Matrix<Float>> {
         let mut output = Vec::with_capacity(rows * cols);
         for i in 0..rows {
@@ -423,7 +459,7 @@ fn apply_rotations<const PAR: bool>(
     update_blocks::<PAR>(
         vectors.as_mut_slice(),
         n,
-        rotations.len(),
+        RowCost::Uniform(rotations.len()),
         512,
         |_, block| {
             let mut work = RotationWork::new(w);

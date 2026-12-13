@@ -17,9 +17,12 @@
 //! to intermediate arguments. Direct `sf` and `isf` calls preserve small
 //! upper tails without first forming a probability close to one.
 //!
-//! [`Binomial`], [`Poisson`] and [`NegativeBinomial`] take integer counts.
-//! Their `quantile` and `isf` methods return the least qualifying support
-//! point as a u64. See [`fit`] for likelihood estimation and confidence limits.
+//! [`Binomial`], [`Poisson`], [`Geometric`], [`Hypergeometric`] and
+//! [`NegativeBinomial`] take integer counts. Their `quantile` and `isf`
+//! methods return the least qualifying support point as a u64.
+//! [`Multinomial`] accepts a vector of counts. See [`fit`] for likelihood
+//! estimation and confidence limits. [`StreamingStats`] and
+//! [`StreamingCovariance`] summarize data in a single pass.
 //!
 //! Empty data, unequal sample lengths, nonfinite observations or arguments,
 //! zero precision and invalid distribution parameters return [`Error::Domain`].

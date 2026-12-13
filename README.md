@@ -112,11 +112,21 @@ as a zero denominator, an invalid root or an unrepresentable exponent.
 
 ## Elementary functions and interval bounds
 
-For finite inputs, `Float::checked_exp`, `checked_ln`, `checked_sin`,
-`checked_cos` and `checked_tan` return a result only when the lower and
-upper bounds round to the same value in the requested mode. Angles are
-in radians. An interval can contain a maximum or a pole even when both
-endpoints give ordinary finite values.
+For finite inputs in their domains, the checked `Float` methods below
+certify rounding in the requested mode. They use exact special cases or
+refine an enclosure until both bounds round to the same value.
+
+| Family | Methods with a `checked_` prefix |
+|---|---|
+| Exponentials and logarithms | `exp`, `expm1`, `exp2`, `ln`, `log1p`, `log2` |
+| Circular functions and inverses | `sin`, `cos`, `sin_cos`, `tan`, `asin`, `acos`, `atan`, `atan2` |
+| Angles in multiples of π | `sinpi`, `cospi` |
+| Hyperbolic functions and inverses | `sinh`, `cosh`, `tanh`, `asinh`, `acosh`, `atanh` |
+
+Use `expm1(x)` for `exp(x) − 1` and `log1p(x)` for `ln(1 + x)` near zero.
+Use `sin_cos` to share the argument reduction for a pair of results.
+Angles are in radians except for `sinpi` and `cospi`. An interval can
+contain a maximum or a pole even when both endpoints give finite values.
 
 ```rust
 use puremp::{Error, Float, Interval, RoundingMode::Nearest};
@@ -156,17 +166,23 @@ derivatives. With `Dual<Float>`, elementary functions include `ln`, `exp`,
 | Compute several derivatives at once | `Taylor::variable`, `derivatives` | The coefficient of order `k` is the derivative divided by `k!`. Use equal orders for arithmetic. |
 | Simplify or differentiate a polynomial | `Expr`, `derivative`, `substitute` | Products expand into named monomials with exact rational coefficients. |
 | Convert physical quantities | `Unit`, `Quantity`, `Dimension` | Scales are rational and multiplicative. Offset units require a separate conversion. |
-| Transform samples or convolve signals | `fft`, `ifft`, `convolve`, `convolve_real` | Arbitrary input lengths are supported. The inverse divides by the length. |
+| Transform samples or convolve signals | `fft`, `ifft`, `convolve`, `convolve_real` | Arbitrary lengths are supported. Reuse `FftPlan::new(len, precision)?` and `plan.workspace()` for repeated in-place transforms. |
 | Decompose a real matrix | `qr`, `svd`, `symmetric_eigen` | QR and SVD return thin factors. Jacobi methods take a sweep limit and can return `Error::NoConvergence`. |
+| Fit linear models | `least_squares`, `pseudoinverse`, `condition_number` | The `_with_rcond` variants let you specify the relative singular value cutoff. |
+| Find polynomial roots | `polynomial_roots`, `complex_roots` | Results include multiplicities. Small residuals alone cannot certify the accuracy of a root. |
+| Summarize observations | `mean`, `variance`, `sample_variance`, `covariance`, `correlation`, `quantile` | Choose population or sample moments explicitly. `Normal`, `Uniform` and `Exponential` provide densities, tail probabilities and quantiles. |
 | Store mostly zero data | `SparseMatrix<T>`, `SparsePoly<T>` | Repeated entries are summed and zeros are discarded. |
 | Eliminate variables | `MultiPoly<T>`, `groebner_basis` | Choose `Lex`, `GrLex` or `GrevLex` and an exact coefficient field. |
 | Optimize with rational constraints | `LinearProgram` or `simplex` | Variables are nonnegative. `LpResult` distinguishes an optimum, infeasibility and an unbounded ray. |
 | Integrate or solve a system of ODEs | `integrate`, `solve_ivp` | Specify binary precision, absolute tolerance and an evaluation budget. Use the callback input's precision for intermediate calculations. |
 
-The numerical methods target smooth integrands and smooth, nonstiff systems.
+`integrate` and `solve_ivp` target smooth integrands and smooth, nonstiff systems.
 Their error estimates use successive approximations and include output
 rounding. They can miss narrow peaks or oscillations. Split the domain at
-known changes and use interval or ball arithmetic when you need an enclosure.
+known changes. For a certified integral, supply `integrate_certified` with
+a callback enclosing **all** values on each interval. For smooth functions,
+`integrate_simpson_certified` also uses a fourth-derivative enclosure
+to tighten the error bound.
 
 ## Quick start (CLI)
 
@@ -185,14 +201,19 @@ puremp> :quit
 The CLI evaluates expressions over exact rationals. `/` produces a reduced
 fraction (`1/3 + 1/6` gives `1/2`), and `%` returns the truncated remainder
 of two integers. Literals can be decimal, hexadecimal (`0x`), binary (`0b`),
-or octal (`0o`). Use `:help` for the built-in functions and commands.
+or octal (`0o`). Use `puremp -e 'modpow(3,-1,7)'` for a single expression
+or `puremp --approx 20 -e 'sqrt(2)'` for decimal approximations. The
+[calculator guide](docs/cli.md) covers scripting, number theory and limits.
 
 ## Rounded and rigorous arithmetic
 
 `Float` accepts a precision in bits and a rounding mode. The `from_int_ternary`,
 `from_rational_ternary`, `from_f32_ternary`, and `from_f64_ternary` constructors
 also return an `Ordering` comparing the result to the exact input. Use
-`Interval` or `Ball` when the computation needs bounds on the exact result.
+`fma` for a product plus a sum rounded once, and `hypot` for the length
+of a two-dimensional vector. `next_up`, `next_down` and `ulp` describe the
+local spacing of representable values. Use `Interval` or `Ball` when the
+computation needs bounds on the exact result.
 
 ```rust
 use puremp::{Ball, Int, Interval, Rational};
@@ -238,6 +259,10 @@ int main(void) {
 }
 ```
 
+`PurempComplex`, `PurempInterval` and `PurempMatrix` copy their inputs.
+Accessors return owned handles that remain valid after the original is freed.
+See the [C examples](tests/ffi_smoke.c) for cleanup and error handling.
+
 ## Quick start (Python)
 
 The [Python bindings](python/README.md) use Python 3.10 or later.
@@ -250,14 +275,21 @@ python3 -m pip install ./python
 ```
 
 ```python
-from puremp import Decimal, Float, Rational
+from puremp import Decimal, Float, Interval, Matrix, Rational
 
 assert str(Decimal("12451").div_quantized(10000, -2)) == "1.25"
 third = Float(Rational(1, 3), precision=160)
 assert third.to_string(8) == "0.33333333"
+assert 1 in Interval(1, 2).sin()
+assert Matrix([[1, 2], [3, 4]]).determinant() == -2
 ```
 
 ## Saving values
+
+For portable binary data, import `puremp::Wire` and call `to_wire_bytes`.
+Use `from_wire_bytes_with_limits` to set input, magnitude and precision
+budgets when decoding. The [format specification](docs/wire.md) includes
+example bytes and validation rules.
 
 Enable `serde` together with the features for the types you need. Exact
 encodings preserve binary precision, decimal scale, sparse coordinates
@@ -282,8 +314,12 @@ component order, validation and examples.
 | `multivariate` | ✔ | Sparse multivariate polynomials and Gröbner bases (implies `sparse`) |
 | `simplex` | ✔ | Two-phase simplex over the rationals |
 | `numerics` | ✔ | Quadrature and initial-value ODE solvers (implies `float`) |
+| `integral` | ✔ | Certified quadrature with interval callbacks (implies `interval`) |
+| `stats` | ✔ | Descriptive statistics and continuous distributions (implies `float`) |
+| `roots` | ✔ | Numerical polynomial roots (implies `poly`, `complex` and `float`) |
+| `wire` | ✔ | Portable binary encoding for enabled numeric types (implies `int`) |
 | `fft` | ✔ | Arbitrary-precision Fourier transforms and convolution (implies `complex` and `float`) |
-| `linalg` | ✔ | Floating-point QR, SVD and symmetric eigendecomposition (implies `matrix` and `float`) |
+| `linalg` | ✔ | QR, SVD, symmetric eigenproblems, least squares, pseudoinverses and condition numbers (implies `matrix` and `float`) |
 | `series` | ✔ | Truncated Taylor series (implies `rational`) |
 | `symbolic` | ✔ | Exact polynomial expressions (implies `multivariate`) |
 | `units` | ✔ | SI dimensions and exact quantities (implies `rational`) |
@@ -303,7 +339,7 @@ component order, validation and examples.
 | `rand` | | Lets `rand_core::RngCore` generators drive `Nat` and `Int` random generation |
 | `serde` | | Serialization for enabled number types |
 | `parallel` | | Explicit threaded multiplication and factorization for `Nat` and `Int` (implies `std` and `int`) |
-| `ffi` | | C ABI for integers, rationals, binary floats and decimals, also used by Python |
+| `ffi` | | C and Python bindings for integers, rationals, binary floats, decimals, complex numbers, intervals and rational matrices |
 | `cli` | ✔ | The `puremp` binary (implies `std` and `rational`) |
 | `simd` | | **Nightly only.** `core::simd` for the f64 vector kernels used by the lattice code (`cargo +nightly build --features simd`); stable builds use autovectorized scalar kernels. Because of it, `--all-features` needs nightly — on stable, list the features explicitly |
 
@@ -416,7 +452,8 @@ The [benchmark workflow](docs/benchmarks.md) compares two revisions on one
 runner and saves per-operation timings. The [differential test suite](docs/differential.md)
 compares results with independent Python and MPFR calculations. The
 [fuzz targets](fuzz/README.md) exercise arithmetic and conversion invariants.
-All three checks can run locally.
+The [library comparison guide](docs/comparison.md) covers timing against
+GMP, MPFR, Rug and num-bigint, and profiling Rust allocations.
 
 ## Roadmap
 
@@ -432,15 +469,6 @@ available drafts) is the umbrella reference for much of this list.
   which caps its winning range; a higher-precision Babai over more primes would
   widen it. Johansson, arXiv:2207.02501.
 
-- **BKZ without exact Gram–Schmidt re-derivation** — the inner LLL now runs in
-  certified floating point on row sub-ranges, but `bkz_reduce` still re-derives
-  the exact integral Gram–Schmidt data (`d_i`, `λ_{i,j}`) of every row a call
-  changed, which is 70–80% of its time at rank 70 with β = 20. Deferring the
-  column refresh of the rows *above* the changed window until they are read,
-  and merging the pending windows so a sliding tour pays for one refresh
-  instead of β, removes most of it; it needs `Gso`'s `d`/`λ` to become
-  accessors so the sieve cannot read a stale column. `sieve_bkz` would also
-  gain from the insert-then-reduce fusion `bkz_reduce` now uses.
 - **Sieve throughput** — the reduction pass buckets BGJ1-style (eight centers
   per database scan), pre-filters pairs with a SimHash and threads its bucket
   search, which puts the crossover against enumeration at rank ≈ 45. BDGL

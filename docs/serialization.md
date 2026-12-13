@@ -1,5 +1,8 @@
 # Serializing puremp values
 
+For compact binary messages, the [wire format](wire.md) defines the type
+tags, byte order and size checks. It works independently of Serde.
+
 Enable `serde` with the features for the types you use. It also works with
 `default-features = false` and an allocator. Scalar values use strings to
 preserve arbitrary precision in formats such as JSON. Structured values

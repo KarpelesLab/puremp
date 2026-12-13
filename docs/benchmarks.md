@@ -1,5 +1,9 @@
 # Tracking arithmetic performance
 
+To compare puremp with GMP, MPFR, Rug or num-bigint, see the
+[library comparison guide](comparison.md). It also shows how to count
+allocation requests for individual operations and reused workspaces.
+
 The [Benchmarks workflow](../.github/workflows/benchmarks.yml) compares each
 pull request's merge commit with the base commit. A push to `master` compares
 the new and previous branch tips. It runs when library code, the manifest or

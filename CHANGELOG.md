@@ -13,6 +13,23 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
   `from_f64_ternary` report the direction of rounding.
 - `Interval::contains`, `Interval::checked_div`, and checked matrix construction
   and access through `Matrix::try_new`, `try_get`, and `try_get_mut`.
+- Single-rounding `Float::fma` and `hypot`, their checked and ternary
+  variants, and `next_up`, `next_down` and `ulp`.
+- Certified rounding for `expm1`, `log1p`, `exp2`, `log2`, `sin_cos`, `sinpi`,
+  `cospi`, inverse trigonometric functions, `sinh`, `cosh`, `tanh` and
+  their inverses. Checked methods accept explicit working limits.
+- Least squares, pseudoinverses and condition numbers with configurable
+  singular value cutoffs. `roots` computes numerical polynomial roots
+  with multiplicities.
+- `stats` provides descriptive statistics and normal, exponential and
+  uniform distributions. `integral` provides certified quadrature for
+  functions supplied with interval enclosures.
+- `Wire` and a [versioned binary format](docs/wire.md) with bounded decoding.
+- C and Python APIs for complex numbers, real intervals and rational matrices.
+- Calculator scripting, number theory functions and approximate real
+  expressions. See the [calculator guide](docs/cli.md).
+- A standalone [comparison tool](docs/comparison.md) for timings against
+  GMP, MPFR, Rug and num-bigint, and for profiling Rust allocation requests.
 
 ### Fixed
 
@@ -25,9 +42,19 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
   dimension overflow.
 - BKZ checks exact improvements whose floating-point norm rounds to the
   pruning cutoff.
+- Complex square roots preserve tiny components near the real axis and
+  respect signed imaginary zeros on the negative real axis.
+- `atan2` handles signed zeros on both axes. Statistics, least squares
+  and complex linear roots retain small residuals in cancellation cases.
 
 ### Performance
 
+- `FftPlan` and `FftWorkspace` reuse roots, chirps, transformed kernels
+  and scratch buffers for repeated Fourier transforms.
+- Large-angle reduction uses a window of precomputed bits of 2/π.
+  `sin_cos` shares the reduction between both outputs.
+- BKZ and lattice sieving defer and combine exact Gram–Schmidt updates.
+  The sieve evaluates paired projections with a scalar fallback.
 - Float addition retains the rounding information from tiny addends without
   allocating storage proportional to the exponent gap.
 - Interval multiplication and division select the extrema from endpoint signs,

@@ -37,15 +37,26 @@
 //! - [`LinearProgram`] solves linear programs over the rationals (`simplex`).
 //! - [`integrate`] and [`solve_ivp`] use arbitrary-precision [`Float`] values
 //!   and report empirical error estimates (`numerics`).
+//! - [`integrate_certified`] and [`integrate_simpson_certified`] return
+//!   bounds when their callbacks enclose the function and, for Simpson's
+//!   rule, its fourth derivative (`integral`).
+//! - [`polynomial_roots`] and [`complex_roots`] approximate all complex
+//!   roots of a polynomial, counting multiplicities (`roots`).
+//! - [`stats`] provides descriptive statistics and the [`Normal`],
+//!   [`Exponential`] and [`Uniform`] distributions.
 //! - [`Taylor`] computes truncated series and higher derivatives (`series`).
 //! - [`Expr`] simplifies, evaluates and differentiates exact polynomials
 //!   in named variables (`symbolic`).
 //! - [`Quantity`] and [`Unit`] support conversions and check SI dimensions
 //!   (`units`).
 //! - [`fft()`], [`ifft`] and [`convolve`] operate on arbitrary-length
-//!   sequences of complex floating-point values (`fft`).
+//!   sequences of complex floating-point values. Reuse an [`FftPlan`]
+//!   with an [`FftWorkspace`] for repeated transforms (`fft`).
 //! - [`qr`], [`svd`] and [`symmetric_eigen`] decompose real matrices
-//!   at a requested binary precision (`linalg`).
+//!   at a requested binary precision. [`least_squares`], [`pseudoinverse`]
+//!   and [`condition_number`] use the singular values (`linalg`).
+//! - [`Wire`] encodes typed, versioned binary messages and supports
+//!   decoding with [`Limits`] (`wire`).
 //!
 //! The generic [`Poly`]/[`Matrix`] containers work over any [`Ring`], an
 //! abstraction whose zero/one are taken relative to a sample element so that

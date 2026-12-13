@@ -20,7 +20,7 @@
 )]
 #![cfg_attr(
     feature = "float",
-    doc = "- [`Float`] takes a binary precision and [`RoundingMode`]. [`FixedFloat`] fixes the precision in the type. [`Float::eval`] evaluates a real expression, rounding each step (`float`)."
+    doc = "- [`Float`] takes a binary precision and [`RoundingMode`]. [`FixedFloat`] fixes the precision in the type. [`Float::eval`] rounds each step of an expression. [`Float::sum`] and [`Float::dot`] round once. [`FloatScratch`] reuses arithmetic buffers (`float`)."
 )]
 #![cfg_attr(
     feature = "decimal",
@@ -100,6 +100,10 @@
 //! # Numerical computing
 //!
 //! [`Dual`] propagates forward derivatives. Nest dual numbers for higher orders.
+#![cfg_attr(
+    feature = "alloc",
+    doc = "Use [`reverse_gradient`] for a scalar function of many variables or [`ReverseTape::pullback`] to differentiate a weighted sum of outputs."
+)]
 //!
 #![cfg_attr(
     feature = "matrix",
@@ -115,7 +119,7 @@
 )]
 #![cfg_attr(
     feature = "numerics",
-    doc = "- [`integrate`] and [`solve_ivp`] return empirical error estimates. [`minimize_bfgs`], [`minimize_lbfgs`] and [`minimize_bounded`] take gradients (`numerics`)."
+    doc = "- [`integrate`], [`solve_ivp`], [`ode_dopri5`] and [`ode_dopri5_system`] return empirical error estimates. [`minimize_bfgs`], [`minimize_lbfgs`] and [`minimize_bounded`] take gradients (`numerics`)."
 )]
 #![cfg_attr(
     all(feature = "numerics", feature = "linalg"),
@@ -131,7 +135,7 @@
 )]
 #![cfg_attr(
     feature = "stats",
-    doc = "- [`stats`] provides descriptive statistics and distributions including [`Normal`], [`StudentT`], [`ChiSquared`], [`FisherF`], [`Exponential`] and [`Uniform`] (`stats`)."
+    doc = "- [`stats`] provides descriptive statistics and checked densities, probabilities and quantiles for [`Normal`], [`StudentT`], [`ChiSquared`], [`FisherF`], [`Exponential`] and [`Uniform`] (`stats`)."
 )]
 #![cfg_attr(
     feature = "units",
@@ -143,11 +147,15 @@
 )]
 #![cfg_attr(
     feature = "linalg",
-    doc = "- [`lu`], [`cholesky`], [`qr`], [`svd`], [`schur`] and [`symmetric_eigen`] decompose real matrices. [`least_squares`], [`pseudoinverse`] and [`condition_number`] use singular values (`linalg`)."
+    doc = "- [`lu`], [`cholesky`], [`qr`], [`svd`], [`schur`] and [`symmetric_eigen`] decompose real matrices. [`least_squares`], [`pseudoinverse`] and [`condition_number`] use singular values. [`solve_refined`] bounds the residual and solution error. See also [`solve_sylvester`], [`matrix_sqrt`] and [`matrix_pow`] (`linalg`)."
+)]
+#![cfg_attr(
+    all(feature = "linalg", feature = "complex"),
+    doc = "- [`eigen`] finds complex right eigenvectors of real matrices. [`complex_qr`] and [`complex_cholesky`] factor complex matrices (`linalg` and `complex`)."
 )]
 #![cfg_attr(
     all(feature = "sparse", feature = "float"),
-    doc = "- [`conjugate_gradient`], [`bicgstab`], [`gmres`] and [`sparse_lu`] solve sparse systems (`sparse` and `float`)."
+    doc = "- [`conjugate_gradient`], [`bicgstab`], [`gmres`], [`sparse_lu`] and [`sparse_cholesky`] solve sparse systems. Use [`ichol0`] or [`Ssor`] with [`conjugate_gradient_preconditioned`] (`sparse` and `float`)."
 )]
 //!
 //! # Controlling work
@@ -225,13 +233,15 @@ pub mod ring;
 
 pub mod dual;
 pub use dual::Dual;
+#[cfg(feature = "alloc")]
+pub use dual::{Reverse, ReverseTape, reverse_gradient};
 
 #[cfg(feature = "numerics")]
 pub mod numerics;
 #[cfg(feature = "numerics")]
 pub use numerics::{
     Estimate, NumericalError, OptimizationResult, integrate, minimize_bfgs, minimize_bounded,
-    minimize_lbfgs, solve_ivp,
+    minimize_lbfgs, ode_dopri5, ode_dopri5_system, solve_ivp,
 };
 #[cfg(all(feature = "numerics", feature = "linalg"))]
 pub use numerics::{NonlinearSolution, levenberg_marquardt, solve_nonlinear};
@@ -249,8 +259,9 @@ pub use performance::{ArithmeticScratch, ModContext, Thresholds};
 pub mod sparse;
 #[cfg(all(feature = "sparse", feature = "float"))]
 pub use sparse::{
-    IterativeSolution, Jacobi, SparseLu, bicgstab, conjugate_gradient, gmres, gmres_preconditioned,
-    ilu0, sparse_lu,
+    IterativeSolution, Jacobi, SparseCholesky, SparseLu, Ssor, bicgstab, conjugate_gradient,
+    conjugate_gradient_preconditioned, gmres, gmres_preconditioned, ichol0, ilu0, sparse_cholesky,
+    sparse_lu,
 };
 #[cfg(feature = "sparse")]
 pub use sparse::{SparseMatrix, SparsePoly};
@@ -287,13 +298,16 @@ pub use series::{Taylor, TaylorCoefficient};
 pub mod linalg;
 #[cfg(feature = "linalg")]
 pub use linalg::{
-    Cholesky, Lu, Qr, Schur, Svd, SymmetricEigen, cholesky, condition_number,
+    Cholesky, Lu, Qr, RefinedSolution, Schur, Svd, SymmetricEigen, cholesky, condition_number,
     condition_number_with_rcond, least_squares, least_squares_with_rcond, lu, matrix_exp,
-    matrix_log, pseudoinverse, pseudoinverse_with_rcond, qr, schur, svd, symmetric_eigen,
+    matrix_log, matrix_pow, matrix_powi, matrix_sqrt, pseudoinverse, pseudoinverse_with_rcond, qr,
+    schur, solve_refined, solve_sylvester, svd, symmetric_eigen,
 };
 
 #[cfg(all(feature = "linalg", feature = "complex"))]
-pub use linalg::eigenvalues;
+pub use linalg::{
+    ComplexCholesky, ComplexQr, Eigen, complex_cholesky, complex_qr, eigen, eigenvalues,
+};
 #[cfg(feature = "roots")]
 pub mod roots;
 #[cfg(feature = "roots")]

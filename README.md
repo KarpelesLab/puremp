@@ -123,11 +123,16 @@ refine an enclosure until both bounds round to the same value.
 
 | Family | Methods with a `checked_` prefix |
 |---|---|
-| Exponentials, powers and logarithms | `exp`, `expm1`, `exp2`, `pow`, `ln`, `log1p`, `log2` |
+| Roots and arithmetic–geometric mean | `sqrt`, `cbrt`, `rootn`, `recip_sqrt`, `agm` |
+| Exponentials, powers and logarithms | `exp`, `expm1`, `exp2`, `exp10`, `pow`, `ln`, `log1p`, `log2`, `log10` |
 | Error functions and inverses | `erf`, `erfc`, `erf_inv`, `erfc_inv` |
 | Gamma and derivatives | `gamma`, `ln_gamma`, `digamma`, `polygamma` |
-| Incomplete gamma | `lower_incomplete_gamma`, `upper_incomplete_gamma`, `gamma_p`, `gamma_q` |
-| Incomplete beta | `incomplete_beta`, `regularized_beta`, `regularized_beta_complement` |
+| Incomplete gamma | `lower_incomplete_gamma`, `upper_incomplete_gamma`, `gamma_p`, `gamma_q`, `gamma_p_inv`, `gamma_q_inv` |
+| Incomplete beta | `incomplete_beta`, `regularized_beta`, `regularized_beta_complement`, `regularized_beta_inv`, `regularized_beta_complement_inv` |
+| Lambert W and exponential integrals | `lambert_w`, `lambert_wm1`, `ei`, `e1` |
+| Fresnel integrals | `fresnel_s`, `fresnel_c` |
+| Legendre elliptic integrals | `elliptic_k`, `elliptic_e`, `elliptic_pi`, `elliptic_f`, `incomplete_elliptic_e`, `incomplete_elliptic_pi` |
+| Jacobi elliptic functions | `jacobi_sn`, `jacobi_cn`, `jacobi_dn` |
 | Zeta and polylogarithms | `zeta`, `riemann_zeta`, `hurwitz_zeta`, `polylog` |
 | Airy and integer-order Bessel functions | `airy_ai`, `airy_bi`, `bessel_j`, `bessel_y`, `bessel_i`, `bessel_k` |
 | Constants | `pi`, `e`, `ln2`, `euler_gamma`, `catalan` |
@@ -162,15 +167,18 @@ for either sign. Both exclude the pole at one.
 handles negative nonintegers. For positive inputs at least 2⁶³ the
 ordinary `gamma` returns infinity and `checked_gamma` reports overflow.
 
-Some special functions have tighter limits. The Airy series supports
-|x| ≤ 256. Bessel functions support |x| ≤ 16,384 and integer orders of
-magnitude at most 65,536, with x > 0 for Y and K. Real polylogarithms
+See the [special functions guide](docs/special.md) for real branches,
+parameter conventions and working limits. Airy functions accept |x| ≤ 2³².
+Integer-order Bessel functions support |x| ≤ 2⁴⁰ and |n| ≤ 65,536. For
+|x| > 16,384 they require n² ≤ |x|. Y and K require x > 0. Real polylogarithms
 support integer orders from −256 to 256. For positive orders use x ≤ 1,
 excluding x = 1 at order one. Nonpositive orders allow any finite x ≠ 1.
 See each method for its precision limits and possible errors.
 
 For a small upper tail use `a.checked_gamma_q(&x, p, mode)` or
 `a.checked_regularized_beta_complement(&b, &x, p, mode)` directly.
+Invert those tails with `a.checked_gamma_q_inv(&q, p, mode)` or
+`a.checked_regularized_beta_complement_inv(&b, &q, p, mode)`.
 Subtracting a rounded lower tail from one can lose every significant bit.
 The incomplete gamma and beta methods without `checked_` return numerical
 approximations. The shorter `erf_inv` and `erfc_inv` methods round to nearest.
@@ -194,7 +202,9 @@ assert_eq!(y.derivative, Rational::from(26));
 
 `Dual<T>` propagates a directional derivative. Nest dual numbers for higher
 derivatives. With `Dual<Float>`, elementary functions include `ln`, `exp`,
-`sqrt`, `sin`, `cos` and `tan`.
+`sqrt`, `sin`, `cos` and `tan`. With `alloc`, use `reverse_gradient` for
+a scalar function of many inputs. `ReverseTape::pullback` computes a
+weighted sum of output gradients in one backward pass.
 
 | Task | API | Considerations |
 |---|---|---|
@@ -204,10 +214,14 @@ derivatives. With `Dual<Float>`, elementary functions include `ln`, `exp`,
 | Convert physical quantities | `Unit`, `Quantity`, `Dimension` | Scales are rational and multiplicative. Offset units require a separate conversion. |
 | Transform samples or convolve signals | `fft`, `ifft`, `convolve`, `convolve_real` | Arbitrary lengths are supported. Reuse `FftPlan::new(len, precision)?` and `plan.workspace()` for repeated in-place transforms. |
 | Decompose a real matrix | `qr`, `svd`, `symmetric_eigen` | QR and SVD return thin factors. Jacobi methods take a sweep limit and can return `Error::NoConvergence`. |
-| Analyze a nonsymmetric real matrix | `schur`, `eigenvalues` | Use `eigenvalues` to skip construction of the orthogonal basis. Eigenvalues can be complex. |
-| Compute a matrix function | `matrix_exp`, `matrix_log` | Both are numerical. The principal logarithm requires a spectrum disjoint from the nonpositive real axis. |
+| Analyze a nonsymmetric real matrix | `schur`, `eigenvalues`, `eigen` | With `complex`, use `eigen` for right eigenvectors or `eigenvalues` for the spectrum alone. |
+| Factor a complex matrix | `complex_qr`, `complex_cholesky` | Enable `complex` and `linalg`. Cholesky requires a Hermitian positive definite matrix. |
+| Compute a matrix function | `matrix_exp`, `matrix_log`, `matrix_sqrt`, `matrix_pow`, `matrix_powi` | These are numerical. The principal logarithm requires a spectrum disjoint from the nonpositive real axis. Use `matrix_powi` for integer powers. |
+| Solve A X + X B = C | `solve_sylvester` | A and B must be square. Uniqueness requires the spectra of A and −B to be disjoint. |
+| Bound the error in A x = b | `solve_refined` | Returns rigorous residual and forward error bounds in the infinity norm for the supplied binary values. |
 | Solve a dense system | `lu`, `cholesky` | Reuse the factor's `solve` method for multiple right-hand sides. Cholesky requires a symmetric positive definite matrix. |
 | Solve a sparse system | `conjugate_gradient`, `bicgstab`, `gmres`, `gmres_preconditioned`, `sparse_lu` | Use conjugate gradient for symmetric positive definite systems. Try Jacobi or `ilu0` to precondition restarted GMRES. |
+| Solve a sparse positive definite system | `sparse_cholesky`, `conjugate_gradient_preconditioned` | Reuse a Cholesky factor for repeated solves or precondition with `ichol0` or `Ssor`. |
 | Minimize a differentiable function | `minimize_bfgs`, `minimize_lbfgs`, `minimize_bounded` | Supply a gradient. Choose L-BFGS to limit storage or bounded minimization for box constraints. |
 | Solve nonlinear equations or fit residuals | `solve_nonlinear`, `levenberg_marquardt` | Supply a Jacobian. The evaluation budget includes rejected steps. |
 | Multiply polynomials | `Poly::mul_fft` | With `fft` and `poly`, integer products are exact. Real and complex products use a requested precision. |
@@ -216,11 +230,11 @@ derivatives. With `Dual<Float>`, elementary functions include `ln`, `exp`,
 | Bound real roots | `isolate_real_roots`, `isolate_float_roots` | Obtain disjoint rational intervals, midpoint error bounds and multiplicities. Float coefficients represent exact binary values. |
 | Bound complex roots | `isolate_complex_roots`, `isolate_gaussian_roots` | Obtain disjoint disks with exact rational centers and radii, and root multiplicities. |
 | Summarize observations | `mean`, `variance`, `sample_variance`, `covariance`, `correlation`, `quantile` | Choose population or sample moments explicitly. |
-| Evaluate probability tails | `Normal`, `StudentT`, `ChiSquared`, `FisherF` | Use `sf` and `isf` for upper tails. Distribution methods return numerical estimates. `Uniform` and `Exponential` are also available. |
+| Evaluate probability tails | `Normal`, `StudentT`, `ChiSquared`, `FisherF`, `Uniform`, `Exponential` | Use `checked_sf` and `checked_isf` to round small upper tails and their inverses directly. |
 | Store mostly zero data | `SparseMatrix<T>`, `SparsePoly<T>` | Repeated entries are summed and zeros are discarded. |
 | Eliminate variables | `MultiPoly<T>`, `groebner_basis` | Choose `Lex`, `GrLex` or `GrevLex` and an exact coefficient field. |
 | Optimize with rational constraints | `LinearProgram` or `simplex` | Variables are nonnegative. `LpResult` distinguishes an optimum, infeasibility and an unbounded ray. |
-| Integrate or solve a system of ODEs | `integrate`, `solve_ivp` | Specify binary precision, absolute tolerance and an evaluation budget. Use the callback input's precision for intermediate calculations. |
+| Integrate or solve a system of ODEs | `integrate`, `solve_ivp`, `ode_dopri5`, `ode_dopri5_system` | Specify binary precision, absolute tolerance and an evaluation budget. Use the callback input's precision for intermediate calculations. |
 
 `integrate` and `solve_ivp` target smooth integrands and smooth, nonstiff systems.
 Their error estimates use successive approximations and include output
@@ -229,6 +243,16 @@ known changes. For a certified integral, supply `integrate_certified` with
 a callback enclosing **all** values on each interval. For smooth functions,
 `integrate_simpson_certified` also uses a fourth-derivative enclosure
 to tighten the error bound.
+
+For adaptive integration of a smooth, nonstiff initial value problem,
+use `ode_dopri5` for one variable or `ode_dopri5_system` for a vector.
+The Dormand–Prince 5(4) pair estimates local error and adjusts the step
+size. Rejected steps also consume the evaluation budget.
+
+All six continuous distributions offer `checked_pdf`, `checked_cdf`,
+`checked_sf`, `checked_quantile` and `checked_isf`. Pass the target
+precision and rounding mode for a certified result. The shorter methods
+return numerical estimates.
 
 For reproducible random draws, pass a `SeedRng` to `Float::random_unit`,
 `Uniform::sample`, `Normal::sample_pair` or `Exponential::sample`.
@@ -265,6 +289,13 @@ also return an `Ordering` comparing the result to the exact input. Use
 of a two-dimensional vector. `next_up`, `next_down` and `ulp` describe the
 local spacing of representable values. Use `Interval` or `Ball` when the
 computation needs bounds on the exact result.
+
+Use `Float::checked_sum` and `Float::checked_dot` when large terms can
+cancel. They accumulate exact binary terms and round once. Intermediate
+products in a dot product can even exceed the exponent range. The
+`sum_ternary` and `dot_ternary` variants also report the rounding direction.
+For finite arithmetic with explicit errors, use `checked_add`, `checked_sub`,
+`checked_mul`, `checked_div`, `checked_sqrt` and `checked_round`.
 
 For complex float division, `z.checked_div(&w, precision, mode)` rounds
 each component of the exact quotient once. `div_rounded` uses the same
@@ -352,7 +383,8 @@ assert Matrix([[1, 2], [3, 4]]).determinant() == -2
 ```
 
 `FloatMatrix` offers `solve`, `least_squares`, `cholesky`, `pseudoinverse`,
-`condition_number`, `exp` and `log`. Both Python matrix types support `from_numpy`
+`condition_number`, `exp`, `log`, `sqrt`, `powi`, `pow` and `solve_sylvester`.
+Both Python matrix types support `from_numpy`
 and `to_numpy`. The default object arrays preserve arbitrary precision.
 The optional [NumPy module](python/NUMPY.md) provides array conversion
 and elementwise functions on arbitrary-precision objects.
@@ -363,6 +395,8 @@ The [WebAssembly package](wasm/README.md) builds Node and browser modules
 with TypeScript declarations. Construct large integers and rationals from
 strings to avoid rounding through a JavaScript number. The standalone
 workspace keeps wasm-bindgen out of the Rust library's dependencies.
+Use `FloatVector` to accumulate a sum or dot product with one rounding.
+The bindings accept all five rounding directions.
 
 ## Saving values
 
@@ -390,7 +424,7 @@ component order, validation and examples.
 | `complex` | ✔ | `Complex<T>` — generic complex / Gaussian integers |
 | `poly` | ✔ | `Poly<T>` — generic univariate polynomials |
 | `matrix` | ✔ | `Matrix<T>` — dense matrices with exact linear algebra |
-| `sparse` | ✔ | Sparse matrices and univariate polynomials, plus iterative solvers, preconditioners and sparse LU with `float` |
+| `sparse` | ✔ | Sparse matrices and univariate polynomials, plus iterative solvers, preconditioners, sparse LU and Cholesky with `float` |
 | `multivariate` | ✔ | Sparse multivariate polynomials and Gröbner bases (implies `sparse`) |
 | `simplex` | ✔ | Two-phase simplex over the rationals |
 | `numerics` | ✔ | Quadrature, ODE solvers, BFGS, L-BFGS and box constraints, plus Newton systems and Levenberg–Marquardt with `linalg` (implies `float`) |
@@ -399,7 +433,7 @@ component order, validation and examples.
 | `roots` | ✔ | Numerical polynomial roots and certified real and complex root isolation (implies `poly`, `complex` and `float`) |
 | `wire` | ✔ | Portable binary encoding for enabled numeric types (implies `int`) |
 | `fft` | ✔ | Fourier transforms and convolution, plus polynomial products with `poly` (implies `complex` and `float`) |
-| `linalg` | ✔ | LU, Cholesky, QR, SVD, symmetric and general eigenvalues, real Schur form, matrix exponential and logarithm, least squares, pseudoinverses and condition numbers (implies `matrix` and `float`) |
+| `linalg` | ✔ | LU, Cholesky, QR, SVD, real Schur form, matrix functions, verified linear solves, least squares and condition numbers. Add `complex` for general eigenpairs and complex factorizations (implies `matrix` and `float`) |
 | `series` | ✔ | Truncated Taylor series (implies `rational`) |
 | `symbolic` | ✔ | Exact polynomial expressions (implies `multivariate`) |
 | `units` | ✔ | SI dimensions and exact quantities (implies `rational`) |
@@ -521,6 +555,14 @@ number products, squares, divisions, GCDs and integer square roots. For a
 fixed modulus, `ModContext` reuses reduction data for `reduce`, `mul` and
 `pow`. Treat these operations as variable time.
 
+For repeated binary floating-point calculations, retain a `FloatScratch`
+and an output `Float`. The methods `add_into`, `sub_into`, `mul_into`,
+`div_into` and `sqrt_into` round to the output precision and leave the
+destination unchanged on error. Call `release` to free the buffers.
+The `Float` methods `add_assign_round`, `sub_assign_round`,
+`mul_assign_round`, `div_assign_round`, `sqrt_assign_round` and
+`fma_assign_round` replace the receiver and report the rounding direction.
+
 With the optional `parallel` feature, call `mul_parallel` and
 `factorize_parallel` explicitly. Small products still use the serial path.
 The [calibration guide](docs/calibration.md) shows how to measure
@@ -531,7 +573,8 @@ only to calls made through the profile.
 The [benchmark workflow](docs/benchmarks.md) compares two revisions on one
 runner and saves per-operation timings. The [differential test suite](docs/differential.md)
 compares results with independent Python, MPFR and MPC calculations. The
-[fuzz targets](fuzz/README.md) exercise arithmetic and conversion invariants.
+[fuzz targets](fuzz/README.md) cover arithmetic, conversions, expressions,
+special functions and numerical solvers.
 The [library comparison guide](docs/comparison.md) covers timing against
 GMP, MPFR, Rug and num-bigint, and profiling Rust allocations.
 [Public reports](docs/comparison.md#public-reports) include native timing

@@ -316,6 +316,12 @@ of simulated statistics at least as large. The Monte Carlo p-value is
 `(exceedances + 1) / (simulations + 1)`. Increase the number of simulations
 to resolve smaller probabilities.
 
+With `stats,parallel` enabled, `kolmogorov_smirnov_test_parallel` and
+`anderson_darling_test_parallel` distribute the simulation work over
+threads. The caller evaluates the CDF and draws random bytes in serial
+order, buffering up to 8 MiB. A successful call gives the same test result
+and final random stream position at every thread count.
+
 ## Percentile bootstrap
 
 `bootstrap_mean_interval` resamples independent observations with

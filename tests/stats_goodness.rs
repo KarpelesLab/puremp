@@ -60,3 +60,37 @@ fn ranks_and_ties() {
         Err(Error::Domain)
     );
 }
+
+#[cfg(feature = "parallel")]
+#[test]
+fn parallel_calibration_preserves_stream_and_cdf_order() {
+    use puremp::parallel;
+    let xs = [0.875, 0.625, 0.5, 0.625, 0.375].map(f);
+    let mut rng = SeedRng::new(86);
+    let ks = kolmogorov_smirnov_test(&xs, identity, 103, 104, &mut rng).unwrap();
+    let ad = anderson_darling_test(&xs, identity, 37, 97, &mut rng).unwrap();
+    let next = rng.next_u64();
+    for n in [1, 2, 4] {
+        parallel::with_threads(n, || {
+            let mut rng = SeedRng::new(86);
+            let mut seen = Vec::new();
+            let mut cdf = |x: &Float, _: u64| {
+                seen.push(x.clone());
+                Ok(x.clone())
+            };
+            assert_eq!(
+                kolmogorov_smirnov_test_parallel(&xs, &mut cdf, 103, 104, &mut rng).unwrap(),
+                ks
+            );
+            assert_eq!(
+                anderson_darling_test_parallel(&xs, &mut cdf, 37, 97, &mut rng).unwrap(),
+                ad
+            );
+            assert_eq!(rng.next_u64(), next);
+            assert_eq!(seen.len(), 2 * xs.len());
+            for sorted in seen.chunks(xs.len()) {
+                assert_eq!(sorted, [0.375, 0.5, 0.625, 0.625, 0.875].map(f));
+            }
+        });
+    }
+}

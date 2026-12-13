@@ -63,6 +63,8 @@ pub use distributions::{
 pub mod fit;
 mod goodness;
 pub use goodness::{GoodnessOfFit, anderson_darling_test, kolmogorov_smirnov_test};
+#[cfg(feature = "parallel")]
+pub use goodness::{anderson_darling_test_parallel, kolmogorov_smirnov_test_parallel};
 mod inference;
 pub use inference::{
     Alternative, LinearRegression, TestResult, bootstrap_interval, bootstrap_mean_interval,

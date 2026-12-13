@@ -47,6 +47,82 @@ fn ad(u: &[Float], w: u64) -> Result<Float> {
     (total.neg() - &n * &n).checked_div(&n, w, Nearest)
 }
 
+enum Execution {
+    Serial,
+    #[cfg(feature = "parallel")]
+    Parallel,
+}
+
+struct Calibration<'a> {
+    w: u64,
+    observed: &'a Float,
+    statistic: fn(&[Float], u64) -> Result<Float>,
+}
+
+impl Calibration<'_> {
+    fn simulate(
+        &self,
+        sample: &mut [Float],
+        simulations: usize,
+        rng: &mut impl RandomSource,
+    ) -> Result<usize> {
+        let mut count = 0;
+        for _ in 0..simulations {
+            for x in &mut *sample {
+                *x = sample::open_unit(self.w, rng);
+            }
+            sample.sort_unstable_by(|a, b| a.partial_cmp(b).unwrap());
+            count += usize::from((self.statistic)(sample, self.w)? >= *self.observed);
+        }
+        Ok(count)
+    }
+
+    #[cfg(feature = "parallel")]
+    fn simulate_parallel(
+        &self,
+        sample: &mut [Float],
+        simulations: usize,
+        rng: &mut impl RandomSource,
+    ) -> Result<usize> {
+        use crate::parallel;
+        // open_unit requests ceil((w - 1) / 8) bytes per draw. Keep those
+        // call boundaries, since some generators discard trailing bytes.
+        let width = (self.w - 1).div_ceil(8) as usize;
+        let n = sample.len();
+        let capacity = simulations.min((8 << 20) / width / n);
+        let grain = 64usize.div_ceil(n).clamp(2, 32);
+        if parallel::workers(capacity, grain) == 1 {
+            return self.simulate(sample, simulations, rng);
+        }
+        struct Draws<'a>(&'a [u8]);
+        impl RandomSource for Draws<'_> {
+            fn fill_bytes(&mut self, dst: &mut [u8]) {
+                let (head, tail) = self.0.split_at(dst.len());
+                dst.copy_from_slice(head);
+                self.0 = tail;
+            }
+        }
+        let stride = width * n;
+        let mut bytes = alloc::vec![0; capacity * stride];
+        let mut count = 0;
+        for start in (0..simulations).step_by(capacity) {
+            let batch = capacity.min(simulations - start);
+            for draw in bytes[..batch * stride].chunks_exact_mut(width) {
+                rng.fill_bytes(draw);
+            }
+            let results = parallel::chunks(batch, grain, |rows| {
+                let mut draws = Draws(&bytes[rows.start * stride..rows.end * stride]);
+                let mut scratch = alloc::vec![Float::zero(1); n];
+                self.simulate(&mut scratch, rows.len(), &mut draws)
+            });
+            for result in results {
+                count += result?;
+            }
+        }
+        Ok(count)
+    }
+}
+
 fn test(
     xs: &[Float],
     mut cdf: impl FnMut(&Float, u64) -> Result<Float>,
@@ -54,6 +130,7 @@ fn test(
     bits: u64,
     rng: &mut impl RandomSource,
     statistic: fn(&[Float], u64) -> Result<Float>,
+    execution: Execution,
 ) -> Result<GoodnessOfFit> {
     if xs.is_empty() || simulations == 0 {
         return Err(Error::Domain);
@@ -72,14 +149,18 @@ fn test(
         probabilities.push(q);
     }
     let observed = statistic(&probabilities, w)?;
-    let mut exceedances = 0;
-    for _ in 0..simulations {
-        for x in &mut probabilities {
-            *x = sample::open_unit(w, rng);
+    let calibration = Calibration {
+        w,
+        observed: &observed,
+        statistic,
+    };
+    let exceedances = match execution {
+        Execution::Serial => calibration.simulate(&mut probabilities, simulations, rng)?,
+        #[cfg(feature = "parallel")]
+        Execution::Parallel => {
+            calibration.simulate_parallel(&mut probabilities, simulations, rng)?
         }
-        probabilities.sort_unstable_by(|a, b| a.partial_cmp(b).unwrap());
-        exceedances += usize::from(statistic(&probabilities, w)? >= observed);
-    }
+    };
     let one = num(1, w);
     let p_value =
         (num(exceedances, w) + &one).checked_div(&(num(simulations, w) + one), bits, Nearest)?;
@@ -107,7 +188,7 @@ pub fn kolmogorov_smirnov_test(
     bits: u64,
     rng: &mut impl RandomSource,
 ) -> Result<GoodnessOfFit> {
-    test(xs, cdf, simulations, bits, rng, ks)
+    test(xs, cdf, simulations, bits, rng, ks, Execution::Serial)
 }
 
 /// One-sample Anderson–Darling test. Uses the same continuous null model
@@ -122,5 +203,35 @@ pub fn anderson_darling_test(
     bits: u64,
     rng: &mut impl RandomSource,
 ) -> Result<GoodnessOfFit> {
-    test(xs, cdf, simulations, bits, rng, ad)
+    test(xs, cdf, simulations, bits, rng, ad, Execution::Serial)
+}
+
+/// Parallel calibration for [`kolmogorov_smirnov_test`]. The caller
+/// evaluates the CDF and reads the random stream in serial order. Workers
+/// compute null statistics on independent samples. Successful results and
+/// stream positions agree with the serial method at any thread count.
+/// Buffers at most 8 MiB of random bytes and one sample per worker.
+/// An error may advance the stream to the end of the current batch.
+#[cfg(feature = "parallel")]
+pub fn kolmogorov_smirnov_test_parallel(
+    xs: &[Float],
+    cdf: impl FnMut(&Float, u64) -> Result<Float>,
+    simulations: usize,
+    bits: u64,
+    rng: &mut impl RandomSource,
+) -> Result<GoodnessOfFit> {
+    test(xs, cdf, simulations, bits, rng, ks, Execution::Parallel)
+}
+
+/// Parallel calibration for [`anderson_darling_test`]. Uses the same
+/// deterministic sampling and storage bounds as [`kolmogorov_smirnov_test_parallel`].
+#[cfg(feature = "parallel")]
+pub fn anderson_darling_test_parallel(
+    xs: &[Float],
+    cdf: impl FnMut(&Float, u64) -> Result<Float>,
+    simulations: usize,
+    bits: u64,
+    rng: &mut impl RandomSource,
+) -> Result<GoodnessOfFit> {
+    test(xs, cdf, simulations, bits, rng, ad, Execution::Parallel)
 }

@@ -363,7 +363,10 @@ pub use stats::{
     multiple_linear_regression,
 };
 #[cfg(all(feature = "stats", feature = "parallel"))]
-pub use stats::{bootstrap_interval_parallel, bootstrap_mean_interval_parallel};
+pub use stats::{
+    anderson_darling_test_parallel, bootstrap_interval_parallel, bootstrap_mean_interval_parallel,
+    kolmogorov_smirnov_test_parallel,
+};
 
 #[cfg(feature = "integral")]
 pub mod integral;

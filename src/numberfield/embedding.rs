@@ -7,7 +7,7 @@ use alloc::{vec, vec::Vec};
 /// A verified embedding `K → L` determined by the image of a generator of
 /// `K`. Stores an exact rational change of basis for relative arithmetic.
 /// Obtain one with [`NumberField::embedding`] or
-/// [`NumberFieldElement::generated_subfield`].
+/// [`NumberFieldElement::generated_subfield`](crate::NumberFieldElement::generated_subfield).
 #[derive(Clone, Debug)]
 pub struct NumberFieldEmbedding {
     source: NumberField,

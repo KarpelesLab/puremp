@@ -243,11 +243,11 @@ macro_rules! distribution {
             pub fn sf(&self, x: &Float, p: u64) -> Result<Float> {
                 self.evaluate(x, p, true)
             }
-            /// Inverse CDF for q in [0,1]. Endpoints return the limits of the support.
+            /// Inverse CDF for q in `[0, 1]`. Endpoints return the limits of the support.
             pub fn quantile(&self, q: &Float, p: u64) -> Result<Float> {
                 self.inverse(q, p, false)
             }
-            /// Inverse survival function for q in [0,1].
+            /// Inverse survival function for q in `[0, 1]`.
             pub fn isf(&self, q: &Float, p: u64) -> Result<Float> {
                 self.inverse(q, p, true)
             }

@@ -1553,9 +1553,9 @@ fn fraction_free_solve(
 ///
 /// This trait unlocks determinant / inverse / linear-solve / rank for every
 /// [`Matrix<T>`] whose component type `T` is a [`Field`] — in particular the
-/// finite fields `GF(p)` ([`ModInt`](crate::mod_int::ModInt) with a prime
-/// modulus), `GF(pᵏ)` ([`GfElement`](crate::galois::GfElement)), and
-/// [`Float`](crate::float::Float) — none of which have a bespoke inherent
+/// finite fields `GF(p)` (`ModInt` with a prime
+/// modulus), `GF(pᵏ)` (`GfElement`), and
+/// `Float` — none of which have a bespoke inherent
 /// algorithm.
 ///
 /// # Coherence with the concrete `Int` / `Rational` algorithms
@@ -1579,7 +1579,7 @@ fn fraction_free_solve(
 ///   using the field's [`Div`](core::ops::Div) / [`Field::inv`], so this path is
 ///   meant for fields where that is cheap and exact (finite fields), not for
 ///   `Rational` (use its inherent Bareiss path).
-/// - Over [`ModInt`](crate::mod_int::ModInt) the modulus must be **prime** for
+/// - Over `ModInt` the modulus must be **prime** for
 ///   the ring to actually be a field; a nonzero non-invertible pivot would
 ///   otherwise make division panic.
 pub trait FieldMatrix<T: Field> {

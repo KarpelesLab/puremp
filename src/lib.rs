@@ -1,101 +1,165 @@
 //! `puremp` — arbitrary-precision arithmetic written entirely in Rust, depending
 //! on no foreign code.
 //!
-//! It provides a family of numeric types, built bottom-up:
+//! # Choosing a numeric type
 //!
-//! 1. **Integers** — unsigned [`Nat`] and signed [`Int`], the workhorse layer
-//!    that carries the hard limb-level algorithms (multiplication, division,
-//!    GCD, modular arithmetic, …). Enabled by the `int` feature.
-//! 2. **Rationals** — [`Rational`], exact `p/q` fractions kept in lowest terms;
-//!    plus [`InfRational`], the same extended with `±∞`/`NaN`, and Egyptian-fraction
-//!    expansions ([`EgyptianExpansion`]). `rational` feature.
-//! 3. **Dyadics** — [`Dyadic`], exact `n·2^-k` binary fractions. `dyadic` feature.
-//! 4. **Floats** — [`Float`], binary floating-point with a caller-chosen
-//!    precision and directed [`RoundingMode`], aiming at MPFR-class correct
-//!    rounding, plus [`FixedFloat`], a fixed-precision wrapper with operators.
-//!    `float` feature.
-//! 5. **Decimals** — [`Decimal`], exact base-10 floating point (Python
-//!    `Decimal`-style), with directed rounding and a [`DecimalContext`] for
-//!    repeated calculations. The `decimal` feature enables both.
+//! Enable the relevant Cargo features to include these layers. The default
+//! build provides all of them. The standalone core works without `std`.
 //!
-//! Built on top of these are several *derived* structures, each generic or
-//! specialised as noted:
+#![cfg_attr(
+    feature = "int",
+    doc = "- [`Nat`] and [`Int`] represent unsigned and signed integers, with modular arithmetic, GCDs, factorization and combinatorics (`int`)."
+)]
+#![cfg_attr(
+    feature = "rational",
+    doc = "- [`Rational`] stores reduced fractions. [`InfRational`] adds infinities and NaN. [`EgyptianExpansion`] represents sums of unit fractions (`rational`)."
+)]
+#![cfg_attr(
+    feature = "dyadic",
+    doc = "- [`Dyadic`] stores exact binary fractions as an integer times a power of two (`dyadic`)."
+)]
+#![cfg_attr(
+    feature = "float",
+    doc = "- [`Float`] takes a binary precision and [`RoundingMode`]. [`FixedFloat`] fixes the precision in the type. [`Float::eval`] evaluates a real expression, rounding each step (`float`)."
+)]
+#![cfg_attr(
+    feature = "decimal",
+    doc = "- [`Decimal`] and [`DecimalContext`] provide exact decimal storage and explicit rounding for calculations (`decimal`)."
+)]
+#![cfg_attr(
+    feature = "complex",
+    doc = "- [`Complex`] works with generic components, including Gaussian integers and binary floats (`complex`)."
+)]
+#![cfg_attr(
+    feature = "interval",
+    doc = "- [`Interval`] encloses real values using outward rounding (`interval`)."
+)]
+#![cfg_attr(
+    feature = "ball",
+    doc = "- [`Ball`] stores a midpoint and a rigorous error radius (`ball`)."
+)]
+#![cfg_attr(
+    feature = "padic",
+    doc = "- [`Padic`] represents a p-adic number at finite precision (`padic`)."
+)]
 //!
-//! - [`ModInt`] — modular integers `ℤ/mℤ` with automatic reduction (`int`).
-//! - [`Complex`] — generic complex numbers / Gaussian integers (`complex`).
-//! - [`GaloisField`] / [`GfElement`] — finite field extensions `GF(pᵏ)`
-//!   (`galois`).
-//! - [`Poly`] — generic univariate polynomials (`poly`).
-//! - [`Matrix`] — dense matrices with exact determinant/inverse/solve
-//!   (`matrix`).
+//! # Algebra and number theory
 //!
-//! - [`Dual`] — forward-mode automatic differentiation, with nested dual
-//!   numbers for higher derivatives.
-//! - [`SparsePoly`] and [`SparseMatrix`] store nonzero entries (`sparse`).
-//!   With `float`, [`conjugate_gradient`] and [`bicgstab`] solve sparse systems.
-//! - [`MultiPoly`] supports polynomial division in several variables and
-//!   [`groebner_basis`] over exact fields (`multivariate`).
-//! - [`LinearProgram`] solves linear programs over the rationals (`simplex`).
-//! - [`integrate`] and [`solve_ivp`] use arbitrary-precision [`Float`] values
-//!   and report empirical error estimates (`numerics`).
-//! - [`minimize_bfgs`] uses a gradient to minimize an objective (`numerics`).
-//!   [`solve_nonlinear`] uses a Jacobian to solve a system of equations
-//!   (`numerics` and `linalg`).
-//! - [`integrate_certified`] and [`integrate_simpson_certified`] return
-//!   bounds when their callbacks enclose the function and, for Simpson's
-//!   rule, its fourth derivative (`integral`).
-//! - [`polynomial_roots`] and [`complex_roots`] approximate all complex
-//!   roots of a polynomial, counting multiplicities (`roots`).
-//!   [`isolate_real_roots`] and [`isolate_float_roots`] enclose the real
-//!   roots with exact rational bounds.
-//! - [`special`] covers probability tails and inverse error functions (`float`).
-//! - [`stats`] provides descriptive statistics and the [`Normal`],
-//!   [`Exponential`] and [`Uniform`] distributions.
-//! - [`Taylor`] computes truncated series and higher derivatives (`series`).
-//! - [`Expr`] simplifies, evaluates and differentiates exact polynomials
-//!   in named variables (`symbolic`).
-//! - [`Quantity`] and [`Unit`] support conversions and check SI dimensions
-//!   (`units`).
-//! - [`fft()`], [`ifft`] and [`convolve`] operate on arbitrary-length
-//!   sequences of complex floating-point values. Reuse an [`FftPlan`]
-//!   with an [`FftWorkspace`] for repeated transforms (`fft`).
-//! - [`lu`], [`cholesky`], [`qr`], [`svd`] and [`symmetric_eigen`] decompose real matrices
-//!   at a requested binary precision. [`least_squares`], [`pseudoinverse`]
-//!   and [`condition_number`] use the singular values (`linalg`).
-//! - [`Wire`] encodes typed, versioned binary messages and supports
-//!   decoding with [`Limits`] (`wire`).
+//! [`Ring`] obtains its identities from a sample element, so a generic
+//! algorithm can preserve the modulus or field of the input.
 //!
-//! The generic [`Poly`]/[`Matrix`] containers work over any [`Ring`], an
-//! abstraction whose zero/one are taken relative to a sample element so that
-//! context-carrying rings ([`ModInt`], [`GfElement`]) can supply identities in
-//! their own modulus/field.
+#![cfg_attr(
+    feature = "int",
+    doc = "- [`ModInt`] reduces modular integers automatically (`int`)."
+)]
+#![cfg_attr(
+    feature = "galois",
+    doc = "- [`GaloisField`] and [`GfElement`] represent finite field extensions (`galois`)."
+)]
+#![cfg_attr(
+    feature = "poly",
+    doc = "- [`Poly`] represents univariate polynomials over a ring (`poly`)."
+)]
+#![cfg_attr(
+    feature = "matrix",
+    doc = "- [`Matrix`] stores dense matrices and supports exact linear algebra (`matrix`)."
+)]
+#![cfg_attr(
+    feature = "sparse",
+    doc = "- [`SparseMatrix`] and [`SparsePoly`] store nonzero entries (`sparse`)."
+)]
+#![cfg_attr(
+    feature = "multivariate",
+    doc = "- [`MultiPoly`] supports division in several variables and [`groebner_basis`] over exact fields (`multivariate`)."
+)]
+#![cfg_attr(
+    feature = "simplex",
+    doc = "- [`LinearProgram`] solves rational linear programs (`simplex`)."
+)]
+#![cfg_attr(
+    feature = "symbolic",
+    doc = "- [`Expr`] simplifies, evaluates and differentiates polynomials in named variables (`symbolic`)."
+)]
+#![cfg_attr(
+    feature = "algebraic",
+    doc = "- [`Quadratic`] and [`Algebraic`] store exact quadratic irrationals and general real algebraic numbers (`algebraic`)."
+)]
+#![cfg_attr(
+    feature = "elliptic",
+    doc = "- [`EllipticCurve`] and [`Point`] provide the group law. [`TwoIsogenyCurve`] certifies ranks by descent. [`sum_of_two_cubes`] finds rational solutions of x³ + y³ = n (`elliptic`)."
+)]
+#![cfg_attr(
+    feature = "numberfield",
+    doc = "- [`NumberFieldEmbedding`] verifies generator images and computes relative traces and norms in number field towers (`numberfield`)."
+)]
+#![cfg_attr(
+    feature = "primality",
+    doc = "- [`primality`] generates and verifies primality certificates (`primality`)."
+)]
 //!
-//! - [`Interval`] — outward-rounded interval arithmetic (`interval`).
-//! - [`Ball`] — midpoint–radius (mid-rad) rigorous arithmetic, Arb-style (`ball`).
-//! - [`Padic`] — fixed-precision `p`-adic numbers in `ℚ_p` (`padic`).
-//! - [`Quadratic`] / [`Algebraic`] — exact quadratic irrationals `ℚ(√d)` and
-//!   general real algebraic numbers (`algebraic`).
-//! - [`EllipticCurve`] / [`Point`] — elliptic curves `y² = x³ + a·x + b` over
-//!   `GF(p)` or `ℚ`, with the chord-and-tangent group law (`elliptic`).
-//! - [`TwoIsogenyCurve`] — certified Mordell–Weil ranks over `ℚ` for curves
-//!   with a rational 2-torsion point, by 2-isogeny descent (`elliptic`).
-//! - [`sum_of_two_cubes`] — rational solutions of `x³ + y³ = n` by a sieved
-//!   search on the 3-isogeny descent coverings, plus a general rational point
-//!   search on elliptic curves ([`cubes`], `elliptic`).
+//! # Numerical computing
 //!
-//! `Int`/`Rational` also carry a number-theory toolkit (factorization,
-//! `sqrt_mod`, Jacobi/Legendre, CRT, `random_prime`, combinatorics,
-//! continued-fraction approximation), certificate-based primality *proving*
-//! ([`primality`], the `primality` feature), and an optional `num-traits` bridge
-//! slots the types into generic numeric code.
+//! [`Dual`] propagates forward derivatives. Nest dual numbers for higher orders.
+//!
+#![cfg_attr(
+    feature = "matrix",
+    doc = "- [`dual::jacobian`] and [`dual::hessian`] differentiate functions of several variables (`matrix`)."
+)]
+#![cfg_attr(
+    feature = "series",
+    doc = "- [`Taylor`] computes truncated series and higher derivatives (`series`)."
+)]
+#![cfg_attr(
+    feature = "float",
+    doc = "- [`special`] covers certified special functions and probability tails (`float`)."
+)]
+#![cfg_attr(
+    feature = "numerics",
+    doc = "- [`integrate`] and [`solve_ivp`] return empirical error estimates. [`minimize_bfgs`], [`minimize_lbfgs`] and [`minimize_bounded`] take gradients (`numerics`)."
+)]
+#![cfg_attr(
+    all(feature = "numerics", feature = "linalg"),
+    doc = "- [`solve_nonlinear`] solves nonlinear systems. [`levenberg_marquardt`] fits nonlinear least squares (`numerics` and `linalg`)."
+)]
+#![cfg_attr(
+    feature = "integral",
+    doc = "- [`integrate_certified`] and [`integrate_simpson_certified`] give rigorous bounds from enclosing callbacks (`integral`)."
+)]
+#![cfg_attr(
+    feature = "roots",
+    doc = "- [`polynomial_roots`] and [`complex_roots`] approximate roots. [`isolate_real_roots`], [`isolate_float_roots`] and [`isolate_complex_roots`] give exact rational bounds and multiplicities (`roots`)."
+)]
+#![cfg_attr(
+    feature = "stats",
+    doc = "- [`stats`] provides descriptive statistics and distributions including [`Normal`], [`StudentT`], [`ChiSquared`], [`FisherF`], [`Exponential`] and [`Uniform`] (`stats`)."
+)]
+#![cfg_attr(
+    feature = "units",
+    doc = "- [`Quantity`] and [`Unit`] check SI dimensions and convert measurements (`units`)."
+)]
+#![cfg_attr(
+    feature = "fft",
+    doc = "- [`fft()`], [`ifft`] and [`convolve`] work at arbitrary lengths. Reuse [`FftPlan`] and [`FftWorkspace`] across calls (`fft`)."
+)]
+#![cfg_attr(
+    feature = "linalg",
+    doc = "- [`lu`], [`cholesky`], [`qr`], [`svd`], [`schur`] and [`symmetric_eigen`] decompose real matrices. [`least_squares`], [`pseudoinverse`] and [`condition_number`] use singular values (`linalg`)."
+)]
+#![cfg_attr(
+    all(feature = "sparse", feature = "float"),
+    doc = "- [`conjugate_gradient`], [`bicgstab`], [`gmres`] and [`sparse_lu`] solve sparse systems (`sparse` and `float`)."
+)]
 //!
 //! # Controlling work
 //!
-//! [`Limits`] bounds input bytes, magnitudes and precision for selected
-//! operations. Use the `checked_*` methods to handle domain errors separately.
-//! [`ArithmeticScratch`] reuses temporary buffers and [`ModContext`] caches
-//! reduction data for repeated arithmetic with one modulus. The `parallel`
-//! feature adds explicit parallel multiplication and factorization.
+#![cfg_attr(
+    feature = "int",
+    doc = "[`Limits`] bounds inputs for selected operations. [`ArithmeticScratch`] reuses temporary buffers. [`ModContext`] caches reduction data for a fixed modulus. The `parallel` feature adds explicit parallel multiplication and factorization."
+)]
+#![cfg_attr(
+    feature = "wire",
+    doc = "[`Wire`] encodes typed, versioned binary messages with bounded decoding (`wire`)."
+)]
 //!
 //! The `ffi` feature exposes a C ABI for the header in `include/puremp.h`
 //! and the Python package under `python/`. The `cli` feature builds the
@@ -184,7 +248,10 @@ pub use performance::{ArithmeticScratch, ModContext, Thresholds};
 #[cfg(feature = "sparse")]
 pub mod sparse;
 #[cfg(all(feature = "sparse", feature = "float"))]
-pub use sparse::{IterativeSolution, bicgstab, conjugate_gradient};
+pub use sparse::{
+    IterativeSolution, Jacobi, SparseLu, bicgstab, conjugate_gradient, gmres, gmres_preconditioned,
+    ilu0, sparse_lu,
+};
 #[cfg(feature = "sparse")]
 pub use sparse::{SparseMatrix, SparsePoly};
 #[cfg(feature = "multivariate")]
@@ -220,16 +287,19 @@ pub use series::{Taylor, TaylorCoefficient};
 pub mod linalg;
 #[cfg(feature = "linalg")]
 pub use linalg::{
-    Cholesky, Lu, Qr, Svd, SymmetricEigen, cholesky, condition_number, condition_number_with_rcond,
-    least_squares, least_squares_with_rcond, lu, pseudoinverse, pseudoinverse_with_rcond, qr, svd,
-    symmetric_eigen,
+    Cholesky, Lu, Qr, Schur, Svd, SymmetricEigen, cholesky, condition_number,
+    condition_number_with_rcond, least_squares, least_squares_with_rcond, lu, matrix_exp,
+    matrix_log, pseudoinverse, pseudoinverse_with_rcond, qr, schur, svd, symmetric_eigen,
 };
 
+#[cfg(all(feature = "linalg", feature = "complex"))]
+pub use linalg::eigenvalues;
 #[cfg(feature = "roots")]
 pub mod roots;
 #[cfg(feature = "roots")]
 pub use roots::{
-    CertifiedRoot, complex_roots, isolate_float_roots, isolate_real_roots, polynomial_roots,
+    CertifiedComplexRoot, CertifiedRoot, complex_roots, isolate_complex_roots, isolate_float_roots,
+    isolate_gaussian_roots, isolate_real_roots, polynomial_roots,
 };
 
 #[cfg(feature = "stats")]

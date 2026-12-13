@@ -1,32 +1,41 @@
 //! The [`Ring`] abstraction: identities relative to a sample element.
 //!
-//! Generic containers such as [`Poly`](crate::poly::Poly) and
-//! [`Matrix`](crate::matrix::Matrix) need an additive zero (and, for identity
-//! matrices, a multiplicative one) of the *same* ring as the elements they hold.
-//! For the context-free numeric types (`Int`, `Rational`, `Float`, …) that zero
-//! is a constant, but the context-carrying rings — [`ModInt`](crate::mod_int::ModInt)
-//! (`ℤ/nℤ`) and [`GfElement`](crate::galois::GfElement) (`GF(pᵏ)`) — cannot
-//! manufacture their identities out of thin air: a zero only makes sense once you
-//! know the modulus or the field.
+//! Generic containers such as `Poly` and `Matrix` need an additive zero
+//! and, for identity matrices, a multiplicative one from the *same* ring
+//! as the elements they hold.
+//! For `Int`, `Rational` and `Float`, zero is a constant. For `ModInt`
+//! (`ℤ/nℤ`) or `GfElement` (`GF(pᵏ)`), its construction requires the
+//! modulus or the field.
 //!
-//! [`Ring`] resolves this by taking `&self` as the context. `a.zero()` returns
-//! the additive identity of the same ring as `a`, `a.one()` its multiplicative
-//! identity; context-free types simply ignore `self`. This deliberately does
-//! *not* touch the external `num-traits` `Zero`/`One` traits, which remain the
-//! context-free bridge for the numeric types that have one.
+//! [`Ring`] takes `&self` as the context. The methods `a.zero()` and
+//! `a.one()` return the additive and multiplicative identities of the
+//! same ring as `a`. Types with canonical constants can also implement
+//! the external `num-traits` traits `Zero` and `One`.
+
+#![cfg_attr(
+    feature = "int",
+    doc = "\nSee [`ModInt`](crate::mod_int::ModInt) for modular arithmetic."
+)]
+#![cfg_attr(
+    feature = "galois",
+    doc = "\nSee [`GfElement`](crate::galois::GfElement) for finite extension fields."
+)]
+#![cfg_attr(
+    feature = "poly",
+    doc = "\nSee [`Poly::mul`](crate::poly::Poly::mul) for polynomial multiplication."
+)]
+#![cfg_attr(
+    feature = "matrix",
+    doc = "\nSee [`Matrix::mul`](crate::matrix::Matrix::mul) for matrix multiplication."
+)]
 
 use core::ops::{Add, Mul, Neg, Sub};
 
 /// A ring: a type with `+ − ×` and additive/multiplicative identities that are
 /// taken *relative to a sample element* (`&self`).
 ///
-/// Taking `&self` is what lets the context-carrying rings ([`ModInt`], finite
-/// field [`GfElement`]) produce identities in their own ring (same modulus /
-/// field); the context-free numeric types ignore `self` and return their
-/// canonical constants.
-///
-/// [`ModInt`]: crate::mod_int::ModInt
-/// [`GfElement`]: crate::galois::GfElement
+/// The sample preserves the modulus of a `ModInt` or the field of a
+/// `GfElement`. Types with a single canonical zero and one ignore it.
 pub trait Ring:
     Clone
     + PartialEq
@@ -47,12 +56,9 @@ pub trait Ring:
     /// products of sums of blocks and recombines them in a different order) is
     /// **bit-identical** to the naive triple loop.
     ///
-    /// The default is `false`: a ring opts in only when it is genuinely exact.
-    /// The exact arbitrary-precision rings ([`Int`](crate::int::Int),
-    /// [`Rational`](crate::rational::Rational)) set it to `true`; rounding types
-    /// such as [`Float`](crate::float::Float) leave it `false`, so their
-    /// [`Matrix::mul`](crate::matrix::Matrix::mul) always uses the naive path and
-    /// their results are unaffected.
+    /// The exact rings `Int` and `Rational` opt in. Rounding types such as
+    /// `Float` keep the default `false`, so `Matrix::mul` uses the naive
+    /// algorithm and preserves evaluation order.
     const REASSOCIATIVE: bool = false;
 
     /// Whether this ring's arithmetic is **exact** (no rounding), so that an
@@ -60,27 +66,22 @@ pub trait Ring:
     /// polynomial division (Newton) and the Half-GCD — is **bit-identical** to
     /// the schoolbook/Euclid reference it replaces.
     ///
-    /// The default is `false`. The exact rings opt in: the arbitrary-precision
-    /// integers/rationals ([`Int`](crate::int::Int),
-    /// [`Rational`](crate::rational::Rational)) and the finite fields
-    /// ([`ModInt`](crate::mod_int::ModInt), [`GfElement`](crate::galois::GfElement)).
-    /// Rounding types such as [`Float`](crate::float::Float) leave it `false`, so
-    /// their [`Poly`](crate::poly::Poly) division/GCD always take the schoolbook
-    /// path and their (rounding-order-sensitive) results are unchanged.
+    /// The exact rings `Int`, `Rational`, `ModInt` and `GfElement` opt in.
+    /// Rounding types such as `Float` keep the default `false`, so `Poly`
+    /// division and GCD use the schoolbook algorithm.
     const EXACT: bool = false;
 
     /// Optional fast dense-polynomial multiply hook, keyed on the coefficient
-    /// type, letting [`Poly::mul`](crate::poly::Poly::mul) route to a specialized
+    /// type, letting `Poly::mul` route to a specialized
     /// algorithm that Rust's coherence rules forbid expressing as a `Poly<T>`
     /// override. The inputs are the two operands' coefficient slices (low-to-high,
     /// each trimmed with a nonzero leading term); the return value is the product
     /// coefficient vector (low-to-high). Returning `None` — the default — falls
     /// back to the generic Karatsuba/schoolbook path.
     ///
-    /// [`Int`](crate::int::Int) and [`Rational`](crate::rational::Rational)
-    /// override it with Kronecker-substitution multiplication (pack into a big
-    /// integer, one fast integer multiply, unpack) above a degree threshold; the
-    /// result is exactly the schoolbook product.
+    /// Above a degree threshold, `Int` and `Rational` use Kronecker
+    /// substitution. They pack coefficients into large integers, multiply
+    /// once and unpack the exact product.
     #[cfg(feature = "alloc")]
     fn poly_mul(_a: &[Self], _b: &[Self]) -> Option<alloc::vec::Vec<Self>> {
         None
@@ -93,10 +94,9 @@ pub trait Ring:
     /// Strassen–Winograd trades one element multiply (per 8) for a handful of
     /// extra element additions and block allocations; that is a win only when a
     /// multiply is far dearer than an add, i.e. when the operands are large.
-    /// [`Matrix::mul`](crate::matrix::Matrix::mul) samples this on one entry to
-    /// decide whether to take the Strassen path. It never affects the *result*,
-    /// only the path taken; the default `0` (a free multiply) keeps a ring on the
-    /// naive path.
+    /// `Matrix::mul` samples this on one entry to decide whether to use
+    /// Strassen. The default `0` (a free multiply) selects the naive
+    /// algorithm. Both paths produce the same result.
     fn multiply_cost_hint(&self) -> u64 {
         0
     }

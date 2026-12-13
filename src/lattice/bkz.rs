@@ -351,6 +351,53 @@ pub(super) struct Gso {
     gram: Vec<Vec<Int>>,
 }
 
+/// Scratch for a tour. In adjacent unchanged windows the overlapping
+/// triangle of μ values is identical. The normalized lengths depend on
+/// the first row of each window and are always recomputed.
+#[derive(Default)]
+struct Block {
+    mu: Vec<Vec<f64>>,
+    bn: Vec<f64>,
+    search: SearchScratch<f64>,
+    valid: bool,
+}
+
+impl Block {
+    fn update(&mut self, g: &Gso, k: usize, h: usize) -> Option<()> {
+        let (d, lam) = g.exact(h);
+        let m = h - k;
+        let reused = if core::mem::take(&mut self.valid) {
+            self.mu[..self.bn.len()].rotate_left(1);
+            self.bn.len() - 1
+        } else {
+            0
+        };
+        self.bn.clear();
+        if self.mu.len() < m {
+            self.mu.resize_with(m, Vec::new);
+        }
+        for i in 0..m {
+            let r = i + k;
+            self.bn.push(if i == 0 {
+                1.0
+            } else {
+                f64::from_norm_ratio(&d[r + 1].mul(&d[k]), &d[r].mul(&d[k + 1]))?
+            });
+            let row = &mut self.mu[i];
+            if i < reused {
+                row.remove(0);
+            } else {
+                row.clear();
+                for j in k..r {
+                    row.push(f64::from_coord_ratio(&lam[r][j], &d[j + 1])?);
+                }
+            }
+        }
+        self.valid = true;
+        Some(())
+    }
+}
+
 impl Gso {
     /// `None` for an empty or linearly dependent basis.
     pub(super) fn new(b: Vec<Vec<Int>>) -> Option<Gso> {
@@ -602,32 +649,29 @@ impl Gso {
     /// `‖π_k(v)‖² = Σ_{i≥k} Λᵢ²/(dᵢ·d_{i+1})` with
     /// `Λᵢ = Σ_{j≥i} xⱼ·λ_{j,i}` (`λ_{i,i} = d_{i+1}`).
     pub(super) fn projected_below(&self, k: usize, x: &[i64], delta: &Delta) -> bool {
-        self.projected_norm(k, x) < self.projected_bound(k, delta)
+        self.projected_numerator(k, x).mul(&delta.den) < delta.num.mul(&self.d[k + 1])
     }
 
-    fn projected_norm(&self, k: usize, x: &[i64]) -> Rational {
-        let support = x.iter().rposition(|&c| c != 0).map_or(0, |i| i + 1);
-        let h = k + support;
+    /// The integer `d[k] · ‖π_k(v)‖²`. At each level i this is the Gram
+    /// determinant of (b_0, …, b_{i-1}, v). Adding Λ_i²/(d_i·d_{i+1})
+    /// to the partial norm therefore needs only one exact division, with
+    /// no rational normalization or GCDs.
+    fn projected_numerator(&self, k: usize, x: &[i64]) -> Int {
+        let h = k + x.iter().rposition(|&c| c != 0).map_or(0, |i| i + 1);
         let (d, lam) = self.exact(h);
-        let mut sum = Rational::ZERO;
-        for i in k..h {
+        let mut sum = Int::ZERO;
+        for i in (k..h).rev() {
             let mut big = Int::from_i64(x[i - k]).mul(&d[i + 1]);
             for j in i + 1..h {
                 if x[j - k] != 0 {
                     big.addmul(&Int::from_i64(x[j - k]), &lam[j][i]);
                 }
             }
-            if !big.is_zero() {
-                let term = Rational::new(big.mul(&big), d[i].mul(&d[i + 1]));
-                sum = sum.add(&term);
-            }
+            sum = sum.mul(&d[i]);
+            sum.addmul(&big, &big);
+            sum = sum.div_exact(&d[i + 1]);
         }
         sum
-    }
-
-    fn projected_bound(&self, k: usize, delta: &Delta) -> Rational {
-        let (d, _) = self.exact(k + 1);
-        Rational::new(delta.num.mul(&d[k + 1]), delta.den.mul(&d[k]))
     }
 
     /// Replaces the block `[k, k+len(x))` by a basis of the same block lattice
@@ -725,15 +769,28 @@ impl Gso {
     /// LLL-reduced on entry.
     fn bkz_tours(&mut self, beta: usize, bkz: &Delta, lll: &Delta, max_tours: Option<usize>) {
         let n = self.n();
+        let mut block = Block::default();
         let mut tours = 0usize;
         while max_tours.is_none_or(|t| tours < t) {
             tours += 1;
+            // A complete tour finishes with a fully reduced prefix. Only
+            // insertions can expose a row needing reduction on the next step.
+            let mut reduced = n;
             let mut changed = false;
+            block.valid = false;
             for k in 0..n - 1 {
                 let h = (k + beta).min(n);
-                changed |= self.lll(k, h, lll);
-                if let Some(x) = self.block_svp(k, h, bkz) {
+                if reduced < h {
+                    if self.lll(reduced, h, lll) {
+                        block.valid = false;
+                        changed = true;
+                    }
+                    reduced = h;
+                }
+                if let Some(x) = self.block_svp(k, h, bkz, &mut block) {
                     self.insert_and_lll(k, &x, h, lll);
+                    reduced = h;
+                    block.valid = false;
                     changed = true;
                 }
             }
@@ -745,29 +802,38 @@ impl Gso {
 
     /// Enumerates the block `[k, h)` for a projected vector shorter than
     /// `δ·‖b*_k‖²`, returning the coefficients of the shortest one found.
-    fn block_svp(&self, k: usize, h: usize, delta: &Delta) -> Option<Vec<i64>> {
-        match self.block_data::<f64>(k, h, None) {
-            Some((mu, bn, _)) => {
+    fn block_svp(&self, k: usize, h: usize, delta: &Delta, block: &mut Block) -> Option<Vec<i64>> {
+        match block.update(self, k, h) {
+            Some(()) => {
                 let bound = ratio_f64(&delta.num, &delta.den);
                 let mut best = None;
                 let mut best_norm = None;
                 // An exact improvement can round to the pruning boundary.
                 // Allow the same margin as SVP/CVP, and shrink the search
                 // radius only after verifying an improvement in exact data.
-                enumerate_verified(&mu, &bn, None, bound, &mut |x| {
-                    if x[1..].iter().all(|&c| c == 0) {
-                        return false; // Multiples of b_k cannot improve a δ ≤ 1 bound.
-                    }
-                    let norm = self.projected_norm(k, x);
-                    let current = best_norm.get_or_insert_with(|| self.projected_bound(k, delta));
-                    if norm < *current {
-                        *current = norm;
-                        best = Some(x.to_vec());
-                        true
-                    } else {
-                        false
-                    }
-                });
+                enumerate(
+                    &block.mu,
+                    &block.bn,
+                    None,
+                    bound.widen(),
+                    &mut block.search,
+                    |x, l| {
+                        if x[1..].iter().all(|&c| c == 0) {
+                            return None; // Multiples of b_k cannot improve a δ ≤ 1 bound.
+                        }
+                        let norm = self.projected_numerator(k, x);
+                        if best_norm.as_ref().map_or_else(
+                            || norm.mul(&delta.den) < delta.num.mul(&self.d[k + 1]),
+                            |current| norm < *current,
+                        ) {
+                            best_norm = Some(norm);
+                            best = Some(x.to_vec());
+                            Some(l.widen())
+                        } else {
+                            None
+                        }
+                    },
+                );
                 best
             }
             None => {
@@ -1508,6 +1574,31 @@ mod tests {
             g.ensure_prefix(n);
             check(&g, n);
         });
+    }
+
+    #[test]
+    fn sliding_windows_match_fresh_profiles_and_exact_norms() {
+        let mut rng = Rng(0x5eed_a98e);
+        let n = 14;
+        let mut g = lll99(&random_full_rank(&mut rng, n, 32));
+        let mut block = Block::default();
+        for k in 0..n - 1 {
+            let h = (k + 7).min(n);
+            if k == 4 {
+                g.insert(k, &[1, -2, 3]);
+                block.valid = false;
+            }
+            block.update(&g, k, h).unwrap();
+            let (mu, bn, _) = g.block_data::<f64>(k, h, None).unwrap();
+            assert_eq!(block.mu[..h - k], mu);
+            assert_eq!(block.bn, bn);
+            let x: Vec<_> = (k..h).map(|_| rng.signed(5)).collect();
+            let mut rows = g.b[..k].to_vec();
+            rows.push(g.combine(k, &x));
+            let expected =
+                integral_gram_schmidt(&rows).map_or(Int::ZERO, |(d, _)| d[k + 1].clone());
+            assert_eq!(g.projected_numerator(k, &x), expected);
+        }
     }
 
     #[test]

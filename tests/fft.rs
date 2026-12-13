@@ -175,3 +175,58 @@ fn plan_checks_before_mutation() {
     assert_eq!(plan.ifft_in_place(&mut data, &mut work), Err(Error::Domain));
     assert_eq!(data, original);
 }
+
+#[cfg(feature = "poly")]
+#[test]
+fn exact_fft_polynomials_match_schoolbook() {
+    use puremp::Poly;
+    let inputs = |n: usize, shift: u64| {
+        Poly::new(
+            (0..n)
+                .map(|k| {
+                    let signed = Int::from((k * 137 % 503) as i64 - 250);
+                    signed.mul_2k(shift).add_u64(k as u64)
+                })
+                .collect(),
+        )
+    };
+    for (m, n, bits) in [
+        (0, 2, 8),
+        (1, 1, 10),
+        (2, 3, 0),
+        (17, 19, 45),
+        (65, 109, 217),
+        (9, 13, 1024),
+    ] {
+        let (a, b) = (inputs(m, bits), inputs(n, bits));
+        assert_eq!(a.mul_fft(&b).unwrap(), a.mul_no_hook(&b));
+    }
+}
+
+#[cfg(feature = "poly")]
+#[test]
+fn real_and_complex_fft_polynomials() {
+    use puremp::Poly;
+    let a = Poly::new(signal(15));
+    let b = Poly::new(signal(9));
+    let c = a.mul_fft(&b, P).unwrap();
+    let d = a.mul_no_hook(&b);
+    assert_eq!(c.degree(), d.degree());
+    for (x, y) in c.coeffs().iter().zip(d.coeffs()) {
+        close(x, y);
+    }
+    let a = Poly::new(vec![
+        num(1),
+        num(-1),
+        Float::from_int_exp(&Int::ONE, -4000, P, Nearest),
+    ]);
+    let c = a.mul_fft(&a, P).unwrap();
+    let d = a.mul_no_hook(&a);
+    assert_eq!(c.degree(), Some(4));
+    assert_eq!(c.leading(), d.leading());
+    for (x, y) in c.coeffs().iter().zip(d.coeffs()) {
+        assert!((x - y).abs() < Float::from_int_exp(&Int::ONE, -108, P, Nearest));
+    }
+    assert_eq!(a.mul_fft(&Poly::zero(), P).unwrap(), Poly::zero());
+    assert_eq!(a.mul_fft(&a, 0), Err(Error::Domain));
+}

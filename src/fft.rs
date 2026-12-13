@@ -1,5 +1,7 @@
 //! Arbitrary-precision discrete Fourier transforms and linear convolution.
 //!
+//! With the `poly` feature, `Poly::mul_fft` multiplies float, complex float
+//! or integer polynomials. Integers use exact modular transforms.
 //! [`fft`] uses the negative sign in the exponent. [`ifft`] uses the
 //! positive sign and divides by the length. Both return frequencies or
 //! samples in natural order. The transform uses radix two for power-of-two
@@ -447,3 +449,6 @@ pub fn convolve_real(a: &[Float], b: &[Float], precision: u64) -> Result<Vec<Flo
         .map(|z| z.re)
         .collect())
 }
+
+#[cfg(feature = "poly")]
+mod polynomial;

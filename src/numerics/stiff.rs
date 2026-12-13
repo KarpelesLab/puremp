@@ -1,4 +1,4 @@
-//! L-stable, singly diagonally implicit Runge–Kutta integration.
+//! Implicit SDIRK2 and variable-step BDF2 integration.
 use super::{Estimate, NumericalError as E, distance, dopri::check_range, working_precision};
 use crate::{Float, Int, Matrix, RoundingMode::Nearest, linalg::lu};
 use alloc::{vec, vec::Vec};
@@ -105,6 +105,57 @@ impl<F: FnMut(&Float, &[Float]) -> (Vec<Float>, Matrix<Float>)> Problem<F> {
         Ok(self.stage(end, &base, &diagonal, target)?.map(|s| s.y))
     }
 
+    // Differentiate the quadratic through the two previous states and
+    // the unknown endpoint. For r = h / previous_h, the result is
+    // y_new = y + r²/(1+2r)(y - y_old) + h(1+r)/(1+2r) f(t_new,y_new).
+    fn bdf_step(
+        &mut self,
+        old: (&Float, &[Float]),
+        start: (&Float, &[Float]),
+        end: &Float,
+        target: &Float,
+    ) -> Result<Option<Vec<Float>>, E> {
+        let h = end - start.0;
+        let ratio = &h / (start.0 - old.0);
+        let denom = &self.one + (&ratio + &ratio);
+        let diagonal = h * ((&self.one + &ratio) / &denom);
+        let factor = (&ratio * &ratio) / denom;
+        let base = start
+            .1
+            .iter()
+            .zip(old.1)
+            .map(|(now, prev)| {
+                let value = factor.fma(&(now - prev), now, self.w, Nearest);
+                check_range(&value)?;
+                Ok(value)
+            })
+            .collect::<Result<Vec<_>, E>>()?;
+        Ok(self.stage(end, &base, &diagonal, target)?.map(|s| s.y))
+    }
+
+    // The second-order local error depends on the ratio of adjacent
+    // step lengths. Use the full discrepancy to guide the controller.
+    fn bdf_attempt(
+        &mut self,
+        old: (&Float, &[Float]),
+        start: (&Float, &[Float]),
+        mid: &Float,
+        end: &Float,
+        target: &Float,
+    ) -> Result<Option<(Vec<Float>, Float)>, E> {
+        let Some(coarse) = self.bdf_step(old, start, end, target)? else {
+            return Ok(None);
+        };
+        let Some(first) = self.bdf_step(old, start, mid, target)? else {
+            return Ok(None);
+        };
+        let Some(fine) = self.bdf_step(start, (mid, &first), end, target)? else {
+            return Ok(None);
+        };
+        let error = distance(&coarse, &fine, self.w);
+        Ok(Some((fine, error)))
+    }
+
     fn attempt(
         &mut self,
         start: &Float,
@@ -197,6 +248,74 @@ pub fn ode_sdirk2_system(
     tolerance: &Float,
     max_evaluations: usize,
 ) -> Result<Estimate<Vec<Float>>, E> {
+    integrate::<false>(f, a, b, initial, precision, tolerance, max_evaluations)
+}
+
+/// Adaptive second-order backward differentiation for a stiff scalar
+/// equation. The callback returns the derivative and its derivative with
+/// respect to the state. See [`ode_bdf2_system`] for controls and limits.
+pub fn ode_bdf2(
+    mut f: impl FnMut(&Float, &Float) -> (Float, Float),
+    a: &Float,
+    b: &Float,
+    initial: &Float,
+    precision: u64,
+    tolerance: &Float,
+    max_evaluations: usize,
+) -> Result<Estimate<Float>, E> {
+    let out = ode_bdf2_system(
+        |t, y| {
+            let (dy, j) = f(t, &y[0]);
+            (vec![dy], Matrix::new(1, 1, vec![j]))
+        },
+        a,
+        b,
+        core::slice::from_ref(initial),
+        precision,
+        tolerance,
+        max_evaluations,
+    )?;
+    Ok(Estimate {
+        value: out.value.into_iter().next().unwrap(),
+        error: out.error,
+        evaluations: out.evaluations,
+    })
+}
+
+/// Solves a stiff initial-value problem by variable-step BDF2. Requires
+/// `linalg` and `numerics`. The callback returns `f(t,y)` and its Jacobian
+/// with respect to y. The first step uses [`ode_sdirk2_system`] over at
+/// most half the interval. Subsequent steps use a quadratic interpolant
+/// through the two most recent accepted values and the unknown endpoint.
+///
+/// Each trial compares one step with two half steps, keeping the refined
+/// value. Step growth is limited to a factor of two. Rejected trials
+/// retain the history and count against the same callback budget. Newton
+/// solves, precision checks and evaluation limits follow [`ode_sdirk2_system`].
+/// The error estimate sums the startup estimate, subsequent step discrepancies
+/// and final rounding. It can miss transients or growth of earlier errors.
+/// Restart the method at discontinuities in the right-hand side.
+pub fn ode_bdf2_system(
+    f: impl FnMut(&Float, &[Float]) -> (Vec<Float>, Matrix<Float>),
+    a: &Float,
+    b: &Float,
+    initial: &[Float],
+    precision: u64,
+    tolerance: &Float,
+    max_evaluations: usize,
+) -> Result<Estimate<Vec<Float>>, E> {
+    integrate::<true>(f, a, b, initial, precision, tolerance, max_evaluations)
+}
+
+fn integrate<const BDF: bool>(
+    f: impl FnMut(&Float, &[Float]) -> (Vec<Float>, Matrix<Float>),
+    a: &Float,
+    b: &Float,
+    initial: &[Float],
+    precision: u64,
+    tolerance: &Float,
+    max_evaluations: usize,
+) -> Result<Estimate<Vec<Float>>, E> {
     let w = working_precision(a, b, initial, precision, tolerance, max_evaluations)?;
     if w >= (1 << 30) - 128 {
         return Err(E::InvalidPrecision);
@@ -215,10 +334,11 @@ pub fn ode_sdirk2_system(
     let mut t = a.round(w, Nearest);
     let b = b.round(w, Nearest);
     let span = &b - &t;
-    let mut h = span.clone();
+    let mut previous: Option<(Float, Vec<Float>)> = None;
     let power = |e| Float::from_int_exp(&Int::ONE, e, w, Nearest);
     let one = power(0);
     let half = power(-1);
+    let mut h = if BDF { &span * &half } else { span.clone() };
     let gamma = &one - half.sqrt(w, Nearest);
     let mut problem = Problem {
         f,
@@ -243,9 +363,17 @@ pub fn ode_sdirk2_system(
         h = &end - &t;
         let allowance = (&h / &span) * tolerance * &half;
         let target = &allowance * power(-6);
-        if let Some((fine, error)) = problem.attempt(&t, &mid, &end, &state, &target)?
+        let attempt = if let Some((old_t, old_state)) = &previous {
+            problem.bdf_attempt((old_t, old_state), (&t, &state), &mid, &end, &target)?
+        } else {
+            problem.attempt(&t, &mid, &end, &state, &target)?
+        };
+        if let Some((fine, error)) = attempt
             && error <= allowance
         {
+            if BDF {
+                previous = Some((t, state));
+            }
             state = fine;
             t = end;
             total = total + &error;

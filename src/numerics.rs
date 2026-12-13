@@ -9,7 +9,8 @@
 //! [`integrate`] and [`solve_ivp`] extrapolate in the squared mesh size.
 //! [`ode_dopri5`] and [`ode_dopri5_system`] adapt the step size locally.
 //! [`ode_dopri5_dense`] supports interpolation and locating event crossings.
-//! With `linalg`, `ode_sdirk2` and `ode_sdirk2_system` handle stiff equations.
+//! With `linalg`, `ode_sdirk2` and `ode_bdf2` handle stiff equations.
+//! Their `_system` variants accept vector states and Jacobians.
 //!
 //! The requested precision is the **output** precision in bits. The callback
 //! receives [`Float`] arguments at a higher working precision, so use
@@ -432,7 +433,7 @@ pub use trajectory::{EventDirection, OdeEvent, OdeTrajectory, ode_dopri5_dense};
 #[cfg(feature = "linalg")]
 mod stiff;
 #[cfg(feature = "linalg")]
-pub use stiff::{ode_sdirk2, ode_sdirk2_system};
+pub use stiff::{ode_bdf2, ode_bdf2_system, ode_sdirk2, ode_sdirk2_system};
 
 mod constrained;
 pub use constrained::{ConstrainedResult, Constraint, minimize_constrained};

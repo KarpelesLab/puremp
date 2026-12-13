@@ -165,7 +165,9 @@ fn get_constant<const PAR: bool>(half_pi: bool, w: u64) -> Int {
     }
     let sig: &[u64] = if half_pi { &PI_SIG } else { &LN2_SIG };
     let shift = CONST_BITS - w + u64::from(half_pi);
-    Int::from(Nat::from_limbs(&sig[(shift / 64) as usize..]).shr(shift % 64))
+    let mut value = Nat::from_limbs(&sig[(shift / 64) as usize..]);
+    value.shr_assign_bits(shift % 64);
+    Int::from(value)
 }
 
 #[cfg(test)]
@@ -412,6 +414,13 @@ fn reduce(x: &Float, w: u64, half_pi: bool) -> Result<Option<(Int, Int, Int)>> {
 // For exp the first output is the whole sum. Otherwise the outputs are
 // cos and sin, sharing every multiply and small division.
 fn series(r: &Int, w: u64, exponential: bool) -> (Int, Int, u64) {
+    if w <= 126 {
+        return word_series(r, w, exponential);
+    }
+    series_large(r, w, exponential)
+}
+
+fn series_large(r: &Int, w: u64, exponential: bool) -> (Int, Int, u64) {
     let mag = r.magnitude_ref();
     if w >= 2048 && mag.bit_len() < w {
         return rectangular(r, &mag, w, exponential);
@@ -419,6 +428,8 @@ fn series(r: &Int, w: u64, exponential: bool) -> (Int, Int, u64) {
     let mut even = Nat::one().shl(w);
     let mut odd = Nat::zero();
     let mut term = mag.as_ref().clone();
+    let mut scratch = crate::ArithmeticScratch::new();
+    let mut product = Nat::zero();
     for k in 1u64.. {
         if term.is_zero() {
             let odd = Int::from_sign_magnitude(sign_of(r.is_negative()), odd);
@@ -434,9 +445,81 @@ fn series(r: &Int, w: u64, exponential: bool) -> (Int, Int, u64) {
         } else {
             sum.add_assign_limbs(term.as_limbs());
         }
-        term = term.mul(&mag).shr(w).divmod_small(k + 1).0;
+        scratch.mul_shr_into(&mut product, &term, &mag, w);
+        term.assign_div_word(&product, k + 1);
     }
     unreachable!()
+}
+
+// Same Taylor recurrence, using registers when all partial sums fit in
+// u128. Every term is at most S and each sum is below e·S < 3S.
+fn word_series(r: &Int, w: u64, exp: bool) -> (Int, Int, u64) {
+    let mag = r.to_i128().unwrap().unsigned_abs();
+    let negative = r.is_negative();
+    let mut term = mag;
+    let mut even = 1u128 << w;
+    let mut odd = 0;
+    let mut k = 1;
+    while term != 0 {
+        if exp {
+            if negative && k % 2 == 1 {
+                even -= term;
+            } else {
+                even += term;
+            }
+        } else {
+            let sum = if k % 2 == 0 { &mut even } else { &mut odd };
+            if k & 2 != 0 {
+                *sum -= term;
+            } else {
+                *sum += term;
+            }
+        }
+        k += 1;
+        term = product_shift(term, mag, w) / u128::from(k);
+    }
+    let odd = if negative {
+        -(odd as i128)
+    } else {
+        odd as i128
+    };
+    (Int::from_u128(even), Int::from_i128(odd), 2 * k + 4)
+}
+
+// floor(x*y / 2^w) for x,y ≤ 2^w, w ≤ 126. Accumulate the middle
+// limbs separately so their sum and the carry fit in u128.
+#[inline]
+fn product_shift(x: u128, y: u128, w: u64) -> u128 {
+    if w < 64 {
+        return (x * y) >> w;
+    }
+    let (xl, xh) = (u128::from(x as u64), x >> 64);
+    let (yl, yh) = (u128::from(y as u64), y >> 64);
+    if w < 96 {
+        // The high product after dropping 64 bits fits in u128 here.
+        return (xh * y + xl * yh + ((xl * yl) >> 64)) >> (w - 64);
+    }
+    let middle = xl * yh + xh * yl + ((xl * yl) >> 64);
+    let high = xh * yh + (middle >> 64);
+    (high << (128 - w)) | (u128::from(middle as u64) >> (w - 64))
+}
+
+#[test]
+fn fixed_point_series_matches_multiprecision() {
+    // Exercise limbs, carries, and the extreme allowed magnitudes.
+    for w in 1..=126 {
+        let unit = 1i128 << w;
+        for a in [0, 1, unit / 3, unit / 2 + 1, unit - 1, unit] {
+            for r in [Int::from_i128(a), Int::from_i128(-a)] {
+                for exponential in [false, true] {
+                    assert_eq!(
+                        word_series(&r, w, exponential),
+                        series_large(&r, w, exponential)
+                    );
+                }
+            }
+        }
+    }
 }
 
 // Evaluate on z ≤ 1/2 in blocks of c terms. All denominator factors

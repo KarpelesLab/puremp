@@ -16,32 +16,32 @@ pub(super) fn word(a: u64, e: i128, w: u64) -> (Int, Int) {
     let unit = 1u64 << (63 - a.leading_zeros());
     let n = u128::from(a - unit) << 63;
     let d = u128::from(a) + u128::from(unit);
-    let mut power = ((n / d) << (w - 63)) + (((n % d) << (w - 63)) / d);
+    let power = ((n / d) << (w - 63)) + (((n % d) << (w - 63)) / d);
 
-    // The high 128 bits of a 192-bit product. With x,y < 2^96,
-    // x_hi*y + x_lo*y_hi + high(x_lo*y_lo) cannot overflow.
-    let product = |x: u128, y: u128| {
-        let xl = u128::from(x as u64);
-        let yl = u128::from(y as u64);
-        ((x >> 64) * y + xl * (y >> 64) + ((xl * yl) >> 64)) >> (w - 64)
-    };
-    let z = product(power, power);
-    let mut sum = power;
-    let mut k = 1;
-    loop {
-        power = product(power, z);
-        if power == 0 {
-            break;
-        }
-        sum += power / u128::from(2 * k + 1);
-        k += 1;
-    }
+    let (sum, k) = word_atanh(power, w);
     let mut mid = Int::from_u128(2 * sum);
     let e = Int::from_i128(e);
     if !e.is_zero() {
         mid.addmul(&e, &constant(false, w));
     }
     (mid, e.abs().mul_u64(2).add_u64(6 * k + 10))
+}
+
+// Fixed-point odd powers at scale S=2^w. With y ≤ 1/3, the sum
+// is at most (1/3)/(1−1/9) < 1 and thus fits in w bits.
+fn word_atanh(mut power: u128, w: u64) -> (u128, u64) {
+    let z = super::product_shift(power, power, w);
+    let mut sum = power;
+    let mut k = 1;
+    loop {
+        power = super::product_shift(power, z, w);
+        if power == 0 {
+            break;
+        }
+        sum += power / u128::from(2 * k + 1);
+        k += 1;
+    }
+    (sum, k)
 }
 
 // For each leading byte find the greatest j ≤ 256 + byte whose prime
@@ -146,7 +146,7 @@ pub(super) fn reduced(m: &Nat, e: i128, w: u64) -> (Int, Int) {
     {
         return value;
     }
-    let index = m.shr(w - 8).to_u64().unwrap() as u8;
+    let index = crate::binary::shifted_word(m.as_limbs(), w - 8) as u8;
     let j = u64::from(ANCHORS[usize::from(index)]);
     let a = Nat::from_u64(j).shl(w - 8);
     let y = m.checked_sub(&a).unwrap().shl(w).quotient_large(&m.add(&a));
@@ -168,7 +168,9 @@ pub(super) fn reduced(m: &Nat, e: i128, w: u64) -> (Int, Int) {
             break;
         }
         if odd.is_multiple_of(*prime) {
-            let log = Int::from(Nat::from_limbs(&sig[(shift / 64) as usize..]).shr(shift % 64));
+            let mut log = Nat::from_limbs(&sig[(shift / 64) as usize..]);
+            log.shr_assign_bits(shift % 64);
+            let log = Int::from(log);
             while odd.is_multiple_of(*prime) {
                 mid = mid.add(&log);
                 error += 2;
@@ -192,7 +194,34 @@ fn atanh(y: &Nat, w: u64) -> (Nat, u64) {
     if y.is_zero() {
         return (Nat::zero(), 0);
     }
-    let z = y.square().shr(w);
+    // For short series the direct recurrence avoids building the
+    // power table. With y ≤ 1/3 the direct logarithm error analysis
+    // in the parent module gives <3 units per term plus the tail.
+    if w <= 126 {
+        let (sum, k) = word_atanh(y.to_u128().unwrap(), w);
+        return (Nat::from_u128(sum), 3 * k + 3);
+    }
+    let mut z = y.square();
+    z.shr_assign_bits(w);
+    if w <= 192 {
+        let mut scratch = ArithmeticScratch::new();
+        let mut sum = y.clone();
+        let mut power = y.clone();
+        let mut next = Nat::zero();
+        let mut term = Nat::zero();
+        let mut k = 1;
+        loop {
+            scratch.mul_shr_into(&mut next, &power, &z, w);
+            if next.is_zero() {
+                break;
+            }
+            term.assign_div_word(&next, 2 * k + 1);
+            sum.add_assign_limbs(term.as_limbs());
+            core::mem::swap(&mut next, &mut power);
+            k += 1;
+        }
+        return (sum, 3 * k + 3);
+    }
     let terms = w / (w - z.bit_len()) + 1;
     let c = terms.isqrt() as usize;
     let mut scratch = ArithmeticScratch::new();
@@ -235,15 +264,15 @@ mod tests {
         for i in 256..512u64 {
             let m = Nat::from_u64((i << 55) | ((1 << 55) - 1));
             let e = i128::from(i % 13) - 6;
-            let (exact, error) = super::super::log_agm(m.shl(192 - 63), e, 192).unwrap();
-            for w in [64, 77, 96, 127] {
+            let (exact, error) = super::super::log_agm(m.shl(256 - 63), e, 256).unwrap();
+            for w in [64, 77, 96, 97, 126, 127, 159, 192, 193] {
                 let (mid, radius) = if w <= 96 {
                     word(m.to_u64().unwrap(), e, w)
                 } else {
                     reduced(&m.shl(w - 63), e, w)
                 };
-                let deviation = exact.sub(&mid.mul_2k(192 - w)).abs().add(&error);
-                assert!(deviation <= radius.mul_2k(192 - w), "bin={i}, w={w}");
+                let deviation = exact.sub(&mid.mul_2k(256 - w)).abs().add(&error);
+                assert!(deviation <= radius.mul_2k(256 - w), "bin={i}, w={w}");
             }
         }
     }

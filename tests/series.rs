@@ -108,4 +108,7 @@ fn floating_point_at_nonzero_center() {
     assert_eq!(Taylor::variable(Float::nan(p), 2).exp(), Err(Error::Domain));
     assert_eq!(Taylor::variable(a.neg(), 2).ln(), Err(Error::Domain));
     assert_eq!(Taylor::variable(a.neg(), 2).sqrt(), Err(Error::Domain));
+    let huge = Taylor::variable(Float::from_int_exp(&Int::ONE, 5000, p, Nearest), 2);
+    assert_eq!(huge.exp(), Err(Error::Overflow));
+    assert_eq!(huge.sin_cos(), Err(Error::ResourceLimit));
 }

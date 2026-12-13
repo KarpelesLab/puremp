@@ -18,8 +18,21 @@
 //! arithmetic with explicit errors, see [`Float::checked_from_int_exp`],
 //! [`Float::checked_mul`], [`Float::checked_div`] and [`Float::checked_sqrt`].
 //!
+//! Exponential, logarithm, sine, cosine and tangent use certified
+//! enclosures for finite in-domain inputs. For explicit control of the
+//! working precision, see e.g. [`Float::checked_sin_with_limit`].
+//!
+//! ```
+//! use puremp::{Error, Float, Int, RoundingMode::Nearest};
+//! let x = Float::from_int_exp(&Int::ONE, 1000, 1, Nearest);
+//! assert_eq!(x.checked_sin_with_limit(53, Nearest, 128), Err(Error::ResourceLimit));
+//! assert_eq!(x.checked_sin(53, Nearest).unwrap(), x.sin(53, Nearest));
+//! ```
+//!
 //! This layer is optional and separable — it is not part of the integer/rational
 //! core contract, and lives behind the `float` feature.
+
+mod certified;
 
 use core::cmp::Ordering;
 use core::fmt;
@@ -1316,30 +1329,15 @@ impl fmt::Debug for Float {
 // ===========================================================================
 // Transcendental functions (M8).
 //
-// Each public function evaluates at an internal working precision and rounds to
-// the caller's target precision under Ziv's strategy: if the working result is
-// too close to a rounding boundary to round unambiguously, the working
-// precision is increased and the value recomputed. All internal arithmetic uses
-// round-to-nearest; only the final rounding honours the caller's mode.
+// The certified kernels live in float/certified.rs. Other functions
+// use the original guard-bit strategy with round-to-nearest intermediates.
 // ===========================================================================
 
 const NEAR: RoundingMode = RoundingMode::Nearest;
 
-/// Working precision (bits) at or above which `Float::ln` switches from
-/// argument reduction plus the term-by-term `atanh` series (which costs
-/// `O(n²)`) to the AGM formula `ln(s) = π/(2·M(1, 4/s))` (`O(M(n)·log n)`).
-///
-/// The crossover was measured (see the `agm_crossover` ignored bench): AGM is
-/// already ~4× faster at 4096 bits and the lead widens with precision (≈25× at
-/// 16 kbit, ≈73× at 128 kbit), so the threshold sits just below the smallest
-/// measured win. Inputs within `2^-32` of 1 stay on the series regardless (see
-/// [`ln_near_one`]).
-///
-/// (A Brent–Salamin AGM π was also implemented and benchmarked, but the
-/// existing Machin binary-split series is already `O(M(n)·log n)` and matched or
-/// beat the AGM at every precision — slightly *faster* above ~256 kbit — so no
-/// AGM π path is wired in.)
-const LN_AGM_THRESHOLD: u64 = 1 << 12;
+// Allow deeper reduction in ordinary calls than the default checked
+// budget. Refuse pathological exponents without allocating by their size.
+const CERTIFICATION_GUARD: u64 = 65536;
 
 /// A finite integer Float at working precision `w`.
 fn iflt(k: i64, w: u64) -> Float {
@@ -1461,25 +1459,34 @@ impl Float {
     // --- functions ---
 
     /// Returns `e^self`, correctly rounded. `exp(±∞)`/`exp(0)` handled per IEEE.
+    ///
+    /// # Panics
+    /// Panics if the exponent overflows or rounding cannot be certified
+    /// within `precision + 65536` working bits (at most `2^30 − 1`).
+    /// See [`Float::checked_exp_with_limit`] for fallible evaluation.
     pub fn exp(&self, precision: u64, mode: RoundingMode) -> Float {
         match &self.repr {
             Repr::NaN => Float::nan(precision),
             Repr::Inf(true) => Float::zero(precision),
             Repr::Inf(false) => Float::infinity(precision),
             Repr::Zero(_) => Float::from_int(&Int::ONE, precision, mode),
-            Repr::Normal { .. } => match crate::float_mp::exp_mp(self, precision, mode) {
-                // Multi-prime fast path (returns a correctly-rounded result or None).
-                Some(v) => v,
-                None => {
-                    let x = self.clone();
-                    Float::ziv(precision, mode, move |w| exp_at(&x.round(w, NEAR), w))
-                }
-            },
+            Repr::Normal { .. } => self
+                .checked_exp_with_limit(
+                    precision,
+                    mode,
+                    precision.saturating_add(CERTIFICATION_GUARD),
+                )
+                .expect("exp evaluation failed"),
         }
     }
 
     /// Returns the natural logarithm `ln(self)`, correctly rounded. `ln(x<0)` is
     /// NaN, `ln(0)` is `−∞`, `ln(+∞)` is `+∞`.
+    ///
+    /// # Panics
+    /// Panics if the exponent overflows or rounding cannot be certified
+    /// within `precision + 65536` working bits (at most `2^30 − 1`).
+    /// See [`Float::checked_ln_with_limit`] for fallible evaluation.
     pub fn ln(&self, precision: u64, mode: RoundingMode) -> Float {
         match &self.repr {
             Repr::NaN => Float::nan(precision),
@@ -1487,31 +1494,22 @@ impl Float {
             Repr::Inf(true) => Float::nan(precision),
             Repr::Zero(_) => Float::neg_infinity(precision),
             Repr::Normal { neg: true, .. } => Float::nan(precision),
-            Repr::Normal { .. } => {
-                // Do not round the input to the working precision before
-                // subtracting one. That can erase the entire logarithm.
-                let p = precision.max(1);
-                if self.precision > p && (-1..=0).contains(&floor_log2(self)) {
-                    let (d, exact) = self.sub_ternary(&iflt(1, 1), p + 1, NEAR);
-                    if exact == Ordering::Equal
-                        && !d.is_zero()
-                        && i128::from(floor_log2(&d)) < -i128::from(p) - 4
-                    {
-                        // For tiny d, 0 < d - ln(1+d) < d². Here d is
-                        // exactly on the (p+1)-bit grid and d² is less than
-                        // 1/8 of its spacing. Subtract 1/4 of a grid step
-                        // to resolve ties and directed rounding, even when
-                        // the correction lies beyond the Ziv guard limit.
-                        let step = iflt(1, 1).scale_pow2(d.exponent().unwrap() - 2);
-                        return d.sub(&step, p, mode);
-                    }
-                }
-                Float::ziv(p, mode, |w| ln_at(self, w))
-            }
+            Repr::Normal { .. } => self
+                .checked_ln_with_limit(
+                    precision,
+                    mode,
+                    precision.saturating_add(CERTIFICATION_GUARD),
+                )
+                .expect("ln evaluation failed"),
         }
     }
 
     /// Returns `sin(self)`, correctly rounded (finite arguments).
+    ///
+    /// # Panics
+    /// Panics if the exponent overflows or rounding cannot be certified
+    /// within `precision + 65536` working bits (at most `2^30 − 1`).
+    /// See [`Float::checked_sin_with_limit`] for fallible evaluation.
     pub fn sin(&self, precision: u64, mode: RoundingMode) -> Float {
         if !self.is_finite() {
             return Float::nan(precision);
@@ -1519,11 +1517,20 @@ impl Float {
         if self.is_zero() {
             return Float::zero_signed(self.is_sign_negative(), precision);
         }
-        let x = self.clone();
-        Float::ziv(precision, mode, move |w| sin_cos_at(&x.round(w, NEAR), w).0)
+        self.checked_sin_with_limit(
+            precision,
+            mode,
+            precision.saturating_add(CERTIFICATION_GUARD),
+        )
+        .expect("sin evaluation failed")
     }
 
     /// Returns `cos(self)`, correctly rounded (finite arguments).
+    ///
+    /// # Panics
+    /// Panics if the exponent overflows or rounding cannot be certified
+    /// within `precision + 65536` working bits (at most `2^30 − 1`).
+    /// See [`Float::checked_cos_with_limit`] for fallible evaluation.
     pub fn cos(&self, precision: u64, mode: RoundingMode) -> Float {
         if !self.is_finite() {
             return Float::nan(precision);
@@ -1531,11 +1538,20 @@ impl Float {
         if self.is_zero() {
             return Float::from_int(&Int::ONE, precision, mode);
         }
-        let x = self.clone();
-        Float::ziv(precision, mode, move |w| sin_cos_at(&x.round(w, NEAR), w).1)
+        self.checked_cos_with_limit(
+            precision,
+            mode,
+            precision.saturating_add(CERTIFICATION_GUARD),
+        )
+        .expect("cos evaluation failed")
     }
 
     /// Returns `tan(self)`, correctly rounded (finite arguments).
+    ///
+    /// # Panics
+    /// Panics if the exponent overflows or rounding cannot be certified
+    /// within `precision + 65536` working bits (at most `2^30 − 1`).
+    /// See [`Float::checked_tan_with_limit`] for fallible evaluation.
     pub fn tan(&self, precision: u64, mode: RoundingMode) -> Float {
         if !self.is_finite() {
             return Float::nan(precision);
@@ -1543,11 +1559,12 @@ impl Float {
         if self.is_zero() {
             return Float::zero_signed(self.is_sign_negative(), precision);
         }
-        let x = self.clone();
-        Float::ziv(precision, mode, move |w| {
-            let (s, c) = sin_cos_at(&x.round(w, NEAR), w);
-            s.div(&c, w, NEAR)
-        })
+        self.checked_tan_with_limit(
+            precision,
+            mode,
+            precision.saturating_add(CERTIFICATION_GUARD),
+        )
+        .expect("tan evaluation failed")
     }
 
     /// Returns `atan(self)`, correctly rounded (finite arguments).
@@ -2203,7 +2220,7 @@ fn odd_series_scale(x: &Float, w: u64) -> Option<u64> {
 
 /// Working precisions at or above this evaluate the odd `atanh`/`atan` series by
 /// rectangular splitting ([`odd_series_rect`]); below it the term-by-term
-/// [`atanh_series_simple`]/[`atan_series_simple`] win. From `bench_transc_rect`:
+/// `atanh_series_simple`/[`atan_series_simple`] win. From `bench_transc_rect`:
 /// ~0.9× at 1024, ~1.2–1.3× at 1536, rising to ~5–6× at 64k.
 const ODD_SERIES_RECT_THRESHOLD: u64 = 1536;
 
@@ -2211,6 +2228,7 @@ const ODD_SERIES_RECT_THRESHOLD: u64 = 1536;
 /// `0 ≤ x < 1`; the `ln` reduction supplies `x ≤ 1/3`). Dispatches to the
 /// `O(√T)` rectangular series at high precision and the `O(T)` term-by-term
 /// series below the crossover; both round through the same Ziv wrapper.
+#[cfg(test)]
 fn atanh_series(x: &Float, w: u64) -> Float {
     if w >= ODD_SERIES_RECT_THRESHOLD {
         odd_series_rect(x, w, false)
@@ -2221,6 +2239,7 @@ fn atanh_series(x: &Float, w: u64) -> Float {
 
 /// Term-by-term `atanh` series in scaled integer arithmetic: per term one small
 /// multiply plus one single-limb division instead of full Float operations.
+#[cfg(test)]
 fn atanh_series_simple(x: &Float, w: u64) -> Float {
     debug_assert!(!x.is_sign_negative(), "atanh series needs x >= 0");
     let Some(n) = odd_series_scale(x, w) else {
@@ -2245,7 +2264,7 @@ fn atanh_series_simple(x: &Float, w: u64) -> Float {
 
 /// `atan(x) = x − x³/3 + x⁵/5 − …` at working precision `w` (needs
 /// `0 ≤ x ≤ 1/4`, supplied by the halving reduction). Dispatches like
-/// [`atanh_series`] between the rectangular and term-by-term series.
+/// `atanh_series` between the rectangular and term-by-term series.
 fn atan_series(x: &Float, w: u64) -> Float {
     if w >= ODD_SERIES_RECT_THRESHOLD {
         odd_series_rect(x, w, true)
@@ -2255,7 +2274,7 @@ fn atan_series(x: &Float, w: u64) -> Float {
 }
 
 /// Term-by-term `atan` series in scaled integer arithmetic like
-/// [`atanh_series_simple`].
+/// `atanh_series_simple`.
 fn atan_series_simple(x: &Float, w: u64) -> Float {
     debug_assert!(!x.is_sign_negative(), "atan series needs x >= 0");
     let Some(n) = odd_series_scale(x, w) else {
@@ -2349,31 +2368,6 @@ fn from_const(sig: &[u64], w: u64) -> Float {
     let mag = Nat::from_limbs(&sig[drop..]);
     let exp = drop as i64 * 64 - crate::float_consts::CONST_BITS as i64; // value ≈ mag·2^exp
     Float::round_raw(false, mag, exp, w, NEAR).0
-}
-
-/// `ln 2` at `w` bits from the embedded constant, or `None` beyond its length.
-/// Exposed for the multi-prime `exp` fast path.
-pub(crate) fn ln2_embedded(w: u64) -> Option<Float> {
-    (w + 16 <= crate::float_consts::CONST_BITS)
-        .then(|| from_const(&crate::float_consts::LN2_SIG, w))
-}
-
-/// Rounds `num·2^exp2 / den` (`num ≥ 0`, `den > 0`) to `w` bits, by a single
-/// truncating division plus `round_raw` — no rational gcd normalization. Exposed
-/// for the multi-prime `exp` fast path's inner rounding.
-pub(crate) fn round_ratio(num: &Int, den: &Int, exp2: i64, w: u64, mode: RoundingMode) -> Float {
-    let g = w as i64 + 32; // guard bits below the rounding position
-    let q = num.mul_2k(g as u64).div_floor(den).magnitude();
-    Float::round_raw(false, q, exp2 - g, w, mode).0
-}
-
-/// Rounds `sig / 2^total_bits` to `w` bits via `round_raw` (fast — no rational
-/// normalization). Exposed for the multi-prime `exp` fast path's embedded logs.
-pub(crate) fn round_const_bits(sig: &[u64], total_bits: u64, w: u64) -> Float {
-    let keep = (((w + 48) / 64 + 2) as usize).min(sig.len());
-    let drop = sig.len() - keep;
-    let mag = Nat::from_limbs(&sig[drop..]);
-    Float::round_raw(false, mag, drop as i64 * 64 - total_bits as i64, w, NEAR).0
 }
 
 /// Euler–Mascheroni constant γ via the Brent–McMillan formula
@@ -2626,6 +2620,7 @@ fn pi_at(w: u64) -> Float {
 }
 
 /// `⌊log₂|x|⌋` for a finite non-zero [`Float`]; `i64::MIN` for zero/NaN/∞.
+#[cfg(test)]
 fn floor_log2(x: &Float) -> i64 {
     match &x.repr {
         Repr::Normal { sig, exp, .. } => exp + sig.bit_len() as i64 - 1,
@@ -2634,6 +2629,7 @@ fn floor_log2(x: &Float) -> i64 {
 }
 
 /// `⌊log₂ w⌋` for `w ≥ 1` (guard-bit budget grows with the iteration count).
+#[cfg(test)]
 fn ilog2(w: u64) -> u64 {
     63 - w.max(1).leading_zeros() as u64
 }
@@ -2643,6 +2639,7 @@ fn ilog2(w: u64) -> u64 {
 /// Iterates `(a, b) ← ((a+b)/2, √(ab))`; the two sequences converge
 /// quadratically to a common limit, so `~log₂ w` steps (one multiply + one
 /// square root each) suffice. Stops once the pair agrees to `w` bits.
+#[cfg(test)]
 fn agm(a: &Float, b: &Float, w: u64) -> Float {
     let mut a = a.round(w, NEAR);
     let mut b = b.round(w, NEAR);
@@ -2666,19 +2663,6 @@ fn agm(a: &Float, b: &Float, w: u64) -> Float {
     a.add(&b, w, NEAR).scale_pow2(-1)
 }
 
-/// `true` when `x` is within `2^-32` of 1, where `ln(x)` is so small that the
-/// AGM formula's fixed *absolute* accuracy cannot deliver `w`-bit *relative*
-/// precision (the `ln(s) − m·ln2` subtraction cancels). The `atanh` series is
-/// both correct and fast there (its argument is tiny, so it needs few terms),
-/// so `ln_at` routes those inputs to the series regardless of precision.
-fn ln_near_one(x: &Float) -> bool {
-    if !(-1..=0).contains(&floor_log2(x)) {
-        return false;
-    }
-    let d = x.sub(&iflt(1, 64), 64, NEAR);
-    d.is_zero() || floor_log2(&d) < -32
-}
-
 /// `ln(x)` for finite `x > 0` (and not within `2^-32` of 1) at precision `w`,
 /// via the AGM.
 ///
@@ -2688,8 +2672,9 @@ fn ln_near_one(x: &Float) -> bool {
 ///
 /// The subtraction cancels `~log₂ n` leading bits (both terms are `~n/2` in
 /// magnitude); the wide guard `n − w` absorbs that plus the per-iteration
-/// rounding, and `ln_near_one` fences off the inputs where the result itself is
+/// rounding, and the reference test excludes inputs where the result is
 /// too small for any fixed guard.
+#[cfg(test)]
 fn ln_agm_at(x: &Float, w: u64) -> Float {
     let n = w + 64 + 4 * ilog2(w);
     // Scale x up so s ≈ 2^{n/2 + margin}: 4/s is then below 2^{-n/2}, which
@@ -2873,18 +2858,8 @@ fn scaled_int(x: &Float, n: i64) -> Int {
     }
 }
 
-/// `ln(x)` for finite `x > 0` at precision `w`.
-fn ln_at(x: &Float, w: u64) -> Float {
-    if x.is_zero() {
-        return Float::neg_infinity(w);
-    }
-    if w >= LN_AGM_THRESHOLD && !ln_near_one(x) {
-        return ln_agm_at(x, w);
-    }
-    ln_series_at(x, w)
-}
-
 /// `ln(m) = 2·atanh((m−1)/(m+1))` for `1/2 ≤ m ≤ 2`.
+#[cfg(test)]
 fn ln_reduced_at(m: &Float, w: u64) -> Float {
     let one = iflt(1, w);
     let y = m.sub(&one, w, NEAR).div(&m.add(&one, w, NEAR), w, NEAR);
@@ -2897,6 +2872,7 @@ fn ln_reduced_at(m: &Float, w: u64) -> Float {
 
 /// Evaluate directly on both sides of one. For x just below one the usual
 /// reduction would lose significant bits subtracting ln(2) from ln(2x).
+#[cfg(test)]
 fn ln_series_at(x: &Float, w: u64) -> Float {
     let e = floor_log2(x);
     if (-1..=0).contains(&e) {
@@ -2907,50 +2883,11 @@ fn ln_series_at(x: &Float, w: u64) -> Float {
     iflt(e, w).mul(&ln2_at(w), w, NEAR).add(&ln_m, w, NEAR)
 }
 
-/// `(sin x, cos x)` at precision `w`, via reduction to `[-π/4, π/4]`.
-fn sin_cos_at(x: &Float, w: u64) -> (Float, Float) {
-    let pi = pi_at(w);
-    let half_pi = pi.scale_pow2(-1);
-    // q = round(x / (π/2)); r = x − q·(π/2) ∈ [−π/4, π/4].
-    let q = x.div(&half_pi, w, NEAR).round_half_up_to_int();
-    let r = x.sub(
-        &Float::from_int(&q, w, NEAR).mul(&half_pi, w, NEAR),
-        w,
-        NEAR,
-    );
-    let (sr, cr) = sin_cos_series(&r, w);
-    // Reconstruct from the quadrant q mod 4.
-    let quad = q.rem_euclid(&Int::from_i64(4)).to_i64().unwrap_or(0);
-    match quad {
-        0 => (sr, cr),
-        1 => (cr, sr.neg()),
-        2 => (sr.neg(), cr.neg()),
-        _ => (cr.neg(), sr),
-    }
-}
-
-/// Working precisions at or above this use the rectangular (baby-step/giant-step)
-/// series [`sin_cos_series_rect`]; below it the term-by-term [`sin_cos_series_simple`]
-/// wins (its per-term bookkeeping is cheaper than the rectangular block setup).
-/// Chosen from the crossover measured by the `bench_sin_cos_rect` harness
-/// (≈1.0× at 1024 bits, growing to ~9× at 64k).
-const SIN_COS_RECT_THRESHOLD: u64 = 1024;
-
-/// `(sin r, cos r)` for `|r| ≤ π/4` at precision `w`. Dispatches to the O(√T)
-/// rectangular series at high precision and the O(T) term-by-term series below
-/// the crossover; both are correctly-rounded through the same Ziv wrapper.
-fn sin_cos_series(r: &Float, w: u64) -> (Float, Float) {
-    if w >= SIN_COS_RECT_THRESHOLD {
-        sin_cos_series_rect(r, w)
-    } else {
-        sin_cos_series_simple(r, w)
-    }
-}
-
 /// `(sin r, cos r)` by Taylor series for small `|r| ≤ π/4`, at precision `w`,
-/// in scaled integer arithmetic (see [`atanh_series`]). Handles the sign of
+/// in scaled integer arithmetic (see `atanh_series`). Handles the sign of
 /// `r` explicitly: both sums run on `z = r² ≥ 0`, whose alternating partial
 /// sums stay non-negative.
+#[cfg(test)]
 fn sin_cos_series_simple(r: &Float, w: u64) -> (Float, Float) {
     if r.is_zero() {
         // Exact: sin(±0) = ±0, cos(0) = 1.
@@ -3030,6 +2967,7 @@ fn sin_cos_series_simple(r: &Float, w: u64) -> (Float, Float) {
 /// remaining work is small `Nat` products/divides by the block coefficients.
 /// Same working scale `2^-n` (`n = w + 32`) and Ziv wrapper as
 /// [`sin_cos_series_simple`], so the correctly-rounded result is identical.
+#[cfg(test)]
 fn sin_cos_series_rect(r: &Float, w: u64) -> (Float, Float) {
     if r.is_zero() {
         return (r.round(w, NEAR), iflt(1, w));
@@ -3071,6 +3009,7 @@ fn sin_cos_series_rect(r: &Float, w: u64) -> (Float, Float) {
 /// half-bit units) — only used to size the block width; the block loop itself
 /// terminates exactly when its leading term underflows, so an inexact estimate
 /// costs at most a few baby-step multiplies. No-`std`-safe (no `f64` intrinsics).
+#[cfg(test)]
 fn sin_cos_term_count(z: &Nat, n: u64) -> u64 {
     // 2·log₂(z/2^n) ≈ 2·bit_len(z) − 1 − 2n  (negative, since z < 2^n).
     let log2z_x2 = 2 * z.bit_len() as i64 - 1 - 2 * n as i64;
@@ -4238,11 +4177,10 @@ mod agm_tests {
     }
 
     #[test]
-    fn ln_near_one_falls_back_to_series() {
-        // Where the AGM formula loses relative accuracy (x ≈ 1, tiny result),
-        // the wired `Float::ln` must fall back to the series and stay
-        // bit-identical to it — above the AGM threshold and in every mode.
-        let prec = LN_AGM_THRESHOLD + 500; // exercises the wired dispatch
+    fn ln_near_one_matches_series() {
+        // Absolute errors in the AGM formula are magnified near one.
+        // Compare the certified implementation with a direct series.
+        let prec = 4596;
         let ref_prec = prec;
         // x = 1 exactly (ln = 0), and x = 1 ± 2^-k for k straddling the fence.
         let mut xs = alloc::vec::Vec::new();

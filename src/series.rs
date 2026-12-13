@@ -17,7 +17,11 @@
 //! constant is representable. With the `float` feature, `Taylor<Float>`
 //! supports expansion around arbitrary points in the real analytic domain.
 //! Floating-point evaluation uses nearest-even arithmetic at the component
-//! precision. For high derivatives, allow extra precision for cancellation.
+//! precision. Elementary functions propagate [`Error::Overflow`] or
+//! [`Error::ResourceLimit`] if the constant term cannot be represented or
+//! certified within the checked scalar function's budget. Intermediate
+//! exponents in the recurrences must fit in `i64`. For high derivatives,
+//! allow extra precision for cancellation.
 
 use alloc::{vec, vec::Vec};
 
@@ -352,20 +356,10 @@ impl TaylorCoefficient for Rational {
 #[cfg(feature = "float")]
 impl TaylorCoefficient for crate::Float {
     fn exp_constant(&self) -> Result<Self> {
-        if !self.is_finite() {
-            return Err(Error::Domain);
-        }
-        let value = self.exp(self.precision(), crate::RoundingMode::Nearest);
-        if !value.is_finite() {
-            return Err(Error::Overflow);
-        }
-        Ok(value)
+        self.checked_exp(self.precision(), crate::RoundingMode::Nearest)
     }
     fn ln_constant(&self) -> Result<Self> {
-        if !self.is_finite() || self.is_sign_negative() || self.is_zero() {
-            return Err(Error::Domain);
-        }
-        Ok(self.ln(self.precision(), crate::RoundingMode::Nearest))
+        self.checked_ln(self.precision(), crate::RoundingMode::Nearest)
     }
     fn sqrt_constant(&self) -> Result<Self> {
         if self.is_zero() {
@@ -375,12 +369,9 @@ impl TaylorCoefficient for crate::Float {
     }
     fn sin_cos_constant(&self) -> Result<(Self, Self)> {
         use crate::RoundingMode::Nearest;
-        if !self.is_finite() {
-            return Err(Error::Domain);
-        }
         Ok((
-            self.sin(self.precision(), Nearest),
-            self.cos(self.precision(), Nearest),
+            self.checked_sin(self.precision(), Nearest)?,
+            self.checked_cos(self.precision(), Nearest)?,
         ))
     }
 }

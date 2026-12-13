@@ -29,3 +29,29 @@ jobs:
       - name: Check a larger corpus seeded by the run ID
         if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         run: python3 tools/differential.py --seed "$GITHUB_RUN_ID" --cases 5000
+
+  mpfr:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: mpfr
+      - name: Build the independent reference executable
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libmpfr-dev libgmp-dev
+          cc -std=c11 -Wall -Wextra -Werror tools/mpfr_reference.c \
+            -lmpfr -lgmp -o "$RUNNER_TEMP/mpfr_reference"
+      - name: Compare exact values in all five rounding modes
+        env:
+          PUREMP_MPFR_REFERENCE: ${{ runner.temp }}/mpfr_reference
+          MPFR_CASES: '1024'
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == schedule || "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            export MPFR_SEED="$GITHUB_RUN_ID" MPFR_CASES=10000
+          fi
+          cargo test --release --no-default-features --features float \
+            --test mpfr -- --ignored --nocapture

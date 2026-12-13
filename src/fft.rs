@@ -153,7 +153,10 @@ fn bluestein(data: &mut [C], w: u64) -> Result<()> {
     let angle = Float::pi(w, Nearest).div(&Float::from_int(&Int::from(n), w, Nearest), w, Nearest);
     // chirp[k] = exp(-πi k²/n). Consecutive ratios differ by a fixed
     // rotation, so only one evaluation each of sin and cos is needed.
-    let mut ratio = C::new(angle.cos(w, Nearest), angle.sin(w, Nearest).neg());
+    let mut ratio = C::new(
+        angle.checked_cos(w, Nearest)?,
+        angle.checked_sin(w, Nearest)?.neg(),
+    );
     let rotation = ratio.mul(&ratio);
     let mut phase = one(w);
     let mut a = vec![zero(w); m];
@@ -210,7 +213,9 @@ fn transform(input: &[C], precision: u64, inverse: bool) -> Result<Vec<C>> {
 /// Computes `X[k] = Σ x[j] exp(-2πi jk/n)` at any input length.
 /// An empty slice transforms to an empty vector. Returns [`Error::Domain`]
 /// for nonfinite input or zero precision, and [`Error::Overflow`] for
-/// unrepresentable workspace dimensions or precision.
+/// unrepresentable workspace dimensions or precision. Bluestein transforms
+/// may return [`Error::ResourceLimit`] if the starting phase cannot be
+/// certified within the checked trigonometric functions' budget.
 pub fn fft(input: &[Complex<Float>], precision: u64) -> Result<Vec<Complex<Float>>> {
     transform(input, precision, false)
 }

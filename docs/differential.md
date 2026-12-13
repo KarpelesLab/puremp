@@ -59,3 +59,29 @@ test data and expects valid fields. The ordering of the named fields in
 `tools/differential.py` defines the result columns. Add the failing example
 to a focused Rust test when correcting a bug, so the regression is checked
 by `cargo test` as well.
+
+## Binary reference results from MPFR
+
+The separate MPFR job compares both the checked and ordinary Rust methods for
+`exp`, `ln`, `sqrt`, `sin`, `cos` and `tan` against MPFR. The reference program
+exports the exact input and result as signed binary significands, exponents
+and precisions. This catches a one-bit error, a lost zero sign or a changed
+output precision without using decimal approximations.
+
+Install a C compiler and the GMP and MPFR development headers (on Debian,
+`libgmp-dev` and `libmpfr-dev`). Only the test executable links these libraries.
+Run from the repository root with a temporary output directory.
+
+```sh
+dir=$(mktemp -d)
+cc -std=c11 -Wall -Wextra -Werror tools/mpfr_reference.c -lmpfr -lgmp -o "$dir/mpfr_reference"
+PUREMP_MPFR_REFERENCE="$dir/mpfr_reference" MPFR_SEED=1729 MPFR_CASES=1024 \
+  cargo test --release --no-default-features --features float --test mpfr -- --ignored --nocapture
+```
+
+Every run covers signed zeros, points near 1 and π/2, tiny inputs and arguments
+as large as 2^1024. The seeded cases include output precisions from 1 to 1024
+bits and six larger samples through 32768 bits. `MPFR_CASES` controls the number
+of additional random inputs. All five rounding modes are exercised for each
+applicable function. Replay a scheduled run with its GitHub run ID as the
+seed and 10000 cases. Ordinary Cargo tests skip this external comparison.

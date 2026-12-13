@@ -5,6 +5,21 @@
 //! provably contains the true result of the operation applied to any members of
 //! the operands — the fundamental theorem of interval arithmetic. This gives
 //! rigorous error bounds on floating-point computations.
+//!
+//! Elementary functions use directed endpoint rounding and include
+//! any interior extrema. Checked methods report an error when a pole
+//! occurs anywhere in the interval or certification exceeds its budget.
+//!
+//! ```
+//! use puremp::{Error, Float, Interval, RoundingMode::Nearest};
+//! let a = Float::from_f64(1.0, 80, Nearest);
+//! let b = Float::from_f64(2.0, 80, Nearest);
+//! let x = Interval::new(a.clone(), b, 80);
+//! assert_eq!(x.sin().upper(), &a); // π/2 is in the interval
+//! assert!(matches!(x.checked_tan(), Err(Error::Domain)));
+//! ```
+
+mod certified;
 
 use core::fmt;
 

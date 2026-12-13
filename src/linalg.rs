@@ -1,5 +1,6 @@
 //! Dense real matrix factorizations at arbitrary binary precision.
 //!
+//! * [`lu`] and [`cholesky`] factor square matrices for repeated solves.
 //! * [`qr`] computes a thin Householder QR factorization.
 //! * [`svd`] computes a thin singular value decomposition by one-sided Jacobi
 //!   rotations.
@@ -686,3 +687,6 @@ fn condition(
     }
     f.singular_values[0].checked_div(&f.singular_values[rank - 1], precision, Nearest)
 }
+
+mod direct;
+pub use direct::{Cholesky, Lu, cholesky, lu};

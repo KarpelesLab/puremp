@@ -320,3 +320,63 @@ fn constant_fit_preserves_small_observation_across_cancellation() {
     let x = puremp::linalg::least_squares(&a, &b, P, 0).unwrap();
     assert_eq!(x, [num(1) / num(3)]);
 }
+
+#[test]
+fn lu_swaps_previous_multipliers_and_reuses_factors() {
+    use puremp::linalg::lu;
+    let a = matrix(3, 3, &[0, 2, 1, 3, 1, 2, 1, 5, 4]);
+    let mut f = lu(&a, P).unwrap();
+    assert_eq!(f.permutation, [1, 2, 0]);
+    close(&f.l.mul(&f.u), &matrix(3, 3, &[3, 1, 2, 1, 5, 4, 0, 2, 1]));
+    for (b, want) in [([7, 11, 23], [1, 2, 3]), ([1, 2, 4], [0, 0, 1])] {
+        let x = f.solve(&b.map(num), P).unwrap();
+        for (x, y) in x.iter().zip(want.map(num)) {
+            assert_eq!(x.precision(), P);
+            assert!((x - &y).abs() < pow2(-126));
+        }
+    }
+    assert_eq!(f.solve(&[num(0)], P), Err(Error::Domain));
+    f.permutation[0] = 2;
+    assert_eq!(f.solve(&[0, 1, 2].map(num), P), Err(Error::Domain));
+}
+
+#[test]
+fn cholesky_reconstruction_and_ill_scaled_solve() {
+    use puremp::linalg::{cholesky, lu};
+    let a = matrix(3, 3, &[4, 12, -16, 12, 37, -43, -16, -43, 98]);
+    let c = cholesky(&a, P).unwrap();
+    assert_eq!(c.l, matrix(3, 3, &[2, 0, 0, 6, 1, 0, -8, 5, 3]));
+    assert_eq!(c.l.mul(&c.l.transpose()), a);
+    assert_eq!(
+        c.solve(&[-20, -43, 192].map(num), P).unwrap(),
+        [1, 2, 3].map(num)
+    );
+    let d = [pow2(-5000), pow2(5000)];
+    let a = diagonal(&d);
+    assert_eq!(
+        cholesky(&a, P).unwrap().solve(&d, P).unwrap(),
+        [num(1), num(1)]
+    );
+    assert_eq!(lu(&a, P).unwrap().solve(&d, P).unwrap(), [num(1), num(1)]);
+}
+
+#[test]
+fn direct_factor_errors_and_empty_inputs() {
+    use puremp::linalg::{cholesky, lu};
+    for a in [
+        matrix(1, 2, &[1, 2]),
+        matrix(2, 2, &[2, 2, 2, 2]),
+        M::new(1, 1, vec![Float::nan(P)]),
+    ] {
+        assert_eq!(cholesky(&a, P), Err(Error::Domain));
+        assert_eq!(lu(&a, P), Err(Error::Domain));
+    }
+    for a in [matrix(2, 2, &[2, 1, 0, 2]), matrix(2, 2, &[1, 2, 2, 1])] {
+        assert_eq!(cholesky(&a, P), Err(Error::Domain));
+    }
+    let a = matrix(0, 0, &[]);
+    assert!(cholesky(&a, P).unwrap().solve(&[], P).unwrap().is_empty());
+    assert!(lu(&a, P).unwrap().solve(&[], P).unwrap().is_empty());
+    assert_eq!(cholesky(&a, 0), Err(Error::Domain));
+    assert_eq!(lu(&a, 0), Err(Error::Domain));
+}

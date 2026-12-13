@@ -206,8 +206,9 @@ pub use series::{Taylor, TaylorCoefficient};
 pub mod linalg;
 #[cfg(feature = "linalg")]
 pub use linalg::{
-    Qr, Svd, SymmetricEigen, condition_number, condition_number_with_rcond, least_squares,
-    least_squares_with_rcond, pseudoinverse, pseudoinverse_with_rcond, qr, svd, symmetric_eigen,
+    Cholesky, Lu, Qr, Svd, SymmetricEigen, cholesky, condition_number, condition_number_with_rcond,
+    least_squares, least_squares_with_rcond, lu, pseudoinverse, pseudoinverse_with_rcond, qr, svd,
+    symmetric_eigen,
 };
 
 #[cfg(feature = "roots")]

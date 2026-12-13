@@ -67,10 +67,15 @@ C libraries use their own build configuration.
   input and returns the floor. Modular powers use
   exponent 65537 and an odd modulus.
 - Floating-point inputs are exact dyadics in [1, 2) at 53, 256, 1024 and
-  4096 bits. Addition, multiplication, division, square root, natural
-  logarithm, exponential, sine and cosine round to nearest with ties to even.
+  4096 bits. Addition, multiplication, fused multiply-add, division, square
+  root, natural logarithm, exponential, sine and cosine round to nearest
+  with ties to even.
   Each reference comparison uses the complete MPFR significand and binary
   exponent.
+- `float.fma` computes `a × b + c` with one final rounding. The same
+  three operands go to puremp, Rug and `mpfr_fma`. The tests also compare
+  results, signed zeros and rounding directions for cancellation and
+  inexact sums in all five rounding modes.
 - `float.sin_cos` measures a single paired call alongside the separate
   `float.sin` and `float.cos` rows. Each backend produces both outputs at the
   listed precision. Times and heap counts cover the pair. The harness checks
@@ -80,7 +85,7 @@ C libraries use their own build configuration.
   result. Direct GMP and MPFR calls use fresh Rug-owned destinations.
   Text conversions and correctness checks occur outside the timed region.
   `nat.mul_reused` retains a puremp scratch buffer and result between
-  iterations. The four `float.*_reused` rows reuse a `FloatScratch` and
+  iterations. The five `float.*_reused` rows reuse a `FloatScratch` and
   a destination with the desired output precision. Each result is checked
   against the corresponding ordinary operation. The warmed allocation
   budget for these exact workloads is zero. Other operand shapes and
@@ -128,8 +133,8 @@ CSV files above. The [budgets](../tools/comparison/budgets.csv) count
 allocations plus reallocations and total requested bytes per warmed puremp
 operation. The byte ceilings allow approximately 10% headroom. For the dense,
 fixed-precision inputs above, ordinary multiplication, division and square
-root must fit in one request each. Their reused variants and reused
-addition must make zero requests after warm-up.
+root must fit in one request each. Their reused variants, reused addition
+and `float.fma_reused` must make zero requests after warm-up.
 Review the count and byte deltas when changing a budget.
 
 ## Aligned arithmetic and quotient corrections

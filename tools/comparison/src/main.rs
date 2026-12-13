@@ -288,6 +288,7 @@ fn floats(run: Run, bits: u32) {
     };
     let (a, x) = make(1);
     let (b, y) = make(2);
+    let (c, z) = make(3);
     macro_rules! case {
         ($label:literal, $pure:expr, $rug:expr, $op:ident, $($arg:ident),+) => {{
             let pure = || $pure;
@@ -322,6 +323,15 @@ fn floats(run: Run, bits: u32) {
         mul,
         x,
         y
+    );
+    case!(
+        "float.fma",
+        black_box(&a).fma(&b, &c, prec, Nearest),
+        black_box(&x).mul_add_ref(&y, &z),
+        fma,
+        x,
+        y,
+        z
     );
     case!(
         "float.div",
@@ -386,6 +396,14 @@ fn floats(run: Run, bits: u32) {
     }
     reused!("float.add_reused", add_into, a.add(&b, prec, Nearest), a, b);
     reused!("float.mul_reused", mul_into, a.mul(&b, prec, Nearest), a, b);
+    reused!(
+        "float.fma_reused",
+        fma_into,
+        a.fma(&b, &c, prec, Nearest),
+        a,
+        b,
+        c
+    );
     reused!("float.div_reused", div_into, a.div(&b, prec, Nearest), a, b);
     reused!("float.sqrt_reused", sqrt_into, a.sqrt(prec, Nearest), a);
 }
@@ -454,6 +472,49 @@ fn compare_sin_cos_across_quadrants() {
             let a = Float::from_int_exp(&Int::from(n), -2, bits.into(), Nearest);
             let x = RFloat::with_val(bits, n) >> 2;
             sin_cos(run, bits, &a, &x);
+        }
+    }
+}
+
+#[test]
+fn compare_fma_cancellation_and_rounding_direction() {
+    use mpfr::rnd_t::*;
+    use puremp::RoundingMode::*;
+    let x = RFloat::with_val(5, 1.25);
+    let a = exact(&x);
+    let mut ws = FloatScratch::new();
+    let mut out = Float::zero(3);
+    // The product is 1.5625 before rounding. Exercise inexact results
+    // of either sign, cancellation to one low bit, and signed zero.
+    for addend in [-0.5, -1.5, -1.5625, -3.0] {
+        let z = RFloat::with_val(5, addend);
+        let c = exact(&z);
+        for (mode, rnd) in [
+            (Nearest, RNDN),
+            (TowardNegative, RNDD),
+            (TowardPositive, RNDU),
+            (TowardZero, RNDZ),
+            (AwayFromZero, RNDA),
+        ] {
+            let mut reference = RFloat::new(3);
+            // SAFETY: all inputs are initialized, and the destination is distinct.
+            let direction = unsafe {
+                mpfr::fma(
+                    reference.as_raw_mut(),
+                    x.as_raw(),
+                    x.as_raw(),
+                    z.as_raw(),
+                    rnd,
+                )
+            }
+            .cmp(&0);
+            let expected = exact(&reference);
+            let (value, flag) = a.fma_ternary(&a, &c, 3, mode);
+            assert_eq!((&value, flag), (&expected, direction));
+            assert_eq!(value.is_sign_negative(), reference.is_sign_negative());
+            assert_eq!(ws.fma_into(&mut out, &a, &a, &c, mode), Ok(direction));
+            assert_eq!(out, expected);
+            assert_eq!(out.is_sign_negative(), reference.is_sign_negative());
         }
     }
 }

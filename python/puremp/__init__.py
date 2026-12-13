@@ -113,6 +113,11 @@ _f.bind("pi", _F, _U64, _CInt)
 _f.bind("div", _F, _F, _F, _U64, _CInt)
 for _name in ("sqrt", "ln", "exp", "sin", "cos"):
     _f.bind(_name, _F, _F, _U64, _CInt)
+# Keep the rest of the wrapper usable with libraries predating tangent.
+if hasattr(_lib, "puremp_float_tan"):
+    _f.bind("tan", _F, _F, _U64, _CInt)
+else:
+    _f.tan = None
 _d.bind("to_scientific_string", _Raw, _D)
 _d.bind("div", _D, _D, _D, _U32, _CInt)
 _d.bind("div_quantized", _D, _D, _D, _I64, _CInt)
@@ -552,6 +557,12 @@ class Float(_Number):
 
     def cos(self, precision=None, rounding=RoundingMode.NEAREST):
         return self._unary(_f.cos, precision, rounding)
+
+    def tan(self, precision=None, rounding=RoundingMode.NEAREST):
+        """Return the tangent of this angle in radians."""
+        if _f.tan is None:
+            raise NotImplementedError("Rebuild the puremp shared library to enable Float.tan()")
+        return self._unary(_f.tan, precision, rounding)
 
 
 class Decimal(_Number):

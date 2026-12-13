@@ -144,11 +144,15 @@ PurempFloat *puremp_float_mul(const PurempFloat *a, const PurempFloat *b, uint64
 PurempFloat *puremp_float_div(const PurempFloat *a, const PurempFloat *b, uint64_t precision, int rounding);
 PurempFloat *puremp_float_sqrt(const PurempFloat *a, uint64_t precision, int rounding);
 
+/* ln, exp, sin, cos and tan return NULL on exponent overflow or when rounding
+ * cannot be certified within precision + 65536 working bits (at most 2^30 - 1).
+ * IEEE special results remain handles, including ln(0) = -inf and ln(x < 0) = NaN. */
 PurempFloat *puremp_float_ln(const PurempFloat *a, uint64_t precision, int rounding);
 PurempFloat *puremp_float_exp(const PurempFloat *a, uint64_t precision, int rounding);
 /* Trigonometric arguments in radians. */
 PurempFloat *puremp_float_sin(const PurempFloat *a, uint64_t precision, int rounding);
 PurempFloat *puremp_float_cos(const PurempFloat *a, uint64_t precision, int rounding);
+PurempFloat *puremp_float_tan(const PurempFloat *a, uint64_t precision, int rounding);
 
 /* Convert to a C double (NaN if the handle is NULL). */
 double puremp_float_to_double(const PurempFloat *a);

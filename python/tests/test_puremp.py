@@ -121,11 +121,37 @@ class BinaryFloatTests(unittest.TestCase):
     def test_functions(self):
         self.assertEqual(Float.pi(128).to_string(20), "3.14159265358979323846")
         x = Float(2, 120)
-        for func in ("sqrt", "ln", "exp", "sin", "cos"):
+        for func in ("sqrt", "ln", "exp", "sin", "cos", "tan"):
             actual = getattr(x, func)(96)
             self.assertEqual(actual.precision, 96)
             expected = getattr(math, "log" if func == "ln" else func)(2)
             self.assertAlmostEqual(float(actual), expected, places=14)
+
+    def test_tangent_rounding_and_special_values(self):
+        x = Float(1, 120)
+        self.assertEqual(x.tan().precision, 120)
+        self.assertEqual(x.tan(3, RoundingMode.TOWARD_NEGATIVE), 1.5)
+        self.assertEqual(x.tan(3, RoundingMode.TOWARD_POSITIVE), 1.75)
+        self.assertEqual(Float(-0.0, 70).tan().to_exact_string(), "-0@70")
+        self.assertTrue(math.isnan(float(Float(math.inf).tan())))
+        self.assertTrue(math.isnan(float(Float(-1).ln())))
+        self.assertEqual(float(Float(0).ln()), -math.inf)
+        self.assertEqual(Float(-math.inf).exp(), 0)
+        with patch.object(puremp._f, "tan", None):
+            with self.assertRaisesRegex(NotImplementedError, "shared library"):
+                x.tan()
+
+    def test_elementary_limits(self):
+        # Trig reduction needs more than the default checked Rust budget of
+        # 4096 extra bits, but fits the larger convenience-method budget.
+        x = Float.from_exact_string("1p5000@1")
+        self.assertEqual(x.tan(64).precision, 64)
+        too_large = Float.from_exact_string("1p70000@1")
+        for function in (too_large.exp, too_large.sin, too_large.cos, too_large.tan):
+            with self.assertRaises(ArithmeticError):
+                function(80)
+        with self.assertRaises(ArithmeticError):
+            Float(2).ln(1 << 30)
 
     def test_specials(self):
         nan = Float(0) / 0

@@ -100,32 +100,54 @@ pub unsafe extern "C" fn puremp_float_precision(a: *const PurempFloat) -> u64 {
     unsafe { a.as_ref() }.map_or(0, |x| x.0.precision())
 }
 
+// Match the Rust convenience methods' certification budget. The checked
+// kernels report nonfinite inputs and ln(x <= 0) as domain errors. In these
+// cases only, use the scalar method to preserve the IEEE special result.
+fn elementary(
+    x: &Float,
+    precision: u64,
+    rounding: c_int,
+    checked: fn(&Float, u64, RoundingMode, u64) -> crate::Result<Float>,
+    scalar: fn(&Float, u64, RoundingMode) -> Float,
+) -> Option<Float> {
+    if precision > MAX_PRECISION {
+        return None;
+    }
+    let mode = rounding_from_c(rounding);
+    match checked(x, precision, mode, precision + 65_536) {
+        Err(crate::Error::Domain) => Some(scalar(x, precision, mode)),
+        result => result.ok(),
+    }
+}
+
 operation! {
     /// Natural logarithm.
     fn puremp_float_ln(a: PurempFloat; precision: u64, rounding: c_int) -> PurempFloat {
-        if precision > MAX_PRECISION { return None; }
-        Some(a.ln(precision, rounding_from_c(rounding)))
+        elementary(a, precision, rounding, Float::checked_ln_with_limit, Float::ln)
     }
 }
 operation! {
     /// Natural exponential.
     fn puremp_float_exp(a: PurempFloat; precision: u64, rounding: c_int) -> PurempFloat {
-        if precision > MAX_PRECISION { return None; }
-        Some(a.exp(precision, rounding_from_c(rounding)))
+        elementary(a, precision, rounding, Float::checked_exp_with_limit, Float::exp)
     }
 }
 operation! {
     /// Sine in radians.
     fn puremp_float_sin(a: PurempFloat; precision: u64, rounding: c_int) -> PurempFloat {
-        if precision > MAX_PRECISION { return None; }
-        Some(a.sin(precision, rounding_from_c(rounding)))
+        elementary(a, precision, rounding, Float::checked_sin_with_limit, Float::sin)
     }
 }
 operation! {
     /// Cosine in radians.
     fn puremp_float_cos(a: PurempFloat; precision: u64, rounding: c_int) -> PurempFloat {
-        if precision > MAX_PRECISION { return None; }
-        Some(a.cos(precision, rounding_from_c(rounding)))
+        elementary(a, precision, rounding, Float::checked_cos_with_limit, Float::cos)
+    }
+}
+operation! {
+    /// Tangent in radians.
+    fn puremp_float_tan(a: PurempFloat; precision: u64, rounding: c_int) -> PurempFloat {
+        elementary(a, precision, rounding, Float::checked_tan_with_limit, Float::tan)
     }
 }
 

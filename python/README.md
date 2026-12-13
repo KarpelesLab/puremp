@@ -82,6 +82,8 @@ rounds to binary64 with ties to even.
 1.41421356237309504880
 >>> print(Float(5).div(4, precision=2, rounding=RoundingMode.TOWARD_POSITIVE))
 1.5
+>>> print(Float(1, 100).tan().to_string(15))
+1.557407724654902
 >>> Float.from_exact_string(x.to_exact_string()) == x
 True
 
@@ -95,10 +97,18 @@ operands. When mixing with an integer or a Python float, the result uses the
 `Float` operand's precision. The conversion of the other operand is exact.
 
 Use `add`, `sub`, `mul` or `div` to specify the output precision and rounding.
-The methods `sqrt`, `ln`, `exp`, `sin`, `cos` and `Float.pi` take the same
+The methods `sqrt`, `ln`, `exp`, `sin`, `cos`, `tan` and `Float.pi` take the same
 optional arguments. Angles are in radians. `RoundingMode.NEAREST` is the default
 and breaks ties to even. Other directions are `TOWARD_ZERO`, `TOWARD_POSITIVE`,
 `TOWARD_NEGATIVE` and `AWAY_FROM_ZERO`.
+
+`ln`, `exp`, `sin`, `cos` and `tan` raise `ArithmeticError` on exponent overflow
+or when rounding cannot be certified within the requested precision plus
+65,536 working bits, capped at 2³⁰ − 1 bits. Special results such as
+`Float(0).ln()` (negative infinity) remain `Float` values.
+Older shared libraries without `puremp_float_tan` still load. Calling
+`Float.tan()` with one raises `NotImplementedError`. Rebuild the library
+or install a matching wheel to enable tangent.
 
 `str(x)` uses a short decimal representation for ordinary values. When the
 precision or absolute stored binary exponent exceeds 4096, it uses the exact

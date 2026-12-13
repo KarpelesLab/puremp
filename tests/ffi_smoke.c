@@ -128,6 +128,29 @@ int main(void) {
         puremp_float_cmp(NULL, roundtrip) != -2) failures++;
     PurempFloat *ln = puremp_float_ln(ftwo, 100, 0);
     check_str("ln(2)", puremp_float_to_string(ln, 8), "0.69314718");
+    PurempFloat *tangent = puremp_float_tan(ftwo, 100, 0);
+    check_str("tan(2)", puremp_float_to_string(tangent, 8), "-2.18503986");
+    PurempFloat *minus_zero = puremp_float_from_double(-0.0, 53);
+    PurempFloat *tan_zero = puremp_float_tan(minus_zero, 79, 0);
+    check_str("tan(-0)", puremp_float_to_exact_string(tan_zero), "-0@79");
+    PurempFloat *ln_zero = puremp_float_ln(minus_zero, 80, 0);
+    check_str("ln(-0)", puremp_float_to_exact_string(ln_zero), "-inf@80");
+    PurempFloat *ln_negative = puremp_float_ln(tangent, 80, 0);
+    check_str("ln(negative)", puremp_float_to_exact_string(ln_negative), "nan@80");
+    PurempFloat *far = puremp_float_from_exact_string("1p70000@1");
+    if (!far || puremp_float_tan(NULL, 80, 0) || puremp_float_tan(ftwo, UINT64_MAX, 0) ||
+        puremp_float_ln(ftwo, UINT64_C(1) << 30, 0) || puremp_float_exp(far, 80, 0) ||
+        puremp_float_sin(far, 80, 0) || puremp_float_cos(far, 80, 0) ||
+        puremp_float_tan(far, 80, 0)) {
+        fprintf(stderr, "FAIL elementary function error handling\n");
+        failures++;
+    }
+    puremp_float_free(far);
+    puremp_float_free(ln_negative);
+    puremp_float_free(ln_zero);
+    puremp_float_free(tan_zero);
+    puremp_float_free(minus_zero);
+    puremp_float_free(tangent);
 
     PurempDecimal *price = puremp_decimal_from_str("12451");
     PurempDecimal *units = puremp_decimal_from_str("1e4");

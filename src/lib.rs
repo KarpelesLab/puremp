@@ -214,7 +214,9 @@ pub use linalg::{
 #[cfg(feature = "roots")]
 pub mod roots;
 #[cfg(feature = "roots")]
-pub use roots::{complex_roots, polynomial_roots};
+pub use roots::{
+    CertifiedRoot, complex_roots, isolate_float_roots, isolate_real_roots, polynomial_roots,
+};
 
 #[cfg(feature = "stats")]
 pub mod stats;

@@ -1,4 +1,7 @@
-//! Complex numerical roots of real and complex polynomials.
+//! Numerical complex roots and certified real roots of polynomials.
+//!
+//! [`isolate_real_roots`] and [`isolate_float_roots`] isolate distinct real
+//! roots in disjoint closed rational intervals with certified error bounds.
 //!
 //! [`polynomial_roots`] accepts real coefficients and [`complex_roots`]
 //! accepts complex coefficients. Both return all roots, with multiplicity,
@@ -334,3 +337,6 @@ pub fn complex_roots(
     });
     Ok(output)
 }
+
+mod certified;
+pub use certified::{CertifiedRoot, isolate_float_roots, isolate_real_roots};

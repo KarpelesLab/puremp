@@ -151,3 +151,64 @@ fn linear_complex_root_keeps_small_real_component() {
     assert_eq!(roots[0].re, t(-801));
     assert_eq!(roots[0].im, f(1));
 }
+
+#[test]
+fn certified_real_roots_track_multiplicity_and_error() {
+    use puremp::{Rational as R, roots::isolate_real_roots};
+    let p = |a: &[i64]| Poly::new(a.iter().copied().map(R::from).collect());
+    let x = p(&[0, 1]);
+    let q = p(&[-2, 0, 1]);
+    let f = q.mul(&q).mul(&x).mul(&x).mul(&x).mul(&p(&[1, 0, 1]));
+    let roots = isolate_real_roots(&f, 100, 256).unwrap();
+    assert_eq!(roots.len(), 3);
+    assert_eq!(
+        roots.iter().map(|x| x.multiplicity).collect::<Vec<_>>(),
+        [2, 3, 2]
+    );
+    assert!(roots.windows(2).all(|w| w[0].upper < w[1].lower));
+    assert_eq!(roots[1].lower, R::ZERO);
+    assert_eq!(roots[1].upper, R::ZERO);
+    for r in &roots {
+        assert_eq!(r.midpoint.sub(&r.error), r.lower);
+        assert_eq!(r.midpoint.add(&r.error), r.upper);
+        assert!(r.error <= R::power_of_two(-100));
+        if !r.error.is_zero() {
+            assert_eq!(q.count_real_roots_in(&r.lower, &r.upper), 1);
+            assert_ne!(q.eval(&r.lower).signum(), q.eval(&r.upper).signum());
+        }
+    }
+    let p = p(&[-1, 3]);
+    let r = isolate_real_roots(&p.mul(&p), 100, 0).unwrap();
+    assert_eq!(r[0].multiplicity, 2);
+    assert_eq!(r[0].error, R::ZERO);
+    assert_eq!(r[0].midpoint, R::new(Int::ONE, Int::from(3)));
+}
+
+#[test]
+fn certified_close_roots_have_disjoint_closed_bounds() {
+    use puremp::{Rational as R, roots::isolate_float_roots};
+    let a = Poly::new(vec![f(0), -t(-210), f(1)]);
+    let roots = isolate_float_roots(&a, 4, 220).unwrap();
+    assert_eq!(roots.len(), 2);
+    assert!(roots[0].upper < roots[1].lower);
+    assert_eq!(roots[1].midpoint, R::power_of_two(-210));
+    assert_eq!(isolate_float_roots(&a, 4, 200), Err(Error::ResourceLimit));
+    assert_eq!(isolate_float_roots(&poly(&[]), 32, 1), Err(Error::Domain));
+    assert!(
+        isolate_float_roots(&poly(&[1, 0, 1]), 64, 0)
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        isolate_float_roots(&poly(&[1, 0, -2]), 0, 1),
+        Err(Error::Domain)
+    );
+    assert_eq!(
+        isolate_float_roots(&Poly::new(vec![Float::nan(P)]), 32, 1),
+        Err(Error::Domain)
+    );
+    assert_eq!(
+        isolate_float_roots(&Poly::new(vec![t(1 << 22)]), 32, 1),
+        Err(Error::ResourceLimit)
+    );
+}

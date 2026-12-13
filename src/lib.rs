@@ -323,13 +323,15 @@ pub mod linalg;
 #[cfg(feature = "linalg")]
 pub use linalg::{
     Cholesky, Lu, Qr, RefinedSolution, Schur, Svd, SymmetricEigen, cholesky, condition_number,
-    condition_number_with_rcond, generalized_symmetric_eigen, least_squares,
+    condition_number_with_rcond, generalized_symmetric_eigen, inverse, least_squares,
     least_squares_with_rcond, lu, matrix_cos, matrix_cosh, matrix_exp, matrix_exp_frechet,
     matrix_frechet, matrix_log, matrix_log_frechet, matrix_pow, matrix_powi, matrix_sin,
     matrix_sin_cos, matrix_sinh, matrix_sinh_cosh, matrix_sqrt, matrix_sqrt_frechet, matrix_tan,
     matrix_tanh, pseudoinverse, pseudoinverse_with_rcond, qr, schur, solve_refined,
     solve_sylvester, svd, symmetric_eigen,
 };
+#[cfg(all(feature = "linalg", feature = "parallel"))]
+pub use linalg::{cholesky_parallel, inverse_parallel, lu_parallel};
 
 #[cfg(all(feature = "linalg", feature = "complex"))]
 pub use linalg::{

@@ -31,11 +31,11 @@ fn work(a: &Matrix<Float>, p: u64) -> Result<u64> {
     working_precision(a, p.max(max))
 }
 
-fn swap_rows<T: Clone>(a: &mut Matrix<T>, i: usize, j: usize, cols: core::ops::Range<usize>) {
+fn swap_rows<T>(a: &mut Matrix<T>, i: usize, j: usize, cols: core::ops::Range<usize>) {
+    let width = a.cols();
+    let entries = a.as_mut_slice();
     for col in cols {
-        let x = a.get(i, col).clone();
-        a.set(i, col, a.get(j, col).clone());
-        a.set(j, col, x);
+        entries.swap(i * width + col, j * width + col);
     }
 }
 
@@ -252,10 +252,22 @@ pub(super) fn require_nonsingular(a: &Matrix<Float>) -> Result<()> {
 /// # Ok::<(), puremp::Error>(())
 /// ```
 pub fn lu(a: &Matrix<Float>, precision: u64) -> Result<Lu> {
+    lu_impl::<false>(a, precision)
+}
+
+/// As [`lu`], updating independent rows in parallel after each pivot.
+/// The pivot order, rounding and exact fallback are unchanged.
+#[cfg(feature = "parallel")]
+pub fn lu_parallel(a: &Matrix<Float>, precision: u64) -> Result<Lu> {
+    lu_impl::<true>(a, precision)
+}
+
+fn lu_impl<const PAR: bool>(a: &Matrix<Float>, precision: u64) -> Result<Lu> {
     let w = work(a, precision)?;
     let n = a.rows();
+    // Keep earlier multipliers below the diagonal. A row swap moves
+    // its L prefix and U suffix together, without copying significands.
     let mut u = rounded(a, w);
-    let mut l = Matrix::identity_like(&one(w), n);
     let mut permutation: Vec<usize> = (0..n).collect();
     for k in 0..n {
         let mut pivot = k;
@@ -284,29 +296,36 @@ pub fn lu(a: &Matrix<Float>, precision: u64) -> Result<Lu> {
             return Err(Error::Domain);
         }
         if k != pivot {
-            swap_rows(&mut u, k, pivot, k..n);
-            swap_rows(&mut l, k, pivot, 0..k);
+            swap_rows(&mut u, k, pivot, 0..n);
             permutation.swap(k, pivot);
         }
-        for i in k + 1..n {
-            if u.get(i, k).is_zero() {
-                continue;
+        let (head, tail) = u.as_mut_slice().split_at_mut((k + 1) * n);
+        let pivot_row = &head[k * n..];
+        super::update_blocks::<PAR>(tail, n, n - k, 1024, |_, block| {
+            for row in block.chunks_exact_mut(n) {
+                if row[k].is_zero() {
+                    continue;
+                }
+                let factor = row[k].checked_div(&pivot_row[k], w, Nearest)?;
+                let neg = factor.neg();
+                row[k] = factor;
+                for (x, y) in row[k + 1..].iter_mut().zip(&pivot_row[k + 1..]) {
+                    *x = neg.checked_fma(y, x, w, Nearest)?;
+                }
             }
-            let factor = u.get(i, k).checked_div(u.get(k, k), w, Nearest)?;
-            let neg = factor.neg();
-            l.set(i, k, factor);
-            u.set(i, k, Float::zero(w));
-            for j in k + 1..n {
-                let update = neg.checked_fma(u.get(k, j), u.get(i, j), w, Nearest)?;
-                u.set(i, j, update);
+            Ok(())
+        })?;
+    }
+    let mut l = Matrix::identity_like(&one(precision), n);
+    for (i, row) in u.as_mut_slice().chunks_mut(n.max(1)).enumerate() {
+        for (j, x) in row.iter_mut().enumerate() {
+            x.round_assign(precision, Nearest)?;
+            if i > j && !x.is_zero() {
+                l.set(i, j, core::mem::replace(x, Float::zero(precision)));
             }
         }
     }
-    Ok(Lu {
-        l: rounded(&l, precision),
-        u: rounded(&u, precision),
-        permutation,
-    })
+    Ok(Lu { l, u, permutation })
 }
 
 /// Factors an exactly symmetric positive definite real matrix in cubic time.
@@ -317,15 +336,26 @@ pub fn lu(a: &Matrix<Float>, precision: u64) -> Result<Lu> {
 /// computed pivot gives [`Error::Domain`]. Unresolved pivots trigger
 /// exact rational elimination with the same limits as [`lu`].
 pub fn cholesky(a: &Matrix<Float>, precision: u64) -> Result<Cholesky> {
+    cholesky_impl::<false>(a, precision)
+}
+
+/// As [`cholesky`], distributing lower-triangular row updates over
+/// workers while preserving the serial order of the Schur complements.
+#[cfg(feature = "parallel")]
+pub fn cholesky_parallel(a: &Matrix<Float>, precision: u64) -> Result<Cholesky> {
+    cholesky_impl::<true>(a, precision)
+}
+
+fn cholesky_impl<const PAR: bool>(a: &Matrix<Float>, precision: u64) -> Result<Cholesky> {
     let w = work(a, precision)?;
     let n = a.rows();
     if (0..n).any(|i| (0..i).any(|j| a.get(i, j) != a.get(j, i))) {
         return Err(Error::Domain);
     }
-    let mut s = rounded(a, w);
-    let mut l = Matrix::filled(Float::zero(w), n, n);
+    let mut l = rounded(a, w);
+    let mut column = Vec::with_capacity(n);
     for k in 0..n {
-        let d = s.get(k, k).clone();
+        let d = l.get(k, k).clone();
         if k > 0 && unresolved(&d, a.get(k, k), precision) {
             return Exact::factor(a, false)?.cholesky(precision, w);
         }
@@ -333,23 +363,52 @@ pub fn cholesky(a: &Matrix<Float>, precision: u64) -> Result<Cholesky> {
             return Err(Error::Domain);
         }
         let diag = d.checked_sqrt(w, Nearest)?;
-        l.set(k, k, diag.clone());
-        for i in k + 1..n {
-            if s.get(i, k).is_zero() {
-                continue;
-            }
-            let factor = s.get(i, k).checked_div(&d, w, Nearest)?;
-            l.set(i, k, factor.checked_mul(&diag, w, Nearest)?);
-            let neg = -factor;
-            for j in k + 1..=i {
-                let update = neg.checked_fma(s.get(j, k), s.get(i, j), w, Nearest)?;
-                s.set(i, j, update);
-            }
+        l.set(k, k, diag.round(precision, Nearest));
+        // The column must remain available while its entries are
+        // replaced by L. Move it into contiguous, shared storage.
+        column.clear();
+        let tail = &mut l.as_mut_slice()[(k + 1) * n..];
+        for row in tail.chunks_exact_mut(n) {
+            column.push(core::mem::replace(&mut row[k], Float::zero(precision)));
         }
+        super::update_blocks::<PAR>(tail, n, (n - k).div_ceil(2), 1024, |start, block| {
+            for (i, row) in (start..).zip(block.chunks_exact_mut(n)) {
+                if column[i].is_zero() {
+                    continue;
+                }
+                let factor = column[i].checked_div(&d, w, Nearest)?;
+                row[k] = factor
+                    .checked_mul(&diag, w, Nearest)?
+                    .round(precision, Nearest);
+                let neg = -factor;
+                for (x, y) in row[k + 1..].iter_mut().zip(&column[..=i]) {
+                    *x = neg.checked_fma(y, x, w, Nearest)?;
+                }
+            }
+            Ok(())
+        })?;
     }
-    Ok(Cholesky {
-        l: rounded(&l, precision),
-    })
+    for (i, row) in l.as_mut_slice().chunks_mut(n.max(1)).enumerate() {
+        row[i + 1..].fill(Float::zero(precision));
+    }
+    Ok(Cholesky { l })
+}
+
+/// Inverts a square real matrix by solving for the columns of the
+/// identity with one pivoted LU factorization. Guard bits are retained
+/// in the factors. The input and pivot checks are those of [`lu`].
+/// To apply the inverse to a few vectors, use [`Lu::solve`] directly.
+pub fn inverse(a: &Matrix<Float>, precision: u64) -> Result<Matrix<Float>> {
+    let w = work(a, precision)?;
+    lu(a, w)?.solve_matrix(&Matrix::identity_like(&one(w), a.rows()), precision)
+}
+
+/// As [`inverse`], parallelizing both factorization and independent
+/// triangular solves using the current thread budget.
+#[cfg(feature = "parallel")]
+pub fn inverse_parallel(a: &Matrix<Float>, precision: u64) -> Result<Matrix<Float>> {
+    let w = work(a, precision)?;
+    lu_parallel(a, w)?.solve_matrix_parallel(&Matrix::identity_like(&one(w), a.rows()), precision)
 }
 
 // The lower triangle is always L. The upper triangle is U or Lᵀ.

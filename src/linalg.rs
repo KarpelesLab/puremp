@@ -1,6 +1,7 @@
 //! Dense matrix factorizations at arbitrary binary precision.
 //!
 //! * [`lu`] and [`cholesky`] factor square matrices for repeated solves.
+//! * [`inverse`] computes a real square inverse with guarded pivoted LU.
 //! * [`solve_refined`] verifies residual and forward error bounds after refinement.
 //! * [`qr`] computes a thin Householder QR factorization.
 //! * [`svd`] computes a thin singular value decomposition by one-sided Jacobi
@@ -144,18 +145,116 @@ fn reflect(a: &mut Matrix<Float>, v: &[Float], start: usize, first_col: usize) {
     }
 }
 
+// Divide contiguous rows (or transposed columns) between workers.
+// Keep errors in row order. One small trailing block runs locally.
+fn update_blocks<const PAR: bool>(
+    data: &mut [Float],
+    width: usize,
+    work_per_row: usize,
+    grain: usize,
+    run: impl Fn(usize, &mut [Float]) -> Result<()> + Sync,
+) -> Result<()> {
+    if data.is_empty() {
+        return Ok(());
+    }
+    #[cfg(feature = "parallel")]
+    if PAR {
+        let rows = data.len() / width;
+        let workers = crate::parallel::workers(rows, grain.div_ceil(work_per_row.max(1)));
+        if workers > 1 {
+            let size = rows.div_ceil(workers);
+            let mut blocks: Vec<_> = data.chunks_mut(size * width).map(|b| (b, Ok(()))).collect();
+            crate::parallel::for_each_chunk_mut(&mut blocks, 1, |i, part| {
+                let (block, status) = &mut part[0];
+                *status = run(i * size, block);
+            });
+            return blocks.into_iter().try_for_each(|(_, status)| status);
+        }
+    }
+    #[cfg(not(feature = "parallel"))]
+    let _ = (width, work_per_row, grain);
+    run(0, data)
+}
+
+// Two independent workspaces keep the full products and the narrower
+// sums at their respective capacities. Each update has exactly the
+// same two rounding points as the original multiply then add.
+struct ReflectorWork {
+    mul: crate::FloatScratch,
+    add: crate::FloatScratch,
+    product: Float,
+    value: Float,
+}
+impl ReflectorWork {
+    fn new(w: u64) -> Self {
+        Self {
+            mul: crate::FloatScratch::new(),
+            add: crate::FloatScratch::new(),
+            product: Float::zero(w),
+            value: Float::zero(w),
+        }
+    }
+    fn apply(&mut self, column: &mut [Float], v: &[Float]) -> Result<()> {
+        if v.is_empty() {
+            return Ok(());
+        }
+        let mut scale = Float::zero(self.value.precision());
+        for (x, y) in v.iter().zip(column.iter()) {
+            self.mul.mul_into(&mut self.product, x, y, Nearest)?;
+            self.add
+                .add_into(&mut self.value, &scale, &self.product, Nearest)?;
+            core::mem::swap(&mut scale, &mut self.value);
+        }
+        scale.checked_ldexp_assign(1)?;
+        for (x, y) in v.iter().zip(column) {
+            self.mul.mul_into(&mut self.product, x, &scale, Nearest)?;
+            self.add
+                .sub_into(&mut self.value, y, &self.product, Nearest)?;
+            core::mem::swap(y, &mut self.value);
+        }
+        Ok(())
+    }
+}
+
 /// Factors `a ≈ Q R` using Householder reflections without pivoting.
 /// Works for rectangular and rank-deficient matrices. The diagonal of
 /// `R` may contain either sign. The algorithm requires
 /// `O(m n min(m,n))` arithmetic operations and `O(m n)` space.
 pub fn qr(a: &Matrix<Float>, precision: u64) -> Result<Qr> {
+    qr_impl::<false>(a, precision)
+}
+
+/// As [`qr`], distributing independent columns between workers.
+/// Each column sees the same sequence of Householder reflections.
+#[cfg(feature = "parallel")]
+pub fn qr_parallel(a: &Matrix<Float>, precision: u64) -> Result<Qr> {
+    qr_impl::<true>(a, precision)
+}
+
+fn qr_impl<const PAR: bool>(a: &Matrix<Float>, precision: u64) -> Result<Qr> {
     let w = working_precision(a, precision)?;
     let (m, n) = (a.rows(), a.cols());
     let k = m.min(n);
-    let mut r = rounded(a, w);
+    if k == 0 {
+        return Ok(Qr {
+            q: Matrix::new(m, k, Vec::new()),
+            r: Matrix::new(k, n, Vec::new()),
+        });
+    }
+    // Store the trailing columns contiguously, including for tall inputs.
+    let mut r = Vec::with_capacity(a.as_slice().len());
+    for j in 0..n {
+        r.extend(
+            a.as_slice()[j..]
+                .iter()
+                .step_by(n)
+                .map(|x| x.round(w, Nearest)),
+        );
+    }
     let mut reflectors = Vec::with_capacity(k);
     for col in 0..k {
-        let mut v: Vec<Float> = (col..m).map(|i| r.get(i, col).clone()).collect();
+        let (head, tail) = r.split_at_mut((col + 1) * m);
+        let mut v = head[col * m + col..].to_vec();
         let length = norm(v.iter(), w);
         if length.is_zero() {
             reflectors.push(Vec::new());
@@ -172,30 +271,45 @@ pub fn qr(a: &Matrix<Float>, precision: u64) -> Result<Qr> {
         for x in &mut v {
             *x = &*x * &scale;
         }
-        reflect(&mut r, &v, col, col + 1);
-        r.set(col, col, alpha);
-        for row in col + 1..k {
-            r.set(row, col, Float::zero(w));
-        }
+        update_blocks::<PAR>(tail, m, m - col, 768, |_, block| {
+            let mut work = ReflectorWork::new(w);
+            for column in block.chunks_exact_mut(m) {
+                work.apply(&mut column[col..], &v)?;
+            }
+            Ok(())
+        })?;
+        head[col * m + col] = alpha;
+        head[col * m + col + 1..col * m + k].fill(Float::zero(w));
         reflectors.push(v);
     }
 
-    // Only form the first k columns of the orthogonal factor.
-    let mut q = Matrix::filled(Float::zero(w), m, k);
-    for col in (0..k).rev() {
-        q.set(col, col, one(w));
-        reflect(&mut q, &reflectors[col], col, col);
-    }
+    // Each column of Q can apply its complete chain independently,
+    // avoiding a worker launch per reflector in the reverse pass.
+    let mut q = alloc::vec![Float::zero(w); m*k];
+    update_blocks::<PAR>(&mut q, m, m * k, 1024, |start, block| {
+        let mut work = ReflectorWork::new(w);
+        for (j, column) in (start..).zip(block.chunks_exact_mut(m)) {
+            column[j] = one(w);
+            for i in (0..=j).rev() {
+                work.apply(&mut column[i..], &reflectors[i])?;
+            }
+        }
+        Ok(())
+    })?;
+    let unpack = |mut columns: Vec<Float>, rows, cols| -> Result<Matrix<Float>> {
+        let mut output = Vec::with_capacity(rows * cols);
+        for i in 0..rows {
+            for column in columns.chunks_exact_mut(m) {
+                let mut entry = core::mem::replace(&mut column[i], Float::zero(precision));
+                entry.round_assign(precision, Nearest)?;
+                output.push(entry);
+            }
+        }
+        Ok(Matrix::new(rows, cols, output))
+    };
     Ok(Qr {
-        q: rounded(&q, precision),
-        r: Matrix::new(
-            k,
-            n,
-            r.as_slice()[..k * n]
-                .iter()
-                .map(|x| x.round(precision, Nearest))
-                .collect(),
-        ),
+        q: unpack(q, m, k)?,
+        r: unpack(r, k, n)?,
     })
 }
 
@@ -705,7 +819,9 @@ fn condition(
 }
 
 mod direct;
-pub use direct::{Cholesky, Lu, cholesky, lu};
+pub use direct::{Cholesky, Lu, cholesky, inverse, lu};
+#[cfg(feature = "parallel")]
+pub use direct::{cholesky_parallel, inverse_parallel, lu_parallel};
 
 mod schur;
 #[cfg(feature = "complex")]

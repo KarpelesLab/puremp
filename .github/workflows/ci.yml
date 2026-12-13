@@ -190,6 +190,15 @@ jobs:
           cargo rustc --lib --release --features ffi --crate-type staticlib
           cargo rustc --lib --release --features ffi --crate-type cdylib
 
+      - name: Match public C declarations to shared library symbols
+        run: |
+          set -euo pipefail
+          export LC_ALL=C
+          grep -Eo 'puremp_[[:alnum:]_]+[[:space:]]*\(' include/puremp.h | sed -E 's/[[:space:]]*\($//' | sort -u > declared.txt
+          nm -D --defined-only target/release/libpuremp.so | awk '$3 ~ /^puremp_/ {print $3}' | sort -u > exported.txt
+          test -s declared.txt
+          diff -u declared.txt exported.txt
+
       - name: Compile and run the C smoke test
         run: |
           cc -Wall -Wextra -Werror tests/ffi_smoke.c -I include target/release/libpuremp.a \

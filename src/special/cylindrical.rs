@@ -41,6 +41,25 @@ fn large(x: &Float, n: u64, w: u64, kind: Kind) -> Result<B> {
     }
 }
 
+// When n² exceeds x the remainder for the order-n asymptotic
+// expansion can be too large. Start instead with orders 0 and 1,
+// where the same remainder bound applies, and enclose the recurrence.
+fn recur(x: &Float, n: u64, w: u64, kind: Kind) -> Result<B> {
+    let mut u = large(x, 0, w, kind)?;
+    let mut v = large(x, 1, w, kind)?;
+    let x = B::point(&x.round(w, Nearest));
+    for k in 1..n {
+        let term = B::integer(2 * k, w).mul(&v)?.div(&x)?;
+        let next = match kind {
+            Kind::J | Kind::Y => term.sub(&u),
+            Kind::I => u.sub(&term),
+            Kind::K => u.add(&term),
+        };
+        (u, v) = (v, next);
+    }
+    Ok(v)
+}
+
 fn evaluate(x: &Float, order: i64, p: u64, mode: RoundingMode, kind: Kind) -> Result<Float> {
     let alternate = matches!(kind, Kind::J | Kind::Y);
     let second = matches!(kind, Kind::Y | Kind::K);
@@ -54,7 +73,8 @@ fn evaluate(x: &Float, order: i64, p: u64, mode: RoundingMode, kind: Kind) -> Re
     }
     let negative = n % 2 == 1 && (x.is_sign_negative() ^ (order < 0 && alternate));
     let x = x.abs();
-    if n > 65536 || x > num(1 << 40, 64) {
+    let max_exp = if alternate { 1024 } else { 60 };
+    if n > 65536 || x > num(1, 1).checked_ldexp(max_exp)? {
         return Err(Error::ResourceLimit);
     }
     if x >= num(n * n, 64) && (x > num(16384, 32) || x >= num(base, 64)) {
@@ -64,7 +84,17 @@ fn evaluate(x: &Float, order: i64, p: u64, mode: RoundingMode, kind: Kind) -> Re
         });
     }
     if x > num(16384, 32) {
-        return Err(Error::ResourceLimit);
+        if x.checked_ldexp(7)? < num(n * n, 64) {
+            return Err(Error::ResourceLimit);
+        }
+        // The direct expansion above handles x >= n², so x fits
+        // into u64 here. Extra guard bits absorb the amplification
+        // of the initial enclosure along the three-term recurrence.
+        let guard = 4 * (n * n).div_ceil(x.trunc().unwrap().to_u64().unwrap());
+        return certify(base + guard, p, mode, |w| {
+            let value = recur(&x, n, w, kind)?;
+            Ok(Some(if negative { value.neg() } else { value }))
+        });
     }
     // K loses about 2 log₂(e)·x bits. Extra working bits accelerate
     // the proof, but the final endpoint test alone decides the result.
@@ -183,8 +213,9 @@ macro_rules! cylindrical {
     ($name:ident, $kind:ident, $description:literal) => {
         #[doc=$description]
         ///
-        /// Supports |n| ≤ 65,536 and |x| ≤ 2⁴⁰. Beyond |x| = 16,384
-        /// the large-argument expansion also requires n² ≤ |x|.
+        /// Supports |n| ≤ 65,536 and |x| ≤ 2¹⁰²⁴ for J, Y or
+        /// |x| ≤ 2⁶⁰ for I, K. Beyond |x| = 16,384, the expansion
+        /// and recurrence require n² ≤ 128 |x|.
         /// Unsupported inputs and unresolved high precisions return
         /// [`Error::ResourceLimit`]. See [`crate::special`] for other errors.
         pub fn $name(&self, n: i64, p: u64, mode: RoundingMode) -> Result<Float> {

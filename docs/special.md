@@ -184,8 +184,11 @@ limit is 2/π. For n < −1 zero is a pole. Both methods allow
 
 For |x| ≤ 256, the Airy functions can use ascending series. Larger
 arguments up to 2³² use [real Airy asymptotics and remainder bounds](https://dlmf.nist.gov/9.7.iii).
-Integer-order Bessel J, Y, I and K support |n| ≤ 65,536 and |x| ≤ 2⁴⁰.
-For |x| > 16,384, they require n² ≤ |x|. Y and K require positive x.
+Integer-order Bessel functions support |n| ≤ 65,536. The argument
+limit is 2¹⁰²⁴ in magnitude for J and Y and 2⁶⁰ for I and K. Y and K
+require positive x. Beyond |x| = 16,384, n² must be at most 128 |x|.
+When n² > |x|, the implementation starts at orders zero and one and
+encloses the three-term recurrence with extra guard bits.
 The [Hankel remainder](https://dlmf.nist.gov/10.17.iv) bounds J and Y.
 The [modified Bessel remainder](https://dlmf.nist.gov/10.40.iii) bounds
 K directly and I through [continuation of K](https://dlmf.nist.gov/10.34.E5).
@@ -197,6 +200,32 @@ These methods reject invalid inputs with `Error::Domain`. They can return
 not fit their budgets. In particular, all working precisions are bounded
 by 2²⁴ bits and input leading exponents by ±65,536. Exponents outside
 the representable range can give `Error::Overflow`.
+
+For extremely small nonzero arguments, a symmetric error bound around
+one can leave a directed rounding decision unresolved. For ₀F₁, ₁F₁,
+₂F₁ and generalized pFq the implementation checks whether the first
+correction dominates all later terms. A separate ratio bound handles
+cylindrical J and I with an exact leading term. Both checks prove the
+side of the rounding boundary even at arguments such as 2⁻¹⁰⁰⁰⁰.
+
+## Special functions on intervals
+
+Enable `interval` for outward-rounded `Interval` methods. Each method
+below uses the precision of its input.
+
+| Methods with the `checked_` prefix | Domain |
+|---|---|
+| `gamma`, `ln_gamma`, `digamma`, `polygamma(n)`, `e1` | Positive reals |
+| `zeta` | x > 1 |
+| `ei` | Either side of zero, with no zero in the interval |
+| `erfi`, `erf_inv`, `erfc_inv` | Same as for individual real inputs |
+| `elliptic_k`, `elliptic_e` | Parameters below 1 for K, up to 1 for E |
+| `lambert_w`, `lambert_wm1` | Same as for each real branch |
+
+For the gamma minimum the solver estimates the positive digamma root m.
+The true minimum lies in [1, 2]. Convexity of log Γ gives the global lower
+bound log Γ(m) − |ψ(m)| for any m in this interval. This guarantees a
+valid enclosure even if the Newton estimate is imperfect.
 
 ## Python and C bindings
 

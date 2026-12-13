@@ -318,7 +318,8 @@ PurempFloat *puremp_float_jacobi_dn(const PurempFloat *m, const PurempFloat *u, 
 
 /* Correctly rounded finite real functions. riemann_zeta includes negative
  * arguments. hurwitz_zeta(s,a) takes a > 0. Airy arguments have |x| <= 2^32.
- * Bessel orders have |n| <= 65536, |x| <= 2^40, and n^2 <= |x| when
+ * Bessel orders have |n| <= 65536. J and Y allow |x| <= 2^1024, I and K
+ * allow |x| <= 2^60. All four require n^2 <= 128 |x| when
  * |x| > 16384. Y and K require x > 0. Polylogarithms have |n| <= 256,
  * with real x <= 1 for positive order. Poles and unsupported working
  * ranges return NULL. */

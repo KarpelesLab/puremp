@@ -2826,20 +2826,17 @@ fn lehmer_divrem(x: u128, y: u128) -> (u128, u128) {
         let q = x / y;
         return (q as u128, (x - q * y) as u128);
     }
-    // Estimate from the leading 64 bits with one hardware word division (a
-    // u128 division is a software routine). `⌊x_t/(y_t+1)⌋ ≤ ⌊x/y⌋`, and with
-    // y_t ≥ 2^32 it undershoots by at most ~2, fixed by subtraction.
-    let s = x.leading_zeros();
-    let xt = ((x << s) >> 64) as u64;
-    let yt = ((y << s) >> 64) as u64;
-    if yt >> 32 != 0 {
-        let mut q = (xt / yt.saturating_add(1)) as u128;
-        let mut r = x - q * y;
-        while r >= y {
-            r -= y;
-            q += 1;
-        }
-        return (q, r);
+    // Use the high limbs directly. With B = 2^64 and Y = floor(y / B),
+    // q = floor(x / ((Y+1) B)) never overshoots and Y+1 fits a limb
+    // since x >= 4y. When q < Y the remainder satisfies
+    //     x - q y < y + (q+1) B <= 2y,
+    // so one correction suffices. Otherwise use full division.
+    let yt = (y >> 64) as u64;
+    let q = ((x >> 64) as u64) / (yt + 1);
+    if q < yt {
+        let q = q as u128;
+        let r = x - q * y;
+        return if r >= y { (q + 1, r - y) } else { (q, r) };
     }
     let q = x / y;
     (q, x - q * y)
@@ -2890,6 +2887,42 @@ fn lehmer_mat(mut x: u128, mut y: u128, lo: u128) -> Option<LehmerMat> {
         b2,
         odd,
     })
+}
+
+/// Lehmer pass without a Half-GCD stopping point. Test a sufficient
+/// condition in the high limbs alone. If the next pair (y, r) has
+/// r ≥ B = 2^64, the inverse matrix relations
+/// `x_initial = b2·y + b1·r` and `y_initial = a2·y + a1·r` imply
+/// `b1 + b2 < B` and `a1 + a2 < B`, since both inputs are below B².
+/// Thus the non-negative matrix updates fit in a limb. Requiring
+/// `y − r ≥ B` too proves both of Jebelean's inequalities.
+fn lehmer_gcd_mat(mut x: u128, mut y: u128) -> Option<LehmerMat> {
+    let (mut a1, mut b1, mut a2, mut b2) = (1u64, 0u64, 0u64, 1u64);
+    let mut odd = false;
+    while y >> 64 != 0 {
+        let (q, r) = lehmer_divrem(x, y);
+        if r >> 64 == 0 || (y - r) >> 64 == 0 {
+            break;
+        }
+        let q = q as u64;
+        (a1, a2) = (a2, a1 + q * a2);
+        (b1, b2) = (b2, b1 + q * b2);
+        (x, y) = (y, r);
+        odd = !odd;
+    }
+    if b1 == 0 {
+        // No step taken. Try the tighter test before resorting to a
+        // full division for nearly equal or very unbalanced inputs.
+        lehmer_mat(x, y, 0)
+    } else {
+        Some(LehmerMat {
+            a1,
+            b1,
+            a2,
+            b2,
+            odd,
+        })
+    }
 }
 
 /// In place: `(u, v) ← (p·X − q·Y, r·Y − s·X)` with `(X, Y) = (u, v)`, or
@@ -3481,7 +3514,7 @@ impl ArithmeticScratch {
             }
             let m = if vn + 1 >= n {
                 let s = u[n - 1].leading_zeros();
-                lehmer_mat(top128(u, n, s), top128(v, n, s), 0)
+                lehmer_gcd_mat(top128(u, n, s), top128(v, n, s))
             } else {
                 None
             };
@@ -4978,7 +5011,7 @@ impl Nat {
             }
             let m = if vn + 1 >= n {
                 let s = u[n - 1].leading_zeros();
-                lehmer_mat(top128(&u, n, s), top128(&v, n, s), 0)
+                lehmer_gcd_mat(top128(&u, n, s), top128(&v, n, s))
             } else {
                 None
             };
@@ -8848,6 +8881,30 @@ mod tests {
                     bi.extended_gcd_euclid(&ai),
                     "{bi:?} {ai:?}"
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn lehmer_gcd_mat_at_high_word_cutoff() {
+        // Choose a first quotient close to the largest the fast test
+        // accepts. Vary the remainder and its separation across 2^64.
+        let base = 1u128 << 64;
+        let y = 2 * base;
+        for r in [base - 1, base, base + 1] {
+            let x = (base / 2 - 1) * y + r;
+            let m = lehmer_gcd_mat(x, y).unwrap();
+            for (low_x, low_y) in [(0, u64::MAX), (u64::MAX, 0)] {
+                let mut u = [low_x, x as u64, (x >> 64) as u64];
+                let mut v = [low_y, y as u64, (y >> 64) as u64];
+                let (mut a, mut b) = (Nat::from_limbs(&u), Nat::from_limbs(&v));
+                lehmer_apply(&mut u, &mut v, &m);
+                let reduced = (Nat::from_limbs(&u), Nat::from_limbs(&v));
+                while a > reduced.0 {
+                    let rem = a.div_rem(&b).unwrap().1;
+                    (a, b) = (b, rem);
+                }
+                assert_eq!((a, b), reduced);
             }
         }
     }

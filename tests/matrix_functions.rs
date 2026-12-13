@@ -87,3 +87,23 @@ fn errors_and_budgets() {
         Err(Error::Domain)
     );
 }
+
+#[test]
+fn exact_singularity_precedes_schur_roundoff() {
+    // These Gram matrices have rank two. The second example can fill an
+    // original zero and leave a small residual in the final LU pivot.
+    for a in [
+        mat(3, &[13, 9, 1, 9, 9, -3, 1, -3, 5]),
+        mat(3, &[5, -6, 0, -6, 9, -3, 0, -3, 5]),
+    ] {
+        assert_eq!(matrix_log(&a, 80, 128), Err(Error::Domain));
+        assert_eq!(puremp::linalg::lu(&a, 80), Err(Error::Domain));
+    }
+    // An unlucky modular image must trigger verification, not rejection.
+    let a = mat(2, &[i32::MAX, 1, 0, 1]);
+    let log = matrix_log(&a, P, 40).unwrap();
+    assert_eq!(
+        log.get(0, 0).round(96, Nearest),
+        f(i32::MAX).ln(96, Nearest)
+    );
+}

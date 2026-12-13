@@ -228,8 +228,10 @@ fn solve(a: &M, b: &M, w: u64) -> Result<M> {
 /// are handled by scalar logarithms.
 ///
 /// `max_steps` limits QR steps and, separately, square roots. Exhausting
-/// either budget yields [`Error::NoConvergence`]. A nonpositive real
-/// eigenvalue detected numerically yields [`Error::Domain`]. Ill-conditioning
+/// either budget yields [`Error::NoConvergence`]. A singular input or a
+/// detected negative real eigenvalue yields [`Error::Domain`]. A failed
+/// modular nonsingularity test invokes exact elimination under the same
+/// resource limits as [`lu`]. Ill-conditioning
 /// near the branch cut and nonnormality can cause substantial loss of
 /// accuracy. Neither spectral classification nor output rounding is certified.
 ///
@@ -259,6 +261,7 @@ pub fn matrix_log(a: &M, precision: u64, max_steps: usize) -> Result<M> {
     let mut q = None;
     let mut roots = 0;
     if row_norm(&delta, w) > half {
+        super::direct::require_nonsingular(a)?;
         let s = schur(&t, w, max_steps)?;
         q = Some(s.q);
         t = s.t;

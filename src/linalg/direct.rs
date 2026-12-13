@@ -187,6 +187,51 @@ impl Exact {
     }
 }
 
+// Reject exact singularities before a similarity transform can perturb
+// zero eigenvalues. Full rank modulo an odd prime proves nonsingularity
+// for dyadic inputs. Modulo 2³¹−1, exponents reduce modulo 31 even for
+// negative powers, so this does not align widely separated exponents.
+pub(super) fn require_nonsingular(a: &Matrix<Float>) -> Result<()> {
+    const PRIME: u64 = (1 << 31) - 1;
+    let n = a.rows();
+    let mut v: Vec<u64> = a
+        .as_slice()
+        .iter()
+        .map(|x| {
+            let Some(e) = x.exponent() else { return 0 };
+            let r = (x.significand().unwrap().rem_small(PRIME) << e.rem_euclid(31)) % PRIME;
+            if x.is_sign_negative() && r != 0 {
+                PRIME - r
+            } else {
+                r
+            }
+        })
+        .collect();
+    for k in 0..n {
+        let Some(pivot) = (k..n).find(|&i| v[i * n + k] != 0) else {
+            // A nonzero determinant may itself be divisible by PRIME.
+            return Exact::factor(a, true).map(|_| ());
+        };
+        if pivot != k {
+            for j in k..n {
+                v.swap(k * n + j, pivot * n + j);
+            }
+        }
+        let d = v[k * n + k];
+        for i in k + 1..n {
+            let x = v[i * n + k];
+            if x == 0 {
+                continue;
+            }
+            // Division-free elimination, with products strictly below 2⁶².
+            for j in k + 1..n {
+                v[i * n + j] = (d * v[i * n + j] + PRIME * PRIME - x * v[k * n + j]) % PRIME;
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Factors a square matrix with partial row pivoting in cubic time.
 ///
 /// Selects the largest absolute entry remaining in the pivot column.
@@ -219,8 +264,21 @@ pub fn lu(a: &Matrix<Float>, precision: u64) -> Result<Lu> {
                 pivot = i;
             }
         }
-        if k > 0 && unresolved(u.get(pivot, k), a.get(permutation[pivot], k), precision) {
-            return Exact::factor(a, true)?.lu(precision);
+        if k > 0 {
+            let mut reference = a.get(permutation[pivot], k);
+            // A structural zero can fill during elimination, then cancel
+            // into a spurious pivot. Compare to the original column scale.
+            if reference.is_zero() {
+                for i in 0..n {
+                    let x = a.get(i, k);
+                    if x.abs() > reference.abs() {
+                        reference = x;
+                    }
+                }
+            }
+            if unresolved(u.get(pivot, k), reference, precision) {
+                return Exact::factor(a, true)?.lu(precision);
+            }
         }
         if u.get(pivot, k).is_zero() {
             return Err(Error::Domain);

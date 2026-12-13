@@ -13,6 +13,10 @@ on:
         type: string
         required: true
 
+concurrency:
+  group: wheels-${{ github.ref }}-${{ (github.event_name == 'push' || github.event_name == 'pull_request') && github.event_name || github.run_id }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 

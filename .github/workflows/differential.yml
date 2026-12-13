@@ -8,6 +8,10 @@ on:
   schedule:
     - cron: '19 4 * * 2'
 
+concurrency:
+  group: differential-${{ github.ref }}-${{ (github.event_name == 'push' || github.event_name == 'pull_request') && github.event_name || github.run_id }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 

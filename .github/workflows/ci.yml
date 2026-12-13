@@ -4,6 +4,11 @@ on:
   push:
     branches: [master]
   pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}-${{ (github.event_name == 'push' || github.event_name == 'pull_request') && github.event_name || github.run_id }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -110,13 +115,13 @@ jobs:
         run: cargo build --target ${{ matrix.target }} --no-default-features --features int
 
       - name: Build no_std arithmetic, algebra and numerical solvers
-        run: cargo build --target ${{ matrix.target }} --no-default-features --features rational,float,decimal,dyadic,sparse,multivariate,simplex,numerics
+        run: cargo build --target ${{ matrix.target }} --no-default-features --features rational,float,decimal,dyadic,sparse,multivariate,simplex,numerics,interval,fft,linalg,series,symbolic,units,serde
 
       - name: Check feature gates in tests and examples
         if: matrix.target == 'x86_64-unknown-linux-gnu'
         run: |
           cargo test --no-default-features
-          cargo test --no-default-features --features int,serde --test integration --test serde --test serde_extended
+          cargo test --no-default-features --features int,serde --test integration --test serde --test serde_extended --test serde_values
           cargo check --all-targets --no-default-features --features sparse,multivariate,simplex
 
   msrv:
@@ -215,3 +220,30 @@ jobs:
 
       - name: cargo doc --no-deps (all stable features)
         run: cargo doc --no-deps --features "${{ env.STABLE_FEATURES }}"
+
+  compatibility:
+    name: Package and compare the public API with the last release
+    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: compatibility
+      - name: Verify the crate as shipped
+        run: cargo package
+      - name: Install the API checker
+        run: cargo install cargo-semver-checks --locked --version 0.50.0
+      - name: Compare against the nearest reachable release
+        run: |
+          tag=$(git describe --tags --abbrev=0 --match 'v[0-9]*')
+          echo "Baseline is $tag"
+          mkdir "$RUNNER_TEMP/baseline"
+          git archive "$tag" | tar -x -C "$RUNNER_TEMP/baseline"
+          cargo semver-checks check-release --baseline-root "$RUNNER_TEMP/baseline" \
+            --default-features --features serde,num-traits,ffi,rand,gnfs,dlog

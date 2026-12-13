@@ -479,6 +479,23 @@ PurempMatrix *puremp_matrix_mul(const PurempMatrix *a, const PurempMatrix *b);
  * Solvers take a single column b and return a column of coefficients.
  * Statistics use all entries. Precision is in bits. Sweeps limit the SVD. */
 typedef struct PurempFMatrix PurempFMatrix;
+PurempFMatrix *puremp_fmatrix_clone(const PurempFMatrix *a);
+
+/* Synchronous vector ODE solver. The initial state and derivatives are
+ * n-by-1 columns. Return a new owned matrix or NULL to abort. The solver
+ * consumes every callback result. Only borrow t and y during the callback.
+ * DOPRI5 takes a NULL Jacobian. SDIRK2 and BDF2 require an n-by-n Jacobian.
+ * Result accessors return independent handles. The error is an estimate. */
+typedef struct PurempSystemEstimate PurempSystemEstimate;
+typedef PurempFMatrix *(*PurempSystemCallback)(const PurempFloat *t, const PurempFMatrix *y, void *context);
+PurempSystemEstimate *puremp_solve_system(int method, PurempSystemCallback f,
+    PurempSystemCallback jacobian, void *context, const PurempFloat *a, const PurempFloat *b,
+    const PurempFMatrix *initial, uint64_t precision, const PurempFloat *tolerance,
+    size_t max_evaluations);
+PurempFMatrix *puremp_system_estimate_value(const PurempSystemEstimate *e);
+PurempFloat *puremp_system_estimate_error(const PurempSystemEstimate *e);
+size_t puremp_system_estimate_evaluations(const PurempSystemEstimate *e);
+void puremp_system_estimate_free(PurempSystemEstimate *e);
 PurempFMatrix *puremp_fmatrix_new(size_t rows, size_t cols, const PurempFloat *const *data, size_t count);
 void puremp_fmatrix_free(PurempFMatrix *a);
 size_t puremp_fmatrix_rows(const PurempFMatrix *a);

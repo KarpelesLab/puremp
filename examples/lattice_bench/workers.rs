@@ -1,10 +1,11 @@
-//! Serial and threaded reductions of identical integer bases.
+//! Serial and threaded lattice reductions and vector searches.
 use super::{Rng, knapsack, square, time};
 use puremp::lattice::{
-    BkzParams, bkz_reduce_with, bkz_reduce_with_parallel, lll_reduce_fp, lll_reduce_fp_parallel,
-    lll_reduce_fp_transform, lll_reduce_fp_transform_parallel,
+    BkzParams, CvpPlan, bkz_reduce_with, bkz_reduce_with_parallel, closest_vector,
+    closest_vector_parallel, lll_reduce_fp, lll_reduce_fp_parallel, lll_reduce_fp_transform,
+    lll_reduce_fp_transform_parallel, shortest_vector, shortest_vector_parallel,
 };
-use puremp::parallel;
+use puremp::{Int, parallel};
 
 fn compare<T: PartialEq>(name: &str, serial: impl Fn() -> T, threaded: impl Fn() -> T) {
     let expected = serial();
@@ -73,16 +74,74 @@ pub(super) fn run() {
         || lll_reduce_fp_transform_parallel(&t),
     );
     let b = square(&mut rng, 32, 32);
-    let params = BkzParams::new(6).with_max_tours(1);
-    compare(
-        "BKZ-6 32x32, 32 bits, one tour",
-        || bkz_reduce_with(&b, &params),
-        || bkz_reduce_with_parallel(&b, &params),
-    );
+    for block in [6, 12, 20] {
+        let params = BkzParams::new(block).with_max_tours(1);
+        compare(
+            &format!("BKZ-{block} 32x32, 32 bits, one tour"),
+            || bkz_reduce_with(&b, &params),
+            || bkz_reduce_with_parallel(&b, &params),
+        );
+    }
     let batch: Vec<_> = (0..16).map(|_| square(&mut rng, 32, 128)).collect();
     compare(
         "16 bases 32x32, 128 bits",
         || batch.iter().map(|b| lll_reduce_fp(b)).collect::<Vec<_>>(),
         || parallel::map(&batch, |b| lll_reduce_fp(b)),
+    );
+    vector_search();
+}
+
+fn vector_search() {
+    let mut rng = Rng(0xdada);
+    let basis = square(&mut rng, 24, 32);
+    compare(
+        "SVP 24x24, 32 bits",
+        || shortest_vector(&basis),
+        || shortest_vector_parallel(&basis),
+    );
+
+    // Compare rebuilding the reduction for every target with sharing a
+    // single plan. Keep the one-time plan construction outside the timer.
+    let targets: Vec<Vec<_>> = (0..16)
+        .map(|_| (0..24).map(|_| rng.big(48)).collect())
+        .collect();
+    let direct = || {
+        targets
+            .iter()
+            .map(|t| closest_vector(&basis, t))
+            .collect::<Vec<_>>()
+    };
+    let plan = CvpPlan::new(&basis);
+    assert_eq!(plan.closest_vectors(&targets), direct());
+    compare("CVP 16 targets, 24x24, one-shot", direct, || {
+        parallel::map(&targets, |t| closest_vector(&basis, t))
+    });
+    compare(
+        "CVP 16 targets, 24x24, planned",
+        || plan.closest_vectors(&targets),
+        || plan.closest_vectors_parallel(&targets),
+    );
+
+    // A nearly orthogonal basis with a target close to half a step along
+    // every axis gives many plausible branches for a single search.
+    let mut rng = Rng(0xdada);
+    let basis: Vec<Vec<_>> = (0..24)
+        .map(|i| {
+            (0..24)
+                .map(|j| if i == j { Int::from(100) } else { rng.big(1) })
+                .collect()
+        })
+        .collect();
+    let target = vec![Int::from(44); 24];
+    let plan = CvpPlan::new(&basis);
+    compare(
+        "CVP near diagonal 24x24, one-shot",
+        || closest_vector(&basis, &target),
+        || closest_vector_parallel(&basis, &target),
+    );
+    compare(
+        "CVP near diagonal 24x24, planned",
+        || plan.closest_vector(&target),
+        || plan.closest_vector_parallel(&target),
     );
 }

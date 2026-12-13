@@ -329,11 +329,13 @@ pub use roots::{
 pub mod stats;
 #[cfg(feature = "stats")]
 pub use stats::{
-    Beta, Binomial, Cauchy, ChiSquared, ConfidenceInterval, Exponential, FisherF, Gamma, LogNormal,
-    Logistic, NegativeBinomial, Normal, Poisson, StreamingCovariance, StreamingStats, StudentT,
-    Uniform, Weibull, binomial_proportion_interval, correlation, covariance,
-    exponential_rate_interval, mean, median, normal_mean_interval, poisson_rate_interval, quantile,
-    sample_covariance, sample_std_dev, sample_variance, std_dev, variance,
+    Alternative, Beta, Binomial, Cauchy, ChiSquared, ConfidenceInterval, Exponential, FisherF,
+    Gamma, LinearRegression, LogNormal, Logistic, NegativeBinomial, Normal, Poisson,
+    StreamingCovariance, StreamingStats, StudentT, TestResult, Uniform, Weibull,
+    binomial_proportion_interval, bootstrap_interval, bootstrap_mean_interval, chi_square_test,
+    correlation, covariance, exponential_rate_interval, linear_regression, mean, median,
+    normal_mean_interval, one_sample_t_test, poisson_rate_interval, quantile, sample_covariance,
+    sample_std_dev, sample_variance, std_dev, variance, welch_t_test,
 };
 
 #[cfg(feature = "integral")]

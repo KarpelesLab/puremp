@@ -52,6 +52,11 @@ pub use distributions::{
     Beta, Cauchy, ChiSquared, FisherF, Gamma, LogNormal, Logistic, StudentT, Weibull,
 };
 pub mod fit;
+mod inference;
+pub use inference::{
+    Alternative, LinearRegression, TestResult, bootstrap_interval, bootstrap_mean_interval,
+    chi_square_test, linear_regression, one_sample_t_test, welch_t_test,
+};
 mod sample;
 mod stream;
 pub use fit::{

@@ -217,7 +217,7 @@ pub struct ConfidenceInterval {
 }
 
 // The tail size is an exact dyadic, even for very low confidence levels.
-fn alpha(c: &Float, p: u64) -> Result<Float> {
+pub(super) fn alpha(c: &Float, p: u64) -> Result<Float> {
     let w = check_samples(core::slice::from_ref(c), p)?;
     if c.is_zero() || c.is_sign_negative() || c >= &num(1, 1) {
         return Err(Error::Domain);

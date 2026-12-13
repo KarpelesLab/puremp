@@ -726,3 +726,8 @@ pub use calculus::{
     matrix_cos, matrix_cosh, matrix_exp_frechet, matrix_frechet, matrix_log_frechet, matrix_sin,
     matrix_sin_cos, matrix_sinh, matrix_sinh_cosh, matrix_sqrt_frechet, matrix_tan, matrix_tanh,
 };
+
+#[cfg(feature = "complex")]
+mod complex_svd;
+#[cfg(feature = "complex")]
+pub use complex_svd::{ComplexSvd, complex_svd};

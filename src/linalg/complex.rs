@@ -22,7 +22,7 @@ pub struct ComplexCholesky {
     pub l: M,
 }
 
-fn work<'a>(values: impl Iterator<Item = &'a C>, n: usize, p: u64) -> Result<u64> {
+pub(super) fn work<'a>(values: impl Iterator<Item = &'a C>, n: usize, p: u64) -> Result<u64> {
     if p == 0 {
         return Err(Error::Domain);
     }
@@ -61,7 +61,7 @@ pub(super) fn round(x: &C, p: u64) -> Result<C> {
     ))
 }
 
-fn rounded(a: &M, p: u64) -> Result<M> {
+pub(super) fn rounded(a: &M, p: u64) -> Result<M> {
     let data = a
         .as_slice()
         .iter()
@@ -89,7 +89,7 @@ fn norm(x: &[C], w: u64) -> Result<Float> {
     ss.checked_sqrt(w, Nearest)
 }
 
-fn divide(z: &C, d: &Float, w: u64) -> Result<C> {
+pub(super) fn divide(z: &C, d: &Float, w: u64) -> Result<C> {
     Ok(C::new(
         z.re.checked_div(d, w, Nearest)?,
         z.im.checked_div(d, w, Nearest)?,

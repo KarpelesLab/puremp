@@ -51,9 +51,13 @@ use crate::int::Int;
 use crate::rational::Rational;
 
 mod cvp;
+mod enumeration;
 mod exact;
+pub use enumeration::{
+    EnumerationLimits, EnumerationResult, EnumerationStatus, vectors_within, vectors_within_with,
+};
 mod search;
-pub use cvp::CvpPlan;
+pub use cvp::{CvpPlan, babai_nearest_plane, lattice_contains, lattice_coordinates};
 use search::{Scratch, Search};
 
 // ---------------------------------------------------------------------------
@@ -244,14 +248,14 @@ fn shortest_vector_impl(basis: &[Vec<Int>], parallel: bool) -> Option<Vec<Int>> 
 ///
 /// If the rows and `target` do not all have the same length.
 pub fn closest_vector(basis: &[Vec<Int>], target: &[Int]) -> Vec<Int> {
-    CvpPlan::new(basis).closest_vector(target)
+    cvp::closest_once(basis, target, false)
 }
 
 /// Parallel [`closest_vector`] using the current [thread budget](crate::parallel).
 /// Use [`CvpPlan::closest_vectors_parallel`] for multiple targets on one basis.
 #[cfg(feature = "parallel")]
 pub fn closest_vector_parallel(basis: &[Vec<Int>], target: &[Int]) -> Vec<Int> {
-    CvpPlan::new_parallel(basis).closest_vector_parallel(target)
+    cvp::closest_once(basis, target, true)
 }
 
 // ---------------------------------------------------------------------------

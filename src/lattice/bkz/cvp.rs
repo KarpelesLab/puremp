@@ -1,11 +1,112 @@
 //! Reuse one reduced basis for many closest-vector queries.
 use super::*;
 
+/// Babai's nearest-plane approximation to [`closest_vector`].
+///
+/// Reduces the input and rounds Gram–Schmidt coordinates from last to first
+/// using exact integers, with half-integers rounded toward positive infinity.
+/// This skips the exponential enumeration step. The result is always a
+/// lattice vector and is closest for an orthogonal reduced basis.
+/// Empty and all-zero inputs yield the zero vector. Dependent rows are allowed.
+///
+/// # Panics
+///
+/// If the rows and `target` do not all have the same length.
+///
+/// ```
+/// use puremp::{Int, lattice::babai_nearest_plane};
+/// let row = |x, y| vec![Int::from(x), Int::from(y)];
+/// let basis = [row(3_i32, 0_i32), row(0, 5)];
+/// assert_eq!(babai_nearest_plane(&basis, &row(7, -4)), row(6, -5));
+/// ```
+pub fn babai_nearest_plane(basis: &[Vec<Int>], target: &[Int]) -> Vec<Int> {
+    check_dimensions(basis, target);
+    let Some(g) = reduced_basis(basis, false) else {
+        return vec![Int::ZERO; target.len()];
+    };
+    let mut lt = Vec::new();
+    g.project_into(target, &Projection::Direct, &mut lt);
+    g.babai(&mut lt)
+}
+
+/// Whether `target` is an integer combination of the given rows.
+///
+/// Accepts dependent generators. The empty lattice contains only zero.
+/// For repeated tests on the same lattice, see [`CvpPlan::contains`].
+///
+/// # Panics
+///
+/// If the rows and `target` do not all have the same length.
+pub fn lattice_contains(basis: &[Vec<Int>], target: &[Int]) -> bool {
+    check_dimensions(basis, target);
+    if target.iter().all(Int::is_zero) {
+        return true;
+    }
+    Gso::new(independent_basis(basis)).is_some_and(|g| g.direct_coordinates(target).is_some())
+}
+
+/// Integer coefficients `x` such that `target = Σ x[i] · basis[i]`, or
+/// `None` when `target` is outside the lattice.
+///
+/// Returns one coefficient per **input** row. If the rows are dependent the
+/// solution need not be unique, in which case any one solution is returned.
+/// Empty input yields an empty solution exactly when the target is zero.
+///
+/// # Panics
+///
+/// If the rows and `target` do not all have the same length.
+///
+/// ```
+/// use puremp::{Int, lattice::{lattice_contains, lattice_coordinates}};
+/// let row = |x, y| vec![Int::from(x), Int::from(y)];
+/// let basis = [row(3_i32, 1_i32), row(0, 5)];
+/// assert_eq!(lattice_coordinates(&basis, &row(6, -3)), Some(row(2, -1)));
+/// assert!(!lattice_contains(&basis, &row(6, -2)));
+/// ```
+pub fn lattice_coordinates(basis: &[Vec<Int>], target: &[Int]) -> Option<Vec<Int>> {
+    check_dimensions(basis, target);
+    if target.iter().all(Int::is_zero) {
+        return Some(vec![Int::ZERO; basis.len()]);
+    }
+    if basis.iter().flatten().all(Int::is_zero) {
+        return None;
+    }
+    // Independent input needs no change of basis.
+    if basis.len() <= target.len()
+        && let Some(g) = Gso::new(basis.to_vec())
+    {
+        return g.direct_coordinates(target);
+    }
+    let (reduced, transform) = crate::lattice::lll_reduce_fp_transform(basis);
+    let x = Gso::new(reduced)?.direct_coordinates(target)?;
+    // The last r rows of the unimodular transform generate the reduced basis.
+    let mut out = vec![Int::ZERO; basis.len()];
+    for (c, row) in x.iter().zip(&transform[basis.len() - x.len()..]) {
+        for (v, u) in out.iter_mut().zip(row) {
+            v.addmul(c, u);
+        }
+    }
+    Some(out)
+}
+
+fn check_dimensions(basis: &[Vec<Int>], target: &[Int]) {
+    assert!(
+        basis.iter().all(|row| row.len() == target.len()),
+        "lattice: basis vectors and target must share the same dimension"
+    );
+}
+
+pub(super) fn closest_once(basis: &[Vec<Int>], target: &[Int], parallel: bool) -> Vec<Int> {
+    CvpPlan::prepare(basis, parallel, false).query(target, &mut Query::default(), parallel)
+}
+
 /// A reduced lattice and its Gram–Schmidt data for repeated closest-vector queries.
 ///
-/// Construction owns a copy of the reduced basis. All queries borrow the plan
-/// immutably and can run concurrently. Each target must have the same dimension
-/// as the input rows. An empty basis accepts targets of any dimension.
+/// Construction stores the reduced basis and caches an exact triangular
+/// projection matrix for nonorthogonal bases. For a single target,
+/// [`closest_vector`] skips the cache setup. All queries borrow the plan
+/// immutably and can run concurrently. Each target must have the same
+/// dimension as the input rows. An empty basis accepts targets of any dimension.
 ///
 /// ```
 /// use puremp::{Int, lattice::CvpPlan};
@@ -20,9 +121,15 @@ pub struct CvpPlan {
 }
 
 struct Profile {
-    orthogonal: bool,
+    projection: Projection,
     mu: Vec<Vec<f64>>,
     bn: Vec<f64>,
+}
+
+enum Projection {
+    Direct,
+    Orthogonal,
+    Cached(Vec<Vec<Int>>),
 }
 
 #[derive(Default)]
@@ -39,21 +146,27 @@ impl CvpPlan {
     ///
     /// Panics if the rows differ in length.
     pub fn new(basis: &[Vec<Int>]) -> Self {
-        Self::prepare(basis, false)
+        Self::prepare(basis, false, true)
     }
 
     /// Like [`Self::new`] with parallel preprocessing under the current
     /// [thread budget](crate::parallel). Each query selects its own execution mode.
     #[cfg(feature = "parallel")]
     pub fn new_parallel(basis: &[Vec<Int>]) -> Self {
-        Self::prepare(basis, true)
+        Self::prepare(basis, true, true)
     }
 
-    fn prepare(basis: &[Vec<Int>], parallel: bool) -> Self {
+    fn prepare(basis: &[Vec<Int>], parallel: bool, cache: bool) -> Self {
         let state = reduced_basis(basis, parallel).map(|mut g| {
             // No more row updates. Discard the LLL workspace.
             g.gram = Vec::new();
             g.pending = Vec::new();
+            if cache {
+                for (i, row) in g.lam.iter_mut().enumerate() {
+                    row.truncate(i);
+                    row.shrink_to_fit();
+                }
+            }
             let orthogonal = g
                 .lam
                 .iter()
@@ -64,11 +177,50 @@ impl CvpPlan {
             } else {
                 g.block_data::<f64>(0, g.n(), None).unwrap_or_default()
             };
-            (g, Profile { orthogonal, mu, bn })
+            let projection = if orthogonal {
+                Projection::Orthogonal
+            } else if cache {
+                Projection::Cached(g.projection_rows())
+            } else {
+                Projection::Direct
+            };
+            (g, Profile { projection, mu, bn })
         });
         Self {
             dimension: basis.first().map(Vec::len),
             state,
+        }
+    }
+
+    /// Independent LLL-reduced rows used for all queries on this plan.
+    /// The slice length is the lattice rank.
+    pub fn reduced_basis(&self) -> &[Vec<Int>] {
+        self.state().map_or(&[], |g| &g.b)
+    }
+
+    /// Finds a nearby vector as in [`babai_nearest_plane`] using the plan's
+    /// reduced basis. Panics on a dimension mismatch.
+    pub fn babai_nearest_plane(&self, target: &[Int]) -> Vec<Int> {
+        let mut lt = self.project(target);
+        self.state()
+            .map_or_else(|| vec![Int::ZERO; target.len()], |g| g.babai(&mut lt))
+    }
+
+    /// Whether `target` belongs to this lattice, determined exactly without
+    /// enumeration. Panics on a dimension mismatch.
+    pub fn contains(&self, target: &[Int]) -> bool {
+        self.reduced_coordinates(target).is_some()
+    }
+
+    /// Integer coordinates in [`Self::reduced_basis`], or `None` if `target` is
+    /// outside the lattice. Panics on a dimension mismatch.
+    ///
+    /// Use [`lattice_coordinates`] for coefficients in the original input rows.
+    pub fn reduced_coordinates(&self, target: &[Int]) -> Option<Vec<Int>> {
+        let lt = self.project(target);
+        match self.state() {
+            Some(g) => g.coordinates(target, lt),
+            None => target.iter().all(Int::is_zero).then(Vec::new),
         }
     }
 
@@ -105,11 +257,28 @@ impl CvpPlan {
         crate::parallel::map_init(targets, 1, Query::default, |q, t| self.query(t, q, false))
     }
 
-    fn query(&self, target: &[Int], q: &mut Query, parallel: bool) -> Vec<Int> {
+    pub(super) fn state(&self) -> Option<&Gso> {
+        self.state.as_ref().map(|(g, _)| g)
+    }
+
+    pub(super) fn check_target(&self, target: &[Int]) {
         assert!(
             self.dimension.is_none_or(|d| d == target.len()),
             "closest_vector: basis vectors and target must share the same dimension"
         );
+    }
+
+    pub(super) fn project(&self, target: &[Int]) -> Vec<Int> {
+        self.check_target(target);
+        let mut lt = Vec::new();
+        if let Some((g, profile)) = &self.state {
+            g.project_into(target, &profile.projection, &mut lt);
+        }
+        lt
+    }
+
+    fn query(&self, target: &[Int], q: &mut Query, parallel: bool) -> Vec<Int> {
+        self.check_target(target);
         let Some((g, profile)) = &self.state else {
             return vec![Int::ZERO; target.len()];
         };
@@ -118,22 +287,98 @@ impl CvpPlan {
 }
 
 impl Gso {
-    /// Exact CVP over the whole (LLL-reduced) basis.
-    fn cvp(&self, target: &[Int], profile: &Profile, q: &mut Query, parallel: bool) -> Vec<Int> {
+    // Express d[j]·b*_j as a combination of b_0, …, b_j. Its coefficients
+    // are integers by Cramer's rule on the preceding j×j Gram matrix.
+    // The component along b*_i vanishes for i < j, giving a triangular solve.
+    fn projection_rows(&self) -> Vec<Vec<Int>> {
+        let (d, lam) = self.exact(self.n());
+        let row = |j: usize| {
+            let mut x = vec![Int::ZERO; j + 1];
+            x[j] = d[j].clone();
+            if j > 0 {
+                x[j - 1] = lam[j][j - 1].neg();
+            }
+            for i in (0..j.saturating_sub(1)).rev() {
+                let mut sum = Int::ZERO;
+                for k in i + 1..=j {
+                    sum.submul(&x[k], &lam[k][i]);
+                }
+                x[i] = sum.div_exact(&d[i + 1]);
+            }
+            x
+        };
+        #[cfg(feature = "parallel")]
+        if self.parallel {
+            return crate::parallel::map_indices(self.n(), 6, row);
+        }
+        (0..self.n()).map(row).collect()
+    }
+
+    // λ_t[j] = d[j+1]·μ_{t,j} = d[j]·⟨t,b*_j⟩. Cached plans apply the
+    // triangular map in place, avoiding a Bareiss division per pair of rows.
+    fn project_into(&self, target: &[Int], projection: &Projection, lt: &mut Vec<Int>) {
+        let (d, lam) = self.exact(self.n());
+        lt.clear();
+        lt.extend(self.b.iter().map(|row| dot(target, row)));
+        match projection {
+            Projection::Direct => {
+                for j in 1..lt.len() {
+                    let prod = core::mem::take(&mut lt[j]);
+                    lt[j] = bareiss(prod, d, &lt[..j], &lam[j][..j]);
+                }
+            }
+            Projection::Orthogonal => {
+                for j in 1..lt.len() {
+                    lt[j] = lt[j].mul(&d[j]);
+                }
+            }
+            Projection::Cached(rows) => {
+                for j in (1..lt.len()).rev() {
+                    lt[j] = dot(&lt[..=j], &rows[j]);
+                }
+            }
+        }
+    }
+
+    fn direct_coordinates(&self, target: &[Int]) -> Option<Vec<Int>> {
+        let mut lt = Vec::new();
+        self.project_into(target, &Projection::Direct, &mut lt);
+        self.coordinates(target, lt)
+    }
+
+    fn coordinates(&self, target: &[Int], mut lt: Vec<Int>) -> Option<Vec<Int>> {
+        let (d, lam) = self.exact(self.n());
+        for i in (0..self.n()).rev() {
+            let (q, rem) = lt[i].div_rem_trunc(&d[i + 1]);
+            if !rem.is_zero() {
+                return None;
+            }
+            for (v, c) in lt[..i].iter_mut().zip(&lam[i]) {
+                v.submul(&q, c);
+            }
+            lt[i] = q;
+        }
+        // A projection can have integral coordinates even for an off-span target.
+        if self.n() < target.len() && self.combine(0, &lt) != target {
+            return None;
+        }
+        Some(lt)
+    }
+
+    // Babai's nearest plane. Afterwards |μ_{t',i}| ≤ 1/2 for t' = t − v.
+    fn babai(&self, lt: &mut [Int]) -> Vec<Int> {
         let n = self.n();
         let (d, lam) = self.exact(n);
-        // Integral coordinates of the target: λ_t[j] = d_{j+1}·μ_{t,j}.
-        let lt = &mut q.lt;
-        lt.resize(n, Int::ZERO);
-        for j in 0..n {
-            lt[j] = bareiss(dot(target, &self.b[j]), d, &lt[..j], &lam[j][..j]);
-        }
-        // Babai's nearest plane: afterwards |μ_{t',i}| ≤ 1/2 for t' = t − v.
-        let mut babai = vec![Int::ZERO; target.len()];
-        let two = Int::from_i64(2);
+        let mut babai = vec![Int::ZERO; self.b[0].len()];
         for i in (0..n).rev() {
             let di1 = &d[i + 1];
-            let q = lt[i].mul(&two).add(di1).div_floor(&di1.mul(&two));
+            // Reuse the remainder for the residual, rounding ties toward +∞.
+            let (mut q, mut r) = lt[i].div_rem_floor(di1);
+            if r.add(&r) >= *di1 {
+                q = q.add(&Int::ONE);
+                r = r.sub(di1);
+            }
+            lt[i] = r;
             if q.is_zero() {
                 continue;
             }
@@ -143,11 +388,20 @@ impl Gso {
             for j in 0..i {
                 lt[j].submul(&q, &lam[i][j]);
             }
-            lt[i].submul(&q, di1);
         }
+        babai
+    }
+
+    /// Exact CVP over the whole (LLL-reduced) basis.
+    fn cvp(&self, target: &[Int], profile: &Profile, q: &mut Query, parallel: bool) -> Vec<Int> {
+        let n = self.n();
+        let (d, _) = self.exact(n);
+        let lt = &mut q.lt;
+        self.project_into(target, &profile.projection, lt);
+        let mut babai = self.babai(lt);
         // On an orthogonal basis the coordinate-wise minimizers are
         // jointly optimal, including ties. Avoid enumerating 2^n corners.
-        if profile.orthogonal || lt.iter().all(Int::is_zero) {
+        if matches!(profile.projection, Projection::Orthogonal) || lt.iter().all(Int::is_zero) {
             return babai;
         }
         let shifted: Vec<Int> = target.iter().zip(&babai).map(|(t, v)| t.sub(v)).collect();
@@ -206,6 +460,33 @@ mod tests {
 
     fn row(x: i64, y: i64) -> Vec<Int> {
         vec![Int::from_i64(x), Int::from_i64(y)]
+    }
+
+    #[test]
+    fn cached_projection_matches_bareiss() {
+        for n in 2..=12 {
+            let basis: Vec<Vec<_>> = (0..n)
+                .map(|i| {
+                    (0..n + 3)
+                        .map(|j| {
+                            let value = if i == j {
+                                100
+                            } else {
+                                (i * 5 + j * 2) % 13 - 6
+                            };
+                            Int::from(value)
+                        })
+                        .collect()
+                })
+                .collect();
+            let plan = CvpPlan::new(&basis);
+            let g = plan.state().unwrap();
+            let mut expected = Vec::new();
+            for t in &basis {
+                g.project_into(t, &Projection::Direct, &mut expected);
+                assert_eq!(plan.project(t), expected);
+            }
+        }
     }
 
     #[test]

@@ -63,14 +63,27 @@ impl Axis {
         for (j, m) in &self.coefficients {
             center.submul(&x[*j], m);
         }
-        let (q, r) = center.div_rem_floor(&self.scale);
-        if r.mul_2k(1) >= self.scale {
-            x[i] = q.add_u64(1);
-            (self.scale.sub(&r), Int::ONE.neg())
-        } else {
-            x[i] = q;
-            (r.neg(), Int::ONE)
-        }
+        let (value, offset, step) = nearest(&center, &self.scale);
+        x[i] = value;
+        (offset, step)
+    }
+}
+
+/// Nearest coefficient with ties rounded up, scaled error and initial step.
+pub(super) fn nearest(center: &Int, scale: &Int) -> (Int, Int, Int) {
+    let (q, r) = center.div_rem_floor(scale);
+    if &r.mul_2k(1) >= scale {
+        (q.add_u64(1), scale.sub(&r), Int::ONE.neg())
+    } else {
+        (q, r.neg(), Int::ONE)
+    }
+}
+
+pub(super) fn next_step(step: &Int) -> Int {
+    if step.is_positive() {
+        step.add_u64(1).neg()
+    } else {
+        step.neg().add_u64(1)
     }
 }
 
@@ -117,11 +130,7 @@ pub(super) fn enumerate(
             if !l.symmetric {
                 // Steps +1, −2, +3, ... or their negatives visit
                 // siblings in nondecreasing order of distance.
-                l.step = if l.step.is_positive() {
-                    l.step.add_u64(1).neg()
-                } else {
-                    l.step.neg().add_u64(1)
-                };
+                l.step = next_step(&l.step);
             }
         }
         let term = Rational::new(

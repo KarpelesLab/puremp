@@ -35,7 +35,13 @@ use crate::int::Int;
 use crate::rational::Rational;
 
 mod bkz;
-pub use bkz::{BkzParams, CvpPlan, bkz_reduce, bkz_reduce_with, closest_vector, shortest_vector};
+pub use bkz::{
+    BkzParams, CvpPlan, babai_nearest_plane, bkz_reduce, bkz_reduce_with, closest_vector,
+    lattice_contains, lattice_coordinates, shortest_vector,
+};
+pub use bkz::{
+    EnumerationLimits, EnumerationResult, EnumerationStatus, vectors_within, vectors_within_with,
+};
 #[cfg(feature = "parallel")]
 pub use bkz::{
     bkz_reduce_parallel, bkz_reduce_with_parallel, closest_vector_parallel,

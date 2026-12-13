@@ -9,6 +9,11 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
 
 ### Added
 
+- `babai_nearest_plane`, `lattice_contains` and `lattice_coordinates` for
+  approximation and exact membership tests, including dependent generators.
+- `vectors_within` and `vectors_within_with` enumerate an inclusive ball
+  with optional node and result limits and cooperative cancellation.
+- `ArithmeticScratch::div_exact_into` for repeated exact divisions.
 - [`CvpPlan`](docs/parallel.md#closest-vector-queries) for repeated
   closest-vector queries, including ordered parallel batches. Parallel
   shortest- and closest-vector searches can split a single large tree.
@@ -21,6 +26,8 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
 
 ### Changed
 
+- Exact integer division recovers quotient digits from low limbs.
+  `CvpPlan` caches the triangular projection for repeated targets.
 - BKZ reuses overlapping block data and maintains exact Gram–Schmidt
   entries through unit insertions. Expensive block searches and the final
   search after sieving can use parallel workers.

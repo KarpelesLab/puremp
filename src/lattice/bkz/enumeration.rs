@@ -1,0 +1,207 @@
+//! Inclusive sphere enumeration using integral Gram determinants.
+use super::*;
+
+/// Optional limits for a single call to [`vectors_within_with`].
+///
+/// Limits apply to enumeration. Basis preparation and target projection are
+/// not charged as nodes. The callback can read an atomic flag or a deadline.
+#[derive(Clone, Copy, Default)]
+pub struct EnumerationLimits<'a> {
+    nodes: Option<u64>,
+    vectors: Option<usize>,
+    cancelled: Option<&'a dyn Fn() -> bool>,
+}
+
+impl<'a> EnumerationLimits<'a> {
+    /// No limits. The number of points can grow exponentially with rank.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Stop before testing more than `n` candidate coefficients across all levels.
+    pub fn with_max_nodes(mut self, n: u64) -> Self {
+        self.nodes = Some(n);
+        self
+    }
+
+    /// Stop as soon as `n` vectors have been collected.
+    pub fn with_max_vectors(mut self, n: usize) -> Self {
+        self.vectors = Some(n);
+        self
+    }
+
+    /// Stop when `cancelled()` returns true. Polled before each node.
+    pub fn with_cancellation(mut self, cancelled: &'a dyn Fn() -> bool) -> Self {
+        self.cancelled = Some(cancelled);
+        self
+    }
+
+    fn stop(&self, result: &EnumerationResult) -> Option<EnumerationStatus> {
+        if self.vectors == Some(result.vectors.len()) {
+            Some(EnumerationStatus::VectorLimit)
+        } else if self.nodes == Some(result.visited_nodes) {
+            Some(EnumerationStatus::NodeLimit)
+        } else if self.cancelled.is_some_and(|f| f()) {
+            Some(EnumerationStatus::Cancelled)
+        } else {
+            None
+        }
+    }
+}
+
+/// Why a bounded search ended. Only [`Self::Complete`] certifies completeness.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum EnumerationStatus {
+    /// Exhausted the search space.
+    Complete,
+    /// Reached the node budget.
+    NodeLimit,
+    /// Collected the requested number of points.
+    VectorLimit,
+    /// The cancellation callback requested a stop.
+    Cancelled,
+}
+
+/// The points found so far and the work done in a bounded search.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct EnumerationResult {
+    /// Distinct lattice points in traversal order, including boundary points.
+    pub vectors: Vec<Vec<Int>>,
+    /// Number of trial coefficients tested, including rejected branches.
+    pub visited_nodes: u64,
+    /// Whether all points have been found.
+    pub status: EnumerationStatus,
+}
+
+/// All lattice points `v` with `‖v − target‖² ≤ radius_squared`.
+///
+/// Includes the zero vector when in range. Handles dependent rows and targets
+/// outside the span. Traversal order need not be sorted by distance. Output
+/// can be very large. Use [`vectors_within_with`] to bound time and memory.
+///
+/// Panics on a negative squared radius or inconsistent dimensions.
+///
+/// ```
+/// use puremp::{Int, lattice::vectors_within};
+/// let points = vectors_within(&[vec![Int::from(2)]], &[Int::ONE], &Int::ONE);
+/// assert_eq!(points.len(), 2); // 0 and 2
+/// ```
+pub fn vectors_within(basis: &[Vec<Int>], target: &[Int], radius_squared: &Int) -> Vec<Vec<Int>> {
+    CvpPlan::new(basis).vectors_within(target, radius_squared)
+}
+
+/// Like [`vectors_within`] with explicit budgets and cooperative cancellation.
+/// A stopped search returns the deterministic prefix it has already found.
+///
+/// ```
+/// use puremp::{Int, lattice::{EnumerationLimits, EnumerationStatus, vectors_within_with}};
+/// let limits = EnumerationLimits::new().with_max_nodes(1000).with_max_vectors(3);
+/// let r = vectors_within_with(&[vec![Int::ONE]], &[Int::ZERO], &Int::from(100), &limits);
+/// assert_eq!(r.status, EnumerationStatus::VectorLimit);
+/// assert_eq!(r.vectors.len(), 3);
+/// ```
+pub fn vectors_within_with(
+    basis: &[Vec<Int>],
+    target: &[Int],
+    radius_squared: &Int,
+    limits: &EnumerationLimits<'_>,
+) -> EnumerationResult {
+    CvpPlan::new(basis).vectors_within_with(target, radius_squared, limits)
+}
+
+impl CvpPlan {
+    /// Like [`vectors_within`] using the plan's precomputed projection.
+    pub fn vectors_within(&self, target: &[Int], radius_squared: &Int) -> Vec<Vec<Int>> {
+        self.vectors_within_with(target, radius_squared, &EnumerationLimits::new())
+            .vectors
+    }
+
+    /// Like [`vectors_within_with`] using the plan's precomputed projection.
+    pub fn vectors_within_with(
+        &self,
+        target: &[Int],
+        radius_squared: &Int,
+        limits: &EnumerationLimits<'_>,
+    ) -> EnumerationResult {
+        assert!(!radius_squared.is_negative(), "negative squared radius");
+        let lt = self.project(target);
+        let mut result = EnumerationResult {
+            vectors: Vec::new(),
+            visited_nodes: 0,
+            status: EnumerationStatus::Complete,
+        };
+        let Some(g) = self.state() else {
+            if let Some(reason) = limits.stop(&result) {
+                result.status = reason;
+            } else {
+                result.visited_nodes = 1;
+                if &sq_norm(target) <= radius_squared {
+                    result.vectors.push(vec![Int::ZERO; target.len()]);
+                }
+            }
+            return result;
+        };
+        let n = g.n();
+        let (d, lam) = g.exact(n);
+        // partial[i] = d[i] times the squared distance remaining after
+        // projecting away the first i basis rows. This is a bordered Gram
+        // determinant, integral even for a target outside the span.
+        let mut partial = vec![Int::ZERO; n + 1];
+        if n < target.len() {
+            let mut off = sq_norm(target);
+            for i in 0..n {
+                off = off.mul(&d[i + 1]).sub(&lt[i].square()).div_exact(&d[i]);
+            }
+            if off > radius_squared.mul(&d[n]) {
+                return result;
+            }
+            partial[n] = off;
+        }
+        let bound: Vec<_> = d[..n].iter().map(|di| radius_squared.mul(di)).collect();
+        let mut x = vec![Int::ZERO; n];
+        let mut offsets = vec![Int::ZERO; n];
+        let mut steps = vec![Int::ZERO; n];
+        let mut i = n - 1;
+        let mut descend = true;
+        loop {
+            if let Some(reason) = limits.stop(&result) {
+                result.status = reason;
+                return result;
+            }
+            result.visited_nodes = result.visited_nodes.saturating_add(1);
+            let scale = &d[i + 1];
+            if descend {
+                let mut center = lt[i].clone();
+                for j in i + 1..n {
+                    center.submul(&x[j], &lam[j][i]);
+                }
+                (x[i], offsets[i], steps[i]) = exact::nearest(&center, scale);
+            } else {
+                x[i] = x[i].add(&steps[i]);
+                offsets[i].addmul(&steps[i], scale);
+                steps[i] = exact::next_step(&steps[i]);
+            }
+            partial[i] = partial[i + 1]
+                .mul(&d[i])
+                .add(&offsets[i].square())
+                .div_exact(scale);
+            if partial[i] <= bound[i] {
+                if i > 0 {
+                    i -= 1;
+                    descend = true;
+                    continue;
+                }
+                result.vectors.push(g.combine(0, &x));
+            } else {
+                // Siblings are visited in order of increasing distance.
+                i += 1;
+                if i == n {
+                    return result;
+                }
+            }
+            descend = false;
+        }
+    }
+}

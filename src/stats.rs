@@ -26,6 +26,8 @@
 use crate::{Error, Float, Int, Result, RoundingMode::Nearest};
 use alloc::vec::Vec;
 
+mod distributions;
+pub use distributions::{ChiSquared, FisherF, StudentT};
 mod sample;
 
 fn top(x: &Float) -> Option<i128> {

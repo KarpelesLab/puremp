@@ -236,8 +236,8 @@ pub use roots::{
 pub mod stats;
 #[cfg(feature = "stats")]
 pub use stats::{
-    Exponential, Normal, Uniform, correlation, covariance, mean, median, quantile,
-    sample_covariance, sample_std_dev, sample_variance, std_dev, variance,
+    ChiSquared, Exponential, FisherF, Normal, StudentT, Uniform, correlation, covariance, mean,
+    median, quantile, sample_covariance, sample_std_dev, sample_variance, std_dev, variance,
 };
 
 #[cfg(feature = "integral")]

@@ -250,9 +250,12 @@ pub use numerics::{
 };
 #[cfg(all(feature = "numerics", feature = "linalg"))]
 pub use numerics::{
-    NonlinearSolution, constrained_least_squares, levenberg_marquardt, minimize_trust_region,
-    ode_bdf2, ode_bdf2_system, ode_sdirk2, ode_sdirk2_system, solve_nonlinear,
+    NonlinearSolution, automatic_jacobian, constrained_least_squares, finite_difference_jacobian,
+    levenberg_marquardt, minimize_trust_region, ode_bdf2, ode_bdf2_system, ode_sdirk2,
+    ode_sdirk2_system, solve_nonlinear,
 };
+#[cfg(all(feature = "numerics", feature = "linalg", feature = "parallel"))]
+pub use numerics::{automatic_jacobian_parallel, finite_difference_jacobian_parallel};
 #[cfg(all(feature = "numerics", feature = "parallel"))]
 pub use numerics::{integrate_gauss_kronrod_parallel, integrate_tanh_sinh_parallel};
 #[cfg(feature = "int")]

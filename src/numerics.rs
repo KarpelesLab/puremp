@@ -451,3 +451,10 @@ mod quadrature;
 pub use quadrature::{integrate_gauss_kronrod, integrate_tanh_sinh};
 #[cfg(feature = "parallel")]
 pub use quadrature::{integrate_gauss_kronrod_parallel, integrate_tanh_sinh_parallel};
+
+#[cfg(feature = "linalg")]
+mod jacobian;
+#[cfg(feature = "linalg")]
+pub use jacobian::{automatic_jacobian, finite_difference_jacobian};
+#[cfg(all(feature = "linalg", feature = "parallel"))]
+pub use jacobian::{automatic_jacobian_parallel, finite_difference_jacobian_parallel};

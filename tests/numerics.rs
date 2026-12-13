@@ -269,3 +269,97 @@ fn numerical_errors_propagate_through_crate_results() {
     assert_eq!(square_integral(4, 100), Err(Error::NoConvergence));
     assert_eq!(square_integral(P, 100), Ok(f(1.).div(&f(3.), P, Nearest)));
 }
+
+#[test]
+fn bfgs_rosenbrock_and_budget() {
+    use puremp::{Error, numerics::minimize_bfgs};
+    let mut calls = 0;
+    let tol = f(1e-30);
+    let result = minimize_bfgs(
+        |x| {
+            calls += 1;
+            assert!(x[0].precision() > P);
+            let a = f(1.) - x[0].clone();
+            let b = x[1].clone() - &x[0] * &x[0];
+            let value = &a * &a + f(100.) * (&b * &b);
+            let grad = vec![f(-2.) * a - f(400.) * x[0].clone() * b.clone(), f(200.) * b];
+            (value, grad)
+        },
+        &[f(-1.2), f(1.)],
+        P,
+        &tol,
+        200,
+    )
+    .unwrap();
+    assert_eq!(result.evaluations, calls);
+    assert!(result.gradient_norm <= tol && result.value < f(1e-55));
+    for x in result.point {
+        assert_eq!(x.precision(), P);
+        assert!((x - f(1.)).abs() < f(1e-28));
+    }
+    let x = [f(0.)];
+    let linear = |x: &[Float]| (x[0].clone(), vec![f(1.)]);
+    assert_eq!(
+        minimize_bfgs(linear, &x, P, &tol, 4),
+        Err(Error::ResourceLimit)
+    );
+    assert_eq!(minimize_bfgs(linear, &[], P, &tol, 10), Err(Error::Domain));
+    assert_eq!(minimize_bfgs(linear, &x, 0, &tol, 10), Err(Error::Domain));
+    assert_eq!(
+        minimize_bfgs(linear, &x, 1 << 30, &tol, 10),
+        Err(Error::ResourceLimit)
+    );
+    assert_eq!(
+        minimize_bfgs(|_| (f(0.), vec![]), &x, P, &tol, 10),
+        Err(Error::Domain)
+    );
+    assert_eq!(
+        minimize_bfgs(|_| (Float::nan(P), vec![f(0.)]), &x, P, &tol, 10),
+        Err(Error::Domain)
+    );
+    assert_eq!(
+        minimize_bfgs(|_| Err(Error::Overflow), &x, P, &tol, 10),
+        Err(Error::Overflow)
+    );
+}
+
+#[cfg(feature = "linalg")]
+#[test]
+fn damped_newton_system_checks_rounded_solution() {
+    use puremp::{Error, Matrix, numerics::solve_nonlinear};
+    let system = |x: &[Float]| {
+        let r = vec![&x[0] * &x[0] + &x[1] * &x[1] - f(4.), &x[0] - &x[1]];
+        let j = Matrix::new(2, 2, vec![&x[0] + &x[0], &x[1] + &x[1], f(1.), f(-1.)]);
+        Ok((r, j))
+    };
+    let x = [f(0.01), f(0.01)];
+    let tol = f(1e-32);
+    let out = solve_nonlinear(system, &x, P, &tol, 32).unwrap();
+    assert!(out.residual <= tol);
+    for v in out.solution {
+        assert_eq!(v.precision(), P);
+        assert!((v - f(2.).sqrt(P, Nearest)).abs() < tol);
+    }
+    assert_eq!(
+        solve_nonlinear(system, &x, 12, &tol, 32),
+        Err(Error::NoConvergence)
+    );
+    assert_eq!(
+        solve_nonlinear(system, &x, P, &tol, 1),
+        Err(Error::ResourceLimit)
+    );
+    assert_eq!(
+        solve_nonlinear(system, &[f(0.), f(0.)], P, &tol, 10),
+        Err(Error::NoConvergence)
+    );
+    assert_eq!(
+        solve_nonlinear(
+            |_| (vec![f(0.)], Matrix::new(1, 1, vec![f(1.)])),
+            &x,
+            P,
+            &tol,
+            10
+        ),
+        Err(Error::Domain)
+    );
+}

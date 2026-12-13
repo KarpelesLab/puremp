@@ -1,6 +1,10 @@
-//! Arbitrary-precision numerical quadrature and initial-value problems.
+//! Arbitrary-precision numerical quadrature, initial-value problems and local optimization.
 //!
-//! Both algorithms refine a grid and extrapolate in the squared mesh size.
+//! [`minimize_bfgs`] solves smooth unconstrained minimization problems.
+//! With `linalg`, `solve_nonlinear` applies damped Newton iterations to
+//! systems of nonlinear equations. Both check the rounded result.
+//!
+//! The integration and ODE algorithms refine a grid and extrapolate in the squared mesh size.
 //! The requested precision is the **output** precision in bits. The callback
 //! receives [`Float`] arguments at a higher working precision, so use
 //! `x.precision()` when computing its result. Error estimates are heuristic.
@@ -401,3 +405,8 @@ pub fn solve_ivp(
         panels = if panels == 2 { 4 } else { next_grid(panels)? };
     }
 }
+
+mod optimize;
+pub use optimize::{Evaluation, OptimizationResult, minimize_bfgs};
+#[cfg(feature = "linalg")]
+pub use optimize::{NonlinearSolution, solve_nonlinear};

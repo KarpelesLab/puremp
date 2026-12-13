@@ -158,7 +158,11 @@ pub use dual::Dual;
 #[cfg(feature = "numerics")]
 pub mod numerics;
 #[cfg(feature = "numerics")]
-pub use numerics::{Estimate, NumericalError, integrate, solve_ivp};
+pub use numerics::{
+    Estimate, NumericalError, OptimizationResult, integrate, minimize_bfgs, solve_ivp,
+};
+#[cfg(all(feature = "numerics", feature = "linalg"))]
+pub use numerics::{NonlinearSolution, solve_nonlinear};
 #[cfg(feature = "int")]
 mod checked;
 #[cfg(feature = "int")]

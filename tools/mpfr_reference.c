@@ -80,6 +80,10 @@ static void cases(mpfr_srcptr x, mpfr_prec_t p) {
     emit("sin", mpfr_sin, x, p);
     emit("cos", mpfr_cos, x, p);
     emit("tan", mpfr_tan, x, p);
+#if MPFR_VERSION >= MPFR_VERSION_NUM(4, 2, 0)
+    emit("sinpi", mpfr_sinpi, x, p);
+    emit("cospi", mpfr_cospi, x, p);
+#endif
 }
 
 /* Deterministic samples for functions whose precision checks remain
@@ -153,6 +157,13 @@ int main(int argc, char **argv) {
         mpfr_set_si_2exp(x, sign, 1024, MPFR_RNDN);
         cases(x, 53);
     }
+    for (int k = -5; k <= 5; ++k) {
+        mpfr_set_si_2exp(x, k, -1, MPFR_RNDN);
+        cases(x, 24);
+        mpfr_set_ui_2exp(epsilon, 1, -250, MPFR_RNDN);
+        mpfr_add(x, x, epsilon, MPFR_RNDN);
+        cases(x, 113);
+    }
     mpfr_set_ui(x, 1, MPFR_RNDN);
     cases(x, 1);
     static const mpfr_prec_t large[] = {1536, 4096, 8192, 9216, 16384, 32768};
@@ -194,6 +205,11 @@ int main(int argc, char **argv) {
             mpfr_mul_2si(c, c, i % 4 == 1 ? 1024 : -1024, MPFR_RNDN);
         }
         arithmetic(x, b, c, p);
+        if (i % 16 == 0 && !mpfr_zero_p(x)) {
+            /* Stress reciprocal windows crossing limb boundaries. */
+            mpfr_mul_2si(x, x, 271 + (long)(i % 3601), MPFR_RNDN);
+            cases(x, p);
+        }
     }
     mpfr_clears(b, c, (mpfr_ptr)0);
     mpfr_set_prec(x, 321);

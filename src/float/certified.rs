@@ -21,6 +21,8 @@ enum Function {
     Sin,
     Cos,
     Tan,
+    Sinpi,
+    Cospi,
 }
 
 // Fractional bits available for extra work, including argument reduction.
@@ -67,6 +69,8 @@ macro_rules! checked_function {
 }
 
 mod elementary;
+mod trigonometry;
+mod two_over_pi;
 
 impl Float {
     checked_function!(
@@ -224,7 +228,9 @@ fn evaluate(x: &Float, op: Function, p: u64, mode: RoundingMode, limit: u64) -> 
     }
     if x.is_zero() {
         return Ok(match op {
-            Function::Exp | Function::Exp2 | Function::Cos => Float::from_int(&Int::ONE, p, mode),
+            Function::Exp | Function::Exp2 | Function::Cos | Function::Cospi => {
+                Float::from_int(&Int::ONE, p, mode)
+            }
             _ => Float::zero_signed(x.is_sign_negative(), p),
         });
     }
@@ -239,6 +245,9 @@ fn evaluate(x: &Float, op: Function, p: u64, mode: RoundingMode, limit: u64) -> 
         _ => {}
     }
 
+    if matches!(op, Function::Sinpi | Function::Cospi) {
+        return trigonometry::pi_scaled(x, op == Function::Sinpi, p, mode, limit);
+    }
     // For |x| < 1/2, |sin(x)-x| and |tan(x)-x| are below |x|³,
     // while 0 < 1−cos(x) < |x|².
     if e < -1 {
@@ -254,50 +263,18 @@ fn evaluate(x: &Float, op: Function, p: u64, mode: RoundingMode, limit: u64) -> 
             _ => {}
         }
     }
-
-    let extra = reduction_bits(e, limit)?;
-    let j = halvings(p, extra, limit, false);
-    refine(p + extra + 2 * j, limit, |w| {
-        let Some((q, r, reduction_error)) = reduce(x, w, true)? else {
-            return Ok(None);
-        };
-        // After reduction, discard the extra bits needed only to absorb
-        // multiplication of the constant's uncertainty by the quadrant.
-        let local = w - extra;
-        let r = r.div_2k_trunc(extra + j);
-        let error = reduction_error.div_2k_trunc(extra + j).add_u64(2);
-        let (mut even, mut odd, truncation) = series(&r, local, false);
-        // Sine and cosine have derivative bounded by one.
-        let radius = error.add_u64(truncation + 1).mul_2k(2 * j);
-        if j != 0 {
-            // On [-1,1]² the maps 2sc and 1−2s² are 4-Lipschitz
-            // in the max norm. Clamping cannot increase the error.
-            let unit = Int::ONE.mul_2k(local);
-            let neg = unit.neg();
-            for _ in 0..j {
-                let s = (&odd).clamp(&neg, &unit);
-                let c = (&even).clamp(&neg, &unit);
-                let twice = s.mul(c).div_2k_trunc(local - 1);
-                even = unit.sub(&s.square().div_2k_trunc(local - 1));
-                odd = twice;
-            }
-        }
-        let (s, c) = match q.mod_2k(2).to_u64().unwrap() {
-            0 => (odd, even),
-            1 => (even, odd.neg()),
-            2 => (odd.neg(), even.neg()),
-            _ => (even.neg(), odd),
-        };
+    trigonometry::radians(x, p, limit, |s, c, radius, scale| {
         if op == Function::Tan {
-            return tangent(s, c, radius, p, mode);
+            tangent(s, c, radius, p, mode)
+        } else {
+            agree(
+                if op == Function::Sin { s } else { c },
+                radius,
+                scale,
+                p,
+                mode,
+            )
         }
-        agree(
-            if op == Function::Sin { s } else { c },
-            radius,
-            -i128::from(local),
-            p,
-            mode,
-        )
     })
 }
 

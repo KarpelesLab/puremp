@@ -59,6 +59,8 @@ fn compare_with_mpfr() {
                     "ln" => (Float::ln, Some(Float::checked_ln)),
                     "sqrt" => (Float::sqrt, Some(Float::checked_sqrt)),
                     "sin" => (Float::sin, Some(Float::checked_sin)),
+                    "sinpi" => (Float::sinpi, Some(Float::checked_sinpi)),
+                    "cospi" => (Float::cospi, Some(Float::checked_cospi)),
                     "cos" => (Float::cos, Some(Float::checked_cos)),
                     "tan" => (Float::tan, Some(Float::checked_tan)),
                     "atan" => (Float::atan, None),
@@ -84,9 +86,22 @@ fn compare_with_mpfr() {
         let got = got.to_exact_string();
         let matches_checked =
             checked.is_none_or(|r| r.map(|v| v.to_exact_string()).as_deref() == Ok(expected));
-        if got != expected || !matches_checked {
+        let matches_pair = if op == "sin" || op == "cos" {
+            let component = |(s, c): (Float, Float)| if op == "sin" { s } else { c };
+            component(x.sin_cos(p, mode)).to_exact_string() == expected
+                && x.checked_sin_cos(p, mode)
+                    .map(component)
+                    .map(|v| v.to_exact_string())
+                    .as_deref()
+                    == Ok(expected)
+        } else {
+            true
+        };
+        if got != expected || !matches_checked || !matches_pair {
             if failures < 10 {
-                eprintln!("MPFR {line}, puremp {got}, checked match {matches_checked}");
+                eprintln!(
+                    "MPFR {line}, puremp {got}, checked match {matches_checked}, pair match {matches_pair}"
+                );
             }
             failures += 1;
         }

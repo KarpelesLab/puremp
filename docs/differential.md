@@ -64,7 +64,8 @@ by `cargo test` as well.
 
 The separate MPFR job compares both the checked and ordinary Rust methods for
 `exp`, `exp2`, `expm1`, `ln`, `log1p`, `log2`, `sqrt`, `sin`, `cos`, `tan`,
-`fma` and `hypot` against MPFR. The reference program
+`sin_cos`, `fma` and `hypot` against MPFR. MPFR 4.2 or newer also checks
+`sinpi` and `cospi` around multiples of a half turn. The reference program
 exports the exact input and result as signed binary significands, exponents
 and precisions. This catches a one-bit error, a lost zero sign or a changed
 output precision without using decimal approximations.
@@ -97,3 +98,19 @@ hyperbolic functions, the error functions, gamma, log gamma, digamma and
 zeta. Inputs include dyadics within 2⁻²⁰⁰ of 1 and −1. These comparisons
 guard against regressions in the adaptive algorithms. They give no general
 rounding guarantee for those functions.
+
+
+## Rebuild the reciprocal used for angle reduction
+
+The sine and cosine kernels read windows of a 65,536-bit approximation
+to 2/π. Reproduce its little-endian limbs using the library's own π table
+and integer division, then compare them with
+`src/float/certified/two_over_pi.rs`.
+
+```sh
+cargo test --release --lib regenerate_reciprocal -- --ignored --nocapture
+cargo test --release --lib certify_reciprocal
+```
+
+The second test verifies the quotient and independently bounds its error
+using a binary-split arctangent series with 16 extra bits.

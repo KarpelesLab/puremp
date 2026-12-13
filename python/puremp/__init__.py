@@ -133,7 +133,7 @@ else:
 
 # Optional symbols keep earlier wheels usable for existing operations.
 for _names, _arity, _rounded in (
-    ("log1mexp erfcx atanpi acospi asinpi tanpi dawson", 1, True),
+    ("log1mexp erfcx atanpi acospi asinpi tanpi dawson erfi", 1, True),
     ("logaddexp remainder fmod atan2pi hypergeometric_0f1", 2, True),
     ("hypergeometric_1f1", 3, True),
     ("hypergeometric_2f1", 4, True),
@@ -158,7 +158,8 @@ for _names, _arity, _rounded in (
         if not _rounded and hasattr(_lib, "puremp_float_" + _name + "_rounded"):
             _f.bind(_name + "_rounded", _F, *([_F] * _arity), _U64, _CInt)
 
-for _name in ("bessel_j", "bessel_i", "bessel_y", "bessel_k", "polygamma", "polylog"):
+for _name in ("bessel_j", "bessel_i", "bessel_y", "bessel_k", "struve_h", "struve_l",
+              "polygamma", "polylog"):
     if hasattr(_lib, "puremp_float_" + _name):
         _f.bind(_name, _F, _F, _U64 if _name == "polygamma" else _I64, _U64, _CInt)
 
@@ -171,7 +172,8 @@ _d.bind("pow", _D, _D, _U32)
 
 
 _Size = _ct.c_size_t
-_U32_ORDERS = ("rootn", "legendre", "laguerre", "hermite", "chebyshev_t", "chebyshev_u")
+_U32_ORDERS = ("rootn", "legendre", "laguerre", "hermite", "chebyshev_t", "chebyshev_u",
+               "spherical_bessel_j", "spherical_bessel_y", "spherical_bessel_i", "spherical_bessel_k")
 for _name in _U32_ORDERS:
     if hasattr(_lib, "puremp_float_" + _name):
         _f.bind(_name, _F, _F, _U32, _U64, _CInt)
@@ -180,6 +182,9 @@ if hasattr(_lib, "puremp_float_frexp"):
     _f.bind("ldexp", _F, _F, _I)
     _f.bind("remquo", _F, _F, _F, _U64, _CInt, _ct.POINTER(_ct.c_int32))
     _f.bind("sin_cospi", _F, _F, _U64, _CInt, _ct.POINTER(_F))
+if hasattr(_lib, "puremp_float_hypergeometric_pfq"):
+    _f.bind("hypergeometric_pfq", _F, _F, _ct.POINTER(_F), _Size,
+            _ct.POINTER(_F), _Size, _U64, _CInt)
 for _name, _arity in (("sum", 1), ("dot", 2), ("norm", 1), ("logsumexp", 1), ("weighted_sum", 2)):
     if hasattr(_lib, "puremp_float_" + _name):
         _f.bind(_name, _F, *([_ct.POINTER(_F)] * _arity), _Size, _U64, _CInt)
@@ -842,6 +847,10 @@ class Float(_Number):
     def dawson(self, precision=None, rounding=RoundingMode.NEAREST):
         return self._math("dawson", (), precision, rounding)
 
+    def erfi(self, precision=None, rounding=RoundingMode.NEAREST):
+        """Imaginary error function, −i erf(i x)."""
+        return self._math("erfi", (), precision, rounding)
+
     def logaddexp(self, other, precision=None, rounding=RoundingMode.NEAREST):
         return self._math("logaddexp", (other,), precision, rounding)
 
@@ -862,6 +871,31 @@ class Float(_Number):
 
     def hypergeometric_2f1(self, a, b, c, precision=None, rounding=RoundingMode.NEAREST):
         return self._math("hypergeometric_2f1", (a, b, c), precision, rounding)
+
+    def hypergeometric_pfq(self, upper, lower, precision=None, rounding=RoundingMode.NEAREST):
+        """Evaluate pFq at this value with up to 64 parameters per iterable.
+
+        The default precision is the largest precision of the Float inputs.
+        Lower parameters must avoid zero and negative integers.
+        """
+        if not hasattr(_f, "hypergeometric_pfq"):
+            raise NotImplementedError("Rebuild puremp for Float.hypergeometric_pfq()")
+        bits = self.precision if precision is None else _precision(precision)
+        # Keep the owning wrappers alive until the C function returns.
+        values = ([], [])
+        for seq, group in zip((upper, lower), values):
+            for arg in seq:
+                if len(group) == 64:
+                    raise ValueError("expected at most 64 upper and 64 lower parameters")
+                if precision is None and isinstance(arg, Float):
+                    bits = max(bits, arg.precision)
+                v = self._coerce(arg)
+                if v is NotImplemented:
+                    raise TypeError("expected Float, integer or native float parameters")
+                group.append(v)
+        a, b = [(_F * len(group))(*(x._as_parameter_ for x in group)) for group in values]
+        return self._own(_f.hypergeometric_pfq(self, a, len(a), b, len(b), bits,
+                                               _mode(rounding, RoundingMode)), ValueError)
 
     def legendre(self, n, precision=None, rounding=RoundingMode.NEAREST):
         return self._ordered("legendre", n, precision, rounding)
@@ -1113,6 +1147,25 @@ class Float(_Number):
 
     def bessel_k(self, order, precision=None, rounding=RoundingMode.NEAREST):
         return self._ordered("bessel_k", order, precision, rounding)
+
+    def spherical_bessel_j(self, order, precision=None, rounding=RoundingMode.NEAREST):
+        return self._ordered("spherical_bessel_j", order, precision, rounding)
+
+    def spherical_bessel_y(self, order, precision=None, rounding=RoundingMode.NEAREST):
+        return self._ordered("spherical_bessel_y", order, precision, rounding)
+
+    def spherical_bessel_i(self, order, precision=None, rounding=RoundingMode.NEAREST):
+        return self._ordered("spherical_bessel_i", order, precision, rounding)
+
+    def spherical_bessel_k(self, order, precision=None, rounding=RoundingMode.NEAREST):
+        """Modified spherical Bessel function with k₀(x) = π exp(−x)/(2x)."""
+        return self._ordered("spherical_bessel_k", order, precision, rounding)
+
+    def struve_h(self, order, precision=None, rounding=RoundingMode.NEAREST):
+        return self._ordered("struve_h", order, precision, rounding)
+
+    def struve_l(self, order, precision=None, rounding=RoundingMode.NEAREST):
+        return self._ordered("struve_l", order, precision, rounding)
 
     def polygamma(self, order, precision=None, rounding=RoundingMode.NEAREST):
         return self._ordered("polygamma", order, precision, rounding)

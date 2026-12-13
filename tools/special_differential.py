@@ -95,9 +95,22 @@ def fixed():
     yield "logaddexp", 1000, (999,), lambda: 1000 + mp.log1p(mp.exp(-1))
     yield "log1mexp", -2.0**-100, (), lambda: mp.log(-mp.expm1(-mp.mpf(2)**-100))
     yield "dawson", 5, (), lambda: mp.sqrt(mp.pi) * mp.erfi(5) * mp.exp(-25) / 2
+    yield "erfi", -32, (), lambda: mp.erfi(-32)
+    yield "struve_h", 60, (-3,), lambda: mp.struveh(-3, 60)
+    yield "struve_l", 0.125, (-2,), lambda: mp.struvel(-2, 0.125)
+    yield "spherical_bessel_j", 2.0**-80, (8,), lambda: (
+        mp.sqrt(mp.pi * 2**79) * mp.besselj(8.5, 2.0**-80))
+    yield "spherical_bessel_y", -16, (3,), lambda: mp.sqrt(mp.pi / 32) * mp.bessely(3.5, 16)
+    yield "spherical_bessel_i", 60, (5,), lambda: mp.sqrt(mp.pi / 120) * mp.besseli(5.5, 60)
+    yield "spherical_bessel_k", 60, (5,), lambda: mp.sqrt(mp.pi / 120) * mp.besselk(5.5, 60)
     yield "hypergeometric_0f1", 0.25, (1.5,), lambda: mp.hyp0f1(1.5, 0.25)
     yield "hypergeometric_1f1", -2, (0.25, 0.75), lambda: mp.hyp1f1(0.25, 0.75, -2)
     yield "hypergeometric_2f1", 0.5, (0.25, 0.5, 1.5), lambda: mp.hyp2f1(0.25, 0.5, 1.5, 0.5)
+    for argument in (-31, 1 - 2.0**-30, 1):
+        yield "hypergeometric_2f1", argument, (0.25, 0.75, 1.5), (
+            lambda argument=argument: mp.hyp2f1(0.25, 0.75, 1.5, argument))
+    yield "hypergeometric_pfq", 0.5, ((0.25, 0.75, 1.25), (0.5, 2.5)), lambda: (
+        mp.hyper([0.25, 0.75, 1.25], [0.5, 2.5], 0.5))
     yield "legendre", 0.25, (7,), lambda: mp.legendre(7, 0.25)
     yield "hermite", 0.25, (7,), lambda: mp.hermite(7, 0.25)
     yield "laguerre", 0.25, (7,), lambda: mp.laguerre(7, 0, 0.25)
@@ -165,6 +178,15 @@ def sample(rng):
     yield "bessel_i", x, (n,), lambda: mp.besseli(n, x)
     yield "bessel_y", x, (n,), lambda: mp.bessely(n, x)
     yield "bessel_k", x, (n,), lambda: mp.besselk(n, x)
+    for kind in "jyik":
+        f = getattr(mp, "bessel" + kind)
+        yield "spherical_bessel_" + kind, x, (abs(n),), (
+            lambda f=f: mp.sqrt(mp.pi / (2 * x)) * f(abs(n) + 0.5, x))
+    yield "struve_h", x, (n,), lambda: mp.struveh(n, x)
+    yield "struve_l", x, (n,), lambda: mp.struvel(n, x)
+    yield "erfi", s, (), lambda: mp.erfi(s)
+    yield "hypergeometric_2f1", -x, (a / 4, b / 4, 1.5), lambda: mp.hyp2f1(a / 4, b / 4, 1.5, -x)
+    yield "hypergeometric_pfq", s, ((t, a), (b, 1.5)), lambda: mp.hyper([t, a], [b, 1.5], s)
     yield "airy_ai", s, (), lambda: mp.airyai(s)
     yield "airy_bi", s, (), lambda: mp.airybi(s)
     z = (2 * rng.randrange(-256, 64) + 1) / 128

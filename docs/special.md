@@ -214,6 +214,19 @@ x = shape.gamma_q_inv(q, precision=144)
 assert shape.gamma_q(x, precision=96, rounding=RoundingMode.NEAREST) == q
 ```
 
+For pFq, pass iterables of upper and lower parameters. The default
+precision is the largest precision among the Python `Float` inputs.
+In C, pass the pointer to each array of borrowed handles followed by
+its length. Empty arrays may use a null pointer.
+
+```python
+from puremp import Float
+
+x = Float(-31, 96)
+assert x.hypergeometric_pfq([0.25, 0.75], [1.5]) == x.hypergeometric_2f1(0.25, 0.75, 1.5)
+assert Float(1).spherical_bessel_j(0) == Float(1).sin()
+```
+
 With the `ffi` feature, C callers pass the receiver as the first argument.
 The [header](https://github.com/KarpelesLab/puremp/blob/master/include/puremp.h)
 lists the rounding modes. Forward gamma

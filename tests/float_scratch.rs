@@ -75,3 +75,42 @@ fn failed_writes_preserve_output() {
     assert_eq!(a.add_assign_round(&x, Nearest), Err(Error::Overflow));
     assert_eq!(a, x);
 }
+
+#[test]
+fn in_place_precision_matches_borrowed_rounding() {
+    for p in [2, 53, 64, 65, 128, 257, 1024] {
+        let ones = Int::ONE.mul_2k(p).sub(&Int::ONE);
+        let x = Float::from_int_exp(&ones, -19, p, Nearest);
+        for original in [&x, &-x.clone(), &Float::neg_zero(p)] {
+            for bits in [0, 1, 2, 53, 64, 65, p - 1, p, p + 1] {
+                for mode in [
+                    Nearest,
+                    TowardZero,
+                    TowardPositive,
+                    TowardNegative,
+                    AwayFromZero,
+                ] {
+                    let (expected, flag) = original.round_ternary(bits, mode);
+                    let mut value = original.clone();
+                    assert_eq!(value.round_assign(bits, mode), Ok(flag));
+                    assert_eq!(value.to_exact_string(), expected.to_exact_string());
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn in_place_precision_preserves_input_on_failure() {
+    let mut x = Float::from_int_exp(&Int::from(7), i64::MAX - 1, 3, Nearest);
+    let before = x.to_exact_string();
+    assert_eq!(x.round_assign(2, Nearest), Err(Error::Overflow));
+    assert_eq!(x.to_exact_string(), before);
+    let expected = x.round_ternary(2, TowardZero);
+    assert_eq!(x.round_assign(2, TowardZero), Ok(expected.1));
+    assert_eq!(x, expected.0);
+    let mut y = Float::from_int_exp(&Int::ONE, i64::MIN, 1, Nearest);
+    let before = y.to_exact_string();
+    assert_eq!(y.round_assign(2, Nearest), Err(Error::Overflow));
+    assert_eq!(y.to_exact_string(), before);
+}

@@ -45,6 +45,12 @@ fn rounded(z: &C, p: u64) -> C {
     C::new(z.re.round(p, Nearest), z.im.round(p, Nearest))
 }
 
+// All components and intermediate exponents are bounded by validate().
+fn round_output(z: &mut C, p: u64) {
+    z.re.round_assign(p, Nearest).unwrap();
+    z.im.round_assign(p, Nearest).unwrap();
+}
+
 // Keep the component operation and rounding order of Complex::mul while
 // borrowing the input significands in the four scalar products.
 fn product(a: &C, b: &C) -> C {
@@ -228,7 +234,7 @@ impl Butterfly {
                 let r = &roots[k * stride];
                 if k * stride == roots.len() / 2 && !b.im.is_zero() && !b.re.is_zero() {
                     core::mem::swap(&mut b.re, &mut b.im);
-                    b.im = b.im.neg();
+                    b.im.neg_assign();
                 } else {
                     mul.mul_into(ac, &b.re, &r.re, Nearest).unwrap();
                     mul.mul_into(bd, &b.im, &r.im, Nearest).unwrap();
@@ -263,15 +269,17 @@ fn finish_inverse(data: &mut [C], w: u64) {
         // Exact scaling preserves precision and signed zeros.
         let shift = -i64::from(data.len().ilog2());
         for x in data {
-            x.re = x.re.ldexp(shift);
-            x.im = -x.im.ldexp(shift);
+            x.re.checked_ldexp_assign(shift).unwrap();
+            x.im.checked_ldexp_assign(shift).unwrap();
+            x.im.neg_assign();
         }
         return;
     }
     let n = Float::from_int(&Int::from(data.len()), w, Nearest);
     for x in data {
         x.re = x.re.div(&n, w, Nearest);
-        x.im = x.im.neg().div(&n, w, Nearest);
+        x.im.neg_assign();
+        x.im = x.im.div(&n, w, Nearest);
     }
 }
 
@@ -282,7 +290,7 @@ fn spectral_product<const PAR: bool>(a: &mut [C], spectrum: Option<&[C]>, roots:
     for (i, x) in a.iter_mut().enumerate() {
         let y = spectrum.map_or(&*x, |s| &s[i]);
         *x = product(x, y);
-        x.im = x.im.neg();
+        x.im.neg_assign();
     }
     radix_two::<PAR>(a, roots);
     finish_inverse(a, w);
@@ -444,7 +452,7 @@ impl FftPlan {
     fn prepare(&self, v: &C, inverse: bool) -> C {
         let mut z = rounded(v, self.working);
         if inverse {
-            z.im = z.im.neg();
+            z.im.neg_assign();
         }
         z
     }
@@ -477,7 +485,7 @@ impl FftPlan {
             finish_inverse(data, w);
         }
         for z in data {
-            *z = rounded(z, self.precision);
+            round_output(z, self.precision);
         }
     }
 
@@ -634,7 +642,7 @@ fn convolution<const PAR: bool>(a: &[C], b: &[C], precision: u64) -> Result<Vec<
     spectral_product::<PAR>(&mut x, y.as_deref(), &roots, w);
     x.truncate(n);
     for z in &mut x {
-        *z = rounded(z, precision);
+        round_output(z, precision);
     }
     Ok(x)
 }

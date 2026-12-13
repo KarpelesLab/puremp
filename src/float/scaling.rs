@@ -32,17 +32,24 @@ impl Float {
     /// The significand is unchanged. Returns [`Error::Overflow`] if the
     /// new stored exponent would be outside the signed 64-bit range.
     pub fn checked_ldexp(&self, shift: impl Into<i128>) -> Result<Self> {
+        let mut y = self.clone();
+        y.checked_ldexp_assign(shift)?;
+        Ok(y)
+    }
+
+    /// Scales in place as in [`Self::checked_ldexp`] without copying the
+    /// significand. On error, leaves the original value unchanged.
+    pub fn checked_ldexp_assign(&mut self, shift: impl Into<i128>) -> Result<()> {
         if !self.is_finite() {
             return Err(Error::Domain);
         }
-        let mut y = self.clone();
-        if let Repr::Normal { exp, .. } = &mut y.repr {
+        if let Repr::Normal { exp, .. } = &mut self.repr {
             *exp = i128::from(*exp)
                 .checked_add(shift.into())
                 .and_then(|n| i64::try_from(n).ok())
                 .ok_or(Error::Overflow)?;
         }
-        Ok(y)
+        Ok(())
     }
 
     /// Exact binary scaling, preserving signed zeros, infinities and NaNs.

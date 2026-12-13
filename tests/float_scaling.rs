@@ -54,3 +54,38 @@ fn modular_gap_and_low_quotient_bits() {
     let x = Float::from_int(&Int::ONE.mul_2k(130).add(&Int::from(13)), 131, Nearest);
     assert_eq!(x.remquo(&f(-1), 4, Nearest).1, -13);
 }
+
+#[test]
+fn signed_in_place_operations() {
+    for original in [
+        f(17),
+        f(-3),
+        Float::zero(53),
+        Float::neg_zero(53),
+        Float::infinity(53),
+        Float::neg_infinity(53),
+        Float::nan(53),
+    ] {
+        let mut y = original.clone();
+        y.neg_assign();
+        if original.is_nan() {
+            assert!(y.is_nan());
+        } else {
+            assert_ne!(y.is_sign_negative(), original.is_sign_negative());
+            assert_eq!(y, -original.clone());
+        }
+        y.neg_assign();
+        if original.is_finite() {
+            y.checked_ldexp_assign(-90).unwrap();
+            assert_eq!(y, original.ldexp(-90));
+            assert_eq!(y.is_sign_negative(), original.is_sign_negative());
+        } else {
+            assert_eq!(y.checked_ldexp_assign(0), Err(Error::Domain));
+            assert_eq!(y.round_assign(1, Nearest), Err(Error::Domain));
+            assert_eq!(y.to_exact_string(), original.to_exact_string());
+        }
+    }
+    let mut x = f(-1);
+    assert_eq!(x.checked_ldexp_assign(i128::MIN), Err(Error::Overflow));
+    assert_eq!(x, f(-1));
+}

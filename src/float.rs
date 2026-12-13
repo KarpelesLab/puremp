@@ -517,6 +517,36 @@ impl Float {
         self.try_round_ternary(precision, mode).map(|r| r.0)
     }
 
+    /// Changes the precision of a finite value in place, returning the
+    /// ordering of the new value relative to the original. Reducing
+    /// precision can reuse the significand buffer. As for
+    /// [`Self::checked_round`], nonfinite inputs and unrepresentable
+    /// exponents return an error, leaving the original value unchanged.
+    pub fn round_assign(&mut self, precision: u64, mode: RoundingMode) -> Result<Ordering> {
+        let p = precision.max(1);
+        match &mut self.repr {
+            Repr::NaN | Repr::Inf(_) => return Err(Error::Domain),
+            Repr::Zero(_) => {
+                self.precision = p;
+                return Ok(Ordering::Equal);
+            }
+            Repr::Normal { .. } if p == self.precision => return Ok(Ordering::Equal),
+            Repr::Normal { neg, sig, exp } if p < self.precision => {
+                // Account for a possible rounding carry before taking the
+                // buffer. Near the upper exponent limit, round by reference.
+                if exp.checked_add_unsigned(self.precision - p + 1).is_some() {
+                    let (value, flag) = Self::round_raw(*neg, core::mem::take(sig), *exp, p, mode);
+                    *self = value;
+                    return Ok(flag);
+                }
+            }
+            Repr::Normal { .. } => {}
+        }
+        let (value, flag) = self.try_round_ternary(p, mode)?;
+        *self = value;
+        Ok(flag)
+    }
+
     fn try_round_ternary(&self, precision: u64, mode: RoundingMode) -> Result<(Float, Ordering)> {
         Ok(match &self.repr {
             Repr::NaN => (Float::nan(precision), Ordering::Equal),
@@ -590,19 +620,15 @@ impl Float {
 
     /// Returns `-self` (same precision).
     pub fn neg(&self) -> Float {
-        let repr = match &self.repr {
-            Repr::NaN => Repr::NaN,
-            Repr::Inf(neg) => Repr::Inf(!neg),
-            Repr::Zero(neg) => Repr::Zero(!neg),
-            Repr::Normal { neg, sig, exp } => Repr::Normal {
-                neg: !neg,
-                sig: sig.clone(),
-                exp: *exp,
-            },
-        };
-        Float {
-            repr,
-            precision: self.precision,
+        -self.clone()
+    }
+
+    /// Negates in place without allocating. This also flips the sign of
+    /// zeros and infinities and leaves NaN unchanged.
+    pub fn neg_assign(&mut self) {
+        match &mut self.repr {
+            Repr::NaN => {}
+            Repr::Inf(neg) | Repr::Zero(neg) | Repr::Normal { neg, .. } => *neg = !*neg,
         }
     }
 
@@ -1576,8 +1602,9 @@ float_binop!(Div, div, div);
 impl core::ops::Neg for Float {
     type Output = Float;
     #[inline]
-    fn neg(self) -> Float {
-        Float::neg(&self)
+    fn neg(mut self) -> Float {
+        self.neg_assign();
+        self
     }
 }
 impl core::ops::Neg for &Float {

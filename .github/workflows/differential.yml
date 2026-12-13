@@ -1,0 +1,31 @@
+name: Differential arithmetic
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: '19 4 * * 2'
+
+permissions:
+  contents: read
+
+jobs:
+  differential:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: differential
+      - name: Check the repeatable corpus
+        run: python3 tools/differential.py
+      - name: Check a larger corpus seeded by the run ID
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        run: python3 tools/differential.py --seed "$GITHUB_RUN_ID" --cases 5000

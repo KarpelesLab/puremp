@@ -1306,8 +1306,25 @@ impl Float {
             Repr::Zero(_) => Float::neg_infinity(precision),
             Repr::Normal { neg: true, .. } => Float::nan(precision),
             Repr::Normal { .. } => {
-                let x = self.clone();
-                Float::ziv(precision, mode, move |w| ln_at(&x.round(w, NEAR), w))
+                // Do not round the input to the working precision before
+                // subtracting one. That can erase the entire logarithm.
+                let p = precision.max(1);
+                if self.precision > p && (-1..=0).contains(&floor_log2(self)) {
+                    let (d, exact) = self.sub_ternary(&iflt(1, 1), p + 1, NEAR);
+                    if exact == Ordering::Equal
+                        && !d.is_zero()
+                        && i128::from(floor_log2(&d)) < -i128::from(p) - 4
+                    {
+                        // For tiny d, 0 < d - ln(1+d) < d². Here d is
+                        // exactly on the (p+1)-bit grid and d² is less than
+                        // 1/8 of its spacing. Subtract 1/4 of a grid step
+                        // to resolve ties and directed rounding, even when
+                        // the correction lies beyond the Ziv guard limit.
+                        let step = iflt(1, 1).scale_pow2(d.exponent().unwrap() - 2);
+                        return d.sub(&step, p, mode);
+                    }
+                }
+                Float::ziv(p, mode, |w| ln_at(self, w))
             }
         }
     }
@@ -2473,6 +2490,9 @@ fn agm(a: &Float, b: &Float, w: u64) -> Float {
 /// both correct and fast there (its argument is tiny, so it needs few terms),
 /// so `ln_at` routes those inputs to the series regardless of precision.
 fn ln_near_one(x: &Float) -> bool {
+    if !(-1..=0).contains(&floor_log2(x)) {
+        return false;
+    }
     let d = x.sub(&iflt(1, 64), 64, NEAR);
     d.is_zero() || floor_log2(&d) < -32
 }
@@ -2682,16 +2702,26 @@ fn ln_at(x: &Float, w: u64) -> Float {
     ln_series_at(x, w)
 }
 
-/// `ln(x)` for finite non-zero `x > 0` at precision `w`, via argument reduction
-/// to `m ∈ [1, 2)` and the `atanh` series `ln(m) = 2·atanh((m−1)/(m+1))`.
-fn ln_series_at(x: &Float, w: u64) -> Float {
-    let bits = x.significand().map(|s| s.bit_len() as i64).unwrap_or(0);
-    let e = x.exponent().unwrap_or(0) + bits - 1; // floor(log2 x)
-    let m = x.scale_pow2(-e); // m ∈ [1, 2)
-    // ln(m) = 2·atanh((m−1)/(m+1))
+/// `ln(m) = 2·atanh((m−1)/(m+1))` for `1/2 ≤ m ≤ 2`.
+fn ln_reduced_at(m: &Float, w: u64) -> Float {
     let one = iflt(1, w);
     let y = m.sub(&one, w, NEAR).div(&m.add(&one, w, NEAR), w, NEAR);
-    let ln_m = iflt(2, w).mul(&atanh_series(&y, w), w, NEAR);
+    if y.is_sign_negative() {
+        atanh_series(&y.neg(), w).scale_pow2(1).neg()
+    } else {
+        atanh_series(&y, w).scale_pow2(1)
+    }
+}
+
+/// Evaluate directly on both sides of one. For x just below one the usual
+/// reduction would lose significant bits subtracting ln(2) from ln(2x).
+fn ln_series_at(x: &Float, w: u64) -> Float {
+    let e = floor_log2(x);
+    if (-1..=0).contains(&e) {
+        return ln_reduced_at(x, w);
+    }
+    let m = x.round(w, NEAR).scale_pow2(-e);
+    let ln_m = ln_reduced_at(&m, w);
     iflt(e, w).mul(&ln2_at(w), w, NEAR).add(&ln_m, w, NEAR)
 }
 
@@ -3997,6 +4027,32 @@ mod agm_tests {
             &Float::ln2(2000, Nearest)
         ));
         assert!(same(&pi_agm(2000, Nearest), &Float::pi(2000, Nearest)));
+    }
+
+    #[test]
+    fn ln_preserves_tiny_distances_from_one() {
+        for k in [128, 16_384] {
+            let p = 24;
+            let one = iflt(1, 1);
+            let delta = one.scale_pow2(-k);
+            let above = one.add(&delta, k as u64 + 1, NEAR);
+            let below = one.sub(&delta, k as u64 + 1, NEAR);
+            // ln(1+d) lies immediately below d for either sign of d.
+            let next_down = delta.sub(&delta.scale_pow2(-24), p, NEAR);
+            let more_negative = delta.neg().sub(&delta.scale_pow2(-23), p, NEAR);
+            for mode in MODES {
+                let pos = match mode {
+                    TowardNegative | TowardZero => &next_down,
+                    _ => &delta,
+                };
+                let neg = match mode {
+                    TowardNegative | AwayFromZero => more_negative.clone(),
+                    _ => delta.neg(),
+                };
+                assert_eq!(&above.ln(p, mode), pos, "k={k}, {mode:?}");
+                assert_eq!(below.ln(p, mode), neg, "k={k}, {mode:?}");
+            }
+        }
     }
 
     #[test]

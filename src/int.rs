@@ -647,6 +647,10 @@ impl Int {
     /// Truncated remainder (sign of `self`); panics if `d` is zero.
     #[inline]
     pub fn rem_trunc(&self, d: &Int) -> Int {
+        if let (Repr::Large { sign, mag }, Repr::Small { mag: b, .. }) = (&self.0, &d.0) {
+            assert!(*b != 0, "division by zero");
+            return Self::small(*sign == Sign::Negative, mag.rem_small(*b));
+        }
         self.div_rem_trunc(d).1
     }
 
@@ -676,7 +680,8 @@ impl Int {
     /// Euclidean remainder, always in `[0, |d|)`; panics if `d` is zero.
     #[inline]
     pub fn rem_euclid(&self, d: &Int) -> Int {
-        self.div_rem_euclid(d).1
+        let r = self.rem_trunc(d);
+        if r.is_negative() { r.add(&d.abs()) } else { r }
     }
 
     /// Floored `(quotient, remainder)`: quotient rounds toward −∞, remainder
@@ -699,9 +704,14 @@ impl Int {
     /// Exact division for the case where `d` divides `self` exactly. In debug
     /// builds this asserts the remainder is zero; panics if `d` is zero.
     pub fn div_exact(&self, d: &Int) -> Int {
-        let (q, r) = self.div_rem_trunc(d);
-        debug_assert!(r.is_zero(), "div_exact: divisor does not divide dividend");
-        q
+        #[cfg(debug_assertions)]
+        {
+            let (q, r) = self.div_rem_trunc(d);
+            debug_assert!(r.is_zero(), "div_exact: divisor does not divide dividend");
+            q
+        }
+        #[cfg(not(debug_assertions))]
+        self.div_trunc(d)
     }
 
     /// Returns `true` if `self` divides `other` exactly. `0` divides only `0`.
@@ -709,7 +719,7 @@ impl Int {
         if self.is_zero() {
             other.is_zero()
         } else {
-            other.div_rem_trunc(self).1.is_zero()
+            other.rem_trunc(self).is_zero()
         }
     }
 
@@ -717,7 +727,24 @@ impl Int {
 
     /// Greatest common divisor (non-negative). `gcd(0, 0) == 0`.
     pub fn gcd(&self, b: &Int) -> Int {
+        if let Repr::Small { mag: d, .. } = b.0 {
+            return self.gcd_word(d);
+        }
+        if let Repr::Small { mag: d, .. } = self.0 {
+            return b.gcd_word(d);
+        }
         Int::from(self.magnitude_ref().gcd(&b.magnitude_ref()))
+    }
+
+    fn gcd_word(&self, d: u64) -> Int {
+        if d == 0 {
+            return self.abs();
+        }
+        let x = match &self.0 {
+            Repr::Small { mag, .. } => *mag,
+            Repr::Large { mag, .. } => mag.rem_small(d),
+        };
+        Int::from_u64(crate::nat::u64_gcd(x, d))
     }
 
     /// Least common multiple (non-negative). `lcm(x, 0) == 0`.

@@ -1662,7 +1662,6 @@ fn sqrtrem_slice(s: &mut [Limb], r: &mut [Limb], a: &[Limb], scratch: &mut [Limb
 
 /// Trial root with one extra low limb. Return its guard bit only when
 /// both the retained root and guard are certain and the tail is nonzero.
-#[cfg(feature = "float")]
 fn sqrt_trial(
     root: &mut [Limb],
     rem: &mut [Limb],
@@ -1767,7 +1766,9 @@ fn isqrt_slices(
     let odd = a.len() % 2;
     buf[..odd].fill(0);
     shl_limbs_into(a, sh, &mut buf[odd..]);
-    sqrtrem_slice(root, rem, buf, scratch);
+    if root.len() < 8 || sqrt_trial(root, rem, buf, scratch).is_none() {
+        sqrtrem_slice(root, rem, buf, scratch);
+    }
     shr_limbs_in_place(root, sh / 2 + 32 * odd as u32);
 }
 
@@ -1798,6 +1799,30 @@ fn sqrt_rem_small(a: &Nat) -> (Nat, Nat) {
     let root = s.shr(32);
     let num = root.mul_u64(t).shl(33).add_u64(t * t).add(&r);
     (root, num.shr(64))
+}
+
+// Root only for large normalized inputs. Repeat the trial bound above
+// with A = a·β^pad where pad is 1 or 2, giving a guard of 32 or 64 bits.
+// The trial is within one unit of √A. If any guard bit is set, dropping
+// the guard gives the exact floor without a low-half square.
+fn sqrt_floor(a: &Nat) -> Nat {
+    let len = a.limbs.len();
+    let pad = 2 - len % 2;
+    let l = (len + pad) / 4;
+    let split = 2 * l - pad;
+    let (hi, rem) = sqrt_rem(&Nat::from_limbs(&a.limbs[split..]));
+    let mut num = Vec::with_capacity(l + rem.limbs.len());
+    num.extend_from_slice(&a.limbs[split - l..split]);
+    num.extend_from_slice(&rem.limbs);
+    let mut q = Nat::from_limb_vec(num).quotient_large(&hi.shl(1));
+    let guard = 32 * pad as u32;
+    if q.limbs.len() > l || q.limbs.first().is_none_or(|x| x.trailing_zeros() >= guard) {
+        return sqrt_rem(a).0;
+    }
+    q.limbs.resize(l, 0);
+    q.limbs.extend_from_slice(&hi.limbs);
+    q.shr_assign_bits(guard as u64);
+    q
 }
 
 /// Recursive square root with remainder (Zimmermann's "Karatsuba square root"):
@@ -3621,6 +3646,14 @@ impl ArithmeticScratch {
         } else if a.is_one() || b.is_one() {
             out.limbs.clear();
             out.limbs.push(1);
+        } else if a.limbs.len() == 1 || b.limbs.len() == 1 {
+            let (d, x) = if a.limbs.len() == 1 {
+                (a.limbs[0], b)
+            } else {
+                (b.limbs[0], a)
+            };
+            out.limbs.clear();
+            out.limbs.push(u64_gcd(d, x.rem_small(d)));
         } else if a.limbs.len().min(b.limbs.len()) >= HGCD_GCD_THRESHOLD {
             *out = a.gcd_hgcd(b, HGCD_GCD_THRESHOLD);
         } else {
@@ -3762,6 +3795,28 @@ impl ArithmeticScratch {
         let shift = b.limbs[n - 1].leading_zeros();
         let m = a.limbs.len() - n;
         q.limbs.resize(m + 1, 0);
+        if m == 0 {
+            // The ratio of the leading two words overestimates the exact
+            // ratio by less than one quotient unit. In these units the
+            // divisor is at least β = 2^64, the quotient less than β,
+            // and each discarded tail is less than one. Correct once.
+            let high = |x: &Nat| ((x.limbs[n - 1] as u128) << 64) | x.limbs[n - 2] as u128;
+            let mut digit = if a.limbs[n - 1] / 2 < b.limbs[n - 1] {
+                1
+            } else {
+                (high(a) / high(b)) as u64
+            };
+            r.limbs.clone_from(&a.limbs);
+            if digit == 1 {
+                sub_n(&mut r.limbs, &b.limbs);
+            } else if submul_1(&mut r.limbs, &b.limbs, digit) != 0 {
+                digit -= 1;
+                add_n(&mut r.limbs, &b.limbs);
+            }
+            r.normalize();
+            q.limbs[0] = digit;
+            return;
+        }
         r.limbs.resize(a.limbs.len() + usize::from(shift != 0), 0);
         if shift == 0 {
             knuth_aligned::<false>(&a.limbs, &b.limbs, &mut q.limbs, &mut r.limbs);
@@ -4877,6 +4932,14 @@ impl Nat {
         }
         // Machine-word operands: allocation-free binary GCD (this is the hot
         // path of every small-`Rational` reduction).
+        if self.limbs.len() == 1 {
+            let d = self.limbs[0];
+            return Nat::from_u64(u64_gcd(d, rhs.rem_small(d)));
+        }
+        if rhs.limbs.len() == 1 {
+            let d = rhs.limbs[0];
+            return Nat::from_u64(u64_gcd(d, self.rem_small(d)));
+        }
         if self.limbs.len() <= 2 && rhs.limbs.len() <= 2 {
             return Nat::from_u128(u128_gcd(
                 self.to_u128().expect("<= 2 limbs"),
@@ -5432,6 +5495,16 @@ impl Nat {
         Some((q, n as u64 * 64 - u64::from(!less), bits))
     }
 
+    // Test the least significant word first to keep ordinary divisors cheap.
+    fn multiword_power_of_two(&self) -> Option<u64> {
+        debug_assert!(self.limbs.len() >= 2);
+        if self.limbs[0] != 0 || !self.limbs.last()?.is_power_of_two() {
+            return None;
+        }
+        let shift = self.bit_len() - 1;
+        (self.trailing_zeros() == shift).then_some(shift)
+    }
+
     /// Quotient only, for a divisor with at least two limbs. Ordinary
     /// sizes need just the output allocation. Larger operands retain
     /// division dispatch to Burnikel-Ziegler and Newton.
@@ -5441,6 +5514,9 @@ impl Nat {
         debug_assert!(n >= 2);
         if self < rhs {
             return Nat::zero();
+        }
+        if let Some(bits) = rhs.multiword_power_of_two() {
+            return self.shr(bits);
         }
         let shift = b[n - 1].leading_zeros();
         // A normalized four-limb divisor needs only an eight-limb
@@ -5503,6 +5579,9 @@ impl Nat {
         if rhs.limbs.len() == 1 {
             let (q, r) = self.divmod_small(rhs.limbs[0]);
             return Some((q, Nat::from_u64(r)));
+        }
+        if let Some(bits) = rhs.multiword_power_of_two() {
+            return Some((self.shr(bits), self.low_bits(bits)));
         }
         // Burnikel–Ziegler only pays off when both the divisor and the
         // quotient are long: schoolbook costs `O(n·m)` for an `m`-limb
@@ -5581,12 +5660,38 @@ impl Nat {
     }
 
     /// Single-limb remainder `self mod d` (`d != 0`) without materializing the
-    /// quotient. A Horner pass over the limbs using the host's 128-by-64 divide;
-    /// cheaper than [`Nat::divmod_small`] (no quotient allocation) and used by
-    /// the small-prime trial-division prefilter, where only divisibility matters.
+    /// quotient. A Horner pass over the limbs, grouping eight words when
+    /// the divisor leaves enough room for the products in a double word.
     #[inline]
     pub(crate) fn rem_small(&self, d: Limb) -> Limb {
         debug_assert!(d != 0, "rem_small by zero");
+        if d.is_power_of_two() {
+            return self.limbs.first().copied().unwrap_or(0) & (d - 1);
+        }
+        if self.limbs.len() >= 32 && d <= 1 << 61 {
+            // Reduce eight words per division. The powers are residues of
+            // β^k, β=2^64. With d<=β/8 each block total fits in u128:
+            // (β−1)·(1+7·(d−1))+(d−1)^2 < β².
+            let d = d as u128;
+            let mut powers = [1u64; 9];
+            for i in 1..9 {
+                powers[i] = (((powers[i - 1] as u128) << 64) % d) as u64;
+            }
+            let (blocks, tail) = self.limbs.as_chunks::<8>();
+            let mut r = 0u128;
+            for (x, y) in tail.iter().zip(powers) {
+                r += *x as u128 * y as u128;
+            }
+            r %= d;
+            for block in blocks.iter().rev() {
+                r *= powers[8] as u128;
+                for i in 0..8 {
+                    r += block[i] as u128 * powers[i] as u128;
+                }
+                r %= d;
+            }
+            return r as u64;
+        }
         let mut rem: Limb = 0;
         for &limb in self.limbs.iter().rev() {
             rem = ((((rem as u128) << LIMB_BITS) | limb as u128) % d as u128) as Limb;
@@ -6278,14 +6383,14 @@ impl Nat {
         let top = *self.limbs.last().expect("non-zero");
         let sh = (top.leading_zeros() & !1) as u64;
         if sh == 0 {
-            sqrt_rem(self).0
+            sqrt_floor(self)
         } else {
-            sqrt_rem(&self.shl(sh)).0.shr(sh / 2)
+            sqrt_floor(&self.shl(sh)).shr(sh / 2)
         }
     }
 
-    /// Returns the floor of the `k`th root, `⌊self^(1/k)⌋`, for `k >= 1`, by
-    /// bitwise binary search.
+    /// Returns the floor of the `k`th root, `⌊self^(1/k)⌋`, for `k >= 1`.
+    /// For `k > 2`, uses integer Newton steps with an exact final check.
     pub fn nth_root_floor(&self, k: u32) -> Nat {
         assert!(k >= 1, "nth_root_floor: k must be >= 1");
         if k == 1 || self.is_zero() || self.is_one() {

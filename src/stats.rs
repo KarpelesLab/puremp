@@ -1,4 +1,4 @@
-//! Descriptive statistics and continuous probability distributions.
+//! Descriptive statistics, continuous and discrete probability laws and fitting.
 //!
 //! Each computation takes an output precision in binary bits. Inputs and
 //! parameters retain their own precision internally, with additional guard
@@ -6,14 +6,20 @@
 //! moments use centered data. Ordinary methods give estimates. Severe cancellation,
 //! ill-conditioned data and extreme distribution tails can cost accuracy.
 //!
-//! For correctly rounded distribution results, use `checked_pdf`, `checked_cdf`,
-//! `checked_sf`, `checked_quantile` or `checked_isf` with an explicit rounding
-//! mode. These methods enclose each result using directed operations and
+//! For correctly rounded distribution results, use `checked_pdf` (or
+//! `checked_pmf`), `checked_cdf` and `checked_sf` with a rounding mode.
+//! Logarithmic versions include `checked_logpdf`, `checked_logpmf`,
+//! `checked_logcdf` and `checked_logsf`. Continuous laws also provide
+//! `checked_quantile` and `checked_isf`. These methods use directed arithmetic and
 //! certified special functions. They return [`Error::ResourceLimit`] if
 //! rounding cannot be determined with up to 4096 additional bits or the
 //! working precision exceeds 2²⁴ bits. Limits of [`crate::special`] apply
 //! to intermediate arguments. Direct `sf` and `isf` calls preserve small
 //! upper tails without first forming a probability close to one.
+//!
+//! [`Binomial`], [`Poisson`] and [`NegativeBinomial`] take integer counts.
+//! Their `quantile` and `isf` methods return the least qualifying support
+//! point as a u64. See [`fit`] for likelihood estimation and confidence limits.
 //!
 //! Empty data, unequal sample lengths, nonfinite observations or arguments,
 //! zero precision and invalid distribution parameters return [`Error::Domain`].
@@ -44,7 +50,12 @@ mod distributions;
 pub use distributions::{
     Beta, Cauchy, ChiSquared, FisherF, Gamma, LogNormal, Logistic, StudentT, Weibull,
 };
+pub mod fit;
 mod sample;
+pub use fit::{
+    ConfidenceInterval, binomial_proportion_interval, exponential_rate_interval,
+    normal_mean_interval, poisson_rate_interval,
+};
 
 fn top(x: &Float) -> Option<i128> {
     x.exponent()

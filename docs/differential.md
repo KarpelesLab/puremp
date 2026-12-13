@@ -120,3 +120,26 @@ cargo test --release --lib certify_reciprocal
 
 The second test verifies the quotient and independently bounds its error
 using a binary-split arctangent series with 16 extra bits.
+
+## Complex reference results from MPC
+
+The independent MPC executable streams exact pairs of real and imaginary
+parts. The test compares both signed significands, exponents and precisions
+in all five rounding modes. Fixed cases cover signed zeros, branch cuts,
+values near the unit circle and precision changes. Seeded cases vary both
+input and output precision. Exact poles are omitted from the finite
+reference corpus and checked separately by Rust tests.
+
+Install the MPC, MPFR and GMP development packages and a C compiler.
+The optional reference executable is the only part linked with MPC.
+
+```sh
+cc -std=c11 -Wall -Wextra -Werror tools/mpc_reference.c \
+    -lmpc -lmpfr -lgmp -o /tmp/mpc_reference
+PUREMP_MPC_REFERENCE=/tmp/mpc_reference MPC_SEED=3187 MPC_CASES=1024 \
+    cargo test --release --no-default-features --features float,complex \
+        --test mpc -- --ignored --nocapture
+```
+
+Use `MPC_CASES=0` to run the fixed cases alone. Scheduled and manual CI
+runs use the workflow run ID as the seed.

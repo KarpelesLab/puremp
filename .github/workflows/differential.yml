@@ -46,9 +46,21 @@ jobs:
       - name: Build the independent reference executable
         run: |
           sudo apt-get update
-          sudo apt-get install -y libmpfr-dev libgmp-dev
+          sudo apt-get install -y libmpc-dev libmpfr-dev libgmp-dev
           cc -std=c11 -Wall -Wextra -Werror tools/mpfr_reference.c \
             -lmpfr -lgmp -o "$RUNNER_TEMP/mpfr_reference"
+          cc -std=c11 -Wall -Wextra -Werror tools/mpc_reference.c \
+            -lmpc -lmpfr -lgmp -o "$RUNNER_TEMP/mpc_reference"
+      - name: Compare exact complex results against MPC
+        env:
+          PUREMP_MPC_REFERENCE: ${{ runner.temp }}/mpc_reference
+          MPC_CASES: '1024'
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == schedule || "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            export MPC_SEED="$GITHUB_RUN_ID" MPC_CASES=10000
+          fi
+          cargo test --release --no-default-features --features float,complex \
+            --test mpc -- --ignored --nocapture
       - name: Compare exact values in all five rounding modes
         env:
           PUREMP_MPFR_REFERENCE: ${{ runner.temp }}/mpfr_reference

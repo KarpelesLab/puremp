@@ -13,6 +13,30 @@
 //! is available for field-like components (`Rational`, `Decimal`, `FixedFloat`)
 //! but not for `Int`.
 
+//!
+//! With `float`, checked elementary functions on `Complex<Float>` use
+//! certified enclosures. Components are rounded independently in the
+//! requested direction. Signed zeros select the side of a branch cut.
+//! For example, `sqrt(-4 - 0i)` gives `0 - 2i`.
+//!
+//! Nonfinite inputs, poles and zero precision give [`crate::Error::Domain`].
+//! [`crate::Error::ResourceLimit`] covers stored input exponent magnitudes
+//! above `2^56`, or a rounding decision unresolved within 4128 bits beyond
+//! the larger of the input and requested precisions (capped at `2^24`
+//! working bits). Real primitives can use additional internal guard bits.
+//! [`crate::Error::Overflow`] covers unrepresentable intermediate exponents.
+//!
+//! ```
+//! # #[cfg(feature = "float")] {
+//! use puremp::{Complex, Float, RoundingMode::Nearest};
+//! let z = Complex::new(Float::from_f64(-4., 80, Nearest), Float::neg_zero(80));
+//! let root = z.checked_sqrt(120, Nearest).unwrap();
+//! assert!(root.re.is_zero());
+//! assert_eq!(root.im.to_f64(), -2.);
+//! # }
+//! ```
+#[cfg(feature = "float")]
+mod certified;
 #[cfg(feature = "float")]
 mod division;
 

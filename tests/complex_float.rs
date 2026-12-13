@@ -1,5 +1,5 @@
-#![cfg(all(feature = "complex", feature = "float"))]
 //! Complex<Float> arithmetic + transcendentals against known identities.
+#![cfg(all(feature = "complex", feature = "float"))]
 
 use puremp::{Complex, Float, RoundingMode};
 

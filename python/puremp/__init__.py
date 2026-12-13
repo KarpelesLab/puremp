@@ -854,6 +854,17 @@ class Float(_Number):
         name = "incomplete_beta" if rounding is None else "incomplete_beta_rounded"
         return self._math(name, (b, x), precision, rounding)
 
+    # NumPy's object loops call these method names directly. Keep NumPy
+    # optional and preserve the operand precision through each operation.
+    log = ln
+    arcsin = asin
+    arccos = acos
+    arctan = atan
+    arctan2 = atan2
+    arcsinh = asinh
+    arccosh = acosh
+    arctanh = atanh
+
     def __pow__(self, exponent, modulo=None):
         if modulo is not None:
             return NotImplemented

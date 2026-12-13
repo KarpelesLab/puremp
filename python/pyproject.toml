@@ -12,3 +12,6 @@ license = "MIT"
 
 [tool.setuptools]
 packages = ["puremp"]
+
+[project.optional-dependencies]
+numpy = ["numpy"]

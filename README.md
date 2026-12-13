@@ -9,7 +9,8 @@ Pure-Rust, MIT-licensed, arbitrary-precision arithmetic — **integers, rational
 MPFR-class floating point, and base-10 decimals**, plus derived **modular
 integers, complex numbers, polynomials, matrices, interval & ball arithmetic,
 p-adic numbers, finite fields, elliptic curves, and exact real algebraic numbers** — with no foreign-code
-dependencies. Use it from Rust, C, [Python](python/README.md), or the command-line calculator.
+dependencies. Use it from Rust, C, [Python](python/README.md),
+[WebAssembly](wasm/README.md) or the command-line calculator.
 
 ## Why
 
@@ -40,6 +41,10 @@ let sum = Rational::new(Int::from_i64(1), Int::from_i64(2))   // 1/2
     .add(&Rational::new(Int::from_i64(1), Int::from_i64(3))); // + 1/3
 assert_eq!(sum.to_string(), "5/6");
 ```
+
+The [numerical cookbook](docs/cookbook.md) walks through six examples,
+including inverse tail probabilities, constrained optimization and root
+isolation. Run them with `cargo run --example numerical_cookbook`.
 
 ## Choosing a conversion
 
@@ -119,7 +124,12 @@ refine an enclosure until both bounds round to the same value.
 | Family | Methods with a `checked_` prefix |
 |---|---|
 | Exponentials, powers and logarithms | `exp`, `expm1`, `exp2`, `pow`, `ln`, `log1p`, `log2` |
-| Special functions | `erf`, `erfc`, `gamma`, `ln_gamma`, `zeta` |
+| Error functions and inverses | `erf`, `erfc`, `erf_inv`, `erfc_inv` |
+| Gamma and derivatives | `gamma`, `ln_gamma`, `digamma`, `polygamma` |
+| Incomplete gamma | `lower_incomplete_gamma`, `upper_incomplete_gamma`, `gamma_p`, `gamma_q` |
+| Incomplete beta | `incomplete_beta`, `regularized_beta`, `regularized_beta_complement` |
+| Zeta and polylogarithms | `zeta`, `riemann_zeta`, `hurwitz_zeta`, `polylog` |
+| Airy and integer-order Bessel functions | `airy_ai`, `airy_bi`, `bessel_j`, `bessel_y`, `bessel_i`, `bessel_k` |
 | Constants | `pi`, `e`, `ln2`, `euler_gamma`, `catalan` |
 | Circular functions and inverses | `sin`, `cos`, `sin_cos`, `tan`, `asin`, `acos`, `atan`, `atan2` |
 | Angles in multiples of π | `sinpi`, `cospi` |
@@ -140,23 +150,36 @@ assert_eq!(range.checked_sin().unwrap().upper(), &one);
 assert!(matches!(range.checked_tan(), Err(Error::Domain))); // π/2 lies inside
 ```
 
-The checked methods allow 4096 extra bits for argument reduction and
-rounding. Use a method such as `checked_sin_with_limit` to set an absolute
-working precision. A large angle or an input very close to a rounding
+Checked elementary functions normally allow 4096 extra bits for argument
+reduction and rounding. Use a method such as `checked_sin_with_limit` to
+set an absolute working precision. A large angle or an input close to a rounding
 boundary can require more bits. A failed proof returns `Error::ResourceLimit`.
-The precision limit does not cap total memory. The ordinary scalar methods
-allow 65536 extra bits and can panic on exhaustion or exponent overflow.
-For `checked_zeta` use nonnegative real arguments other than one.
+The precision limit does not cap total memory. Ordinary elementary methods
+such as `sin` allow 65536 extra bits and can panic on exhaustion or exponent overflow.
+Use `checked_zeta` for nonnegative arguments or `checked_riemann_zeta`
+for either sign. Both exclude the pole at one.
 `checked_ln_gamma` takes positive real arguments. `checked_gamma` also
 handles negative nonintegers. For positive inputs at least 2⁶³ the
 ordinary `gamma` returns infinity and `checked_gamma` reports overflow.
 
-For numerical probability calculations, `a.gamma_p(&x, p)` and
-`a.gamma_q(&x, p)` approximate the lower and upper regularized incomplete
-gamma functions. Use `a.regularized_beta(&b, &x, p)` or
-`a.regularized_beta_complement(&b, &x, p)` for beta tails. `erf_inv` and
-`erfc_inv` invert the error functions. These approximations do not have
-the rounding guarantees of the table above.
+Some special functions have tighter limits. The Airy series supports
+|x| ≤ 256. Bessel functions support |x| ≤ 16,384 and integer orders of
+magnitude at most 65,536, with x > 0 for Y and K. Real polylogarithms
+support integer orders from −256 to 256. For positive orders use x ≤ 1,
+excluding x = 1 at order one. Nonpositive orders allow any finite x ≠ 1.
+See each method for its precision limits and possible errors.
+
+For a small upper tail use `a.checked_gamma_q(&x, p, mode)` or
+`a.checked_regularized_beta_complement(&b, &x, p, mode)` directly.
+Subtracting a rounded lower tail from one can lose every significant bit.
+The incomplete gamma and beta methods without `checked_` return numerical
+approximations. The shorter `erf_inv` and `erfc_inv` methods round to nearest.
+
+`Float::eval("sqrt(2) + ln2", 128, Nearest)` rounds each literal,
+constant and operation at the given precision. For example, `sin(pi)`
+uses a rounded π. Use `sinpi(1)` for an exact zero. The same bounded
+[expression syntax](src/float/expression.rs) is available through
+`puremp_float_eval` in C and `Float.eval` in Python and WebAssembly.
 
 ## Algebra, derivatives and numerical solvers
 
@@ -176,18 +199,24 @@ derivatives. With `Dual<Float>`, elementary functions include `ln`, `exp`,
 | Task | API | Considerations |
 |---|---|---|
 | Compute several derivatives at once | `Taylor::variable`, `derivatives` | The coefficient of order `k` is the derivative divided by `k!`. Use equal orders for arithmetic. |
+| Differentiate a function of several variables | `dual::gradient`, `jacobian`, `hessian`, `hessian_vector_product`, `directional_derivatives` | Use a Hessian-vector product to avoid building the full Hessian. |
 | Simplify or differentiate a polynomial | `Expr`, `derivative`, `substitute` | Products expand into named monomials with exact rational coefficients. |
 | Convert physical quantities | `Unit`, `Quantity`, `Dimension` | Scales are rational and multiplicative. Offset units require a separate conversion. |
 | Transform samples or convolve signals | `fft`, `ifft`, `convolve`, `convolve_real` | Arbitrary lengths are supported. Reuse `FftPlan::new(len, precision)?` and `plan.workspace()` for repeated in-place transforms. |
 | Decompose a real matrix | `qr`, `svd`, `symmetric_eigen` | QR and SVD return thin factors. Jacobi methods take a sweep limit and can return `Error::NoConvergence`. |
+| Analyze a nonsymmetric real matrix | `schur`, `eigenvalues` | Use `eigenvalues` to skip construction of the orthogonal basis. Eigenvalues can be complex. |
+| Compute a matrix function | `matrix_exp`, `matrix_log` | Both are numerical. The principal logarithm requires a spectrum disjoint from the nonpositive real axis. |
 | Solve a dense system | `lu`, `cholesky` | Reuse the factor's `solve` method for multiple right-hand sides. Cholesky requires a symmetric positive definite matrix. |
-| Solve a sparse system | `conjugate_gradient`, `bicgstab` | Use conjugate gradient for symmetric positive definite systems. Both report the residual at the rounded solution. |
-| Optimize or solve nonlinear equations | `minimize_bfgs`, `solve_nonlinear` | Supply a gradient or Jacobian respectively. The evaluation budget includes rejected steps. |
+| Solve a sparse system | `conjugate_gradient`, `bicgstab`, `gmres`, `gmres_preconditioned`, `sparse_lu` | Use conjugate gradient for symmetric positive definite systems. Try Jacobi or `ilu0` to precondition restarted GMRES. |
+| Minimize a differentiable function | `minimize_bfgs`, `minimize_lbfgs`, `minimize_bounded` | Supply a gradient. Choose L-BFGS to limit storage or bounded minimization for box constraints. |
+| Solve nonlinear equations or fit residuals | `solve_nonlinear`, `levenberg_marquardt` | Supply a Jacobian. The evaluation budget includes rejected steps. |
 | Multiply polynomials | `Poly::mul_fft` | With `fft` and `poly`, integer products are exact. Real and complex products use a requested precision. |
 | Fit linear models | `least_squares`, `pseudoinverse`, `condition_number` | The `_with_rcond` variants let you specify the relative singular value cutoff. |
 | Find polynomial roots | `polynomial_roots`, `complex_roots` | Results include multiplicities. Small residuals alone cannot certify the accuracy of a root. |
 | Bound real roots | `isolate_real_roots`, `isolate_float_roots` | Obtain disjoint rational intervals, midpoint error bounds and multiplicities. Float coefficients represent exact binary values. |
-| Summarize observations | `mean`, `variance`, `sample_variance`, `covariance`, `correlation`, `quantile` | Choose population or sample moments explicitly. `Normal`, `Uniform` and `Exponential` provide densities, tail probabilities and quantiles. |
+| Bound complex roots | `isolate_complex_roots`, `isolate_gaussian_roots` | Obtain disjoint disks with exact rational centers and radii, and root multiplicities. |
+| Summarize observations | `mean`, `variance`, `sample_variance`, `covariance`, `correlation`, `quantile` | Choose population or sample moments explicitly. |
+| Evaluate probability tails | `Normal`, `StudentT`, `ChiSquared`, `FisherF` | Use `sf` and `isf` for upper tails. Distribution methods return numerical estimates. `Uniform` and `Exponential` are also available. |
 | Store mostly zero data | `SparseMatrix<T>`, `SparsePoly<T>` | Repeated entries are summed and zeros are discarded. |
 | Eliminate variables | `MultiPoly<T>`, `groebner_basis` | Choose `Lex`, `GrLex` or `GrevLex` and an exact coefficient field. |
 | Optimize with rational constraints | `LinearProgram` or `simplex` | Variables are nonnegative. `LpResult` distinguishes an optimum, infeasibility and an unbounded ray. |
@@ -242,6 +271,14 @@ each component of the exact quotient once. `div_rounded` uses the same
 calculation and returns NaNs for invalid inputs. The generic `/` operator
 still uses the component type's arithmetic. Complex `sin_cos` and
 `sinh_cosh` share intermediate results and use guard bits.
+
+For correctly rounded complex components use the `checked_` methods for
+`exp`, `ln`, `sqrt`, `pow`, `sin`, `cos`, `tan`, `cot`, `sinh`, `cosh`, `tanh`
+and the inverse functions `asin`, `acos`, `atan`, `asinh`, `acosh`, `atanh`.
+Signed zeros choose the side of a branch cut. For example, the principal
+square roots of −4 + 0i and −4 − 0i are +2i and −2i respectively.
+These methods can return `Error::ResourceLimit` if either component
+remains ambiguous at the working precision limit.
 
 ```rust
 use puremp::{Ball, Int, Interval, Rational};
@@ -314,9 +351,11 @@ assert 1 in Interval(1, 2).sin()
 assert Matrix([[1, 2], [3, 4]]).determinant() == -2
 ```
 
-`FloatMatrix` offers `solve`, `least_squares`, `cholesky`, `pseudoinverse`
-and `condition_number`. Both Python matrix types support `from_numpy`
+`FloatMatrix` offers `solve`, `least_squares`, `cholesky`, `pseudoinverse`,
+`condition_number`, `exp` and `log`. Both Python matrix types support `from_numpy`
 and `to_numpy`. The default object arrays preserve arbitrary precision.
+The optional [NumPy module](python/NUMPY.md) provides array conversion
+and elementwise functions on arbitrary-precision objects.
 
 ## JavaScript and WebAssembly
 
@@ -351,16 +390,16 @@ component order, validation and examples.
 | `complex` | ✔ | `Complex<T>` — generic complex / Gaussian integers |
 | `poly` | ✔ | `Poly<T>` — generic univariate polynomials |
 | `matrix` | ✔ | `Matrix<T>` — dense matrices with exact linear algebra |
-| `sparse` | ✔ | Sparse matrices and univariate polynomials, plus iterative solvers with `float` |
+| `sparse` | ✔ | Sparse matrices and univariate polynomials, plus iterative solvers, preconditioners and sparse LU with `float` |
 | `multivariate` | ✔ | Sparse multivariate polynomials and Gröbner bases (implies `sparse`) |
 | `simplex` | ✔ | Two-phase simplex over the rationals |
-| `numerics` | ✔ | Quadrature, ODE solvers and BFGS, plus Newton systems with `linalg` (implies `float`) |
+| `numerics` | ✔ | Quadrature, ODE solvers, BFGS, L-BFGS and box constraints, plus Newton systems and Levenberg–Marquardt with `linalg` (implies `float`) |
 | `integral` | ✔ | Certified quadrature with interval callbacks (implies `interval`) |
 | `stats` | ✔ | Descriptive statistics, continuous distributions and sampling (implies `float`) |
-| `roots` | ✔ | Numerical polynomial roots and certified real-root isolation (implies `poly`, `complex` and `float`) |
+| `roots` | ✔ | Numerical polynomial roots and certified real and complex root isolation (implies `poly`, `complex` and `float`) |
 | `wire` | ✔ | Portable binary encoding for enabled numeric types (implies `int`) |
 | `fft` | ✔ | Fourier transforms and convolution, plus polynomial products with `poly` (implies `complex` and `float`) |
-| `linalg` | ✔ | LU, Cholesky, QR, SVD, symmetric eigenproblems, least squares, pseudoinverses and condition numbers (implies `matrix` and `float`) |
+| `linalg` | ✔ | LU, Cholesky, QR, SVD, symmetric and general eigenvalues, real Schur form, matrix exponential and logarithm, least squares, pseudoinverses and condition numbers (implies `matrix` and `float`) |
 | `series` | ✔ | Truncated Taylor series (implies `rational`) |
 | `symbolic` | ✔ | Exact polynomial expressions (implies `multivariate`) |
 | `units` | ✔ | SI dimensions and exact quantities (implies `rational`) |
@@ -370,7 +409,7 @@ component order, validation and examples.
 | `algebraic` | ✔ | `Quadratic` (ℚ(√d)) and general real `Algebraic` numbers |
 | `galois` | ✔ | `GaloisField` / `GfElement` — finite field extensions `GF(pᵏ)` (implies `int`) |
 | `elliptic` | ✔ | `EllipticCurve` / `Point` over GF(p) and ℚ — group law, Jacobian scalar mult, Schoof point counting (implies `rational`) |
-| `numberfield` | ✔ | Algebraic number fields `ℚ(θ)` — element arithmetic, ring of integers, ideals + prime factorization, unit group / regulator, class group (implies `rational`, `poly`, `matrix`, `complex`, `float`, and `lattice`) |
+| `numberfield` | ✔ | Algebraic number fields `ℚ(θ)` — embeddings, generated subfields, composita, relative norms and traces, ring of integers, ideals and prime factorization, unit group, regulator and class group (implies `rational`, `poly`, `matrix`, `complex`, `float` and `lattice`) |
 | `identify` | ✔ | Inverse symbolic calculator (`identify`, `machin_like`) via PSLQ (implies `lattice` + `float`) |
 | `primality` | ✔ | Primality proving with auditable certificates — Pocklington + BLS `n∓1`, and Atkin–Morain **ECPP** for the general case (implies `int` + `poly`) |
 | `float` | ✔ | `Float` and `FixedFloat` (implies `rational` and `int`) |
@@ -491,10 +530,12 @@ only to calls made through the profile.
 
 The [benchmark workflow](docs/benchmarks.md) compares two revisions on one
 runner and saves per-operation timings. The [differential test suite](docs/differential.md)
-compares results with independent Python and MPFR calculations. The
+compares results with independent Python, MPFR and MPC calculations. The
 [fuzz targets](fuzz/README.md) exercise arithmetic and conversion invariants.
 The [library comparison guide](docs/comparison.md) covers timing against
 GMP, MPFR, Rug and num-bigint, and profiling Rust allocations.
+[Public reports](docs/comparison.md#public-reports) include native timing
+ratios, allocation counts, total bytes requested and peak live bytes.
 
 ## Roadmap
 
@@ -545,10 +586,10 @@ available drafts) is the umbrella reference for much of this list.
   (exact point counting to ~64-bit `p` with a modular-polynomial table for
   `ℓ ≤ 31`). The Atkin match-and-sort step and a larger `Φ_ℓ` table would extend
   it to full cryptographic sizes. Atkin; Blake–Seroussi–Smart ch. VII.
-- **Wider ECPP** — the Atkin–Morain prover uses a fixed small table of
-  class-number ≤ 2 discriminants, leaving a small fraction of primes `Unproven`;
-  computing Hilbert class polynomials at runtime (or APR-CL as a deterministic
-  alternative) would close the gap.
+- **Wider ECPP** — the Atkin–Morain prover uses 62 discriminants with
+  precomputed Hilbert class polynomials of degree up to six. Computing
+  more polynomials at runtime or adding APR-CL could reduce the number
+  of primes reported as `Unproven`.
 - **Number fields beyond quadratics** — the class group / regulator have a
   rigorous analytic certificate for quadratic fields; a general-degree `hR`
   certificate and a faster relation engine (sieving / NUCOMP) would extend

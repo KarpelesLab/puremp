@@ -15,6 +15,11 @@ your PATH. Use `python3 -m pip wheel --no-deps ./python` to save the wheel.
 The build uses the crate version from Cargo.toml. Build directly from the
 complete Git checkout because the Rust sources live outside `python/`.
 
+For arbitrary-precision arrays, install the optional NumPy dependency
+with `python3 -m pip install './python[numpy]'`. The
+[NumPy guide](NUMPY.md) shows how to preserve input precision and use
+elementwise functions.
+
 The loader checks `PUREMP_LIBRARY` first, then the packaged library, then
 the system library search path. Leave the variable unset when using the
 bundled binary. `puremp.__version__` reports the loaded library version.

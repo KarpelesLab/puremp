@@ -7,8 +7,51 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
 
 ## [Unreleased]
 
+### Added
+
+- Correctly rounded inverse error functions, checked incomplete gamma and
+  beta tails, digamma and polygamma, Hurwitz zeta, integer-order real
+  polylogarithms, Airy Ai and Bi, and integer-order Bessel J, Y, I and K.
+  Use `checked_riemann_zeta` for negative arguments.
+- Checked complex powers, square roots, logarithms, exponentials, circular
+  and hyperbolic functions and their inverses. Signed zeros select the
+  side of a branch cut and each component rounds independently.
+- Student t, chi-squared and F distributions with densities, direct tails,
+  quantiles and inverse survival functions. `Normal::isf` also accepts a
+  small upper-tail probability directly.
+- Real Schur decomposition, general eigenvalues, matrix exponential and
+  principal matrix logarithm. Sparse solvers now include restarted GMRES,
+  Jacobi preconditioning, sparse LU and ILU(0).
+- L-BFGS, box-constrained minimization, Levenberg–Marquardt least squares,
+  gradients, Jacobians, Hessians, Hessian-vector products and higher
+  directional derivatives.
+- Certified complex root isolation with disjoint rational disks and
+  multiplicities. Number fields support embeddings, generated subfields,
+  composita, relative traces, norms and characteristic polynomials.
+- Bounded expression evaluation with rounding at each step in Rust, C,
+  Python and WebAssembly. The bindings also expose new special functions
+  and distributions. C and Python add matrix exponential and logarithm.
+- [NumPy object arrays](python/NUMPY.md), six executable
+  [cookbook examples](docs/cookbook.md), MPC and mpmath comparisons, and
+  [benchmark reports](docs/comparison.md#public-reports) with native
+  timing ratios and peak heap usage.
+
+### Performance
+
+- Reuse working storage for large modular powers, floating-point addition
+  and division. Round single-word results directly and propagate carries
+  and borrows in larger groups.
+- Use certified prime-log reduction for high-precision logarithms. Skip
+  the orthogonal basis when requesting eigenvalues alone.
+
 ### Fixed
 
+- Validate ECPP point addition over composite rings and expand the table
+  to 62 discriminants with class polynomials of degree up to six.
+- Check questionable floating-point LU pivots using exact arithmetic and
+  reject singular matrices before computing a logarithm.
+- Preserve method inference for nested dual numbers and keep documentation
+  available when building with a subset of features.
 - Updated the standalone comparison and WebAssembly lockfiles for v0.3.7.
   Release notes link to the full commit history alongside the curated changes.
 

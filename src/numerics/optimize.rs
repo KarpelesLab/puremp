@@ -48,7 +48,7 @@ pub struct NonlinearSolution {
     pub evaluations: usize,
 }
 
-fn check(x: &Float) -> Result<()> {
+pub(super) fn check(x: &Float) -> Result<()> {
     if !x.is_finite() {
         return Err(Error::Domain);
     }
@@ -58,7 +58,7 @@ fn check(x: &Float) -> Result<()> {
     Ok(())
 }
 
-fn start(x: &[Float], precision: u64, tol: &Float) -> Result<(Vec<Float>, u64)> {
+pub(super) fn start(x: &[Float], precision: u64, tol: &Float) -> Result<(Vec<Float>, u64)> {
     if precision == 0 || x.is_empty() || tol.is_zero() || tol.is_sign_negative() {
         return Err(Error::Domain);
     }
@@ -80,11 +80,11 @@ fn start(x: &[Float], precision: u64, tol: &Float) -> Result<(Vec<Float>, u64)> 
     Ok((round(x, w), w))
 }
 
-fn round(x: &[Float], p: u64) -> Vec<Float> {
+pub(super) fn round(x: &[Float], p: u64) -> Vec<Float> {
     x.iter().map(|v| v.round(p, Nearest)).collect()
 }
 
-fn vector(v: Vec<Float>, n: usize, w: u64) -> Result<Vec<Float>> {
+pub(super) fn vector(v: Vec<Float>, n: usize, w: u64) -> Result<Vec<Float>> {
     if v.len() != n {
         return Err(Error::Domain);
     }
@@ -92,7 +92,7 @@ fn vector(v: Vec<Float>, n: usize, w: u64) -> Result<Vec<Float>> {
     Ok(round(&v, w))
 }
 
-fn norm(v: &[Float]) -> Float {
+pub(super) fn norm(v: &[Float]) -> Float {
     v.iter()
         .map(Float::abs)
         .max_by(|x, y| x.partial_cmp(y).unwrap())

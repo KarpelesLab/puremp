@@ -425,3 +425,6 @@ pub use trajectory::{EventDirection, OdeEvent, OdeTrajectory, ode_dopri5_dense};
 mod stiff;
 #[cfg(feature = "linalg")]
 pub use stiff::{ode_sdirk2, ode_sdirk2_system};
+
+mod constrained;
+pub use constrained::{ConstrainedResult, Constraint, minimize_constrained};

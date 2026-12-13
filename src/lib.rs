@@ -15,7 +15,8 @@
 //!    rounding, plus [`FixedFloat`], a fixed-precision wrapper with operators.
 //!    `float` feature.
 //! 5. **Decimals** — [`Decimal`], exact base-10 floating point (Python
-//!    `Decimal`-style), with directed rounding. `decimal` feature.
+//!    `Decimal`-style), with directed rounding and a [`DecimalContext`] for
+//!    repeated calculations. The `decimal` feature enables both.
 //!
 //! Built on top of these are several *derived* structures, each generic or
 //! specialised as noted:
@@ -28,10 +29,20 @@
 //! - [`Matrix`] — dense matrices with exact determinant/inverse/solve
 //!   (`matrix`).
 //!
+//! - [`Dual`] — forward-mode automatic differentiation, with nested dual
+//!   numbers for higher derivatives.
+//! - [`SparsePoly`] and [`SparseMatrix`] store nonzero entries (`sparse`).
+//! - [`MultiPoly`] supports polynomial division in several variables and
+//!   [`groebner_basis`] over exact fields (`multivariate`).
+//! - [`LinearProgram`] solves linear programs over the rationals (`simplex`).
+//! - [`integrate`] and [`solve_ivp`] use arbitrary-precision [`Float`] values
+//!   and report empirical error estimates (`numerics`).
+//!
 //! The generic [`Poly`]/[`Matrix`] containers work over any [`Ring`], an
 //! abstraction whose zero/one are taken relative to a sample element so that
 //! context-carrying rings ([`ModInt`], [`GfElement`]) can supply identities in
 //! their own modulus/field.
+//!
 //! - [`Interval`] — outward-rounded interval arithmetic (`interval`).
 //! - [`Ball`] — midpoint–radius (mid-rad) rigorous arithmetic, Arb-style (`ball`).
 //! - [`Padic`] — fixed-precision `p`-adic numbers in `ℚ_p` (`padic`).
@@ -51,9 +62,17 @@
 //! ([`primality`], the `primality` feature), and an optional `num-traits` bridge
 //! slots the types into generic numeric code.
 //!
-//! `puremp` is usable as a Rust library, a C library (the `ffi` feature; see
-//! `include/puremp.h`), and a standalone command-line calculator (the `cli`
-//! feature; the `puremp` binary).
+//! # Controlling work
+//!
+//! [`Limits`] bounds input bytes, magnitudes and precision for selected
+//! operations. Use the `checked_*` methods to handle domain errors separately.
+//! [`ArithmeticScratch`] reuses temporary buffers and [`ModContext`] caches
+//! reduction data for repeated arithmetic with one modulus. The `parallel`
+//! feature adds explicit parallel multiplication and factorization.
+//!
+//! The `ffi` feature exposes a C ABI for the header in `include/puremp.h`
+//! and the Python package under `python/`. The `cli` feature builds the
+//! standalone `puremp` calculator.
 //!
 //! This is a clean-room implementation: it is MIT-licensed and its algorithms
 //! are drawn from the open literature (Knuth; Brent & Zimmermann's *Modern
@@ -132,7 +151,7 @@ pub use sparse::{SparseMatrix, SparsePoly};
 #[cfg(feature = "multivariate")]
 pub mod multivariate;
 #[cfg(feature = "multivariate")]
-pub use multivariate::{MultiPoly, MonomialOrder, groebner_basis};
+pub use multivariate::{MonomialOrder, MultiPoly, groebner_basis};
 #[cfg(feature = "simplex")]
 pub mod simplex;
 #[cfg(feature = "simplex")]

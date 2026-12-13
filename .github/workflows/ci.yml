@@ -109,8 +109,8 @@ jobs:
       - name: Build no_std integer core
         run: cargo build --target ${{ matrix.target }} --no-default-features --features int
 
-      - name: Build no_std with all number types
-        run: cargo build --target ${{ matrix.target }} --no-default-features --features rational,float
+      - name: Build no_std arithmetic, algebra and numerical solvers
+        run: cargo build --target ${{ matrix.target }} --no-default-features --features rational,float,decimal,dyadic,sparse,multivariate,simplex,numerics
 
   msrv:
     name: MSRV (Rust 1.95)

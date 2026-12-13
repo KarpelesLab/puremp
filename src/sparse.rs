@@ -571,3 +571,8 @@ pub use factor::{Jacobi, SparseLu, ilu0, sparse_lu};
 mod positive;
 #[cfg(feature = "float")]
 pub use positive::{SparseCholesky, Ssor, ichol0, sparse_cholesky};
+
+#[cfg(feature = "float")]
+mod least;
+#[cfg(feature = "float")]
+pub use least::{SparseLeastSquares, SparseRefinedSolution, lsmr, lsqr, sparse_solve_refined};

@@ -7,6 +7,45 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
 
 ## [Unreleased]
 
+### Added
+
+- Certified rounding and checked precision budgets for `pow`, `erf`, `erfc`,
+  `gamma`, `ln_gamma`, `zeta` and all five mathematical constants.
+- Incomplete gamma and beta functions, their regularized probability tails,
+  inverse error functions and sampling for normal, uniform and exponential
+  distributions. These functions use numerical approximations.
+- `Complex<Float>::checked_div` and `div_rounded` round each component
+  of a finite quotient once. Complex `sin_cos` and `sinh_cosh` return pairs.
+- Pivoted LU and Cholesky factors with reusable solves, mixed dense and
+  sparse products, conjugate gradient, BiCGSTAB, BFGS and damped Newton.
+- Certified real-root isolation with rational bounds and multiplicities.
+  `Poly::mul_fft` supports exact integer and approximate floating products.
+- Mixed owned and borrowed `Float` arithmetic operators.
+- C and Python numerical functions, floating matrices, linear solvers and
+  statistics. NumPy object arrays preserve exact and high-precision entries.
+- [WebAssembly bindings](wasm/README.md) for Node and browsers with
+  TypeScript declarations.
+- Automated library comparisons, allocation budgets and streaming MPFR
+  differential checks with high-precision and extreme-scale fixtures.
+
+### Fixed
+
+- LU and Cholesky verify unresolved pivots with exact rational arithmetic.
+  This distinguishes exact singularity from a genuinely small pivot.
+- Complex tangent and hyperbolic tangent retain small components when
+  intermediate hyperbolic values would round to the same number.
+- The comparison tool builds with the v0.3.6 lockfile. The comparison and
+  WebAssembly workflows refresh the local dependency after version changes.
+
+### Performance
+
+- Single-limb float division uses the exact integer remainder. Certified
+  logarithms reuse scratch space and reduce arguments against prime logs.
+- Integer quotient calculations skip unnecessary remainder allocations.
+  Montgomery squaring combines product and reduction work.
+- Sparse multiplication accumulates only active columns. Complex function
+  pairs share argument reduction and exponential work.
+
 ## [0.3.6](https://github.com/KarpelesLab/puremp/compare/v0.3.5...v0.3.6) - 2026-12-13
 
 ### Other

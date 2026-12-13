@@ -118,7 +118,9 @@ refine an enclosure until both bounds round to the same value.
 
 | Family | Methods with a `checked_` prefix |
 |---|---|
-| Exponentials and logarithms | `exp`, `expm1`, `exp2`, `ln`, `log1p`, `log2` |
+| Exponentials, powers and logarithms | `exp`, `expm1`, `exp2`, `pow`, `ln`, `log1p`, `log2` |
+| Special functions | `erf`, `erfc`, `gamma`, `ln_gamma`, `zeta` |
+| Constants | `pi`, `e`, `ln2`, `euler_gamma`, `catalan` |
 | Circular functions and inverses | `sin`, `cos`, `sin_cos`, `tan`, `asin`, `acos`, `atan`, `atan2` |
 | Angles in multiples of π | `sinpi`, `cospi` |
 | Hyperbolic functions and inverses | `sinh`, `cosh`, `tanh`, `asinh`, `acosh`, `atanh` |
@@ -144,7 +146,17 @@ working precision. A large angle or an input very close to a rounding
 boundary can require more bits. A failed proof returns `Error::ResourceLimit`.
 The precision limit does not cap total memory. The ordinary scalar methods
 allow 65536 extra bits and can panic on exhaustion or exponent overflow.
-Other special functions use adaptive precision and have weaker guarantees.
+For `checked_zeta` use nonnegative real arguments other than one.
+`checked_ln_gamma` takes positive real arguments. `checked_gamma` also
+handles negative nonintegers. For positive inputs at least 2⁶³ the
+ordinary `gamma` returns infinity and `checked_gamma` reports overflow.
+
+For numerical probability calculations, `a.gamma_p(&x, p)` and
+`a.gamma_q(&x, p)` approximate the lower and upper regularized incomplete
+gamma functions. Use `a.regularized_beta(&b, &x, p)` or
+`a.regularized_beta_complement(&b, &x, p)` for beta tails. `erf_inv` and
+`erfc_inv` invert the error functions. These approximations do not have
+the rounding guarantees of the table above.
 
 ## Algebra, derivatives and numerical solvers
 
@@ -168,8 +180,13 @@ derivatives. With `Dual<Float>`, elementary functions include `ln`, `exp`,
 | Convert physical quantities | `Unit`, `Quantity`, `Dimension` | Scales are rational and multiplicative. Offset units require a separate conversion. |
 | Transform samples or convolve signals | `fft`, `ifft`, `convolve`, `convolve_real` | Arbitrary lengths are supported. Reuse `FftPlan::new(len, precision)?` and `plan.workspace()` for repeated in-place transforms. |
 | Decompose a real matrix | `qr`, `svd`, `symmetric_eigen` | QR and SVD return thin factors. Jacobi methods take a sweep limit and can return `Error::NoConvergence`. |
+| Solve a dense system | `lu`, `cholesky` | Reuse the factor's `solve` method for multiple right-hand sides. Cholesky requires a symmetric positive definite matrix. |
+| Solve a sparse system | `conjugate_gradient`, `bicgstab` | Use conjugate gradient for symmetric positive definite systems. Both report the residual at the rounded solution. |
+| Optimize or solve nonlinear equations | `minimize_bfgs`, `solve_nonlinear` | Supply a gradient or Jacobian respectively. The evaluation budget includes rejected steps. |
+| Multiply polynomials | `Poly::mul_fft` | With `fft` and `poly`, integer products are exact. Real and complex products use a requested precision. |
 | Fit linear models | `least_squares`, `pseudoinverse`, `condition_number` | The `_with_rcond` variants let you specify the relative singular value cutoff. |
 | Find polynomial roots | `polynomial_roots`, `complex_roots` | Results include multiplicities. Small residuals alone cannot certify the accuracy of a root. |
+| Bound real roots | `isolate_real_roots`, `isolate_float_roots` | Obtain disjoint rational intervals, midpoint error bounds and multiplicities. Float coefficients represent exact binary values. |
 | Summarize observations | `mean`, `variance`, `sample_variance`, `covariance`, `correlation`, `quantile` | Choose population or sample moments explicitly. `Normal`, `Uniform` and `Exponential` provide densities, tail probabilities and quantiles. |
 | Store mostly zero data | `SparseMatrix<T>`, `SparsePoly<T>` | Repeated entries are summed and zeros are discarded. |
 | Eliminate variables | `MultiPoly<T>`, `groebner_basis` | Choose `Lex`, `GrLex` or `GrevLex` and an exact coefficient field. |
@@ -183,6 +200,11 @@ known changes. For a certified integral, supply `integrate_certified` with
 a callback enclosing **all** values on each interval. For smooth functions,
 `integrate_simpson_certified` also uses a fourth-derivative enclosure
 to tighten the error bound.
+
+For reproducible random draws, pass a `SeedRng` to `Float::random_unit`,
+`Uniform::sample`, `Normal::sample_pair` or `Exponential::sample`.
+The `stats` feature works with any `RandomSource`. The continuous
+distributions use finite dyadic grids, so their sampled tails are finite.
 
 ## Quick start (CLI)
 
@@ -214,6 +236,12 @@ also return an `Ordering` comparing the result to the exact input. Use
 of a two-dimensional vector. `next_up`, `next_down` and `ulp` describe the
 local spacing of representable values. Use `Interval` or `Ball` when the
 computation needs bounds on the exact result.
+
+For complex float division, `z.checked_div(&w, precision, mode)` rounds
+each component of the exact quotient once. `div_rounded` uses the same
+calculation and returns NaNs for invalid inputs. The generic `/` operator
+still uses the component type's arithmetic. Complex `sin_cos` and
+`sinh_cosh` share intermediate results and use guard bits.
 
 ```rust
 use puremp::{Ball, Int, Interval, Rational};
@@ -259,7 +287,9 @@ int main(void) {
 }
 ```
 
-`PurempComplex`, `PurempInterval` and `PurempMatrix` copy their inputs.
+`PurempComplex`, `PurempInterval`, `PurempMatrix` and `PurempFMatrix` copy their inputs.
+`PurempMatrix` uses exact rationals. `PurempFMatrix` works with binary
+floats and provides numerical solvers and descriptive statistics.
 Accessors return owned handles that remain valid after the original is freed.
 See the [C examples](tests/ffi_smoke.c) for cleanup and error handling.
 
@@ -283,6 +313,17 @@ assert third.to_string(8) == "0.33333333"
 assert 1 in Interval(1, 2).sin()
 assert Matrix([[1, 2], [3, 4]]).determinant() == -2
 ```
+
+`FloatMatrix` offers `solve`, `least_squares`, `cholesky`, `pseudoinverse`
+and `condition_number`. Both Python matrix types support `from_numpy`
+and `to_numpy`. The default object arrays preserve arbitrary precision.
+
+## JavaScript and WebAssembly
+
+The [WebAssembly package](wasm/README.md) builds Node and browser modules
+with TypeScript declarations. Construct large integers and rationals from
+strings to avoid rounding through a JavaScript number. The standalone
+workspace keeps wasm-bindgen out of the Rust library's dependencies.
 
 ## Saving values
 
@@ -310,16 +351,16 @@ component order, validation and examples.
 | `complex` | ✔ | `Complex<T>` — generic complex / Gaussian integers |
 | `poly` | ✔ | `Poly<T>` — generic univariate polynomials |
 | `matrix` | ✔ | `Matrix<T>` — dense matrices with exact linear algebra |
-| `sparse` | ✔ | Sparse matrices and univariate polynomials |
+| `sparse` | ✔ | Sparse matrices and univariate polynomials, plus iterative solvers with `float` |
 | `multivariate` | ✔ | Sparse multivariate polynomials and Gröbner bases (implies `sparse`) |
 | `simplex` | ✔ | Two-phase simplex over the rationals |
-| `numerics` | ✔ | Quadrature and initial-value ODE solvers (implies `float`) |
+| `numerics` | ✔ | Quadrature, ODE solvers and BFGS, plus Newton systems with `linalg` (implies `float`) |
 | `integral` | ✔ | Certified quadrature with interval callbacks (implies `interval`) |
-| `stats` | ✔ | Descriptive statistics and continuous distributions (implies `float`) |
-| `roots` | ✔ | Numerical polynomial roots (implies `poly`, `complex` and `float`) |
+| `stats` | ✔ | Descriptive statistics, continuous distributions and sampling (implies `float`) |
+| `roots` | ✔ | Numerical polynomial roots and certified real-root isolation (implies `poly`, `complex` and `float`) |
 | `wire` | ✔ | Portable binary encoding for enabled numeric types (implies `int`) |
-| `fft` | ✔ | Arbitrary-precision Fourier transforms and convolution (implies `complex` and `float`) |
-| `linalg` | ✔ | QR, SVD, symmetric eigenproblems, least squares, pseudoinverses and condition numbers (implies `matrix` and `float`) |
+| `fft` | ✔ | Fourier transforms and convolution, plus polynomial products with `poly` (implies `complex` and `float`) |
+| `linalg` | ✔ | LU, Cholesky, QR, SVD, symmetric eigenproblems, least squares, pseudoinverses and condition numbers (implies `matrix` and `float`) |
 | `series` | ✔ | Truncated Taylor series (implies `rational`) |
 | `symbolic` | ✔ | Exact polynomial expressions (implies `multivariate`) |
 | `units` | ✔ | SI dimensions and exact quantities (implies `rational`) |
@@ -339,7 +380,7 @@ component order, validation and examples.
 | `rand` | | Lets `rand_core::RngCore` generators drive `Nat` and `Int` random generation |
 | `serde` | | Serialization for enabled number types |
 | `parallel` | | Explicit threaded multiplication and factorization for `Nat` and `Int` (implies `std` and `int`) |
-| `ffi` | | C and Python bindings for integers, rationals, binary floats, decimals, complex numbers, intervals and rational matrices |
+| `ffi` | | C and Python bindings for numbers, intervals, rational and floating matrices, solvers and statistics |
 | `cli` | ✔ | The `puremp` binary (implies `std` and `rational`) |
 | `simd` | | **Nightly only.** `core::simd` for the f64 vector kernels used by the lattice code (`cargo +nightly build --features simd`); stable builds use autovectorized scalar kernels. Because of it, `--all-features` needs nightly — on stable, list the features explicitly |
 

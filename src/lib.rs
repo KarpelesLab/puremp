@@ -32,16 +32,23 @@
 //! - [`Dual`] — forward-mode automatic differentiation, with nested dual
 //!   numbers for higher derivatives.
 //! - [`SparsePoly`] and [`SparseMatrix`] store nonzero entries (`sparse`).
+//!   With `float`, [`conjugate_gradient`] and [`bicgstab`] solve sparse systems.
 //! - [`MultiPoly`] supports polynomial division in several variables and
 //!   [`groebner_basis`] over exact fields (`multivariate`).
 //! - [`LinearProgram`] solves linear programs over the rationals (`simplex`).
 //! - [`integrate`] and [`solve_ivp`] use arbitrary-precision [`Float`] values
 //!   and report empirical error estimates (`numerics`).
+//! - [`minimize_bfgs`] uses a gradient to minimize an objective (`numerics`).
+//!   [`solve_nonlinear`] uses a Jacobian to solve a system of equations
+//!   (`numerics` and `linalg`).
 //! - [`integrate_certified`] and [`integrate_simpson_certified`] return
 //!   bounds when their callbacks enclose the function and, for Simpson's
 //!   rule, its fourth derivative (`integral`).
 //! - [`polynomial_roots`] and [`complex_roots`] approximate all complex
 //!   roots of a polynomial, counting multiplicities (`roots`).
+//!   [`isolate_real_roots`] and [`isolate_float_roots`] enclose the real
+//!   roots with exact rational bounds.
+//! - [`special`] covers probability tails and inverse error functions (`float`).
 //! - [`stats`] provides descriptive statistics and the [`Normal`],
 //!   [`Exponential`] and [`Uniform`] distributions.
 //! - [`Taylor`] computes truncated series and higher derivatives (`series`).
@@ -52,7 +59,7 @@
 //! - [`fft()`], [`ifft`] and [`convolve`] operate on arbitrary-length
 //!   sequences of complex floating-point values. Reuse an [`FftPlan`]
 //!   with an [`FftWorkspace`] for repeated transforms (`fft`).
-//! - [`qr`], [`svd`] and [`symmetric_eigen`] decompose real matrices
+//! - [`lu`], [`cholesky`], [`qr`], [`svd`] and [`symmetric_eigen`] decompose real matrices
 //!   at a requested binary precision. [`least_squares`], [`pseudoinverse`]
 //!   and [`condition_number`] use the singular values (`linalg`).
 //! - [`Wire`] encodes typed, versioned binary messages and supports

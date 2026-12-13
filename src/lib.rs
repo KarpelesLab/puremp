@@ -217,6 +217,11 @@ pub mod integral;
 #[cfg(feature = "integral")]
 pub use integral::{CertifiedIntegral, integrate_certified, integrate_simpson_certified};
 
+#[cfg(feature = "wire")]
+pub mod wire;
+#[cfg(feature = "wire")]
+pub use wire::Wire;
+
 mod simd_kernels;
 
 #[cfg(feature = "int")]

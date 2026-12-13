@@ -333,8 +333,6 @@ pub use roots::{
 
 #[cfg(feature = "stats")]
 pub mod stats;
-#[cfg(all(feature = "stats", feature = "linalg"))]
-pub use stats::MultivariateNormal;
 #[cfg(feature = "stats")]
 pub use stats::{
     Alternative, Beta, Binomial, Categorical, Cauchy, ChiSquared, ConfidenceInterval, Dirichlet,
@@ -345,6 +343,11 @@ pub use stats::{
     linear_regression, mean, median, normal_mean_interval, one_sample_t_test,
     poisson_rate_interval, quantile, sample_covariance, sample_std_dev, sample_variance, std_dev,
     variance, welch_t_test,
+};
+#[cfg(all(feature = "stats", feature = "linalg"))]
+pub use stats::{
+    LogisticRegression, MultipleLinearRegression, MultivariateNormal, logistic_regression,
+    multiple_linear_regression,
 };
 #[cfg(all(feature = "stats", feature = "parallel"))]
 pub use stats::{bootstrap_interval_parallel, bootstrap_mean_interval_parallel};

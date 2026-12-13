@@ -70,6 +70,12 @@ pub use inference::{bootstrap_interval_parallel, bootstrap_mean_interval_paralle
 mod multivariate;
 #[cfg(feature = "linalg")]
 pub use multivariate::MultivariateNormal;
+#[cfg(feature = "linalg")]
+mod regression;
+#[cfg(feature = "linalg")]
+pub use regression::{
+    LogisticRegression, MultipleLinearRegression, logistic_regression, multiple_linear_regression,
+};
 mod sample;
 mod stream;
 pub use fit::{

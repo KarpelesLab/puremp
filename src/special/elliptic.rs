@@ -256,3 +256,94 @@ impl Float {
         integral(self, Some(phi), Kind::Third(n), p, mode)
     }
 }
+
+#[derive(Clone, Copy)]
+enum Jacobi {
+    Sn,
+    Cn,
+    Dn,
+}
+
+fn jacobi(m: &Float, u: &Float, p: u64, mode: RoundingMode, kind: Jacobi) -> Result<Float> {
+    let base = work(p, &[], m)?.max(work(p, &[], u)?);
+    if (m.is_sign_negative() && !m.is_zero()) || m > &num(1, 1) {
+        return Err(Error::Domain);
+    }
+    if m.is_zero() || u.is_zero() {
+        return match kind {
+            Jacobi::Sn => u.checked_sin(p, mode),
+            Jacobi::Cn => u.checked_cos(p, mode),
+            Jacobi::Dn => Ok(num(1, p)),
+        };
+    }
+    if m == &num(1, 1) {
+        return match kind {
+            Jacobi::Sn => u.checked_tanh(p, mode),
+            _ => certify(base, p, mode, |w| {
+                let cosh = B::at(|d| u.checked_cosh(w, d))?;
+                Ok(Some(B::integer(1, w).div(&cosh)?))
+            }),
+        };
+    }
+    let bits = (u.exponent().unwrap() + u.precision() as i64).max(0) as u64;
+    certify(base, p, mode, |w| {
+        let steps = w.div_ceil(2) + bits;
+        let one = B::integer(1, w);
+        let two = B::integer(2, w);
+        let m = B::point(&m.round(w, Nearest));
+        let scale = Float::from_int_exp(&Int::ONE, -(steps as i64), w, Nearest);
+        let t = u.abs().checked_mul(&scale, w, Nearest)?;
+        // At this tiny positive t, sn' = cn dn lies between 1-t² and
+        // one, since sn(t) ≤ t. Integration gives the cubic enclosure.
+        let a = B::point(&t);
+        let err = a.mul(&a)?.mul(&a)?.div(&B::integer(3, w))?;
+        let mut s = B {
+            lo: t.sub(&err.hi, w, Down),
+            hi: t,
+        };
+        let sq = s.mul(&s)?;
+        let mut c = sqrt(&one.sub(&sq))?;
+        let mut d = sqrt(&one.sub(&m.mul(&sq)?))?;
+        for _ in 0..steps {
+            let ss = s.mul(&s)?;
+            let cc = c.mul(&c)?;
+            let dd = d.mul(&d)?;
+            let mss = m.mul(&ss)?;
+            let den = one.sub(&mss.mul(&ss)?);
+            if den.lo <= Float::zero(w) {
+                return Ok(None);
+            }
+            s = two.mul(&s)?.mul(&c)?.mul(&d)?.div(&den)?;
+            c = cc.sub(&ss.mul(&dd)?).div(&den)?;
+            d = dd.sub(&mss.mul(&cc)?).div(&den)?;
+            // A very wide bound is unhelpful for subsequent duplications.
+            if [&s, &c, &d].iter().any(|v| v.magnitude() > two.lo) {
+                return Ok(None);
+            }
+        }
+        Ok(Some(match kind {
+            Jacobi::Sn if u.is_sign_negative() => s.neg(),
+            Jacobi::Sn => s,
+            Jacobi::Cn => c,
+            Jacobi::Dn => d,
+        }))
+    })
+}
+
+impl Float {
+    /// Correctly rounded Jacobi sn(u|m) for finite real u, with the
+    /// parameter m = self in `[0,1]`. Repeated duplication can exhaust
+    /// the precision budget for large u or m near one, giving
+    /// [`Error::ResourceLimit`]. See [`crate::special`] for other limits.
+    pub fn checked_jacobi_sn(&self, u: &Float, p: u64, mode: RoundingMode) -> Result<Float> {
+        jacobi(self, u, p, mode, Jacobi::Sn)
+    }
+    /// Correctly rounded Jacobi cn(u|m). See [`Float::checked_jacobi_sn`].
+    pub fn checked_jacobi_cn(&self, u: &Float, p: u64, mode: RoundingMode) -> Result<Float> {
+        jacobi(self, u, p, mode, Jacobi::Cn)
+    }
+    /// Correctly rounded Jacobi dn(u|m). See [`Float::checked_jacobi_sn`].
+    pub fn checked_jacobi_dn(&self, u: &Float, p: u64, mode: RoundingMode) -> Result<Float> {
+        jacobi(self, u, p, mode, Jacobi::Dn)
+    }
+}

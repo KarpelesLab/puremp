@@ -93,3 +93,70 @@ fn elliptic_limits() {
         f(0.5).checked_elliptic_k(p, m)
     );
 }
+
+#[test]
+fn jacobi_functions() {
+    for (parameter, u, values) in [
+        (
+            0.5,
+            0.75,
+            [
+                "0.6585147441299966807918415147240154341731484968329167465",
+                "0.7525678253575587203122018668534561352754530063306628763",
+                "0.8849741046390580693255324808715632763015447094772027558",
+            ],
+        ),
+        (
+            0.875,
+            -4.5,
+            [
+                "-0.4211871172974351340310533912288733312065589251527851821",
+                "-0.9069737660057630452551607736930903592811803425293249429",
+                "0.9191170957472404889522746331986512251229440076110664564",
+            ],
+        ),
+        (
+            0.5,
+            13.,
+            [
+                "-0.9998846751889595260319836822072444204872778289609179142",
+                "0.01518671532191561214444824971185353953340433884801578897",
+                "0.7071883187391703893086157007482833407769271310365195685",
+            ],
+        ),
+    ] {
+        let (m, u) = (f(parameter), f(u));
+        for mode in [Nearest, TowardPositive, TowardNegative] {
+            let p = 71;
+            let actual = [
+                m.checked_jacobi_sn(&u, p, mode),
+                m.checked_jacobi_cn(&u, p, mode),
+                m.checked_jacobi_dn(&u, p, mode),
+            ];
+            for (y, s) in actual.into_iter().zip(values) {
+                assert_eq!(
+                    y,
+                    Ok(Float::from_rational(
+                        &s.parse::<Rational>().unwrap(),
+                        p,
+                        mode
+                    ))
+                );
+            }
+        }
+    }
+    let u = f(2.);
+    assert_eq!(
+        f(1.).checked_jacobi_sn(&u, 80, Nearest),
+        u.checked_tanh(80, Nearest)
+    );
+    assert_eq!(
+        f(0.).checked_jacobi_cn(&u, 80, Nearest),
+        u.checked_cos(80, Nearest)
+    );
+    assert_eq!(f(0.5).checked_jacobi_dn(&f(0.), 80, Nearest), Ok(f(1.)));
+    assert_eq!(
+        f(1.25).checked_jacobi_sn(&u, 80, Nearest),
+        Err(Error::Domain)
+    );
+}

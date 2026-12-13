@@ -149,7 +149,7 @@ impl Float {
         invert(self, None, q, p, mode, true)
     }
 
-    /// Correctly rounded x ∈ [0,1] solving Iₓ(self,b) = q for positive
+    /// Correctly rounded x ∈ `[0,1]` solving Iₓ(self,b) = q for positive
     /// shapes and 0 ≤ q ≤ 1. See [`Float::checked_gamma_p_inv`] for limits.
     pub fn checked_regularized_beta_inv(
         &self,
@@ -161,7 +161,7 @@ impl Float {
         invert(self, Some(b), q, p, mode, false)
     }
 
-    /// Correctly rounded x ∈ [0,1] solving 1 − Iₓ(self,b) = q. Avoids
+    /// Correctly rounded x ∈ `[0,1]` solving 1 − Iₓ(self,b) = q. Avoids
     /// rounding 1 − q. See [`Float::checked_regularized_beta_inv`].
     pub fn checked_regularized_beta_complement_inv(
         &self,

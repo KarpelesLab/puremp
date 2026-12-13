@@ -33,6 +33,8 @@ mod integrals;
 mod invert;
 mod lambert;
 mod tails;
+#[cfg(feature = "stats")]
+pub(crate) use tails::upper_series;
 
 use crate::{
     Error, Float, Int, Result,

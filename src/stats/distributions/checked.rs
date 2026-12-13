@@ -112,6 +112,9 @@ fn interior(mut range: B, w: u64) -> B {
     range
 }
 
+mod logs;
+use logs::DirectLog;
+
 macro_rules! checked {
     ($name:ident, $($field:tt),+) => {
         impl $name {
@@ -125,6 +128,49 @@ macro_rules! checked {
                     }
                     Ok(Some(r))
                 })
+            }
+
+            fn log_value(&self, x:&Float, p:u64, mode:Mode, query:Query)->Result<Float>{
+                let w = validate(query, x, p, [$(&self.$field),+])?;
+                certify(w,p,mode,|w| {
+                    let r = match self.direct_log(x,query,w)? {
+                        Some(r) => r,
+                        None => match query {
+                            Query::Density => logs::density(self.enclose(x,query,w)?,w)?,
+                            Query::Tail(u) => crate::stats::discrete::log_tail(u,w,|side| self.enclose(x,Query::Tail(side),w))?,
+                            _ => unreachable!(),
+                        }
+                    };
+                    if r.lo.is_zero() && r.hi.is_zero() {
+                        return Ok(Some(B::integer(0,w)));
+                    }
+                    Ok(Some(r))
+                })
+            }
+
+            /// Correctly rounded natural log density. Zero density gives −∞.
+            pub fn checked_logpdf(&self, x: &Float, p: u64, mode: Mode) -> Result<Float> {
+                self.log_value(x, p, mode, Query::Density)
+            }
+            /// Correctly rounded natural log cumulative probability.
+            pub fn checked_logcdf(&self, x: &Float, p: u64, mode: Mode) -> Result<Float> {
+                self.log_value(x, p, mode, Query::Tail(false))
+            }
+            /// Correctly rounded natural log survival probability.
+            pub fn checked_logsf(&self, x: &Float, p: u64, mode: Mode) -> Result<Float> {
+                self.log_value(x, p, mode, Query::Tail(true))
+            }
+            /// Natural log density rounded to nearest.
+            pub fn logpdf(&self, x: &Float, p: u64) -> Result<Float> {
+                self.checked_logpdf(x, p, Nearest)
+            }
+            /// Natural log cumulative probability rounded to nearest.
+            pub fn logcdf(&self, x: &Float, p: u64) -> Result<Float> {
+                self.checked_logcdf(x, p, Nearest)
+            }
+            /// Natural log survival probability rounded to nearest.
+            pub fn logsf(&self, x: &Float, p: u64) -> Result<Float> {
+                self.checked_logsf(x, p, Nearest)
             }
 
             /// Correctly rounded density at a finite point. Uses the right

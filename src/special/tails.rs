@@ -39,7 +39,7 @@ fn series(a: &B, x: &B, ab: Option<&B>) -> Result<B> {
 // the residual, relative to x^(a−1) exp(−x), is
 // t_k ∫₀^∞ e^(−u)(1+u/x)^(a−1−k) du. The integral is at most 2
 // since (1+u/x)^(a−1−k) ≤ exp(u/2).
-fn upper_series(a: &B, x: &B) -> Result<B> {
+pub(crate) fn upper_series(a: &B, x: &B) -> Result<B> {
     let w = a.lo.precision();
     let mut t = B::integer(1, w);
     let mut sum = t.clone();

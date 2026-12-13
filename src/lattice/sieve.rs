@@ -665,9 +665,8 @@ const BUCKET_MIN_DB: usize = 2048;
 /// Sieving dimension below which neither pre-filter is worth it.
 const FILTER_MIN_DIM: usize = 20;
 /// Centers whose buckets one pass over the database fills at once (see
-/// [`Sieve::bucket_group`]). Eight is [`simd_kernels::dot_many`]'s widest
-/// fused case and already brings the scan's `C` fused multiply-adds per loaded
-/// coordinate well past the point where it is bandwidth-bound.
+/// [`Sieve::bucket_group`]). The paired dot-product kernel assigns each
+/// of its eight lanes to a center and shares the loads across two vectors.
 const BUCKET_CENTERS: usize = 8;
 /// Error budget of a vector's coordinates, in halvings of the `f64`
 /// significand: once the reductions it has taken have cost it this much
@@ -1255,18 +1254,25 @@ impl<'a> Sieve<'a> {
             }
             cn[c] = alpha2 * self.nrm[ci as usize];
         }
-        let mut dots = [0.0f64; BUCKET_CENTERS];
-        for &ki in order {
-            let kk = ki as usize;
-            k::dot_many(self.ys(kk), cmat, &mut dots);
-            let nk = self.nrm[kk];
-            for c in 0..BUCKET_CENTERS {
-                // A center passes its own test, so each bucket contains it and
-                // stays sorted by norm (which `reduce_group` relies on).
-                if dots[c] * dots[c] >= cn[c] * nk {
-                    gs[c].push(ki);
-                }
+        // Keep input order within each bucket: reductions rely on the
+        // entries being sorted by norm. A center passes its own test.
+        let mut collect = |ki: u32, dots| {
+            let mut bits = k::bucket_mask(dots, cn, self.nrm[ki as usize]);
+            while bits != 0 {
+                gs[bits.trailing_zeros() as usize].push(ki);
+                bits &= bits - 1;
             }
+        };
+        let (pairs, tail) = order.as_chunks::<2>();
+        for &[i, j] in pairs {
+            let [x, y] = k::dot_many_pair(self.ys(i as usize), self.ys(j as usize), cmat);
+            collect(i, x);
+            collect(j, y);
+        }
+        if let &[i] = tail {
+            let mut dots = [0.0; BUCKET_CENTERS];
+            k::dot_many(self.ys(i as usize), cmat, &mut dots);
+            collect(i, dots);
         }
     }
 
@@ -1882,6 +1888,43 @@ mod tests {
 
     /// The `f64` coordinates the kernel keeps agree with the exact norms of
     /// the integer combinations they claim to represent.
+    #[test]
+    fn paired_buckets_match_scalar_scan() {
+        let mut rng = Rng::new(0x5eed_a007);
+        let g = lll99(&rng_basis(&mut rng, 12, 30));
+        let params = SieveParams::new(12);
+        let mut s = Sieve::new(&g, 0, 12, &params, 42);
+        for _ in 0..11 {
+            s.extend_left();
+        }
+        s.grow();
+        let mut order: Vec<u32> = (0..s.len() as u32).collect();
+        order.sort_unstable_by(|&i, &j| s.nrm[i as usize].total_cmp(&s.nrm[j as usize]));
+        let mut mat = vec![0.0; BUCKET_CENTERS * s.dim()];
+        let mut groups = vec![Vec::new(); BUCKET_CENTERS];
+        for count in [BUCKET_CENTERS, 3, 1] {
+            let centers = &order[..count];
+            for end in [0, 1, 12, 13] {
+                let scan = &order[..end];
+                s.bucket_group(scan, centers, 0.1, &mut mat, &mut groups);
+                for (group, &c) in groups.iter().zip(centers) {
+                    let yc = s.ys(c as usize);
+                    let expected: Vec<u32> = scan
+                        .iter()
+                        .copied()
+                        .filter(|&i| {
+                            let dot: f64 =
+                                s.ys(i as usize).iter().zip(yc).map(|(x, y)| x * y).sum();
+                            dot * dot >= 0.1 * s.nrm[c as usize] * s.nrm[i as usize]
+                        })
+                        .collect();
+                    assert_eq!(*group, expected);
+                }
+                assert!(groups[count..].iter().all(Vec::is_empty));
+            }
+        }
+    }
+
     #[test]
     fn coordinates_match_exact_norms() {
         let mut rng = Rng::new(0x5eed_a001);

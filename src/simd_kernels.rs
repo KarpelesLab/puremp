@@ -88,12 +88,58 @@ pub(crate) fn dot2(a: &[f64], b: &[f64], c: &[f64]) -> (f64, f64) {
 ///
 /// One pass over `a` serves every `c`, so the kernel reads `a` — the long
 /// operand, e.g. a whole sieve database streamed vector by vector — `C` times
-/// less often than `C` separate [`dot`] calls, and does `C` fused
+/// less often than `C` separate [`dot`] calls, and does `C`
 /// multiply-adds per element loaded instead of one. That is what makes a
 /// bucketing pass compute-bound rather than bandwidth-bound.
 #[inline]
 pub(crate) fn dot_many(a: &[f64], mat: &[f64], out: &mut [f64]) {
+    assert_eq!(
+        a.len().checked_mul(out.len()),
+        Some(mat.len()),
+        "dot_many: shape mismatch"
+    );
     scalar::dot_many(a, mat, out)
+}
+
+/// Two eight-center [`dot_many`] calls. Each SIMD lane accumulates a
+/// separate center in coordinate order, sharing its loads between both
+/// vectors. Both outputs match the scalar kernel bit for bit on finite data.
+#[inline]
+pub(crate) fn dot_many_pair(a: &[f64], b: &[f64], mat: &[f64]) -> [[f64; 8]; 2] {
+    assert_eq!(a.len(), b.len(), "dot_many_pair: length mismatch");
+    assert_eq!(
+        a.len().checked_mul(8),
+        Some(mat.len()),
+        "dot_many_pair: shape mismatch"
+    );
+    #[cfg(feature = "simd")]
+    {
+        vector::dot_many_pair(a, b, mat)
+    }
+    #[cfg(not(feature = "simd"))]
+    {
+        let mut dots = [[0.0; 8]; 2];
+        scalar::dot_many(a, mat, &mut dots[0]);
+        scalar::dot_many(b, mat, &mut dots[1]);
+        dots
+    }
+}
+
+/// Sieve centers passing the spherical cap test, one bit per center.
+#[inline]
+pub(crate) fn bucket_mask(dots: [f64; 8], bounds: [f64; 8], norm: f64) -> u8 {
+    #[cfg(feature = "simd")]
+    {
+        vector::bucket_mask(dots, bounds, norm)
+    }
+    #[cfg(not(feature = "simd"))]
+    {
+        let mut bits = 0;
+        for i in 0..8 {
+            bits |= u8::from(dots[i] * dots[i] >= bounds[i] * norm) << i;
+        }
+        bits
+    }
 }
 
 /// `y ← y + α·x` (use `-μ` for the size-reduction update `y ← y − μ·x`).
@@ -151,7 +197,6 @@ mod scalar {
     #[inline]
     pub(super) fn dot_many(a: &[f64], mat: &[f64], out: &mut [f64]) {
         let c = out.len();
-        assert_eq!(mat.len(), a.len() * c, "dot_many: shape mismatch");
         if c == ACC {
             let mut s = [0.0f64; ACC];
             for (i, &v) in a.iter().enumerate() {
@@ -255,6 +300,28 @@ mod vector {
     #[inline]
     fn horizontal(acc: V, tail: f64) -> f64 {
         acc.reduce_sum() + tail
+    }
+
+    #[inline]
+    pub(super) fn dot_many_pair(a: &[f64], b: &[f64], mat: &[f64]) -> [[f64; LANES]; 2] {
+        let (rows, _) = mat.as_chunks::<LANES>();
+        let mut u = V::splat(0.0);
+        let mut v = V::splat(0.0);
+        for ((&x, &y), row) in a.iter().zip(b).zip(rows) {
+            let centers = V::from_array(*row);
+            u += V::splat(x) * centers;
+            v += V::splat(y) * centers;
+        }
+        [u.to_array(), v.to_array()]
+    }
+
+    #[inline]
+    pub(super) fn bucket_mask(dots: [f64; LANES], bounds: [f64; LANES], norm: f64) -> u8 {
+        use core::simd::cmp::SimdPartialOrd;
+        let d = V::from_array(dots);
+        (d * d)
+            .simd_ge(V::from_array(bounds) * V::splat(norm))
+            .to_bitmask() as u8
     }
 
     #[inline]
@@ -387,6 +454,54 @@ mod tests {
     }
 
     #[test]
+    fn interleaved_dots_match_each_column() {
+        let mut rng = Rng(0x5eed_b001);
+        for n in 0..130 {
+            for width in [0, 1, 3, 7, 8, 9, 16] {
+                let a = rng.vec(n);
+                let mat = rng.vec(n * width);
+                let mut out = std::vec![f64::NAN; width];
+                dot_many(&a, &mat, &mut out);
+                for (j, &got) in out.iter().enumerate() {
+                    let column: Vec<f64> = (0..n).map(|i| mat[i * width + j]).collect();
+                    let abs = a.iter().zip(&column).map(|(x, y)| (x * y).abs()).sum();
+                    assert!(close(got, naive_dot(&a, &column), abs, n));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn paired_centers_keep_summation_order_and_filter() {
+        let mut rng = Rng(0x5eed_b002);
+        for n in 0..130 {
+            let (a, b, mat) = (rng.vec(n), rng.vec(n), rng.vec(n * 8));
+            let mut expected = [[0.0; 8]; 2];
+            scalar::dot_many(&a, &mat, &mut expected[0]);
+            scalar::dot_many(&b, &mat, &mut expected[1]);
+            let both = dot_many_pair(&a, &b, &mat);
+            assert_eq!(both, expected);
+            for dots in both {
+                let mut bounds = core::array::from_fn(|_| rng.f64().abs());
+                bounds[7] = f64::INFINITY; // a short final group of centers
+                bounds[3] = dots[3] * dots[3]; // equality must pass
+                for norm in [1.0, 1e4, 1e9] {
+                    let mask = bucket_mask(dots, bounds, norm);
+                    for i in 0..8 {
+                        assert_eq!(mask & (1 << i) != 0, dots[i] * dots[i] >= bounds[i] * norm);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "shape mismatch")]
+    fn interleaved_dots_check_shape() {
+        dot_many(&[1.0, 2.0], &[0.0; 15], &mut [0.0; 8]);
+    }
+
+    #[test]
     fn elementwise_kernels_are_exact() {
         let mut rng = Rng(0xD1B5_4A32_D192_ED03);
         for n in 0..130 {
@@ -480,6 +595,18 @@ mod tests {
             let b = rng.vec(n);
             let c = rng.vec(n);
             let mut y = rng.vec(n);
+            let mat = rng.vec(n * 8);
+            let ms = time(|| {
+                let mut out = [[0.0; 8]; 2];
+                let m = black_box(&mat);
+                dot_many(black_box(&a), m, &mut out[0]);
+                dot_many(black_box(&b), m, &mut out[1]);
+                black_box(out);
+            });
+            let md = time(|| {
+                black_box(dot_many_pair(black_box(&a), black_box(&b), black_box(&mat)));
+            });
+            println!("n={n:3}  two vectors × eight centers {ms:6.2} | {md:6.2}");
 
             let dn = time(|| {
                 black_box(naive_dot(black_box(&a), black_box(&b)));

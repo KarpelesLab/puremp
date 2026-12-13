@@ -121,6 +121,16 @@ jobs:
       - name: Build no_std arithmetic, algebra and numerical solvers
         run: cargo build --target ${{ matrix.target }} --no-default-features --features rational,float,decimal,dyadic,sparse,multivariate,simplex,numerics,interval,fft,linalg,series,symbolic,units,serde,roots,stats,integral,wire
 
+      - name: Check documentation with optional modules disabled
+        if: matrix.target == 'x86_64-unknown-linux-gnu'
+        env:
+          RUSTDOCFLAGS: -D warnings -D rustdoc::broken-intra-doc-links
+        run: |
+          cargo doc --no-deps --no-default-features
+          for features in poly numberfield sparse,float linalg stats ffi; do
+            cargo doc --no-deps --no-default-features --features "$features"
+          done
+
       - name: Check feature gates in tests and examples
         if: matrix.target == 'x86_64-unknown-linux-gnu'
         run: |

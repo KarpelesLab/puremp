@@ -9,6 +9,14 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
 
 ### Added
 
+- Checked binary addition, subtraction and precision changes. `Float::sum`
+  and `Float::dot` round once after exact accumulation. `FloatScratch` reuses
+  buffers across operations. In-place methods return the rounding direction.
+- Real nth roots, cube roots, reciprocal square roots, base-10 logarithms
+  and exponentials, and the arithmetic–geometric mean.
+- [Checked special functions](docs/special.md) for both real branches of
+  Lambert W, exponential and Fresnel integrals, Legendre elliptic integrals,
+  Jacobi functions and inverse regularized gamma and beta tails.
 - Correctly rounded inverse error functions, checked incomplete gamma and
   beta tails, digamma and polygamma, Hurwitz zeta, integer-order real
   polylogarithms, Airy Ai and Bi, and integer-order Bessel J, Y, I and K.
@@ -18,26 +26,43 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
   side of a branch cut and each component rounds independently.
 - Student t, chi-squared and F distributions with densities, direct tails,
   quantiles and inverse survival functions. `Normal::isf` also accepts a
-  small upper-tail probability directly.
-- Real Schur decomposition, general eigenvalues, matrix exponential and
-  principal matrix logarithm. Sparse solvers now include restarted GMRES,
-  Jacobi preconditioning, sparse LU and ILU(0).
+  small upper-tail probability directly. All six distributions offer
+  checked rounding for densities, both tails and both inverse tails.
+- Real Schur decomposition, complex right eigenvectors of real matrices,
+  complex QR and Cholesky factors, matrix exponential, logarithm, square
+  root and powers, and Sylvester solves. `solve_refined` returns rigorous
+  residual and forward error bounds for the stored binary inputs.
+- Sparse LU and Cholesky, restarted GMRES, preconditioned conjugate
+  gradients, Jacobi, SSOR and incomplete LU and Cholesky factors.
 - L-BFGS, box-constrained minimization, Levenberg–Marquardt least squares,
   gradients, Jacobians, Hessians, Hessian-vector products and higher
-  directional derivatives.
+  directional derivatives. Reverse-mode differentiation supports weighted
+  outputs. Adaptive Dormand–Prince 5(4) integrates scalar and vector ODEs.
 - Certified complex root isolation with disjoint rational disks and
   multiplicities. Number fields support embeddings, generated subfields,
   composita, relative traces, norms and characteristic polynomials.
 - Bounded expression evaluation with rounding at each step in Rust, C,
-  Python and WebAssembly. The bindings also expose new special functions
-  and distributions. C and Python add matrix exponential and logarithm.
-- [NumPy object arrays](python/NUMPY.md), six executable
+  Python and WebAssembly. The bindings expose single-rounding reductions,
+  special functions and directed probabilities. C and Python add matrix
+  functions and Sylvester solves.
+- Fuzz tests for expressions, complementary tails and solver error bounds.
+  [Accuracy reports](docs/differential.md) compare all five rounding modes
+  with independent references.
+- [NumPy object arrays](python/NUMPY.md), eight executable
   [cookbook examples](docs/cookbook.md), MPC and mpmath comparisons, and
   [benchmark reports](docs/comparison.md#public-reports) with native
   timing ratios and peak heap usage.
 
 ### Performance
 
+- Accelerate Lehmer GCD with high-word bounds. Compute fewer low limbs
+  for large floating-point products, round aligned quotients from residual
+  bounds and use a bounded trial quotient for square roots. Ambiguous
+  cases fall back to exact arithmetic.
+- Extend Airy evaluation to |x| ≤ 2³² and Bessel evaluation to |x| ≤ 2⁴⁰,
+  subject to the [order and precision limits](docs/special.md#large-arguments-and-limits).
+- Add Linux thread CPU timings, median absolute deviations and allocation
+  checks for repeated floating-point operations.
 - Reuse working storage for large modular powers, floating-point addition
   and division. Round single-word results directly and propagate carries
   and borrows in larger groups.
@@ -52,8 +77,8 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
   to 62 discriminants with class polynomials of degree up to six.
 - Check questionable floating-point LU pivots using exact arithmetic and
   reject singular matrices before computing a logarithm.
-- Preserve method inference for nested dual numbers and keep documentation
-  available when building with a subset of features.
+- Preserve method inference for nested dual numbers and fix documentation
+  links when optional polynomial and number field dependencies are disabled.
 - Updated the standalone comparison and WebAssembly lockfiles for v0.3.7.
   Release notes link to the full commit history alongside the curated changes.
 

@@ -2,12 +2,11 @@
 //!
 //! Coefficients are stored low-to-high (`coeffs[i]` multiplies `xⁱ`) and kept
 //! trimmed so the leading coefficient is nonzero (the zero polynomial has no
-//! coefficients). Like [`Complex`](crate::complex::Complex), `Poly<T>` composes
-//! with any component type that is a [`Ring`]: ring operations
-//! (`+ - *`, evaluation, derivative) need only the [`Ring`]
-//! operators; polynomial division and GCD additionally need component division,
-//! so they are available for field components (`Rational`, `Decimal`,
-//! `FixedFloat`, `ModInt`, `GfElement`) but not for `Int`.
+//! coefficients). Addition, subtraction, multiplication, evaluation and
+//! differentiation work for any coefficient type that implements [`Ring`].
+//! Division and GCD also require division in the coefficient field. Examples
+//! of field components include `Rational`, `Decimal`, `FixedFloat`, `ModInt`
+//! and `GfElement`.
 //!
 //! The additive identity of the component ring is obtained from
 //! [`Ring::zero`] of an available coefficient, so

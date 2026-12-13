@@ -27,9 +27,8 @@
 //!
 //! This is a clean-room implementation drawn from the open literature (Cohen,
 //! *A Course in Computational Algebraic Number Theory*, ch. 3–4; Marcus,
-//! *Number Fields*). The defining polynomial is shared cheaply between a field
-//! and its elements via [`Rc`], mirroring
-//! [`GaloisField`](crate::galois::GaloisField)/[`ModInt`](crate::mod_int::ModInt).
+//! *Number Fields*). The field and its elements share the defining
+//! polynomial through [`Rc`].
 
 use alloc::rc::Rc;
 use alloc::vec::Vec;

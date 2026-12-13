@@ -304,9 +304,9 @@ fn factor_ff<T: FiniteField>(f: &Poly<T>) -> Vec<(Poly<T>, usize)> {
 ///
 /// Implemented for every `Poly<T>` whose coefficients form a
 /// [`FiniteField`](crate::ring::FiniteField) — the prime fields `GF(p)`
-/// ([`ModInt`](crate::mod_int::ModInt) with a prime modulus) and the extensions
-/// `GF(pᵏ)` ([`GfElement`](crate::galois::GfElement)). Bring the trait into scope
-/// to use it:
+/// (`ModInt` with a prime modulus) and the extensions
+/// `GF(pᵏ)` (`GfElement` with the `galois` feature). Bring the trait into scope
+/// to factor a polynomial.
 ///
 /// ```
 /// # #[cfg(all(feature = "poly", feature = "int"))] {

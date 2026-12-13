@@ -1,32 +1,38 @@
 # puremp for Python
 
 Python 3.10+ can use puremp's integers, fractions, binary floats and decimals
-through the standard library's `ctypes`. The Python package requires a matching
-native library. The wheel contains only the Python wrapper.
+through the standard library's `ctypes`. A platform wheel contains both the
+wrapper and the Rust shared library. Download a matching wheel from the
+[GitHub release](https://github.com/KarpelesLab/puremp/releases) or a
+[wheel workflow run](https://github.com/KarpelesLab/puremp/actions/workflows/wheels.yml)
+and install it with `python3 -m pip install /path/to/puremp-...whl`.
 
-## Build and install
+## Building from a checkout
 
-From the repository root on Linux, run these commands in a virtual environment.
+Run `python3 -m pip install ./python` from the repository root with Cargo on
+your PATH. Use `python3 -m pip wheel --no-deps ./python` to save the wheel.
+The build uses the crate version from Cargo.toml. Build directly from the
+complete Git checkout because the Rust sources live outside `python/`.
+
+The loader checks `PUREMP_LIBRARY` first, then the packaged library, then
+the system library search path. Leave the variable unset when using the
+bundled binary. `puremp.__version__` reports the loaded library version.
+
+## Running from the source directory
+
+To test a separate development build without installing the package, run
+these commands from the repository root on Linux.
 
 ```sh
 cargo rustc --lib --release --features ffi --crate-type cdylib
 export PUREMP_LIBRARY="$PWD/target/release/libpuremp.so"
-python3 -m pip install ./python
+PYTHONPATH=python python3 -m unittest discover -s python/tests
+PYTHONPATH=python python3 -m doctest python/README.md
 ```
 
 On macOS, use `libpuremp.dylib`. On Windows, set `$env:PUREMP_LIBRARY` in
 PowerShell to the full path of `puremp.dll`. Adjust the path if Cargo uses a
-custom target directory. Set the variable before importing `puremp` in each
-environment. Without it, the wrapper asks `ctypes.util.find_library` to find
-a system installation. `puremp.__version__` reports the loaded library version.
-
-To run the tests directly from the checkout after building and setting
-`PUREMP_LIBRARY`, use these commands.
-
-```sh
-PYTHONPATH=python python3 -m unittest discover -s python/tests
-PYTHONPATH=python python3 -m doctest python/README.md
-```
+custom target directory.
 
 ## Integers and exact fractions
 

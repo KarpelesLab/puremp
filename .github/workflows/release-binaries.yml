@@ -56,6 +56,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ env.TAG }}
 
       - name: Install cross compiler (Linux aarch64)
         if: matrix.apt_packages
@@ -129,6 +131,8 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ env.TAG }}
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -174,3 +178,24 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: gh release upload "${TAG}" "${{ steps.pack.outputs.asset }}" --clobber
+
+  wheels:
+    uses: ./.github/workflows/wheels.yml
+    permissions:
+      contents: read
+    with:
+      tag: ${{ github.event.release.tag_name || inputs.tag }}
+
+  publish-wheels:
+    needs: wheels
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: wheel-*
+          path: wheels
+          merge-multiple: true
+      - name: Attach the tested platform wheels to this release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "$TAG" wheels/*.whl --repo "$GITHUB_REPOSITORY" --clobber

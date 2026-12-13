@@ -8,6 +8,8 @@ import math as _math
 import operator as _op
 import os as _os
 import weakref as _weakref
+from pathlib import Path as _Path
+import sys as _sys
 
 __all__ = ["Int", "Rational", "Float", "Decimal", "RoundingMode", "Rounding", "__version__"]
 
@@ -34,7 +36,11 @@ class Rounding(_IntEnum):
     HALF_DOWN = 6
 
 
-_path = _os.environ.get("PUREMP_LIBRARY") or _find_library("puremp")
+_filename = {"win32": "puremp.dll", "darwin": "libpuremp.dylib"}.get(_sys.platform, "libpuremp.so")
+_bundled = _Path(__file__).resolve().with_name(_filename)
+_path = _os.environ.get("PUREMP_LIBRARY") or (
+    str(_bundled) if _bundled.is_file() else _find_library("puremp")
+)
 if not _path:
     raise ImportError("Set PUREMP_LIBRARY to the full path of the puremp shared library")
 try:

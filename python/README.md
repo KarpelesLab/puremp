@@ -44,7 +44,8 @@ custom target directory.
 
 Wheels enable the Rust `parallel` feature. The keyword-only `threads` setting
 applies to `Float.sum`, `dot`, `weighted_sum`, `norm`, `logsumexp`,
-`FloatMatrix.matmul` and `stats.bootstrap_mean_interval`. The default of
+`FloatMatrix.matmul`, `stats.bootstrap_mean_interval` and all
+[`lattice` operations](#integer-lattices). The default of
 one uses the serial path. Zero chooses automatically. Larger limits include
 the calling thread and require a threaded library. Small inputs can still
 run serially. Python converts iterables before the native workers start.
@@ -60,6 +61,37 @@ True
 True
 
 ```
+
+## Integer lattices
+
+Supply one generator per row. Each coordinate can be a Python integer, an
+`Int` or a decimal integer string. Results are tuples of `Int` values.
+Use a `CvpPlan` to reduce the basis once and reuse it across searches.
+The plan owns its data. Each query chooses its own thread limit.
+
+```pycon
+>>> from puremp import lattice
+>>> basis = [(3, 0), (0, 5), (6, 0)]
+>>> lattice.closest_vector(basis, (4, 8))
+(Int('3'), Int('10'))
+>>> plan = lattice.CvpPlan(basis, threads=0)
+>>> plan.closest_vectors([(4, 8), (-8, 1)], threads=0)
+((Int('3'), Int('10')), (Int('-9'), Int('0')))
+>>> plan.closest_vector((2, -6))
+(Int('3'), Int('-5'))
+>>> sum(x*x for x in lattice.shortest_vector(basis))
+Int('9')
+>>> len(lattice.lll_reduce_fp(basis)), len(lattice.bkz_reduce(basis, 2))
+(2, 2)
+
+```
+
+The certified floating-point LLL and BKZ reductions remove dependent rows.
+`shortest_vector` returns `None` for the zero lattice. Tied searches return
+one minimizing vector. A target must have the basis width, though an empty
+basis accepts any width. Batch targets must form a rectangular array and
+results preserve input order. Search time can grow exponentially with the
+lattice rank or BKZ block size.
 
 ## Integers and exact fractions
 

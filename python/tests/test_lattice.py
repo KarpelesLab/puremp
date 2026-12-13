@@ -1,0 +1,60 @@
+import unittest
+
+from puremp import Int, lattice, parallel_threads
+
+
+class LatticeTests(unittest.TestCase):
+    def test_reduction_and_shortest_vector(self):
+        basis = [(3, 0), (3, 5), (0, 10)]
+        for workers in {1, 0, min(4, parallel_threads())}:
+            lll = lattice.lll_reduce_fp(iter(basis), threads=workers)
+            bkz = lattice.bkz_reduce(basis, 2, threads=workers)
+            for reduced in (lll, bkz):
+                self.assertEqual(len(reduced), 2)
+                (a, b), (c, d) = reduced
+                self.assertEqual(abs(a * d - b * c), 15)
+                self.assertEqual(a * a + b * b, 9)
+            x, y = lattice.shortest_vector(basis, threads=workers)
+            self.assertEqual((abs(x), y), (3, 0))
+
+    def test_reuse_and_order(self):
+        basis = [[Int(3), 0, 0], [0, "5", 0]]
+        huge = 3 * 2**350
+        targets = [(4, 8, -17), (-8, 1, 123), (huge + 1, 17, -2)] * 16
+        expected = ((3, 10, 0), (-9, 0, 0), (huge, 15, 0)) * 16
+        self.assertEqual(lattice.closest_vector(basis, targets[2], threads=0), expected[2])
+        plan = lattice.CvpPlan(basis, threads=0)
+        basis[0][0] = 17
+        for workers in {1, 0, min(4, parallel_threads())}:
+            self.assertEqual(plan.closest_vector(targets[0], threads=workers), expected[0])
+            result = plan.closest_vectors(iter(targets), threads=workers)
+            self.assertIsInstance(result[0][0], Int)
+            self.assertEqual(result, expected)
+        self.assertEqual(plan.closest_vectors([]), ())
+
+    def test_degenerate_lattice(self):
+        for basis in ([], [(0, 0)]):
+            self.assertIsNone(lattice.shortest_vector(basis))
+            self.assertEqual(lattice.closest_vector(basis, [7, 9]), (0, 0))
+            self.assertEqual(lattice.CvpPlan(basis).closest_vectors([(7, 9)]), ((0, 0),))
+            self.assertEqual(lattice.lll_reduce_fp(basis), ())
+            self.assertEqual(lattice.bkz_reduce(basis, 2), ())
+        self.assertEqual(lattice.CvpPlan([[]]).closest_vector([]), ())
+
+    def test_invalid(self):
+        with self.assertRaises(ValueError):
+            lattice.CvpPlan([[1], [2, 3]])
+        basis = [(0, 0)]
+        plan = lattice.CvpPlan(basis)
+        with self.assertRaises(ValueError):
+            lattice.closest_vector(basis, [1])
+        with self.assertRaises(ValueError):
+            plan.closest_vector([1])
+        with self.assertRaises(ValueError):
+            plan.closest_vectors([[1]])
+        with self.assertRaises(OverflowError):
+            lattice.bkz_reduce(basis, -1)
+        with self.assertRaises(OverflowError):
+            plan.closest_vectors([], threads=-1)
+        with self.assertRaises(TypeError):
+            lattice.shortest_vector(["123"])

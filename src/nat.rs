@@ -3460,22 +3460,23 @@ impl Nat {
     /// Quadratic schoolbook (long) multiplication (see [`mul_into_schoolbook`]).
     fn mul_schoolbook(&self, rhs: &Nat) -> Nat {
         let (a, b) = (&self.limbs, &rhs.limbs);
-        let out = if a.len() == 16 && b.len() == 16 {
-            // At this width the compiler can fully unroll a single row.
-            let mut out = alloc::vec![0 as Limb; 32];
-            for (i, &ai) in a.iter().enumerate() {
-                let mut carry = 0;
-                for (o, &bj) in out[i..i + 16].iter_mut().zip(b) {
-                    (*o, carry) = mac_carry_last(*o, ai, bj, carry);
-                }
-                out[i + 16] = carry;
+        // Fixed-width allocation and rows let the compiler unroll the
+        // carry chain at common integer and significand sizes.
+        fn fixed<const N: usize>(a: &[Limb], b: &[Limb]) -> Vec<Limb> {
+            let mut out = alloc::vec![0; 2 * N];
+            mul_fixed::<N>(a, b, &mut out);
+            out
+        }
+        let out = match (a.len(), b.len()) {
+            (16, 16) => fixed::<16>(a, b),
+            (8, 8) => fixed::<8>(a, b),
+            (4, 4) => fixed::<4>(a, b),
+            _ => {
+                let mut out = alloc::vec![0 as Limb; a.len() + b.len()];
+                let (long, short) = order_by_len(a, b);
+                mul_into_schoolbook(short, long, &mut out);
+                out
             }
-            out
-        } else {
-            let mut out = alloc::vec![0 as Limb; a.len() + b.len()];
-            let (long, short) = order_by_len(a, b);
-            mul_into_schoolbook(short, long, &mut out);
-            out
         };
         let mut n = Nat { limbs: out };
         n.normalize();
@@ -3730,6 +3731,21 @@ impl ArithmeticScratch {
     }
 }
 
+// Fixed-width product into a zeroed buffer. Each row's last write
+// is to a previously untouched limb, so it only stores the carry.
+#[inline(always)]
+fn mul_fixed<const N: usize>(a: &[Limb], b: &[Limb], out: &mut [Limb]) {
+    debug_assert_eq!((a.len(), b.len(), out.len()), (N, N, 2 * N));
+    let out = &mut out[..2 * N];
+    for (i, &ai) in a[..N].iter().enumerate() {
+        let mut carry = 0;
+        for (o, &bj) in out[i..i + N].iter_mut().zip(&b[..N]) {
+            (*o, carry) = mac_carry_last(*o, ai, bj, carry);
+        }
+        out[i + N] = carry;
+    }
+}
+
 /// Quadratic schoolbook (long) multiplication of `a·b` into the zeroed buffer
 /// `out` (`out.len() == a.len() + b.len()`).
 ///
@@ -3763,10 +3779,14 @@ fn mul_into_schoolbook(a: &[Limb], b: &[Limb], out: &mut [Limb]) {
 }
 
 /// Basecase product: writes `a·b` into `out` (`out.len() == a.len() +
-/// b.len()`, previous contents ignored), as `addmul_2` rows over the longer
-/// operand (fewer, longer rows amortize the per-row setup and flush).
+/// b.len()`, previous contents ignored). For general widths, use
+/// `addmul_2` rows over the longer operand to amortize setup and flush.
 fn mul_basecase(a: &[Limb], b: &[Limb], out: &mut [Limb]) {
     out.fill(0);
+    // A frequent leaf size after halving 32- and 64-limb inputs.
+    if a.len() == 16 && b.len() == 16 {
+        return mul_fixed::<16>(a, b, out);
+    }
     let (long, short) = order_by_len(a, b);
     mul_into_schoolbook(short, long, out);
 }

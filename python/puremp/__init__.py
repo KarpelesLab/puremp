@@ -1,5 +1,7 @@
 """Immutable arbitrary-precision numbers backed by the puremp C ABI."""
 
+from collections import namedtuple as _namedtuple
+from contextlib import contextmanager as _contextmanager
 import ctypes as _ct
 from ctypes.util import find_library as _find_library
 from decimal import Decimal as _PyDecimal
@@ -13,7 +15,7 @@ import sys as _sys
 
 __all__ = [
     "Int", "Rational", "Float", "Decimal", "Complex", "Interval", "Matrix", "FloatMatrix",
-    "RoundingMode", "Rounding", "__version__",
+    "RoundingMode", "Rounding", "RefinedSolution", "__version__",
 ]
 
 
@@ -203,6 +205,9 @@ for _api in (_c, _v, _m):
             _api.bind("div", _api.ptr, _api.ptr, _api.ptr)
 
 
+_qr, _svd, _eigen, _refined = (
+    _API(name, aggregate=True) for name in ("qr", "svd", "eigen", "refined")
+)
 _fm = _API("fmatrix", aggregate=True)
 _FM = _fm.ptr
 if hasattr(_fm, "free"):
@@ -227,6 +232,23 @@ if hasattr(_fm, "free"):
         _fm.bind("pow", _FM, _FM, _F, _U64, _Size)
     if hasattr(_lib, "puremp_fmatrix_solve_sylvester"):
         _fm.bind("solve_sylvester", _FM, _FM, _FM, _FM, _U64, _Size)
+    if hasattr(_lib, "puremp_fmatrix_solve_refined"):
+        for _factor in (_qr, _svd, _eigen, _refined):
+            _factor.bind("free", None, _factor.ptr)
+        _fm.bind("qr", _qr.ptr, _FM, _U64)
+        _fm.bind("svd", _svd.ptr, _FM, _U64, _Size)
+        _fm.bind("eigen", _eigen.ptr, _FM, _U64, _Size)
+        _fm.bind("solve_refined", _refined.ptr, _FM, _FM, _U64, _Size)
+        for _name in ("q", "r"):
+            _qr.bind(_name, _FM, _qr.ptr)
+        for _name in ("u", "singular_values", "vt"):
+            _svd.bind(_name, _FM, _svd.ptr)
+        _eigen.bind("value", _C, _eigen.ptr, _Size)
+        _eigen.bind("vector", _C, _eigen.ptr, _Size, _Size)
+        _refined.bind("solution", _FM, _refined.ptr)
+        _refined.bind("residual_bound", _F, _refined.ptr)
+        _refined.bind("error_bound", _F, _refined.ptr)
+        _refined.bind("iterations", _Size, _refined.ptr)
     _fm.bind("cholesky", _FM, _FM, _U64)
     _fm.bind("solve", _FM, _FM, _FM, _U64)
     _fm.bind("least_squares", _FM, _FM, _FM, _U64, _Size)
@@ -1492,6 +1514,26 @@ class Matrix(_MatrixBase):
         return self._own(_m.inverse(self), ValueError)
 
 
+RefinedSolution = _namedtuple(
+    "RefinedSolution", "solution residual_bound error_bound iterations"
+)
+RefinedSolution.__doc__ = """Column solution with verified infinity-norm bounds and iteration count."""
+
+
+@_contextmanager
+def _decomposition(api, name, *args):
+    """Release each temporary result after copying its independent parts."""
+    if not hasattr(_fm, name):
+        raise NotImplementedError(f"Rebuild puremp for FloatMatrix.{name}()")
+    result = getattr(_fm, name)(*args)
+    if not result:
+        raise ValueError(f"FloatMatrix.{name}() failed")
+    try:
+        yield result
+    finally:
+        api.free(result)
+
+
 class FloatMatrix(_MatrixBase):
     """Dense finite binary floats, retaining entry precision by default."""
 
@@ -1562,6 +1604,40 @@ class FloatMatrix(_MatrixBase):
         """Solve a square system by pivoted LU and return a column matrix."""
         rhs, bits = self._column(rhs, precision)
         return self._own(_fm.solve(self, rhs, bits), ValueError)
+
+    def solve_refined(self, rhs, precision=None, max_iterations=4):
+        """Solve with verified infinity-norm bounds for the stored binary inputs."""
+        rhs, bits = self._column(rhs, precision)
+        with _decomposition(_refined, "solve_refined", self, rhs, bits,
+                            self._sweeps(max_iterations)) as result:
+            return RefinedSolution(
+                self._own(_refined.solution(result)),
+                Float._own(_refined.residual_bound(result)),
+                Float._own(_refined.error_bound(result)),
+                _refined.iterations(result),
+            )
+
+    def qr(self, precision=None):
+        """Return the thin QR factors (Q, R) of this real matrix."""
+        with _decomposition(_qr, "qr", self, self._bits(precision)) as result:
+            return self._own(_qr.q(result)), self._own(_qr.r(result))
+
+    def svd(self, precision=None, max_sweeps=64):
+        """Return thin (U, singular_values, Vt) with values in descending order."""
+        with _decomposition(_svd, "svd", self, self._bits(precision),
+                            self._sweeps(max_sweeps)) as result:
+            s = self._own(_svd.singular_values(result))
+            return (self._own(_svd.u(result)), tuple(x for x, in s), self._own(_svd.vt(result)))
+
+    def eigen(self, precision=None, max_steps=256):
+        """Return (values, vectors) of Complex entries. Column j belongs to values[j]."""
+        with _decomposition(_eigen, "eigen", self, self._bits(precision),
+                            self._sweeps(max_steps)) as result:
+            indices = range(self.rows)
+            values = tuple(Complex._own(_eigen.value(result, j)) for j in indices)
+            vectors = tuple(tuple(Complex._own(_eigen.vector(result, i, j)) for j in indices)
+                            for i in indices)
+            return values, vectors
 
     def least_squares(self, rhs, precision=None, max_sweeps=64):
         """Return the minimum-norm least-squares column using an SVD."""

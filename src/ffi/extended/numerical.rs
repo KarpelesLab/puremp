@@ -197,3 +197,112 @@ operation! {
         stats::quantile(a.as_slice(),q,precision).ok()
     }
 }
+
+// Keep each decomposition together for the duration of a caller's reads.
+// All accessors return copies, just like the ordinary matrix accessors.
+macro_rules! result_handle {
+    ($name:ident, $result:ident, $free:ident) => {
+        #[doc=concat!("Owned result of type [`linalg::", stringify!($result), "`].")]
+        pub struct $name(linalg::$result);
+
+        /// Frees the result. Extracted parts stay valid.
+        ///
+        /// # Safety
+        /// A non-null pointer must be a live result of the indicated type
+        /// and must not be used again after this call.
+        #[unsafe(no_mangle)]
+        pub unsafe extern "C" fn $free(handle: *mut $name) {
+            if !handle.is_null() {
+                drop(unsafe { Box::from_raw(handle) });
+            }
+        }
+    };
+}
+result_handle!(PurempQr, Qr, puremp_qr_free);
+result_handle!(PurempSvd, Svd, puremp_svd_free);
+result_handle!(PurempEigen, Eigen, puremp_eigen_free);
+result_handle!(PurempRefined, RefinedSolution, puremp_refined_free);
+
+operation! {
+    /// Thin QR decomposition using Householder reflectors.
+    fn puremp_fmatrix_qr(a:PurempFMatrix; precision:u64) -> PurempQr {
+        linalg::qr(a, precision).ok()
+    }
+}
+operation! {
+    /// Thin SVD using one-sided Jacobi rotations.
+    fn puremp_fmatrix_svd(a:PurempFMatrix; precision:u64, sweeps:usize) -> PurempSvd {
+        linalg::svd(a, precision, sweeps).ok()
+    }
+}
+operation! {
+    /// Complex eigenvalues and right eigenvectors of a square real matrix.
+    fn puremp_fmatrix_eigen(a:PurempFMatrix; precision:u64, max_steps:usize) -> PurempEigen {
+        linalg::eigen(a, precision, max_steps).ok()
+    }
+}
+operation! {
+    /// Solve A x = b for a column b with verified error bounds.
+    fn puremp_fmatrix_solve_refined(a:PurempFMatrix,b:PurempFMatrix; precision:u64, max_iterations:usize) -> PurempRefined {
+        if b.cols()!=1 {return None;}
+        linalg::solve_refined(a, b.as_slice(), precision, max_iterations).ok()
+    }
+}
+
+macro_rules! part {
+    ($name:ident, $input:ident, $field:ident, $output:ident) => {
+        operation! {
+            #[doc=concat!("Copies the `", stringify!($field), "` field.")]
+            fn $name(a:$input) -> $output { Some(a.$field.clone()) }
+        }
+    };
+}
+part!(puremp_qr_q, PurempQr, q, PurempFMatrix);
+part!(puremp_qr_r, PurempQr, r, PurempFMatrix);
+part!(puremp_svd_u, PurempSvd, u, PurempFMatrix);
+part!(puremp_svd_vt, PurempSvd, vt, PurempFMatrix);
+part!(
+    puremp_refined_residual_bound,
+    PurempRefined,
+    residual_bound,
+    PurempFloat
+);
+part!(
+    puremp_refined_error_bound,
+    PurempRefined,
+    error_bound,
+    PurempFloat
+);
+operation! {
+    /// Nonnegative singular values in descending order as a column.
+    fn puremp_svd_singular_values(a:PurempSvd) -> PurempFMatrix {
+        M::try_new(a.singular_values.len(), 1, a.singular_values.clone())
+    }
+}
+operation! {
+    /// Eigenvalue at zero-based index j.
+    fn puremp_eigen_value(a:PurempEigen; j:usize) -> PurempComplex {
+        aggregate::complex(a.values.get(j)?.clone())
+    }
+}
+operation! {
+    /// Row i of the right eigenvector for eigenvalue j, both zero-based.
+    fn puremp_eigen_vector(a:PurempEigen; i:usize,j:usize) -> PurempComplex {
+        aggregate::complex(a.vectors.try_get(i, j)?.clone())
+    }
+}
+operation! {
+    /// The solution column at the requested precision.
+    fn puremp_refined_solution(a:PurempRefined) -> PurempFMatrix {
+        M::try_new(a.solution.len(), 1, a.solution.clone())
+    }
+}
+
+/// Number of corrections attempted after the initial solve, or SIZE_MAX on null.
+///
+/// # Safety
+/// Pass a live refinement handle or null.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn puremp_refined_iterations(a: *const PurempRefined) -> usize {
+    unsafe { a.as_ref() }.map_or(usize::MAX, |a| a.0.iterations)
+}

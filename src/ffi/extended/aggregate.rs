@@ -8,7 +8,7 @@ type C = Complex<Float>;
 type M = Matrix<Rational>;
 
 /// A pair of finite binary floats.
-pub struct PurempComplex(C);
+pub struct PurempComplex(pub(super) C);
 /// A nonempty real interval with outward-rounded bounds.
 pub struct PurempInterval(Interval);
 /// A rectangular matrix of exact rational numbers.
@@ -40,7 +40,7 @@ fn within_range(x: &Float) -> bool {
         && x.precision() < 1 << 30
         && x.exponent().is_none_or(|e| e.unsigned_abs() < 1 << 59)
 }
-fn complex(z: C) -> Option<C> {
+pub(super) fn complex(z: C) -> Option<C> {
     (z.re.is_finite() && z.im.is_finite() && within_range(&z.re) && within_range(&z.im))
         .then_some(z)
 }

@@ -428,6 +428,42 @@ PurempFMatrix *puremp_fmatrix_solve_sylvester(const PurempFMatrix *a, const Pure
                                             const PurempFMatrix *c, uint64_t precision, size_t max_steps);
 PurempFMatrix *puremp_fmatrix_cholesky(const PurempFMatrix *a, uint64_t precision);
 PurempFMatrix *puremp_fmatrix_solve(const PurempFMatrix *a, const PurempFMatrix *b, uint64_t precision);
+/* Owned numerical decompositions. A failed calculation or invalid index
+ * returns NULL. Accessors allocate independent handles which the caller
+ * must free, in any order relative to the decomposition. For m x n input
+ * let k = min(m, n). Real QR and SVD are thin. */
+typedef struct PurempQr PurempQr;
+PurempQr *puremp_fmatrix_qr(const PurempFMatrix *a, uint64_t precision);
+void puremp_qr_free(PurempQr *qr);
+PurempFMatrix *puremp_qr_q(const PurempQr *qr); /* m x k */
+PurempFMatrix *puremp_qr_r(const PurempQr *qr); /* k x n */
+
+typedef struct PurempSvd PurempSvd;
+PurempSvd *puremp_fmatrix_svd(const PurempFMatrix *a, uint64_t precision, size_t sweeps);
+void puremp_svd_free(PurempSvd *svd);
+PurempFMatrix *puremp_svd_u(const PurempSvd *svd);  /* m x k */
+PurempFMatrix *puremp_svd_singular_values(const PurempSvd *svd); /* k x 1, descending */
+PurempFMatrix *puremp_svd_vt(const PurempSvd *svd); /* k x n */
+
+/* For square input, column j holds a right eigenvector for eigenvalue j.
+ * Indices are zero-based. Eigenvectors and eigenvalues can be complex. */
+typedef struct PurempEigen PurempEigen;
+PurempEigen *puremp_fmatrix_eigen(const PurempFMatrix *a, uint64_t precision, size_t max_steps);
+void puremp_eigen_free(PurempEigen *eigen);
+PurempComplex *puremp_eigen_value(const PurempEigen *eigen, size_t j);
+PurempComplex *puremp_eigen_vector(const PurempEigen *eigen, size_t i, size_t j);
+
+/* Verified upper bounds on the residual and solution error in the infinity
+ * norm for the stored binary inputs. b must have a single column. */
+typedef struct PurempRefined PurempRefined;
+PurempRefined *puremp_fmatrix_solve_refined(const PurempFMatrix *a, const PurempFMatrix *b,
+                                            uint64_t precision, size_t max_iterations);
+void puremp_refined_free(PurempRefined *result);
+PurempFMatrix *puremp_refined_solution(const PurempRefined *result);
+PurempFloat *puremp_refined_residual_bound(const PurempRefined *result);
+PurempFloat *puremp_refined_error_bound(const PurempRefined *result);
+size_t puremp_refined_iterations(const PurempRefined *result); /* SIZE_MAX on NULL */
+
 PurempFMatrix *puremp_fmatrix_least_squares(const PurempFMatrix *a, const PurempFMatrix *b, uint64_t precision, size_t sweeps);
 PurempFMatrix *puremp_fmatrix_pseudoinverse(const PurempFMatrix *a, uint64_t precision, size_t sweeps);
 PurempFloat *puremp_fmatrix_condition_number(const PurempFMatrix *a, uint64_t precision, size_t sweeps);

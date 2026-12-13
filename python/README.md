@@ -385,6 +385,38 @@ or a column matrix and return a column matrix. `least_squares`,
 `mean`, `median`, `quantile`, `variance` and `std_dev` operate on all
 entries. Pass `sample=True` for the sample variance or standard deviation.
 
+`qr()` returns the thin factors Q and R. `svd()` returns U, the singular
+values as a descending tuple of `Float` objects, and the transpose of V.
+For an m × n matrix, Q and U have min(m, n) columns, while R and Vᵀ
+have min(m, n) rows. `eigen()` returns a tuple of complex eigenvalues and
+a tuple of rows of complex right eigenvectors. Column j corresponds to
+eigenvalue j. Factorizations are numerical estimates and vector signs
+or phases can vary.
+
+Use `solve_refined` in place of `solve` to obtain a `RefinedSolution`.
+Its `residual_bound` and `error_bound` bound the infinity norms of b − Ax
+and x − A⁻¹b for the returned column x and stored binary inputs. Supply
+a `FloatMatrix` column to retain an existing right-hand side's precision.
+A flat sequence is converted at the requested solve precision or the
+matrix precision. If verification fails, the method raises `ValueError`.
+
+```pycon
+>>> a = FloatMatrix([[3, 0], [0, 4]], precision=128)
+>>> q, r = a.qr()
+>>> q @ r == a
+True
+>>> u, values, vt = a.svd()
+>>> values == (4, 3)
+True
+>>> result = a.solve_refined([6, 12])
+>>> result.solution == FloatMatrix([[2], [3]]) and result.error_bound == 0
+True
+>>> values, vectors = FloatMatrix([[0, -1], [1, 0]]).eigen()
+>>> sorted(float(x.imag) for x in values)
+[-1.0, 1.0]
+
+```
+
 `exp` and `log` evaluate the matrix exponential and the principal real
 matrix logarithm of a square matrix. The logarithm requires all eigenvalues
 to lie off the nonpositive real axis. The `max_steps=` argument limits

@@ -35,6 +35,38 @@ int main(void) {
     assert(!puremp_fmatrix_powi(c, 2, 96));
     assert(!puremp_fmatrix_solve_sylvester(a, b, a, 96, 32));
     assert(!puremp_fmatrix_solve_sylvester(a, b, NULL, 96, 32));
+    PurempQr *qr = puremp_fmatrix_qr(a, 80);
+    PurempFMatrix *q = puremp_qr_q(qr);
+    PurempFMatrix *r = puremp_qr_r(qr);
+    PurempFMatrix *qr_product = puremp_fmatrix_mul(q, r, 80, 0);
+    puremp_qr_free(qr);
+    assert(!puremp_fmatrix_qr(a, 0));
+    assert(!puremp_qr_q(NULL));
+
+    PurempSvd *svd = puremp_fmatrix_svd(b, 128, 64);
+    PurempFMatrix *u = puremp_svd_u(svd);
+    PurempFMatrix *s = puremp_svd_singular_values(svd);
+    PurempFMatrix *vt = puremp_svd_vt(svd);
+    puremp_svd_free(svd);
+    assert(!puremp_fmatrix_svd(NULL, 128, 64));
+
+    PurempEigen *eigen = puremp_fmatrix_eigen(b, 112, 16);
+    PurempComplex *value = puremp_eigen_value(eigen, 0);
+    PurempComplex *vector = puremp_eigen_vector(eigen, 0, 0);
+    assert(!puremp_eigen_value(eigen, 1));
+    assert(!puremp_eigen_vector(eigen, 1, 0));
+    assert(!puremp_fmatrix_eigen(c, 112, 16));
+    puremp_eigen_free(eigen);
+
+    PurempRefined *result = puremp_fmatrix_solve_refined(a, c, 80, 3);
+    PurempFMatrix *solution = puremp_refined_solution(result);
+    PurempFloat *residual = puremp_refined_residual_bound(result);
+    PurempFloat *error = puremp_refined_error_bound(result);
+    assert(puremp_refined_iterations(result) <= 3);
+    assert(puremp_refined_iterations(NULL) == SIZE_MAX);
+    assert(!puremp_fmatrix_solve_refined(a, a, 80, 3));
+    puremp_refined_free(result);
+
     puremp_fmatrix_free(a);
     puremp_fmatrix_free(b);
     puremp_fmatrix_free(c);
@@ -58,5 +90,30 @@ int main(void) {
     puremp_fmatrix_free(power);
     puremp_fmatrix_free(inverse);
     puremp_fmatrix_free(x);
+    expect(qr_product, 0, 1, 2);
+    puremp_fmatrix_free(qr_product);
+    puremp_fmatrix_free(q);
+    puremp_fmatrix_free(r);
+    assert(puremp_fmatrix_precision(u) == 128);
+    assert(puremp_fmatrix_precision(vt) == 128);
+    expect(s, 0, 0, 1);
+    puremp_fmatrix_free(u);
+    puremp_fmatrix_free(s);
+    puremp_fmatrix_free(vt);
+    PurempFloat *real = puremp_complex_real(value);
+    PurempFloat *modulus = puremp_complex_abs(vector);
+    assert(real && puremp_float_to_double(real) == 1);
+    assert(modulus && puremp_float_to_double(modulus) == 1);
+    puremp_complex_free(value);
+    puremp_complex_free(vector);
+    puremp_float_free(real);
+    puremp_float_free(modulus);
+    expect(solution, 0, 0, -2);
+    expect(solution, 1, 0, 2);
+    assert(residual && puremp_float_to_double(residual) == 0);
+    assert(error && puremp_float_to_double(error) == 0);
+    puremp_fmatrix_free(solution);
+    puremp_float_free(residual);
+    puremp_float_free(error);
     return 0;
 }

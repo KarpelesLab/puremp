@@ -22,11 +22,12 @@
 //! `log1p`), circular functions (`sin`, `cos`, `tan`, `sin_cos`, `sinpi`,
 //! `cospi`), inverse circular functions (`asin`, `acos`, `atan`, `atan2`),
 //! hyperbolic functions (`sinh`, `cosh`, `tanh`, `asinh`, `acosh`,
-//! `atanh`), `erf`, `erfc`, `gamma`, `ln_gamma` and all five constants use certified enclosures
-//! for finite in-domain inputs. Ordinary methods panic on unrepresentable
-//! exponents or unresolved rounding after 65,536 extra bits. Checked methods return an error instead and use
-//! 4096 extra bits by default. For explicit control of the
-//! working precision, see e.g. [`Float::checked_sin_with_limit`].
+//! `atanh`), `erf`, `erfc`, `gamma`, `ln_gamma`, `zeta` and all five constants
+//! use certified enclosures for finite in-domain inputs. Unless otherwise
+//! specified, ordinary methods panic on unrepresentable exponents or
+//! unresolved rounding after 65,536 extra bits. Checked methods return
+//! an error instead and use 4096 extra bits by default. For explicit
+//! control of the working precision, see e.g. [`Float::checked_sin_with_limit`].
 //!
 //! Other transcendental functions use adaptive guard
 //! bits. Their rounding checks are heuristic. They can lose accuracy
@@ -1637,46 +1638,6 @@ impl Float {
         .expect("tan evaluation failed")
     }
 
-    /// Returns the Riemann zeta function `ζ(self)` for a real argument.
-    /// Uses Borwein's acceleration of the alternating eta function
-    /// `η(s) = Σ_{k≥1} (−1)^{k−1} k^{−s} = (1 − 2^{1−s}) ζ(s)` (P. Borwein, 2000;
-    /// Cohen–Rodriguez-Villegas–Zagier, 2000), converging geometrically with
-    /// `~0.4·precision` terms, then `ζ(s) = η(s)/(1 − 2^{1−s})`.
-    ///
-    /// # Domain
-    /// Supported for real `s > 0`, `s ≠ 1`. At the pole `s = 1` returns `+∞`;
-    /// `ζ(0) = −1/2` is returned exactly; `s < 0` (and `−∞`) return NaN
-    /// (unsupported — the functional equation is not implemented). `ζ(+∞) = 1`.
-    /// Near `s = 1` the factor `1 − 2^{1−s}` is tiny, so extra working precision
-    /// is spent on the final subtraction.
-    pub fn zeta(&self, precision: u64, mode: RoundingMode) -> Float {
-        match &self.repr {
-            Repr::NaN => Float::nan(precision),
-            Repr::Inf(false) => Float::from_int(&Int::ONE, precision, mode),
-            Repr::Inf(true) => Float::nan(precision),
-            // ζ(0) = −1/2.
-            Repr::Zero(_) => Float::from_rational(
-                &Rational::new(Int::MINUS_ONE, Int::from_i64(2)),
-                precision,
-                mode,
-            ),
-            Repr::Normal { neg: true, .. } => Float::nan(precision),
-            Repr::Normal { .. } => {
-                // ζ has a simple pole at s = 1.
-                if self.partial_cmp(&Float::from_int(&Int::ONE, self.precision, NEAR))
-                    == Some(Ordering::Equal)
-                {
-                    return Float::infinity(precision);
-                }
-                // ζ(s)−1 ≤ 2^-s (1 + 2/(s−1)), by the integral test.
-                if self >= &Float::from_int(&Int::from_u64(precision.saturating_add(5)), 64, NEAR) {
-                    return iflt(1, 1).round_perturbed(false, precision.max(1), mode).0;
-                }
-                Float::ziv(precision, mode, |w| zeta_at(self, w))
-            }
-        }
-    }
-
     /// Returns the Bessel function of the first kind `Jₙ(self)` for integer order
     /// `n` and real argument `x`.
     ///
@@ -2506,6 +2467,7 @@ fn split_atan_sum(a: u64, b: u64, m: u64, alternating: bool) -> (Int, Nat, Nat) 
 
 /// ln 2 via `2·atanh(1/3) = (2/3)·Σ 1/((2k+1)·9^k)` at precision `w`, evaluated
 /// exactly by binary splitting and finished with one scaled division.
+#[cfg(test)]
 fn ln2_at(w: u64) -> Float {
     if w + 16 <= crate::float_consts::CONST_BITS {
         return from_const(&crate::float_consts::LN2_SIG, w);
@@ -2955,61 +2917,6 @@ fn erf_kummer_sum_rect(as_: &Nat, n: u64) -> Nat {
     let powers = scaled_powers(&z, n, c);
     let bracket = power_series_rect(n, c, &powers, false, false, |_| 1, |k| 2 * k + 1);
     as_.mul(&bracket).shr(n)
-}
-
-/// `ζ(s)` for real `s > 0`, `s ≠ 1`, at working precision `w`.
-///
-/// Computes the alternating eta function `η(s) = Σ_{k≥0} (−1)ᵏ (k+1)^{−s}` by the
-/// Cohen–Rodriguez-Villegas–Zagier / Borwein acceleration (error `≤ (3+√8)^{−N}`
-/// for the totally-monotonic terms `(k+1)^{−s}`, `s > 0`), then returns
-/// `ζ(s) = η(s)/(1 − 2^{1−s})`.
-fn zeta_at(s: &Float, w: u64) -> Float {
-    // Terms decay like (3+√8)^{−N}, log₂(3+√8) ≈ 2.543; N·2/5 > (w+16)/2.543.
-    let nt = ((w + 16) * 2 / 5 + 4) as i128;
-    // Exact d = ((3+√8)ᴺ + (3−√8)ᴺ)/2: Dₖ = 6Dₖ₋₁ − Dₖ₋₂, D₀ = 2, D₁ = 6.
-    let mut dprev = Int::from_i64(2);
-    let mut dcur = Int::from_i64(6);
-    let six = Int::from_i64(6);
-    for _ in 2..=nt {
-        let next = dcur.mul(&six).sub(&dprev);
-        dprev = dcur;
-        dcur = next;
-    }
-    let d_int = dcur.div_trunc(&Int::from_i64(2));
-    let df = Float::from_int(&d_int, w, NEAR);
-
-    let neg_s = s.neg();
-    let ln2 = ln2_at(w);
-    // CVZ Algorithm 1: b := −1, c := −d, s := 0; loop; η ≈ Σ cₖ aₖ / d.
-    let mut b = Float::from_int(&Int::MINUS_ONE, w, NEAR);
-    let mut c = df.neg();
-    let mut sum = Float::zero(w);
-    for k in 0..nt {
-        c = b.sub(&c, w, NEAR);
-        // aₖ = (k+1)^{−s} = exp(−s·ln(k+1)).
-        let base = Float::from_int(&Int::from_i128(k + 1), w, NEAR);
-        let ak = neg_s.mul(&base.ln(w, NEAR), w, NEAR).exp(w, NEAR);
-        sum = sum.add(&c.mul(&ak, w, NEAR), w, NEAR);
-        // b ← b·(k+N)(k−N)·2 / ((2k+1)(k+1)).
-        let num = (k + nt) * (k - nt) * 2;
-        let den = (2 * k + 1) * (k + 1);
-        b = b
-            .mul(&Float::from_int(&Int::from_i128(num), w, NEAR), w, NEAR)
-            .div(&Float::from_int(&Int::from_i128(den), w, NEAR), w, NEAR);
-    }
-    let eta = sum.div(&df, w, NEAR);
-    // ζ(s) = η(s) / (1 − 2^{1−s}); 2^{1−s} = exp((1−s)·ln2).
-    let one = iflt(1, w);
-    let t = one.sub(s, w, NEAR).mul(&ln2, w, NEAR);
-    // For tiny t the relative correction to 1−exp(t) ≈ −t is
-    // O(|t|). Otherwise explicitly cover the subtraction's lost bits.
-    let factor = if float_msb(&t) < -(w as i64) - 8 {
-        t.neg()
-    } else {
-        let n = w + cancellation_bits(&t, w) + 8;
-        one.sub(&t.exp(n, NEAR), n, NEAR)
-    };
-    eta.div(&factor, w, NEAR)
 }
 
 /// `⌊log₂|x|⌋` for a finite non-zero `x`, or `i64::MIN` for ±0/±∞/NaN.

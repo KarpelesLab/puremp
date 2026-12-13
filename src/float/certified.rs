@@ -86,6 +86,7 @@ mod inverse;
 mod power;
 mod trigonometry;
 mod two_over_pi;
+mod zeta;
 
 impl Float {
     checked_function!(

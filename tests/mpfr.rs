@@ -96,7 +96,7 @@ fn compare_with_mpfr() {
                     "gamma" => (Float::gamma, Some(Float::checked_gamma)),
                     "ln_gamma" => (Float::ln_gamma, Some(Float::checked_ln_gamma)),
                     "digamma" => (Float::digamma, None),
-                    "zeta" => (Float::zeta, None),
+                    "zeta" => (Float::zeta, Some(Float::checked_zeta)),
                     _ => panic!("unexpected operation {op}"),
                 };
                 (ordinary(&x, p, mode), checked.map(|f| f(&x, p, mode)))

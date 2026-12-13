@@ -115,6 +115,8 @@ static void cases(mpfr_srcptr x, mpfr_prec_t p) {
             emit("erf", mpfr_erf, x, p);
             emit("erfc", mpfr_erfc, x, p);
             if (mpfr_sgn(x) > 0) emit("ln_gamma", mpfr_lngamma, x, p);
+            if (p <= 256 && mpfr_sgn(x) >= 0 && mpfr_cmp_ui(x, 1))
+                emit("zeta", mpfr_zeta, x, p);
             if (mpfr_sgn(x) > 0 || !mpfr_integer_p(x)) emit("gamma", mpfr_gamma, x, p);
         }
     }
@@ -142,10 +144,9 @@ static void cases(mpfr_srcptr x, mpfr_prec_t p) {
 #endif
 }
 
-/* Deterministic samples for functions whose precision checks remain
- * heuristic. Keep their corpus separate from the randomized elementary
- * functions so a failing seed is reproducible. */
-static void adaptive_cases(mpfr_ptr x, mpfr_ptr epsilon) {
+/* Deterministic special-function samples anchored near poles, roots and
+ * interval endpoints. Keep the additional cases independent of the seed. */
+static void special_cases(mpfr_ptr x, mpfr_ptr epsilon) {
     static const mpfr_prec_t bits[] = {1, 2, 8, 24, 53, 64, 113};
     for (int i = 0; i < 70; ++i) {
         int k = (i * 83 + 11) % 2048 - 1024;
@@ -277,7 +278,14 @@ int main(int argc, char **argv) {
     }
     mpfr_clears(b, c, (mpfr_ptr)0);
     mpfr_set_prec(x, 321);
-    adaptive_cases(x, epsilon);
+    special_cases(x, epsilon);
+    for (int k = 2; k <= 64; ++k) {
+        mpfr_set_ui(x, k, MPFR_RNDN);
+        emit("zeta", mpfr_zeta, x, 113);
+    }
+    mpfr_set_ui_2exp(x, 37, -5, MPFR_RNDN);
+    emit("zeta", mpfr_zeta, x, 1024);
+    emit("zeta", mpfr_zeta, x, 2048);
     mpfr_set_ui_2exp(epsilon, 1, -300, MPFR_RNDN);
     mpfr_add_ui(x, epsilon, 1, MPFR_RNDN);
     mpfr_set_ui_2exp(epsilon, 1, 300, MPFR_RNDN);

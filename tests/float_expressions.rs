@@ -1,0 +1,94 @@
+//! Real expression parser, checked arithmetic and per-operation rounding.
+#![cfg(feature = "float")]
+use puremp::{Error, Float, RoundingMode::*};
+#[test]
+fn precedence_and_functions() {
+    for (s, want) in [
+        ("-2^2", -4.),
+        ("(-2)^2", 4.),
+        ("2^3^2", 512.),
+        ("2^-2", 0.25),
+        ("4 - 2 - 3 ", -1.),
+        ("12/2/3", 2.),
+        ("  2 + 3*4", 14.),
+        ("2*-3^2", -18.),
+        ("sinpi(1 / 2) + sqrt(4)", 3.),
+        (" .25e+2 + 1.E-1 ", 25.1),
+        ("fma(hypot(3,4),2,-1)", 9.),
+        ("atan2(1,0)*2/pi", 1.),
+        ("pow(-2,3) + gamma(4)", -2.),
+        ("zeta(-2)", 0.),
+        ("ln(e)", 1.),
+    ] {
+        let x = Float::eval(s, 128, Nearest).unwrap();
+        assert_eq!(x.to_f64(), want, "{s}");
+        assert_eq!(x.precision(), 128);
+    }
+    assert!(Float::eval("-0", 64, Nearest).unwrap().is_sign_negative());
+}
+#[test]
+fn precise_literals_and_constants() {
+    for mode in [
+        Nearest,
+        TowardNegative,
+        TowardPositive,
+        TowardZero,
+        AwayFromZero,
+    ] {
+        assert_eq!(Float::eval("pi", 257, mode).unwrap(), Float::pi(257, mode));
+        assert_eq!(
+            Float::eval("ln2", 257, mode).unwrap(),
+            Float::ln2(257, mode)
+        );
+        let x = Float::from_rational(&"1/10".parse().unwrap(), 19, mode);
+        assert_eq!(Float::eval("0.1", 19, mode).unwrap(), x);
+        assert_eq!(Float::eval("1e-1", 19, mode).unwrap(), x);
+        assert_eq!(Float::eval("-1e-1", 19, mode).unwrap(), x.neg());
+        assert_eq!(
+            Float::eval("0.1 + .1", 19, mode).unwrap(),
+            x.add(&x, 19, mode)
+        );
+    }
+    assert_eq!(
+        Float::eval("1.0000000000000000000000001e25 - 1e25", 128, Nearest)
+            .unwrap()
+            .to_f64(),
+        1.
+    );
+    assert_eq!(Float::eval("1+0.125-1", 3, Nearest).unwrap().to_f64(), 0.);
+}
+#[test]
+fn malformed_and_bounded() {
+    let eval = |s: &str| Float::eval(s, 64, Nearest);
+    for s in [
+        "",
+        ".",
+        "1e",
+        "1e-",
+        "1.0.1",
+        "(1+2",
+        "x",
+        "sin()",
+        "2pi",
+        "1 2",
+        "3π",
+        "1,2",
+        "2**2",
+        "e()",
+        "pow(1)",
+        "fma(1,2)",
+        "sqrt(1,2)",
+        "e\0",
+    ] {
+        assert_eq!(eval(s), Err(Error::Parse), "{s}");
+    }
+    assert_eq!(eval("1/-0"), Err(Error::DivisionByZero));
+    assert_eq!(eval("sqrt(-1)"), Err(Error::Domain));
+    assert_eq!(eval("1e-9999999"), Err(Error::ResourceLimit));
+    assert_eq!(Float::eval("1", 0, Nearest), Err(Error::Domain));
+    assert_eq!(Float::eval("1", 65537, Nearest), Err(Error::ResourceLimit));
+    assert_eq!(eval(&" ".repeat(16385)), Err(Error::ResourceLimit));
+    for prefix in ["(", "-", "sin(", "1^"] {
+        assert_eq!(eval(&prefix.repeat(65)), Err(Error::ResourceLimit));
+    }
+}

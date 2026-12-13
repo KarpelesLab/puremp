@@ -48,6 +48,7 @@
 
 mod arithmetic;
 mod certified;
+mod expression;
 
 use core::cmp::Ordering;
 use core::fmt;

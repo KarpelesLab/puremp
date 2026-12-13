@@ -1437,6 +1437,37 @@ impl Repr {
     }
 }
 
+// Compare wide to narrow << shift. The operands have the same leading
+// exponent, so their aligned lengths agree. Generate only the limbs needed
+// to decide the order, most significant first.
+fn cmp_aligned(wide: &Nat, narrow: &Nat, shift: u64) -> Ordering {
+    let (low, high) = wide.as_limbs().split_at((shift / 64) as usize);
+    let rhs = narrow.as_limbs();
+    let bits = shift % 64;
+    if bits == 0 {
+        let order = high.iter().rev().cmp(rhs.iter().rev());
+        if order != Ordering::Equal {
+            return order;
+        }
+    } else {
+        for (i, &word) in high.iter().enumerate().rev() {
+            let mut aligned = rhs.get(i).copied().unwrap_or(0) << bits;
+            if i > 0 {
+                aligned |= rhs[i - 1] >> (64 - bits);
+            }
+            let order = word.cmp(&aligned);
+            if order != Ordering::Equal {
+                return order;
+            }
+        }
+    }
+    if low.iter().any(|&word| word != 0) {
+        Ordering::Greater
+    } else {
+        Ordering::Equal
+    }
+}
+
 impl Float {
     /// Compares two finite values by magnitude-and-sign (neither NaN).
     fn cmp_finite(&self, other: &Float) -> Ordering {
@@ -1474,8 +1505,10 @@ impl Float {
                 .cmp(&top_b)
                 .then_with(|| match self.precision.cmp(&other.precision) {
                     Ordering::Equal => sa.cmp(sb),
-                    Ordering::Less => sa.shl(other.precision - self.precision).cmp(sb),
-                    Ordering::Greater => sa.cmp(&sb.shl(self.precision - other.precision)),
+                    Ordering::Less => {
+                        cmp_aligned(sb, sa, other.precision - self.precision).reverse()
+                    }
+                    Ordering::Greater => cmp_aligned(sa, sb, self.precision - other.precision),
                 });
             return if *neg { m.reverse() } else { m };
         }

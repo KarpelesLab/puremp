@@ -8,6 +8,22 @@ fn from_i64(v: i64, prec: u64) -> Float {
 }
 
 #[test]
+fn mixed_precision_order_at_limb_boundaries() {
+    for p in [1, 2, 53, 63, 64, 65, 100, 127, 128, 129, 257] {
+        for delta in [1, 2, 31, 63, 64, 65, 127, 128, 129, 511, 4096] {
+            let a = Float::from_f64(1.375, p, RoundingMode::Nearest);
+            let b = a.round(p + delta, RoundingMode::Nearest);
+            for y in [b.next_down(), b.clone(), b.next_up()] {
+                let expected = a.to_rational().unwrap().cmp(&y.to_rational().unwrap());
+                assert_eq!(a.partial_cmp(&y), Some(expected));
+                assert_eq!(y.partial_cmp(&a), Some(expected.reverse()));
+                assert_eq!(a.neg().partial_cmp(&y.neg()), Some(expected.reverse()));
+            }
+        }
+    }
+}
+
+#[test]
 fn wide_exponent_addition_matches_exact_rounding() {
     use RoundingMode::*;
     for (mantissa, bits) in [(1, 1), (3, 2), (5, 3), (27, 5), (31, 5), (127, 7)] {

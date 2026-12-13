@@ -20,6 +20,7 @@ use alloc::vec::Vec;
 use crate::error::{Error, Result};
 use crate::int::{Int, Sign};
 use crate::limb::{LIMB_BITS, Limb, adc, mac, sbb};
+use crate::performance::ArithmeticScratch;
 
 // Multiplication crossovers, tuned on x86-64 (Zen 5) from
 // `measure_mul_crossovers` (see the test module) and a random-operand product
@@ -42,7 +43,7 @@ const KARATSUBA_THRESHOLD: usize = 28;
 const KARATSUBA_SQR_THRESHOLD: usize = 128;
 
 /// Operands with at least this many limbs use Toom-3 (above Karatsuba).
-const TOOM3_THRESHOLD: usize = 96;
+const TOOM3_THRESHOLD: usize = crate::performance::Thresholds::DEFAULT.toom3;
 
 /// Operands with at least this many limbs use Toom-4 (above Toom-3).
 const TOOM4_THRESHOLD: usize = 280;
@@ -101,9 +102,8 @@ fn hgcd_with_test_base<R>(base: usize, f: impl FnOnce() -> R) -> R {
 
 /// Smallest operand (in limbs) for which [`Nat::gcd`] engages the subquadratic
 /// Half-GCD driver; smaller inputs stay on the (faster there) in-place Lehmer
-/// path. Measured crossover: ~2200–2800 limbs (the two are within noise
-/// there).
-const HGCD_GCD_THRESHOLD: usize = 2400;
+/// path. See the target-specific profile in [`crate::performance::Thresholds`].
+const HGCD_GCD_THRESHOLD: usize = crate::performance::Thresholds::DEFAULT.half_gcd;
 
 /// Smallest operand (in limbs, the smaller of the two) at which the extended
 /// GCD ([`Int::extended_gcd`], [`Int::modinv`]) engages the Half-GCD cofactor
@@ -704,6 +704,10 @@ fn mp_wrapped_coeffs(a: &[Limb], b: &[Limb], s: usize) -> Vec<(u128, u64)> {
 /// convolution of the limb vectors modulo each prime, recombined by Garner's
 /// CRT and carry-propagated straight into the result limbs.
 fn mul_ntt(a: &Nat, b: &Nat) -> Nat {
+    mul_ntt_workers(a, b, 1)
+}
+
+fn mul_ntt_workers(a: &Nat, b: &Nat, _workers: usize) -> Nat {
     let (la, lb) = (a.limbs.len(), b.limbs.len());
     if la == 0 || lb == 0 {
         return Nat::zero();
@@ -722,8 +726,7 @@ fn mul_ntt(a: &Nat, b: &Nat) -> Nat {
 
     // Per prime: forward transforms, pointwise product (in Montgomery form,
     // which contributes a factor 2^-64), unscaled inverse.
-    let mut res: [Vec<u64>; 3] = Default::default();
-    for (slot, pr) in res.iter_mut().zip(&MP_PRIMES) {
+    let convolve = |pr: &MpPrime| {
         let (p, pinv) = (pr.p, pr.pinv);
         let tw = mp_twiddles(m, pr);
         let pow3 = if radix3 { mp_powers(n, pr) } else { Vec::new() };
@@ -739,8 +742,35 @@ fn mul_ntt(a: &Nat, b: &Nat) -> Nat {
             }
         }
         mp_inverse(&mut fa, &tw, &pow3, pr);
-        *slot = fa;
-    }
+        fa
+    };
+    let primes = MP_PRIMES.each_ref();
+    #[cfg(feature = "parallel")]
+    let res = if _workers > 1 {
+        // Keep CRT order fixed. Each independent transform owns its
+        // scratch, so no synchronization is needed in the butterfly loops.
+        std::thread::scope(|scope| {
+            // If OS thread creation fails, compute that prime here.
+            let a = std::thread::Builder::new()
+                .spawn_scoped(scope, || convolve(primes[0]))
+                .ok();
+            let b = if _workers >= 3 {
+                std::thread::Builder::new()
+                    .spawn_scoped(scope, || convolve(primes[1]))
+                    .ok()
+            } else {
+                None
+            };
+            let c = convolve(primes[2]);
+            let b = b.map_or_else(|| convolve(primes[1]), |t| t.join().unwrap());
+            let a = a.map_or_else(|| convolve(primes[0]), |t| t.join().unwrap());
+            [a, b, c]
+        })
+    } else {
+        primes.map(convolve)
+    };
+    #[cfg(not(feature = "parallel"))]
+    let res = primes.map(convolve);
 
     // Undoing both the transform's factor n and the pointwise 2^-64 takes a
     // Montgomery multiply by n^-1·2^128 (n | p − 1 — including the factor 3 of
@@ -1046,7 +1076,7 @@ fn ntt_worthwhile(la: usize, lb: usize, square: bool) -> bool {
 
 /// Divisors with at least this many limbs use Burnikel–Ziegler recursive
 /// division; smaller ones use Knuth Algorithm D directly.
-const BZ_THRESHOLD: usize = 256;
+const BZ_THRESHOLD: usize = crate::performance::Thresholds::DEFAULT.burnikel_ziegler;
 
 /// Recursion base case (in half-block limbs) for Burnikel–Ziegler, tuned with
 /// the addmul_2 basecase (larger Knuth blocks now beat recursion overhead).
@@ -1849,7 +1879,12 @@ fn isqrt_u64(v: u64) -> u64 {
 /// cutting the multiply count relative to binary square-and-multiply while the
 /// squaring count is unchanged. (Squaring stays fast because `Nat::mul`
 /// dispatches equal operands to `square`.)
-fn modpow_windowed(base: Nat, one: Nat, exp: &Nat, mulmod: impl Fn(&Nat, &Nat) -> Nat) -> Nat {
+pub(crate) fn modpow_windowed(
+    base: Nat,
+    one: Nat,
+    exp: &Nat,
+    mulmod: impl Fn(&Nat, &Nat) -> Nat,
+) -> Nat {
     let bits = exp.bit_len();
     if bits == 0 {
         return one; // exp == 0
@@ -1984,8 +2019,7 @@ fn sqr_into(a: &[Limb], t: &mut [Limb]) {
 
 /// Montgomery arithmetic context for an odd modulus `m > 1` (any limb count).
 ///
-/// Encapsulates the one-time setup that [`Nat::modpow_montgomery`] performs
-/// inline — `R² mod m`, with `R = 2^(64·k)` — so hot
+/// Encapsulates the one-time setup used by [`Nat::modpow`] — `R² mod m`, with `R = 2^(64·k)` — so hot
 /// loops (Pollard rho, ECM) can convert their operands into Montgomery form once
 /// and run every multiply and squaring through [`mont_mul`]/[`mont_sqr`] without
 /// a per-step division-based reduction.
@@ -3276,6 +3310,24 @@ impl Nat {
     /// schoolbook → Karatsuba → Toom-3 (or Toom-3.2 / block split for
     /// unbalanced operands) → Toom-4 → NTT ladder.
     pub fn mul(&self, rhs: &Nat) -> Nat {
+        self.mul_tuned(rhs, TOOM3_THRESHOLD)
+    }
+
+    /// Like [`Nat::mul`], running large NTT products on up to three
+    /// threads. Smaller products use the ordinary sequential dispatcher.
+    /// Requires the `parallel` feature.
+    #[cfg(feature = "parallel")]
+    pub fn mul_parallel(&self, rhs: &Nat) -> Nat {
+        let (la, lb) = (self.limbs.len(), rhs.limbs.len());
+        if la + lb >= 8192 && ntt_worthwhile(la, lb, self == rhs) {
+            let workers = std::thread::available_parallelism().map_or(1, usize::from);
+            mul_ntt_workers(self, rhs, workers)
+        } else {
+            self.mul(rhs)
+        }
+    }
+
+    pub(crate) fn mul_tuned(&self, rhs: &Nat, toom3: usize) -> Nat {
         if self.is_zero() || rhs.is_zero() {
             return Nat::zero();
         }
@@ -3295,7 +3347,9 @@ impl Nat {
             mul_ntt(self, rhs)
         } else {
             let (a, b) = order_by_len(&self.limbs, &rhs.limbs);
-            product_with(a, b, |out, scratch| mul_slices(a, b, out, scratch))
+            product_with(a, b, |out, scratch| {
+                mul_slices_tuned(a, b, out, scratch, toom3)
+            })
         }
     }
 
@@ -3337,6 +3391,89 @@ impl Nat {
         let mut n = Nat { limbs: out };
         n.normalize();
         n
+    }
+}
+
+impl ArithmeticScratch {
+    /// Replace `out` with `a * b`, reusing its storage and this workspace.
+    pub fn mul_into(&mut self, out: &mut Nat, a: &Nat, b: &Nat) {
+        if a.is_zero() || b.is_zero() {
+            out.limbs.clear();
+            return;
+        }
+        let square = core::ptr::eq(a, b) || a == b;
+        let (long, short) = order_by_len(&a.limbs, &b.limbs);
+        if ntt_worthwhile(long.len(), short.len(), square) {
+            *out = mul_ntt(a, b);
+            return;
+        }
+        if short.len() >= KARATSUBA_THRESHOLD {
+            let need = toom_scratch_len(long.len());
+            if need > self.limbs.len() {
+                self.limbs.resize(need, 0);
+            }
+        }
+        out.limbs.resize(long.len() + short.len(), 0);
+        if square {
+            sqr_slices(long, &mut out.limbs, &mut self.limbs);
+        } else {
+            mul_slices(long, short, &mut out.limbs, &mut self.limbs);
+        }
+        out.normalize();
+    }
+
+    /// Replace `out` with `a²`, reusing its storage and this workspace.
+    pub fn square_into(&mut self, out: &mut Nat, a: &Nat) {
+        self.mul_into(out, a, a);
+    }
+
+    /// Write the quotient and remainder of `a / b` to `q` and `r`.
+    /// Returns [`Error::DivisionByZero`] without changing either output for `b = 0`.
+    pub fn div_rem_into(&mut self, q: &mut Nat, r: &mut Nat, a: &Nat, b: &Nat) -> Result<()> {
+        let n = b.limbs.len();
+        if n == 0 {
+            return Err(Error::DivisionByZero);
+        }
+        if a < b {
+            q.limbs.clear();
+            r.limbs.clone_from(&a.limbs);
+        } else if n == 1 {
+            q.limbs.clone_from(&a.limbs);
+            let d = b.limbs[0];
+            let s = d.leading_zeros();
+            let rem = divrem_1_normalized_in_place(&mut q.limbs, d << s, s, recip_2by1(d << s));
+            q.normalize();
+            r.limbs.clear();
+            if rem != 0 {
+                r.limbs.push(rem);
+            }
+        } else {
+            let m = a.limbs.len() - n;
+            if newton_div_worthwhile(n, m) || n.min(m) >= BZ_THRESHOLD {
+                (*q, *r) = a.div_rem(b).expect("nonzero divisor");
+            } else {
+                self.knuth_into(q, r, a, b);
+            }
+        }
+        Ok(())
+    }
+
+    fn knuth_into(&mut self, q: &mut Nat, r: &mut Nat, a: &Nat, b: &Nat) {
+        let n = b.limbs.len();
+        let shift = b.limbs[n - 1].leading_zeros();
+        // Normalize into the workspace and the eventual remainder. With
+        // shift zero the shifter leaves the extra high word untouched.
+        self.limbs.resize(n, 0);
+        shl_limbs_into(&b.limbs, shift, &mut self.limbs);
+        r.limbs.resize(a.limbs.len() + 1, 0);
+        r.limbs[a.limbs.len()] = 0;
+        shl_limbs_into(&a.limbs, shift, &mut r.limbs);
+        q.limbs.resize(a.limbs.len() + 1 - n, 0);
+        div_schoolbook_normalized(&mut r.limbs, &self.limbs, &mut q.limbs);
+        q.normalize();
+        r.limbs.truncate(n);
+        shr_limbs_in_place(&mut r.limbs, shift);
+        r.normalize();
     }
 }
 
@@ -3609,6 +3746,10 @@ fn product_with(a: &[Limb], b: &[Limb], f: impl FnOnce(&mut [Limb], &mut [Limb])
 /// Toom-4 or a block split of the longer operand by shape. `scratch` must
 /// hold [`toom_scratch_len`]`(max(len))` limbs.
 fn mul_slices(a: &[Limb], b: &[Limb], out: &mut [Limb], scratch: &mut [Limb]) {
+    mul_slices_tuned(a, b, out, scratch, TOOM3_THRESHOLD)
+}
+
+fn mul_slices_tuned(a: &[Limb], b: &[Limb], out: &mut [Limb], scratch: &mut [Limb], toom3: usize) {
     let (a, b) = order_by_len(a, b);
     let (la, lb) = (a.len(), b.len());
     debug_assert_eq!(out.len(), la + lb);
@@ -3616,7 +3757,7 @@ fn mul_slices(a: &[Limb], b: &[Limb], out: &mut [Limb], scratch: &mut [Limb]) {
         mul_basecase(a, b, out);
     } else if la >= 2 * lb {
         mul_unbalanced_into(a, b, out, scratch);
-    } else if lb < TOOM3_THRESHOLD {
+    } else if lb < toom3 {
         kara_into(a, b, out, scratch);
     } else if lb >= TOOM4_THRESHOLD && lb > 3 * la.div_ceil(4) {
         toom4_into(a, b, out, scratch);
@@ -4325,6 +4466,10 @@ impl Nat {
     /// Half-GCD driver.
     /// `gcd(0, n) == gcd(n, 0) == n`, and `gcd(0, 0) == 0`.
     pub fn gcd(&self, rhs: &Nat) -> Nat {
+        self.gcd_tuned(rhs, HGCD_GCD_THRESHOLD)
+    }
+
+    pub(crate) fn gcd_tuned(&self, rhs: &Nat, floor: usize) -> Nat {
         if self.is_zero() {
             return rhs.clone();
         }
@@ -4346,8 +4491,8 @@ impl Nat {
         }
         // Large operands: subquadratic Half-GCD driver. The smaller operand
         // bounds the work, so gate on it.
-        if self.limbs.len().min(rhs.limbs.len()) >= HGCD_GCD_THRESHOLD {
-            return self.gcd_hgcd(rhs);
+        if self.limbs.len().min(rhs.limbs.len()) >= floor {
+            return self.gcd_hgcd(rhs, floor);
         }
         self.gcd_lehmer(rhs)
     }
@@ -4358,11 +4503,11 @@ impl Nat {
     /// fraction shorter, in `O(M(n)·log n)`, so the whole GCD costs
     /// `O(M(n)·log² n)` at worst. The residual small pair is finished with
     /// [`Nat::gcd_lehmer`]. Precondition: both non-zero.
-    fn gcd_hgcd(&self, rhs: &Nat) -> Nat {
+    fn gcd_hgcd(&self, rhs: &Nat, floor: usize) -> Nat {
         // The Half-GCD path carries an always-on correctness guard. If it ever
         // trips (a latent reduction bug), fall back to the trusted Lehmer GCD so
         // a wrong result can never escape into `Rational` reduction.
-        self.gcd_hgcd_floor(rhs, HGCD_GCD_THRESHOLD)
+        self.gcd_hgcd_floor(rhs, floor)
             .unwrap_or_else(|| self.gcd_lehmer(rhs))
     }
 
@@ -4740,6 +4885,10 @@ impl Nat {
     /// Dispatches to single-limb division, Knuth's Algorithm D (TAOCP Vol. 2
     /// §4.3.1), or sub-quadratic Burnikel–Ziegler recursive division by size.
     pub fn div_rem(&self, rhs: &Nat) -> Option<(Nat, Nat)> {
+        self.div_rem_tuned(rhs, BZ_THRESHOLD)
+    }
+
+    pub(crate) fn div_rem_tuned(&self, rhs: &Nat, bz: usize) -> Option<(Nat, Nat)> {
         if rhs.is_zero() {
             return None;
         }
@@ -4759,7 +4908,7 @@ impl Nat {
         if newton_div_worthwhile(rhs.limbs.len(), quot_limbs) {
             return Some(newton_div_rem(self, rhs));
         }
-        if rhs.limbs.len() >= BZ_THRESHOLD && quot_limbs >= BZ_THRESHOLD {
+        if rhs.limbs.len() >= bz && quot_limbs >= bz {
             return Some(bz_div_rem(self, rhs));
         }
         Some(self.div_rem_knuth(rhs))
@@ -4767,30 +4916,11 @@ impl Nat {
 
     /// Knuth Algorithm D: schoolbook long division in base `2^64` (the inner
     /// loop is [`div_schoolbook_normalized`]). Precondition: `rhs` has ≥ 2
-    /// limbs and `self > rhs`.
+    /// limbs and `self >= rhs`.
     fn div_rem_knuth(&self, rhs: &Nat) -> (Nat, Nat) {
-        let n = rhs.limbs.len();
-        let m = self.limbs.len() - n;
-
-        // Normalize so the divisor's top limb has its high bit set; the
-        // dividend gets one extra top limb to catch the shifted-out bits.
-        let shift = rhs.limbs[n - 1].leading_zeros();
-        let mut d = alloc::vec![0 as Limb; n];
-        shl_limbs_into(&rhs.limbs, shift, &mut d);
-        let mut u = alloc::vec![0 as Limb; self.limbs.len() + 1];
-        shl_limbs_into(&self.limbs, shift, &mut u);
-        let mut q = alloc::vec![0 as Limb; m + 1];
-        div_schoolbook_normalized(&mut u, &d, &mut q);
-
-        let mut quotient = Nat { limbs: q };
-        quotient.normalize();
-        // Denormalize the remainder (the low n limbs of u), undoing the shift;
-        // `u`'s buffer is reused for it.
-        u.truncate(n);
-        shr_limbs_in_place(&mut u, shift);
-        let mut remainder = Nat { limbs: u };
-        remainder.normalize();
-        (quotient, remainder)
+        let (mut q, mut r) = (Nat::zero(), Nat::zero());
+        ArithmeticScratch::new().knuth_into(&mut q, &mut r, self, rhs);
+        (q, r)
     }
 
     /// Divides by a single-limb value, returning `(quotient, remainder)`.
@@ -4839,7 +4969,7 @@ impl Nat {
     /// cheaper than [`Nat::divmod_small`] (no quotient allocation) and used by
     /// the small-prime trial-division prefilter, where only divisibility matters.
     #[inline]
-    fn rem_small(&self, d: Limb) -> Limb {
+    pub(crate) fn rem_small(&self, d: Limb) -> Limb {
         debug_assert!(d != 0, "rem_small by zero");
         let mut rem: Limb = 0;
         for &limb in self.limbs.iter().rev() {
@@ -5960,25 +6090,23 @@ pub(crate) fn horner_base_chunks(chunks: &[Limb], base: Limb) -> Nat {
 impl Nat {
     /// Returns `self^exp mod modulus`. Panics if `modulus` is zero.
     ///
-    /// Odd moduli use Montgomery reduction; others fall back to
-    /// square-and-multiply with a division-based reduction.
+    /// Multi-limb moduli use Montgomery reduction when odd and Barrett when
+    /// even. For repeated operations, reuse a [`crate::performance::ModContext`].
     pub fn modpow(&self, exp: &Nat, modulus: &Nat) -> Nat {
         assert!(!modulus.is_zero(), "modpow: zero modulus");
         if modulus.is_one() {
             return Nat::zero();
         }
-        if modulus.limbs.len() < 2 {
-            self.modpow_simple(exp, modulus)
-        } else if !modulus.is_even() {
-            self.modpow_montgomery(exp, modulus)
-        } else {
-            self.modpow_barrett(exp, modulus)
+        if exp.is_zero() {
+            return Nat::one();
         }
+        crate::performance::ModContext::new(modulus).pow(self, exp)
     }
 
     /// Square-and-multiply using a precomputed Barrett [`Reciprocal`] (works for
     /// any multi-limb modulus; used for even moduli, where Montgomery does not
     /// apply).
+    #[cfg(test)]
     fn modpow_barrett(&self, exp: &Nat, modulus: &Nat) -> Nat {
         let recip = Reciprocal::new(modulus);
         let base = self.div_rem(modulus).expect("non-zero").1;
@@ -5986,97 +6114,12 @@ impl Nat {
     }
 
     /// Square-and-multiply with a division-based reduction after each step.
+    #[cfg(test)]
     fn modpow_simple(&self, exp: &Nat, modulus: &Nat) -> Nat {
         let base = self.div_rem(modulus).expect("non-zero modulus").1;
         modpow_windowed(base, Nat::one(), exp, |a, b| {
             a.mul(b).div_rem(modulus).expect("non-zero").1
         })
-    }
-
-    /// Montgomery-reduction modpow for an odd `modulus > 1`: left-to-right
-    /// sliding-window exponentiation (HAC Algorithm 14.85) over fixed-length
-    /// limb buffers, with a precomputed table of odd powers and no allocation
-    /// per step.
-    fn modpow_montgomery(&self, exp: &Nat, modulus: &Nat) -> Nat {
-        let bits = exp.bit_len() as usize;
-        if bits == 0 {
-            return Nat::one(); // modulus > 1
-        }
-        let n = modulus.limbs.len();
-        let m = modulus.limbs.as_slice(); // exactly n words, top non-zero, odd
-        let mut ws = crate::mont::Mont::new(m);
-
-        // R = 2^(64n); R² mod m converts a residue into Montgomery form via one
-        // Montgomery multiply.
-        let r = Nat::one().shl(n as u64 * LIMB_BITS as u64);
-        let r2 = padded(&r.square().div_rem(modulus).expect("non-zero").1, n);
-        let base = if self.cmp_ref(modulus) == Ordering::Less {
-            padded(self, n)
-        } else {
-            padded(&self.div_rem(modulus).expect("non-zero").1, n)
-        };
-        let mut g = alloc::vec![0 as Limb; n];
-        ws.mul(&mut g, &base, &r2);
-
-        // Window width minimizing table cost 2^(w−1) plus ≈ bits/(w+1)
-        // window multiplies.
-        let w = (1..=8usize)
-            .min_by_key(|&w| (1usize << (w - 1)) + bits / (w + 1))
-            .expect("non-empty range");
-        // table[i] = g^(2i+1) (Montgomery form).
-        let half = 1usize << (w - 1);
-        let mut table = alloc::vec![0 as Limb; half * n];
-        table[..n].copy_from_slice(&g);
-        if half > 1 {
-            let mut g2 = alloc::vec![0 as Limb; n];
-            ws.sqr(&mut g2, &g);
-            for i in 1..half {
-                let (done, rest) = table.split_at_mut(i * n);
-                ws.mul(&mut rest[..n], &done[(i - 1) * n..], &g2);
-            }
-        }
-
-        let el = &exp.limbs;
-        let bit = |i: usize| (el[i / 64] >> (i % 64)) & 1 == 1;
-        let mut acc = alloc::vec![0 as Limb; n];
-        let mut tmp = alloc::vec![0 as Limb; n];
-        let mut first = true;
-        let mut i = bits; // bits i.. are consumed
-        while i > 0 {
-            let hi = i - 1;
-            if !bit(hi) {
-                ws.sqr(&mut tmp, &acc);
-                core::mem::swap(&mut acc, &mut tmp);
-                i = hi;
-                continue;
-            }
-            // Longest window [lo, hi] of at most w bits ending in a one.
-            let mut lo = hi.saturating_sub(w - 1);
-            while !bit(lo) {
-                lo += 1;
-            }
-            let mut val = 0usize;
-            for k in (lo..=hi).rev() {
-                val = (val << 1) | bit(k) as usize;
-            }
-            let entry = &table[(val >> 1) * n..((val >> 1) + 1) * n];
-            if first {
-                acc.copy_from_slice(entry);
-                first = false;
-            } else {
-                for _ in lo..=hi {
-                    ws.sqr(&mut tmp, &acc);
-                    core::mem::swap(&mut acc, &mut tmp);
-                }
-                ws.mul(&mut tmp, &acc, entry);
-                core::mem::swap(&mut acc, &mut tmp);
-            }
-            i = lo;
-        }
-        ws.leave(&mut tmp, &acc);
-        let mut out = Nat { limbs: tmp };
-        out.normalize();
-        out
     }
 
     /// Returns the smallest prime strictly greater than `self`, found by
@@ -6221,32 +6264,40 @@ impl Nat {
     /// large balanced factors beyond the sieve's range — remain expensive, as
     /// always.
     pub fn factorize(&self) -> Vec<Nat> {
+        self.factorize_with(split_composite)
+    }
+
+    /// Like [`Nat::factorize`], running up to four independent Pollard rho
+    /// walks in parallel before escalating to the usual sieve and ECM
+    /// algorithms. The returned factors are sorted, including multiplicities.
+    /// Requires the `parallel` feature.
+    #[cfg(feature = "parallel")]
+    pub fn factorize_parallel(&self) -> Vec<Nat> {
+        self.factorize_with(split_composite_parallel)
+    }
+
+    fn factorize_with(&self, split: impl Fn(&Nat) -> Nat) -> Vec<Nat> {
         let mut factors = Vec::new();
         if self.is_zero() || self.is_one() {
             return factors;
         }
         let mut n = self.clone();
         // Factor out 2, then odd trial divisors up to a small bound.
-        while n.is_even() {
-            factors.push(Nat::from_u64(2));
-            n = n.shr(1);
+        let twos = n.trailing_zeros();
+        if twos > 0 {
+            factors.extend((0..twos).map(|_| Nat::from_u64(2)));
+            n = n.shr(twos);
         }
-        let mut d = 3u64;
-        while d <= 4096 {
-            let dn = Nat::from_u64(d);
-            if dn.mul(&dn).cmp_ref(&n) == Ordering::Greater {
+        for d in (3u64..=4096).step_by(2) {
+            if n.as_u64().is_some_and(|v| d * d > v) {
                 break;
             }
-            loop {
-                let (q, r) = n.div_rem(&dn).expect("non-zero");
-                if r.is_zero() {
-                    factors.push(dn.clone());
-                    n = q;
-                } else {
-                    break;
-                }
+            // Almost all trial divisions miss. Only compute a quotient
+            // and allocate a factor once divisibility has been confirmed.
+            while n.rem_small(d) == 0 {
+                factors.push(Nat::from_u64(d));
+                n = n.divmod_small(d).0;
             }
-            d += 2;
         }
         // Split whatever remains, escalating rho → ECM per composite.
         let mut stack = Vec::new();
@@ -6258,7 +6309,7 @@ impl Nat {
                 factors.push(m);
                 continue;
             }
-            let factor = split_composite(&m);
+            let factor = split(&m);
             let cofactor = m.div_rem(&factor).expect("non-zero").0;
             stack.push(factor);
             stack.push(cofactor);
@@ -6385,6 +6436,45 @@ fn split_composite(n: &Nat) -> Nat {
     if let Some(f) = pollard_rho(n, Some(1 << 20)) {
         return f;
     }
+    split_after_rho(n)
+}
+
+#[cfg(feature = "parallel")]
+fn split_composite_parallel(n: &Nat) -> Nat {
+    // Thread startup exceeded the entire factorization at 40 bits in
+    // examples/tune.rs. Keep these and other short walks sequential.
+    if n.bit_len() < 48 {
+        return split_composite(n);
+    }
+    let workers = std::thread::available_parallelism()
+        .map_or(1, usize::from)
+        .min(4);
+    if workers == 1 {
+        return split_composite(n);
+    }
+    let winner = std::sync::OnceLock::new();
+    // Each worker uses a disjoint sequence of x²+c polynomials. Check for
+    // cancellation once per gcd batch, never on every modular product.
+    let walk = |start| {
+        if let Some(f) = rho_walk(n, Some(1 << 20), start, workers as u64, || {
+            winner.get().is_some()
+        }) {
+            let _ = winner.set(f);
+        }
+    };
+    std::thread::scope(|scope| {
+        for i in 2..=workers as u64 {
+            let walk = &walk;
+            // The calling thread always does a walk, even if the OS
+            // cannot start any additional workers.
+            let _ = std::thread::Builder::new().spawn_scoped(scope, move || walk(i));
+        }
+        walk(1);
+    });
+    winner.into_inner().unwrap_or_else(|| split_after_rho(n))
+}
+
+fn split_after_rho(n: &Nat) -> Nat {
     // For a balanced semiprime the quadratic sieve is faster and more reliable
     // than ECM, whose cost would depend on the (large) factor rather than on
     // `n`. The self-initializing MPQS (SIQS) is the method of choice from ~30
@@ -6421,6 +6511,16 @@ fn split_composite(n: &Nat) -> Nat {
 /// With `budget = Some(k)`, gives up after about `k` iterations across all
 /// polynomials and returns `None`; `budget = None` searches until it succeeds.
 fn pollard_rho(n: &Nat, budget: Option<u64>) -> Option<Nat> {
+    rho_walk(n, budget, 1, 1, || false)
+}
+
+fn rho_walk(
+    n: &Nat,
+    budget: Option<u64>,
+    mut c: u64,
+    stride: u64,
+    stopped: impl Fn() -> bool,
+) -> Option<Nat> {
     if n.is_even() {
         return Some(Nat::from_u64(2));
     }
@@ -6435,13 +6535,15 @@ fn pollard_rho(n: &Nat, budget: Option<u64>) -> Option<Nat> {
     // per-step gcd only when a batch gcd lands on `n`.
     const BATCH: u32 = 128;
     let two_mont = mont.to_mont(&Nat::from_u64(2));
-    let mut c = 1u64;
     let mut spent = 0u64;
     loop {
         let c_mont = mont.to_mont(&Nat::from_u64(c));
         let f = |x: &Nat| mont.add(&mont.sqr(x), &c_mont);
         let (mut x, mut y) = (two_mont.clone(), two_mont.clone());
         loop {
+            if stopped() || budget.is_some_and(|limit| spent >= limit) {
+                return None;
+            }
             // Run one batch, accumulating `∏ (x − y)` in Montgomery form. The
             // running product starts at the Montgomery form of `1`.
             let (xs, ys) = (x.clone(), y.clone());
@@ -6504,7 +6606,7 @@ fn pollard_rho(n: &Nat, budget: Option<u64>) -> Option<Nat> {
                 return None;
             }
         }
-        c += 1; // cycle without a factor: try a different polynomial
+        c += stride; // cycle without a factor: try a different polynomial
     }
 }
 
@@ -8251,7 +8353,7 @@ mod tests {
                 continue;
             }
             assert_eq!(
-                base.modpow_montgomery(&exp, &m),
+                base.modpow(&exp, &m),
                 base.modpow_simple(&exp, &m),
                 "montgomery vs simple modpow"
             );
@@ -8891,7 +8993,7 @@ mod tests {
                 1
             };
             let gl = a.gcd_lehmer(&b);
-            let gh = a.gcd_hgcd(&b);
+            let gh = a.gcd_hgcd(&b, HGCD_GCD_THRESHOLD);
             assert_eq!(gl, gh, "mismatch at {limbs} limbs");
             let t0 = Instant::now();
             for _ in 0..reps {
@@ -8900,7 +9002,7 @@ mod tests {
             let tl = t0.elapsed().as_secs_f64() * 1e3 / reps as f64;
             let t1 = Instant::now();
             for _ in 0..reps {
-                black_box(a.gcd_hgcd(&b));
+                black_box(a.gcd_hgcd(&b, HGCD_GCD_THRESHOLD));
             }
             let th = t1.elapsed().as_secs_f64() * 1e3 / reps as f64;
             println!("{limbs:>8} {tl:>13.3} {th:>13.3} {:>9.2}", tl / th);
@@ -8983,7 +9085,7 @@ mod tests {
                 20
             };
             let rb = a0.modpow_barrett(&e, &m);
-            let rm = a0.modpow_montgomery(&e, &m);
+            let rm = a0.modpow(&e, &m);
             assert_eq!(rb, rm, "pow mismatch at {bits} bits");
             let t2 = Instant::now();
             for _ in 0..preps {
@@ -8992,7 +9094,7 @@ mod tests {
             let pb = t2.elapsed().as_secs_f64() * 1e3 / preps as f64;
             let t3 = Instant::now();
             for _ in 0..preps {
-                black_box(a0.modpow_montgomery(&e, &m));
+                black_box(a0.modpow(&e, &m));
             }
             let pm = t3.elapsed().as_secs_f64() * 1e3 / preps as f64;
 

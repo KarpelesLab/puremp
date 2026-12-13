@@ -32,6 +32,8 @@ default = ["std", "rational", "float", "dyadic", "padic", "decimal", "complex", 
 std = ["alloc"]
 alloc = []
 
+# Opt-in CPU parallelism, independent of the nightly SIMD feature.
+parallel = ["std", "int"]
 sparse = ["matrix", "poly", "rational"]
 multivariate = ["sparse"]
 simplex = ["matrix", "rational"]
@@ -197,6 +199,10 @@ required-features = ["std", "algebraic"]
 [[example]]
 name = "lattice_bench"
 required-features = ["std", "lattice"]
+
+[[example]]
+name = "tune"
+required-features = ["std", "int"]
 
 [lints.rust]
 # Keep the public surface documented and the internal/external boundary honest.

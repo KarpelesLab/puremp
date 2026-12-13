@@ -111,6 +111,10 @@ pub mod ring;
 pub mod dual;
 pub use dual::Dual;
 
+#[cfg(feature = "int")]
+pub mod performance;
+#[cfg(feature = "int")]
+pub use performance::{ArithmeticScratch, ModContext, Thresholds};
 #[cfg(feature = "sparse")]
 pub mod sparse;
 #[cfg(feature = "sparse")]

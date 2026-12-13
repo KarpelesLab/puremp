@@ -298,7 +298,7 @@ pub use dyadic::Dyadic;
 pub use padic::Padic;
 
 #[cfg(feature = "decimal")]
-pub use decimal::{Decimal, Rounding};
+pub use decimal::{Decimal, DecimalContext, DecimalStatus, Rounding};
 
 #[cfg(feature = "complex")]
 pub use complex::Complex;

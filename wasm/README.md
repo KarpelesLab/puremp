@@ -258,3 +258,25 @@ inputs at the application boundary.
 The standalone lockfile includes the parent library version. After changing
 that version, refresh it from this directory with
 `cargo update --offline -p puremp` before a locked build.
+
+### Scalar integration and differential equations
+
+```js
+const { Float, integrate, solveIVP } = require('puremp-wasm');
+const zero = new Float('0', 96), one = new Float('1', 96);
+const tol = new Float('0.0000000001', 96);
+const area = integrate(x => x.mul(x), zero, one, 96, tol);
+console.log(area.value.toFixed(8)); // 0.33333333
+const result = solveIVP((t, y) => y, zero, one, one, 96, tol);
+console.log(result.value.toFixed(6)); // 2.718282
+```
+
+These functions return an `Estimate` with `value`, `error` and `evaluations`.
+The error estimates are empirical. Callbacks are synchronous, receive
+independent Float handles and must return a Float. Shared constants and
+callback arguments can be reused. Exceptions propagate to the caller.
+The final optional argument to `integrate` is the evaluation budget
+(default 10,000). For `solveIVP`, the additional arguments after the
+absolute tolerance are the method, Jacobian and budget. The default
+`"dopri5"` needs no Jacobian. Both `"sdirk2"` and `"bdf2"` require a
+function `(t, y) => Float` returning the derivative with respect to y.

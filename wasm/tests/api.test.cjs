@@ -457,3 +457,32 @@ test('orthogonal polynomials and hypergeometric identities', () => {
     assert.throws(() => x.hermite(-1));
     for (const obj of [x, z, a]) obj.free();
 });
+
+test('scalar integration and ODE solvers preserve handles and callback errors', () => {
+    const { integrate, solveIVP } = require('..');
+    const a = f(0), b = f(1), tol = f('0.0000000001');
+    const seen = [];
+    const area = integrate(x => { seen.push(x); return x.mul(x); }, a, b, 140, tol);
+    const value = area.value;
+    assert.equal(area.evaluations, seen.length);
+    assert.ok(area.error.compare(tol) <= 0);
+    area.free();
+    assert.equal(value.compare(b.div(f(3), 140)), 0);
+    assert.ok(seen.every(t => t.toNumber() >= 0));
+    const exp = solveIVP((t, y) => y, a, b, b, 90, tol);
+    assert.ok(Math.abs(exp.value.toNumber() - Math.E) < 1e-8);
+    for (const method of ['bdf2', 'sdirk2']) {
+        const answer = solveIVP(() => b, a, b, b, 90, tol, method, () => a);
+        assert.equal(answer.value.toNumber(), 2);
+    }
+    assert.equal(b.toNumber(), 1);
+    const error = new Error('stop');
+    let calls = 0;
+    assert.throws(() => integrate(() => { ++calls; throw error; }, a, b, 90, tol),
+        e => e === error);
+    assert.equal(calls, 1);
+    assert.throws(() => integrate(() => 0, a, b, 90, tol));
+    assert.throws(() => solveIVP(() => b, a, b, b, 90, tol, 'bdf2'));
+    assert.throws(() => integrate(x => x, a, b, 90, tol, 1.5));
+    assert.equal(integrate(x => x, a, b, 90, tol).value.toNumber(), 0.5);
+});

@@ -184,3 +184,46 @@ fn packed_accumulator_bounds_and_cancellation() {
         }
     }
 }
+
+#[test]
+fn fraction_free_determinant_tracks_pivot_sign_and_rank() {
+    // Start with a triangular matrix and apply determinant-preserving
+    // row additions. Then transpose two rows and finally duplicate one.
+    let n = 24;
+    let mut rng = puremp::SeedRng::new(2026);
+    let mut data = vec![Int::ZERO; n * n];
+    let mut det = Int::ONE;
+    for i in 0..n {
+        for j in i..n {
+            let v = Int::random_bits(160, &mut rng);
+            data[i * n + j] = if (i + j * 2) % 3 == 0 { v } else { -v };
+        }
+        det = det.mul(&data[i * n + i]);
+    }
+    for i in 1..n {
+        for j in 0..n {
+            data[i * n + j] = data[i * n + j].sub(&data[(i - 1) * n + j]);
+        }
+    }
+    for i in 0..n {
+        // Make the final row's first entry zero to force pivoting.
+        data[(n - 1) * n + i] = data[(n - 1) * n + i].add(&data[(n - 2) * n + i]);
+        data.swap(i, (n - 1) * n + i);
+    }
+    let m = Matrix::new(n, n, data.clone());
+    assert_eq!(m.determinant(), det.neg());
+    for t in [1, 2, 5] {
+        assert_eq!(with_threads(t, || m.determinant_parallel()), det.neg());
+    }
+    #[cfg(feature = "parallel-pool")]
+    assert_eq!(
+        puremp::parallel::ThreadPool::new(4)
+            .unwrap()
+            .install(|| m.determinant_parallel()),
+        det.neg()
+    );
+    let (prefix, tail) = data.split_at_mut(2 * n);
+    tail[..n].clone_from_slice(&prefix[n..]);
+    assert_eq!(Matrix::new(n, n, data).determinant_parallel(), Int::ZERO);
+    assert_eq!(Matrix::<Int>::identity(0).determinant_parallel(), Int::ONE);
+}

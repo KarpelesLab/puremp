@@ -9,6 +9,7 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
 
 ### Added
 
+- `Matrix<Int>::determinant_parallel` for exact fraction-free elimination.
 - `babai_nearest_plane`, `lattice_contains` and `lattice_coordinates` for
   approximation and exact membership tests, including dependent generators.
 - `vectors_within` and `vectors_within_with` enumerate an inclusive ball
@@ -33,6 +34,11 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
 
 ### Changed
 
+- Parallel lattice searches split promising branches more deeply and share
+  pruning bounds after exact verification. Integer determinants, Hermite
+  form pivot searches and lattice projections reuse Bareiss product buffers.
+- Faster two-limb remainders, aligned floating-point sums and high-precision
+  trigonometry. The comparison suite checks fused multiply-add against MPFR.
 - Exact integer division recovers quotient digits from low limbs.
   `CvpPlan` caches the triangular projection for repeated targets.
 - BKZ reuses overlapping block data and maintains exact Gram–Schmidt

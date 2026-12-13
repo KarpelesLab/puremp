@@ -82,6 +82,19 @@ fn bench() {
         || Int::binomial_parallel(131072, 65536),
     );
     let mut rng = SeedRng::new(42);
+    let det = Matrix::new(
+        48,
+        48,
+        (0..48 * 48)
+            .map(|_| Int::random_bits(128, &mut rng))
+            .collect(),
+    );
+    compare(
+        "Bareiss determinant (48 × 48, 128-bit)",
+        || det.determinant(),
+        || det.determinant_parallel(),
+    );
+    let mut rng = SeedRng::new(42);
     let a = Int::random_bits(4194304, &mut rng);
     let b = Int::random_bits(4194304, &mut rng);
     compare(

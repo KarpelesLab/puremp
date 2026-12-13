@@ -751,6 +751,50 @@ impl<T: fmt::Display> fmt::Display for Matrix<T> {
 
 // ---- exact integer determinant (Bareiss) ----
 
+// Eliminate one column below a fixed pivot. The update of a row never
+// reads another trailing row. Each worker retains its product buffers.
+#[cfg(feature = "int")]
+fn bareiss_rows(
+    pivot: &[crate::Int],
+    tail: &mut [crate::Int],
+    col: usize,
+    prev: &crate::Int,
+    _parallel: bool,
+) {
+    let n = pivot.len();
+    let update = |rows: &mut [crate::Int]| {
+        let mut work = crate::int::Bareiss::default();
+        for row in rows.chunks_exact_mut(n) {
+            let (head, values) = row.split_at_mut(col + 1);
+            for (x, b) in values.iter_mut().zip(&pivot[col + 1..]) {
+                work.step(x, &pivot[col], &head[col], b, prev);
+            }
+            head[col] = crate::Int::ZERO;
+        }
+    };
+    #[cfg(feature = "parallel")]
+    if _parallel && !tail.is_empty() {
+        // Amortize dispatch across several rows of limb products. Reusing a
+        // worker pool makes smaller trailing matrices worth splitting.
+        let rows = tail.len() / n;
+        let limbs = (pivot[col].bit_len() as usize).div_ceil(64).max(1);
+        let cost = (n - col - 1).saturating_mul(limbs.saturating_mul(limbs).saturating_add(16));
+        let grain: usize = if crate::parallel::pooled() {
+            8192
+        } else {
+            65536
+        };
+        let workers = crate::parallel::workers(rows, grain.div_ceil(cost.max(1)).max(2));
+        if workers > 1 {
+            crate::parallel::for_each_chunk_mut(tail, rows.div_ceil(workers) * n, |_, chunk| {
+                update(chunk)
+            });
+            return;
+        }
+    }
+    update(tail);
+}
+
 #[cfg(feature = "int")]
 impl Matrix<crate::int::Int> {
     /// Returns the `n × n` integer identity matrix.
@@ -766,6 +810,19 @@ impl Matrix<crate::int::Int> {
     /// Returns the exact determinant via the fraction-free Bareiss algorithm.
     /// Panics if the matrix is not square.
     pub fn determinant(&self) -> crate::int::Int {
+        self.determinant_impl(false)
+    }
+
+    /// Exact [`Self::determinant`] with parallel updates of independent rows.
+    ///
+    /// The pivot order is unchanged. Small trailing matrices run on the caller.
+    /// Panics if the matrix is not square.
+    #[cfg(feature = "parallel")]
+    pub fn determinant_parallel(&self) -> crate::int::Int {
+        self.determinant_impl(true)
+    }
+
+    fn determinant_impl(&self, _parallel: bool) -> crate::int::Int {
         use crate::int::Int;
         assert!(self.is_square(), "determinant: matrix must be square");
         let n = self.rows;
@@ -788,19 +845,12 @@ impl Matrix<crate::int::Int> {
                     None => return Int::ZERO,
                 }
             }
-            for i in k + 1..n {
-                for j in k + 1..n {
-                    let num = Int::sub(
-                        &Int::mul(&a[idx(i, j)], &a[idx(k, k)]),
-                        &Int::mul(&a[idx(i, k)], &a[idx(k, j)]),
-                    );
-                    a[idx(i, j)] = Int::div_exact(&num, &prev); // exact by Bareiss
-                }
-            }
-            prev = a[idx(k, k)].clone();
+            let (pivot, tail) = a[k * n..].split_at_mut(n);
+            bareiss_rows(pivot, tail, k, &prev, _parallel);
+            prev = core::mem::take(&mut pivot[k]);
         }
-        let det = a[idx(n - 1, n - 1)].clone();
-        if sign { det.neg() } else { det }
+        let det = a.pop().unwrap();
+        if sign { -det } else { det }
     }
 }
 
@@ -1270,16 +1320,9 @@ impl Matrix<crate::int::Int> {
                 }
             }
             piv.push(col);
-            let arc = a[idx(r, col)].clone();
-            for i in r + 1..m {
-                let aic = a[idx(i, col)].clone();
-                for j in col + 1..n {
-                    let num = a[idx(i, j)].mul(&arc).sub(&aic.mul(&a[idx(r, j)]));
-                    a[idx(i, j)] = num.div_exact(&prev); // exact by the Bareiss identity
-                }
-                a[idx(i, col)] = Int::ZERO;
-            }
-            prev = arc;
+            let (pivot, tail) = a[r * n..].split_at_mut(n);
+            bareiss_rows(pivot, tail, col, &prev, false);
+            prev = core::mem::take(&mut pivot[col]);
             r += 1;
         }
         Some((piv, prev.abs()))

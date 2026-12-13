@@ -136,12 +136,9 @@ pub(super) fn gram_refresh(
 /// Apply the fraction-free Gram–Schmidt recurrence through the supplied
 /// prefixes of two rows. For a diagonal entry both prefixes are the same.
 pub(super) fn bareiss(mut u: Int, d: &[Int], x: &[Int], y: &[Int]) -> Int {
+    let mut scratch = crate::int::Bareiss::default();
     for (i, (a, b)) in x.iter().zip(y).enumerate() {
-        u = d[i + 1].mul(&u);
-        u.submul(a, b);
-        if !d[i].is_one() {
-            u = u.div_exact(&d[i]);
-        }
+        scratch.step(&mut u, &d[i + 1], a, b, &d[i]);
     }
     u
 }

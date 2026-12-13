@@ -1512,6 +1512,10 @@ fn product_range(lo: u64, hi: u64) -> Int {
     product_range(lo, mid).mul(&product_range(mid + 1, hi))
 }
 
+#[cfg(any(feature = "matrix", feature = "lattice"))]
+mod bareiss;
+#[cfg(any(feature = "matrix", feature = "lattice"))]
+pub(crate) use bareiss::Bareiss;
 mod products;
 
 /// `top·(top-1)·…·(top-count+1)` for `count ≥ 1`, as a balanced product tree.

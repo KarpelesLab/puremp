@@ -87,3 +87,23 @@ fn domain_and_diagonal_cases() {
     assert_eq!(log(&bad, 112, 40), Err(Error::Domain));
     assert_eq!(log(&M::filled(z(0., 0.), 1, 1), 112, 0), Err(Error::Domain));
 }
+
+#[test]
+fn hermitian_branch_cut_and_structure() {
+    // The negative eigenvalue is exactly real even if numerical Schur
+    // iteration gives it a small imaginary component.
+    let mut a = M::new(2, 2, vec![z(1., 0.), z(1., 2.), z(1., -2.), z(2., 0.)]);
+    assert_eq!(sqrt(&a, 112, 100), Err(Error::Domain));
+    assert_eq!(log(&a, 112, 100), Err(Error::Domain));
+    a.set(0, 0, z(4., 0.));
+    a.set(1, 1, z(5., 0.));
+    let root = sqrt(&a, 112, 100).unwrap();
+    let logarithm = log(&a, 112, 100).unwrap();
+    close(&root.mul(&root), &a);
+    close(&exp(&logarithm, 112).unwrap(), &a);
+    let exponential = exp(&a, 112).unwrap();
+    for m in [root, logarithm, exponential] {
+        assert!(m.get(0, 0).im.is_zero() && m.get(1, 1).im.is_zero());
+        assert_eq!(m.get(0, 1), &m.get(1, 0).conj());
+    }
+}

@@ -1,7 +1,7 @@
 //! Functions of a complex matrix by scaling and triangular recurrences.
 use super::{
     Error, Float, Int, Matrix, Nearest, Result,
-    complex::{C, accumulate, divide, embed, real, rounded, work, zero},
+    complex::{C, accumulate, divide, embed, hermitian, real, rounded, work, zero},
     complex_schur,
     complex_svd::adjoint,
     direct::require_nonsingular,
@@ -66,8 +66,38 @@ fn norm(a: &M, w: u64) -> Result<Float> {
     Ok(largest)
 }
 
-fn transform(q: &M, t: &M, w: u64, p: u64) -> Result<M> {
-    rounded(&product(&product(q, t, w)?, &adjoint(q), w)?, p)
+// A tiny imaginary Schur error can move a negative eigenvalue off
+// the branch cut. On Hermitian input the domain check is exactly the
+// positive-definiteness test, including its exact pivot fallback.
+fn require_domain(a: &M, w: u64) -> Result<()> {
+    let b = embed(a, w)?;
+    if hermitian(a) {
+        super::cholesky(&b, w).map(drop)
+    } else {
+        require_nonsingular(&b)
+    }
+}
+
+// These analytic functions preserve Hermitian symmetry on their domains.
+// Reuse one computed triangle so the output passes exact symmetry checks.
+fn finish(a: &M, value: &M, p: u64) -> Result<M> {
+    if !hermitian(a) {
+        return rounded(value, p);
+    }
+    let mut result = M::filled(zero(p), a.rows(), a.rows());
+    for i in 0..a.rows() {
+        result.set(i, i, real(value.get(i, i).re.checked_round(p, Nearest)?));
+        for j in 0..i {
+            let z = super::complex::round(value.get(i, j), p)?;
+            result.set(j, i, z.conj());
+            result.set(i, j, z);
+        }
+    }
+    Ok(result)
+}
+
+fn transform(a: &M, q: &M, t: &M, w: u64, p: u64) -> Result<M> {
+    finish(a, &product(&product(q, t, w)?, &adjoint(q), w)?, p)
 }
 
 fn scale(z: &C, n: i128) -> Result<C> {
@@ -80,6 +110,7 @@ fn scale(z: &C, n: i128) -> Result<C> {
 /// At most 4096 squarings are supported. One guard bit per squaring
 /// compensates for error amplification. See [`super`] for general limits.
 /// The approximation is normwise and can lose accuracy on nonnormal inputs.
+/// Hermitian input gives an exactly Hermitian result.
 pub fn complex_matrix_exp(a: &M, p: u64) -> Result<M> {
     let base = precision(a, p)?;
     let n = a.rows();
@@ -112,7 +143,7 @@ pub fn complex_matrix_exp(a: &M, p: u64) -> Result<M> {
     for _ in 0..s {
         sum = product(&sum, &sum, w)?;
     }
-    rounded(&sum, p)
+    finish(a, &sum, p)
 }
 
 // R²=T. On the diagonal take principal roots. Each off-diagonal
@@ -145,9 +176,11 @@ fn triangular_root(t: &M, w: u64) -> Result<M> {
 /// Diagonal matrices additionally accept zeros and negative reals using
 /// scalar square roots with the sign of the imaginary zero.
 ///
-/// `max_steps` limits QR iteration. The nonsingularity check works on
-/// the real representation of order 2n. See [`super::matrix_sqrt`] for
-/// resource limits. Branch classification is numerical and accuracy
+/// `max_steps` limits QR iteration. For nondiagonal Hermitian inputs,
+/// Cholesky checks positive definiteness and the result is Hermitian.
+/// This check and the general nonsingularity check use the real
+/// representation of order 2n. See [`super::matrix_sqrt`] for resource
+/// limits. General branch classification is numerical and accuracy
 /// degrades near the cut or for severely nonnormal inputs.
 pub fn complex_matrix_sqrt(a: &M, p: u64, max_steps: usize) -> Result<M> {
     let w = precision(a, p)?;
@@ -158,9 +191,9 @@ pub fn complex_matrix_sqrt(a: &M, p: u64, max_steps: usize) -> Result<M> {
         }
         return Ok(out);
     }
-    require_nonsingular(&embed(a, w)?)?;
+    require_domain(a, w)?;
     let s = complex_schur(a, w, max_steps)?;
-    transform(&s.q, &triangular_root(&s.t, w)?, w, p)
+    transform(a, &s.q, &triangular_root(&s.t, w)?, w, p)
 }
 
 /// Principal complex matrix logarithm by inverse scaling and squaring.
@@ -188,7 +221,7 @@ pub fn complex_matrix_log(a: &M, p: u64, max_steps: usize) -> Result<M> {
     let mut roots = 0usize;
     let mut q = None;
     if norm(&delta, w)? > quarter {
-        require_nonsingular(&embed(a, w)?)?;
+        require_domain(a, w)?;
         let s = complex_schur(a, w, max_steps)?;
         q = Some(s.q);
         let mut t = s.t;
@@ -221,8 +254,8 @@ pub fn complex_matrix_log(a: &M, p: u64, max_steps: usize) -> Result<M> {
     }
     if let Some(q) = q {
         let scaled = map(&sum, |z| scale(z, roots as i128))?;
-        transform(&q, &scaled, w, p)
+        transform(a, &q, &scaled, w, p)
     } else {
-        rounded(&sum, p)
+        finish(a, &sum, p)
     }
 }

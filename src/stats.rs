@@ -281,7 +281,7 @@ impl Normal {
                 Err(Error::Overflow)
             };
         }
-        Ok((a.erfc(w, Nearest) * half(w)).round(p, Nearest))
+        Ok((a.checked_erfc(w, Nearest)? * half(w)).round(p, Nearest))
     }
     /// Cumulative probability `P(X ≤ x)`, using erfc to preserve the lower tail.
     pub fn cdf(&self, x: &Float, precision: u64) -> Result<Float> {
@@ -313,7 +313,7 @@ impl Normal {
         let target = if center { &one - &tail } else { tail };
         let mut lo = Float::zero(w);
         let mut hi = if center { &target + &target } else { one };
-        while !center && hi.erfc(w, Nearest) > target {
+        while !center && hi.checked_erfc(w, Nearest)? > target {
             lo = hi;
             hi = &lo + &lo;
             if top(&hi).is_some_and(|e| e >= 31) {
@@ -327,9 +327,9 @@ impl Normal {
                 break;
             }
             let left = if center {
-                mid.erf(w, Nearest) < target
+                mid.checked_erf(w, Nearest)? < target
             } else {
-                mid.erfc(w, Nearest) > target
+                mid.checked_erfc(w, Nearest)? > target
             };
             if left {
                 lo = mid;

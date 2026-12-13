@@ -103,7 +103,7 @@ fn gamma(a: &Float, x: &Float, p: u64, upper: bool, regular: bool) -> Result<Flo
         if regular {
             Ok(num(1, w))
         } else {
-            a.ln_gamma(w, Nearest).checked_exp(w, Nearest)
+            a.checked_gamma(w, Nearest)
         }
     };
     if x.is_zero() {
@@ -117,7 +117,7 @@ fn gamma(a: &Float, x: &Float, p: u64, upper: bool, regular: bool) -> Result<Flo
     let direct_upper = x >= &a + &one;
     let mut power = &a * x.checked_ln(w, Nearest)? - &x;
     if regular {
-        power = power - a.ln_gamma(w, Nearest);
+        power = power - a.checked_ln_gamma(w, Nearest)?;
     }
     // DLMF 8.7.1 and 8.9.2. The series terms decrease on this side
     // of the switch, and the continued fraction gives the opposite tail.
@@ -167,16 +167,22 @@ fn beta(a: &Float, b: &Float, x: &Float, p: u64, upper: bool, regular: bool) -> 
         b.round(w, Nearest),
         x.round(w, Nearest),
     );
+    let log_beta = |a: &Float, b: &Float| -> Result<Float> {
+        Ok(
+            a.checked_ln_gamma(w, Nearest)? + b.checked_ln_gamma(w, Nearest)?
+                - (a + b).checked_ln_gamma(w, Nearest)?,
+        )
+    };
     let total = |a: &Float, b: &Float| {
         if regular {
-            num(1, w)
+            Ok(num(1, w))
         } else {
-            Float::beta(a, b, w, Nearest)
+            log_beta(a, b)?.checked_exp(w, Nearest)
         }
     };
     if x.is_zero() || x == one {
         return if upper == x.is_zero() {
-            Ok(total(&a, &b).round(p, Nearest))
+            Ok(total(&a, &b)?.round(p, Nearest))
         } else {
             Ok(Float::zero(p))
         };
@@ -188,9 +194,7 @@ fn beta(a: &Float, b: &Float, x: &Float, p: u64, upper: bool, regular: bool) -> 
     }
     let mut power = &a * x.checked_ln(w, Nearest)? + &b * x.neg().checked_log1p(w, Nearest)?;
     if regular {
-        power = power + (&a + &b).ln_gamma(w, Nearest)
-            - a.ln_gamma(w, Nearest)
-            - b.ln_gamma(w, Nearest);
+        power = power - log_beta(&a, &b)?;
     }
     // DLMF 8.17.22. The symmetry switch keeps x away from the slow endpoint.
     let cf = fraction(one.clone(), |i| {
@@ -210,7 +214,7 @@ fn beta(a: &Float, b: &Float, x: &Float, p: u64, upper: bool, regular: bool) -> 
     let result = if upper == direct_upper {
         direct
     } else {
-        total(&a, &b) - direct
+        total(&a, &b)? - direct
     };
     Ok(result.round(p, Nearest))
 }

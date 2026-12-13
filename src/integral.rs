@@ -302,3 +302,68 @@ pub fn integrate_simpson_certified<T: Enclosure, D: Enclosure>(
         max_evaluations,
     )
 }
+
+/// Certified three-point Gauss–Legendre quadrature. The function must be
+/// six times continuously differentiable. Supply an enclosure of its sixth
+/// derivative over each panel. Each panel uses three calls to `f` and one
+/// to `sixth`. Both the irrational nodes and the signed remainder are
+/// enclosed at working precision. Error modes match [`integrate_certified`].
+///
+/// On a panel of length h the remainder is h⁷ f⁽⁶⁾(ξ) / 2,016,000. For a
+/// polynomial of degree at most five the sixth derivative is zero.
+///
+/// ```
+/// use puremp::{Float,Interval, RoundingMode::Nearest, integrate_gauss3_certified};
+/// let f = |x| Float::from_f64(x, 96, Nearest);
+/// let r = integrate_gauss3_certified(
+///     |x| x.checked_powi(5), |x| Interval::point(Float::zero(x.precision())),
+///     &f(0.), &f(1.), 96, &f(1e-25), 4)?;
+/// assert_eq!(r.value, f(1.).div(&f(6.), 96, Nearest));
+/// # Ok::<(), puremp::Error>(())
+/// ```
+pub fn integrate_gauss3_certified<T: Enclosure, D: Enclosure>(
+    mut f: impl FnMut(&Interval) -> T,
+    mut sixth: impl FnMut(&Interval) -> D,
+    a: &Float,
+    b: &Float,
+    precision: u64,
+    tolerance: &Float,
+    max_evaluations: usize,
+) -> Result<CertifiedIntegral> {
+    let mut node = None;
+    adaptive(
+        |x| {
+            let w = x.precision();
+            let num = |n: i64| Interval::point(Float::from_int(&Int::from(n), w, Nearest));
+            let t = node.get_or_insert_with(|| num(3).div(&num(5)).sqrt());
+            let h = width(x);
+            let half = h.div(&num(2));
+            let mid = Interval::point(x.lower().clone()).add(&half);
+            let dx = half.mul(t);
+            // Intersect with the panel in case outward rounding of a
+            // very narrow panel crosses a callback's domain boundary.
+            let mut at =
+                |point: Interval| evaluate(f(&point.intersect(x).ok_or(Error::NoConvergence)?), w);
+            let outside = at(mid.sub(&dx))?.add(&at(mid.add(&dx))?);
+            let rule = outside
+                .mul(&num(5))
+                .add(&at(mid)?.mul(&num(8)))
+                .mul(&h)
+                .div(&num(18));
+            let h2 = h.mul(&h);
+            let h3 = h2.mul(&h);
+            let error = h3
+                .mul(&h3)
+                .mul(&h)
+                .mul(&evaluate(sixth(x), w)?)
+                .div(&num(2_016_000));
+            Ok(rule.add(&error))
+        },
+        4,
+        a,
+        b,
+        precision,
+        tolerance,
+        max_evaluations,
+    )
+}

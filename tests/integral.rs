@@ -154,3 +154,49 @@ fn invalid_input_and_budget() {
         Error::NoConvergence
     );
 }
+
+#[test]
+fn gauss_legendre_nodes_and_signed_sixth_derivative() {
+    use puremp::integrate_gauss3_certified;
+    let sixth =
+        |x: &Interval| Interval::point(Float::from_int(&Int::from(720), x.precision(), Nearest));
+    for (a, b, sign) in [(0, 1, 1), (1, 0, -1)] {
+        let r = integrate_gauss3_certified(
+            |x| x.checked_powi(6),
+            sixth,
+            &num(a),
+            &num(b),
+            P,
+            &pow(-92),
+            4,
+        )
+        .unwrap();
+        assert_eq!(r.evaluations, 4);
+        verify(&r, frac(sign, 7), &pow(-92));
+    }
+    let r = integrate_gauss3_certified(
+        |x| x.checked_powi(6),
+        sixth,
+        &num(0),
+        &num(1),
+        P,
+        &pow(-92),
+        3,
+    );
+    assert!(matches!(r, Err(Error::ResourceLimit)));
+    let r = integrate_gauss3_certified(
+        |x| x.checked_exp(),
+        |x| x.checked_exp(),
+        &num(0),
+        &num(1),
+        P,
+        &pow(-40),
+        2048,
+    )
+    .unwrap();
+    assert!(r.evaluations > 4);
+    assert!(
+        r.enclosure
+            .contains(&num(1).exp(160, Nearest).sub(&num(1), 150, Nearest))
+    );
+}

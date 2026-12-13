@@ -343,7 +343,9 @@ pub use stats::{
 #[cfg(feature = "integral")]
 pub mod integral;
 #[cfg(feature = "integral")]
-pub use integral::{CertifiedIntegral, integrate_certified, integrate_simpson_certified};
+pub use integral::{
+    CertifiedIntegral, integrate_certified, integrate_gauss3_certified, integrate_simpson_certified,
+};
 
 #[cfg(feature = "wire")]
 pub mod wire;

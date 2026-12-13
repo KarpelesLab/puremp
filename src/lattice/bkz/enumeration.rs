@@ -1,7 +1,7 @@
 //! Inclusive sphere enumeration using integral Gram determinants.
 use super::*;
 
-/// Optional limits for a single call to [`vectors_within_with`].
+/// Optional limits for a single sphere, closest-vector or shortest-vector search.
 ///
 /// Limits apply to enumeration. Basis preparation and target projection are
 /// not charged as nodes. The callback can read an atomic flag or a deadline.
@@ -24,7 +24,8 @@ impl<'a> EnumerationLimits<'a> {
         self
     }
 
-    /// Stop as soon as `n` vectors have been collected.
+    /// Stop as soon as `n` vectors have been collected. For minimization
+    /// searches this counts strict improvements over the initial candidate.
     pub fn with_max_vectors(mut self, n: usize) -> Self {
         self.vectors = Some(n);
         self
@@ -36,10 +37,10 @@ impl<'a> EnumerationLimits<'a> {
         self
     }
 
-    fn stop(&self, result: &EnumerationResult) -> Option<EnumerationStatus> {
-        if self.vectors == Some(result.vectors.len()) {
+    fn stop(&self, visited_nodes: u64, found: usize) -> Option<EnumerationStatus> {
+        if self.vectors == Some(found) {
             Some(EnumerationStatus::VectorLimit)
-        } else if self.nodes == Some(result.visited_nodes) {
+        } else if self.nodes == Some(visited_nodes) {
             Some(EnumerationStatus::NodeLimit)
         } else if self.cancelled.is_some_and(|f| f()) {
             Some(EnumerationStatus::Cancelled)
@@ -89,7 +90,7 @@ pub struct EnumerationResult {
 /// assert_eq!(points.len(), 2); // 0 and 2
 /// ```
 pub fn vectors_within(basis: &[Vec<Int>], target: &[Int], radius_squared: &Int) -> Vec<Vec<Int>> {
-    CvpPlan::new(basis).vectors_within(target, radius_squared)
+    vectors_within_with(basis, target, radius_squared, &EnumerationLimits::new()).vectors
 }
 
 /// Like [`vectors_within`] with explicit budgets and cooperative cancellation.
@@ -108,7 +109,52 @@ pub fn vectors_within_with(
     radius_squared: &Int,
     limits: &EnumerationLimits<'_>,
 ) -> EnumerationResult {
-    CvpPlan::new(basis).vectors_within_with(target, radius_squared, limits)
+    CvpPlan::for_enumeration(basis).vectors_within_with(target, radius_squared, limits)
+}
+
+/// Best known candidate for a bounded shortest- or closest-vector search.
+/// Only [`EnumerationStatus::Complete`] certifies optimality.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct VectorSearchResult {
+    /// A lattice vector, nonzero for a shortest-vector search.
+    pub vector: Vec<Int>,
+    /// Number of trial coefficients tested, including rejected branches.
+    pub visited_nodes: u64,
+    /// Reason for stopping.
+    pub status: EnumerationStatus,
+}
+
+impl VectorSearchResult {
+    fn seed(vector: Vec<Int>) -> Self {
+        Self {
+            vector,
+            visited_nodes: 0,
+            status: EnumerationStatus::Complete,
+        }
+    }
+}
+
+/// Like [`closest_vector`] with an explicit enumeration budget. Returns
+/// Babai's candidate or an improvement if stopped early. Uses serial
+/// integral distances throughout. Ties may differ from [`closest_vector`].
+pub fn closest_vector_with_limits(
+    basis: &[Vec<Int>],
+    target: &[Int],
+    limits: &EnumerationLimits<'_>,
+) -> VectorSearchResult {
+    CvpPlan::for_enumeration(basis).closest_vector_with_limits(target, limits)
+}
+
+/// Find a shortest nonzero vector under explicit enumeration limits.
+/// Returns `None` for a zero lattice. The shortest LLL-reduced row supplies
+/// a candidate even at a zero node budget. The search uses serial integral
+/// distances and skips the unrestricted BKZ preprocessing of [`shortest_vector`].
+pub fn shortest_vector_with_limits(
+    basis: &[Vec<Int>],
+    limits: &EnumerationLimits<'_>,
+) -> Option<VectorSearchResult> {
+    CvpPlan::for_enumeration(basis).shortest_vector_with_limits(limits)
 }
 
 impl CvpPlan {
@@ -127,61 +173,150 @@ impl CvpPlan {
     ) -> EnumerationResult {
         assert!(!radius_squared.is_negative(), "negative squared radius");
         let lt = self.project(target);
-        let mut result = EnumerationResult {
-            vectors: Vec::new(),
-            visited_nodes: 0,
-            status: EnumerationStatus::Complete,
-        };
-        let Some(g) = self.state() else {
-            if let Some(reason) = limits.stop(&result) {
-                result.status = reason;
-            } else {
-                result.visited_nodes = 1;
-                if &sq_norm(target) <= radius_squared {
-                    result.vectors.push(vec![Int::ZERO; target.len()]);
-                }
+        let mut vectors = Vec::new();
+        let (visited_nodes, status) = if let Some(g) = self.state() {
+            g.enumerate_ball(target, &lt, radius_squared, limits, Goal::All, |v| {
+                vectors.push(v)
+            })
+        } else if let Some(reason) = limits.stop(0, 0) {
+            (0, reason)
+        } else {
+            if &sq_norm(target) <= radius_squared {
+                vectors.push(vec![Int::ZERO; target.len()]);
             }
-            return result;
+            (1, EnumerationStatus::Complete)
         };
-        let n = g.n();
-        let (d, lam) = g.exact(n);
+        EnumerationResult {
+            vectors,
+            visited_nodes,
+            status,
+        }
+    }
+
+    /// Like [`closest_vector_with_limits`] using this plan's cached projections.
+    pub fn closest_vector_with_limits(
+        &self,
+        target: &[Int],
+        limits: &EnumerationLimits<'_>,
+    ) -> VectorSearchResult {
+        let lt = self.project(target);
+        let Some(g) = self.state() else {
+            return VectorSearchResult::seed(vec![Int::ZERO; target.len()]);
+        };
+        let mut result = VectorSearchResult::seed(g.babai(&mut lt.clone()));
+        if !self.orthogonal() {
+            let mut distance = Int::ZERO;
+            for (x, y) in target.iter().zip(&result.vector) {
+                let diff = x.sub(y);
+                distance.addmul(&diff, &diff);
+            }
+            if !distance.is_zero() {
+                (result.visited_nodes, result.status) = g.enumerate_ball(
+                    target,
+                    &lt,
+                    &distance.sub(&Int::ONE),
+                    limits,
+                    Goal::Closest,
+                    |v| result.vector = v,
+                );
+            }
+        }
+        result
+    }
+
+    /// Like [`shortest_vector_with_limits`] using this plan's reduced basis.
+    pub fn shortest_vector_with_limits(
+        &self,
+        limits: &EnumerationLimits<'_>,
+    ) -> Option<VectorSearchResult> {
+        let g = self.state()?;
+        let (distance, row) =
+            g.b.iter()
+                .map(|row| (sq_norm(row), row))
+                .min_by(|a, b| a.0.cmp(&b.0))?;
+        let mut result = VectorSearchResult::seed(row.clone());
+        if !self.orthogonal() && !distance.is_one() {
+            (result.visited_nodes, result.status) = g.enumerate_ball(
+                &[],
+                &[],
+                &distance.sub(&Int::ONE),
+                limits,
+                Goal::Shortest,
+                |v| result.vector = v,
+            );
+        }
+        Some(result)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Goal {
+    All,
+    Closest,
+    Shortest,
+}
+
+impl Gso {
+    fn enumerate_ball(
+        &self,
+        target: &[Int],
+        lt: &[Int],
+        radius_squared: &Int,
+        limits: &EnumerationLimits<'_>,
+        goal: Goal,
+        mut visit: impl FnMut(Vec<Int>),
+    ) -> (u64, EnumerationStatus) {
+        let (mut visited, mut found) = (0u64, 0usize);
+        let n = self.n();
+        let (d, lam) = self.exact(n);
         // partial[i] = d[i] times the squared distance remaining after
         // projecting away the first i basis rows. This is a bordered Gram
         // determinant, integral even for a target outside the span.
         let mut partial = vec![Int::ZERO; n + 1];
-        if n < target.len() {
+        if goal != Goal::Shortest && n < target.len() {
             let mut off = sq_norm(target);
             for i in 0..n {
                 off = off.mul(&d[i + 1]).sub(&lt[i].square()).div_exact(&d[i]);
             }
             if off > radius_squared.mul(&d[n]) {
-                return result;
+                return (visited, EnumerationStatus::Complete);
             }
             partial[n] = off;
         }
-        let bound: Vec<_> = d[..n].iter().map(|di| radius_squared.mul(di)).collect();
+        let mut bound: Vec<_> = d[..n].iter().map(|di| radius_squared.mul(di)).collect();
         let mut x = vec![Int::ZERO; n];
         let mut offsets = vec![Int::ZERO; n];
         let mut steps = vec![Int::ZERO; n];
+        // Skip zero terms when forming a center. A zero suffix in SVP
+        // also means that only nonnegative coefficients are needed here.
+        let mut next = vec![n; n];
         let mut i = n - 1;
         let mut descend = true;
         loop {
-            if let Some(reason) = limits.stop(&result) {
-                result.status = reason;
-                return result;
+            if let Some(reason) = limits.stop(visited, found) {
+                return (visited, reason);
             }
-            result.visited_nodes = result.visited_nodes.saturating_add(1);
+            visited = visited.saturating_add(1);
             let scale = &d[i + 1];
+            let symmetric = goal == Goal::Shortest && next[i] == n;
             if descend {
-                let mut center = lt[i].clone();
-                for j in i + 1..n {
+                let mut center = if goal == Goal::Shortest {
+                    Int::ZERO
+                } else {
+                    lt[i].clone()
+                };
+                let mut j = next[i];
+                while j < n {
                     center.submul(&x[j], &lam[j][i]);
+                    j = next[j];
                 }
                 (x[i], offsets[i], steps[i]) = exact::nearest(&center, scale);
             } else {
                 x[i] = x[i].add(&steps[i]);
                 offsets[i].addmul(&steps[i], scale);
-                steps[i] = exact::next_step(&steps[i]);
+                if !symmetric {
+                    steps[i] = exact::next_step(&steps[i]);
+                }
             }
             partial[i] = partial[i + 1]
                 .mul(&d[i])
@@ -189,16 +324,31 @@ impl CvpPlan {
                 .div_exact(scale);
             if partial[i] <= bound[i] {
                 if i > 0 {
+                    next[i - 1] = if x[i].is_zero() { next[i] } else { i };
                     i -= 1;
                     descend = true;
                     continue;
                 }
-                result.vectors.push(g.combine(0, &x));
+                if goal != Goal::Shortest || !partial[0].is_zero() {
+                    visit(self.combine(0, &x));
+                    found = found.saturating_add(1);
+                    if goal != Goal::All {
+                        // Squared distances are integral. Only strict improvements
+                        // remain relevant, even when several points tie.
+                        if partial[0].is_zero() || (goal == Goal::Shortest && partial[0].is_one()) {
+                            return (visited, EnumerationStatus::Complete);
+                        }
+                        let smaller = partial[0].sub(&Int::ONE);
+                        for (b, di) in bound.iter_mut().zip(d) {
+                            *b = smaller.mul(di);
+                        }
+                    }
+                }
             } else {
                 // Siblings are visited in order of increasing distance.
                 i += 1;
                 if i == n {
-                    return result;
+                    return (visited, EnumerationStatus::Complete);
                 }
             }
             descend = false;

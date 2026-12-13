@@ -82,3 +82,86 @@ fn bounded_work_returns_a_prefix() {
 fn negative_squared_radius() {
     vectors_within(&[], &[], &Int::ONE.neg());
 }
+
+#[test]
+fn limited_minimization_preserves_a_valid_incumbent() {
+    use puremp::lattice::{
+        closest_vector_with_limits, shortest_vector, shortest_vector_with_limits,
+    };
+    let limits = EnumerationLimits::new();
+    assert!(shortest_vector_with_limits(&[], &limits).is_none());
+    assert_eq!(
+        closest_vector_with_limits(&[], &row(2, 7, 5), &limits).vector,
+        row(0, 0, 0)
+    );
+    let sq = |a: &[Int], b: &[Int]| {
+        a.iter()
+            .zip(b)
+            .fold(Int::ZERO, |s, (x, y)| s.add(&x.sub(y).square()))
+    };
+    let zero = row(0, 0, 0);
+    let mut better_than_babai = false;
+    for mut b in [
+        vec![row(2, 0, 0), row(1, 3, 1)],
+        vec![row(7, -3, 1), row(2, 6, -4), row(1, 1, 9)],
+        vec![row(9, 0, 0), row(0, 6, 0), row(0, 0, 0)],
+    ] {
+        b.push(b[0].clone());
+        let plan = CvpPlan::new(&b);
+        let sv = shortest_vector_with_limits(&b, &limits).unwrap();
+        assert_eq!(sv.status, EnumerationStatus::Complete);
+        assert!(plan.contains(&sv.vector));
+        assert_eq!(
+            sq(&sv.vector, &zero),
+            sq(&shortest_vector(&b).unwrap(), &zero)
+        );
+        for x in -3..=3 {
+            for y in -4..=4 {
+                let t = row(x, y, 1);
+                let r = plan.closest_vector_with_limits(&t, &limits);
+                assert_eq!(r.status, EnumerationStatus::Complete);
+                assert!(plan.contains(&r.vector));
+                assert_eq!(sq(&r.vector, &t), sq(&plan.closest_vector(&t), &t));
+                let early = plan.closest_vector_with_limits(&t, &limits.with_max_nodes(0));
+                assert_eq!(early.visited_nodes, 0);
+                assert_eq!(early.vector, plan.babai_nearest_plane(&t));
+                if sq(&r.vector, &t) < sq(&early.vector, &t) {
+                    better_than_babai = true;
+                    assert_eq!(early.status, EnumerationStatus::NodeLimit);
+                    let stopped =
+                        closest_vector_with_limits(&b, &t, &limits.with_cancellation(&|| true));
+                    assert_eq!(stopped.status, EnumerationStatus::Cancelled);
+                    assert_eq!(stopped.vector, early.vector);
+                }
+            }
+        }
+    }
+    assert!(better_than_babai);
+}
+
+#[test]
+fn limited_shortest_agrees_with_full_search_on_dense_bases() {
+    let limits = EnumerationLimits::new();
+    let mut rng = puremp::SeedRng::new(3107);
+    let norm = |v: &[Int]| v.iter().fold(Int::ZERO, |s, x| s.add(&x.square()));
+    for n in 3..=9 {
+        for _ in 0..4 {
+            let b: Vec<Vec<_>> = (0..n)
+                .map(|_| (0..n).map(|_| Int::random_bits(10, &mut rng)).collect())
+                .collect();
+            let plan = CvpPlan::new(&b);
+            let full = plan.shortest_vector_with_limits(&limits).unwrap();
+            assert_eq!(full.status, EnumerationStatus::Complete);
+            assert_eq!(
+                norm(&full.vector),
+                norm(&puremp::lattice::shortest_vector(&b).unwrap())
+            );
+            let partial = plan
+                .shortest_vector_with_limits(&limits.with_max_nodes(1))
+                .unwrap();
+            assert!(partial.visited_nodes <= 1);
+            assert!(plan.contains(&partial.vector));
+            assert!(norm(&partial.vector) >= norm(&full.vector));
+        }
+    }
+}

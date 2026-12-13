@@ -97,7 +97,11 @@ fn check_dimensions(basis: &[Vec<Int>], target: &[Int]) {
 }
 
 pub(super) fn closest_once(basis: &[Vec<Int>], target: &[Int], parallel: bool) -> Vec<Int> {
-    CvpPlan::prepare(basis, parallel, false).query(target, &mut Query::default(), parallel)
+    CvpPlan::prepare(basis, parallel, Prepare::Single).query(
+        target,
+        &mut Query::default(),
+        parallel,
+    )
 }
 
 /// A reduced lattice and its Gram–Schmidt data for repeated closest-vector queries.
@@ -126,6 +130,12 @@ struct Profile {
     bn: Vec<f64>,
 }
 
+enum Prepare {
+    Single,
+    Repeated,
+    Integral,
+}
+
 enum Projection {
     Direct,
     Orthogonal,
@@ -146,17 +156,24 @@ impl CvpPlan {
     ///
     /// Panics if the rows differ in length.
     pub fn new(basis: &[Vec<Int>]) -> Self {
-        Self::prepare(basis, false, true)
+        Self::prepare(basis, false, Prepare::Repeated)
     }
 
     /// Like [`Self::new`] with parallel preprocessing under the current
     /// [thread budget](crate::parallel). Each query selects its own execution mode.
     #[cfg(feature = "parallel")]
     pub fn new_parallel(basis: &[Vec<Int>]) -> Self {
-        Self::prepare(basis, true, true)
+        Self::prepare(basis, true, Prepare::Repeated)
     }
 
-    fn prepare(basis: &[Vec<Int>], parallel: bool, cache: bool) -> Self {
+    // One bounded search uses neither the projection matrix nor the
+    // floating-point profile, so avoid building either of them.
+    pub(super) fn for_enumeration(basis: &[Vec<Int>]) -> Self {
+        Self::prepare(basis, false, Prepare::Integral)
+    }
+
+    fn prepare(basis: &[Vec<Int>], parallel: bool, mode: Prepare) -> Self {
+        let cache = matches!(mode, Prepare::Repeated);
         let state = reduced_basis(basis, parallel).map(|mut g| {
             // No more row updates. Discard the LLL workspace.
             g.gram = Vec::new();
@@ -172,7 +189,7 @@ impl CvpPlan {
                 .iter()
                 .enumerate()
                 .all(|(i, row)| row[..i].iter().all(Int::is_zero));
-            let (mu, bn, _) = if orthogonal {
+            let (mu, bn, _) = if orthogonal || matches!(mode, Prepare::Integral) {
                 Default::default()
             } else {
                 g.block_data::<f64>(0, g.n(), None).unwrap_or_default()
@@ -259,6 +276,12 @@ impl CvpPlan {
 
     pub(super) fn state(&self) -> Option<&Gso> {
         self.state.as_ref().map(|(g, _)| g)
+    }
+
+    pub(super) fn orthogonal(&self) -> bool {
+        self.state
+            .as_ref()
+            .is_none_or(|(_, p)| matches!(p.projection, Projection::Orthogonal))
     }
 
     pub(super) fn check_target(&self, target: &[Int]) {
@@ -366,7 +389,7 @@ impl Gso {
     }
 
     // Babai's nearest plane. Afterwards |μ_{t',i}| ≤ 1/2 for t' = t − v.
-    fn babai(&self, lt: &mut [Int]) -> Vec<Int> {
+    pub(super) fn babai(&self, lt: &mut [Int]) -> Vec<Int> {
         let n = self.n();
         let (d, lam) = self.exact(n);
         let mut babai = vec![Int::ZERO; self.b[0].len()];

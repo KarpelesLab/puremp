@@ -14,6 +14,8 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
   approximation and exact membership tests, including dependent generators.
 - `vectors_within` and `vectors_within_with` enumerate an inclusive ball
   with optional node and result limits and cooperative cancellation.
+  `shortest_vector_with_limits` and `closest_vector_with_limits` return
+  the best candidate found and report whether optimality was proved.
 - `bkz_reduce_transform` returns a unimodular change of basis, including
   relations among dependent rows. `bkz_reduce_with_stats` counts LLL swaps,
   enumeration nodes, insertions and completed tours. Both support parallel runs.

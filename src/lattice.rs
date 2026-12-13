@@ -48,7 +48,8 @@ pub use bkz::{
 };
 pub use bkz::{BkzStats, bkz_reduce_transform, bkz_reduce_transform_with, bkz_reduce_with_stats};
 pub use bkz::{
-    EnumerationLimits, EnumerationResult, EnumerationStatus, vectors_within, vectors_within_with,
+    EnumerationLimits, EnumerationResult, EnumerationStatus, VectorSearchResult,
+    closest_vector_with_limits, shortest_vector_with_limits, vectors_within, vectors_within_with,
 };
 #[cfg(feature = "parallel")]
 pub use bkz::{

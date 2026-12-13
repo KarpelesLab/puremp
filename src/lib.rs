@@ -172,6 +172,11 @@ pub mod units;
 #[cfg(feature = "units")]
 pub use units::{Dimension, Quantity, Unit};
 
+#[cfg(feature = "symbolic")]
+pub mod symbolic;
+#[cfg(feature = "symbolic")]
+pub use symbolic::Expr;
+
 mod simd_kernels;
 
 #[cfg(feature = "int")]

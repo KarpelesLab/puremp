@@ -10,7 +10,8 @@
 //! is odd (so the representation is unique), or the value is zero
 //! (`numerator == 0`, `scale == 0`). The `scale` is the number of fractional
 //! binary digits; it is signed, so an even integer such as `8 = 1 · 2^-(-3)` has
-//! a negative scale after normalization.
+//! a negative scale after normalization. Arithmetic panics if the normalized
+//! scale cannot be represented by an `i64`.
 
 use core::cmp::Ordering;
 use core::fmt;
@@ -55,7 +56,7 @@ impl Dyadic {
             // n = m·2^t (m odd): n·2^-k = m·2^-(k - t).
             Dyadic {
                 numerator: n.div_2k_trunc(u64::from(t)),
-                scale: k - t as i64,
+                scale: k.checked_sub(i64::from(t)).expect("Dyadic scale overflow"),
             }
         } else {
             Dyadic {
@@ -69,6 +70,53 @@ impl Dyadic {
     #[inline]
     pub fn from_int(n: Int) -> Dyadic {
         Dyadic::new(n, 0)
+    }
+
+    /// Converts a finite `f64` exactly, mapping either signed zero to zero.
+    /// Returns `None` for NaN or infinity.
+    pub fn from_f64(x: f64) -> Option<Self> {
+        let (mant, exp) = crate::binary::decode(x)?;
+        Some(Self {
+            numerator: Int::from_i64(mant),
+            scale: -i64::from(exp),
+        })
+    }
+
+    /// Converts a finite `f32` exactly, or returns `None` for NaN or infinity.
+    pub fn from_f32(x: f32) -> Option<Self> {
+        Self::from_f64(f64::from(x))
+    }
+
+    /// Returns the nearest `f64` (ties to even), or signed infinity on overflow.
+    pub fn to_f64(&self) -> f64 {
+        use crate::binary::{Direction, F64};
+        let bits = F64.pack(
+            self.numerator.limbs(),
+            self.scale.saturating_neg(),
+            Direction::Nearest,
+        );
+        let mag = f64::from_bits(bits);
+        if self.numerator.is_negative() {
+            -mag
+        } else {
+            mag
+        }
+    }
+
+    /// Returns the nearest `f32` (ties to even), or signed infinity on overflow.
+    pub fn to_f32(&self) -> f32 {
+        use crate::binary::{Direction, F32};
+        let bits = F32.pack(
+            self.numerator.limbs(),
+            self.scale.saturating_neg(),
+            Direction::Nearest,
+        );
+        let mag = f32::from_bits(bits as u32);
+        if self.numerator.is_negative() {
+            -mag
+        } else {
+            mag
+        }
     }
 
     /// Returns the (odd, or zero) numerator.
@@ -126,7 +174,7 @@ impl Dyadic {
         // value · 2^k = numerator · 2^-(scale - k).
         Dyadic {
             numerator: self.numerator.clone(),
-            scale: self.scale - k,
+            scale: self.scale.checked_sub(k).expect("Dyadic scale overflow"),
         }
     }
 
@@ -134,8 +182,8 @@ impl Dyadic {
     /// at that scale and the scale.
     fn aligned(&self, other: &Dyadic) -> (Int, Int, i64) {
         let smax = self.scale.max(other.scale);
-        let a = self.numerator.mul_2k((smax - self.scale) as u64);
-        let b = other.numerator.mul_2k((smax - other.scale) as u64);
+        let a = self.numerator.mul_2k(smax.abs_diff(self.scale));
+        let b = other.numerator.mul_2k(smax.abs_diff(other.scale));
         (a, b, smax)
     }
 
@@ -158,7 +206,11 @@ impl Dyadic {
 
     /// Returns `self · rhs` (exact).
     pub fn mul(&self, rhs: &Dyadic) -> Dyadic {
-        Dyadic::new(self.numerator.mul(&rhs.numerator), self.scale + rhs.scale)
+        let scale = self
+            .scale
+            .checked_add(rhs.scale)
+            .expect("Dyadic scale overflow");
+        Dyadic::new(self.numerator.mul(&rhs.numerator), scale)
     }
 
     /// Returns `self` raised to `exp` (exact).
@@ -166,23 +218,37 @@ impl Dyadic {
         if exp == 0 {
             return Dyadic::one();
         }
-        Dyadic::new(self.numerator.pow(u64::from(exp)), self.scale * exp as i64)
+        let scale = self
+            .scale
+            .checked_mul(i64::from(exp))
+            .expect("Dyadic scale overflow");
+        Dyadic::new(self.numerator.pow(u64::from(exp)), scale)
     }
 
     /// Returns the greatest integer `<= self`.
     pub fn floor(&self) -> Int {
-        if self.scale <= 0 {
-            self.numerator.mul_2k((-self.scale) as u64)
+        // A canonical nonzero numerator is odd, so any positive scale
+        // implies a nonzero remainder.
+        if self.scale > 0 && self.numerator.is_negative() {
+            self.trunc().sub(&Int::ONE)
         } else {
-            self.numerator
-                .div_floor(&Int::ONE.mul_2k(self.scale as u64))
+            self.trunc()
+        }
+    }
+
+    /// Returns the smallest integer `>= self`.
+    pub fn ceil(&self) -> Int {
+        if self.scale > 0 && self.numerator.is_positive() {
+            self.trunc().add(&Int::ONE)
+        } else {
+            self.trunc()
         }
     }
 
     /// Returns `self` truncated toward zero as an integer.
     pub fn trunc(&self) -> Int {
         if self.scale <= 0 {
-            self.numerator.mul_2k((-self.scale) as u64)
+            self.numerator.mul_2k(self.scale.unsigned_abs())
         } else {
             self.numerator.div_2k_trunc(self.scale as u64)
         }
@@ -198,6 +264,24 @@ impl PartialOrd for Dyadic {
 
 impl Ord for Dyadic {
     fn cmp(&self, other: &Self) -> Ordering {
+        if self.scale == other.scale {
+            return self.numerator.cmp(&other.numerator);
+        }
+        let sign = self.numerator.signum().cmp(&other.numerator.signum());
+        if !sign.is_eq() || self.is_zero() {
+            return sign;
+        }
+        // Aligning can require an enormous shift. Only do it when both
+        // leading bits coincide, so the shift is bounded by the input size.
+        let leading = |x: &Dyadic| i128::from(x.numerator.bit_len()) - i128::from(x.scale);
+        let order = leading(self).cmp(&leading(other));
+        if !order.is_eq() {
+            return if self.numerator.is_negative() {
+                order.reverse()
+            } else {
+                order
+            };
+        }
         let (a, b, _) = self.aligned(other);
         a.cmp(&b)
     }
@@ -233,17 +317,16 @@ impl fmt::Display for Dyadic {
         if self.numerator.is_negative() {
             f.write_str("-")?;
         }
-        let mag = self.numerator.magnitude();
+        let mag = self.numerator.magnitude_ref();
         if self.scale <= 0 {
             // Integer: |numerator| << (-scale).
-            return fmt::Display::fmt(&mag.shl((-self.scale) as u64), f);
+            return fmt::Display::fmt(&mag.shl(self.scale.unsigned_abs()), f);
         }
         // value = |numerator| / 2^k = |numerator|·5^k / 10^k; place the point k
         // digits from the right.
-        let k = self.scale as u32;
-        let scaled = mag.mul(&Nat::from_u64(5).pow(u64::from(k)));
+        let k = usize::try_from(self.scale).map_err(|_| fmt::Error)?;
+        let scaled = mag.mul(&Nat::from_u64(5).pow(k as u64));
         let digits = scaled.to_string();
-        let k = k as usize;
         if digits.len() <= k {
             f.write_str("0.")?;
             for _ in 0..k - digits.len() {
@@ -310,9 +393,9 @@ impl Dyadic {
     pub fn to_rational(&self) -> crate::rational::Rational {
         use crate::rational::Rational;
         if self.scale <= 0 {
-            Rational::from_integer(self.numerator.mul_2k((-self.scale) as u64))
+            Rational::from_integer(self.numerator.mul_2k(self.scale.unsigned_abs()))
         } else {
-            Rational::new(self.numerator.clone(), Int::ONE.mul_2k(self.scale as u64))
+            Rational::from_binary(self.numerator.clone(), -self.scale)
         }
     }
 
@@ -332,38 +415,60 @@ impl Dyadic {
         precision: u64,
         mode: crate::float::RoundingMode,
     ) -> crate::float::Float {
-        // Exact rational → correctly rounded float.
-        crate::float::Float::from_rational(&self.to_rational(), precision, mode)
+        use crate::float::Float;
+        match self.scale.checked_neg() {
+            Some(exp) => Float::from_int_exp(&self.numerator, exp, precision, mode),
+            None => Float::from_int_exp(&self.numerator.mul_2k(1), i64::MAX, precision, mode),
+        }
     }
 
     /// Converts a finite [`Float`](crate::float::Float) to an exact [`Dyadic`],
-    /// or `None` for NaN / ±∞ (finite floats are always exactly dyadic).
+    /// or `None` for NaN, ±∞, or a scale outside the `i64` range.
     pub fn from_float(f: &crate::float::Float) -> Option<Dyadic> {
         if f.is_zero() {
             return Some(Dyadic::zero());
         }
         let sig = f.significand()?; // None for NaN/±∞
         let exp = f.exponent()?; // value = ±sig · 2^exp = ±sig · 2^-(-exp)
-        let numerator = Int::from_sign_magnitude(f.sign(), sig.clone());
-        Some(Dyadic::new(numerator, -exp))
+        let zeros = sig.trailing_zeros();
+        let scale = i64::try_from(-i128::from(exp) - i128::from(zeros)).ok()?;
+        let numerator = Int::from_sign_magnitude(f.sign(), sig.shr(zeros));
+        Some(Dyadic { numerator, scale })
     }
 }
 
 impl core::str::FromStr for Dyadic {
     type Err = crate::error::Error;
 
-    /// Parses a decimal (`"3"`, `"-1.5"`, `"0.25"`); returns
-    /// [`Error::Parse`](crate::error::Error::Parse) if the value is not dyadic
-    /// (its reduced denominator is not a power of two).
-    #[cfg(feature = "rational")]
+    /// Parses integers, fixed-point decimals and fractions exactly. The
+    /// reduced denominator must be a power of two, so `"0.125"` and `"3/24"`
+    /// are accepted and `"0.1"` returns [`Error::Parse`](crate::Error::Parse).
     fn from_str(s: &str) -> crate::error::Result<Dyadic> {
-        let r: crate::rational::Rational = s.parse()?;
-        Dyadic::try_from_rational(&r).ok_or(crate::error::Error::Parse)
-    }
-
-    /// Without the `rational` feature, only plain integers parse.
-    #[cfg(not(feature = "rational"))]
-    fn from_str(s: &str) -> crate::error::Result<Dyadic> {
-        Ok(Dyadic::from_int(s.parse()?))
+        use crate::Error;
+        // Split the denominator into 2^k times an odd factor. Only that
+        // factor must divide the numerator, so no general gcd is needed.
+        let (n, odd, k) = if let Some((num, den)) = s.split_once('/') {
+            let n: Int = num.parse()?;
+            let d: Nat = den.parse()?;
+            if d.is_zero() {
+                return Err(Error::DivisionByZero);
+            }
+            let k = d.trailing_zeros();
+            (n, Int::from(d.shr(k)), k)
+        } else if let Some((ip, fp)) = s.split_once('.') {
+            if !fp.bytes().all(|c| c.is_ascii_digit()) {
+                return Err(Error::Parse);
+            }
+            let k = fp.len() as u64;
+            let n = alloc::format!("{ip}{fp}").parse()?;
+            (n, Int::from(5).pow(k), k)
+        } else {
+            return Ok(Dyadic::from_int(s.parse()?));
+        };
+        let (num, rem) = n.div_rem_trunc(&odd);
+        if !rem.is_zero() {
+            return Err(Error::Parse);
+        }
+        Ok(Dyadic::new(num, k.try_into().map_err(|_| Error::Overflow)?))
     }
 }

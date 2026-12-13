@@ -80,3 +80,65 @@ fn float_conversions() {
     assert_eq!(Dyadic::from_float(&f).unwrap().to_string(), "0.5");
     assert!(Dyadic::from_float(&puremp::Float::nan(53)).is_none());
 }
+
+#[test]
+fn dyadic_decimal_and_fraction_parsing() {
+    assert_eq!(d("3/24"), d("+.1250"));
+    assert_eq!(d("-6/24"), d("-.25"));
+    assert_eq!(d("10."), d("10"));
+    assert_eq!("1/0".parse::<Dyadic>(), Err(puremp::Error::DivisionByZero));
+    for s in [".", "-.", ".-1", "1..2", "1/2/3", "1/-2", "2.3/2", "1/7"] {
+        assert!(s.parse::<Dyadic>().is_err(), "{s}");
+    }
+}
+
+#[test]
+fn direct_native_conversions() {
+    for n in [
+        0.0,
+        -0.0,
+        1.0,
+        -0.1,
+        f64::from_bits(1),
+        f64::MIN_POSITIVE,
+        -f64::MAX,
+    ] {
+        let x = Dyadic::from_f64(n).unwrap();
+        assert_eq!(x.to_f64(), n);
+        assert_eq!(x.to_f32(), n as f32);
+        assert_eq!(x, d(&x.to_string()));
+    }
+    assert!(Dyadic::from_f32(f32::INFINITY).is_none());
+    assert!(Dyadic::from_f64(f64::NAN).is_none());
+    assert_eq!(Dyadic::from_f32(-0.5), Some(d("-0.5")));
+}
+
+#[test]
+fn large_scale_comparisons_and_integer_rounding() {
+    let tiny = Dyadic::new(Int::ONE, i64::MAX);
+    let huge = Dyadic::new(Int::ONE, i64::MIN);
+    assert!(tiny < huge);
+    assert!(tiny.neg() > huge.neg());
+    assert!(tiny > Dyadic::zero());
+    assert!(tiny < Dyadic::new(Int::from(3), i64::MAX));
+    assert!(d("0.875") > d("0.75"));
+    assert_eq!(tiny.floor(), Int::ZERO);
+    assert_eq!(tiny.ceil(), Int::ONE);
+    assert_eq!(tiny.neg().floor(), Int::MINUS_ONE);
+    assert_eq!(tiny.neg().ceil(), Int::ZERO);
+    assert_eq!(huge.to_f64(), f64::INFINITY);
+    assert_eq!(tiny.neg().to_f32().to_bits(), (-0.0f32).to_bits());
+}
+
+#[cfg(feature = "float")]
+#[test]
+fn float_conversion_does_not_expand_the_scale() {
+    use puremp::{Float, RoundingMode::Nearest};
+    for scale in [i64::MIN, -1_000_000_000, 1_000_000_000] {
+        let x = Dyadic::new(Int::from(-3), scale);
+        let f = x.to_float(64, Nearest);
+        assert_eq!(Dyadic::from_float(&f), Some(x));
+    }
+    let too_small = Float::from_int_exp(&Int::ONE, i64::MIN, 1, Nearest);
+    assert_eq!(Dyadic::from_float(&too_small), None);
+}

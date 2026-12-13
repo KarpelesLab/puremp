@@ -417,3 +417,6 @@ pub use optimize::{
 };
 #[cfg(feature = "linalg")]
 pub use optimize::{NonlinearSolution, levenberg_marquardt, solve_nonlinear};
+
+mod trajectory;
+pub use trajectory::{EventDirection, OdeEvent, OdeTrajectory, ode_dopri5_dense};

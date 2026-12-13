@@ -51,7 +51,7 @@ const DIFFERENCE: [Ratio; 7] = [
     (-1, 40),
 ];
 
-fn check_range(v: &Float) -> Result<(), E> {
+pub(super) fn check_range(v: &Float) -> Result<(), E> {
     if !v.is_finite() {
         return Err(E::NonFinite);
     }
@@ -131,13 +131,35 @@ pub fn ode_dopri5(
 /// exponents with magnitude at least 2⁵⁶ give
 /// [`super::NumericalError::InvalidPrecision`].
 pub fn ode_dopri5_system(
-    mut f: impl FnMut(&Float, &[Float]) -> Vec<Float>,
+    f: impl FnMut(&Float, &[Float]) -> Vec<Float>,
     a: &Float,
     b: &Float,
     initial: &[Float],
     precision: u64,
     tolerance: &Float,
     max_evaluations: usize,
+) -> Result<Estimate<Vec<Float>>, E> {
+    integrate(
+        f,
+        (a, b),
+        initial,
+        precision,
+        tolerance,
+        max_evaluations,
+        |_, _, _| {},
+    )
+}
+
+// The observer runs at the initial point and each accepted endpoint.
+// A zero-length interval has no derivative evaluation.
+pub(super) fn integrate(
+    mut f: impl FnMut(&Float, &[Float]) -> Vec<Float>,
+    (a, b): (&Float, &Float),
+    initial: &[Float],
+    precision: u64,
+    tolerance: &Float,
+    max_evaluations: usize,
+    mut observe: impl FnMut(&Float, &[Float], &[Float]),
 ) -> Result<Estimate<Vec<Float>>, E> {
     let w = working_precision(a, b, initial, precision, tolerance, max_evaluations)?;
     if initial.is_empty() {
@@ -165,6 +187,7 @@ pub fn ode_dopri5_system(
         })
     };
     if a == b {
+        observe(&a.round(w, Nearest), &state, &[]);
         return finish(&state, &error, 0);
     }
     if max_evaluations < 7 {
@@ -193,6 +216,7 @@ pub fn ode_dopri5_system(
     let growth = int(32);
     let mut slopes = Vec::with_capacity(7);
     slopes.push(derivative(&t, &state)?);
+    observe(&t, &state, &slopes[0]);
     evaluations += 1;
     let mut candidate = vec![Float::zero(w); state.len()];
     while t != b {
@@ -237,6 +261,7 @@ pub fn ode_dopri5_system(
             t = end;
             error = error + &local;
             slopes.swap(0, 6);
+            observe(&t, &state, &slopes[0]);
             // Halving changes the local error by about 32 and the
             // allowance by 2. A factor of 32 leaves room for growth.
             if local * &growth <= allowance {

@@ -171,10 +171,12 @@ PYTHONPATH=python PUREMP_LIBRARY="$PWD/target/release/libpuremp.so" \
 
 Use `--cases 0` for the fixed examples alone. These include large Airy,
 Bessel, Fresnel and exponential integral arguments, a Lambert W input
-near the branch point and cases for all twelve continuous and three
+near the branch point and cases for twelve continuous and three
 discrete distributions. The fixed checks include direct and inverse tails,
 logarithmic probabilities, `erfcx`, log-domain arithmetic, Dawson's integral,
-three hypergeometric series and five families of orthogonal polynomials.
+`erfi`, ₀F₁, ₁F₁, ₂F₁, ₃F₂ and five families of orthogonal polynomials.
+The ₂F₁ checks include real continuation to −31, a point 2⁻³⁰ below
+one and a convergent value at one.
 The default run adds 12 seeded inputs per sampled function at 96 bits.
 
 The seeded corpus covers incomplete gamma and beta integrals and their
@@ -184,6 +186,13 @@ integral-order polylogarithms, exponential and Fresnel integrals, both
 real Lambert W branches, complete and incomplete elliptic integrals and
 Jacobi sn, cn and dn. The inverse checks use independent bisection of
 the elementary gamma CDF with shape 2 and beta CDF with shapes 2 and 3.
+
+Additional seeded cases compare `erfi`, integer-order Struve H and L,
+₂F₁ at negative arguments and generalized pFq with two upper and two
+lower parameters. Spherical j, y, i and k use independent references
+from cylindrical functions of order n + ½ multiplied by √(π/(2x)).
+This convention gives k₀(x) = π exp(−x)/(2x). The fixed cases also
+check spherical j near the origin and spherical y at a negative input.
 
 Inputs have exact binary representations. The driver recomputes each
 reference at increasing working precisions and requires the rounded
@@ -211,3 +220,43 @@ CI publishes the Markdown tables in the job summary and the
 `special-accuracy-<commit>` artifact. Pushes and pull requests run the
 default corpus. Scheduled and manual runs use 24 sampled inputs per
 function at 128 bits and the workflow run ID as seed.
+
+## Numerical solvers and complex matrices
+
+The standalone [numerical driver](../tools/numerics_differential.py)
+builds a [Rust adapter](../tools/numerics_differential.rs) in a temporary
+Cargo package with offline resolution. It needs mpmath and a Rust
+toolchain. Run it from the repository root with the default sample and
+an optional JSON report.
+
+```sh
+python3 tools/numerics_differential.py --bits 53 113 256 --cases 3 --seed 76081 \
+  --json solver-accuracy.json
+```
+
+Use `--bits` to select one or more precisions from 32 through 1024.
+The driver reuses the same 1 to 100 seeded matrices at each precision.
+The JSON includes the inputs, mpmath version, seed, error and limit for
+each comparison. Match a failing case number to the zero-based index in
+`requests`. Run the command with the same seed, precisions and case
+count to reproduce it.
+
+The Rust adapter returns exact fractions. The driver checks reference
+stability at p + 80 and p + 160 bits. The scaled error is the largest
+absolute difference between corresponding entries divided by the
+larger of one and the largest reference magnitude. For unordered complex
+spectra, it chooses the permutation with the smallest maximum difference.
+
+| Check | Reference | Maximum scaled error at p bits |
+| --- | --- | --- |
+| BDF2 and SDIRK2 | Analytic solution of y′ = 128(t² − y), y(0) = 0 at t = 1 | 2⁻¹⁵ for an absolute tolerance of 2⁻¹⁸ |
+| Dense ODE output | Crossing time √2 for y(t) = t² at level 2 | 2^(4−p) |
+| Trust-region minimization and constrained least squares | Quartic minimum at ∛2 and projection of (2, 3) onto the unit disk | 2^(10−p) |
+| Complex 3×3 matrix exponential, square root and logarithm | mpmath matrix functions | 2^(4−p) |
+| Hermitian and generalized eigenvalues | mpmath Hermitian eigensolver and ordinary eigenvalues of B⁻¹A | 2^(4−p) |
+| Sparse iterative refinement | Dense LU solution | 2^(4−p) |
+
+These thresholds apply to the selected test problems. See the
+[numerical guide](numerics.md#independent-accuracy-checks) for solver
+diagnostics and the [fuzzing guide](../fuzz/README.md) for complementary
+checks of exact identities, probability counts and matrix derivatives.

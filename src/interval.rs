@@ -20,6 +20,7 @@
 //! ```
 
 mod certified;
+mod elementary;
 
 use core::fmt;
 

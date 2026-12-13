@@ -1,0 +1,64 @@
+//! Certified ranges on intervals containing extrema, zeros or poles.
+#![cfg(feature = "interval")]
+use puremp::{Error, Float, Int, Interval, RoundingMode::*};
+
+fn f(x: f64) -> Float {
+    Float::from_f64(x, 80, Nearest)
+}
+fn iv(x: f64, y: f64) -> Interval {
+    Interval::new(f(x), f(y), 80)
+}
+
+#[test]
+fn arithmetic_respects_dependence() {
+    let x = iv(-3., 2.);
+    assert_eq!(x.square().lower(), &f(0.));
+    assert_eq!(x.square().upper(), &f(9.));
+    assert_eq!(x.abs().upper(), &f(3.));
+    assert_eq!(x.cosh().lower(), &f(1.));
+    assert_eq!(x.powi(3).lower(), &f(-27.));
+    assert_eq!(x.powi(4).lower(), &f(0.));
+    assert_eq!(iv(-4., -2.).powi(-2).lower(), &f(0.0625));
+    assert!(matches!(x.checked_powi(-3), Err(Error::DivisionByZero)));
+    let y = x.fma(&iv(-4., 5.), &iv(1., 2.));
+    assert_eq!((y.lower(), y.upper()), (&f(-14.), &f(14.)));
+    let a = Interval::new(f(1.125), f(1.125), 3);
+    let c = Interval::new(f(-1.25), f(-1.25), 3);
+    assert_eq!(a.fma(&a, &c).lower(), &f(1. / 64.));
+}
+
+#[test]
+fn monotone_and_decreasing_ranges() {
+    let x = iv(-0.5, 0.75);
+    assert_eq!(x.acospi().lower(), &f(0.75).acospi(80, TowardNegative));
+    assert_eq!(x.erfc().upper(), &f(-0.5).erfc(80, TowardPositive));
+    assert!(x.log1p().contains_zero());
+    assert!(x.cbrt().contains_zero());
+    assert!(x.asinh().contains_zero());
+    assert!(x.erfcx().contains(&f(1.)));
+    assert!(iv(-2., 1.).checked_log1p().is_err());
+    assert!(iv(-2., 1.).checked_asin().is_err());
+    assert!(iv(-2., 1.).checked_recip_sqrt().is_err());
+}
+
+#[test]
+fn half_turn_grid_including_wrapped_indices() {
+    for a in -18..=18 {
+        for b in a..=a + 18 {
+            let x = iv(a as f64 / 8., b as f64 / 8.);
+            let pole = (a..=b).any(|k: i32| k.rem_euclid(8) == 4);
+            assert_eq!(x.checked_tanpi().is_err(), pole, "{a} {b}");
+            let s = x.sinpi();
+            let c = x.cospi();
+            for k in a..=b {
+                let t = f(k as f64 / 8.);
+                assert!(s.contains(&t.sinpi(96, Nearest)));
+                assert!(c.contains(&t.cospi(96, Nearest)));
+            }
+        }
+    }
+    let big = Float::from_int_exp(&Int::ONE, i64::MAX, 1, Nearest);
+    let huge = Interval::point(big);
+    assert!(huge.sinpi().contains_zero());
+    assert_eq!(huge.cospi().lower(), &f(1.));
+}

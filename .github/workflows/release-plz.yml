@@ -80,8 +80,34 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
 
       - name: Run release-plz
+        id: release-pr
         uses: release-plz/action@v0.5
         with:
           command: release-pr
         env:
           GITHUB_TOKEN: ${{ secrets.RELEASE_PLZ_TOKEN }}
+
+      # Both subprojects depend on the local crate from separate workspaces.
+      # https://release-plz.dev/docs/github/output describes the PR object.
+      - name: Keep the standalone lockfiles in the release PR
+        if: steps.release-pr.outputs.prs_created == 'true'
+        env:
+          PR: ${{ steps.release-pr.outputs.pr }}
+        run: |
+          set -euo pipefail
+          branch=$(jq -er 'select(.base_branch == "master") | .head_branch' <<< "$PR")
+          [[ "$branch" =~ ^release-plz-[0-9TZ-]+$ ]]
+          git fetch --no-tags origin "refs/heads/$branch"
+          # Only process the version bump from this run. Leave concurrent
+          # branch updates and changes to the subprojects alone.
+          git diff --quiet "$GITHUB_SHA" FETCH_HEAD -- . ':!Cargo.toml' ':!CHANGELOG.md' || exit 0
+          git switch --detach FETCH_HEAD
+          for workspace in wasm tools/comparison; do
+            cargo update --manifest-path "$workspace/Cargo.toml" -p puremp
+          done
+          git add -- wasm/Cargo.lock tools/comparison/Cargo.lock
+          if ! git diff --cached --quiet; then
+            git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+              commit -m 'Update standalone lockfiles for the release'
+            git push origin "HEAD:refs/heads/$branch"
+          fi

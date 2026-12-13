@@ -45,10 +45,10 @@ and contention for shared caches can affect either timer. The summary
 flags a timing when the median absolute deviation exceeds 5% of the
 median for puremp or its direct native reference.
 
-The lockfile includes the version of the local puremp checkout. After a
-release changes that version, run `cargo update -p puremp` from
-`tools/comparison` before the locked commands. This refreshes the path
-dependency while keeping the comparison libraries pinned.
+The [release workflow](../.github/workflows/release-plz.yml) refreshes the
+local puremp version in the comparison and WebAssembly lockfiles on a
+version bump. To reproduce that step locally, run `cargo update -p puremp`
+in both `tools/comparison` and `wasm`. This keeps the other libraries pinned.
 
 The executable reports its architecture, operating system and native
 header versions on standard error. Record these with the revision, CPU,

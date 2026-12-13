@@ -252,7 +252,7 @@ spectra, it chooses the permutation with the smallest maximum difference.
 | BDF2 and SDIRK2 | Analytic solution of y′ = 128(t² − y), y(0) = 0 at t = 1 | 2⁻¹⁵ for an absolute tolerance of 2⁻¹⁸ |
 | Dense ODE output | Crossing time √2 for y(t) = t² at level 2 | 2^(4−p) |
 | Brent root and minimization | Root of cos(x) − x and minimizer √2 | 2^(10−p) |
-| Gauss–Kronrod and tanh–sinh | Polynomial integral 1/7 and beta integral B(½, ½) | 2^(10−p) |
+| Gauss–Kronrod and tanh–sinh | Integral of abs(x)¹³ over [−1, 1] and beta integral B(½, ½) | 2^(10−p) |
 | Automatic and central difference Jacobians | Analytic derivatives of exp(xy) and sin(x + y) | 2^(4−p) |
 | Lanczos | Three leading eigenvalues of a tridiagonal matrix from a cosine formula | 2^(4−p) |
 | Trust-region minimization and constrained least squares | Quartic minimum at ∛2 and projection of (2, 3) onto the unit disk | 2^(10−p) |

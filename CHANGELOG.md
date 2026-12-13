@@ -6,6 +6,45 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html) from `1.0.0`
 onward (pre-`1.0`, minor versions may contain breaking changes).
 
 ## [Unreleased]
+
+### Added
+
+- [Scoped parallel operations](docs/parallel.md) with caller-inclusive
+  thread budgets, ordered maps, fallible maps and disjoint mutable chunks.
+  The optional `parallel` feature now covers factorials, binomial coefficients,
+  Float reductions, dense and sparse matrix products and solves, transforms,
+  polynomial batches, derivatives, quadrature, sparse Lanczos iteration,
+  bootstrap intervals and goodness-of-fit simulations.
+- [Numerical solvers](docs/numerics.md) for Gauss–Kronrod and tanh–sinh
+  integration, Brent root finding and minimization, automatic and finite
+  difference Jacobians, generalized Schur decomposition, homogeneous
+  eigenpairs and sparse symmetric eigenproblems.
+- [Special functions](docs/special.md) for complex gamma, log gamma,
+  Riemann zeta and principal Lambert W, plus outward-rounded interval
+  functions including gamma across its positive minimum.
+- [Statistical models](docs/stats.md) for categorical, Dirichlet and
+  multivariate normal data, conjugate updates, multiple linear and logistic
+  regression, and one-sample Kolmogorov–Smirnov and Anderson–Darling tests.
+- [C](include/puremp.h), [Python](python/README.md) and
+  [WebAssembly](wasm/README.md) support for seeded sampling, streaming
+  moments, linear regression, bootstrap mean intervals and vector ODEs.
+  Native binaries and Python wheels support per-call thread limits.
+- [Worker scaling benchmarks](docs/benchmarks.md) and
+  [independent accuracy checks](docs/differential.md) for the new solvers.
+
+### Changed
+
+- Improved 1024-bit integer multiplication, aligned 4096-bit Float
+  addition and exact polynomial differentiation. C norm and log-sum-exp
+  calls now borrow the input values without cloning their significands.
+- Extended real Bessel argument ranges and high-order recurrence support.
+  Tiny Bessel and hypergeometric corrections can resolve directed rounding
+  even when the leading term is exactly representable.
+- Integer products, factorization and lattice sieving respect scoped
+  thread limits. Existing serial entry points remain available.
+- Release pull requests refresh the WebAssembly and comparison lockfiles
+  after a version bump.
+
 ## [0.3.9](https://github.com/KarpelesLab/puremp/compare/v0.3.8...v0.3.9) - 2026-12-13
 
 ### Added

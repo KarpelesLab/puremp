@@ -310,13 +310,20 @@ interpolant and exclude integration error. For stiff problems enable
 `linalg` and supply a Jacobian to `ode_sdirk2` or `ode_bdf2`. Use the
 corresponding `_system` methods for vector states.
 
+For integration with embedded error estimates or endpoint singularities,
+see [Gauss–Kronrod and tanh–sinh quadrature](docs/numerics.md#adaptive-quadrature-and-scalar-search).
+The same guide covers Brent searches, Jacobian construction, sparse
+Lanczos iteration and generalized Schur decomposition.
+
 The 13 continuous distributions offer `checked_pdf` and `checked_logpdf`.
 The five univariate count laws and `Multinomial` offer `checked_pmf` and
 `checked_logpmf`. All 18 univariate laws have `checked_cdf`, `checked_sf`,
 `checked_logcdf` and `checked_logsf`. Continuous laws round inverse tails
 with `checked_quantile` and `checked_isf`. Discrete `quantile` and `isf`
 return integer counts. The [statistics guide](docs/stats.md) covers
-rounding, fitting, hypothesis tests, linear regression and bootstrap intervals.
+rounding, fitting, hypothesis tests, regression and bootstrap intervals.
+It also covers categorical and Dirichlet models, Bayesian updates,
+multivariate normal data and simulated goodness-of-fit tests.
 
 Each model supports sampling. Pass a `SeedRng` for reproducible draws.
 The `stats` feature works with any `RandomSource`. Continuous models use

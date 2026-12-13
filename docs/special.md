@@ -89,3 +89,44 @@ These methods reject invalid inputs with `Error::Domain`. They can return
 not fit their budgets. In particular, all working precisions are bounded
 by 2²⁴ bits and input leading exponents by ±65,536. Exponents outside
 the representable range can give `Error::Overflow`.
+
+## Python and C bindings
+
+Python methods on `Float` use the Rust names without `checked_`. Pass the
+rounding mode explicitly when evaluating a forward gamma or beta tail to
+select the certified implementation. Here the upper tail is much smaller
+than one unit in the last place at one.
+
+```python
+from puremp import Float, RoundingMode
+
+shape = Float(2, 96)
+q = Float(2.0**-200, 96)
+x = shape.gamma_q_inv(q, precision=144)
+assert shape.gamma_q(x, precision=96, rounding=RoundingMode.NEAREST) == q
+```
+
+With the `ffi` feature, C callers pass the receiver as the first argument.
+The [header](../include/puremp.h) lists the rounding modes. Forward gamma
+and beta tails with a rounding argument have a `_rounded` suffix. Every
+successful call returns a new handle. A failed evaluation returns `NULL`.
+
+```c
+#include "puremp.h"
+
+int main(void) {
+    PurempFloat *a = puremp_float_from_double(2.0, 96);
+    PurempFloat *q = puremp_float_from_double(0x1p-200, 96);
+    PurempFloat *x = puremp_float_gamma_q_inv(a, q, 144, 0);
+    PurempFloat *tail = puremp_float_gamma_q_rounded(a, x, 96, 0);
+    int ok = tail && puremp_float_cmp(tail, q) == 0;
+    puremp_float_free(tail);
+    puremp_float_free(x);
+    puremp_float_free(q);
+    puremp_float_free(a);
+    return ok ? 0 : 1;
+}
+```
+
+See [the accuracy checks](differential.md#special-functions-and-distributions-with-mpmath)
+to compare the bindings with independent reference values.

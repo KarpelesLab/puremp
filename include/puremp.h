@@ -116,10 +116,11 @@ char *puremp_rat_to_string(const PurempRat *r);
 typedef struct PurempFloat PurempFloat;
 
 /*
- * The ABI accepts precision up to UINT32_MAX bits. Larger requests return NULL.
+ * The ABI caps precision at UINT32_MAX bits. Checked functions can impose
+ * tighter working limits and return NULL for an invalid rounding code.
  * Rounding modes for the float operations:
  *   0 = to nearest (ties to even), 1 = toward zero, 2 = toward +inf,
- *   3 = toward -inf, 4 = away from zero. Other values are treated as nearest.
+ *   3 = toward -inf, 4 = away from zero. Use only these five codes.
  */
 
 /* Construct from a C double / from an integer handle (rounded to `precision`). */

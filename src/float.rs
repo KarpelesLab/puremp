@@ -52,6 +52,8 @@ mod certified;
 mod expression;
 mod more;
 mod reduce;
+mod scratch;
+pub use scratch::FloatScratch;
 
 use core::cmp::Ordering;
 use core::fmt;
@@ -293,7 +295,7 @@ impl Float {
         let (mut hi, ternary) = round_shift(neg, mant, drop, mode);
         let mut new_exp = exp + i128::from(drop);
         if hi.bit_len() > precision {
-            hi = hi.shr(1);
+            hi.shr_assign_bits(1);
             new_exp += 1;
         }
         let repr = Repr::Normal {

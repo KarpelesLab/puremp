@@ -205,7 +205,7 @@ impl Float {
             .map(|v| v.0)
     }
 
-    fn try_fma(&self, b: &Float, c: &Float, p: u64, mode: RoundingMode) -> Rounded {
+    pub(super) fn try_fma(&self, b: &Float, c: &Float, p: u64, mode: RoundingMode) -> Rounded {
         let (
             Repr::Normal {
                 neg: na,

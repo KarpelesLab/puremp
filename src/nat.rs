@@ -4535,6 +4535,49 @@ impl Nat {
         n
     }
 
+    /// Equal-width nonzero inputs. Return the lost low bit of the
+    /// average, injecting the carry directly into the top word.
+    #[cfg(feature = "float")]
+    pub(crate) fn average_assign(&mut self, b: &Self) -> bool {
+        debug_assert_eq!(self.bit_len(), b.bit_len());
+        let carry = add_n(&mut self.limbs, &b.limbs);
+        let odd = self.limbs[0] & 1 != 0;
+        shr_limbs_in_place(&mut self.limbs, 1);
+        if carry {
+            *self.limbs.last_mut().unwrap() |= 1 << 63;
+        }
+        odd
+    }
+
+    /// Reuse an output vector when aligning a significand. Return whether
+    /// shifting right discarded any nonzero bits.
+    #[cfg(feature = "float")]
+    pub(crate) fn assign_shifted(&mut self, x: &Self, shift: i128) -> Result<bool> {
+        let bits = u64::try_from(shift.unsigned_abs()).map_err(|_| Error::Overflow)?;
+        let words = usize::try_from(bits / 64).map_err(|_| Error::ResourceLimit)?;
+        let offset = (bits % 64) as u32;
+        if shift < 0 {
+            self.limbs.clear();
+            if words < x.limbs.len() {
+                self.limbs.extend_from_slice(&x.limbs[words..]);
+                shr_limbs_in_place(&mut self.limbs, offset);
+                self.normalize();
+            }
+            return Ok(x.trailing_zeros() < bits);
+        }
+        let size = words
+            .checked_add(x.limbs.len() + usize::from(offset != 0))
+            .ok_or(Error::ResourceLimit)?;
+        self.limbs
+            .try_reserve(size.saturating_sub(self.limbs.len()))
+            .map_err(|_| Error::ResourceLimit)?;
+        self.limbs.resize(size, 0);
+        self.limbs[..words].fill(0);
+        shl_limbs_into(&x.limbs, offset, &mut self.limbs[words..]);
+        self.normalize();
+        Ok(false)
+    }
+
     /// Shift down in place, retaining the allocation for subsequent work.
     pub(crate) fn shr_assign_bits(&mut self, bits: u64) {
         let words = bits / u64::from(LIMB_BITS);

@@ -1,0 +1,354 @@
+//! Reusable arithmetic on finite floating-point values.
+use super::{Float, Repr, RoundingMode};
+use crate::{ArithmeticScratch, Error, Nat, Result};
+use alloc::borrow::Cow;
+use core::{cmp::Ordering, mem};
+
+/// Reusable storage for finite floating-point arithmetic. The output's
+/// precision determines the rounding precision. Successful operations
+/// return the ordering of the rounded result relative to the exact answer.
+/// Errors leave the output unchanged.
+///
+/// Keep both the workspace and destination across calls to reuse their
+/// buffers. Similar-sized operations usually stop allocating after warm-up.
+/// Large transforms, widely differing precisions, zero and distant operands
+/// can take paths that allocate additional storage.
+///
+/// ```
+/// use puremp::{Float, FloatScratch, RoundingMode::Nearest};
+/// let x = Float::from_f64(3., 256, Nearest);
+/// let mut scratch = FloatScratch::new();
+/// let mut out = Float::zero(128);
+/// scratch.mul_into(&mut out, &x, &x, Nearest)?;
+/// assert_eq!(out.to_f64(), 9.);
+/// # Ok::<(), puremp::Error>(())
+/// ```
+#[derive(Default)]
+pub struct FloatScratch {
+    arithmetic: ArithmeticScratch,
+    value: Nat,
+    aligned: Nat,
+    remainder: Nat,
+}
+
+impl FloatScratch {
+    /// Starts with no reserved storage.
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// Drops the workspace's retained memory.
+    pub fn release(&mut self) {
+        *self = Self::new();
+    }
+
+    fn finish(
+        &mut self,
+        out: &mut Float,
+        negative: bool,
+        exp: i128,
+        mode: RoundingMode,
+    ) -> Result<Ordering> {
+        let p = out.precision;
+        let (value, flag) = Float::round_sig(
+            negative,
+            Cow::Owned(mem::take(&mut self.value)),
+            exp,
+            p,
+            mode,
+        )?;
+        if let Repr::Normal { sig, .. } = mem::replace(out, value).repr {
+            self.value = sig;
+        }
+        Ok(flag)
+    }
+
+    /// Writes a + b, with the errors of [`Float::checked_add`].
+    pub fn add_into(
+        &mut self,
+        out: &mut Float,
+        a: &Float,
+        b: &Float,
+        mode: RoundingMode,
+    ) -> Result<Ordering> {
+        self.sum(out, a, b, false, mode)
+    }
+    /// Writes a − b, with the errors of [`Float::checked_sub`].
+    pub fn sub_into(
+        &mut self,
+        out: &mut Float,
+        a: &Float,
+        b: &Float,
+        mode: RoundingMode,
+    ) -> Result<Ordering> {
+        self.sum(out, a, b, true, mode)
+    }
+    fn sum(
+        &mut self,
+        out: &mut Float,
+        a: &Float,
+        b: &Float,
+        sub: bool,
+        mode: RoundingMode,
+    ) -> Result<Ordering> {
+        if !a.is_finite() || !b.is_finite() {
+            return Err(Error::Domain);
+        }
+        let p = out.precision;
+        if let (
+            Repr::Normal {
+                neg: na,
+                sig: sa,
+                exp: ea,
+            },
+            Repr::Normal {
+                neg: nb,
+                sig: sb,
+                exp: eb,
+            },
+        ) = (&a.repr, &b.repr)
+        {
+            let (sa, na, ea, sb, nb, eb) = if ea >= eb {
+                (sa, *na, *ea, sb, *nb ^ sub, *eb)
+            } else {
+                (sb, *nb ^ sub, *eb, sa, *na, *ea)
+            };
+            let gap = ea.abs_diff(eb);
+            if gap <= p.max(sb.bit_len()).saturating_add(2) {
+                self.value.assign_shifted(sa, i128::from(gap))?;
+                let mut neg = na;
+                if na == nb {
+                    self.value.add_assign_limbs(sb.as_limbs());
+                } else if &self.value < sb {
+                    self.value.rsub_assign_limbs(sb.as_limbs());
+                    neg = nb;
+                } else {
+                    self.value.sub_assign_limbs(sb.as_limbs());
+                    if self.value.is_zero() {
+                        neg = mode == RoundingMode::TowardNegative;
+                    }
+                }
+                return self.finish(out, neg, i128::from(eb), mode);
+            }
+        }
+        let (answer, flag) = if sub {
+            a.try_add_ternary(&b.neg(), p, mode)?
+        } else {
+            a.try_add_ternary(b, p, mode)?
+        };
+        *out = answer;
+        Ok(flag)
+    }
+
+    /// Writes a × b, with the errors of [`Float::checked_mul`].
+    pub fn mul_into(
+        &mut self,
+        out: &mut Float,
+        a: &Float,
+        b: &Float,
+        mode: RoundingMode,
+    ) -> Result<Ordering> {
+        if !a.is_finite() || !b.is_finite() {
+            return Err(Error::Domain);
+        }
+        if let (
+            Repr::Normal {
+                neg: na,
+                sig: sa,
+                exp: ea,
+            },
+            Repr::Normal {
+                neg: nb,
+                sig: sb,
+                exp: eb,
+            },
+        ) = (&a.repr, &b.repr)
+        {
+            self.arithmetic.mul_into(&mut self.value, sa, sb);
+            self.finish(out, na ^ nb, i128::from(*ea) + i128::from(*eb), mode)
+        } else {
+            *out = a.mul(b, out.precision, mode);
+            Ok(Ordering::Equal)
+        }
+    }
+
+    /// Writes a / b, with the errors of [`Float::checked_div`].
+    pub fn div_into(
+        &mut self,
+        out: &mut Float,
+        a: &Float,
+        b: &Float,
+        mode: RoundingMode,
+    ) -> Result<Ordering> {
+        if !a.is_finite() || !b.is_finite() {
+            return Err(Error::Domain);
+        }
+        if b.is_zero() {
+            return Err(Error::DivisionByZero);
+        }
+        if let (
+            Repr::Normal {
+                neg: na,
+                sig: sa,
+                exp: ea,
+            },
+            Repr::Normal {
+                neg: nb,
+                sig: sb,
+                exp: eb,
+            },
+        ) = (&a.repr, &b.repr)
+        {
+            let shift =
+                i128::from(out.precision) + 2 + i128::from(b.precision) - i128::from(a.precision);
+            let lost = self.aligned.assign_shifted(sa, shift)?;
+            self.arithmetic.div_rem_into(
+                &mut self.value,
+                &mut self.remainder,
+                &self.aligned,
+                sb,
+            )?;
+            if (lost || !self.remainder.is_zero()) && self.value.is_even() {
+                self.value.add_assign_u64(1);
+            }
+            self.finish(
+                out,
+                na ^ nb,
+                i128::from(*ea) - i128::from(*eb) - shift,
+                mode,
+            )
+        } else {
+            *out = a.div(b, out.precision, mode);
+            Ok(Ordering::Equal)
+        }
+    }
+
+    /// Writes √a, with the errors of [`Float::checked_sqrt`].
+    pub fn sqrt_into(
+        &mut self,
+        out: &mut Float,
+        a: &Float,
+        mode: RoundingMode,
+    ) -> Result<Ordering> {
+        if a.is_zero() {
+            *out = a.round(out.precision, mode);
+            return Ok(Ordering::Equal);
+        }
+        let Repr::Normal {
+            neg: false,
+            sig,
+            exp,
+        } = &a.repr
+        else {
+            return Err(Error::Domain);
+        };
+        let exp = i128::from(*exp);
+        let shift = 2 * (i128::from(out.precision) + 2) - i128::from(a.precision);
+        let shift = shift + ((exp - shift) & 1);
+        let lost = self.aligned.assign_shifted(sig, shift)?;
+        self.arithmetic.isqrt_into(&mut self.value, &self.aligned);
+        if self.value.is_even() {
+            self.arithmetic
+                .square_into(&mut self.remainder, &self.value);
+            if lost || self.remainder != self.aligned {
+                self.value.add_assign_u64(1);
+            }
+        }
+        self.finish(out, false, (exp - shift) / 2, mode)
+    }
+}
+
+impl Float {
+    /// Add into this float, keeping its precision. Returns the direction
+    /// of rounding and leaves the receiver unchanged on error.
+    pub fn add_assign_round(&mut self, rhs: &Self, mode: RoundingMode) -> Result<Ordering> {
+        self.assign_sum(rhs, false, mode)
+    }
+
+    /// As [`Self::add_assign_round`] for subtraction.
+    pub fn sub_assign_round(&mut self, rhs: &Self, mode: RoundingMode) -> Result<Ordering> {
+        self.assign_sum(rhs, true, mode)
+    }
+
+    fn assign_sum(&mut self, rhs: &Self, sub: bool, mode: RoundingMode) -> Result<Ordering> {
+        if !self.is_finite() || !rhs.is_finite() {
+            return Err(Error::Domain);
+        }
+        // Two aligned p-bit magnitudes have a (p+1)-bit sum. Shift by
+        // one without growing the vector. Rounding cannot overflow since
+        // even the largest possible average is at most 2^p - 1.
+        if self.precision == rhs.precision
+            && let (
+                Repr::Normal { neg, sig, exp },
+                Repr::Normal {
+                    neg: b,
+                    sig: s,
+                    exp: e,
+                },
+            ) = (&mut self.repr, &rhs.repr)
+            && *exp == *e
+            && *neg == (*b ^ sub)
+        {
+            *exp = exp.checked_add(1).ok_or(Error::Overflow)?;
+            if !sig.average_assign(s) {
+                return Ok(Ordering::Equal);
+            }
+            let up = crate::binary::increment(mode, *neg, !sig.is_even(), true, false);
+            if up {
+                sig.add_assign_u64(1);
+            }
+            return Ok(if up != *neg {
+                Ordering::Greater
+            } else {
+                Ordering::Less
+            });
+        }
+        let (value, flag) = if sub {
+            self.try_add_ternary(&rhs.neg(), self.precision, mode)?
+        } else {
+            self.try_add_ternary(rhs, self.precision, mode)?
+        };
+        *self = value;
+        Ok(flag)
+    }
+    /// As [`Self::add_assign_round`] for multiplication.
+    pub fn mul_assign_round(&mut self, rhs: &Self, mode: RoundingMode) -> Result<Ordering> {
+        if !self.is_finite() || !rhs.is_finite() {
+            return Err(Error::Domain);
+        }
+        let (value, flag) = self.try_mul_ternary(rhs, self.precision, mode)?;
+        *self = value;
+        Ok(flag)
+    }
+    /// As [`Self::add_assign_round`] for division by a finite nonzero value.
+    pub fn div_assign_round(&mut self, rhs: &Self, mode: RoundingMode) -> Result<Ordering> {
+        if !self.is_finite() || !rhs.is_finite() {
+            return Err(Error::Domain);
+        }
+        if rhs.is_zero() {
+            return Err(Error::DivisionByZero);
+        }
+        let (value, flag) = self.try_div_ternary(rhs, self.precision, mode)?;
+        *self = value;
+        Ok(flag)
+    }
+    /// Square root in place, rounded to the receiver's precision.
+    /// Leaves the receiver unchanged on error.
+    pub fn sqrt_assign_round(&mut self, mode: RoundingMode) -> Result<Ordering> {
+        if !self.is_finite() || (self.is_sign_negative() && !self.is_zero()) {
+            return Err(Error::Domain);
+        }
+        let (answer, flag) = self.try_sqrt_ternary(self.precision, mode)?;
+        *self = answer;
+        Ok(flag)
+    }
+    /// Fused multiply-add in place with one rounding at the receiver's
+    /// precision. Leaves the receiver unchanged on error.
+    pub fn fma_assign_round(&mut self, b: &Self, c: &Self, mode: RoundingMode) -> Result<Ordering> {
+        if !self.is_finite() || !b.is_finite() || !c.is_finite() {
+            return Err(Error::Domain);
+        }
+        let (value, flag) = self.try_fma(b, c, self.precision, mode)?;
+        *self = value;
+        Ok(flag)
+    }
+}

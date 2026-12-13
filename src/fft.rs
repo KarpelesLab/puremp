@@ -136,7 +136,27 @@ fn radix_two<const PAR: bool>(data: &mut [C], roots: &[C]) {
             crate::parallel::for_each_chunk_mut(data, block, |_, part| {
                 stages(part, roots, n, 1, levels - shared);
             });
-            stages(data, roots, n, levels - shared + 1, levels);
+            // The last stage has just one transform, but every pair of
+            // inputs within that transform is independent. Borrow disjoint
+            // pairs of strips and join between levels to preserve order.
+            if n >= 1024 {
+                let size = block / 2;
+                let pieces = n / block;
+                for level in levels - shared + 1..=levels {
+                    let width = 1usize << level;
+                    let mut strips = Vec::with_capacity(pieces);
+                    for chunk in data.chunks_exact_mut(width) {
+                        let (l, r) = chunk.split_at_mut(width / 2);
+                        strips.extend(l.chunks_mut(size).zip(r.chunks_mut(size)).enumerate());
+                    }
+                    crate::parallel::for_each_chunk_mut(&mut strips, 1, |_, task| {
+                        let (i, (l, r)) = &mut task[0];
+                        butterflies(l, r, roots, n / width, *i * size);
+                    });
+                }
+            } else {
+                stages(data, roots, n, levels - shared + 1, levels);
+            }
             return;
         }
     }
@@ -149,15 +169,19 @@ fn stages(data: &mut [C], roots: &[C], n: usize, first: u32, last: u32) {
         let stride = n / width;
         for chunk in data.chunks_exact_mut(width) {
             let (left, right) = chunk.split_at_mut(width / 2);
-            for (k, (a, b)) in left.iter_mut().zip(right).enumerate() {
-                if k != 0 {
-                    *b = b.mul(&roots[k * stride]);
-                }
-                let difference = a.sub(b);
-                *a = a.add(b);
-                *b = difference;
-            }
+            butterflies(left, right, roots, stride, 0);
         }
+    }
+}
+
+fn butterflies(left: &mut [C], right: &mut [C], roots: &[C], stride: usize, start: usize) {
+    for (k, (a, b)) in (start..).zip(left.iter_mut().zip(right)) {
+        if k != 0 {
+            *b = b.mul(&roots[k * stride]);
+        }
+        let difference = a.sub(b);
+        *a = a.add(b);
+        *b = difference;
     }
 }
 

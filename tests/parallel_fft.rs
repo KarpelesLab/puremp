@@ -12,13 +12,13 @@ fn samples(n: usize) -> Vec<Complex<Float>> {
 
 #[test]
 fn forward_inverse_and_workspace() {
-    for n in [0, 1, 129, 256, 1024] {
+    for n in [0, 1, 129, 256, 385, 1024] {
         let x = samples(n);
         let p = FftPlan::new(n, 84).unwrap();
         let mut work = p.workspace();
         let expected = fft(&x, 84).unwrap();
         let back = ifft(&expected, 84).unwrap();
-        with_threads(3, || {
+        with_threads(if n == 1024 { 8 } else { 3 }, || {
             assert_eq!(fft_parallel(&x, 84).unwrap(), expected);
             assert_eq!(ifft_parallel(&expected, 84).unwrap(), back);
             assert_eq!(p.fft_parallel(&x).unwrap(), expected);

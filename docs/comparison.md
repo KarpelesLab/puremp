@@ -68,9 +68,15 @@ C libraries use their own build configuration.
   exponent 65537 and an odd modulus.
 - Floating-point inputs are exact dyadics in [1, 2) at 53, 256, 1024 and
   4096 bits. Addition, multiplication, division, square root, natural
-  logarithm, exponential, sine and cosine round to nearest with ties to even. The reference comparison
-  uses the complete MPFR significand and binary exponent.
-- Operands are built once. Each iteration creates, consumes and drops one
+  logarithm, exponential, sine and cosine round to nearest with ties to even.
+  Each reference comparison uses the complete MPFR significand and binary
+  exponent.
+- `float.sin_cos` measures a single paired call alongside the separate
+  `float.sin` and `float.cos` rows. Each backend produces both outputs at the
+  listed precision. Times and heap counts cover the pair. The harness checks
+  each component against `mpfr_sin_cos` before timing, and the test suite
+  also exercises inputs in all four quadrants.
+- Operands are built once. Each iteration creates, consumes and drops the
   result. Direct GMP and MPFR calls use fresh Rug-owned destinations.
   Text conversions and correctness checks occur outside the timed region.
   `nat.mul_reused` retains a puremp scratch buffer and result between

@@ -7,7 +7,7 @@ use num_integer::Integer as _;
 use puremp::{
     Float, FloatScratch, Int, Nat, RoundingMode::Nearest, Sign, performance::ArithmeticScratch,
 };
-use rug::{Float as RFloat, Integer, integer::Order};
+use rug::{Assign, Float as RFloat, Integer, integer::Order};
 use std::hint::black_box;
 
 #[cfg(feature = "allocations")]
@@ -237,6 +237,47 @@ fn integers(run: Run, bits: u32) {
     });
 }
 
+// Transfer the full MPFR significand and exponent outside the timed region.
+fn exact(reference: &RFloat) -> Float {
+    let (sig, exponent) = reference.to_integer_exp().unwrap();
+    let sig: Int = sig.to_string().parse().unwrap();
+    Float::from_int_exp(&sig, i64::from(exponent), reference.prec().into(), Nearest)
+}
+
+fn sin_cos(run: Run, bits: u32, a: &Float, x: &RFloat) {
+    let pure = || black_box(a).sin_cos(bits.into(), Nearest);
+    let rug = || {
+        let mut out = (RFloat::new(bits), RFloat::new(bits));
+        out.assign(black_box(x).sin_cos_ref());
+        out
+    };
+    let native = || {
+        let mut sin = RFloat::new(bits);
+        let mut cos = RFloat::new(bits);
+        // SAFETY: both initialized destinations are distinct and disjoint
+        // from the shared input. All three values live through the call.
+        unsafe {
+            mpfr::sin_cos(
+                sin.as_raw_mut(),
+                cos.as_raw_mut(),
+                black_box(x).as_raw(),
+                mpfr::rnd_t::RNDN,
+            );
+        }
+        (sin, cos)
+    };
+    let reference = native();
+    assert_eq!(rug(), reference, "float.sin_cos Rug {bits}");
+    let (sin, cos) = pure();
+    assert_eq!(sin.precision(), u64::from(bits));
+    assert_eq!(cos.precision(), u64::from(bits));
+    assert_eq!(sin, exact(&reference.0), "float.sin_cos sine {bits}");
+    assert_eq!(cos, exact(&reference.1), "float.sin_cos cosine {bits}");
+    run.measure("float.sin_cos", bits, "puremp", pure);
+    run.measure("float.sin_cos", bits, "Rug", rug);
+    run.measure("float.sin_cos", bits, "MPFR", native);
+}
+
 fn floats(run: Run, bits: u32) {
     let prec = u64::from(bits);
     let make = |seed| {
@@ -260,12 +301,7 @@ fn floats(run: Run, bits: u32) {
             };
             let reference = native();
             assert_eq!(rug(), reference, "{} Rug {bits}", $label);
-            // Compare the full rounded significand and exponent, even when
-            // the precision is far beyond that of a hardware float.
-            let (sig, exponent) = reference.to_integer_exp().unwrap();
-            let sig: Int = sig.to_string().parse().unwrap();
-            let exact = Float::from_int_exp(&sig, i64::from(exponent), prec, Nearest);
-            assert_eq!(pure(), exact, "{} puremp {bits}", $label);
+            assert_eq!(pure(), exact(&reference), "{} puremp {bits}", $label);
             run.measure($label, bits, "puremp", pure);
             run.measure($label, bits, "Rug", rug);
             run.measure($label, bits, "MPFR", native);
@@ -330,6 +366,7 @@ fn floats(run: Run, bits: u32) {
         cos,
         x
     );
+    sin_cos(run, bits, &a, &x);
     macro_rules! reused {
         ($name:literal,$method:ident,$expected:expr,$($value:ident),+) => {{
             let mut ws=FloatScratch::new();
@@ -406,5 +443,17 @@ fn compare_partial_limbs() {
     for bits in [17, 63, 65, 127, 193, 521] {
         integers(run, bits);
         floats(run, bits);
+    }
+}
+
+#[test]
+fn compare_sin_cos_across_quadrants() {
+    let run = Run { check_only: true };
+    for bits in [53, 129, 1024] {
+        for n in [-11, -5, 5, 11] {
+            let a = Float::from_int_exp(&Int::from(n), -2, bits.into(), Nearest);
+            let x = RFloat::with_val(bits, n) >> 2;
+            sin_cos(run, bits, &a, &x);
+        }
     }
 }

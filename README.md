@@ -110,6 +110,32 @@ Bounds apply only to calls made through the limits object. Temporary buffers
 still require memory. The `checked_*` methods handle arithmetic errors such
 as a zero denominator, an invalid root or an unrepresentable exponent.
 
+## Elementary functions and interval bounds
+
+For finite inputs, `Float::checked_exp`, `checked_ln`, `checked_sin`,
+`checked_cos` and `checked_tan` return a result only when the lower and
+upper bounds round to the same value in the requested mode. Angles are
+in radians. An interval can contain a maximum or a pole even when both
+endpoints give ordinary finite values.
+
+```rust
+use puremp::{Error, Float, Interval, RoundingMode::Nearest};
+
+let one = Float::from_f64(1.0, 128, Nearest);
+let two = Float::from_f64(2.0, 128, Nearest);
+let range = Interval::new(one.clone(), two, 128);
+assert_eq!(range.checked_sin().unwrap().upper(), &one);
+assert!(matches!(range.checked_tan(), Err(Error::Domain))); // π/2 lies inside
+```
+
+The checked methods allow 4096 extra bits for argument reduction and
+rounding. Use a method such as `checked_sin_with_limit` to set an absolute
+working precision. A large angle or an input very close to a rounding
+boundary can require more bits. A failed proof returns `Error::ResourceLimit`.
+The precision limit does not cap total memory. The ordinary scalar methods
+allow 65536 extra bits and can panic on exhaustion or exponent overflow.
+Other special functions use adaptive precision and have weaker guarantees.
+
 ## Algebra, derivatives and numerical solvers
 
 ```rust
@@ -127,6 +153,11 @@ derivatives. With `Dual<Float>`, elementary functions include `ln`, `exp`,
 
 | Task | API | Considerations |
 |---|---|---|
+| Compute several derivatives at once | `Taylor::variable`, `derivatives` | The coefficient of order `k` is the derivative divided by `k!`. Use equal orders for arithmetic. |
+| Simplify or differentiate a polynomial | `Expr`, `derivative`, `substitute` | Products expand into named monomials with exact rational coefficients. |
+| Convert physical quantities | `Unit`, `Quantity`, `Dimension` | Scales are rational and multiplicative. Offset units require a separate conversion. |
+| Transform samples or convolve signals | `fft`, `ifft`, `convolve`, `convolve_real` | Arbitrary input lengths are supported. The inverse divides by the length. |
+| Decompose a real matrix | `qr`, `svd`, `symmetric_eigen` | QR and SVD return thin factors. Jacobi methods take a sweep limit and can return `Error::NoConvergence`. |
 | Store mostly zero data | `SparseMatrix<T>`, `SparsePoly<T>` | Repeated entries are summed and zeros are discarded. |
 | Eliminate variables | `MultiPoly<T>`, `groebner_basis` | Choose `Lex`, `GrLex` or `GrevLex` and an exact coefficient field. |
 | Optimize with rational constraints | `LinearProgram` or `simplex` | Variables are nonnegative. `LpResult` distinguishes an optimum, infeasibility and an unbounded ray. |
@@ -183,13 +214,13 @@ int main(void) {
 
 ## Quick start (Python)
 
-Build the shared library from this checkout and point the [Python bindings](python/README.md)
-at it. On Linux with Cargo's default target directory, run
+The [Python bindings](python/README.md) use Python 3.10 or later.
+[Platform wheels](https://github.com/KarpelesLab/puremp/actions/workflows/wheels.yml)
+include the shared library. From a checkout with Cargo installed, build and
+install a wheel in your current Python environment with
 
 ```sh
-cargo rustc --lib --release --no-default-features --features ffi --crate-type cdylib
-export PUREMP_LIBRARY="$PWD/target/release/libpuremp.so"
-export PYTHONPATH="$PWD/python"
+python3 -m pip install ./python
 ```
 
 ```python
@@ -199,6 +230,13 @@ assert str(Decimal("12451").div_quantized(10000, -2)) == "1.25"
 third = Float(Rational(1, 3), precision=160)
 assert third.to_string(8) == "0.33333333"
 ```
+
+## Saving values
+
+Enable `serde` together with the features for the types you need. Exact
+encodings preserve binary precision, decimal scale, sparse coordinates
+and Taylor order. See the [encoding table](docs/serialization.md) for
+component order, validation and examples.
 
 ## Feature flags
 
@@ -218,6 +256,11 @@ assert third.to_string(8) == "0.33333333"
 | `multivariate` | ✔ | Sparse multivariate polynomials and Gröbner bases (implies `sparse`) |
 | `simplex` | ✔ | Two-phase simplex over the rationals |
 | `numerics` | ✔ | Quadrature and initial-value ODE solvers (implies `float`) |
+| `fft` | ✔ | Arbitrary-precision Fourier transforms and convolution (implies `complex` and `float`) |
+| `linalg` | ✔ | Floating-point QR, SVD and symmetric eigendecomposition (implies `matrix` and `float`) |
+| `series` | ✔ | Truncated Taylor series (implies `rational`) |
+| `symbolic` | ✔ | Exact polynomial expressions (implies `multivariate`) |
+| `units` | ✔ | SI dimensions and exact quantities (implies `rational`) |
 | `lattice` | ✔ | `lll_reduce` — exact LLL lattice basis reduction; `lll_reduce_fp` — floating-point L² LLL with a certified result (4–30× faster on large knapsacks, up to ~900× on random bases with big entries; also reduces linearly dependent generating sets, and `lll_reduce_fp_transform` returns the unimodular change of basis); `bkz_reduce` (Schnorr–Euchner BKZ, running the certified floating-point LLL on row sub-ranges inside its tours); exact SVP/CVP by enumeration (`shortest_vector`, `closest_vector`); lattice sieving (`sieve_shortest_vector`, `certified_shortest_vector`, `sieve_bkz`) — a G6K-style sieve kernel with progressive sieving, BGJ1 bucketing, dimensions for free, pump-and-jump tours and optional `std`-gated threading (`SieveParams::with_threads`) (implies `rational`) |
 | `interval` | ✔ | `Interval` — outward-rounded interval arithmetic (implies `float`) |
 | `ball` | ✔ | `Ball` — midpoint–radius (mid-rad) rigorous arithmetic, Arb-style (implies `interval`) |
@@ -252,7 +295,9 @@ The exact-algebra layers stack on top of these:
   information per lifted p-adic digit — **power sums** of the modular factors'
   roots, or **CLDs**, coefficients of the logarithmic derivative `f·g'/g`
   bounded from both ends of `f` — provably factor-free lattice directions are
-  pruned after each round, and the Hensel lift rises only on demand. So highly
+  pruned after each round. Reconstruction raises the Hensel precision by
+  candidate degree, verifies factors by exact division and recovers the
+  largest factor from the quotient. Highly
   split inputs like `x¹²⁰ − 1` (39 modular factors) stay polynomial-time
   instead of falling back to trial recombination, and products with large
   random coefficients, where power sums would relift far past the Mignotte
@@ -328,21 +373,22 @@ core operations and the derived types.
 ## Repeated arithmetic and performance checks
 
 Reuse an `ArithmeticScratch` and its output values for repeated natural
-number products, squares and divisions. For a fixed modulus, `ModContext`
-reuses the reduction data for `reduce`, `mul` and `pow`. Treat these
-operations as variable time.
+number products, squares, divisions, GCDs and integer square roots. For a
+fixed modulus, `ModContext` reuses reduction data for `reduce`, `mul` and
+`pow`. Treat these operations as variable time.
 
 With the optional `parallel` feature, call `mul_parallel` and
 `factorize_parallel` explicitly. Small products still use the serial path.
-Run `cargo run --release --example tune --features parallel` to compare
-algorithms on the deployment CPU. `Thresholds::DEFAULT` uses measured
-x86-64 crossovers and portable values elsewhere. Custom profiles apply
+The [calibration guide](docs/calibration.md) shows how to measure
+algorithm crossovers on the deployment CPU. `Thresholds::DEFAULT` uses measured
+x86-64 and ARM64 crossovers and portable values elsewhere. Custom profiles apply
 only to calls made through the profile.
 
 The [benchmark workflow](docs/benchmarks.md) compares two revisions on one
 runner and saves per-operation timings. The [differential test suite](docs/differential.md)
-compares results with independent Python integer, fraction and decimal
-calculations. Both can be run locally.
+compares results with independent Python and MPFR calculations. The
+[fuzz targets](fuzz/README.md) exercise arithmetic and conversion invariants.
+All three checks can run locally.
 
 ## Roadmap
 
@@ -358,11 +404,6 @@ available drafts) is the umbrella reference for much of this list.
   which caps its winning range; a higher-precision Babai over more primes would
   widen it. Johansson, arXiv:2207.02501.
 
-- **Stage the Hensel lift by factor degree** — the lift goes to the global
-  Mignotte bound `2^{n+1}‖f‖₁`, which now dominates the large factorizations
-  (127 ms of `x²⁴⁰ − 1`'s 334 ms), while the lattice phase and per-group
-  reconstruction need only the per-factor-degree bound — ~70 bits rather than
-  245 there. The trial-recombination fallback needs the same staging.
 - **BKZ without exact Gram–Schmidt re-derivation** — the inner LLL now runs in
   certified floating point on row sub-ranges, but `bkz_reduce` still re-derives
   the exact integral Gram–Schmidt data (`d_i`, `λ_{i,j}`) of every row a call

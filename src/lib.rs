@@ -37,6 +37,15 @@
 //! - [`LinearProgram`] solves linear programs over the rationals (`simplex`).
 //! - [`integrate`] and [`solve_ivp`] use arbitrary-precision [`Float`] values
 //!   and report empirical error estimates (`numerics`).
+//! - [`Taylor`] computes truncated series and higher derivatives (`series`).
+//! - [`Expr`] simplifies, evaluates and differentiates exact polynomials
+//!   in named variables (`symbolic`).
+//! - [`Quantity`] and [`Unit`] support conversions and check SI dimensions
+//!   (`units`).
+//! - [`fft()`], [`ifft`] and [`convolve`] operate on arbitrary-length
+//!   sequences of complex floating-point values (`fft`).
+//! - [`qr`], [`svd`] and [`symmetric_eigen`] decompose real matrices
+//!   at a requested binary precision (`linalg`).
 //!
 //! The generic [`Poly`]/[`Matrix`] containers work over any [`Ring`], an
 //! abstraction whose zero/one are taken relative to a sample element so that

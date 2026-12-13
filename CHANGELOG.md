@@ -9,6 +9,19 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
 
 ### Added
 
+- Added correctly rounded `Float` methods for exp, ln, sin, cos and tan,
+  checked precision budgets and outward-rounded interval versions.
+- Added arbitrary-length FFTs, convolution, thin QR and SVD, symmetric
+  eigendecomposition and higher derivatives through Taylor series.
+- Added named polynomial expressions, symbolic derivatives, exact unit
+  conversions and dimensional checks.
+- Added Serde support for balls, p-adic values, sparse types, arithmetic
+  settings, expressions, quantities, series, linear programs and results.
+- Exposed tangent to C and Python and returned errors on certification
+  failures at the language boundary.
+- Bundled the shared library in Python wheels for Linux, macOS and Windows.
+- Added MPFR comparisons, five more fuzz targets, native ARM64 and x86-64
+  calibration jobs, and package and public API checks.
 - Added fixed-scale decimal division, square roots, powers, reciprocals,
   scientific and engineering formatting, and a context with sticky flags.
 - Added checked arithmetic and configurable limits for parsing, magnitude,
@@ -23,11 +36,24 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
 
 ### Fixed
 
+- Rejected invalid modular, matrix, interval and algebraic representations
+  during deserialization.
+- Preserved tiny arguments and distances to poles in adaptive special
+  functions, including inverse hyperbolic functions, gamma and zeta.
+- Preserved small independent blocks in Jacobi eigenvalue calculations and
+  handled cancellation in rank-deficient SVD inputs.
+- Continued searching for a suitable prime when the first candidates all
+  merge roots during polynomial factorization.
 - Preserved tiny differences from one in `Float::ln`, including directed rounding.
 - Rejected arithmetic across incompatible `ModInt` moduli in release builds.
 
 ### Performance
 
+- Accelerated decimal conversion and staged Hensel lifting by factor degree.
+- Reused scratch storage for recursive division, GCD and integer square
+  roots. Calibrated native x86-64 and ARM64 arithmetic thresholds.
+- Added bounded multi-prime and rectangular series evaluation for elementary
+  functions and an arithmetic–geometric mean algorithm for high-precision logs.
 - Added reusable natural number scratch buffers, cached modular reductions,
   tunable multiplication, division and GCD thresholds, and opt-in parallel
   multiplication and factorization.

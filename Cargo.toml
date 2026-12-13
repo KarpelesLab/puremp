@@ -34,6 +34,8 @@ alloc = []
 
 # Opt-in CPU parallelism, independent of the nightly SIMD feature.
 parallel = ["std", "int"]
+# Optional reusable workers for repeated operations with borrowed inputs.
+parallel-pool = ["parallel", "dep:rayon-core"]
 roots = ["poly", "complex", "float"]
 stats = ["float"]
 integral = ["interval"]
@@ -146,6 +148,7 @@ num-traits = ["dep:num-traits", "int", "rational"]
 # README's "Design & provenance"); the only dependencies are optional, opt-in
 # ecosystem bridges that the default build never pulls in.
 [dependencies]
+rayon-core = { version = "1.13", optional = true }
 rand_core = { version = "0.6", optional = true, default-features = false }
 serde = { version = "1", optional = true, default-features = false, features = ["alloc"] }
 num-traits = { version = "0.2", optional = true, default-features = false }

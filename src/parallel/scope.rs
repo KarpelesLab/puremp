@@ -15,6 +15,23 @@ pub(crate) fn run<T: Send>(count: usize, f: impl Fn(usize) -> T + Sync) -> Vec<T
     if count == 1 {
         return alloc::vec![run(0)];
     }
+    #[cfg(feature = "parallel-pool")]
+    if let Some(pool) = super::pool::current() {
+        // Borrowed slots are disjoint. The caller runs job zero and the
+        // scope waits for every outstanding write, including on unwind.
+        let mut slots: Vec<Option<T>> = (1..count).map(|_| None).collect();
+        let first = pool.in_place_scope(|scope| {
+            for (i, slot) in slots.iter_mut().enumerate() {
+                let run = &run;
+                scope.spawn(move |_| *slot = Some(run(i + 1)));
+            }
+            run(0)
+        });
+        let mut output = Vec::with_capacity(count);
+        output.push(first);
+        output.extend(slots.into_iter().map(Option::unwrap));
+        return output;
+    }
     thread::scope(|scope| {
         let mut handles = Vec::with_capacity(count - 1);
         for i in 1..count {

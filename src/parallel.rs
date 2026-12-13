@@ -16,7 +16,11 @@ use core::cell::Cell;
 use core::ops::Range;
 use std::thread;
 
+#[cfg(feature = "parallel-pool")]
+mod pool;
 pub(crate) mod scope;
+#[cfg(feature = "parallel-pool")]
+pub use pool::ThreadPool;
 
 std::thread_local! {
     static LIMIT: Cell<Option<usize>> = const { Cell::new(None) };
@@ -69,7 +73,10 @@ pub(crate) fn chunks<T: Send>(
     if len == 0 {
         return Vec::new();
     }
-    let count = workers(len, min_per_worker);
+    ranges(len, workers(len, min_per_worker), f)
+}
+
+fn ranges<T: Send>(len: usize, count: usize, f: impl Fn(Range<usize>) -> T + Sync) -> Vec<T> {
     let start = |i: usize| (len / count) * i + i.min(len % count);
     scope::run(count, |i| f(start(i)..start(i + 1)))
 }
@@ -86,7 +93,14 @@ pub fn map_indices<T: Send>(
     if len == 0 {
         return Vec::new();
     }
-    let mut blocks = chunks(len, min_per_worker, |r| r.map(&f).collect::<Vec<_>>());
+    let count = workers(len, min_per_worker);
+    if count == len {
+        return scope::run(count, f);
+    }
+    concatenate(len, ranges(len, count, |r| r.map(&f).collect()))
+}
+
+fn concatenate<T>(len: usize, mut blocks: Vec<Vec<T>>) -> Vec<T> {
     if blocks.len() == 1 {
         return blocks.pop().unwrap();
     }
@@ -95,6 +109,38 @@ pub fn map_indices<T: Send>(
         out.extend(block);
     }
     out
+}
+
+/// Like [`map`], with private scratch storage per contiguous range.
+/// `init` runs once for each nonempty range and may return a non-Send
+/// value. It is never called for an empty slice. The state is dropped
+/// on the same thread after that range, even when the thread is reused.
+///
+/// ```
+/// use puremp::{Int, parallel};
+/// let x = [Int::from(2), Int::from(7)];
+/// let text = parallel::map_init(&x, 16, String::new, |s, n| {
+///     use std::fmt::Write;
+///     s.clear();
+///     write!(s, "{n}").unwrap();
+///     s.len()
+/// });
+/// assert_eq!(text, [1, 1]);
+/// ```
+pub fn map_init<T: Sync, S, U: Send>(
+    values: &[T],
+    min_per_worker: usize,
+    init: impl Fn() -> S + Sync,
+    f: impl Fn(&mut S, &T) -> U + Sync,
+) -> Vec<U> {
+    let blocks = chunks(values.len(), min_per_worker, |r| {
+        let mut state = init();
+        values[r]
+            .iter()
+            .map(|x| f(&mut state, x))
+            .collect::<Vec<_>>()
+    });
+    concatenate(values.len(), blocks)
 }
 
 /// Apply a computationally expensive function to each element. The

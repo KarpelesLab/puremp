@@ -1,4 +1,6 @@
 //! Forward-mode automatic differentiation over an arbitrary [`Ring`].
+//! With `alloc`, use `reverse_gradient` for a scalar function with many
+//! inputs or `ReverseTape` for weighted sums of several outputs.
 //!
 //! Seed a variable with derivative one and constants with derivative zero.
 //! The arithmetic operators propagate derivatives by the chain rule.
@@ -279,3 +281,8 @@ pub use differentiate::directional_derivatives;
 pub use differentiate::{Hessian, hessian, jacobian};
 #[cfg(feature = "alloc")]
 pub use differentiate::{gradient, hessian_vector_product};
+
+#[cfg(feature = "alloc")]
+mod reverse;
+#[cfg(feature = "alloc")]
+pub use reverse::{Reverse, ReverseTape, reverse_gradient};

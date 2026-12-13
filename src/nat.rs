@@ -1384,7 +1384,7 @@ fn bz_div_window(a: &mut [Limb], b: &[Limb], q: &mut [Limb], ws: &mut [Limb]) {
     debug_assert!(q.len() <= n);
     debug_assert!(a[q.len()..].iter().rev().cmp(b.iter().rev()).is_lt());
     if n < BZ_BASE || q.len() < BZ_BASE / 2 || n % 2 == 1 {
-        div_schoolbook_normalized(a, b, q);
+        div_schoolbook_normalized::<false>(a, b, q);
         return;
     }
     let half = n / 2;
@@ -1487,7 +1487,7 @@ fn sqrtrem_slice(s: &mut [Limb], r: &mut [Limb], a: &[Limb], scratch: &mut [Limb
             nb[0] = rem;
         } else {
             // The top h limbs of N are R₁ div β < s₁, as the kernel requires.
-            div_schoolbook_normalized(nb, s1, qq);
+            div_schoolbook_normalized::<false>(nb, s1, qq);
         }
     }
     // (q, u) = N divmod 2s₁: halve the quotient, and fold its low bit back
@@ -3570,7 +3570,7 @@ impl ArithmeticScratch {
         q.limbs.resize(m + 1, 0);
         r.limbs.resize(a.limbs.len() + usize::from(shift != 0), 0);
         if shift == 0 {
-            knuth_aligned(&a.limbs, &b.limbs, &mut q.limbs, &mut r.limbs);
+            knuth_aligned::<false>(&a.limbs, &b.limbs, &mut q.limbs, &mut r.limbs);
         } else {
             // Small shifted divisors fit in a fixed-size stack buffer.
             let mut local = [0; 16];
@@ -3582,7 +3582,7 @@ impl ArithmeticScratch {
             };
             shl_limbs_into(&b.limbs, shift, d);
             shl_limbs_into(&a.limbs, shift, &mut r.limbs);
-            div_schoolbook_normalized(&mut r.limbs, d, &mut q.limbs);
+            div_schoolbook_normalized::<false>(&mut r.limbs, d, &mut q.limbs);
         }
         q.normalize();
         r.limbs.truncate(n);
@@ -4987,10 +4987,10 @@ impl Nat {
             return Nat::zero();
         }
         let shift = b[n - 1].leading_zeros();
-        const STACK_LIMBS: usize = 128;
+        // Enough for a double-width dividend and a shifted 4096-bit divisor.
+        const STACK_LIMBS: usize = 3 * 64 + 1;
         // Only a shifted divisor needs scratch of its own and one extra
-        // high limb for the dividend. These sizes are below the crossover
-        // for divide-and-conquer division.
+        // high limb for the dividend.
         let need = a.len() + if shift == 0 { 0 } else { n + 1 };
         if need > STACK_LIMBS {
             return self.div_rem(rhs).expect("nonzero divisor").0;
@@ -5000,12 +5000,12 @@ impl Nat {
         };
         let mut local = [0; STACK_LIMBS];
         if shift == 0 {
-            knuth_aligned(a, b, &mut q.limbs, &mut local[..a.len()]);
+            knuth_aligned::<true>(a, b, &mut q.limbs, &mut local[..a.len()]);
         } else {
             let (d, u) = local[..need].split_at_mut(n);
             shl_limbs_into(b, shift, d);
             shl_limbs_into(a, shift, u);
-            div_schoolbook_normalized(u, d, &mut q.limbs);
+            div_schoolbook_normalized::<true>(u, d, &mut q.limbs);
         }
         q.normalize();
         q
@@ -5351,7 +5351,12 @@ fn shr_limbs_in_place(x: &mut [Limb], shift: u32) {
 /// Borrow an already normalized divisor. Compare the leading n limbs
 /// once to obtain the top quotient digit (0 or 1), leaving the high
 /// remainder strictly below b, as required by the division kernel.
-fn knuth_aligned(a: &[Limb], b: &[Limb], q: &mut [Limb], u: &mut [Limb]) {
+fn knuth_aligned<const QUOTIENT_ONLY: bool>(
+    a: &[Limb],
+    b: &[Limb],
+    q: &mut [Limb],
+    u: &mut [Limb],
+) {
     u.copy_from_slice(a);
     let m = a.len() - b.len();
     let top = &mut u[m..];
@@ -5362,7 +5367,7 @@ fn knuth_aligned(a: &[Limb], b: &[Limb], q: &mut [Limb], u: &mut [Limb]) {
     }
     q[m] = Limb::from(ge);
     if m != 0 {
-        div_schoolbook_normalized(u, b, &mut q[..m]);
+        div_schoolbook_normalized::<QUOTIENT_ONLY>(u, b, &mut q[..m]);
     }
 }
 
@@ -5370,7 +5375,7 @@ fn knuth_aligned(a: &[Limb], b: &[Limb], q: &mut [Limb], u: &mut [Limb]) {
 /// estimate of Möller–Granlund, "Improved division by invariant integers",
 /// §5–6): divides `u` in place by the normalized (top bit set) divisor `d`
 /// of `n ≥ 2` limbs, writing the `u.len() − n` quotient limbs to `q` and
-/// leaving the remainder in `u[..n]` (the limbs above are zeroed).
+/// leaving the remainder in `u[..n]` unless `QUOTIENT_ONLY` is set.
 ///
 /// Precondition: the top `n` limbs of `u` are `< d`, so every quotient limb
 /// fits. Each limb of the quotient comes from one 3-by-2 reciprocal division
@@ -5378,13 +5383,25 @@ fn knuth_aligned(a: &[Limb], b: &[Limb], q: &mut [Limb], u: &mut [Limb]) {
 /// rare one-too-large case, caught by the borrow out of the fused
 /// multiply-subtract over the remaining `n − 2` limbs and fixed by adding `d`
 /// back once.
-fn div_schoolbook_normalized(u: &mut [Limb], d: &[Limb], q: &mut [Limb]) {
+fn div_schoolbook_normalized<const QUOTIENT_ONLY: bool>(
+    u: &mut [Limb],
+    d: &[Limb],
+    q: &mut [Limb],
+) {
     let n = d.len();
     debug_assert!(n >= 2 && d[n - 1] >> (LIMB_BITS - 1) == 1);
     debug_assert_eq!(q.len() + n, u.len());
     let (d1, d0) = (d[n - 1], d[n - 2]);
     let v = recip_3by2(d1, d0);
     let dlo = &d[..n - 2];
+    // For a quotient alone, defer products below limb n−2. Each quotient
+    // digit times the omitted divisor prefix contributes < β^(n−1) in
+    // total, including the shift by j. Each step leaves a remainder below
+    // the truncated divisor, so the full window is still strictly below d.
+    // Small divisions are faster without the extra bounds and correction.
+    let defer = QUOTIENT_ONLY && n >= 12 && q.len() >= 6;
+    let mut cutoff = if defer { n - 2 } else { 0 };
+    let mut first = 0;
     for j in (0..q.len()).rev() {
         let w = &mut u[j..j + n + 1];
         let (n2, n1, n0) = (w[n], w[n - 1], w[n - 2]);
@@ -5392,13 +5409,21 @@ fn div_schoolbook_normalized(u: &mut [Limb], d: &[Limb], q: &mut [Limb]) {
             // The 3-by-2 quotient would be β; since the window is < β·d the
             // true quotient limb is exactly β − 1, and the subtraction leaves
             // the top limb zero.
+            // The top of the window could equal the truncated divisor.
+            // Switch to full products here, retaining the contiguous range
+            // of previously deferred digits for the final check.
+            if cutoff > j {
+                first = j + 1;
+                cutoff = 0;
+            }
             let borrow = submul_1(&mut w[..n], d, Limb::MAX);
             w[n] = n2.wrapping_sub(borrow);
             debug_assert_eq!(w[n], 0);
             Limb::MAX
         } else {
             let (mut qh, r) = div_3by2(n2, n1, n0, d1, d0, v);
-            let cy = submul_1(&mut w[..n - 2], dlo, qh);
+            let skip = cutoff.saturating_sub(j);
+            let cy = submul_1(&mut w[skip..n - 2], &dlo[skip..], qh);
             // Fold the borrow into the 3-by-2 remainder's two limbs.
             let (r0, b0) = (r as Limb).overflowing_sub(cy);
             let (r1, b1) = ((r >> LIMB_BITS) as Limb).overflowing_sub(b0 as Limb);
@@ -5409,11 +5434,25 @@ fn div_schoolbook_normalized(u: &mut [Limb], d: &[Limb], q: &mut [Limb]) {
                 // qh was one too large: add the divisor back (the carry out
                 // cancels the borrow).
                 qh = qh.wrapping_sub(1);
-                add_n_in_place(&mut w[..n], d);
+                add_n_in_place(&mut w[skip..n], &d[skip..]);
             }
             qh
         };
         q[j] = qj;
+    }
+    if defer && u[n - 1] < q.len() as Limb {
+        // R = dividend − q·d + E, with 0 ≤ R < d and E the deferred
+        // products. E < q.len()·β^(n−1) < d for these stack-sized divisions.
+        // Only a small R can have R < E. Subtract the omitted triangle in
+        // place, collecting the borrows into the top two limbs of R.
+        let mut borrow = 0u128;
+        for (j, &digit) in q.iter().take(n - 2).enumerate().skip(first) {
+            borrow += submul_1(&mut u[j..n - 2], &d[..n - 2 - j], digit) as u128;
+        }
+        if borrow > limbs_u128(&u[n - 2..n]) {
+            let underflow = decr(q);
+            debug_assert!(!underflow);
+        }
     }
 }
 

@@ -55,3 +55,38 @@ fn normalized_shifted_and_reused() {
         }
     }
 }
+
+#[test]
+fn quotient_with_deferred_products_near_multiples() {
+    let mut seed = 0xb651_5e74_f812_a345u64;
+    let mut word = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed
+    };
+    for (n, m) in [(11, 7), (12, 6), (12, 7), (32, 15), (64, 64), (96, 97)] {
+        for shift in [0, 1, 33, 63] {
+            let mut divisor: Vec<_> = (0..n).map(|_| word()).collect();
+            divisor[n - 1] = (divisor[n - 1] | 1 << 63) >> shift;
+            let d = Int::from(Nat::from_limb_vec(divisor));
+            let mut digits: Vec<_> = (0..m).map(|_| word()).collect();
+            for i in 0..3 {
+                // Corrections can borrow across zero digits. Runs of maximal
+                // digits also exercise saturation of the 3-by-2 estimate.
+                match i {
+                    1 => digits[..m / 2].fill(0),
+                    2 => digits[..m / 2].fill(u64::MAX),
+                    _ => {}
+                }
+                let q = Int::from(Nat::from_limbs(&digits));
+                let product = q.mul(&d);
+                assert_eq!(product.div_trunc(&d), q);
+                assert_eq!(product.sub_u64(1).div_trunc(&d), q.sub_u64(1));
+                assert_eq!(product.add_u64(1).div_trunc(&d), q);
+                let rem = Int::from(Nat::from_limb_vec((0..n - 1).map(|_| word()).collect()));
+                check(product.add(&rem), d.clone(), q, rem);
+            }
+        }
+    }
+}

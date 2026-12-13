@@ -41,7 +41,8 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
 
 - Single-limb float division uses the exact integer remainder. Certified
   logarithms reuse scratch space and reduce arguments against prime logs.
-- Integer quotient calculations skip unnecessary remainder allocations.
+- Integer quotient calculations skip unnecessary remainder allocations and
+  defer low products until their error bound requires an exact correction.
   Montgomery squaring combines product and reduction work.
 - Sparse multiplication accumulates only active columns. Complex function
   pairs share argument reduction and exponential work.

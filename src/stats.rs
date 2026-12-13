@@ -59,6 +59,8 @@ pub use distributions::{
     Beta, Cauchy, ChiSquared, FisherF, Gamma, LogNormal, Logistic, Pareto, StudentT, Weibull,
 };
 pub mod fit;
+mod goodness;
+pub use goodness::{GoodnessOfFit, anderson_darling_test, kolmogorov_smirnov_test};
 mod inference;
 pub use inference::{
     Alternative, LinearRegression, TestResult, bootstrap_interval, bootstrap_mean_interval,

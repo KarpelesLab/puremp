@@ -3696,6 +3696,60 @@ impl ArithmeticScratch {
         Ok(())
     }
 
+    /// Write `a / b` into `out` when `b` divides `a` exactly.
+    /// Returns [`Error::DivisionByZero`] without changing `out` for `b = 0`.
+    /// A nonzero remainder triggers a debug assertion. In release builds
+    /// the result is unspecified for inexact division.
+    pub fn div_exact_into(&mut self, out: &mut Nat, a: &Nat, b: &Nat) -> Result<()> {
+        if b.is_zero() {
+            return Err(Error::DivisionByZero);
+        }
+        debug_assert!(
+            a.div_rem(b).expect("nonzero divisor").1.is_zero(),
+            "div_exact: divisor does not divide dividend"
+        );
+        if a < b {
+            out.limbs.clear();
+            return Ok(());
+        }
+        let m = a.limbs.len() - b.limbs.len();
+        let width = m + usize::from(cmp_limbs(&a.limbs[m..], &b.limbs) != Ordering::Less);
+        // Strip the same power of two from both sides. Only the low
+        // width limbs of either shifted integer can affect the answer.
+        let skip = b.limbs.iter().take_while(|&&v| v == 0).count();
+        let d = &b.limbs[skip..];
+        if d.len() == 1 {
+            out.assign_div_exact_word(&a.limbs[skip..], d[0]);
+            return Ok(());
+        }
+        // On balanced x86-64 inputs the triangular pass catches up to
+        // Burnikel–Ziegler around 768 limbs. Longer quotients lose the
+        // triangular saving, so switch those over earlier.
+        if d.len() >= BZ_THRESHOLD && width > d.len().min(640) {
+            return self.div_rem_into(out, &mut Nat::zero(), a, b);
+        }
+        let shift = d[0].trailing_zeros();
+        out.limbs.resize(width, 0);
+        shifted_low(&mut out.limbs, &a.limbs[skip..], shift);
+        let mut local = [0; 16];
+        let d = if shift == 0 {
+            d
+        } else {
+            let n = d.len().min(width);
+            let tmp = if n <= local.len() {
+                &mut local[..n]
+            } else {
+                self.limbs.resize(n, 0);
+                &mut self.limbs[..]
+            };
+            shifted_low(tmp, d, shift);
+            tmp
+        };
+        div_exact_odd(&mut out.limbs, d);
+        out.normalize();
+        Ok(())
+    }
+
     /// Write `gcd(a, b)` into `out`. Lehmer reduction reuses the output
     /// and scratch buffers. Half-GCD and full division steps allocate
     /// their own intermediates.
@@ -4484,7 +4538,7 @@ fn divexact_in_place(x: &mut [Limb], d: ExactDivisor) {
         *l = q;
         borrow = b;
     }
-    debug_assert_eq!(borrow, 0, "inexact small division");
+    debug_assert_eq!(borrow, 0, "div_exact: divisor does not divide dividend");
 }
 
 /// Two independent exact divisions `x /= dx`, `y /= dy` (equal lengths) in
@@ -5793,6 +5847,23 @@ impl Nat {
         }
     }
 
+    /// Exact division by a nonzero word. Shift out its power of two
+    /// before the low-to-high pass over the remaining odd factor.
+    pub(crate) fn assign_div_exact_word(&mut self, a: &[Limb], d: Limb) {
+        let k = d.trailing_zeros();
+        debug_assert!(
+            a.is_empty() || a[0].trailing_zeros() >= k,
+            "div_exact: divisor does not divide dividend"
+        );
+        self.limbs.clear();
+        self.limbs.extend_from_slice(a);
+        shr_limbs_in_place(&mut self.limbs, k);
+        if d >> k != 1 {
+            divexact_in_place(&mut self.limbs, ExactDivisor::new(d >> k));
+        }
+        self.normalize();
+    }
+
     /// Divides by a single-limb value, returning `(quotient, remainder)`.
     ///
     /// The divisor must be non-zero. Uses a precomputed Möller–Granlund
@@ -6030,6 +6101,43 @@ fn div_3by2(u2: Limb, u1: Limb, u0: Limb, d1: Limb, d0: Limb, v: Limb) -> (Limb,
         r -= d;
     }
     (q1, r)
+}
+
+/// Low limbs of `a >> shift`, including bits from just above the slice.
+fn shifted_low(out: &mut [Limb], a: &[Limb], shift: u32) {
+    let n = out.len();
+    out.copy_from_slice(&a[..n]);
+    if shift != 0 {
+        shr_limbs_in_place(out, shift);
+        if n < a.len() {
+            out[n - 1] |= a[n] << (LIMB_BITS - shift);
+        }
+    }
+}
+
+/// Given the low k limbs of an exact multiple of odd d, recover its
+/// k-limb quotient in place. Each subtraction clears one low limb,
+/// which can then hold the quotient digit. All arithmetic is modulo
+/// β^k, β = 2^64, so high products and the final borrow can be discarded.
+fn div_exact_odd(mut x: &mut [Limb], d: &[Limb]) {
+    let inv = inv_limb_const(d[0]);
+    let mut borrow = 0;
+    while x.len() > d.len() {
+        let digit = x[0].wrapping_mul(inv);
+        let carry = submul_1(&mut x[..d.len()], d, digit);
+        // Each step's carry lands one limb higher. Fold in the
+        // previous borrow here rather than propagating through zeros.
+        (x[d.len()], borrow) = sbb(x[d.len()], carry, borrow);
+        x[0] = digit;
+        x = &mut x[1..];
+    }
+    while x.len() > 1 {
+        let digit = x[0].wrapping_mul(inv);
+        submul_1(x, &d[..x.len()], digit);
+        x[0] = digit;
+        x = &mut x[1..];
+    }
+    x[0] = x[0].wrapping_mul(inv);
 }
 
 /// `r -= q·a` over `r.len() == a.len()` limbs, returning the borrow limb out
@@ -10699,6 +10807,48 @@ mod tests {
                 _ => next(),
             })
             .collect()
+    }
+
+    #[test]
+    fn exact_division_recovers_quotient() {
+        let mut state = 0xdfe0_05fa_9231_79b9;
+        let mut scratch = ArithmeticScratch::new();
+        let mut out = Nat::one();
+        assert_eq!(
+            scratch.div_exact_into(&mut out, &Nat::one(), &Nat::zero()),
+            Err(Error::DivisionByZero)
+        );
+        assert_eq!(out, Nat::one());
+        for n in [1, 2, 3, 8, 16, 17, 64, 97] {
+            for m in [0, 1, 2, n - 1, n, n + 1, 2 * n + 5] {
+                for shift in [0, 1, 33, 63, 64, 127, 257] {
+                    let mut words = edgy_limbs(&mut state, n);
+                    words[0] |= 1;
+                    let b = Nat::from_limb_vec(words).shl(shift);
+                    let q = Nat::from_limb_vec(edgy_limbs(&mut state, m));
+                    let a = b.mul(&q);
+                    scratch.div_exact_into(&mut out, &a, &b).unwrap();
+                    assert_eq!(out, q);
+                    let (a, b, q) = (Int::from(a), Int::from(b), Int::from(q));
+                    assert_eq!(a.div_exact(&b.neg()), q.neg());
+                    assert_eq!(a.neg().div_exact(&b.neg()), q);
+                }
+            }
+        }
+        for n in [639, 640, 641] {
+            let q = Nat::from_limbs(&alloc::vec![Limb::MAX; n]);
+            let b = q.shl(63);
+            scratch.div_exact_into(&mut out, &b.mul(&q), &b).unwrap();
+            assert_eq!(out, q);
+        }
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    #[should_panic(expected = "div_exact: divisor does not divide dividend")]
+    fn exact_division_rejects_inexact() {
+        let d = Nat::one().shl(320);
+        Int::from(d.square().add(&Nat::one())).div_exact(&Int::from(d));
     }
 
     #[test]

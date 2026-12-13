@@ -706,17 +706,33 @@ impl Int {
         self.div_rem_floor(d).0
     }
 
-    /// Exact division for the case where `d` divides `self` exactly. In debug
-    /// builds this asserts the remainder is zero; panics if `d` is zero.
+    /// Exact division for the case where `d` divides `self` exactly.
+    /// Panics if `d` is zero. A nonzero remainder triggers a debug assertion.
+    /// In release builds the result is unspecified for inexact division.
     pub fn div_exact(&self, d: &Int) -> Int {
-        #[cfg(debug_assertions)]
+        if let (Repr::Large { mag: a, sign: sa }, Repr::Large { mag: b, sign: sb }) =
+            (&self.0, &d.0)
         {
-            let (q, r) = self.div_rem_trunc(d);
-            debug_assert!(r.is_zero(), "div_exact: divisor does not divide dividend");
-            q
+            let sign = if sa == sb {
+                Sign::Positive
+            } else {
+                Sign::Negative
+            };
+            let mut q = Nat::zero();
+            crate::ArithmeticScratch::new()
+                .div_exact_into(&mut q, a, b)
+                .expect("nonzero divisor");
+            return Self::from_sign_magnitude(sign, q);
         }
-        #[cfg(not(debug_assertions))]
-        self.div_trunc(d)
+        if let (Repr::Large { mag: a, sign }, Repr::Small { mag: b, neg }) = (&self.0, &d.0) {
+            assert!(*b != 0, "division by zero");
+            let mut q = Nat::zero();
+            q.assign_div_exact_word(a.as_limbs(), *b);
+            return Self::from_sign_magnitude(if *neg { -*sign } else { *sign }, q);
+        }
+        let (q, r) = self.div_rem_trunc(d);
+        debug_assert!(r.is_zero(), "div_exact: divisor does not divide dividend");
+        q
     }
 
     /// Returns `true` if `self` divides `other` exactly. `0` divides only `0`.

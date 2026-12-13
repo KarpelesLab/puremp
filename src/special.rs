@@ -1,9 +1,11 @@
 //! Certified special functions, probability tails and inverse error functions.
 //!
-//! Methods on [`Float`] take a positive output precision in bits. They
-//! certify rounding for the inverse error functions by enclosing the root.
-//! Checked gamma and beta tails also certify all rounding modes. Their
-//! shorter names use faster approximations. Use complementary methods for small tails.
+//! Methods on [`Float`] take a positive output precision in bits. Checked
+//! methods certify rounding for Airy functions, integer-order Bessel functions,
+//! inverse error functions and incomplete gamma and beta functions.
+//! The shorter inverse error functions round to nearest. The shorter
+//! incomplete gamma and beta functions use numerical approximations.
+//! Use complementary methods for small upper tails.
 //!
 //! Inputs must be finite. Shape parameters must be positive. Invalid
 //! arguments return [`Error::Domain`]. Leading binary exponents outside

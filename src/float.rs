@@ -29,12 +29,13 @@
 //! an error instead and use 4096 extra bits by default. For explicit
 //! control of the working precision, see e.g. [`Float::checked_sin_with_limit`].
 //!
-//! Other transcendental functions use adaptive guard
-//! bits. Their rounding checks are heuristic. They can lose accuracy
-//! near singularities or cancellation, especially for extreme arguments.
-//! At the retry limit they use a stable rounded estimate, or NaN if
-//! the last two estimates disagree. Use the checked elementary methods
-//! when a certified result is required.
+//! For negative zeta arguments use [`Float::checked_riemann_zeta`].
+//! Checked Hurwitz zeta, polylogarithms, gamma derivatives, Airy and
+//! Bessel functions also certify rounding within their documented limits.
+//! See [`crate::special`] for inverse error functions and probability tails.
+//! The incomplete gamma and beta functions without a `checked_` prefix
+//! provide numerical estimates. Their checked variants take a rounding
+//! mode and return an error if the requested rounding cannot be proved.
 //!
 //! ```
 //! use puremp::{Error, Float, Int, RoundingMode::Nearest};

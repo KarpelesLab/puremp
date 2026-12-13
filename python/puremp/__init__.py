@@ -11,7 +11,10 @@ import weakref as _weakref
 from pathlib import Path as _Path
 import sys as _sys
 
-__all__ = ["Int", "Rational", "Float", "Decimal", "RoundingMode", "Rounding", "__version__"]
+__all__ = [
+    "Int", "Rational", "Float", "Decimal", "Complex", "Interval", "Matrix",
+    "RoundingMode", "Rounding", "__version__",
+]
 
 
 class RoundingMode(_IntEnum):
@@ -68,11 +71,16 @@ _free_string = _bind("string_free", None, _Raw)
 
 
 class _API:
-    def __init__(self, name, *, binary_float=False):
+    def __init__(self, name, *, binary_float=False, aggregate=False):
         self.name = name
         # Distinct opaque pointer types catch handle mixups before entering C.
         ptr = self.ptr = type("_" + name + "_ptr", (_Raw,), {})
+        # Libraries predating the aggregate handles can still serve scalars.
+        if aggregate and not hasattr(_lib, "puremp_" + name + "_new"):
+            return
         self.bind("free", None, ptr)
+        if aggregate:
+            return
         self.bind("cmp", _CInt, ptr, ptr)
         if binary_float:
             self.bind("to_string", _Raw, ptr, _U32)
@@ -126,6 +134,39 @@ _d.bind("sqrt", _D, _D, _U32, _CInt)
 _d.bind("pow", _D, _D, _U32)
 
 
+_Size = _ct.c_size_t
+_c, _v, _m = (_API(name, aggregate=True) for name in ("complex", "interval", "matrix"))
+_C, _V, _M = _c.ptr, _v.ptr, _m.ptr
+if hasattr(_c, "free"):
+    _c.bind("new", _C, _F, _F)
+    for _name in ("real", "imag", "abs"):
+        _c.bind(_name, _F, _C)
+    for _name in ("conj", "sqrt"):
+        _c.bind(_name, _C, _C)
+if hasattr(_v, "free"):
+    _v.bind("new", _V, _F, _F, _U64)
+    _v.bind("precision", _U64, _V)
+    _v.bind("contains", _CInt, _V, _F)
+    for _name in ("lower", "upper"):
+        _v.bind(_name, _F, _V)
+    for _name in ("sqrt", "ln", "exp", "sin", "cos", "tan"):
+        _v.bind(_name, _V, _V)
+if hasattr(_m, "free"):
+    _m.bind("new", _M, _Size, _Size, _ct.POINTER(_R), _Size)
+    _m.bind("get", _R, _M, _Size, _Size)
+    _m.bind("determinant", _R, _M)
+    for _name in ("rows", "cols", "rank"):
+        _m.bind(_name, _Size, _M)
+    for _name in ("transpose", "inverse"):
+        _m.bind(_name, _M, _M)
+for _api in (_c, _v, _m):
+    if hasattr(_api, "free"):
+        for _name in ("add", "sub", "mul"):
+            _api.bind(_name, _api.ptr, _api.ptr, _api.ptr)
+        if _api is not _m:
+            _api.bind("div", _api.ptr, _api.ptr, _api.ptr)
+
+
 def _text(value):
     if not isinstance(value, str):
         raise TypeError("expected a numeric string")
@@ -165,7 +206,7 @@ def _int_text(value):
     return str(_PyDecimal(value)) if isinstance(value, int) else str(value)
 
 
-class _Number:
+class _Handle:
     __slots__ = ("__address", "__weakref__")
 
     @classmethod
@@ -173,7 +214,7 @@ class _Number:
         if not ptr:
             raise error(f"puremp {cls.__name__} operation failed")
         obj = object.__new__(cls)
-        object.__setattr__(obj, "_Number__address", ptr.value)
+        object.__setattr__(obj, "_Handle__address", ptr.value)
         # Earlier atexit handlers can still use live numbers during shutdown.
         _weakref.finalize(obj, cls._api.free, ptr).atexit = False
         return obj
@@ -194,6 +235,45 @@ class _Number:
 
     def __deepcopy__(self, memo):
         return self
+
+    @classmethod
+    def _require_api(cls):
+        if not hasattr(cls._api, "new"):
+            raise NotImplementedError(f"Rebuild the puremp library to enable {cls.__name__}")
+
+
+class _Arithmetic(_Handle):
+    __slots__ = ()
+
+    def _binary(self, operation, other, reverse=False):
+        other = self._coerce(other)
+        if other is NotImplemented:
+            return NotImplemented
+        a, b = (other, self) if reverse else (self, other)
+        return self._own(operation(a, b))
+
+    def __add__(self, other):
+        return self._binary(self._api.add, other)
+
+    __radd__ = __add__
+
+    def __sub__(self, other):
+        return self._binary(self._api.sub, other)
+
+    def __rsub__(self, other):
+        return self._binary(self._api.sub, other, reverse=True)
+
+    def __mul__(self, other):
+        return self._binary(self._api.mul, other)
+
+    __rmul__ = __mul__
+
+    def __neg__(self):
+        return self * -1
+
+
+class _Number(_Arithmetic):
+    __slots__ = ()
 
     def __reduce__(self):
         return type(self), (str(self),)
@@ -237,32 +317,6 @@ class _Number:
 
     def __bool__(self):
         return self != 0
-
-    def _binary(self, operation, other, reverse=False):
-        other = self._coerce(other)
-        if other is NotImplemented:
-            return NotImplemented
-        a, b = (other, self) if reverse else (self, other)
-        return self._own(operation(a, b))
-
-    def __add__(self, other):
-        return self._binary(self._api.add, other)
-
-    __radd__ = __add__
-
-    def __sub__(self, other):
-        return self._binary(self._api.sub, other)
-
-    def __rsub__(self, other):
-        return self._binary(self._api.sub, other, reverse=True)
-
-    def __mul__(self, other):
-        return self._binary(self._api.mul, other)
-
-    __rmul__ = __mul__
-
-    def __neg__(self):
-        return self * -1
 
     def __abs__(self):
         return -self if self < 0 else self
@@ -628,3 +682,341 @@ class Decimal(_Number):
             raise ValueError("negative decimal square root")
         digits = _integer(digits, 32, positive=True)
         return self._own(_d.sqrt(self, digits, _mode(rounding, Rounding)))
+
+
+def _working_precision(precision, *values):
+    if precision is None:
+        precision = max((v.precision for v in values if isinstance(v, Float)), default=53)
+    return _integer(precision, 30, positive=True)
+
+
+class _Pair(_Arithmetic):
+    __slots__ = ()
+
+    def _divide(self, other, reverse=False):
+        other = self._coerce(other)
+        if other is NotImplemented:
+            return NotImplemented
+        a, b = (other, self) if reverse else (self, other)
+        if b._contains_zero():
+            raise ZeroDivisionError("divisor includes zero")
+        return self._own(self._api.div(a, b))
+
+    def __truediv__(self, other):
+        return self._divide(other)
+
+    def __rtruediv__(self, other):
+        return self._divide(other, reverse=True)
+
+    def sqrt(self):
+        return self._own(self._api.sqrt(self), ValueError)
+
+
+class Complex(_Pair):
+    """Finite complex number with two binary Float components."""
+
+    __slots__ = ()
+    _api = _c
+
+    def __new__(cls, real=0, imag=None, precision=None):
+        cls._require_api()
+        if isinstance(real, (cls, complex)):
+            if imag is not None:
+                raise TypeError("cannot specify an imaginary component twice")
+            if isinstance(real, cls) and precision is None:
+                return real
+            real, imag = real.real, real.imag
+        if imag is None:
+            imag = 0
+        p = _working_precision(precision, real, imag)
+        return cls._own(_c.new(Float(real, p), Float(imag, p)), ValueError)
+
+    @property
+    def real(self):
+        return Float._own(_c.real(self))
+
+    @property
+    def imag(self):
+        return Float._own(_c.imag(self))
+
+    @property
+    def precision(self):
+        return self.real.precision
+
+    def __reduce__(self):
+        return type(self), (self.real, self.imag)
+
+    def __repr__(self):
+        return f"Complex({self.real!r}, {self.imag!r})"
+
+    def __str__(self):
+        imag = str(self.imag)
+        return f"({self.real}{'' if imag.startswith('-') else '+'}{imag}j)"
+
+    def __complex__(self):
+        return complex(float(self.real), float(self.imag))
+
+    def _coerce(self, other):
+        if isinstance(other, Complex):
+            return other
+        if isinstance(other, Float):
+            return Complex(other)
+        if isinstance(other, (int, Int)):
+            return Complex(other, precision=max(self.precision, int(other).bit_length()))
+        if isinstance(other, (float, complex)):
+            return Complex(other, precision=max(self.precision, 53))
+        if isinstance(other, Rational):
+            return Complex(other, precision=self.precision)
+        return NotImplemented
+
+    def __eq__(self, other):
+        if isinstance(other, (Complex, complex)):
+            return self.real == other.real and self.imag == other.imag
+        if isinstance(other, (Float, int, Int, float)):
+            return not self.imag and self.real == other
+        return NotImplemented
+
+    def _contains_zero(self):
+        return not self.real and not self.imag
+
+    def __bool__(self):
+        return not self._contains_zero()
+
+    def __abs__(self):
+        return Float._own(_c.abs(self))
+
+    def __neg__(self):
+        return Complex(-self.real, -self.imag)
+
+    def conjugate(self):
+        return self._own(_c.conj(self))
+
+
+def _ordered(lo, hi):
+    # Check before rounding, since two reversed values may round to the same
+    # representable number. For a Float endpoint compare the exact other value
+    # on its binary grid in the direction that cannot admit a reversed pair.
+    if isinstance(lo, float):
+        lo = Float(lo)
+    if isinstance(hi, float):
+        hi = Float(hi)
+    if isinstance(lo, Float):
+        if isinstance(hi, Float):
+            return lo <= hi
+        return lo <= Float(hi, lo.precision, RoundingMode.TOWARD_NEGATIVE)
+    if isinstance(hi, Float):
+        return Float(lo, hi.precision, RoundingMode.TOWARD_POSITIVE) <= hi
+    return Rational(lo) <= Rational(hi)
+
+
+class Interval(_Pair):
+    """Nonempty real interval with outward-rounded Float endpoints."""
+
+    __slots__ = ()
+    _api = _v
+
+    def __new__(cls, lower, upper=None, precision=None):
+        cls._require_api()
+        if isinstance(lower, cls):
+            if upper is not None:
+                raise TypeError("cannot supply another upper bound for an interval")
+            if precision is None:
+                return lower
+            lower, upper = lower.lower, lower.upper
+        p = _working_precision(precision, lower, upper)
+        if upper is None:
+            upper = lower
+        elif not _ordered(lower, upper):
+            raise ValueError("interval endpoints must be ordered")
+        lo = Float(lower, p, RoundingMode.TOWARD_NEGATIVE)
+        hi = Float(upper, p, RoundingMode.TOWARD_POSITIVE)
+        return cls._own(_v.new(lo, hi, p), ValueError)
+
+    @property
+    def lower(self):
+        return Float._own(_v.lower(self))
+
+    @property
+    def upper(self):
+        return Float._own(_v.upper(self))
+
+    @property
+    def precision(self):
+        return _v.precision(self)
+
+    def __reduce__(self):
+        return type(self), (self.lower, self.upper, self.precision)
+
+    def __str__(self):
+        return f"[{self.lower}, {self.upper}]"
+
+    def __repr__(self):
+        return f"Interval({self.lower!r}, {self.upper!r}, precision={self.precision})"
+
+    def _coerce(self, other):
+        if isinstance(other, Interval):
+            return other
+        if isinstance(other, Float):
+            return Interval(other)
+        if isinstance(other, (Int, int, Rational, float)):
+            return Interval(other, precision=self.precision)
+        return NotImplemented
+
+    def __eq__(self, other):
+        if not isinstance(other, Interval):
+            return NotImplemented
+        return self.lower == other.lower and self.upper == other.upper
+
+    def _contains_float(self, value):
+        result = _v.contains(self, value)
+        if result < 0:
+            raise ArithmeticError("puremp containment check failed")
+        return bool(result)
+
+    def contains(self, value):
+        """Check membership, or full containment of another interval."""
+        if isinstance(value, Interval):
+            return self._contains_float(value.lower) and self._contains_float(value.upper)
+        if isinstance(value, Float):
+            return self._contains_float(value)
+        # A nonrepresentable value lies in this closed interval exactly when
+        # both neighboring representable values do.
+        p = self.precision
+        return self._contains_float(Float(value, p, RoundingMode.TOWARD_NEGATIVE)) and (
+            self._contains_float(Float(value, p, RoundingMode.TOWARD_POSITIVE))
+        )
+
+    __contains__ = contains
+
+    def _contains_zero(self):
+        return self._contains_float(Float(0, 1))
+
+    def exp(self):
+        return self._own(_v.exp(self))
+
+    def ln(self):
+        return self._own(_v.ln(self), ValueError)
+
+    def sin(self):
+        return self._own(_v.sin(self))
+
+    def cos(self):
+        return self._own(_v.cos(self))
+
+    def tan(self):
+        return self._own(_v.tan(self), ValueError)
+
+
+class Matrix(_Handle):
+    """Immutable rectangular matrix of exact Rational entries."""
+
+    __slots__ = ()
+    _api = _m
+
+    def __new__(cls, rows):
+        cls._require_api()
+        if isinstance(rows, cls):
+            return rows
+        if isinstance(rows, (str, bytes)):
+            raise TypeError("expected a sequence of matrix rows")
+        values = []
+        cols = None
+        count = 0
+        for row in rows:
+            if isinstance(row, (str, bytes)):
+                raise TypeError("expected a sequence of entries in each row")
+            row = tuple(row)
+            if cols is None:
+                cols = len(row)
+            elif len(row) != cols:
+                raise ValueError("matrix rows must have the same length")
+            values.extend(Rational(x) for x in row)
+            count += 1
+        # Keep the owners in values alive while C copies every rational.
+        pointers = (_R * len(values))(*(q._as_parameter_ for q in values))
+        pointers._owners = values
+        return cls._own(_m.new(count, cols or 0, pointers, len(values)), ValueError)
+
+    def _dimension(self, operation):
+        result = operation(self)
+        if result == _Size(-1).value:
+            raise ArithmeticError("puremp matrix operation failed")
+        return result
+
+    @property
+    def rows(self):
+        return self._dimension(_m.rows)
+
+    @property
+    def cols(self):
+        return self._dimension(_m.cols)
+
+    @property
+    def shape(self):
+        return self.rows, self.cols
+
+    def __len__(self):
+        return self.rows
+
+    @staticmethod
+    def _index(index, size):
+        index = _op.index(index)
+        if index < 0:
+            index += size
+        if not 0 <= index < size:
+            raise IndexError("matrix index out of range")
+        return index
+
+    def __getitem__(self, key):
+        if isinstance(key, tuple):
+            if len(key) != 2:
+                raise IndexError("expected a row and a column")
+            i, j = key
+            i = self._index(i, self.rows)
+            j = self._index(j, self.cols)
+            return Rational._own(_m.get(self, i, j))
+        i = self._index(key, self.rows)
+        return tuple(Rational._own(_m.get(self, i, j)) for j in range(self.cols))
+
+    def __reduce__(self):
+        if not self.rows and self.cols:
+            return Matrix.transpose, (self.transpose(),)
+        return type(self), (tuple(self),)
+
+    def __repr__(self):
+        if not self.rows and self.cols:
+            return f"{self.transpose()!r}.transpose()"
+        return f"Matrix({list(self)!r})"
+
+    def __eq__(self, other):
+        if not isinstance(other, Matrix):
+            return NotImplemented
+        return self.shape == other.shape and all(a == b for a, b in zip(self, other))
+
+    def _binary(self, operation, other):
+        if not isinstance(other, Matrix):
+            return NotImplemented
+        return self._own(operation(self, other), ValueError)
+
+    def __add__(self, other):
+        return self._binary(_m.add, other)
+
+    def __sub__(self, other):
+        return self._binary(_m.sub, other)
+
+    def __matmul__(self, other):
+        return self._binary(_m.mul, other)
+
+    def transpose(self):
+        return self._own(_m.transpose(self))
+
+    T = property(transpose)
+
+    def rank(self):
+        return self._dimension(_m.rank)
+
+    def determinant(self):
+        return Rational._own(_m.determinant(self), ValueError)
+
+    def inverse(self):
+        return self._own(_m.inverse(self), ValueError)

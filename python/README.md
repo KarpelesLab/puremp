@@ -1,7 +1,8 @@
 # puremp for Python
 
-Python 3.10+ can use puremp's integers, fractions, binary floats and decimals
-through the standard library's `ctypes`. A platform wheel contains both the
+Python 3.10+ can use puremp's integers, fractions, binary floats, decimals,
+complex numbers, intervals and exact rational matrices through the standard
+library's `ctypes`. A platform wheel contains both the
 wrapper and the Rust shared library. Download a matching wheel from the
 [GitHub release](https://github.com/KarpelesLab/puremp/releases) or a
 [wheel workflow run](https://github.com/KarpelesLab/puremp/actions/workflows/wheels.yml)
@@ -146,11 +147,85 @@ zero and `DOWN` truncates. Use `to_scientific_string()` to retain the exact
 scale, including trailing zeros and positive exponents. `str(x)` switches to
 scientific notation when the absolute scientific exponent exceeds 10,000.
 
+## Complex numbers
+
+```pycon
+>>> from puremp import Complex
+>>> z = Complex(3, 4, precision=100)
+>>> print(z.real, z.imag, abs(z))
+3 4 5
+>>> print(z.sqrt(), z.conjugate())
+(2+1j) (3-4j)
+>>> z * z.conjugate() == 25
+True
+
+```
+
+`Complex(real, imag, precision)` accepts two finite values understood by
+`Float`, or a single Python complex number. The two components use the
+same precision, defaulting to the largest input `Float` precision or 53
+bits. Arithmetic uses `+`, `-`, `*` and `/`. The principal square root
+respects a negative imaginary zero on the negative real axis.
+`complex(z)` converts both components to Python binary64 floats.
+
+## Real intervals
+
+```pycon
+>>> from puremp import Interval, Rational
+>>> x = Interval("0.1", precision=80)
+>>> x.lower < x.upper and Rational(1, 10) in x
+True
+>>> Rational(1, 100) in x * x
+True
+>>> print(Interval(-1, 4).sqrt())
+[0, 2]
+>>> 1 in Interval(1, 2).sin()
+True
+
+```
+
+`Interval(lower, upper, precision)` rounds endpoints outwards. Omit
+`upper` to enclose one input, including an exact decimal string or fraction.
+`x.contains(y)` and `y in x` test membership or full interval containment.
+Arithmetic uses the greater operand precision. A divisor enclosing zero
+raises `ZeroDivisionError`. The methods `sqrt`, `exp`, `ln`, `sin`, `cos`
+and `tan` return enclosures. Square root uses the nonnegative part of the
+input. A wholly negative square root or a tangent interval containing a
+pole raises `ValueError`.
+
+For both `Complex` and `Interval`, precision ranges from 1 through
+2³⁰ − 1 bits. Absolute stored binary exponents must be below 2⁵⁹.
+
+## Exact rational matrices
+
+```pycon
+>>> from puremp import Matrix
+>>> a = Matrix([[1, 2], [3, 4]])
+>>> a.shape, a.rank()
+((2, 2), 2)
+>>> print(a.determinant(), a.inverse()[1, 0])
+-2 3/2
+>>> a @ a.inverse() == Matrix([[1, 0], [0, 1]])
+True
+
+```
+
+Each row must have the same length. Entries use the `Rational` constructor.
+Use `a[i, j]` for a single entry, `a[i]` for an immutable row, and
+`a.T` or `a.transpose()` for the transpose. Indexing starts at zero and
+accepts negative indices. Use `+` and `-` for matrices of equal shape
+and `@` for matrix multiplication. Incompatible dimensions and singular
+inverses raise `ValueError`.
+
+Older shared libraries without a requested aggregate type raise
+`NotImplementedError` when constructing that type. Install a matching wheel
+or rebuild the library to enable it.
+
 ## Ownership and limits
 
 Values are immutable. The wrapper owns each handle and releases it when the
 value is collected. It frees native strings after copying them into Python.
-Shallow and deep copies share the same value. Pickling records numeric text
+Shallow and deep copies share the same value. Pickling records numeric values
 and reconstructs a fresh handle on load. Only unpickle trusted data.
 
 Use trusted, bounded inputs. The wrapper rejects embedded NULs, invalid

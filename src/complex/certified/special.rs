@@ -33,7 +33,7 @@ pub(super) fn div((a, b): Pair, d: &B) -> Result<Pair> {
 // When an exact leading component lies on a rounding boundary, a
 // nonzero correction inside a single working-precision gap places the
 // answer strictly on one side. Only use this observation at final rounding.
-fn finish(lead: &B, delta: &B) -> Result<B> {
+pub(super) fn finish(lead: &B, delta: &B) -> Result<B> {
     if lead.lo == lead.hi
         && !lead.lo.is_zero()
         && delta.magnitude() < lead.lo.ulp().checked_ldexp(-1)?

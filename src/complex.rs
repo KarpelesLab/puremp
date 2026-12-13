@@ -33,6 +33,12 @@
 //! For inputs off the axes, the sum of absolute components is at most
 //! 32 for the error functions and Dawson, and 4096 for the Bessel pair.
 //!
+//! Gamma, log gamma, Riemann zeta and principal Lambert W use up to
+//! 8192 working bits in their complex algorithms. Log gamma follows
+//! the branch real on the positive axis, with an unwrapped phase.
+//! An imaginary −0 selects the lower lip of the cuts of log gamma
+//! and Lambert W. See each method for argument limits.
+//!
 //! ```
 //! # #[cfg(feature = "float")] {
 //! use puremp::{Complex, Float, RoundingMode::Nearest};

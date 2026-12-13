@@ -5,6 +5,7 @@
 use super::Complex;
 mod euler;
 mod inverse;
+mod lambert;
 mod power;
 mod special;
 use crate::{
@@ -36,6 +37,15 @@ fn start(z: &C, p: u64) -> Result<u64> {
 }
 
 fn refine(w: u64, p: u64, mode: RoundingMode, compute: impl Fn(u64) -> Result<Pair>) -> Result<C> {
+    refine_optional(w, p, mode, |w| compute(w).map(Some))
+}
+
+fn refine_optional(
+    w: u64,
+    p: u64,
+    mode: RoundingMode,
+    compute: impl Fn(u64) -> Result<Option<Pair>>,
+) -> Result<C> {
     // A rounded exponential can be at the edge of the exponent range.
     // Multiplication by one provides a fallible final rounding.
     let one = Float::from_f64(1., 1, Nearest);
@@ -49,7 +59,9 @@ fn refine(w: u64, p: u64, mode: RoundingMode, compute: impl Fn(u64) -> Result<Pa
         if w > 1 << 24 {
             break;
         }
-        let (x, y) = compute(w)?;
+        let Some((x, y)) = compute(w)? else {
+            continue;
+        };
         if let (Some(re), Some(im)) = (agree(x)?, agree(y)?) {
             return Ok(C::new(re, im));
         }

@@ -68,6 +68,29 @@ each component of the power series. Working precision grows with the
 estimated cancellation. Evaluation retries until both components round
 unambiguously or the precision or series budget is exhausted.
 
+Four more functions take a `Complex<Float>` receiver and the same
+`(p, mode)` arguments as their real counterparts.
+
+- `checked_gamma` and `checked_ln_gamma` have poles at the nonpositive
+  integers. Log gamma is real on the positive axis and continues without
+  wrapping its phase. At a nonintegral x < 0, the phase on the upper lip
+  is −π ceil(−x). For example, log Γ(−1.5 + 0i) has phase −2π.
+- `checked_riemann_zeta` (alias `checked_zeta`) has a pole at 1.
+  Euler–Maclaurin summation encloses both components off the real axis.
+- `checked_lambert_w` solves W exp(W) = z on the principal branch.
+  Its cut extends left from −1/e. For arguments in the upper half-plane,
+  the imaginary part of W lies between zero and arg(z). A monotone
+  equation in this variable isolates the root. A series handles tiny z.
+
+For both cuts, imaginary +0 selects the upper lip and −0 selects the
+lower lip. Poles return `Error::Domain`. Real values on the real axis
+use the scalar implementation. The complex algorithms allow up to 8192
+working bits, including guard bits. Gamma and log gamma require real
+part ≥ −1024 and component magnitudes ≤ 2³⁰. Zeta requires |Re(z)| ≤ 256
+and |Im(z)| ≤ 1024. Lambert W bounds the leading binary exponent of
+each nonzero component by ±65536. Excessive exponents or unresolved
+rounding can give `Error::ResourceLimit` even within these ranges.
+
 ## Hypergeometric series
 
 The receiver is the argument x. Pass parameters in the order shown below,

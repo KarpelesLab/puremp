@@ -1,0 +1,51 @@
+name: Library comparisons
+
+on:
+  push:
+    branches: [master]
+    paths: ['src/**', 'tools/comparison/**', 'Cargo.toml', '.github/workflows/comparison.yml']
+  pull_request:
+    paths: ['src/**', 'tools/comparison/**', 'Cargo.toml', '.github/workflows/comparison.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: library-comparisons-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: tools/comparison
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/gmp-mpfr-sys
+          key: gmp-mpfr-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/comparison/Cargo.lock') }}
+      - name: Check equal results with bundled GMP and MPFR
+        run: |
+          cargo update -p puremp
+          cargo test --locked --no-default-features --features allocations --release
+          cargo run --locked --no-default-features --release -- --check
+      - name: Compare timings and enforce allocation budgets
+        run: |
+          mkdir results
+          cargo run --locked --no-default-features --release > results/timings.csv
+          cargo run --locked --no-default-features --release --features allocations > results/allocations.csv
+          python3 report.py results | tee results/summary.md >> "$GITHUB_STEP_SUMMARY"
+        shell: bash
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: comparisons-${{ github.sha }}
+          path: tools/comparison/results/
+          if-no-files-found: ignore

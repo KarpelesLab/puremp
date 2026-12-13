@@ -84,3 +84,17 @@ run.
 
 For revision-to-revision comparisons within puremp, use the
 [paired benchmark workflow](benchmarks.md).
+
+## Checking allocation budgets
+
+The [comparison workflow](../.github/workflows/comparison.yml) builds
+bundled GMP and MPFR on x86-64 Linux and records seven samples per backend.
+It reports timing medians without enforcing timing thresholds. A mismatch,
+a missing workload or an allocation budget overrun fails the job.
+
+From `tools/comparison`, run `python3 report.py .` after generating both
+CSV files above. The [budgets](../tools/comparison/budgets.csv) count
+allocations plus reallocations and total requested bytes per warmed puremp
+operation. The initial ceilings use the v0.3.6 measurements with 10% headroom
+rounded down. Reused multiplication must keep making zero requests.
+Review the count and byte deltas when changing a budget.

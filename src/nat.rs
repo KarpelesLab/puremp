@@ -1818,7 +1818,7 @@ fn sqrt_rem(a: &Nat) -> (Nat, Nat) {
 }
 
 /// Integer square root of a `u128` (base case of [`Nat::isqrt`]).
-fn isqrt_u128(v: u128) -> u128 {
+pub(crate) fn isqrt_u128(v: u128) -> u128 {
     if v >> 64 == 0 {
         return isqrt_u64(v as u64) as u128;
     }

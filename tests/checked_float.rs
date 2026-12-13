@@ -105,3 +105,61 @@ fn exponent_range_checked_after_rounding() {
         Err(Error::Overflow)
     );
 }
+
+// The square of a midpoint is an exact integer times a power of two. Perturb
+// its last bit to exercise the sticky bit even far outside the u128 window.
+#[test]
+fn small_square_roots_on_both_sides_of_midpoints() {
+    use core::cmp::Ordering;
+    for p in [1u64, 2, 7, 24, 31, 32, 33, 52, 53, 61, 62, 63, 64] {
+        let low = 1u128 << (p - 1);
+        for n in [low, low + low / 2, 2 * low - 1] {
+            let exponent = 1 - p as i64;
+            let down = Float::from_int_exp(&Int::from_u128(n), exponent, p, Nearest);
+            let up = Float::from_int_exp(&Int::from_u128(n + 1), exponent, p, Nearest);
+            let midpoint_squared = Int::from_u128(2 * n + 1).square();
+            for extra in [1, 2, 63, 64, 65, 126, 193, 877] {
+                for perturbation in [-1, 0, 1] {
+                    let num = midpoint_squared.mul_2k(extra).add(&Int::from(perturbation));
+                    let x = Float::from_int_exp(
+                        &num,
+                        -((2 * p + extra) as i64),
+                        u64::from(num.bit_len()),
+                        Nearest,
+                    );
+                    for mode in [
+                        Nearest,
+                        TowardPositive,
+                        TowardNegative,
+                        TowardZero,
+                        AwayFromZero,
+                    ] {
+                        let above = match mode {
+                            Nearest => perturbation > 0 || (perturbation == 0 && n & 1 != 0),
+                            TowardPositive | AwayFromZero => true,
+                            TowardNegative | TowardZero => false,
+                        };
+                        let (actual, direction) = x.sqrt_ternary(p, mode);
+                        let expected = if above { &up } else { &down };
+                        assert_eq!(
+                            &actual, expected,
+                            "p={p}, n={n}, extra={extra}, perturbation={perturbation}, mode={mode:?}"
+                        );
+                        assert_eq!(actual.precision(), p);
+                        assert_eq!(
+                            direction,
+                            if above {
+                                Ordering::Greater
+                            } else {
+                                Ordering::Less
+                            }
+                        );
+                    }
+                }
+            }
+            let square =
+                Float::from_int_exp(&Int::from_u128(n).square(), 2 * exponent, 513, Nearest);
+            assert_eq!(square.sqrt_ternary(p, Nearest), (down, Ordering::Equal));
+        }
+    }
+}

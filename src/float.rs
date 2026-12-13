@@ -80,6 +80,55 @@ fn shifted_magnitude(sig: &Nat, shift: i128) -> Result<Nat> {
     })
 }
 
+// For p <= 63 the integer square root needs only p+1 bits, including
+// the guard bit. Its radicand fits in a u128. The integer remainder and
+// the discarded input bits together decide whether a tie is exact.
+fn sqrt_word(sig: &Nat, exp: i64, p: u64, mode: RoundingMode) -> Result<(Float, Ordering)> {
+    let bits = i128::from(sig.bit_len());
+    let exp = i128::from(exp);
+    let width = 2 * i128::from(p + 1) - ((exp + bits) & 1);
+    let shift = width - bits;
+    // Read the most significant 'width' bits, padding on the right if
+    // necessary. At most three source limbs intersect the window.
+    let radicand = if shift >= 0 {
+        sig.to_u128().expect("at most 128 bits") << shift
+    } else {
+        let drop = (-shift) as u64;
+        let limbs = &sig.as_limbs()[(drop / 64) as usize..];
+        let offset = drop % 64;
+        let low = u128::from(limbs[0]) | (u128::from(limbs.get(1).copied().unwrap_or(0)) << 64);
+        let mut window = low >> offset;
+        if limbs.len() == 3 {
+            // With a full third limb in the window the offset cannot be zero.
+            window |= u128::from(limbs[2]) << (128 - offset);
+        }
+        window
+    };
+    let root = crate::nat::isqrt_u128(radicand);
+    let guard = root & 1 != 0;
+    let sticky = root * root != radicand || (shift < 0 && sig.trailing_zeros() < (-shift) as u64);
+    let mut mantissa = (root >> 1) as u64;
+    let mut exponent = (exp - shift) / 2 + 1;
+    let direction = if !guard && !sticky {
+        Ordering::Equal
+    } else if crate::binary::increment(mode, false, mantissa & 1 != 0, guard, sticky) {
+        mantissa += 1;
+        if mantissa >> p != 0 {
+            mantissa >>= 1;
+            exponent += 1;
+        }
+        Ordering::Greater
+    } else {
+        Ordering::Less
+    };
+    let repr = Repr::Normal {
+        neg: false,
+        sig: Nat::from_u64(mantissa),
+        exp: i64::try_from(exponent).map_err(|_| Error::Overflow)?,
+    };
+    Ok((Float { repr, precision: p }, direction))
+}
+
 /// Round a signed magnitude after dropping `drop` low bits. The discarded
 /// part only matters through the guard bit and the OR of the bits below it.
 fn round_shift(neg: bool, sig: &Nat, drop: u64, mode: RoundingMode) -> (Nat, Ordering) {
@@ -681,6 +730,9 @@ impl Float {
                 sig,
                 exp,
             } => {
+                if precision <= 63 {
+                    return sqrt_word(sig, *exp, precision, mode);
+                }
                 // Leave an even exponent and at least two extra root bits.
                 // Truncating the radicand preserves the integer square root.
                 // Any discarded nonzero tail makes an otherwise exact square

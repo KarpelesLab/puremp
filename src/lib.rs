@@ -267,6 +267,8 @@ pub mod performance;
 pub use performance::{ArithmeticScratch, ModContext, Thresholds};
 #[cfg(feature = "sparse")]
 pub mod sparse;
+#[cfg(all(feature = "sparse", feature = "linalg", feature = "parallel"))]
+pub use sparse::lanczos_parallel;
 #[cfg(all(feature = "sparse", feature = "float"))]
 pub use sparse::{
     IterativeSolution, Jacobi, SparseCholesky, SparseLeastSquares, SparseLu, SparseRefinedSolution,
@@ -274,6 +276,8 @@ pub use sparse::{
     gmres_preconditioned, ichol0, ilu0, lsmr, lsqr, sparse_cholesky, sparse_lu,
     sparse_solve_refined,
 };
+#[cfg(all(feature = "sparse", feature = "linalg"))]
+pub use sparse::{LanczosSolution, lanczos};
 #[cfg(feature = "sparse")]
 pub use sparse::{SparseMatrix, SparsePoly};
 #[cfg(feature = "multivariate")]

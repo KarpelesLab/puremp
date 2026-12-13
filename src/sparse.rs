@@ -584,5 +584,11 @@ mod least;
 pub use least::{
     SparseLeastSquares, SparseRefinedSolution, SparseRefiner, lsmr, lsqr, sparse_solve_refined,
 };
+#[cfg(feature = "linalg")]
+mod lanczos;
 #[cfg(feature = "float")]
 mod products;
+#[cfg(all(feature = "linalg", feature = "parallel"))]
+pub use lanczos::lanczos_parallel;
+#[cfg(feature = "linalg")]
+pub use lanczos::{LanczosSolution, lanczos};

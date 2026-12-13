@@ -159,11 +159,56 @@ impl OdeTrajectory {
     /// zeros can be missed. Split the integration at known changes.
     pub fn first_event(
         &self,
-        mut event: impl FnMut(&Float, &[Float]) -> Float,
+        event: impl FnMut(&Float, &[Float]) -> Float,
         direction: EventDirection,
         time_tolerance: &Float,
         max_evaluations: usize,
     ) -> Result<Option<OdeEvent>, E> {
+        Ok(self
+            .scan(event, direction, 0, time_tolerance, max_evaluations, true)?
+            .pop())
+    }
+
+    /// Locates matching sign changes and sampled zeros in integration
+    /// order. Checks `interior_samples` equally spaced interior points of
+    /// each step in addition to its endpoints. Zero gives the node grid.
+    /// A run of sampled zeros contributes only its first point. Each
+    /// event records the cumulative evaluation count at discovery.
+    ///
+    /// The budget covers scanning and all bisections. Exhaustion returns
+    /// [`super::NumericalError::EvaluationLimit`] even after earlier hits.
+    /// Subdivision can reveal multiple crossings within a step. As with
+    /// [`Self::first_event`], unsampled tangencies or an even number of
+    /// crossings between samples can still go undetected. For one state
+    /// component, enable `roots` to isolate all zeros of the interpolant
+    /// with `component_roots`.
+    pub fn events(
+        &self,
+        event: impl FnMut(&Float, &[Float]) -> Float,
+        direction: EventDirection,
+        interior_samples: usize,
+        time_tolerance: &Float,
+        max_evaluations: usize,
+    ) -> Result<Vec<OdeEvent>, E> {
+        self.scan(
+            event,
+            direction,
+            interior_samples,
+            time_tolerance,
+            max_evaluations,
+            false,
+        )
+    }
+
+    fn scan(
+        &self,
+        mut event: impl FnMut(&Float, &[Float]) -> Float,
+        direction: EventDirection,
+        interior_samples: usize,
+        time_tolerance: &Float,
+        max_evaluations: usize,
+        first_only: bool,
+    ) -> Result<Vec<OdeEvent>, E> {
         if !time_tolerance.is_finite()
             || time_tolerance.is_zero()
             || time_tolerance.is_sign_negative()
@@ -179,68 +224,181 @@ impl OdeTrajectory {
             count += 1;
             let value = event(t, y);
             check_range(&value)?;
-            Ok(value)
+            Ok((value, count))
         };
         let first = &self.nodes[0];
         let w = first.t.precision();
-        let exact = |node: &Node, evaluations| {
-            Ok(Some(OdeEvent {
-                time: node.t.clone(),
-                state: self.rounded(&node.y),
-                bracket_width: Float::zero(w),
-                evaluations,
-            }))
+        let mut hits = Vec::new();
+        let sample = |t: &Float, y: &[Float], evaluations| OdeEvent {
+            time: t.clone(),
+            state: self.rounded(y),
+            bracket_width: Float::zero(w),
+            evaluations,
         };
-        let mut prev = eval(&first.t, &first.y)?;
+        let (mut prev, calls) = eval(&first.t, &first.y)?;
         if direction == EventDirection::Any && prev.is_zero() {
-            return exact(first, count);
+            hits.push(sample(&first.t, &first.y, calls));
+            if first_only {
+                return Ok(hits);
+            }
         }
+        let pieces = interior_samples.checked_add(1).ok_or(E::EvaluationLimit)?;
+        let num = |i: usize| Float::from_int(&Int::from(i as u64), w, Nearest);
+        let denom = num(pieces);
+        let half = Float::from_int_exp(&Int::ONE, -1, w, Nearest);
         for pair in self.nodes.windows(2) {
             let (a, b) = (&pair[0], &pair[1]);
-            let next = eval(&b.t, &b.y)?;
-            let rising = prev.is_sign_negative();
-            let matches = match direction {
-                EventDirection::Any => true,
-                EventDirection::Rising => rising,
-                EventDirection::Falling => !rising,
-            };
-            if !prev.is_zero() && matches && (next.is_zero() || next.is_sign_negative() != rising) {
-                if next.is_zero() {
-                    return exact(b, count);
-                }
-                let (mut left, mut right) = (a.t.clone(), b.t.clone());
-                let half = Float::from_int_exp(&Int::ONE, -1, w, Nearest);
-                loop {
-                    let mid = (&left + &right) * &half;
-                    let state = interpolate(a, b, &mid);
-                    let width = right.sub(&left, w, crate::RoundingMode::AwayFromZero).abs();
-                    let done = |bracket_width, evaluations| {
-                        Ok(Some(OdeEvent {
-                            time: mid.clone(),
-                            state: self.rounded(&state),
-                            bracket_width,
-                            evaluations,
-                        }))
-                    };
-                    if width <= *time_tolerance {
-                        return done(width, count);
-                    }
-                    if mid == left || mid == right {
+            let mut last = a.t.clone();
+            for i in 1..=pieces {
+                let t = if i == pieces {
+                    b.t.clone()
+                } else {
+                    let time = (&b.t - &a.t).fma(&(num(i) / &denom), &a.t, w, Nearest);
+                    if time == b.t
+                        || time == last
+                        || (time > last) != (b.t > a.t)
+                        || (time < b.t) != (b.t > a.t)
+                    {
                         return Err(E::InsufficientPrecision);
                     }
-                    let value = eval(&mid, &state)?;
-                    if value.is_zero() {
-                        return done(Float::zero(w), count);
-                    }
-                    if value.is_sign_negative() == rising {
-                        left = mid;
+                    time
+                };
+                let interpolated;
+                let y = if i == pieces {
+                    &b.y
+                } else {
+                    interpolated = interpolate(a, b, &t);
+                    &interpolated
+                };
+                let (next, mut evaluations) = eval(&t, y)?;
+                let rising = prev.is_sign_negative();
+                let matches = match direction {
+                    EventDirection::Any => true,
+                    EventDirection::Rising => rising,
+                    EventDirection::Falling => !rising,
+                };
+                if !prev.is_zero()
+                    && matches
+                    && (next.is_zero() || next.is_sign_negative() != rising)
+                {
+                    if next.is_zero() {
+                        hits.push(sample(&t, y, evaluations));
                     } else {
-                        right = mid;
+                        let (mut left, mut right) = (last, t.clone());
+                        loop {
+                            let mid = (&left + &right) * &half;
+                            let state = interpolate(a, b, &mid);
+                            let width =
+                                right.sub(&left, w, crate::RoundingMode::AwayFromZero).abs();
+                            if width <= *time_tolerance {
+                                hits.push(OdeEvent {
+                                    time: mid,
+                                    state: self.rounded(&state),
+                                    bracket_width: width,
+                                    evaluations,
+                                });
+                                break;
+                            }
+                            if mid == left || mid == right {
+                                return Err(E::InsufficientPrecision);
+                            }
+                            let (value, calls) = eval(&mid, &state)?;
+                            evaluations = calls;
+                            if value.is_zero() {
+                                hits.push(sample(&mid, &state, evaluations));
+                                break;
+                            }
+                            if value.is_sign_negative() == rising {
+                                left = mid;
+                            } else {
+                                right = mid;
+                            }
+                        }
+                    }
+                    if first_only {
+                        return Ok(hits);
                     }
                 }
+                last = t;
+                prev = next;
             }
-            prev = next;
         }
-        Ok(None)
+        Ok(hits)
+    }
+
+    /// Isolates all times at which the stored Hermite interpolant for
+    /// `component` equals `level`, including tangencies. Returns rational
+    /// brackets in integration order with time radii at most 2^(-bits).
+    /// Each certificate is exact for the cubic built from the binary
+    /// endpoints and slopes. It excludes ODE and interpolation errors.
+    /// At a shared node the preceding step determines multiplicity.
+    ///
+    /// Requires `roots`. Each cubic receives the given bisection budget.
+    /// A component fixed at the requested level for an entire step, a
+    /// zero-length trajectory, an invalid index or zero bits gives
+    /// [`crate::Error::Domain`]. Stored exponents outside ±2²⁰ give
+    /// [`crate::Error::ResourceLimit`] before rational conversion.
+    #[cfg(feature = "roots")]
+    pub fn component_roots(
+        &self,
+        component: usize,
+        level: &Float,
+        bits: u64,
+        max_bisections: usize,
+    ) -> crate::Result<Vec<crate::CertifiedRoot>> {
+        use crate::{CertifiedRoot, Error, Poly, Rational as R, isolate_real_roots};
+        let rat = |x: &Float| {
+            if x.exponent().is_some_and(|e| e.unsigned_abs() > 1 << 20) {
+                return Err(Error::ResourceLimit);
+            }
+            x.to_rational().ok_or(Error::Domain)
+        };
+        if component >= self.nodes[0].y.len() || self.nodes.len() < 2 || bits == 0 {
+            return Err(Error::Domain);
+        }
+        let level = rat(level)?;
+        let mut out = Vec::new();
+        for (k, pair) in self.nodes.windows(2).enumerate() {
+            let (a, b) = (&pair[0], &pair[1]);
+            let start = rat(&a.t)?;
+            let span = &rat(&b.t)? - &start;
+            let x = &rat(&a.y[component])? - &level;
+            let y = &rat(&b.y[component])? - &level;
+            let left = &rat(&a.dy[component])? * &span;
+            let right = &rat(&b.dy[component])? * &span;
+            // Coefficients in normalized time s=(t-start)/span.
+            let delta = &y - &x;
+            let cubic = (&left + &right) - (&delta + &delta);
+            let quadratic = &(&delta - &left) - &cubic;
+            let poly = Poly::new(alloc::vec![x, left, quadratic, cubic]);
+            let extra = span
+                .numerator()
+                .bit_len()
+                .saturating_sub(span.denominator().bit_len())
+                + 1;
+            let depth = bits
+                .checked_add(u64::from(extra))
+                .ok_or(Error::ResourceLimit)?;
+            for r in isolate_real_roots(&poly, depth, max_bisections)? {
+                // The unit endpoints lie on the dyadic subdivision grid.
+                // Exact endpoint roots are singletons. Drop a repeated
+                // starting node when the previous step already recorded it.
+                if (r.upper <= R::ZERO && (k > 0 || r.lower < R::ZERO))
+                    || (r.lower >= R::ONE && r.upper > R::ONE)
+                {
+                    continue;
+                }
+                let center = &start + &(&span * &r.midpoint);
+                let error = span.abs() * r.error;
+                out.push(CertifiedRoot {
+                    lower: &center - &error,
+                    upper: &center + &error,
+                    midpoint: center,
+                    error,
+                    multiplicity: r.multiplicity,
+                });
+            }
+        }
+        Ok(out)
     }
 }

@@ -7,6 +7,28 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
 
 ## [Unreleased]
 
+### Numeric conversions and rounding
+
+- Added native `f32` and `f64` conversions for integers, rationals, dyadics
+  and decimals, plus directed `Float::to_f32_round`, `to_f64_round`,
+  `to_int`, `from_int_exp` and `round_ternary`.
+- Fixed incorrect rounding of large ratios, high-precision floats and
+  subnormals. Mixed-precision division and square root now compute only
+  the bits needed for the requested result and its rounding direction.
+- Added rational radix I/O for bases 2–62 and `Rational::to_decimal_string`.
+  Fixed-point output now scales once per number. The `num-traits` bridge
+  supports primitive conversions for `Int`, `Nat` and `Rational`, including
+  128-bit integers.
+- Added `Decimal::precision`, `from_rational` and `to_exact_string`. Decimal
+  division rounds from the exact remainder, and rounding handles carries
+  across all significant digits. Serde preserves the exponent, including
+  for zero, and may emit exponent notation.
+- Dyadic decimal and fraction parsing now work without the `rational`
+  feature. Added `Dyadic::ceil` and avoided large shifts when comparing
+  values with distant scales.
+- Operations requiring a normalized exponent or scale outside `i64` now
+  report overflow or panic consistently in affected arithmetic paths.
+
 ## [0.3.3](https://github.com/KarpelesLab/puremp/compare/v0.3.2...v0.3.3) - 2026-11-04
 
 ### Added

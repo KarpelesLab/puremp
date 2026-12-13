@@ -41,6 +41,42 @@ let sum = Rational::new(Int::from_i64(1), Int::from_i64(2))   // 1/2
 assert_eq!(sum.to_string(), "5/6");
 ```
 
+## Choosing a conversion
+
+Parse a decimal string when its digits are the input. Use `from_f64` or
+`from_f32` to recover the exact value stored in a binary float. For example,
+the literal `0.1_f64` is slightly greater than one tenth.
+
+```rust
+use puremp::{Decimal, Float, Rational, Rounding, RoundingMode};
+
+let tenth: Rational = "0.1".parse().unwrap();
+let binary = Rational::from_f64(0.1).unwrap();
+assert!(binary > tenth);
+assert_eq!(binary.to_f64(), 0.1);
+
+let value = Rational::from_str_radix("a.8", 16).unwrap();
+assert_eq!(value.to_decimal_string(3), "10.500");
+let rounded = Decimal::from_rational(&value, 2, Rounding::HalfEven);
+assert_eq!(rounded.to_string(), "10");
+
+let x = Float::from_rational(&tenth, 256, RoundingMode::Nearest);
+let lower = x.to_f64_round(RoundingMode::TowardNegative);
+let upper = x.to_f64_round(RoundingMode::TowardPositive);
+assert_eq!(lower.next_up(), upper);
+```
+
+| Goal | API and behavior |
+|---|---|
+| Import a native float | `Rational`, `Dyadic` and `Decimal` preserve finite inputs exactly. `Int` and `Nat` truncate toward zero. These constructors return `None` for NaN, infinity or a negative integer result for `Nat`. |
+| Export to a native float | `to_f32` and `to_f64` round directly to nearest, breaking ties to even. `Float` also supports directed rounding with `to_f32_round` and `to_f64_round`. |
+| Control decimal precision | `Decimal::div` and `Decimal::from_rational` take **significant digits**. `Decimal::quantize(-2, mode)` keeps two fractional places. `Rational::to_decimal_string(2)` prints two places with ties away from zero. |
+| Preserve decimal scale | `Decimal::to_exact_string()` records the coefficient and exponent, including for zero. The `serde` feature uses plain decimal strings for exponents from −1024 through 0 and the compact exponent form otherwise. |
+
+`Rational::from_str_radix` and `write_radix` support bases 2 through 62.
+With `num-traits`, integer conversions via `ToPrimitive` truncate toward zero.
+The inherent `Rational::to_i64` returns `None` for a non-integer.
+
 ## Quick start (CLI)
 
 ```console

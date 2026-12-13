@@ -85,11 +85,25 @@ fn main() {
     println!("== rational ==");
     let r = Rational::new(Int::from_i64(355), Int::from_i64(113));
     bench("rational add+reduce", 5000, || r.add(&r).mul(&r));
+    bench("355/113 to 1000 decimal places", 100, || {
+        let mut out = String::new();
+        r.write_decimal(&mut out, 1000, false).unwrap();
+        out
+    });
 
     // ---- float ----
     println!("== float @ 1000 bits ==");
     let two = Float::from_int(&Int::from_i64(2), 1000, n);
     bench("sqrt(2)", 500, || two.sqrt(1000, n));
+    let root = two.sqrt(1000, n);
+    bench("Float to f64", 100_000, || {
+        std::hint::black_box(&root).to_f64()
+    });
+    bench("Float to nearest integer", 5_000, || root.round_to_int());
+    let tiny = Float::from_rational(&Rational::power_of_two(-100_000), 53, n);
+    bench("add with 100k-bit exponent gap", 100, || {
+        two.add(&tiny, 53, n)
+    });
     bench("pi", 20, || Float::pi(1000, n));
     bench("exp(1)", 20, || Float::e(1000, n));
 
@@ -97,6 +111,7 @@ fn main() {
     println!("== derived types ==");
     let da = Decimal::new(Int::from_i64(31415926535), -10);
     let db = Decimal::new(Int::from_i64(27182818284), -10);
+    bench("decimal cmp (same scale)", 20_000, || da.cmp(&db));
     bench("decimal mul (exact)", 20_000, || da.mul(&db));
     bench("decimal div @ 50 digits", 5_000, || {
         da.div(&db, 50, puremp::Rounding::HalfEven)

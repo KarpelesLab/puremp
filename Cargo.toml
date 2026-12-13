@@ -222,6 +222,10 @@ required-features = ["std", "int"]
 name = "differential"
 required-features = ["std", "int", "rational", "float", "decimal"]
 
+[[example]]
+name = "numerical_cookbook"
+required-features = ["std", "stats", "numerics", "sparse", "linalg", "roots"]
+
 [lints.rust]
 # Keep the public surface documented and the internal/external boundary honest.
 missing_docs = "warn"

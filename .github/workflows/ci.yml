@@ -63,6 +63,10 @@ jobs:
       - name: Test (all stable features)
         run: cargo test --features "${{ env.STABLE_FEATURES }}"
 
+      - name: Run numerical cookbook
+        if: runner.os == 'Linux'
+        run: cargo run --example numerical_cookbook --features "${{ env.STABLE_FEATURES }}"
+
   nightly-simd:
     name: Nightly (all features incl. simd)
     runs-on: ubuntu-latest

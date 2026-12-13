@@ -5290,16 +5290,17 @@ fn div_3by2(u2: Limb, u1: Limb, u0: Limb, d1: Limb, d0: Limb, v: Limb) -> (Limb,
 fn submul_1(r: &mut [Limb], a: &[Limb], q: Limb) -> Limb {
     debug_assert_eq!(r.len(), a.len());
     use crate::limb::DLimb;
-    // r − x = !(!r + x): with w = aᵢ·q + !rᵢ (< 2^128, independent of the
-    // carry), adding the running carry last gives !(new rᵢ) in the low limb
-    // and the borrow-out in the high part — the same short loop-carried chain
-    // as the addmul kernels, instead of multiply → add → subtract → add.
+    // Subtract the product first so the next limb can start before the
+    // running borrow arrives. Both borrows fit with the high product limb
+    // since aᵢ·q + c ≤ (β−1)² + (β−1) = β(β−1), for β = 2^64.
     let mut c: Limb = 0;
     let mut step = |ri: &mut Limb, ai: Limb| {
-        let w = ai as DLimb * q as DLimb + (!*ri) as DLimb;
-        let (s, k) = (w as Limb).overflowing_add(c);
-        c = (w >> LIMB_BITS) as Limb + Limb::from(k);
-        *ri = !s;
+        let w = ai as DLimb * q as DLimb;
+        let (v, b1) = ri.overflowing_sub(w as Limb);
+        let hi = (w >> LIMB_BITS) as Limb + Limb::from(b1);
+        let (s, b2) = v.overflowing_sub(c);
+        c = hi + Limb::from(b2);
+        *ri = s;
     };
     let (r2, r_tail) = r.as_chunks_mut::<2>();
     let (a2, a_tail) = a.as_chunks::<2>();
@@ -7598,6 +7599,33 @@ mod tests {
             assert_eq!(mp_shape(3 << 42), Some(3 << 42));
             assert_eq!(mp_shape((3 << 42) + 1), None);
             assert!(!ntt_worthwhile(1 << 42, 1 << 42, false));
+        }
+    }
+
+    #[test]
+    fn submul_borrows_match_wide_products() {
+        // Include full borrow chains, double borrows and odd-length tails.
+        let edge = [0, 1, 2, 1 << 63, Limb::MAX - 1, Limb::MAX];
+        for q in edge {
+            for x in edge {
+                for y in edge {
+                    let a = [x, Limb::MAX, y, x, 0];
+                    for len in 0..=a.len() {
+                        let mut r = [0, y, x, 0, Limb::MAX];
+                        let mut expected = r;
+                        let mut carry = 0;
+                        for i in 0..len {
+                            let product = u128::from(q) * u128::from(a[i]) + carry;
+                            let (v, borrow) = expected[i].overflowing_sub(product as Limb);
+                            expected[i] = v;
+                            carry = (product >> LIMB_BITS) + u128::from(borrow);
+                        }
+                        let out = submul_1(&mut r[..len], &a[..len], q);
+                        assert_eq!(u128::from(out), carry);
+                        assert_eq!(r, expected);
+                    }
+                }
+            }
         }
     }
 

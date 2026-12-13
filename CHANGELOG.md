@@ -41,6 +41,8 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
 - Reuse working storage for large modular powers, floating-point addition
   and division. Round single-word results directly and propagate carries
   and borrows in larger groups.
+- Speed up long division by subtracting each partial product before
+  applying the borrow from the preceding limb.
 - Use certified prime-log reduction for high-precision logarithms. Skip
   the orthogonal basis when requesting eigenvalues alone.
 

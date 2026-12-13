@@ -21,6 +21,10 @@ int main(void) {
     PurempFMatrix *sum = puremp_fmatrix_add(a, a, 100, 0);
     PurempFMatrix *diff = puremp_fmatrix_sub(a, a, 100, 3);
     PurempFMatrix *prod = puremp_fmatrix_mul(a, c, 100, 0);
+    PurempFMatrix *automatic = puremp_fmatrix_mul_parallel(a, c, 100, 0, 0);
+    expect(automatic, 0, 0, 6.0);
+    puremp_fmatrix_free(automatic);
+    assert(!puremp_fmatrix_mul_parallel(c, a, 100, 0, 1));
     assert(!puremp_fmatrix_mul(NULL, c, 80, 0));
     assert(!puremp_fmatrix_mul(a, c, 0, 0));
     assert(!puremp_fmatrix_add(a, a, 80, 5));

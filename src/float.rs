@@ -58,6 +58,8 @@ mod scaling;
 mod scratch;
 mod stable;
 pub use scratch::FloatScratch;
+#[cfg(feature = "ffi")]
+pub(crate) use stable::log_sum;
 
 use core::cmp::Ordering;
 use core::fmt;

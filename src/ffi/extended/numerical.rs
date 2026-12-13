@@ -102,6 +102,22 @@ macro_rules! binary {
 binary!(puremp_fmatrix_add, checked_add);
 binary!(puremp_fmatrix_sub, checked_sub);
 binary!(puremp_fmatrix_mul, checked_mul);
+operation! {
+    /// Matrix product with a per-call thread limit including the caller.
+    /// Zero selects automatic scheduling and one requests serial execution.
+    fn puremp_fmatrix_mul_parallel(a:PurempFMatrix,b:PurempFMatrix; precision:u64,rounding:c_int,threads:usize) -> PurempFMatrix {
+        if !(0..=4).contains(&rounding) { return None; }
+        let mode = rounding_from_c(rounding);
+        if threads == 1 || (!cfg!(feature = "parallel") && threads == 0) {
+            a.checked_mul(b,precision,mode).ok()
+        } else {
+            #[cfg(feature = "parallel")]
+            { crate::parallel::with_threads(threads, || a.checked_mul_parallel(b,precision,mode).ok()) }
+            #[cfg(not(feature = "parallel"))]
+            { None }
+        }
+    }
+}
 
 operation! {
     /// Matrix exponential of a real square matrix.

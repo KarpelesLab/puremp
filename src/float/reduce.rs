@@ -259,14 +259,18 @@ impl Float {
         Self::finite_norm(xs, p, mode).unwrap_or_else(|e| Self::reduction_error(e, p))
     }
 
-    fn finite_norm(xs: &[Self], p: u64, mode: RoundingMode) -> Result<(Self, Ordering)> {
+    pub(crate) fn finite_norm<T: core::borrow::Borrow<Self>>(
+        xs: &[T],
+        p: u64,
+        mode: RoundingMode,
+    ) -> Result<(Self, Ordering)> {
         Self::squares(xs)?.finish(p, mode, true)
     }
 
-    fn squares(xs: &[Self]) -> Result<Accumulator> {
+    fn squares<T: core::borrow::Borrow<Self>>(xs: &[T]) -> Result<Accumulator> {
         let mut acc = Accumulator::default();
         for x in xs {
-            match &x.repr {
+            match &x.borrow().repr {
                 Repr::Normal { sig, exp, .. } => {
                     acc.add(false, &sig.square(), 2 * i128::from(*exp))
                 }

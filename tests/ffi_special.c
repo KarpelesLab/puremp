@@ -44,6 +44,16 @@ int main(void) {
     assert(!puremp_float_logsumexp(NULL, 0, 80, 0));
     assert(!puremp_float_norm(bad, 1, 80, 0));
     expect(puremp_float_sum(xs, 3, 80, 0), 0.5);
+    assert(puremp_parallel_threads() >= 1);
+    expect(puremp_float_sum_parallel(xs, 3, 80, 0, 1), 0.5);
+    expect(puremp_float_weighted_sum_parallel(xs, xs, 3, 80, 0, 0), 2.25);
+    expect(puremp_float_norm_parallel(xs, 3, 80, 0, 0), 1.5);
+    expect(puremp_float_logsumexp_parallel(xs, 1, 80, 0, 0), 1);
+    assert(!puremp_float_sum_parallel(bad, 1, 80, 0, 0));
+    assert(!puremp_float_dot_parallel(xs, NULL, 3, 80, 0, 0));
+    const PurempFloat *many[4096];
+    for (size_t i = 0; i < 4096; ++i) many[i] = half;
+    expect(puremp_float_dot_parallel(many, many, 4096, 80, 0, 0), 1024);
     expect(puremp_float_dot(xs, xs, 3, 80, 0), 2.25);
     expect(puremp_float_dot(NULL, NULL, 0, 80, 0), 0);
     assert(!puremp_float_sum(NULL, 1, 80, 0));

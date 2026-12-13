@@ -165,7 +165,7 @@ impl Float {
     }
 }
 
-fn log_sum<const PARALLEL: bool>(xs: &[&Float], p: u64, m: RoundingMode) -> Result<Float> {
+pub(crate) fn log_sum<const PARALLEL: bool>(xs: &[&Float], p: u64, m: RoundingMode) -> Result<Float> {
     if xs.is_empty() || xs.iter().any(|x| !x.is_finite()) {
         return Err(Error::Domain);
     }

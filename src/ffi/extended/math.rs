@@ -207,6 +207,19 @@ pub unsafe extern "C" fn puremp_float_remquo(
     })
 }
 
+/// Maximum available threads per operation. A serial build returns one.
+#[unsafe(no_mangle)]
+pub extern "C" fn puremp_parallel_threads() -> usize {
+    #[cfg(feature = "parallel")]
+    {
+        crate::parallel::threads()
+    }
+    #[cfg(not(feature = "parallel"))]
+    {
+        1
+    }
+}
+
 enum Reduction {
     Sum,
     Dot(*const *const PurempFloat),
@@ -242,30 +255,43 @@ unsafe fn reduce_handles(
     len: usize,
     p: u64,
     rounding: c_int,
+    threads: usize,
 ) -> *mut PurempFloat {
     catch_pointer(|| {
         if p == 0 || p >= 1 << 30 || !(0..=4).contains(&rounding) {
             return None;
         }
-        let x = unsafe { float_refs(xs, len) }?;
         let mode = rounding_from_c(rounding);
+        let x = unsafe { float_refs(xs, len) }?;
+        let y = match op {
+            Reduction::Dot(ptr) => Some(unsafe { float_refs(ptr, len) }?),
+            _ => None,
+        };
+        // Keep the owners in C. Only shared references enter the workers.
+        #[cfg(feature = "parallel")]
+        if threads != 1 {
+            return crate::parallel::with_threads(threads, || {
+                let value = match op {
+                    Reduction::LogSumExp => crate::float::log_sum::<true>(&x, p, mode),
+                    _ => Float::parallel_reduce(
+                        &x,
+                        y.as_deref(),
+                        p,
+                        mode,
+                        matches!(op, Reduction::Norm),
+                    ),
+                };
+                value.ok().map(flt_handle)
+            });
+        }
+        #[cfg(not(feature = "parallel"))]
+        if threads > 1 {
+            return None;
+        }
         let value = match op {
-            Reduction::Sum => Float::reduce(&x, None, p, mode, true).ok()?.0,
-            Reduction::Dot(ptr) => {
-                Float::reduce(&x, Some(&unsafe { float_refs(ptr, len) }?), p, mode, true)
-                    .ok()?
-                    .0
-            }
-            Reduction::Norm | Reduction::LogSumExp => {
-                let mut values = alloc::vec::Vec::new();
-                values.try_reserve_exact(x.len()).ok()?;
-                values.extend(x.into_iter().cloned());
-                if matches!(op, Reduction::Norm) {
-                    Float::checked_norm(&values, p, mode).ok()?
-                } else {
-                    Float::checked_logsumexp(&values, p, mode).ok()?
-                }
-            }
+            Reduction::Norm => Float::finite_norm(&x, p, mode).ok()?.0,
+            Reduction::LogSumExp => crate::float::log_sum::<false>(&x, p, mode).ok()?,
+            _ => Float::reduce(&x, y.as_deref(), p, mode, true).ok()?.0,
         };
         Some(flt_handle(value))
     })
@@ -283,7 +309,7 @@ pub unsafe extern "C" fn puremp_float_sum(
     rounding: c_int,
 ) -> *mut PurempFloat {
     // SAFETY: The array contract is inherited from this entry point.
-    unsafe { reduce_handles(xs, Reduction::Sum, len, precision, rounding) }
+    unsafe { reduce_handles(xs, Reduction::Sum, len, precision, rounding, 1) }
 }
 
 /// Dot product of finite values with one rounding. Empty arrays yield +0.
@@ -299,7 +325,7 @@ pub unsafe extern "C" fn puremp_float_dot(
     rounding: c_int,
 ) -> *mut PurempFloat {
     // SAFETY: The array contracts are inherited from this entry point.
-    unsafe { reduce_handles(xs, Reduction::Dot(ys), len, precision, rounding) }
+    unsafe { reduce_handles(xs, Reduction::Dot(ys), len, precision, rounding, 1) }
 }
 
 /// Weighted sum with the same contract as [`puremp_float_dot`].
@@ -314,7 +340,7 @@ pub unsafe extern "C" fn puremp_float_weighted_sum(
     p: u64,
     rounding: c_int,
 ) -> *mut PurempFloat {
-    unsafe { reduce_handles(xs, Reduction::Dot(weights), len, p, rounding) }
+    unsafe { reduce_handles(xs, Reduction::Dot(weights), len, p, rounding, 1) }
 }
 
 /// Euclidean norm with one rounding. An empty array yields +0.
@@ -328,7 +354,7 @@ pub unsafe extern "C" fn puremp_float_norm(
     p: u64,
     rounding: c_int,
 ) -> *mut PurempFloat {
-    unsafe { reduce_handles(xs, Reduction::Norm, len, p, rounding) }
+    unsafe { reduce_handles(xs, Reduction::Norm, len, p, rounding, 1) }
 }
 
 /// Natural log of a sum of exponentials for a nonempty array.
@@ -342,8 +368,37 @@ pub unsafe extern "C" fn puremp_float_logsumexp(
     p: u64,
     rounding: c_int,
 ) -> *mut PurempFloat {
-    unsafe { reduce_handles(xs, Reduction::LogSumExp, len, p, rounding) }
+    unsafe { reduce_handles(xs, Reduction::LogSumExp, len, p, rounding, 1) }
 }
+
+macro_rules! threaded_reduction {
+    ($name:ident, $op:expr $(, $y:ident)?) => {
+        /// Finite reduction with a per-call thread limit. Zero selects
+        /// the available parallelism. One always uses the serial path.
+        /// Returns null on invalid input or an unsupported thread request.
+        ///
+        /// # Safety
+        /// Each non-null array must hold `len` null or live float pointers
+        /// that remain valid and immutable until the function returns.
+        #[unsafe(no_mangle)]
+        pub unsafe extern "C" fn $name(
+            xs: *const *const PurempFloat,
+            $($y: *const *const PurempFloat,)?
+            len: usize, p: u64, rounding: c_int, threads: usize,
+        ) -> *mut PurempFloat {
+            unsafe { reduce_handles(xs, $op, len, p, rounding, threads) }
+        }
+    };
+}
+threaded_reduction!(puremp_float_sum_parallel, Reduction::Sum);
+threaded_reduction!(puremp_float_dot_parallel, Reduction::Dot(ys), ys);
+threaded_reduction!(
+    puremp_float_weighted_sum_parallel,
+    Reduction::Dot(weights),
+    weights
+);
+threaded_reduction!(puremp_float_norm_parallel, Reduction::Norm);
+threaded_reduction!(puremp_float_logsumexp_parallel, Reduction::LogSumExp);
 
 rounded!(puremp_float_exp2, checked_exp2);
 rounded!(puremp_float_expm1, checked_expm1);

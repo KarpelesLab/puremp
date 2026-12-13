@@ -258,6 +258,17 @@ PurempFloat *puremp_float_norm(const PurempFloat *const *xs, size_t len, uint64_
 /* Stable log(sum(exp(xs))). Requires a nonempty array of finite values. */
 PurempFloat *puremp_float_logsumexp(const PurempFloat *const *xs, size_t len, uint64_t precision, int rounding);
 
+/* Thread limits include the caller. 0 selects automatic scheduling, 1 forces
+ * serial execution, higher limits require the parallel feature. Each function
+ * has the input, rounding and ownership rules of its serial counterpart.
+ * Inputs must stay immutable for the synchronous call. */
+size_t puremp_parallel_threads(void);
+PurempFloat *puremp_float_sum_parallel(const PurempFloat *const *xs, size_t len, uint64_t precision, int rounding, size_t threads);
+PurempFloat *puremp_float_dot_parallel(const PurempFloat *const *xs, const PurempFloat *const *ys, size_t len, uint64_t precision, int rounding, size_t threads);
+PurempFloat *puremp_float_weighted_sum_parallel(const PurempFloat *const *xs, const PurempFloat *const *weights, size_t len, uint64_t precision, int rounding, size_t threads);
+PurempFloat *puremp_float_norm_parallel(const PurempFloat *const *xs, size_t len, uint64_t precision, int rounding, size_t threads);
+PurempFloat *puremp_float_logsumexp_parallel(const PurempFloat *const *xs, size_t len, uint64_t precision, int rounding, size_t threads);
+
 PurempFloat *puremp_float_exp2(const PurempFloat *a, uint64_t precision, int rounding);
 PurempFloat *puremp_float_expm1(const PurempFloat *a, uint64_t precision, int rounding);
 PurempFloat *puremp_float_log2(const PurempFloat *a, uint64_t precision, int rounding);
@@ -509,6 +520,8 @@ PurempFMatrix *puremp_fmatrix_transpose(const PurempFMatrix *a);
 PurempFMatrix *puremp_fmatrix_add(const PurempFMatrix *a, const PurempFMatrix *b, uint64_t precision, int rounding);
 PurempFMatrix *puremp_fmatrix_sub(const PurempFMatrix *a, const PurempFMatrix *b, uint64_t precision, int rounding);
 PurempFMatrix *puremp_fmatrix_mul(const PurempFMatrix *a, const PurempFMatrix *b, uint64_t precision, int rounding);
+/* Same thread limits as puremp_float_dot_parallel. */
+PurempFMatrix *puremp_fmatrix_mul_parallel(const PurempFMatrix *a, const PurempFMatrix *b, uint64_t precision, int rounding, size_t threads);
 /* Matrix functions require square input. The principal real logarithm
  * excludes eigenvalues on the nonpositive real axis. max_steps limits
  * QR steps and square roots separately. A failed evaluation returns NULL. */

@@ -15,9 +15,9 @@ impl Accumulator {
 }
 
 impl Float {
-    fn parallel_reduce(
-        xs: &[Self],
-        ys: Option<&[Self]>,
+    pub(crate) fn parallel_reduce<T: core::borrow::Borrow<Self> + Sync>(
+        xs: &[T],
+        ys: Option<&[T]>,
         p: u64,
         mode: RoundingMode,
         root: bool,
@@ -30,7 +30,7 @@ impl Float {
         let grain = if ys.is_none() && !root { 8192 } else { 2048 };
         if parallel::workers(xs.len(), grain) == 1 {
             return if root {
-                Self::checked_norm(xs, p, mode)
+                Self::finite_norm(xs, p, mode).map(|r| r.0)
             } else {
                 Self::reduce(xs, ys, p, mode, true).map(|r| r.0)
             };

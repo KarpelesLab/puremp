@@ -87,8 +87,8 @@ operation! {
 operation! {
     /// Complex quotient with a nonzero denominator.
     fn puremp_complex_div(a:PurempComplex,b:PurempComplex) -> PurempComplex {
-        if b.re.is_zero() && b.im.is_zero(){return None;}
-        complex(a.div(b))
+        let p = a.re.precision().max(a.im.precision()).max(b.re.precision()).max(b.im.precision());
+        complex(a.checked_div(b,p,RoundingMode::Nearest).ok()?)
     }
 }
 

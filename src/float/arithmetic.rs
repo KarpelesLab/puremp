@@ -88,6 +88,33 @@ fn sum(a: (bool, &Nat, i128), b: (bool, &Nat, i128), bits: i128) -> Result<(Int,
 }
 
 impl Float {
+    /// Nonzero integer ratio times a power of two. The scale changes
+    /// only the final exponent, including after a rounding carry.
+    #[cfg(feature = "complex")]
+    pub(crate) fn scaled_ratio(
+        n: Int,
+        d: Int,
+        shift: i128,
+        p: u64,
+        mode: RoundingMode,
+    ) -> Result<Self> {
+        let exact = |x: Int| {
+            debug_assert!(!x.is_zero());
+            let neg = x.is_negative();
+            let sig = x.into_magnitude();
+            Self {
+                precision: sig.bit_len(),
+                repr: Repr::Normal { neg, sig, exp: 0 },
+            }
+        };
+        let mut q = exact(n).checked_div(&exact(d), p, mode)?;
+        let Repr::Normal { exp, .. } = &mut q.repr else {
+            unreachable!()
+        };
+        *exp = i64::try_from(i128::from(*exp) + shift).map_err(|_| Error::Overflow)?;
+        Ok(q)
+    }
+
     /// Returns `self * multiplier + addend` with one final rounding.
     /// The exact product can exceed the representable exponent range.
     /// An invalid product or a sum of opposite infinities gives NaN.

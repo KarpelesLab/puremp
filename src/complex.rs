@@ -13,6 +13,9 @@
 //! is available for field-like components (`Rational`, `Decimal`, `FixedFloat`)
 //! but not for `Int`.
 
+#[cfg(feature = "float")]
+mod division;
+
 use core::fmt;
 use core::ops::{Add, Div, Mul, Neg, Sub};
 
@@ -139,7 +142,9 @@ where
     T: Clone + Add<Output = T> + Sub<Output = T> + Mul<Output = T> + Div<Output = T>,
 {
     /// Returns `self / rhs = self · conj(rhs) / |rhs|²`. Requires a divisible
-    /// component type (not available for `Complex<Int>`).
+    /// component type (not available for `Complex<Int>`). This generic
+    /// formula rounds each scalar operation separately. For `Complex<Float>`,
+    /// use `checked_div` or `div_rounded` to round each component once.
     pub fn div(&self, rhs: &Complex<T>) -> Complex<T> {
         let denom = rhs.re.clone() * rhs.re.clone() + rhs.im.clone() * rhs.im.clone();
         let re =
@@ -431,18 +436,7 @@ impl Complex<crate::float::Float> {
 
     /// Complex quotient `a/b = a·conj(b)/|b|²`, components rounded to `p` bits.
     fn cdiv(a: &Complex<crate::float::Float>, b: &Complex<crate::float::Float>, p: u64) -> Self {
-        use crate::float::{Float, RoundingMode::Nearest};
-        let br2 = Float::mul(&b.re, &b.re, p, Nearest);
-        let bi2 = Float::mul(&b.im, &b.im, p, Nearest);
-        let denom = Float::add(&br2, &bi2, p, Nearest);
-        let ac = Float::mul(&a.re, &b.re, p, Nearest);
-        let bd = Float::mul(&a.im, &b.im, p, Nearest);
-        let bc = Float::mul(&a.im, &b.re, p, Nearest);
-        let ad = Float::mul(&a.re, &b.im, p, Nearest);
-        Complex {
-            re: Float::div(&Float::add(&ac, &bd, p, Nearest), &denom, p, Nearest),
-            im: Float::div(&Float::sub(&bc, &ad, p, Nearest), &denom, p, Nearest),
-        }
+        a.div_rounded(b, p, crate::float::RoundingMode::Nearest)
     }
 
     /// Multiply by the imaginary unit: `i·z = −z.im + z.re·i` (exact — a swap

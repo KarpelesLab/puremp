@@ -140,10 +140,8 @@ fn initial(a: &[C], w: u64) -> Result<Vec<C>> {
     let step = Float::pi(w, Nearest) * Float::from_int(&Int::from(2), w, Nearest)
         / Float::from_int(&Int::from(n), w, Nearest);
     let unit = |theta: &Float| -> Result<C> {
-        Ok(C::new(
-            theta.checked_cos(w, Nearest)?,
-            theta.checked_sin(w, Nearest)?,
-        ))
+        let (sin, cos) = theta.checked_sin_cos(w, Nearest)?;
+        Ok(C::new(cos, sin))
     };
     let rotation = unit(&step)?;
     // An asymmetric angular shift avoids forcing conjugate or real iterates

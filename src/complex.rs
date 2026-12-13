@@ -283,10 +283,11 @@ impl Complex<crate::float::Float> {
     pub fn exp(&self) -> Complex<crate::float::Float> {
         use crate::float::{Float, RoundingMode::Nearest};
         let p = self.working_precision();
+        let (sin, cos) = self.im.sin_cos(p, Nearest);
         let er = self.re.exp(p, Nearest);
         Complex {
-            re: Float::mul(&er, &self.im.cos(p, Nearest), p, Nearest),
-            im: Float::mul(&er, &self.im.sin(p, Nearest), p, Nearest),
+            re: Float::mul(&er, &cos, p, Nearest),
+            im: Float::mul(&er, &sin, p, Nearest),
         }
     }
 
@@ -364,19 +365,10 @@ impl Complex<crate::float::Float> {
     pub fn sin(&self) -> Complex<crate::float::Float> {
         use crate::float::{Float, RoundingMode::Nearest};
         let p = self.working_precision();
+        let (sin, cos) = self.re.sin_cos(p, Nearest);
         Complex {
-            re: Float::mul(
-                &self.re.sin(p, Nearest),
-                &self.im.cosh(p, Nearest),
-                p,
-                Nearest,
-            ),
-            im: Float::mul(
-                &self.re.cos(p, Nearest),
-                &self.im.sinh(p, Nearest),
-                p,
-                Nearest,
-            ),
+            re: Float::mul(&sin, &self.im.cosh(p, Nearest), p, Nearest),
+            im: Float::mul(&cos, &self.im.sinh(p, Nearest), p, Nearest),
         }
     }
 
@@ -384,20 +376,10 @@ impl Complex<crate::float::Float> {
     pub fn cos(&self) -> Complex<crate::float::Float> {
         use crate::float::{Float, RoundingMode::Nearest};
         let p = self.working_precision();
+        let (sin, cos) = self.re.sin_cos(p, Nearest);
         Complex {
-            re: Float::mul(
-                &self.re.cos(p, Nearest),
-                &self.im.cosh(p, Nearest),
-                p,
-                Nearest,
-            ),
-            im: Float::mul(
-                &self.re.sin(p, Nearest),
-                &self.im.sinh(p, Nearest),
-                p,
-                Nearest,
-            )
-            .neg(),
+            re: Float::mul(&cos, &self.im.cosh(p, Nearest), p, Nearest),
+            im: Float::mul(&sin, &self.im.sinh(p, Nearest), p, Nearest).neg(),
         }
     }
 
@@ -486,19 +468,10 @@ impl Complex<crate::float::Float> {
     pub fn sinh(&self) -> Complex<crate::float::Float> {
         use crate::float::{Float, RoundingMode::Nearest};
         let p = self.working_precision();
+        let (sin, cos) = self.im.sin_cos(p, Nearest);
         Complex {
-            re: Float::mul(
-                &self.re.sinh(p, Nearest),
-                &self.im.cos(p, Nearest),
-                p,
-                Nearest,
-            ),
-            im: Float::mul(
-                &self.re.cosh(p, Nearest),
-                &self.im.sin(p, Nearest),
-                p,
-                Nearest,
-            ),
+            re: Float::mul(&self.re.sinh(p, Nearest), &cos, p, Nearest),
+            im: Float::mul(&self.re.cosh(p, Nearest), &sin, p, Nearest),
         }
     }
 
@@ -506,19 +479,10 @@ impl Complex<crate::float::Float> {
     pub fn cosh(&self) -> Complex<crate::float::Float> {
         use crate::float::{Float, RoundingMode::Nearest};
         let p = self.working_precision();
+        let (sin, cos) = self.im.sin_cos(p, Nearest);
         Complex {
-            re: Float::mul(
-                &self.re.cosh(p, Nearest),
-                &self.im.cos(p, Nearest),
-                p,
-                Nearest,
-            ),
-            im: Float::mul(
-                &self.re.sinh(p, Nearest),
-                &self.im.sin(p, Nearest),
-                p,
-                Nearest,
-            ),
+            re: Float::mul(&self.re.cosh(p, Nearest), &cos, p, Nearest),
+            im: Float::mul(&self.re.sinh(p, Nearest), &sin, p, Nearest),
         }
     }
 

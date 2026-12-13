@@ -369,10 +369,7 @@ impl TaylorCoefficient for crate::Float {
     }
     fn sin_cos_constant(&self) -> Result<(Self, Self)> {
         use crate::RoundingMode::Nearest;
-        Ok((
-            self.checked_sin(self.precision(), Nearest)?,
-            self.checked_cos(self.precision(), Nearest)?,
-        ))
+        self.checked_sin_cos(self.precision(), Nearest)
     }
 }
 

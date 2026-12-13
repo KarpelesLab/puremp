@@ -169,10 +169,8 @@ impl Chirp {
         let angle =
             Float::pi(w, Nearest).div(&Float::from_int(&Int::from(n), w, Nearest), w, Nearest);
         // Consecutive ratios of exp(-πi k²/n) differ by a fixed rotation.
-        let mut ratio = C::new(
-            angle.checked_cos(w, Nearest)?,
-            angle.checked_sin(w, Nearest)?.neg(),
-        );
+        let (sin, cos) = angle.checked_sin_cos(w, Nearest)?;
+        let mut ratio = C::new(cos, sin.neg());
         let rotation = ratio.mul(&ratio);
         let mut phase = Vec::with_capacity(n);
         let mut spectrum = vec![zero(w); m];

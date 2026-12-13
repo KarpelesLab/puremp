@@ -7,6 +7,20 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
 
 ## [Unreleased]
 
+## [0.3.5](https://github.com/KarpelesLab/puremp/compare/v0.3.4...v0.3.5) - 2026-12-13
+
+### Other
+
+- Integrate smooth functions and solve initial value problems at caller-selected precision
+- Preserve tiny logarithms near one and compare arithmetic with independent seeded oracles
+- Track paired arithmetic benchmark regressions and archive CI measurements
+- Check arithmetic domains and modular compatibility and add configurable size limits
+- Reuse arithmetic scratch space and modular reductions, tune thresholds and add parallel paths
+- Add sparse algebra, multivariate Gröbner bases and exact two-phase simplex
+- Add single-rounding decimal division, roots, powers, contexts and compact formatting
+- Merge remote-tracking branch 'origin/master'
+- Add forward-mode automatic differentiation over generic rings and Float
+
 ## [0.3.4](https://github.com/KarpelesLab/puremp/compare/v0.3.3...v0.3.4) - 2026-12-13
 
 ### Added

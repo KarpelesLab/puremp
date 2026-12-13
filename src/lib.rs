@@ -114,6 +114,8 @@ mod simd_kernels;
 mod limb;
 
 #[cfg(feature = "int")]
+mod binary;
+#[cfg(feature = "int")]
 pub mod int;
 #[cfg(feature = "int")]
 mod int_bits;

@@ -3133,6 +3133,18 @@ impl Nat {
         n
     }
 
+    /// Truncates a finite `f64` toward zero. Returns `None` for a negative
+    /// integer result, NaN, or infinity.
+    pub fn from_f64(x: f64) -> Option<Self> {
+        let n = crate::Int::from_f64(x)?;
+        (!n.is_negative()).then(|| n.into_magnitude())
+    }
+
+    /// Truncates a finite `f32` toward zero, as in [`Nat::from_f64`].
+    pub fn from_f32(x: f32) -> Option<Self> {
+        Self::from_f64(f64::from(x))
+    }
+
     /// Returns `true` if this value is zero.
     #[inline]
     pub fn is_zero(&self) -> bool {
@@ -4255,9 +4267,11 @@ impl Nat {
         if self.is_zero() || bits == 0 {
             return self.clone();
         }
-        let limb_shift = (bits / LIMB_BITS as u64) as usize;
+        let limb_shift =
+            usize::try_from(bits / LIMB_BITS as u64).expect("left shift exceeds address space");
         let bit_shift = (bits % LIMB_BITS as u64) as u32;
-        let mut out = alloc::vec![0 as Limb; limb_shift];
+        let mut out = Vec::with_capacity(limb_shift + self.limbs.len() + 1);
+        out.resize(limb_shift, 0);
         if bit_shift == 0 {
             out.extend_from_slice(&self.limbs);
         } else {
@@ -4280,12 +4294,12 @@ impl Nat {
         if self.is_zero() || bits == 0 {
             return self.clone();
         }
-        let limb_shift = (bits / LIMB_BITS as u64) as usize;
-        let bit_shift = (bits % LIMB_BITS as u64) as u32;
-        if limb_shift >= self.limbs.len() {
+        let limb_shift = bits / LIMB_BITS as u64;
+        if limb_shift >= self.limbs.len() as u64 {
             return Nat::zero();
         }
-        let src = &self.limbs[limb_shift..];
+        let bit_shift = (bits % LIMB_BITS as u64) as u32;
+        let src = &self.limbs[limb_shift as usize..];
         let mut out = Vec::with_capacity(src.len());
         if bit_shift == 0 {
             out.extend_from_slice(src);
@@ -5318,6 +5332,11 @@ impl Nat {
         limbs_to_f64(&self.limbs, true)
     }
 
+    /// Returns the nearest `f32` (ties to even), or `+∞` on overflow.
+    pub fn to_f32(&self) -> f32 {
+        limbs_to_f32(&self.limbs)
+    }
+
     /// Returns the `f64` obtained by truncating toward zero (GMP's
     /// `mpz_get_d`), or `+∞` when the value is `≥ 2^1024`.
     pub fn to_f64_trunc(&self) -> f64 {
@@ -5781,42 +5800,34 @@ fn divrem_1_normalized_in_place(x: &mut [Limb], dn: Limb, s: u32, v: Limb) -> Li
     rem >> s
 }
 
-/// Converts normalized little-endian limbs to `f64`, rounding to nearest-even
-/// (`round`) or truncating toward zero; `+∞` past the `f64` range. Only the
-/// top 64 bits plus a sticky bit are inspected, so this is `O(1)` past the
-/// sticky scan.
+/// Round a normalized unsigned magnitude to nearest-even, or truncate it.
+/// The integer truncation API returns infinity for every value ≥ 2^1024.
+#[inline]
 pub(crate) fn limbs_to_f64(limbs: &[Limb], round: bool) -> f64 {
-    let Some(&hi) = limbs.last() else {
-        return 0.0;
-    };
-    let n = limbs.len() as u64 * 64 - hi.leading_zeros() as u64;
-    if n <= 64 {
-        // `as f64` already rounds to nearest-even; truncation drops the bits
-        // below the 53-bit significand first.
-        return if round || n <= 53 {
-            hi as f64
-        } else {
-            ((hi >> (n - 53)) << (n - 53)) as f64
-        };
+    use crate::binary::{Direction, F64};
+    match limbs {
+        [] => 0.0,
+        &[word] if round => word as f64,
+        _ if limbs.len() > 16 => f64::INFINITY,
+        _ => {
+            let dir = if round {
+                Direction::Nearest
+            } else {
+                Direction::Down
+            };
+            f64::from_bits(F64.pack(limbs, 0, dir))
+        }
     }
-    // The top 64 bits, and whether anything below them is non-zero.
-    let shift = n - 64;
-    let (i, off) = ((shift / 64) as usize, (shift % 64) as u32);
-    let mut top = limbs[i] >> off;
-    if off > 0 {
-        top |= limbs[i + 1] << (64 - off);
+}
+
+#[inline]
+pub(crate) fn limbs_to_f32(limbs: &[Limb]) -> f32 {
+    use crate::binary::{Direction, F32};
+    match limbs {
+        [] => 0.0,
+        &[word] => word as f32,
+        _ => f32::from_bits(F32.pack(limbs, 0, Direction::Nearest) as u32),
     }
-    let sticky = (off > 0 && limbs[i] << (64 - off) != 0) || limbs[..i].iter().any(|&l| l != 0);
-    let mut mant = top >> 11;
-    let rest = top & 0x7ff;
-    if round && (rest > 0x400 || (rest == 0x400 && (sticky || mant & 1 == 1))) {
-        mant += 1; // may carry to 2^53, still exact
-    }
-    let exp = n - 53; // value ≈ mant · 2^exp, with mant ∈ [2^52, 2^53]
-    if exp > 1023 - 52 {
-        return f64::INFINITY;
-    }
-    mant as f64 * f64::from_bits((exp + 1023) << 52)
 }
 
 /// Maps a digit value `0..radix` to its ASCII character: `0-9a-z` for

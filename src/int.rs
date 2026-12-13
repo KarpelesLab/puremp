@@ -154,6 +154,21 @@ impl Int {
         }
     }
 
+    /// Truncates a finite `f64` toward zero. NaN and infinities return `None`.
+    pub fn from_f64(x: f64) -> Option<Int> {
+        if x.abs() < (1u128 << 64) as f64 {
+            return Some(Int::small(x.is_sign_negative(), x.abs() as u64));
+        }
+        let (mant, exp) = crate::binary::decode(x)?;
+        // Above the single-limb range every finite f64 is an integer.
+        Some(Int::from_i64(mant).mul_2k(exp as u64))
+    }
+
+    /// Truncates a finite `f32` toward zero. NaN and infinities return `None`.
+    pub fn from_f32(x: f32) -> Option<Int> {
+        Self::from_f64(f64::from(x))
+    }
+
     /// Builds an integer from a sign and little-endian magnitude limbs.
     pub fn from_limbs(sign: Sign, limbs: &[u64]) -> Int {
         Int::from_sign_magnitude(sign, Nat::from_limbs(limbs))
@@ -1218,7 +1233,10 @@ impl Int {
     /// Returns the value as an `i128` if it fits.
     pub fn to_i128(&self) -> Option<i128> {
         let sign = self.sign();
-        let m = self.magnitude_ref().to_u128()?;
+        let m = match &self.0 {
+            Repr::Small { mag, .. } => u128::from(*mag),
+            Repr::Large { mag, .. } => mag.to_u128()?,
+        };
         match sign {
             Sign::Zero => Some(0),
             Sign::Positive => (m <= i128::MAX as u128).then_some(m as i128),
@@ -1231,7 +1249,10 @@ impl Int {
         if self.is_negative() {
             None
         } else {
-            self.magnitude().to_u128()
+            match &self.0 {
+                Repr::Small { mag, .. } => Some(u128::from(*mag)),
+                Repr::Large { mag, .. } => mag.to_u128(),
+            }
         }
     }
 
@@ -1239,6 +1260,12 @@ impl Int {
     /// past `f64::MAX`.
     pub fn to_f64(&self) -> f64 {
         let f = crate::nat::limbs_to_f64(self.limbs(), true);
+        if self.is_negative() { -f } else { f }
+    }
+
+    /// Returns the nearest `f32` (ties to even), or `±∞` on overflow.
+    pub fn to_f32(&self) -> f32 {
+        let f = crate::nat::limbs_to_f32(self.limbs());
         if self.is_negative() { -f } else { f }
     }
 

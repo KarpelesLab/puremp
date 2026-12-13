@@ -76,6 +76,18 @@ impl ToPrimitive for Int {
         Int::to_u64(self)
     }
     #[inline]
+    fn to_i128(&self) -> Option<i128> {
+        Int::to_i128(self)
+    }
+    #[inline]
+    fn to_u128(&self) -> Option<u128> {
+        Int::to_u128(self)
+    }
+    #[inline]
+    fn to_f32(&self) -> Option<f32> {
+        Some(Int::to_f32(self))
+    }
+    #[inline]
     fn to_f64(&self) -> Option<f64> {
         Some(Int::to_f64(self))
     }
@@ -97,6 +109,10 @@ impl FromPrimitive for Int {
     #[inline]
     fn from_u128(n: u128) -> Option<Int> {
         Some(Int::from_u128(n))
+    }
+    #[inline]
+    fn from_f64(n: f64) -> Option<Int> {
+        Int::from_f64(n)
     }
 }
 
@@ -126,12 +142,50 @@ impl One for Rational {
 
 impl Num for Rational {
     type FromStrRadixErr = crate::error::Error;
-    /// Parses a decimal rational (`"3"`, `"-3/4"`, `"1.5"`); `radix` must be 10.
+    /// Parses a rational in any radix from 2 through 62.
     fn from_str_radix(s: &str, radix: u32) -> Result<Rational, Self::FromStrRadixErr> {
-        if radix != 10 {
-            return Err(crate::error::Error::Parse);
-        }
-        s.parse()
+        Rational::from_str_radix(s, radix)
+    }
+}
+
+/// Integer conversions via this trait truncate toward zero. The inherent
+/// [`Rational::to_i64`] requires an exact integer.
+impl ToPrimitive for Rational {
+    fn to_i64(&self) -> Option<i64> {
+        self.trunc().to_i64()
+    }
+    fn to_u64(&self) -> Option<u64> {
+        self.trunc().to_u64()
+    }
+    fn to_i128(&self) -> Option<i128> {
+        self.trunc().to_i128()
+    }
+    fn to_u128(&self) -> Option<u128> {
+        self.trunc().to_u128()
+    }
+    fn to_f32(&self) -> Option<f32> {
+        Some(Rational::to_f32(self))
+    }
+    fn to_f64(&self) -> Option<f64> {
+        Some(Rational::to_f64(self))
+    }
+}
+
+impl FromPrimitive for Rational {
+    fn from_i64(n: i64) -> Option<Self> {
+        Some(Self::from(n))
+    }
+    fn from_u64(n: u64) -> Option<Self> {
+        Some(Self::from_integer(Int::from_u64(n)))
+    }
+    fn from_i128(n: i128) -> Option<Self> {
+        Some(Self::from_integer(Int::from_i128(n)))
+    }
+    fn from_u128(n: u128) -> Option<Self> {
+        Some(Self::from_integer(Int::from_u128(n)))
+    }
+    fn from_f64(n: f64) -> Option<Self> {
+        Self::from_f64(n)
     }
 }
 
@@ -160,6 +214,45 @@ impl Signed for Rational {
 }
 
 // ---- Nat (unsigned; no total Sub, so no `Num`) ----
+
+impl ToPrimitive for Nat {
+    fn to_i64(&self) -> Option<i64> {
+        self.to_u64()?.try_into().ok()
+    }
+    fn to_u64(&self) -> Option<u64> {
+        Nat::to_u64(self)
+    }
+    fn to_i128(&self) -> Option<i128> {
+        self.to_u128()?.try_into().ok()
+    }
+    fn to_u128(&self) -> Option<u128> {
+        Nat::to_u128(self)
+    }
+    fn to_f32(&self) -> Option<f32> {
+        Some(Nat::to_f32(self))
+    }
+    fn to_f64(&self) -> Option<f64> {
+        Some(Nat::to_f64(self))
+    }
+}
+
+impl FromPrimitive for Nat {
+    fn from_i64(n: i64) -> Option<Self> {
+        Some(Self::from_u64(n.try_into().ok()?))
+    }
+    fn from_u64(n: u64) -> Option<Self> {
+        Some(Self::from_u64(n))
+    }
+    fn from_i128(n: i128) -> Option<Self> {
+        Some(Self::from_u128(n.try_into().ok()?))
+    }
+    fn from_u128(n: u128) -> Option<Self> {
+        Some(Self::from_u128(n))
+    }
+    fn from_f64(n: f64) -> Option<Self> {
+        Self::from_f64(n)
+    }
+}
 
 impl Zero for Nat {
     #[inline]

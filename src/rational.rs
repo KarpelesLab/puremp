@@ -90,6 +90,43 @@ impl Rational {
         }
     }
 
+    /// The exact binary value of a finite `f64`, or `None` for NaN and infinities.
+    /// Both signed zeros become [`Rational::ZERO`].
+    ///
+    /// ```
+    /// use puremp::Rational;
+    /// assert_eq!(Rational::from_f64(0.1).unwrap().to_string(),
+    ///            "3602879701896397/36028797018963968");
+    /// assert_eq!("0.1".parse::<Rational>().unwrap().to_string(), "1/10");
+    /// ```
+    pub fn from_f64(x: f64) -> Option<Rational> {
+        let (mant, exp) = crate::binary::decode(x)?;
+        Some(Self::from_binary(Int::from_i64(mant), i64::from(exp)))
+    }
+
+    /// The exact value of a finite `f32`, or `None` for NaN and infinities.
+    pub fn from_f32(x: f32) -> Option<Rational> {
+        Self::from_f64(f64::from(x))
+    }
+
+    /// Construct n · 2^exp without a general GCD. Cancel common powers of
+    /// two before constructing what may be a very large denominator.
+    pub(crate) fn from_binary(n: Int, exp: i64) -> Rational {
+        if exp >= 0 || n.is_zero() {
+            return Self::from_integer(if exp > 0 { n.mul_2k(exp as u64) } else { n });
+        }
+        let scale = exp.unsigned_abs();
+        let cancel = scale.min(u64::from(n.trailing_zeros()));
+        Rational {
+            num: if cancel == 0 {
+                n
+            } else {
+                n.div_2k_trunc(cancel)
+            },
+            den: Int::ONE.mul_2k(scale - cancel),
+        }
+    }
+
     /// Builds `2^k`; `k` may be negative.
     pub fn power_of_two(k: i32) -> Rational {
         if k >= 0 {
@@ -476,62 +513,125 @@ impl Rational {
         self.is_integer().then(|| self.num.to_i64()).flatten()
     }
 
-    /// Returns the value as the nearest `f64` (best-effort).
+    /// Returns the nearest `f64` (ties to even), or signed infinity on overflow.
+    /// Rounds the ratio once, even when both operands exceed the `f64` range.
     pub fn to_f64(&self) -> f64 {
-        self.num.to_f64() / self.den.to_f64()
+        if self.is_integer() {
+            return self.num.to_f64();
+        }
+        // Hardware division suffices when both operands are exactly representable.
+        if let ([n], [d]) = (self.num.limbs(), self.den.limbs())
+            && (*n | *d) < 1 << 53
+        {
+            let q = *n as f64 / *d as f64;
+            return if self.is_negative() { -q } else { q };
+        }
+        let q = f64::from_bits(crate::binary::F64.ratio(&self.num, &self.den));
+        if self.is_negative() { -q } else { q }
     }
 
-    /// Writes the value as a decimal expansion with `precision` fractional
-    /// digits. If `truncate` is true the last digit is chopped; otherwise the
-    /// expansion is rounded half-up.
+    /// Returns the nearest `f32` (ties to even), or signed infinity on overflow.
+    pub fn to_f32(&self) -> f32 {
+        if self.is_integer() {
+            return self.num.to_f32();
+        }
+        if let ([n], [d]) = (self.num.limbs(), self.den.limbs())
+            && (*n | *d) < 1 << 24
+        {
+            let q = *n as f32 / *d as f32;
+            return if self.is_negative() { -q } else { q };
+        }
+        let q = f32::from_bits(crate::binary::F32.ratio(&self.num, &self.den) as u32);
+        if self.is_negative() { -q } else { q }
+    }
+
+    /// Writes exactly `precision` fractional digits in base 10. If `truncate`
+    /// is true, rounds toward zero. Otherwise rounds to nearest, breaking ties
+    /// away from zero. Negative values keep their sign even if rounded to zero.
     pub fn write_decimal(
         &self,
         out: &mut impl fmt::Write,
         precision: u32,
         truncate: bool,
     ) -> fmt::Result {
-        let ten = Nat::from_u64(10);
-        let d = self.den.magnitude();
-        let (mut ip, mut rem) = self
-            .num
-            .magnitude()
-            .div_rem(&d)
-            .expect("denominator is non-zero");
-        let mut frac: Vec<u8> = Vec::with_capacity(precision as usize);
-        for _ in 0..precision {
-            rem = rem.mul(&ten);
-            let (digit, r) = rem.div_rem(&d).expect("denominator is non-zero");
-            frac.push(b'0' + digit.to_u64().unwrap_or(0) as u8);
-            rem = r;
+        fn zeros(out: &mut impl fmt::Write, mut count: usize) -> fmt::Result {
+            const ZEROS: &str = "0000000000000000000000000000000000000000000000000000000000000000";
+            while count > 0 {
+                let n = count.min(ZEROS.len());
+                out.write_str(&ZEROS[..n])?;
+                count -= n;
+            }
+            Ok(())
         }
-        if !truncate && rem.mul(&Nat::from_u64(2)).cmp(&d) != Ordering::Less {
-            // Round half-up: propagate a carry through the fractional digits and,
-            // if it escapes the top, into the integer part.
-            let mut carry = true;
-            for c in frac.iter_mut().rev() {
-                if !carry {
-                    break;
-                }
-                if *c == b'9' {
-                    *c = b'0';
-                } else {
-                    *c += 1;
-                    carry = false;
-                }
+
+        let width = precision as usize;
+        if self.is_integer() {
+            write!(out, "{}", self.num)?;
+            if width > 0 {
+                out.write_str(".")?;
+                zeros(out, width)?;
             }
-            if carry {
-                ip = ip.add(&Nat::one());
-            }
+            return Ok(());
         }
         if self.is_negative() {
             out.write_str("-")?;
         }
-        write!(out, "{ip}")?;
-        if precision > 0 {
-            out.write_str(".")?;
-            out.write_str(core::str::from_utf8(&frac).unwrap_or(""))?;
+
+        // 10^19 fits a limb, so scaling a single limb and adding half the
+        // divisor fits u128. If d divides 10^19, later digits are all zero.
+        if let ([n], [d]) = (self.num.limbs(), self.den.limbs())
+            && (precision <= 19 || 10u64.pow(19).is_multiple_of(*d))
+        {
+            let places = width.min(19);
+            let scale = u128::from(10u64.pow(places as u32));
+            let bias = if truncate { 0 } else { d / 2 };
+            let q = (u128::from(*n) * scale + u128::from(bias)) / u128::from(*d);
+            if places == 0 {
+                return write!(out, "{q}");
+            }
+            write!(out, "{}.{:0places$}", q / scale, q % scale)?;
+            return zeros(out, width - places);
         }
-        Ok(())
+
+        // One exact division at the requested scale, then use the integer
+        // radix converter for all digits (including any carry across the point).
+        let scaled = self.num.magnitude_ref().mul_pow10(u64::from(precision));
+        let d = self.den.magnitude_ref();
+        let (mut q, rem) = scaled.div_rem(&d).expect("positive denominator");
+        if !truncate && rem.shl(1) >= *d {
+            q = q.add(&Nat::one());
+        }
+        if width == 0 {
+            return write!(out, "{q}");
+        }
+        let digits = String::from_utf8(q.to_ascii_radix(10)).expect("decimal digits are ASCII");
+        if digits.len() <= width {
+            out.write_str("0.")?;
+            zeros(out, width - digits.len())?;
+            out.write_str(&digits)
+        } else {
+            let (ip, fp) = digits.split_at(digits.len() - width);
+            out.write_str(ip)?;
+            out.write_str(".")?;
+            out.write_str(fp)
+        }
+    }
+
+    /// Returns a decimal string with exactly `frac_digits` fractional digits,
+    /// rounded to nearest with ties away from zero. For truncation or writing
+    /// into an existing buffer use [`Rational::write_decimal`].
+    ///
+    /// ```
+    /// use puremp::Rational;
+    /// let eighth = "-1/8".parse::<Rational>().unwrap();
+    /// assert_eq!(eighth.to_decimal_string(2), "-0.13");
+    /// assert_eq!(eighth.to_decimal_string(4), "-0.1250");
+    /// ```
+    pub fn to_decimal_string(&self, frac_digits: u32) -> String {
+        let mut out = String::new();
+        self.write_decimal(&mut out, frac_digits, false)
+            .expect("writing to a String is infallible");
+        out
     }
 }
 
@@ -575,45 +675,76 @@ impl FromStr for Rational {
 
     /// Parses `"3"`, `"-3/4"`, or a decimal like `"1.5"`.
     fn from_str(s: &str) -> Result<Self> {
-        let (neg, body) = match s.strip_prefix('-') {
-            Some(rest) => (true, rest),
-            None => (false, s.strip_prefix('+').unwrap_or(s)),
-        };
-        let sign = if neg { Sign::Negative } else { Sign::Positive };
+        Rational::from_str_radix(s, 10)
+    }
+}
 
-        if let Some(i) = body.find('/') {
-            let num = Nat::from_str(&body[..i])?;
-            let den = Nat::from_str(&body[i + 1..])?;
-            let den = Int::from(den);
-            return Rational::checked_new(Int::from_sign_magnitude(sign, num), den)
-                .ok_or(Error::DivisionByZero);
+impl Rational {
+    /// Parses an integer, fraction or fixed-point number in `radix` (2–62).
+    /// A single leading `+` or `-` is optional. Digits follow
+    /// [`Nat::write_radix`]. The denominator must be unsigned and nonzero.
+    ///
+    /// Returns [`Error::Parse`] for an invalid radix or malformed input and
+    /// [`Error::DivisionByZero`] for a zero denominator.
+    ///
+    /// ```
+    /// use puremp::Rational;
+    /// let x = Rational::from_str_radix("-a.8", 16).unwrap();
+    /// assert_eq!(x.to_string(), "-21/2");
+    /// let mut s = String::new();
+    /// x.write_radix(&mut s, 16).unwrap();
+    /// assert_eq!(s, "-15/2");
+    /// ```
+    pub fn from_str_radix(s: &str, radix: u32) -> Result<Self> {
+        let (sign, body) = match s.strip_prefix('-') {
+            Some(rest) => (Sign::Negative, rest),
+            None => (Sign::Positive, s.strip_prefix('+').unwrap_or(s)),
+        };
+        let signed = |digits: &[u8]| {
+            Nat::from_ascii_radix(digits, radix).map(|mag| Int::from_sign_magnitude(sign, mag))
+        };
+
+        if let Some((num, den)) = body.split_once('/') {
+            let num = signed(num.as_bytes())?;
+            let den = Nat::from_ascii_radix(den.as_bytes(), radix)?;
+            return Rational::checked_new(num, Int::from(den)).ok_or(Error::DivisionByZero);
         }
 
-        if let Some(i) = body.find('.') {
-            let ip = &body[..i];
-            let fp = &body[i + 1..];
+        if let Some((ip, fp)) = body.split_once('.') {
             if ip.is_empty() && fp.is_empty() {
                 return Err(Error::Parse);
             }
-            let mut digits = String::with_capacity(ip.len() + fp.len());
-            digits.push_str(ip);
-            digits.push_str(fp);
-            let mag = if digits.is_empty() {
-                Nat::zero()
+            // Remove fractional padding before constructing the denominator.
+            let fp = fp.trim_end_matches('0');
+            if fp.is_empty() {
+                let digits = if ip.is_empty() { "0" } else { ip };
+                return signed(digits.as_bytes()).map(Rational::from_integer);
+            }
+            let mut digits = Vec::with_capacity(ip.len() + fp.len());
+            digits.extend_from_slice(ip.as_bytes());
+            digits.extend_from_slice(fp.as_bytes());
+            let num = signed(&digits)?;
+            let den = if radix == 10 {
+                Int::pow10(fp.len() as u64)
             } else {
-                Nat::from_str(&digits)?
+                Int::from(radix).pow(fp.len() as u64)
             };
-            let den = Nat::from_u64(10).pow(fp.len() as u64);
-            return Ok(Rational::normalize(
-                Int::from_sign_magnitude(sign, mag),
-                Int::from(den),
-            ));
+            return Ok(Rational::normalize(num, den));
         }
 
-        Ok(Rational::from_integer(Int::from_sign_magnitude(
-            sign,
-            Nat::from_str(body)?,
-        )))
+        signed(body.as_bytes()).map(Rational::from_integer)
+    }
+
+    /// Writes the reduced fraction in `radix` (2–62), omitting `/1` for an
+    /// integer. The result round-trips via [`Rational::from_str_radix`].
+    /// Panics if the radix is out of range.
+    pub fn write_radix(&self, out: &mut impl fmt::Write, radix: u32) -> fmt::Result {
+        self.num.write_radix(out, radix)?;
+        if !self.is_integer() {
+            out.write_str("/")?;
+            self.den.write_radix(out, radix)?;
+        }
+        Ok(())
     }
 }
 

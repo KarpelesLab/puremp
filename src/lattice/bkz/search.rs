@@ -14,6 +14,7 @@ pub(super) struct Search<'a> {
 
 #[derive(Default)]
 pub(super) struct Scratch {
+    pub(super) visited_nodes: u64,
     x: Vec<i64>,
     c: Vec<f64>,
     l: Vec<f64>,
@@ -21,6 +22,20 @@ pub(super) struct Scratch {
     ddx: Vec<i64>,
     // Next nonzero coefficient above each index, or the rank.
     next: Vec<usize>,
+}
+
+// Account for early returns, including retries, without updating a second
+// counter inside the search loop.
+struct Budget<'a> {
+    initial: usize,
+    left: usize,
+    total: &'a mut u64,
+}
+
+impl Drop for Budget<'_> {
+    fn drop(&mut self) {
+        *self.total = self.total.saturating_add((self.initial - self.left) as u64);
+    }
 }
 
 #[derive(Default)]
@@ -79,6 +94,7 @@ impl Search<'_> {
         parallel: bool,
         score: impl Fn(&[i64]) -> Option<Int> + Sync,
     ) -> Result<Option<Vec<Int>>, Retry> {
+        scratch.visited_nodes = 0;
         let m = self.bn.len();
         // A large residual in a long direction can leave an inflated
         // floating radius spanning billions of steps along a short one.
@@ -188,16 +204,25 @@ impl Search<'_> {
             loop {
                 let i = index.fetch_add(1, Ordering::Relaxed);
                 let Some(job) = jobs.get(i) else { break };
-                if job.partial < local.radius {
-                    self.walk(&mut scratch, job, 0, &mut local, usize::MAX, |b, x, l| {
+                if job.partial >= local.radius {
+                    continue;
+                }
+                if self
+                    .walk(&mut scratch, job, 0, &mut local, usize::MAX, |b, x, l| {
                         b.consider(x, l, score(x), i + 1);
                         true
-                    })?;
+                    })
+                    .is_err()
+                {
+                    return (Err(Retry), scratch.visited_nodes);
                 }
             }
-            Ok::<_, Retry>(local.hit)
+            (Ok(local.hit), scratch.visited_nodes)
         });
-        for result in results {
+        for (_, visits) in &results {
+            scratch.visited_nodes = scratch.visited_nodes.saturating_add(*visits);
+        }
+        for (result, _) in results {
             if let Some(hit) = result?
                 && best
                     .hit
@@ -219,7 +244,7 @@ impl Search<'_> {
         job: &Job,
         stop: usize,
         best: &mut Best,
-        mut budget: usize,
+        budget: usize,
         mut visit: impl FnMut(&mut Best, &[i64], f64) -> bool,
     ) -> Result<bool, Retry> {
         let m = self.bn.len();
@@ -232,7 +257,13 @@ impl Search<'_> {
             dx,
             ddx,
             next,
+            visited_nodes,
         } = scratch;
+        let mut budget = Budget {
+            initial: budget,
+            left: budget,
+            total: visited_nodes,
+        };
         x.resize(m, 0);
         x[top..].copy_from_slice(&job.suffix);
         c.resize(m, 0.0);
@@ -256,11 +287,11 @@ impl Search<'_> {
         let mut i = top - 1;
         let mut descend = true;
         loop {
-            if budget == 0 {
+            if budget.left == 0 {
                 best.risk = risk;
                 return Ok(false);
             }
-            budget -= 1;
+            budget.left -= 1;
             if descend {
                 let mut ci = self.target.map_or(0.0, |t| t[i]);
                 let mut magnitude = ci.abs();

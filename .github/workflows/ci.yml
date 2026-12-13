@@ -115,13 +115,15 @@ jobs:
         run: cargo build --target ${{ matrix.target }} --no-default-features --features int
 
       - name: Build no_std arithmetic, algebra and numerical solvers
-        run: cargo build --target ${{ matrix.target }} --no-default-features --features rational,float,decimal,dyadic,sparse,multivariate,simplex,numerics,interval,fft,linalg,series,symbolic,units,serde
+        run: cargo build --target ${{ matrix.target }} --no-default-features --features rational,float,decimal,dyadic,sparse,multivariate,simplex,numerics,interval,fft,linalg,series,symbolic,units,serde,roots,stats,integral,wire
 
       - name: Check feature gates in tests and examples
         if: matrix.target == 'x86_64-unknown-linux-gnu'
         run: |
           cargo test --no-default-features
           cargo test --no-default-features --features int,serde --test integration --test serde --test serde_extended --test serde_values
+          cargo test --no-default-features --features wire --test wire
+          cargo test --no-default-features --features cli --test cli
           cargo check --all-targets --no-default-features --features sparse,multivariate,simplex
 
   msrv:

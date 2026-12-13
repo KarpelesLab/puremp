@@ -513,7 +513,8 @@ outside `[0, 1]` and failures to converge raise `ValueError`.
 
 The same methods are available for `Gamma(shape, scale=1)`,
 `Beta(alpha, beta)`, `Weibull(shape, scale=1)`, `LogNormal(mu=0, sigma=1)`,
-`Cauchy(location=0, scale=1)` and `Logistic(location=0, scale=1)`. The gamma
+`Cauchy(location=0, scale=1)`, `Logistic(location=0, scale=1)` and the type I
+`Pareto(minimum, shape)` with both parameters positive. The gamma
 parameter is a scale. To convert from a rate, pass its reciprocal.
 For logarithms of densities or small tails, use `logpdf`, `logcdf` or
 `logsf` directly. This retains information when a probability rounds to
@@ -530,7 +531,10 @@ True
 
 `Binomial(n, p)` counts successes in n independent trials, `Poisson(rate)`
 counts events, and `NegativeBinomial(r, p)` counts failures before r
-successes. The last law also accepts positive nonintegral r. Use
+successes. The last law also accepts positive nonintegral r.
+`Geometric(p)` counts failures before the first success.
+`Hypergeometric(population, successes, draws)` counts successes in a sample
+drawn without replacement. Use
 `pmf(k)`, `cdf(k)`, `sf(k)` or their `logpmf`, `logcdf` and `logsf`
 counterparts with a nonnegative integer k. These methods default to
 nearest-even rounding. `quantile(q)` and `isf(q)` return the least integer
@@ -543,5 +547,53 @@ numbers must fit in unsigned 64 bits. Unbounded quantiles raise `ValueError`.
 True
 >>> NegativeBinomial(1, 0.5).isf(2**-100)
 99
+
+```
+
+### Fitting distributions
+
+All univariate models expose a `parameters` tuple in Python constructor
+order. Call `fit_mle(observations, precision=...)` on the class for an
+estimate from independent observations. Continuous models accept `Float`
+values, native numbers and numeric strings. The default precision is the
+largest input precision. Pass decimal strings and an explicit precision
+when more than 53 bits matter. The fit can raise `ValueError` for a sample
+outside the support, a missing finite optimum or failure to converge.
+Student's t estimates degrees of freedom with location zero and scale one.
+
+```pycon
+>>> from puremp.stats import Normal, Binomial, Hypergeometric
+>>> model = Normal.fit_mle([1, 3], precision=96)
+>>> model.parameters == (2, 1) and model.cdf(2) == 0.5
+True
+>>> Binomial.fit_mle(4, [1, 2, 3]).parameters == (4, 0.5)
+True
+>>> Hypergeometric.fit_mle(10, 5, [0, 5]).parameters
+(10, 5, 5)
+
+```
+
+For counts, pass nonnegative integers. `Poisson` and `Geometric` take
+observations directly. Supply the fixed parameters first for
+`Binomial.fit_mle(n, counts)`, `NegativeBinomial.fit_mle(r, counts)` and
+`Hypergeometric.fit_mle(population, draws, counts)`. The last estimates
+the number of successes as an integer, choosing the larger value in a tie.
+
+### Category counts
+
+Use `Multinomial(n, probabilities)` when the stored probabilities sum to
+one exactly. For ratios such as one third, `from_weights` normalizes
+nonnegative weights exactly. `fit_mle` takes one count vector and retains
+the exact proportions. `pmf` and `logpmf` evaluate joint probabilities
+using these proportions. `probabilities(precision)` returns individually
+rounded values, which may sum to slightly more or less than one.
+
+```pycon
+>>> from puremp.stats import Multinomial
+>>> d = Multinomial.from_weights(3, [2, 1, 1])
+>>> d.pmf([1, 1, 1]) == 0.1875
+True
+>>> Multinomial.fit_mle([1, 3]).probabilities() == (0.25, 0.75)
+True
 
 ```

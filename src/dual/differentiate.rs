@@ -182,3 +182,126 @@ pub fn directional_derivatives<T: Ring>(
     }
     Ok(y.derivatives())
 }
+
+/// Forward-mode gradient with independent coordinate seeds evaluated in
+/// parallel. The callback must give the same result regardless of call
+/// order. Small inputs and single-thread scopes use [`gradient`].
+#[cfg(feature = "parallel")]
+pub fn gradient_parallel<T: Ring + Send + Sync>(
+    f: impl Fn(&[Dual<T>]) -> Dual<T> + Sync,
+    x: &[T],
+) -> (T, Vec<T>) {
+    if x.len() < 4 || crate::parallel::threads() == 1 {
+        return gradient(f, x);
+    }
+    let mut columns = crate::parallel::map_indices(x.len(), 2, |i| f(&seed(x, i))).into_iter();
+    let first = columns.next().unwrap();
+    let derivatives = core::iter::once(first.derivative)
+        .chain(columns.map(|y| y.derivative))
+        .collect();
+    (first.value, derivatives)
+}
+
+/// Parallel [`jacobian`] with the same row and column ordering. The callback
+/// may run concurrently and must have a consistent output dimension.
+#[cfg(all(feature = "parallel", feature = "matrix"))]
+pub fn jacobian_parallel<T: Ring + Send + Sync>(
+    f: impl Fn(&[Dual<T>]) -> Vec<Dual<T>> + Sync,
+    x: &[T],
+) -> Result<(Vec<T>, Matrix<T>)> {
+    if x.len() < 4 || crate::parallel::threads() == 1 {
+        return jacobian(f, x);
+    }
+    let mut columns = crate::parallel::map_indices(x.len(), 2, |j| {
+        let mut values = Vec::new();
+        let mut column = Vec::new();
+        for y in f(&seed(x, j)) {
+            if j == 0 {
+                values.push(y.value);
+            }
+            column.push(y.derivative);
+        }
+        (values, column.into_iter())
+    });
+    let values = core::mem::take(&mut columns[0].0);
+    let rows = values.len();
+    if columns.iter().any(|(_, c)| c.len() != rows) {
+        return Err(Error::Domain);
+    }
+    let mut data = Vec::new();
+    data.try_reserve_exact(rows.checked_mul(x.len()).ok_or(Error::Overflow)?)
+        .map_err(|_| Error::ResourceLimit)?;
+    for _ in 0..rows {
+        data.extend(columns.iter_mut().map(|(_, c)| c.next().unwrap()));
+    }
+    Ok((values, Matrix::new(rows, x.len(), data)))
+}
+
+/// Computes the value, gradient and symmetric Hessian. As in [`hessian`],
+/// each distinct second partial is evaluated once. The callback may run
+/// concurrently on independently seeded inputs.
+#[cfg(all(feature = "parallel", feature = "matrix"))]
+pub fn hessian_parallel<T: Ring + Send + Sync>(
+    f: impl Fn(&[Dual<Dual<T>>]) -> Dual<Dual<T>> + Sync,
+    x: &[T],
+) -> Result<Hessian<T>> {
+    let n = x.len();
+    if n < 3 || crate::parallel::threads() == 1 {
+        return hessian(f, x);
+    }
+    let mut data = Vec::new();
+    let len = n.checked_mul(n).ok_or(Error::Overflow)?;
+    data.try_reserve_exact(len)
+        .map_err(|_| Error::ResourceLimit)?;
+    data.resize(len, x[0].zero());
+    // Pair short and long triangular rows to balance contiguous tasks.
+    let rows = crate::parallel::map_indices(n, 1, |k| {
+        let i = if k % 2 == 0 { k / 2 } else { n - 1 - k / 2 };
+        let inner = seed(x, i);
+        let mut row = Vec::with_capacity(i + 1);
+        for j in 0..i {
+            row.push(f(&seed(&inner, j)).derivative.derivative);
+        }
+        let diagonal = f(&seed(&inner, i));
+        row.push(diagonal.derivative.derivative);
+        (i, diagonal.value, row)
+    });
+    let mut gradient = alloc::vec![x[0].zero(); n];
+    let value = rows[0].1.value.clone();
+    for (i, d, row) in rows {
+        gradient[i] = d.derivative;
+        for (j, entry) in row.into_iter().enumerate() {
+            data[i * n + j] = entry.clone();
+            data[j * n + i] = entry;
+        }
+    }
+    Ok(Hessian {
+        value,
+        gradient,
+        hessian: Matrix::new(n, n, data),
+    })
+}
+
+/// Computes a Hessian-vector product using parallel forward seeds, without
+/// forming the full Hessian. See [`hessian_vector_product`] for dimensions.
+#[cfg(feature = "parallel")]
+pub fn hessian_vector_product_parallel<T: Ring + Send + Sync>(
+    f: impl Fn(&[Dual<Dual<T>>]) -> Dual<Dual<T>> + Sync,
+    x: &[T],
+    v: &[T],
+) -> Result<Vec<T>> {
+    if v.len() != x.len() {
+        return Err(Error::Domain);
+    }
+    if x.len() < 4 || crate::parallel::threads() == 1 {
+        return hessian_vector_product(f, x, v);
+    }
+    let inner = x
+        .iter()
+        .zip(v)
+        .map(|(a, b)| Dual::new(a.clone(), b.clone()))
+        .collect::<Vec<_>>();
+    Ok(crate::parallel::map_indices(x.len(), 2, |j| {
+        f(&seed(&inner, j)).derivative.derivative
+    }))
+}

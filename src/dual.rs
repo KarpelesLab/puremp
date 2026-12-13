@@ -286,3 +286,8 @@ pub use differentiate::{gradient, hessian_vector_product};
 mod reverse;
 #[cfg(feature = "alloc")]
 pub use reverse::{Reverse, ReverseTape, reverse_gradient};
+
+#[cfg(feature = "parallel")]
+pub use differentiate::{gradient_parallel, hessian_vector_product_parallel};
+#[cfg(all(feature = "parallel", feature = "matrix"))]
+pub use differentiate::{hessian_parallel, jacobian_parallel};

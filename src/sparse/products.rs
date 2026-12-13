@@ -28,23 +28,9 @@ impl SparseMatrix<Float> {
         }
         validate(p, self.entries.values().chain(rhs.entries.values()))?;
         let mut result = Self::zeros(self.rows, rhs.cols);
-        let mut left = self.entries().peekable();
-        while let Some(&(i, _, _)) = left.peek() {
-            let mut terms = BTreeMap::new();
-            while let Some((_, k, a)) = left.next_if(|&(row, _, _)| row == i) {
-                for (j, b) in rhs.row(k) {
-                    let (xs, ys) = terms.entry(j).or_insert_with(|| (Vec::new(), Vec::new()));
-                    xs.push(a);
-                    ys.push(b);
-                }
-            }
-            for (j, (xs, ys)) in terms {
-                let value = Float::reduce(&xs, Some(&ys), p, mode, true)?.0;
-                if !value.is_zero() {
-                    result.entries.insert((i, j), value);
-                }
-            }
-        }
+        matrix_rows(self.entries(), rhs, p, mode, |key, value| {
+            result.entries.insert(key, value);
+        })?;
         Ok(result)
     }
 
@@ -60,17 +46,157 @@ impl SparseMatrix<Float> {
         y.try_reserve_exact(self.rows)
             .map_err(|_| Error::ResourceLimit)?;
         y.resize_with(self.rows, || Float::zero(p));
-        let mut left = self.entries().peekable();
-        let (mut xs, mut ys) = (Vec::new(), Vec::new());
-        while let Some(&(i, _, _)) = left.peek() {
-            xs.clear();
-            ys.clear();
-            while let Some((_, j, a)) = left.next_if(|&(row, _, _)| row == i) {
+        vector_rows(self.entries(), rhs, p, mode, |i, x| y[i] = x)?;
+        Ok(y)
+    }
+}
+
+fn matrix_rows<'a>(
+    entries: impl Iterator<Item = (usize, usize, &'a Float)>,
+    rhs: &SparseMatrix<Float>,
+    p: u64,
+    mode: RoundingMode,
+    mut emit: impl FnMut((usize, usize), Float),
+) -> Result<()> {
+    let mut left = entries.peekable();
+    while let Some(&(i, _, _)) = left.peek() {
+        let mut terms = BTreeMap::new();
+        while let Some((_, k, a)) = left.next_if(|&(row, _, _)| row == i) {
+            for (j, b) in rhs.row(k) {
+                let (xs, ys) = terms.entry(j).or_insert_with(|| (Vec::new(), Vec::new()));
                 xs.push(a);
-                ys.push(&rhs[j]);
+                ys.push(b);
             }
-            y[i] = Float::reduce(&xs, Some(&ys), p, mode, true)?.0;
         }
+        for (j, (xs, ys)) in terms {
+            let value = Float::reduce(&xs, Some(&ys), p, mode, true)?.0;
+            if !value.is_zero() {
+                emit((i, j), value);
+            }
+        }
+    }
+    Ok(())
+}
+
+fn vector_rows<'a>(
+    entries: impl Iterator<Item = (usize, usize, &'a Float)>,
+    rhs: &[Float],
+    p: u64,
+    mode: RoundingMode,
+    mut emit: impl FnMut(usize, Float),
+) -> Result<()> {
+    let mut left = entries.peekable();
+    let (mut xs, mut ys) = (Vec::new(), Vec::new());
+    while let Some(&(i, _, _)) = left.peek() {
+        xs.clear();
+        ys.clear();
+        while let Some((_, j, a)) = left.next_if(|&(row, _, _)| row == i) {
+            xs.push(a);
+            ys.push(&rhs[j]);
+        }
+        emit(i, Float::reduce(&xs, Some(&ys), p, mode, true)?.0);
+    }
+    Ok(())
+}
+
+#[cfg(feature = "parallel")]
+impl SparseMatrix<Float> {
+    // Split only between rows. Counting stored entries avoids visiting
+    // potentially billions of empty rows on matrices with wide gaps.
+    fn blocks(&self, min_entries: usize) -> Vec<usize> {
+        let block = self
+            .nnz()
+            .div_ceil(crate::parallel::threads().saturating_mul(4))
+            .max(min_entries);
+        let mut bounds = alloc::vec![0];
+        let mut previous = None;
+        let mut count = 0;
+        for &(i, _) in self.entries.keys() {
+            if count >= block && previous != Some(i) {
+                bounds.push(i);
+                count = 0;
+            }
+            previous = Some(i);
+            count += 1;
+        }
+        bounds.push(self.rows);
+        bounds
+    }
+    fn block(&self, start: usize, end: usize) -> impl Iterator<Item = (usize, usize, &Float)> {
+        self.entries
+            .range((start, 0)..(end, 0))
+            .map(|(&(i, j), v)| (i, j, v))
+    }
+
+    /// As [`Self::checked_mul`], evaluating independent bands of rows in
+    /// parallel. The work is divided by stored left-hand entries. Each
+    /// dot product retains its original order and rounds only once.
+    pub fn checked_mul_parallel(&self, rhs: &Self, p: u64, mode: RoundingMode) -> Result<Self> {
+        if crate::parallel::threads() == 1 || self.nnz() < 64 {
+            return self.checked_mul(rhs, p, mode);
+        }
+        if self.cols != rhs.rows {
+            return Err(Error::Domain);
+        }
+        validate(p, self.entries.values().chain(rhs.entries.values()))?;
+        let bounds = self.blocks(32);
+        let chunks = crate::parallel::map_indices(bounds.len() - 1, 1, |k| {
+            let mut values = Vec::new();
+            matrix_rows(
+                self.block(bounds[k], bounds[k + 1]),
+                rhs,
+                p,
+                mode,
+                |key, x| values.push((key, x)),
+            )?;
+            Ok::<_, Error>(values)
+        })
+        .into_iter()
+        .collect::<Result<Vec<_>>>()?;
+        Ok(Self {
+            rows: self.rows,
+            cols: rhs.cols,
+            entries: chunks.into_iter().flatten().collect(),
+        })
+    }
+
+    /// As [`Self::checked_mul_vec`], evaluating disjoint rows in parallel.
+    /// Empty rows still produce positive zeros at precision `p`.
+    pub fn checked_mul_vec_parallel(
+        &self,
+        rhs: &[Float],
+        p: u64,
+        mode: RoundingMode,
+    ) -> Result<Vec<Float>> {
+        if crate::parallel::threads() == 1 || self.nnz() < 512 {
+            return self.checked_mul_vec(rhs, p, mode);
+        }
+        if self.cols != rhs.len() {
+            return Err(Error::Domain);
+        }
+        validate(p, self.entries.values().chain(rhs))?;
+        let mut y = Vec::new();
+        y.try_reserve_exact(self.rows)
+            .map_err(|_| Error::ResourceLimit)?;
+        let bounds = self.blocks(256);
+        let chunks = crate::parallel::map_indices(bounds.len() - 1, 1, |k| {
+            let mut values = Vec::new();
+            vector_rows(
+                self.block(bounds[k], bounds[k + 1]),
+                rhs,
+                p,
+                mode,
+                |i, x| values.push((i, x)),
+            )?;
+            Ok::<_, Error>(values)
+        });
+        for chunk in chunks {
+            for (i, value) in chunk? {
+                y.resize_with(i, || Float::zero(p));
+                y.push(value);
+            }
+        }
+        y.resize_with(self.rows, || Float::zero(p));
         Ok(y)
     }
 }
@@ -119,3 +245,31 @@ impl SparseCholesky {
         })
     }
 }
+
+#[cfg(feature = "parallel")]
+macro_rules! parallel_solve {
+    ($factor:ty, $matrix:ident) => {
+        impl $factor {
+            /// Applies [`Self::solve`] to independent columns in parallel,
+            /// sharing the sparse factors. Matches [`Self::solve_matrix`].
+            pub fn solve_matrix_parallel(
+                &self,
+                rhs: &Matrix<Float>,
+                precision: u64,
+            ) -> Result<Matrix<Float>> {
+                let factors = self.$matrix();
+                if rhs.rows() != factors.rows() {
+                    return Err(Error::Domain);
+                }
+                work(rhs.rows(), precision, rhs.as_slice().iter())?;
+                crate::parallel::solve::columns(rhs, factors.nnz(), |column| {
+                    self.solve(column, precision)
+                })
+            }
+        }
+    };
+}
+#[cfg(feature = "parallel")]
+parallel_solve!(SparseLu, packed);
+#[cfg(feature = "parallel")]
+parallel_solve!(SparseCholesky, lower);

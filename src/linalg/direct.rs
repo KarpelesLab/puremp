@@ -424,3 +424,54 @@ impl Cholesky {
         substitute(&self.l, None, b.to_vec(), precision)
     }
 }
+
+macro_rules! matrix_solve {
+    ($factor:ty) => {
+        impl $factor {
+            /// Solve for each column of a dense right-hand side. Each
+            /// column uses [`Self::solve`] at the requested precision.
+            pub fn solve_matrix(
+                &self,
+                rhs: &Matrix<Float>,
+                precision: u64,
+            ) -> Result<Matrix<Float>> {
+                if rhs.rows() != self.l.rows() {
+                    return Err(Error::Domain);
+                }
+                work(&self.l, precision)?;
+                let (n, m) = (rhs.rows(), rhs.cols());
+                if rhs.as_slice().is_empty() {
+                    return Ok(Matrix::new(n, m, Vec::new()));
+                }
+                let mut out = Matrix::filled(Float::zero(precision), n, m);
+                let mut column = Vec::with_capacity(n);
+                for j in 0..m {
+                    column.clear();
+                    column.extend((0..n).map(|i| rhs.get(i, j).clone()));
+                    for (i, x) in self.solve(&column, precision)?.into_iter().enumerate() {
+                        out.set(i, j, x);
+                    }
+                }
+                Ok(out)
+            }
+            /// As [`Self::solve_matrix`], solving independent columns in
+            /// parallel and preserving the serial rounding order within each.
+            #[cfg(feature = "parallel")]
+            pub fn solve_matrix_parallel(
+                &self,
+                rhs: &Matrix<Float>,
+                precision: u64,
+            ) -> Result<Matrix<Float>> {
+                if rhs.rows() != self.l.rows() {
+                    return Err(Error::Domain);
+                }
+                work(&self.l, precision)?;
+                crate::parallel::solve::columns(rhs, self.l.as_slice().len(), |column| {
+                    self.solve(column, precision)
+                })
+            }
+        }
+    };
+}
+matrix_solve!(Lu);
+matrix_solve!(Cholesky);

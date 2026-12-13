@@ -132,3 +132,10 @@ pub fn try_map<T: Sync, U: Send, E: Send>(
 ) -> Result<Vec<U>, E> {
     map(values, f).into_iter().collect()
 }
+
+#[cfg(all(
+    feature = "matrix",
+    feature = "float",
+    any(feature = "sparse", feature = "linalg")
+))]
+pub(crate) mod solve;

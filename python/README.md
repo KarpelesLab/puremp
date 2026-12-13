@@ -108,6 +108,27 @@ optional arguments. Angles are in radians. `RoundingMode.NEAREST` is the default
 and breaks ties to even. Other directions are `TOWARD_ZERO`, `TOWARD_POSITIVE`,
 `TOWARD_NEGATIVE` and `AWAY_FROM_ZERO`.
 
+For finite inputs use `checked_add`, `checked_sub`, `checked_mul`,
+`checked_div`, `checked_round` or `checked_sqrt`. The same prefix is
+available for `ln`, `exp`, `sin`, `cos` and `tan`. These methods raise
+`ValueError` on invalid inputs or failure to certify the result.
+
+`Float.sum(values)` and `Float.dot(xs, ys)` round once after exact
+accumulation. They accept finite floats and integers, including iterators.
+The default precision is the largest converted operand precision, or 53
+bits for empty inputs. A dot product requires equal lengths.
+
+```pycon
+>>> big = 2**1000
+>>> Float.sum([big, 1, -big], precision=53) == 1
+True
+>>> Float.dot([big + 1, -big], [big - 1, big], precision=53) == -1
+True
+>>> Float(-32).rootn(5) == -2
+True
+
+```
+
 `ln`, `exp`, `sin`, `cos` and `tan` raise `ArithmeticError` on exponent overflow
 or when rounding cannot be certified within the requested precision plus
 65,536 working bits, capped at 2³⁰ − 1 bits. Special results such as
@@ -304,6 +325,20 @@ True
 
 ```
 
+The methods `cbrt()`, `rootn(n)`, `recip_sqrt()`, `log10()`, `exp10()`
+and `agm(other)` round in the requested direction. For inverse tails,
+call `a.gamma_p_inv(q)`, `a.gamma_q_inv(q)`, `a.regularized_beta_inv(b, q)`
+or `a.regularized_beta_complement_inv(b, q)` with the probability you have.
+The upper-tail methods accept tiny probabilities directly.
+
+Use `lambert_w()` or `lambert_wm1()` to choose the real branch. The
+methods `ei()`, `e1()`, `fresnel_s()` and `fresnel_c()` use the real
+argument as receiver. For elliptic functions the receiver is the
+parameter m = k². Call `m.elliptic_k()`, `m.elliptic_e()`,
+`m.elliptic_pi(n)`, `m.elliptic_f(phi)`, `m.incomplete_elliptic_e(phi)`
+or `m.incomplete_elliptic_pi(n, phi)` with amplitudes in radians. Use
+`m.jacobi_sn(u)`, `m.jacobi_cn(u)` and `m.jacobi_dn(u)` for 0 ≤ m ≤ 1.
+
 ## Floating matrices and NumPy
 
 `FloatMatrix` stores finite binary floating-point entries. Supply
@@ -341,6 +376,20 @@ QR steps and square roots separately. These numerical approximations can
 lose accuracy near the branch cut or for ill-conditioned matrices.
 Invalid inputs and failures to converge raise `ValueError`.
 
+Use `a.sqrt()` for the principal square root, `a.powi(n)` for an integer
+power or `a.pow(x)` for a real power. A negative integer exponent requires
+an invertible matrix. `a.solve_sylvester(b, c)` returns the numerical
+solution X to A X + X B = C.
+
+```pycon
+>>> a = FloatMatrix([[4, 0], [0, 9]], precision=160)
+>>> a.sqrt().powi(2) == a
+True
+>>> a.solve_sylvester(a, FloatMatrix([[8, 0], [0, 18]])) == FloatMatrix([[1, 0], [0, 1]])
+True
+
+```
+
 NumPy is optional. With NumPy installed, `Matrix.from_numpy(array)` and
 `FloatMatrix.from_numpy(array, precision=160)` copy two-dimensional integer,
 binary16/32/64 and object arrays. Use `np.asarray(a)` or `a.to_numpy()` to
@@ -350,7 +399,8 @@ converts each entry and can lose precision. Conversion always makes a copy.
 ## Probability distributions
 
 `puremp.stats` provides `Normal(mean=0, std_dev=1)`, `StudentT(df)`,
-`ChiSquared(df)` and `FisherF(numerator, denominator)`. Supply finite
+`ChiSquared(df)`, `FisherF(numerator, denominator)`, `Uniform(lower=0, upper=1)`
+and `Exponential(rate=1)`. Supply finite
 parameters, positive standard deviation and positive degrees of freedom.
 Each object provides `pdf(x)`, `cdf(x)`, `sf(x)`, `quantile(q)` and
 `isf(q)`. Use the survival function `sf` and its inverse `isf` directly
@@ -363,6 +413,9 @@ True
 >>> normal = Normal()
 >>> normal.cdf(15) == 1 and normal.sf(15) > 0
 True
+>>> from puremp.stats import Uniform
+>>> Uniform(2, 6).quantile(0.25, rounding=RoundingMode.NEAREST) == 3
+True
 >>> normal.isf(0.5, precision=128).precision
 128
 
@@ -371,6 +424,8 @@ True
 Pass `Float` arguments to retain their precision. Ordinary parameters
 default to 53 bits, with enough extra bits to represent large integers.
 Results use the largest input precision unless you pass `precision=`.
-All five methods return numerical approximations. Extreme tails and
-cancellation can reduce accuracy. Invalid parameters, probabilities
+Passing a `rounding=` mode requests a certified result, including for
+`RoundingMode.NEAREST`. Without a mode the methods use numerical
+approximations, which can lose accuracy through cancellation or in
+extreme tails. Invalid parameters, probabilities
 outside `[0, 1]` and failures to converge raise `ValueError`.

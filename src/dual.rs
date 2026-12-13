@@ -185,3 +185,68 @@ mod elementary {
         }
     }
 }
+
+// The inner dual is invertible whenever its value is. Dual numbers have
+// zero divisors, so they do not implement Field.
+impl<T: Field> Div for Dual<Dual<T>> {
+    type Output = Self;
+    fn div(self, rhs: Self) -> Self {
+        let value = self.value / rhs.value.clone();
+        let d = (self.derivative - value.clone() * rhs.derivative) / rhs.value;
+        Self::new(value, d)
+    }
+}
+
+#[cfg(feature = "float")]
+impl Dual<Dual<crate::Float>> {
+    /// Exponential with first and mixed second derivatives.
+    pub fn exp(&self) -> Self {
+        let y = self.value.exp();
+        Self::new(y.clone(), self.derivative.clone() * y)
+    }
+
+    /// Natural logarithm with first and mixed second derivatives.
+    pub fn ln(&self) -> Self {
+        let y = self.value.ln();
+        let d = if y.value.is_nan() {
+            y.clone()
+        } else {
+            self.derivative.clone() / self.value.clone()
+        };
+        Self::new(y, d)
+    }
+
+    /// Principal square root with first and mixed second derivatives.
+    pub fn sqrt(&self) -> Self {
+        let y = self.value.sqrt();
+        Self::new(y.clone(), self.derivative.clone() / (y.clone() + y))
+    }
+
+    /// Sine in radians with first and mixed second derivatives.
+    pub fn sin(&self) -> Self {
+        Self::new(self.value.sin(), self.derivative.clone() * self.value.cos())
+    }
+
+    /// Cosine in radians with first and mixed second derivatives.
+    pub fn cos(&self) -> Self {
+        Self::new(
+            self.value.cos(),
+            -self.derivative.clone() * self.value.sin(),
+        )
+    }
+
+    /// Tangent in radians with first and mixed second derivatives.
+    pub fn tan(&self) -> Self {
+        let y = self.value.tan();
+        Self::new(y.clone(), self.derivative.clone() * (y.one() + y.pow(2)))
+    }
+}
+
+#[cfg(feature = "alloc")]
+mod differentiate;
+#[cfg(feature = "series")]
+pub use differentiate::directional_derivatives;
+#[cfg(feature = "matrix")]
+pub use differentiate::{Hessian, hessian, jacobian};
+#[cfg(feature = "alloc")]
+pub use differentiate::{gradient, hessian_vector_product};

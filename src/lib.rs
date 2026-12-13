@@ -182,6 +182,11 @@ pub mod series;
 #[cfg(feature = "series")]
 pub use series::{Taylor, TaylorCoefficient};
 
+#[cfg(feature = "linalg")]
+pub mod linalg;
+#[cfg(feature = "linalg")]
+pub use linalg::{Qr, Svd, SymmetricEigen, qr, svd, symmetric_eigen};
+
 mod simd_kernels;
 
 #[cfg(feature = "int")]

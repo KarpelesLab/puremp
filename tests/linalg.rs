@@ -1,0 +1,181 @@
+//! High-precision reconstruction, orthogonality and convergence checks.
+#![cfg(feature = "linalg")]
+
+use puremp::{
+    Error, Float, Int, Matrix,
+    RoundingMode::Nearest,
+    linalg::{qr, svd, symmetric_eigen},
+};
+
+type M = Matrix<Float>;
+const P: u64 = 140;
+fn num(i: i64) -> Float {
+    Float::from_int(&Int::from(i), P, Nearest)
+}
+fn pow2(e: i64) -> Float {
+    Float::from_int_exp(&Int::ONE, e, P, Nearest)
+}
+fn matrix(m: usize, n: usize, entries: &[i64]) -> M {
+    Matrix::new(m, n, entries.iter().copied().map(num).collect())
+}
+fn diagonal(values: &[Float]) -> M {
+    let mut d = Matrix::filled(num(0), values.len(), values.len());
+    for (k, s) in values.iter().enumerate() {
+        assert_eq!(s.precision(), P);
+        d.set(k, k, s.clone());
+    }
+    d
+}
+fn shape(a: &M) -> (usize, usize) {
+    (a.rows(), a.cols())
+}
+fn close(a: &M, b: &M) {
+    assert_eq!(shape(a), shape(b));
+    let tol = pow2(-114);
+    for (i, (x, y)) in a.as_slice().iter().zip(b.as_slice()).enumerate() {
+        assert_eq!(x.precision(), P);
+        assert!((x - y).abs() < tol, "entry {i} differs: {x} vs {y}");
+    }
+}
+fn orthogonal(a: &M) {
+    assert!(a.as_slice().iter().all(|x| x.precision() == P));
+    close(&a.transpose().mul(a), &M::identity_like(&num(1), a.cols()));
+}
+fn check_qr(a: &M) {
+    let factors = qr(a, P).unwrap();
+    let (m, n) = shape(a);
+    let k = m.min(n);
+    assert_eq!(shape(&factors.q), (m, k));
+    assert_eq!(shape(&factors.r), (k, n));
+    for row in 0..k {
+        for col in 0..row {
+            assert!(factors.r.get(row, col).is_zero());
+        }
+    }
+    orthogonal(&factors.q);
+    close(&factors.q.mul(&factors.r), a);
+}
+fn check_svd(a: &M) {
+    let factors = svd(a, P, 32).unwrap();
+    let (m, n) = shape(a);
+    let k = m.min(n);
+    assert_eq!(shape(&factors.u), (m, k));
+    assert_eq!(shape(&factors.vt), (k, n));
+    assert_eq!(factors.singular_values.len(), k);
+    assert!(
+        factors
+            .singular_values
+            .iter()
+            .all(|s| !s.is_sign_negative())
+    );
+    assert!(factors.singular_values.windows(2).all(|p| p[0] >= p[1]));
+    orthogonal(&factors.u);
+    orthogonal(&factors.vt.transpose());
+    close(
+        &factors
+            .u
+            .mul(&diagonal(&factors.singular_values))
+            .mul(&factors.vt),
+        a,
+    );
+}
+
+#[test]
+fn rectangular_and_rank_deficient() {
+    for a in [
+        matrix(1, 1, &[-8]),
+        matrix(3, 1, &[3, 0, 4]),
+        matrix(3, 3, &[12, -51, 4, 6, 167, -68, -4, 24, -41]),
+        matrix(4, 3, &[1, 2, 3, 4, 7, 6, 7, 8, 9, 4, -5, 6]),
+        matrix(4, 3, &[1, 2, 1, 3, 4, 3, 1, 0, 1, -1, 5, -1]),
+        matrix(3, 3, &[0, 0, 1, 0, 0, 2, 0, 0, 3]),
+        matrix(3, 3, &[1, 2, 3, 2, 4, 6, 3, 6, 9]),
+        M::filled(num(0), 4, 3),
+    ] {
+        check_qr(&a);
+        check_qr(&a.transpose());
+        check_svd(&a);
+        check_svd(&a.transpose());
+    }
+}
+
+#[test]
+fn singular_values_and_extreme_scales() {
+    let a = matrix(3, 2, &[3, 0, 4, 0, 0, -8]);
+    assert_eq!(svd(&a, P, 0).unwrap().singular_values, [num(8), num(5)]);
+    let d = diagonal(&[pow2(-5000), pow2(5000), num(-1)]);
+    let s = svd(&d, P, 0).unwrap();
+    assert_eq!(s.singular_values, [pow2(5000), num(1), pow2(-5000)]);
+    orthogonal(&s.u);
+    orthogonal(&s.vt.transpose());
+    let small = pow2(-210);
+    let a = Matrix::new(2, 2, vec![num(1), num(1), small.clone(), -small.clone()]);
+    let sv = svd(&a, P, 4).unwrap();
+    let sqrt_two = num(2).sqrt(P, Nearest);
+    assert_eq!(sv.singular_values, [sqrt_two.clone(), small * sqrt_two]);
+}
+
+#[test]
+fn symmetric_eigenpairs() {
+    let a = matrix(2, 2, &[2, 1, 1, 2]);
+    assert_eq!(symmetric_eigen(&a, P, 1).unwrap().values, [num(1), num(3)]);
+    for a in [
+        a,
+        matrix(1, 1, &[-1]),
+        matrix(3, 3, &[1, 1, 1, 1, 1, 1, 1, 1, 1]),
+        matrix(4, 4, &[3, -1, 2, 4, -1, 6, 3, 0, 2, 3, -8, -4, 4, 0, -4, 5]),
+        M::filled(num(0), 4, 4),
+        diagonal(&[num(3), num(-2), num(0)]),
+    ] {
+        let e = symmetric_eigen(&a, P, 32).unwrap();
+        assert_eq!(e.values.len(), a.rows());
+        assert!(e.values.windows(2).all(|p| p[0] <= p[1]));
+        orthogonal(&e.vectors);
+        let vd = e.vectors.mul(&diagonal(&e.values));
+        close(&a.mul(&e.vectors), &vd);
+        close(&vd.mul(&e.vectors.transpose()), &a);
+    }
+}
+
+#[test]
+fn zero_dimensions() {
+    for (m, n) in [(0, 0), (5, 0), (0, 7), (usize::MAX, 0), (0, usize::MAX)] {
+        let a = M::new(m, n, vec![]);
+        let factors = qr(&a, P).unwrap();
+        assert_eq!(shape(&factors.q), (m, 0));
+        assert_eq!(shape(&factors.r), (0, n));
+        let s = svd(&a, P, 0).unwrap();
+        assert_eq!(shape(&s.u), (m, 0));
+        assert_eq!(shape(&s.vt), (0, n));
+        assert!(s.singular_values.is_empty());
+    }
+    assert!(
+        symmetric_eigen(&M::new(0, 0, vec![]), P, 0)
+            .unwrap()
+            .values
+            .is_empty()
+    );
+}
+
+#[test]
+fn convergence_and_invalid_input() {
+    let a = matrix(2, 2, &[1, 1, 1, 2]);
+    assert_eq!(symmetric_eigen(&a, P, 0), Err(Error::NoConvergence));
+    assert_eq!(svd(&a, P, 0), Err(Error::NoConvergence));
+    assert_eq!(qr(&a, 0), Err(Error::Domain));
+    assert_eq!(svd(&a, u64::MAX, 1), Err(Error::Overflow));
+    assert_eq!(
+        symmetric_eigen(&matrix(2, 1, &[1, 2]), P, 4),
+        Err(Error::Domain)
+    );
+    let mut b = a;
+    // The difference would disappear after rounding to working precision.
+    b.set(1, 0, Float::from_int(&Int::ONE, 400, Nearest) + pow2(-300));
+    assert_eq!(symmetric_eigen(&b, P, 4), Err(Error::Domain));
+    for invalid in [Float::infinity(P), Float::nan(P), Float::neg_infinity(P)] {
+        let bad = M::new(1, 1, vec![invalid]);
+        assert_eq!(qr(&bad, P), Err(Error::Domain));
+        assert_eq!(svd(&bad, P, 16), Err(Error::Domain));
+        assert_eq!(symmetric_eigen(&bad, P, 16), Err(Error::Domain));
+    }
+}

@@ -132,6 +132,8 @@ fn radix_two<const PAR: bool>(data: &mut [C], roots: &[C]) {
     if n < 2 {
         return;
     }
+    // Packed real transforms use every other root of the full period.
+    let period = n.max(2 * roots.len());
     let levels = n.ilog2();
     for i in 0..n {
         let j = i.reverse_bits() >> (usize::BITS - levels);
@@ -148,7 +150,7 @@ fn radix_two<const PAR: bool>(data: &mut [C], roots: &[C]) {
             let shared = jobs.ilog2();
             let block = n >> shared;
             crate::parallel::for_each_chunk_mut(data, block, |_, part| {
-                stages(part, roots, n, levels - shared);
+                stages(part, roots, period, levels - shared);
             });
             // All remaining butterflies pair positions at identical offsets
             // within two different blocks. Give each worker a strip from
@@ -170,7 +172,7 @@ fn radix_two<const PAR: bool>(data: &mut [C], roots: &[C]) {
                     for group in task[0].chunks_exact_mut(width) {
                         let (left, right) = group.split_at_mut(width / 2);
                         for (j, (l, r)) in left.iter_mut().zip(right).enumerate() {
-                            op.apply(l, r, roots, blocks / width, j * block + i * size);
+                            op.apply(l, r, roots, period / (block * width), j * block + i * size);
                         }
                     }
                 }
@@ -178,7 +180,7 @@ fn radix_two<const PAR: bool>(data: &mut [C], roots: &[C]) {
             return;
         }
     }
-    stages(data, roots, n, levels);
+    stages(data, roots, period, levels);
 }
 
 fn stages(data: &mut [C], roots: &[C], n: usize, last: u32) {
@@ -718,6 +720,11 @@ fn real_product<const PAR: bool>(a: &[Float], b: &[Float], precision: u64) -> Re
             .collect(),
     )
 }
+
+mod real;
+pub use real::{irfft, rfft};
+#[cfg(feature = "parallel")]
+pub use real::{irfft_parallel, rfft_parallel};
 
 #[cfg(feature = "poly")]
 mod polynomial;

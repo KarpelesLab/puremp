@@ -299,9 +299,12 @@ pub use simplex::{LinearProgram, LpResult, Relation, simplex};
 #[cfg(feature = "fft")]
 pub mod fft;
 #[cfg(feature = "fft")]
-pub use fft::{FftPlan, FftWorkspace, convolve, convolve_real, fft, ifft};
+pub use fft::{FftPlan, FftWorkspace, convolve, convolve_real, fft, ifft, irfft, rfft};
 #[cfg(all(feature = "fft", feature = "parallel"))]
-pub use fft::{convolve_parallel, convolve_real_parallel, fft_parallel, ifft_parallel};
+pub use fft::{
+    convolve_parallel, convolve_real_parallel, fft_parallel, ifft_parallel, irfft_parallel,
+    rfft_parallel,
+};
 
 #[cfg(feature = "units")]
 pub mod units;

@@ -4,9 +4,9 @@ use puremp::{Matrix, linalg};
 use wasm_bindgen::prelude::*;
 
 type M = Matrix<F>;
-const MAX_ENTRIES: u32 = 1 << 20;
+pub(crate) const MAX_ENTRIES: u32 = 1 << 20;
 
-fn index(x: f64) -> JsResult<usize> {
+pub(crate) fn index(x: f64) -> JsResult<usize> {
     Ok(bounded(x, 0, u32::MAX, "index")? as usize)
 }
 

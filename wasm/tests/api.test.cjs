@@ -601,3 +601,79 @@ test('likelihood fits, parameter access and count laws', () => {
     assert.equal(m.pmf(counts, 80).toNumber(), 1);
     assert.equal(Multinomial.fromWeights(2, xs).pmf(counts, 96).toNumber(), 0.5625);
 });
+
+test('lattice reduction and reusable closest-vector search preserve integer coordinates', () => {
+    const { IntVector, IntMatrix, CvpPlan } = require('..');
+    function vector(...values) {
+        const result = new IntVector();
+        for (const n of values) {
+            const x = z(n);
+            result.push(x);
+            x.free();
+        }
+        return result;
+    }
+    function matrix(rows, cols, ...values) {
+        const data = vector(...values);
+        try {
+            return new IntMatrix(rows, cols, data);
+        } finally {
+            data.free();
+        }
+    }
+    const basis = matrix(3, 2, 3, 0, 3, 5, 0, 10);
+    for (const reduced of [basis.lllReduceFp(), basis.bkzReduce(2)]) {
+        assert.equal(reduced.rows, 2);
+        assert.equal(reduced.cols, 2);
+        const x = reduced.get(0, 0);
+        reduced.free();
+        assert.equal(x.abs().toString(), '3');
+    }
+    const shortest = basis.shortestVector();
+    assert.equal(shortest.length, 2);
+    assert.equal(shortest.get(0).abs().toString(), '3');
+    assert.equal(shortest.get(1).toString(), '0');
+    const target = vector(4, 8);
+    assert.equal(basis.closestVector(target).get(1).toString(), '10');
+    const plan = new CvpPlan(basis);
+    basis.free();
+    assert.equal(plan.closestVector(target).get(0).toString(), '3');
+    const huge = 3n << 350n;
+    const queries = matrix(3, 2, 4, 8, -8, 1, huge + 1n, 17);
+    const result = plan.closestVectors(queries);
+    plan.free();
+    queries.free();
+    assert.equal(result.rows, 3);
+    assert.equal(result.cols, 2);
+    assert.equal(result.get(0, 1).toString(), '10');
+    assert.equal(result.get(1, 0).toString(), '-9');
+    assert.equal(result.get(2, 0).toString(), String(huge));
+    result.free();
+});
+
+test('integer lattice dimensions, indices and zero lattices', () => {
+    const { IntVector, IntMatrix, CvpPlan } = require('..');
+    const empty = new IntVector();
+    const basis = new IntMatrix(0, 3, empty);
+    assert.equal(basis.shortestVector(), undefined);
+    assert.equal(basis.lllReduceFp().cols, 3);
+    const plan = new CvpPlan(basis);
+    assert.equal(plan.closestVectors(basis).rows, 0);
+    assert.throws(() => basis.closestVector(empty));
+    assert.throws(() => plan.closestVector(empty));
+    assert.throws(() => plan.closestVectors(new IntMatrix(0, 2, empty)));
+    assert.throws(() => new IntMatrix(2, 3, empty));
+    assert.throws(() => new IntMatrix(0.25, 0, empty));
+    assert.throws(() => new IntMatrix(1025, 0, empty).lllReduceFp());
+    assert.throws(() => basis.bkzReduce(-1));
+    assert.throws(() => basis.bkzReduce(2.5));
+    assert.throws(() => basis.get(0, 0));
+    const data = new IntVector();
+    data.push(z(0));
+    const zero = new IntMatrix(1, 1, data);
+    assert.equal(zero.shortestVector(), undefined);
+    assert.throws(() => zero.get(0, 0.5));
+    assert.throws(() => data.get(-1));
+    for (let i = 0; i < 2; i++) data.push(z(7));
+    assert.equal(plan.closestVector(data).get(2).toString(), '0');
+});

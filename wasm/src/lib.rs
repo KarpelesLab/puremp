@@ -22,6 +22,7 @@ macro_rules! float_methods {
     }
 }
 
+mod lattice;
 mod matrix;
 mod numerics;
 mod special;

@@ -2,8 +2,8 @@
 
 This directory builds a local JavaScript package with a WebAssembly module
 and TypeScript declarations. It imports the parent Rust library with the
-`float`, `stats`, `linalg` and `complex` features and their dependencies. The bindings
-use a separate Cargo workspace.
+`float`, `stats`, `linalg`, `complex`, `numerics` and `lattice` features and their
+dependencies. The bindings use a separate Cargo workspace.
 
 ## Build and test
 
@@ -76,6 +76,54 @@ the absolute value.
   Negative modular exponents require an inverse. `isProbablePrime()` uses
   the Baillie–PSW test.
 - `toRational()` is exact. `toFloat(bits, mode?)` rounds to the requested precision.
+
+### Integer lattices
+
+Build an `IntMatrix` from a flat row-major `IntVector`. Each row is one
+generator or target. The vector copies integers on `push`, and the matrix
+copies the vector. Both types return independent `Int` handles from `get`
+using zero-based indices.
+
+```js
+const { Int, IntVector, IntMatrix, CvpPlan } = require('.');
+function vector(...values) {
+    const v = new IntVector();
+    for (const value of values) {
+        const x = new Int(String(value));
+        v.push(x);
+        x.free();
+    }
+    return v;
+}
+const data = vector(3, 0, 0, 5);
+const basis = new IntMatrix(2, 2, data);
+data.free();
+const plan = new CvpPlan(basis);
+basis.free();
+const queryData = vector(4, 8, -8, 1);
+const targets = new IntMatrix(2, 2, queryData);
+queryData.free();
+const answers = plan.closestVectors(targets);
+const x = answers.get(1, 0);
+console.log(x.toString()); // -9
+x.free();
+answers.free();
+targets.free();
+plan.free();
+```
+
+Use `basis.lllReduceFp()` for certified floating-point LLL or
+`basis.bkzReduce(blockSize)` for BKZ. Both return an `IntMatrix` and drop
+dependent rows. `basis.shortestVector()` returns an `IntVector` or
+`undefined` for the zero lattice. Both `basis.closestVector(target)` and
+`plan.closestVector(target)` take and return an `IntVector`. A plan reuses
+the reduced basis. `plan.closestVectors(targets)` preserves row order.
+All targets must match the number of basis columns.
+
+The matrix and the square Gram matrix of the input basis must each fit
+the 1,048,576-entry matrix limit. WebAssembly calls run synchronously.
+Search time can grow exponentially with lattice rank or BKZ block size.
+Use a Web Worker for large jobs in a browser.
 
 ### Rational
 

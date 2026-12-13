@@ -664,7 +664,7 @@ impl Float {
         precision: u64,
         mode: RoundingMode,
     ) -> (Float, Ordering) {
-        self.try_add_ternary(rhs, precision, mode)
+        self.try_sum_ternary(rhs, false, precision, mode)
             .expect("Float exponent out of range")
     }
 
@@ -676,17 +676,23 @@ impl Float {
         if !self.is_finite() || !rhs.is_finite() {
             return Err(Error::Domain);
         }
-        self.try_add_ternary(rhs, precision, mode).map(|v| v.0)
+        self.try_sum_ternary(rhs, false, precision, mode)
+            .map(|v| v.0)
     }
 
     /// Correctly rounded difference with the same errors as [`Self::checked_add`].
     pub fn checked_sub(&self, rhs: &Float, precision: u64, mode: RoundingMode) -> Result<Self> {
-        self.checked_add(&rhs.neg(), precision, mode)
+        if !self.is_finite() || !rhs.is_finite() {
+            return Err(Error::Domain);
+        }
+        self.try_sum_ternary(rhs, true, precision, mode)
+            .map(|v| v.0)
     }
 
-    fn try_add_ternary(
+    fn try_sum_ternary(
         &self,
         rhs: &Float,
+        sub: bool,
         precision: u64,
         mode: RoundingMode,
     ) -> Result<(Float, Ordering)> {
@@ -694,22 +700,23 @@ impl Float {
         Ok(match (&self.repr, &rhs.repr) {
             (NaN, _) | (_, NaN) => (Float::nan(precision), Ordering::Equal),
             (Inf(a), Inf(b)) => {
-                if a == b {
+                if *a == (*b ^ sub) {
                     (Float::inf_signed(*a, precision), Ordering::Equal)
                 } else {
                     (Float::nan(precision), Ordering::Equal)
                 }
             }
             (Inf(a), _) => (Float::inf_signed(*a, precision), Ordering::Equal),
-            (_, Inf(b)) => (Float::inf_signed(*b, precision), Ordering::Equal),
+            (_, Inf(b)) => (Float::inf_signed(*b ^ sub, precision), Ordering::Equal),
             (Zero(a), Zero(b)) => {
-                let neg = if a == b {
+                let neg = if *a == (*b ^ sub) {
                     *a
                 } else {
                     mode == RoundingMode::TowardNegative
                 };
                 (Float::zero_signed(neg, precision), Ordering::Equal)
             }
+            (Zero(_), _) if sub => rhs.neg().try_round_ternary(precision, mode)?,
             (Zero(_), _) => rhs.try_round_ternary(precision, mode)?,
             (_, Zero(_)) => self.try_round_ternary(precision, mode)?,
             (Normal { exp: ea, .. }, Normal { exp: eb, .. }) => {
@@ -722,9 +729,16 @@ impl Float {
                     && gap - b.precision
                         >= (precision.max(1).saturating_add(2)).saturating_sub(a.precision)
                 {
-                    return a.round_perturbed(b.is_sign_negative(), precision.max(1), mode);
+                    if sub && ea < eb {
+                        return a.neg().round_perturbed(
+                            b.is_sign_negative(),
+                            precision.max(1),
+                            mode,
+                        );
+                    }
+                    return a.round_perturbed(b.is_sign_negative() ^ sub, precision.max(1), mode);
                 }
-                return self.add_normal(rhs, precision, mode);
+                return self.add_normal(rhs, sub, precision, mode);
             }
         })
     }
@@ -767,6 +781,7 @@ impl Float {
     fn add_normal(
         &self,
         rhs: &Float,
+        sub: bool,
         precision: u64,
         mode: RoundingMode,
     ) -> Result<(Float, Ordering)> {
@@ -786,9 +801,9 @@ impl Float {
             unreachable!("add_normal called on non-normal operands")
         };
         let (na, sa, ea, nb, sb, eb) = if ea >= eb {
-            (*na, sa, *ea, *nb, sb, *eb)
+            (*na, sa, *ea, *nb ^ sub, sb, *eb)
         } else {
-            (*nb, sb, *eb, *na, sa, *ea)
+            (*nb ^ sub, sb, *eb, *na, sa, *ea)
         };
         if ea == eb && na == nb {
             let p = precision.max(1);
@@ -826,26 +841,48 @@ impl Float {
         // The distant-operand case has already been handled by
         // round_perturbed, so the shift is bounded by the operand
         // and output precisions even for extreme exponents.
-        let a = Int::from_sign_magnitude(sign_of(na), sa.shl(ea.abs_diff(eb)));
-        let b = Int::from_sign_magnitude(sign_of(nb), sb.clone());
-        let s = a.add(&b);
-        let neg = if s.is_zero() {
-            mode == RoundingMode::TowardNegative
+        let gap = ea.abs_diff(eb);
+        if gap <= 64
+            && precision <= 64
+            && let ([x], [y]) = (sa.as_limbs(), sb.as_limbs())
+        {
+            let (a, b) = (u128::from(*x) << gap, u128::from(*y));
+            let (value, negative) = if na == nb {
+                (a + b, na)
+            } else {
+                (a.abs_diff(b), if a >= b { na } else { nb })
+            };
+            if value == 0 {
+                return Ok((
+                    Float::zero_signed(mode == RoundingMode::TowardNegative, precision),
+                    Ordering::Equal,
+                ));
+            }
+            return arithmetic::round_wide(negative, value, i128::from(eb), precision.max(1), mode);
+        }
+        // Keep the shifted operand as the destination even when the
+        // subtrahend is larger. Only this magnitude needs owned storage.
+        let mut sum = sa.shl(gap);
+        let neg = if na == nb {
+            sum.add_assign_limbs(sb.as_limbs());
+            na
+        } else if &sum < sb {
+            sum.rsub_assign_limbs(sb.as_limbs());
+            nb
         } else {
-            s.is_negative()
+            sum.sub_assign_limbs(sb.as_limbs());
+            if sum.is_zero() {
+                mode == RoundingMode::TowardNegative
+            } else {
+                na
+            }
         };
-        Self::round_sig(
-            neg,
-            Cow::Owned(s.into_magnitude()),
-            i128::from(eb),
-            precision,
-            mode,
-        )
+        Self::round_sig(neg, Cow::Owned(sum), i128::from(eb), precision, mode)
     }
 
     /// Returns `self - rhs`, correctly rounded.
     pub fn sub(&self, rhs: &Float, precision: u64, mode: RoundingMode) -> Float {
-        self.add(&rhs.neg(), precision, mode)
+        self.sub_ternary(rhs, precision, mode).0
     }
 
     /// Like [`Float::sub`], also returning the ternary flag.
@@ -855,7 +892,8 @@ impl Float {
         precision: u64,
         mode: RoundingMode,
     ) -> (Float, Ordering) {
-        self.add_ternary(&rhs.neg(), precision, mode)
+        self.try_sum_ternary(rhs, true, precision, mode)
+            .expect("Float exponent out of range")
     }
 
     /// Returns `self · rhs`, correctly rounded.
@@ -926,6 +964,18 @@ impl Float {
                         mode,
                     );
                 }
+                if precision == 128 && self.precision == 128 && rhs.precision == 128 {
+                    let (sig, shift, tail) =
+                        arithmetic::mul_pair(sa.to_u128().unwrap(), sb.to_u128().unwrap());
+                    return Self::finish_limbs(
+                        na ^ nb,
+                        Nat::from_u128(sig),
+                        i128::from(*ea) + i128::from(*eb) + 128 - i128::from(shift),
+                        128,
+                        mode,
+                        (tail >> 127 != 0, tail << 1 != 0),
+                    );
+                }
                 if precision == 256 && self.precision == 256 && rhs.precision == 256 {
                     let (sig, shift, bits) = Nat::mul_four(
                         sa.as_limbs().try_into().unwrap(),
@@ -959,8 +1009,8 @@ impl Float {
                 }
                 // Fold exact power-of-two factors into the exponents so
                 // integer-valued operands multiply at their true size.
-                let (sa, ea) = strip_pow2(sa, *ea);
-                let (sb, eb) = strip_pow2(sb, *eb);
+                let (sa, ea) = strip_zero_limbs(sa, *ea);
+                let (sb, eb) = strip_zero_limbs(sb, *eb);
                 if (16..=160).contains(&sa.as_limbs().len())
                     && (16..=160).contains(&sb.as_limbs().len())
                     && let Some((product, shift)) = sa.high_product(&sb, precision.max(1))
@@ -1083,24 +1133,24 @@ impl Float {
                 // factor: fold them into the exponent so integer-valued
                 // divisors (e.g. a series' `n · 2^k` at working precision)
                 // reduce to a division by a small value.
-                let (sa, ea) = strip_pow2(sa, *ea);
-                let (sb, eb) = strip_pow2(sb, *eb);
+                let (sa, ea) = strip_zero_limbs(sa, *ea);
+                let (sb, eb) = strip_zero_limbs(sb, *eb);
                 let (sa, sb) = (sa.as_ref(), sb.as_ref());
                 // Retain at least a guard and a sticky bit in the quotient.
                 // When shrinking a long numerator, floor(floor(x)/b) is
-                // floor(x/b) for integer b > 0. A right shift of the odd
-                // numerator always discards a nonzero tail.
+                // floor(x/b) for integer b > 0.
                 let shift =
                     i128::from(precision) + 2 + i128::from(sb.bit_len()) - i128::from(sa.bit_len());
                 let num = shifted_magnitude(sa, shift)?;
+                let lost = shift < 0 && i128::from(sa.trailing_zeros()) < -shift;
                 let q = if sb.as_limbs().len() >= 2 {
-                    // Only sticky needs the remainder. An exact quotient of
-                    // odd significands has exactly `shift` trailing zeros,
-                    // so the product check is exceptional.
+                    // Exact division requires q·sb = sa·2^shift. Compare
+                    // the low bit positions before checking the product.
                     let mut q = num.quotient_large(sb);
                     if q.is_even()
-                        && (shift < 0
-                            || i128::from(q.trailing_zeros()) != shift
+                        && (lost
+                            || i128::from(q.trailing_zeros()) + i128::from(sb.trailing_zeros())
+                                != shift + i128::from(sa.trailing_zeros())
                             || q.mul(sb) != num)
                     {
                         q.add_assign_u64(1);
@@ -1108,7 +1158,7 @@ impl Float {
                     q
                 } else {
                     let (mut q, r) = num.div_rem(sb).expect("divisor is non-zero");
-                    if (shift < 0 || !r.is_zero()) && q.is_even() {
+                    if (lost || !r.is_zero()) && q.is_even() {
                         q.add_assign_u64(1);
                     }
                     q
@@ -1434,9 +1484,20 @@ fn format_plain(neg: bool, ds: &str, exp: i64) -> String {
     out
 }
 
-/// Splits a non-zero significand into its odd part and an adjusted exponent:
-/// trailing zero bits are an exact `2^k` factor folded into `exp`. Returns the
-/// significand borrowed when there is nothing to strip.
+/// Fold a large trailing power of two into the exponent. The result
+/// may still be even, but its low limb is always nonzero.
+fn strip_zero_limbs(sig: &Nat, exp: i64) -> (Cow<'_, Nat>, i128) {
+    // Avoid copying a full significand to remove a few low bits.
+    // If a whole limb is zero, remove all powers of two at once.
+    if sig.as_limbs()[0] != 0 {
+        (Cow::Borrowed(sig), i128::from(exp))
+    } else {
+        strip_pow2(sig, exp)
+    }
+}
+
+/// Split the significand into its odd part and a binary scale.
+/// Exact dyadic powers require the fraction in lowest terms.
 fn strip_pow2(sig: &Nat, exp: i64) -> (Cow<'_, Nat>, i128) {
     let tz = sig.trailing_zeros();
     if tz == 0 {

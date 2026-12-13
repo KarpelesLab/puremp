@@ -385,3 +385,60 @@ fn large_products_and_aligned_quotients_round_once() {
         }
     }
 }
+
+#[test]
+fn signed_sums_across_limb_boundaries() {
+    let a = Int::from(u64::MAX);
+    for shift in [0, 1, 63, 64, 65, 128, 1024] {
+        let b = a.mul_2k(shift);
+        for (left, right) in [(&a, &b), (&b, &a)] {
+            let x = Float::from_int(left, 64, Nearest);
+            let y = Float::from_int(right, 64, Nearest);
+            for p in [0, 53, 64, 65, 128] {
+                for mode in MODES {
+                    assert_eq!(
+                        x.add_ternary(&y, p, mode),
+                        Float::from_int_ternary(&left.add(right), p, mode)
+                    );
+                    let got = x.sub_ternary(&y, p, mode);
+                    assert_eq!(got, Float::from_int_ternary(&left.sub(right), p, mode));
+                    if got.0.is_zero() {
+                        assert_eq!(got.0.is_sign_negative(), mode == TowardNegative);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn division_with_exact_and_inexact_shifted_even_significands() {
+    let mut scratch = puremp::FloatScratch::new();
+    for width in [1, 65, 129] {
+        for zeros in [1, 2, 31, 63, 64, 65] {
+            let d = Int::ONE.mul_2k(width - 1).add_u64(2).mul_2k(zeros);
+            let y = Float::from_int(&d, u64::from(d.bit_len()), Nearest);
+            let multiple = d.mul_u64(17).mul_2k(97);
+            for n in [multiple.sub_u64(2), multiple.clone(), multiple.add_u64(2)] {
+                let x = Float::from_int(&n, u64::from(n.bit_len()), Nearest);
+                for p in [3, 5, 64, 127, 256] {
+                    for mode in MODES {
+                        let mut out = Float::zero(p);
+                        let flag = scratch.div_into(&mut out, &x, &y, mode).unwrap();
+                        assert_eq!(x.div_ternary(&y, p, mode), (out, flag));
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn exact_negative_powers_strip_partial_limbs() {
+    let x = Float::from_int_exp(&Int::from(2), -8, 2, Nearest);
+    let y = Float::from_int(&Int::from(-15), 405, Nearest);
+    let expected = Float::from_int_exp(&Int::ONE, 105, 512, Nearest);
+    for mode in MODES {
+        assert_eq!(x.checked_pow(&y, 512, mode).unwrap(), expected);
+    }
+}

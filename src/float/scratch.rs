@@ -130,11 +130,7 @@ impl FloatScratch {
                 return self.finish(out, neg, i128::from(eb), mode);
             }
         }
-        let (answer, flag) = if sub {
-            a.try_add_ternary(&b.neg(), p, mode)?
-        } else {
-            a.try_add_ternary(b, p, mode)?
-        };
+        let (answer, flag) = a.try_sum_ternary(b, sub, p, mode)?;
         *out = answer;
         Ok(flag)
     }
@@ -311,11 +307,7 @@ impl Float {
                 Ordering::Less
             });
         }
-        let (value, flag) = if sub {
-            self.try_add_ternary(&rhs.neg(), self.precision, mode)?
-        } else {
-            self.try_add_ternary(rhs, self.precision, mode)?
-        };
+        let (value, flag) = self.try_sum_ternary(rhs, sub, self.precision, mode)?;
         *self = value;
         Ok(flag)
     }

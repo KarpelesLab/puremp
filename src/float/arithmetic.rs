@@ -63,6 +63,27 @@ pub(super) fn round_wide(neg: bool, value: u128, exp: i128, p: u64, mode: Roundi
     )
 }
 
+// Exact product split at the rounding point. Each cross term with
+// carry fits in u128 because (2^64−1)² + (2^64−1) < 2^128.
+#[inline]
+pub(super) fn mul_pair(a: u128, b: u128) -> (u128, u32, u128) {
+    // A normalized 128×128 product has 255 or 256 bits.
+    let (al, ah) = (u128::from(a as u64), a >> 64);
+    let (bl, bh) = (u128::from(b as u64), b >> 64);
+    let lo = al * bl;
+    let x = ah * bl + (lo >> 64);
+    let y = al * bh + u128::from(x as u64);
+    let hi = ah * bh + (x >> 64) + (y >> 64);
+    let low = (y << 64) | u128::from(lo as u64);
+    let shift = hi.leading_zeros();
+    let (sig, tail) = if shift == 0 {
+        (hi, low)
+    } else {
+        ((hi << 1) | (low >> 127), low << 1)
+    };
+    (sig, shift, tail)
+}
+
 /// Both significands and the rounded quotient fit in one limb. Left-align
 /// the operands so their ratio is in (1/2, 2). The scaled dividend then
 /// needs at most 128 bits even when the requested precision is 64.
@@ -136,6 +157,23 @@ pub(super) fn sqrt_aligned<const REUSE: bool>(
 pub(super) fn sqrt_scaled(sig: &Nat, exp: i128, p: u64, mode: RoundingMode) -> Rounded {
     if p <= 63 {
         return sqrt_word(sig, exp, p, mode);
+    }
+    if p == 64 && sig.bit_len() <= 127 {
+        // Scale to 127 or 128 bits. For a root s, the rounding midpoint
+        // is reached only above the integer s²+s, and no tie is possible.
+        let bits = i128::from(sig.bit_len());
+        let shift = 128 - ((exp + bits) & 1) - bits;
+        let radicand = sig.to_u128().unwrap() << shift;
+        let t = crate::nat::isqrt_u128(radicand);
+        let rem = radicand - t * t;
+        return finish_word(
+            false,
+            t as u64,
+            (exp - shift) / 2,
+            p,
+            mode,
+            (rem > t, rem != 0),
+        );
     }
     if let Some(answer) = sqrt_aligned::<false>(sig, exp, p, mode, &mut Nat::zero()) {
         return answer;

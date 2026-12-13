@@ -5,17 +5,56 @@ certified results. Without rounding the methods give numerical estimates.
 Use sf and isf directly for small upper-tail probabilities.
 """
 
-from ctypes import POINTER as _pointer, c_size_t as _size
+from ctypes import POINTER as _pointer, c_size_t as _size, sizeof as _sizeof
+from typing import NamedTuple as _NamedTuple
 
-from . import Float, Int, RoundingMode, _API, _CInt, _F, _I, _Handle, _integer, _U64, _lib, _mode, _precision
+from . import (Float, Int, RoundingMode, _API, _CInt, _F, _I, _Handle, _integer,
+               _U64, _lib, _mode, _precision, _bind)
 
 __all__ = ["Normal", "Uniform", "Exponential", "StudentT", "ChiSquared", "FisherF",
            "Gamma", "Beta", "Weibull", "LogNormal", "Cauchy", "Logistic",
            "Pareto", "Binomial", "Poisson", "NegativeBinomial", "Geometric", "Hypergeometric",
-           "Multinomial"]
+           "Multinomial", "SeedRng", "StreamingStats", "StreamingCovariance",
+           "bootstrap_mean_interval", "ConfidenceInterval", "linear_regression", "LinearRegression"]
+
+_rng = _API("rng", aggregate=True)
+_Rng = _rng.ptr
+if hasattr(_lib, "puremp_rng_new"):
+    _rng.bind("new", _Rng, _U64)
+    _rng.bind("clone", _Rng, _Rng)
+
+
+class SeedRng(_Handle):
+    """Repeatable simulation stream with a 64-bit unsigned seed."""
+
+    __slots__ = ()
+    _api = _rng
+
+    def __new__(cls, seed):
+        cls._require_api()
+        return cls._own(_rng.new(_integer(seed, 64)), ValueError)
+
+    def clone(self):
+        """Copy the current position into an independent stream."""
+        return type(self)._own(_rng.clone(self))
+
+    __copy__ = clone
+
+    def __deepcopy__(self, memo):
+        return self.clone()
+
+    def __reduce__(self):
+        raise TypeError("SeedRng cannot be pickled")
+
+
+def _as_rng(value):
+    return value if isinstance(value, SeedRng) else SeedRng(value)
+
 
 _api = _API("distribution", aggregate=True)
 _Dist = _api.ptr
+if hasattr(_lib, "puremp_distribution_sample"):
+    _api.bind("sample", _F, _Dist, _Rng, _U64)
 if hasattr(_lib, "puremp_distribution_free"):
     _api.bind("free", None, _Dist)
     _api.bind("normal", _Dist, _F, _F)
@@ -76,6 +115,13 @@ class _Distribution(_Handle):
     def parameters(self):
         """Tuple of Float parameters in constructor order."""
         return self._parameters
+
+    def sample(self, rng, precision=None):
+        """Draw one Float using a SeedRng stream or a fresh integer seed."""
+        bits = (max(p.precision for p in self._parameters)
+                if precision is None else _precision(precision))
+        stream = _as_rng(rng)
+        return Float._own(_api.sample(self, stream, bits), ValueError)
 
     @classmethod
     def fit_mle(cls, observations, precision=None):
@@ -281,6 +327,8 @@ class Pareto(_Distribution):
 
 _count = _API("discrete", aggregate=True)
 _Count = _count.ptr
+if hasattr(_lib, "puremp_discrete_sample"):
+    _count.bind("sample", _I, _Count, _Rng, _U64)
 if hasattr(_lib, "puremp_discrete_free"):
     _count.bind("free", None, _Count)
     _count.bind("binomial", _Count, _F, _U64)
@@ -341,6 +389,12 @@ class _CountDistribution(_Handle):
 
     def _precision(self):
         return max((x.precision for x in self._parameters if isinstance(x, Float)), default=53)
+
+    def sample(self, rng, precision=None):
+        """Draw an integer count using a SeedRng stream or a fresh integer seed."""
+        bits = self._precision() if precision is None else _precision(precision)
+        stream = _as_rng(rng)
+        return int(Int._own(_count.sample(self, stream, bits), ValueError))
 
     def _evaluate(self, name, k, precision, rounding):
         bits = self._precision() if precision is None else _precision(precision)
@@ -453,6 +507,8 @@ class Hypergeometric(_CountDistribution):
 
 _multi = _API("multinomial", aggregate=True)
 _Multi = _multi.ptr
+if hasattr(_lib, "puremp_multinomial_sample"):
+    _multi.bind("sample", _CInt, _Multi, _Rng, _U64, _pointer(_U64), _size)
 if hasattr(_lib, "puremp_multinomial_new"):
     _multi.bind("new", _Multi, _U64, _pointer(_F), _size)
     _multi.bind("from_weights", _Multi, _U64, _pointer(_F), _size)
@@ -517,6 +573,14 @@ class Multinomial(_Handle):
         return tuple(Float._own(_multi.probability(self, i, bits), ValueError)
                      for i in range(len(self._weights)))
 
+    def sample(self, rng, precision=None):
+        """Draw a tuple of category counts using a SeedRng or integer seed."""
+        stream = _as_rng(rng)
+        counts = (_U64 * len(self._weights))()
+        if not _multi.sample(self, stream, self._precision(precision), counts, len(counts)):
+            raise ValueError("puremp Multinomial sampling failed")
+        return tuple(counts)
+
     def _evaluate(self, name, counts, precision, rounding):
         counts = _counts(counts)
         bits = self._precision(precision)
@@ -530,3 +594,220 @@ class Multinomial(_Handle):
     def logpmf(self, counts, precision=None, rounding=RoundingMode.NEAREST):
         """Natural logarithm of the joint probability."""
         return self._evaluate("logpmf", counts, precision, rounding)
+
+
+_stream = _API("stream", aggregate=True)
+_pair_stream = _API("pair_stream", aggregate=True)
+_stream_queries = ("mean", "variance", "sample_variance", "std_dev", "sample_std_dev", "min", "max")
+_pair_queries = ("covariance", "sample_covariance", "correlation")
+if hasattr(_lib, "puremp_stream_new"):
+    for _model, _queries, _arity in ((_stream, _stream_queries, 1), (_pair_stream, _pair_queries, 2)):
+        _ptr = _model.ptr
+        _model.bind("new", _ptr, _U64)
+        _model.bind("push", _ptr, _ptr, *(_F,) * _arity)
+        _model.bind("merge", _ptr, _ptr, _ptr)
+        _model.bind("count", _U64, _ptr)
+        for _name in _queries:
+            _model.bind(_name, _F, _ptr)
+    _pair_stream.bind("x", _stream.ptr, _pair_stream.ptr)
+    _pair_stream.bind("y", _stream.ptr, _pair_stream.ptr)
+
+
+class _Summary(_Handle):
+    __slots__ = ("precision",)
+
+    def __new__(cls, precision=53):
+        cls._require_api()
+        bits = _precision(precision)
+        return cls._from_handle(cls._api.new(bits), bits)
+
+    @classmethod
+    def _from_handle(cls, ptr, bits):
+        result = cls._own(ptr, ValueError)
+        object.__setattr__(result, "precision", bits)
+        return result
+
+    def __reduce__(self):
+        raise TypeError("Streaming summaries cannot be pickled")
+
+    @property
+    def count(self):
+        """Number of observations in the summary."""
+        return self._api.count(self)
+
+    def merge(self, other):
+        """Return a summary of both partitions. Precisions must match."""
+        if not isinstance(other, type(self)):
+            raise TypeError("expected a matching summary")
+        return self._from_handle(self._api.merge(self, other), self.precision)
+
+
+class StreamingStats(_Summary):
+    """Immutable single-variable summary. Assign the result of push or merge."""
+
+    __slots__ = ()
+    _api = _stream
+
+    def push(self, x):
+        """Return a summary including x."""
+        return self._from_handle(_stream.push(self, _as_float(x, self.precision)), self.precision)
+
+    def mean(self):
+        return Float._own(_stream.mean(self), ValueError)
+
+    def variance(self):
+        """Population variance with divisor n."""
+        return Float._own(_stream.variance(self), ValueError)
+
+    def sample_variance(self):
+        """Sample variance with divisor n-1."""
+        return Float._own(_stream.sample_variance(self), ValueError)
+
+    def std_dev(self):
+        return Float._own(_stream.std_dev(self), ValueError)
+
+    def sample_std_dev(self):
+        return Float._own(_stream.sample_std_dev(self), ValueError)
+
+    def min(self):
+        return Float._own(_stream.min(self), ValueError)
+
+    def max(self):
+        return Float._own(_stream.max(self), ValueError)
+
+
+class StreamingCovariance(_Summary):
+    """Immutable paired summary with single-variable marginals x and y."""
+
+    __slots__ = ()
+    _api = _pair_stream
+
+    def push(self, x, y):
+        """Return a summary including the pair (x, y)."""
+        result = _pair_stream.push(self, _as_float(x, self.precision), _as_float(y, self.precision))
+        return self._from_handle(result, self.precision)
+
+    @property
+    def x(self):
+        return StreamingStats._from_handle(_pair_stream.x(self), self.precision)
+
+    @property
+    def y(self):
+        return StreamingStats._from_handle(_pair_stream.y(self), self.precision)
+
+    def covariance(self):
+        """Population covariance with divisor n."""
+        return Float._own(_pair_stream.covariance(self), ValueError)
+
+    def sample_covariance(self):
+        """Sample covariance with divisor n-1."""
+        return Float._own(_pair_stream.sample_covariance(self), ValueError)
+
+    def correlation(self):
+        """Pearson correlation. Both variables must vary."""
+        return Float._own(_pair_stream.correlation(self), ValueError)
+
+
+_regression = _API("regression", aggregate=True)
+_Line = _regression.ptr
+if hasattr(_lib, "puremp_regression_fit"):
+    _regression.bind("free", None, _Line)
+    _regression.bind("fit", _Line, _pointer(_F), _pointer(_F), _size, _U64)
+    _regression.bind("predict", _F, _Line, _F, _U64)
+    for _name in ("intercept", "slope", "r_squared", "residual_sum_squares"):
+        _regression.bind(_name, _F, _Line)
+
+
+class LinearRegression(_Handle):
+    """Least squares line fitted to paired observations."""
+
+    __slots__ = ("precision",)
+    _api = _regression
+
+    def __new__(cls, xs, ys, precision=None):
+        if not hasattr(_regression, "fit"):
+            raise NotImplementedError("Rebuild puremp for linear regression")
+        bits = 53 if precision is None else _precision(precision)
+        xs = tuple(_as_float(x, bits) for x in xs)
+        ys = tuple(_as_float(y, bits) for y in ys)
+        if len(xs) != len(ys):
+            raise ValueError("paired samples must have the same length")
+        if precision is None:
+            bits = max((v.precision for column in (xs, ys) for v in column), default=53)
+        ptr = _regression.fit(_pointers(xs), _pointers(ys), len(xs), bits)
+        fit = cls._own(ptr, ValueError)
+        object.__setattr__(fit, "precision", bits)
+        return fit
+
+    def __reduce__(self):
+        raise TypeError("Regression handles cannot be pickled")
+
+    @property
+    def slope(self):
+        return Float._own(_regression.slope(self))
+
+    @property
+    def intercept(self):
+        return Float._own(_regression.intercept(self))
+
+    @property
+    def r_squared(self):
+        return Float._own(_regression.r_squared(self))
+
+    @property
+    def residual_sum_squares(self):
+        return Float._own(_regression.residual_sum_squares(self))
+
+    def predict(self, x, precision=None):
+        """Evaluate slope * x + intercept with a fused multiply-add."""
+        bits = self.precision if precision is None else _precision(precision)
+        value = _as_float(x, bits)
+        if precision is None:
+            bits = max(bits, value.precision)
+        return Float._own(_regression.predict(self, value, bits), ValueError)
+
+
+def linear_regression(xs, ys, precision=None):
+    """Fit a least squares line. Requires at least two pairs and varying x."""
+    return LinearRegression(xs, ys, precision)
+
+
+_confidence = _API("confidence", aggregate=True)
+_CI = _confidence.ptr
+if hasattr(_lib, "puremp_bootstrap_mean_interval"):
+    _confidence.bind("free", None, _CI)
+    _confidence.bind("lower", _F, _CI)
+    _confidence.bind("upper", _F, _CI)
+    _bootstrap = _bind("bootstrap_mean_interval", _CI, _pointer(_F), _size, _F,
+                       _size, _U64, _Rng, _size)
+
+
+class ConfidenceInterval(_NamedTuple):
+    """Lower and upper endpoints of a confidence interval."""
+
+    lower: Float
+    upper: Float
+
+
+def bootstrap_mean_interval(observations, confidence, resamples, rng, precision=None, *, threads=1):
+    """Percentile interval for the mean of independent observations.
+
+    Pass a SeedRng or an unsigned integer seed. Use threads=0 for automatic
+    selection. Explicit thread counts above one require the parallel feature.
+    """
+    if not hasattr(_confidence, "lower"):
+        raise NotImplementedError("Rebuild puremp for bootstrap intervals")
+    bits = 53 if precision is None else _precision(precision)
+    values = tuple(_as_float(x, bits) for x in observations)
+    level = _as_float(confidence, bits)
+    if precision is None:
+        bits = max(level.precision, max((x.precision for x in values), default=0))
+    n = _integer(resamples, 8 * _sizeof(_size))
+    threads = _integer(threads, 8 * _sizeof(_size))
+    ci = _bootstrap(_pointers(values), len(values), level, n, bits, _as_rng(rng), threads)
+    if not ci:
+        raise ValueError("bootstrap failed, check sample, confidence, resamples and thread support")
+    try:
+        return ConfidenceInterval(Float._own(_confidence.lower(ci)), Float._own(_confidence.upper(ci)))
+    finally:
+        _confidence.free(ci)

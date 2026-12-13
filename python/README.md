@@ -599,6 +599,52 @@ True
 ```
 
 
+### Simulation and inference
+
+Each distribution supports `sample(rng, precision=None)`. Passing an unsigned
+64-bit integer starts a fresh stream. Reuse a `SeedRng` instance for a sequence
+of draws. Its `clone()` method copies the current position. Continuous models
+return a `Float`. Count models return a Python integer or a tuple of counts
+for the multinomial. The stream is intended for statistical simulation.
+
+`StreamingStats` and `StreamingCovariance` summarize observations without
+storing them. Each call to `push` or `merge` returns a new summary. Merge
+partitions of equal precision. Population variances and covariances divide
+by n and sample versions divide by n−1. The paired summary exposes the two
+marginal summaries as `x` and `y`.
+
+```pycon
+>>> from puremp.stats import SeedRng, Normal, StreamingStats, StreamingCovariance
+>>> rng = SeedRng(42)
+>>> Normal().sample(rng) == Normal().sample(42)
+True
+>>> summary = StreamingStats(96).push(1).push(3)
+>>> summary.mean() == 2 and summary.sample_variance() == 2
+True
+>>> pairs = StreamingCovariance().push(1, 2).push(3, 1)
+>>> pairs.correlation() == -1
+True
+
+```
+
+`linear_regression(xs, ys, precision=None)` fits a line with an intercept.
+Use `bootstrap_mean_interval(observations, confidence, resamples, rng,
+precision=None, threads=1)` for a percentile interval for the mean. Pass a
+keyword argument `threads=0` for automatic selection. Explicit counts above
+one require the native library built with `ffi,parallel`. Successful calls
+use the same random stream and give the same limits at any worker count.
+
+```pycon
+>>> from puremp.stats import linear_regression, bootstrap_mean_interval
+>>> fit = linear_regression([1, 2, 3], [3, 5, 7])
+>>> fit.slope == 2 and fit.predict(4) == 9 and fit.r_squared == 1
+True
+>>> ci = bootstrap_mean_interval([1, 2, 3], 0.95, 500, rng, threads=0)
+>>> ci.lower < 2 < ci.upper
+True
+
+```
+
 ## Scalar solvers and arrays
 
 See [integration and initial value problems](NUMERICS.md) for synchronous

@@ -96,7 +96,7 @@ accepts two Int values and normalizes the sign. `numerator` and
 `new Float(text, bits)` rounds from the same exact input syntax as Rational.
 `Float.fromNumber(value, bits)` starts from a finite JavaScript number, so
 any previously lost digits stay lost. `precision` is measured in binary
-bits. `Float.pi(bits)`, `Float.e(bits)` and `Float.ln2(bits)` compute constants.
+bits. `Float.pi(bits)`, `Float.e(bits)`, `Float.ln2(bits)`, `Float.eulerGamma(bits)` and `Float.catalan(bits)` compute constants.
 
 Arithmetic and mathematical functions take an optional final precision,
 defaulting to the largest operand precision. For example, `x.sqrt(256)`
@@ -112,7 +112,7 @@ zero, positive infinity, negative infinity and away from zero, respectively.
 | Circular functions in radians | `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `y.atan2(x)` |
 | Pi-scaled arguments | `sinpi`, `cospi` |
 | Hyperbolic functions | `sinh`, `cosh`, `tanh`, `asinh`, `acosh`, `atanh` |
-| Special functions | `erf`, `erfc`, `gamma`, `lnGamma` |
+| Special functions | `erf`, `erfc`, `gamma`, `lnGamma`, `zeta` |
 
 `toString()` returns decimal text for round trips at the same precision.
 `toFixed(places)` formats as for Rational. `toRational()` returns the exact

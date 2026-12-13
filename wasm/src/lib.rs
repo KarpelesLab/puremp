@@ -429,6 +429,13 @@ impl Float {
     pub fn e(precision: f64) -> JsResult<Float> {
         Self::wrap(F::checked_e(bits(precision)?, Nearest)?)
     }
+    #[wasm_bindgen(js_name=eulerGamma)]
+    pub fn euler_gamma(precision: f64) -> JsResult<Float> {
+        Self::wrap(F::checked_euler_gamma(bits(precision)?, Nearest)?)
+    }
+    pub fn catalan(precision: f64) -> JsResult<Float> {
+        Self::wrap(F::checked_catalan(bits(precision)?, Nearest)?)
+    }
     pub fn ln2(precision: f64) -> JsResult<Float> {
         Self::wrap(F::checked_ln2(bits(precision)?, Nearest)?)
     }
@@ -451,5 +458,5 @@ unary! {
     asin=>checked_asin, acos=>checked_acos, atan=>checked_atan,
     sinh=>checked_sinh, cosh=>checked_cosh, tanh=>checked_tanh,
     asinh=>checked_asinh, acosh=>checked_acosh, atanh=>checked_atanh,
-    erf=>checked_erf, erfc=>checked_erfc, gamma=>checked_gamma
+    erf=>checked_erf, erfc=>checked_erfc, gamma=>checked_gamma, zeta=>checked_zeta
 }

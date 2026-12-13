@@ -105,6 +105,9 @@ test('checked constants, elementary and special functions', () => {
     assert.equal(f(1).cospi().toNumber(), -1);
     assert.equal(f(1).atan2(f(1)).compare(Float.pi(180).div(f(4))), 0);
     assert.equal(f('1e-200').expm1().log1p().compare(f('1e-200')), 0);
+    assert.equal(Float.eulerGamma(96).toFixed(8), '0.57721566');
+    assert.equal(Float.catalan(96).toFixed(8), '0.91596559');
+    assert.equal(f(0).zeta().toNumber(), -0.5);
     assert.equal(f(6).gamma().toNumber(), 120);
     assert.equal(f(6).lnGamma().compare(f(120).ln()), 0);
     assert.equal(f(1).erf().toFixed(20), '0.84270079294971486934');

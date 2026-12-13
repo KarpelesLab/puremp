@@ -36,9 +36,16 @@ use crate::rational::Rational;
 
 mod bkz;
 pub use bkz::{BkzParams, bkz_reduce, bkz_reduce_with, closest_vector, shortest_vector};
+#[cfg(feature = "parallel")]
+pub use bkz::{bkz_reduce_parallel, bkz_reduce_with_parallel};
 mod fplll;
 pub use fplll::{
     lll_reduce_fp, lll_reduce_fp_transform, lll_reduce_fp_transform_with, lll_reduce_fp_with,
+};
+#[cfg(feature = "parallel")]
+pub use fplll::{
+    lll_reduce_fp_parallel, lll_reduce_fp_transform_parallel,
+    lll_reduce_fp_transform_with_parallel, lll_reduce_fp_with_parallel,
 };
 mod sieve;
 pub use sieve::{

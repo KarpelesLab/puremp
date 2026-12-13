@@ -102,6 +102,12 @@ pub fn bkz_reduce(basis: &[Vec<Int>], block_size: usize) -> Vec<Vec<Int>> {
     bkz_reduce_with(basis, &BkzParams::new(block_size))
 }
 
+/// Parallel [`bkz_reduce`] using the current [thread budget](crate::parallel).
+#[cfg(feature = "parallel")]
+pub fn bkz_reduce_parallel(basis: &[Vec<Int>], block_size: usize) -> Vec<Vec<Int>> {
+    bkz_reduce_with_parallel(basis, &BkzParams::new(block_size))
+}
+
 /// BKZ-reduces `basis` (rows = vectors, all of equal dimension) with the given
 /// [`BkzParams`].
 ///
@@ -122,25 +128,39 @@ pub fn bkz_reduce(basis: &[Vec<Int>], block_size: usize) -> Vec<Vec<Int>> {
 ///
 /// If the rows do not all have the same length, or `δ ∉ (1/4, 1]`.
 pub fn bkz_reduce_with(basis: &[Vec<Int>], params: &BkzParams) -> Vec<Vec<Int>> {
+    bkz_reduce_inner(basis, params, None, false)
+}
+
+/// Parallel [`bkz_reduce_with`] with identical decisions and output.
+///
+/// Independent Gram products, Gram–Schmidt entries and floating-point LLL
+/// work can use the current [thread budget](crate::parallel). Block visits,
+/// enumeration and exact acceptance checks keep their serial order.
+/// Small inputs may run entirely on the caller.
+#[cfg(feature = "parallel")]
+pub fn bkz_reduce_with_parallel(basis: &[Vec<Int>], params: &BkzParams) -> Vec<Vec<Int>> {
+    bkz_reduce_inner(basis, params, None, true)
+}
+
+/// The tests can force either inner LLL on small, exactly verifiable inputs.
+fn bkz_reduce_inner(
+    basis: &[Vec<Int>],
+    params: &BkzParams,
+    fp: Option<bool>,
+    parallel: bool,
+) -> Vec<Vec<Int>> {
     let quarter = Rational::new(Int::ONE, Int::from_i64(4));
     assert!(
         params.delta > quarter && params.delta <= Rational::ONE,
         "bkz_reduce: delta must lie in (1/4, 1]"
     );
-    bkz_reduce_inner(basis, params, None)
-}
-
-/// [`bkz_reduce_with`] with the floating-point inner LLL forced on or off
-/// (`None` picks by rank; the tests check both paths against each other on
-/// instances small enough to verify exactly).
-fn bkz_reduce_inner(basis: &[Vec<Int>], params: &BkzParams, fp: Option<bool>) -> Vec<Vec<Int>> {
-    let rows = independent_basis(basis);
+    let rows = independent_basis_impl(basis, parallel);
     // The pre-reduction goes by rank alone: whatever the inner LLL ends up
     // doing, building the exact Gram–Schmidt data of an unreduced basis is
     // expensive (see `fp_prereduce`).
     let pre = fp.unwrap_or(rows.len() >= FP_LLL_RANK);
-    let rows = fp_prereduce(rows, pre);
-    let Some(mut g) = Gso::new_with(rows, fp) else {
+    let rows = fp_prereduce(rows, pre, parallel);
+    let Some(mut g) = Gso::new_impl(rows, fp, parallel) else {
         return Vec::new();
     };
     let n = g.n();
@@ -177,7 +197,7 @@ fn bkz_reduce_inner(basis: &[Vec<Int>], params: &BkzParams, fp: Option<bool>) ->
 pub fn shortest_vector(basis: &[Vec<Int>]) -> Option<Vec<Int>> {
     let rows = independent_basis(basis);
     let fp = rows.len() >= FP_LLL_RANK;
-    let mut g = Gso::new_with(fp_prereduce(rows, fp), None)?;
+    let mut g = Gso::new(fp_prereduce(rows, fp, false))?;
     let n = g.n();
     let lll = Delta::new(&Rational::new(Int::from_i64(99), Int::from_i64(100)));
     g.lll(0, n, &lll);
@@ -208,7 +228,7 @@ pub fn closest_vector(basis: &[Vec<Int>], target: &[Int]) -> Vec<Int> {
     );
     let rows = independent_basis(basis);
     let fp = rows.len() >= FP_LLL_RANK;
-    let Some(mut g) = Gso::new_with(fp_prereduce(rows, fp), None) else {
+    let Some(mut g) = Gso::new(fp_prereduce(rows, fp, false)) else {
         return vec![Int::ZERO; target.len()];
     };
     let n = g.n();
@@ -294,6 +314,66 @@ impl Delta {
 // Exact integral Gram–Schmidt state
 // ---------------------------------------------------------------------------
 
+/// Apply the fraction-free Gram–Schmidt recurrence through the supplied
+/// prefixes of two rows. For a diagonal entry both prefixes are the same.
+fn bareiss(mut u: Int, d: &[Int], x: &[Int], y: &[Int]) -> Int {
+    for (i, (a, b)) in x.iter().zip(y).enumerate() {
+        u = d[i + 1].mul(&u);
+        u.submul(a, b);
+        if !d[i].is_one() {
+            u = u.div_exact(&d[i]);
+        }
+    }
+    u
+}
+
+/// Recover the same exact determinants and λ as [`integral_gram_schmidt`]
+/// from a cached lower Gram triangle. Once columns before j are complete,
+/// every remaining entry in column j uses only those earlier columns.
+pub(super) fn gram_schmidt_columns(
+    gram: &[Vec<Int>],
+    _parallel: bool,
+) -> Option<(Vec<Int>, Vec<Vec<Int>>)> {
+    let n = gram.len();
+    let mut d = vec![Int::ONE; n + 1];
+    let mut lam = vec![vec![Int::ZERO; n]; n];
+    for j in 0..n {
+        let (top, rows) = lam.split_at_mut(j + 1);
+        let pivot = &top[j][..j];
+        d[j + 1] = bareiss(gram[j][j].clone(), &d, pivot, pivot);
+        if d[j + 1].is_zero() {
+            return None;
+        }
+        let fill = |start: usize, rows: &mut [Vec<Int>]| {
+            for (row, g) in rows.iter_mut().zip(&gram[start..]) {
+                row[j] = bareiss(g[j].clone(), &d, &row[..j], pivot);
+            }
+        };
+        #[cfg(feature = "parallel")]
+        if _parallel && j > 0 {
+            // Each row performs j exact divisions on a growing determinant.
+            // Require more work per fresh scoped thread than per pooled job.
+            let limbs = (d[j].bit_len() as usize).div_ceil(64);
+            let grain: usize = if crate::parallel::pooled() {
+                2048
+            } else {
+                8192
+            };
+            let min_rows = grain.div_ceil(j.saturating_mul(limbs));
+            let count = crate::parallel::workers(rows.len(), min_rows);
+            if count > 1 {
+                let chunk = rows.len().div_ceil(count);
+                crate::parallel::for_each_chunk_mut(rows, chunk, |i, part| {
+                    fill(j + 1 + i * chunk, part)
+                });
+                continue;
+            }
+        }
+        fill(j + 1, rows);
+    }
+    Some((d, lam))
+}
+
 /// A basis together with its exact integral Gram–Schmidt data
 /// (`d[0..=n]`, `lam[i][j]` for `j < i`; see the parent module).
 ///
@@ -301,6 +381,7 @@ impl Delta {
 /// demand in row order so both inputs of each Bareiss step are current.
 pub(super) struct Gso {
     pub(super) b: Vec<Vec<Int>>,
+    parallel: bool,
     d: Vec<Int>,
     lam: Vec<Vec<Int>>,
     /// Rows below this index are current. The others carry at most one
@@ -318,29 +399,44 @@ pub(super) struct Gso {
 impl Gso {
     /// `None` for an empty or linearly dependent basis.
     pub(super) fn new(b: Vec<Vec<Int>>) -> Option<Gso> {
-        Gso::new_with(b, None)
+        Gso::new_impl(b, None, false)
+    }
+
+    #[cfg(test)]
+    fn new_with(b: Vec<Vec<Int>>, fp: Option<bool>) -> Option<Gso> {
+        Gso::new_impl(b, fp, false)
     }
 
     /// [`Gso::new`] with [`Gso::lll`]'s delegation to the floating-point L²
     /// (which needs the exact Gram matrix) forced on or off; `None` decides by
     /// rank and by the size of the exact data, the two things that make the
     /// exact algorithm expensive.
-    fn new_with(b: Vec<Vec<Int>>, fp: Option<bool>) -> Option<Gso> {
+    fn new_impl(b: Vec<Vec<Int>>, fp: Option<bool>, parallel: bool) -> Option<Gso> {
         if b.is_empty() {
             return None;
         }
         let n = b.len();
-        let (d, lam) = integral_gram_schmidt(&b)?;
-        let fp = fp.unwrap_or_else(|| {
-            n >= FP_LLL_RANK && u64::from(d[n].bit_len()) >= FP_GSO_BITS_PER_ROW * n as u64
-        });
-        let gram = if fp {
-            super::fplll::gram_lower(&b)
+        // If the floating-point loop may run, build the Gram matrix just
+        // once. Its final determinant decides whether to keep it for tours.
+        let mut gram = if fp.unwrap_or(n >= FP_LLL_RANK) {
+            super::fplll::gram_lower_impl(&b, parallel)
         } else {
             Vec::new()
         };
+        let (d, lam) = if gram.is_empty() {
+            integral_gram_schmidt(&b)?
+        } else {
+            gram_schmidt_columns(&gram, parallel)?
+        };
+        let fp = fp.unwrap_or_else(|| {
+            n >= FP_LLL_RANK && u64::from(d[n].bit_len()) >= FP_GSO_BITS_PER_ROW * n as u64
+        });
+        if !fp {
+            gram = Vec::new();
+        }
         Some(Gso {
             b,
+            parallel,
             d,
             lam,
             gram,
@@ -358,7 +454,7 @@ impl Gso {
     ///
     /// From rank [`FP_LLL_RANK`] on, the bulk of the work is done by the
     /// certified floating-point L² on the same row sub-range
-    /// ([`lll_range_fp`](super::fplll::lll_range_fp)), which never forms the
+    /// ([`lll_range_fp_impl`](super::fplll::lll_range_fp_impl)), which never forms the
     /// Gram determinants `d_i` — the integers that make the exact algorithm
     /// expensive. The exact data is then re-derived for the rows it changed and
     /// the exact loop below finishes the job, so the contract (an exactly
@@ -370,7 +466,7 @@ impl Gso {
         let mut changed = false;
         if !self.gram.is_empty()
             && start + 2 <= end
-            && let Some((lo, hi)) = super::fplll::lll_range_fp(
+            && let Some((lo, hi)) = super::fplll::lll_range_fp_impl(
                 &mut self.b,
                 &mut self.gram,
                 start,
@@ -378,6 +474,7 @@ impl Gso {
                 FP_DELTA,
                 FP_ETA,
                 super::fplll::RangeGoal::BestEffort,
+                self.parallel,
             )
         {
             self.invalidate(lo, hi);
@@ -386,7 +483,7 @@ impl Gso {
         }
         if let Some((lo, hi)) = self.lll_exact(from, end, delta) {
             if !self.gram.is_empty() {
-                super::fplll::gram_refresh(&mut self.gram, &self.b, lo, hi);
+                super::fplll::gram_refresh_impl(&mut self.gram, &self.b, lo, hi, self.parallel);
             }
             changed = true;
         }
@@ -451,13 +548,63 @@ impl Gso {
         }
     }
 
+    /// A block rewrite typically invalidates entire rows of λ. Columns
+    /// preceding the block depend only on unchanged pivot rows, so rebuild
+    /// them independently for each affected row before advancing the block.
+    #[cfg(feature = "parallel")]
+    fn refresh_leading_columns(&mut self, end: usize) {
+        let k = self.ready;
+        if k < 2 || end <= k + 1 || !self.parallel || self.gram.is_empty() {
+            return;
+        }
+        let pending = &self.pending[k..end];
+        // A completely invalidated row needs k(k−1)/2 Bareiss steps.
+        // Count actual prefixes, including partially deferred updates.
+        let mut steps = 0usize;
+        let mut active = 0;
+        for cols in pending {
+            let last = cols.end.min(k);
+            if cols.start < last {
+                steps += (last - cols.start) * (cols.start + last - 1) / 2;
+                active += 1;
+            }
+        }
+        let limbs = (self.d[k].bit_len() as usize).div_ceil(64);
+        let grain: usize = if crate::parallel::pooled() {
+            16384
+        } else {
+            65536
+        };
+        let count = crate::parallel::workers(steps.saturating_mul(limbs), grain).min(active);
+        if count < 2 {
+            return;
+        }
+        let (top, rows) = self.lam[..end].split_at_mut(k);
+        let chunk = rows.len().div_ceil(count);
+        crate::parallel::for_each_chunk_mut(rows, chunk, |i, part| {
+            for (r, row) in part.iter_mut().enumerate() {
+                let offset = i * chunk + r;
+                let cols = &pending[offset];
+                for j in cols.start..cols.end.min(k) {
+                    let dot = self.gram[k + offset][j].clone();
+                    row[j] = bareiss(dot, &self.d, &row[..j], &top[j][..j]);
+                }
+            }
+        });
+        for cols in &mut self.pending[k..end] {
+            cols.start = cols.start.max(k.min(cols.end));
+        }
+    }
+
     /// Bring all rows before `end` up to date, strictly in dependency order:
     /// λ[r][j] needs the earlier columns of row r and the earlier row j.
     /// A row hit by several sliding windows pays for the covering interval once.
     pub(super) fn ensure_prefix(&mut self, end: usize) {
+        #[cfg(feature = "parallel")]
+        self.refresh_leading_columns(end);
         for r in self.ready..end {
             for j in core::mem::take(&mut self.pending[r]) {
-                let mut u = if self.gram.is_empty() {
+                let dot = if self.gram.is_empty() {
                     let mut u = Int::ZERO;
                     for (x, y) in self.b[r].iter().zip(&self.b[j]) {
                         u.addmul(x, y);
@@ -466,12 +613,7 @@ impl Gso {
                 } else {
                     self.gram[r][j].clone()
                 };
-                for i in 0..j {
-                    u = self.d[i + 1]
-                        .mul(&u)
-                        .sub(&self.lam[r][i].mul(&self.lam[j][i]))
-                        .div_exact(&self.d[i]);
-                }
+                let u = bareiss(dot, &self.d, &self.lam[r][..j], &self.lam[j][..j]);
                 if j < r {
                     self.lam[r][j] = u;
                 } else {
@@ -558,7 +700,7 @@ impl Gso {
         }
         let h = self.insert_rows(k, x);
         let (mut lo, mut hi) = (k, h);
-        if let Some((flo, fhi)) = super::fplll::lll_range_fp(
+        if let Some((flo, fhi)) = super::fplll::lll_range_fp_impl(
             &mut self.b,
             &mut self.gram,
             k,
@@ -566,12 +708,13 @@ impl Gso {
             FP_DELTA,
             FP_ETA,
             super::fplll::RangeGoal::BestEffort,
+            self.parallel,
         ) {
             (lo, hi) = (lo.min(flo), hi.max(fhi));
         }
         self.invalidate(lo, hi);
         if let Some((elo, ehi)) = self.lll_exact(lo, end, delta) {
-            super::fplll::gram_refresh(&mut self.gram, &self.b, elo, ehi);
+            super::fplll::gram_refresh_impl(&mut self.gram, &self.b, elo, ehi, self.parallel);
         }
     }
 
@@ -619,10 +762,9 @@ impl Gso {
                 *e = e.neg();
             }
         }
-        let row = self.b.remove(k + p);
-        self.b.insert(k, row);
+        self.b[k..=k + p].rotate_right(1);
         if !self.gram.is_empty() {
-            super::fplll::gram_refresh(&mut self.gram, &self.b, k, h);
+            super::fplll::gram_refresh_impl(&mut self.gram, &self.b, k, h, self.parallel);
         }
         h
     }
@@ -863,9 +1005,13 @@ fn ext_gcd(a: i128, b: i128) -> (i128, i128, i128) {
 /// makes both [`integral_gram_schmidt`] and everything that later works with
 /// `d`/`λ` cheaper, at no cost to the contract: the exact LLL pass still runs
 /// afterwards.
-fn fp_prereduce(rows: Vec<Vec<Int>>, fp: bool) -> Vec<Vec<Int>> {
+fn fp_prereduce(rows: Vec<Vec<Int>>, fp: bool, _parallel: bool) -> Vec<Vec<Int>> {
     if !fp || rows.len() < 2 {
         return rows;
+    }
+    #[cfg(feature = "parallel")]
+    if _parallel {
+        return super::fplll::lll_reduce_fp_with_parallel(&rows, FP_DELTA, FP_ETA);
     }
     super::fplll::lll_reduce_fp_with(&rows, FP_DELTA, FP_ETA)
 }
@@ -874,6 +1020,10 @@ fn fp_prereduce(rows: Vec<Vec<Int>>, fp: bool) -> Vec<Vec<Int>> {
 /// itself when its nonzero rows are independent, otherwise an echelon form
 /// computed with unimodular extended-GCD row operations.
 pub(super) fn independent_basis(gens: &[Vec<Int>]) -> Vec<Vec<Int>> {
+    independent_basis_impl(gens, false)
+}
+
+fn independent_basis_impl(gens: &[Vec<Int>], parallel: bool) -> Vec<Vec<Int>> {
     if let Some(first) = gens.first() {
         let dim = first.len();
         assert!(
@@ -886,7 +1036,14 @@ pub(super) fn independent_basis(gens: &[Vec<Int>]) -> Vec<Vec<Int>> {
         .filter(|r| r.iter().any(|x| !x.is_zero()))
         .cloned()
         .collect();
-    if rows.is_empty() || integral_gram_schmidt(&rows).is_some() {
+    // Full modular rank proves independence. Reserve the more expensive
+    // integral check for inconclusive primes and small inputs. More rows
+    // than columns prove dependence without either calculation.
+    if rows.is_empty()
+        || (rows.len() <= rows[0].len()
+            && ((rows.len() >= 8 && super::fplll::rank_mod_p_impl(&rows, parallel) == rows.len())
+                || integral_gram_schmidt(&rows).is_some()))
+    {
         return rows;
     }
     let dim = rows[0].len();
@@ -1419,6 +1576,33 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "parallel-pool")]
+    fn parallel_columns_match_fresh_integral_data() {
+        let pool = crate::parallel::ThreadPool::new(4).unwrap();
+        pool.install(|| {
+            let mut rng = Rng(0x5eed_1501);
+            let n = 32;
+            let b = random_full_rank(&mut rng, n, 1 << 40);
+            let mut g = Gso::new_impl(b, Some(true), true).unwrap();
+            let check = |g: &Gso, end| {
+                let (d, lam) = integral_gram_schmidt(&g.b).unwrap();
+                assert_eq!(g.exact(end), (&d[..=end], &lam[..end]));
+            };
+            check(&g, n);
+            // A late changed block, then an earlier one with an overlapping
+            // pending tail. Each prefix must match a complete recomputation.
+            for (k, end) in [(22, 31), (12, 21)] {
+                let h = g.insert_rows(k, &[1, 2, -1, 1, 0, -1]);
+                g.invalidate(k, h);
+                g.ensure_prefix(end);
+                check(&g, end);
+            }
+            g.ensure_prefix(n);
+            check(&g, n);
+        });
+    }
+
+    #[test]
     fn lazy_windows_match_fresh_exact_data() {
         let mut rng = Rng(0x5eed_000b);
         let delta = Delta::new(&BkzParams::new(4).delta);
@@ -1654,8 +1838,8 @@ mod tests {
             for _ in 0..3 {
                 let b = random_full_rank(&mut rng, n, 60);
                 let (d0, _) = integral_gram_schmidt(&b).unwrap();
-                let exact = bkz_reduce_inner(&b, &BkzParams::new(beta), Some(false));
-                let red = bkz_reduce_inner(&b, &BkzParams::new(beta), Some(true));
+                let exact = bkz_reduce_inner(&b, &BkzParams::new(beta), Some(false), false);
+                let red = bkz_reduce_inner(&b, &BkzParams::new(beta), Some(true), false);
                 let (d1, _) = integral_gram_schmidt(&red).unwrap();
                 assert_eq!(d0[n], d1[n], "volume n={n} beta={beta}");
                 assert_lll_reduced(&red, &delta);
@@ -1674,7 +1858,7 @@ mod tests {
         for n in 2..=8usize {
             let b = random_full_rank(&mut rng, n, 30);
             let params = BkzParams::new(n).with_delta(Rational::ONE);
-            let red = bkz_reduce_inner(&b, &params, Some(true));
+            let red = bkz_reduce_inner(&b, &params, Some(true), false);
             let sv = shortest_vector(&b).unwrap();
             assert_eq!(sq_norm(&red[0]), sq_norm(&sv), "n={n}");
             assert_bkz_reduced(&red, n, &Rational::ONE);
@@ -1764,7 +1948,7 @@ mod tests {
             let mut out = [(0.0, Int::ZERO), (0.0, Int::ZERO)];
             for (i, fp) in [false, true].into_iter().enumerate() {
                 let t = std::time::Instant::now();
-                let red = bkz_reduce_inner(b, &params, Some(fp));
+                let red = bkz_reduce_inner(b, &params, Some(fp), false);
                 out[i] = (t.elapsed().as_secs_f64(), sq_norm(&red[0]));
             }
             std::eprintln!(

@@ -158,7 +158,50 @@ pub fn lll_reduce_fp_transform_with(
     delta: f64,
     eta: f64,
 ) -> (Vec<Vec<Int>>, Vec<Vec<Int>>) {
-    let r = reduce(basis, delta, eta, Tier::Double, true);
+    let r = reduce(basis, delta, eta, Tier::Double, true, false);
+    (r.b, r.u.expect("transform tracked"))
+}
+
+/// Parallel [`lll_reduce_fp`] with the same certified result.
+///
+/// The ordered size reductions and insertion decisions stay on the caller.
+/// Independent integer and certification work uses the [current thread
+/// budget](crate::parallel::with_threads). Small inputs can run serially.
+///
+/// ```
+/// use puremp::{Int, lattice::{lll_reduce_fp, lll_reduce_fp_parallel}};
+/// let b = vec![vec![Int::ONE, Int::from(10)], vec![Int::ZERO, Int::ONE]];
+/// assert_eq!(lll_reduce_fp_parallel(&b), lll_reduce_fp(&b));
+/// ```
+#[cfg(feature = "parallel")]
+pub fn lll_reduce_fp_parallel(basis: &[Vec<Int>]) -> Vec<Vec<Int>> {
+    lll_reduce_fp_with_parallel(basis, FP_DEFAULT_DELTA, FP_DEFAULT_ETA)
+}
+
+/// Parallel [`lll_reduce_fp_with`] with identical parameter checks,
+/// reduction order and certificate requirements.
+#[cfg(feature = "parallel")]
+pub fn lll_reduce_fp_with_parallel(basis: &[Vec<Int>], delta: f64, eta: f64) -> Vec<Vec<Int>> {
+    reduce(basis, delta, eta, Tier::Double, false, true).b
+}
+
+/// Parallel [`lll_reduce_fp_transform`] with the same reduced basis and
+/// unimodular transformation, including relations among dependent rows.
+#[cfg(feature = "parallel")]
+pub fn lll_reduce_fp_transform_parallel(basis: &[Vec<Int>]) -> (Vec<Vec<Int>>, Vec<Vec<Int>>) {
+    lll_reduce_fp_transform_with_parallel(basis, FP_DEFAULT_DELTA, FP_DEFAULT_ETA)
+}
+
+/// Parallel [`lll_reduce_fp_transform_with`]. The same parameter and
+/// dimension restrictions apply. Changing thread counts preserves both
+/// the reduced basis and its transformation.
+#[cfg(feature = "parallel")]
+pub fn lll_reduce_fp_transform_with_parallel(
+    basis: &[Vec<Int>],
+    delta: f64,
+    eta: f64,
+) -> (Vec<Vec<Int>>, Vec<Vec<Int>>) {
+    let r = reduce(basis, delta, eta, Tier::Double, true, true);
     (r.b, r.u.expect("transform tracked"))
 }
 
@@ -184,7 +227,7 @@ fn reduce_traced(basis: &[Vec<Int>], delta: f64, eta: f64) -> (Vec<Vec<Int>>, Ti
 /// The tier ladder, starting at `start` (tests use later starts to exercise
 /// the fallbacks).
 fn reduce_from(basis: &[Vec<Int>], delta: f64, eta: f64, start: Tier) -> (Vec<Vec<Int>>, Tier) {
-    let r = reduce(basis, delta, eta, start, false);
+    let r = reduce(basis, delta, eta, start, false, false);
     (r.b, r.tier)
 }
 
@@ -210,7 +253,14 @@ fn identity(n: usize) -> Vec<Vec<Int>> {
 
 /// Validates the arguments and dispatches between the independent case (the
 /// tier ladder) and the generating-set case ([`mlll`]).
-fn reduce(basis: &[Vec<Int>], delta: f64, eta: f64, start: Tier, track: bool) -> Reduced {
+fn reduce(
+    basis: &[Vec<Int>],
+    delta: f64,
+    eta: f64,
+    start: Tier,
+    track: bool,
+    parallel: bool,
+) -> Reduced {
     assert!(
         delta > 0.25 && delta < 1.0,
         "lll_reduce_fp: delta must lie in (1/4, 1)"
@@ -229,12 +279,12 @@ fn reduce(basis: &[Vec<Int>], delta: f64, eta: f64, start: Tier, track: bool) ->
     // A full rank modulo a prime proves independence over ℚ; otherwise (a
     // genuine dependency, or very rarely an unlucky prime) the generating-set
     // algorithm handles independent input correctly too.
-    if rank_mod_p_impl(basis, false) == basis.len()
-        && let Some(r) = reduce_independent(basis, delta, eta, start, track)
+    if rank_mod_p_impl(basis, parallel) == basis.len()
+        && let Some(r) = reduce_independent(basis, delta, eta, start, track, parallel)
     {
         return r;
     }
-    mlll(basis, delta, eta, start, track)
+    mlll(basis, delta, eta, start, track, parallel)
 }
 
 /// The tier ladder on linearly independent rows (validated by the caller).
@@ -245,6 +295,7 @@ fn reduce_independent(
     eta: f64,
     start: Tier,
     track: bool,
+    parallel: bool,
 ) -> Option<Reduced> {
     let n = basis.len();
     if n <= 1 {
@@ -267,7 +318,7 @@ fn reduce_independent(
     let delta_fp = delta + (1.0 - delta) / 16.0;
     let eta_fp = eta - (eta - 0.5) / 4.0;
 
-    let mut st = State::new(basis, track);
+    let mut st = State::new(basis, track, parallel);
     let done = |st: State, tier: Tier| {
         Some(Reduced {
             b: st.b,
@@ -329,7 +380,8 @@ fn reduce_independent(
 /// It escalates through the same arithmetic tiers as [`lll_reduce_fp_with`]
 /// (hardware `f64`, exponent-extended [`Dpe`], multiprecision `Float`), and
 /// `goal` says what it must achieve before it stops — see [`RangeGoal`].
-pub(super) fn lll_range_fp(
+#[allow(clippy::too_many_arguments)]
+pub(super) fn lll_range_fp_impl(
     b: &mut Vec<Vec<Int>>,
     g: &mut Vec<Vec<Int>>,
     start: usize,
@@ -337,6 +389,7 @@ pub(super) fn lll_range_fp(
     delta: f64,
     eta: f64,
     goal: RangeGoal,
+    parallel: bool,
 ) -> Option<(usize, usize)> {
     let n = b.len();
     debug_assert!(start <= end && end <= n && g.len() == n);
@@ -365,6 +418,7 @@ pub(super) fn lll_range_fp(
         b: core::mem::take(b),
         g: core::mem::take(g),
         known: n,
+        parallel,
         max_norm_bits,
         u: None,
         lowest: usize::MAX,
@@ -399,31 +453,71 @@ pub(super) fn lll_range_fp(
     (st.lowest != usize::MAX).then_some((st.lowest, st.highest))
 }
 
-/// Lower triangle of the exact Gram matrix of `b`: `g[i][j] = ⟨b_i, b_j⟩`
-/// for `j ≤ i`.
-pub(super) fn gram_lower(b: &[Vec<Int>]) -> Vec<Vec<Int>> {
-    (0..b.len())
-        .map(|i| (0..=i).map(|j| dot(&b[i], &b[j])).collect())
-        .collect()
+/// Lower triangle of the exact Gram matrix of `b`.
+pub(super) fn gram_lower_impl(b: &[Vec<Int>], parallel: bool) -> Vec<Vec<Int>> {
+    let mut g = vec![Vec::new(); b.len()];
+    gram_refresh_impl(&mut g, b, 0, b.len(), parallel);
+    g
 }
 
-/// Recomputes the Gram entries involving the rows `[lo, hi)` of `b` after they
-/// changed: those rows' own entries, and their columns in the later rows.
-pub(super) fn gram_refresh(g: &mut [Vec<Int>], b: &[Vec<Int>], lo: usize, hi: usize) {
-    for i in lo..b.len() {
-        if i < hi {
-            for j in 0..=i {
-                g[i][j] = dot(&b[i], &b[j]);
-            }
-        } else {
-            for j in lo..hi {
-                g[i][j] = dot(&b[i], &b[j]);
+/// Recompute entries touching `[lo, hi)`. Later rows need only the
+/// changed columns. Each worker writes disjoint rows of the lower triangle.
+pub(super) fn gram_refresh_impl(
+    g: &mut [Vec<Int>],
+    b: &[Vec<Int>],
+    lo: usize,
+    hi: usize,
+    parallel: bool,
+) {
+    if lo == hi {
+        return;
+    }
+    let update = |start: usize, rows: &mut [Vec<Int>]| {
+        for (i, row) in (start..).zip(rows) {
+            if i < hi {
+                row.clear();
+                row.extend(b[..=i].iter().map(|v| dot(&b[i], v)));
+            } else {
+                for (entry, v) in row[lo..hi].iter_mut().zip(&b[lo..hi]) {
+                    *entry = dot(&b[i], v);
+                }
             }
         }
+    };
+    #[cfg(feature = "parallel")]
+    if parallel {
+        let grain: usize = if crate::parallel::pooled() {
+            8192
+        } else {
+            65_536
+        };
+        let work = (hi - lo).saturating_mul(b[0].len()).max(1);
+        let n = b.len() - lo;
+        let count = crate::parallel::workers(n, grain.div_ceil(work));
+        if count > 1 {
+            let chunk = n.div_ceil(count);
+            crate::parallel::for_each_chunk_mut(&mut g[lo..], chunk, |i, part| {
+                update(lo + i * chunk, part)
+            });
+            return;
+        }
     }
+    #[cfg(not(feature = "parallel"))]
+    let _ = parallel;
+    update(lo, &mut g[lo..]);
 }
 
-/// What [`lll_range_fp`] has to achieve before it stops escalating.
+#[cfg(test)]
+pub(super) fn gram_lower(b: &[Vec<Int>]) -> Vec<Vec<Int>> {
+    gram_lower_impl(b, false)
+}
+
+#[cfg(test)]
+pub(super) fn gram_refresh(g: &mut [Vec<Int>], b: &[Vec<Int>], lo: usize, hi: usize) {
+    gram_refresh_impl(g, b, lo, hi, false);
+}
+
+/// What [`lll_range_fp_impl`] has to achieve before it stops escalating.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum RangeGoal {
     /// Keep escalating until the rows `[0, end)` are *proved* `(δ, η)`-reduced
@@ -443,13 +537,13 @@ pub(super) enum RangeGoal {
     BestEffort,
 }
 
-/// Whether a [`lll_range_fp`] tier has met `goal`.
+/// Whether a [`lll_range_fp_impl`] tier has met `goal`.
 fn done_range(st: &State, out: Outcome, end: usize, delta: f64, eta: f64, goal: RangeGoal) -> bool {
     out == Outcome::Done
         && (goal == RangeGoal::BestEffort
             || st.lowest == usize::MAX
             || matches!(
-                interval_check(&st.g[..end], delta, eta),
+                interval_check(&st.g[..end], delta, eta, st.parallel),
                 Some(Check::Reduced)
             ))
 }
@@ -611,7 +705,14 @@ pub(super) fn rank_mod_p_impl(rows: &[Vec<Int>], parallel: bool) -> usize {
 /// are linearly independent they form a basis; until then `K` is squared and
 /// the reduction resumed. A final certified reduction of that basis gives the
 /// `(δ, η)` guarantee in the original geometry.
-fn mlll(basis: &[Vec<Int>], delta: f64, eta: f64, start: Tier, track: bool) -> Reduced {
+fn mlll(
+    basis: &[Vec<Int>],
+    delta: f64,
+    eta: f64,
+    start: Tier,
+    track: bool,
+    parallel: bool,
+) -> Reduced {
     let m = basis.len();
     let Some(first) = basis.first() else {
         return Reduced {
@@ -635,7 +736,7 @@ fn mlll(basis: &[Vec<Int>], delta: f64, eta: f64, start: Tier, track: bool) -> R
         .collect();
     loop {
         // The identity tail keeps the rows independent.
-        rows = reduce_independent(&rows, delta, eta, start, false)
+        rows = reduce_independent(&rows, delta, eta, start, false, parallel)
             .expect("augmented rows are independent")
             .b;
         let (kernel, image): (Vec<&Vec<Int>>, Vec<&Vec<Int>>) =
@@ -645,7 +746,7 @@ fn mlll(basis: &[Vec<Int>], delta: f64, eta: f64, start: Tier, track: bool) -> R
             .map(|r| r[..dim].iter().map(|x| x.div_2k_floor(kbits)).collect())
             .collect();
         let independent = parts.len() <= dim
-            && (rank_mod_p_impl(&parts, false) == parts.len()
+            && (rank_mod_p_impl(&parts, parallel) == parts.len()
                 || super::integral_gram_schmidt(&parts).is_some());
         if independent {
             let tail = |r: &Vec<Int>| r[dim..].to_vec();
@@ -656,7 +757,7 @@ fn mlll(basis: &[Vec<Int>], delta: f64, eta: f64, start: Tier, track: bool) -> R
                     tier: Tier::None,
                 }
             } else {
-                reduce_independent(&parts, delta, eta, start, track)
+                reduce_independent(&parts, delta, eta, start, track, parallel)
                     .expect("independent by the check above")
             };
             let u = fin.u.map(|u2| {
@@ -727,9 +828,13 @@ fn certify(st: &mut State, out: Outcome, delta: f64, eta: f64) -> Verdict {
             // cost grows with the size of the lattice determinant) only when
             // the interval enclosures are too wide to decide.
             st.discover(st.b.len() - 1);
-            let check = match interval_check(&st.g, delta, eta) {
+            let check = match interval_check(&st.g, delta, eta, st.parallel) {
                 Some(c) => c,
-                None => exact_check(&st.b, delta, eta),
+                None => {
+                    // Every exact dot product has already been maintained.
+                    let gs = super::bkz::gram_schmidt_columns(&st.g, st.parallel);
+                    check_integral(gs, delta, eta)
+                }
             };
             match check {
                 Check::Reduced => Verdict::Reduced,
@@ -751,12 +856,12 @@ fn certify(st: &mut State, out: Outcome, delta: f64, eta: f64) -> Verdict {
 /// Returns `Some(Reduced)` / `Some(NotReduced)` when the enclosures decide
 /// every condition, and `None` when they cannot (then the exact check must
 /// decide).
-fn interval_check(g: &[Vec<Int>], delta: f64, eta: f64) -> Option<Check> {
+fn interval_check(g: &[Vec<Int>], delta: f64, eta: f64, parallel: bool) -> Option<Check> {
     let max_bits = (0..g.len()).map(|i| g[i][i].bit_len()).max().unwrap_or(0);
     let first = if u64::from(max_bits) <= F64_GRAM_BITS {
-        interval_check_in::<f64>(g, delta, eta, ())
+        interval_check_in::<f64>(g, delta, eta, (), parallel)
     } else {
-        interval_check_in::<Dpe>(g, delta, eta, ())
+        interval_check_in::<Dpe>(g, delta, eta, (), parallel)
     };
     #[cfg(feature = "float")]
     if first.is_none() {
@@ -767,30 +872,63 @@ fn interval_check(g: &[Vec<Int>], delta: f64, eta: f64) -> Option<Check> {
         let prec = 4 * g.len() as u64 + 64;
         let hadamard: u64 = (0..g.len()).map(|i| u64::from(g[i][i].bit_len())).sum();
         if hadamard > 8 * prec {
-            return interval_check_in::<MpFloat>(g, delta, eta, prec);
+            return interval_check_in::<MpFloat>(g, delta, eta, prec, parallel);
         }
     }
     first
 }
 
-#[allow(clippy::needless_range_loop)] // parallel triangular arrays
-fn interval_check_in<B: Bound>(g: &[Vec<Int>], delta: f64, eta: f64, c: B::Ctx) -> Option<Check> {
+// After completing a panel of pivots, the corresponding prefixes of
+// all remaining rows of r are independent. Each worker extends its row
+// in the same column order as the serial recurrence. Divisions, checks
+// and early exits remain in row order, including inconclusive results.
+fn interval_check_in<B: Bound>(
+    g: &[Vec<Int>],
+    delta: f64,
+    eta: f64,
+    c: B::Ctx,
+    parallel: bool,
+) -> Option<Check> {
     let n = g.len();
     let eta_hi = B::exact(eta, c);
     let eta_lo = eta_hi.neg();
     let delta_iv = Iv::point(B::exact(delta, c));
     let zero = B::exact(0.0, c);
-    let mut r: Vec<Vec<Iv<B>>> = vec![vec![Iv::point(zero.clone()); n]; n];
-    let mut mu: Vec<Vec<Iv<B>>> = vec![vec![Iv::point(zero.clone()); n]; n];
+    // Row j stores μ_{j,0..j} followed by r_{j,j}. Earlier rows of r
+    // themselves are no longer needed once their pivots are complete.
+    let mut pivots: Vec<Vec<Iv<B>>> = Vec::with_capacity(n);
     let mut decided = true;
-    for i in 0..n {
-        for j in 0..i {
-            let mut acc = Iv::from_int(&g[i][j], c);
-            for k in 0..j {
-                acc = acc.sub(&mu[j][k].mul(&r[i][k], c), c);
+    let mut rows: Vec<Vec<Iv<B>>> = Vec::new();
+    #[cfg(feature = "parallel")]
+    let (panel, workers) = {
+        let pooled = parallel && crate::parallel::pooled();
+        let (min, panel) = if pooled {
+            (B::PANEL_MIN.0, B::BLOCK)
+        } else {
+            (B::PANEL_MIN.1, B::BLOCK * 2)
+        };
+        let mut workers = 1;
+        // Total work is cubic, while each barrier and thread
+        // launch has a fixed cost. Bound concurrency for modest ranks.
+        if parallel && n >= min {
+            workers = crate::parallel::threads().min(n / (min / 4));
+            if workers > 1 {
+                rows.extend((0..n).map(Vec::with_capacity));
             }
-            let m = acc.div_pos(&r[j][j], c);
-            r[i][j] = acc;
+        }
+        (panel, workers)
+    };
+    #[cfg(not(feature = "parallel"))]
+    let _ = parallel;
+    let mut r = Vec::with_capacity(n);
+    for (i, gram) in g.iter().enumerate() {
+        if !rows.is_empty() {
+            r = core::mem::take(&mut rows[i]);
+        }
+        extend_row(&mut r, gram, &pivots, c);
+        let mut mu = Vec::with_capacity(i + 1);
+        for (j, column) in r.iter().enumerate() {
+            let m = column.div_pos(&pivots[j][j], c);
             // |μ_{i,j}| ≤ η ? (conditions phrased so that NaN never certifies)
             if !(m.hi.le(&eta_hi) && eta_lo.le(&m.lo)) {
                 if eta_hi.lt(&m.lo) || m.hi.lt(&eta_lo) {
@@ -798,21 +936,18 @@ fn interval_check_in<B: Bound>(g: &[Vec<Int>], delta: f64, eta: f64, c: B::Ctx) 
                 }
                 decided = false;
             }
-            mu[i][j] = m;
+            mu.push(m);
         }
-        let mut acc = Iv::from_int(&g[i][i], c);
-        for k in 0..i {
-            acc = acc.sub(&mu[i][k].mul(&r[i][k], c), c);
-        }
+        let acc = B::sub_dot(Iv::from_int(&gram[i], c), &mu, &r, c);
+        r.clear();
         if !zero.lt(&acc.lo) {
             return None; // cannot certify a positive ‖b*_i‖²
         }
-        r[i][i] = acc;
         if i > 0 {
             // Lovász: r_ii + μ²·r_{i-1,i-1} − δ·r_{i-1,i-1} ≥ 0 ?
-            let p = &r[i - 1][i - 1];
-            let lov = r[i][i]
-                .add(&mu[i][i - 1].sqr(c).mul(p, c), c)
+            let p = &pivots[i - 1][i - 1];
+            let lov = acc
+                .add(&mu[i - 1].sqr(c).mul(p, c), c)
                 .sub(&delta_iv.mul(p, c), c);
             if !zero.le(&lov.lo) {
                 if lov.hi.lt(&zero) {
@@ -821,14 +956,77 @@ fn interval_check_in<B: Bound>(g: &[Vec<Int>], delta: f64, eta: f64, c: B::Ctx) 
                 decided = false;
             }
         }
+        mu.push(acc);
+        pivots.push(mu);
+
+        #[cfg(feature = "parallel")]
+        if workers > 1 && (i + 1).is_multiple_of(panel) && n - i > panel {
+            let start = i + 1;
+            let chunk = (n - start).div_ceil(workers);
+            crate::parallel::for_each_chunk_mut(&mut rows[start..], chunk, |block, band| {
+                for (r, gram) in band.iter_mut().zip(&g[start + block * chunk..]) {
+                    extend_row(r, gram, &pivots, c);
+                }
+            });
+        }
     }
     decided.then_some(Check::Reduced)
 }
 
+fn extend_row<B: Bound>(r: &mut Vec<Iv<B>>, gram: &[Int], pivots: &[Vec<Iv<B>>], c: B::Ctx) {
+    for j in r.len()..pivots.len() {
+        let acc = B::sub_dot(Iv::from_int(&gram[j], c), &pivots[j][..j], r, c);
+        r.push(acc);
+    }
+}
+
+#[cfg(all(test, feature = "parallel", feature = "float"))]
+#[test]
+fn certificate_checks_follow_row_order() {
+    // A nonpositive pivot before a size violation must return inconclusive
+    // even if a worker has already computed the violating coefficient.
+    let n = 76;
+    let mut g: Vec<Vec<Int>> = (0..n)
+        .map(|i| {
+            let mut row = vec![Int::ONE; i + 1];
+            row[i] = Int::from_u64(1024);
+            row
+        })
+        .collect();
+    let check = |g: &[Vec<Int>], want| {
+        let run = |par| interval_check_in::<MpFloat>(g, 0.99, 0.51, 128, par);
+        assert_eq!(run(false), want);
+        crate::parallel::with_threads(4, || assert_eq!(run(true), want));
+        #[cfg(feature = "parallel-pool")]
+        crate::parallel::ThreadPool::new(4)
+            .unwrap()
+            .install(|| assert_eq!(run(true), want));
+    };
+    check(&g, Some(Check::Reduced));
+    g[n - 1][0] = Int::from_u64(600);
+    check(&g, Some(Check::NotReduced));
+    g[n - 2][n - 2] = Int::ZERO;
+    check(&g, None);
+}
+
 /// Endpoint arithmetic for [`Iv`] with directed rounding: every `*_dn`
 /// result is `≤` the exact value and every `*_up` result `≥` it.
-trait Bound: Clone {
-    type Ctx: Copy;
+trait Bound: Clone + Send + Sync {
+    type Ctx: Copy + Sync;
+    /// Minimum ranks for pooled and scoped execution, respectively.
+    #[cfg(feature = "parallel")]
+    const PANEL_MIN: (usize, usize);
+    #[cfg(feature = "parallel")]
+    const BLOCK: usize;
+    /// Sign bit of a finite, nonzero endpoint.
+    fn nonzero_sign(&self) -> Option<bool>;
+    fn sub_dot(mut acc: Iv<Self>, x: &[Iv<Self>], y: &[Iv<Self>], c: Self::Ctx) -> Iv<Self> {
+        for (a, b) in x.iter().zip(y) {
+            acc = acc.sub(&a.mul(b, c), c);
+        }
+        acc
+    }
+
     /// Exact conversion of an `f64` (only used for 0, δ and η).
     fn exact(x: f64, c: Self::Ctx) -> Self;
     /// An enclosure `[lo, hi]` of an integer.
@@ -868,6 +1066,36 @@ fn f64_up(x: f64) -> f64 {
 }
 
 impl Bound for f64 {
+    fn sub_dot(mut acc: Iv<Self>, x: &[Iv<Self>], y: &[Iv<Self>], _c: Self::Ctx) -> Iv<Self> {
+        // The outward steps are monotone. Take extrema of the four
+        // nearest products, then step out once per endpoint.
+        for (a, b) in x.iter().zip(y) {
+            let p = a.lo * b.lo;
+            let q = a.lo * b.hi;
+            let r = a.hi * b.lo;
+            let s = a.hi * b.hi;
+            if p.is_nan() || q.is_nan() || r.is_nan() || s.is_nan() {
+                return Iv::point(f64::NAN);
+            }
+            let min = |x: f64, y: f64| if x < y { x } else { y };
+            let max = |x: f64, y: f64| if x > y { x } else { y };
+            let lo = min(min(p, q), min(r, s)).next_down();
+            let hi = max(max(p, q), max(r, s)).next_up();
+            acc.lo = (acc.lo - hi).next_down();
+            acc.hi = (acc.hi - lo).next_up();
+        }
+        acc
+    }
+
+    #[cfg(feature = "parallel")]
+    const PANEL_MIN: (usize, usize) = (96, 192);
+    #[cfg(feature = "parallel")]
+    const BLOCK: usize = 12;
+    #[inline]
+    fn nonzero_sign(&self) -> Option<bool> {
+        (self.is_finite() && *self != 0.0).then_some(*self < 0.0)
+    }
+
     type Ctx = ();
     fn exact(x: f64, _: ()) -> f64 {
         x
@@ -923,6 +1151,15 @@ impl Bound for f64 {
 }
 
 impl Bound for Dpe {
+    #[cfg(feature = "parallel")]
+    const PANEL_MIN: (usize, usize) = (64, 128);
+    #[cfg(feature = "parallel")]
+    const BLOCK: usize = 10;
+    #[inline]
+    fn nonzero_sign(&self) -> Option<bool> {
+        (self.m.is_finite() && self.m != 0.0).then_some(self.m < 0.0)
+    }
+
     type Ctx = ();
     fn exact(x: f64, _: ()) -> Dpe {
         Dpe::from_f64(x, ())
@@ -979,6 +1216,44 @@ impl Bound for Dpe {
 
 #[cfg(feature = "float")]
 impl Bound for MpFloat {
+    fn sub_dot(mut acc: Iv<Self>, x: &[Iv<Self>], y: &[Iv<Self>], p: Self::Ctx) -> Iv<Self> {
+        // Reuse product and difference buffers, keeping the two directed
+        // roundings of the ordinary interval recurrence.
+        let mut scratch = crate::float::FloatScratch::new();
+        let mut prod = crate::float::Float::zero(p);
+        let mut tmp = crate::float::Float::zero(p);
+        for (a, b) in x.iter().zip(y) {
+            if let Some([l, u, h, v]) = a.corners(b) {
+                scratch
+                    .mul_into(&mut prod, &h.0, &v.0, CEIL)
+                    .expect("finite product");
+                scratch
+                    .sub_into(&mut tmp, &acc.lo.0, &prod, FLOOR)
+                    .expect("finite difference");
+                core::mem::swap(&mut acc.lo.0, &mut tmp);
+                scratch
+                    .mul_into(&mut prod, &l.0, &u.0, FLOOR)
+                    .expect("finite product");
+                scratch
+                    .sub_into(&mut tmp, &acc.hi.0, &prod, CEIL)
+                    .expect("finite difference");
+                core::mem::swap(&mut acc.hi.0, &mut tmp);
+            } else {
+                acc = acc.sub(&a.mul(b, p), p);
+            }
+        }
+        acc
+    }
+
+    #[cfg(feature = "parallel")]
+    const PANEL_MIN: (usize, usize) = (40, 64);
+    #[cfg(feature = "parallel")]
+    const BLOCK: usize = 5;
+    #[inline]
+    fn nonzero_sign(&self) -> Option<bool> {
+        (self.0.is_finite() && !self.0.is_zero()).then_some(self.0.is_sign_negative())
+    }
+
     type Ctx = u64;
     fn exact(x: f64, p: u64) -> MpFloat {
         MpFloat(crate::float::Float::from_f64(x, p.max(64), NEAREST))
@@ -1075,8 +1350,31 @@ impl<B: Bound> Iv<B> {
         }
     }
 
+    // When each interval has a strict sign, the product is monotone
+    // in each argument. A zero, infinity or NaN keeps the full hull,
+    // including its propagation of any indeterminate product.
+    #[inline]
+    fn corners<'a>(&'a self, o: &'a Iv<B>) -> Option<[&'a B; 4]> {
+        let (a, b) = (&self.lo, &self.hi);
+        let (x, y) = (&o.lo, &o.hi);
+        let neg = a.nonzero_sign()?;
+        let other = x.nonzero_sign()?;
+        if b.nonzero_sign()? != neg || y.nonzero_sign()? != other {
+            return None;
+        }
+        let (l, h) = if other { (b, a) } else { (a, b) };
+        let (u, v) = if neg { (y, x) } else { (x, y) };
+        Some([l, u, h, v])
+    }
+
     #[inline]
     fn mul(&self, o: &Iv<B>, c: B::Ctx) -> Iv<B> {
+        if let Some([l, u, h, v]) = self.corners(o) {
+            return Iv {
+                lo: l.mul_dn(u, c),
+                hi: h.mul_up(v, c),
+            };
+        }
         let (a, b) = (&self.lo, &self.hi);
         let (x, y) = (&o.lo, &o.hi);
         Iv::hull(
@@ -1100,6 +1398,14 @@ impl<B: Bound> Iv<B> {
     fn div_pos(&self, o: &Iv<B>, c: B::Ctx) -> Iv<B> {
         let (a, b) = (&self.lo, &self.hi);
         let (x, y) = (&o.lo, &o.hi);
+        if let (Some(neg_a), Some(neg_b)) = (a.nonzero_sign(), b.nonzero_sign())
+            && !y.is_nan()
+        {
+            return Iv {
+                lo: a.div_dn(if neg_a { x } else { y }, c),
+                hi: b.div_up(if neg_b { y } else { x }, c),
+            };
+        }
         Iv::hull(
             [
                 a.div_dn(x, c),
@@ -1143,7 +1449,7 @@ impl<B: Bound> Iv<B> {
     }
 }
 
-/// Result of [`exact_check`].
+/// Result of the reducedness test.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Check {
     Reduced,
@@ -1151,11 +1457,16 @@ pub(super) enum Check {
     Dependent,
 }
 
+#[cfg(test)]
+fn exact_check(b: &[Vec<Int>], delta: f64, eta: f64) -> Check {
+    check_integral(super::integral_gram_schmidt(b), delta, eta)
+}
+
 /// Exactly checks whether `b` is `(δ, η)`-LLL-reduced (with the exact binary
 /// values of the `f64`s), via the integral Gram–Schmidt of the parent module:
 /// `|λ_{i,j}| ≤ η·d_{j+1}` and `δ·d_k² ≤ d_{k+1}·d_{k−1} + λ_{k,k−1}²`.
-pub(super) fn exact_check(b: &[Vec<Int>], delta: f64, eta: f64) -> Check {
-    let Some((d, lam)) = super::integral_gram_schmidt(b) else {
+fn check_integral(gs: Option<(Vec<Int>, Vec<Vec<Int>>)>, delta: f64, eta: f64) -> Check {
+    let Some((d, lam)) = gs else {
         return Check::Dependent;
     };
     let (_, eta_m, eta_e) = f64_parts(eta);
@@ -1165,7 +1476,7 @@ pub(super) fn exact_check(b: &[Vec<Int>], delta: f64, eta: f64) -> Check {
     debug_assert!(eta_e < 0 && del_e < 0);
     let eta_m = Int::from_u64(eta_m);
     let del_m = Int::from_u64(del_m);
-    let n = b.len();
+    let n = lam.len();
     for i in 1..n {
         for j in 0..i {
             let lhs = lam[i][j].abs().mul_2k((-eta_e) as u64);
@@ -1190,6 +1501,7 @@ pub(super) fn exact_check(b: &[Vec<Int>], delta: f64, eta: f64) -> Check {
 // ---------------------------------------------------------------------------
 
 struct State {
+    parallel: bool,
     /// Basis rows.
     b: Vec<Vec<Int>>,
     /// Lower triangle of the Gram matrix: `g[i][j] = ⟨b_i, b_j⟩` for
@@ -1211,7 +1523,7 @@ struct State {
 }
 
 impl State {
-    fn new(basis: &[Vec<Int>], track: bool) -> State {
+    fn new(basis: &[Vec<Int>], track: bool, parallel: bool) -> State {
         // Keep the norms for the swap bound and later Gram discovery.
         let g: Vec<_> = basis.iter().map(|v| vec![dot(v, v)]).collect();
         let max_norm_bits = g
@@ -1220,6 +1532,7 @@ impl State {
             .max()
             .unwrap_or(0);
         State {
+            parallel,
             g,
             b: basis.to_vec(),
             known: 0,
@@ -1237,7 +1550,18 @@ impl State {
             let row = &mut self.g[k];
             let norm = row.pop().expect("undiscovered row has a norm");
             row.reserve_exact(k + 1);
-            row.extend(self.b[..k].iter().map(|v| dot(&self.b[k], v)));
+            row.resize(k, Int::ZERO);
+            let v = &self.b[k];
+            combine_chunks(
+                self.parallel,
+                row,
+                || dot_work(v),
+                |start, part| {
+                    for (x, w) in part.iter_mut().zip(&self.b[start..]) {
+                        *x = dot(v, w);
+                    }
+                },
+            );
             row.push(norm);
             self.known += 1;
         }
@@ -1272,44 +1596,58 @@ impl State {
     /// Applies `b_k ← b_k − Σ X_j·b_j` (for the listed `(j, X_j)`, all `j < k`,
     /// `k < known`) exactly to the basis and the known Gram rows.
     fn sub_combination(&mut self, k: usize, xs: &[(usize, Int)]) {
-        let known = self.known;
-        if !xs.is_empty() {
-            self.lowest = self.lowest.min(k);
-            self.highest = self.highest.max(k + 1);
+        if xs.is_empty() {
+            return;
         }
+        self.lowest = self.lowest.min(k);
+        self.highest = self.highest.max(k + 1);
+
+        // Write d = Σ X_j b_j. Off-diagonal entries depend only on
+        // their own old value and unaffected rows. The diagonal follows
+        // from ⟨b_k−d,b_k−d⟩ = G_kk − ⟨b_k,d⟩ − ⟨b_k−d,d⟩.
+        let (earlier, rest) = self.g[..self.known].split_at_mut(k);
+        let (row, later) = rest.split_first_mut().unwrap();
+        let (prefix, diag) = row.split_at_mut(k);
         for (j, x) in xs {
-            let j = *j;
-            // G_kk ← G_kk − 2X·G_kj + X²·G_jj = G_kk + X·(X·G_jj − 2·G_kj).
-            let t = x.mul(&self.g[j][j]).sub(&self.g[k][j].mul_2k(1));
-            let gkk = &mut self.g[k][k];
-            gkk.addmul(x, &t);
-            // G_ki ← G_ki − X·G_ji for every known i ≠ k.
-            for i in 0..known {
-                if i == k {
-                    continue;
-                }
-                if i < k {
-                    // (k, i) lives in row k; (j, i) in row max(j, i) < k.
-                    let (lo, hi) = self.g.split_at_mut(k);
-                    let gji = if i <= j { &lo[j][i] } else { &lo[i][j] };
-                    hi[0][i].submul(x, gji);
-                } else {
-                    // Both (i, k) and (i, j) live in row i, with j < k.
-                    let (lo, hi) = self.g[i].split_at_mut(k);
-                    hi[0].submul(x, &lo[j]);
+            diag[0].submul(x, &prefix[*j]);
+        }
+        // One contribution per coefficient for each coordinate.
+        let work = || xs.len().saturating_mul(6);
+        combine_chunks(self.parallel, prefix, work, |start, block| {
+            for &(j, ref x) in xs {
+                for (i, value) in (start..).zip(&mut *block) {
+                    let g = if i <= j {
+                        &earlier[j][i]
+                    } else {
+                        &earlier[i][j]
+                    };
+                    sub_product(value, x, g);
                 }
             }
-            // b_k ← b_k − X·b_j.
-            let (lo, hi) = self.b.split_at_mut(k);
-            for (bk, bj) in hi[0].iter_mut().zip(&lo[j]) {
-                bk.submul(x, bj);
-            }
-            if let Some(u) = &mut self.u {
-                let (lo, hi) = u.split_at_mut(k);
-                for (uk, uj) in hi[0].iter_mut().zip(&lo[j]) {
-                    uk.submul(x, uj);
+        });
+        for (j, x) in xs {
+            diag[0].submul(x, &prefix[*j]);
+        }
+
+        combine_chunks(self.parallel, later, work, |_, rows| {
+            for row in rows {
+                let (source, dest) = row.split_at_mut(k);
+                for (j, x) in xs {
+                    sub_product(&mut dest[0], x, &source[*j]);
                 }
             }
+        });
+        // Apply the same combination to each output coordinate, including
+        // the accumulated transformation when requested.
+        for matrix in core::iter::once(&mut self.b).chain(self.u.iter_mut()) {
+            let (sources, rest) = matrix.split_at_mut(k);
+            combine_chunks(self.parallel, &mut rest[0], work, |start, part| {
+                for (j, x) in xs {
+                    for (dest, src) in part.iter_mut().zip(&sources[*j][start..]) {
+                        sub_product(dest, x, src);
+                    }
+                }
+            });
         }
     }
 
@@ -1337,12 +1675,139 @@ impl State {
     }
 }
 
+// Each task owns a contiguous output range and applies the original
+// ordered reductions to it. Amortize thread startup for scoped workers.
+#[inline]
+fn combine_chunks<T: Send>(
+    parallel: bool,
+    row: &mut [T],
+    work: impl FnOnce() -> usize,
+    f: impl Fn(usize, &mut [T]) + Sync,
+) {
+    #[cfg(feature = "parallel")]
+    if parallel && row.len() >= 8 {
+        // Target limb operations per worker. A scoped thread starts
+        // afresh for each row, while a pool can reuse existing workers.
+        let target: usize = if crate::parallel::pooled() {
+            24_000
+        } else {
+            600_000
+        };
+        let grain = target.div_ceil(work().max(1)).max(4);
+        let threads = crate::parallel::workers(row.len(), grain);
+        if threads > 1 {
+            let width = row.len().div_ceil(threads);
+            crate::parallel::for_each_chunk_mut(row, width, |i, part| f(i * width, part));
+            return;
+        }
+    }
+    #[cfg(not(feature = "parallel"))]
+    let _ = (parallel, work);
+    f(0, row);
+}
+
+// Approximate the cost of one Gram entry from the active row. Count
+// nonzero products so sparse knapsack inputs avoid unnecessary launches.
+fn dot_work(row: &[Int]) -> usize {
+    row.iter().fold(0usize, |work, x| {
+        let words = x.limbs().len();
+        if words == 0 {
+            work
+        } else {
+            work.saturating_add(6)
+                .saturating_add(words.saturating_mul(words))
+        }
+    })
+}
+
+#[inline]
+fn sub_product(dest: &mut Int, x: &Int, src: &Int) {
+    if src.is_zero() {
+        return;
+    }
+    if x.is_one() {
+        *dest -= src;
+    } else if x.is_minus_one() {
+        *dest += src;
+    } else {
+        dest.submul(x, src);
+    }
+}
+
 fn dot(a: &[Int], b: &[Int]) -> Int {
+    if a.len() >= 8
+        && let Some(s) = dot_short(a, b)
+    {
+        return s;
+    }
     let mut s = Int::ZERO;
     for (x, y) in a.iter().zip(b) {
-        s.addmul(x, y);
+        if !x.is_zero() && !y.is_zero() {
+            s.addmul(x, y);
+        }
     }
     s
+}
+
+// Accumulate short products directly into separate positive and negative
+// sums. One extra limb covers the sum of any slice of terms (the length
+// fits in a usize). Wider products use the ordinary adaptive multiplier.
+fn dot_short(a: &[Int], b: &[Int]) -> Option<Int> {
+    use crate::int::Sign;
+    use crate::limb::{adc, mac, sbb};
+    const WORDS: usize = 24;
+    let mut pos = [0u64; WORDS + 1];
+    let mut neg = [0u64; WORDS + 1];
+    let mut len = 1;
+    for (x, y) in a.iter().zip(b) {
+        if x.is_zero() || y.is_zero() {
+            continue;
+        }
+        let acc = if x.is_negative() == y.is_negative() {
+            &mut pos
+        } else {
+            &mut neg
+        };
+        let (u, v) = (x.limbs(), y.limbs());
+        let width = u.len() + v.len();
+        if width > WORDS {
+            return None;
+        }
+        len = len.max(width + 1);
+        for (i, &digit) in u.iter().enumerate() {
+            let (row, top) = acc[i..].split_at_mut(v.len());
+            let mut carry = 0;
+            for (dst, &factor) in row.iter_mut().zip(v) {
+                (*dst, carry) = mac(*dst, digit, factor, carry);
+            }
+            for dst in top {
+                (*dst, carry) = adc(*dst, carry, 0);
+                if carry == 0 {
+                    break;
+                }
+            }
+            debug_assert_eq!(carry, 0);
+        }
+    }
+    let (large, small, sign) = if crate::nat::cmp_limbs(&pos[..len], &neg[..len]).is_lt() {
+        (&mut neg, &pos, Sign::Negative)
+    } else {
+        (&mut pos, &neg, Sign::Positive)
+    };
+    let mut borrow = 0;
+    for (dst, &src) in large[..len].iter_mut().zip(small) {
+        (*dst, borrow) = sbb(*dst, src, borrow);
+    }
+    debug_assert_eq!(borrow, 0);
+    while len > 1 && large[len - 1] == 0 {
+        len -= 1;
+    }
+    Some(if len == 1 {
+        let v = i128::from(large[0]);
+        Int::from_i128(if sign == Sign::Negative { -v } else { v })
+    } else {
+        Int::from_limbs(sign, &large[..len])
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -2118,7 +2583,7 @@ mod tests {
                 assert_eq!(gram_det(&out), gram_det(&b));
                 // Each arithmetic on its own (a completed run is reduced).
                 for which in 0..3 {
-                    let mut st = State::new(&b, false);
+                    let mut st = State::new(&b, false, false);
                     let o = match which {
                         0 => l2::<f64>(&mut st, 0.99, 0.505, ()),
                         1 => l2::<Dpe>(&mut st, 0.99, 0.505, ()),
@@ -2226,23 +2691,24 @@ mod tests {
                 swapped.swap(0, n - 1);
                 for basis in [&b, &reduced, &swapped] {
                     for &(delta, eta) in &[(0.99, 0.51), (0.75, 0.5), (0.99, 0.6)] {
-                        let mut st = State::new(basis, false);
+                        let mut st = State::new(basis, false, false);
                         st.discover(n - 1);
                         total += 1;
                         let want = exact_check(basis, delta, eta);
-                        if let Some(c) = interval_check(&st.g, delta, eta) {
+                        if let Some(c) = interval_check(&st.g, delta, eta, false) {
                             decided += 1;
                             assert_eq!(c, want, "n={n} t={t}");
                         }
                         // Every arithmetic must agree when it decides.
-                        if let Some(c) = interval_check_in::<f64>(&st.g, delta, eta, ()) {
+                        if let Some(c) = interval_check_in::<f64>(&st.g, delta, eta, (), false) {
                             assert_eq!(c, want, "f64 n={n} t={t}");
                         }
-                        if let Some(c) = interval_check_in::<Dpe>(&st.g, delta, eta, ()) {
+                        if let Some(c) = interval_check_in::<Dpe>(&st.g, delta, eta, (), false) {
                             assert_eq!(c, want, "dpe n={n} t={t}");
                         }
                         #[cfg(feature = "float")]
-                        if let Some(c) = interval_check_in::<MpFloat>(&st.g, delta, eta, 100) {
+                        if let Some(c) = interval_check_in::<MpFloat>(&st.g, delta, eta, 100, false)
+                        {
                             assert_eq!(c, want, "mp n={n} t={t}");
                         }
                     }
@@ -2270,7 +2736,7 @@ mod tests {
                 let mut g = gram_lower(&b);
                 let before = b.clone();
                 let det = gram_det(&b).unwrap();
-                let moved = lll_range_fp(
+                let moved = lll_range_fp_impl(
                     &mut b,
                     &mut g,
                     start,
@@ -2278,6 +2744,7 @@ mod tests {
                     FP_DEFAULT_DELTA,
                     FP_DEFAULT_ETA,
                     goal,
+                    false,
                 );
                 assert_eq!(g, gram_lower(&b), "gram stale: n={n} {start}..{end}");
                 assert_eq!(gram_det(&b).unwrap(), det, "lattice changed");
@@ -2305,10 +2772,63 @@ mod tests {
     }
 
     #[test]
+    fn gram_dot_mixed_widths_and_cancellation() {
+        let mut rng = Rng(0xcdab29e);
+        for bits in [1, 17, 63, 64, 65, 127, 256, 512, 767, 768, 769, 1024, 2048] {
+            // Include both a carry into the extra limb and total cancellation.
+            let full = Int::ONE.mul_2k(bits).sub_u64(1);
+            let mut a = vec![full.clone(); 40];
+            let mut b = a.clone();
+            for i in 0..20 {
+                let mut expected = Int::ZERO;
+                for (x, y) in a.iter().zip(&b) {
+                    expected.addmul(x, y);
+                }
+                assert_eq!(dot(&a, &b), expected);
+                if i == 0 {
+                    b[..20].fill(full.neg());
+                } else {
+                    for (x, y) in a.iter_mut().zip(&mut b) {
+                        *x = rng.big(bits as u32);
+                        let extra = rng.next() % 5;
+                        *y = rng.big((bits + extra) as u32);
+                    }
+                }
+            }
+        }
+    }
+
+    #[cfg(feature = "parallel-pool")]
+    #[test]
+    fn pooled_gram_updates_match_exact_rows() {
+        let mut rng = Rng(0x15451);
+        let b = random_basis(&mut rng, 144, 1500);
+        let mut st = State::new(&b, true, true);
+        let xs: Vec<_> = (0..99).map(|j| (j, rng.big(91))).collect();
+        let mut expected = b[99].clone();
+        let mut u = vec![Int::ZERO; 144];
+        u[99] = Int::ONE;
+        for (j, x) in &xs {
+            u[*j] = x.neg();
+            for (v, w) in expected.iter_mut().zip(&b[*j]) {
+                v.submul(x, w);
+            }
+        }
+        crate::parallel::ThreadPool::new(4).unwrap().install(|| {
+            st.discover(143);
+            st.sub_combination(99, &xs);
+            st.insert(12, 99);
+        });
+        assert_eq!(st.b[12], expected);
+        assert_eq!(st.u.as_ref().unwrap()[12], u);
+        assert_eq!(st.g, gram_lower(&st.b));
+    }
+
+    #[test]
     fn insert_permutes_gram() {
         let mut rng = Rng(77);
         let b = random_basis(&mut rng, 6, 50);
-        let mut st = State::new(&b, false);
+        let mut st = State::new(&b, false, false);
         st.discover(5);
         st.insert(1, 4);
         for i in 0..6 {
@@ -2359,12 +2879,12 @@ mod tests {
         for (n, bits) in [(2usize, 10u32), (6, 40), (10, 120), (14, 200)] {
             let b = knapsack(&mut rng, n, bits);
             for start in [Tier::Double, Tier::Multi, Tier::Exact] {
-                let r = reduce(&b, 0.99, 0.51, start, true);
+                let r = reduce(&b, 0.99, 0.51, start, true, false);
                 let u = r.u.expect("tracked");
                 assert_transform(&b, &r.b, &u);
                 assert_eq!(r.b.len(), n);
                 // Tracking does not change the reduced basis.
-                assert_eq!(reduce(&b, 0.99, 0.51, start, false).b, r.b);
+                assert_eq!(reduce(&b, 0.99, 0.51, start, false, false).b, r.b);
             }
             let b = random_basis(&mut rng, n, 1 << 20);
             let (out, u) = lll_reduce_fp_transform(&b);
@@ -2579,7 +3099,7 @@ mod bench {
                     .collect()
             };
             let t = Instant::now();
-            let mut st = State::new(&b, false);
+            let mut st = State::new(&b, false, false);
             let tg = t.elapsed();
             let t = Instant::now();
             let o = if st.max_norm_bits <= F64_GRAM_BITS {
@@ -2592,8 +3112,8 @@ mod bench {
             let c = exact_check(&st.b, 0.99, 0.51);
             let tc = t.elapsed();
             let t = Instant::now();
-            let ci = interval_check(&st.g, 0.99, 0.51);
-            let cd = interval_check_in::<Dpe>(&st.g, 0.99, 0.51, ());
+            let ci = interval_check(&st.g, 0.99, 0.51, false);
+            let cd = interval_check_in::<Dpe>(&st.g, 0.99, 0.51, (), false);
             std::println!("  dpe-interval {cd:?}");
             let ti = t.elapsed();
             std::println!("  interval {:.2}ms {ci:?}", ti.as_secs_f64() * 1e3);

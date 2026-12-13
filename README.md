@@ -543,7 +543,7 @@ component order, validation and examples.
 | `num-traits` | | Ecosystem numeric traits and primitive conversions for enabled types |
 | `rand` | | Lets `rand_core::RngCore` generators drive `Nat` and `Int` random generation |
 | `serde` | | Serialization for enabled number types |
-| `parallel` | | [Scoped CPU workers](docs/parallel.md) for arithmetic, constants, matrix products and solves, transforms, derivatives, quadrature, batch statistics and simulation (implies `std` and `int`) |
+| `parallel` | | [Scoped CPU workers](docs/parallel.md) for arithmetic, constants, matrix products and solves, LLL and BKZ lattice reduction, transforms, derivatives, quadrature, batch statistics and simulation (implies `std` and `int`) |
 | `parallel-pool` | | [Reusable worker pools](docs/parallel.md#reusing-workers) for repeated parallel operations (implies `parallel`, adds `rayon-core`) |
 | `ffi` | | C and Python bindings for numbers, intervals, rational and floating matrices, solvers and statistics |
 | `cli` | ✔ | The `puremp` binary (implies `std` and `rational`) |
@@ -584,6 +584,10 @@ The exact-algebra layers stack on top of these:
   solve SVP/CVP exactly by enumeration; on top of LLL,
   `find_integer_relation` recognizes constants (e.g. is a number `a·√2 + b`?) and
   `minimal_polynomial` recovers a real algebraic number's defining polynomial.
+  With `parallel`, use [threaded LLL and BKZ](docs/parallel.md#lattice-reduction)
+  through `lattice::lll_reduce_fp_parallel`,
+  `lattice::lll_reduce_fp_transform_parallel` and `lattice::bkz_reduce_parallel`.
+  The corresponding `_with_parallel` functions accept custom parameters.
 - `lattice::sieve_shortest_vector` takes the sieving route instead of
   enumeration (a kernel following *The General Sieve Kernel*, Albrecht et al.
   2019: progressive sieving, BGJ1 bucketing eight centers to a database scan, a

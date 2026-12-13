@@ -97,6 +97,8 @@ The second column lists additional features when building with
 | Batch statistics | `stats` | `mean_parallel`, `variance_parallel`, `std_dev_parallel`, `covariance_parallel`, `correlation_parallel`, `linear_regression_parallel` and the `sample_` variants of variance, standard deviation and covariance |
 | Model fitting | `stats` | `fit_mle_parallel` on `Normal`, `LogNormal`, `Gamma` and `Exponential`. Add `linalg` for `multiple_linear_regression_parallel` and `logistic_regression_parallel` |
 | Monte Carlo inference | `stats` | `bootstrap_interval_parallel`, `bootstrap_mean_interval_parallel`, `kolmogorov_smirnov_test_parallel` and `anderson_darling_test_parallel` |
+| Certified floating-point LLL | `lattice` | `lll_reduce_fp_parallel`, `lll_reduce_fp_with_parallel`, `lll_reduce_fp_transform_parallel`, `lll_reduce_fp_transform_with_parallel` |
+| BKZ | `lattice` | `bkz_reduce_parallel`, `bkz_reduce_with_parallel` |
 | Lattice sieving | `lattice` | `SieveParams::with_threads(n)` sets a separate limit, one by default. The scoped budget also applies |
 
 For a batch of independent calls, use [`parallel::map` or
@@ -127,6 +129,91 @@ extra result buffer for block reconstruction. Dense matrix products
 can divide a wide row between workers even if there is only one input row.
 A tiled Float kernel uses eight adjacent columns when it can prove exact
 fixed-point accumulation in 128 bits. Wider inputs use exact bins instead.
+
+## Lattice reduction
+
+Enable `lattice,parallel` for a single reduction. The optional `float`
+feature adds multiprecision tiers before the exact fallback. Integer
+rows represent basis vectors in all six APIs. Add `_parallel` to the
+serial function name and keep its arguments, including any reduction
+parameters or `BkzParams`.
+
+```rust
+use puremp::{Int, parallel, lattice::lll_reduce_fp_transform_parallel};
+
+let basis = vec![
+    vec![Int::from(2), Int::ZERO],
+    vec![Int::ONE, Int::ONE],
+    vec![Int::from(3), Int::ONE],
+];
+let (reduced, transform) = parallel::with_threads(4, || {
+    lll_reduce_fp_transform_parallel(&basis)
+});
+assert_eq!(reduced.len(), 2);
+assert_eq!(transform.len(), 3);
+```
+
+The third row is the sum of the first two. The first row of the
+transformation therefore gives an integer relation. Multiplying the
+transformation by the input gives one zero row followed by the two
+reduced rows.
+
+For a single large basis, independent work includes modular rank checks,
+exact integer products, coordinate updates and parts of the certificate.
+Decisions about reduction coefficients and row insertions stay in order.
+BKZ keeps block visits and enumeration in order and can share the
+Gram–Schmidt calculations between workers. Within a build, changing the
+thread budget preserves the serial result, including any transformation.
+The sieve's `with_threads` setting is independent of these six APIs.
+
+For many independent bases, distribute whole reductions. This often
+gives better throughput on small or sparse inputs. With `parallel-pool`,
+reuse a pool across batches.
+
+```rust
+use puremp::{Int, lattice::lll_reduce_fp, parallel};
+
+fn reduce_batch(
+    pool: &parallel::ThreadPool,
+    bases: &[Vec<Vec<Int>>],
+) -> Vec<Vec<Vec<Int>>> {
+    pool.install(|| parallel::map(bases, |basis| lll_reduce_fp(basis)))
+}
+```
+
+Use `lattice_bench` to compare both approaches on dense, knapsack,
+transformation and BKZ workloads. It checks every output against the
+serial result, including both matrices when tracking a transformation.
+Pool startup is outside the timed region.
+
+```sh
+cargo run --release --features parallel-pool --example lattice_bench -- --parallel
+cargo run --release --features parallel-pool --example lattice_bench -- --pool
+```
+
+The table shows median milliseconds across five interleaved rounds on
+eight cores of an AMD Ryzen Threadripper 9970X. The benchmark used Rust
+1.100.0 in release mode with LTO disabled and only
+`lattice,float,parallel-pool` enabled. The serial column comes from the
+pooled run. The machine was shared, so small differences may be noise.
+
+| Reduction | Serial | Scoped 8 | Pooled 2 | Pooled 4 | Pooled 8 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| LLL 24×24, 64 bits | 0.770 | 0.749 | 0.740 | 0.731 | 0.774 |
+| LLL 64×64, 128 bits | 12.949 | 12.065 | 12.971 | 12.959 | 13.011 |
+| LLL 64×64, 1024 bits | 54.728 | 51.538 | 37.826 | 34.904 | 33.294 |
+| LLL 40×40, 2048 bits | 32.410 | 29.617 | 21.810 | 17.625 | 18.154 |
+| Knapsack 48, 100 bits | 17.769 | 17.334 | 17.963 | 17.839 | 17.482 |
+| Transform 48×48, 512 bits | 14.565 | 14.247 | 12.572 | 12.006 | 12.083 |
+| BKZ-6 32×32, 32 bits, one tour | 16.689 | 16.855 | 16.543 | 16.436 | 16.030 |
+| 16 bases 32×32, 128 bits | 39.781 | 20.235 | 20.657 | 17.995 | 16.013 |
+
+The largest gains here come from wide coefficients and independent
+bases. At 40×40 with 2048-bit entries, four pooled threads were enough
+to match the eight-thread result within a millisecond. At 64×64 with
+128-bit entries, the lower cost per dot product left little room to
+amortize scheduling. Benchmark with representative inputs before
+choosing a limit.
 
 ## Accuracy and reproducibility
 

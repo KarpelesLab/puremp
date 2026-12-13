@@ -9,6 +9,10 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
 
 ### Added
 
+- [Parallel lattice reduction](docs/parallel.md#lattice-reduction) for
+  certified floating-point LLL, tracked transformations and BKZ. All six
+  entry points support scoped workers and reusable pools. The lattice
+  benchmark now measures individual reductions and independent batches.
 - Optional `parallel-pool` feature and [reusable worker pools](docs/parallel.md#reusing-workers)
   for repeated calls. `parallel::map_init` initializes scratch storage per
   range. Only `parallel-pool` adds the `rayon-core` dependency.
@@ -46,6 +50,10 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
 
 ### Changed
 
+- Reused squared norms, Gram entries and triangular workspaces during
+  lattice reduction. Accelerated modular rank checks, signed dot products
+  and interval certification. BKZ skips a redundant exact orthogonalization
+  when modular rank proves independence.
 - Accelerated factorials, central binomial coefficients, integer division,
   remainders, GCDs, square roots and common Montgomery widths. Large
   balanced products can run Karatsuba or Toom subproducts concurrently.
@@ -78,6 +86,11 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
   thread limits. Existing serial entry points remain available.
 - Release pull requests refresh the WebAssembly and comparison lockfiles
   after a version bump.
+
+### Fixed
+
+- Empty LLL subranges at the end of a basis leave it untouched. BKZ
+  scheduling estimates saturate on very large inputs.
 
 ## [0.3.9](https://github.com/KarpelesLab/puremp/compare/v0.3.8...v0.3.9) - 2026-12-13
 

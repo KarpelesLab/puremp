@@ -24,6 +24,12 @@ The first file includes worker startup. The second reuses a pool created
 before timing. Both include allocation and final reductions.
 See the [parallel guide](parallel.md) for input sizes and a local example.
 
+The [lattice benchmark](parallel.md#lattice-reduction) writes
+`lattice-scoped.txt` and `lattice-pooled.txt` in the same artifact. It
+reports the median of five interleaved calls for each available limit
+through eight threads. The last row times a batch of 16 independent
+reductions. Each other row times a single reduction.
+
 ## Workload and rounding checks
 
 The paired runner checks expected values before timing these workloads.

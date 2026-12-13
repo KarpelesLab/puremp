@@ -111,6 +111,63 @@ fn series(x: &B, upper: &[B], lower: &[B], w: u64) -> Result<B> {
     Err(Error::NoConvergence)
 }
 
+// Resolve even directed rounding when the correction is many thousands
+// of bits below 1. For integer k >= 1, |k+a| <= k (1+|a|). When b<0,
+// k/|k+b| <= 1 + |b|/dist(b,Z). For b>0 this ratio is at most one.
+// Including k! leaves no positive powers of k in the majorant.
+fn tiny(
+    x: &Float,
+    a: &[&Float],
+    b: &[&Float],
+    p: u64,
+    w: u64,
+    mode: RoundingMode,
+) -> Result<Option<Float>> {
+    let one = num(1, w);
+    let half = one.checked_ldexp(-1)?;
+    let limit = one.checked_ldexp(-i128::from(p) - 2)?;
+    let mut ratio = x.abs();
+    if ratio >= limit {
+        return Ok(None);
+    }
+    let mut first = ratio.clone();
+    let mut negative = x.is_sign_negative();
+    for v in a {
+        let size = v.abs();
+        negative ^= v.is_sign_negative();
+        first = first.checked_mul(&size, w, Up)?;
+        ratio = ratio.checked_mul(&one.add(&size, w, Up), w, Up)?;
+    }
+    for v in b {
+        let size = v.abs();
+        negative ^= v.is_sign_negative();
+        first = first.checked_div(&size, w, Up)?;
+        if v.is_sign_negative() {
+            let floor = Float::from_int(&size.trunc().ok_or(Error::Domain)?, w, Nearest);
+            let frac = size.sub(&floor, w, Down);
+            let dist = if frac <= half {
+                frac
+            } else {
+                one.sub(&frac, w, Down)
+            };
+            let bound = one.add(&size.checked_div(&dist, w, Up)?, w, Up);
+            ratio = ratio.checked_mul(&bound, w, Up)?;
+        }
+    }
+    // Every term after the first correction together has magnitude
+    // smaller than that correction. Its sign puts the exact sum strictly
+    // on one side of 1, within half the smaller p-bit gap.
+    if ratio < half && first < limit && !first.is_zero() {
+        let witness = if negative {
+            one.next_down()
+        } else {
+            one.next_up()
+        };
+        return Ok(Some(witness.round(p, mode)));
+    }
+    Ok(None)
+}
+
 pub(crate) fn hyper(
     x: &Float,
     upper: &[&Float],
@@ -140,6 +197,11 @@ pub(crate) fn hyper(
         } else {
             b.push(v);
         }
+    }
+    if a.len() <= b.len() + 1
+        && let Some(value) = tiny(x, &a, &b, p, base, mode)?
+    {
+        return Ok(value);
     }
     if b.is_empty() {
         if a.is_empty() {

@@ -82,6 +82,23 @@ fn evaluate(x: &Float, order: i64, p: u64, mode: RoundingMode, kind: Kind) -> Re
         let power = B::at(|m| z.checked_pow(&num(n, w), w, m))?;
         let fact = B::at(|m| Ok(Float::from_int(&factorial, w, m)))?;
         let factor = power.div(&fact)?;
+        if !second && factor.lo == factor.hi && z2.hi < one.lo.checked_ldexp(-i128::from(w) - 3)? {
+            // Every successive magnitude ratio is at most z², so
+            // the correction is nonzero with relative magnitude below
+            // 2 z². An adjacent (w+1)-bit value on the same side of
+            // the exact factor has the same p-bit rounding in all modes.
+            let exact = factor.lo.round(w + 1, Nearest);
+            let witness = if alternate {
+                exact.next_down()
+            } else {
+                exact.next_up()
+            };
+            return Ok(Some(B::point(&if negative {
+                witness.neg()
+            } else {
+                witness
+            })));
+        }
         let mut t = one.clone();
         let mut sum = t.clone();
         let mut h = B::integer(0, w);

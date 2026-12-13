@@ -9,7 +9,7 @@ Pure-Rust, MIT-licensed, arbitrary-precision arithmetic — **integers, rational
 MPFR-class floating point, and base-10 decimals**, plus derived **modular
 integers, complex numbers, polynomials, matrices, interval & ball arithmetic,
 p-adic numbers, finite fields, elliptic curves, and exact real algebraic numbers** — with no foreign-code
-dependencies. Usable as a Rust crate, a C library, and a command-line calculator.
+dependencies. Use it from Rust, C, [Python](python/README.md), or the command-line calculator.
 
 ## Why
 
@@ -78,6 +78,65 @@ assert_eq!(lower.next_up(), upper);
 With `num-traits`, integer conversions via `ToPrimitive` truncate toward zero.
 The inherent `Rational::to_i64` returns `None` for a non-integer.
 
+## Precision, scale and input limits
+
+Use a fixed exponent when the unit is part of the result. For example,
+`12451 / 10000` is exactly `1.2451`. Rounding it first to four significant
+digits would give `1.245`, which rounds to `1.24` at two places under
+ties-to-even. Direct division at exponent −2 gives `1.25`.
+
+```rust
+use puremp::{DecimalContext, Limits, Rounding};
+
+let limits = Limits::new(100, 1024, 64);
+let amount = limits.parse_decimal("12451").unwrap();
+let units = limits.parse_decimal("10000").unwrap();
+let mut ctx = DecimalContext::new(4, Rounding::HalfEven);
+let each = ctx.div_quantized(&amount, &units, -2).unwrap();
+assert_eq!(each.to_string(), "1.25");
+assert!(ctx.status().inexact);
+ctx.clear_status();
+```
+
+`DecimalContext` rounds arithmetic to significant digits unless an operation
+specifies a fixed exponent. Status flags accumulate until cleared. For a
+single calculation, `Decimal::div_quantized`, `sqrt`, `recip` and `pow` are
+also available directly. Use `to_scientific_string` or `to_engineering_string`
+to avoid expanding a large exponent into a long run of zeros.
+
+`Limits` checks input bytes, integer magnitude bits and precision. Its
+`mul`, `pow`, `shl`, `add_decimal` and `quantize` methods check growth.
+Bounds apply only to calls made through the limits object. Temporary buffers
+still require memory. The `checked_*` methods handle arithmetic errors such
+as a zero denominator, an invalid root or an unrepresentable exponent.
+
+## Algebra, derivatives and numerical solvers
+
+```rust
+use puremp::{Dual, Rational};
+
+let x = Dual::variable(Rational::from(3));
+let y = x.pow(3) - x;
+assert_eq!(y.value, Rational::from(24));
+assert_eq!(y.derivative, Rational::from(26));
+```
+
+`Dual<T>` propagates a directional derivative. Nest dual numbers for higher
+derivatives. With `Dual<Float>`, elementary functions include `ln`, `exp`,
+`sqrt`, `sin`, `cos` and `tan`.
+
+| Task | API | Considerations |
+|---|---|---|
+| Store mostly zero data | `SparseMatrix<T>`, `SparsePoly<T>` | Repeated entries are summed and zeros are discarded. |
+| Eliminate variables | `MultiPoly<T>`, `groebner_basis` | Choose `Lex`, `GrLex` or `GrevLex` and an exact coefficient field. |
+| Optimize with rational constraints | `LinearProgram` or `simplex` | Variables are nonnegative. `LpResult` distinguishes an optimum, infeasibility and an unbounded ray. |
+| Integrate or solve a system of ODEs | `integrate`, `solve_ivp` | Specify binary precision, absolute tolerance and an evaluation budget. Use the callback input's precision for intermediate calculations. |
+
+The numerical methods target smooth integrands and smooth, nonstiff systems.
+Their error estimates use successive approximations and include output
+rounding. They can miss narrow peaks or oscillations. Split the domain at
+known changes and use interval or ball arithmetic when you need an enclosure.
+
 ## Quick start (CLI)
 
 ```console
@@ -122,13 +181,32 @@ int main(void) {
 }
 ```
 
+## Quick start (Python)
+
+Build the shared library from this checkout and point the [Python bindings](python/README.md)
+at it. On Linux with Cargo's default target directory, run
+
+```sh
+cargo rustc --lib --release --no-default-features --features ffi --crate-type cdylib
+export PUREMP_LIBRARY="$PWD/target/release/libpuremp.so"
+export PYTHONPATH="$PWD/python"
+```
+
+```python
+from puremp import Decimal, Float, Rational
+
+assert str(Decimal("12451").div_quantized(10000, -2)) == "1.25"
+third = Float(Rational(1, 3), precision=160)
+assert third.to_string(8) == "0.33333333"
+```
+
 ## Feature flags
 
 | Feature | Default | Enables |
 |---|:---:|---|
 | `std` | ✔ | `std::error::Error`, the CLI, system I/O (implies `alloc`) |
 | `alloc` | ✔ | Heap-backed arbitrary-precision types (required by every layer) |
-| `int` | ✔ | `Nat` and `Int` |
+| `int` | ✔ | `Nat`, `Int`, `ModInt`, `Limits`, `ArithmeticScratch`, `ModContext` and `Thresholds` |
 | `rational` | ✔ | `Rational` and `InfRational` (implies `int`) |
 | `dyadic` | ✔ | `Dyadic` — exact `n·2⁻ᵏ` binary fractions (implies `int`) |
 | `decimal` | ✔ | `Decimal` — exact base-10 floating point (implies `int`) |
@@ -136,6 +214,10 @@ int main(void) {
 | `complex` | ✔ | `Complex<T>` — generic complex / Gaussian integers |
 | `poly` | ✔ | `Poly<T>` — generic univariate polynomials |
 | `matrix` | ✔ | `Matrix<T>` — dense matrices with exact linear algebra |
+| `sparse` | ✔ | Sparse matrices and univariate polynomials |
+| `multivariate` | ✔ | Sparse multivariate polynomials and Gröbner bases (implies `sparse`) |
+| `simplex` | ✔ | Two-phase simplex over the rationals |
+| `numerics` | ✔ | Quadrature and initial-value ODE solvers (implies `float`) |
 | `lattice` | ✔ | `lll_reduce` — exact LLL lattice basis reduction; `lll_reduce_fp` — floating-point L² LLL with a certified result (4–30× faster on large knapsacks, up to ~900× on random bases with big entries; also reduces linearly dependent generating sets, and `lll_reduce_fp_transform` returns the unimodular change of basis); `bkz_reduce` (Schnorr–Euchner BKZ, running the certified floating-point LLL on row sub-ranges inside its tours); exact SVP/CVP by enumeration (`shortest_vector`, `closest_vector`); lattice sieving (`sieve_shortest_vector`, `certified_shortest_vector`, `sieve_bkz`) — a G6K-style sieve kernel with progressive sieving, BGJ1 bucketing, dimensions for free, pump-and-jump tours and optional `std`-gated threading (`SieveParams::with_threads`) (implies `rational`) |
 | `interval` | ✔ | `Interval` — outward-rounded interval arithmetic (implies `float`) |
 | `ball` | ✔ | `Ball` — midpoint–radius (mid-rad) rigorous arithmetic, Arb-style (implies `interval`) |
@@ -149,7 +231,10 @@ int main(void) {
 | `dlog` | | Discrete logarithm — BSGS, Pollard rho, Pohlig–Hellman, index calculus in `𝔽_p*` (implies `int`) |
 | `gnfs` | | General Number Field Sieve integer factorization (implies `numberfield`) |
 | `num-traits` | | Implements `num-traits` interfaces for `Int`/`Rational`/`Nat`/`Decimal`/`Complex` |
-| `ffi` | | The C ABI module (`include/puremp.h`) |
+| `parallel` | | Explicit threaded multiplication and factorization for `Nat` and `Int` (implies `std` and `int`) |
+| `rand` | | Adapt generators implementing `rand_core::RngCore` |
+| `serde` | | Serialization and deserialization for supported numeric types |
+| `ffi` | | C ABI for integers, rationals, binary floats and decimals, also used by Python |
 | `cli` | ✔ | The `puremp` binary |
 | `simd` | | **Nightly only.** `core::simd` for the f64 vector kernels used by the lattice code (`cargo +nightly build --features simd`); stable builds use autovectorized scalar kernels. Because of it, `--all-features` needs nightly — on stable, list the features explicitly |
 
@@ -239,6 +324,25 @@ C-header compatibility (puremp ships its own cleaner C ABI).
 
 Run `cargo run --release --example bench` for a throughput harness across the
 core operations and the derived types.
+
+## Repeated arithmetic and performance checks
+
+Reuse an `ArithmeticScratch` and its output values for repeated natural
+number products, squares and divisions. For a fixed modulus, `ModContext`
+reuses the reduction data for `reduce`, `mul` and `pow`. Treat these
+operations as variable time.
+
+With the optional `parallel` feature, call `mul_parallel` and
+`factorize_parallel` explicitly. Small products still use the serial path.
+Run `cargo run --release --example tune --features parallel` to compare
+algorithms on the deployment CPU. `Thresholds::DEFAULT` uses measured
+x86-64 crossovers and portable values elsewhere. Custom profiles apply
+only to calls made through the profile.
+
+The [benchmark workflow](docs/benchmarks.md) compares two revisions on one
+runner and saves per-operation timings. The [differential test suite](docs/differential.md)
+compares results with independent Python integer, fraction and decimal
+calculations. Both can be run locally.
 
 ## Roadmap
 

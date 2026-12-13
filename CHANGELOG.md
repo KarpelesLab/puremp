@@ -7,6 +7,31 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
 
 ## [Unreleased]
 
+### Added
+
+- Added fixed-scale decimal division, square roots, powers, reciprocals,
+  scientific and engineering formatting, and a context with sticky flags.
+- Added checked arithmetic and configurable limits for parsing, magnitude,
+  scale and precision.
+- Added forward-mode differentiation, sparse matrices and polynomials,
+  multivariate polynomial division and Gröbner bases, and rational simplex.
+- Added arbitrary-precision quadrature and initial-value ODE solvers with
+  tolerance and evaluation controls.
+- Extended the C ABI and added Python bindings for integers, rationals,
+  binary floats and decimals.
+- Added seeded differential tests and paired CI benchmark comparisons.
+
+### Fixed
+
+- Preserved tiny differences from one in `Float::ln`, including directed rounding.
+- Rejected arithmetic across incompatible `ModInt` moduli in release builds.
+
+### Performance
+
+- Added reusable natural number scratch buffers, cached modular reductions,
+  tunable multiplication, division and GCD thresholds, and opt-in parallel
+  multiplication and factorization.
+
 ## [0.3.4](https://github.com/KarpelesLab/puremp/compare/v0.3.3...v0.3.4) - 2026-12-13
 
 ### Added

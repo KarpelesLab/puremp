@@ -242,6 +242,15 @@ impl FloatScratch {
             return Err(Error::Domain);
         };
         let exp = i128::from(*exp);
+        if let Some(answer) =
+            super::arithmetic::sqrt_aligned::<true>(sig, exp, out.precision, mode, &mut self.value)
+        {
+            let (value, flag) = answer?;
+            if let Repr::Normal { sig, .. } = mem::replace(out, value).repr {
+                self.value = sig;
+            }
+            return Ok(flag);
+        }
         let shift = 2 * (i128::from(out.precision) + 2) - i128::from(a.precision);
         let shift = shift + ((exp - shift) & 1);
         let lost = self.aligned.assign_shifted(sig, shift)?;

@@ -1699,19 +1699,37 @@ fn sqrt_trial(
 /// one of the top two bits of a 2n-limb number. Return the n-limb floor
 /// root s, whether the remainder exceeds s and whether it is nonzero.
 #[cfg(feature = "float")]
-pub(crate) fn sqrt_aligned(a: &Nat, shift: u64, n: usize) -> (Nat, bool, bool) {
+#[inline]
+pub(crate) fn sqrt_aligned<const REUSE: bool>(
+    a: &Nat,
+    shift: u64,
+    n: usize,
+    storage: &mut Nat,
+) -> (Nat, bool, bool) {
     debug_assert!((1..=SQRT_SLICE_LIMBS).contains(&n));
     debug_assert!(matches!(128 * n as u64 - (a.bit_len() + shift), 0 | 1));
 
     // Two n-limb halves for the radicand, n limbs for the remainder,
     // and 3n + 8 limbs for sqrtrem_slice. Only the returned root escapes.
     #[inline(never)]
-    fn stack<const SIZE: usize>(a: &[Limb], shift: u64, n: usize) -> (Nat, bool, bool) {
+    fn stack<const SIZE: usize, const REUSE: bool>(
+        a: &[Limb],
+        shift: u64,
+        n: usize,
+        storage: &mut Nat,
+    ) -> (Nat, bool, bool) {
         let mut work = [0; SIZE];
         let (buf, rest) = work.split_at_mut(2 * n);
         let (rem, scratch) = rest.split_at_mut(n);
         shl_limbs_into(a, (shift % 64) as u32, &mut buf[(shift / 64) as usize..]);
-        let mut root = alloc::vec![0; n];
+        let mut root = if REUSE && storage.limbs.capacity() >= n {
+            let mut v = core::mem::take(&mut storage.limbs);
+            v.clear();
+            v.resize(n, 0);
+            v
+        } else {
+            alloc::vec![0; n]
+        };
         if n >= 8
             && let Some(guard) = sqrt_trial(&mut root, rem, buf, scratch)
         {
@@ -1724,9 +1742,9 @@ pub(crate) fn sqrt_aligned(a: &Nat, shift: u64, n: usize) -> (Nat, bool, bool) {
     }
 
     match n {
-        1..=8 => stack::<{ 6 * 8 + 8 }>(&a.limbs, shift, n),
-        9..=32 => stack::<{ 6 * 32 + 8 }>(&a.limbs, shift, n),
-        _ => stack::<{ 6 * SQRT_SLICE_LIMBS + 8 }>(&a.limbs, shift, n),
+        1..=8 => stack::<{ 6 * 8 + 8 }, REUSE>(&a.limbs, shift, n, storage),
+        9..=32 => stack::<{ 6 * 32 + 8 }, REUSE>(&a.limbs, shift, n, storage),
+        _ => stack::<{ 6 * SQRT_SLICE_LIMBS + 8 }, REUSE>(&a.limbs, shift, n, storage),
     }
 }
 

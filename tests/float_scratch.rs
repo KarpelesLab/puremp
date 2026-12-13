@@ -114,3 +114,23 @@ fn in_place_precision_preserves_input_on_failure() {
     assert_eq!(y.round_assign(2, Nearest), Err(Error::Overflow));
     assert_eq!(y.to_exact_string(), before);
 }
+
+#[test]
+fn roots_reuse_storage_across_limb_boundaries() {
+    let mut scratch = FloatScratch::new();
+    let mut out = Float::zero(129);
+    for p in [127, 128, 512, 1025, 6144, 6145, 64, 53, 1] {
+        out.round_assign(p, Nearest).unwrap();
+        for bits in [p, 2 * p, 2 * p + 11] {
+            let a = Int::ONE.mul_2k(bits).sub(&Int::ONE);
+            for scale in [-101, 42] {
+                let x = Float::from_int_exp(&a, scale, bits, Nearest);
+                for mode in [Nearest, TowardPositive, TowardNegative] {
+                    let (want, flag) = x.sqrt_ternary(p, mode);
+                    assert_eq!(scratch.sqrt_into(&mut out, &x, mode), Ok(flag));
+                    assert_eq!(out, want);
+                }
+            }
+        }
+    }
+}

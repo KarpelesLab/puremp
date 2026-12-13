@@ -34,6 +34,16 @@ pub fn threads() -> usize {
         .unwrap_or_else(|| thread::available_parallelism().map_or(1, usize::from))
 }
 
+/// Whether a reusable worker pool is installed on this thread.
+/// This is always false without `parallel-pool`. A nested thread limit
+/// can still force serial execution while a pool is installed.
+pub fn pooled() -> bool {
+    #[cfg(feature = "parallel-pool")]
+    return pool::active();
+    #[cfg(not(feature = "parallel-pool"))]
+    false
+}
+
 /// Run `f` with at most `n` threads per parallel operation on the current
 /// thread. Zero inherits the enclosing budget. One forces serial execution.
 /// The limit cannot increase an enclosing budget or exceed the available

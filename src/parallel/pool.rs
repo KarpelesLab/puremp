@@ -8,7 +8,11 @@ std::thread_local! {
 }
 
 pub(super) fn current() -> Option<Arc<Workers>> {
-    ACTIVE.with_borrow(Clone::clone)
+    ACTIVE.try_with(|v| v.borrow().clone()).ok().flatten()
+}
+
+pub(super) fn active() -> bool {
+    ACTIVE.try_with(|v| v.borrow().is_some()).unwrap_or(false)
 }
 
 /// A reusable pool for repeated parallel operations (feature `parallel-pool`).

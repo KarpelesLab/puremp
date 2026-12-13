@@ -111,6 +111,9 @@ fn pool_reuses_workers_and_joins_on_panic() {
             std::thread::current().id()
         })
     };
+    assert!(!pooled());
+    assert_eq!(pool.install(pooled), default > 1);
+    assert!(!serial.install(pooled));
     let expected = pool.install(ids);
     assert_eq!(expected[0], caller);
     if default >= 2 {

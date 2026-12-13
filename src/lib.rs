@@ -167,6 +167,11 @@ pub mod fft;
 #[cfg(feature = "fft")]
 pub use fft::{convolve, convolve_real, fft, ifft};
 
+#[cfg(feature = "units")]
+pub mod units;
+#[cfg(feature = "units")]
+pub use units::{Dimension, Quantity, Unit};
+
 mod simd_kernels;
 
 #[cfg(feature = "int")]

@@ -4,6 +4,8 @@
 //! * [`qr`] computes a thin Householder QR factorization.
 //! * [`svd`] computes a thin singular value decomposition by one-sided Jacobi
 //!   rotations.
+//! * [`schur`] reduces a general square matrix to real Schur form.
+//! * [`matrix_exp`] and [`matrix_log`] compute real matrix functions.
 //! * [`symmetric_eigen`] computes the eigenvalues and eigenvectors of an
 //!   exactly symmetric real matrix by two-sided Jacobi rotations.
 //! * [`least_squares`], [`pseudoinverse`] and [`condition_number`] use
@@ -695,3 +697,6 @@ mod schur;
 #[cfg(feature = "complex")]
 pub use schur::eigenvalues;
 pub use schur::{Schur, schur};
+
+mod functions;
+pub use functions::{matrix_exp, matrix_log};

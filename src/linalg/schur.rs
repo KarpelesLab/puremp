@@ -124,7 +124,7 @@ impl Schur {
     }
 }
 
-fn block(t: &Matrix<Float>, i: usize, w: u64) -> [Float; 4] {
+pub(super) fn block(t: &Matrix<Float>, i: usize, w: u64) -> [Float; 4] {
     // Products of two input significands fit exactly here.
     [(i, i), (i, i + 1), (i + 1, i), (i + 1, i + 1)]
         .map(|(r, c)| t.get(r, c).round(2 * w + 8, Nearest))

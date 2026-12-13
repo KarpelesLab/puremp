@@ -4,8 +4,9 @@
 //! irreducible factors over ℚ with multiplicities, by the classical
 //! Berlekamp–Zassenhaus pipeline: square-free decomposition (Yun), factorization
 //! modulo a well-chosen prime (deterministic Cantor–Zassenhaus), Hensel lifting
-//! to a modulus exceeding the Mignotte coefficient bound, and recombination of
-//! the lifted factors into true integer factors.
+//! by factor degree, and recombination of the lifted factors into true integer
+//! factors. Reconstruction uses exact division and increases the modulus only
+//! when a degree bound or the next lattice columns require more precision.
 //!
 //! Recombination uses **van Hoeij's LLL knapsack** when the `lattice` feature is
 //! enabled: the true factors correspond to short vectors of a lattice built from
@@ -546,50 +547,79 @@ impl LiftTree {
     }
 }
 
-/// Recombines lifted monic factors (mod `m`) into the true monic integer factors
-/// of monic `f` (whose content is 1). Trial recombination over subsets of
-/// increasing size — exponential in the number of modular factors in the worst
-/// case, but correct.
-fn recombine(f: &[Int], lifted: &[Vec<Int>], m: &Int) -> Vec<Vec<Int>> {
+/// Try the symmetric residue of a modular group. Even below the Mignotte
+/// bound, exact division certifies a successful reconstruction because the
+/// modular factors are pairwise coprime. A failure at low precision says
+/// nothing about the group.
+fn split_group(remaining: &[Int], lift: &Lift, group: &[usize]) -> Option<(Vec<Int>, Vec<Int>)> {
+    let mut candidate = lift.lifted[group[0]].clone();
+    for &i in &group[1..] {
+        candidate = ip_sym_mod(&ip_mul(&candidate, &lift.lifted[i]), &lift.m);
+    }
+    if !remaining[0].is_zero() && !candidate[0].divides(&remaining[0]) {
+        return None;
+    }
+    let (quotient, remainder) = ip_divmod_monic(remaining, &candidate);
+    remainder.is_empty().then_some((candidate, quotient))
+}
+
+/// Trial recombination in increasing subset cardinality. Every smaller
+/// possible factor must be excluded at sufficient precision before accepting
+/// a larger subset, or an accidentally reconstructible composite could pass.
+/// Test just one side of each split and recover its complement by division.
+fn recombine(f: &[Int], lift: &mut Lift) -> Vec<Vec<Int>> {
     let mut remaining = f.to_vec();
-    let mut pool: Vec<Vec<Int>> = lifted.to_vec();
+    let mut pool: Vec<usize> = (0..lift.lifted.len()).collect();
     let mut out = Vec::new();
     let mut size = 1;
-    while size <= pool.len() {
+    while size <= pool.len() / 2 {
         let mut found = None;
         for combo in subsets(pool.len(), size) {
-            // Candidate = symmetric residue of the subset product (monic).
-            let mut cand = vec![Int::ONE];
-            for &i in &combo {
-                cand = ip_sym_mod(&ip_mul(&cand, &pool[i]), m);
+            if 2 * size == pool.len() && combo[0] != 0 {
+                break; // the complementary subset has already been tested
             }
-            if (remaining.len() as isize - 1) < (cand.len() as isize - 1) {
-                continue;
+            let mut group: Vec<_> = combo.iter().map(|&i| pool[i]).collect();
+            let group_degree = lift.degree(&group);
+            let other_degree = remaining.len() - 1 - group_degree;
+            let complement = group_degree > other_degree;
+            if complement {
+                group = pool
+                    .iter()
+                    .copied()
+                    .filter(|i| !group.contains(i))
+                    .collect();
             }
-            let (q, r) = ip_divmod_monic(&remaining, &cand);
-            if r.is_empty() {
-                out.push(ip_primitive(&cand));
-                remaining = q;
+            let mut split = split_group(&remaining, lift, &group);
+            let degree = group_degree.min(other_degree);
+            if split.is_none() && !lift.covers(degree) {
+                // For the last unresolved subset size fall back to the
+                // global bound, shared by every remaining trial.
+                let bound = if size == pool.len() / 2 {
+                    f.len() - 1
+                } else {
+                    degree
+                };
+                lift.cover(f, bound);
+                split = split_group(&remaining, lift, &group);
+            }
+            if let Some((a, b)) = split {
+                let (factor, quotient) = if complement { (b, a) } else { (a, b) };
+                out.push(factor);
+                remaining = quotient;
                 found = Some(combo);
                 break;
             }
         }
-        match found {
-            Some(combo) => {
-                // Remove the used factors (high indices first) and restart at size 1.
-                let mut idx = combo;
-                idx.sort_unstable_by(|a, b| b.cmp(a));
-                for i in idx {
-                    pool.remove(i);
-                }
-                size = 1;
+        if let Some(combo) = found {
+            for i in combo.into_iter().rev() {
+                pool.remove(i);
             }
-            None => size += 1,
+            // Previously ruled-out smaller subsets remain impossible.
+        } else {
+            size += 1;
         }
     }
-    if (remaining.len() as isize - 1) > 0 {
-        out.push(ip_primitive(&remaining));
-    }
+    out.push(remaining);
     out
 }
 
@@ -613,7 +643,6 @@ fn word_residue(c: &Int, m: u64) -> u64 {
 /// Factors a **monic square-free** `f ∈ ℤ[x]` (degree ≥ 1) into monic irreducible
 /// integer factors, by Berlekamp–Zassenhaus.
 fn factor_monic_squarefree(f: &[Int]) -> Vec<Vec<Int>> {
-    #[cfg_attr(not(feature = "lattice"), allow(unused_mut))]
     let mut lift = match lift_for_recombination(f) {
         Ok(l) => l,
         Err(irreducible) => return irreducible,
@@ -626,36 +655,80 @@ fn factor_monic_squarefree(f: &[Int]) -> Vec<Vec<Int>> {
     if let Some(factors) = van_hoeij(f, &mut lift) {
         return factors;
     }
-    recombine(f, &lift.lifted, &lift.m)
+    recombine(f, &mut lift)
 }
 
-/// The Hensel-lifted modular factorization of a monic square-free `f`: the
-/// prime `p` and the monic irreducible factors of `f mod p` lifted modulo
-/// `m = p^exp` (with `m` exceeding twice the Mignotte bound, so a true factor is
-/// the symmetric residue of the product of its modular factors), plus the
-/// lifting tree to raise the precision later.
+/// Hensel leaves modulo m = p^exp in stable tree order. Keep the original
+/// norm even after extracting a factor, since it bounds all divisors of f.
 struct Lift {
-    #[cfg_attr(not(feature = "lattice"), allow(dead_code))]
     p: u64,
-    #[cfg_attr(not(feature = "lattice"), allow(dead_code))]
     exp: u32,
     m: Int,
+    norm1: Int,
     lifted: Vec<Vec<Int>>,
-    #[cfg_attr(not(feature = "lattice"), allow(dead_code))]
     tree: LiftTree,
 }
 
 impl Lift {
-    /// Raises the precision to `p^exp` (no-op if already there).
+    fn new(f: &[Int], p: u64, modfacs: &[Vec<u64>]) -> Self {
+        Self {
+            p,
+            exp: 1,
+            m: Int::from_u64(p),
+            norm1: f.iter().fold(Int::ZERO, |a, c| a.add(&c.abs())),
+            lifted: Vec::with_capacity(modfacs.len()),
+            tree: LiftTree::new(modfacs, p),
+        }
+    }
+
+    fn degree(&self, group: &[usize]) -> usize {
+        group.iter().map(|&i| self.lifted[i].len() - 1).sum()
+    }
+
+    /// Mignotte bounds each coefficient of a monic divisor of degree d by
+    /// 2^d·‖f‖₂ ≤ 2^d·‖f‖₁. Strictly more than twice this bound gives unique
+    /// reconstruction from the symmetric residues.
+    fn covers(&self, degree: usize) -> bool {
+        let bits = u64::from(self.norm1.bit_len()) + degree as u64 + 1;
+        match u64::from(self.m.bit_len()).cmp(&bits) {
+            core::cmp::Ordering::Greater => true,
+            core::cmp::Ordering::Less => false,
+            core::cmp::Ordering::Equal => self.m > self.norm1.mul_2k(degree as u64 + 1),
+        }
+    }
+
+    fn cover(&mut self, f: &[Int], degree: usize) {
+        let bound = self.norm1.mul_2k(degree as u64 + 1);
+        let mut m = self.m.clone();
+        let mut exp = self.exp;
+        // Skip whole blocks only while their product is certainly below
+        // the bound. Finish one digit at a time for the least valid exponent.
+        let width = (i64::MAX as u64).ilog(self.p);
+        let step = self.p.pow(width);
+        while m.bit_len().saturating_add(63) < bound.bit_len() {
+            m.mul_assign_u64(step);
+            exp += width;
+        }
+        while m <= bound {
+            m.mul_assign_u64(self.p);
+            exp += 1;
+        }
+        self.raise_to(f, exp, m);
+    }
+
     #[cfg(feature = "lattice")]
     fn raise(&mut self, f: &[Int], exp: u32) {
-        if exp <= self.exp {
+        self.raise_to(f, exp, Int::from_u64(self.p).pow(u64::from(exp)));
+    }
+
+    fn raise_to(&mut self, f: &[Int], exp: u32, m: Int) {
+        if exp <= self.exp && !self.lifted.is_empty() {
             return;
         }
-        self.m = Int::from_u64(self.p).pow(u64::from(exp));
-        let mut out = Vec::with_capacity(self.lifted.len());
-        self.tree.lift(f, self.p, self.exp, exp, &self.m, &mut out);
-        self.lifted = out;
+        self.m = m;
+        self.lifted.clear();
+        self.tree
+            .lift(f, self.p, self.exp, exp, &self.m, &mut self.lifted);
         self.exp = exp;
     }
 }
@@ -694,34 +767,17 @@ fn lift_for_recombination(f: &[Int]) -> Result<Lift, Vec<Vec<Int>>> {
     if r == 1 {
         return Err(alloc::vec![f.to_vec()]); // irreducible over ℤ
     }
-    // Lift to a modulus exceeding twice the Mignotte bound 2^n·‖f‖₂ ≤ 2^n·‖f‖₁.
-    // van Hoeij lifts further on demand (`Lift::raise`).
-    let norm1 = f.iter().fold(Int::ZERO, |a, c| a.add(&c.abs()));
-    let bound = norm1.mul_2k(n as u64 + 1);
-    let mut m = Int::from_u64(p);
-    let mut exp = 1u32;
-    // Skip whole blocks only while their product is certainly below
-    // the bound. Finish one digit at a time for the least valid exponent.
-    let width = (i64::MAX as u64).ilog(p);
-    let step = p.pow(width);
-    while m.bit_len().saturating_add(63) < bound.bit_len() {
-        m.mul_assign_u64(step);
-        exp += width;
-    }
-    while m <= bound {
-        m.mul_assign_u64(p);
-        exp += 1;
-    }
-    let mut tree = LiftTree::new(&modfacs, p);
-    let mut lifted = Vec::with_capacity(r);
-    tree.lift(f, p, 1, exp, &m, &mut lifted);
-    Ok(Lift {
-        p,
-        exp,
-        m,
-        lifted,
-        tree,
-    })
+    // Start with enough digits for every single modular factor. If one
+    // factor exceeds half the degree, its smaller complement suffices.
+    let initial = modfacs
+        .iter()
+        .map(|g| g.len() - 1)
+        .max()
+        .unwrap()
+        .min(n / 2);
+    let mut lift = Lift::new(f, p, &modfacs);
+    lift.cover(f, initial);
+    Ok(lift)
 }
 
 /// Factors a **primitive square-free** `f ∈ ℤ[x]` (possibly non-monic) into
@@ -1067,6 +1123,11 @@ fn lg_abs_down(a: &Int) -> f64 {
 #[cfg(feature = "lattice")]
 fn log2_root_bound(f: &[Int]) -> f64 {
     let n = f.len() - 1;
+    // Every root of x^n ± 1 has modulus one. Using Fujiwara here would
+    // charge almost one additional bit for each successive power sum.
+    if (f[0] == Int::ONE || f[0] == Int::MINUS_ONE) && f[1..n].iter().all(Int::is_zero) {
+        return 0.0;
+    }
     let mut best = f64::NEG_INFINITY;
     for k in 1..=n {
         let a = &f[n - k];
@@ -1244,8 +1305,10 @@ fn van_hoeij_traced(f: &[Int], lift: &mut Lift) -> (Option<Vec<Vec<Int>>>, VhTra
             row
         })
         .collect();
-    if let Some(fs) = vh_partition(f, &basis, &lift.lifted, &lift.m) {
-        return (Some(fs), stats);
+    let partition = vh_partition(f, &basis, lift);
+    stats.exp = lift.exp;
+    if partition.is_some() {
+        return (partition, stats);
     }
 
     // Each true-factor indicator has at most r ones and per-column entries of
@@ -1297,15 +1360,18 @@ fn van_hoeij_traced(f: &[Int], lift: &mut Lift) -> (Option<Vec<Vec<Int>>>, VhTra
             + dd;
         if need > lift.exp {
             // Lift a little ahead — as far as the next batch of columns would
-            // need, capped at 1.5× — so later rounds rarely relift. Capping
-            // matters: a blind doubling costs far more than the whole lattice
-            // phase once the coefficients (hence `B`) are large.
+            // need, capping speculative work at 1.5× the current precision.
+            // A first large jump from a low degree bound should pay only
+            // for the digits the current batch actually requires.
             let ahead = pool[(cursor + k).min(pool.len())..(cursor + 2 * k).min(pool.len())]
                 .iter()
                 .map(|&(lg, _)| drop_of(lg) + dd)
                 .max()
                 .unwrap_or(need);
-            lift.raise(f, need.max(ahead.min(need + need / 2)));
+            lift.raise(
+                f,
+                need.max(ahead.min(lift.exp.saturating_add(lift.exp / 2))),
+            );
             cache.clear();
             stats.exp = lift.exp;
         }
@@ -1402,8 +1468,14 @@ fn van_hoeij_traced(f: &[Int], lift: &mut Lift) -> (Option<Vec<Vec<Int>>>, VhTra
         if basis.is_empty() {
             return (None, stats);
         }
-        if let Some(fs) = vh_partition(f, &basis, &lift.lifted, &lift.m) {
-            return (Some(fs), stats);
+        let partition = vh_partition(f, &basis, lift);
+        if lift.exp != stats.exp {
+            // A failed candidate may have forced a precision increase.
+            cache.clear();
+            stats.exp = lift.exp;
+        }
+        if partition.is_some() {
+            return (partition, stats);
         }
     }
 }
@@ -1414,77 +1486,63 @@ fn van_hoeij_traced(f: &[Int], lift: &mut Lift) -> (Option<Vec<Vec<Int>>>, VhTra
 /// indicators, so each true factor is a union of groups, and if every group's
 /// product divides `f` the groups are exactly the true factors.
 #[cfg(feature = "lattice")]
-fn vh_partition(
-    f: &[Int],
-    basis: &[Vec<Int>],
-    lifted: &[Vec<Int>],
-    m: &Int,
-) -> Option<Vec<Vec<Int>>> {
-    let r = lifted.len();
-    let mut labels = alloc::vec![0usize; r];
-    let mut sigs: Vec<Vec<&Int>> = Vec::new();
-    for (i, label) in labels.iter_mut().enumerate() {
-        let sig: Vec<&Int> = basis.iter().map(|v| &v[i]).collect();
-        *label = match sigs.iter().position(|s| *s == sig) {
-            Some(idx) => idx,
-            None => {
-                if sigs.len() >= basis.len() {
-                    return None; // more groups than dim L
-                }
-                sigs.push(sig);
-                sigs.len() - 1
+fn vh_partition(f: &[Int], basis: &[Vec<Int>], lift: &mut Lift) -> Option<Vec<Vec<Int>>> {
+    let mut groups: Vec<Vec<usize>> = Vec::new();
+    for i in 0..lift.lifted.len() {
+        if let Some(group) = groups
+            .iter_mut()
+            .find(|g| basis.iter().all(|row| row[g[0]] == row[i]))
+        {
+            group.push(i);
+        } else {
+            if groups.len() >= basis.len() {
+                return None;
             }
-        };
+            groups.push(vec![i]);
+        }
     }
-    if sigs.len() != basis.len() {
+    if groups.len() != basis.len() {
         return None;
     }
-    let mut factors = Vec::with_capacity(sigs.len());
-    for g in 0..sigs.len() {
-        let mut cand = alloc::vec![Int::ONE];
-        for (i, &lab) in labels.iter().enumerate() {
-            if lab == g {
-                cand = ip_sym_mod(&ip_mul(&cand, &lifted[i]), m);
+    // Smaller groups cost fewer digits. The last (largest) group is the
+    // exact quotient, so it never requires a reconstruction bound of its own.
+    // Sort indices so the result retains the modular factors' original order.
+    let mut order: Vec<_> = (0..groups.len()).collect();
+    order.sort_by_key(|&i| lift.degree(&groups[i]));
+    let largest = order.pop()?;
+    let mut factors = vec![Vec::new(); groups.len()];
+    let mut remaining = f.to_vec();
+    for i in order {
+        let group = &groups[i];
+        let mut split = split_group(&remaining, lift, group);
+        if split.is_none() {
+            let degree = lift.degree(group);
+            if !lift.covers(degree) {
+                lift.cover(f, degree);
+                split = split_group(&remaining, lift, group);
             }
         }
-        // Cheap necessary condition before the division: the constant term
-        // divides f's (when that is nonzero).
-        if !f[0].is_zero() && (cand[0].is_zero() || !f[0].rem_euclid(&cand[0].abs()).is_zero()) {
-            return None;
-        }
-        if (f.len() as isize) < (cand.len() as isize) || !ip_divmod_monic(f, &cand).1.is_empty() {
-            return None;
-        }
-        factors.push(ip_primitive(&cand));
+        let (factor, quotient) = split?;
+        factors[i] = factor;
+        remaining = quotient;
     }
+    factors[largest] = remaining;
     Some(factors)
 }
 
-/// All size-`k` subsets of `0..n` (indices), as index vectors.
-fn subsets(n: usize, k: usize) -> Vec<Vec<usize>> {
-    let mut out = Vec::new();
-    let mut combo: Vec<usize> = (0..k).collect();
-    if k == 0 || k > n {
-        return out;
-    }
-    loop {
-        out.push(combo.clone());
-        // Advance to the next combination in lexicographic order.
-        let mut i = k;
-        while i > 0 {
-            i -= 1;
-            if combo[i] != i + n - k {
-                combo[i] += 1;
-                for j in i + 1..k {
-                    combo[j] = combo[j - 1] + 1;
-                }
-                break;
-            }
-            if i == 0 {
-                return out;
-            }
+/// Stream combinations in lexicographic order. Trial recombination can stop
+/// after the first success without materializing every subset.
+fn subsets(n: usize, k: usize) -> impl Iterator<Item = Vec<usize>> {
+    let first = (k > 0 && k <= n).then(|| (0..k).collect::<Vec<_>>());
+    core::iter::successors(first, move |current| {
+        let i = (0..k).rev().find(|&i| current[i] != i + n - k)?;
+        let mut next = current.clone();
+        next[i] += 1;
+        for j in i + 1..k {
+            next[j] = next[j - 1] + 1;
         }
-    }
+        Some(next)
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -1567,6 +1625,39 @@ mod tests {
 
     fn prod(fs: &[Vec<u64>], p: u64) -> Vec<u64> {
         fs.iter().fold(vec![1u64], |acc, g| fp_mul(&acc, g, p))
+    }
+
+    #[test]
+    fn trial_recombination_reaches_full_bound_when_needed() {
+        // x^4 − 26 is Eisenstein at 2 and splits into four linear factors
+        // modulo 5. The initial modulus 125 rules out linear factors but
+        // cannot rule out quadratics just by their symmetric residues.
+        let f = vec![Int::from(-26), Int::ZERO, Int::ZERO, Int::ZERO, Int::ONE];
+        let modular = factor_mod_p(&reduce_mod_p(&f, 5), 5);
+        assert_eq!(modular.len(), 4);
+        let mut lift = Lift::new(&f, 5, &modular);
+        lift.cover(&f, 1);
+        assert!(lift.covers(1) && !lift.covers(2));
+        assert_eq!(recombine(&f, &mut lift), vec![f.clone()]);
+        assert!(lift.covers(4));
+    }
+
+    #[test]
+    fn trial_recovers_the_larger_side_by_exact_division() {
+        // The modular singleton of degree three has the smaller cardinality
+        // but higher degree. Its complement splits into two linear factors.
+        let a = vec![Int::from(1), Int::from(2), Int::ZERO, Int::ONE];
+        let b = vec![Int::from(-6), Int::ZERO, Int::ONE];
+        let f = ip_mul(&a, &b);
+        let modular = factor_mod_p(&reduce_mod_p(&f, 5), 5);
+        assert_eq!(modular.len(), 3);
+        let mut lift = Lift::new(&f, 5, &modular);
+        lift.cover(&f, 2);
+        let exp = lift.exp;
+        let mut factors = recombine(&f, &mut lift);
+        factors.sort_by_key(Vec::len);
+        assert_eq!(factors, vec![b, a]);
+        assert_eq!(lift.exp, exp);
     }
 
     #[test]
@@ -1700,6 +1791,23 @@ mod vh_tests {
     }
 
     #[test]
+    fn partition_retries_at_group_degree() {
+        let a = ints(&[-8, 0, 1]);
+        let b = ints(&[-11, 0, 1]);
+        let f = ip_mul(&a, &b);
+        // Both true quadratics split modulo seven but neither reconstructs
+        // at one digit. Force the retry independently of lattice selection.
+        let modular = [vec![1, 1], vec![6, 1], vec![2, 1], vec![5, 1]];
+        let mut lift = Lift::new(&f, 7, &modular);
+        lift.raise_to(&f, 1, Int::from(7));
+        let basis = vec![ints(&[1, 1, 0, 0]), ints(&[0, 0, 1, 1])];
+        assert!(split_group(&f, &lift, &[0, 1]).is_none());
+        let factors = vh_partition(&f, &basis, &mut lift).unwrap();
+        assert_eq!(factors, vec![a, b]);
+        assert!(lift.covers(2) && !lift.covers(4));
+    }
+
+    #[test]
     fn van_hoeij_multiple_split_factors() {
         // (x²+1)(x²−2)(x²−3): three irreducible quadratics, each splitting mod many
         // primes — van Hoeij must group the modular factors into the three.
@@ -1763,8 +1871,8 @@ mod vh_tests {
             (log2_f64(12.0)..log2_f64(12.0) + 1e-6).contains(&lb),
             "{lb}"
         );
-        // x¹²⁰ − 1: 2·(1/2)^{1/120} < 2.
-        assert!(log2_root_bound(&x_n_minus_1(120)) <= 1.0 + 1e-6);
+        assert_eq!(log2_root_bound(&x_n_minus_1(120)), 0.0);
+        assert_eq!(log2_root_bound(&ints(&[1, 0, 0, 1])), 0.0);
     }
 
     #[test]
@@ -1872,6 +1980,7 @@ mod vh_tests {
         let (res, stats) = van_hoeij_traced(&f, &mut lift);
         let mut res = res.expect("van Hoeij must resolve x^120 - 1");
         assert_eq!(res.len(), 16);
+        assert!(lift.m.bit_len() < 80, "unnecessary global lift: {stats:?}");
         assert!(stats.max_trace >= 40, "{stats:?}");
         res.sort();
         assert_eq!(prod(&res), f);
@@ -1945,7 +2054,11 @@ mod vh_tests {
             }
             let _ = stats;
             if lift.lifted.len() <= 12 {
-                let trial = recombine(f, &lift.lifted, &lift.m);
+                let mut early = lift_for_recombination(f).expect("reducible mod p");
+                let trial = recombine(f, &mut early);
+                lift.cover(f, f.len() - 1);
+                let full = recombine(f, &mut lift);
+                assert_eq!(sorted(trial.clone()), sorted(full), "early trial differs");
                 assert_eq!(
                     sorted(trial),
                     sorted(vh.clone()),
@@ -1997,7 +2110,7 @@ mod vh_tests {
             assert_eq!(prod(&sorted(vh.clone())), *f);
             assert!(r <= 14, "the trial reference would be too slow: r = {r}");
             assert_eq!(
-                sorted(recombine(f, &lift.lifted, &lift.m)),
+                sorted(recombine(f, &mut lift)),
                 sorted(vh),
                 "van Hoeij and trial recombination differ, {stats:?}"
             );

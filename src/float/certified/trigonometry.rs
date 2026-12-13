@@ -59,7 +59,7 @@ impl Float {
                 self.checked_cos_with_limit(p, mode, limit)?,
             ));
         }
-        radians(self, p, limit, true, |q, r, error, w, j| {
+        radians(self, p, limit, |q, r, error, w, j| {
             let (s, c, radius) = pair(q, r, error, w, j);
             let scale = -i128::from(w);
             let Some(s) = agree(s, radius.clone(), scale, p, mode)? else {
@@ -139,7 +139,7 @@ pub(super) fn circular(
     mode: RoundingMode,
     limit: u64,
 ) -> Result<Float> {
-    radians(x, p, limit, op == Function::Tan, |q, r, error, w, j| {
+    radians(x, p, limit, |q, r, error, w, j| {
         if op == Function::Tan {
             let (s, c, radius) = pair(q, r, error, w, j);
             return tangent(s, c, radius, p, mode);
@@ -149,7 +149,7 @@ pub(super) fn circular(
         let negate = if sin { q >= 2 } else { q == 1 || q == 2 };
         let (value, radius) = component(r, error, w, j, odd);
         agree(
-            if negate { value.neg() } else { value },
+            if negate { -value } else { value },
             radius,
             -i128::from(w),
             p,
@@ -158,27 +158,27 @@ pub(super) fn circular(
     })
 }
 
-// Single-output evaluation uses half as many Taylor terms and needs
-// fewer reconstruction steps. Each step still costs two guard bits.
-fn steps(p: u64, extra: u64, limit: u64, both: bool) -> u64 {
-    let j = halvings(p, extra, limit, false);
-    if !both && p < 1152 {
-        j.min(p.isqrt() / 3)
+// A single series needs fewer reconstruction steps. Reduce by about
+// √p/3 powers for the simple recurrence and half the cube-root split
+// for the rectangular series. Each step still costs two guard bits.
+fn steps(p: u64, extra: u64, limit: u64) -> u64 {
+    let split = if p < 1152 {
+        p.isqrt() / 3
     } else {
-        j
-    }
+        1 << ((p.ilog2() + 1) / 3 - 1)
+    };
+    halvings(p, extra, limit, false).min(split)
 }
 
 fn radians<T>(
     x: &Float,
     p: u64,
     limit: u64,
-    both: bool,
     mut project: impl FnMut(u64, Int, Int, u64, u64) -> Result<Option<T>>,
 ) -> Result<T> {
     let e = top(x);
     let extra = reduction_bits(e, limit)?;
-    let j = steps(p, extra, limit, both);
+    let j = steps(p, extra, limit);
     refine(p + extra + 2 * j, limit, |w| {
         let local = w - extra;
         let (q, r, error) = if e <= 0 {
@@ -223,26 +223,47 @@ fn radians<T>(
 }
 
 fn pair(q: u64, r: Int, error: Int, w: u64, j: u64) -> (Int, Int, Int) {
-    let (s, c, radius) = reconstruct(r, error, w, j);
+    let (s, c, radius) = if use_component(w, j) {
+        // The true residual has |x| ≤ 1, so cos(x) ≥ 1/2 and
+        // |sin(x)| ≤ sin(1) ≤ 1−1/6+1/120 < 7/8. Clamping cannot
+        // increase the sine error. On [0,7/8], |d√(1−t²)/dt| < 2.
+        // Form S²−s² exactly before taking the integer square root,
+        // which loses less than one more unit.
+        let (s, radius) = component(r, error, w, j, true);
+        let sign = sign_of(s.is_negative());
+        let s = s.into_magnitude().min(Nat::from_u64(7).shl(w - 3));
+        let mut square = Nat::one().shl(2 * w);
+        square.sub_assign_limbs(s.square().as_limbs());
+        (
+            Int::from_sign_magnitude(sign, s),
+            Int::from(square.isqrt()),
+            radius.mul_2k(1).add_u64(1),
+        )
+    } else {
+        reconstruct(r, error, w, j)
+    };
     let (s, c) = match q {
         0 => (s, c),
-        1 => (c, s.neg()),
-        2 => (s.neg(), c.neg()),
-        _ => (c.neg(), s),
+        1 => (c, -s),
+        2 => (-s, -c),
+        _ => (-c, s),
     };
     (s, c, radius)
 }
 
-// The parity of the quadrant selects which series we need. At moderate
-// precisions it pays to compute just that series, including reconstruction.
-// Keep the register-only and rectangular series for the other sizes.
+// Keep the register-only series for short inputs and paired doubling
+// when the triple-angle divisor 3^j would exceed one word.
+fn use_component(w: u64, j: u64) -> bool {
+    w > 126 && j <= 40
+}
+
 fn component(r: Int, error: Int, w: u64, j: u64, sine: bool) -> (Int, Int) {
-    if !(127..1152).contains(&w) {
+    if !use_component(w, j) {
         let (s, c, radius) = reconstruct(r, error, w, j);
         return (if sine { s } else { c }, radius);
     }
     // Divide by 3^j for the triple-angle sine, 2^j for double-angle
-    // cosine. Since j ≤ ⌊√w/2⌋ ≤ 16, both divisors fit in a word.
+    // cosine. Both divisors fit in a word.
     let sign = sign_of(sine && r.is_negative());
     let mut term = r.into_magnitude();
     if j != 0 {
@@ -252,35 +273,64 @@ fn component(r: Int, error: Int, w: u64, j: u64, sine: bool) -> (Int, Int) {
             term.shr_assign_bits(j);
         }
     }
-    // Let S=2^w, u=term/S and z=floor(S·u²). For either parity the
-    // initial term is exact. The recurrence for S·u^k/k! loses <1
-    // unit to truncation (the two floors compose), and at most
-    // (previous error + 1)/(k(k−1)) from the term and z together.
-    // Thus the error stays <2, including k=2 where the prior error
-    // is zero. At the first zero, the alternating tail is bounded by
-    // that first omitted term. The total error is at most k units.
-    let z = term.square().shr(w);
-    let unit = Nat::one().shl(w);
-    let mut k = u64::from(sine);
-    if !sine {
-        term = unit.clone();
-    }
-    let mut sum = term.clone();
+    let mut z = term.square();
+    z.shr_assign_bits(w);
+    let unit = if sine { Nat::zero() } else { Nat::one().shl(w) };
     let mut scratch = crate::ArithmeticScratch::new();
     let mut product = Nat::zero();
-    loop {
-        scratch.mul_shr_into(&mut product, &term, &z, w);
-        k += 2;
-        term.assign_div_word(&product, k * (k - 1));
-        if term.is_zero() {
-            break;
-        }
-        if k & 2 == 0 {
-            sum.add_assign_limbs(term.as_limbs());
+    let (mut sum, tail) = if w >= 1152 && z.bit_len() < w {
+        // z ≤ 1/2. Rounding the squared argument down costs ≤ 4
+        // units because Σ k·z^(k−1) ≤ 4. The final multiplication
+        // by the argument for sine costs one more unit.
+        let (powers, error) = block_powers(z, w);
+        if sine {
+            let sinc = factorial_blocks(&powers, w, true, |k| (2 * k) * (2 * k + 1));
+            scratch.mul_shr_into(&mut product, &sinc, &term, w);
+            (core::mem::take(&mut product), error + 5)
         } else {
-            sum.sub_assign_limbs(term.as_limbs());
+            (
+                factorial_blocks(&powers, w, true, |k| (2 * k - 1) * (2 * k)),
+                error + 4,
+            )
         }
-    }
+    } else {
+        // Let S=2^w, u=term/S and z=floor(S·u²). For either parity the
+        // initial term is exact. The recurrence for S·u^k/k! loses <1
+        // unit to truncation (the two floors compose). Error in the
+        // previous term, flooring z and shortening z all get divided by
+        // k(k−1). Thus at k=2 the error is <1+1/2 and subsequently
+        // <1+(2+1+1)/6. At the first zero, the alternating tail is bounded by
+        // that first omitted term. The total error is at most k units.
+        let mut k = u64::from(sine);
+        if !sine {
+            term = unit.clone();
+        }
+        let mut sum = term.clone();
+        let mut shift = w;
+        loop {
+            // Drop whole limbs of z as terms shrink (none for k=2).
+            // All dropped bits together cost <1 unit before division,
+            // since term < 2^shift once we start shortening z.
+            let drop = shift.saturating_sub(term.bit_len()) & !63;
+            if drop != 0 {
+                z.shr_assign_bits(drop);
+                shift -= drop;
+            }
+            scratch.mul_shr_into(&mut product, &term, &z, shift);
+            k += 2;
+            term.assign_div_word(&product, k * (k - 1));
+            if term.is_zero() {
+                break;
+            }
+            if k & 2 == 0 {
+                sum.add_assign_limbs(term.as_limbs());
+            } else {
+                sum.sub_assign_limbs(term.as_limbs());
+            }
+        }
+
+        (sum, k)
+    };
 
     // The reduced angle has magnitude ≤1. Before each reconstruction,
     // |sin| ≤ 1/3 or cos ≥ 1−(1/2)²/2. Clamp to [0,1/2] or [3/4,1]
@@ -288,12 +338,11 @@ fn component(r: Int, error: Int, w: u64, j: u64, sine: bool) -> (Int, Int) {
     // 2c²−1 are 4-Lipschitz and each step truncates by <2 units.
     // One extra initial unit covers all such truncations geometrically.
     // Two cover rounding of the scaled input and its error bound.
-    let radius = error.div_2k_trunc(j).add_u64(k + 3).mul_2k(2 * j);
+    let radius = error.div_2k_trunc(j).add_u64(tail + 3).mul_2k(2 * j);
     if j != 0 && sine {
-        let half = unit.shr(1);
         for _ in 0..j {
-            if sum > half {
-                sum = half.clone();
+            if sum.bit_len() >= w {
+                sum = Nat::one().shl(w - 1);
             }
             scratch.mul_shr_into(&mut product, &sum, &sum, w - 2);
             scratch.mul_shr_into(&mut term, &sum, &product, w);
@@ -401,7 +450,7 @@ pub(super) fn pi_scaled(
     if !odd && 2 * (e + 2) < -i128::from(p) {
         return perturb(&unit(), false, p, mode);
     }
-    let j = steps(p, 0, limit, false);
+    let j = steps(p, 0, limit);
     refine(p + 2 * j, limit, |w| {
         let c = constant(true, w);
         let err = constant_error(true, w);
@@ -416,7 +465,7 @@ pub(super) fn pi_scaled(
             .div_2k_trunc(w);
         let (value, radius) = component(r, Int::from_u64(3 + err / 2), w, j, odd);
         agree(
-            if negate { value.neg() } else { value },
+            if negate { -value } else { value },
             radius,
             -i128::from(w),
             p,
@@ -478,10 +527,13 @@ fn single_and_joint_agree_across_series_boundaries() {
     use RoundingMode::*;
     // At p=103 a 24-bit guard first needs a multi-limb series. Steps
     // begin at 192, then the working precision reaches 1152 at p=1106.
-    for p in [102, 103, 191, 192, 256, 512, 1024, 1105, 1106, 1152] {
+    for p in [
+        102, 103, 191, 192, 256, 512, 1024, 1105, 1106, 1152, 2048, 4096,
+    ] {
         let near_axis = Float::pi(p + 8, Nearest).scale_pow2(-1);
         for x in [
             Float::from_f64(0.75, p, Nearest),
+            Float::from_f64(-1.0, p, Nearest).next_up(),
             Float::from_f64(-1.125, p, Nearest),
             Float::from_f64(3.25, p, Nearest),
             Float::from_f64(-2.125, p, Nearest).scale_pow2(513),
@@ -585,7 +637,7 @@ impl Float {
         if f.is_zero() || e < -32 {
             return Ok((self.checked_sinpi(p, m)?, self.checked_cospi(p, m)?));
         }
-        let j = halvings(p, 0, limit, false);
+        let j = steps(p, 0, limit);
         refine(p + 2 * j, limit, |w| {
             let r = shifted_magnitude(&f, i128::from(w) - i128::from(d))?;
             let r = Int::from_sign_magnitude(sign_of(negative), r)

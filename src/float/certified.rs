@@ -607,13 +607,8 @@ fn word_weighted_blocks_match_full_denominators() {
 //
 // The first block starting beyond w / gap must be zero, since the
 // computed leaders are lower bounds and z ≤ 2^-gap.
-fn rectangular(r: &Int, mag: &Nat, w: u64, exponential: bool) -> (Int, Int, u64) {
+fn block_powers(z: Nat, w: u64) -> (alloc::vec::Vec<Nat>, u64) {
     use super::rect_block_width;
-    let z = if exponential {
-        mag.clone()
-    } else {
-        mag.square().shr(w)
-    };
     let gap = w - z.bit_len();
     let terms = w / gap + 1;
     let c = rect_block_width(terms);
@@ -632,6 +627,16 @@ fn rectangular(r: &Int, mag: &Nat, w: u64, exponential: bool) -> (Int, Int, u64)
     drop(scratch);
     let blocks = terms.div_ceil(c as u64);
     let error = blocks * (2 * c as u64 + 9) + 8;
+    (powers, error)
+}
+
+fn rectangular(r: &Int, mag: &Nat, w: u64, exponential: bool) -> (Int, Int, u64) {
+    let z = if exponential {
+        mag.clone()
+    } else {
+        mag.square().shr(w)
+    };
+    let (powers, error) = block_powers(z, w);
     let sum = |alternating, q: fn(u64) -> u64| factorial_blocks(&powers, w, alternating, q);
     if exponential {
         return (Int::from(sum(r.is_negative(), |k| k)), Int::ZERO, error);

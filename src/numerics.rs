@@ -5,7 +5,8 @@
 //! With `linalg`, `solve_nonlinear` applies damped Newton iteration and
 //! `levenberg_marquardt` fits nonlinear least squares. All check the rounded result.
 //!
-//! The integration and ODE algorithms refine a grid and extrapolate in the squared mesh size.
+//! [`integrate`] and [`solve_ivp`] extrapolate in the squared mesh size.
+//! [`ode_dopri5`] and [`ode_dopri5_system`] adapt the step size locally.
 //! The requested precision is the **output** precision in bits. The callback
 //! receives [`Float`] arguments at a higher working precision, so use
 //! `x.precision()` when computing its result. Error estimates are heuristic.
@@ -406,6 +407,9 @@ pub fn solve_ivp(
         panels = if panels == 2 { 4 } else { next_grid(panels)? };
     }
 }
+
+mod dopri;
+pub use dopri::{ode_dopri5, ode_dopri5_system};
 
 mod optimize;
 pub use optimize::{

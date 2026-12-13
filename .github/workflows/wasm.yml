@@ -1,0 +1,52 @@
+name: WebAssembly
+
+on:
+  push:
+    branches: [master]
+    paths: ['wasm/**', 'src/**', 'Cargo.toml', '.github/workflows/wasm.yml']
+  pull_request:
+    paths: ['wasm/**', 'src/**', 'Cargo.toml', '.github/workflows/wasm.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wasm-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  bindings:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: wasm
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+          components: rustfmt, clippy
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: wasm
+      - name: Check formatting and lint the bindings
+        run: |
+          cargo update -p puremp
+          cargo fmt --check
+          cargo clippy --locked --target wasm32-unknown-unknown -- -D warnings
+      - name: Install matching wasm-bindgen CLI
+        run: cargo install wasm-bindgen-cli --version '=0.2.121' --locked --bin wasm-bindgen
+      - name: Build and test Node bindings
+        run: |
+          npm run build
+          npm test
+      - name: Build and test browser ES module
+        run: |
+          npm run build:web
+          npm run test:web

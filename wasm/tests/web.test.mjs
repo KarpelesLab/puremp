@@ -1,0 +1,19 @@
+// Exercise wasm-bindgen's browser ES module under Node. Pass the same
+// application/wasm response that the browser fetch would normally supply.
+import { readFile } from 'node:fs/promises';
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+test('web module initializes from a Wasm response and evaluates expressions', async () => {
+    const module = await readFile(new URL('../pkg/web/puremp.js', import.meta.url));
+    const bytes = await readFile(new URL('../pkg/web/puremp_bg.wasm', import.meta.url));
+    const { default: init, Float, Int, Rational } =
+        await import('data:text/javascript;base64,' + module.toString('base64'));
+    await init({
+        module_or_path: new Response(bytes, { headers: { 'Content-Type': 'application/wasm' } })
+    });
+    assert.equal(new Int('10').pow(60).toString(), '1' + '0'.repeat(60));
+    assert.equal(new Rational('1.5').toString(), '3/2');
+    assert.equal(Float.pi(128).toFixed(16), '3.1415926535897932');
+    assert.throws(() => new Float('-1', 64).sqrt(), /domain/);
+});

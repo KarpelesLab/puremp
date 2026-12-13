@@ -1,0 +1,22 @@
+[workspace]
+
+[package]
+name = "puremp-wasm"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+publish = false
+license = "MIT"
+description = "WebAssembly bindings to puremp for JavaScript"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+puremp = { path = "..", default-features = false, features = ["float"] }
+wasm-bindgen = "=0.2.121"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1

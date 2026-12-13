@@ -1,0 +1,14 @@
+{
+  "name": "puremp-wasm",
+  "private": true,
+  "version": "0.1.0",
+  "main": "pkg/puremp.js",
+  "types": "pkg/puremp.d.ts",
+  "scripts": {
+    "build:rust": "cargo build --release --locked --target wasm32-unknown-unknown --target-dir target",
+    "build": "npm run build:rust && wasm-bindgen --target nodejs --out-dir pkg --out-name puremp target/wasm32-unknown-unknown/release/puremp_wasm.wasm",
+    "build:web": "npm run build:rust && wasm-bindgen --target web --out-dir pkg/web --out-name puremp target/wasm32-unknown-unknown/release/puremp_wasm.wasm",
+    "test": "node tests/api.test.cjs",
+    "test:web": "node tests/web.test.mjs"
+  }
+}

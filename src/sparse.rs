@@ -216,17 +216,83 @@ impl<T: Ring> SparseMatrix<T> {
     /// Sparse product. For each nonzero `a[i,k]`, visits only the nonzero
     /// entries of row `k` in `rhs`. Panics if the inner dimensions differ.
     pub fn mul(&self, rhs: &Self) -> Self {
-        assert_eq!(
-            self.cols, rhs.rows,
-            "SparseMatrix: inner dimension mismatch"
-        );
+        self.try_mul(rhs)
+            .expect("SparseMatrix: inner dimension mismatch")
+    }
+
+    /// Sparse product, returning `None` for incompatible dimensions.
+    ///
+    /// Each active output row accumulates contributions in column slots,
+    /// visiting only active columns when emitting that row. For very wide
+    /// inputs a tree keeps storage independent of the declared dimensions.
+    pub fn try_mul(&self, rhs: &Self) -> Option<Self> {
+        if self.cols != rhs.rows {
+            return None;
+        }
         let mut out = Self::zeros(self.rows, rhs.cols);
-        for (i, k, a) in self.entries() {
-            for (j, b) in rhs.row(k) {
-                accumulate(&mut out.entries, (i, j), a.clone() * b.clone());
+        if self.nnz() == 0 || rhs.nnz() == 0 {
+            return Some(out);
+        }
+        if rhs.cols > rhs.nnz().saturating_mul(2) || self.nnz() < 16 {
+            for (i, k, a) in self.entries() {
+                for (j, b) in rhs.row(k) {
+                    accumulate(&mut out.entries, (i, j), a.clone() * b.clone());
+                }
+            }
+            return Some(out);
+        }
+        let mut row: Vec<Option<T>> = alloc::vec![None;rhs.cols];
+        let mut touched = Vec::new();
+        let mut left = self.entries().peekable();
+        while let Some(&(i, _, _)) = left.peek() {
+            while let Some((_, k, a)) = left.next_if(|&(index, _, _)| index == i) {
+                for (j, b) in rhs.row(k) {
+                    let term = a.clone() * b.clone();
+                    row[j] = Some(match row[j].take() {
+                        Some(old) => old + term,
+                        None => {
+                            touched.push(j);
+                            term
+                        }
+                    });
+                }
+            }
+            for j in touched.drain(..) {
+                let entry = row[j].take().unwrap();
+                if !entry.is_zero() {
+                    out.entries.insert((i, j), entry);
+                }
             }
         }
-        out
+        Some(out)
+    }
+
+    /// Computes a dense product with a dense right operand in
+    /// `O(nnz * rhs.cols())` ring operations. Returns `None` on shape mismatch
+    /// or if the result storage cannot be reserved.
+    pub fn mul_dense(&self, rhs: &Matrix<T>) -> Option<Matrix<T>>
+    where
+        T: Default,
+    {
+        self.mul_dense_like(rhs, &T::default())
+    }
+
+    /// As [`Self::mul_dense`], using `sample` for the additive identity.
+    pub fn mul_dense_like(&self, rhs: &Matrix<T>, sample: &T) -> Option<Matrix<T>> {
+        if self.cols != rhs.rows() {
+            return None;
+        }
+        let mut out = dense_zeros(self.rows, rhs.cols(), sample)?;
+        for (i, k, a) in self.entries() {
+            for j in 0..rhs.cols() {
+                out.set(
+                    i,
+                    j,
+                    out.get(i, j).clone() + a.clone() * rhs.get(k, j).clone(),
+                );
+            }
+        }
+        Some(out)
     }
 
     /// Multiplies by a dense column vector in `O(rows + nnz)` ring operations.
@@ -449,3 +515,46 @@ impl<T: Field> SparsePoly<T> {
         (quotient, rem)
     }
 }
+
+fn dense_zeros<T: Ring>(m: usize, n: usize, sample: &T) -> Option<Matrix<T>> {
+    let count = m.checked_mul(n)?;
+    let mut data = Vec::new();
+    data.try_reserve_exact(count).ok()?;
+    data.resize(count, sample.zero());
+    Some(Matrix::new(m, n, data))
+}
+
+impl<T: Ring> Matrix<T> {
+    /// Computes a dense product with a sparse right operand in
+    /// `O(self.rows() * rhs.nnz())` ring operations. Returns `None` on shape
+    /// mismatch or if the result storage cannot be reserved.
+    pub fn mul_sparse(&self, rhs: &SparseMatrix<T>) -> Option<Matrix<T>>
+    where
+        T: Default,
+    {
+        self.mul_sparse_like(rhs, &T::default())
+    }
+
+    /// As [`Self::mul_sparse`], taking the additive identity from `sample`.
+    pub fn mul_sparse_like(&self, rhs: &SparseMatrix<T>, sample: &T) -> Option<Matrix<T>> {
+        if self.cols() != rhs.rows {
+            return None;
+        }
+        let mut out = dense_zeros(self.rows(), rhs.cols, sample)?;
+        for (k, j, b) in rhs.entries() {
+            for i in 0..self.rows() {
+                out.set(
+                    i,
+                    j,
+                    out.get(i, j).clone() + self.get(i, k).clone() * b.clone(),
+                );
+            }
+        }
+        Some(out)
+    }
+}
+
+#[cfg(feature = "float")]
+mod iterative;
+#[cfg(feature = "float")]
+pub use iterative::{IterativeSolution, bicgstab, conjugate_gradient};

@@ -171,6 +171,8 @@ pub mod performance;
 pub use performance::{ArithmeticScratch, ModContext, Thresholds};
 #[cfg(feature = "sparse")]
 pub mod sparse;
+#[cfg(all(feature = "sparse", feature = "float"))]
+pub use sparse::{IterativeSolution, bicgstab, conjugate_gradient};
 #[cfg(feature = "sparse")]
 pub use sparse::{SparseMatrix, SparsePoly};
 #[cfg(feature = "multivariate")]

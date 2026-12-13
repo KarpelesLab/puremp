@@ -40,7 +40,7 @@ impl Accumulator {
         }
     }
 
-    fn finish(mut self, p: u64, mode: RoundingMode) -> Result<(Float, Ordering)> {
+    fn finish(mut self, p: u64, mode: RoundingMode, root: bool) -> Result<(Float, Ordering)> {
         let p = p.max(1);
         let down = mode == RoundingMode::TowardNegative;
         if self.bins.is_empty() {
@@ -83,7 +83,11 @@ impl Accumulator {
         let end = runs.last().unwrap().1;
         // Keep the rounding bit and at least one sticky position even
         // if the leading limb contains only one significant bit.
-        let start = runs[0].0.max(end - i128::from(p.div_ceil(64)) - 2);
+        // Squared midpoints for a p-bit square root have at most
+        // 2p+2 significant bits. Keep twice the width and two spare
+        // limbs so compression cannot move a value across a midpoint.
+        let width = i128::from(p.div_ceil(64)) * if root { 2 } else { 1 };
+        let start = runs[0].0.max(end - width - 2);
         let n = usize::try_from(end - start).map_err(|_| Error::ResourceLimit)?;
         let mut limbs = Vec::new();
         limbs
@@ -97,13 +101,12 @@ impl Accumulator {
             }
         }
         limbs[0] |= u64::from(sticky);
-        Float::round_sig(
-            negative,
-            Cow::Owned(Nat::from_limb_vec(limbs)),
-            start * 64,
-            p,
-            mode,
-        )
+        let sig = Nat::from_limb_vec(limbs);
+        if root {
+            debug_assert!(!negative);
+            return super::arithmetic::sqrt_scaled(&sig, start * 64, p, mode);
+        }
+        Float::round_sig(negative, Cow::Owned(sig), start * 64, p, mode)
     }
 }
 
@@ -147,7 +150,7 @@ impl Float {
         if let Some(neg) = infinity {
             return Ok((Self::inf_signed(neg, p), Ordering::Equal));
         }
-        acc.finish(p, mode)
+        acc.finish(p, mode, false)
     }
 
     /// Sums finite inputs exactly and rounds once. Returns [`Error::Domain`]
@@ -190,6 +193,74 @@ impl Float {
     pub fn dot_ternary(xs: &[Self], ys: &[Self], p: u64, mode: RoundingMode) -> (Self, Ordering) {
         Self::reduce(xs, Some(ys), p, mode, false).unwrap_or_else(|e| Self::reduction_error(e, p))
     }
+    /// Exact weighted sum with one final rounding. The two slices have
+    /// equal length. This is the same operation as [`Self::checked_dot`].
+    pub fn checked_weighted_sum(
+        xs: &[Self],
+        weights: &[Self],
+        p: u64,
+        mode: RoundingMode,
+    ) -> Result<Self> {
+        Self::checked_dot(xs, weights, p, mode)
+    }
+
+    /// Sum of pairwise products. See [`Self::dot`] for special values.
+    pub fn weighted_sum(xs: &[Self], weights: &[Self], p: u64, mode: RoundingMode) -> Self {
+        Self::dot(xs, weights, p, mode)
+    }
+
+    /// Weighted sum and the direction of its final rounding.
+    pub fn weighted_sum_ternary(
+        xs: &[Self],
+        weights: &[Self],
+        p: u64,
+        mode: RoundingMode,
+    ) -> (Self, Ordering) {
+        Self::dot_ternary(xs, weights, p, mode)
+    }
+
+    /// Correctly rounded Euclidean norm of a finite vector. The sum of
+    /// squares is accumulated exactly, even when individual squares would
+    /// overflow. Only the final square root is rounded. Empty vectors give +0.
+    ///
+    /// ```
+    /// use puremp::{Float, RoundingMode::Nearest};
+    /// let v = [3., 4., 12.].map(|x|Float::from_f64(x, 53, Nearest));
+    /// assert_eq!(Float::checked_norm(&v, 53, Nearest)?.to_f64(), 13.);
+    /// # Ok::<(),puremp::Error>(())
+    /// ```
+    pub fn checked_norm(xs: &[Self], p: u64, mode: RoundingMode) -> Result<Self> {
+        Self::finite_norm(xs, p, mode).map(|r| r.0)
+    }
+
+    /// Euclidean norm. An infinity takes precedence over a NaN.
+    pub fn norm(xs: &[Self], p: u64, mode: RoundingMode) -> Self {
+        Self::norm_ternary(xs, p, mode).0
+    }
+
+    /// Euclidean norm and the ordering of the rounded result relative to
+    /// the exact length. A nonfinite result has flag `Ordering::Equal`.
+    pub fn norm_ternary(xs: &[Self], p: u64, mode: RoundingMode) -> (Self, Ordering) {
+        if xs.iter().any(Self::is_infinite) {
+            return (Self::inf_signed(false, p), Ordering::Equal);
+        }
+        Self::finite_norm(xs, p, mode).unwrap_or_else(|e| Self::reduction_error(e, p))
+    }
+
+    fn finite_norm(xs: &[Self], p: u64, mode: RoundingMode) -> Result<(Self, Ordering)> {
+        let mut acc = Accumulator::default();
+        for x in xs {
+            match &x.repr {
+                Repr::Normal { sig, exp, .. } => {
+                    acc.add(false, &sig.square(), 2 * i128::from(*exp))
+                }
+                Repr::Zero(_) => (),
+                _ => return Err(Error::Domain),
+            }
+        }
+        acc.finish(p, mode, true)
+    }
+
     fn reduction_error(error: Error, p: u64) -> (Self, Ordering) {
         if error == Error::Domain {
             (Self::nan(p), Ordering::Equal)

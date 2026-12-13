@@ -138,3 +138,26 @@ test('invalid inputs throw JS errors and the module remains usable', () => {
         assert.equal(x.mul(x).toNumber(), 9);
     }
 });
+
+test('fixed precision expressions and special functions', () => {
+    assert.equal(Float.eval('sqrt(2)^2 + sinpi(0.5)', 160).toFixed(30), f(3).toFixed(30));
+    assert.throws(() => Float.eval('sqrt(-2)', 120));
+    assert.equal(f(-1).riemannZeta().toNumber(), -1/12);
+    assert.equal(f('0.5').polylog(-3).toNumber(), 26);
+    assert.equal(f(0).besselJ(0).toNumber(), 1);
+    assert.throws(() => f(0).besselI(0.5));
+    assert.equal(f(1).regularizedBeta(f(2), f('0.5')).toNumber(), 0.75);
+    assert.equal(f(1).erfcInv().toNumber(), 0);
+    assert.throws(() => f(2).polygamma(-1));
+});
+
+test('distributions evaluate tiny tails without passing through Number', () => {
+    const { Distribution } = require('..');
+    const d = Distribution.chiSquared(f(2));
+    const q = f('1e-400');
+    assert.equal(d.sf(d.isf(q, 160), 100).toFixed(420), q.toFixed(420));
+    assert.equal(Distribution.studentT(f(1)).cdf(f(-1), 90).toNumber(), 0.25);
+    assert.equal(Distribution.fisherF(f(2),f(2)).sf(f(3), 90).toNumber(), 0.25);
+    assert.equal(Distribution.normal(f(0), f(1)).cdf(f(0), 80).toNumber(), 0.5);
+    assert.throws(() => Distribution.normal(f(1), f(0)));
+});

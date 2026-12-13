@@ -1,8 +1,8 @@
 # puremp for JavaScript
 
 This directory builds a local JavaScript package with a WebAssembly module
-and TypeScript declarations. It imports the parent Rust library with just
-the `float` feature and its integer and rational dependencies. The bindings
+and TypeScript declarations. It imports the parent Rust library with the
+`float` and `stats` features and their integer and rational dependencies. The bindings
 use a separate Cargo workspace.
 
 ## Build and test
@@ -112,11 +112,30 @@ zero, positive infinity, negative infinity and away from zero, respectively.
 | Circular functions in radians | `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `y.atan2(x)` |
 | Pi-scaled arguments | `sinpi`, `cospi` |
 | Hyperbolic functions | `sinh`, `cosh`, `tanh`, `asinh`, `acosh`, `atanh` |
-| Special functions | `erf`, `erfc`, `gamma`, `lnGamma`, `zeta` |
+| Special functions | `erf`, `erfc`, `erfInv`, `erfcInv`, `gamma`, `lnGamma`, `digamma`, `polygamma(n)` |
+| Zeta and polylogarithms | `zeta`, `riemannZeta` (including negative inputs), `s.hurwitzZeta(a)`, `x.polylog(n)` |
+| Airy and Bessel | `airyAi`, `airyBi`, `besselJ(n)`, `besselI(n)`, `besselY(n)`, `besselK(n)` |
+| Gamma tails | `a.gammaP(x)`, `a.gammaQ(x)`, `a.lowerIncompleteGamma(x)`, `a.upperIncompleteGamma(x)` |
+| Beta tails | `a.incompleteBeta(b, x)`, `a.regularizedBeta(b, x)`, `a.regularizedBetaComplement(b, x)` |
 
 `toString()` returns decimal text for round trips at the same precision.
 `toFixed(places)` formats as for Rational. `toRational()` returns the exact
 stored dyadic fraction. `toNumber()` can round, underflow or overflow.
+
+## Expressions and probability
+
+`Float.eval(expression, precision)` rounds each literal and operation at
+the given precision. It accepts arithmetic, powers, function calls and
+the constants `pi`, `ln2`, `e`, `euler_gamma` and `catalan`. For example,
+`Float.eval("sqrt(2) * pi", 160)` evaluates at 160 bits.
+
+Use `Distribution.normal(mean, sigma)`, `Distribution.studentT(df)`,
+`Distribution.chiSquared(df)` or `Distribution.fisherF(df1, df2)` with
+Float arguments. The resulting object provides `pdf`, `cdf`, `sf`,
+`quantile` and `isf`. Each takes a Float and a precision in bits and
+returns a numerical approximation. `sf` and `isf` evaluate upper tails
+directly to preserve tiny probabilities. Endpoints that would produce
+infinity throw an error. Free the distribution when finished.
 
 ## Limits
 

@@ -4,6 +4,8 @@
 use puremp::{Float as F, Int as Z, Rational as Q, RoundingMode, RoundingMode::Nearest};
 use wasm_bindgen::prelude::*;
 
+mod special;
+
 type JsResult<T> = Result<T, JsError>;
 
 // Validate signed/fractional JS arguments *before* converting to a WebAssembly

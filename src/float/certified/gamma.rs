@@ -289,7 +289,7 @@ fn positive(x: &Float, w: u64) -> Result<(Int, Int)> {
 // 2k−1. Form the exact integers by differentiating the polynomial
 // recurrence (1+t²)d/dt with t=tan(x). They give
 // |B_{2k}|/(2k(2k−1))=T_k/((2k−1)·4^k·(4^k−1)).
-fn tangent_numbers(n: u64) -> alloc::vec::Vec<Nat> {
+pub(super) fn tangent_numbers(n: u64) -> alloc::vec::Vec<Nat> {
     let mut t = alloc::vec::Vec::with_capacity(n as usize);
     t.push(Nat::one());
     for k in 1..n {

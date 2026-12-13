@@ -1,6 +1,8 @@
 //! Real zeta. Negative arguments use reflection. For positive s, evaluate a Chebyshev approximation to 1/(1+t)
 //! against a positive measure with known moments. Its uniform error
 //! immediately bounds the truncation error of the accelerated eta sum.
+mod hurwitz;
+
 use super::*;
 use crate::float::{CERTIFICATION_GUARD, iflt, is_integral};
 use RoundingMode::Nearest;

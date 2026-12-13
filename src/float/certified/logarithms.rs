@@ -68,21 +68,88 @@ const ANCHORS: [u16; 256] = {
     table
 };
 
+/// For longer inputs choose A = 2^k N/D close to m. The short logarithm
+/// only suggests prime exponents. Reconstruct ln(A) from certified tables
+/// and the atanh argument from the full input, independently of the hint.
+fn prime_reduced(m: &Nat, e: i128, w: u64) -> Option<(Int, Int)> {
+    let lead = m.shr(w - 63).to_u64()?;
+    // Use the smallest fixed-point scale accepted by the reducer.
+    let hint = word(lead, 0, 80).0.mul_2k(384 - 80);
+    let powers = crate::float_mp::exponents(&hint, 384)?;
+    let weight: u64 = powers[1..].iter().map(|v| v.unsigned_abs()).sum();
+    if weight > 512 {
+        return None;
+    }
+    let mut numerator = Nat::one();
+    let mut denominator = Nat::one();
+    let mut mid = Int::ZERO;
+    let shift = PLOG_BITS - w;
+    for ((&power, &prime), sig) in powers[1..].iter().zip(&PRIMES[1..]).zip(SIGS) {
+        if power == 0 {
+            continue;
+        }
+        let factor = if power < 0 {
+            &mut denominator
+        } else {
+            &mut numerator
+        };
+        for _ in 0..power.unsigned_abs() {
+            factor.mul_assign_u64(prime);
+        }
+        let digits = &sig[(shift / 64) as usize..];
+        let mut log = Nat::from_limbs_with_capacity(digits, digits.len() + 1);
+        log.shr_assign_bits(shift % 64);
+        log.mul_assign_u64(power.unsigned_abs());
+        if power < 0 {
+            mid -= Int::from(log);
+        } else {
+            mid += Int::from(log);
+        }
+    }
+    let x = m.mul(&denominator);
+    let a = numerator.shl(w.checked_add_signed(powers[0])?);
+    let (negative, difference) = if x >= a {
+        (false, x.checked_sub(&a)?)
+    } else {
+        (true, a.checked_sub(&x)?)
+    };
+    let d = x.add(&a);
+    // Demand |(m−A)/(m+A)| < 1/4, independently of the search hint.
+    // A failed reduction leaves the simpler anchor table available.
+    if difference.bit_len() + 2 >= d.bit_len() {
+        return None;
+    }
+    let y = difference.shl(w).quotient_large(&d);
+    let (sum, err) = atanh(&y, w);
+    let delta = Int::from(sum.shl(1));
+    mid = if negative {
+        mid.sub(&delta)
+    } else {
+        mid.add(&delta)
+    };
+    let e = Int::from_i128(e + i128::from(powers[0]));
+    if !e.is_zero() {
+        mid.addmul(&e, &constant(false, w));
+    }
+    // The input truncation costs <1 unit and flooring the ratio <3
+    // units after applying 2 atanh. Each prime log costs at most two units.
+    Some((mid, e.abs().mul_u64(2).add_u64(2 * (err + weight) + 4)))
+}
+
 /// Compute ln(m·2^e) with m in [1,2), supplied as floor(m·2^w).
 /// Choose a = j/256 ≤ m. Then ln(m) = ln(a) + 2 atanh((m−a)/(m+a)).
 /// The table is only an accelerator: 1 ≤ a ≤ m guarantees y ≤ 1/3.
 /// The truncated input costs < 1 unit and flooring y costs < 3 units.
 pub(super) fn reduced(m: &Nat, e: i128, w: u64) -> (Int, Int) {
+    if w >= 2048
+        && let Some(value) = prime_reduced(m, e, w)
+    {
+        return value;
+    }
     let index = m.shr(w - 8).to_u64().unwrap() as u8;
     let j = u64::from(ANCHORS[usize::from(index)]);
     let a = Nat::from_u64(j).shl(w - 8);
-    let y = m
-        .checked_sub(&a)
-        .unwrap()
-        .shl(w)
-        .div_rem(&m.add(&a))
-        .unwrap()
-        .0;
+    let y = m.checked_sub(&a).unwrap().shl(w).quotient_large(&m.add(&a));
     let (sum, series_error) = atanh(&y, w);
     let mut mid = Int::from(sum.shl(1));
     let mut error = 2 * series_error + 4;
@@ -179,6 +246,23 @@ mod tests {
                 assert!(deviation <= radius.mul_2k(192 - w), "bin={i}, w={w}");
             }
         }
+    }
+
+    #[test]
+    fn prime_reduction_encloses_agm_at_large_precision() {
+        let mut count = 0;
+        for (i, w) in [2048, 2079, 4096, 4117, 8192].into_iter().enumerate() {
+            for high in [1 << 63, (1 << 63) + 1, 0xc03f_471e_95ba_aaaa, u64::MAX] {
+                let m = Nat::from_u64(high).shl(w - 63).add_u64(19);
+                let e = i as i128 - 2;
+                if let Some((mid, radius)) = prime_reduced(&m, e, w) {
+                    let (exact, error) = super::super::log_agm(m.shl(64), e, w + 64).unwrap();
+                    assert!(exact.sub(&mid.mul_2k(64)).abs().add(&error) <= radius.mul_2k(64));
+                    count += 1;
+                }
+            }
+        }
+        assert!(count >= 10);
     }
 
     #[test]

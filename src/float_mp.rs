@@ -1,4 +1,4 @@
-//! Optional multi-prime argument reduction for the certified exponential.
+//! Optional multi-prime argument reduction for certified exponentials and logarithms.
 //!
 //! The f64 nearest-plane calculation only suggests a vector of integer
 //! exponents. Reconstruct the residual in fixed-point arithmetic with an
@@ -34,9 +34,9 @@ pub(crate) struct Reduction {
     pub power: i64,
 }
 
-/// exp(r) = 2^power · (numerator / denominator) · exp(residual ± error)
-/// with r, residual and error in units of 2^-w.
-pub(crate) fn reduce(r: &Int, ln2: &Int, w: u64) -> Option<Reduction> {
+/// Suggest integer exponents for the prime logs nearest r·2^-w.
+/// Callers independently bound the error of the resulting reduction.
+pub(crate) fn exponents(r: &Int, w: u64) -> Option<[i64; 12]> {
     if !(384..=c::PLOG_BITS).contains(&w) {
         return None;
     }
@@ -50,6 +50,13 @@ pub(crate) fn reduce(r: &Int, ln2: &Int, w: u64) -> Option<Reduction> {
     if e.iter().any(|&v| v.unsigned_abs() > w) {
         return None;
     }
+    Some(e)
+}
+
+/// exp(r) = 2^power · (numerator / denominator) · exp(residual ± error)
+/// with r, residual and error in units of 2^-w.
+pub(crate) fn reduce(r: &Int, ln2: &Int, w: u64) -> Option<Reduction> {
+    let e = exponents(r, w)?;
 
     // A table is within one unit at full precision (certified by test).
     // Truncation to w fractional bits costs at most one additional unit.

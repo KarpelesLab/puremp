@@ -47,6 +47,72 @@ fn ad(u: &[Float], w: u64) -> Result<Float> {
     (total.neg() - &n * &n).checked_div(&n, w, Nearest)
 }
 
+// Null samples are odd multiples of 2^-w with w >= 96. Only the
+// comparison with the observed statistic matters for each simulation.
+// Bound it in fixed point and use the full calculation for close calls.
+fn neg_log_prefix(prefix: u64) -> Option<u64> {
+    let leading = prefix.leading_zeros();
+    if leading >= 32 {
+        return None;
+    }
+    // x = m·2^(-1-leading), 1 <= m < 2. Retaining 32 bits loses
+    // less than 2^-31 in m. Evaluate ln(m) = 2 atanh((m-1)/(m+1))
+    // in units of 2^-32. The ratio is at most 1/3.
+    let m = (prefix << leading) >> 32;
+    let one = 1u64 << 31;
+    let z = ((m - one) << 32) / (m + one);
+    let z2 = (z * z) >> 32;
+    let mut power = z;
+    let mut sum = z;
+    for k in 1..10 {
+        power = (power * z2) >> 32;
+        sum += power / (2 * k + 1);
+    }
+    // The tail is <= 2·(1/3)^21/(21·(1−1/9)) < 2^-32.
+    // Truncation gives < 2 units of error in z² and < 3 in each
+    // power (previous error/9 + 2/3 + 1). Including the initial
+    // ratio, divisions and 32 multiples of floor(ln(2)·2^32),
+    // the total error is < 128 units.
+    Some(u64::from(leading + 1) * 0xb17217f7 - 2 * sum)
+}
+
+fn ad_exceeds(xs: &[Float], threshold: u64) -> Option<bool> {
+    let n = xs.len() as u128;
+    let mut total = 0u128;
+    for (i, x) in xs.iter().enumerate() {
+        let drop = (-x.exponent()? - 64) as u64;
+        let prefix = crate::binary::shifted_word(x.significand()?.as_limbs(), drop);
+        // The odd numerator makes the discarded fraction nonzero,
+        // so the complement prefix is exact too.
+        let weight = 2 * i as u128 + 1;
+        total += weight * u128::from(neg_log_prefix(prefix)?)
+            + (2 * n - weight) * u128::from(neg_log_prefix(!prefix)?);
+    }
+    // Each set of weights sums to n². Compare before subtracting
+    // n² or dividing by n. The extra margin covers the threshold
+    // truncation (< n) and all roundings in ad(): for accepted prefixes
+    // both logs have magnitude <= 32, n <= 2^24 and w >= 96, so each
+    // of the log, pair, product, sum and final operations contributes
+    // less than one scaled unit times n².
+    let target = n * (u128::from(threshold) + (n << 32));
+    (total.abs_diff(target) > 512 * n * n).then_some(total > target)
+}
+
+#[derive(Clone, Copy)]
+enum Statistic {
+    Kolmogorov,
+    Anderson,
+}
+
+impl Statistic {
+    fn evaluate(self, xs: &[Float], w: u64) -> Result<Float> {
+        match self {
+            Self::Kolmogorov => ks(xs, w),
+            Self::Anderson => ad(xs, w),
+        }
+    }
+}
+
 enum Execution {
     Serial,
     #[cfg(feature = "parallel")]
@@ -56,7 +122,8 @@ enum Execution {
 struct Calibration<'a> {
     w: u64,
     observed: &'a Float,
-    statistic: fn(&[Float], u64) -> Result<Float>,
+    statistic: Statistic,
+    threshold: Option<u64>,
 }
 
 impl Calibration<'_> {
@@ -72,7 +139,11 @@ impl Calibration<'_> {
                 *x = sample::open_unit(self.w, rng);
             }
             sample.sort_unstable_by(|a, b| a.partial_cmp(b).unwrap());
-            count += usize::from((self.statistic)(sample, self.w)? >= *self.observed);
+            let exceeds = match self.threshold.and_then(|t| ad_exceeds(sample, t)) {
+                Some(outcome) => outcome,
+                None => self.statistic.evaluate(sample, self.w)? >= *self.observed,
+            };
+            count += usize::from(exceeds);
         }
         Ok(count)
     }
@@ -129,7 +200,7 @@ fn test(
     simulations: usize,
     bits: u64,
     rng: &mut impl RandomSource,
-    statistic: fn(&[Float], u64) -> Result<Float>,
+    statistic: Statistic,
     execution: Execution,
 ) -> Result<GoodnessOfFit> {
     if xs.is_empty() || simulations == 0 {
@@ -148,11 +219,22 @@ fn test(
         }
         probabilities.push(q);
     }
-    let observed = statistic(&probabilities, w)?;
+    let observed = statistic.evaluate(&probabilities, w)?;
+    let threshold = if matches!(statistic, Statistic::Anderson) && xs.len() <= 1 << 24 && w <= 4096
+    {
+        observed
+            .checked_ldexp(32)
+            .ok()
+            .and_then(|v| v.floor())
+            .and_then(|x| x.to_u64())
+    } else {
+        None
+    };
     let calibration = Calibration {
         w,
         observed: &observed,
         statistic,
+        threshold,
     };
     let exceedances = match execution {
         Execution::Serial => calibration.simulate(&mut probabilities, simulations, rng)?,
@@ -188,7 +270,15 @@ pub fn kolmogorov_smirnov_test(
     bits: u64,
     rng: &mut impl RandomSource,
 ) -> Result<GoodnessOfFit> {
-    test(xs, cdf, simulations, bits, rng, ks, Execution::Serial)
+    test(
+        xs,
+        cdf,
+        simulations,
+        bits,
+        rng,
+        Statistic::Kolmogorov,
+        Execution::Serial,
+    )
 }
 
 /// One-sample Anderson–Darling test. Uses the same continuous null model
@@ -203,7 +293,15 @@ pub fn anderson_darling_test(
     bits: u64,
     rng: &mut impl RandomSource,
 ) -> Result<GoodnessOfFit> {
-    test(xs, cdf, simulations, bits, rng, ad, Execution::Serial)
+    test(
+        xs,
+        cdf,
+        simulations,
+        bits,
+        rng,
+        Statistic::Anderson,
+        Execution::Serial,
+    )
 }
 
 /// Parallel calibration for [`kolmogorov_smirnov_test`]. The caller
@@ -220,7 +318,15 @@ pub fn kolmogorov_smirnov_test_parallel(
     bits: u64,
     rng: &mut impl RandomSource,
 ) -> Result<GoodnessOfFit> {
-    test(xs, cdf, simulations, bits, rng, ks, Execution::Parallel)
+    test(
+        xs,
+        cdf,
+        simulations,
+        bits,
+        rng,
+        Statistic::Kolmogorov,
+        Execution::Parallel,
+    )
 }
 
 /// Parallel calibration for [`anderson_darling_test`]. Uses the same
@@ -233,5 +339,39 @@ pub fn anderson_darling_test_parallel(
     bits: u64,
     rng: &mut impl RandomSource,
 ) -> Result<GoodnessOfFit> {
-    test(xs, cdf, simulations, bits, rng, ad, Execution::Parallel)
+    test(
+        xs,
+        cdf,
+        simulations,
+        bits,
+        rng,
+        Statistic::Anderson,
+        Execution::Parallel,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bounds_match_full_ad_statistics_and_defer_ties() {
+        let mut rng = crate::SeedRng::new(381);
+        assert!(neg_log_prefix(0).is_none());
+        for w in [96, 128, 193, 256] {
+            for n in [1, 2, 7, 32, 83] {
+                let mut values: Vec<_> = (0..n).map(|_| sample::open_unit(w, &mut rng)).collect();
+                values.sort_unstable_by(|a, b| a.partial_cmp(b).unwrap());
+                let value = ad(&values, w).unwrap();
+                let t = value.ldexp(32).floor().unwrap().to_u64().unwrap();
+                assert_eq!(ad_exceeds(&values, t), None);
+                for threshold in [0, t / 2, t + 500000, 1 << 34] {
+                    if let Some(decision) = ad_exceeds(&values, threshold) {
+                        let exact = Float::from_int_exp(&Int::from(threshold), -32, w, Nearest);
+                        assert_eq!(decision, value >= exact);
+                    }
+                }
+            }
+        }
+    }
 }

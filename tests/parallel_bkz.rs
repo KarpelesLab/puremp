@@ -57,3 +57,54 @@ fn invalid_delta() {
     let params = BkzParams::new(2).with_delta(Rational::ZERO);
     bkz_reduce_with_parallel(&[], &params);
 }
+
+#[test]
+fn closest_vector_with_a_long_axis_near_a_tie() {
+    use puremp::lattice::{CvpPlan, closest_vector, closest_vector_parallel};
+    // The two long-axis choices are equidistant. A single unit along the
+    // short axis decides the winner, invisible at this scale in f64.
+    let h = Int::ONE.mul_2k(180);
+    let b = [vec![Int::from(3), Int::ZERO], vec![Int::ONE, h.mul_2k(1)]];
+    let targets = [vec![Int::ZERO, h.clone()], vec![Int::ONE, h.clone()]];
+    let expected = [vec![Int::ZERO, Int::ZERO], b[1].clone()];
+    let plan = CvpPlan::new_parallel(&b);
+    assert_eq!(plan.closest_vectors(&targets), expected);
+    assert_eq!(plan.closest_vectors_parallel(&targets), expected);
+    for (target, answer) in targets.iter().zip(expected) {
+        assert_eq!(closest_vector(&b, target), answer);
+        assert_eq!(closest_vector_parallel(&b, target), answer);
+    }
+}
+
+#[test]
+fn single_and_batched_search_match_across_budgets() {
+    use puremp::lattice::{
+        CvpPlan, closest_vector_parallel, shortest_vector, shortest_vector_parallel,
+    };
+    let n = 18;
+    let basis: Vec<Vec<_>> = (0..n)
+        .map(|i| {
+            (0..n)
+                .map(|j| Int::from(if i == j { 100 } else { (7 * i + 3 * j) % 5 - 2 }))
+                .collect()
+        })
+        .collect();
+    let target = vec![Int::from(44); n as usize];
+    let plan = CvpPlan::new(&basis);
+    let expected = plan.closest_vector(&target);
+    let sv = shortest_vector(&basis);
+    let check = || {
+        assert_eq!(shortest_vector_parallel(&basis), sv);
+        assert_eq!(closest_vector_parallel(&basis, &target), expected);
+        assert_eq!(plan.closest_vector_parallel(&target), expected);
+        assert_eq!(
+            plan.closest_vectors_parallel(core::slice::from_ref(&target)),
+            core::slice::from_ref(&expected)
+        );
+    };
+    for limit in [1, 2, 4] {
+        parallel::with_threads(limit, check);
+    }
+    #[cfg(feature = "parallel-pool")]
+    parallel::ThreadPool::new(4).unwrap().install(check);
+}

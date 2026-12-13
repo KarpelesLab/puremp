@@ -28,7 +28,7 @@ struct Profile {
 struct Query {
     lt: Vec<Int>,
     t: Vec<f64>,
-    search: SearchScratch<f64>,
+    search: Scratch,
 }
 
 impl CvpPlan {
@@ -65,31 +65,37 @@ impl CvpPlan {
     /// Returns a closest vector to `target` with the same contract as
     /// [`closest_vector`]. Panics on a dimension mismatch.
     pub fn closest_vector(&self, target: &[Int]) -> Vec<Int> {
-        self.query(target, &mut Query::default())
+        self.query(target, &mut Query::default(), false)
     }
 
     /// Parallel version of [`Self::closest_vector`]. Small searches may run
     /// entirely on the caller.
     #[cfg(feature = "parallel")]
     pub fn closest_vector_parallel(&self, target: &[Int]) -> Vec<Int> {
-        self.query(target, &mut Query::default())
+        self.query(target, &mut Query::default(), true)
     }
 
     /// Solves each query in input order, reusing search buffers across targets.
     /// Panics on a dimension mismatch.
     pub fn closest_vectors(&self, targets: &[Vec<Int>]) -> Vec<Vec<Int>> {
         let mut q = Query::default();
-        targets.iter().map(|t| self.query(t, &mut q)).collect()
+        targets
+            .iter()
+            .map(|t| self.query(t, &mut q, false))
+            .collect()
     }
 
     /// Like [`Self::closest_vectors`], distributing targets among workers under
     /// the current [thread budget](crate::parallel). Results stay in input order.
     #[cfg(feature = "parallel")]
     pub fn closest_vectors_parallel(&self, targets: &[Vec<Int>]) -> Vec<Vec<Int>> {
-        crate::parallel::map_init(targets, 1, Query::default, |q, t| self.query(t, q))
+        if let [target] = targets {
+            return vec![self.closest_vector_parallel(target)];
+        }
+        crate::parallel::map_init(targets, 1, Query::default, |q, t| self.query(t, q, false))
     }
 
-    fn query(&self, target: &[Int], q: &mut Query) -> Vec<Int> {
+    fn query(&self, target: &[Int], q: &mut Query, parallel: bool) -> Vec<Int> {
         assert!(
             self.dimension.is_none_or(|d| d == target.len()),
             "closest_vector: basis vectors and target must share the same dimension"
@@ -97,13 +103,13 @@ impl CvpPlan {
         let Some((g, profile)) = &self.state else {
             return vec![Int::ZERO; target.len()];
         };
-        g.cvp(target, profile, q)
+        g.cvp(target, profile, q, parallel)
     }
 }
 
 impl Gso {
     /// Exact CVP over the whole (LLL-reduced) basis.
-    fn cvp(&self, target: &[Int], profile: &Profile, q: &mut Query) -> Vec<Int> {
+    fn cvp(&self, target: &[Int], profile: &Profile, q: &mut Query, parallel: bool) -> Vec<Int> {
         let n = self.n();
         let (d, lam) = self.exact(n);
         // Integral coordinates of the target: λ_t[j] = d_{j+1}·μ_{t,j}.
@@ -130,40 +136,48 @@ impl Gso {
             lt[i].submul(&q, di1);
         }
         let shifted: Vec<Int> = target.iter().zip(&babai).map(|(t, v)| t.sub(v)).collect();
-        let mut best_dist = sq_norm(&shifted);
-        if best_dist.is_zero() {
+        let best_dist = sq_norm(&shifted);
+        if best_dist.is_zero() || lt.iter().all(Int::is_zero) {
             return babai;
         }
-        let mut best_w: Option<Vec<Int>> = None;
-        let mut on_leaf = |x: &[i64]| -> bool {
-            let w = self.combine(0, x);
-            let diff: Vec<Int> = shifted.iter().zip(&w).map(|(a, b)| a.sub(b)).collect();
-            let dist = sq_norm(&diff);
-            if dist < best_dist {
-                best_dist = dist;
-                best_w = Some(w);
-                true
-            } else {
-                false
-            }
-        };
         let Profile { mu, bn } = profile;
-        if !bn.is_empty() {
+        let exact = || {
+            let (mu, bn, t) = self.block_data::<Rational>(0, n, Some(lt)).unwrap();
+            let bound = babai_partial(&bn, &t);
+            exact::enumerate(&mu, &bn, Some(&t), bound)
+        };
+        let best = if bn.is_empty() {
+            exact()
+        } else {
             q.t.clear();
             q.t.extend(lt.iter().zip(&d[1..]).map(|(v, di)| ratio_f64(v, di)));
             let bound = babai_partial(bn, &q.t);
-            enumerate(mu, bn, Some(&q.t), bound.widen(), &mut q.search, |x, l| {
-                on_leaf(x).then(|| l.widen())
-            });
-        } else {
-            let (mu, bn, t) = self.block_data::<Rational>(0, n, Some(lt)).unwrap();
-            let bound = babai_partial(&bn, &t);
-            enumerate_verified(&mu, &bn, Some(&t), bound, &mut on_leaf);
+            let search = Search {
+                mu,
+                bn,
+                target: Some(&q.t),
+            };
+            search
+                .run(bound, &mut q.search, parallel, |x| {
+                    if x.iter().all(|&v| v == 0) {
+                        return None;
+                    }
+                    let w = self.combine(0, x);
+                    let mut dist = Int::ZERO;
+                    for (a, b) in shifted.iter().zip(&w) {
+                        let d = a.sub(b);
+                        dist.addmul(&d, &d);
+                    }
+                    (dist < best_dist).then_some(dist)
+                })
+                .unwrap_or_else(|_| exact())
+        };
+        if let Some(x) = best {
+            for (v, w) in babai.iter_mut().zip(self.combine(0, &x)) {
+                *v = v.add(&w);
+            }
         }
-        match best_w {
-            Some(w) => babai.iter().zip(&w).map(|(a, b)| a.add(b)).collect(),
-            None => babai,
-        }
+        babai
     }
 }
 

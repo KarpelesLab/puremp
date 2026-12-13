@@ -115,7 +115,7 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use super::bkz::{Delta, Gso, enumerate_verified, independent_basis, ratio_f64, sq_norm};
+use super::bkz::{Delta, Gso, independent_basis, ratio_f64, sq_norm};
 use crate::int::Int;
 use crate::rational::Rational;
 use crate::simd_kernels as k;
@@ -382,7 +382,13 @@ pub fn certified_shortest_vector_with(
     } else {
         g
     };
-    Some(enumerate_below(&g, &norm, v))
+    #[cfg(feature = "parallel")]
+    if params.threads > 1 {
+        return Some(crate::parallel::with_threads(params.threads, || {
+            g.svp_below(&norm, v, true)
+        }));
+    }
+    Some(g.svp_below(&norm, v, false))
 }
 
 /// Sieve-driven BKZ ("pump and jump") with block size `block_size`: tours of
@@ -476,7 +482,7 @@ fn workout(g: &mut Gso, params: &SieveParams) -> (Int, Vec<Int>) {
     let mut best_norm = sq_norm(&best);
     if n < MIN_BLOCK {
         // Too small for the kernel; enumeration is immediate at this rank.
-        return (best_norm.clone(), enumerate_below(g, &best_norm, best));
+        return (best_norm.clone(), g.svp_below(&best_norm, best, false));
     }
     // δ = 1: insert whenever the candidate is shorter at all.
     let insert = Delta::new(&Rational::ONE);
@@ -620,40 +626,6 @@ fn free_dims(d: usize, params: &SieveParams) -> usize {
         0
     };
     f.min(d / 8)
-}
-
-/// Exhaustive Schnorr–Euchner enumeration of the whole lattice with the
-/// starting radius `radius2` (the squared norm of `seed`), returning the
-/// shortest vector found — `seed` itself when nothing shorter exists, which
-/// then proves `seed` shortest.
-fn enumerate_below(g: &Gso, radius2: &Int, seed: Vec<Int>) -> Vec<Int> {
-    let n = g.n();
-    let (d, _) = g.exact(n);
-    let mut best_norm = radius2.clone();
-    let mut best = seed;
-    let mut on_leaf = |x: &[i64]| -> bool {
-        let v = g.combine(0, x);
-        let nv = sq_norm(&v);
-        if nv < best_norm && v.iter().any(|c| !c.is_zero()) {
-            best_norm = nv;
-            best = v;
-            true
-        } else {
-            false
-        }
-    };
-    match g.block_data::<f64>(0, n, None) {
-        Some((mu, bn, _)) => {
-            let bound = ratio_f64(radius2, &d[1]);
-            enumerate_verified(&mu, &bn, None, bound, &mut on_leaf);
-        }
-        None => {
-            let (mu, bn, _) = g.block_data::<Rational>(0, n, None).unwrap();
-            let bound = Rational::new(radius2.clone(), d[1].clone());
-            enumerate_verified(&mu, &bn, None, bound, &mut on_leaf);
-        }
-    }
-    best
 }
 
 // ---------------------------------------------------------------------------

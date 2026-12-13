@@ -52,7 +52,10 @@ use crate::int::Int;
 use crate::rational::Rational;
 
 mod cvp;
+mod exact;
+mod search;
 pub use cvp::CvpPlan;
+use search::{Scratch, Search};
 
 // ---------------------------------------------------------------------------
 // Public API
@@ -138,8 +141,8 @@ pub fn bkz_reduce_with(basis: &[Vec<Int>], params: &BkzParams) -> Vec<Vec<Int>> 
 /// Parallel [`bkz_reduce_with`] with identical decisions and output.
 ///
 /// Independent Gram products, Gram–Schmidt entries and floating-point LLL
-/// work can use the current [thread budget](crate::parallel). Block visits,
-/// enumeration and exact acceptance checks keep their serial order.
+/// work can use the current [thread budget](crate::parallel). Expensive
+/// block searches can split into subtrees. Block visits stay in order.
 /// Small inputs may run entirely on the caller.
 #[cfg(feature = "parallel")]
 pub fn bkz_reduce_with_parallel(basis: &[Vec<Int>], params: &BkzParams) -> Vec<Vec<Int>> {
@@ -190,10 +193,9 @@ fn bkz_reduce_inner(
 /// each improvement is decided by exact integer comparison of squared norms.
 /// The tree search itself runs in `f64` over Gram–Schmidt data rounded from
 /// exact values, with its pruning radius inflated by a relative margin of
-/// `10⁻⁶` — many orders of magnitude above the accumulated `f64` error at any
-/// rank where exhaustive enumeration is feasible — so no shorter vector is
-/// pruned. Where the Gram–Schmidt profile does not fit `f64`, the search
-/// falls back to exact rationals. Running time is exponential in the rank.
+/// `10⁻⁶`. If the profile, coordinates or accumulated error cannot be
+/// handled within the search limits, enumeration restarts with exact
+/// rationals and arbitrary-precision integer coordinates. Running time is exponential in the rank.
 ///
 /// # Panics
 ///
@@ -358,7 +360,7 @@ pub(super) struct Gso {
 struct Block {
     mu: Vec<Vec<f64>>,
     bn: Vec<f64>,
-    search: SearchScratch<f64>,
+    search: Scratch,
     valid: bool,
 }
 
@@ -632,11 +634,11 @@ impl Gso {
     }
 
     /// `Σ xⱼ·b_{k+j}`.
-    pub(super) fn combine(&self, k: usize, x: &[i64]) -> Vec<Int> {
+    pub(super) fn combine<T: Clone + Into<Int>>(&self, k: usize, x: &[T]) -> Vec<Int> {
         let mut v = vec![Int::ZERO; self.b[0].len()];
-        for (j, &xj) in x.iter().enumerate() {
-            if xj != 0 {
-                let c = Int::from_i64(xj);
+        for (j, xj) in x.iter().enumerate() {
+            let c: Int = xj.clone().into();
+            if !c.is_zero() {
                 for (vt, bt) in v.iter_mut().zip(&self.b[k + j]) {
                     vt.addmul(&c, bt);
                 }
@@ -677,7 +679,7 @@ impl Gso {
     /// Replaces the block `[k, k+len(x))` by a basis of the same block lattice
     /// whose first vector is `Σ xⱼ·b_{k+j}` (divided by `gcd(x)`), via
     /// extended-GCD row operations (unimodular), and refreshes the GSO data.
-    pub(super) fn insert(&mut self, k: usize, x: &[i64]) {
+    pub(super) fn insert<T: Clone + Into<Int>>(&mut self, k: usize, x: &[T]) {
         let h = self.insert_rows(k, x);
         self.invalidate(k, h);
         self.ensure_prefix(self.n());
@@ -688,7 +690,13 @@ impl Gso {
     /// floating-point LLL reduces the freshly inserted block from the exact
     /// Gram matrix alone, so the data the insertion invalidated need not be
     /// rebuilt before it runs.
-    pub(super) fn insert_and_lll(&mut self, k: usize, x: &[i64], end: usize, delta: &Delta) {
+    pub(super) fn insert_and_lll<T: Clone + Into<Int>>(
+        &mut self,
+        k: usize,
+        x: &[T],
+        end: usize,
+        delta: &Delta,
+    ) {
         if self.gram.is_empty() {
             self.insert(k, x);
             self.lll_exact(k, end, delta);
@@ -718,24 +726,35 @@ impl Gso {
     /// the exact Gram–Schmidt data (the Gram matrix is kept up to date).
     /// Returns one past the last row it changed: the rows above the support of
     /// `x` keep their value, and so does their Gram–Schmidt data.
-    fn insert_rows(&mut self, k: usize, x: &[i64]) -> usize {
-        let h = k + 1 + x.iter().rposition(|&v| v != 0).expect("nonzero vector");
-        let mut x: Vec<i128> = x.iter().map(|&v| i128::from(v)).collect();
-        let g = x.iter().fold(0i128, |g, &v| ext_gcd(g, v).0);
-        debug_assert!(g > 0);
-        for v in &mut x {
-            *v /= g;
+    fn insert_rows<T: Clone + Into<Int>>(&mut self, k: usize, x: &[T]) -> usize {
+        let mut x: Vec<Int> = x.iter().cloned().map(Into::into).collect();
+        let h = k
+            + 1
+            + x.iter()
+                .rposition(|v| !v.is_zero())
+                .expect("nonzero vector");
+        let p = x.iter().position(|v| !v.is_zero()).unwrap();
+        let mut gcd = x[p].abs();
+        for v in &x[p + 1..] {
+            if gcd.is_one() {
+                break;
+            }
+            gcd = gcd.gcd(v);
         }
-        let p = x.iter().position(|&v| v != 0).expect("nonzero vector");
+        if !gcd.is_one() {
+            for v in &mut x[p..] {
+                *v = v.div_exact(&gcd);
+            }
+        }
         for j in p + 1..x.len() {
-            if x[j] == 0 {
+            if x[j].is_zero() {
                 continue;
             }
-            let (a, c) = (x[p], x[j]);
-            let (g, s, t) = ext_gcd(a, c);
+            let (a, c) = (&x[p], &x[j]);
+            let (g, si, t) = a.extended_gcd(c);
             // [new_p; new_j] = [[a/g, c/g], [−t, s]]·[b_p; b_j], determinant 1.
-            let (ag, cg) = (Int::from_i128(a / g), Int::from_i128(c / g));
-            let (ti, si) = (Int::from_i128(-t), Int::from_i128(s));
+            let (ag, cg) = (a.div_exact(&g), c.div_exact(&g));
+            let ti = t.neg();
             let (bp, bj) = (&self.b[k + p], &self.b[k + j]);
             let mut np = Vec::with_capacity(bp.len());
             let mut nj = Vec::with_capacity(bp.len());
@@ -750,10 +769,9 @@ impl Gso {
             self.b[k + p] = np;
             self.b[k + j] = nj;
             x[p] = g;
-            x[j] = 0;
         }
-        debug_assert!(x[p] == 1 || x[p] == -1);
-        if x[p] < 0 {
+        debug_assert!(x[p].abs().is_one());
+        if x[p].is_negative() {
             for e in &mut self.b[k + p] {
                 *e = e.neg();
             }
@@ -802,46 +820,27 @@ impl Gso {
 
     /// Enumerates the block `[k, h)` for a projected vector shorter than
     /// `δ·‖b*_k‖²`, returning the coefficients of the shortest one found.
-    fn block_svp(&self, k: usize, h: usize, delta: &Delta, block: &mut Block) -> Option<Vec<i64>> {
-        match block.update(self, k, h) {
-            Some(()) => {
-                let bound = ratio_f64(&delta.num, &delta.den);
-                let mut best = None;
-                let mut best_norm = None;
-                // An exact improvement can round to the pruning boundary.
-                // Allow the same margin as SVP/CVP, and shrink the search
-                // radius only after verifying an improvement in exact data.
-                enumerate(
-                    &block.mu,
-                    &block.bn,
-                    None,
-                    bound.widen(),
-                    &mut block.search,
-                    |x, l| {
-                        if x[1..].iter().all(|&c| c == 0) {
-                            return None; // Multiples of b_k cannot improve a δ ≤ 1 bound.
-                        }
-                        let norm = self.projected_numerator(k, x);
-                        if best_norm.as_ref().map_or_else(
-                            || norm.mul(&delta.den) < delta.num.mul(&self.d[k + 1]),
-                            |current| norm < *current,
-                        ) {
-                            best_norm = Some(norm);
-                            best = Some(x.to_vec());
-                            Some(l.widen())
-                        } else {
-                            None
-                        }
-                    },
-                );
-                best
-            }
-            None => {
-                let (mu, bn, _) = self.block_data::<Rational>(k, h, None).unwrap();
-                let bound = Rational::new(delta.num.clone(), delta.den.clone());
-                enumerate_best(&mu, &bn, bound)
+    fn block_svp(&self, k: usize, h: usize, delta: &Delta, block: &mut Block) -> Option<Vec<Int>> {
+        if block.update(self, k, h).is_some() {
+            let search = Search {
+                mu: &block.mu,
+                bn: &block.bn,
+                target: None,
+            };
+            let bound = ratio_f64(&delta.num, &delta.den);
+            if let Ok(best) = search.run(bound, &mut block.search, self.parallel, |x| {
+                if x[1..].iter().all(|&c| c == 0) {
+                    return None; // A multiple of b_k cannot improve a δ ≤ 1 bound.
+                }
+                let norm = self.projected_numerator(k, x);
+                (norm.mul(&delta.den) < delta.num.mul(&self.d[k + 1])).then_some(norm)
+            }) {
+                return best;
             }
         }
+        let (mu, bn, _) = self.block_data::<Rational>(k, h, None).unwrap();
+        let bound = Rational::new(delta.num.clone(), delta.den.clone());
+        exact::enumerate(&mu, &bn, None, bound)
     }
 
     /// Enumeration data of block `[k, h)`: in-block `μ`, `‖b*_i‖²/‖b*_k‖²`
@@ -883,52 +882,41 @@ impl Gso {
 
     /// Exact SVP over the whole (LLL-reduced) basis.
     fn svp(&self) -> Vec<Int> {
+        self.svp_below(&self.d[1], self.b[0].clone(), self.parallel)
+    }
+
+    /// A sieve may already have found a tighter starting radius than ‖b₀‖².
+    pub(super) fn svp_below(&self, radius2: &Int, seed: Vec<Int>, parallel: bool) -> Vec<Int> {
         let n = self.n();
-        let (d, _) = self.exact(n);
-        let mut best_norm = d[1].clone(); // ‖b_0‖²
-        let mut best = self.b[0].clone();
-        let mut on_leaf = |x: &[i64]| -> bool {
-            let v = self.combine(0, x);
-            let nv = sq_norm(&v);
-            if nv < best_norm {
-                best_norm = nv;
-                best = v;
-                true
-            } else {
-                false
-            }
-        };
-        match self.block_data::<f64>(0, n, None) {
-            Some((mu, bn, _)) => enumerate_verified(&mu, &bn, None, 1.0, &mut on_leaf),
-            None => {
-                let (mu, bn, _) = self.block_data::<Rational>(0, n, None).unwrap();
-                enumerate_verified(&mu, &bn, None, Rational::ONE, &mut on_leaf);
-            }
-        }
-        best
+        let result = self.block_data::<f64>(0, n, None).and_then(|(mu, bn, _)| {
+            let search = Search {
+                mu: &mu,
+                bn: &bn,
+                target: None,
+            };
+            search
+                .run(
+                    ratio_f64(radius2, &self.d[1]),
+                    &mut Scratch::default(),
+                    parallel,
+                    |x| {
+                        let norm = sq_norm(&self.combine(0, x));
+                        (&norm < radius2).then_some(norm)
+                    },
+                )
+                .ok()
+        });
+        let best = result.unwrap_or_else(|| {
+            let (mu, bn, _) = self.block_data::<Rational>(0, n, None).unwrap();
+            let bound = Rational::new(radius2.clone(), self.d[1].clone());
+            exact::enumerate(&mu, &bn, None, bound)
+        });
+        best.map_or(seed, |x| self.combine(0, &x))
     }
 }
 
 pub(super) fn sq_norm(v: &[Int]) -> Int {
     dot(v, v)
-}
-
-/// `(g, s, t)` with `g = gcd(a, b) ≥ 0` and `s·a + t·b = g`.
-fn ext_gcd(a: i128, b: i128) -> (i128, i128, i128) {
-    let (mut r0, mut r1) = (a, b);
-    let (mut s0, mut s1) = (1i128, 0i128);
-    let (mut t0, mut t1) = (0i128, 1i128);
-    while r1 != 0 {
-        let q = r0 / r1;
-        (r0, r1) = (r1, r0 - q * r1);
-        (s0, s1) = (s1, s0 - q * s1);
-        (t0, t1) = (t1, t0 - q * t1);
-    }
-    if r0 < 0 {
-        (-r0, -s0, -t0)
-    } else {
-        (r0, s0, t0)
-    }
 }
 
 /// Pre-reduces an (independent) basis with the certified floating-point LLL
@@ -1026,14 +1014,7 @@ pub(super) trait Scalar: Clone {
     /// A coordinate (`μ` or target) ratio, or `None` if unrepresentable.
     fn from_coord_ratio(num: &Int, den: &Int) -> Option<Self>;
     fn add(&self, o: &Self) -> Self;
-    fn sub(&self, o: &Self) -> Self;
     fn mul(&self, o: &Self) -> Self;
-    fn lt(&self, o: &Self) -> bool;
-    /// Nearest integer.
-    fn round(&self) -> i64;
-    /// The radius after an exactly verified improvement of enumeration
-    /// distance `self`: inflated by the safety margin for `f64`.
-    fn widen(&self) -> Self;
 }
 
 impl Scalar for f64 {
@@ -1054,23 +1035,8 @@ impl Scalar for f64 {
     fn add(&self, o: &f64) -> f64 {
         self + o
     }
-    fn sub(&self, o: &f64) -> f64 {
-        self - o
-    }
     fn mul(&self, o: &f64) -> f64 {
         self * o
-    }
-    fn lt(&self, o: &f64) -> bool {
-        self < o
-    }
-    fn round(&self) -> i64 {
-        // ⌊x + 1/2⌋ without `f64::floor` (unavailable in `core`); |x| < 2^62.
-        let y = self + 0.5;
-        let t = y as i64;
-        if (t as f64) > y { t - 1 } else { t }
-    }
-    fn widen(&self) -> f64 {
-        self * (1.0 + F64_MARGIN)
     }
 }
 
@@ -1090,22 +1056,8 @@ impl Scalar for Rational {
     fn add(&self, o: &Rational) -> Rational {
         Rational::add(self, o)
     }
-    fn sub(&self, o: &Rational) -> Rational {
-        Rational::sub(self, o)
-    }
     fn mul(&self, o: &Rational) -> Rational {
         Rational::mul(self, o)
-    }
-    fn lt(&self, o: &Rational) -> bool {
-        self < o
-    }
-    fn round(&self) -> i64 {
-        Rational::round(self)
-            .to_i64()
-            .expect("enumeration coefficient overflows i64")
-    }
-    fn widen(&self) -> Rational {
-        self.clone()
     }
 }
 
@@ -1140,152 +1092,6 @@ fn ldexp(mut x: f64, mut e: i64) -> f64 {
         return x;
     }
     x * pow2(e.clamp(-1000, 1000))
-}
-
-/// Enumeration that keeps the best vector: every leaf below the radius becomes
-/// the new best and the radius shrinks to its distance. Returns the
-/// coefficients of the last (shortest) one, if any.
-fn enumerate_best<T: Scalar>(mu: &[Vec<T>], bn: &[T], bound: T) -> Option<Vec<i64>> {
-    let mut best = None;
-    enumerate(mu, bn, None, bound, &mut SearchScratch::new(), |x, l| {
-        best = Some(x.to_vec());
-        Some(l.clone())
-    });
-    best
-}
-
-/// Enumeration whose leaves are checked by `accept` (exactly); accepted
-/// leaves shrink the radius to their (widened) enumeration distance.
-pub(super) fn enumerate_verified<T: Scalar>(
-    mu: &[Vec<T>],
-    bn: &[T],
-    target: Option<&[T]>,
-    bound: T,
-    accept: &mut impl FnMut(&[i64]) -> bool,
-) {
-    enumerate(
-        mu,
-        bn,
-        target,
-        bound.widen(),
-        &mut SearchScratch::new(),
-        |x, l| accept(x).then(|| l.widen()),
-    );
-}
-
-/// Every level is initialized on descent, except the two root sentinels.
-#[derive(Default)]
-struct SearchScratch<T> {
-    x: Vec<i64>,
-    c: Vec<T>,
-    l: Vec<T>,
-    dx: Vec<i64>,
-    ddx: Vec<i64>,
-    nz_above: Vec<bool>,
-}
-
-impl<T> SearchScratch<T> {
-    fn new() -> Self {
-        Self {
-            x: Vec::new(),
-            c: Vec::new(),
-            l: Vec::new(),
-            dx: Vec::new(),
-            ddx: Vec::new(),
-            nz_above: Vec::new(),
-        }
-    }
-}
-
-/// Schnorr–Euchner enumeration of the integer vectors `x` with
-/// `Σᵢ (xᵢ − cᵢ)²·Bᵢ < bound`, where `cᵢ = tᵢ − Σ_{j>i} xⱼ·μ_{j,i}`
-/// (`tᵢ = 0` without a target), visiting each level in zig-zag order of
-/// increasing distance to its center.
-///
-/// Without a target (SVP) the zero vector is skipped and only one of `±x` is
-/// visited (the topmost nonzero coordinate is positive). `on_leaf(x, dist)` is
-/// called for each leaf within the current bound and may return a new bound.
-fn enumerate<T: Scalar>(
-    mu: &[Vec<T>],
-    bn: &[T],
-    target: Option<&[T]>,
-    mut bound: T,
-    scratch: &mut SearchScratch<T>,
-    mut on_leaf: impl FnMut(&[i64], &T) -> Option<T>,
-) {
-    let m = bn.len();
-    if m == 0 {
-        return;
-    }
-    let svp = target.is_none();
-    let SearchScratch {
-        x,
-        c,
-        l,
-        dx,
-        ddx,
-        nz_above,
-    } = scratch;
-    x.resize(m, 0);
-    c.resize(m, T::zero());
-    l.resize(m + 1, T::zero());
-    l[m] = T::zero();
-    dx.resize(m, 0);
-    ddx.resize(m, 0);
-    nz_above.resize(m, false);
-    nz_above[m - 1] = false;
-    let center = |x: &[i64], i: usize| -> T {
-        let mut ci = target.map_or_else(T::zero, |t| t[i].clone());
-        for j in i + 1..m {
-            if x[j] != 0 {
-                ci = ci.sub(&T::from_i64(x[j]).mul(&mu[j][i]));
-            }
-        }
-        ci
-    };
-    let start = |x: &mut [i64], dx: &mut [i64], ddx: &mut [i64], c: &T, i: usize| {
-        let xi = c.round();
-        x[i] = xi;
-        dx[i] = 0;
-        // First zig-zag step goes toward the side of the center.
-        ddx[i] = if c.lt(&T::from_i64(xi)) { 1 } else { -1 };
-    };
-
-    let mut i = m - 1;
-    c[i] = center(x, i);
-    start(x, dx, ddx, &c[i], i);
-    loop {
-        let diff = T::from_i64(x[i]).sub(&c[i]);
-        let li = l[i + 1].add(&diff.mul(&diff).mul(&bn[i]));
-        if li.lt(&bound) {
-            if i > 0 {
-                l[i] = li;
-                nz_above[i - 1] = nz_above[i] || x[i] != 0;
-                i -= 1;
-                c[i] = center(x, i);
-                start(x, dx, ddx, &c[i], i);
-                continue;
-            }
-            if !(svp && !nz_above[0] && x[0] == 0)
-                && let Some(nb) = on_leaf(x, &li)
-            {
-                bound = nb;
-            }
-        } else {
-            i += 1;
-            if i == m {
-                return;
-            }
-        }
-        // Next sibling at level i.
-        if svp && !nz_above[i] {
-            x[i] += 1; // sign symmetry: topmost nonzero coordinate positive
-        } else {
-            ddx[i] = -ddx[i];
-            dx[i] = ddx[i] - dx[i];
-            x[i] += dx[i];
-        }
-    }
 }
 
 #[cfg(test)]
@@ -1435,18 +1241,9 @@ mod tests {
     /// SVP through the exact-rational enumeration path.
     fn svp_exact(g: &Gso) -> Int {
         let n = g.n();
-        let mut best = g.d[1].clone();
         let (mu, bn, _) = g.block_data::<Rational>(0, n, None).unwrap();
-        enumerate_verified(&mu, &bn, None, Rational::ONE, &mut |x: &[i64]| {
-            let nv = sq_norm(&g.combine(0, x));
-            if nv < best {
-                best = nv;
-                true
-            } else {
-                false
-            }
-        });
-        best
+        exact::enumerate(&mu, &bn, None, Rational::ONE)
+            .map_or_else(|| g.d[1].clone(), |x| sq_norm(&g.combine(0, &x)))
     }
 
     #[test]
@@ -1667,7 +1464,11 @@ mod tests {
             if x.iter().all(|&v| v == 0) {
                 continue;
             }
-            let gx = x.iter().fold(0i128, |a, &v| ext_gcd(a, i128::from(v)).0) as i64;
+            let gx = x
+                .iter()
+                .fold(Int::ZERO, |a, &v| a.gcd(&Int::from_i64(v)))
+                .to_i64()
+                .unwrap();
             let want: Vec<Int> = g.combine(1, &x.iter().map(|v| v / gx).collect::<Vec<_>>());
             g.insert(1, &x);
             assert_eq!(g.b[1], want);
@@ -1689,7 +1490,7 @@ mod tests {
             let h = (k + beta).min(n);
             let (mu, bn, _) = g.block_data::<Rational>(k, h, None).unwrap();
             assert_eq!(
-                enumerate_best(&mu, &bn, delta.clone()),
+                exact::enumerate(&mu, &bn, None, delta.clone()),
                 None,
                 "block {k}..{h}"
             );
@@ -1736,6 +1537,7 @@ mod tests {
         assert_eq!(ratio_f64(&big, &Int::ONE), f64::INFINITY);
         assert_eq!(ratio_f64(&Int::ONE, &big), 0.0);
         for (x, r) in [
+            (0.5f64.next_down(), 0),
             (0.49, 0),
             (0.5, 1),
             (-0.5, 0),
@@ -1743,7 +1545,7 @@ mod tests {
             (2.7, 3),
             (-2.7, -3),
         ] {
-            assert_eq!(<f64 as Scalar>::round(&x), r, "{x}");
+            assert_eq!(search::nearest(x), r, "{x}");
         }
     }
 

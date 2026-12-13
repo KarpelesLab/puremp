@@ -101,3 +101,86 @@ fn split_rows_retain_ring_order() {
         assert_eq!(got, expected);
     }
 }
+
+#[cfg(feature = "float")]
+#[test]
+fn packed_panels_match_binned_dots_with_signed_zeros_and_large_exponents() {
+    use puremp::{Float, RoundingMode::*};
+    let (m, k, n) = (37usize, 97usize, 43usize);
+    let a = Matrix::new(
+        m,
+        k,
+        (0..m * k)
+            .map(|i| {
+                if i < k {
+                    return Float::neg_zero(53);
+                }
+                let p = [8, 64, 129, 257][i % 4];
+                Float::from_int_exp(
+                    &Int::from((i % 251) as i32 - 125),
+                    1_000_000 + (i % 7) as i64,
+                    p,
+                    Nearest,
+                )
+            })
+            .collect(),
+    );
+    let b = Matrix::new(
+        k,
+        n,
+        (0..k * n)
+            .map(|i| {
+                if i % n == 0 {
+                    return Float::zero(80);
+                }
+                let value = if i % n == 1 { 3 } else { (i % 113) as i32 - 65 };
+                Float::from_int_exp(&Int::from(value), -1_000_000 + (i % 3) as i64, 128, Nearest)
+            })
+            .collect(),
+    );
+    for mode in [
+        Nearest,
+        TowardZero,
+        AwayFromZero,
+        TowardNegative,
+        TowardPositive,
+    ] {
+        let packed = with_threads(3, || a.checked_mul_parallel(&b, 11, mode)).unwrap();
+        assert_eq!(a.checked_mul(&b, 11, mode).unwrap(), packed);
+        for j in 0..n {
+            let col = (0..k).map(|t| b.get(t, j).clone()).collect::<Vec<_>>();
+            for i in 0..m {
+                let exact =
+                    Float::checked_dot(&a.as_slice()[i * k..(i + 1) * k], &col, 11, mode).unwrap();
+                assert_eq!(packed.get(i, j), &exact);
+                assert_eq!(
+                    packed.get(i, j).is_sign_negative(),
+                    exact.is_sign_negative()
+                );
+            }
+        }
+    }
+}
+
+#[cfg(feature = "float")]
+#[test]
+fn packed_accumulator_bounds_and_cancellation() {
+    use puremp::{Float, RoundingMode::*};
+    for (bits, inner) in [(61, 32usize), (62, 32), (63, 33)] {
+        let x = Float::from_int(&Int::from((1i64 << bits).wrapping_sub(1)), 127, Nearest);
+        let a = Matrix::filled(x.clone(), 8, inner);
+        let mut b = Matrix::filled(x, inner, 8);
+        for j in (1..inner).step_by(2) {
+            b.try_get_mut(j, 0).unwrap().neg_assign();
+        }
+        let product = a.checked_mul(&b, 171, TowardNegative).unwrap();
+        for j in 0..8 {
+            let column = (0..inner).map(|i| b.get(i, j).clone()).collect::<Vec<_>>();
+            let expected = Float::dot(&a.as_slice()[..inner], &column, 171, TowardNegative);
+            assert_eq!(
+                product.get(0, j).to_exact_string(),
+                expected.to_exact_string()
+            );
+        }
+    }
+}

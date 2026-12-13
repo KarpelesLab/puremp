@@ -148,6 +148,9 @@ impl<T> Matrix<T> {
 }
 
 #[cfg(feature = "float")]
+mod packed;
+
+#[cfg(feature = "float")]
 impl Matrix<crate::Float> {
     fn check_arithmetic(&self, rhs: &Self, precision: u64) -> crate::Result<()> {
         if precision == 0 || self.data.iter().chain(&rhs.data).any(|x| !x.is_finite()) {
@@ -267,11 +270,18 @@ impl Matrix<crate::Float> {
             data.push(Float::checked_dot_parallel(&self.data, &rhs.data, p, mode)?);
             return Ok(Self::new(1, 1, data));
         }
+        // For shared, short fixed-point scales use exact i128 output
+        // tiles. Wider significands and larger spans use the binned dot.
+        let packed = if self.rows >= 8 && rhs.cols >= 8 && self.cols >= 16 {
+            packed::Packed::new(&self.data, &rhs.data, self.cols)
+        } else {
+            None
+        };
         // With many rows, transpose borrowed entries once and share the
         // result. For short, wide products, gather columns on demand in
         // the worker instead of serially copying the entire right matrix.
         let mut columns = Vec::new();
-        if rhs.cols > 1 && !(PAR && self.rows <= 4) {
+        if packed.is_none() && rhs.cols > 1 && !(PAR && self.rows <= 4) {
             columns
                 .try_reserve_exact(rhs.data.len())
                 .map_err(|_| Error::ResourceLimit)?;
@@ -280,6 +290,9 @@ impl Matrix<crate::Float> {
             }
         }
         let fill = |r: core::ops::Range<usize>, out: &mut Vec<Float>| -> crate::Result<()> {
+            if let Some(packed) = &packed {
+                return packed.fill(self, rhs, r, p, mode, out);
+            }
             if rhs.cols == 1 {
                 let values = &self.data[r.start * self.cols..r.end * self.cols];
                 for row in values.chunks_exact(self.cols) {
@@ -318,7 +331,16 @@ impl Matrix<crate::Float> {
         };
         #[cfg(feature = "parallel")]
         if PAR {
-            let grain = 2048usize.div_ceil(self.cols);
+            let grain = if packed.is_some() {
+                if crate::parallel::pooled() {
+                    16384usize
+                } else {
+                    65536usize
+                }
+            } else {
+                2048usize
+            }
+            .div_ceil(self.cols);
             if crate::parallel::workers(len, grain) > 1 {
                 let parts = crate::parallel::chunks(len, grain, |r| {
                     let mut part = Vec::new();

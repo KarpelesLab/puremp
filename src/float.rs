@@ -119,6 +119,33 @@ fn shifted_magnitude(sig: &Nat, shift: i128) -> Result<Nat> {
 // the discarded input bits together decide whether a tie is exact.
 fn sqrt_word(sig: &Nat, exp: i128, p: u64, mode: RoundingMode) -> Result<(Float, Ordering)> {
     let bits = i128::from(sig.bit_len());
+    #[cfg(feature = "std")]
+    if p == 53 && bits == 53 {
+        // Scale the exact 53-bit significand so its root lies in [2^52, 2^53).
+        // The integer residual determines both rounding bits. Accept the
+        // hardware estimate only when its floor is independently verified.
+        let scale = 53 - ((exp + bits) & 1);
+        let x = sig.as_limbs()[0];
+        let v = u128::from(x) << scale;
+        let input = f64::from_bits(x + (((1023 + 51 + scale) as u64) << 52));
+        let r = input.sqrt() as i64 as u64;
+        let square = u128::from(r) * u128::from(r);
+        let below = square > v;
+        let floor = r - u64::from(below);
+        let rem =
+            v.wrapping_sub(square)
+                .wrapping_add(if below { u128::from(2 * r - 1) } else { 0 });
+        if rem <= u128::from(floor * 2) {
+            return arithmetic::finish_word(
+                false,
+                floor,
+                (exp - scale) / 2,
+                p,
+                mode,
+                (rem > u128::from(floor), rem != 0),
+            );
+        }
+    }
     let width = 2 * i128::from(p + 1) - ((exp + bits) & 1);
     let shift = width - bits;
     // Read the most significant 'width' bits, padding on the right if
@@ -744,6 +771,10 @@ impl Float {
                     mode,
                 );
             }
+            if p <= 2048 && p.is_multiple_of(64) && self.precision == p && rhs.precision == p {
+                let (sum, guard) = sa.aligned_sum(sb);
+                return Self::finish_limbs(na, sum, i128::from(ea) + 1, p, mode, (guard, false));
+            }
             let (x, y) = (sa.as_limbs(), sb.as_limbs());
             let mut sum = Nat::from_limbs_with_capacity(x, x.len().max(y.len()) + 1);
             sum.add_assign_limbs(y);
@@ -850,6 +881,20 @@ impl Float {
                         i128::from(*ea) + i128::from(*eb),
                         precision.max(1),
                         mode,
+                    );
+                }
+                if precision == 256 && self.precision == 256 && rhs.precision == 256 {
+                    let (sig, shift, bits) = Nat::mul_four(
+                        sa.as_limbs().try_into().unwrap(),
+                        sb.as_limbs().try_into().unwrap(),
+                    );
+                    return Self::finish_limbs(
+                        na ^ nb,
+                        sig,
+                        i128::from(*ea) + i128::from(*eb) + i128::from(shift),
+                        precision,
+                        mode,
+                        bits,
                     );
                 }
                 // Fold exact power-of-two factors into the exponents so

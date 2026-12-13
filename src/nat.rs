@@ -5135,6 +5135,52 @@ impl Nat {
         self.div_rem_tuned(rhs, BZ_THRESHOLD)
     }
 
+    /// The sum of two full-width n-limb significands always carries.
+    /// Shift during the carry propagation, keeping only the guard bit.
+    #[cfg(feature = "float")]
+    #[inline]
+    pub(crate) fn aligned_sum(&self, rhs: &Nat) -> (Nat, bool) {
+        let (a, b) = (&self.limbs, &rhs.limbs);
+        debug_assert_eq!(a.len(), b.len());
+        let mut limbs = Vec::with_capacity(a.len());
+        let mut value = a[0] as u128 + b[0] as u128;
+        let guard = value & 1 != 0;
+        for (&x, &y) in a[1..].iter().zip(&b[1..]) {
+            let next = x as u128 + y as u128 + (value >> 64);
+            limbs.push((value as u64 >> 1) | ((next as u64) << 63));
+            value = next;
+        }
+        debug_assert_eq!(value >> 64, 1);
+        limbs.push((value >> 1) as Limb);
+        (Nat { limbs }, guard)
+    }
+
+    /// Fixed-width products need at most twice the input space. Read the
+    /// rounding bits in place, then allocate only the final significand.
+    #[cfg(feature = "float")]
+    #[inline]
+    pub(crate) fn mul_four(a: &[Limb; 4], b: &[Limb; 4]) -> (Nat, u64, (bool, bool)) {
+        let mut out = [0; 8];
+        addmul2_row(&mut out[..6], b, a[0], a[1]);
+        addmul2_row(&mut out[2..], b, a[2], a[3]);
+        let top = out[7] >> 63;
+        let shift = 1 - top;
+        let guard = out[3] & (1 << (63 - shift)) != 0;
+        let sticky = out[0] | out[1] | out[2] | (out[3] << (1 + shift)) != 0;
+        if shift != 0 {
+            for i in (4..8).rev() {
+                out[i] = (out[i] << 1) | (out[i - 1] >> 63);
+            }
+        }
+        (
+            Nat {
+                limbs: out[4..].to_vec(),
+            },
+            256 - shift,
+            (guard, sticky),
+        )
+    }
+
     /// Leading portion of a product, with enough low bits to round in
     /// every direction. Return None if the omitted terms might affect it.
     #[cfg(feature = "float")]
@@ -5228,13 +5274,23 @@ impl Nat {
         // Only a shifted divisor needs scratch of its own and one extra
         // high limb for the dividend.
         let need = a.len() + if shift == 0 { 0 } else { n + 1 };
-        if need > STACK_LIMBS {
+        // Up to 256 divisor limbs the omitted low triangle can cost less
+        // than constructing a full divide-and-conquer remainder. Keep the
+        // extra scratch off the stack for these larger inputs.
+        if need > STACK_LIMBS && (need > 769 || n > 256 || a.len() < n + n / 2) {
             return self.div_rem(rhs).expect("nonzero divisor").0;
         }
         let mut q = Nat {
             limbs: alloc::vec![0; a.len() + 1 - n],
         };
-        let mut local = [0; STACK_LIMBS];
+        let mut stack = [0; STACK_LIMBS];
+        let mut heap;
+        let local = if need <= STACK_LIMBS {
+            &mut stack[..need]
+        } else {
+            heap = alloc::vec![0;need];
+            &mut heap[..]
+        };
         if shift == 0 {
             knuth_aligned::<true>(a, b, &mut q.limbs, &mut local[..a.len()]);
         } else {
@@ -5526,14 +5582,16 @@ fn submul_1(r: &mut [Limb], a: &[Limb], q: Limb) -> Limb {
         c = hi + Limb::from(b2);
         *ri = s;
     };
-    let (r2, r_tail) = r.as_chunks_mut::<2>();
-    let (a2, a_tail) = a.as_chunks::<2>();
-    for (x, y) in r2.iter_mut().zip(a2) {
-        let [x0, x1] = x;
+    let (r4, r_tail) = r.as_chunks_mut::<4>();
+    let (a4, a_tail) = a.as_chunks::<4>();
+    for (x, y) in r4.iter_mut().zip(a4) {
+        let [x0, x1, x2, x3] = x;
         step(x0, y[0]);
         step(x1, y[1]);
+        step(x2, y[2]);
+        step(x3, y[3]);
     }
-    if let (Some(x), Some(&y)) = (r_tail.first_mut(), a_tail.first()) {
+    for (x, &y) in r_tail.iter_mut().zip(a_tail) {
         step(x, y);
     }
     c

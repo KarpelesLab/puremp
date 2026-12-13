@@ -65,7 +65,18 @@ fn quotient_with_deferred_products_near_multiples() {
         seed ^= seed << 17;
         seed
     };
-    for (n, m) in [(11, 7), (12, 6), (12, 7), (32, 15), (64, 64), (96, 97)] {
+    for (n, m) in [
+        (11, 7),
+        (12, 6),
+        (12, 7),
+        (32, 15),
+        (64, 64),
+        (96, 97),
+        (128, 128),
+        (192, 96),
+        (256, 256),
+        (257, 257),
+    ] {
         for shift in [0, 1, 33, 63] {
             let mut divisor: Vec<_> = (0..n).map(|_| word()).collect();
             divisor[n - 1] = (divisor[n - 1] | 1 << 63) >> shift;

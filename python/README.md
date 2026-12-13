@@ -1,0 +1,146 @@
+# puremp for Python
+
+Python 3.10+ can use puremp's integers, fractions, binary floats and decimals
+through the standard library's `ctypes`. The Python package requires a matching
+native library. The wheel contains only the Python wrapper.
+
+## Build and install
+
+From the repository root on Linux, run these commands in a virtual environment.
+
+```sh
+cargo rustc --lib --release --features ffi --crate-type cdylib
+export PUREMP_LIBRARY="$PWD/target/release/libpuremp.so"
+python3 -m pip install ./python
+```
+
+On macOS, use `libpuremp.dylib`. On Windows, set `$env:PUREMP_LIBRARY` in
+PowerShell to the full path of `puremp.dll`. Adjust the path if Cargo uses a
+custom target directory. Set the variable before importing `puremp` in each
+environment. Without it, the wrapper asks `ctypes.util.find_library` to find
+a system installation. `puremp.__version__` reports the loaded library version.
+
+To run the tests directly from the checkout after building and setting
+`PUREMP_LIBRARY`, use these commands.
+
+```sh
+PYTHONPATH=python python3 -m unittest discover -s python/tests
+PYTHONPATH=python python3 -m doctest python/README.md
+```
+
+## Integers and exact fractions
+
+```pycon
+>>> from puremp import Int, Rational
+>>> n = Int("-7")
+>>> divmod(n, 3)
+(Int('-3'), Int('2'))
+>>> print(n.div_trunc(3), n.rem_trunc(3))
+-2 -1
+>>> print(n / 3)
+-7/3
+>>> print(Int(12345).isqrt(), Int(42).gcd(12))
+111 6
+>>> print(pow(Int(7), 123, 19))
+1
+>>> print(Rational("0.1") + Rational(1, 5))
+3/10
+>>> print(Rational(0.1))
+3602879701896397/36028797018963968
+
+```
+
+`Int` accepts a Python integer or decimal integer string. Use `int(n)` to
+convert back. The operators `//`, `%` and `divmod` follow Python's floor
+division convention. The methods `div_trunc` and `rem_trunc` expose the C
+library's division toward zero. The `/` operator returns a reduced `Rational`.
+
+Integer exponents must be nonnegative. For ordinary powers they fit in 32
+unsigned bits, extended to 64 bits for bases 0, 1 and −1. Modular powers accept
+arbitrary-size exponents. For a negative modulus, `pow(n, e, m)` uses Python's
+remainder convention and `n.modpow(e, m)` returns the nonnegative residue.
+
+`Rational` accepts two integers, a single integer, a fraction or decimal
+string, or a finite Python float. Passing a float preserves its exact binary
+value. Use a decimal string to preserve decimal input. Calling `float(r)`
+rounds to binary64 with ties to even.
+
+## Binary floats
+
+```pycon
+>>> from puremp import Float, RoundingMode
+>>> x = Float("0.1", precision=80)
+>>> x.precision
+80
+>>> print(Float(2, 100).sqrt().to_string(20))
+1.41421356237309504880
+>>> print(Float(5).div(4, precision=2, rounding=RoundingMode.TOWARD_POSITIVE))
+1.5
+>>> Float.from_exact_string(x.to_exact_string()) == x
+True
+
+```
+
+`Float(value, precision, rounding)` accepts integers, fractions, Python
+floats, other `Float` values and strings accepted by `Rational`. Precision
+counts binary bits and defaults to 53 or the input `Float`'s precision.
+The operators `+`, `-`, `*` and `/` use the larger precision of two `Float`
+operands. When mixing with an integer or a Python float, the result uses the
+`Float` operand's precision. The conversion of the other operand is exact.
+
+Use `add`, `sub`, `mul` or `div` to specify the output precision and rounding.
+The methods `sqrt`, `ln`, `exp`, `sin`, `cos` and `Float.pi` take the same
+optional arguments. Angles are in radians. `RoundingMode.NEAREST` is the default
+and breaks ties to even. Other directions are `TOWARD_ZERO`, `TOWARD_POSITIVE`,
+`TOWARD_NEGATIVE` and `AWAY_FROM_ZERO`.
+
+`str(x)` uses a short decimal representation for ordinary values. When the
+precision or absolute stored binary exponent exceeds 4096, it uses the exact
+encoding to avoid expanding the decimal representation. `x.to_string(places)`
+requests fixed decimal places with half-up rounding and requires an absolute
+stored exponent below 2³². Use `to_exact_string()` and `from_exact_string()`
+for a lossless exchange including precision, signed zero and special values.
+
+## Decimals
+
+```pycon
+>>> from puremp import Decimal, Rounding
+>>> price = Decimal("19.99")
+>>> print(price * 3)
+59.97
+>>> print(price.div(3, digits=5))
+6.6633
+>>> print(price.div_quantized(3, exponent=-2))
+6.66
+>>> print(Decimal("1.225").quantize(-2, Rounding.HALF_UP))
+1.23
+
+```
+
+`Decimal` accepts integers and decimal strings including scientific notation.
+Use `+`, `-`, `*` and nonnegative integer powers for exact arithmetic.
+Division requires an explicit precision. `div` and `sqrt` take significant
+decimal digits. `quantize` and `div_quantized` round once to a multiple of
+10 raised to a signed 64-bit exponent. For cents, use exponent −2.
+
+The default `Rounding.HALF_EVEN` rounds to nearest with ties to even.
+`HALF_UP` and `HALF_DOWN` direct ties away from or toward zero. `CEILING`
+and `FLOOR` round toward positive or negative infinity. `UP` rounds away from
+zero and `DOWN` truncates. Use `to_scientific_string()` to retain the exact
+scale, including trailing zeros and positive exponents. `str(x)` switches to
+scientific notation when the absolute scientific exponent exceeds 10,000.
+
+## Ownership and limits
+
+Values are immutable. The wrapper owns each handle and releases it when the
+value is collected. It frees native strings after copying them into Python.
+Shallow and deep copies share the same value. Pickling records numeric text
+and reconstructs a fresh handle on load. Only unpickle trusted data.
+
+Use trusted, bounded inputs. The wrapper rejects embedded NULs, invalid
+rounding modes and out-of-range integer arguments. Binary precision and
+significant decimal digits range from 1 through 2³² − 1. Fixed decimal
+places and decimal power exponents range from 0 through 2³² − 1. These are
+representation limits. Check input lengths, precision, scale differences,
+exponents and output sizes against available resources before calling into
+the library. Excessive requests can exhaust memory and abort the process.

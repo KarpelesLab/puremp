@@ -1,0 +1,613 @@
+"""Immutable arbitrary-precision numbers backed by the puremp C ABI."""
+
+import ctypes as _ct
+from ctypes.util import find_library as _find_library
+from decimal import Decimal as _PyDecimal
+from enum import IntEnum as _IntEnum
+import math as _math
+import operator as _op
+import os as _os
+import weakref as _weakref
+
+__all__ = ["Int", "Rational", "Float", "Decimal", "RoundingMode", "Rounding", "__version__"]
+
+
+class RoundingMode(_IntEnum):
+    """Binary rounding directions. Nearest breaks ties to even."""
+
+    NEAREST = 0
+    TOWARD_ZERO = 1
+    TOWARD_POSITIVE = 2
+    TOWARD_NEGATIVE = 3
+    AWAY_FROM_ZERO = 4
+
+
+class Rounding(_IntEnum):
+    """Decimal rounding directions. Down truncates and up rounds away from zero."""
+
+    HALF_EVEN = 0
+    DOWN = 1
+    CEILING = 2
+    FLOOR = 3
+    UP = 4
+    HALF_UP = 5
+    HALF_DOWN = 6
+
+
+_path = _os.environ.get("PUREMP_LIBRARY") or _find_library("puremp")
+if not _path:
+    raise ImportError("Set PUREMP_LIBRARY to the full path of the puremp shared library")
+try:
+    _lib = _ct.CDLL(_path)
+except OSError as exc:
+    raise ImportError(f"Could not load puremp from {_path!r}: {exc}") from exc
+
+_U32, _U64, _I64, _CInt = _ct.c_uint32, _ct.c_uint64, _ct.c_int64, _ct.c_int
+_Text, _Raw, _Double = _ct.c_char_p, _ct.c_void_p, _ct.c_double
+
+
+def _bind(name, result, *args):
+    try:
+        function = getattr(_lib, "puremp_" + name)
+    except AttributeError as exc:
+        raise ImportError(f"Rebuild the puremp shared library. Missing puremp_{name}") from exc
+    function.argtypes = args
+    function.restype = result
+    return function
+
+
+# Only the static version string may be converted to bytes automatically.
+__version__ = _bind("version", _Text)().decode("ascii")
+_free_string = _bind("string_free", None, _Raw)
+
+
+class _API:
+    def __init__(self, name, *, binary_float=False):
+        self.name = name
+        # Distinct opaque pointer types catch handle mixups before entering C.
+        ptr = self.ptr = type("_" + name + "_ptr", (_Raw,), {})
+        self.bind("free", None, ptr)
+        self.bind("cmp", _CInt, ptr, ptr)
+        if binary_float:
+            self.bind("to_string", _Raw, ptr, _U32)
+        else:
+            self.bind("from_str", ptr, _Text)
+            self.bind("to_string", _Raw, ptr)
+        for op in ("add", "sub", "mul"):
+            self.bind(op, ptr, ptr, ptr, *((_U64, _CInt) if binary_float else ()))
+
+    def bind(self, name, result, *args):
+        setattr(self, name, _bind(self.name + "_" + name, result, *args))
+
+
+_i, _r = _API("int"), _API("rat")
+_f, _d = _API("float", binary_float=True), _API("decimal")
+_I, _R, _F, _D = _i.ptr, _r.ptr, _f.ptr, _d.ptr
+_i.bind("from_i64", _I, _I64)
+_i.bind("sign", _CInt, _I)
+_i.bind("neg", _I, _I)
+_i.bind("pow", _I, _I, _U64)
+_i.bind("modpow", _I, _I, _I, _I)
+_i.bind("isqrt", _I, _I)
+for _name in ("div", "rem", "gcd"):
+    _i.bind(_name, _I, _I, _I)
+_r.bind("new", _R, _I, _I)
+_r.bind("div", _R, _R, _R)
+_r.bind("from_double", _R, _Double)
+_r.bind("to_double", _Double, _R)
+_f.bind("from_double", _F, _Double, _U64)
+_f.bind("from_int", _F, _I, _U64, _CInt)
+_f.bind("from_rat", _F, _R, _U64, _CInt)
+_f.bind("from_exact_string", _F, _Text)
+_f.bind("to_exact_string", _Raw, _F)
+_f.bind("to_shortest_string", _Raw, _F)
+_f.bind("to_double", _Double, _F)
+_f.bind("precision", _U64, _F)
+_f.bind("pi", _F, _U64, _CInt)
+_f.bind("div", _F, _F, _F, _U64, _CInt)
+for _name in ("sqrt", "ln", "exp", "sin", "cos"):
+    _f.bind(_name, _F, _F, _U64, _CInt)
+_d.bind("to_scientific_string", _Raw, _D)
+_d.bind("div", _D, _D, _D, _U32, _CInt)
+_d.bind("div_quantized", _D, _D, _D, _I64, _CInt)
+_d.bind("quantize", _D, _D, _I64, _CInt)
+_d.bind("sqrt", _D, _D, _U32, _CInt)
+_d.bind("pow", _D, _D, _U32)
+
+
+def _text(value):
+    if not isinstance(value, str):
+        raise TypeError("expected a numeric string")
+    data = str.encode(value, "utf-8")
+    if b"\0" in data:
+        raise ValueError("embedded NUL in numeric string")
+    return data
+
+
+def _read(address):
+    if not address:
+        raise ArithmeticError("puremp formatting failed")
+    try:
+        return _ct.string_at(address).decode("ascii")
+    finally:
+        _free_string(address)
+
+
+def _integer(value, bits, *, signed=False, positive=False):
+    value = _op.index(value)
+    if positive and value < 1:
+        raise ValueError("precision must be positive")
+    lower, upper = (-(1 << (bits - 1)), 1 << (bits - 1)) if signed else (0, 1 << bits)
+    if not lower <= value < upper:
+        raise OverflowError(f"expected an integer in [{lower}, {upper})")
+    return value
+
+
+def _mode(value, enum):
+    if not isinstance(value, enum):
+        raise TypeError(f"expected a {enum.__name__} member")
+    return int(value)
+
+
+def _int_text(value):
+    # Avoid Python's process-wide limit on decimal conversions of large ints.
+    return str(_PyDecimal(value)) if isinstance(value, int) else str(value)
+
+
+class _Number:
+    __slots__ = ("__address", "__weakref__")
+
+    @classmethod
+    def _own(cls, ptr, error=ArithmeticError):
+        if not ptr:
+            raise error(f"puremp {cls.__name__} operation failed")
+        obj = object.__new__(cls)
+        object.__setattr__(obj, "_Number__address", ptr.value)
+        # Earlier atexit handlers can still use live numbers during shutdown.
+        _weakref.finalize(obj, cls._api.free, ptr).atexit = False
+        return obj
+
+    @property
+    def _as_parameter_(self):
+        # ctypes keeps the Python arguments alive for the entire native call.
+        return self._api.ptr(self.__address)
+
+    def __setattr__(self, name, value):
+        raise AttributeError("puremp values are immutable")
+
+    def __delattr__(self, name):
+        raise AttributeError("puremp values are immutable")
+
+    def __copy__(self):
+        return self
+
+    def __deepcopy__(self, memo):
+        return self
+
+    def __reduce__(self):
+        return type(self), (str(self),)
+
+    def __str__(self):
+        return _read(self._api.to_string(self))
+
+    def __repr__(self):
+        return f"{type(self).__name__}({str(self)!r})"
+
+    def _coerce(self, other):
+        if isinstance(other, (type(self), Int, int)):
+            return type(self)(other)
+        return NotImplemented
+
+    def _compare(self, other, op):
+        other = self._coerce(other)
+        if other is NotImplemented:
+            return NotImplemented
+        result = self._api.cmp(self, other)
+        if result == -2:
+            if isinstance(self, Float):
+                return False  # unordered NaN
+            raise ArithmeticError("puremp comparison failed")
+        return op(result, 0)
+
+    def __eq__(self, other):
+        return self._compare(other, _op.eq)
+
+    def __lt__(self, other):
+        return self._compare(other, _op.lt)
+
+    def __le__(self, other):
+        return self._compare(other, _op.le)
+
+    def __gt__(self, other):
+        return self._compare(other, _op.gt)
+
+    def __ge__(self, other):
+        return self._compare(other, _op.ge)
+
+    def __bool__(self):
+        return self != 0
+
+    def _binary(self, operation, other, reverse=False):
+        other = self._coerce(other)
+        if other is NotImplemented:
+            return NotImplemented
+        a, b = (other, self) if reverse else (self, other)
+        return self._own(operation(a, b))
+
+    def __add__(self, other):
+        return self._binary(self._api.add, other)
+
+    __radd__ = __add__
+
+    def __sub__(self, other):
+        return self._binary(self._api.sub, other)
+
+    def __rsub__(self, other):
+        return self._binary(self._api.sub, other, reverse=True)
+
+    def __mul__(self, other):
+        return self._binary(self._api.mul, other)
+
+    __rmul__ = __mul__
+
+    def __neg__(self):
+        return self * -1
+
+    def __abs__(self):
+        return -self if self < 0 else self
+
+
+class Int(_Number):
+    """Arbitrary-precision signed integer. The / operator returns a Rational."""
+
+    __slots__ = ()
+    _api = _i
+
+    def __new__(cls, value=0):
+        if isinstance(value, cls):
+            return value
+        if isinstance(value, int):
+            if -(1 << 63) <= value < (1 << 63):
+                return cls._own(_i.from_i64(value))
+            value = _int_text(value)
+        return cls._own(_i.from_str(_text(value)), ValueError)
+
+    def __int__(self):
+        return int(_PyDecimal(str(self)))
+
+    __index__ = __int__
+
+    def __neg__(self):
+        return self._own(_i.neg(self))
+
+    def sign(self):
+        """Return -1, 0 or 1 according to the sign."""
+        result = _i.sign(self)
+        if result == -2:
+            raise ArithmeticError("puremp sign failed")
+        return result
+
+    def __bool__(self):
+        return self.sign() != 0
+
+    def __truediv__(self, other):
+        if isinstance(other, (Int, int)):
+            return Rational(self, other)
+        return NotImplemented
+
+    def __rtruediv__(self, other):
+        if isinstance(other, (Int, int)):
+            return Rational(other, self)
+        return NotImplemented
+
+    def div_trunc(self, other):
+        """Integer quotient truncated toward zero, as in the C ABI."""
+        return self._own(_i.div(self, Int(other)), ZeroDivisionError)
+
+    def rem_trunc(self, other):
+        """Truncated remainder with the sign of the dividend."""
+        return self._own(_i.rem(self, Int(other)), ZeroDivisionError)
+
+    def __divmod__(self, other):
+        if not isinstance(other, (Int, int)):
+            return NotImplemented
+        other = Int(other)
+        q, r = self.div_trunc(other), self.rem_trunc(other)
+        if r and r.sign() != other.sign():
+            return q - 1, r + other
+        return q, r
+
+    def __floordiv__(self, other):
+        if not isinstance(other, (Int, int)):
+            return NotImplemented
+        other = Int(other)
+        q = self.div_trunc(other)
+        if self.sign() != other.sign() and self.rem_trunc(other):
+            return q - 1
+        return q
+
+    def __mod__(self, other):
+        if not isinstance(other, (Int, int)):
+            return NotImplemented
+        other = Int(other)
+        r = self.rem_trunc(other)
+        return r + other if r and r.sign() != other.sign() else r
+
+    def __rdivmod__(self, other):
+        return divmod(Int(other), self) if isinstance(other, int) else NotImplemented
+
+    def __rfloordiv__(self, other):
+        return Int(other) // self if isinstance(other, int) else NotImplemented
+
+    def __rmod__(self, other):
+        return Int(other) % self if isinstance(other, int) else NotImplemented
+
+    def __pow__(self, exponent, modulo=None):
+        if modulo is None:
+            return self._own(_i.pow(self, _integer(exponent, 64)), OverflowError)
+        modulus = Int(modulo)
+        result = self.modpow(exponent, modulus)
+        return result + modulus if modulus.sign() < 0 and result else result
+
+    def modpow(self, exponent, modulus):
+        """Modular power with a nonnegative exponent and nonnegative residue."""
+        exponent, modulus = Int(exponent), Int(modulus)
+        if exponent.sign() < 0:
+            raise ValueError("negative modular exponent")
+        if not modulus:
+            raise ZeroDivisionError("zero modulus")
+        return self._own(_i.modpow(self, exponent, modulus))
+
+    def gcd(self, other):
+        return self._own(_i.gcd(self, Int(other)))
+
+    def isqrt(self):
+        return self._own(_i.isqrt(self), ValueError)
+
+
+class Rational(_Number):
+    """Exact fraction built from integers, a numeric string or a finite float."""
+
+    __slots__ = ()
+    _api = _r
+
+    def __new__(cls, numerator=0, denominator=None):
+        if denominator is None:
+            if isinstance(numerator, cls):
+                return numerator
+            if isinstance(numerator, float):
+                return cls._own(_r.from_double(numerator), ValueError)
+            if isinstance(numerator, str):
+                return cls._own(_r.from_str(_text(numerator)), ValueError)
+            denominator = 1
+        return cls._own(_r.new(Int(numerator), Int(denominator)), ZeroDivisionError)
+
+    def __float__(self):
+        return _r.to_double(self)
+
+    def __truediv__(self, other):
+        other = self._coerce(other)
+        if other is NotImplemented:
+            return NotImplemented
+        return self._own(_r.div(self, other), ZeroDivisionError)
+
+    def __rtruediv__(self, other):
+        other = self._coerce(other)
+        return NotImplemented if other is NotImplemented else other / self
+
+
+def _precision(value):
+    # The ABI receives a uint64_t but the underlying bit count is uint32_t.
+    return _integer(value, 32, positive=True)
+
+
+def _binary_exponent(exact):
+    if "p" not in exact:
+        return 0  # special value or zero
+    return int(exact.partition("p")[2].partition("@")[0])
+
+
+class Float(_Number):
+    """Binary float with explicit precision in bits. Defaults to 53 bits."""
+
+    __slots__ = ()
+    _api = _f
+
+    def __new__(cls, value=0, precision=None, rounding=RoundingMode.NEAREST):
+        mode = _mode(rounding, RoundingMode)
+        if isinstance(value, cls):
+            if precision is None or _precision(precision) == value.precision:
+                return value
+            return value.mul(Float(1, 1), precision, rounding)
+        bits = 53 if precision is None else _precision(precision)
+        if isinstance(value, (Int, int)):
+            return cls._own(_f.from_int(Int(value), bits, mode))
+        if isinstance(value, float):
+            if not mode or not value or not _math.isfinite(value):
+                return cls._own(_f.from_double(value, bits))
+            # The binary64 entry point always rounds to nearest. Route directed
+            # rounding through the exact fraction of the native float.
+            value = Rational(value)
+        if isinstance(value, str):
+            fraction = Rational(value)
+            if value.lstrip().startswith("-") and not fraction:
+                return cls._own(_f.from_double(-0.0, bits))
+            value = fraction
+        if isinstance(value, Rational):
+            return cls._own(_f.from_rat(value, bits, mode))
+        raise TypeError("expected an integer, fraction, numeric string or float")
+
+    @classmethod
+    def pi(cls, precision=53, rounding=RoundingMode.NEAREST):
+        return cls._own(_f.pi(_precision(precision), _mode(rounding, RoundingMode)))
+
+    @classmethod
+    def from_exact_string(cls, text):
+        """Restore a binary encoding from to_exact_string(), including precision."""
+        data = _text(text)
+        _precision(int(data.rpartition(b"@")[2]))
+        return cls._own(_f.from_exact_string(data), ValueError)
+
+    @property
+    def precision(self):
+        return _f.precision(self)
+
+    def to_exact_string(self):
+        """Return a lossless string, including the sign of zero and precision."""
+        return _read(_f.to_exact_string(self))
+
+    def to_string(self, frac_digits):
+        """Format with a fixed number of decimal places, rounding halves up."""
+        digits = _integer(frac_digits, 32)
+        exact = self.to_exact_string()
+        if abs(_binary_exponent(exact)) >= 1 << 32:
+            raise OverflowError("binary exponent too large for fixed formatting")
+        text = _read(_f.to_string(self, digits))
+        return "-" + text if exact.startswith("-0@") else text
+
+    def __str__(self):
+        exact = self.to_exact_string()
+        if exact.startswith("-0@"):
+            return "-0"
+        # Shortest formatting expands the exact rational and tests decimal
+        # candidates. Keep extreme values compact in ordinary displays.
+        if abs(_binary_exponent(exact)) > 4096 or self.precision > 4096:
+            return exact
+        return _read(_f.to_shortest_string(self))
+
+    def __repr__(self):
+        return f"Float.from_exact_string({self.to_exact_string()!r})"
+
+    def __reduce__(self):
+        return Float.from_exact_string, (self.to_exact_string(),)
+
+    def __float__(self):
+        return _f.to_double(self)
+
+    def __abs__(self):
+        return -self if self.to_exact_string().startswith("-") else self
+
+    def _coerce(self, other):
+        if isinstance(other, Float):
+            return other
+        if isinstance(other, (Int, int)):
+            return Float(other, max(1, int(other).bit_length()))
+        if isinstance(other, float):
+            return Float(other, 53)
+        return NotImplemented
+
+    def _binary(self, operation, other, reverse=False):
+        if not isinstance(other, (Float, Int, int, float)):
+            return NotImplemented
+        return self._operate(operation, other, None, RoundingMode.NEAREST, reverse)
+
+    def _operate(self, operation, other, precision, rounding, reverse=False):
+        if precision is None:
+            precision = max(self.precision, other.precision) if isinstance(other, Float) else self.precision
+        other = self._coerce(other)
+        if other is NotImplemented:
+            raise TypeError("expected a Float, integer or native float")
+        a, b = (other, self) if reverse else (self, other)
+        return self._own(operation(a, b, _precision(precision), _mode(rounding, RoundingMode)))
+
+    def __truediv__(self, other):
+        return self._binary(_f.div, other)
+
+    def __rtruediv__(self, other):
+        return self._binary(_f.div, other, reverse=True)
+
+    def add(self, other, precision=None, rounding=RoundingMode.NEAREST):
+        return self._operate(_f.add, other, precision, rounding)
+
+    def sub(self, other, precision=None, rounding=RoundingMode.NEAREST):
+        return self._operate(_f.sub, other, precision, rounding)
+
+    def mul(self, other, precision=None, rounding=RoundingMode.NEAREST):
+        return self._operate(_f.mul, other, precision, rounding)
+
+    def div(self, other, precision=None, rounding=RoundingMode.NEAREST):
+        return self._operate(_f.div, other, precision, rounding)
+
+    def _unary(self, operation, precision, rounding):
+        bits = self.precision if precision is None else _precision(precision)
+        return self._own(operation(self, bits, _mode(rounding, RoundingMode)))
+
+    def sqrt(self, precision=None, rounding=RoundingMode.NEAREST):
+        return self._unary(_f.sqrt, precision, rounding)
+
+    def ln(self, precision=None, rounding=RoundingMode.NEAREST):
+        return self._unary(_f.ln, precision, rounding)
+
+    def exp(self, precision=None, rounding=RoundingMode.NEAREST):
+        return self._unary(_f.exp, precision, rounding)
+
+    def sin(self, precision=None, rounding=RoundingMode.NEAREST):
+        return self._unary(_f.sin, precision, rounding)
+
+    def cos(self, precision=None, rounding=RoundingMode.NEAREST):
+        return self._unary(_f.cos, precision, rounding)
+
+
+class Decimal(_Number):
+    """Base-10 numbers retaining scale. Use div or div_quantized for division."""
+
+    __slots__ = ()
+    _api = _d
+
+    def __new__(cls, value=0):
+        if isinstance(value, cls):
+            return value
+        if isinstance(value, (int, Int)):
+            value = _int_text(value)
+        return cls._own(_d.from_str(_text(value)), ValueError)
+
+    def to_scientific_string(self):
+        return _read(_d.to_scientific_string(self))
+
+    def __str__(self):
+        text = self.to_scientific_string()
+        if abs(int(text.partition("e")[2])) > 10000:
+            return text
+        return super().__str__()
+
+    def __float__(self):
+        return float(self.to_scientific_string())
+
+    def __repr__(self):
+        return f"Decimal({self.to_scientific_string()!r})"
+
+    def __reduce__(self):
+        # Plain notation loses positive exponents, including the scale of zero.
+        return Decimal, (self.to_scientific_string(),)
+
+    def __pow__(self, exponent, modulo=None):
+        if modulo is not None:
+            return NotImplemented
+        return self._own(_d.pow(self, _integer(exponent, 32)))
+
+    def div(self, other, digits, rounding=Rounding.HALF_EVEN):
+        """Divide to the requested number of significant decimal digits."""
+        other = Decimal(other)
+        if not other:
+            raise ZeroDivisionError("zero divisor")
+        digits = _integer(digits, 32, positive=True)
+        return self._own(_d.div(self, other, digits, _mode(rounding, Rounding)))
+
+    def div_quantized(self, other, exponent, rounding=Rounding.HALF_EVEN):
+        """Divide and round once to a multiple of 10**exponent."""
+        other = Decimal(other)
+        if not other:
+            raise ZeroDivisionError("zero divisor")
+        exponent = _integer(exponent, 64, signed=True)
+        return self._own(_d.div_quantized(self, other, exponent, _mode(rounding, Rounding)))
+
+    def quantize(self, exponent, rounding=Rounding.HALF_EVEN):
+        """Round to a multiple of 10**exponent."""
+        exponent = _integer(exponent, 64, signed=True)
+        return self._own(_d.quantize(self, exponent, _mode(rounding, Rounding)))
+
+    def sqrt(self, digits, rounding=Rounding.HALF_EVEN):
+        if self < 0:
+            raise ValueError("negative decimal square root")
+        digits = _integer(digits, 32, positive=True)
+        return self._own(_d.sqrt(self, digits, _mode(rounding, Rounding)))

@@ -146,7 +146,7 @@ jobs:
         run: cargo check --features "${{ env.STABLE_FEATURES }}" --all-targets
 
   c_abi:
-    name: C ABI smoke test
+    name: C ABI and Python bindings
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -164,9 +164,21 @@ jobs:
 
       - name: Compile and run the C smoke test
         run: |
-          cc tests/ffi_smoke.c -I include target/release/libpuremp.a \
+          cc -Wall -Wextra -Werror tests/ffi_smoke.c -I include target/release/libpuremp.a \
              -lpthread -ldl -lm -o ffi_smoke
           ./ffi_smoke
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: Verify the Python bindings against the shared library
+        env:
+          PUREMP_LIBRARY: ${{ github.workspace }}/target/release/libpuremp.so
+          PYTHONPATH: python
+        run: |
+          python3 -m unittest discover -s python/tests
+          python3 -m doctest python/README.md
 
   docs:
     name: Docs build (warnings denied)

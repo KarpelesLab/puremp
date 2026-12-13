@@ -129,7 +129,8 @@ else:
 
 # Optional symbols keep earlier wheels usable for existing operations.
 for _names, _arity, _rounded in (
-    ("exp2 expm1 log2 log1p sinpi cospi asin acos atan sinh cosh tanh asinh acosh atanh erf erfc", 1, True),
+    ("exp2 expm1 log2 log1p sinpi cospi asin acos atan sinh cosh tanh asinh acosh atanh erf erfc gamma ln_gamma zeta", 1, True),
+    ("e ln2 euler_gamma catalan", 0, True),
     ("hypot pow", 2, True),
     ("atan2", 2, True),
     ("fma", 3, True),
@@ -726,6 +727,38 @@ class Float(_Number):
 
     def fma(self, multiplier, addend, precision=None, rounding=RoundingMode.NEAREST):
         return self._math("fma", (multiplier, addend), precision, rounding)
+
+    def gamma(self, precision=None, rounding=RoundingMode.NEAREST):
+        return self._math("gamma", (), precision, rounding)
+
+    def ln_gamma(self, precision=None, rounding=RoundingMode.NEAREST):
+        return self._math("ln_gamma", (), precision, rounding)
+
+    def zeta(self, precision=None, rounding=RoundingMode.NEAREST):
+        return self._math("zeta", (), precision, rounding)
+
+    @classmethod
+    def _constant(cls, name, precision, rounding):
+        operation = getattr(_f, name, None)
+        if operation is None:
+            raise NotImplementedError(f"Rebuild the puremp library to enable Float.{name}()")
+        return cls._own(operation(_precision(precision), _mode(rounding, RoundingMode)))
+
+    @classmethod
+    def e(cls, precision=53, rounding=RoundingMode.NEAREST):
+        return cls._constant("e", precision, rounding)
+
+    @classmethod
+    def ln2(cls, precision=53, rounding=RoundingMode.NEAREST):
+        return cls._constant("ln2", precision, rounding)
+
+    @classmethod
+    def euler_gamma(cls, precision=53, rounding=RoundingMode.NEAREST):
+        return cls._constant("euler_gamma", precision, rounding)
+
+    @classmethod
+    def catalan(cls, precision=53, rounding=RoundingMode.NEAREST):
+        return cls._constant("catalan", precision, rounding)
 
     def erf_inv(self, precision=None):
         return self._math("erf_inv", (), precision, None)

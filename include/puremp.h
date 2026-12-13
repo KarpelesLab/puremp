@@ -181,6 +181,14 @@ PurempFloat *puremp_float_atan2(const PurempFloat *a, const PurempFloat *b, uint
 PurempFloat *puremp_float_pow(const PurempFloat *a, const PurempFloat *b, uint64_t precision, int rounding);
 PurempFloat *puremp_float_fma(const PurempFloat *a, const PurempFloat *b, const PurempFloat *c, uint64_t precision, int rounding);
 
+PurempFloat *puremp_float_gamma(const PurempFloat *a, uint64_t precision, int rounding);
+PurempFloat *puremp_float_ln_gamma(const PurempFloat *a, uint64_t precision, int rounding);
+PurempFloat *puremp_float_zeta(const PurempFloat *a, uint64_t precision, int rounding);
+PurempFloat *puremp_float_e(uint64_t precision, int rounding);
+PurempFloat *puremp_float_ln2(uint64_t precision, int rounding);
+PurempFloat *puremp_float_euler_gamma(uint64_t precision, int rounding);
+PurempFloat *puremp_float_catalan(uint64_t precision, int rounding);
+
 /* Approximations rounded to the requested precision. Gamma arguments
  * are shape and x. Beta arguments are shape a, shape b and x. */
 PurempFloat *puremp_float_erf_inv(const PurempFloat *a, uint64_t precision);

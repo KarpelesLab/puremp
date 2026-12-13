@@ -51,6 +51,9 @@ static void check_aggregates(void) {
     check_component("hypot", puremp_float_hypot(three, four, 80, 0), 5);
     check_component("log2", puremp_float_log2(four, 80, 0), 2);
     check_component("power", puremp_float_pow(three, four, 80, 0), 81);
+    check_component("gamma", puremp_float_gamma(four, 80, 0), 6);
+    check_component("zeta", puremp_float_zeta(zero, 80, 0), -0.5);
+    check_component("ln2", puremp_float_ln2(80, 0), log(2.0));
     check_component("erfc", puremp_float_erfc(zero, 80, 0), 1);
     check_component("inverse erf", puremp_float_erf_inv(zero, 80), 0);
     check_component("gamma Q", puremp_float_gamma_q(three, zero, 80), 1);

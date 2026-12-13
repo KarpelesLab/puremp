@@ -68,3 +68,27 @@ approximate!(
     c
 );
 approximate!(puremp_float_incomplete_beta, incomplete_beta, b, c);
+
+macro_rules! constant {
+    ($name:ident,$method:ident) => {
+        #[doc=concat!("Returns the constant via [`Float::",stringify!($method),"`], or null on error.")]
+        #[unsafe(no_mangle)]
+        pub extern "C" fn $name(precision: u64, rounding: c_int) -> *mut PurempFloat {
+            catch_pointer(|| {
+                if precision == 0 || precision >= 1 << 30 || !(0..=4).contains(&rounding) {
+                    return None;
+                }
+                Float::$method(precision, rounding_from_c(rounding))
+                    .ok()
+                    .map(flt_handle)
+            })
+        }
+    };
+}
+rounded!(puremp_float_gamma, checked_gamma);
+rounded!(puremp_float_ln_gamma, checked_ln_gamma);
+rounded!(puremp_float_zeta, checked_zeta);
+constant!(puremp_float_e, checked_e);
+constant!(puremp_float_ln2, checked_ln2);
+constant!(puremp_float_euler_gamma, checked_euler_gamma);
+constant!(puremp_float_catalan, checked_catalan);

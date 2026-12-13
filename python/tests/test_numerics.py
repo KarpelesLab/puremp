@@ -26,6 +26,17 @@ class ScalarTests(unittest.TestCase):
         with self.assertRaises(TypeError):
             x.hypot("1")
 
+    def test_constants_and_special_values(self):
+        self.assertEqual(float(Float.e()), math.e)
+        self.assertEqual(float(Float.ln2()), math.log(2))
+        self.assertEqual(Float.euler_gamma(80).to_string(8), "0.57721566")
+        self.assertEqual(Float.catalan(80).to_string(8), "0.91596559")
+        self.assertEqual(Float(6).gamma(), 120)
+        self.assertEqual(Float(2).ln_gamma(), 0)
+        self.assertEqual(Float(0).zeta(), -0.5)
+        with self.assertRaises(ValueError):
+            Float(1).zeta()
+
     def test_distributions(self):
         one = Float(1, 128)
         t = Float(0.5)

@@ -13,7 +13,7 @@ libfuzzer-sys = "0.4"
 [dependencies.puremp]
 path = ".."
 default-features = false
-features = ["decimal", "fft", "series", "sparse"]
+features = ["decimal", "dyadic", "fft", "interval", "series", "sparse", "wire"]
 
 [[bin]]
 name = "nat_roundtrip"
@@ -81,6 +81,13 @@ bench = false
 [[bin]]
 name = "series_identities"
 path = "fuzz_targets/series_identities.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "wire_roundtrip"
+path = "fuzz_targets/wire_roundtrip.rs"
 test = false
 doc = false
 bench = false

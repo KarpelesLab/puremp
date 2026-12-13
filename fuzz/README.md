@@ -9,6 +9,7 @@ $ cargo install cargo-fuzz --locked
 $ cargo +nightly fuzz list
 $ cargo +nightly fuzz run float_ties -- -max_total_time=60 -max_len=4096
 $ cargo +nightly fuzz run sparse_dense -- -runs=2000
+$ cargo +nightly fuzz run wire_roundtrip -- -runs=20000 -max_len=4096
 ```
 
 | Target | Invariant |
@@ -23,6 +24,11 @@ $ cargo +nightly fuzz run sparse_dense -- -runs=2000
 | `sparse_dense` | Sparse matrix and polynomial products agree with dense arithmetic, including cancellation of duplicate entries. |
 | `fft_convolution` | Transform inversion recovers the input and linear convolution matches an integer reference. |
 | `series_identities` | Exact Taylor coefficients satisfy elementary function, reciprocal and derivative identities. |
+| `wire_roundtrip` | Bounded scalar, complex and matrix decoders accept only canonical messages. Wrong type tags, trailing bytes and messages over the byte budget fail. |
+
+`wire_roundtrip` exercises raw [version 1 messages](../docs/wire.md) as
+well as arbitrary payloads with an injected descriptor. This lets short
+inputs reach the numeric decoders and the matrix dimension checks.
 
 The [fuzz workflow](../.github/workflows/fuzz.yml) runs all targets weekly
 and on manual dispatch, with 60 seconds per target by default. It limits

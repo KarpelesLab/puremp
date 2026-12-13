@@ -6,6 +6,8 @@
 //!
 //! With `float`, use `lsqr` or `lsmr` for rectangular least squares and
 //! `sparse_solve_refined` for sparse LU with a verified residual bound.
+//! `checked_mul` and `checked_mul_vec` round each sparse dot product once.
+//! `SparseRefiner` reuses a factorization for repeated refined solves.
 //! Solving requires dense vectors and a factorization can add fill.
 //!
 //! ```
@@ -579,4 +581,8 @@ pub use positive::{SparseCholesky, Ssor, ichol0, sparse_cholesky};
 #[cfg(feature = "float")]
 mod least;
 #[cfg(feature = "float")]
-pub use least::{SparseLeastSquares, SparseRefinedSolution, lsmr, lsqr, sparse_solve_refined};
+pub use least::{
+    SparseLeastSquares, SparseRefinedSolution, SparseRefiner, lsmr, lsqr, sparse_solve_refined,
+};
+#[cfg(feature = "float")]
+mod products;

@@ -264,7 +264,7 @@ pub mod sparse;
 #[cfg(all(feature = "sparse", feature = "float"))]
 pub use sparse::{
     IterativeSolution, Jacobi, SparseCholesky, SparseLeastSquares, SparseLu, SparseRefinedSolution,
-    Ssor, bicgstab, conjugate_gradient, conjugate_gradient_preconditioned, gmres,
+    SparseRefiner, Ssor, bicgstab, conjugate_gradient, conjugate_gradient_preconditioned, gmres,
     gmres_preconditioned, ichol0, ilu0, lsmr, lsqr, sparse_cholesky, sparse_lu,
     sparse_solve_refined,
 };

@@ -1,5 +1,5 @@
 //! Rectangular sparse solves and sparse iterative refinement.
-use super::{SparseMatrix, factor::work, sparse_lu};
+use super::{SparseLu, SparseMatrix, factor::work, sparse_lu};
 use crate::{
     Error, Float, Int, Result,
     RoundingMode::{self, AwayFromZero, Nearest},
@@ -245,44 +245,81 @@ pub fn sparse_solve_refined(
     if a.rows() != a.cols() || b.len() != a.rows() {
         return Err(Error::Domain);
     }
-    let w = work(b.len(), precision, a.entries.values().chain(b))?;
-    let lu = sparse_lu(a, precision)?;
-    let mut x = lu.solve(b, w)?;
-    let mut best = None;
-    for step in 0..=max_steps {
-        let sol = x
-            .iter()
-            .map(|z| z.round(precision, Nearest))
-            .collect::<Vec<_>>();
-        let bound = residual(a, b, &sol, w, AwayFromZero)?
-            .into_iter()
-            .fold(Float::zero(w), |m, r| if r.abs() > m { r.abs() } else { m });
-        if best
-            .as_ref()
-            .is_none_or(|r: &SparseRefinedSolution| bound < r.residual_bound)
-        {
-            best = Some(SparseRefinedSolution {
-                solution: sol,
-                residual_bound: bound,
-                iterations: step,
-            });
-        }
-        let current = best.as_mut().unwrap();
-        current.iterations = step;
-        if step == max_steps || current.residual_bound.is_zero() {
-            break;
-        }
-        let delta = lu.solve(&residual(a, b, &x, w, Nearest)?, w)?;
-        let mut changed = false;
-        for (xi, d) in x.iter_mut().zip(delta) {
-            let y = xi.checked_add(&d, w, Nearest)?;
-            changed |= y != *xi;
-            *xi = y;
-        }
-        if !changed {
-            current.iterations += 1;
-            break;
-        }
+    work(b.len(), precision, b.iter())?;
+    SparseRefiner::new(a, precision)?.solve(b, precision, max_steps)
+}
+
+/// Reusable sparse LU factorization paired with the original system
+/// for iterative refinement. Borrowing the matrix keeps the residual
+/// checks tied to the coefficients used to compute the factors.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SparseRefiner<'a> {
+    matrix: &'a M,
+    lu: SparseLu,
+}
+
+impl<'a> SparseRefiner<'a> {
+    /// Factorizes once at the requested precision. See [`sparse_lu`].
+    pub fn new(matrix: &'a M, precision: u64) -> Result<Self> {
+        Ok(Self {
+            matrix,
+            lu: sparse_lu(matrix, precision)?,
+        })
     }
-    Ok(best.unwrap())
+
+    /// Reuses the stored factors to solve with a fresh right-hand side.
+    /// The requested output precision may differ from factor precision.
+    /// Low-precision factors may slow convergence. As in [`sparse_solve_refined`],
+    /// the residual bound applies to the returned vector regardless of convergence.
+    pub fn solve(
+        &self,
+        b: &[Float],
+        precision: u64,
+        max_steps: usize,
+    ) -> Result<SparseRefinedSolution> {
+        let a = self.matrix;
+        if b.len() != a.rows() {
+            return Err(Error::Domain);
+        }
+        let w = work(b.len(), precision, a.entries.values().chain(b))?;
+        let lu = &self.lu;
+        let mut x = lu.solve(b, w)?;
+        let mut best = None;
+        for step in 0..=max_steps {
+            let sol = x
+                .iter()
+                .map(|z| z.round(precision, Nearest))
+                .collect::<Vec<_>>();
+            let bound = residual(a, b, &sol, w, AwayFromZero)?
+                .into_iter()
+                .fold(Float::zero(w), |m, r| if r.abs() > m { r.abs() } else { m });
+            if best
+                .as_ref()
+                .is_none_or(|r: &SparseRefinedSolution| bound < r.residual_bound)
+            {
+                best = Some(SparseRefinedSolution {
+                    solution: sol,
+                    residual_bound: bound,
+                    iterations: step,
+                });
+            }
+            let current = best.as_mut().unwrap();
+            current.iterations = step;
+            if step == max_steps || current.residual_bound.is_zero() {
+                break;
+            }
+            let delta = lu.solve(&residual(a, b, &x, w, Nearest)?, w)?;
+            let mut changed = false;
+            for (xi, d) in x.iter_mut().zip(delta) {
+                let y = xi.checked_add(&d, w, Nearest)?;
+                changed |= y != *xi;
+                *xi = y;
+            }
+            if !changed {
+                current.iterations += 1;
+                break;
+            }
+        }
+        Ok(best.unwrap())
+    }
 }

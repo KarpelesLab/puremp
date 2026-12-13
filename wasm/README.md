@@ -2,7 +2,7 @@
 
 This directory builds a local JavaScript package with a WebAssembly module
 and TypeScript declarations. It imports the parent Rust library with the
-`float` and `stats` features and their integer and rational dependencies. The bindings
+`float`, `stats`, `linalg` and `complex` features and their dependencies. The bindings
 use a separate Cargo workspace.
 
 ## Build and test
@@ -142,7 +142,7 @@ stored dyadic fraction. `toNumber(mode?)` can round, underflow or overflow.
 
 Use `new FloatVector()` for a sum or dot product with one final rounding.
 `push(x)` copies the stored Float so you can free the original immediately.
-Read `length` to count entries. `sum(bits, mode?)` and
+Use `get(i)` to copy entry i and `length` to count entries. `sum(bits, mode?)` and
 `dot(other, bits, mode?)` return new Floats and keep both vectors intact.
 Dot products require equal lengths. Free the vector after use.
 
@@ -159,6 +159,46 @@ console.log(total.toString()); // 1.25
 total.free();
 values.free();
 ```
+
+### FloatMatrix
+
+`new FloatMatrix(rows, cols, vector)` copies a `FloatVector` in row-major
+order. Use `get(i, j)` for zero-based indexing, `transpose()` for the
+transpose, and `rows`, `cols` and `precision` for dimensions and maximum
+entry precision. Each dimension and the total number of entries must be
+at most 1,048,576. `add`, `sub` and `matmul` take a second matrix and
+optional output precision and rounding mode. Each output entry rounds once.
+
+```js
+const { Float, FloatVector, FloatMatrix } = require('.');
+const data = new FloatVector();
+for (const text of ['3', '0', '0', '4']) {
+    const entry = new Float(text, 128);
+    data.push(entry);
+    entry.free();
+}
+const a = new FloatMatrix(2, 2, data);
+data.free();
+const factors = a.svd();
+const s = factors.singularValues;
+factors.free();
+const largest = s.get(0);
+console.log(largest.toNumber()); // 4
+for (const x of [a, s, largest]) x.free();
+```
+
+`qr()` returns thin `q` and `r` factors. `svd()` returns `u`,
+`singularValues` and `vt`. The result of `eigen()` provides `value(j)`
+and `vector(i, j)`, the entry in row i of the associated right eigenvector.
+These complex results have `real` and `imag` Float properties. Each component
+access creates an independent handle and needs a matching `free()`.
+
+Use `a.solveRefined(b, bits?, iterations?)` with a single-column matrix
+for b. Its `solution`, `residualBound`, `errorBound` and `iterations`
+give the solution column, verified infinity-norm bounds and correction
+count. The bounds apply to the stored binary inputs. Matrix functions
+`exp`, `log`, `sqrt`, `pow(exponent)`, `solveSylvester(b, c)` and the
+factorizations use numerical approximations. `pow` takes a Float exponent.
 
 ## Expressions and probability
 

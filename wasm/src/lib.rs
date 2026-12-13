@@ -22,6 +22,7 @@ macro_rules! float_methods {
     }
 }
 
+mod matrix;
 mod special;
 
 type JsResult<T> = Result<T, JsError>;

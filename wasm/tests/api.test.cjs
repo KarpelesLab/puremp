@@ -2,7 +2,7 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { Int, Rational, Float, FloatVector, Distribution, version } = require('..');
+const { Int, Rational, Float, FloatVector, FloatMatrix, Distribution, version } = require('..');
 
 const z = value => new Int(String(value));
 const q = value => new Rational(String(value));
@@ -281,4 +281,82 @@ test('certified distribution probabilities and inverse tails', () => {
         assert.equal(law.sf(law.isf(p, 56, 'down'), 32, 'nearest').compare(p), 0);
         law.free();
     }
+});
+
+function matrix(rows, cols, data) {
+    const v = new FloatVector();
+    for (const value of data) {
+        const x = f(value);
+        v.push(x);
+        x.free();
+    }
+    try {
+        return new FloatMatrix(rows, cols, v);
+    } finally {
+        v.free();
+    }
+}
+
+test('matrix arithmetic rounds exact dot products and validates shapes', () => {
+    const a = matrix(2, 2, [2, 1, 4, 3]);
+    const b = matrix(2, 2, [1, 0, 1, 1]);
+    assert.equal(a.add(b, 1, 'zero').get(0, 0).toNumber(), 2);
+    assert.equal(a.matmul(b, 1, 'up').get(0, 0).toNumber(), 4);
+    assert.equal(a.sub(b).transpose().get(0, 1).toNumber(), 3);
+    const x = matrix(1, 3, ['1e100', 1, '-1e100']);
+    const y = matrix(3, 1, [1, 1, 1]);
+    const z = x.matmul(y, 3);
+    assert.equal(z.get(0, 0).toNumber(), 1);
+    assert.deepEqual([z.rows, z.cols, z.precision], [1, 1, 3]);
+    assert.throws(() => matrix(2, 1, [0]));
+    assert.throws(() => matrix(2 ** 32, 0, []));
+    assert.throws(() => a.matmul(y));
+    assert.throws(() => a.get(-1, 0));
+    assert.throws(() => x.get(0, 0.5));
+    assert.throws(() => z.get(1, 0));
+    assert.throws(() => matrix(1 << 20, 0, []).matmul(matrix(0, 10, [])));
+    for (const obj of [a, b, x, y, z]) obj.free();
+});
+
+test('thin factors, complex eigenpairs, and verified solve have independent lifetimes', () => {
+    const a = matrix(2, 2, [3, 0, 0, 4]);
+    const b = matrix(2, 1, [6, 12]);
+    const { q, r } = a.qr();
+    const svd = a.svd();
+    const { u, singularValues, vt } = svd;
+    const refined = a.solveRefined(b, 96, 3);
+    assert.equal(refined.iterations, 0);
+    const { solution, residualBound, errorBound } = refined;
+    for (const obj of [a, b, svd, refined]) obj.free();
+    assert.equal(q.matmul(r).get(0, 0).toNumber(), 3);
+    assert.equal(singularValues.get(0).toNumber(), 4);
+    assert.equal(singularValues.get(1).toNumber(), 3);
+    assert.equal(u.rows, 2);
+    assert.equal(vt.cols, 2);
+    assert.throws(() => singularValues.get(2));
+    assert.equal(solution.get(1, 0).toNumber(), 3);
+    assert.equal(residualBound.toNumber(), 0);
+    assert.equal(errorBound.toNumber(), 0);
+    const eigen = matrix(2, 2, [0, -1, 1, 0]).eigen();
+    const value = eigen.value(0);
+    const entry = eigen.vector(0, 0);
+    assert.throws(() => eigen.vector(0, 2));
+    eigen.free();
+    assert.equal(Math.abs(value.imag.toNumber()), 1);
+    assert.equal(value.real.toNumber(), 0);
+    assert.equal(Math.hypot(entry.real.toNumber(), entry.imag.toNumber()), Math.SQRT1_2);
+    for (const obj of [q, r, u, vt, singularValues, solution, residualBound, errorBound, value, entry]) {
+        obj.free();
+    }
+});
+
+test('matrix functions obey scalar and Sylvester identities', () => {
+    const a = matrix(2, 2, [4, 0, 0, 9]);
+    assert.equal(a.sqrt().get(1, 1).toNumber(), 3);
+    assert.equal(a.exp().log().get(0, 0).toNumber(), 4);
+    assert.equal(a.pow(f('0.5')).get(0, 0).toNumber(), 2);
+    assert.equal(a.solveSylvester(a, a.add(a)).get(0, 0).toNumber(), 1);
+    assert.throws(() => a.svd(96, -1));
+    assert.throws(() => a.solveRefined(a));
+    a.free();
 });

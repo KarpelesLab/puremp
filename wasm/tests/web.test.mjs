@@ -7,7 +7,7 @@ import test from 'node:test';
 test('web module initializes from a Wasm response and evaluates expressions', async () => {
     const module = await readFile(new URL('../pkg/web/puremp.js', import.meta.url));
     const bytes = await readFile(new URL('../pkg/web/puremp_bg.wasm', import.meta.url));
-    const { default: init, Float, FloatVector, Distribution, Int, Rational } =
+    const { default: init, Float, FloatVector, FloatMatrix, Distribution, Int, Rational } =
         await import('data:text/javascript;base64,' + module.toString('base64'));
     await init({
         module_or_path: new Response(bytes, { headers: { 'Content-Type': 'application/wasm' } })
@@ -17,6 +17,12 @@ test('web module initializes from a Wasm response and evaluates expressions', as
     assert.equal(Float.pi(128).toFixed(16), '3.1415926535897932');
     const x = new Float('1', 72);
     const d = Distribution.exponential(x);
+    const entries = new FloatVector();
+    entries.push(x);
+    const a = new FloatMatrix(1, 1, entries);
+    assert.equal(a.matmul(a).get(0, 0).toNumber(), 1);
+    a.free();
+    entries.free();
     const values = new FloatVector();
     values.push(x);
     values.push(x.cbrt());

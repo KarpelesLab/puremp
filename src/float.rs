@@ -50,6 +50,7 @@
 mod arithmetic;
 mod certified;
 mod expression;
+mod reduce;
 
 use core::cmp::Ordering;
 use core::fmt;

@@ -1,0 +1,199 @@
+//! Exact dyadic reductions with sparse base-2^64 bins.
+use super::{Float, Repr, RoundingMode};
+use crate::{Error, Nat, Result};
+use alloc::{borrow::Cow, collections::BTreeMap, vec::Vec};
+use core::cmp::Ordering;
+
+const BASE: i128 = 1 << 64;
+
+#[derive(Default)]
+struct Accumulator {
+    // A slice contains fewer than 2^63 Floats, and each term contributes
+    // at most one u64 per position. Even the carry fits in a signed i128.
+    bins: BTreeMap<i128, i128>,
+    positive_zero: bool,
+    negative_zero: bool,
+}
+
+impl Accumulator {
+    fn zero(&mut self, negative: bool) {
+        if negative {
+            self.negative_zero = true
+        } else {
+            self.positive_zero = true
+        }
+    }
+
+    fn add(&mut self, negative: bool, sig: &Nat, exp: i128) {
+        let mut pos = exp.div_euclid(64);
+        let shift = exp.rem_euclid(64);
+        let sign = if negative { -1 } else { 1 };
+        let mut carry = 0;
+        for &word in sig.as_limbs() {
+            let wide = (u128::from(word) << shift) | carry;
+            *self.bins.entry(pos).or_default() += sign * i128::from(wide as u64);
+            carry = wide >> 64;
+            pos += 1;
+        }
+        if carry != 0 {
+            *self.bins.entry(pos).or_default() += sign * carry as i128;
+        }
+    }
+
+    fn finish(mut self, p: u64, mode: RoundingMode) -> Result<(Float, Ordering)> {
+        let p = p.max(1);
+        let down = mode == RoundingMode::TowardNegative;
+        if self.bins.is_empty() {
+            let negative = self.negative_zero && (!self.positive_zero || down);
+            return Ok((Float::zero_signed(negative, p), Ordering::Equal));
+        }
+        // Truncate carries toward zero, so a negative digit doesn't
+        // propagate through an arbitrarily long gap. The highest surviving
+        // digit determines the sign since |each digit| < BASE.
+        let mut digits = Vec::with_capacity(self.bins.len());
+        while let Some((i, x)) = self.bins.pop_first() {
+            if x / BASE != 0 {
+                *self.bins.entry(i + 1).or_default() += x / BASE;
+            }
+            if x % BASE != 0 {
+                digits.push((i, x % BASE));
+            }
+        }
+        let Some(&(_, top)) = digits.last() else {
+            return Ok((Float::zero_signed(down, p), Ordering::Equal));
+        };
+        let negative = top < 0;
+        // Convert to unsigned magnitude. A borrow through a gap creates
+        // a run of all-ones limbs, stored as a single half-open range.
+        let mut runs = Vec::new();
+        let mut borrow = 0;
+        let mut next = 0;
+        for (i, d) in digits {
+            if borrow != 0 && next < i {
+                runs.push((next, i, u64::MAX));
+            }
+            let x = (if negative { -d } else { d }) - borrow;
+            if x as u64 != 0 {
+                runs.push((i, i + 1, x as u64));
+            }
+            borrow = i128::from(x < 0);
+            next = i + 1;
+        }
+        debug_assert_eq!(borrow, 0);
+        let end = runs.last().unwrap().1;
+        // Keep the rounding bit and at least one sticky position even
+        // if the leading limb contains only one significant bit.
+        let start = runs[0].0.max(end - i128::from(p.div_ceil(64)) - 2);
+        let n = usize::try_from(end - start).map_err(|_| Error::ResourceLimit)?;
+        let mut limbs = Vec::new();
+        limbs
+            .try_reserve_exact(n)
+            .map_err(|_| Error::ResourceLimit)?;
+        limbs.resize(n, 0);
+        let sticky = runs[0].0 < start;
+        for (lo, hi, v) in runs {
+            if hi > start {
+                limbs[(lo.max(start) - start) as usize..(hi - start) as usize].fill(v);
+            }
+        }
+        limbs[0] |= u64::from(sticky);
+        Float::round_sig(
+            negative,
+            Cow::Owned(Nat::from_limb_vec(limbs)),
+            start * 64,
+            p,
+            mode,
+        )
+    }
+}
+
+impl Float {
+    fn reduce(
+        xs: &[Self],
+        ys: Option<&[Self]>,
+        p: u64,
+        mode: RoundingMode,
+        checked: bool,
+    ) -> Result<(Self, Ordering)> {
+        if ys.is_some_and(|y| y.len() != xs.len()) {
+            return Err(Error::Domain);
+        }
+        let mut acc = Accumulator::default();
+        let mut infinity = None;
+        for (i, x) in xs.iter().enumerate() {
+            let y = ys.map(|ys| &ys[i]);
+            let neg = x.is_sign_negative() ^ y.is_some_and(Self::is_sign_negative);
+            if !x.is_finite() || y.is_some_and(|v| !v.is_finite()) {
+                if checked
+                    || x.is_nan()
+                    || x.is_zero()
+                    || y.is_some_and(|v| v.is_nan() || v.is_zero())
+                    || infinity.is_some_and(|s| s != neg)
+                {
+                    return Err(Error::Domain);
+                }
+                infinity = Some(neg);
+                continue;
+            }
+            match (&x.repr, y.map(|v| &v.repr)) {
+                (Repr::Normal { sig, exp, .. }, None) => acc.add(neg, sig, i128::from(*exp)),
+                (Repr::Normal { sig, exp, .. }, Some(Repr::Normal { sig: b, exp: e, .. })) => {
+                    acc.add(neg, &sig.mul(b), i128::from(*exp) + i128::from(*e))
+                }
+                _ => acc.zero(neg),
+            }
+        }
+        if let Some(neg) = infinity {
+            return Ok((Self::inf_signed(neg, p), Ordering::Equal));
+        }
+        acc.finish(p, mode)
+    }
+
+    /// Sums finite inputs exactly and rounds once. Returns [`Error::Domain`]
+    /// for nonfinite inputs and [`Error::Overflow`] for an unrepresentable
+    /// final exponent. Storage follows the occupied limbs and output
+    /// precision, so distant exponents do not force a dense accumulator.
+    ///
+    /// ```
+    /// use puremp::{Float, RoundingMode::Nearest};
+    /// let big = Float::from_f64(1e100, 53, Nearest);
+    /// let one = Float::from_f64(1., 53, Nearest);
+    /// assert_eq!(Float::checked_sum(&[big.clone(), one.clone(), -big], 53, Nearest)?, one);
+    /// # Ok::<(),puremp::Error>(())
+    /// ```
+    pub fn checked_sum(xs: &[Self], p: u64, mode: RoundingMode) -> Result<Self> {
+        Self::reduce(xs, None, p, mode, true).map(|r| r.0)
+    }
+    /// Correctly rounded sum. Empty inputs give +0. An exact cancellation
+    /// gives −0 only under downward rounding. A sum of like-signed zeros
+    /// retains that sign. Opposite infinities or a NaN give NaN.
+    pub fn sum(xs: &[Self], p: u64, mode: RoundingMode) -> Self {
+        Self::sum_ternary(xs, p, mode).0
+    }
+    /// Like [`Self::sum`], also comparing the answer to the exact sum.
+    pub fn sum_ternary(xs: &[Self], p: u64, mode: RoundingMode) -> (Self, Ordering) {
+        Self::reduce(xs, None, p, mode, false).unwrap_or_else(|e| Self::reduction_error(e, p))
+    }
+    /// Dot product of finite slices with one final rounding. Neither
+    /// products nor partial sums need a representable exponent. Unequal
+    /// lengths and nonfinite inputs give [`Error::Domain`]. See [`Self::checked_sum`].
+    pub fn checked_dot(xs: &[Self], ys: &[Self], p: u64, mode: RoundingMode) -> Result<Self> {
+        Self::reduce(xs, Some(ys), p, mode, true).map(|r| r.0)
+    }
+    /// Correctly rounded dot product. Unequal lengths or a zero times
+    /// infinity give NaN. Other special values follow [`Self::sum`].
+    pub fn dot(xs: &[Self], ys: &[Self], p: u64, mode: RoundingMode) -> Self {
+        Self::dot_ternary(xs, ys, p, mode).0
+    }
+    /// Like [`Self::dot`], also comparing the answer to the exact product sum.
+    pub fn dot_ternary(xs: &[Self], ys: &[Self], p: u64, mode: RoundingMode) -> (Self, Ordering) {
+        Self::reduce(xs, Some(ys), p, mode, false).unwrap_or_else(|e| Self::reduction_error(e, p))
+    }
+    fn reduction_error(error: Error, p: u64) -> (Self, Ordering) {
+        if error == Error::Domain {
+            (Self::nan(p), Ordering::Equal)
+        } else {
+            panic!("Float reduction failed: {error}")
+        }
+    }
+}

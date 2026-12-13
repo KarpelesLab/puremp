@@ -96,6 +96,20 @@ static void check_aggregates(void) {
     const PurempFloat *values[] = {four, zero, zero, four};
     PurempFMatrix *mat = puremp_fmatrix_new(2, 2, values, 4);
     PurempFMatrix *rhs = puremp_fmatrix_new(2, 1, values, 2);
+    const PurempFloat *nilpotent[] = {zero, four, zero, zero};
+    PurempFMatrix *generator = puremp_fmatrix_new(2, 2, nilpotent, 4);
+    PurempFMatrix *exponential = puremp_fmatrix_exp(generator, 128);
+    PurempFMatrix *logarithm = puremp_fmatrix_log(exponential, 96, 16);
+    if (!exponential || !logarithm || puremp_fmatrix_precision(exponential) != 128 ||
+        puremp_fmatrix_precision(logarithm) != 96 || puremp_fmatrix_exp(rhs, 96) ||
+        puremp_fmatrix_log(exponential, 96, 0) || puremp_fmatrix_log(generator, 96, 16) ||
+        puremp_fmatrix_exp(NULL, 96) || puremp_fmatrix_log(NULL, 96, 16))
+        failures++;
+    puremp_fmatrix_free(generator);
+    check_component("matrix exponential", puremp_fmatrix_get(exponential, 0, 0), 1);
+    puremp_fmatrix_free(exponential);
+    check_component("matrix logarithm", puremp_fmatrix_get(logarithm, 0, 1), 4);
+    puremp_fmatrix_free(logarithm);
     PurempFMatrix *sol = puremp_fmatrix_solve(mat, rhs, 96);
     PurempFMatrix *fit = puremp_fmatrix_least_squares(mat, rhs, 96, 64);
     PurempFMatrix *l = puremp_fmatrix_cholesky(mat, 96);

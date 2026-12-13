@@ -201,6 +201,10 @@ if hasattr(_fm, "free"):
         _fm.bind(_name, _Size, _FM)
     _fm.bind("precision", _U64, _FM)
     _fm.bind("transpose", _FM, _FM)
+    if hasattr(_lib, "puremp_fmatrix_exp"):
+        _fm.bind("exp", _FM, _FM, _U64)
+    if hasattr(_lib, "puremp_fmatrix_log"):
+        _fm.bind("log", _FM, _FM, _U64, _Size)
     _fm.bind("cholesky", _FM, _FM, _U64)
     _fm.bind("solve", _FM, _FM, _FM, _U64)
     _fm.bind("least_squares", _FM, _FM, _FM, _U64, _Size)
@@ -1353,6 +1357,18 @@ class FloatMatrix(_MatrixBase):
         """Return the minimum-norm least-squares column using an SVD."""
         rhs, bits = self._column(rhs, precision)
         return self._own(_fm.least_squares(self, rhs, bits, self._sweeps(max_sweeps)), ValueError)
+
+    def exp(self, precision=None):
+        """Matrix exponential of a square matrix."""
+        if not hasattr(_fm, "exp"):
+            raise NotImplementedError("Rebuild the puremp library to enable FloatMatrix.exp()")
+        return self._own(_fm.exp(self, self._bits(precision)), ValueError)
+
+    def log(self, precision=None, max_steps=256):
+        """Principal real matrix logarithm with bounded QR and square root steps."""
+        if not hasattr(_fm, "log"):
+            raise NotImplementedError("Rebuild the puremp library to enable FloatMatrix.log()")
+        return self._own(_fm.log(self, self._bits(precision), self._sweeps(max_steps)), ValueError)
 
     def cholesky(self, precision=None):
         """Lower factor for a symmetric positive definite matrix."""

@@ -89,6 +89,18 @@ operation! {
     fn puremp_fmatrix_transpose(a:PurempFMatrix) -> PurempFMatrix { Some(a.transpose()) }
 }
 operation! {
+    /// Matrix exponential of a real square matrix.
+    fn puremp_fmatrix_exp(a:PurempFMatrix; precision:u64) -> PurempFMatrix {
+        linalg::matrix_exp(a,precision).ok()
+    }
+}
+operation! {
+    /// Principal real matrix logarithm with bounded Schur and root iterations.
+    fn puremp_fmatrix_log(a:PurempFMatrix; precision:u64, max_steps:usize) -> PurempFMatrix {
+        linalg::matrix_log(a,precision,max_steps).ok()
+    }
+}
+operation! {
     /// Lower triangular Cholesky factor.
     fn puremp_fmatrix_cholesky(a:PurempFMatrix; precision:u64) -> PurempFMatrix {
         Some(linalg::cholesky(a,precision).ok()?.l)

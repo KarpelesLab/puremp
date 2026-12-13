@@ -313,6 +313,11 @@ Use the exact `Matrix` class for rational linear algebra.
 3
 >>> print(a.solve([8, 27])[0, 0])
 2
+>>> x = FloatMatrix([[0, 2], [0, 0]], precision=128)
+>>> x.exp() == FloatMatrix([[1, 2], [0, 1]])
+True
+>>> x.exp().log() == x
+True
 >>> print(FloatMatrix([[1], [1], [1]]).least_squares([2, 3, 4])[0, 0])
 3
 
@@ -323,6 +328,13 @@ or a column matrix and return a column matrix. `least_squares`,
 `pseudoinverse` and `condition_number` accept `max_sweeps=` for the SVD.
 `mean`, `median`, `quantile`, `variance` and `std_dev` operate on all
 entries. Pass `sample=True` for the sample variance or standard deviation.
+
+`exp` and `log` evaluate the matrix exponential and the principal real
+matrix logarithm of a square matrix. The logarithm requires all eigenvalues
+to lie off the nonpositive real axis. The `max_steps=` argument limits
+QR steps and square roots separately. These numerical approximations can
+lose accuracy near the branch cut or for ill-conditioned matrices.
+Invalid inputs and failures to converge raise `ValueError`.
 
 NumPy is optional. With NumPy installed, `Matrix.from_numpy(array)` and
 `FloatMatrix.from_numpy(array, precision=160)` copy two-dimensional integer,

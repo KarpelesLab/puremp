@@ -351,6 +351,11 @@ size_t puremp_fmatrix_cols(const PurempFMatrix *a);
 uint64_t puremp_fmatrix_precision(const PurempFMatrix *a); /* maximum, 0 if empty or NULL */
 PurempFloat *puremp_fmatrix_get(const PurempFMatrix *a, size_t row, size_t col);
 PurempFMatrix *puremp_fmatrix_transpose(const PurempFMatrix *a);
+/* Matrix functions require square input. The principal real logarithm
+ * excludes eigenvalues on the nonpositive real axis. max_steps limits
+ * QR steps and square roots separately. A failed evaluation returns NULL. */
+PurempFMatrix *puremp_fmatrix_exp(const PurempFMatrix *a, uint64_t precision);
+PurempFMatrix *puremp_fmatrix_log(const PurempFMatrix *a, uint64_t precision, size_t max_steps);
 PurempFMatrix *puremp_fmatrix_cholesky(const PurempFMatrix *a, uint64_t precision);
 PurempFMatrix *puremp_fmatrix_solve(const PurempFMatrix *a, const PurempFMatrix *b, uint64_t precision);
 PurempFMatrix *puremp_fmatrix_least_squares(const PurempFMatrix *a, const PurempFMatrix *b, uint64_t precision, size_t sweeps);

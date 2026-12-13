@@ -53,6 +53,24 @@ class ScalarTests(unittest.TestCase):
 
 
 class MatrixTests(unittest.TestCase):
+    def test_matrix_functions(self):
+        from puremp import FloatMatrix
+        a = FloatMatrix([[0, 2], [0, 0]], precision=144)
+        e = a.exp()
+        self.assertEqual(e, FloatMatrix([[1, 2], [0, 1]]))
+        self.assertEqual(e.log(), a)
+        self.assertEqual(e.precision, 144)
+        self.assertEqual(e.log(precision=96).precision, 96)
+        self.assertEqual(FloatMatrix([]).exp().shape, (0, 0))
+        with self.assertRaises(ValueError):
+            FloatMatrix([[1, 2]]).exp()
+        with self.assertRaises(ValueError):
+            FloatMatrix([[-1]]).log()
+        with self.assertRaises(ValueError):
+            e.log(max_steps=0)
+        with self.assertRaises(OverflowError):
+            e.log(max_steps=-1)
+
     def test_solvers_and_statistics(self):
         import pickle
         from puremp import FloatMatrix

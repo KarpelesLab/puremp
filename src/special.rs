@@ -1,4 +1,4 @@
-//! Incomplete gamma and beta functions and inverse error functions.
+//! Certified special functions, probability tails and inverse error functions.
 //!
 //! Methods on [`Float`] take a positive output precision in bits. They
 //! certify rounding for the inverse error functions by enclosing the root.
@@ -19,6 +19,7 @@
 //! assert_eq!(a.regularized_beta(&f(2.), &f(0.5), 96)?, f(0.75));
 //! # Ok::<(), puremp::Error>(())
 //! ```
+mod airy;
 pub(crate) mod bounds;
 mod cylindrical;
 mod tails;

@@ -189,6 +189,23 @@ fn integers(run: Run, bits: u32) {
         y
     );
     case!(
+        "int.rem",
+        black_box(&wide).rem_trunc(&b),
+        black_box(&w) % &q,
+        black_box(&z) % &y,
+        mpz_tdiv_r,
+        z,
+        y
+    );
+    case!(
+        "int.isqrt",
+        black_box(&wide).isqrt(),
+        black_box(&w).sqrt(),
+        black_box(&z).sqrt_ref(),
+        mpz_sqrt,
+        z
+    );
+    case!(
         "int.gcd",
         black_box(&a).gcd(&b),
         black_box(&p).gcd(&q),
@@ -290,6 +307,27 @@ fn floats(run: Run, bits: u32) {
         black_box(&a).ln(prec, Nearest),
         black_box(&x).ln_ref(),
         log,
+        x
+    );
+    case!(
+        "float.exp",
+        black_box(&a).exp(prec, Nearest),
+        black_box(&x).exp_ref(),
+        exp,
+        x
+    );
+    case!(
+        "float.sin",
+        black_box(&a).sin(prec, Nearest),
+        black_box(&x).sin_ref(),
+        sin,
+        x
+    );
+    case!(
+        "float.cos",
+        black_box(&a).cos(prec, Nearest),
+        black_box(&x).cos_ref(),
+        cos,
         x
     );
     macro_rules! reused {

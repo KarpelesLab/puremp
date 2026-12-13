@@ -62,12 +62,13 @@ C libraries use their own build configuration.
 
 - Deterministic xorshift operands have their high and low bits set.
   Integer cases use positive 256-, 1024-, 4096- and 16384-bit operands.
-  Addition, multiplication and GCD use equal sizes. Division uses a
-  double-width dividend and returns the quotient. Modular powers use
+  Addition, multiplication and GCD use equal sizes. Division and remainder
+  use a double-width dividend. Integer square root takes a double-width
+  input and returns the floor. Modular powers use
   exponent 65537 and an odd modulus.
 - Floating-point inputs are exact dyadics in [1, 2) at 53, 256, 1024 and
-  4096 bits. Addition, multiplication, division, square root and natural
-  logarithm round to nearest with ties to even. The reference comparison
+  4096 bits. Addition, multiplication, division, square root, natural
+  logarithm, exponential, sine and cosine round to nearest with ties to even. The reference comparison
   uses the complete MPFR significand and binary exponent.
 - Operands are built once. Each iteration creates, consumes and drops one
   result. Direct GMP and MPFR calls use fresh Rug-owned destinations.

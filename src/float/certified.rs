@@ -77,6 +77,7 @@ macro_rules! checked_function {
     };
 }
 
+mod constants;
 mod elementary;
 mod hyperbolic;
 mod inverse;

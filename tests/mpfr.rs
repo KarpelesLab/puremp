@@ -35,6 +35,17 @@ fn compare_with_mpfr() {
         let (_, precision) = expected.rsplit_once('@').unwrap();
         let p: u64 = precision.parse().unwrap();
         let (got, checked) = match op {
+            "pi" => (Float::pi(p, mode), Some(Float::checked_pi(p, mode))),
+            "ln2" => (Float::ln2(p, mode), Some(Float::checked_ln2(p, mode))),
+            "e" => (Float::e(p, mode), Some(Float::checked_e(p, mode))),
+            "euler_gamma" => (
+                Float::euler_gamma(p, mode),
+                Some(Float::checked_euler_gamma(p, mode)),
+            ),
+            "catalan" => (
+                Float::catalan(p, mode),
+                Some(Float::checked_catalan(p, mode)),
+            ),
             "fma" => {
                 let y = second.unwrap();
                 let z = third.unwrap();

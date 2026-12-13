@@ -36,6 +36,30 @@ static void emit(const char *name, unary f, mpfr_srcptr x, mpfr_prec_t precision
     mpfr_clear(y);
 }
 
+static void constants(mpfr_prec_t p) {
+    static const char *names[] = {"pi", "ln2", "euler_gamma", "catalan", "e"};
+    mpfr_t y;
+    mpfr_init2(y, p);
+    for (int i = 0; i < 5; ++i) {
+        for (int k = 0; k < 5; ++k) {
+            switch (k) {
+            case 0: mpfr_const_pi(y, modes[i]); break;
+            case 1: mpfr_const_log2(y, modes[i]); break;
+            case 2: mpfr_const_euler(y, modes[i]); break;
+            case 3: mpfr_const_catalan(y, modes[i]); break;
+            default:
+                mpfr_set_ui(y, 1, MPFR_RNDN);
+                mpfr_exp(y, y, modes[i]);
+            }
+            /* A dummy operand keeps all records in the same format. */
+            printf("%s %d 0@1 ", names[k], i);
+            exact(y);
+            putchar('\n');
+        }
+    }
+    mpfr_clear(y);
+}
+
 static void arithmetic(mpfr_srcptr a, mpfr_srcptr b, mpfr_srcptr c, mpfr_prec_t p) {
     mpfr_t r;
     mpfr_init2(r, p);
@@ -181,7 +205,9 @@ int main(int argc, char **argv) {
     mpfr_set_ui(x, 1, MPFR_RNDN);
     cases(x, 1);
     static const mpfr_prec_t large[] = {1536, 4096, 8192, 9216, 16384, 32768};
+    for (size_t i = 0; i < sizeof bits / sizeof bits[0]; ++i) constants(bits[i]);
     for (size_t i = 0; i < sizeof large / sizeof large[0]; ++i) {
+        constants(large[i]);
         mpfr_urandomb(x, rng);
         mpfr_add_ui(x, x, 3, MPFR_RNDN);
         cases(x, large[i]);

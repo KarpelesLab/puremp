@@ -20,15 +20,15 @@
 //!
 //! Exponentials (`exp`, `exp2`, `expm1`), logarithms (`ln`, `log2`,
 //! `log1p`), circular functions (`sin`, `cos`, `tan`, `sin_cos`, `sinpi`,
-//! `cospi`), inverse circular functions (`asin`, `acos`, `atan`, `atan2`)
-//! and hyperbolic functions (`sinh`, `cosh`, `tanh`, `asinh`, `acosh`,
-//! `atanh`) use certified enclosures for finite in-domain inputs. Ordinary methods
-//! panic on unrepresentable exponents or unresolved rounding after
-//! 65,536 extra bits. Checked methods return an error instead and use
+//! `cospi`), inverse circular functions (`asin`, `acos`, `atan`, `atan2`),
+//! hyperbolic functions (`sinh`, `cosh`, `tanh`, `asinh`, `acosh`,
+//! `atanh`) and all five mathematical constants use certified enclosures
+//! for finite in-domain inputs. Ordinary methods panic on unrepresentable
+//! exponents or unresolved rounding after 65,536 extra bits. Checked methods return an error instead and use
 //! 4096 extra bits by default. For explicit control of the
 //! working precision, see e.g. [`Float::checked_sin_with_limit`].
 //!
-//! Other transcendental functions and constants use adaptive guard
+//! Other transcendental functions use adaptive guard
 //! bits. Their rounding checks are heuristic. They can lose accuracy
 //! near singularities or cancellation, especially for extreme arguments.
 //! At the retry limit they use a stable rounded estimate, or NaN if
@@ -1439,6 +1439,7 @@ impl Float {
 
     /// Rounds a finite value to the nearest integer (ties toward +∞ via
     /// `floor(x + 1/2)`), returned as an [`Int`].
+    #[cfg(test)]
     fn round_half_up_to_int(&self) -> Int {
         let w = self.precision + 2;
         let shifted = self.add(&rflt(1, 2, w), w, NEAR);
@@ -1481,36 +1482,9 @@ impl Float {
 
     // --- constants ---
 
-    /// Returns π rounded to `precision` bits.
-    pub fn pi(precision: u64, mode: RoundingMode) -> Float {
-        Float::ziv(precision, mode, pi_at)
-    }
-
-    /// Returns ln 2 rounded to `precision` bits.
-    pub fn ln2(precision: u64, mode: RoundingMode) -> Float {
-        Float::ziv(precision, mode, ln2_at)
-    }
-
-    /// Returns Euler's number e rounded to `precision` bits.
-    pub fn e(precision: u64, mode: RoundingMode) -> Float {
-        Float::ziv(precision, mode, |w| exp_at(&iflt(1, w), w))
-    }
-
-    /// Returns the Euler–Mascheroni constant γ ≈ 0.5772 rounded to `precision`
-    /// bits (Mathematica's `EulerGamma`).
-    pub fn euler_gamma(precision: u64, mode: RoundingMode) -> Float {
-        Float::ziv(precision, mode, gamma_at)
-    }
-
-    /// Returns Catalan's constant G ≈ 0.9160 rounded to `precision` bits
-    /// (Mathematica's `Catalan`).
-    pub fn catalan(precision: u64, mode: RoundingMode) -> Float {
-        Float::ziv(precision, mode, catalan_at)
-    }
-
     /// γ through the original term-by-term Brent–McMillan loop at every
     /// precision. Differential reference and benchmark baseline for the
-    /// binary-split path that [`euler_gamma`](Self::euler_gamma) dispatches to.
+    /// binary-split calculation in [`euler_gamma`](Self::euler_gamma).
     #[doc(hidden)]
     pub fn euler_gamma_series_reference(precision: u64, mode: RoundingMode) -> Float {
         Float::ziv(precision, mode, gamma_series_at)
@@ -2427,14 +2401,6 @@ where
 /// 144 (public 96), 2.4× at public 1 kbit, 25× at 16 kbit and 85× at 64 kbit.
 const GAMMA_BSPLIT_THRESHOLD: u64 = 144;
 
-/// Catalan's constant. The binary-split Pilehrood series ([`catalan_bsplit_at`])
-/// beat the original Ramanujan-series code ([`catalan_series_at`]) at every
-/// measured precision (≈4.4× from 32 bits up, 7.4× at 64 kbit; see
-/// `examples/const_bench.rs`), so there is no crossover.
-fn catalan_at(w: u64) -> Float {
-    catalan_bsplit_at(w)
-}
-
 fn gamma_at(w: u64) -> Float {
     if w >= GAMMA_BSPLIT_THRESHOLD {
         gamma_bsplit_at(w)
@@ -2457,6 +2423,10 @@ fn gamma_at(w: u64) -> Float {
 fn catalan_bsplit_at(w: u64) -> Float {
     let n = w + 32;
     let k = n / 7 + 4;
+    Float::round_raw(false, catalan_scaled(n, k), -(n as i64) - 6, w, NEAR).0
+}
+
+fn catalan_scaled(n: u64, k: u64) -> Nat {
     let p = |i: u64| -> Nat {
         if i == 0 {
             Nat::from_u64(32)
@@ -2480,8 +2450,7 @@ fn catalan_bsplit_at(w: u64) -> Float {
     );
     let (_, qq, t) = split_pqt(0, k, &p, &q, &c);
     // G = T / (64·Q).
-    let g = t.shl(n).div_rem(&qq).expect("denominator > 0").0;
-    Float::round_raw(false, g, -(n as i64) - 6, w, NEAR).0
+    t.shl(n).div_rem(&qq).expect("denominator > 0").0
 }
 
 /// Binary-splitting node for the Brent–McMillan sums over `k ∈ [a, b)`, with
@@ -2717,17 +2686,9 @@ fn ln2_at(w: u64) -> Float {
     Float::round_raw(false, sum, -(n as i64), w, NEAR).0
 }
 
-/// Working precisions at or above this evaluate the `exp` Taylor sum by
-/// rectangular splitting ([`exp_taylor_sum_rect`]); below it the term-by-term
-/// recurrence ([`exp_taylor_sum_simple`]) wins. (After the `√w` argument
-/// halvings the sum is only `O(√w)` terms, so the rectangular win is smaller
-/// than for the odd series and it briefly regresses near 1k bits.) From
-/// `bench_transc_rect`: ~1× at ≤512, a dip at 1024, then ~1.8× at 1536 rising
-/// to ~10× at 64k.
-const EXP_RECT_THRESHOLD: u64 = 1536;
-
 /// `exp(R/2^n) · 2^n` as a scaled integer, term by term: per term one small
 /// multiplication and one single-limb division. `R = rs` may be negative.
+#[cfg(test)]
 fn exp_taylor_sum_simple(rs: &Int, n: u64) -> Int {
     let mut sum = Int::ONE.mul_2k(n);
     let mut term = sum.clone();
@@ -2746,6 +2707,7 @@ fn exp_taylor_sum_simple(rs: &Int, n: u64) -> Int {
 /// `exp(R/2^n) · 2^n` as a scaled integer, by rectangular splitting. `exp` has
 /// `p(k)=1, q(k)=k`; a negative `R` is folded into the alternating flag (the
 /// baby-step powers run on `|R|`), so the sum stays non-negative.
+#[cfg(test)]
 fn exp_taylor_sum_rect(rs: &Int, n: u64) -> Int {
     let zmag = rs.magnitude();
     if zmag.is_zero() {
@@ -2756,47 +2718,6 @@ fn exp_taylor_sum_rect(rs: &Int, n: u64) -> Int {
     let powers = scaled_powers(&zmag, n, c);
     let sum = power_series_rect(n, c, &powers, rs.is_negative(), false, |_| 1, |k| k);
     Int::from(sum)
-}
-
-/// `e^x` at precision `w` via range reduction `x = k·ln2 + r` and a Taylor sum.
-///
-/// A second reduction stage `exp(r) = exp(r/2^j)^(2^j)` with `j ≈ √w` balances
-/// series length against squaring count: each halving of `r` removes ~1 term
-/// per remaining `w/j` bits, so the term count drops from `O(w/log w)` to
-/// `O(√w)` at the cost of `√w` cheap squarings.
-fn exp_at(x: &Float, w: u64) -> Float {
-    // The squarings amplify rounding error by ~2^j ulps, so work at w + j + 8
-    // bits; the returned extra bits keep Ziv's ambiguity check sound.
-    let j = w.isqrt().max(1);
-    let n = w + j + 8;
-    let ln2 = ln2_at(n);
-    let k = x.div(&ln2, n, NEAR).round_half_up_to_int();
-    let ki = k.to_i64().unwrap_or(0);
-    let r = x.sub(&Float::from_int(&k, n, NEAR).mul(&ln2, n, NEAR), n, NEAR);
-    let r = r.scale_pow2(-(j as i64)); // exact
-    // The Taylor sum runs in scaled integer arithmetic (everything is an
-    // integer multiple of 2^-n): per-term cost is one small multiplication and
-    // one single-limb division instead of full Float operations. Truncations
-    // lose < 1 ulp each, well inside the guard bits above.
-    // R = ⌊r·2^n⌋; |r| < ln2/2^(j+1), so |R| < 2^(n−j−1).
-    let rs = scaled_int(&r, n as i64);
-    // exp(R/2^n) = Σ (R/2^n)^k/k!, all terms scaled by 2^n. The high-precision
-    // path evaluates it by rectangular splitting; below the crossover the cheap
-    // term-by-term recurrence wins.
-    let mut sum = if w >= EXP_RECT_THRESHOLD {
-        exp_taylor_sum_rect(&rs, n)
-    } else {
-        exp_taylor_sum_simple(&rs, n)
-    };
-    // Undo the argument halvings: exp(r) = exp(r/2^j)^(2^j). The sum stays
-    // near 2^n (r is tiny), so each squaring is one n-bit multiply.
-    for _ in 0..j {
-        sum = sum.square().div_2k_trunc(n);
-    }
-    debug_assert!(sum.is_positive(), "exp series sum must stay positive");
-    Float::round_raw(false, sum.magnitude(), -(n as i64), n, NEAR)
-        .0
-        .scale_pow2(ki)
 }
 
 /// `⌊x·2^n⌋` (truncated toward zero) as a signed integer.
@@ -3221,7 +3142,7 @@ fn erfc_at(x: &Float, w: u64) -> Float {
 /// `erf(a) = (2/√π) e^{−a²} Σ_{n≥0} 2ⁿ a^{2n+1}/(1·3·5···(2n+1))` (DLMF 7.6.2).
 ///
 /// The sum `S = Σ …` is accumulated in scaled-integer arithmetic (every value an
-/// integer multiple of `2^-n`, like [`exp_at`]); its terms peak near `e^{a²}`, so
+/// integer multiple of `2^-n`, like the exponential series); its terms peak near `e^{a²}`, so
 /// the scale carries `⌈1.44·a²⌉` bits beyond `w` to keep the result accurate.
 fn erf_series(a: &Float, w: u64) -> Float {
     if 2 * (i128::from(float_msb(a)) + 1) < -i128::from(w) - 8 {
@@ -3562,7 +3483,7 @@ fn gamma_fn_at(x: &Float, w: u64) -> Float {
 /// `Jₙ(x)` (`alternating`) or `Iₙ(x)` at working precision `w`, for finite
 /// non-zero `x` and order `n ≥ 0`. The common factor `(x/2)ⁿ/n!` is pulled out
 /// so the accumulated sum stays anchored near its leading term `1`; the sum runs
-/// in scaled-integer arithmetic like [`exp_at`].
+/// in scaled-integer arithmetic like the exponential series.
 /// Working precisions at or above this evaluate the ascending Bessel bracket
 /// `U = Σ (∓1)ᵐ z^m/∏_{j≤m} j(j+n)` (`z = (x/2)²`) by **signed** rectangular
 /// splitting ([`bessel_bracket_rect`]); below it the term-by-term recurrence

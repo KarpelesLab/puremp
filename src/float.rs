@@ -158,9 +158,15 @@ fn sqrt_word(sig: &Nat, exp: i128, p: u64, mode: RoundingMode) -> Result<(Float,
 
 /// Round a signed magnitude after dropping `drop` low bits. The discarded
 /// part only matters through the guard bit and the OR of the bits below it.
-fn round_shift(neg: bool, sig: &Nat, drop: u64, mode: RoundingMode) -> (Nat, Ordering) {
+fn round_shift(neg: bool, sig: Cow<'_, Nat>, drop: u64, mode: RoundingMode) -> (Nat, Ordering) {
     let (guard, sticky) = crate::binary::discarded(sig.as_limbs(), drop);
-    let mut hi = sig.shr(drop);
+    let mut hi = match sig {
+        Cow::Owned(mut x) if drop <= x.bit_len() / 2 + 64 => {
+            x.shr_assign_bits(drop);
+            x
+        }
+        _ => sig.shr(drop),
+    };
     if !guard && !sticky {
         return (hi, Ordering::Equal);
     }
@@ -279,7 +285,7 @@ impl Float {
             return Ok((Float { repr, precision }, Ordering::Equal));
         }
         let drop = bits - precision;
-        let (mut hi, ternary) = round_shift(neg, &mant, drop, mode);
+        let (mut hi, ternary) = round_shift(neg, mant, drop, mode);
         let mut new_exp = exp + i128::from(drop);
         if hi.bit_len() > precision {
             hi = hi.shr(1);
@@ -453,7 +459,7 @@ impl Float {
                 let mag = if *exp >= 0 {
                     sig.shl(*exp as u64)
                 } else {
-                    round_shift(*neg, sig, exp.unsigned_abs(), mode).0
+                    round_shift(*neg, Cow::Borrowed(sig), exp.unsigned_abs(), mode).0
                 };
                 Some(Int::from_sign_magnitude(sign_of(*neg), mag))
             }
@@ -626,6 +632,25 @@ impl Float {
         } else {
             (*nb, sb, *eb, *na, sa, *ea)
         };
+        if ea == eb && na == nb {
+            let p = precision.max(1);
+            if p <= 64
+                && let ([x], [y]) = (sa.as_limbs(), sb.as_limbs())
+            {
+                return arithmetic::round_wide(
+                    na,
+                    u128::from(*x) + u128::from(*y),
+                    i128::from(ea),
+                    p,
+                    mode,
+                )
+                .expect("Float exponent out of range");
+            }
+            let (x, y) = (sa.as_limbs(), sb.as_limbs());
+            let mut sum = Nat::from_limbs_with_capacity(x, x.len().max(y.len()) + 1);
+            sum.add_assign_limbs(y);
+            return Self::round_raw(na, sum, ea, p, mode);
+        }
         // Near `a`, every rounding breakpoint is a multiple of 2^(top-p-1)
         // or is farther away. This grid includes the finer ties immediately
         // below a power of two. On the common grid of `a` and the breakpoints,
@@ -724,6 +749,17 @@ impl Float {
                     exp: eb,
                 },
             ) => {
+                if precision <= 64
+                    && let ([x], [y]) = (sa.as_limbs(), sb.as_limbs())
+                {
+                    return arithmetic::round_wide(
+                        na ^ nb,
+                        u128::from(*x) * u128::from(*y),
+                        i128::from(*ea) + i128::from(*eb),
+                        precision.max(1),
+                        mode,
+                    );
+                }
                 // Fold exact power-of-two factors into the exponents so
                 // integer-valued operands multiply at their true size.
                 let (sa, ea) = strip_pow2(sa, *ea);
@@ -832,10 +868,26 @@ impl Float {
                 let shift =
                     i128::from(precision) + 2 + i128::from(sb.bit_len()) - i128::from(sa.bit_len());
                 let num = shifted_magnitude(sa, shift)?;
-                let (mut q, r) = num.div_rem(sb).expect("divisor is non-zero");
-                if (shift < 0 || !r.is_zero()) && q.is_even() {
-                    q.add_assign_u64(1);
-                }
+                let q = if sb.as_limbs().len() >= 2 {
+                    // Only sticky needs the remainder. An exact quotient of
+                    // odd significands has exactly `shift` trailing zeros,
+                    // so the product check is exceptional.
+                    let mut q = num.quotient_large(sb);
+                    if q.is_even()
+                        && (shift < 0
+                            || i128::from(q.trailing_zeros()) != shift
+                            || q.mul(sb) != num)
+                    {
+                        q.add_assign_u64(1);
+                    }
+                    q
+                } else {
+                    let (mut q, r) = num.div_rem(sb).expect("divisor is non-zero");
+                    if (shift < 0 || !r.is_zero()) && q.is_even() {
+                        q.add_assign_u64(1);
+                    }
+                    q
+                };
                 Self::round_sig(na ^ nb, Cow::Owned(q), ea - eb - shift, precision, mode)?
             }
         })

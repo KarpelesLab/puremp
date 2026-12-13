@@ -254,3 +254,59 @@ fn mixed_owned_and_borrowed_operators() {
     assert_eq!(&b / a.clone(), b.clone() / &a);
     assert_eq!((&b / a).precision(), 100);
 }
+
+#[test]
+fn short_sums_and_products_match_exact_integer_rounding() {
+    for a in [1, 3, (1u64 << 52) + 3, 1 << 63, u64::MAX] {
+        for b in [1, 7, 1 << 63, u64::MAX - 1, u64::MAX] {
+            let (a, b) = (Int::from(a), Int::from(b));
+            for sign in [1, -1] {
+                let a = a.mul(&Int::from(sign));
+                let b = b.mul(&Int::from(sign));
+                let x = Float::from_int(&a, u64::from(a.bit_len()), Nearest);
+                let y = Float::from_int(&b, u64::from(b.bit_len()), Nearest);
+                for p in [0, 1, 2, 17, 53, 63, 64] {
+                    for mode in MODES {
+                        assert_eq!(
+                            x.add_ternary(&y, p, mode),
+                            Float::from_int_ternary(&a.add(&b), p, mode)
+                        );
+                        assert_eq!(
+                            x.mul_ternary(&y.neg(), p, mode),
+                            Float::from_int_ternary(&a.mul(&b.neg()), p, mode)
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn quotient_sticky_bit_distinguishes_exact_multiples_and_neighbors() {
+    for bits in [65, 128, 251, 1024, 4096] {
+        let d = Int::ONE.mul_2k(bits - 1).add_u64(137);
+        let y = Float::from_int(&d, bits, Nearest);
+        let multiple = d.mul_u64(17);
+        for (n, expected) in [
+            (multiple.sub_u64(1), Ordering::Greater),
+            (multiple.clone(), Ordering::Equal),
+            (multiple.add_u64(1), Ordering::Less),
+        ] {
+            let x = Float::from_int(&n, u64::from(n.bit_len()), Nearest);
+            for p in [5, 53, bits - 2] {
+                let (q, direction) = x.div_ternary(&y, p, Nearest);
+                assert_eq!(q, Float::from_int(&17.into(), p, Nearest));
+                assert_eq!(direction, expected);
+                for mode in MODES {
+                    let (q, flag) = x.div_ternary(&y, p, mode);
+                    let product = q
+                        .to_rational()
+                        .unwrap()
+                        .mul(&Rational::from_integer(d.clone()));
+                    assert_eq!(flag, product.cmp(&Rational::from_integer(n.clone())));
+                }
+            }
+        }
+    }
+}

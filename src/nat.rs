@@ -2189,15 +2189,12 @@ fn carry_chain2(
 ) -> bool {
     let dst = &mut dst[..src.len()];
     let mut c = false;
-    let (d4, dt) = dst.as_chunks_mut::<4>();
-    let (s4, st) = src.as_chunks::<4>();
-    for (d, s) in d4.iter_mut().zip(s4) {
-        let (r0, c0) = f(d[0], s[0], c);
-        let (r1, c1) = f(d[1], s[1], c0);
-        let (r2, c2) = f(d[2], s[2], c1);
-        let (r3, c3) = f(d[3], s[3], c2);
-        *d = [r0, r1, r2, r3];
-        c = c3;
+    let (d8, dt) = dst.as_chunks_mut::<8>();
+    let (s8, st) = src.as_chunks::<8>();
+    for (d, s) in d8.iter_mut().zip(s8) {
+        for i in 0..8 {
+            (d[i], c) = f(d[i], s[i], c);
+        }
     }
     for (d, &s) in dt.iter_mut().zip(st) {
         let (r, c1) = f(*d, s, c);
@@ -3399,16 +3396,7 @@ impl ArithmeticScratch {
     /// for the next call. Useful for fixed-point recurrence relations.
     pub fn mul_shr_into(&mut self, out: &mut Nat, a: &Nat, b: &Nat, bits: u64) {
         self.mul_into(out, a, b);
-        let words = bits / u64::from(LIMB_BITS);
-        if words >= out.limbs.len() as u64 {
-            out.limbs.clear();
-            return;
-        }
-        let words = words as usize;
-        out.limbs.copy_within(words.., 0);
-        out.limbs.truncate(out.limbs.len() - words);
-        shr_limbs_in_place(&mut out.limbs, (bits % u64::from(LIMB_BITS)) as u32);
-        out.normalize();
+        out.shr_assign_bits(bits);
     }
 
     /// Write the quotient and remainder of `a / b` to `q` and `r`.
@@ -4544,6 +4532,22 @@ impl Nat {
         n
     }
 
+    /// Shift down in place, retaining the allocation for subsequent work.
+    pub(crate) fn shr_assign_bits(&mut self, bits: u64) {
+        let words = bits / u64::from(LIMB_BITS);
+        if words >= self.limbs.len() as u64 {
+            self.limbs.clear();
+            return;
+        }
+        let words = words as usize;
+        if words != 0 {
+            self.limbs.copy_within(words.., 0);
+            self.limbs.truncate(self.limbs.len() - words);
+        }
+        shr_limbs_in_place(&mut self.limbs, (bits % u64::from(LIMB_BITS)) as u32);
+        self.normalize();
+    }
+
     /// Returns `self >> bits` (floor division by `2^bits`).
     pub fn shr(&self, bits: u64) -> Nat {
         if self.is_zero() || bits == 0 {
@@ -4988,7 +4992,7 @@ impl Nat {
         }
         let shift = b[n - 1].leading_zeros();
         // Enough for a double-width dividend and a shifted 4096-bit divisor.
-        const STACK_LIMBS: usize = 3 * 64 + 1;
+        const STACK_LIMBS: usize = 3 * 64 + 2;
         // Only a shifted divisor needs scratch of its own and one extra
         // high limb for the dividend.
         let need = a.len() + if shift == 0 { 0 } else { n + 1 };

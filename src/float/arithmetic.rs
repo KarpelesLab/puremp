@@ -8,6 +8,40 @@ use core::cmp::Ordering;
 
 type Rounded = Result<(Float, Ordering)>;
 
+/// One exact nonzero 128-bit sum or product rounded to at most 64 bits.
+/// The low discarded bits decide rounding before allocating the result.
+#[inline]
+pub(super) fn round_wide(neg: bool, value: u128, exp: i128, p: u64, mode: RoundingMode) -> Rounded {
+    debug_assert!(value != 0 && (1..=64).contains(&p));
+    let bits = 128 - u64::from(value.leading_zeros());
+    let (sig, direction) = if bits > p {
+        let drop = bits - p;
+        let half = 1u128 << (drop - 1);
+        let high = value >> drop;
+        let guard = value & half != 0;
+        let sticky = value & (half - 1) != 0;
+        let up = crate::binary::increment(mode, neg, high & 1 != 0, guard, sticky);
+        let dir = if !(guard || sticky) {
+            Ordering::Equal
+        } else if up != neg {
+            Ordering::Greater
+        } else {
+            Ordering::Less
+        };
+        (high + u128::from(up), dir)
+    } else {
+        (value << (p - bits), Ordering::Equal)
+    };
+    let carry = sig >> p;
+    let scale = exp + i128::from(bits) - i128::from(p) + carry as i128;
+    let repr = Repr::Normal {
+        neg,
+        sig: Nat::from_u64((sig >> carry) as u64),
+        exp: i64::try_from(scale).map_err(|_| Error::Overflow)?,
+    };
+    Ok((Float { repr, precision: p }, direction))
+}
+
 /// Both significands and the rounded quotient fit in one limb. Left-align
 /// the operands so their ratio is in (1/2, 2). The scaled dividend then
 /// needs at most 128 bits even when the requested precision is 64.

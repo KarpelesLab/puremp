@@ -761,64 +761,56 @@ fn mul_ntt_workers(a: &Nat, b: &Nat, _workers: usize) -> Nat {
 
     // Per prime: forward transforms, pointwise product (in Montgomery form,
     // which contributes a factor 2^-64), unscaled inverse.
-    let convolve = |pr: &MpPrime| {
-        let (p, pinv) = (pr.p, pr.pinv);
+    let tables = |pr: &MpPrime| {
         let tw = mp_twiddles(m, pr);
         let pow3 = if radix3 { mp_powers(n, pr) } else { Vec::new() };
-        let forward = |x: &Nat| mp_forward(&x.limbs, n, &tw, &pow3, pr);
-        let mut fa = if square {
-            let mut fa = forward(a);
-            for x in fa.iter_mut() {
-                *x = mp_mul(*x, *x, p, pinv);
-            }
-            fa
-        } else {
-            // The three prime jobs can each borrow one more worker for
-            // the independent forward transforms. Share the root tables.
-            let pair = || (forward(a), forward(b));
-            #[cfg(feature = "parallel")]
-            let (mut fa, fb) = if n >= 1 << 16 && _workers >= 6 {
-                std::thread::scope(|s| {
-                    match std::thread::Builder::new().spawn_scoped(s, || forward(b)) {
-                        Ok(handle) => (forward(a), handle.join().unwrap()),
-                        Err(_) => pair(),
-                    }
-                })
+        (tw, pow3)
+    };
+    let finish =
+        |fa: &mut [Limb], fb: Option<&[Limb]>, tw: &[Limb], pow3: &[Limb], pr: &MpPrime| {
+            let (p, pinv) = (pr.p, pr.pinv);
+            if let Some(fb) = fb {
+                for (x, &y) in fa.iter_mut().zip(fb) {
+                    *x = mp_mul(*x, y, p, pinv);
+                }
             } else {
-                pair()
-            };
-            #[cfg(not(feature = "parallel"))]
-            let (mut fa, fb) = pair();
-            for (x, &y) in fa.iter_mut().zip(&fb) {
-                *x = mp_mul(*x, y, p, pinv);
+                for x in fa.iter_mut() {
+                    *x = mp_mul(*x, *x, p, pinv);
+                }
             }
-            fa
+            mp_inverse(fa, tw, pow3, pr);
         };
-        mp_inverse(&mut fa, &tw, &pow3, pr);
+    let convolve = |pr: &MpPrime| {
+        let (tw, pow3) = tables(pr);
+        let forward = |x: &Nat| mp_forward(&x.limbs, n, &tw, &pow3, pr);
+        let mut fa = forward(a);
+        let fb = (!square).then(|| forward(b));
+        finish(&mut fa, fb.as_deref(), &tw, &pow3, pr);
         fa
     };
     let primes = MP_PRIMES.each_ref();
     #[cfg(feature = "parallel")]
-    let res = if _workers > 1 {
-        // Keep CRT order fixed. Each independent transform owns its
-        // scratch, so no synchronization is needed in the butterfly loops.
-        std::thread::scope(|scope| {
-            // If OS thread creation fails, compute that prime here.
-            let a = std::thread::Builder::new()
-                .spawn_scoped(scope, || convolve(primes[0]))
-                .ok();
-            let b = if _workers >= 3 {
-                std::thread::Builder::new()
-                    .spawn_scoped(scope, || convolve(primes[1]))
-                    .ok()
-            } else {
-                None
-            };
-            let c = convolve(primes[2]);
-            let b = b.map_or_else(|| convolve(primes[1]), |t| t.join().unwrap());
-            let a = a.map_or_else(|| convolve(primes[0]), |t| t.join().unwrap());
-            [a, b, c]
-        })
+    let res = if !square && _workers >= 6 && n >= 1 << 16 {
+        // Each prime shares one set of roots across its two inputs.
+        // Schedule the six transforms together so all jobs use the same
+        // thread budget and can run on a caller-provided pool.
+        use crate::parallel;
+        let roots = parallel::map(&MP_PRIMES, tables);
+        let mut arrays = parallel::map_indices(6, 1, |i| {
+            let (tw, pow3) = &roots[i / 2];
+            let x = if i % 2 == 0 { a } else { b };
+            mp_forward(&x.limbs, n, tw, pow3, primes[i / 2])
+        });
+        parallel::for_each_chunk_mut(&mut arrays, 2, |i, pair| {
+            let (tw, pow3) = &roots[i];
+            let (left, right) = pair.split_at_mut(1);
+            finish(&mut left[0], Some(&right[0]), tw, pow3, primes[i]);
+        });
+        core::array::from_fn(|i| core::mem::take(&mut arrays[2 * i]))
+    } else if _workers > 1 {
+        crate::parallel::map(&MP_PRIMES, convolve)
+            .try_into()
+            .expect("one result per NTT prime")
     } else {
         primes.map(convolve)
     };
@@ -3484,19 +3476,37 @@ impl Nat {
         self.mul_tuned(rhs, TOOM3_THRESHOLD)
     }
 
-    /// Like [`Nat::mul`], running large NTT products across primes. Large
-    /// transforms can also split the two inputs and reconstruct disjoint
-    /// coefficient blocks in parallel. Small products use the serial path.
+    /// Like [`Nat::mul`], running independent Karatsuba, Toom or NTT
+    /// products concurrently. Small products use the serial path.
     /// Requires the `parallel` feature.
     #[cfg(feature = "parallel")]
     pub fn mul_parallel(&self, rhs: &Nat) -> Nat {
-        let (la, lb) = (self.limbs.len(), rhs.limbs.len());
-        if la + lb >= 8192 && ntt_worthwhile(la, lb, self == rhs) {
-            let workers = crate::parallel::threads();
-            mul_ntt_workers(self, rhs, workers)
-        } else {
-            self.mul(rhs)
+        use crate::parallel;
+        let (a, b) = order_by_len(&self.limbs, &rhs.limbs);
+        let (la, lb) = (a.len(), b.len());
+        // Reusable workers pay off at shorter lengths. Avoid querying
+        // the operating system for a budget on smaller inputs.
+        if lb < 256 || (lb < 1024 && la + lb < 8192 && !parallel::pooled()) {
+            return self.mul(rhs);
         }
+        let workers = parallel::threads();
+        if workers > 1 && la + lb >= 8192 && ntt_worthwhile(la, lb, self == rhs) {
+            return mul_ntt_workers(self, rhs, workers);
+        }
+        // At least three independent products are needed. Restrict this
+        // split to balanced inputs so no worker owns a much longer tail.
+        if workers < 3 || lb <= 2 * la.div_ceil(3) {
+            return self.mul(rhs);
+        }
+        let mut out = alloc::vec![0; la + lb];
+        if workers >= 5 {
+            // Six evaluation buffers and three double-width products.
+            let mut ws = alloc::vec![0; 12 * (la.div_ceil(3) + 1)];
+            toom3_kernel::<true>(a, b, &mut out, &mut ws);
+        } else {
+            parallel_kara(a, b, &mut out);
+        }
+        Nat::from_limb_vec(out)
     }
 
     pub(crate) fn mul_tuned(&self, rhs: &Nat, toom3: usize) -> Nat {
@@ -4018,8 +4028,59 @@ fn kara_into(a: &[Limb], b: &[Limb], out: &mut [Limb], scratch: &mut [Limb]) {
     let (zm, rest) = rest.split_at_mut(z0_len);
     let (t, rest) = rest.split_at_mut(z0_len + 1);
     kara_into(da, db, zm, rest);
-    // t = z0 + z2 ∓ zm = a0·b1 + a1·b0 (non-negative, fits z0_len + 1 limbs).
     let z2_len = if have_z2 { a1.len() + b1.len() } else { 0 };
+    kara_combine(out, h, z0_len, z2_len, neg, zm, t);
+}
+
+// Each point owns a disjoint destination. Only the top level fans out.
+// Child products use the ordinary serial Karatsuba/Toom dispatch.
+#[cfg(feature = "parallel")]
+fn subproducts(parts: &mut [(&[Limb], &[Limb], &mut [Limb])], square: bool) {
+    crate::parallel::for_each_chunk_mut(parts, 1, |_, job| {
+        let (a, b, out) = &mut job[0];
+        let mut scratch = alloc::vec![0; toom_scratch_len(a.len().max(b.len()))];
+        if square {
+            sqr_slices(a, out, &mut scratch);
+        } else {
+            mul_slices(a, b, out, &mut scratch);
+        }
+    });
+}
+
+#[cfg(feature = "parallel")]
+fn parallel_kara(a: &[Limb], b: &[Limb], out: &mut [Limb]) {
+    let h = a.len().div_ceil(2);
+    let mut ws = alloc::vec![0; 6 * h + 1];
+    let (a0, a1) = a.split_at(h);
+    let (b0, b1) = b.split_at(h);
+    let (da, rest) = ws.split_at_mut(h);
+    let (db, rest) = rest.split_at_mut(h);
+    let neg = abs_diff_into(a0, a1, da) != abs_diff_into(b0, b1, db);
+    let (zm, rest) = rest.split_at_mut(2 * h);
+    let (lo, hi) = out.split_at_mut(2 * h);
+    subproducts(&mut [(a0, b0, lo), (a1, b1, hi), (da, db, zm)], a == b);
+    kara_combine(
+        out,
+        h,
+        2 * h,
+        a1.len() + b1.len(),
+        neg,
+        zm,
+        &mut rest[..2 * h + 1],
+    );
+}
+
+#[inline]
+fn kara_combine(
+    out: &mut [Limb],
+    h: usize,
+    z0_len: usize,
+    z2_len: usize,
+    neg: bool,
+    zm: &[Limb],
+    t: &mut [Limb],
+) {
+    // t = z0 + z2 ∓ zm = a0·b1 + a1·b0 (non-negative, fits z0_len + 1 limbs).
     add_full(&out[..z0_len], &out[2 * h..2 * h + z2_len], t);
     if neg {
         // (a0 − a1)·(b0 − b1) < 0: the middle term is z0 + z2 + |zm|.
@@ -4506,6 +4567,10 @@ fn toom3_interp(
 /// five products of about a third of the size, at the points
 /// `0, 1, −1, 2, ∞`.
 fn toom3_into(a: &[Limb], b: &[Limb], out: &mut [Limb], scratch: &mut [Limb]) {
+    toom3_kernel::<false>(a, b, out, scratch);
+}
+
+fn toom3_kernel<const PAR: bool>(a: &[Limb], b: &[Limb], out: &mut [Limb], scratch: &mut [Limb]) {
     let k = a.len().div_ceil(3);
     debug_assert!(a.len() >= b.len() && b.len() > 2 * k);
     let (a0, a1, a2) = (&a[..k], &a[k..2 * k], &a[2 * k..]);
@@ -4521,10 +4586,25 @@ fn toom3_into(a: &[Limb], b: &[Limb], out: &mut [Limb], scratch: &mut [Limb]) {
     let (w2, rest) = s.split_at_mut(2 * k + 2);
     let na = toom3_eval(a0, a1, a2, ea1, eam1, Some(&mut *ea2));
     let nb = toom3_eval(b0, b1, b2, eb1, ebm1, Some(&mut *eb2));
+    let (lo, hi) = out.split_at_mut(4 * k);
+    #[cfg(feature = "parallel")]
+    if PAR {
+        subproducts(
+            &mut [
+                (ea1, eb1, w1),
+                (eam1, ebm1, wm1),
+                (ea2, eb2, w2),
+                (a0, b0, &mut lo[..2 * k]),
+                (a2, b2, hi),
+            ],
+            a == b,
+        );
+        toom3_interp(out, k, w1, wm1, na != nb, w2);
+        return;
+    }
     mul_slices(ea1, eb1, w1, rest);
     mul_slices(eam1, ebm1, wm1, rest);
     mul_slices(ea2, eb2, w2, rest);
-    let (lo, hi) = out.split_at_mut(4 * k);
     mul_slices(a0, b0, &mut lo[..2 * k], rest);
     mul_slices(a2, b2, hi, rest);
     toom3_interp(out, k, w1, wm1, na != nb, w2);

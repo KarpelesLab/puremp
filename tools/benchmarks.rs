@@ -36,7 +36,48 @@ fn measure<T>(name: &str, f: impl Fn() -> T) {
     }
 }
 
+fn aligned_arithmetic() {
+    use RoundingMode::Nearest;
+    for p in [53u64, 1024, 4096] {
+        let n = p.div_ceil(64) as usize;
+        let x = Float::from_int(&Int::from(operand(n, 23)), p, Nearest);
+        let y = Float::from_int(&Int::from(operand(n, 47)), p, Nearest);
+        let a = x.to_rational().unwrap();
+        let b = y.to_rational().unwrap();
+        if p == 1024 {
+            assert_eq!(
+                x.mul(&y, p, Nearest),
+                Float::from_rational(&a.mul(&b), p, Nearest)
+            );
+            measure("1024-bit float product", || {
+                black_box(&x).mul(black_box(&y), p, Nearest)
+            });
+        } else {
+            assert_eq!(
+                x.add(&y, p, Nearest),
+                Float::from_rational(&a.add(&b), p, Nearest)
+            );
+            measure(&format!("{p}-bit aligned sum"), || {
+                black_box(&x).add(black_box(&y), p, Nearest)
+            });
+        }
+    }
+    let x = Int::from(operand(16, 23));
+    let y = Int::from(operand(16, 47));
+    assert_eq!(x.mul(&y).div_rem_trunc(&x), (y.clone(), Int::ZERO));
+    measure("1024-bit integer product", || {
+        black_box(&x).mul(black_box(&y))
+    });
+    let x = Int::from(operand(8, 47));
+    let y = Int::from(operand(4, 23));
+    assert_eq!(x.div_trunc(&y), x.div_rem_trunc(&y).0);
+    measure("quotient by 256-bit divisor", || {
+        black_box(&x).div_trunc(black_box(&y))
+    });
+}
+
 fn main() {
+    aligned_arithmetic();
     rounding_boundaries();
     workloads();
     for (label, limbs) in [("mul 32 limbs", 32), ("mul 4096 limbs", 4096)] {
@@ -133,11 +174,20 @@ fn rounding_boundaries() {
     });
     let d = Int::from(operand(256, 23));
     let q = Int::from(operand(256, 47));
-    let dividend = d.mul(&q).sub(&Int::ONE);
+    let multiple = d.mul(&q);
+    let dividend = multiple.sub(&Int::ONE);
     assert_eq!(dividend.div_trunc(&d), q.sub(&Int::ONE));
     measure("quotient just below 16384-bit multiple", || {
         black_box(&dividend).div_trunc(&d)
     });
+    let above = multiple.add(&Int::ONE);
+    for (label, x) in [
+        ("exact 16384-bit multiple", multiple),
+        ("just above 16384-bit multiple", above),
+    ] {
+        assert_eq!(x.div_trunc(&d), q);
+        measure(label, || black_box(&x).div_trunc(&d));
+    }
 }
 
 fn workloads() {

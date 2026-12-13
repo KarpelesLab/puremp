@@ -287,4 +287,4 @@ distribution!(ChiSquared, false);
 distribution!(FisherF, false);
 
 mod checked;
-pub use checked::{Beta, Cauchy, Gamma, LogNormal, Logistic, Weibull};
+pub use checked::{Beta, Cauchy, Gamma, LogNormal, Logistic, Pareto, Weibull};

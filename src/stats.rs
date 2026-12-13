@@ -46,10 +46,10 @@ use crate::{Error, Float, Int, Result, RoundingMode::Nearest};
 use alloc::vec::Vec;
 
 mod discrete;
-pub use discrete::{Binomial, NegativeBinomial, Poisson};
+pub use discrete::{Binomial, Geometric, Hypergeometric, Multinomial, NegativeBinomial, Poisson};
 mod distributions;
 pub use distributions::{
-    Beta, Cauchy, ChiSquared, FisherF, Gamma, LogNormal, Logistic, StudentT, Weibull,
+    Beta, Cauchy, ChiSquared, FisherF, Gamma, LogNormal, Logistic, Pareto, StudentT, Weibull,
 };
 pub mod fit;
 mod inference;

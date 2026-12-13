@@ -494,4 +494,4 @@ impl FisherF {
 }
 
 mod continuous;
-pub use continuous::{Beta, Cauchy, Gamma, LogNormal, Logistic, Weibull};
+pub use continuous::{Beta, Cauchy, Gamma, LogNormal, Logistic, Pareto, Weibull};

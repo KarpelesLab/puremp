@@ -212,3 +212,20 @@ impl DirectLog for ChiSquared {
         gamma(x, &(&self.0 * half(w)), &num(2, w), query, w)
     }
 }
+
+impl DirectLog for Pareto {
+    fn direct_log(&self, x: &Float, query: Query, w: u64) -> Result<Option<B>> {
+        if x <= self.minimum() {
+            return Ok(None);
+        }
+        let z = point(x, w);
+        let shape = point(self.shape(), w);
+        let survival = ln(&point(self.minimum(), w).div(&z)?, w)?.mul(&shape)?;
+        Ok(Some(match query {
+            Query::Density => survival.add(&ln(&shape.div(&z)?, w)?),
+            Query::Tail(true) => survival,
+            Query::Tail(false) => complement(&survival, w)?,
+            _ => unreachable!(),
+        }))
+    }
+}

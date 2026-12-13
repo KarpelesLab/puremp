@@ -382,3 +382,59 @@ impl Logistic {
         e.div(&scale.mul(&den.mul(&den)?)?)
     }
 }
+
+law!(
+    /// Type I Pareto distribution with a positive minimum and shape.
+    /// The survival probability is (minimum/x)^shape on x ≥ minimum.
+    Pareto,
+    minimum,
+    shape,
+    true
+);
+
+impl Pareto {
+    fn enclose(&self, x: &Float, query: Query, w: u64) -> Result<B> {
+        let minimum = point(&self.0, w);
+        let shape = point(&self.1, w);
+        let one = B::integer(1, w);
+        let z = point(x, w);
+        if let Query::Inverse(upper) = query {
+            if x.is_zero() || x == &one.lo {
+                return Ok(if upper == x.is_zero() {
+                    B::point(&Float::infinity(w))
+                } else {
+                    minimum
+                });
+            }
+            let q = if upper { z } else { one.sub(&z) };
+            // An exact integer root preserves dyadic answers at rounding
+            // boundaries even when the reciprocal shape repeats in binary.
+            if self.1 <= num(4096, w)
+                && let Some(n) = self.1.trunc().and_then(|k| k.to_u64())
+                && self.1 == num(n as usize, w)
+            {
+                return minimum.div(&B {
+                    lo: q.lo.checked_rootn(n as u32, w, Down)?,
+                    hi: q.hi.checked_rootn(n as u32, w, Up)?,
+                });
+            }
+            return minimum.mul(&ln(&q, w)?.neg().div(&shape)?.exp()?);
+        }
+        if x < &self.0 || (x == &self.0 && matches!(query, Query::Tail(_))) {
+            return Ok(B::integer(u64::from(matches!(query, Query::Tail(true))), w));
+        }
+        let sf = pow(&minimum.div(&z)?, &self.1, w)?;
+        match query {
+            Query::Density => shape.mul(&sf)?.div(&z),
+            Query::Tail(true) => Ok(interior(sf, w)),
+            Query::Tail(false) => Ok(interior(one.sub(&sf), w)),
+            _ => unreachable!(),
+        }
+    }
+
+    /// Inverse-transform sampling with uniformly spaced interior probabilities.
+    pub fn sample(&self, precision: u64, rng: &mut impl crate::RandomSource) -> Result<Float> {
+        let w = working(precision, [&self.0, &self.1])?;
+        self.isf(&crate::stats::sample::open_unit(w, rng), precision)
+    }
+}

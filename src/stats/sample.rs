@@ -27,7 +27,7 @@ impl Float {
 
 // Midpoints avoid singular endpoints without retries, even for a source
 // returning a stream of zeros. No f64 conversion limits the tail resolution.
-fn open_unit(w: u64, rng: &mut impl RandomSource) -> Float {
+pub(super) fn open_unit(w: u64, rng: &mut impl RandomSource) -> Float {
     let n = (Int::random_bits(w - 1, rng) << 1u64) + Int::ONE;
     Float::from_int_exp(&n, -(w as i64), w, Nearest)
 }

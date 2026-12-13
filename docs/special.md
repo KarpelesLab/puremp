@@ -62,8 +62,8 @@ then the output precision and rounding mode.
 | Gauss ₂F₁ | `x.checked_hypergeometric_2f1(&a, &b, &c, p, mode)` |
 | Generalized pFq | `x.checked_hypergeometric_pfq(&upper, &lower, p, mode)` |
 
-A nonpositive integer in any lower parameter gives `Error::Domain`. A nonpositive integer
-upper parameter terminates the series, so the method can evaluate an
+A nonpositive integer in any lower parameter gives `Error::Domain`.
+A nonpositive integer upper parameter terminates the series, so the method can evaluate an
 exact polynomial even outside the usual convergence radius. For example,
 ₂F₁(−2, 1, 1, x) = (1 − x)².
 
@@ -136,6 +136,31 @@ The Jacobi functions accept 0 ≤ m ≤ 1. The small positive argument t
 satisfies t − t³/3 ≤ sn(t|m) ≤ t. This initial enclosure propagates
 through [Jacobi duplication](https://dlmf.nist.gov/22.8), with explicit
 trigonometric and hyperbolic formulas at the endpoints.
+
+## Spherical Bessel and Struve functions
+
+Each Rust method takes an order, the result precision and a rounding mode.
+Spherical orders are nonnegative integers (`u32`). For positive x these
+functions equal √(π/(2x)) times the corresponding cylindrical function
+of order n + 1/2. In particular, this fixes the scale of kₙ.
+
+| Method | Normalization at order zero | Domain |
+|---|---|---|
+| `checked_spherical_bessel_j` | sin(x)/x | All real x |
+| `checked_spherical_bessel_y` | −cos(x)/x | x ≠ 0 |
+| `checked_spherical_bessel_i` | sinh(x)/x | All real x |
+| `checked_spherical_bessel_k` | π exp(−x)/(2x) | x > 0 |
+
+At zero, j₀ and i₀ return one and higher orders vanish. Negative
+arguments have parity (−1)ⁿ for jₙ and iₙ, and (−1)ⁿ⁺¹ for yₙ.
+The implementation chooses between ascending series and recurrence
+from elementary functions. It allows n ≤ 65,536 and |x| ≤ 2⁴⁰.
+
+The Struve methods `checked_struve_h` and `checked_struve_l` take
+signed integer orders (`i64`). Both Hₙ and modified Lₙ have leading
+term 2xⁿ⁺¹ / (π (2n+1)!!) at positive x near zero. At n = −1 the
+limit is 2/π. For n < −1 zero is a pole. Both methods allow
+|n| ≤ 65,536 and |x| ≤ 16,384.
 
 ## Large arguments and limits
 

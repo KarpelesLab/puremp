@@ -6,7 +6,8 @@
 //! regularized inverses. They also cover both real branches of Lambert W,
 //! exponential and Fresnel integrals, Legendre elliptic integrals and
 //! Jacobi elliptic functions, Dawson’s integral, ₀F₁, ₁F₁, ₂F₁ and
-//! classical orthogonal polynomials.
+//! generalized hypergeometric series, spherical Bessel functions,
+//! Struve functions and classical orthogonal polynomials.
 //! The shorter inverse error functions round to nearest. The shorter
 //! incomplete gamma and beta functions use numerical approximations.
 //! Use complementary methods for small upper tails.
@@ -38,6 +39,7 @@ mod integrals;
 mod invert;
 mod lambert;
 mod orthogonal;
+mod spherical;
 mod tails;
 #[cfg(feature = "stats")]
 pub(crate) use tails::upper_series;

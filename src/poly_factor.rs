@@ -2314,7 +2314,6 @@ mod vh_tests {
     }
 
     /// One line of the recombination benchmark for `f`.
-    #[cfg(feature = "std")]
     fn bench_one(name: &str, f: &[Int]) {
         extern crate std;
         use std::time::Instant;
@@ -2358,7 +2357,6 @@ mod vh_tests {
         );
     }
 
-    #[cfg(feature = "std")]
     fn bench_header() {
         extern crate std;
         std::println!(

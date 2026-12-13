@@ -1,11 +1,12 @@
-//! Generalized hypergeometric series with at most two upper parameters
-//! and exactly one lower parameter. Finite series use exact arithmetic.
+//! Generalized hypergeometric functions. Terminating series use exact
+//! rational arithmetic. A geometric majorant bounds nonterminating tails.
 use super::{
     bounds::{Bounds as B, certify},
     *,
 };
 use crate::Rational;
 use RoundingMode::{TowardNegative as Down, TowardPositive as Up};
+use alloc::vec::Vec;
 
 fn degree(v: &Float) -> Option<u64> {
     if v.is_zero() {
@@ -23,8 +24,8 @@ fn degree(v: &Float) -> Option<u64> {
 
 fn finite(
     x: &Float,
-    params: &[&Float],
-    c: &Float,
+    upper: &[&Float],
+    lower: &[&Float],
     n: u64,
     p: u64,
     mode: RoundingMode,
@@ -34,24 +35,26 @@ fn finite(
     }
     let mut bits = 16;
     let convert = |x: &Float| x.to_rational().ok_or(Error::Domain);
-    for v in params.iter().copied().chain([c, x]) {
+    for &v in upper.iter().chain(lower).chain([&x]) {
         bits += v.precision() + v.exponent().unwrap_or(0).unsigned_abs();
     }
     if bits * n > 1 << 22 {
         return Err(Error::ResourceLimit);
     }
     let x = convert(x)?;
-    let c = convert(c)?;
-    let a = convert(params[0])?;
-    let b = params.get(1).map(|v| convert(v)).transpose()?;
+    let params = |xs: &[&Float]| xs.iter().copied().map(convert).collect::<Result<Vec<_>>>();
+    let (upper, lower) = (params(upper)?, params(lower)?);
     let mut sum = Rational::ONE;
     for j in (0..n as i64).rev() {
         let k = Rational::from(j);
-        let mut t = sum.mul(&x).mul(&a.add(&k));
-        if let Some(b) = &b {
-            t = t.mul(&b.add(&k));
+        let mut t = sum.mul(&x);
+        for a in &upper {
+            t = t.mul(&a.add(&k));
         }
-        let den = c.add(&k).mul(&Rational::from(j + 1));
+        let mut den = Rational::from(j + 1);
+        for b in &lower {
+            den = den.mul(&b.add(&k));
+        }
         sum = Rational::ONE.add(&t.div(&den));
     }
     Ok(Float::from_rational(&sum, p, mode))
@@ -68,7 +71,8 @@ fn ratio(a: Option<&B>, den: &B, n: &B, w: u64) -> Result<Float> {
     Ok(if r < num(1, w) { num(1, w) } else { r })
 }
 
-fn series(x: &B, a: Option<&B>, b: Option<&B>, c: &B, w: u64) -> Result<B> {
+fn series(x: &B, upper: &[B], lower: &[B], w: u64) -> Result<B> {
+    debug_assert!(upper.len() <= lower.len() + 1);
     let one = B::integer(1, w);
     let mut term = one.clone();
     let mut sum = one.clone();
@@ -76,21 +80,28 @@ fn series(x: &B, a: Option<&B>, b: Option<&B>, c: &B, w: u64) -> Result<B> {
     for j in 0..(128 * w + 1024).min(1 << 20) {
         let n = B::integer(j, w);
         let next = B::integer(j + 1, w);
-        let d = c.add(&n);
-        let mut t = term.mul(x)?;
-        for v in [a, b].into_iter().flatten() {
-            t = t.mul(&v.add(&n))?;
+        term = term.mul(x)?;
+        for v in upper {
+            term = term.mul(&v.add(&n))?;
         }
-        term = if d.hi.is_sign_negative() {
-            t.neg().div(&d.neg())?
-        } else {
-            t.div(&d)?
+        for v in lower {
+            let d = v.add(&n);
+            term = if d.hi.is_sign_negative() {
+                term.neg().div(&d.neg())?
+            } else {
+                term.div(&d)?
+            };
         }
-        .div(&next)?;
-        if d.lo > Float::zero(w) && !sum.hi.is_zero() && term.magnitude() <= sum.hi.ulp() {
-            let rho = abs
-                .checked_mul(&ratio(a, &next, &n, w)?, w, Up)?
-                .checked_mul(&ratio(b, &d, &n, w)?, w, Up)?;
+        term = term.div(&next)?;
+        if !sum.hi.is_zero()
+            && term.magnitude() <= sum.hi.ulp()
+            && lower.iter().all(|v| v.lo > n.lo.neg())
+        {
+            let mut rho = abs.checked_mul(&ratio(upper.first(), &next, &n, w)?, w, Up)?;
+            for (i, v) in lower.iter().enumerate() {
+                let factor = ratio(upper.get(i + 1), &v.add(&n), &n, w)?;
+                rho = rho.checked_mul(&factor, w, Up)?;
+            }
             if rho < one.lo {
                 let r = term
                     .magnitude()
@@ -103,51 +114,108 @@ fn series(x: &B, a: Option<&B>, b: Option<&B>, c: &B, w: u64) -> Result<B> {
     Err(Error::NoConvergence)
 }
 
-fn hyper(x: &Float, params: &[&Float], c: &Float, p: u64, mode: RoundingMode) -> Result<Float> {
+fn hyper(
+    x: &Float,
+    upper: &[&Float],
+    lower: &[&Float],
+    p: u64,
+    mode: RoundingMode,
+) -> Result<Float> {
     let mut base = work(p, &[], x)?;
-    for v in params.iter().copied().chain([c]) {
+    for &v in upper.iter().chain(lower) {
         base = base.max(work(p, &[], v)?);
     }
-    if degree(c).is_some() {
+    if lower.iter().any(|v| degree(v).is_some()) {
         return Err(Error::Domain);
     }
     if x.is_zero() {
         return Ok(num(1, p));
     }
-    if let Some(n) = params.iter().filter_map(|v| degree(v)).min() {
-        return finite(x, params, c, n, p, mode);
+    if let Some(n) = upper.iter().filter_map(|v| degree(v)).min() {
+        return finite(x, upper, lower, n, p, mode);
     }
-    if params.len() == 2 && x.abs() >= num(1, 1) {
+    // Cancel common parameters only after checking denominator poles.
+    let mut a = upper.to_vec();
+    let mut b = Vec::with_capacity(lower.len());
+    for &v in lower {
+        if let Some(i) = a.iter().position(|u| *u == v) {
+            a.swap_remove(i);
+        } else {
+            b.push(v);
+        }
+    }
+    if b.is_empty() {
+        if a.is_empty() {
+            return x.checked_exp(p, mode);
+        }
+        if a.len() == 1 && x < &num(1, 1) {
+            return certify(base, p, mode, |w| {
+                let arg = B::integer(1, w).sub(&B::point(&x.round(w, Nearest)));
+                let (lo, hi) = if a[0].is_sign_negative() {
+                    (&arg.lo, &arg.hi)
+                } else {
+                    (&arg.hi, &arg.lo)
+                };
+                Ok(Some(B {
+                    lo: lo.checked_pow(&a[0].neg(), w, Down)?,
+                    hi: hi.checked_pow(&a[0].neg(), w, Up)?,
+                }))
+            });
+        }
+    }
+    if a.len() > b.len() + 1 || (a.len() == b.len() + 1 && x.abs() >= num(1, 1)) {
         return Err(Error::Domain);
-    }
-    if params == [c] {
-        return x.checked_exp(p, mode);
-    }
-    if params.len() == 2 && params.contains(&c) {
-        let a = if params[0] == c { params[1] } else { params[0] };
-        return certify(base, p, mode, |w| {
-            let arg = B::integer(1, w).sub(&B::point(&x.round(w, Nearest)));
-            let (lo, hi) = if a.is_sign_negative() {
-                (&arg.lo, &arg.hi)
-            } else {
-                (&arg.hi, &arg.lo)
-            };
-            Ok(Some(B {
-                lo: lo.checked_pow(&a.neg(), w, Down)?,
-                hi: hi.checked_pow(&a.neg(), w, Up)?,
-            }))
-        });
     }
     certify(base, p, mode, |w| {
         let z = |v: &Float| B::point(&v.round(w, Nearest));
-        let a = params.first().map(|v| z(v));
-        let b = params.get(1).map(|v| z(v));
-        let result = series(&z(x), a.as_ref(), b.as_ref(), &z(c), w)?;
-        Ok(Some(result))
+        let params = |xs: &[&Float]| xs.iter().copied().map(z).collect::<Vec<_>>();
+        Ok(Some(series(&z(x), &params(&a), &params(&b), w)?))
     })
 }
 
 impl Float {
+    /// Correctly rounded generalized hypergeometric function with argument
+    /// `self`. Pass the upper and lower parameter lists in that order.
+    /// Each list has at most 64 entries. Nonpositive integral lower
+    /// parameters give [`Error::Domain`]. Nonpositive integral upper
+    /// parameters terminate the series, subject to the degree and size
+    /// limits of [`Self::checked_hypergeometric_2f1`].
+    ///
+    /// After equal upper and lower parameters cancel, nonterminating
+    /// series with at most as many upper as lower parameters accept any
+    /// real argument. With one more upper parameter the series requires
+    /// |x| < 1, except for ₁F₀ which also accepts x ≤ −1. Other series
+    /// return [`Error::Domain`]. A convergent series can still exhaust
+    /// the term budget in [`Self::checked_hypergeometric_0f1`].
+    ///
+    /// ```
+    /// use puremp::{Float, RoundingMode::Nearest};
+    /// let f = |v| Float::from_f64(v, 64, Nearest);
+    /// // ₂F₂(2, 3; 3, 2; x) = exp(x).
+    /// let x = f(1.25);
+    /// let y = x.checked_hypergeometric_pfq(&[f(2.), f(3.)], &[f(3.), f(2.)], 64, Nearest)?;
+    /// assert_eq!(y, x.checked_exp(64, Nearest)?);
+    /// # Ok::<(), puremp::Error>(())
+    /// ```
+    pub fn checked_hypergeometric_pfq(
+        &self,
+        upper: &[Float],
+        lower: &[Float],
+        p: u64,
+        mode: RoundingMode,
+    ) -> Result<Float> {
+        if upper.len().max(lower.len()) > 64 {
+            return Err(Error::ResourceLimit);
+        }
+        hyper(
+            self,
+            &upper.iter().collect::<Vec<_>>(),
+            &lower.iter().collect::<Vec<_>>(),
+            p,
+            mode,
+        )
+    }
+
     /// Correctly rounded confluent hypergeometric limit function ₀F₁(; b; x)
     /// at x = self. A nonpositive integer lower parameter gives [`Error::Domain`].
     /// The series has a budget of min(128w + 1024, 2²⁰) terms at w working bits.
@@ -157,7 +225,7 @@ impl Float {
         p: u64,
         mode: RoundingMode,
     ) -> Result<Float> {
-        hyper(self, &[], b, p, mode)
+        hyper(self, &[], &[b], p, mode)
     }
     /// Correctly rounded Kummer function ₁F₁(a; b; x) at x = self.
     /// See [`Self::checked_hypergeometric_0f1`] for the series budget and
@@ -170,7 +238,7 @@ impl Float {
         p: u64,
         mode: RoundingMode,
     ) -> Result<Float> {
-        hyper(self, &[a], b, p, mode)
+        hyper(self, &[a], &[b], p, mode)
     }
     /// Correctly rounded Gauss function ₂F₁(a,b; c; x) at x = self.
     /// Requires |x| < 1 unless an upper parameter is a nonpositive integer.
@@ -186,6 +254,6 @@ impl Float {
         p: u64,
         mode: RoundingMode,
     ) -> Result<Float> {
-        hyper(self, &[a, b], c, p, mode)
+        hyper(self, &[a, b], &[c], p, mode)
     }
 }

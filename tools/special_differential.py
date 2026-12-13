@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare checked puremp special functions with optional mpmath references."""
+"""Check puremp special functions, distributions and matrices with optional mpmath references."""
 
 import argparse
 from collections import defaultdict
@@ -15,7 +15,7 @@ try:
     import mpmath as mp
 except ImportError as exc:
     raise SystemExit("Install mpmath in the development environment for this check") from exc
-from puremp import Float, RoundingMode, __version__, stats
+from puremp import Float, FloatMatrix, RoundingMode, __version__, stats
 
 
 def exact_result(value, bits):
@@ -99,6 +99,14 @@ def fixed():
     yield "StudentT.cdf", stats.StudentT(1), (2,), lambda: mp.mpf(1) / 2 + mp.atan(2) / mp.pi
     yield "FisherF.quantile", stats.FisherF(2, 2), (0.25,), lambda: mp.mpf(1) / 3
     yield "Uniform.pdf", stats.Uniform(-2, 3), (0,), lambda: mp.mpf(1) / 5
+    yield "StudentT.sf", stats.StudentT(3), (4,), lambda: mp.betainc(
+        mp.mpf("1.5"), mp.mpf("0.5"), 0, mp.mpf(3) / 19, regularized=True) / 2
+    yield "Normal.quantile", stats.Normal(), (0.125,), lambda: -mp.sqrt(2) * mp.erfinv(0.75)
+    yield "FisherF.sf", stats.FisherF(3, 4), (2,), lambda: mp.betainc(
+        2, mp.mpf("1.5"), 0, mp.mpf(2) / 5, regularized=True)
+    yield "ChiSquared.pdf", stats.ChiSquared(4), (6,), lambda: mp.mpf("1.5") * mp.exp(-3)
+    yield "Exponential.cdf", stats.Exponential(3), (2.0**-75,), lambda: -mp.expm1(-3 * mp.mpf(2)**-75)
+    yield "Uniform.isf", stats.Uniform(-1, 4), (0.125,), lambda: mp.mpf("3.375")
 
 
 def sample(rng):
@@ -199,7 +207,92 @@ def check(cases, bits, results):
     return count
 
 
-def write_report(options, results, total):
+def check_matrices(options):
+    """Test matrix approximations separately from certified scalar rounding."""
+    p = max(32, options.precision)
+    rng = random.Random(options.seed)
+    measurements = defaultdict(lambda: (0, 0))
+
+    def number(value):
+        # Decode the exact native result before raising the reference precision.
+        r = exact_result(value, p)
+        return mp.mpf(r.numerator) / r.denominator
+
+    def matrix(a):
+        return mp.matrix([[number(x) for x in row] for row in a])
+
+    def check(name, result, reference):
+        if (result.rows, result.cols) != (reference.rows, reference.cols):
+            raise AssertionError(f"{name} dimension mismatch")
+        for i in range(result.rows):
+            for j in range(result.cols):
+                y = reference[i, j]
+                error = abs(result[i, j] - y) / max(1, abs(y))
+                scaled = mp.ldexp(error, p)
+                # A numerical decomposition can lose low bits. The small
+                # matrices below are deliberately well-conditioned.
+                if not mp.isfinite(scaled) or scaled > 256:
+                    raise AssertionError(f"{name}[{i},{j}] at {p} bits: scaled error {scaled}")
+                count, worst = measurements[name]
+                measurements[name] = (count + 1, max(worst, scaled))
+
+    with mp.workprec(p + 192):
+        for i in range(options.cases + 1):
+            a = 2 if not i else rng.randint(16, 32) / 16
+            b = 0.25 if not i else rng.choice([-1, 1]) * rng.randint(1, 12) / 16
+            # Known eigenvectors (1,1) and (1,-1) give independent spectral
+            # references, avoiding the library's Schur algorithm.
+            x = FloatMatrix([[a, b], [b, a]], p)
+            original = matrix(x)
+            for name, function in (("exp", mp.exp), ("log", mp.log), ("sqrt", mp.sqrt),
+                                   ("pow", lambda v: mp.power(v, mp.mpf("0.75")))):
+                lo, hi = function(a - b), function(a + b)
+                ref = mp.matrix([[hi + lo, hi - lo], [hi - lo, hi + lo]]) / 2
+                y = x.pow(0.75) if name == "pow" else getattr(x, name)()
+                check(name, matrix(y), ref)
+
+            # A X + X A = I has X = inv(A) / 2 for these positive definite A.
+            identity = FloatMatrix([[1, 0], [0, 1]], p)
+            check("Sylvester", matrix(x.solve_sylvester(x, identity)), original**-1 / 2)
+            q, r = x.qr()
+            q, r = matrix(q), matrix(r)
+            check("QR product", q * r, original)
+            check("QR orthogonality", q.T * q, mp.eye(2))
+            u, s, vt = x.svd()
+            s = [number(v) for v in s]
+            check("singular values", mp.matrix(s), mp.matrix([a + abs(b), a - abs(b)]))
+            check("SVD product", matrix(u) * mp.diag(s) * matrix(vt), original)
+
+            # Real input with a complex conjugate pair. Check the eigenvalues
+            # and eigenvector residuals without assuming vector phases.
+            z = FloatMatrix([[a, -b], [b, a]], p)
+            values, vectors = z.eigen()
+
+            def complex_number(v):
+                return mp.mpc(number(v.real), number(v.imag))
+
+            values = list(map(complex_number, values))
+            v = mp.matrix([list(map(complex_number, row)) for row in vectors])
+            check("eigenvalues", mp.matrix(sorted(values, key=mp.im)),
+                  mp.matrix([mp.mpc(a, -abs(b)), mp.mpc(a, abs(b))]))
+            check("eigenvectors", matrix(z) * v, v * mp.diag(values))
+            check("eigenvector norms", v.H * v, mp.eye(2))
+
+            # Verify the reported bounds as exact rational inequalities.
+            result = x.solve_refined([1, 0])
+            x0, x1 = (exact_result(item, p) for item, in result.solution)
+            a, b = Fraction(a), Fraction(b)
+            det = a**2 - b**2
+            residual = max(abs(a*x0 + b*x1 - 1), abs(b*x0 + a*x1))
+            error = max(abs(x0 - a/det), abs(x1 + b/det))
+            if residual > exact_result(result.residual_bound, result.residual_bound.precision):
+                raise AssertionError("refined residual exceeds bound")
+            if error > exact_result(result.error_bound, result.error_bound.precision):
+                raise AssertionError("refined error exceeds bound")
+    return p, measurements
+
+
+def write_report(options, results, total, matrices):
     lines = [
         "# Special function accuracy",
         "",
@@ -220,6 +313,18 @@ def write_report(options, results, total):
     for name, row in sorted(results.items()):
         lines.append(f"| `{name}` | {row.checks} | {float(row.nearest):.8g} | "
                      f"{float(row.directed):.8g} |")
+    p, rows = matrices
+    lines.extend([
+        "", f"## Numerical matrix checks at {p} bits", "",
+        "Each error is the absolute difference divided by max(1, |reference|), "
+        "then multiplied by 2 raised to the output precision. These small, "
+        "well-conditioned cases allow up to 256 in this scale. The matrix "
+        "calculations use at least 32 bits. Each refined solve also passed "
+        "an exact rational check of both reported bounds.", "",
+        "| Operation | Entries | Largest scaled error |", "|---|---:|---:|",
+    ])
+    for name, (count, worst) in sorted(rows.items()):
+        lines.append(f"| {name} | {count} | {float(worst):.8g} |")
     options.report.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
@@ -239,8 +344,11 @@ def main():
     total = check(fixed(), options.precision, results)
     for _ in range(options.cases):
         total += check(sample(rng), options.precision, results)
+    matrices = check_matrices(options)
     if options.report:
-        write_report(options, results, total)
+        write_report(options, results, total, matrices)
+    checks = sum(count for count, _ in matrices[1].values())
+    print(f"Passed {checks} matrix comparisons and {options.cases + 1} refined solve checks")
     print(f"Passed {total} special-function comparisons")
 
 

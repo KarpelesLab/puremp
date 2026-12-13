@@ -265,6 +265,49 @@ static void high_precision_special_cases(mpfr_ptr x, mpfr_ptr epsilon) {
     emit("zeta", mpfr_zeta, x, 113);
 }
 
+/* Hit paths that require equal operand and result widths. Ordinary
+ * mixed-precision records rarely exercise fixed-width float kernels. */
+static void aligned(gmp_randstate_t rng) {
+    static const mpfr_prec_t sizes[] = {53, 128, 256, 1024, 2048, 4096};
+    for (size_t k = 0; k < sizeof sizes / sizeof sizes[0]; ++k) {
+        mpfr_prec_t p = sizes[k];
+        mpfr_t a, b, r;
+        mpfr_inits2(p, a, b, r, (mpfr_ptr)0);
+        for (int j = 0; j < 32; ++j) {
+            mpfr_urandomb(a, rng);
+            mpfr_urandomb(b, rng);
+            mpfr_add_ui(a, a, 1, MPFR_RNDN);
+            mpfr_add_ui(b, b, 1, MPFR_RNDN);
+            if (j < 3) {
+                /* On either side of a product rounding boundary. */
+                mpfr_set_ui(a, 2, MPFR_RNDN);
+                mpfr_nextbelow(a);
+                mpfr_set_ui(b, 1, MPFR_RNDN);
+                for (int t = 0; t < j; ++t) mpfr_nextabove(b);
+            }
+            mpfr_mul_2si(a, a, j - 16, MPFR_RNDN);
+            mpfr_mul_2si(b, b, j - 16, MPFR_RNDN);
+            emit("sqrt", mpfr_sqrt, a, p);
+            if (j % 2) {
+                mpfr_neg(a, a, MPFR_RNDN);
+                mpfr_neg(b, b, MPFR_RNDN);
+            }
+            for (int i = 0; i < 5; ++i) {
+                mpfr_add(r, a, b, modes[i]);
+                printf("add %d ", i);
+                exact(a); putchar(' '); exact(b); putchar(' '); exact(r); putchar('\n');
+                mpfr_mul(r, a, b, modes[i]);
+                printf("mul %d ", i);
+                exact(a); putchar(' '); exact(b); putchar(' '); exact(r); putchar('\n');
+                mpfr_div(r, a, b, modes[i]);
+                printf("div %d ", i);
+                exact(a); putchar(' '); exact(b); putchar(' '); exact(r); putchar('\n');
+            }
+        }
+        mpfr_clears(a, b, r, (mpfr_ptr)0);
+    }
+}
+
 int main(int argc, char **argv) {
     static const mpfr_prec_t bits[] = {1, 2, 8, 24, 53, 63, 64, 65, 113, 192, 256, 512, 1024};
     unsigned long seed = argc > 1 ? strtoul(argv[1], NULL, 10) : 1729;
@@ -369,6 +412,8 @@ int main(int argc, char **argv) {
     mpfr_set_ui_2exp(epsilon, 3, -2, MPFR_RNDN);
     power(x, epsilon, 4);
     mpfr_clears(x, epsilon, (mpfr_ptr)0);
+    gmp_randseed_ui(rng, seed ^ 0x414c4947ul);
+    aligned(rng);
     gmp_randclear(rng);
     mpfr_free_cache();
     return fflush(stdout) != 0;

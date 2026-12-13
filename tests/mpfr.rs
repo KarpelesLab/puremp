@@ -37,7 +37,10 @@ fn compare_with_mpfr() {
         let mut operand = || Float::from_exact_string(fields.next().unwrap()).unwrap();
         let second = matches!(
             op,
-            "fma"
+            "add"
+                | "mul"
+                | "div"
+                | "fma"
                 | "sum"
                 | "dot"
                 | "agm"
@@ -109,6 +112,18 @@ fn compare_with_mpfr() {
                     x.remainder(&y, p, mode),
                     Some(x.checked_remainder(&y, p, mode)),
                 )
+            }
+            "add" => {
+                let y = second.unwrap();
+                (x.add(&y, p, mode), Some(x.checked_add(&y, p, mode)))
+            }
+            "mul" => {
+                let y = second.unwrap();
+                (x.mul(&y, p, mode), Some(x.checked_mul(&y, p, mode)))
+            }
+            "div" => {
+                let y = second.unwrap();
+                (x.div(&y, p, mode), Some(x.checked_div(&y, p, mode)))
             }
             "pow" => {
                 let y = second.unwrap();

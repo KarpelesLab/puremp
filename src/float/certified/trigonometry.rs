@@ -176,11 +176,32 @@ fn radians<T>(
     both: bool,
     mut project: impl FnMut(u64, Int, Int, u64, u64) -> Result<Option<T>>,
 ) -> Result<T> {
-    let extra = reduction_bits(top(x), limit)?;
+    let e = top(x);
+    let extra = reduction_bits(e, limit)?;
     let j = steps(p, extra, limit, both);
     refine(p + extra + 2 * j, limit, |w| {
         let local = w - extra;
-        let (q, r, error) = if extra >= 128 && extra >= local / 2 && w <= CONST_BITS {
+        let (q, r, error) = if e <= 0 {
+            // |x| < 2. Below one the series accepts x directly. Otherwise
+            // subtract a single signed π/2, leaving |r| < 0.58. Neither
+            // case needs a quotient or a residual range check. Charge
+            // one unit for truncating x and the π/2 error if used.
+            let shift = i128::from(x.exponent().unwrap()) + i128::from(w);
+            let a = shifted_magnitude(x.significand().unwrap(), shift)?;
+            let neg = x.is_sign_negative();
+            if e < 0 {
+                (0, Int::from_sign_magnitude(sign_of(neg), a), Int::ONE)
+            } else {
+                let c = constant(true, w);
+                let a = Int::from(a);
+                let error = Int::from_u64(1 + constant_error(true, w));
+                if neg {
+                    (3, c.sub(&a), error)
+                } else {
+                    (1, a.sub(&c), error)
+                }
+            }
+        } else if extra >= 128 && extra >= local / 2 && w <= CONST_BITS {
             let Some(v) = window(x, w, local) else {
                 return Ok(None);
             };

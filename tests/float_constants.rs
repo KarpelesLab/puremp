@@ -70,7 +70,7 @@ fn parallel_constants_match_serial_budgets_and_rounding() {
         (
             Float::checked_euler_gamma_with_limit,
             Float::checked_euler_gamma_parallel_with_limit,
-            4096,
+            8193,
         ),
     ] {
         assert_eq!(parallel(53, Nearest, 52), Err(Error::ResourceLimit));

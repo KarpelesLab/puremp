@@ -144,7 +144,57 @@ fn ln2_bounds<const PAR: bool>(w: u64) -> Result<(Int, Int)> {
     ))
 }
 
+// π and ln 2 already have tables. For the other constants, cache just
+// the most recent modest enclosure for each series per thread, up to
+// 8192 requested bits plus the initial 24 guard bits. Matching the exact
+// working precision preserves every refinement decision, including
+// explicit limits and changes of rounding mode. No lock is held during
+// computation, and large requests never grow the cache.
+#[cfg(feature = "std")]
+enum Series {
+    E,
+    Catalan,
+    Euler,
+}
+
+#[cfg(feature = "std")]
+fn cached(
+    series: Series,
+    w: u64,
+    compute: impl FnOnce(u64) -> Result<(Int, Int)>,
+) -> Result<(Int, Int)> {
+    use core::cell::RefCell;
+    type Entry = Option<(u64, (Int, Int))>;
+    std::thread_local! {
+        static CACHE: RefCell<[Entry; 3]> = const { RefCell::new([None, None, None]) };
+    }
+
+    if w > 8192 + 24 {
+        return compute(w);
+    }
+    let index = series as usize;
+    // Thread-local storage can be unavailable during thread teardown.
+    if let Ok(Some(bounds)) = CACHE.try_with(|cache| {
+        cache.borrow()[index]
+            .as_ref()
+            .filter(|(bits, _)| *bits == w)
+            .map(|(_, bounds)| bounds.clone())
+    }) {
+        return Ok(bounds);
+    }
+    let bounds = compute(w)?;
+    let _ = CACHE.try_with(|cache| cache.borrow_mut()[index] = Some((w, bounds.clone())));
+    Ok(bounds)
+}
+
 fn e_bounds<const PAR: bool>(w: u64) -> Result<(Int, Int)> {
+    #[cfg(feature = "std")]
+    return cached(Series::E, w, e_series::<PAR>);
+    #[cfg(not(feature = "std"))]
+    e_series::<PAR>(w)
+}
+
+fn e_series<const PAR: bool>(w: u64) -> Result<(Int, Int)> {
     // Sum 1/k! by exact binary splitting. After k!, the omitted tail
     // is below 2/(k+1)!, hence below 2^-w once k! exceeds 2^w.
     // ln(k!) > k(ln k−1) by integration. Since e < 2^1.5, choose
@@ -184,6 +234,13 @@ fn merge_factorial((q1, t1): &(Nat, Nat), (q2, t2): &(Nat, Nat)) -> (Nat, Nat) {
 }
 
 fn catalan_bounds<const PAR: bool>(w: u64) -> Result<(Int, Int)> {
+    #[cfg(feature = "std")]
+    return cached(Series::Catalan, w, catalan_series::<PAR>);
+    #[cfg(not(feature = "std"))]
+    catalan_series::<PAR>(w)
+}
+
+fn catalan_series<const PAR: bool>(w: u64) -> Result<(Int, Int)> {
     // In the Pilehrood sum p(i)/q(i) < 1/128 for i>0, p(0)/q(0)<1
     // and c(i) < 1024(i+1)^2. Consecutive terms shrink by at least
     // 128/5. Thus the tail past k terms is < 32(k+1)^2 · 2^(-7k).
@@ -206,6 +263,13 @@ fn catalan_bounds<const PAR: bool>(w: u64) -> Result<(Int, Int)> {
 // Σ_{k>m} k·16^(4N−k)·exp(−5N) < exp(−4N), since H_k ≤ k
 // and the denominator includes t_N.
 pub(super) fn euler_bounds<const PAR: bool>(w: u64) -> Result<(Int, Int)> {
+    #[cfg(feature = "std")]
+    return cached(Series::Euler, w, euler_series::<PAR>);
+    #[cfg(not(feature = "std"))]
+    euler_series::<PAR>(w)
+}
+
+fn euler_series<const PAR: bool>(w: u64) -> Result<(Int, Int)> {
     let n = ((w + 4) * 710).div_ceil(4096); // ln 2 < 710/1024
     let m = 4 * n + 4;
     let n2 = Nat::from_u64(n).square();
@@ -231,6 +295,43 @@ pub(super) fn euler_bounds<const PAR: bool>(w: u64) -> Result<(Int, Int)> {
 mod tests {
     use super::*;
     use crate::float::scaled_floor;
+
+    #[cfg(feature = "std")]
+    #[test]
+    fn cache_keys_include_series_and_exact_work_precision() {
+        for (slot, compute) in [
+            (
+                Series::E,
+                e_series::<false> as fn(u64) -> Result<(Int, Int)>,
+            ),
+            (Series::Catalan, catalan_series::<false>),
+            (Series::Euler, euler_series::<false>),
+        ] {
+            let expected = compute(153).unwrap();
+            assert_eq!(cached(slot, 153, compute).unwrap(), expected);
+        }
+        assert_eq!(
+            cached(Series::E, 153, |_| panic!()).unwrap(),
+            e_series::<false>(153).unwrap()
+        );
+        assert_eq!(
+            cached(Series::E, 152, |_| Err(Error::ResourceLimit)),
+            Err(Error::ResourceLimit)
+        );
+        assert_eq!(
+            cached(Series::E, 153, |_| panic!()).unwrap(),
+            e_series::<false>(153).unwrap()
+        );
+        // Do not retain large entries.
+        assert_eq!(
+            cached(Series::E, 16384, e_series::<false>).unwrap(),
+            e_series::<false>(16384).unwrap()
+        );
+        assert_eq!(
+            cached(Series::E, 16384, |_| Err(Error::ResourceLimit)),
+            Err(Error::ResourceLimit)
+        );
+    }
 
     #[test]
     fn scaled_quotient_matches_full_division_close_to_boundaries() {

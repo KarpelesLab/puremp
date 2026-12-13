@@ -222,3 +222,51 @@ fn opposite_exponent_limits_keep_the_sticky_bit() {
         (below, Ordering::Less)
     );
 }
+
+#[test]
+fn sums_check_the_final_exponent_even_with_extreme_gaps() {
+    let huge = Float::from_int_exp(&Int::ONE, i64::MAX, 1, Nearest);
+    let tiny = Float::from_int_exp(&Int::ONE, i64::MIN, 1, Nearest);
+    let zero = Float::zero(53);
+    assert_eq!(tiny.checked_round(2, Nearest), Err(Error::Overflow));
+    assert_eq!(zero.checked_sub(&tiny, 2, Nearest), Err(Error::Overflow));
+    assert_eq!(huge.checked_add(&huge, 1, Nearest), Err(Error::Overflow));
+    assert_eq!(
+        huge.checked_add(&tiny, 1, TowardPositive),
+        Err(Error::Overflow)
+    );
+    assert_eq!(huge.checked_add(&tiny, 1, Nearest).unwrap(), huge);
+    assert_eq!(
+        huge.checked_sub(&tiny, 1, TowardNegative).unwrap(),
+        Float::from_int_exp(&Int::ONE, i64::MAX - 1, 1, Nearest)
+    );
+    assert_eq!(
+        huge.checked_add(&huge, 2, Nearest).unwrap().exponent(),
+        Some(i64::MAX)
+    );
+    assert_eq!(
+        tiny.checked_add(&tiny, 2, Nearest).unwrap().exponent(),
+        Some(i64::MIN)
+    );
+    for invalid in [Float::nan(1), Float::infinity(1), Float::neg_infinity(1)] {
+        assert_eq!(invalid.checked_add(&zero, 1, Nearest), Err(Error::Domain));
+        assert_eq!(tiny.checked_sub(&invalid, 1, Nearest), Err(Error::Domain));
+    }
+    for mode in [
+        Nearest,
+        TowardZero,
+        TowardPositive,
+        TowardNegative,
+        AwayFromZero,
+    ] {
+        let z = huge.checked_sub(&huge, 1, mode).unwrap();
+        assert!(z.is_zero());
+        assert_eq!(z.is_sign_negative(), mode == TowardNegative);
+        assert!(
+            Float::neg_zero(1)
+                .checked_sub(&zero, 1, mode)
+                .unwrap()
+                .is_sign_negative()
+        );
+    }
+}

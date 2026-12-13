@@ -229,13 +229,8 @@ impl<'a> Parser<'a> {
             let rhs = self.expr(precedence + u8::from(op != b'^'), depth + 1)?;
             let (p, m) = (self.p, self.mode);
             value = match op {
-                b'+' | b'-' => {
-                    // FMA by one also handles a carry out of the exponent
-                    // range without the panicking convenience operators.
-                    let one = Float::from_int(&Int::ONE, 1, m);
-                    let addend = if op == b'-' { rhs.neg() } else { rhs };
-                    value.checked_fma(&one, &addend, p, m)?
-                }
+                b'+' => value.checked_add(&rhs, p, m)?,
+                b'-' => value.checked_sub(&rhs, p, m)?,
                 b'*' => value.checked_mul(&rhs, p, m)?,
                 b'/' => value.checked_div(&rhs, p, m)?,
                 _ => value.checked_pow(&rhs, p, m)?,

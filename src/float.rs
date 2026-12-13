@@ -16,7 +16,7 @@
 //! The normalized exponent must fit in an `i64`. Basic arithmetic operations
 //! panic if their final rounded result would exceed that range. For finite
 //! arithmetic with explicit errors, see [`Float::checked_from_int_exp`],
-//! [`Float::checked_mul`], [`Float::checked_div`] and [`Float::checked_sqrt`].
+//! [`Float::checked_add`], [`Float::checked_sub`], [`Float::checked_mul`], [`Float::checked_div`] and [`Float::checked_sqrt`].
 //!
 //! Powers (`pow`), exponentials (`exp`, `exp2`, `expm1`), logarithms (`ln`, `log2`,
 //! `log1p`), circular functions (`sin`, `cos`, `tan`, `sin_cos`, `sinpi`,
@@ -433,7 +433,21 @@ impl Float {
     /// Like [`Float::round`], also comparing the rounded value to the input.
     /// The flag is [`Ordering::Equal`] for NaN, infinities and signed zeros.
     pub fn round_ternary(&self, precision: u64, mode: RoundingMode) -> (Float, Ordering) {
-        match &self.repr {
+        self.try_round_ternary(precision, mode)
+            .expect("Float exponent out of range")
+    }
+
+    /// Changes precision, returning an error for nonfinite input or an
+    /// unrepresentable final exponent.
+    pub fn checked_round(&self, precision: u64, mode: RoundingMode) -> Result<Self> {
+        if !self.is_finite() {
+            return Err(Error::Domain);
+        }
+        self.try_round_ternary(precision, mode).map(|r| r.0)
+    }
+
+    fn try_round_ternary(&self, precision: u64, mode: RoundingMode) -> Result<(Float, Ordering)> {
+        Ok(match &self.repr {
             Repr::NaN => (Float::nan(precision), Ordering::Equal),
             Repr::Inf(neg) => (Float::inf_signed(*neg, precision), Ordering::Equal),
             Repr::Zero(neg) => (Float::zero_signed(*neg, precision), Ordering::Equal),
@@ -451,13 +465,11 @@ impl Float {
                         p,
                         mode,
                         crate::binary::discarded(limbs, drop),
-                    )
-                    .expect("Float exponent out of range");
+                    );
                 }
-                Float::round_sig(*neg, Cow::Borrowed(sig), i128::from(*exp), precision, mode)
-                    .expect("Float exponent out of range")
+                Float::round_sig(*neg, Cow::Borrowed(sig), i128::from(*exp), precision, mode)?
             }
-        }
+        })
     }
 
     /// Rounds to an integer under `mode`, or returns `None` for NaN or infinity.
@@ -555,8 +567,34 @@ impl Float {
         precision: u64,
         mode: RoundingMode,
     ) -> (Float, Ordering) {
+        self.try_add_ternary(rhs, precision, mode)
+            .expect("Float exponent out of range")
+    }
+
+    /// Correctly rounded sum of finite operands. Returns [`Error::Domain`]
+    /// for NaN or infinity and [`Error::Overflow`] for an unrepresentable
+    /// final exponent. An exact cancellation is negative zero only when
+    /// rounding toward negative infinity.
+    pub fn checked_add(&self, rhs: &Float, precision: u64, mode: RoundingMode) -> Result<Self> {
+        if !self.is_finite() || !rhs.is_finite() {
+            return Err(Error::Domain);
+        }
+        self.try_add_ternary(rhs, precision, mode).map(|v| v.0)
+    }
+
+    /// Correctly rounded difference with the same errors as [`Self::checked_add`].
+    pub fn checked_sub(&self, rhs: &Float, precision: u64, mode: RoundingMode) -> Result<Self> {
+        self.checked_add(&rhs.neg(), precision, mode)
+    }
+
+    fn try_add_ternary(
+        &self,
+        rhs: &Float,
+        precision: u64,
+        mode: RoundingMode,
+    ) -> Result<(Float, Ordering)> {
         use Repr::*;
-        match (&self.repr, &rhs.repr) {
+        Ok(match (&self.repr, &rhs.repr) {
             (NaN, _) | (_, NaN) => (Float::nan(precision), Ordering::Equal),
             (Inf(a), Inf(b)) => {
                 if a == b {
@@ -575,8 +613,8 @@ impl Float {
                 };
                 (Float::zero_signed(neg, precision), Ordering::Equal)
             }
-            (Zero(_), _) => rhs.round_ternary(precision, mode),
-            (_, Zero(_)) => self.round_ternary(precision, mode),
+            (Zero(_), _) => rhs.try_round_ternary(precision, mode)?,
+            (_, Zero(_)) => self.try_round_ternary(precision, mode)?,
             (Normal { exp: ea, .. }, Normal { exp: eb, .. }) => {
                 let (a, b) = if ea >= eb { (self, rhs) } else { (rhs, self) };
                 let gap = ea.abs_diff(*eb);
@@ -589,9 +627,9 @@ impl Float {
                 {
                     return a.round_perturbed(b.is_sign_negative(), precision.max(1), mode);
                 }
-                self.add_normal(rhs, precision, mode)
+                return self.add_normal(rhs, precision, mode);
             }
-        }
+        })
     }
 
     // The perturbation is smaller than one unit on the common grid of
@@ -602,19 +640,19 @@ impl Float {
         negative: bool,
         precision: u64,
         mode: RoundingMode,
-    ) -> (Float, Ordering) {
+    ) -> Result<(Float, Ordering)> {
         let Repr::Normal { neg, sig, exp } = &self.repr else {
             unreachable!()
         };
         let discarded = self.precision.saturating_sub(precision);
         if discarded > 1 && sig.trailing_zeros() < discarded - 1 {
-            return self.round_ternary(precision, mode);
+            return self.try_round_ternary(precision, mode);
         }
 
         // Keep three extra bits. Subtracting one from a power of two can
         // consume one of them, leaving a guard bit and a sticky bit.
         let shift = i128::from(precision) + 3 - i128::from(self.precision);
-        let mut m = shifted_magnitude(sig, shift).expect("Float precision too large");
+        let mut m = shifted_magnitude(sig, shift)?;
         if *neg == negative {
             m.add_assign_u64(1);
         } else {
@@ -627,10 +665,14 @@ impl Float {
             precision,
             mode,
         )
-        .expect("Float exponent out of range")
     }
 
-    fn add_normal(&self, rhs: &Float, precision: u64, mode: RoundingMode) -> (Float, Ordering) {
+    fn add_normal(
+        &self,
+        rhs: &Float,
+        precision: u64,
+        mode: RoundingMode,
+    ) -> Result<(Float, Ordering)> {
         let (
             Repr::Normal {
                 neg: na,
@@ -662,38 +704,31 @@ impl Float {
                     i128::from(ea),
                     p,
                     mode,
-                )
-                .expect("Float exponent out of range");
+                );
             }
             let (x, y) = (sa.as_limbs(), sb.as_limbs());
             let mut sum = Nat::from_limbs_with_capacity(x, x.len().max(y.len()) + 1);
             sum.add_assign_limbs(y);
-            return Self::round_raw(na, sum, ea, p, mode);
+            return Self::round_sig(na, Cow::Owned(sum), i128::from(ea), p, mode);
         }
-        // Near `a`, every rounding breakpoint is a multiple of 2^(top-p-1)
-        // or is farther away. This grid includes the finer ties immediately
-        // below a power of two. On the common grid of `a` and the breakpoints,
-        // a perturbation smaller than one cell can only break a tie or make
-        // an exact result inexact. Keep its sign and use half a cell instead
-        // of allocating all the bits between `a` and a very small `b`.
-        let top = i128::from(ea) + i128::from(sa.bit_len()) - 1;
-        let grid = (top - i128::from(precision.max(1)) - 1).min(i128::from(ea));
-        let sticky = grid - 1;
-        let b_top = i128::from(eb) + i128::from(sb.bit_len()) - 1;
-        let (emin, b) = if b_top < sticky {
-            (sticky as i64, Nat::one())
-        } else {
-            (eb, sb.clone())
-        };
-        let a = Int::from_sign_magnitude(sign_of(na), sa.shl(ea.abs_diff(emin)));
-        let b = Int::from_sign_magnitude(sign_of(nb), b);
+        // The distant-operand case has already been handled by
+        // round_perturbed, so the shift is bounded by the operand
+        // and output precisions even for extreme exponents.
+        let a = Int::from_sign_magnitude(sign_of(na), sa.shl(ea.abs_diff(eb)));
+        let b = Int::from_sign_magnitude(sign_of(nb), sb.clone());
         let s = a.add(&b);
-        if s.is_zero() {
-            let neg = mode == RoundingMode::TowardNegative;
-            (Float::zero_signed(neg, precision), Ordering::Equal)
+        let neg = if s.is_zero() {
+            mode == RoundingMode::TowardNegative
         } else {
-            Float::round_raw(s.is_negative(), s.into_magnitude(), emin, precision, mode)
-        }
+            s.is_negative()
+        };
+        Self::round_sig(
+            neg,
+            Cow::Owned(s.into_magnitude()),
+            i128::from(eb),
+            precision,
+            mode,
+        )
     }
 
     /// Returns `self - rhs`, correctly rounded.

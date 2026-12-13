@@ -4,6 +4,8 @@
 //! form and deserializes by parsing it back, so the encoding is human-readable
 //! and stable across formats (JSON, TOML, …).
 
+mod extended;
+
 use alloc::string::String;
 
 use serde::de::Error as _;
@@ -94,7 +96,7 @@ impl Serialize for crate::mod_int::ModInt {
 impl<'de> Deserialize<'de> for crate::mod_int::ModInt {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         let (value, modulus) = <(Int, Int)>::deserialize(d)?;
-        Ok(crate::mod_int::ModInt::new(value, modulus))
+        crate::ModInt::checked_new(value, modulus).map_err(D::Error::custom)
     }
 }
 
@@ -225,7 +227,7 @@ where
 }
 
 #[cfg(feature = "matrix")]
-impl<T: Serialize + Clone + Default> Serialize for crate::matrix::Matrix<T> {
+impl<T: Serialize> Serialize for crate::matrix::Matrix<T> {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         (self.rows(), self.cols(), self.as_slice()).serialize(s)
     }
@@ -233,10 +235,13 @@ impl<T: Serialize + Clone + Default> Serialize for crate::matrix::Matrix<T> {
 #[cfg(feature = "matrix")]
 impl<'de, T> Deserialize<'de> for crate::matrix::Matrix<T>
 where
-    T: Deserialize<'de> + Clone + Default,
+    T: Deserialize<'de>,
 {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         let (rows, cols, data) = <(usize, usize, alloc::vec::Vec<T>)>::deserialize(d)?;
+        if rows.checked_mul(cols) != Some(data.len()) {
+            return Err(D::Error::custom("invalid matrix dimensions"));
+        }
         Ok(crate::matrix::Matrix::new(rows, cols, data))
     }
 }

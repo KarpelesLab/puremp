@@ -69,7 +69,7 @@ pub enum LpResult {
 
 /// A rational linear objective and constraints on nonnegative variables.
 /// Instances can be extended and solved repeatedly.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LinearProgram {
     objective: Vec<Rational>,
     constraints: Vec<(Vec<Rational>, Relation, Rational)>,
@@ -83,6 +83,17 @@ impl LinearProgram {
             objective,
             constraints: Vec::new(),
         }
+    }
+
+    /// Returns objective coefficients in variable order.
+    pub fn objective(&self) -> &[Rational] {
+        &self.objective
+    }
+
+    /// Returns the constraints in insertion order, normalized to nonnegative
+    /// right-hand sides by reversing the relation and signs when needed.
+    pub fn constraints(&self) -> &[(Vec<Rational>, Relation, Rational)] {
+        &self.constraints
     }
 
     /// Appends the constraint `coefficients · x (relation) rhs`. Panics if

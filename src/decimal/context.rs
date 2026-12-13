@@ -39,7 +39,7 @@ pub struct DecimalStatus {
 /// ctx.clear_status();
 /// assert!(!ctx.status().inexact);
 /// ```
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DecimalContext {
     precision: u32,
     mode: Rounding,
@@ -59,6 +59,16 @@ impl DecimalContext {
             precision: precision.max(1),
             mode,
             status: DecimalStatus::default(),
+        }
+    }
+
+    /// Restores a previous precision, rounding rule and set of sticky flags.
+    /// As in [`Self::new`], a precision of zero selects one digit.
+    pub fn from_parts(precision: u32, mode: Rounding, status: DecimalStatus) -> Self {
+        Self {
+            precision: precision.max(1),
+            mode,
+            status,
         }
     }
 

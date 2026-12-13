@@ -30,6 +30,7 @@ fn check_samples(xs: &[Float], p: u64) -> Result<u64> {
     Ok(w)
 }
 
+mod joint;
 mod profile;
 
 fn fit_work(xs: &[Float], p: u64) -> Result<u64> {

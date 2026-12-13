@@ -1,8 +1,7 @@
 //! Hand-written `serde` support (the `serde` feature).
 //!
-//! No `serde_derive` dependency: each number type serializes as its exact string
-//! form and deserializes by parsing it back, so the encoding is human-readable
-//! and stable across formats (JSON, TOML, …).
+//! Exact strings for scalars and tuples or sequences for structured values.
+//! No `serde_derive` dependency.
 
 mod extended;
 
@@ -48,6 +47,16 @@ impl Serialize for crate::float::Float {
 impl<'de> Deserialize<'de> for crate::float::Float {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         let s = String::deserialize(d)?;
+        // An exact finite significand uses at most four bits per decimal
+        // digit. Allow compact spellings at ordinary precision, but prevent
+        // a short string from requesting an arbitrary amount of padding.
+        let (body, precision) = s
+            .rsplit_once('@')
+            .ok_or_else(|| D::Error::custom("missing precision"))?;
+        let p = precision.parse::<u64>().map_err(D::Error::custom)?;
+        if p == 0 || (body.contains('p') && p > (body.len() as u64).saturating_mul(4).max(65536)) {
+            return Err(D::Error::custom("invalid binary precision"));
+        }
         crate::float::Float::from_exact_string(&s).map_err(D::Error::custom)
     }
 }
@@ -85,6 +94,54 @@ impl<'de> Deserialize<'de> for crate::decimal::Decimal {
 serde_via_string!(crate::inf_rational::InfRational);
 
 // --- composite types serialized as tuples of their components ---
+
+#[cfg(feature = "padic")]
+impl Serialize for crate::Padic {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        (
+            self.prime(),
+            self.valuation(),
+            self.serialized_unit(),
+            self.absolute_precision(),
+        )
+            .serialize(s)
+    }
+}
+
+#[cfg(feature = "padic")]
+impl<'de> Deserialize<'de> for crate::Padic {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let (prime, valuation, unit, absolute) = Deserialize::deserialize(d)?;
+        Self::from_serialized_parts(prime, valuation, unit, absolute)
+            .ok_or_else(|| D::Error::custom("invalid p-adic representation"))
+    }
+}
+
+#[cfg(feature = "ball")]
+impl Serialize for crate::Ball {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        (self.midpoint(), self.radius()).serialize(s)
+    }
+}
+
+#[cfg(feature = "ball")]
+impl<'de> Deserialize<'de> for crate::Ball {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        use crate::Float;
+        let (mid, rad) = <(Float, Float)>::deserialize(d)?;
+        // Ball::new takes the absolute value and rounds the radius upwards.
+        // Require an already canonical radius so no such conversion can
+        // hide malformed input or overflow the normalized exponent.
+        if rad.is_nan()
+            || rad.is_sign_negative()
+            || rad.precision() != Self::point(Float::zero(1)).radius().precision()
+            || (mid.is_nan() && !rad.is_infinite())
+        {
+            return Err(D::Error::custom("invalid ball representation"));
+        }
+        Ok(Self::new(mid, rad))
+    }
+}
 
 #[cfg(feature = "int")]
 impl Serialize for crate::mod_int::ModInt {
@@ -133,6 +190,18 @@ impl<'de> Deserialize<'de> for crate::algebraic::Algebraic {
         use crate::poly::Poly;
         use crate::rational::Rational;
         let (poly, lo, hi) = <(Poly<Rational>, Rational, Rational)>::deserialize(d)?;
+        // Algebraic::new assumes its input isolates a unique root. Exact
+        // rational values use the special singleton representation [r,r].
+        if poly.degree().unwrap_or(0) == 0
+            || lo > hi
+            || if lo == hi {
+                !poly.eval(&lo).is_zero()
+            } else {
+                poly.count_real_roots_in(&lo, &hi) != 1
+            }
+        {
+            return Err(D::Error::custom("invalid algebraic root interval"));
+        }
         Ok(crate::algebraic::Algebraic::new(poly, lo, hi))
     }
 }
@@ -148,6 +217,9 @@ impl<'de> Deserialize<'de> for crate::interval::Interval {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         use crate::float::Float;
         let (lo, hi, precision) = <(Float, Float, u64)>::deserialize(d)?;
+        if precision == 0 || lo.is_nan() || hi.is_nan() || lo > hi {
+            return Err(D::Error::custom("invalid interval endpoints or precision"));
+        }
         Ok(crate::interval::Interval::new(lo, hi, precision))
     }
 }

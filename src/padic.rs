@@ -194,6 +194,44 @@ impl Padic {
         self.abs_prec
     }
 
+    #[cfg(feature = "serde")]
+    pub(crate) fn serialized_unit(&self) -> &Int {
+        &self.unit
+    }
+
+    // Validate the canonical representation without expanding a potentially
+    // enormous p^valuation or p^precision merely to recover a small unit.
+    #[cfg(feature = "serde")]
+    pub(crate) fn from_serialized_parts(
+        p: Int,
+        valuation: Option<i64>,
+        unit: Int,
+        abs_prec: i64,
+    ) -> Option<Self> {
+        if p < Int::from(2) || !p.is_prime_bpsw() {
+            return None;
+        }
+        let Some(val) = valuation else {
+            return unit.is_zero().then(|| Self::zero_with(p, abs_prec));
+        };
+        let rel = abs_prec.checked_sub(val)?;
+        if rel <= 0 || !unit.is_positive() || !unit.gcd(&p).is_one() {
+            return None;
+        }
+        // p^rel >= 2^((bits(p)-1)*rel). Only build the exact bound when
+        // its bit length is at most twice the size of the supplied unit.
+        let lower = (p.magnitude_ref().bit_len() - 1).saturating_mul(rel as u64);
+        if unit.magnitude_ref().bit_len() > lower && unit >= p.pow(rel as u64) {
+            return None;
+        }
+        Some(Self {
+            p,
+            val,
+            unit,
+            abs_prec,
+        })
+    }
+
     /// The `p`-adic absolute value `|x|_p = p^{-v}` as an exact
     /// [`Rational`]; `0` for the zero value.
     pub fn abs_value(&self) -> Rational {

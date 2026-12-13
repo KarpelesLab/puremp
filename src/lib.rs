@@ -478,7 +478,7 @@ pub use elliptic::{EllipticCurve, Point};
 pub use elliptic_descent::{RankCertificate, RankMethod, TwoIsogenyCurve};
 
 #[cfg(feature = "numberfield")]
-pub use numberfield::{NumberField, NumberFieldElement};
+pub use numberfield::{NumberField, NumberFieldElement, NumberFieldEmbedding};
 
 #[cfg(feature = "numberfield")]
 pub use numberfield_ideal::{Ideal, Order, PrimeIdeal};

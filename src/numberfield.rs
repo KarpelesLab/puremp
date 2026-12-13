@@ -42,6 +42,8 @@ use crate::matrix::{Matrix, RingMatrix};
 use crate::poly::Poly;
 use crate::rational::Rational;
 use crate::ring::{Field, Ring};
+mod embedding;
+pub use embedding::NumberFieldEmbedding;
 
 /// The shared, immutable data of a number field: its monic irreducible defining
 /// polynomial and its degree.
@@ -317,8 +319,10 @@ impl NumberFieldElement {
         let mut col = self.poly.clone(); // self · x^0
         for j in 0..n {
             let reduced = reduce(&col, t);
-            for i in 0..n {
-                data[i * n + j] = reduced.coeff(i);
+            // The zero polynomial has no coefficient to supply a ring
+            // context. Missing entries already contain rational zero.
+            for (i, x) in reduced.coeffs().iter().enumerate() {
+                data[i * n + j] = x.clone();
             }
             // Advance to self · x^(j+1) by multiplying the representative by x.
             if j + 1 < n {

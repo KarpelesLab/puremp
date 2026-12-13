@@ -229,7 +229,7 @@ fn reduce(basis: &[Vec<Int>], delta: f64, eta: f64, start: Tier, track: bool) ->
     // A full rank modulo a prime proves independence over ℚ; otherwise (a
     // genuine dependency, or very rarely an unlucky prime) the generating-set
     // algorithm handles independent input correctly too.
-    if rank_mod_p(basis) == basis.len()
+    if rank_mod_p_impl(basis, false) == basis.len()
         && let Some(r) = reduce_independent(basis, delta, eta, start, track)
     {
         return r;
@@ -454,7 +454,7 @@ fn done_range(st: &State, out: Outcome, end: usize, delta: f64, eta: f64, goal: 
             ))
 }
 
-/// The Mersenne prime `2^61 − 1` used by [`rank_mod_p`].
+/// The Mersenne prime `2^61 − 1` used by [`rank_mod_p_impl`].
 const RANK_PRIME: u64 = (1 << 61) - 1;
 
 /// `a·b mod 2^61 − 1` for `a, b < 2^61 − 1`.
@@ -462,64 +462,137 @@ const RANK_PRIME: u64 = (1 << 61) - 1;
 fn mul_mod_rank_prime(a: u64, b: u64) -> u64 {
     let x = u128::from(a) * u128::from(b);
     let s = (x as u64 & RANK_PRIME) + (x >> 61) as u64;
-    let s = if s >= RANK_PRIME { s - RANK_PRIME } else { s };
     if s >= RANK_PRIME { s - RANK_PRIME } else { s }
 }
 
-/// Rank of the rows modulo `2^61 − 1`, a lower bound for their rank over ℚ
-/// (so `rank_mod_p(rows) == rows.len()` proves linear independence).
-fn rank_mod_p(rows: &[Vec<Int>]) -> usize {
+/// Reduce a signed coefficient without allocating a quotient or remainder.
+/// Since 2^64 ≡ 8 (mod p), one limb adds three bits of rotation.
+fn rank_residue(x: &Int) -> u64 {
+    let mut r = 0;
+    for &word in x.limbs().iter().rev() {
+        // 8r and word each fold into a low part and at most three high
+        // bits. The sum is at most 2p + 14, so one more fold suffices.
+        let high = r << 3;
+        let sum = (high & RANK_PRIME) + (high >> 61) + (word & RANK_PRIME) + (word >> 61);
+        r = (sum & RANK_PRIME) + (sum >> 61);
+        if r >= RANK_PRIME {
+            r -= RANK_PRIME;
+        }
+    }
+    if x.is_negative() && r != 0 {
+        RANK_PRIME - r
+    } else {
+        r
+    }
+}
+
+#[inline]
+fn eliminate_rank_pivot(row: &mut [u64], pivot: &[u64], col: usize) {
+    let f = row[col];
+    if f != 0 {
+        for (x, &y) in row[col..].iter_mut().zip(&pivot[col..]) {
+            let t = mul_mod_rank_prime(f, y);
+            *x = if *x >= t { *x - t } else { *x + RANK_PRIME - t };
+        }
+    }
+}
+
+/// Rank modulo `2^61 − 1` for bases with at most as many rows as
+/// columns. Full row rank proves independence over ℚ. Return zero for
+/// taller inputs where dependence is already certain.
+pub(super) fn rank_mod_p_impl(rows: &[Vec<Int>], parallel: bool) -> usize {
     let n = rows.len();
     let Some(first) = rows.first() else {
         return 0;
     };
     let dim = first.len();
     if n > dim {
-        return 0; // certainly dependent; the exact value is not needed
+        return 0;
     }
-    let p_int = Int::from_u64(RANK_PRIME);
-    let mut a: Vec<Vec<u64>> = rows
-        .iter()
-        .map(|r| {
-            r.iter()
-                .map(|x| x.rem_euclid(&p_int).to_u64().expect("residue fits"))
-                .collect()
-        })
-        .collect();
-    let mut rank = 0;
-    for col in 0..dim {
-        if rank == n {
-            break;
-        }
-        let Some(piv) = (rank..n).find(|&i| a[i][col] != 0) else {
+    #[cfg(not(feature = "parallel"))]
+    let _ = parallel;
+    let convert = |r: &Vec<Int>| r.iter().map(rank_residue).collect::<Vec<_>>();
+    let serial = || rows.iter().map(convert).collect::<Vec<_>>();
+    #[cfg(feature = "parallel")]
+    let mut a = if parallel && n > 1 && n.saturating_mul(dim) >= 8192 {
+        let grain = if crate::parallel::pooled() {
+            4096usize
+        } else {
+            16384
+        };
+        crate::parallel::map_indices(n, grain.div_ceil(dim), |i| convert(&rows[i]))
+    } else {
+        serial()
+    };
+    #[cfg(not(feature = "parallel"))]
+    let mut a = serial();
+    // Factor a small panel before updating the trailing rows. If the
+    // panel lacks a pivot, flush the previous ones and search all rows
+    // again. Thus the next search always sees a fully reduced column.
+    let (mut rank, mut col) = (0, 0);
+    while rank < n && col < dim {
+        let Some(first_pivot) = (rank..n).find(|&i| a[i][col] != 0) else {
+            col += 1;
             continue;
         };
-        a.swap(rank, piv);
-        // Normalize the pivot row by the inverse of its pivot (Fermat).
-        let (mut inv, mut base, mut e) = (1u64, a[rank][col], RANK_PRIME - 2);
-        while e > 0 {
-            if e & 1 == 1 {
-                inv = mul_mod_rank_prime(inv, base);
+        a.swap(rank, first_pivot);
+        let start = rank;
+        let end = (start + 16).min(n);
+        while rank < end && col < dim {
+            let Some(pivot) = (rank..end).find(|&i| a[i][col] != 0) else {
+                break;
+            };
+            a.swap(rank, pivot);
+            let (top, rest) = a[..end].split_at_mut(rank + 1);
+            let prow = &mut top[rank];
+            if prow[col] != 1 {
+                // Invert by Fermat's little theorem.
+                let (mut inv, mut base, mut e) = (1u64, prow[col], RANK_PRIME - 2);
+                while e > 0 {
+                    if e & 1 == 1 {
+                        inv = mul_mod_rank_prime(inv, base);
+                    }
+                    base = mul_mod_rank_prime(base, base);
+                    e >>= 1;
+                }
+                for x in &mut prow[col..] {
+                    *x = mul_mod_rank_prime(*x, inv);
+                }
             }
-            base = mul_mod_rank_prime(base, base);
-            e >>= 1;
+            for row in rest {
+                eliminate_rank_pivot(row, prow, col);
+            }
+            col += 1;
+            rank += 1;
         }
-        let (top, rest) = a.split_at_mut(rank + 1);
-        let prow = &mut top[rank];
-        for x in prow[col..].iter_mut() {
-            *x = mul_mod_rank_prime(*x, inv);
-        }
-        for row in rest.iter_mut() {
-            let f = row[col];
-            if f == 0 {
+        let (panel, rest) = a.split_at_mut(end);
+        let first = col - (rank - start);
+        let eliminate = |block: &mut [Vec<u64>]| {
+            for row in block {
+                for (j, prow) in (first..col).zip(&panel[start..rank]) {
+                    eliminate_rank_pivot(row, prow, j);
+                }
+            }
+        };
+        #[cfg(feature = "parallel")]
+        if parallel && rest.len() >= 2 {
+            let grain = if crate::parallel::pooled() {
+                65_536usize
+            } else {
+                524_288
+            };
+            let work = (dim - first).saturating_mul(rank - start);
+            let workers = crate::parallel::workers(rest.len(), grain.div_ceil(work));
+            if workers > 1 {
+                crate::parallel::for_each_chunk_mut(
+                    rest,
+                    rest.len().div_ceil(workers),
+                    |_, block| eliminate(block),
+                );
                 continue;
             }
-            for (x, &y) in row[col..].iter_mut().zip(&prow[col..]) {
-                let t = mul_mod_rank_prime(f, y);
-                *x = if *x >= t { *x - t } else { *x + RANK_PRIME - t };
-            }
         }
-        rank += 1;
+        eliminate(rest);
     }
     rank
 }
@@ -572,7 +645,7 @@ fn mlll(basis: &[Vec<Int>], delta: f64, eta: f64, start: Tier, track: bool) -> R
             .map(|r| r[..dim].iter().map(|x| x.div_2k_floor(kbits)).collect())
             .collect();
         let independent = parts.len() <= dim
-            && (rank_mod_p(&parts) == parts.len()
+            && (rank_mod_p_impl(&parts, false) == parts.len()
                 || super::integral_gram_schmidt(&parts).is_some());
         if independent {
             let tail = |r: &Vec<Int>| r[dim..].to_vec();
@@ -2358,7 +2431,60 @@ mod tests {
     }
 
     #[test]
+    fn rank_residues_match_euclidean_remainders() {
+        let prime = Int::from_u64(RANK_PRIME);
+        let mut rng = Rng(173451);
+        for bits in [0, 1, 61, 62, 64, 65, 122, 127, 128, 129, 512, 4096] {
+            for _ in 0..32 {
+                let a = rng.big(bits);
+                for x in [
+                    a.clone(),
+                    a.mul(&prime),
+                    a.mul(&prime).add(&Int::ONE),
+                    Int::ONE.mul_2k(u64::from(bits)).sub(&Int::ONE),
+                ] {
+                    assert_eq!(rank_residue(&x), x.rem_euclid(&prime).to_u64().unwrap());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn rank_panels_handle_late_pivots_and_dependent_rows() {
+        let mut rng = Rng(97);
+        for n in [15, 16, 17, 31, 32, 33, 128] {
+            // The missing odd columns and reversed order force pivots
+            // outside a panel. The last two rows add no rank.
+            let mut rows: Vec<Vec<Int>> = (0..n)
+                .rev()
+                .map(|i| {
+                    let mut row = vec![Int::ZERO; 2 * n];
+                    row[2 * i] = Int::from(-3);
+                    for j in i + 1..n {
+                        row[2 * j] = rng.big(127);
+                    }
+                    row
+                })
+                .collect();
+            rows.push(rows[1].clone());
+            rows.push(vec![Int::from_u64(RANK_PRIME); 2 * n]);
+            assert_eq!(rank_mod_p_impl(&rows, false), n);
+            #[cfg(feature = "parallel")]
+            assert_eq!(
+                crate::parallel::with_threads(4, || rank_mod_p_impl(&rows, true)),
+                n
+            );
+            #[cfg(feature = "parallel-pool")]
+            {
+                let pool = crate::parallel::ThreadPool::new(4).unwrap();
+                assert_eq!(pool.install(|| rank_mod_p_impl(&rows, true)), n);
+            }
+        }
+    }
+
+    #[test]
     fn rank_mod_p_small() {
+        let rank_mod_p = |rows: &[Vec<Int>]| rank_mod_p_impl(rows, false);
         let iv = |v: &[i64]| -> Vec<Int> { v.iter().map(|&x| Int::from_i64(x)).collect() };
         assert_eq!(rank_mod_p(&[iv(&[1, 2]), iv(&[2, 4])]), 1);
         assert_eq!(rank_mod_p(&[iv(&[1, 2]), iv(&[2, -4])]), 2);

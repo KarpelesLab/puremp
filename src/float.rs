@@ -2368,19 +2368,53 @@ fn scaled_floor(a: &Nat, b: &Nat, n: u64) -> Nat {
     a.shl(n).div_rem(b).expect("denominator > 0").0
 }
 
+// All split-series nodes are exact integer tuples. Adjacent intervals
+// may be regrouped, but must be merged in order. Use power-of-two leaf
+// counts to keep every level balanced, even for an odd thread budget.
+fn split_series<const PAR: bool, T: Send + Sync>(
+    a: u64,
+    b: u64,
+    grain: usize,
+    split: impl Fn(u64, u64) -> T + Sync,
+    merge: impl Fn(&T, &T) -> T + Sync,
+) -> T {
+    #[cfg(not(feature = "parallel"))]
+    let _ = (grain, merge);
+    #[cfg(feature = "parallel")]
+    if PAR {
+        use crate::parallel;
+        let len = b - a;
+        let workers = parallel::workers(usize::try_from(len).unwrap_or(usize::MAX), grain);
+        if workers <= 1 {
+            return split(a, b);
+        }
+        let count = 1usize << workers.ilog2();
+        let (size, extra) = (len / count as u64, len % count as u64);
+        let edge = |i: usize| a + size * i as u64 + extra.min(i as u64);
+        let mut nodes = parallel::map_indices(count, 1, |i| split(edge(i), edge(i + 1)));
+        while nodes.len() > 2 {
+            nodes = parallel::map_indices(nodes.len() / 2, 1, |i| {
+                merge(&nodes[2 * i], &nodes[2 * i + 1])
+            });
+        }
+        return merge(&nodes[0], &nodes[1]);
+    }
+    split(a, b)
+}
+
 /// `⌊atan(1/q)·2^n⌋` (within a couple of ulps) via the Taylor series
 /// `atan(1/q) = (1/q)·Σ (−1)^k/((2k+1)·q^2k)`, evaluated exactly by binary
 /// splitting and finished with one scaled division. Requires `q² ≤ u64::MAX`.
 ///
 /// The single truncated division loses < 1 ulp and the tail of the truncated
 /// alternating series is below 1 ulp, well under the callers' guard bits.
-fn atan_recip_scaled(q: u64, n: u64) -> Nat {
+fn atan_recip_scaled<const PAR: bool>(q: u64, n: u64) -> Nat {
     let q2 = q * q;
     // Terms shrink by q² ≥ 2^l per step, so n/l + 2 of them bound the tail
     // below 2^-n (floor(log2 q²) only makes the count conservative).
     let l = 63 - q2.leading_zeros() as u64;
     let k = n / l + 2;
-    let (num, o, p) = split_atan_sum(0, k, q2, true);
+    let (num, o, p) = atan_series::<PAR>(k, q2, true);
     // Σ = N·q²/(P·O), so atan(1/q) = Σ/q = N·q/(P·O).
     debug_assert!(num.is_positive(), "atan series sum must stay positive");
     scaled_floor(&num.magnitude_ref().mul(&Nat::from_u64(q)), &p.mul(&o), n)
@@ -2484,10 +2518,13 @@ where
         return (pa, q(a), t);
     }
     let m = a + (b - a) / 2;
-    let (p1, q1, t1) = split_pqt(a, m, p, q, c);
-    let (p2, q2, t2) = split_pqt(m, b, p, q, c);
-    let t = t1.mul(&q2).add(&p1.mul(&t2));
-    (p1.mul(&p2), q1.mul(&q2), t)
+    merge_pqt(&split_pqt(a, m, p, q, c), &split_pqt(m, b, p, q, c))
+}
+
+type Pqt = (Nat, Nat, Nat);
+fn merge_pqt((p1, q1, t1): &Pqt, (p2, q2, t2): &Pqt) -> Pqt {
+    let t = t1.mul(q2).add(&p1.mul(t2));
+    (p1.mul(p2), q1.mul(q2), t)
 }
 
 /// Working precisions at or above this evaluate γ with the binary-split refined
@@ -2519,10 +2556,17 @@ fn gamma_at(w: u64) -> Float {
 fn catalan_bsplit_at(w: u64) -> Float {
     let n = w + 32;
     let k = n / 7 + 4;
-    Float::round_raw(false, catalan_scaled(n, k), -(n as i64) - 6, w, NEAR).0
+    Float::round_raw(
+        false,
+        catalan_scaled::<false>(n, k),
+        -(n as i64) - 6,
+        w,
+        NEAR,
+    )
+    .0
 }
 
-fn catalan_scaled(n: u64, k: u64) -> Nat {
+fn catalan_scaled<const PAR: bool>(n: u64, k: u64) -> Nat {
     let p = |i: u64| -> Nat {
         if i == 0 {
             Nat::from_u64(32)
@@ -2544,7 +2588,8 @@ fn catalan_scaled(n: u64, k: u64) -> Nat {
         k < (1 << 24),
         "Catalan precision beyond the u128 leaf bounds"
     );
-    let (_, qq, t) = split_pqt(0, k, &p, &q, &c);
+    let split = |a, b| split_pqt(a, b, &p, &q, &c);
+    let (_, qq, t) = split_series::<PAR, _>(0, k, 1024, split, merge_pqt);
     // G = T / (64·Q).
     scaled_floor(&t, &qq, n)
 }
@@ -2570,16 +2615,19 @@ fn split_bm(a: u64, b: u64, n2: &Nat) -> (Nat, Nat, Nat, Nat, Nat) {
         );
     }
     let m = a + (b - a) / 2;
-    let (p1, d1, t1, c1, v1) = split_bm(a, m, n2);
-    let (p2, d2, t2, c2, v2) = split_bm(m, b, n2);
+    merge_bm(&split_bm(a, m, n2), &split_bm(m, b, n2))
+}
+
+type Bm = (Nat, Nat, Nat, Nat, Nat);
+fn merge_bm((p1, d1, t1, c1, v1): &Bm, (p2, d2, t2, c2, v2): &Bm) -> Bm {
     let q2 = d2.square();
-    let c1d2 = c1.mul(&d2);
-    let t = t1.mul(&q2).add(&p1.mul(&t2));
+    let c1d2 = c1.mul(d2);
+    let t = t1.mul(&q2).add(&p1.mul(t2));
     let v = v1
-        .mul(&q2.mul(&d2))
-        .add(&p1.mul(&v2.mul(&d1).add(&c1d2.mul(&t2))));
-    let c = c1d2.add(&c2.mul(&d1));
-    (p1.mul(&p2), d1.mul(&d2), t, c, v)
+        .mul(&q2.mul(d2))
+        .add(&p1.mul(&v2.mul(d1).add(&c1d2.mul(t2))));
+    let c = c1d2.add(&c2.mul(d1));
+    (p1.mul(p2), d1.mul(d2), t, c, v)
 }
 
 /// Euler–Mascheroni γ via the refined Brent–McMillan formula (Brent & McMillan
@@ -2633,8 +2681,8 @@ fn pi_at(w: u64) -> Float {
         return from_const(&crate::float_consts::PI_SIG, w);
     }
     let n = w + 32; // guard bits over the series' truncation error
-    let a1 = atan_recip_scaled(5, n);
-    let a2 = atan_recip_scaled(239, n);
+    let a1 = atan_recip_scaled::<false>(5, n);
+    let a2 = atan_recip_scaled::<false>(239, n);
     let pi_scaled = a1
         .shl(4)
         .checked_sub(&a2.shl(2))
@@ -2752,13 +2800,30 @@ fn split_atan_sum(a: u64, b: u64, m: u64, alternating: bool) -> (Int, Nat, Nat) 
         return (n, Nat::from_u64(2 * a + 1), Nat::from_u64(m));
     }
     let c = a + (b - a) / 2;
-    let (n1, o1, p1) = split_atan_sum(a, c, m, alternating);
-    let (n2, o2, p2) = split_atan_sum(c, b, m, alternating);
+    merge_atan(
+        &split_atan_sum(a, c, m, alternating),
+        &split_atan_sum(c, b, m, alternating),
+    )
+}
+
+type Atan = (Int, Nat, Nat);
+
+fn atan_series<const PAR: bool>(k: u64, m: u64, alternating: bool) -> Atan {
+    split_series::<PAR, _>(
+        0,
+        k,
+        2048,
+        |a, b| split_atan_sum(a, b, m, alternating),
+        merge_atan,
+    )
+}
+
+fn merge_atan((n1, o1, p1): &Atan, (n2, o2, p2): &Atan) -> Atan {
     // N(a,b)/ (m^(b−1)·O1·O2) = N1/(m^(c−1)·O1) + N2/(m^(b−1)·O2).
     let n = n1
-        .mul(&Int::from(p2.mul(&o2)))
+        .mul(&Int::from(p2.mul(o2)))
         .add(&n2.mul(&Int::from(o1.clone())));
-    (n, o1.mul(&o2), p1.mul(&p2))
+    (n, o1.mul(o2), p1.mul(p2))
 }
 
 /// ln 2 via `2·atanh(1/3) = (2/3)·Σ 1/((2k+1)·9^k)` at precision `w`, evaluated
@@ -3861,8 +3926,8 @@ mod agm_tests {
     // production because the series matches or beats it at every precision.
     fn pi_series_at(w: u64) -> Float {
         let n = w + 32;
-        let a1 = super::atan_recip_scaled(5, n);
-        let a2 = super::atan_recip_scaled(239, n);
+        let a1 = super::atan_recip_scaled::<false>(5, n);
+        let a2 = super::atan_recip_scaled::<false>(239, n);
         let pi_scaled = a1.shl(4).checked_sub(&a2.shl(2)).unwrap();
         Float::round_raw(false, pi_scaled, -(n as i64), w, NEAR).0
     }

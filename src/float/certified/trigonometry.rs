@@ -333,7 +333,7 @@ fn certify_reciprocal() {
     assert_eq!(r, Nat::one().shl(2 * CONST_BITS + 1).div_rem(&p).unwrap().0);
     assert!(p.bit_len() <= CONST_BITS + 2 && r.bit_len() <= CONST_BITS);
     // Independent binary-split arctangent evaluation with extra bits.
-    let reference = compute_constant(true, CONST_BITS + 16);
+    let reference = compute_constant::<false>(true, CONST_BITS + 16);
     let residual = Int::from(r)
         .mul(&reference)
         .sub(&Int::ONE.mul_2k(2 * CONST_BITS + 16));

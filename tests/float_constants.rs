@@ -41,3 +41,54 @@ fn elementary_identities() {
         }
     }
 }
+
+#[cfg(feature = "parallel")]
+#[test]
+fn parallel_constants_match_serial_budgets_and_rounding() {
+    type Checked = fn(u64, puremp::RoundingMode, u64) -> puremp::Result<Float>;
+    for (serial, parallel, p) in [
+        (
+            Float::checked_pi_with_limit as Checked,
+            Float::checked_pi_parallel_with_limit as Checked,
+            65536,
+        ),
+        (
+            Float::checked_ln2_with_limit,
+            Float::checked_ln2_parallel_with_limit,
+            65536,
+        ),
+        (
+            Float::checked_e_with_limit,
+            Float::checked_e_parallel_with_limit,
+            262144,
+        ),
+        (
+            Float::checked_catalan_with_limit,
+            Float::checked_catalan_parallel_with_limit,
+            16384,
+        ),
+        (
+            Float::checked_euler_gamma_with_limit,
+            Float::checked_euler_gamma_parallel_with_limit,
+            4096,
+        ),
+    ] {
+        assert_eq!(parallel(53, Nearest, 52), Err(Error::ResourceLimit));
+        for mode in [
+            Nearest,
+            TowardNegative,
+            TowardPositive,
+            TowardZero,
+            AwayFromZero,
+        ] {
+            assert_eq!(
+                parallel(83, mode, 256).unwrap(),
+                serial(83, mode, 256).unwrap()
+            );
+        }
+        // Exercise non-table series and uneven thread budgets.
+        let expected = serial(p, TowardPositive, p + 256).unwrap();
+        let got = puremp::parallel::with_threads(3, || parallel(p, TowardPositive, p + 256));
+        assert_eq!(got.unwrap(), expected);
+    }
+}

@@ -4,7 +4,7 @@
 //! Only agreement of both endpoints in the requested mode permits a return.
 
 use super::{
-    Float, Repr, RoundingMode, atan_recip_scaled, shifted_magnitude, sign_of, split_atan_sum,
+    Float, Repr, RoundingMode, atan_recip_scaled, atan_series, shifted_magnitude, sign_of,
 };
 use crate::float_consts::{CONST_BITS, LN2_SIG, PI_SIG};
 use crate::{Error, Int, Nat, Result};
@@ -132,13 +132,13 @@ fn top(x: &Float) -> i128 {
 // (one truncated division and an alternating tail), hence error < 20.
 // For ln(2) = 2 atanh(1/3), the positive tail after k terms is bounded
 // by (3/4)·9^-k. Including truncation, the error is < 2 units.
-fn compute_constant(half_pi: bool, n: u64) -> Int {
+fn compute_constant<const PAR: bool>(half_pi: bool, n: u64) -> Int {
     if half_pi {
-        let a = Int::from(atan_recip_scaled(5, n));
-        let b = Int::from(atan_recip_scaled(239, n));
+        let a = Int::from(atan_recip_scaled::<PAR>(5, n));
+        let b = Int::from(atan_recip_scaled::<PAR>(239, n));
         a.mul_u64(8).sub(&b.mul_u64(2))
     } else {
-        let (num, odd, power) = split_atan_sum(0, n / 3 + 2, 9, false);
+        let (num, odd, power) = atan_series::<PAR>(n / 3 + 2, 9, false);
         Int::from(super::scaled_floor(
             &num.mul_u64(6).magnitude_ref(),
             &odd.mul(&power),
@@ -156,8 +156,12 @@ fn constant_error(half_pi: bool, w: u64) -> u64 {
 }
 
 fn constant(half_pi: bool, w: u64) -> Int {
+    get_constant::<false>(half_pi, w)
+}
+
+fn get_constant<const PAR: bool>(half_pi: bool, w: u64) -> Int {
     if w > CONST_BITS {
-        return compute_constant(half_pi, w);
+        return compute_constant::<PAR>(half_pi, w);
     }
     let sig: &[u64] = if half_pi { &PI_SIG } else { &LN2_SIG };
     let shift = CONST_BITS - w + u64::from(half_pi);
@@ -169,7 +173,7 @@ fn constant(half_pi: bool, w: u64) -> Int {
 fn certify_constant_tables() {
     // Bound the dyadic table error by one unit at its full precision.
     for (half_pi, sig) in [(false, &LN2_SIG[..]), (true, &PI_SIG[..])] {
-        let reference = compute_constant(half_pi, CONST_BITS + 8);
+        let reference = compute_constant::<false>(half_pi, CONST_BITS + 8);
         let table = Int::from(Nat::from_limbs(sig).shl(8 - u64::from(half_pi)));
         assert!(table.sub(&reference).abs().add_u64(20) <= Int::from(256));
     }

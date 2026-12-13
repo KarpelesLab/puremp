@@ -201,7 +201,7 @@ fn pole(x: &Float, p: u64, mode: RoundingMode) -> Result<Option<Float>> {
 // differs from the exact d by ≤ 1 normalized unit.
 fn log_at_root(d: &Float, k: i64, w: u64, p: u64, mode: RoundingMode) -> Result<Option<Float>> {
     let e = top(d);
-    let (g, r) = constants::euler_bounds(w)?;
+    let (g, r) = constants::euler_bounds::<false>(w)?;
     let c = Int::from_i64(k - 1).mul_2k(w).sub(&g);
     let m = Int::from_sign_magnitude(
         sign_of(d.is_sign_negative()),
@@ -236,7 +236,7 @@ fn log_abs(x: &Float, w: u64, limit: u64) -> Result<(Int, Int, bool)> {
 }
 
 fn log_pi(w: u64) -> Result<(Int, Int)> {
-    let (pi, r) = constants::pi_bounds(w)?;
+    let (pi, r) = constants::pi_bounds::<false>(w)?;
     let p = Float::from_int_exp(&pi, -(w as i64), u64::from(pi.bit_len()), Nearest);
     let (m, s) = logarithm(&p, w)?;
     Ok((m, s.add(&r)))

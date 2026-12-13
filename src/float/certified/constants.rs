@@ -2,10 +2,10 @@
 //! use the same endpoint agreement test as the elementary functions.
 
 use super::*;
-use crate::float::{CERTIFICATION_GUARD, catalan_scaled, iflt, split_bm};
+use crate::float::{CERTIFICATION_GUARD, catalan_scaled, iflt, merge_bm, split_bm, split_series};
 
 macro_rules! constant_methods {
-    ($ordinary:ident, $checked:ident, $limited:ident, $compute:ident, $doc:literal) => {
+    ($ordinary:ident, $checked:ident, $limited:ident, $compute:ident, $par:literal, $doc:literal) => {
         #[doc = $doc]
         ///
         /// Panics if rounding cannot be certified with 65,536 extra bits
@@ -35,7 +35,7 @@ macro_rules! constant_methods {
         pub fn $limited(precision: u64, mode: RoundingMode, max_work_bits: u64) -> Result<Float> {
             let p = precision.max(1);
             refine(p, max_work_bits.min(MAX_BITS), |w| {
-                let (mid, radius) = $compute(w)?;
+                let (mid, radius) = $compute::<$par>(w)?;
                 agree(mid, radius, -i128::from(w), p, mode)
             })
         }
@@ -48,50 +48,103 @@ impl Float {
         checked_pi,
         checked_pi_with_limit,
         pi_bounds,
+        false,
         "Returns π, correctly rounded."
+    );
+    #[cfg(feature = "parallel")]
+    constant_methods!(
+        pi_parallel,
+        checked_pi_parallel,
+        checked_pi_parallel_with_limit,
+        pi_bounds,
+        true,
+        "Returns π, correctly rounded. Large series use parallel binary splitting."
     );
     constant_methods!(
         ln2,
         checked_ln2,
         checked_ln2_with_limit,
         ln2_bounds,
+        false,
         "Returns ln 2, correctly rounded."
+    );
+    #[cfg(feature = "parallel")]
+    constant_methods!(
+        ln2_parallel,
+        checked_ln2_parallel,
+        checked_ln2_parallel_with_limit,
+        ln2_bounds,
+        true,
+        "Returns ln 2, correctly rounded. Large series use parallel binary splitting."
     );
     constant_methods!(
         e,
         checked_e,
         checked_e_with_limit,
         e_bounds,
+        false,
         "Returns Euler's number e, correctly rounded."
+    );
+    #[cfg(feature = "parallel")]
+    constant_methods!(
+        e_parallel,
+        checked_e_parallel,
+        checked_e_parallel_with_limit,
+        e_bounds,
+        true,
+        "Returns Euler's number e, correctly rounded. Large series use parallel binary splitting."
     );
     constant_methods!(
         euler_gamma,
         checked_euler_gamma,
         checked_euler_gamma_with_limit,
         euler_bounds,
+        false,
         "Returns the Euler–Mascheroni constant γ, correctly rounded."
+    );
+    #[cfg(feature = "parallel")]
+    constant_methods!(
+        euler_gamma_parallel,
+        checked_euler_gamma_parallel,
+        checked_euler_gamma_parallel_with_limit,
+        euler_bounds,
+        true,
+        "Returns the Euler–Mascheroni constant γ, correctly rounded. Large series use parallel binary splitting."
     );
     constant_methods!(
         catalan,
         checked_catalan,
         checked_catalan_with_limit,
         catalan_bounds,
+        false,
         "Returns Catalan's constant G, correctly rounded."
+    );
+    #[cfg(feature = "parallel")]
+    constant_methods!(
+        catalan_parallel,
+        checked_catalan_parallel,
+        checked_catalan_parallel_with_limit,
+        catalan_bounds,
+        true,
+        "Returns Catalan's constant G, correctly rounded. Large series use parallel binary splitting."
     );
 }
 
-pub(super) fn pi_bounds(w: u64) -> Result<(Int, Int)> {
+pub(super) fn pi_bounds<const PAR: bool>(w: u64) -> Result<(Int, Int)> {
     Ok((
-        constant(true, w).mul_u64(2),
+        get_constant::<PAR>(true, w).mul_u64(2),
         Int::from_u64(2 * constant_error(true, w)),
     ))
 }
 
-fn ln2_bounds(w: u64) -> Result<(Int, Int)> {
-    Ok((constant(false, w), Int::from_u64(constant_error(false, w))))
+fn ln2_bounds<const PAR: bool>(w: u64) -> Result<(Int, Int)> {
+    Ok((
+        get_constant::<PAR>(false, w),
+        Int::from_u64(constant_error(false, w)),
+    ))
 }
 
-fn e_bounds(w: u64) -> Result<(Int, Int)> {
+fn e_bounds<const PAR: bool>(w: u64) -> Result<(Int, Int)> {
     // Sum 1/k! by exact binary splitting. After k!, the omitted tail
     // is below 2/(k+1)!, hence below 2^-w once k! exceeds 2^w.
     // ln(k!) > k(ln k−1) by integration. Since e < 2^1.5, choose
@@ -105,7 +158,7 @@ fn e_bounds(w: u64) -> Result<(Int, Int)> {
             lo = mid;
         }
     }
-    let (q, t) = split_factorial(1, k + 1);
+    let (q, t) = split_series::<PAR, _>(1, k + 1, 8192, split_factorial, merge_factorial);
     let m = t.shl(w).div_rem(&q).unwrap().0;
     Ok((Int::from(m).add(&Int::ONE.mul_2k(w)), Int::from(2)))
 }
@@ -123,12 +176,14 @@ fn split_factorial(a: u64, b: u64) -> (Nat, Nat) {
         return (Nat::from_u128(q), Nat::from_u128(t));
     }
     let m = (a + b) / 2;
-    let (q1, t1) = split_factorial(a, m);
-    let (q2, t2) = split_factorial(m, b);
-    (q1.mul(&q2), t1.mul(&q2).add(&t2))
+    merge_factorial(&split_factorial(a, m), &split_factorial(m, b))
 }
 
-fn catalan_bounds(w: u64) -> Result<(Int, Int)> {
+fn merge_factorial((q1, t1): &(Nat, Nat), (q2, t2): &(Nat, Nat)) -> (Nat, Nat) {
+    (q1.mul(q2), t1.mul(q2).add(t2))
+}
+
+fn catalan_bounds<const PAR: bool>(w: u64) -> Result<(Int, Int)> {
     // In the Pilehrood sum p(i)/q(i) < 1/128 for i>0, p(0)/q(0)<1
     // and c(i) < 1024(i+1)^2. Consecutive terms shrink by at least
     // 128/5. Thus the tail past k terms is < 32(k+1)^2 · 2^(-7k).
@@ -136,7 +191,7 @@ fn catalan_bounds(w: u64) -> Result<(Int, Int)> {
     if k >= 1 << 24 {
         return Err(Error::ResourceLimit); // u128 polynomial leaf bounds
     }
-    Ok((Int::from(catalan_scaled(w, k).shr(6)), Int::from(2)))
+    Ok((Int::from(catalan_scaled::<PAR>(w, k).shr(6)), Int::from(2)))
 }
 
 // Brent–McMillan B1. Write t_k=(N^k/k!)², A=Σ t_k H_k, B=Σ t_k.
@@ -150,10 +205,12 @@ fn catalan_bounds(w: u64) -> Result<(Int, Int)> {
 // ratio is ≤1/16. After m=4N+4 the error in A/B is below
 // Σ_{k>m} k·16^(4N−k)·exp(−5N) < exp(−4N), since H_k ≤ k
 // and the denominator includes t_N.
-pub(super) fn euler_bounds(w: u64) -> Result<(Int, Int)> {
+pub(super) fn euler_bounds<const PAR: bool>(w: u64) -> Result<(Int, Int)> {
     let n = ((w + 4) * 710).div_ceil(4096); // ln 2 < 710/1024
     let m = 4 * n + 4;
-    let (_, d, t, _, v) = split_bm(1, m + 1, &Nat::from_u64(n).square());
+    let n2 = Nat::from_u64(n).square();
+    let (_, d, t, _, v) =
+        split_series::<PAR, _>(1, m + 1, 512, |a, b| split_bm(a, b, &n2), merge_bm);
     let denominator = d.mul(&d.square().add(&t));
     // A/B ≤ H_m ≤ 1+log₂(m). Truncating both numerator and
     // denominator by the same power of two leaves denominator ≥

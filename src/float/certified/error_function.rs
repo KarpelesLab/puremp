@@ -167,7 +167,7 @@ fn evaluate_error(
         if !el.is_positive() {
             return Ok(None);
         }
-        let (pi, r) = constants::pi_bounds(w)?;
+        let (pi, r) = constants::pi_bounds::<false>(w)?;
         let sl = pi.sub(&r).into_magnitude().shl(w).isqrt();
         let mut sh = pi.add(&r).into_magnitude().shl(w).isqrt();
         sh.add_assign_u64(1);

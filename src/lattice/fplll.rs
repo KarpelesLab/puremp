@@ -393,7 +393,7 @@ pub(super) fn lll_range_fp_impl(
 ) -> Option<(usize, usize)> {
     let n = b.len();
     debug_assert!(start <= end && end <= n && g.len() == n);
-    if end < 2 {
+    if start == end || end < 2 {
         return None;
     }
     // The size-reduction parameter is tightened as in `reduce_independent`, so
@@ -2726,7 +2726,13 @@ mod tests {
     #[test]
     fn range_reduces_a_sub_range() {
         let mut rng = Rng(0x5a9e_0001);
-        for &(n, start, end) in &[(8usize, 0usize, 8usize), (10, 3, 8), (12, 5, 12), (9, 7, 9)] {
+        for &(n, start, end) in &[
+            (8usize, 0usize, 8usize),
+            (10, 3, 8),
+            (12, 5, 12),
+            (9, 7, 9),
+            (5, 5, 5),
+        ] {
             for goal in [RangeGoal::BestEffort, RangeGoal::Certified] {
                 let input = random_basis(&mut rng, n, 1 << 20);
                 // Reduce the prefix first, as the contract asks.
@@ -2746,6 +2752,10 @@ mod tests {
                     goal,
                     false,
                 );
+                if start == end {
+                    assert_eq!(moved, None);
+                    assert_eq!(b, before);
+                }
                 assert_eq!(g, gram_lower(&b), "gram stale: n={n} {start}..{end}");
                 assert_eq!(gram_det(&b).unwrap(), det, "lattice changed");
                 let (lo, hi) = moved.unwrap_or((end, end));

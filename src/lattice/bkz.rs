@@ -565,7 +565,8 @@ impl Gso {
         for cols in pending {
             let last = cols.end.min(k);
             if cols.start < last {
-                steps += (last - cols.start) * (cols.start + last - 1) / 2;
+                let weight = (last - cols.start).saturating_mul(cols.start + last - 1) / 2;
+                steps = steps.saturating_add(weight);
                 active += 1;
             }
         }

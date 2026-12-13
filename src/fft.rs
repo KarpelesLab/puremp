@@ -29,7 +29,7 @@
 
 use alloc::{vec, vec::Vec};
 
-use crate::{Complex, Error, Float, Int, Result, RoundingMode::Nearest};
+use crate::{Complex, Error, Float, FloatScratch, Int, Result, RoundingMode::Nearest};
 
 type C = Complex<Float>;
 
@@ -43,6 +43,14 @@ fn one(p: u64) -> C {
 
 fn rounded(z: &C, p: u64) -> C {
     C::new(z.re.round(p, Nearest), z.im.round(p, Nearest))
+}
+
+// Keep the component operation and rounding order of Complex::mul while
+// borrowing the input significands in the four scalar products.
+fn product(a: &C, b: &C) -> C {
+    let re = &a.re * &b.re - &a.im * &b.im;
+    let im = &a.re * &b.im + &a.im * &b.re;
+    C::new(re, im)
 }
 
 fn validate(data: &[C]) -> Result<()> {
@@ -104,7 +112,7 @@ fn roots(n: usize, w: u64) -> Vec<C> {
     let mut roots = Vec::with_capacity(n / 2);
     roots.push(one(w));
     for k in 1..n / 4 {
-        roots.push(roots[k - 1].mul(&step));
+        roots.push(product(&roots[k - 1], &step));
     }
     // Exact quarter-turn, including the axis at k = n/4.
     for k in 0..n / 4 {
@@ -128,65 +136,138 @@ fn radix_two<const PAR: bool>(data: &mut [C], roots: &[C]) {
     // After bit reversal the first stages of every aligned subtransform
     // are independent. Run them together to avoid spawning at every level.
     #[cfg(feature = "parallel")]
-    if PAR && n >= 256 {
-        let jobs = crate::parallel::workers(n, 128);
+    if PAR && n >= 512 {
+        let jobs = crate::parallel::workers(n, 256);
         if jobs > 1 {
             let shared = jobs.ilog2();
             let block = n >> shared;
             crate::parallel::for_each_chunk_mut(data, block, |_, part| {
-                stages(part, roots, n, 1, levels - shared);
+                stages(part, roots, n, levels - shared);
             });
-            // The last stage has just one transform, but every pair of
-            // inputs within that transform is independent. Borrow disjoint
-            // pairs of strips and join between levels to preserve order.
-            if n >= 1024 {
-                let size = block / 2;
-                let pieces = n / block;
-                for level in levels - shared + 1..=levels {
-                    let width = 1usize << level;
-                    let mut strips = Vec::with_capacity(pieces);
-                    for chunk in data.chunks_exact_mut(width) {
-                        let (l, r) = chunk.split_at_mut(width / 2);
-                        strips.extend(l.chunks_mut(size).zip(r.chunks_mut(size)).enumerate());
-                    }
-                    crate::parallel::for_each_chunk_mut(&mut strips, 1, |_, task| {
-                        let (i, (l, r)) = &mut task[0];
-                        butterflies(l, r, roots, n / width, *i * size);
-                    });
+            // All remaining butterflies pair positions at identical offsets
+            // within two different blocks. Give each worker a strip from
+            // every block, then it can finish every level independently.
+            let blocks = n / block;
+            let pieces = blocks.min(block);
+            let size = block / pieces;
+            let mut strips: Vec<Vec<&mut [C]>> =
+                (0..pieces).map(|_| Vec::with_capacity(blocks)).collect();
+            for row in data.chunks_exact_mut(block) {
+                for (col, entries) in strips.iter_mut().zip(row.chunks_exact_mut(size)) {
+                    col.push(entries);
                 }
-            } else {
-                stages(data, roots, n, levels - shared + 1, levels);
             }
+            crate::parallel::for_each_chunk_mut(&mut strips, 1, |i, task| {
+                let mut op = Butterfly::new(roots[0].re.precision());
+                for level in 1..=shared {
+                    let width = 1usize << level;
+                    for group in task[0].chunks_exact_mut(width) {
+                        let (left, right) = group.split_at_mut(width / 2);
+                        for (j, (l, r)) in left.iter_mut().zip(right).enumerate() {
+                            op.apply(l, r, roots, blocks / width, j * block + i * size);
+                        }
+                    }
+                }
+            });
             return;
         }
     }
-    stages(data, roots, n, 1, levels);
+    stages(data, roots, n, levels);
 }
 
-fn stages(data: &mut [C], roots: &[C], n: usize, first: u32, last: u32) {
-    for level in first..=last {
+fn stages(data: &mut [C], roots: &[C], n: usize, last: u32) {
+    let mut op = Butterfly::new(data[0].re.precision());
+    for level in 1..=last {
         let width = 1usize << level;
         let stride = n / width;
         for chunk in data.chunks_exact_mut(width) {
             let (left, right) = chunk.split_at_mut(width / 2);
-            butterflies(left, right, roots, stride, 0);
+            op.apply(left, right, roots, stride, 0);
         }
     }
 }
 
-fn butterflies(left: &mut [C], right: &mut [C], roots: &[C], stride: usize, start: usize) {
-    for (k, (a, b)) in (start..).zip(left.iter_mut().zip(right)) {
-        if k != 0 {
-            *b = b.mul(&roots[k * stride]);
+// Keep the full-width product buffers separate from the narrower sums.
+// Swaps return each old destination for reuse on the next butterfly.
+struct Butterfly {
+    scratch: FloatScratch,
+    mul: FloatScratch,
+    ac: Float,
+    bd: Float,
+    temp: C,
+    sum: C,
+}
+
+impl Butterfly {
+    fn new(w: u64) -> Self {
+        Self {
+            scratch: FloatScratch::new(),
+            mul: FloatScratch::new(),
+            ac: Float::zero(w),
+            bd: Float::zero(w),
+            temp: zero(w),
+            sum: zero(w),
         }
-        let difference = a.sub(b);
-        *a = a.add(b);
-        *b = difference;
+    }
+
+    // All values are finite, at the working precision. The exponent
+    // bounds checked before a transform leave room for every intermediate.
+    fn apply(&mut self, left: &mut [C], right: &mut [C], roots: &[C], stride: usize, start: usize) {
+        let Self {
+            scratch,
+            mul,
+            ac,
+            bd,
+            temp,
+            sum,
+        } = self;
+        for (k, (a, b)) in (start..).zip(left.iter_mut().zip(right)) {
+            if k != 0 {
+                // At a quarter-turn the root is exactly -i. Keep the
+                // full formula on axes so addition still sets zero signs.
+                let r = &roots[k * stride];
+                if k * stride == roots.len() / 2 && !b.im.is_zero() && !b.re.is_zero() {
+                    core::mem::swap(&mut b.re, &mut b.im);
+                    b.im = b.im.neg();
+                } else {
+                    mul.mul_into(ac, &b.re, &r.re, Nearest).unwrap();
+                    mul.mul_into(bd, &b.im, &r.im, Nearest).unwrap();
+                    scratch.sub_into(&mut temp.re, ac, bd, Nearest).unwrap();
+                    mul.mul_into(ac, &b.re, &r.im, Nearest).unwrap();
+                    mul.mul_into(bd, &b.im, &r.re, Nearest).unwrap();
+                    scratch.add_into(&mut temp.im, ac, bd, Nearest).unwrap();
+                    core::mem::swap(b, temp);
+                }
+            }
+            scratch
+                .add_into(&mut sum.re, &a.re, &b.re, Nearest)
+                .unwrap();
+            scratch
+                .add_into(&mut sum.im, &a.im, &b.im, Nearest)
+                .unwrap();
+            scratch
+                .sub_into(&mut temp.re, &a.re, &b.re, Nearest)
+                .unwrap();
+            scratch
+                .sub_into(&mut temp.im, &a.im, &b.im, Nearest)
+                .unwrap();
+            core::mem::swap(b, temp);
+            core::mem::swap(a, sum);
+        }
     }
 }
 
 // IFFT(x) = conj(FFT(conj(x))) / n. Fuse conjugation and scaling.
 fn finish_inverse(data: &mut [C], w: u64) {
+    if data.len().is_power_of_two() {
+        // Exact scaling preserves precision and signed zeros.
+        let shift = -i64::from(data.len().ilog2());
+        for x in data {
+            x.re = x.re.ldexp(shift);
+            x.im = -x.im.ldexp(shift);
+        }
+        return;
+    }
     let n = Float::from_int(&Int::from(data.len()), w, Nearest);
     for x in data {
         x.re = x.re.div(&n, w, Nearest);
@@ -195,10 +276,13 @@ fn finish_inverse(data: &mut [C], w: u64) {
 }
 
 // Multiply by an already transformed kernel and transform back.
-fn spectral_product<const PAR: bool>(a: &mut [C], spectrum: &[C], roots: &[C], w: u64) {
+fn spectral_product<const PAR: bool>(a: &mut [C], spectrum: Option<&[C]>, roots: &[C], w: u64) {
     radix_two::<PAR>(a, roots);
-    for (x, y) in a.iter_mut().zip(spectrum) {
-        *x = x.mul(y).conj();
+    // For self-convolution the second spectrum is already in a.
+    for (i, x) in a.iter_mut().enumerate() {
+        let y = spectrum.map_or(&*x, |s| &s[i]);
+        *x = product(x, y);
+        x.im = x.im.neg();
     }
     radix_two::<PAR>(a, roots);
     finish_inverse(a, w);
@@ -210,25 +294,25 @@ struct Chirp {
 }
 
 impl Chirp {
-    fn new(n: usize, m: usize, w: u64, roots: &[C]) -> Result<Self> {
+    fn new<const PAR: bool>(n: usize, m: usize, w: u64, roots: &[C]) -> Result<Self> {
         let angle =
             Float::pi(w, Nearest).div(&Float::from_int(&Int::from(n), w, Nearest), w, Nearest);
         // Consecutive ratios of exp(-πi k²/n) differ by a fixed rotation.
         let (sin, cos) = angle.checked_sin_cos(w, Nearest)?;
         let mut ratio = C::new(cos, sin.neg());
-        let rotation = ratio.mul(&ratio);
+        let rotation = product(&ratio, &ratio);
         let mut phase = Vec::with_capacity(n);
         let mut spectrum = vec![zero(w); m];
         phase.push(one(w));
         spectrum[0] = one(w);
         for k in 1..n {
-            let z = phase[k - 1].mul(&ratio);
+            let z = product(&phase[k - 1], &ratio);
             spectrum[k] = z.conj();
             spectrum[m - k] = spectrum[k].clone();
             phase.push(z);
-            ratio = ratio.mul(&rotation);
+            ratio = product(&ratio, &rotation);
         }
-        radix_two::<false>(&mut spectrum, roots);
+        radix_two::<PAR>(&mut spectrum, roots);
         Ok(Self { phase, spectrum })
     }
 }
@@ -285,6 +369,18 @@ impl FftPlan {
     /// Precomputes a plan using O(len) complex entries. Zero length is valid.
     /// Precision and workspace errors are as for [`fft`].
     pub fn new(len: usize, precision: u64) -> Result<Self> {
+        Self::build::<false>(len, precision)
+    }
+
+    /// As [`Self::new`], using parallel butterflies for the transformed
+    /// chirp kernel at non-power-of-two lengths. Either plan supports
+    /// both serial and parallel execution.
+    #[cfg(feature = "parallel")]
+    pub fn new_parallel(len: usize, precision: u64) -> Result<Self> {
+        Self::build::<true>(len, precision)
+    }
+
+    fn build<const PAR: bool>(len: usize, precision: u64) -> Result<Self> {
         let working = working_precision(precision, len)?;
         let padded = len > 0 && !len.is_power_of_two();
         let m = if padded {
@@ -298,7 +394,7 @@ impl FftPlan {
             roots(m, working)
         };
         let chirp = if padded {
-            Some(Chirp::new(len, m, working, &roots)?)
+            Some(Chirp::new::<PAR>(len, m, working, &roots)?)
         } else {
             None
         };
@@ -364,11 +460,15 @@ impl FftPlan {
             let buffer = &mut work.buffer;
             buffer.clear();
             buffer.reserve(c.spectrum.len());
-            buffer.extend(data.iter().zip(&c.phase).map(|(z, phase)| z.mul(phase)));
+            buffer.extend(
+                data.iter()
+                    .zip(&c.phase)
+                    .map(|(z, phase)| product(z, phase)),
+            );
             buffer.resize(c.spectrum.len(), zero(w));
-            spectral_product::<PAR>(buffer, &c.spectrum, &self.roots, w);
+            spectral_product::<PAR>(buffer, Some(&c.spectrum), &self.roots, w);
             for ((z, t), phase) in data.iter_mut().zip(buffer).zip(&c.phase) {
-                *z = phase.mul(t);
+                *z = product(phase, t);
             }
         } else {
             radix_two::<PAR>(data, &self.roots);
@@ -477,20 +577,21 @@ pub fn ifft(input: &[Complex<Float>], precision: u64) -> Result<Vec<Complex<Floa
 #[cfg(feature = "parallel")]
 pub fn fft_parallel(input: &[C], precision: u64) -> Result<Vec<C>> {
     validate(input)?;
-    Ok(FftPlan::new(input.len(), precision)?.transform::<true>(input, false))
+    Ok(FftPlan::new_parallel(input.len(), precision)?.transform::<true>(input, false))
 }
 
 /// Parallel [`ifft`]. See [`fft_parallel`].
 #[cfg(feature = "parallel")]
 pub fn ifft_parallel(input: &[C], precision: u64) -> Result<Vec<C>> {
     validate(input)?;
-    Ok(FftPlan::new(input.len(), precision)?.transform::<true>(input, true))
+    Ok(FftPlan::new_parallel(input.len(), precision)?.transform::<true>(input, true))
 }
 
 /// Computes the linear convolution `c[k] = Σ a[j] b[k-j]`, with samples
 /// outside the inputs treated as zero. For two nonempty inputs the output
 /// has length `a.len() + b.len() - 1`. Otherwise it is empty. Uses a single
-/// padded FFT length. Errors are as for [`fft`].
+/// padded FFT length. Passing the same slice twice reuses its spectrum.
+/// Errors are as for [`fft`].
 pub fn convolve(
     a: &[Complex<Float>],
     b: &[Complex<Float>],
@@ -524,10 +625,13 @@ fn convolution<const PAR: bool>(a: &[C], b: &[C], precision: u64) -> Result<Vec<
         buffer
     };
     let mut x = pad(a);
-    let mut y = pad(b);
     let roots = roots(m, w);
-    radix_two::<PAR>(&mut y, &roots);
-    spectral_product::<PAR>(&mut x, &y, &roots, w);
+    let y = (!core::ptr::eq(a, b)).then(|| {
+        let mut y = pad(b);
+        radix_two::<PAR>(&mut y, &roots);
+        y
+    });
+    spectral_product::<PAR>(&mut x, y.as_deref(), &roots, w);
     x.truncate(n);
     for z in &mut x {
         *z = rounded(z, precision);
@@ -553,11 +657,64 @@ fn real_product<const PAR: bool>(a: &[Float], b: &[Float], precision: u64) -> Re
             .map(|v| C::new(v.clone(), Float::zero(v.precision())))
             .collect::<Vec<_>>()
     };
-    Ok(convolution::<PAR>(&embed(a), &embed(b), precision)?
-        .into_iter()
-        .map(|z| z.re)
-        .collect())
+    let x = embed(a);
+    let y = (!core::ptr::eq(a, b)).then(|| embed(b));
+    Ok(
+        convolution::<PAR>(&x, y.as_deref().unwrap_or(&x), precision)?
+            .into_iter()
+            .map(|z| z.re)
+            .collect(),
+    )
 }
 
 #[cfg(feature = "poly")]
 mod polynomial;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scratch_matches_generic_butterflies_including_signed_zeros() {
+        for w in [32, 64, 65, 176, 512] {
+            let roots = roots(16, w);
+            let mut op = Butterfly::new(w);
+            let x = Float::from_f64(1.5, w, Nearest);
+            let values = [
+                Float::zero(w),
+                Float::neg_zero(w),
+                x.clone(),
+                x.neg(),
+                x.ldexp(-4096),
+            ];
+            for re in &values {
+                for im in &values {
+                    let input = C::new(re.clone(), im.clone());
+                    let mut left = vec![input.clone(); roots.len()];
+                    let mut right = left.clone();
+                    op.apply(&mut left, &mut right, &roots, 1, 0);
+                    for (k, root) in roots.iter().enumerate() {
+                        let b = if k == 0 {
+                            input.clone()
+                        } else {
+                            input.mul(root)
+                        };
+                        for (actual, expected) in
+                            [(&left[k], input.add(&b)), (&right[k], input.sub(&b))]
+                        {
+                            assert_eq!(actual, &expected);
+                            assert_eq!(
+                                actual.re.is_sign_negative(),
+                                expected.re.is_sign_negative()
+                            );
+                            assert_eq!(
+                                actual.im.is_sign_negative(),
+                                expected.im.is_sign_negative()
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

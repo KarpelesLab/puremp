@@ -19,6 +19,9 @@ fn forward_inverse_and_workspace() {
         let expected = fft(&x, 84).unwrap();
         let back = ifft(&expected, 84).unwrap();
         with_threads(if n == 1024 { 8 } else { 3 }, || {
+            let threaded_plan = FftPlan::new_parallel(n, 84).unwrap();
+            assert_eq!(threaded_plan.fft(&x).unwrap(), expected);
+            assert_eq!(threaded_plan.ifft_parallel(&expected).unwrap(), back);
             assert_eq!(fft_parallel(&x, 84).unwrap(), expected);
             assert_eq!(ifft_parallel(&expected, 84).unwrap(), back);
             assert_eq!(p.fft_parallel(&x).unwrap(), expected);
@@ -38,7 +41,17 @@ fn forward_inverse_and_workspace() {
 #[test]
 fn convolutions() {
     let x = samples(267);
+    // Distinct slices force independent spectra even with equal contents.
+    let copy = x.clone();
+    assert_eq!(
+        puremp::convolve_parallel(&x, &x, 96),
+        puremp::convolve(&x, &copy, 96)
+    );
     let real = x.iter().map(|z| z.re.clone()).collect::<Vec<_>>();
+    assert_eq!(
+        puremp::convolve_real_parallel(&real, &real, 96),
+        puremp::convolve_real(&real, &real.clone(), 96)
+    );
     assert_eq!(
         puremp::convolve_parallel(&x, &x, 64),
         puremp::convolve(&x, &x, 64)
@@ -66,5 +79,16 @@ fn convolutions() {
                 c.mul(&d)
             );
         }
+    }
+}
+
+#[test]
+fn late_stages_with_different_worker_limits() {
+    let x = samples(2048);
+    let plan = FftPlan::new(x.len(), 96).unwrap();
+    let serial = plan.fft(&x).unwrap();
+    for threads in [1, 2, 5, 8] {
+        let parallel = with_threads(threads, || plan.fft_parallel(&x).unwrap());
+        assert_eq!(parallel, serial);
     }
 }

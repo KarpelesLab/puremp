@@ -51,6 +51,7 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
+use super::gram::{dot, gram_schmidt_columns};
 use crate::int::Int;
 use crate::rational::Rational;
 
@@ -279,7 +280,7 @@ fn reduce(
     // A full rank modulo a prime proves independence over ℚ; otherwise (a
     // genuine dependency, or very rarely an unlucky prime) the generating-set
     // algorithm handles independent input correctly too.
-    if rank_mod_p_impl(basis, parallel) == basis.len()
+    if rank_mod_p(basis, parallel) == basis.len()
         && let Some(r) = reduce_independent(basis, delta, eta, start, track, parallel)
     {
         return r;
@@ -381,7 +382,7 @@ fn reduce_independent(
 /// (hardware `f64`, exponent-extended [`Dpe`], multiprecision `Float`), and
 /// `goal` says what it must achieve before it stops — see [`RangeGoal`].
 #[allow(clippy::too_many_arguments)]
-pub(super) fn lll_range_fp_impl(
+pub(super) fn lll_range_fp(
     b: &mut Vec<Vec<Int>>,
     g: &mut Vec<Vec<Int>>,
     start: usize,
@@ -453,71 +454,7 @@ pub(super) fn lll_range_fp_impl(
     (st.lowest != usize::MAX).then_some((st.lowest, st.highest))
 }
 
-/// Lower triangle of the exact Gram matrix of `b`.
-pub(super) fn gram_lower_impl(b: &[Vec<Int>], parallel: bool) -> Vec<Vec<Int>> {
-    let mut g = vec![Vec::new(); b.len()];
-    gram_refresh_impl(&mut g, b, 0, b.len(), parallel);
-    g
-}
-
-/// Recompute entries touching `[lo, hi)`. Later rows need only the
-/// changed columns. Each worker writes disjoint rows of the lower triangle.
-pub(super) fn gram_refresh_impl(
-    g: &mut [Vec<Int>],
-    b: &[Vec<Int>],
-    lo: usize,
-    hi: usize,
-    parallel: bool,
-) {
-    if lo == hi {
-        return;
-    }
-    let update = |start: usize, rows: &mut [Vec<Int>]| {
-        for (i, row) in (start..).zip(rows) {
-            if i < hi {
-                row.clear();
-                row.extend(b[..=i].iter().map(|v| dot(&b[i], v)));
-            } else {
-                for (entry, v) in row[lo..hi].iter_mut().zip(&b[lo..hi]) {
-                    *entry = dot(&b[i], v);
-                }
-            }
-        }
-    };
-    #[cfg(feature = "parallel")]
-    if parallel {
-        let grain: usize = if crate::parallel::pooled() {
-            8192
-        } else {
-            65_536
-        };
-        let work = (hi - lo).saturating_mul(b[0].len()).max(1);
-        let n = b.len() - lo;
-        let count = crate::parallel::workers(n, grain.div_ceil(work));
-        if count > 1 {
-            let chunk = n.div_ceil(count);
-            crate::parallel::for_each_chunk_mut(&mut g[lo..], chunk, |i, part| {
-                update(lo + i * chunk, part)
-            });
-            return;
-        }
-    }
-    #[cfg(not(feature = "parallel"))]
-    let _ = parallel;
-    update(lo, &mut g[lo..]);
-}
-
-#[cfg(test)]
-pub(super) fn gram_lower(b: &[Vec<Int>]) -> Vec<Vec<Int>> {
-    gram_lower_impl(b, false)
-}
-
-#[cfg(test)]
-pub(super) fn gram_refresh(g: &mut [Vec<Int>], b: &[Vec<Int>], lo: usize, hi: usize) {
-    gram_refresh_impl(g, b, lo, hi, false);
-}
-
-/// What [`lll_range_fp_impl`] has to achieve before it stops escalating.
+/// What [`lll_range_fp`] has to achieve before it stops escalating.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum RangeGoal {
     /// Keep escalating until the rows `[0, end)` are *proved* `(δ, η)`-reduced
@@ -537,7 +474,7 @@ pub(super) enum RangeGoal {
     BestEffort,
 }
 
-/// Whether a [`lll_range_fp_impl`] tier has met `goal`.
+/// Whether a [`lll_range_fp`] tier has met `goal`.
 fn done_range(st: &State, out: Outcome, end: usize, delta: f64, eta: f64, goal: RangeGoal) -> bool {
     out == Outcome::Done
         && (goal == RangeGoal::BestEffort
@@ -548,7 +485,7 @@ fn done_range(st: &State, out: Outcome, end: usize, delta: f64, eta: f64, goal: 
             ))
 }
 
-/// The Mersenne prime `2^61 − 1` used by [`rank_mod_p_impl`].
+/// The Mersenne prime `2^61 − 1` used by [`rank_mod_p`].
 const RANK_PRIME: u64 = (1 << 61) - 1;
 
 /// `a·b mod 2^61 − 1` for `a, b < 2^61 − 1`.
@@ -594,7 +531,7 @@ fn eliminate_rank_pivot(row: &mut [u64], pivot: &[u64], col: usize) {
 /// Rank modulo `2^61 − 1` for bases with at most as many rows as
 /// columns. Full row rank proves independence over ℚ. Return zero for
 /// taller inputs where dependence is already certain.
-pub(super) fn rank_mod_p_impl(rows: &[Vec<Int>], parallel: bool) -> usize {
+pub(super) fn rank_mod_p(rows: &[Vec<Int>], parallel: bool) -> usize {
     let n = rows.len();
     let Some(first) = rows.first() else {
         return 0;
@@ -746,7 +683,7 @@ fn mlll(
             .map(|r| r[..dim].iter().map(|x| x.div_2k_floor(kbits)).collect())
             .collect();
         let independent = parts.len() <= dim
-            && (rank_mod_p_impl(&parts, parallel) == parts.len()
+            && (rank_mod_p(&parts, parallel) == parts.len()
                 || super::integral_gram_schmidt(&parts).is_some());
         if independent {
             let tail = |r: &Vec<Int>| r[dim..].to_vec();
@@ -832,7 +769,7 @@ fn certify(st: &mut State, out: Outcome, delta: f64, eta: f64) -> Verdict {
                 Some(c) => c,
                 None => {
                     // Every exact dot product has already been maintained.
-                    let gs = super::bkz::gram_schmidt_columns(&st.g, st.parallel);
+                    let gs = gram_schmidt_columns(&st.g, st.parallel);
                     check_integral(gs, delta, eta)
                 }
             };
@@ -1734,82 +1671,6 @@ fn sub_product(dest: &mut Int, x: &Int, src: &Int) {
     }
 }
 
-fn dot(a: &[Int], b: &[Int]) -> Int {
-    if a.len() >= 8
-        && let Some(s) = dot_short(a, b)
-    {
-        return s;
-    }
-    let mut s = Int::ZERO;
-    for (x, y) in a.iter().zip(b) {
-        if !x.is_zero() && !y.is_zero() {
-            s.addmul(x, y);
-        }
-    }
-    s
-}
-
-// Accumulate short products directly into separate positive and negative
-// sums. One extra limb covers the sum of any slice of terms (the length
-// fits in a usize). Wider products use the ordinary adaptive multiplier.
-fn dot_short(a: &[Int], b: &[Int]) -> Option<Int> {
-    use crate::int::Sign;
-    use crate::limb::{adc, mac, sbb};
-    const WORDS: usize = 24;
-    let mut pos = [0u64; WORDS + 1];
-    let mut neg = [0u64; WORDS + 1];
-    let mut len = 1;
-    for (x, y) in a.iter().zip(b) {
-        if x.is_zero() || y.is_zero() {
-            continue;
-        }
-        let acc = if x.is_negative() == y.is_negative() {
-            &mut pos
-        } else {
-            &mut neg
-        };
-        let (u, v) = (x.limbs(), y.limbs());
-        let width = u.len() + v.len();
-        if width > WORDS {
-            return None;
-        }
-        len = len.max(width + 1);
-        for (i, &digit) in u.iter().enumerate() {
-            let (row, top) = acc[i..].split_at_mut(v.len());
-            let mut carry = 0;
-            for (dst, &factor) in row.iter_mut().zip(v) {
-                (*dst, carry) = mac(*dst, digit, factor, carry);
-            }
-            for dst in top {
-                (*dst, carry) = adc(*dst, carry, 0);
-                if carry == 0 {
-                    break;
-                }
-            }
-            debug_assert_eq!(carry, 0);
-        }
-    }
-    let (large, small, sign) = if crate::nat::cmp_limbs(&pos[..len], &neg[..len]).is_lt() {
-        (&mut neg, &pos, Sign::Negative)
-    } else {
-        (&mut pos, &neg, Sign::Positive)
-    };
-    let mut borrow = 0;
-    for (dst, &src) in large[..len].iter_mut().zip(small) {
-        (*dst, borrow) = sbb(*dst, src, borrow);
-    }
-    debug_assert_eq!(borrow, 0);
-    while len > 1 && large[len - 1] == 0 {
-        len -= 1;
-    }
-    Some(if len == 1 {
-        let v = i128::from(large[0]);
-        Int::from_i128(if sign == Sign::Negative { -v } else { v })
-    } else {
-        Int::from_limbs(sign, &large[..len])
-    })
-}
-
 // ---------------------------------------------------------------------------
 // The L² main loop, generic over the floating-point arithmetic.
 // ---------------------------------------------------------------------------
@@ -2441,6 +2302,7 @@ const CEIL: crate::float::RoundingMode = crate::float::RoundingMode::TowardPosit
 #[cfg(test)]
 #[allow(clippy::needless_range_loop)]
 mod tests {
+    use super::super::gram::gram_lower;
     use super::*;
 
     struct Rng(u64);
@@ -2739,10 +2601,10 @@ mod tests {
                 let mut b = input.clone();
                 let head = lll_reduce_fp_with(&b[..start], FP_DEFAULT_DELTA, FP_DEFAULT_ETA);
                 b[..start].clone_from_slice(&head);
-                let mut g = gram_lower(&b);
+                let mut g = gram_lower(&b, false);
                 let before = b.clone();
                 let det = gram_det(&b).unwrap();
-                let moved = lll_range_fp_impl(
+                let moved = lll_range_fp(
                     &mut b,
                     &mut g,
                     start,
@@ -2756,7 +2618,7 @@ mod tests {
                     assert_eq!(moved, None);
                     assert_eq!(b, before);
                 }
-                assert_eq!(g, gram_lower(&b), "gram stale: n={n} {start}..{end}");
+                assert_eq!(g, gram_lower(&b, false), "gram stale: n={n} {start}..{end}");
                 assert_eq!(gram_det(&b).unwrap(), det, "lattice changed");
                 let (lo, hi) = moved.unwrap_or((end, end));
                 for i in (0..lo).chain(hi..n) {
@@ -2831,7 +2693,7 @@ mod tests {
         });
         assert_eq!(st.b[12], expected);
         assert_eq!(st.u.as_ref().unwrap()[12], u);
-        assert_eq!(st.g, gram_lower(&st.b));
+        assert_eq!(st.g, gram_lower(&st.b, false));
     }
 
     #[test]
@@ -2998,32 +2860,32 @@ mod tests {
                 .collect();
             rows.push(rows[1].clone());
             rows.push(vec![Int::from_u64(RANK_PRIME); 2 * n]);
-            assert_eq!(rank_mod_p_impl(&rows, false), n);
+            assert_eq!(rank_mod_p(&rows, false), n);
             #[cfg(feature = "parallel")]
             assert_eq!(
-                crate::parallel::with_threads(4, || rank_mod_p_impl(&rows, true)),
+                crate::parallel::with_threads(4, || rank_mod_p(&rows, true)),
                 n
             );
             #[cfg(feature = "parallel-pool")]
             {
                 let pool = crate::parallel::ThreadPool::new(4).unwrap();
-                assert_eq!(pool.install(|| rank_mod_p_impl(&rows, true)), n);
+                assert_eq!(pool.install(|| rank_mod_p(&rows, true)), n);
             }
         }
     }
 
     #[test]
     fn rank_mod_p_small() {
-        let rank_mod_p = |rows: &[Vec<Int>]| rank_mod_p_impl(rows, false);
+        let rank = |rows: &[Vec<Int>]| rank_mod_p(rows, false);
         let iv = |v: &[i64]| -> Vec<Int> { v.iter().map(|&x| Int::from_i64(x)).collect() };
-        assert_eq!(rank_mod_p(&[iv(&[1, 2]), iv(&[2, 4])]), 1);
-        assert_eq!(rank_mod_p(&[iv(&[1, 2]), iv(&[2, -4])]), 2);
-        assert_eq!(rank_mod_p(&[iv(&[0, 0, 0]), iv(&[0, 0, 5])]), 1);
-        assert_eq!(rank_mod_p(&[]), 0);
+        assert_eq!(rank(&[iv(&[1, 2]), iv(&[2, 4])]), 1);
+        assert_eq!(rank(&[iv(&[1, 2]), iv(&[2, -4])]), 2);
+        assert_eq!(rank(&[iv(&[0, 0, 0]), iv(&[0, 0, 5])]), 1);
+        assert_eq!(rank(&[]), 0);
         let p = Int::from_u64(RANK_PRIME);
         // Dependent modulo the prime only: the fallback still treats it right.
         let b = vec![vec![Int::ONE, Int::ZERO], vec![Int::ZERO, p.clone()]];
-        assert_eq!(rank_mod_p(&b), 1);
+        assert_eq!(rank(&b), 1);
         let (out, u) = lll_reduce_fp_transform(&b);
         assert_transform(&b, &out, &u);
         assert_eq!(out.len(), 2);

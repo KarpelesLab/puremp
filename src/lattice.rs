@@ -39,6 +39,7 @@ pub use bkz::{BkzParams, bkz_reduce, bkz_reduce_with, closest_vector, shortest_v
 #[cfg(feature = "parallel")]
 pub use bkz::{bkz_reduce_parallel, bkz_reduce_with_parallel};
 mod fplll;
+mod gram;
 pub use fplll::{
     lll_reduce_fp, lll_reduce_fp_transform, lll_reduce_fp_transform_with, lll_reduce_fp_with,
 };
@@ -148,18 +149,7 @@ fn integral_gram_schmidt(b: &[Vec<Int>]) -> Option<(Vec<Int>, Vec<Vec<Int>>)> {
 
     for k in 0..n {
         for j in 0..=k {
-            // u starts as the integer Gram entry ⟨b_k, b_j⟩ …
-            let mut u = Int::ZERO;
-            for (bk, bj) in b[k].iter().zip(&b[j]) {
-                u.addmul(bk, bj);
-            }
-            // … then u = (d[i+1]·u − λ[k][i]·λ[j][i]) / d[i] for i = 0..j.
-            for i in 0..j {
-                u = d[i + 1]
-                    .mul(&u)
-                    .sub(&lam[k][i].mul(&lam[j][i]))
-                    .div_exact(&d[i]);
-            }
+            let u = gram::bareiss(gram::dot(&b[k], &b[j]), &d, &lam[k][..j], &lam[j][..j]);
             if j < k {
                 lam[k][j] = u;
             } else {

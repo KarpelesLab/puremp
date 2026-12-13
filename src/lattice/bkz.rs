@@ -46,6 +46,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::cmp::Ordering;
 
+use super::gram::{bareiss, dot, gram_lower, gram_refresh, gram_schmidt_columns};
 use super::{int_size_reduce, int_swap, integral_gram_schmidt};
 use crate::int::Int;
 use crate::rational::Rational;
@@ -314,66 +315,6 @@ impl Delta {
 // Exact integral Gram–Schmidt state
 // ---------------------------------------------------------------------------
 
-/// Apply the fraction-free Gram–Schmidt recurrence through the supplied
-/// prefixes of two rows. For a diagonal entry both prefixes are the same.
-fn bareiss(mut u: Int, d: &[Int], x: &[Int], y: &[Int]) -> Int {
-    for (i, (a, b)) in x.iter().zip(y).enumerate() {
-        u = d[i + 1].mul(&u);
-        u.submul(a, b);
-        if !d[i].is_one() {
-            u = u.div_exact(&d[i]);
-        }
-    }
-    u
-}
-
-/// Recover the same exact determinants and λ as [`integral_gram_schmidt`]
-/// from a cached lower Gram triangle. Once columns before j are complete,
-/// every remaining entry in column j uses only those earlier columns.
-pub(super) fn gram_schmidt_columns(
-    gram: &[Vec<Int>],
-    _parallel: bool,
-) -> Option<(Vec<Int>, Vec<Vec<Int>>)> {
-    let n = gram.len();
-    let mut d = vec![Int::ONE; n + 1];
-    let mut lam = vec![vec![Int::ZERO; n]; n];
-    for j in 0..n {
-        let (top, rows) = lam.split_at_mut(j + 1);
-        let pivot = &top[j][..j];
-        d[j + 1] = bareiss(gram[j][j].clone(), &d, pivot, pivot);
-        if d[j + 1].is_zero() {
-            return None;
-        }
-        let fill = |start: usize, rows: &mut [Vec<Int>]| {
-            for (row, g) in rows.iter_mut().zip(&gram[start..]) {
-                row[j] = bareiss(g[j].clone(), &d, &row[..j], pivot);
-            }
-        };
-        #[cfg(feature = "parallel")]
-        if _parallel && j > 0 {
-            // Each row performs j exact divisions on a growing determinant.
-            // Require more work per fresh scoped thread than per pooled job.
-            let limbs = (d[j].bit_len() as usize).div_ceil(64);
-            let grain: usize = if crate::parallel::pooled() {
-                2048
-            } else {
-                8192
-            };
-            let min_rows = grain.div_ceil(j.saturating_mul(limbs));
-            let count = crate::parallel::workers(rows.len(), min_rows);
-            if count > 1 {
-                let chunk = rows.len().div_ceil(count);
-                crate::parallel::for_each_chunk_mut(rows, chunk, |i, part| {
-                    fill(j + 1 + i * chunk, part)
-                });
-                continue;
-            }
-        }
-        fill(j + 1, rows);
-    }
-    Some((d, lam))
-}
-
 /// A basis together with its exact integral Gram–Schmidt data
 /// (`d[0..=n]`, `lam[i][j]` for `j < i`; see the parent module).
 ///
@@ -419,7 +360,7 @@ impl Gso {
         // If the floating-point loop may run, build the Gram matrix just
         // once. Its final determinant decides whether to keep it for tours.
         let mut gram = if fp.unwrap_or(n >= FP_LLL_RANK) {
-            super::fplll::gram_lower_impl(&b, parallel)
+            gram_lower(&b, parallel)
         } else {
             Vec::new()
         };
@@ -454,7 +395,7 @@ impl Gso {
     ///
     /// From rank [`FP_LLL_RANK`] on, the bulk of the work is done by the
     /// certified floating-point L² on the same row sub-range
-    /// ([`lll_range_fp_impl`](super::fplll::lll_range_fp_impl)), which never forms the
+    /// ([`lll_range_fp`](super::fplll::lll_range_fp)), which never forms the
     /// Gram determinants `d_i` — the integers that make the exact algorithm
     /// expensive. The exact data is then re-derived for the rows it changed and
     /// the exact loop below finishes the job, so the contract (an exactly
@@ -466,7 +407,7 @@ impl Gso {
         let mut changed = false;
         if !self.gram.is_empty()
             && start + 2 <= end
-            && let Some((lo, hi)) = super::fplll::lll_range_fp_impl(
+            && let Some((lo, hi)) = super::fplll::lll_range_fp(
                 &mut self.b,
                 &mut self.gram,
                 start,
@@ -483,7 +424,7 @@ impl Gso {
         }
         if let Some((lo, hi)) = self.lll_exact(from, end, delta) {
             if !self.gram.is_empty() {
-                super::fplll::gram_refresh_impl(&mut self.gram, &self.b, lo, hi, self.parallel);
+                gram_refresh(&mut self.gram, &self.b, lo, hi, self.parallel);
             }
             changed = true;
         }
@@ -606,11 +547,7 @@ impl Gso {
         for r in self.ready..end {
             for j in core::mem::take(&mut self.pending[r]) {
                 let dot = if self.gram.is_empty() {
-                    let mut u = Int::ZERO;
-                    for (x, y) in self.b[r].iter().zip(&self.b[j]) {
-                        u.addmul(x, y);
-                    }
-                    u
+                    dot(&self.b[r], &self.b[j])
                 } else {
                     self.gram[r][j].clone()
                 };
@@ -701,7 +638,7 @@ impl Gso {
         }
         let h = self.insert_rows(k, x);
         let (mut lo, mut hi) = (k, h);
-        if let Some((flo, fhi)) = super::fplll::lll_range_fp_impl(
+        if let Some((flo, fhi)) = super::fplll::lll_range_fp(
             &mut self.b,
             &mut self.gram,
             k,
@@ -715,7 +652,7 @@ impl Gso {
         }
         self.invalidate(lo, hi);
         if let Some((elo, ehi)) = self.lll_exact(lo, end, delta) {
-            super::fplll::gram_refresh_impl(&mut self.gram, &self.b, elo, ehi, self.parallel);
+            gram_refresh(&mut self.gram, &self.b, elo, ehi, self.parallel);
         }
     }
 
@@ -765,7 +702,7 @@ impl Gso {
         }
         self.b[k..=k + p].rotate_right(1);
         if !self.gram.is_empty() {
-            super::fplll::gram_refresh_impl(&mut self.gram, &self.b, k, h, self.parallel);
+            gram_refresh(&mut self.gram, &self.b, k, h, self.parallel);
         }
         h
     }
@@ -898,17 +835,7 @@ impl Gso {
         // Integral coordinates of the target: λ_t[j] = d_{j+1}·μ_{t,j}.
         let mut lt = vec![Int::ZERO; n];
         for j in 0..n {
-            let mut u = Int::ZERO;
-            for (x, y) in target.iter().zip(&self.b[j]) {
-                u.addmul(x, y);
-            }
-            for i in 0..j {
-                u = d[i + 1]
-                    .mul(&u)
-                    .sub(&lt[i].mul(&lam[j][i]))
-                    .div_exact(&d[i]);
-            }
-            lt[j] = u;
+            lt[j] = bareiss(dot(target, &self.b[j]), d, &lt[..j], &lam[j][..j]);
         }
         // Babai's nearest plane: afterwards |μ_{t',i}| ≤ 1/2 for t' = t − v.
         let mut babai = vec![Int::ZERO; target.len()];
@@ -971,11 +898,7 @@ fn babai_partial<T: Scalar>(bn: &[T], t: &[T]) -> T {
 }
 
 pub(super) fn sq_norm(v: &[Int]) -> Int {
-    let mut s = Int::ZERO;
-    for x in v {
-        s.addmul(x, x);
-    }
-    s
+    dot(v, v)
 }
 
 /// `(g, s, t)` with `g = gcd(a, b) ≥ 0` and `s·a + t·b = g`.
@@ -1042,7 +965,7 @@ fn independent_basis_impl(gens: &[Vec<Int>], parallel: bool) -> Vec<Vec<Int>> {
     // than columns prove dependence without either calculation.
     if rows.is_empty()
         || (rows.len() <= rows[0].len()
-            && ((rows.len() >= 8 && super::fplll::rank_mod_p_impl(&rows, parallel) == rows.len())
+            && ((rows.len() >= 8 && super::fplll::rank_mod_p(&rows, parallel) == rows.len())
                 || integral_gram_schmidt(&rows).is_some()))
     {
         return rows;
@@ -1627,7 +1550,7 @@ mod tests {
                 if fp {
                     assert_eq!(lazy.ready, end);
                     assert!(lazy.pending[end..].iter().all(|cols| cols.start < cols.end));
-                    assert_eq!(lazy.gram, super::super::fplll::gram_lower(&lazy.b));
+                    assert_eq!(lazy.gram, gram_lower(&lazy.b, false));
                 }
                 let (d, lam) = integral_gram_schmidt(&lazy.b).unwrap();
                 assert_eq!(lazy.exact(end), (&d[..=end], &lam[..end]));
@@ -1650,7 +1573,7 @@ mod tests {
         g.invalidate(0, h);
         let (lo, hi) = g.lll_exact(0, 5, &delta).unwrap();
         assert_eq!(lo, 0);
-        super::super::fplll::gram_refresh(&mut g.gram, &g.b, lo, hi);
+        gram_refresh(&mut g.gram, &g.b, lo, hi, false);
         g.ensure_prefix(8);
         let (d, lam) = integral_gram_schmidt(&g.b).unwrap();
         assert_eq!(g.exact(8), (&d[..=8], &lam[..8]));
@@ -1871,7 +1794,7 @@ mod tests {
                 n,
                 &Delta::new(&Rational::new(Int::from_i64(99), Int::from_i64(100))),
             );
-            assert_eq!(g.gram, super::super::fplll::gram_lower(&g.b));
+            assert_eq!(g.gram, gram_lower(&g.b, false));
             let (d, lam) = integral_gram_schmidt(&g.b).unwrap();
             assert_eq!((d, lam), (g.d.clone(), g.lam.clone()));
             assert_eq!(sq_norm(&g.svp()), sq_norm(&sv));

@@ -29,6 +29,11 @@ cargo run --release --locked > timings.csv
 cargo run --release --locked --features allocations > allocations.csv
 ```
 
+The lockfile includes the version of the local puremp checkout. After a
+release changes that version, run `cargo update -p puremp` from
+`tools/comparison` before the locked commands. This refreshes the path
+dependency while keeping the comparison libraries pinned.
+
 The executable reports its architecture, operating system and native
 header versions on standard error. Record these with the revision, CPU,
 Rust version, flags and CSV files. On Linux, pin both runs to the same

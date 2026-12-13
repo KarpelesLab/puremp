@@ -6,6 +6,46 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html) from `1.0.0`
 onward (pre-`1.0`, minor versions may contain breaking changes).
 
 ## [Unreleased]
+
+### Added
+
+- [Certified special functions](docs/special.md) for generalized
+  hypergeometric series, spherical Bessel functions, Struve H and L and
+  the imaginary error function. Complex erf, erfc, erfi, Dawson and
+  integer-order Bessel J and I certify both components.
+- Automatic working precision with `Float::checked_adaptive`, unique
+  interval rounding, certified bisection and interval Newton roots.
+  `integrate_gauss3_certified` encloses a three-point Gauss–Legendre
+  integral using a sixth derivative bound.
+- [Statistics](docs/stats.md) including Pareto, geometric, hypergeometric
+  and multinomial laws. All 19 models support sampling and maximum
+  likelihood fitting. Added mergeable moments and covariance, t-tests,
+  chi-square tests, linear regression and percentile bootstrap intervals.
+- [Matrix and numerical solvers](docs/numerics.md) for Hermitian and
+  generalized eigenproblems, complex matrix exponential, logarithm and
+  square root, single-rounding sparse products and reusable sparse solves.
+  Added adaptive BDF2, multiple ODE event searches, certified component
+  roots of cubic interpolants, trust-region Newton minimization and
+  constrained nonlinear least squares.
+- [C](include/puremp.h), [Python](python/README.md) and
+  [WebAssembly](wasm/README.md) bindings for likelihood fits, real special
+  functions, scalar quadrature and initial value problems.
+  [NumPy](python/NUMPY.md) gains axis reductions, batched matrix products
+  and additional elementwise functions.
+- [Independent solver checks](docs/differential.md), accuracy comparisons,
+  four fuzz targets and [benchmarks](docs/benchmarks.md) for aligned
+  operands and the neighbors of large exact quotients.
+
+### Changed
+
+- Extended real ₂F₁ to negative arguments outside the unit disk and
+  convergent values at one.
+- Reduced work and temporary storage for equal-exponent addition, 1024-bit
+  multiplication and normalized four-limb divisors. Large quotient correction
+  uses rectangular partial products and smaller recursive division blocks.
+- The `ffi` feature now enables `numerics`. Updated the comparison and
+  WebAssembly lockfiles for the 0.3.8 release.
+
 ## [0.3.8](https://github.com/KarpelesLab/puremp/compare/v0.3.7...v0.3.8) - 2026-12-13
 
 ### Added

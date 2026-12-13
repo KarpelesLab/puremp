@@ -1,0 +1,66 @@
+# Tracking arithmetic performance
+
+The [Benchmarks workflow](../.github/workflows/benchmarks.yml) compares each
+pull request's merge commit with the base commit. A push to `master` compares
+the new and previous branch tips. It runs when library code, the manifest or
+the benchmark suite changes. For a manual run, choose **Benchmarks** under
+**Actions**, select **Run workflow** and supply a baseline revision available
+in the checkout.
+
+The job summary displays a table of latencies and potential regressions.
+Download the `benchmarks-<commit>` artifact within 30 days to get
+`summary.md` and `results.json`. The JSON contains the raw paired samples
+in nanoseconds per operation, revision IDs, compiler version, features and
+machine information. Timing flags create an advisory warning. Build failures,
+invalid samples and missing workloads fail the job.
+
+## Repeating a comparison locally
+
+Use Python 3.12 or later, Git, and the Rust toolchain required by both revisions.
+From the repository root, run the following to compare the working tree with
+the latest local commit.
+
+```sh
+python3 tools/benchmarks.py
+```
+
+To reproduce a CI result, check out the revision containing the same benchmark
+suite and pass both commit IDs. For example, to compare the two latest commits
+with more samples and treat flagged regressions as failures, run
+
+```sh
+python3 tools/benchmarks.py --base HEAD^ --head HEAD --pairs 11 --fail-on-regression
+```
+
+Both commands write to `target/benchmarks/`. Override the directory with
+`--output DIR`. The script builds temporary release binaries with thin LTO,
+using the same [Rust workload definitions](../tools/benchmarks.rs) for both
+versions. It builds offline against puremp's dependency-free features.
+Each revision must support the APIs and features exercised by the suite.
+
+## Reading the results
+
+Both binaries warm up once. Seven paired runs follow by default, alternating
+which binary runs first. Each workload doubles its iteration count until a
+batch takes at least 10 ms. The table shows the median latency for each
+revision and the median of the paired latency changes. These medians are
+computed separately, so the paired change can differ from the ratio of the
+two displayed times.
+
+A positive change means slower execution. A change is flagged only when its
+magnitude exceeds 15% **and** three times the median absolute deviation of
+the paired ratios, with at least 80% of the pairs moving in the same direction.
+For example, a 20% slowdown in six of seven runs with a 2% median absolute
+deviation is flagged. Repeat the comparison on an idle machine before
+attributing a slowdown to a specific change. Shared runners can vary in CPU
+frequency, scheduling and load.
+
+## Calibrating local thresholds
+
+Run `cargo run --release --example tune --features parallel` to compare
+Karatsuba with Toom-3, Knuth with Burnikel–Ziegler, and Lehmer with Half-GCD.
+The example verifies matching results before timing each pair. It also
+compares reusable buffers, cached modular powers, parallel NTT multiplication
+and Pollard rho factorization. Omit `--features parallel` to skip threaded
+comparisons. Apply local crossover choices through `Thresholds` for individual
+calls. The example leaves the library defaults unchanged.

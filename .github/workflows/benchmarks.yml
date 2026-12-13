@@ -1,0 +1,49 @@
+name: Benchmarks
+
+on:
+  pull_request:
+    paths:
+      - 'src/**'
+      - 'Cargo.toml'
+      - 'tools/benchmarks.*'
+      - '.github/workflows/benchmarks.yml'
+  push:
+    branches: [master]
+    paths:
+      - 'src/**'
+      - 'Cargo.toml'
+      - 'tools/benchmarks.*'
+      - '.github/workflows/benchmarks.yml'
+  workflow_dispatch:
+    inputs:
+      base:
+        description: Baseline revision
+        required: true
+        default: 'HEAD^'
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Measure baseline and candidate on the same CPU
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before || inputs.base }}
+        run: |
+          if [[ "$BASE" =~ ^0+$ ]]; then BASE='HEAD^'; fi
+          python3 tools/benchmarks.py --base="$BASE" --head HEAD --output measurements
+          cat measurements/summary.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: benchmarks-${{ github.sha }}
+          path: measurements/
+          if-no-files-found: error
+          retention-days: 30

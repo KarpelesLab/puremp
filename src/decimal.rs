@@ -16,7 +16,9 @@ use core::fmt;
 
 use alloc::string::{String, ToString};
 
+use crate::binary::{Direction, F32, F64, Format};
 use crate::int::Int;
+use crate::nat::cmp_limbs;
 
 /// Rounding modes for [`Decimal`] division and rounding.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -45,62 +47,86 @@ pub struct Decimal {
     exp: i64,
 }
 
-/// Returns `10^n` as an [`Int`].
-fn pow10(n: u32) -> Int {
-    Int::from_i64(10).pow(u64::from(n))
+/// Small powers fit inline, including every power up to 10^19.
+fn pow10(n: u64) -> Int {
+    if n <= 19 {
+        Int::from_u64(10u64.pow(n as u32))
+    } else {
+        Int::pow10(n)
+    }
 }
 
-/// `10^e` as an `f64` by repeated squaring (no `powi`, so it works in `no_std`).
-fn pow10_f64(e: i64) -> f64 {
-    let mut base = if e < 0 { 0.1 } else { 10.0 };
-    let mut n = e.unsigned_abs();
-    let mut acc = 1.0f64;
-    while n > 0 {
-        if n & 1 == 1 {
-            acc *= base;
-        }
-        base *= base;
-        n >>= 1;
+fn scale(n: &Int, places: u64) -> Int {
+    if n.is_zero() || places == 0 {
+        n.clone()
+    } else if places <= 19 {
+        n.mul(&pow10(places))
+    } else {
+        n.mul_pow10(places)
     }
-    acc
 }
 
 /// Number of decimal digits in `|n|` (`1` for zero).
-fn digit_count(n: &Int) -> usize {
-    if n.is_zero() {
-        1
+fn digit_count(n: &Int) -> u64 {
+    match n.limbs() {
+        [] => return 1,
+        [x] => return u64::from(x.ilog10() + 1),
+        _ => {}
+    }
+    // Floor(log10(2) * 2^64). Even over u64::MAX bits this underestimates
+    // log10(2^(bits-1)) by < 0.29. The leading bit accounts for another
+    // < 0.31, so one exact comparison settles the digit count.
+    let bits = n.magnitude_ref().bit_len();
+    let digits = (((bits - 1) as u128 * 5_553_023_288_523_357_132) >> 64) as u64 + 1;
+    digits + u64::from(cmp_limbs(n.limbs(), pow10(digits).limbs()) != Ordering::Less)
+}
+
+/// Compares |a|·10^k with |b| for nonzero operands. Each 64-bit limb
+/// contributes at most 20 decimal digits, so distant exponents are cheap.
+fn cmp_scaled(a: &Int, k: u64, b: &Int) -> Ordering {
+    if k == 0 {
+        cmp_limbs(a.limbs(), b.limbs())
+    } else if k >= 20 * b.limbs().len() as u64 {
+        Ordering::Greater
     } else {
-        n.magnitude().to_string().len()
+        cmp_limbs(scale(a, k).limbs(), b.limbs())
     }
 }
 
-/// Rounds `coeff / 10^drop` to an integer under `mode` (`drop >= 1`).
-fn round_div_pow10(coeff: &Int, drop: u32, mode: Rounding) -> Int {
-    let divisor = pow10(drop);
-    let (q, r) = coeff.div_rem(&divisor).expect("non-zero divisor");
-    if r.is_zero() {
-        return q;
-    }
-    let neg = coeff.is_negative();
-    let r2 = r.abs().mul_2k(1); // 2·|r|, compared against the divisor for halves
+/// Rounds an inexact truncated quotient, given the fractional magnitude
+/// compared with 1/2. The exact sign matters even when q is zero.
+fn round_inexact(q: Int, neg: bool, half: Ordering, mode: Rounding) -> Int {
     let increment = match mode {
         Rounding::Down => false,
         Rounding::Up => true,
         Rounding::Floor => neg,
         Rounding::Ceiling => !neg,
-        Rounding::HalfUp => r2 >= divisor,
-        Rounding::HalfDown => r2 > divisor,
-        Rounding::HalfEven => match r2.cmp(&divisor) {
+        Rounding::HalfUp => half != Ordering::Less,
+        Rounding::HalfDown => half == Ordering::Greater,
+        Rounding::HalfEven => match half {
             Ordering::Greater => true,
             Ordering::Less => false,
             Ordering::Equal => q.is_odd(),
         },
     };
     if increment {
-        q.add(&Int::from_i64(coeff.signum() as i64))
+        if neg {
+            q.sub(&Int::ONE)
+        } else {
+            q.add(&Int::ONE)
+        }
     } else {
         q
     }
+}
+
+fn round_ratio(num: &Int, den: &Int, mode: Rounding) -> Int {
+    let (q, r) = num.div_rem_trunc(den);
+    if r.is_zero() {
+        return q;
+    }
+    let half = cmp_limbs(r.mul_u64(2).limbs(), den.limbs());
+    round_inexact(q, num.is_negative() != den.is_negative(), half, mode)
 }
 
 impl Decimal {
@@ -134,6 +160,30 @@ impl Decimal {
         Decimal { coeff: n, exp: 0 }
     }
 
+    /// Converts a finite `f64` to its exact decimal expansion. Both zeros
+    /// become zero. Returns `None` for NaN and infinities.
+    ///
+    /// ```
+    /// use puremp::Decimal;
+    /// let x = Decimal::from_f64(0.1).unwrap();
+    /// assert_eq!(x.to_string(), "0.1000000000000000055511151231257827021181583404541015625");
+    /// ```
+    pub fn from_f64(x: f64) -> Option<Decimal> {
+        let (mant, exp) = crate::binary::decode(x)?;
+        let n = Int::from_i64(mant);
+        Some(if exp >= 0 {
+            Decimal::from_int(n.mul_2k(exp as u64))
+        } else {
+            // 2^-k = 5^k · 10^-k
+            Decimal::new(n.mul(&Int::from(5).pow((-exp) as u64)), exp.into())
+        })
+    }
+
+    /// Converts a finite `f32` exactly, with the same rules as [`Self::from_f64`].
+    pub fn from_f32(x: f32) -> Option<Decimal> {
+        Self::from_f64(x.into())
+    }
+
     /// Returns the coefficient.
     #[inline]
     pub fn coefficient(&self) -> &Int {
@@ -144,6 +194,12 @@ impl Decimal {
     #[inline]
     pub fn exponent(&self) -> i64 {
         self.exp
+    }
+
+    /// Number of digits in the coefficient, including trailing zeros.
+    /// Zero has one digit at any scale.
+    pub fn precision(&self) -> u64 {
+        digit_count(&self.coeff)
     }
 
     /// Returns `true` if this value is zero (any exponent).
@@ -175,49 +231,55 @@ impl Decimal {
     }
 
     /// Returns `self · 10^n` (exact; adjusts only the exponent).
+    /// Panics if the new exponent does not fit in `i64`.
     pub fn scaleb(&self, n: i64) -> Decimal {
         Decimal {
             coeff: self.coeff.clone(),
-            exp: self.exp + n,
+            exp: self.exp.checked_add(n).expect("Decimal exponent overflow"),
         }
     }
 
     /// Removes trailing zeros from the coefficient (raising the exponent), giving
     /// the minimal-length equal representation (`"1.500"` → `"1.5"`).
     pub fn normalized(&self) -> Decimal {
-        if self.coeff.is_zero() {
+        Self::normalize(self.coeff.clone(), self.exp.into())
+    }
+
+    // The temporary exponent in division may be below i64::MIN until
+    // trailing zeros introduced by the working precision have been removed.
+    fn normalize(mut coeff: Int, mut exp: i128) -> Decimal {
+        if coeff.is_zero() {
             return Decimal::zero();
         }
-        let mut coeff = self.coeff.clone();
-        let mut exp = self.exp;
-        let ten = Int::from_i64(10);
-        loop {
-            let (q, r) = coeff.div_rem(&ten).unwrap();
+        while coeff.is_even() && exp < i128::from(i64::MAX) {
+            // Strip a full limb's worth at once in long runs of zeros.
+            if coeff.trailing_zeros() >= 19 && exp + 19 <= i128::from(i64::MAX) {
+                let (q, r) = coeff.div_rem_trunc(&pow10(19));
+                if r.is_zero() {
+                    coeff = q;
+                    exp += 19;
+                    continue;
+                }
+            }
+            let (q, r) = coeff.div_rem_trunc(&Int::from(10));
             if !r.is_zero() {
                 break;
             }
             coeff = q;
             exp += 1;
         }
-        Decimal { coeff, exp }
-    }
-
-    /// Aligns two values to the common (smaller) exponent, returning the two
-    /// coefficients at that scale and the exponent.
-    fn aligned(&self, other: &Decimal) -> (Int, Int, i64) {
-        let emin = self.exp.min(other.exp);
-        let a = self.coeff.mul(&pow10((self.exp - emin) as u32));
-        let b = other.coeff.mul(&pow10((other.exp - emin) as u32));
-        (a, b, emin)
+        Decimal::new(coeff, exp.try_into().expect("Decimal exponent overflow"))
     }
 
     /// Returns `self + rhs` (exact).
     pub fn add(&self, rhs: &Decimal) -> Decimal {
-        let (a, b, emin) = self.aligned(rhs);
-        Decimal {
-            coeff: a.add(&b),
-            exp: emin,
-        }
+        let gap = self.exp.abs_diff(rhs.exp);
+        let coeff = match self.exp.cmp(&rhs.exp) {
+            Ordering::Equal => self.coeff.add(&rhs.coeff),
+            Ordering::Less => self.coeff.add(&scale(&rhs.coeff, gap)),
+            Ordering::Greater => scale(&self.coeff, gap).add(&rhs.coeff),
+        };
+        Decimal::new(coeff, self.exp.min(rhs.exp))
     }
 
     /// Returns `self - rhs` (exact).
@@ -226,78 +288,136 @@ impl Decimal {
     }
 
     /// Returns `self · rhs` (exact).
+    /// Panics if the exponent sum does not fit in `i64`.
     pub fn mul(&self, rhs: &Decimal) -> Decimal {
         Decimal {
             coeff: self.coeff.mul(&rhs.coeff),
-            exp: self.exp + rhs.exp,
+            exp: self
+                .exp
+                .checked_add(rhs.exp)
+                .expect("Decimal exponent overflow"),
         }
     }
 
     /// Rounds to at most `sig_digits` significant digits under `mode`
-    /// (`sig_digits >= 1`).
+    /// (zero requests one digit). Panics if the rounded exponent overflows.
     pub fn round_to_digits(&self, sig_digits: u32, mode: Rounding) -> Decimal {
-        if self.coeff.is_zero() {
+        let keep = sig_digits.max(1);
+        let drop = self.precision().saturating_sub(u64::from(keep));
+        if drop == 0 {
             return self.clone();
         }
-        let digits = digit_count(&self.coeff) as i64;
-        let drop = digits - sig_digits.max(1) as i64;
-        if drop <= 0 {
-            return self.clone();
+        let mut coeff = round_ratio(&self.coeff, &pow10(drop), mode);
+        let mut exp = self
+            .exp
+            .checked_add_unsigned(drop)
+            .expect("Decimal exponent overflow");
+        // A carry through all retained digits adds one extra digit.
+        // The binary trailing-zero test quickly rules out most results.
+        if coeff.trailing_zeros() >= keep
+            && cmp_limbs(coeff.limbs(), pow10(keep.into()).limbs()) == Ordering::Equal
+        {
+            coeff = coeff.div_trunc(&Int::from(10));
+            exp = exp.checked_add(1).expect("Decimal exponent overflow");
         }
-        let coeff = round_div_pow10(&self.coeff, drop as u32, mode);
-        Decimal {
-            coeff,
-            exp: self.exp + drop,
-        }
+        Decimal::new(coeff, exp)
     }
 
     /// Rounds to the fixed exponent `target_exp` under `mode` (like Python's
     /// `quantize`): scaling up is exact, scaling down rounds.
     pub fn quantize(&self, target_exp: i64, mode: Rounding) -> Decimal {
-        if target_exp <= self.exp {
-            // Finer or equal scale: multiply out exactly.
-            Decimal {
-                coeff: self.coeff.mul(&pow10((self.exp - target_exp) as u32)),
-                exp: target_exp,
-            }
+        let gap = self.exp.abs_diff(target_exp);
+        let coeff = if target_exp <= self.exp || self.is_zero() {
+            scale(&self.coeff, gap)
+        } else if gap >= 20 * self.coeff.limbs().len() as u64 {
+            // 10^20 > 2 · 2^64, so even twice the magnitude is below 10^gap.
+            round_inexact(Int::ZERO, self.coeff.is_negative(), Ordering::Less, mode)
         } else {
-            let drop = (target_exp - self.exp) as u32;
-            Decimal {
-                coeff: round_div_pow10(&self.coeff, drop, mode),
-                exp: target_exp,
-            }
-        }
+            round_ratio(&self.coeff, &pow10(gap), mode)
+        };
+        Decimal::new(coeff, target_exp)
     }
 
     /// Returns `self / rhs` rounded to `sig_digits` significant digits under
-    /// `mode`. Panics if `rhs` is zero.
+    /// `mode` (zero requests one digit). The quotient is normalized.
+    /// Panics if `rhs` is zero or the result exponent overflows.
     pub fn div(&self, rhs: &Decimal, sig_digits: u32, mode: Rounding) -> Decimal {
         assert!(!rhs.is_zero(), "Decimal::div: division by zero");
-        if self.is_zero() {
-            return Decimal::zero();
-        }
-        let da = digit_count(&self.coeff) as i64;
-        let db = digit_count(&rhs.coeff) as i64;
-        // Scale the numerator so the quotient has a few more than sig_digits.
-        let work = (sig_digits as i64 + 4 + db - da).max(1);
-        let scaled = self.coeff.mul(&pow10(work as u32));
-        let (mut q, r) = scaled.div_rem(&rhs.coeff).expect("non-zero divisor");
-        // Sticky: keep a nonzero low digit when the division was inexact.
-        if !r.is_zero() && q.rem_euclid(&Int::from_i64(10)).is_zero() {
-            q = q.add(&Int::from_i64(q.signum() as i64));
-        }
-        Decimal {
-            coeff: q,
-            exp: self.exp - rhs.exp - work,
-        }
-        .round_to_digits(sig_digits, mode)
-        // Strip the trailing zeros the scaling introduced (e.g. 1/8 → 0.125).
-        .normalized()
+        let exp = i128::from(self.exp) - i128::from(rhs.exp);
+        Self::divide(&self.coeff, &rhs.coeff, exp, sig_digits, mode)
     }
 
-    /// Returns the value as the nearest `f64` (best-effort).
+    fn divide(num: &Int, den: &Int, exp: i128, sig_digits: u32, mode: Rounding) -> Decimal {
+        if num.is_zero() {
+            return Decimal::zero();
+        }
+        // The leading digit of |num/den| is at 10^k or 10^(k-1).
+        // Compare once to select the exact scale, then round directly
+        // from the division remainder, even for a very large integer part.
+        let k = digit_count(num) as i64 - digit_count(den) as i64;
+        let below = if k >= 0 {
+            cmp_scaled(den, k as u64, num) == Ordering::Greater
+        } else {
+            cmp_scaled(num, k.unsigned_abs(), den) == Ordering::Less
+        };
+        let shift = i64::from(sig_digits.max(1)) - 1 - k + i64::from(below);
+        let q = if shift >= 0 {
+            round_ratio(&scale(num, shift as u64), den, mode)
+        } else {
+            round_ratio(num, &scale(den, shift.unsigned_abs()), mode)
+        };
+        Self::normalize(q, exp - i128::from(shift))
+    }
+
+    /// Returns the coefficient and exponent separated by `e`, for example
+    /// `150e-2` for `1.50`. Parsing the string preserves both fields even
+    /// for zero and for positive or extreme exponents.
+    pub fn to_exact_string(&self) -> String {
+        alloc::format!("{}e{}", self.coeff, self.exp)
+    }
+
+    // Round the exact magnitude once at the target precision. Avoid
+    // constructing enormous powers of ten outside the binary64 range.
+    fn binary_bits(&self, format: Format) -> u64 {
+        let limbs = self.coeff.limbs().len() as u64;
+        if self.is_zero() || self.exp < 0 && self.exp.unsigned_abs() >= 20 * limbs + 324 {
+            return 0;
+        }
+        if self.exp < 0 {
+            format.ratio(&self.coeff, &pow10(self.exp.unsigned_abs()))
+        } else if self.exp > 308 || limbs > 16 {
+            format.infinity()
+        } else {
+            let n = scale(&self.coeff, self.exp as u64);
+            format.pack(n.limbs(), 0, Direction::Nearest)
+        }
+    }
+
+    /// Returns the nearest `f64`, with ties to even and overflow to signed infinity.
     pub fn to_f64(&self) -> f64 {
-        self.coeff.to_f64() * pow10_f64(self.exp)
+        if self.exp == 0 {
+            return self.coeff.to_f64();
+        }
+        if self.exp.unsigned_abs() <= 19
+            && self.coeff.limbs().len() <= 1
+            && self.coeff.least_significant_limb() <= 1 << 53
+        {
+            // Both operands are exact, so one hardware operation suffices.
+            let n = self.coeff.to_f64();
+            let scale = 10u64.pow(self.exp.unsigned_abs() as u32) as f64;
+            return if self.exp < 0 { n / scale } else { n * scale };
+        }
+        let sign = u64::from(self.coeff.is_negative()) << 63;
+        f64::from_bits(sign | self.binary_bits(F64))
+    }
+
+    /// Returns the nearest `f32` directly, avoiding double rounding via `f64`.
+    pub fn to_f32(&self) -> f32 {
+        if self.exp == 0 {
+            return self.coeff.to_f32();
+        }
+        let sign = u32::from(self.coeff.is_negative()) << 31;
+        f32::from_bits(sign | self.binary_bits(F32) as u32)
     }
 }
 
@@ -319,8 +439,20 @@ impl PartialOrd for Decimal {
 
 impl Ord for Decimal {
     fn cmp(&self, other: &Self) -> Ordering {
-        let (a, b, _) = self.aligned(other);
-        a.cmp(&b)
+        if self.exp == other.exp {
+            return self.coeff.cmp(&other.coeff);
+        }
+        let sign = self.signum();
+        if sign == 0 || sign != other.signum() {
+            return sign.cmp(&other.signum());
+        }
+        let gap = self.exp.abs_diff(other.exp);
+        let order = if self.exp > other.exp {
+            cmp_scaled(&self.coeff, gap, &other.coeff)
+        } else {
+            cmp_scaled(&other.coeff, gap, &self.coeff).reverse()
+        };
+        if sign < 0 { order.reverse() } else { order }
     }
 }
 
@@ -353,14 +485,9 @@ impl core::str::FromStr for Decimal {
         use crate::error::Error;
         let s = s.trim();
         // Split off an optional exponent.
-        let (mantissa, exp_part) = match s.find(['e', 'E']) {
-            Some(i) => (&s[..i], &s[i + 1..]),
-            None => (s, ""),
-        };
-        let mut exp: i64 = if exp_part.is_empty() {
-            0
-        } else {
-            exp_part.parse().map_err(|_| Error::Parse)?
+        let (mantissa, exp) = match s.split_once(['e', 'E']) {
+            Some((m, e)) => (m, e.parse::<i128>().map_err(|_| Error::Parse)?),
+            None => (s, 0),
         };
         let (neg, body) = match mantissa.strip_prefix('-') {
             Some(r) => (true, r),
@@ -371,18 +498,14 @@ impl core::str::FromStr for Decimal {
             Some(i) => (&body[..i], &body[i + 1..]),
             None => (body, ""),
         };
-        if int_part.is_empty() && frac_part.is_empty() {
-            return Err(Error::Parse);
-        }
+        let exp = exp
+            .checked_sub(frac_part.len() as i128)
+            .and_then(|e| i64::try_from(e).ok())
+            .ok_or(Error::Parse)?;
         let mut digits = String::with_capacity(int_part.len() + frac_part.len());
         digits.push_str(int_part);
         digits.push_str(frac_part);
-        exp -= frac_part.len() as i64;
-        let mag: crate::nat::Nat = if digits.is_empty() {
-            crate::nat::Nat::zero()
-        } else {
-            digits.parse().map_err(|_| Error::Parse)?
-        };
+        let mag = digits.parse()?;
         let coeff = Int::from_sign_magnitude(
             if neg {
                 crate::int::Sign::Negative
@@ -398,13 +521,13 @@ impl core::str::FromStr for Decimal {
 impl fmt::Display for Decimal {
     /// Formats in plain (non-scientific) decimal notation, preserving the scale.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if self.coeff.is_zero() {
+        if self.coeff.is_zero() && self.exp >= 0 {
             return f.write_str("0");
         }
         if self.coeff.is_negative() {
             f.write_str("-")?;
         }
-        let digits = self.coeff.magnitude().to_string();
+        let digits = self.coeff.magnitude_ref().to_string();
         if self.exp >= 0 {
             f.write_str(&digits)?;
             for _ in 0..self.exp {
@@ -412,15 +535,15 @@ impl fmt::Display for Decimal {
             }
             Ok(())
         } else {
-            let k = (-self.exp) as usize;
-            if digits.len() > k {
-                let point = digits.len() - k;
+            let k = self.exp.unsigned_abs();
+            if digits.len() as u64 > k {
+                let point = digits.len() - k as usize;
                 f.write_str(&digits[..point])?;
                 f.write_str(".")?;
                 f.write_str(&digits[point..])
             } else {
                 f.write_str("0.")?;
-                for _ in 0..k - digits.len() {
+                for _ in 0..k - digits.len() as u64 {
                     f.write_str("0")?;
                 }
                 f.write_str(&digits)
@@ -476,13 +599,32 @@ impl core::ops::Neg for Decimal {
 
 #[cfg(feature = "rational")]
 impl Decimal {
+    /// Converts an exact rational, rounding once to `sig_digits` significant
+    /// digits (zero requests one digit). The result is normalized as in [`Self::div`].
+    ///
+    /// ```
+    /// use puremp::{Decimal, Rational, Rounding};
+    /// let two_thirds = Rational::new(2.into(), 3.into());
+    /// let d = Decimal::from_rational(&two_thirds, 4, Rounding::HalfEven);
+    /// assert_eq!(d.to_string(), "0.6667");
+    /// ```
+    pub fn from_rational(
+        r: &crate::rational::Rational,
+        sig_digits: u32,
+        mode: Rounding,
+    ) -> Decimal {
+        Self::divide(r.numerator(), r.denominator(), 0, sig_digits, mode)
+    }
+
     /// Returns the exact value as a [`Rational`](crate::rational::Rational).
     pub fn to_rational(&self) -> crate::rational::Rational {
         use crate::rational::Rational;
-        if self.exp >= 0 {
-            Rational::from_integer(self.coeff.mul(&pow10(self.exp as u32)))
+        if self.is_zero() {
+            Rational::ZERO
+        } else if self.exp >= 0 {
+            Rational::from_integer(scale(&self.coeff, self.exp as u64))
         } else {
-            Rational::new(self.coeff.clone(), pow10((-self.exp) as u32))
+            Rational::new(self.coeff.clone(), pow10(self.exp.unsigned_abs()))
         }
     }
 }

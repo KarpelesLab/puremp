@@ -1,10 +1,25 @@
 //! Tests for the base-10 Decimal type.
 #![cfg(feature = "decimal")]
 
-use puremp::{Decimal, Rounding};
+use puremp::{Decimal, Int, Rounding};
 
 fn d(s: &str) -> Decimal {
     s.parse().expect("decimal literal")
+}
+
+#[cfg(feature = "serde")]
+#[test]
+fn serde_preserves_coefficient_and_exponent() {
+    assert_eq!(serde_json::to_string(&d("1.50")).unwrap(), r#""1.50""#);
+    for exp in [i64::MIN, -1025, -1024, -2, 0, 3, i64::MAX] {
+        for n in [Int::ZERO, Int::from(-150)] {
+            let x = Decimal::new(n, exp);
+            let text = serde_json::to_string(&x).unwrap();
+            let y: Decimal = serde_json::from_str(&text).unwrap();
+            assert_eq!(y.coefficient(), x.coefficient());
+            assert_eq!(y.exponent(), exp);
+        }
+    }
 }
 
 #[test]
@@ -76,4 +91,172 @@ fn division_and_rounding() {
 fn rational_conversion() {
     assert_eq!(d("0.75").to_rational().to_string(), "3/4");
     assert_eq!(d("1.5e3").to_rational().to_string(), "1500");
+    assert!(Decimal::new(Int::ZERO, i64::MIN).to_rational().is_zero());
+    let r = puremp::Rational::new((-1).into(), 8.into());
+    assert_eq!(
+        Decimal::from_rational(&r, 2, Rounding::HalfEven),
+        d("-0.12")
+    );
+    assert_eq!(Decimal::from_rational(&r, 2, Rounding::Floor), d("-0.13"));
+    assert_eq!(
+        Decimal::from_rational(&r, 300, Rounding::HalfEven).to_rational(),
+        r
+    );
+}
+
+#[test]
+fn exponent_limits_and_scale() {
+    for bad in [
+        "",
+        ".",
+        "1e",
+        "-1.E",
+        "1e+",
+        "1e2e3",
+        "++1",
+        "1e9223372036854775808",
+        ".5e-9223372036854775808",
+    ] {
+        assert!(bad.parse::<Decimal>().is_err(), "accepted {bad:?}");
+    }
+    assert_eq!(d("0.00").to_string(), "0.00");
+    assert_eq!(d("1.50").to_exact_string(), "150e-2");
+    let tiny = Decimal::new(Int::ONE, i64::MIN);
+    let huge = Decimal::new(Int::ONE, i64::MAX);
+    let zero = Decimal::new(Int::ZERO, i64::MAX);
+    assert_eq!(huge, d(".1e9223372036854775808"));
+    for value in [&tiny, &huge, &zero] {
+        let parsed = d(&value.to_exact_string());
+        assert_eq!(parsed.exponent(), value.exponent());
+        assert_eq!(parsed.coefficient(), value.coefficient());
+        assert_eq!(value.div(&Decimal::one(), 50, Rounding::HalfEven), *value);
+    }
+    assert!(huge > tiny && tiny > zero && tiny.neg() > huge.neg());
+    assert!(d("1e4294967296") > d("10"));
+    assert_eq!(tiny.add(&zero), tiny);
+    assert_eq!(zero.quantize(i64::MIN, Rounding::Up).exponent(), i64::MIN);
+    assert_eq!(tiny.quantize(i64::MAX, Rounding::Up), huge);
+    assert_eq!(tiny.neg().quantize(i64::MAX, Rounding::Floor), huge.neg());
+    for mode in [
+        Rounding::Down,
+        Rounding::Ceiling,
+        Rounding::HalfUp,
+        Rounding::HalfDown,
+        Rounding::HalfEven,
+    ] {
+        let q = tiny.neg().quantize(i64::MAX, mode);
+        assert!(q.is_zero());
+        assert_eq!(q.exponent(), i64::MAX);
+    }
+    assert_eq!(
+        Decimal::new(10.into(), i64::MAX).normalized().exponent(),
+        i64::MAX
+    );
+}
+
+#[test]
+fn precision_and_rounding_carry() {
+    assert_eq!(Decimal::zero().precision(), 1);
+    assert_eq!(d("-1.500").precision(), 4);
+    for k in [1, 2, 18, 19, 20, 38, 39, 100, 1000] {
+        let ten = Int::pow10(k);
+        let almost = Decimal::from_int(ten.sub(&Int::ONE));
+        assert_eq!(almost.precision(), k);
+        assert_eq!(Decimal::from_int(ten.neg()).precision(), k + 1);
+        assert_eq!(Decimal::from_int(ten.add(&Int::ONE)).precision(), k + 1);
+        if k > 1 {
+            let carry = almost.round_to_digits(1, Rounding::HalfEven);
+            assert_eq!(carry.coefficient(), &Int::ONE);
+            assert_eq!(carry.exponent(), k as i64);
+        }
+    }
+    assert_eq!(
+        d("-9.995")
+            .round_to_digits(3, Rounding::HalfEven)
+            .to_string(),
+        "-10.0"
+    );
+}
+
+#[test]
+fn division_with_exact_remainders() {
+    let nearest = Rounding::HalfEven;
+    assert_eq!(d("1").div(&d("-8"), 2, nearest), d("-0.12"));
+    assert_eq!(d("-3").div(&d("-8"), 2, nearest), d("0.38"));
+    assert_eq!(d("1").div(&d("-8"), 2, Rounding::Ceiling), d("-0.12"));
+    assert_eq!(d("1").div(&d("-8"), 2, Rounding::Floor), d("-0.13"));
+    assert_eq!(d("1").div(&d("-8"), 2, Rounding::HalfUp), d("-0.13"));
+    assert_eq!(
+        d("1").div(&d("7.99999999999999999999999999999999999"), 2, nearest),
+        d("0.13")
+    );
+    assert_eq!(
+        d("3").div(&d("8.00000000000000000000000000000000001"), 2, nearest),
+        d("0.37")
+    );
+    assert_eq!(
+        d("1250000000000000000000000000").div(&d("2"), 2, nearest),
+        d("6.2e26")
+    );
+    assert_eq!(
+        d("1250000000000000000000000001").div(&d("2"), 2, nearest),
+        d("6.3e26")
+    );
+    assert_eq!(d("1e-100").div(&d("1e100"), 1, nearest), d("1e-200"));
+}
+
+#[test]
+fn exact_binary_conversions() {
+    for x in [
+        0.0,
+        -0.0,
+        -0.1,
+        f64::MIN_POSITIVE,
+        f64::from_bits(1),
+        -f64::MAX,
+    ] {
+        let decimal = Decimal::from_f64(x).unwrap();
+        assert_eq!(decimal.to_f64(), x);
+    }
+    for x in [0.0, -0.1, f32::MIN_POSITIVE, f32::from_bits(1), f32::MAX] {
+        let decimal = Decimal::from_f32(x).unwrap();
+        assert_eq!(decimal.to_f32(), x);
+    }
+    assert!(Decimal::from_f32(f32::NAN).is_none());
+    assert!(Decimal::from_f64(f64::NEG_INFINITY).is_none());
+    assert_eq!(Decimal::from_f64(-0.0).unwrap().to_f64().to_bits(), 0);
+    assert_eq!(
+        Decimal::from_f32(0.1).unwrap(),
+        d("0.100000001490116119384765625")
+    );
+    assert_eq!(Decimal::new(Int::pow10(500), -500).to_f64(), 1.0);
+    assert_eq!(d("0e9223372036854775807").to_f64(), 0.0);
+    assert_eq!(d("-1e9223372036854775807").to_f32(), f32::NEG_INFINITY);
+    assert_eq!(
+        d("-1e-9223372036854775808").to_f64().to_bits(),
+        (-0.0f64).to_bits()
+    );
+    // Just above a binary32 tie. Rounding to binary64 first loses the last digit.
+    let above = d("1.00000005960464477539062500000001");
+    assert_eq!(above.to_f64() as f32, 1.0);
+    assert_eq!(above.to_f32(), 1.0f32.next_up());
+    for literal in [
+        "0.1",
+        "-1.23",
+        "2.2250738585072014e-308",
+        "2.4703282292062328e-324",
+        "-1.7976931348623157e308",
+        "1.7976931348623159e308",
+        "3.4028234663852886e38",
+    ] {
+        let x = d(literal);
+        assert_eq!(
+            x.to_f64().to_bits(),
+            literal.parse::<f64>().unwrap().to_bits()
+        );
+        assert_eq!(
+            x.to_f32().to_bits(),
+            literal.parse::<f32>().unwrap().to_bits()
+        );
+    }
 }

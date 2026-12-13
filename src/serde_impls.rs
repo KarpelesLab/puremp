@@ -60,7 +60,24 @@ impl<'de> Deserialize<'de> for crate::float::Float {
 serde_via_string!(crate::dyadic::Dyadic);
 
 #[cfg(feature = "decimal")]
-serde_via_string!(crate::decimal::Decimal);
+impl Serialize for crate::decimal::Decimal {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        // Keep ordinary fixed-point strings readable. Plain notation loses
+        // positive exponents and can require unbounded padding for tiny values.
+        if (-1024..=0).contains(&self.exponent()) {
+            s.collect_str(self)
+        } else {
+            s.serialize_str(&self.to_exact_string())
+        }
+    }
+}
+
+#[cfg(feature = "decimal")]
+impl<'de> Deserialize<'de> for crate::decimal::Decimal {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        String::deserialize(d)?.parse().map_err(D::Error::custom)
+    }
+}
 
 #[cfg(feature = "rational")]
 serde_via_string!(crate::inf_rational::InfRational);

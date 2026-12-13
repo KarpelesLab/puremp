@@ -24,6 +24,7 @@
 mod airy;
 pub(crate) mod bounds;
 mod cylindrical;
+mod invert;
 mod tails;
 
 use crate::{

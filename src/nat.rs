@@ -3459,17 +3459,24 @@ impl Nat {
     }
     /// Quadratic schoolbook (long) multiplication (see [`mul_into_schoolbook`]).
     fn mul_schoolbook(&self, rhs: &Nat) -> Nat {
-        let mut out = alloc::vec![0 as Limb; self.limbs.len() + rhs.limbs.len()];
-        // Already zeroed: rows over the longer operand directly.
-        let (long, short) = order_by_len(&self.limbs, &rhs.limbs);
-        // Fixed row lengths let the compiler unroll the inner products.
-        if long.len() == 16 && short.len() == 16 {
-            for i in (0..16).step_by(2) {
-                addmul2_row(&mut out[i..i + 18], &long[..16], short[i], short[i + 1]);
+        let (a, b) = (&self.limbs, &rhs.limbs);
+        let out = if a.len() == 16 && b.len() == 16 {
+            // At this width the compiler can fully unroll a single row.
+            let mut out = alloc::vec![0 as Limb; 32];
+            for (i, &ai) in a.iter().enumerate() {
+                let mut carry = 0;
+                for (o, &bj) in out[i..i + 16].iter_mut().zip(b) {
+                    (*o, carry) = mac_carry_last(*o, ai, bj, carry);
+                }
+                out[i + 16] = carry;
             }
+            out
         } else {
+            let mut out = alloc::vec![0 as Limb; a.len() + b.len()];
+            let (long, short) = order_by_len(a, b);
             mul_into_schoolbook(short, long, &mut out);
-        }
+            out
+        };
         let mut n = Nat { limbs: out };
         n.normalize();
         n
@@ -3763,6 +3770,17 @@ fn mul_basecase(a: &[Limb], b: &[Limb], out: &mut [Limb]) {
     let (long, short) = order_by_len(a, b);
     mul_into_schoolbook(short, long, out);
 }
+
+// Compute p*q + x + carry like mac, with the carry-dependent
+// addition last so independent products can overlap. Even at the maximum
+// limb value B−1 the sum fits since (B−1)² + 2(B−1) = B²−1.
+#[inline(always)]
+fn mac_carry_last(x: Limb, p: Limb, q: Limb, carry: Limb) -> (Limb, Limb) {
+    let w = p as u128 * q as u128 + x as u128;
+    let (lo, overflow) = (w as Limb).overflowing_add(carry);
+    (lo, (w >> LIMB_BITS) as Limb + Limb::from(overflow))
+}
+
 /// The `addmul_2` kernel: `row += (a0 + a1·2^64)·b` with
 /// `row.len() == b.len() + 2` (the sum must fit in `row`).
 ///
@@ -3779,17 +3797,9 @@ fn addmul2_row(row: &mut [Limb], b: &[Limb], a0: Limb, a1: Limb) {
     let rn = b.len();
     debug_assert_eq!(row.len(), rn + 2);
     let (mut c0, mut c1, mut bprev): (Limb, Limb, Limb) = (0, 0, 0);
-    // `p·q + x < 2^128` for limbs p, q, x, so the products-plus-limb sums
-    // cannot overflow; the carries are added with explicit overflow flags so
-    // LLVM keeps them at the end of each sum.
     let mut step = |o: &mut Limb, bj: Limb| {
-        let w0 = a0 as DLimb * bj as DLimb + *o as DLimb;
-        let (s0, k0) = (w0 as Limb).overflowing_add(c0);
-        c0 = (w0 >> LIMB_BITS) as Limb + Limb::from(k0);
-        let w1 = a1 as DLimb * bprev as DLimb + s0 as DLimb;
-        let (s1, k1) = (w1 as Limb).overflowing_add(c1);
-        c1 = (w1 >> LIMB_BITS) as Limb + Limb::from(k1);
-        *o = s1;
+        (*o, c0) = mac_carry_last(*o, a0, bj, c0);
+        (*o, c1) = mac_carry_last(*o, a1, bprev, c1);
         bprev = bj;
     };
     // Two positions per iteration (halves the loop overhead).

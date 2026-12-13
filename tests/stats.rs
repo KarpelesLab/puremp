@@ -133,3 +133,20 @@ fn uniform_distribution_and_errors() {
     assert!(Exponential::new(f(-1)).is_err());
     assert!(Normal::new(f(1), f(0)).is_err());
 }
+
+#[test]
+fn sub_ulp_mean_shift_does_not_distort_moments() {
+    let xs = [0, 1, 1].map(|x| tiny(119) + f(x));
+    assert_eq!(variance(&xs, P).unwrap(), ratio(2, 9));
+    assert_eq!(sample_variance(&xs, P).unwrap(), ratio(1, 3));
+    assert_eq!(covariance(&xs, &xs, P).unwrap(), ratio(2, 9));
+}
+
+#[test]
+fn quantile_preserves_a_small_residual_between_opposite_endpoints() {
+    let bounds = [f(-1), tiny(5000)];
+    let u = Uniform::new(bounds[0].clone(), bounds[1].clone()).unwrap();
+    let q = tiny(-5000);
+    assert_eq!(quantile(&bounds, &q, P).unwrap(), q);
+    assert_eq!(u.quantile(&q, P).unwrap(), q);
+}

@@ -199,6 +199,17 @@ fn reconstructs(a: &[C], roots: &[C], eps: &Float) -> bool {
 fn simple(a: &[C], p: u64, w: u64, max_iterations: usize) -> Result<Vec<C>> {
     let n = a.len() - 1;
     if n == 1 {
+        // In -a0*conj(a1) either component can nearly cancel. Preserve
+        // both products exactly before that addition or subtraction.
+        if a.iter().all(|c| !c.re.is_zero() && !c.im.is_zero()) {
+            let wide = 2 * w;
+            if wide >= 1 << 30 {
+                return Err(Error::ResourceLimit);
+            }
+            return Ok(alloc::vec![
+                round(&a[0], wide).neg().div(&round(&a[1], wide))
+            ]);
+        }
         return Ok(alloc::vec![a[0].neg().div(&a[1])]);
     }
     if max_iterations == 0 {
@@ -277,7 +288,9 @@ pub fn polynomial_roots(
 ///
 /// Returns [`Error::Domain`] for the zero polynomial, nonfinite coefficients
 /// or zero precision. [`Error::NoConvergence`] covers collisions, degenerate
-/// corrections, failed reconstruction and iteration exhaustion. Guarded
+/// corrections, failed reconstruction and iteration exhaustion. Complex
+/// linear factors may double the working precision to preserve small
+/// components when multiplying by the conjugate. Guarded
 /// precision at or above `2^30` bits, or a stored exponent of magnitude
 /// above `2^20` during exact squarefree decomposition, returns
 /// [`Error::ResourceLimit`]. [`Error::Overflow`] covers size arithmetic or

@@ -501,6 +501,26 @@ fn truncated_svd(
     Ok((factors, rank, w))
 }
 
+// Neumaier compensation preserves small terms in projections such as
+// [1,1,1]·[2^k,1,-2^k]. Only accumulate a residual for inexact additions.
+fn projection(terms: impl Iterator<Item = Float>, w: u64) -> Float {
+    let mut sum = Float::zero(w);
+    let mut low = Float::zero(w);
+    for x in terms {
+        let (next, rounding) = sum.add_ternary(&x, w, Nearest);
+        if !rounding.is_eq() {
+            let residual = if sum.abs() >= x.abs() {
+                (&sum - &next) + x
+            } else {
+                (&x - &next) + sum
+            };
+            low = low + residual;
+        }
+        sum = next;
+    }
+    sum + low
+}
+
 /// Returns the minimum Euclidean norm solution minimizing `‖A x − b‖₂`
 /// for the numerical rank of `A`. Handles rectangular and rank-deficient
 /// matrices without forming the normal equations. The relative singular
@@ -556,10 +576,12 @@ fn solve(
     // This needs only O(k + n) space beyond the thin factors.
     let mut weights = Vec::with_capacity(rank);
     for k in 0..rank {
-        let mut dot = Float::zero(w);
-        for (row, y) in b.iter().enumerate() {
-            dot = dot + f.u.get(row, k).mul(y, w, Nearest);
-        }
+        let dot = projection(
+            b.iter()
+                .enumerate()
+                .map(|(row, y)| f.u.get(row, k).mul(y, w, Nearest)),
+            w,
+        );
         weights.push(&dot / &f.singular_values[k]);
     }
     let mut solution = Vec::new();
@@ -567,10 +589,13 @@ fn solve(
         .try_reserve_exact(a.cols())
         .map_err(|_| Error::ResourceLimit)?;
     for col in 0..a.cols() {
-        let sum = weights
-            .iter()
-            .enumerate()
-            .fold(Float::zero(w), |s, (k, x)| s + x * f.vt.get(k, col));
+        let sum = projection(
+            weights
+                .iter()
+                .enumerate()
+                .map(|(k, x)| x * f.vt.get(k, col)),
+            w,
+        );
         solution.push(sum.round(precision, Nearest));
     }
     Ok(solution)
@@ -619,9 +644,7 @@ fn pinv(
     let mut data = Vec::with_capacity(a.as_slice().len());
     for row in 0..a.cols() {
         for col in 0..a.rows() {
-            let sum = (0..rank).fold(Float::zero(w), |s, k| {
-                s + f.vt.get(k, row) * f.u.get(col, k)
-            });
+            let sum = projection((0..rank).map(|k| f.vt.get(k, row) * f.u.get(col, k)), w);
             data.push(sum.round(precision, Nearest));
         }
     }

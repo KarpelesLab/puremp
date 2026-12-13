@@ -312,3 +312,11 @@ fn condition_and_rank_cutoff() {
         Err(Error::Domain)
     );
 }
+
+#[test]
+fn constant_fit_preserves_small_observation_across_cancellation() {
+    let a = matrix(3, 1, &[1, 1, 1]);
+    let b = [pow2(5000), num(1), -pow2(5000)];
+    let x = puremp::linalg::least_squares(&a, &b, P, 0).unwrap();
+    assert_eq!(x, [num(1) / num(3)]);
+}

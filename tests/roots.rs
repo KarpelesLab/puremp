@@ -140,3 +140,14 @@ fn invalid_and_exhausted() {
         Err(Error::ResourceLimit)
     );
 }
+
+#[test]
+fn linear_complex_root_keeps_small_real_component() {
+    // The real numerator after multiplying by the conjugate is exactly
+    // (m+1)^2 - m(m+2) = 1, despite the nearly orthogonal coefficients.
+    let big = |n| Float::from_int(&(Int::ONE.mul_2k(400) + Int::from(n)), 408, Nearest);
+    let p = Poly::new(vec![C::new(-big(1), -big(0)), C::new(big(1), -big(2))]);
+    let roots = complex_roots(&p, P, 0).unwrap();
+    assert_eq!(roots[0].re, t(-801));
+    assert_eq!(roots[0].im, f(1));
+}

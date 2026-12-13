@@ -9,6 +9,7 @@
 //! Empty data, unequal sample lengths, nonfinite observations or arguments,
 //! zero precision and invalid distribution parameters return [`Error::Domain`].
 //! Working precision at or above `2^30` bits returns [`Error::ResourceLimit`].
+//! Quantile interpolation can require twice the usual working precision.
 //! [`Error::Overflow`] covers size arithmetic, input leading binary exponents
 //! of magnitude at least `2^56`, and unrepresentable tail probabilities.
 //! Checked elementary function errors propagate.
@@ -91,6 +92,14 @@ fn average(xs: &[Float], w: u64) -> Result<Float> {
     Ok(sum(xs.iter().map(|x| x.round(w, Nearest)), w) / num(xs.len(), w))
 }
 
+// A mean can be orders of magnitude larger than the deviations. Keep
+// its rounding residual separate so the centering step can recover it.
+fn centered(xs: &[Float], w: u64) -> Result<impl Iterator<Item = Float> + '_> {
+    let center = average(xs, w)?;
+    let correction = sum(xs.iter().map(|x| x - &center), w) / num(xs.len(), w);
+    Ok(xs.iter().map(move |x| &(x - &center) - &correction))
+}
+
 /// Arithmetic mean of a nonempty sample.
 pub fn mean(xs: &[Float], precision: u64) -> Result<Float> {
     let w = working(precision, xs)?;
@@ -101,14 +110,7 @@ fn second(xs: &[Float], sample: bool, w: u64) -> Result<Float> {
     if xs.len() <= usize::from(sample) {
         return Err(Error::Domain);
     }
-    let center = average(xs, w)?;
-    let s = sum(
-        xs.iter().map(|x| {
-            let d = x - &center;
-            &d * &d
-        }),
-        w,
-    );
+    let s = sum(centered(xs, w)?.map(|d| &d * &d), w);
     Ok(s / num(xs.len() - usize::from(sample), w))
 }
 
@@ -140,8 +142,8 @@ fn cross(xs: &[Float], ys: &[Float], w: u64) -> Result<Float> {
     if xs.len() != ys.len() {
         return Err(Error::Domain);
     }
-    let (a, b) = (average(xs, w)?, average(ys, w)?);
-    Ok(sum(xs.iter().zip(ys).map(|(x, y)| (x - &a) * (y - &b)), w))
+    let pairs = centered(xs, w)?.zip(centered(ys, w)?);
+    Ok(sum(pairs.map(|(x, y)| x * y), w))
 }
 
 /// Population covariance of equally sized paired samples, with divisor `n`.
@@ -177,6 +179,26 @@ pub fn correlation(xs: &[Float], ys: &[Float], precision: u64) -> Result<Float> 
     }
 }
 
+// Start at the nearer endpoint. Computing (1-t)*a + t*b directly would
+// discard t*a for tiny t, even if a and t*b cancel completely.
+fn interpolate(a: &Float, b: &Float, t: Float, p: u64) -> Result<Float> {
+    let w = t.precision();
+    let (a, b, t) = if t > half(w) {
+        (b, a, num(1, w) - t)
+    } else {
+        (a, b, t)
+    };
+    if t.is_zero() {
+        return Ok(a.round(p, Nearest));
+    }
+    let wide = w + a.precision().max(b.precision()) + 2;
+    if wide >= 1 << 30 {
+        return Err(Error::ResourceLimit);
+    }
+    let base = t.checked_fma(b, a, wide, Nearest)?;
+    (-t).checked_fma(a, &base, p, Nearest)
+}
+
 /// Sample quantile with linear interpolation at zero-based index
 /// `q (n − 1)` in sorted order (Hyndman–Fan type 7). Requires `0 ≤ q ≤ 1`.
 /// Leaves the input untouched and sorts an array of references.
@@ -196,8 +218,7 @@ pub fn quantile(xs: &[Float], q: &Float, precision: u64) -> Result<Float> {
     if t.is_zero() {
         return Ok(ordered[i].round(precision, Nearest));
     }
-    let y = &(num(1, w) - t.clone()) * ordered[i] + &t * ordered[i + 1];
-    Ok(y.round(precision, Nearest))
+    interpolate(ordered[i], ordered[i + 1], t, precision)
 }
 
 /// Median. For even lengths this averages the two central observations.
@@ -475,7 +496,6 @@ impl Uniform {
     pub fn quantile(&self, q: &Float, precision: u64) -> Result<Float> {
         let (_, w) = self.width(q, precision)?;
         let q = probability(q, w)?;
-        let result = &(num(1, w) - q.clone()) * &self.lower + &q * &self.upper;
-        Ok(result.round(precision, Nearest))
+        interpolate(&self.lower, &self.upper, q, precision)
     }
 }

@@ -703,6 +703,38 @@ fn mp_wrapped_coeffs(a: &[Limb], b: &[Limb], s: usize) -> Vec<(u128, u64)> {
         .collect()
 }
 
+// Each contiguous block can reconstruct its coefficients starting with
+// zero carry. Every coefficient is below 2^186, so even after adding the
+// preceding block's carry the high part fits in two extra limbs.
+fn mp_assemble(
+    out: &mut Vec<Limb>,
+    end: usize,
+    _workers: usize,
+    emit: impl Fn(&mut Vec<Limb>, core::ops::Range<usize>) -> [Limb; 2] + Sync,
+) -> [Limb; 2] {
+    #[cfg(feature = "parallel")]
+    if _workers > 1 && end >= 1 << 16 {
+        // Keep enough work per thread and bound the number of temporary
+        // blocks. All transform workers have joined before this stage.
+        let grain = end.div_ceil(8).max(1 << 14);
+        let blocks = crate::parallel::chunks(end, grain, |range| {
+            let mut words = Vec::with_capacity(range.len() + 2);
+            let carry = emit(&mut words, range);
+            words.extend_from_slice(&carry);
+            words
+        });
+        let mut carry = [0, 0];
+        for mut words in blocks {
+            add_in_place(&mut words, &carry);
+            let (low, high) = words.split_at(words.len() - 2);
+            carry.copy_from_slice(high);
+            out.extend_from_slice(low);
+        }
+        return carry;
+    }
+    emit(out, 0..end)
+}
+
 /// Three-prime NTT multiplication (see the section comment above): the
 /// convolution of the limb vectors modulo each prime, recombined by Garner's
 /// CRT and carry-propagated straight into the result limbs.
@@ -733,17 +765,35 @@ fn mul_ntt_workers(a: &Nat, b: &Nat, _workers: usize) -> Nat {
         let (p, pinv) = (pr.p, pr.pinv);
         let tw = mp_twiddles(m, pr);
         let pow3 = if radix3 { mp_powers(n, pr) } else { Vec::new() };
-        let mut fa = mp_forward(&a.limbs, n, &tw, &pow3, pr);
-        if square {
+        let forward = |x: &Nat| mp_forward(&x.limbs, n, &tw, &pow3, pr);
+        let mut fa = if square {
+            let mut fa = forward(a);
             for x in fa.iter_mut() {
                 *x = mp_mul(*x, *x, p, pinv);
             }
+            fa
         } else {
-            let fb = mp_forward(&b.limbs, n, &tw, &pow3, pr);
+            // The three prime jobs can each borrow one more worker for
+            // the independent forward transforms. Share the root tables.
+            let pair = || (forward(a), forward(b));
+            #[cfg(feature = "parallel")]
+            let (mut fa, fb) = if n >= 1 << 16 && _workers >= 6 {
+                std::thread::scope(|s| {
+                    match std::thread::Builder::new().spawn_scoped(s, || forward(b)) {
+                        Ok(handle) => (forward(a), handle.join().unwrap()),
+                        Err(_) => pair(),
+                    }
+                })
+            } else {
+                pair()
+            };
+            #[cfg(not(feature = "parallel"))]
+            let (mut fa, fb) = pair();
             for (x, &y) in fa.iter_mut().zip(&fb) {
                 *x = mp_mul(*x, y, p, pinv);
             }
-        }
+            fa
+        };
         mp_inverse(&mut fa, &tw, &pow3, pr);
         fa
     };
@@ -794,9 +844,6 @@ fn mul_ntt_workers(a: &Nat, b: &Nat, _workers: usize) -> Nat {
     let (p12_lo, p12_hi) = (p12 as u64, (p12 >> 64) as u64);
 
     let mut out: Vec<Limb> = Vec::with_capacity(out_len);
-    // Running 192-bit carry: each coefficient is < 2^186 and the carried-over
-    // high part < 2^128, so three limbs never overflow.
-    let (mut c0, mut c1) = (0u64, 0u64);
     let [res1, res2, res3] = &res;
     // `h mod p` for a wrapped 192-bit coefficient.
     let rem = |&(lo, hi): &(u128, u64), p: u64| -> u64 {
@@ -824,25 +871,31 @@ fn mul_ntt_workers(a: &Nat, b: &Nat, _workers: usize) -> Nat {
             )
         })
         .collect();
-    let plain = (wrapped.len()..n.min(out_len - 1)).map(residues);
-    for (r1, r2, r3) in fixed.into_iter().chain(plain) {
-        // x ≡ r1 (p1): x12 = r1 + p1·v2 with v2 = (r2 − r1)/p1 mod p2.
-        // (r1 < p1 < 2·p2, so r2 + 2·p2 − r1 > 0 and < 4·p2.)
-        let v2 = mp_csub(mp_mul(r2 + 2 * p2 - r1, inv_p1_mod_p2, p2, q2.pinv), p2);
-        // x12 mod p3 = (r1 + p1·v2) mod p3, with r1 < p1 < 2·p3.
-        let t = mp_csub(mp_mul(v2, p1_mod_p3, p3, q3.pinv), p3) + r1;
-        let t = mp_csub(mp_csub(t, 2 * p3), p3);
-        let v3 = mp_csub(mp_mul(r3 + p3 - t, inv_p12_mod_p3, p3, q3.pinv), p3);
-        // x = x12 + p1·p2·v3 (< p1·p2·p3 < 2^186), added into the carry.
-        let x12 = r1 as u128 + p1 as u128 * v2 as u128;
-        let lo = p12_lo as u128 * v3 as u128;
-        let hi = p12_hi as u128 * v3 as u128 + (lo >> 64);
-        let s = c0 as u128 + (x12 as u64) as u128 + (lo as u64) as u128;
-        let m = c1 as u128 + (x12 >> 64) + (hi as u64) as u128 + (s >> 64);
-        out.push(s as u64);
-        c0 = m as u64;
-        c1 = ((hi >> 64) + (m >> 64)) as u64;
-    }
+    let out_digits = |out: &mut Vec<Limb>, range: core::ops::Range<usize>| {
+        let (mut c0, mut c1) = (0u64, 0u64);
+        let corrected = &fixed[range.start.min(wrap)..range.end.min(wrap)];
+        let plain = (range.start.max(wrap)..range.end).map(residues);
+        for (r1, r2, r3) in corrected.iter().copied().chain(plain) {
+            // x ≡ r1 (p1): x12 = r1 + p1·v2 with v2 = (r2 − r1)/p1 mod p2.
+            // (r1 < p1 < 2·p2, so r2 + 2·p2 − r1 > 0 and < 4·p2.)
+            let v2 = mp_csub(mp_mul(r2 + 2 * p2 - r1, inv_p1_mod_p2, p2, q2.pinv), p2);
+            // x12 mod p3 = (r1 + p1·v2) mod p3, with r1 < p1 < 2·p3.
+            let t = mp_csub(mp_mul(v2, p1_mod_p3, p3, q3.pinv), p3) + r1;
+            let t = mp_csub(mp_csub(t, 2 * p3), p3);
+            let v3 = mp_csub(mp_mul(r3 + p3 - t, inv_p12_mod_p3, p3, q3.pinv), p3);
+            // x = x12 + p1·p2·v3 (< p1·p2·p3 < 2^186), added into the carry.
+            let x12 = r1 as u128 + p1 as u128 * v2 as u128;
+            let lo = p12_lo as u128 * v3 as u128;
+            let hi = p12_hi as u128 * v3 as u128 + (lo >> 64);
+            let s = c0 as u128 + (x12 as u64) as u128 + (lo as u64) as u128;
+            let m = c1 as u128 + (x12 >> 64) + (hi as u64) as u128 + (s >> 64);
+            out.push(s as u64);
+            c0 = m as u64;
+            c1 = ((hi >> 64) + (m >> 64)) as u64;
+        }
+        [c0, c1]
+    };
+    let [mut c0, mut c1] = mp_assemble(&mut out, n.min(out_len - 1), _workers, out_digits);
     // The wrapped top coefficients, already exact.
     for &(lo, hi) in &wrapped {
         let s = c0 as u128 + (lo as u64) as u128;
@@ -3388,8 +3441,9 @@ impl Nat {
         self.mul_tuned(rhs, TOOM3_THRESHOLD)
     }
 
-    /// Like [`Nat::mul`], running large NTT products on up to three
-    /// threads. Smaller products use the ordinary sequential dispatcher.
+    /// Like [`Nat::mul`], running large NTT products across primes. Large
+    /// transforms can also split the two inputs and reconstruct disjoint
+    /// coefficient blocks in parallel. Small products use the serial path.
     /// Requires the `parallel` feature.
     #[cfg(feature = "parallel")]
     pub fn mul_parallel(&self, rhs: &Nat) -> Nat {

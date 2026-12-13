@@ -287,3 +287,29 @@ fn wide_reduction_matches_arbitrary_precision_division() {
         }
     }
 }
+
+#[cfg(feature = "parallel")]
+#[test]
+fn large_transform_workers_recombine_across_block_boundaries() {
+    use puremp::parallel::with_threads;
+    // A short wrap past 65,536 coefficients. (B^n - 1)(B^n + 1)
+    // must produce all ones across every worker boundary.
+    let n = 32_771;
+    let power = Nat::one().shl(64 * n);
+    let below = power.checked_sub(&Nat::one()).unwrap();
+    let above = power.add_u64(1);
+    let all_ones = Nat::from_limb_vec(vec![u64::MAX; 2 * n as usize]);
+    with_threads(6, || {
+        assert_eq!(below.mul_parallel(&above), all_ones);
+        assert_eq!(below.mul_parallel(&below), below.square());
+    });
+
+    // Unequal inputs in a 3 * 2^15 transform. A three-way split of
+    // 95,002 coefficients has unequal output blocks.
+    let a = sample(49_713, 815);
+    let b = sample(45_290, 191);
+    let serial = a.mul(&b);
+    for threads in [3, 6] {
+        assert_eq!(with_threads(threads, || a.mul_parallel(&b)), serial);
+    }
+}

@@ -6,6 +6,8 @@ on:
     paths: ['src/**', 'tools/comparison/**', 'Cargo.toml', '.github/workflows/comparison.yml']
   pull_request:
     paths: ['src/**', 'tools/comparison/**', 'Cargo.toml', '.github/workflows/comparison.yml']
+  schedule:
+    - cron: '17 4 * * 1'
   workflow_dispatch:
 
 permissions:
@@ -41,7 +43,11 @@ jobs:
           mkdir results
           cargo run --locked --no-default-features --release > results/timings.csv
           cargo run --locked --no-default-features --release --features allocations > results/allocations.csv
-          python3 report.py results | tee results/summary.md >> "$GITHUB_STEP_SUMMARY"
+          {
+            printf '# Arithmetic report for `%.12s`\n\n' "$GITHUB_SHA"
+            printf 'Runner %s %s · %s\n\n' "$RUNNER_OS" "$RUNNER_ARCH" "$(rustc --version)"
+            python3 report.py results
+          } | tee results/summary.md >> "$GITHUB_STEP_SUMMARY"
         shell: bash
       - uses: actions/upload-artifact@v4
         if: always()

@@ -30,14 +30,18 @@ def report(directory, budgets):
         counts = [int(row[f]) for f in ("allocations", "reallocations", "requested_bytes")]
         if min(counts) < 0:
             raise ValueError(f"negative allocation count for {key}")
-        allocations[key] = (counts[0] + counts[1], counts[2])
+        peak = int(row["peak_live_bytes"])
+        if not 0 <= peak <= counts[2]:
+            raise ValueError(f"invalid peak allocation for {key}")
+        allocations[key] = (counts[0] + counts[1], counts[2], peak)
     limits = {(r["operation"], int(r["bits"])): (int(r["requests"]), int(r["bytes"]))
               for r in rows(budgets)}
     if not limits or allocations.keys() != limits.keys() or times.keys() != limits.keys():
         raise ValueError("timings, allocations and budgets must cover the same workloads")
-    print("## Median nanoseconds per operation\n")
-    print("| Operation | Bits | puremp | GMP / MPFR | Rug | num-bigint | Requests | Bytes |")
-    print("|---|---:|---:|---:|---:|---:|---:|---:|")
+    print("## Timing and heap use per operation\n")
+    print("Times are median nanoseconds. The ratio divides puremp time by GMP or MPFR time.\n")
+    print("| Operation | Bits | puremp | GMP / MPFR | Rug | num-bigint | Ratio | Requests | Total bytes | Peak bytes |")
+    print("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
     failures = []
     for key, backends in sorted(times.items()):
         op, bits = key
@@ -48,12 +52,14 @@ def report(directory, budgets):
             names += ["MPFR", "Rug"]
         cells = [f"{backends[b]:,.1f}" for b in names]
         cells.extend(["—"] * (4 - len(cells)))
-        requests, size = allocations[key]
-        print(f"| {op} | {bits} | {' | '.join(cells)} | {requests} | {size} |")
+        requests, size, peak = allocations[key]
+        ratio = f"{backends['puremp']/backends[names[1]]:.2f}×" if len(names) > 1 else "—"
+        print(f"| {op} | {bits} | {' | '.join(cells)} | {ratio} | {requests:,} | {size:,} | {peak:,} |")
         if requests > limits[key][0] or size > limits[key][1]:
             failures.append(f"{op} at {bits} bits used {requests} requests and {size} bytes"
                             f" (limits {limits[key][0]} and {limits[key][1]})")
     print("\nAllocation columns count warmed Rust requests for puremp, including reallocations.")
+    print("Peak bytes measure the largest increase in live Rust heap storage during one call.")
     if failures:
         raise SystemExit("\n".join(failures))
 

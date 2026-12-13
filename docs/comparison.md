@@ -9,6 +9,15 @@ the high-level Rust API for the same native libraries.
 The executable has its own workspace, lockfile and optional profiling
 allocator. None of its dependencies or native libraries enter puremp.
 
+## Public reports
+
+Open the latest successful [Library comparisons run on master](https://github.com/KarpelesLab/puremp/actions/workflows/comparison.yml?query=branch%3Amaster+is%3Asuccess)
+for the arithmetic report. It runs on relevant changes and every Monday.
+The run summary shows the revision, runner, compiler, median times, ratios
+to the native libraries, requested bytes and peak live bytes. Download the
+`comparisons-<revision>` artifact for the underlying CSV and Markdown files.
+The ratio is puremp time divided by native time. Lower values are faster.
+
 ## Reproducing a run
 
 Install Rust 1.95 or later, a C compiler and the GMP and MPFR development
@@ -77,8 +86,12 @@ batch, so cached results and warm data can affect the timings.
 allocation requests on the benchmark thread during one warmed operation.
 `allocations` includes zero-initialized allocations. `reallocations` counts
 resize requests separately. `requested_bytes` sums each requested size,
-including the full new size of each reallocation. It does not represent
-peak or retained memory. GMP and MPFR allocate outside the Rust allocator,
+including the full new size of each reallocation. `peak_live_bytes` measures
+the maximum increase in live bytes relative to the warmed baseline. A resize
+replaces its previous layout in one step. For example, growing a 64-byte
+buffer to 128 bytes requests 192 bytes in total and peaks at 128 bytes.
+The measurement excludes allocator overhead, stack space, prior allocations
+and any transient copying inside the allocator. GMP and MPFR allocate outside the Rust allocator,
 so the profile omits their rows and Rug's. Their correctness checks still
 run.
 

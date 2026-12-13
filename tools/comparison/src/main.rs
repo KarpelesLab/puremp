@@ -31,8 +31,8 @@ impl Run {
             }
             let c = allocations::count(once);
             println!(
-                "{op},{bits},{backend},{},{},{}",
-                c.allocations, c.reallocations, c.bytes
+                "{op},{bits},{backend},{},{},{},{}",
+                c.allocations, c.reallocations, c.bytes, c.peak
             );
         }
         #[cfg(not(feature = "allocations"))]
@@ -280,7 +280,9 @@ fn main() {
     );
     if !check_only {
         #[cfg(feature = "allocations")]
-        println!("operation,bits,backend,allocations,reallocations,requested_bytes");
+        println!(
+            "operation,bits,backend,allocations,reallocations,requested_bytes,peak_live_bytes"
+        );
         #[cfg(not(feature = "allocations"))]
         println!("operation,bits,backend,iterations,sample,ns_per_op,median_ns,mad_ns");
     }

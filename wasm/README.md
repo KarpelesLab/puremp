@@ -209,15 +209,27 @@ the constants `pi`, `ln2`, `e`, `euler_gamma` and `catalan`. For example,
 
 Use `Distribution.normal(mean, sigma)`, `Distribution.exponential(rate)`,
 `Distribution.uniform(low, high)`, `Distribution.studentT(df)`,
-`Distribution.chiSquared(df)` or `Distribution.fisherF(df1, df2)` with
-Float arguments. The resulting object provides `pdf`, `cdf`, `sf`,
-`quantile` and `isf`. Each takes a Float, a precision in bits and an
+`Distribution.chiSquared(df)`, `Distribution.fisherF(df1, df2)`,
+`Distribution.gamma(shape, scale)`, `Distribution.beta(alpha, beta)`,
+`Distribution.weibull(shape, scale)`, `Distribution.logNormal(mu, sigma)`,
+`Distribution.cauchy(location, scale)` or `Distribution.logistic(location, scale)`
+with Float arguments. The resulting object provides `pdf`, `cdf`, `sf`,
+`logpdf`, `logcdf`, `logsf`, `quantile` and `isf`. Each takes a Float, a precision in bits and an
 optional rounding mode. Omit the mode for a fast numerical approximation.
 Supplying a mode, including `'nearest'`, requests certified rounding.
 For example, `d.cdf(x, 80, 'down')` gives an 80-bit lower bound.
 An unresolved rounding decision throws an error. `sf` and `isf` evaluate
 upper tails directly to preserve tiny probabilities. Endpoints that would
 produce infinity throw an error. Free the distribution when finished.
+
+For counts use `DiscreteDistribution.binomial(n, p)`,
+`DiscreteDistribution.poisson(rate)` or
+`DiscreteDistribution.negativeBinomial(r, p)`. The last counts failures
+before r successes. Pass Float parameters and nonnegative safe JavaScript
+integers for n and observed counts. Methods `pmf`, `logpmf`, `cdf`, `logcdf`,
+`sf` and `logsf` take a count, a precision and an optional rounding mode
+(defaulting to nearest). Pass a Float to `quantile` or `isf` to receive a
+BigInt support point. Unbounded results throw an error.
 
 ## Limits
 

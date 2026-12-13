@@ -2,7 +2,7 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { Int, Rational, Float, FloatVector, FloatMatrix, Distribution, version } = require('..');
+const { Int, Rational, Float, FloatVector, FloatMatrix, Distribution, DiscreteDistribution, version } = require('..');
 
 const z = value => new Int(String(value));
 const q = value => new Rational(String(value));
@@ -359,4 +359,46 @@ test('matrix functions obey scalar and Sylvester identities', () => {
     assert.throws(() => a.svd(96, -1));
     assert.throws(() => a.solveRefined(a));
     a.free();
+});
+
+
+test('all continuous distributions expose logarithmic tails', () => {
+    const zero = f(0), one = f(1), two = f(2);
+    for (const d of [
+        Distribution.gamma(two, one), Distribution.beta(two, one),
+        Distribution.weibull(two, one), Distribution.logNormal(zero, one),
+        Distribution.cauchy(zero, one), Distribution.logistic(zero, one),
+    ]) {
+        const x = f('0.25');
+        for (const op of ['pdf', 'cdf', 'sf']) {
+            const p = d[op](x, 80, 'nearest');
+            const l = d['log' + op](x, 96, 'nearest');
+            assert.ok(Math.abs(l.toNumber() - Math.log(p.toNumber())) < 1e-14);
+            p.free();
+            l.free();
+        }
+        x.free();
+        d.free();
+    }
+    assert.ok(Distribution.normal(zero, one).logcdf(f(20), 53).toNumber() < 0);
+    for (const x of [zero, one, two]) x.free();
+});
+
+test('discrete distributions preserve jumps and reject unsafe counts', () => {
+    const half = f('0.5');
+    const d = DiscreteDistribution.binomial(4, half);
+    assert.equal(d.pmf(2, 53).toNumber(), 0.375);
+    assert.equal(d.quantile(f('0.6875')), 2n);
+    assert.equal(d.isf(f('0.3125')), 2n);
+    assert.equal(d.logcdf(1, 96).toNumber(), Math.log(0.3125));
+    const g = DiscreteDistribution.negativeBinomial(f(1), half);
+    assert.equal(g.isf(f('1/1267650600228229401496703205376')), 99n);
+    const p = DiscreteDistribution.poisson(f(2));
+    assert.equal(p.logpmf(0, 80).toNumber(), -2);
+    assert.ok(Math.abs(p.logsf(1, 80).toNumber() - Math.log1p(-3 * Math.exp(-2))) < 1e-15);
+    for (const x of [-1, 1.25, NaN, Infinity, 2 ** 53]) {
+        assert.throws(() => d.cdf(x, 53));
+        assert.throws(() => DiscreteDistribution.binomial(x, half));
+    }
+    for (const x of [half, d, g, p]) x.free();
 });

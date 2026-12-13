@@ -1,6 +1,9 @@
 //! Real special functions, expressions and distribution probabilities.
 use super::{F, Float, JsResult, bits, bounded, rounding};
-use puremp::{ChiSquared, Exponential, FisherF, Normal, StudentT, Uniform};
+use puremp::stats::{
+    Beta, Binomial, Cauchy, ChiSquared, Exponential, FisherF, Gamma, LogNormal, Logistic,
+    NegativeBinomial, Normal, Poisson, StudentT, Uniform, Weibull,
+};
 use wasm_bindgen::prelude::*;
 
 float_methods! {
@@ -88,6 +91,12 @@ enum Law {
     Student(StudentT),
     Chi(ChiSquared),
     Fisher(FisherF),
+    Gamma(Gamma),
+    Beta(Beta),
+    Weibull(Weibull),
+    LogNormal(LogNormal),
+    Cauchy(Cauchy),
+    Logistic(Logistic),
 }
 
 /// Continuous probability distribution with finite parameters.
@@ -96,6 +105,46 @@ pub struct Distribution(Law);
 
 #[wasm_bindgen]
 impl Distribution {
+    /// Gamma distribution with positive shape and scale.
+    pub fn gamma(shape: &Float, scale: &Float) -> JsResult<Distribution> {
+        Ok(Self(Law::Gamma(Gamma::new(
+            shape.0.clone(),
+            scale.0.clone(),
+        )?)))
+    }
+    /// Beta distribution on the unit interval with positive shapes.
+    pub fn beta(alpha: &Float, beta: &Float) -> JsResult<Distribution> {
+        Ok(Self(Law::Beta(Beta::new(alpha.0.clone(), beta.0.clone())?)))
+    }
+    /// Weibull distribution with positive shape and scale.
+    pub fn weibull(shape: &Float, scale: &Float) -> JsResult<Distribution> {
+        Ok(Self(Law::Weibull(Weibull::new(
+            shape.0.clone(),
+            scale.0.clone(),
+        )?)))
+    }
+    /// Lognormal distribution with log mean mu and log standard deviation sigma.
+    #[wasm_bindgen(js_name=logNormal)]
+    pub fn log_normal(mu: &Float, sigma: &Float) -> JsResult<Distribution> {
+        Ok(Self(Law::LogNormal(LogNormal::new(
+            mu.0.clone(),
+            sigma.0.clone(),
+        )?)))
+    }
+    /// Cauchy distribution with finite location and positive scale.
+    pub fn cauchy(location: &Float, scale: &Float) -> JsResult<Distribution> {
+        Ok(Self(Law::Cauchy(Cauchy::new(
+            location.0.clone(),
+            scale.0.clone(),
+        )?)))
+    }
+    /// Logistic distribution with finite location and positive scale.
+    pub fn logistic(location: &Float, scale: &Float) -> JsResult<Distribution> {
+        Ok(Self(Law::Logistic(Logistic::new(
+            location.0.clone(),
+            scale.0.clone(),
+        )?)))
+    }
     pub fn exponential(rate: &Float) -> JsResult<Distribution> {
         Ok(Self(Law::Exponential(Exponential::new(rate.0.clone())?)))
     }
@@ -146,6 +195,12 @@ macro_rules! probability {
                         }
                     }
                     Float::wrap(match &self.0 {
+                        Law::Gamma(law) => evaluate!(law),
+                        Law::Beta(law) => evaluate!(law),
+                        Law::Weibull(law) => evaluate!(law),
+                        Law::LogNormal(law) => evaluate!(law),
+                        Law::Cauchy(law) => evaluate!(law),
+                        Law::Logistic(law) => evaluate!(law),
                         Law::Normal(law) => evaluate!(law),
                         Law::Student(law) => evaluate!(law),
                         Law::Chi(law) => evaluate!(law),
@@ -159,9 +214,92 @@ macro_rules! probability {
     }
 }
 probability! {
+    logpdf => checked_logpdf,
+    logcdf => checked_logcdf,
+    logsf => checked_logsf,
     pdf => checked_pdf,
     cdf => checked_cdf,
     sf => checked_sf,
     quantile => checked_quantile,
     isf => checked_isf,
+}
+
+enum CountLaw {
+    Binomial(Binomial),
+    Poisson(Poisson),
+    NegativeBinomial(NegativeBinomial),
+}
+
+// Require JavaScript safe integers. Return BigInt for inverse probabilities,
+// which may require every bit of a u64 even for small inputs.
+fn count(n: f64) -> JsResult<u64> {
+    if n.fract() != 0. || !(0.0..=9_007_199_254_740_991.0).contains(&n) {
+        return Err(JsError::new("expected a nonnegative safe integer count"));
+    }
+    Ok(n as u64)
+}
+
+/// Distribution on nonnegative integers.
+#[wasm_bindgen]
+pub struct DiscreteDistribution(CountLaw);
+
+macro_rules! evaluate_count {
+    ($law:expr, $method:ident, $($arg:expr),+) => {
+        match $law {
+            CountLaw::Binomial(law) => law.$method($($arg),+),
+            CountLaw::Poisson(law) => law.$method($($arg),+),
+            CountLaw::NegativeBinomial(law) => law.$method($($arg),+),
+        }
+    };
+}
+
+#[wasm_bindgen]
+impl DiscreteDistribution {
+    pub fn binomial(n: f64, p: &Float) -> JsResult<DiscreteDistribution> {
+        Ok(Self(CountLaw::Binomial(Binomial::new(
+            count(n)?,
+            p.0.clone(),
+        )?)))
+    }
+    pub fn poisson(rate: &Float) -> JsResult<DiscreteDistribution> {
+        Ok(Self(CountLaw::Poisson(Poisson::new(rate.0.clone())?)))
+    }
+    #[wasm_bindgen(js_name=negativeBinomial)]
+    pub fn negative_binomial(r: &Float, p: &Float) -> JsResult<DiscreteDistribution> {
+        Ok(Self(CountLaw::NegativeBinomial(NegativeBinomial::new(
+            r.0.clone(),
+            p.0.clone(),
+        )?)))
+    }
+
+    /// Least support point with CDF at least q.
+    pub fn quantile(&self, q: &Float) -> JsResult<u64> {
+        Ok(evaluate_count!(&self.0, quantile, &q.0)?)
+    }
+    /// Least support point with SF at most q.
+    pub fn isf(&self, q: &Float) -> JsResult<u64> {
+        Ok(evaluate_count!(&self.0, isf, &q.0)?)
+    }
+}
+
+macro_rules! count_methods {
+    ($($name:ident => $method:ident),+ $(,)?) => {
+        #[wasm_bindgen]
+        impl DiscreteDistribution {
+            $(
+                pub fn $name(&self,k:f64,precision:f64,mode:Option<String>) -> JsResult<Float> {
+                    let (k, p, m)=(count(k)?,bits(precision)?,rounding(mode)?);
+                    Float::wrap(evaluate_count!(&self.0,$method,k,p,m)?)
+                }
+            )+
+        }
+    };
+}
+count_methods! {
+    pmf => checked_pmf,
+    cdf => checked_cdf,
+    sf => checked_sf,
+    logpmf => checked_logpmf,
+    logcdf => checked_logcdf,
+    logsf => checked_logsf,
 }

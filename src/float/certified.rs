@@ -344,19 +344,7 @@ fn evaluate(x: &Float, op: Function, p: u64, mode: RoundingMode, limit: u64) -> 
             _ => {}
         }
     }
-    trigonometry::radians(x, p, limit, |s, c, radius, scale| {
-        if op == Function::Tan {
-            tangent(s, c, radius, p, mode)
-        } else {
-            agree(
-                if op == Function::Sin { s } else { c },
-                radius,
-                scale,
-                p,
-                mode,
-            )
-        }
-    })
+    trigonometry::circular(x, op, p, mode, limit)
 }
 
 // Divide the argument by 2^j to shorten the series, then undo it
@@ -364,7 +352,7 @@ fn evaluate(x: &Float, op: Function, p: u64, mode: RoundingMode, limit: u64) -> 
 // bits. Rectangular splitting costs O(√(p/j)) full multiplies,
 // balanced by j doublings when j is about the cube root of p.
 fn halvings(p: u64, extra: u64, limit: u64, exp: bool) -> u64 {
-    if p < 512 || (exp && p <= 8192) {
+    if p < 192 || (exp && p <= 8192) {
         return 0;
     }
     let split = if p >= 2048 {

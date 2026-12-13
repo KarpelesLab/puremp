@@ -71,3 +71,36 @@ jobs:
           fi
           cargo test --release --no-default-features --features float \
             --test mpfr -- --ignored --nocapture
+
+  special:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: differential-special
+      - name: Build the shared library and install the independent reference
+        run: |
+          cargo rustc --target-dir target --lib --release --features ffi --crate-type cdylib
+          python3 -m pip install mpmath==1.4.1
+      - name: Compare exact values and measure errors in all five rounding modes
+        env:
+          PUREMP_LIBRARY: ${{ github.workspace }}/target/release/libpuremp.so
+          PYTHONPATH: python
+        run: |
+          options=()
+          if [[ "$GITHUB_EVENT_NAME" == schedule || "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            options=(--seed "$GITHUB_RUN_ID" --precision 128 --cases 24)
+          fi
+          python3 tools/special_differential.py "${options[@]}" --report special-accuracy.md
+          cat special-accuracy.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: special-accuracy-${{ github.sha }}
+          path: special-accuracy.md
+          if-no-files-found: error

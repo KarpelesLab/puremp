@@ -147,27 +147,48 @@ PUREMP_MPC_REFERENCE=/tmp/mpc_reference MPC_SEED=3187 MPC_CASES=1024 \
 Use `MPC_CASES=0` to run the fixed cases alone. Scheduled and manual CI
 runs use the workflow run ID as the seed.
 
-## Optional mpmath special-function checks
+## Special functions and distributions with mpmath
 
-`tools/special_differential.py` checks the Python bindings against mpmath.
-Install mpmath in a development environment for this check. The following
-example uses Linux and an explicit target directory.
+`tools/special_differential.py` compares the Python bindings with mpmath
+in all five rounding modes. Run the check locally on Linux with an
+explicit target directory and mpmath in your development environment.
 
 ```sh
+python3 -m pip install mpmath==1.4.1
 cargo rustc --target-dir target --lib --release --features ffi --crate-type cdylib
 PYTHONPATH=python PUREMP_LIBRARY="$PWD/target/release/libpuremp.so" \
-  python3 tools/special_differential.py --seed 42 --precision 128 --cases 16
+  python3 tools/special_differential.py --seed 42 --precision 128 --cases 16 \
+    --report special-accuracy.md
 ```
 
-Use `--cases 0` for the fixed examples alone. The default run adds 12
-seeded inputs per function at 96 output bits. It checks all five rounding
-modes for incomplete gamma and beta integrals and probability tails, inverse
-error functions, Riemann and Hurwitz zeta, digamma, polygamma, Bessel J, I,
-Y and K, both Airy functions and integral-order polylogarithms.
+Use `--cases 0` for the fixed examples alone. These include large Airy,
+Bessel, Fresnel and exponential integral arguments, a Lambert W input
+near the branch point, and examples for all six probability distributions.
+The default run adds 12 seeded inputs per sampled function at 96 bits.
 
-The driver generates exactly representable inputs, recomputes each reference
-at two or more working precisions, and rounds the resulting dyadics with
-Python integer and fraction arithmetic. It compares the full result and
-precision through `Float.to_exact_string()`. Reuse the printed mpmath version,
-seed, precision and case count to replay a mismatch. Reference agreement is
-an empirical check and cannot prove rounding in every case.
+The seeded corpus covers incomplete gamma and beta integrals and their
+regularized tails, inverse tails, inverse error functions, Riemann and
+Hurwitz zeta, digamma, polygamma, Bessel J, I, Y and K, both Airy functions,
+integral-order polylogarithms, exponential and Fresnel integrals, both
+real Lambert W branches, complete and incomplete elliptic integrals and
+Jacobi sn, cn and dn. The inverse checks use independent bisection of
+the elementary gamma CDF with shape 2 and beta CDF with shapes 2 and 3.
+
+Inputs have exact binary representations. The driver recomputes each
+reference at increasing working precisions and requires the rounded
+results to agree in every mode. Python integer and fraction arithmetic
+perform the rounding. Each comparison checks the complete binary result
+and precision through `Float.to_exact_string()`. Reuse the printed mpmath
+version, seed, precision and case count to replay a mismatch.
+
+The optional `--report` file shows the largest observed absolute error
+per function for nearest rounding and for all directed modes combined.
+One unit in the last place (ULP) is 2^(e − p), where p is the output
+precision and the absolute reference lies in [2^(e − 1), 2^e). Errors
+use the higher precision mpmath approximation. The measurements are
+empirical and cannot prove a global error bound.
+
+CI publishes the Markdown table in the job summary and the
+`special-accuracy-<commit>` artifact. Pushes and pull requests run the
+default corpus. Scheduled and manual runs use 24 sampled inputs per
+function at 128 bits and the workflow run ID as seed.

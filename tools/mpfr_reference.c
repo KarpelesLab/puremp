@@ -111,6 +111,10 @@ static void cases(mpfr_srcptr x, mpfr_prec_t p) {
         emit("expm1", mpfr_expm1, x, p);
         emit("sinh", mpfr_sinh, x, p);
         emit("cosh", mpfr_cosh, x, p);
+        if (p <= 1024) {
+            emit("erf", mpfr_erf, x, p);
+            emit("erfc", mpfr_erfc, x, p);
+        }
     }
     if (mpfr_sgn(x) > 0) {
         emit("ln", mpfr_log, x, p);

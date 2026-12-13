@@ -79,6 +79,7 @@ macro_rules! checked_function {
 
 mod constants;
 mod elementary;
+mod error_function;
 mod hyperbolic;
 mod inverse;
 mod power;

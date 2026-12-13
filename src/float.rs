@@ -22,7 +22,7 @@
 //! `log1p`), circular functions (`sin`, `cos`, `tan`, `sin_cos`, `sinpi`,
 //! `cospi`), inverse circular functions (`asin`, `acos`, `atan`, `atan2`),
 //! hyperbolic functions (`sinh`, `cosh`, `tanh`, `asinh`, `acosh`,
-//! `atanh`) and all five mathematical constants use certified enclosures
+//! `atanh`), `erf`, `erfc` and all five constants use certified enclosures
 //! for finite in-domain inputs. Ordinary methods panic on unrepresentable
 //! exponents or unresolved rounding after 65,536 extra bits. Checked methods return an error instead and use
 //! 4096 extra bits by default. For explicit control of the
@@ -1637,63 +1637,6 @@ impl Float {
         .expect("tan evaluation failed")
     }
 
-    /// Returns the error function `erf(self) = (2/√π)∫₀ˣ e^{−t²} dt`.
-    /// `erf` is odd, `erf(±0) = ±0` and `erf(±∞) = ±1`.
-    ///
-    /// Moderate arguments use the all-positive (Kummer) series
-    /// `erf(x) = (2/√π) e^{−x²} Σ_{n≥0} 2ⁿ x^{2n+1} / (1·3·5···(2n+1))`
-    /// (DLMF §7.6, no cancellation); large arguments use `1 − erfc(|x|)` via the
-    /// DLMF §7.9 continued fraction.
-    pub fn erf(&self, precision: u64, mode: RoundingMode) -> Float {
-        match &self.repr {
-            Repr::NaN => Float::nan(precision),
-            Repr::Inf(neg) => Float::from_int(
-                if *neg { &Int::MINUS_ONE } else { &Int::ONE },
-                precision,
-                mode,
-            ),
-            Repr::Zero(_) => Float::zero_signed(self.is_sign_negative(), precision),
-            Repr::Normal { .. } => {
-                // erfc(a) < exp(−a²) for a≥1, so very large arguments
-                // approach ±1 from inside without ever reaching it.
-                if negligible_erfc(self, precision) {
-                    return iflt(self.signum_i(), 1)
-                        .round_perturbed(!self.is_sign_negative(), precision.max(1), mode)
-                        .0;
-                }
-                Float::ziv(precision, mode, |w| erf_at(&self.round(w, NEAR), w))
-            }
-        }
-    }
-
-    /// Returns the complementary error function `erfc(self) = 1 − erf(self)`,
-    /// using adaptive precision. `erfc(0) = 1`, `erfc(+∞) = 0`, `erfc(−∞) = 2`.
-    ///
-    /// For small `|x|` this is `1 − erf(|x|)` (adjusted for sign); for large
-    /// `|x|` the DLMF §7.9 continued fraction is used directly, avoiding the
-    /// catastrophic cancellation of `1 − erf` when `erf(x) ≈ 1`.
-    pub fn erfc(&self, precision: u64, mode: RoundingMode) -> Float {
-        match &self.repr {
-            Repr::NaN => Float::nan(precision),
-            Repr::Inf(false) => Float::zero(precision),
-            Repr::Inf(true) => Float::from_int(&Int::from_i64(2), precision, mode),
-            Repr::Zero(_) => Float::from_int(&Int::ONE, precision, mode),
-            Repr::Normal { .. } => {
-                if self.is_sign_negative() && negligible_erfc(self, precision) {
-                    return iflt(2, 1).round_perturbed(true, precision.max(1), mode).0;
-                }
-                // |erf(x)| < 2|x|. Keep the correction's direction
-                // even when 1−erf(x) rounds to one at working precision.
-                if i128::from(float_msb(self)) + 2 < -i128::from(precision.max(1)) {
-                    return iflt(1, 1)
-                        .round_perturbed(!self.is_sign_negative(), precision.max(1), mode)
-                        .0;
-                }
-                Float::ziv(precision, mode, |w| erfc_at(&self.round(w, NEAR), w))
-            }
-        }
-    }
-
     /// Returns the Riemann zeta function `ζ(self)` for a real argument.
     /// Uses Borwein's acceleration of the alternating eta function
     /// `η(s) = Σ_{k≥1} (−1)^{k−1} k^{−s} = (1 − 2^{1−s}) ζ(s)` (P. Borwein, 2000;
@@ -3044,101 +2987,9 @@ fn series_term_count(z: &Nat, n: u64, p: impl Fn(u64) -> u64, q: impl Fn(u64) ->
     }
 }
 
-// Above these `x²` bounds a method switches: the Kummer series stays cheap and
-// stable while it must carry ~1.44·x² extra bits (its terms peak near e^{x²}),
-// and the continued fraction converges quickly only once x is not small.
-/// Use the Kummer series for `erf` while `x² ≤` this; else `1 − erfc` (CF).
-const ERF_SERIES_MAX_X2: i64 = 25;
-/// Compute `erfc = 1 − erf(series)` while `x² ≤` this; else the CF directly.
-const ERFC_SERIES_MAX_X2: i64 = 4;
-
-/// `⌈x²⌉` as an `i64`, saturating to `i64::MAX` when it overflows (only reached
-/// for enormous arguments, which every caller routes to the "large" branch).
-fn ceil_sq_i64(x: &Float, w: u64) -> i64 {
-    match float_msb(x) {
-        ..=-1 => return i64::from(!x.is_zero()),
-        32.. => return i64::MAX,
-        _ => {}
-    }
-    x.mul(x, w, NEAR)
-        .ceil()
-        .and_then(|i| i.to_i64())
-        .unwrap_or(i64::MAX)
-}
-
-fn negligible_erfc(x: &Float, p: u64) -> bool {
-    // |x| ≥ ceil(√(p+2)) suffices, using e > 2.
-    let threshold = p.saturating_add(2).isqrt() + 1;
-    x.abs() >= Float::from_int(&Int::from_u64(threshold), 64, NEAR)
-}
-
-/// `erf(x)` for finite non-zero `x` at working precision `w`. Odd in `x`.
-fn erf_at(x: &Float, w: u64) -> Float {
-    let neg = x.is_sign_negative();
-    let a = x.abs();
-    let res = if ceil_sq_i64(&a, w) <= ERF_SERIES_MAX_X2 {
-        erf_series(&a, w)
-    } else {
-        // erf(a) = 1 − erfc(a); erfc is tiny here, so no cancellation.
-        iflt(1, w).sub(&erfc_cf(&a, w), w, NEAR)
-    };
-    if neg { res.neg() } else { res }
-}
-
-/// `erfc(x)` for finite non-zero `x` at working precision `w`.
-fn erfc_at(x: &Float, w: u64) -> Float {
-    let neg = x.is_sign_negative();
-    let a = x.abs();
-    let core = if ceil_sq_i64(&a, w) <= ERFC_SERIES_MAX_X2 {
-        // Small a: erfc(a) = 1 − erf(a); erf(a) is well below 1, mild cancel.
-        iflt(1, w).sub(&erf_series(&a, w), w, NEAR)
-    } else {
-        erfc_cf(&a, w)
-    };
-    // erfc(−a) = 2 − erfc(a).
-    if neg {
-        iflt(2, w).sub(&core, w, NEAR)
-    } else {
-        core
-    }
-}
-
-/// `erf(a)` for `a ≥ 0` via the all-positive Kummer series
-/// `erf(a) = (2/√π) e^{−a²} Σ_{n≥0} 2ⁿ a^{2n+1}/(1·3·5···(2n+1))` (DLMF 7.6.2).
-///
-/// The sum `S = Σ …` is accumulated in scaled-integer arithmetic (every value an
-/// integer multiple of `2^-n`, like the exponential series); its terms peak near `e^{a²}`, so
-/// the scale carries `⌈1.44·a²⌉` bits beyond `w` to keep the result accurate.
-fn erf_series(a: &Float, w: u64) -> Float {
-    if 2 * (i128::from(float_msb(a)) + 1) < -i128::from(w) - 8 {
-        // Relative error of the linear term is bounded by a².
-        return a.mul(&iflt(2, w).div(&pi_at(w).sqrt(w, NEAR), w, NEAR), w, NEAR);
-    }
-    let a2c = ceil_sq_i64(a, w).max(0) as u64;
-    // 1.4427 ≈ log₂ e, so a2c·185/128 ≥ a²·log₂ e bounds the peak-term growth.
-    let n = w + cancellation_bits(a, w) + a2c.saturating_mul(185) / 128 + 16;
-    // The Kummer sum `a·Σ (2a²)ⁿ/(1·3···(2n+1))`, scaled by 2ⁿ.
-    let as_ = scaled_int(a, n as i64).magnitude();
-    let sum = if w >= ERF_RECT_THRESHOLD {
-        erf_kummer_sum_rect(&as_, n)
-    } else {
-        erf_kummer_sum_simple(&as_, n)
-    };
-    let s = Float::round_raw(false, sum, -(n as i64), n, NEAR).0;
-    // erf = (2/√π)·e^{−a²}·S.
-    let sqrtpi = pi_at(n).sqrt(n, NEAR);
-    let factor = iflt(2, n).div(&sqrtpi, n, NEAR);
-    let em = a.mul(a, n, NEAR).neg().exp(n, NEAR);
-    factor.mul(&em, n, NEAR).mul(&s, n, NEAR).round(w, NEAR)
-}
-
-/// Working precisions at or above this evaluate the `erf` Kummer sum by
-/// rectangular splitting; below it the term-by-term recurrence wins. From
-/// `bench_transc_rect`: ~1.1× at 1024, rising to ~11× at 64k.
-const ERF_RECT_THRESHOLD: u64 = 1024;
-
 /// The Kummer sum `a·Σ (2a²)ⁿ/(1·3···(2n+1)) · 2ⁿ`, term by term. Term ratio
 /// `tₙ/tₙ₋₁ = 2a²/(2n+1)`, `t₀ = a`; `as_ = a·2ⁿ`.
+#[cfg(test)]
 fn erf_kummer_sum_simple(as_: &Nat, n: u64) -> Nat {
     let two_a2 = as_.square().shr(n).shl(1); // 2a² · 2ⁿ
     let mut term = as_.clone();
@@ -3162,6 +3013,7 @@ fn erf_kummer_sum_simple(as_: &Nat, n: u64) -> Nat {
 
 /// The Kummer sum by rectangular splitting: bracket `Σ z^k/∏(2j+1)` on
 /// `z = 2a²` (`p=1, q(k)=2k+1`, non-alternating), then `sum = a·bracket`.
+#[cfg(test)]
 fn erf_kummer_sum_rect(as_: &Nat, n: u64) -> Nat {
     let z = as_.square().shr(n).shl(1); // 2a² · 2ⁿ
     if z.is_zero() {
@@ -3172,51 +3024,6 @@ fn erf_kummer_sum_rect(as_: &Nat, n: u64) -> Nat {
     let powers = scaled_powers(&z, n, c);
     let bracket = power_series_rect(n, c, &powers, false, false, |_| 1, |k| 2 * k + 1);
     as_.mul(&bracket).shr(n)
-}
-
-/// `erfc(a)` for `a > 0` via the continued fraction (DLMF 7.9.3)
-/// `√π e^{a²} erfc(a) = 1/(a + ½/(a + 1/(a + 3⁄2/(a + …))))`, evaluated by the
-/// modified Lentz algorithm. Converges quickly for the `a > 2` callers.
-fn erfc_cf(a: &Float, w: u64) -> Float {
-    let n = w + 16;
-    let one = iflt(1, n);
-    let tiny = one.scale_pow2(-4 * (n as i64)); // stand-in for a zero pivot
-    let x = a.round(n, NEAR);
-    let stop = one.scale_pow2(-(w as i64) - 4);
-    // f = b₀ + a₁/(b₁ + a₂/(b₂ + …)) with b₀ = 0, bⱼ = x, a₁ = 1,
-    // aⱼ = (j−1)/2 for j ≥ 2.
-    let mut f = tiny.clone();
-    let mut c = f.clone();
-    let mut d = Float::zero(n);
-    let mut j = 1u64;
-    let cap = 8 * w + 200;
-    loop {
-        let aj = if j == 1 {
-            one.clone()
-        } else {
-            rflt((j - 1) as i64, 2, n)
-        };
-        d = x.add(&aj.mul(&d, n, NEAR), n, NEAR);
-        if d.is_zero() {
-            d = tiny.clone();
-        }
-        d = one.div(&d, n, NEAR);
-        c = x.add(&aj.div(&c, n, NEAR), n, NEAR);
-        if c.is_zero() {
-            c = tiny.clone();
-        }
-        let delta = c.mul(&d, n, NEAR);
-        f = f.mul(&delta, n, NEAR);
-        let conv = delta.sub(&one, n, NEAR).abs().partial_cmp(&stop) == Some(Ordering::Less);
-        j += 1;
-        if conv || j > cap {
-            break;
-        }
-    }
-    // erfc(a) = e^{−a²}/√π · f.
-    let sqrtpi = pi_at(n).sqrt(n, NEAR);
-    let em = a.mul(a, n, NEAR).neg().exp(n, NEAR);
-    em.div(&sqrtpi, n, NEAR).mul(&f, n, NEAR).round(w, NEAR)
 }
 
 /// `ζ(s)` for real `s > 0`, `s ≠ 1`, at working precision `w`.

@@ -2351,6 +2351,23 @@ fn odd_series_rect(x: &Float, w: u64, alternating: bool) -> Float {
     Float::round_raw(false, sum, -(n as i64), w, NEAR).0
 }
 
+// Exact floor(a * 2^n / b) for the final division of a split series.
+// The denominator can have many times the requested number of bits.
+fn scaled_floor(a: &Nat, b: &Nat, n: u64) -> Nat {
+    let drop = b.bit_len().saturating_sub(n + 64) / 64 * 64;
+    if drop > 0 {
+        let high = b.shr(drop);
+        let (q, r) = a.shr(drop).shl(n).div_rem(&high).unwrap();
+        // Dividing both inputs by 2^drop leaves unknown fractions u,v
+        // in [0,1). The true remainder for q, in these units, is
+        // r + u*2^n - v*q. Accept only if it must lie in [0, high+v).
+        if r >= q && high.checked_sub(&r).unwrap().bit_len() > n {
+            return q;
+        }
+    }
+    a.shl(n).div_rem(b).expect("denominator > 0").0
+}
+
 /// `⌊atan(1/q)·2^n⌋` (within a couple of ulps) via the Taylor series
 /// `atan(1/q) = (1/q)·Σ (−1)^k/((2k+1)·q^2k)`, evaluated exactly by binary
 /// splitting and finished with one scaled division. Requires `q² ≤ u64::MAX`.
@@ -2366,12 +2383,7 @@ fn atan_recip_scaled(q: u64, n: u64) -> Nat {
     let (num, o, p) = split_atan_sum(0, k, q2, true);
     // Σ = N·q²/(P·O), so atan(1/q) = Σ/q = N·q/(P·O).
     debug_assert!(num.is_positive(), "atan series sum must stay positive");
-    num.magnitude()
-        .mul(&Nat::from_u64(q))
-        .shl(n)
-        .div_rem(&p.mul(&o))
-        .expect("denominator > 0")
-        .0
+    scaled_floor(&num.magnitude_ref().mul(&Nat::from_u64(q)), &p.mul(&o), n)
 }
 
 /// π via Machin's formula, `16·atan(1/5) − 4·atan(1/239)`, at precision `w`,
@@ -2534,7 +2546,7 @@ fn catalan_scaled(n: u64, k: u64) -> Nat {
     );
     let (_, qq, t) = split_pqt(0, k, &p, &q, &c);
     // G = T / (64·Q).
-    t.shl(n).div_rem(&qq).expect("denominator > 0").0
+    scaled_floor(&t, &qq, n)
 }
 
 /// Binary-splitting node for the Brent–McMillan sums over `k ∈ [a, b)`, with

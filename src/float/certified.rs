@@ -139,9 +139,11 @@ fn compute_constant(half_pi: bool, n: u64) -> Int {
         a.mul_u64(8).sub(&b.mul_u64(2))
     } else {
         let (num, odd, power) = split_atan_sum(0, n / 3 + 2, 9, false);
-        num.mul_u64(6)
-            .mul_2k(n)
-            .div_trunc(&Int::from(odd.mul(&power)))
+        Int::from(super::scaled_floor(
+            &num.mul_u64(6).magnitude_ref(),
+            &odd.mul(&power),
+            n,
+        ))
     }
 }
 

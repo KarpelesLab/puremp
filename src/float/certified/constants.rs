@@ -169,3 +169,31 @@ pub(super) fn euler_bounds(w: u64) -> Result<(Int, Int)> {
     let (ln, radius) = logarithm(&iflt(n as i64, 32), w)?;
     Ok((ratio.sub(&ln), radius.add_u64(8 + 2 * u64::from(m.ilog2()))))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::float::scaled_floor;
+
+    #[test]
+    fn scaled_quotient_matches_full_division_close_to_boundaries() {
+        for bits in [1, 63, 64, 65, 255, 512] {
+            for width in [64, 256, 4096] {
+                let d = Nat::one().shl(width).add_u64(31);
+                let a = d.mul(&Nat::from_u64(3));
+                for num in [
+                    a.checked_sub(&Nat::one()).unwrap(),
+                    a.clone(),
+                    a.add_u64(1),
+                    a.shr(2).add(&a.shr(8)),
+                    a.div_rem(&Nat::from_u64(7)).unwrap().0,
+                ] {
+                    assert_eq!(
+                        scaled_floor(&num, &d, bits),
+                        num.shl(bits).div_rem(&d).unwrap().0
+                    );
+                }
+            }
+        }
+    }
+}

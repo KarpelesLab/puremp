@@ -139,3 +139,33 @@ pub fn try_map<T: Sync, U: Send, E: Send>(
     any(feature = "sparse", feature = "linalg")
 ))]
 pub(crate) mod solve;
+
+/// Apply a function to disjoint mutable chunks, passing the chunk index
+/// and a slice of at most `size` elements. The last chunk may be shorter.
+/// Each chunk is visited exactly once on success, in unspecified order.
+/// A zero chunk size panics, as for [`slice::chunks_mut`].
+pub fn for_each_chunk_mut<T: Send>(
+    values: &mut [T],
+    size: usize,
+    f: impl Fn(usize, &mut [T]) + Sync,
+) {
+    let pieces = values.chunks_mut(size).enumerate();
+    let count = pieces.len();
+    if workers(count, 1) == 1 {
+        scoped(1, || {
+            for (i, chunk) in pieces {
+                f(i, chunk);
+            }
+        });
+        return;
+    }
+    // Only assignment requires the lock. The callback always runs
+    // outside it and the slice iterator guarantees disjoint borrows.
+    let pending = std::sync::Mutex::new(pieces);
+    chunks(count, 1, |r| {
+        for _ in r {
+            let (i, chunk) = pending.lock().unwrap().next().unwrap();
+            f(i, chunk);
+        }
+    });
+}

@@ -220,6 +220,27 @@ impl Matrix<crate::Float> {
         p: u64,
         mode: crate::RoundingMode,
     ) -> crate::Result<Self> {
+        self.checked_product::<false>(rhs, p, mode)
+    }
+
+    /// Like [`Self::checked_mul`], with independent row blocks evaluated
+    /// in parallel. Every dot product still rounds its exact sum once.
+    #[cfg(feature = "parallel")]
+    pub fn checked_mul_parallel(
+        &self,
+        rhs: &Self,
+        p: u64,
+        mode: crate::RoundingMode,
+    ) -> crate::Result<Self> {
+        self.checked_product::<true>(rhs, p, mode)
+    }
+
+    fn checked_product<const PAR: bool>(
+        &self,
+        rhs: &Self,
+        p: u64,
+        mode: crate::RoundingMode,
+    ) -> crate::Result<Self> {
         use crate::{Error, Float};
         if self.cols != rhs.rows {
             return Err(Error::Domain);
@@ -242,14 +263,38 @@ impl Matrix<crate::Float> {
         for j in 0..rhs.cols {
             columns.extend(rhs.data[j..].iter().step_by(rhs.cols));
         }
-        let mut row = Vec::with_capacity(self.cols);
-        for values in self.data.chunks_exact(self.cols) {
-            row.clear();
-            row.extend(values.iter());
-            for col in columns.chunks_exact(self.cols) {
-                data.push(Float::reduce(&row, Some(col), p, mode, true)?.0);
+        let fill = |rows: &[Float], out: &mut Vec<Float>| -> crate::Result<()> {
+            let mut row = Vec::with_capacity(self.cols);
+            for values in rows.chunks_exact(self.cols) {
+                row.clear();
+                row.extend(values.iter());
+                for col in columns.chunks_exact(self.cols) {
+                    out.push(Float::reduce(&row, Some(col), p, mode, true)?.0);
+                }
+            }
+            Ok(())
+        };
+        #[cfg(feature = "parallel")]
+        if PAR {
+            let grain = 2048usize.div_ceil(rhs.data.len());
+            if crate::parallel::workers(self.rows, grain) > 1 {
+                let parts = crate::parallel::chunks(self.rows, grain, |r| {
+                    let mut part = Vec::new();
+                    part.try_reserve_exact(r.len() * rhs.cols)
+                        .map_err(|_| Error::ResourceLimit)?;
+                    fill(
+                        &self.data[r.start * self.cols..r.end * self.cols],
+                        &mut part,
+                    )?;
+                    Ok::<_, Error>(part)
+                });
+                for part in parts {
+                    data.extend(part?);
+                }
+                return Ok(Self::new(self.rows, rhs.cols, data));
             }
         }
+        fill(&self.data, &mut data)?;
         Ok(Self::new(self.rows, rhs.cols, data))
     }
 }
@@ -385,6 +430,49 @@ impl<T: Ring> Matrix<T> {
         self.naive_mul(rhs)
     }
 
+    /// Multiply on disjoint row blocks. Requires the same dimensions
+    /// and ring context as [`Self::mul`]. The order of terms in a row
+    /// is unchanged for component types with rounded arithmetic.
+    #[cfg(feature = "parallel")]
+    pub fn mul_parallel(&self, rhs: &Self) -> Self
+    where
+        T: Send + Sync,
+    {
+        assert_eq!(self.cols, rhs.rows, "Matrix::mul: inner dimension mismatch");
+        // Use larger blocks for cheap integer-sized coefficients.
+        if self.data.is_empty() || rhs.data.is_empty() {
+            return self.mul(rhs);
+        }
+        let minimum = if self.data[0].multiply_cost_hint() > 256 {
+            2048usize
+        } else {
+            8192usize
+        };
+        let grain = minimum.div_ceil(rhs.data.len());
+        let workers = crate::parallel::workers(self.rows, grain);
+        if workers == 1 {
+            return self.mul(rhs);
+        }
+        let mut out = Self::filled(self.data[0].zero(), self.rows, rhs.cols);
+        let rows = self.rows.div_ceil(workers);
+        crate::parallel::for_each_chunk_mut(&mut out.data, rows * rhs.cols, |i, block| {
+            let begin = i * rows;
+            let height = block.len() / rhs.cols;
+            if T::REASSOCIATIVE
+                && height.min(self.cols).min(rhs.cols) > STRASSEN_THRESHOLD
+                && self.data[0].multiply_cost_hint() >= STRASSEN_MIN_ENTRY_BITS
+            {
+                let result = self.block(begin, 0, height, self.cols).mul(rhs);
+                for (to, from) in block.iter_mut().zip(result.data) {
+                    *to = from;
+                }
+            } else {
+                self.multiply_rows(rhs, begin, block);
+            }
+        });
+        out
+    }
+
     /// The classical `O(n³)` triple-loop product — the reference implementation
     /// and the base case of [`strassen_mul`](Matrix::strassen_mul).
     fn naive_mul(&self, rhs: &Matrix<T>) -> Matrix<T> {
@@ -409,17 +497,22 @@ impl<T: Ring> Matrix<T> {
             cols: rhs.cols,
             data,
         };
-        for i in 0..self.rows {
+        self.multiply_rows(rhs, 0, &mut out.data);
+        out
+    }
+
+    // Output entries start at the ring zero. Each worker exclusively owns
+    // a whole number of rows, and retains the serial accumulation order.
+    fn multiply_rows(&self, rhs: &Self, begin: usize, data: &mut [T]) {
+        for (i, row) in data.chunks_exact_mut(rhs.cols).enumerate() {
             for k in 0..self.cols {
-                let a = self.data[i * self.cols + k].clone();
-                for j in 0..rhs.cols {
-                    let prod = a.clone() * rhs.data[k * rhs.cols + j].clone();
-                    let slot = &mut out.data[i * rhs.cols + j];
-                    *slot = slot.clone() + prod;
+                let a = &self.data[(begin + i) * self.cols + k];
+                let right = &rhs.data[k * rhs.cols..(k + 1) * rhs.cols];
+                for (slot, b) in row.iter_mut().zip(right) {
+                    *slot = slot.clone() + a.clone() * b.clone();
                 }
             }
         }
-        out
     }
 
     /// Recursive Strassen–Winograd product. Assumes the inner dimension already

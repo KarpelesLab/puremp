@@ -57,3 +57,17 @@ fn errors_follow_input_order() {
     let text = ["alpha", "beta", "gamma"];
     assert_eq!(map(&text, |x| &x[..1]), ["a", "b", "g"]);
 }
+
+#[test]
+fn disjoint_chunks_including_tail() {
+    let mut data = vec![0usize; 103];
+    with_threads(4, || {
+        for_each_chunk_mut(&mut data, 10, |i, s| {
+            assert_eq!(threads(), 1);
+            for (j, v) in s.iter_mut().enumerate() {
+                *v += i * 10 + j + 1;
+            }
+        })
+    });
+    assert_eq!(data, (1..=103).collect::<Vec<_>>());
+}

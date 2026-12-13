@@ -341,3 +341,31 @@ NumPy is optional. With NumPy installed, `Matrix.from_numpy(array)` and
 binary16/32/64 and object arrays. Use `np.asarray(a)` or `a.to_numpy()` to
 retain the original values in an object array. `a.to_numpy(dtype=np.float64)`
 converts each entry and can lose precision. Conversion always makes a copy.
+
+## Probability distributions
+
+`puremp.stats` provides `Normal(mean=0, std_dev=1)`, `StudentT(df)`,
+`ChiSquared(df)` and `FisherF(numerator, denominator)`. Supply finite
+parameters, positive standard deviation and positive degrees of freedom.
+Each object provides `pdf(x)`, `cdf(x)`, `sf(x)`, `quantile(q)` and
+`isf(q)`. Use the survival function `sf` and its inverse `isf` directly
+to preserve small upper tails.
+
+```pycon
+>>> from puremp.stats import Normal, StudentT
+>>> StudentT(1).sf(1) == 0.25
+True
+>>> normal = Normal()
+>>> normal.cdf(15) == 1 and normal.sf(15) > 0
+True
+>>> normal.isf(0.5, precision=128).precision
+128
+
+```
+
+Pass `Float` arguments to retain their precision. Ordinary parameters
+default to 53 bits, with enough extra bits to represent large integers.
+Results use the largest input precision unless you pass `precision=`.
+All five methods return numerical approximations. Extreme tails and
+cancellation can reduce accuracy. Invalid parameters, probabilities
+outside `[0, 1]` and failures to converge raise `ValueError`.

@@ -369,6 +369,24 @@ PurempFloat *puremp_fmatrix_std_dev(const PurempFMatrix *a, uint64_t precision);
 PurempFloat *puremp_fmatrix_sample_std_dev(const PurempFMatrix *a, uint64_t precision);
 PurempFloat *puremp_fmatrix_quantile(const PurempFMatrix *a, const PurempFloat *q, uint64_t precision);
 
+/* Continuous distributions own copies of their finite parameters.
+ * Supply a positive standard deviation or positive degrees of freedom.
+ * Evaluations return a fresh approximate result at the requested bit
+ * precision. Inputs must be finite, with probabilities in [0,1]. Direct
+ * survival and inverse survival preserve small upper tails. Errors return
+ * NULL. Release results with puremp_float_free. */
+typedef struct PurempDistribution PurempDistribution;
+PurempDistribution *puremp_distribution_normal(const PurempFloat *mean, const PurempFloat *std_dev);
+PurempDistribution *puremp_distribution_student_t(const PurempFloat *df);
+PurempDistribution *puremp_distribution_chi_squared(const PurempFloat *df);
+PurempDistribution *puremp_distribution_fisher_f(const PurempFloat *numerator, const PurempFloat *denominator);
+void puremp_distribution_free(PurempDistribution *d);
+PurempFloat *puremp_distribution_pdf(const PurempDistribution *d, const PurempFloat *x, uint64_t precision);
+PurempFloat *puremp_distribution_cdf(const PurempDistribution *d, const PurempFloat *x, uint64_t precision);
+PurempFloat *puremp_distribution_sf(const PurempDistribution *d, const PurempFloat *x, uint64_t precision);
+PurempFloat *puremp_distribution_quantile(const PurempDistribution *d, const PurempFloat *q, uint64_t precision);
+PurempFloat *puremp_distribution_isf(const PurempDistribution *d, const PurempFloat *q, uint64_t precision);
+
 #ifdef __cplusplus
 } /* extern "C" */
 #endif

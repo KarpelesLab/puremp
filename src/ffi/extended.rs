@@ -335,3 +335,6 @@ pub use math::*;
 
 mod numerical;
 pub use numerical::*;
+
+mod distributions;
+pub use distributions::*;

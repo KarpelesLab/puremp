@@ -8,7 +8,7 @@
     "build:rust": "cargo build --release --locked --target wasm32-unknown-unknown --target-dir target",
     "build": "npm run build:rust && wasm-bindgen --target nodejs --out-dir pkg --out-name puremp target/wasm32-unknown-unknown/release/puremp_wasm.wasm",
     "build:web": "npm run build:rust && wasm-bindgen --target web --out-dir pkg/web --out-name puremp target/wasm32-unknown-unknown/release/puremp_wasm.wasm",
-    "test": "node tests/api.test.cjs",
+    "test": "node tests/api.test.cjs && node tests/stats.test.cjs",
     "test:web": "node tests/web.test.mjs"
   }
 }

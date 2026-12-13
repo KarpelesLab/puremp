@@ -114,7 +114,7 @@ impl DiscreteDistribution {
 
 /// A vector of category counts from a fixed number of independent trials.
 #[wasm_bindgen]
-pub struct Multinomial(Counts);
+pub struct Multinomial(pub(super) Counts);
 
 #[wasm_bindgen]
 impl Multinomial {

@@ -313,7 +313,8 @@ takes one aggregate count per category. Use
 `Multinomial.fromWeights(trials, weights)` with a FloatVector to specify
 exact proportions. Read `trials` as a bigint, `probabilities(bits)` as a
 FloatVector and evaluate `pmf(counts, bits)` or `logpmf(counts, bits)`.
-See the [statistics guide](../docs/stats.md) for convergence limits.
+See [sampling, streaming and regression](STATS.md) for JavaScript examples
+and the [statistics guide](../docs/stats.md) for convergence limits.
 
 ### Additional special functions
 

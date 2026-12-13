@@ -257,6 +257,26 @@ impl Distribution {
     }
 }
 
+macro_rules! evaluate_distribution {
+    ($model:expr, $evaluate:ident) => {
+        match $model {
+            Law::Pareto(law) => $evaluate!(law),
+            Law::Gamma(law) => $evaluate!(law),
+            Law::Beta(law) => $evaluate!(law),
+            Law::Weibull(law) => $evaluate!(law),
+            Law::LogNormal(law) => $evaluate!(law),
+            Law::Cauchy(law) => $evaluate!(law),
+            Law::Logistic(law) => $evaluate!(law),
+            Law::Normal(law) => $evaluate!(law),
+            Law::Student(law) => $evaluate!(law),
+            Law::Chi(law) => $evaluate!(law),
+            Law::Fisher(law) => $evaluate!(law),
+            Law::Uniform(law) => $evaluate!(law),
+            Law::Exponential(law) => $evaluate!(law),
+        }
+    };
+}
+
 macro_rules! probability {
     ($($method:ident => $checked:ident),* $(,)?) => {
         #[wasm_bindgen]
@@ -274,21 +294,7 @@ macro_rules! probability {
                             }
                         }
                     }
-                    Float::wrap(match &self.0 {
-                        Law::Pareto(law) => evaluate!(law),
-                        Law::Gamma(law) => evaluate!(law),
-                        Law::Beta(law) => evaluate!(law),
-                        Law::Weibull(law) => evaluate!(law),
-                        Law::LogNormal(law) => evaluate!(law),
-                        Law::Cauchy(law) => evaluate!(law),
-                        Law::Logistic(law) => evaluate!(law),
-                        Law::Normal(law) => evaluate!(law),
-                        Law::Student(law) => evaluate!(law),
-                        Law::Chi(law) => evaluate!(law),
-                        Law::Fisher(law) => evaluate!(law),
-                        Law::Uniform(law) => evaluate!(law),
-                        Law::Exponential(law) => evaluate!(law),
-                    }?)
+                    Float::wrap(evaluate_distribution!(&self.0, evaluate)?)
                 }
             )*
         }
@@ -402,3 +408,5 @@ count_methods! {
     logcdf => checked_logcdf,
     logsf => checked_logsf,
 }
+
+mod inference;

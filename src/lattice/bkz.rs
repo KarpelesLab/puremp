@@ -22,14 +22,13 @@
 //!
 //! An inserted block vector `v = Σ xⱼ·bⱼ` has coprime coefficients, so instead
 //! of running LLL on a linearly *dependent* generating set (MLLL), the block is
-//! transformed by a unimodular matrix with first row `x` (built from extended
-//! GCDs), which keeps the basis independent and the exact Gram–Schmidt data
-//! valid throughout.
+//! transformed by a unimodular matrix with first row `x`. A final unit
+//! coefficient permits an exact row addition followed by adjacent swaps.
+//! General insertions use extended GCDs.
 //!
-//! The *work* of the inner LLL, however, is not done in that formulation from
-//! rank [`FP_LLL_RANK`] on: the determinants `d_i` grow with the lattice
-//! volume, and maintaining them dominated the run. [`Gso`] therefore also
-//! carries the exact integer Gram matrix and hands each row sub-range to the
+//! From rank [`FP_LLL_RANK`] on, maintaining large determinants can dominate
+//! the work of reducing a new basis. [`Gso`] can also carry the exact integer
+//! Gram matrix and hand row sub-ranges to the
 //! certified floating-point L² of [`fplll`](super::fplll), which works from
 //! that Gram matrix alone; the exact data is re-derived for the rows the
 //! floating-point pass changed. Rows beyond the active prefix accumulate
@@ -498,9 +497,10 @@ impl Gso {
     /// returning the range `[lowest, highest)` of rows it changed.
     fn lll_exact(&mut self, start: usize, end: usize, delta: &Delta) -> Option<(usize, usize)> {
         self.ensure_prefix(end);
-        // Small exact-only bases maintain all rows by cheap integral swaps.
-        // With a cached Gram matrix, defer the swapped columns in the tail.
-        let n = if self.gram.is_empty() { self.n() } else { end };
+        // An integral swap can update already-current rows much more
+        // cheaply than re-deriving their columns by Bareiss division.
+        // Keep deferring the tail that is already pending.
+        let n = self.ready;
         let (mut lo, mut hi) = (usize::MAX, 0);
         let mut k = start.max(1);
         while k < end {
@@ -783,6 +783,50 @@ impl Gso {
         h
     }
 
+    /// If the last active coefficient is one, the combination can replace
+    /// that row using only additions of earlier rows. Its orthogonal component
+    /// stays unchanged, so only its own λ row changes. Move it into position
+    /// by exact adjacent swaps and keep the remaining columns up to date.
+    fn insert_block(&mut self, k: usize, x: &[Int], end: usize, delta: &Delta) {
+        let last = x
+            .iter()
+            .rposition(|v| !v.is_zero())
+            .expect("nonzero vector");
+        if !x[last].is_one() {
+            self.insert_and_lll(k, x, end, delta);
+            return;
+        }
+        let r = k + last;
+        self.ensure_prefix(end);
+        let (prefix, rows) = self.b.split_at_mut(r);
+        let (top, lam) = self.lam.split_at_mut(r);
+        for (j, coeff) in x[..last].iter().enumerate() {
+            if coeff.is_zero() {
+                continue;
+            }
+            let j = j + k;
+            for (v, b) in rows[0].iter_mut().zip(&prefix[j]) {
+                v.addmul(coeff, b);
+            }
+            for (a, b) in lam[0][..j].iter_mut().zip(&top[j]) {
+                a.addmul(coeff, b);
+            }
+            lam[0][j].addmul(coeff, &self.d[j + 1]);
+        }
+        for j in (k + 1..=r).rev() {
+            int_swap(&mut self.b, &mut self.lam, &mut self.d, j, self.ready);
+        }
+        self.defer_columns(self.ready, k, r + 1);
+        let (mut lo, mut hi) = (k, r + 1);
+        if let Some((a, b)) = self.lll_exact(k, end, delta) {
+            lo = lo.min(a);
+            hi = hi.max(b);
+        }
+        if !self.gram.is_empty() {
+            gram_refresh(&mut self.gram, &self.b, lo, hi, self.parallel);
+        }
+    }
+
     /// Classic Schnorr–Euchner BKZ tours over the whole basis, which must be
     /// LLL-reduced on entry.
     fn bkz_tours(&mut self, beta: usize, bkz: &Delta, lll: &Delta, max_tours: Option<usize>) {
@@ -806,7 +850,7 @@ impl Gso {
                     reduced = h;
                 }
                 if let Some(x) = self.block_svp(k, h, bkz, &mut block) {
-                    self.insert_and_lll(k, &x, h, lll);
+                    self.insert_block(k, &x, h, lll);
                     reduced = h;
                     block.valid = false;
                     changed = true;
@@ -1451,6 +1495,48 @@ mod tests {
         assert_eq!(g.exact(8), (&d[..=8], &lam[..8]));
         g.ensure_prefix(10);
         assert_eq!(g.exact(10), (d.as_slice(), lam.as_slice()));
+    }
+
+    #[test]
+    fn block_insertion_matches_rebuilt_prefix_and_tail() {
+        let mut rng = Rng(0x5eed_b104);
+        let lll = Delta::new(&BkzParams::new(6).delta);
+        for fp in [false, true] {
+            let mut g = Gso::new_with(random_full_rank(&mut rng, 16, 90), Some(fp)).unwrap();
+            g.lll(0, 16, &lll);
+            let volume = g.d[16].clone();
+            // A non-unit insertion leaves deferred columns in the cached
+            // Gram case. Exercise a unit insertion before refreshing them.
+            for (k, x) in [
+                (2, [1, 0, 2, -1, 3, 0]),
+                (3, [-1, 2, 0, 1, 0, 0]),
+                (5, [0, 3, -1, 0, -2, 1]),
+            ] {
+                let end = k + x.len();
+                g.lll(k, end, &lll);
+                g.insert_block(k, &iv(&x), end, &lll);
+                let (d, lam) = integral_gram_schmidt(&g.b).unwrap();
+                assert_eq!(d[16], volume);
+                assert_eq!(g.exact(end), (&d[..=end], &lam[..end]));
+                assert_lll_reduced(&g.b[..end], &BkzParams::new(6).delta);
+                if fp {
+                    assert_eq!(g.gram, gram_lower(&g.b, false));
+                }
+            }
+            g.ensure_prefix(16);
+            let (d, lam) = integral_gram_schmidt(&g.b).unwrap();
+            assert_eq!(g.exact(16), (d.as_slice(), lam.as_slice()));
+        }
+    }
+
+    #[test]
+    fn arbitrary_precision_insertion_preserves_volume() {
+        let mut g = lll99(&[iv(&[1, 0]), iv(&[0, 1])]);
+        let x = [Int::ONE.mul_2k(191), Int::ONE.mul_2k(142).add_u64(1)];
+        let first = g.combine(0, &x);
+        g.insert(0, &x);
+        assert_eq!(g.b[0], first);
+        assert_eq!(g.d[2], Int::ONE);
     }
 
     #[test]

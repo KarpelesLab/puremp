@@ -201,10 +201,9 @@ fn int_size_reduce_tracked(
     if q.is_zero() {
         return false;
     }
-    let dim = b[k].len();
-    let bl = b[l].clone();
-    for t in 0..dim {
-        b[k][t] = b[k][t].sub(&q.mul(&bl[t]));
+    let (prefix, rows) = b.split_at_mut(k);
+    for (x, y) in rows[0].iter_mut().zip(&prefix[l]) {
+        x.submul(&q, y);
     }
     if let Some(u) = u {
         let (lo, hi) = u.split_at_mut(k);
@@ -212,11 +211,11 @@ fn int_size_reduce_tracked(
             x.submul(&q, y);
         }
     }
-    let laml = lam[l].clone();
-    for j in 0..l {
-        lam[k][j] = lam[k][j].sub(&q.mul(&laml[j]));
+    let (prefix, rows) = lam.split_at_mut(k);
+    for (x, y) in rows[0][..l].iter_mut().zip(&prefix[l]) {
+        x.submul(&q, y);
     }
-    lam[k][l] = lam[k][l].sub(&q.mul(dl1));
+    rows[0][l].submul(&q, dl1);
     true
 }
 
@@ -227,11 +226,8 @@ fn int_size_reduce_tracked(
 fn int_swap(b: &mut [Vec<Int>], lam: &mut [Vec<Int>], d: &mut [Int], k: usize, n: usize) {
     let lambda = lam[k][k - 1].clone(); // λ_{k,k-1} is invariant under the swap
     b.swap(k, k - 1);
-    for j in 0..k - 1 {
-        let tmp = lam[k][j].clone();
-        lam[k][j] = lam[k - 1][j].clone();
-        lam[k - 1][j] = tmp;
-    }
+    let (prefix, rows) = lam.split_at_mut(k);
+    rows[0][..k - 1].swap_with_slice(&mut prefix[k - 1][..k - 1]);
     // New d[k] = B = (d[k-1]·d[k+1] + λ²) / d[k] (uses the old d[k]).
     let bnew = d[k - 1]
         .mul(&d[k + 1])

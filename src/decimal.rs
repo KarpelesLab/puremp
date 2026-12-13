@@ -242,14 +242,14 @@ impl Decimal {
     /// Removes trailing zeros from the coefficient (raising the exponent), giving
     /// the minimal-length equal representation (`"1.500"` → `"1.5"`).
     pub fn normalized(&self) -> Decimal {
-        Self::normalize(self.coeff.clone(), self.exp.into())
+        Self::normalize(self.coeff.clone(), self.exp.into()).expect("existing exponent fits")
     }
 
     // The temporary exponent in division may be below i64::MIN until
     // trailing zeros introduced by the working precision have been removed.
-    fn normalize(mut coeff: Int, mut exp: i128) -> Decimal {
+    fn normalize(mut coeff: Int, mut exp: i128) -> Option<Decimal> {
         if coeff.is_zero() {
-            return Decimal::zero();
+            return Some(Decimal::zero());
         }
         while coeff.is_even() && exp < i128::from(i64::MAX) {
             // Strip a full limb's worth at once in long runs of zeros.
@@ -268,7 +268,7 @@ impl Decimal {
             coeff = q;
             exp += 1;
         }
-        Decimal::new(coeff, exp.try_into().expect("Decimal exponent overflow"))
+        Some(Decimal::new(coeff, exp.try_into().ok()?))
     }
 
     /// Returns `self + rhs` (exact).
@@ -347,6 +347,43 @@ impl Decimal {
         Self::divide(&self.coeff, &rhs.coeff, exp, sig_digits, mode)
     }
 
+    /// Returns an exact terminating quotient without specifying a precision.
+    /// Returns `None` for a zero divisor, a repeating expansion, or overflow
+    /// of the result exponent.
+    ///
+    /// ```
+    /// use puremp::Decimal;
+    /// let one = Decimal::one();
+    /// assert_eq!(one.checked_div_exact(&Decimal::from(8)).unwrap().to_string(), "0.125");
+    /// assert!(one.checked_div_exact(&Decimal::from(3)).is_none());
+    /// ```
+    pub fn checked_div_exact(&self, rhs: &Decimal) -> Option<Decimal> {
+        if rhs.is_zero() {
+            return None;
+        }
+        let (q, places) = Self::terminating(&self.coeff, &rhs.coeff)?;
+        Self::normalize(
+            q,
+            i128::from(self.exp) - i128::from(rhs.exp) - i128::from(places),
+        )
+    }
+
+    // A terminating reduced denominator is 2^a · 5^b. Both exponents are
+    // bounded by the factors of the original denominator. After stripping
+    // the twos, 5^b >= 2^(2b) bounds b without trial division or a gcd.
+    fn terminating(num: &Int, den: &Int) -> Option<(Int, u64)> {
+        let (bits, twos) = match den.limbs() {
+            [d] => (u64::from(d.ilog2()), u64::from(d.trailing_zeros())),
+            _ => {
+                let d = den.magnitude_ref();
+                (d.bit_len() - 1, d.trailing_zeros())
+            }
+        };
+        let places = twos.max((bits - twos) / 2);
+        let (q, r) = scale(num, places).div_rem_trunc(den);
+        r.is_zero().then_some((q, places))
+    }
+
     fn divide(num: &Int, den: &Int, exp: i128, sig_digits: u32, mode: Rounding) -> Decimal {
         if num.is_zero() {
             return Decimal::zero();
@@ -361,12 +398,32 @@ impl Decimal {
             cmp_scaled(num, k.unsigned_abs(), den) == Ordering::Less
         };
         let shift = i64::from(sig_digits.max(1)) - 1 - k + i64::from(below);
+        let result_exp = exp - i128::from(shift);
+        assert!(
+            result_exp <= i128::from(i64::MAX),
+            "Decimal exponent overflow"
+        );
+        // Once the requested scale exceeds the divisor's entire bit width,
+        // an exact quotient necessarily fits. Avoid building and stripping
+        // a potentially enormous string of trailing zeros for such results.
+        if shift > 64 * den.limbs().len() as i64
+            && let Some((q, places)) = Self::terminating(num, den)
+        {
+            let exact_exp = exp - i128::from(places);
+            // At the exponent ceiling the ordinary path would retain some
+            // trailing zeros. This padding is bounded by the requested shift.
+            let excess = exact_exp - i128::from(i64::MAX);
+            if excess > 0 {
+                return Decimal::new(scale(&q, excess as u64), i64::MAX);
+            }
+            return Self::normalize(q, exact_exp).expect("Decimal exponent overflow");
+        }
         let q = if shift >= 0 {
             round_ratio(&scale(num, shift as u64), den, mode)
         } else {
             round_ratio(num, &scale(den, shift.unsigned_abs()), mode)
         };
-        Self::normalize(q, exp - i128::from(shift))
+        Self::normalize(q, result_exp).expect("Decimal exponent overflow")
     }
 
     /// Returns the coefficient and exponent separated by `e`, for example
@@ -599,6 +656,14 @@ impl core::ops::Neg for Decimal {
 
 #[cfg(feature = "rational")]
 impl Decimal {
+    /// Converts a rational exactly when its decimal expansion terminates.
+    /// Returns `None` if the reduced denominator has any prime factor besides
+    /// 2 and 5. Use [`Self::from_rational`] to round a repeating expansion.
+    pub fn from_rational_exact(r: &crate::rational::Rational) -> Option<Decimal> {
+        let (q, places) = Self::terminating(r.numerator(), r.denominator())?;
+        Self::normalize(q, -i128::from(places))
+    }
+
     /// Converts an exact rational, rounding once to `sig_digits` significant
     /// digits (zero requests one digit). The result is normalized as in [`Self::div`].
     ///

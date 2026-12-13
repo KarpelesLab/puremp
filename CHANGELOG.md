@@ -19,6 +19,8 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
   Fixed-point output now scales once per number. The `num-traits` bridge
   supports primitive conversions for `Int`, `Nat` and `Rational`, including
   128-bit integers.
+- Added `Decimal::checked_div_exact` and `Decimal::from_rational_exact`.
+  High-precision division skips unnecessary padding for terminating results.
 - Added `Decimal::precision`, `from_rational` and `to_exact_string`. Decimal
   division rounds from the exact remainder, and rounding handles carries
   across all significant digits. Serde preserves the exponent, including

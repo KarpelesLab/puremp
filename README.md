@@ -70,6 +70,7 @@ assert_eq!(lower.next_up(), upper);
 |---|---|
 | Import a native float | `Rational`, `Dyadic` and `Decimal` preserve finite inputs exactly. `Int` and `Nat` truncate toward zero. These constructors return `None` for NaN, infinity or a negative integer result for `Nat`. |
 | Export to a native float | `to_f32` and `to_f64` round directly to nearest, breaking ties to even. `Float` also supports directed rounding with `to_f32_round` and `to_f64_round`. |
+| Require an exact decimal result | `Decimal::checked_div_exact` and `Decimal::from_rational_exact` return `None` for repeating expansions such as `1/3`. |
 | Control decimal precision | `Decimal::div` and `Decimal::from_rational` take **significant digits**. `Decimal::quantize(-2, mode)` keeps two fractional places. `Rational::to_decimal_string(2)` prints two places with ties away from zero. |
 | Preserve decimal scale | `Decimal::to_exact_string()` records the coefficient and exponent, including for zero. The `serde` feature uses plain decimal strings for exponents from −1024 through 0 and the compact exponent form otherwise. |
 

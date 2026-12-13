@@ -112,6 +112,10 @@ fn main() {
     let da = Decimal::new(Int::from_i64(31415926535), -10);
     let db = Decimal::new(Int::from_i64(27182818284), -10);
     bench("decimal cmp (same scale)", 20_000, || da.cmp(&db));
+    let eighth = Decimal::from(8);
+    bench("decimal 1/8 @ 10000 digits", 5_000, || {
+        Decimal::one().div(&eighth, 10_000, puremp::Rounding::HalfEven)
+    });
     bench("decimal mul (exact)", 20_000, || da.mul(&db));
     bench("decimal div @ 50 digits", 5_000, || {
         da.div(&db, 50, puremp::Rounding::HalfEven)

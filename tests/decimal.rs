@@ -93,6 +93,8 @@ fn rational_conversion() {
     assert_eq!(d("1.5e3").to_rational().to_string(), "1500");
     assert!(Decimal::new(Int::ZERO, i64::MIN).to_rational().is_zero());
     let r = puremp::Rational::new((-1).into(), 8.into());
+    assert_eq!(Decimal::from_rational_exact(&r), Some(d("-0.125")));
+    assert!(Decimal::from_rational_exact(&"1/3".parse().unwrap()).is_none());
     assert_eq!(
         Decimal::from_rational(&r, 2, Rounding::HalfEven),
         d("-0.12")
@@ -259,4 +261,41 @@ fn exact_binary_conversions() {
             literal.parse::<f32>().unwrap().to_bits()
         );
     }
+}
+
+#[test]
+fn exact_division_requires_a_terminating_expansion() {
+    for (a, b, expected) in [
+        ("1", "8", "0.125"),
+        ("-6.00", "24", "-0.25"),
+        ("3", "-0.375", "-8"),
+        ("0.01", "0.0025", "4"),
+        ("0", "7", "0"),
+        ("21", "7", "3"),
+    ] {
+        let quotient = d(a).checked_div_exact(&d(b)).unwrap();
+        assert_eq!(quotient.to_string(), expected);
+        assert_eq!(d(a).div(&d(b), 10_000, Rounding::Up), quotient);
+    }
+    for b in ["0", "0.0", "3", "15", "21"] {
+        assert!(Decimal::one().checked_div_exact(&d(b)).is_none());
+    }
+    let two = Decimal::from_int(Int::ONE.mul_2k(512));
+    let five = Decimal::from_int(Int::from(5).pow(512));
+    assert_eq!(
+        Decimal::one().checked_div_exact(&two),
+        Some(five.scaleb(-512))
+    );
+    assert_eq!(
+        Decimal::one().checked_div_exact(&five),
+        Some(two.scaleb(-512))
+    );
+    let tiny = Decimal::new(Int::ONE, i64::MIN);
+    assert!(tiny.checked_div_exact(&Decimal::from(2)).is_none());
+    assert_eq!(tiny.checked_div_exact(&Decimal::one()), Some(tiny));
+    let huge = Decimal::new(Int::ONE, i64::MAX);
+    assert_eq!(
+        huge.div(&d("0.1"), 1000, Rounding::Down),
+        Decimal::new(Int::from(10), i64::MAX)
+    );
 }

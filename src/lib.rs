@@ -111,6 +111,10 @@ pub mod ring;
 pub mod dual;
 pub use dual::Dual;
 
+#[cfg(feature = "numerics")]
+pub mod numerics;
+#[cfg(feature = "numerics")]
+pub use numerics::{Estimate, NumericalError, integrate, solve_ivp};
 #[cfg(feature = "int")]
 mod checked;
 #[cfg(feature = "int")]

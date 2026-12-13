@@ -1,0 +1,298 @@
+//! Arithmetic kernels with wide intermediate exponents. Both operations
+//! round only once and never allocate in proportion to an exponent gap.
+
+use super::{Float, Repr, RoundingMode, shifted_magnitude, sign_of, sqrt_word};
+use crate::{Error, Int, Nat, Result};
+use alloc::borrow::Cow;
+use core::cmp::Ordering;
+
+type Rounded = Result<(Float, Ordering)>;
+
+pub(super) fn sqrt_scaled(sig: &Nat, exp: i128, p: u64, mode: RoundingMode) -> Rounded {
+    if p <= 63 {
+        return sqrt_word(sig, exp, p, mode);
+    }
+    // Leave an even exponent and at least two extra root bits.
+    // Truncating the radicand preserves the integer square root.
+    // Any discarded tail makes an otherwise exact square inexact.
+    let shift = 2 * (i128::from(p) + 2) - i128::from(sig.bit_len());
+    let shift = shift + ((exp - shift) & 1);
+    let radicand = shifted_magnitude(sig, shift)?;
+    let mut m = radicand.isqrt();
+    if m.is_even()
+        && ((shift < 0 && sig.trailing_zeros() < (-shift) as u64) || m.square() != radicand)
+    {
+        m.add_assign_u64(1);
+    }
+    Float::round_sig(false, Cow::Owned(m), (exp - shift) / 2, p, mode)
+}
+
+// Keep the exact sum unless the smaller operand lies entirely below
+// *both* the larger operand and the common grid of rounding breakpoints.
+// Then half a grid step has exactly the same effect on ties and direction.
+// For p-bit rounding this grid includes midpoints in the finer binade
+// immediately below a power of two. For sqrt, square the breakpoints:
+// if the sum has leading exponent E then their least possible binary
+// place is 2·(floor(E/2)−p) ≥ E−2p−1. Passing twice p suffices.
+fn sum(a: (bool, &Nat, i128), b: (bool, &Nat, i128), bits: i128) -> Result<(Int, i128)> {
+    let ((na, a, ea), (nb, b, eb)) = if a.2 >= b.2 { (a, b) } else { (b, a) };
+    let top = ea + i128::from(a.bit_len()) - 1;
+    let grid = ea.min(top - bits - 1);
+    let (low, small) = if eb + i128::from(b.bit_len()) <= grid {
+        (grid - 1, if nb { Int::MINUS_ONE } else { Int::ONE })
+    } else {
+        (eb, Int::from_sign_magnitude(sign_of(nb), b.clone()))
+    };
+    let large = Int::from_sign_magnitude(sign_of(na), shifted_magnitude(a, ea - low)?);
+    Ok((large.add(&small), low))
+}
+
+impl Float {
+    /// Returns `self * multiplier + addend` with one final rounding.
+    /// The exact product can exceed the representable exponent range.
+    /// An invalid product or a sum of opposite infinities gives NaN.
+    ///
+    /// ```
+    /// use puremp::{Float, RoundingMode::Nearest};
+    /// let x = Float::from_f64(1.25, 3, Nearest);
+    /// let c = Float::from_f64(-1.5, 3, Nearest);
+    /// assert!(x.mul(&x, 3, Nearest).add(&c, 3, Nearest).is_zero());
+    /// assert_eq!(x.fma(&x, &c, 3, Nearest).to_f64(), 0.0625);
+    /// ```
+    pub fn fma(
+        &self,
+        multiplier: &Float,
+        addend: &Float,
+        precision: u64,
+        mode: RoundingMode,
+    ) -> Float {
+        self.fma_ternary(multiplier, addend, precision, mode).0
+    }
+
+    /// Like [`Float::fma`], also comparing the rounded answer to the exact sum.
+    pub fn fma_ternary(
+        &self,
+        multiplier: &Float,
+        addend: &Float,
+        precision: u64,
+        mode: RoundingMode,
+    ) -> (Float, Ordering) {
+        self.try_fma(multiplier, addend, precision.max(1), mode)
+            .expect("Float exponent out of range")
+    }
+
+    /// Fused multiply-add for finite inputs. Returns [`Error::Domain`] for
+    /// NaN or infinity and [`Error::Overflow`] if the rounded exponent is
+    /// outside the representable range.
+    pub fn checked_fma(
+        &self,
+        multiplier: &Float,
+        addend: &Float,
+        precision: u64,
+        mode: RoundingMode,
+    ) -> Result<Float> {
+        if !self.is_finite() || !multiplier.is_finite() || !addend.is_finite() {
+            return Err(Error::Domain);
+        }
+        self.try_fma(multiplier, addend, precision.max(1), mode)
+            .map(|v| v.0)
+    }
+
+    fn try_fma(&self, b: &Float, c: &Float, p: u64, mode: RoundingMode) -> Rounded {
+        let (
+            Repr::Normal {
+                neg: na,
+                sig: sa,
+                exp: ea,
+            },
+            Repr::Normal {
+                neg: nb,
+                sig: sb,
+                exp: eb,
+            },
+        ) = (&self.repr, &b.repr)
+        else {
+            // A zero product is exact, irrespective of the target precision.
+            if self.is_finite()
+                && b.is_finite()
+                && let Repr::Normal { neg, sig, exp } = &c.repr
+            {
+                return Self::round_sig(*neg, Cow::Borrowed(sig), i128::from(*exp), p, mode);
+            }
+            return Ok(self.mul(b, p, mode).add_ternary(c, p, mode));
+        };
+        let Repr::Normal {
+            neg: nc,
+            sig: sc,
+            exp: ec,
+        } = &c.repr
+        else {
+            return if c.is_zero() {
+                self.try_mul_ternary(b, p, mode)
+            } else {
+                Ok(c.round_ternary(p, mode))
+            };
+        };
+        let product = sa.mul(sb);
+        let (s, exp) = sum(
+            (*na ^ *nb, &product, i128::from(*ea) + i128::from(*eb)),
+            (*nc, sc, i128::from(*ec)),
+            i128::from(p),
+        )?;
+        let neg = if s.is_zero() {
+            mode == RoundingMode::TowardNegative
+        } else {
+            s.is_negative()
+        };
+        Self::round_sig(neg, Cow::Owned(s.into_magnitude()), exp, p, mode)
+    }
+
+    /// Correctly rounded `sqrt(self² + other²)`. Infinity takes precedence
+    /// over NaN, and two signed zeros yield positive zero.
+    pub fn hypot(&self, other: &Float, precision: u64, mode: RoundingMode) -> Float {
+        self.hypot_ternary(other, precision, mode).0
+    }
+
+    /// Like [`Float::hypot`], also comparing the rounded value to the exact norm.
+    pub fn hypot_ternary(
+        &self,
+        other: &Float,
+        precision: u64,
+        mode: RoundingMode,
+    ) -> (Float, Ordering) {
+        self.try_hypot(other, precision.max(1), mode)
+            .expect("Float exponent out of range")
+    }
+
+    /// Euclidean norm of two finite inputs. Returns [`Error::Domain`] for NaN
+    /// or infinity, [`Error::Overflow`] for an unrepresentable result exponent.
+    pub fn checked_hypot(
+        &self,
+        other: &Float,
+        precision: u64,
+        mode: RoundingMode,
+    ) -> Result<Float> {
+        if !self.is_finite() || !other.is_finite() {
+            return Err(Error::Domain);
+        }
+        self.try_hypot(other, precision.max(1), mode).map(|v| v.0)
+    }
+
+    fn try_hypot(&self, other: &Float, p: u64, mode: RoundingMode) -> Rounded {
+        use Repr::*;
+        match (&self.repr, &other.repr) {
+            (Inf(_), _) | (_, Inf(_)) => Ok((Self::infinity(p), Ordering::Equal)),
+            (NaN, _) | (_, NaN) => Ok((Self::nan(p), Ordering::Equal)),
+            (Zero(_), Zero(_)) => Ok((Self::zero(p), Ordering::Equal)),
+            (Normal { sig, exp, .. }, Zero(_)) | (Zero(_), Normal { sig, exp, .. }) => {
+                Self::round_sig(false, Cow::Borrowed(sig), i128::from(*exp), p, mode)
+            }
+            (
+                Normal {
+                    sig: a, exp: ea, ..
+                },
+                Normal {
+                    sig: b, exp: eb, ..
+                },
+            ) => {
+                let (s, exp) = sum(
+                    (false, &a.square(), 2 * i128::from(*ea)),
+                    (false, &b.square(), 2 * i128::from(*eb)),
+                    2 * i128::from(p),
+                )?;
+                sqrt_scaled(&s.into_magnitude(), exp, p, mode)
+            }
+        }
+    }
+
+    /// Least representable value strictly greater than `self` at the same
+    /// precision. Both zeros step to the smallest positive normal. NaN and
+    /// positive infinity are unchanged.
+    pub fn next_up(&self) -> Float {
+        self.adjacent(true)
+    }
+
+    /// Greatest representable value strictly less than `self` at the same
+    /// precision. Both zeros step to the smallest negative magnitude. NaN
+    /// and negative infinity are unchanged.
+    pub fn next_down(&self) -> Float {
+        self.adjacent(false)
+    }
+
+    fn adjacent(&self, up: bool) -> Float {
+        let precision = self.precision;
+        let minimum = || Nat::one().shl(precision - 1);
+        let maximum = || Nat::one().shl(precision).checked_sub_u64(1).unwrap();
+        let repr = match &self.repr {
+            Repr::NaN => Repr::NaN,
+            Repr::Inf(neg) if *neg != up => Repr::Inf(*neg),
+            Repr::Inf(neg) => Repr::Normal {
+                neg: *neg,
+                sig: maximum(),
+                exp: i64::MAX,
+            },
+            Repr::Zero(_) => Repr::Normal {
+                neg: !up,
+                sig: minimum(),
+                exp: i64::MIN,
+            },
+            Repr::Normal { neg, sig, exp } if *neg != up => {
+                let sig = sig.add_u64(1);
+                if sig.bit_len() == precision {
+                    Repr::Normal {
+                        neg: *neg,
+                        sig,
+                        exp: *exp,
+                    }
+                } else if let Some(exp) = exp.checked_add(1) {
+                    Repr::Normal {
+                        neg: *neg,
+                        sig: minimum(),
+                        exp,
+                    }
+                } else {
+                    Repr::Inf(*neg)
+                }
+            }
+            Repr::Normal { neg, sig, exp } => {
+                if sig.trailing_zeros() != precision - 1 {
+                    Repr::Normal {
+                        neg: *neg,
+                        sig: sig.checked_sub_u64(1).unwrap(),
+                        exp: *exp,
+                    }
+                } else if let Some(exp) = exp.checked_sub(1) {
+                    Repr::Normal {
+                        neg: *neg,
+                        sig: maximum(),
+                        exp,
+                    }
+                } else {
+                    Repr::Zero(*neg)
+                }
+            }
+        };
+        Self { repr, precision }
+    }
+
+    /// The spacing to the next larger magnitude in the current binade,
+    /// returned as an exact one-bit power of two so even `2^i64::MIN`
+    /// is representable. For zero the spacing is the smallest positive
+    /// value at the input precision. Infinities give +∞ and NaN gives NaN.
+    pub fn ulp(&self) -> Float {
+        let exp = match &self.repr {
+            Repr::NaN => return Self::nan(1),
+            Repr::Inf(_) => return Self::infinity(1),
+            Repr::Zero(_) => (i128::from(i64::MIN) + i128::from(self.precision) - 1) as i64,
+            Repr::Normal { exp, .. } => *exp,
+        };
+        Self {
+            repr: Repr::Normal {
+                neg: false,
+                sig: Nat::one(),
+                exp,
+            },
+            precision: 1,
+        }
+    }
+}

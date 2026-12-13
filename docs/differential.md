@@ -63,7 +63,7 @@ by `cargo test` as well.
 ## Binary reference results from MPFR
 
 The separate MPFR job compares both the checked and ordinary Rust methods for
-`exp`, `ln`, `sqrt`, `sin`, `cos` and `tan` against MPFR. The reference program
+`exp`, `ln`, `sqrt`, `sin`, `cos`, `tan`, `fma` and `hypot` against MPFR. The reference program
 exports the exact input and result as signed binary significands, exponents
 and precisions. This catches a one-bit error, a lost zero sign or a changed
 output precision without using decimal approximations.
@@ -78,6 +78,11 @@ cc -std=c11 -Wall -Wextra -Werror tools/mpfr_reference.c -lmpfr -lgmp -o "$dir/m
 PUREMP_MPFR_REFERENCE="$dir/mpfr_reference" MPFR_SEED=1729 MPFR_CASES=1024 \
   cargo test --release --no-default-features --features float --test mpfr -- --ignored --nocapture
 ```
+
+A separate seeded stream stresses fused multiply-add cancellation, norms of
+operands with different exponents, adjacent numbers and units in the last
+place. Neighbors of zero depend on the exponent range and are tested
+directly in Rust instead of using MPFR's exponent limits.
 
 Every run covers signed zeros, points near 1 and π/2, tiny inputs and arguments
 as large as 2^1024. The seeded cases include output precisions from 1 to 1024

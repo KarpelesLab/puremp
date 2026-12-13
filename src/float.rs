@@ -39,6 +39,7 @@
 //! This layer is optional and separable — it is not part of the integer/rational
 //! core contract, and lives behind the `float` feature.
 
+mod arithmetic;
 mod certified;
 
 use core::cmp::Ordering;
@@ -103,9 +104,8 @@ fn shifted_magnitude(sig: &Nat, shift: i128) -> Result<Nat> {
 // For p <= 63 the integer square root needs only p+1 bits, including
 // the guard bit. Its radicand fits in a u128. The integer remainder and
 // the discarded input bits together decide whether a tie is exact.
-fn sqrt_word(sig: &Nat, exp: i64, p: u64, mode: RoundingMode) -> Result<(Float, Ordering)> {
+fn sqrt_word(sig: &Nat, exp: i128, p: u64, mode: RoundingMode) -> Result<(Float, Ordering)> {
     let bits = i128::from(sig.bit_len());
-    let exp = i128::from(exp);
     let width = 2 * i128::from(p + 1) - ((exp + bits) & 1);
     let shift = width - bits;
     // Read the most significant 'width' bits, padding on the right if
@@ -856,27 +856,7 @@ impl Float {
                 neg: false,
                 sig,
                 exp,
-            } => {
-                if precision <= 63 {
-                    return sqrt_word(sig, *exp, precision, mode);
-                }
-                // Leave an even exponent and at least two extra root bits.
-                // Truncating the radicand preserves the integer square root.
-                // Any discarded nonzero tail makes an otherwise exact square
-                // inexact, so include it in the sticky bit.
-                let exp = i128::from(*exp);
-                let shift = 2 * (i128::from(precision) + 2) - i128::from(sig.bit_len());
-                let shift = shift + ((exp - shift) & 1);
-                let radicand = shifted_magnitude(sig, shift)?;
-                let mut m = radicand.isqrt();
-                if m.is_even()
-                    && ((shift < 0 && sig.trailing_zeros() < (-shift) as u64)
-                        || m.square() != radicand)
-                {
-                    m.add_assign_u64(1);
-                }
-                Self::round_sig(false, Cow::Owned(m), (exp - shift) / 2, precision, mode)?
-            }
+            } => return arithmetic::sqrt_scaled(sig, i128::from(*exp), precision, mode),
         })
     }
 

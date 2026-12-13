@@ -27,38 +27,59 @@ fn compare_with_mpfr() {
         let op = fields.next().unwrap();
         let mode = modes[fields.next().unwrap().parse::<usize>().unwrap()];
         let x = Float::from_exact_string(fields.next().unwrap()).unwrap();
+        let mut operand = || Float::from_exact_string(fields.next().unwrap()).unwrap();
+        let second = matches!(op, "fma" | "hypot").then(&mut operand);
+        let third = (op == "fma").then(operand);
         let expected = fields.next().unwrap();
+        assert!(fields.next().is_none());
         let (_, precision) = expected.rsplit_once('@').unwrap();
         let p: u64 = precision.parse().unwrap();
-        type Unary = fn(&Float, u64, puremp::RoundingMode) -> Float;
-        type Checked = fn(&Float, u64, puremp::RoundingMode) -> puremp::Result<Float>;
-        let (ordinary, checked): (Unary, Option<Checked>) = match op {
-            "exp" => (Float::exp, Some(Float::checked_exp)),
-            "ln" => (Float::ln, Some(Float::checked_ln)),
-            "sqrt" => (Float::sqrt, Some(Float::checked_sqrt)),
-            "sin" => (Float::sin, Some(Float::checked_sin)),
-            "cos" => (Float::cos, Some(Float::checked_cos)),
-            "tan" => (Float::tan, Some(Float::checked_tan)),
-            "atan" => (Float::atan, None),
-            "asin" => (Float::asin, None),
-            "acos" => (Float::acos, None),
-            "sinh" => (Float::sinh, None),
-            "cosh" => (Float::cosh, None),
-            "tanh" => (Float::tanh, None),
-            "asinh" => (Float::asinh, None),
-            "acosh" => (Float::acosh, None),
-            "atanh" => (Float::atanh, None),
-            "erf" => (Float::erf, None),
-            "erfc" => (Float::erfc, None),
-            "gamma" => (Float::gamma, None),
-            "ln_gamma" => (Float::ln_gamma, None),
-            "digamma" => (Float::digamma, None),
-            "zeta" => (Float::zeta, None),
-            _ => panic!("unexpected operation {op}"),
+        let (got, checked) = match op {
+            "fma" => {
+                let y = second.unwrap();
+                let z = third.unwrap();
+                (x.fma(&y, &z, p, mode), Some(x.checked_fma(&y, &z, p, mode)))
+            }
+            "hypot" => {
+                let y = second.unwrap();
+                (x.hypot(&y, p, mode), Some(x.checked_hypot(&y, p, mode)))
+            }
+            "next_up" => (x.next_up(), None),
+            "next_down" => (x.next_down(), None),
+            "ulp" => (x.ulp(), None),
+            _ => {
+                type Unary = fn(&Float, u64, puremp::RoundingMode) -> Float;
+                type Checked = fn(&Float, u64, puremp::RoundingMode) -> puremp::Result<Float>;
+                let (ordinary, checked): (Unary, Option<Checked>) = match op {
+                    "exp" => (Float::exp, Some(Float::checked_exp)),
+                    "ln" => (Float::ln, Some(Float::checked_ln)),
+                    "sqrt" => (Float::sqrt, Some(Float::checked_sqrt)),
+                    "sin" => (Float::sin, Some(Float::checked_sin)),
+                    "cos" => (Float::cos, Some(Float::checked_cos)),
+                    "tan" => (Float::tan, Some(Float::checked_tan)),
+                    "atan" => (Float::atan, None),
+                    "asin" => (Float::asin, None),
+                    "acos" => (Float::acos, None),
+                    "sinh" => (Float::sinh, None),
+                    "cosh" => (Float::cosh, None),
+                    "tanh" => (Float::tanh, None),
+                    "asinh" => (Float::asinh, None),
+                    "acosh" => (Float::acosh, None),
+                    "atanh" => (Float::atanh, None),
+                    "erf" => (Float::erf, None),
+                    "erfc" => (Float::erfc, None),
+                    "gamma" => (Float::gamma, None),
+                    "ln_gamma" => (Float::ln_gamma, None),
+                    "digamma" => (Float::digamma, None),
+                    "zeta" => (Float::zeta, None),
+                    _ => panic!("unexpected operation {op}"),
+                };
+                (ordinary(&x, p, mode), checked.map(|f| f(&x, p, mode)))
+            }
         };
-        let got = ordinary(&x, p, mode).to_exact_string();
-        let matches_checked = checked
-            .is_none_or(|f| f(&x, p, mode).map(|v| v.to_exact_string()).as_deref() == Ok(expected));
+        let got = got.to_exact_string();
+        let matches_checked =
+            checked.is_none_or(|r| r.map(|v| v.to_exact_string()).as_deref() == Ok(expected));
         if got != expected || !matches_checked {
             if failures < 10 {
                 eprintln!("MPFR {line}, puremp {got}, checked match {matches_checked}");

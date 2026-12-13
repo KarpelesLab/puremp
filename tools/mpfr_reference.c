@@ -19,8 +19,9 @@ static void exact(mpfr_srcptr value) {
     }
 }
 
+static const mpfr_rnd_t modes[] = {MPFR_RNDN, MPFR_RNDZ, MPFR_RNDU, MPFR_RNDD, MPFR_RNDA};
+
 static void emit(const char *name, unary f, mpfr_srcptr x, mpfr_prec_t precision) {
-    static const mpfr_rnd_t modes[] = {MPFR_RNDN, MPFR_RNDZ, MPFR_RNDU, MPFR_RNDD, MPFR_RNDA};
     mpfr_t y;
     mpfr_init2(y, precision);
     for (int i = 0; i < 5; ++i) {
@@ -33,6 +34,33 @@ static void emit(const char *name, unary f, mpfr_srcptr x, mpfr_prec_t precision
         putchar('\n');
     }
     mpfr_clear(y);
+}
+
+static void arithmetic(mpfr_srcptr a, mpfr_srcptr b, mpfr_srcptr c, mpfr_prec_t p) {
+    mpfr_t r;
+    mpfr_init2(r, p);
+    for (int i = 0; i < 5; ++i) {
+        mpfr_fma(r, a, b, c, modes[i]);
+        printf("fma %d ", i);
+        exact(a); putchar(' '); exact(b); putchar(' '); exact(c); putchar(' '); exact(r); putchar('\n');
+        mpfr_hypot(r, a, b, modes[i]);
+        printf("hypot %d ", i);
+        exact(a); putchar(' '); exact(b); putchar(' '); exact(r); putchar('\n');
+    }
+    /* The smallest exponent at zero is specific to each library. */
+    if (!mpfr_zero_p(a)) {
+        mpfr_set_prec(r, mpfr_get_prec(a));
+        mpfr_set(r, a, MPFR_RNDN);
+        mpfr_nextabove(r);
+        printf("next_up 0 "); exact(a); putchar(' '); exact(r); putchar('\n');
+        mpfr_set(r, a, MPFR_RNDN);
+        mpfr_nextbelow(r);
+        printf("next_down 0 "); exact(a); putchar(' '); exact(r); putchar('\n');
+        mpfr_set_prec(r, 1);
+        mpfr_set_ui_2exp(r, 1, mpfr_get_exp(a) - mpfr_get_prec(a), MPFR_RNDN);
+        printf("ulp 0 "); exact(a); putchar(' '); exact(r); putchar('\n');
+    }
+    mpfr_clear(r);
 }
 
 static void cases(mpfr_srcptr x, mpfr_prec_t p) {
@@ -136,6 +164,31 @@ int main(int argc, char **argv) {
         if (i % 3 == 0) mpfr_neg(x, x, MPFR_RNDN);
         cases(x, bits[i % (sizeof bits / sizeof bits[0])]);
     }
+    /* Use a separate stream so arithmetic draws do not change the
+     * elementary cases associated with an existing seed. */
+    gmp_randseed_ui(rng, seed ^ 0x4d504652ul);
+    mpfr_t b, c;
+    mpfr_init2(b, 83);
+    mpfr_init2(c, 405);
+    for (unsigned long i = 0; i < n; ++i) {
+        mpfr_prec_t p = bits[i % (sizeof bits / sizeof bits[0])];
+        mpfr_set_prec(x, bits[(i + 3) % (sizeof bits / sizeof bits[0])]);
+        mpfr_urandomb(x, rng);
+        mpfr_urandomb(b, rng);
+        if (i % 2) mpfr_neg(x, x, MPFR_RNDN);
+        if (i % 3) mpfr_neg(b, b, MPFR_RNDN);
+        mpfr_mul_2si(x, x, (long)gmp_urandomm_ui(rng, 257) - 128, MPFR_RNDN);
+        if (i % 4 == 0) {
+            mpfr_mul(c, x, b, MPFR_RNDN);
+            mpfr_neg(c, c, MPFR_RNDN);
+        } else {
+            mpfr_urandomb(c, rng);
+            mpfr_mul_2si(c, c, i % 4 == 1 ? 1024 : -1024, MPFR_RNDN);
+        }
+        arithmetic(x, b, c, p);
+    }
+    mpfr_clears(b, c, (mpfr_ptr)0);
+    mpfr_set_prec(x, 321);
     adaptive_cases(x, epsilon);
     mpfr_clears(x, epsilon, (mpfr_ptr)0);
     gmp_randclear(rng);

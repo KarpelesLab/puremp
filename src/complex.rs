@@ -289,8 +289,15 @@ impl Complex<crate::float::Float> {
     pub fn exp(&self) -> Complex<crate::float::Float> {
         use crate::float::{Float, RoundingMode::Nearest};
         let p = self.working_precision();
-        let (sin, cos) = self.im.sin_cos(p, Nearest);
-        let er = self.re.exp(p, Nearest);
+        // On either axis one factor is exactly one. Else keep guard
+        // bits through the two products before returning to p bits.
+        let w = if self.im.is_zero() || self.re.is_zero() {
+            p
+        } else {
+            p + 24
+        };
+        let (sin, cos) = self.im.sin_cos(w, Nearest);
+        let er = self.re.exp(w, Nearest);
         Complex {
             re: Float::mul(&er, &cos, p, Nearest),
             im: Float::mul(&er, &sin, p, Nearest),
@@ -387,30 +394,50 @@ impl Complex<crate::float::Float> {
     }
 
     /// `sin(a+bi) = sin a·cosh b + i·cos a·sinh b`.
-    pub fn sin(&self) -> Complex<crate::float::Float> {
-        use crate::float::{Float, RoundingMode::Nearest};
-        let p = self.working_precision();
-        let (sin, cos) = self.re.sin_cos(p, Nearest);
-        Complex {
-            re: Float::mul(&sin, &self.im.cosh(p, Nearest), p, Nearest),
-            im: Float::mul(&cos, &self.im.sinh(p, Nearest), p, Nearest),
-        }
+    pub fn sin(&self) -> Self {
+        self.sin_cos().0
     }
 
     /// `cos(a+bi) = cos a·cosh b − i·sin a·sinh b`.
-    pub fn cos(&self) -> Complex<crate::float::Float> {
-        use crate::float::{Float, RoundingMode::Nearest};
-        let p = self.working_precision();
-        let (sin, cos) = self.re.sin_cos(p, Nearest);
-        Complex {
-            re: Float::mul(&cos, &self.im.cosh(p, Nearest), p, Nearest),
-            im: Float::mul(&sin, &self.im.sinh(p, Nearest), p, Nearest).neg(),
-        }
+    pub fn cos(&self) -> Self {
+        self.sin_cos().1
     }
 
-    // --- private complex-arithmetic helpers (Float lacks +,-,*,/ operators, so
-    // every combining step is spelled out via the fully-qualified `Float::*`
-    // rounded operations at an explicit working precision) ---
+    /// Sine and cosine sharing trigonometric argument reduction and
+    /// one real exponential evaluation. The component products use guard
+    /// bits. As with the other complex transcendentals, the final rounding
+    /// is approximate.
+    pub fn sin_cos(&self) -> (Self, Self) {
+        Self::circular(&self.re, &self.im, self.working_precision())
+    }
+
+    fn circular(x: &crate::Float, y: &crate::Float, p: u64) -> (Self, Self) {
+        use crate::{Float, RoundingMode::Nearest};
+        let w = p + 24;
+        let (s, c) = x.sin_cos(if y.is_zero() { p } else { w }, Nearest);
+        let (sh, ch) = if x.is_zero() || y.is_zero() || !y.is_finite() {
+            (y.sinh(p, Nearest), y.cosh(p, Nearest))
+        } else {
+            // u = exp(|y|)-1. Form sinh from two terms of the same
+            // sign, retaining all significant bits even for tiny y.
+            let u = y.abs().expm1(w, Nearest);
+            let e = Float::add(&u, &Float::from_f64(1., 1, Nearest), w, Nearest);
+            let a = Float::add(&u, &Float::div(&u, &e, w, Nearest), w, Nearest);
+            let sh = Float::mul(&a, &Float::from_f64(0.5, 1, Nearest), w, Nearest);
+            let ch = Float::sub(&e, &sh, w, Nearest);
+            (if y.is_sign_negative() { sh.neg() } else { sh }, ch)
+        };
+        (
+            Self::new(
+                Float::mul(&s, &ch, p, Nearest),
+                Float::mul(&c, &sh, p, Nearest),
+            ),
+            Self::new(
+                Float::mul(&c, &ch, p, Nearest),
+                Float::mul(&s, &sh, p, Nearest).neg(),
+            ),
+        )
+    }
 
     /// Complex product `a·b`, components rounded to `p` bits.
     fn cmul(a: &Complex<crate::float::Float>, b: &Complex<crate::float::Float>, p: u64) -> Self {
@@ -466,44 +493,82 @@ impl Complex<crate::float::Float> {
         }
     }
 
-    /// `tan z = sin z / cos z`. Poles at `z = π/2 + kπ`.
-    pub fn tan(&self) -> Complex<crate::float::Float> {
-        let p = self.working_precision();
-        Self::cdiv(&self.sin(), &self.cos(), p)
+    /// Tangent. The scaled formula preserves the small real component
+    /// even when `sinh(im)` and `cosh(im)` round to the same value.
+    pub fn tan(&self) -> Self {
+        Self::tangent(&self.re, &self.im, self.working_precision(), false)
     }
 
-    /// `cot z = cos z / sin z`. Poles at `z = kπ`.
-    pub fn cot(&self) -> Complex<crate::float::Float> {
-        let p = self.working_precision();
-        Self::cdiv(&self.cos(), &self.sin(), p)
+    /// Cotangent. Poles at `z = kπ`.
+    pub fn cot(&self) -> Self {
+        Self::tangent(&self.re, &self.im, self.working_precision(), true)
     }
 
-    /// `sinh(a+bi) = sinh a·cos b + i·cosh a·sin b`.
-    pub fn sinh(&self) -> Complex<crate::float::Float> {
-        use crate::float::{Float, RoundingMode::Nearest};
-        let p = self.working_precision();
-        let (sin, cos) = self.im.sin_cos(p, Nearest);
-        Complex {
-            re: Float::mul(&self.re.sinh(p, Nearest), &cos, p, Nearest),
-            im: Float::mul(&self.re.cosh(p, Nearest), &sin, p, Nearest),
+    fn tangent(x: &crate::Float, y: &crate::Float, p: u64, cot: bool) -> Self {
+        use crate::{Float, RoundingMode::Nearest};
+        let w = p + 24;
+        if !cot && y.is_zero() {
+            return Self::new(x.tan(p, Nearest), y.round(p, Nearest));
         }
-    }
-
-    /// `cosh(a+bi) = cosh a·cos b + i·sinh a·sin b`.
-    pub fn cosh(&self) -> Complex<crate::float::Float> {
-        use crate::float::{Float, RoundingMode::Nearest};
-        let p = self.working_precision();
-        let (sin, cos) = self.im.sin_cos(p, Nearest);
-        Complex {
-            re: Float::mul(&self.re.cosh(p, Nearest), &cos, p, Nearest),
-            im: Float::mul(&self.re.sinh(p, Nearest), &sin, p, Nearest),
+        if !cot && x.is_zero() {
+            return Self::new(x.round(p, Nearest), y.tanh(p, Nearest));
         }
+        let one = Float::from_f64(1., 1, Nearest);
+        let ay = y.abs();
+        if ay < one {
+            // Near a pole the denominator can be arbitrarily small.
+            // Keep its products exact through the complex division.
+            let (s, c) = Self::circular(x, y, w);
+            return if cot {
+                Self::cdiv(&c, &s, p)
+            } else {
+                Self::cdiv(&s, &c, p)
+            };
+        }
+        // Divide numerator and denominator by exp(2|y|)/4.
+        // t = exp(-2|y|) <= exp(-2), so neither 1-t nor 1-t²
+        // suffers cancellation. The real numerator is 4t sin x cos x.
+        let (s, c) = x.sin_cos(w, Nearest);
+        let twice = Float::add(&ay, &ay, w, Nearest);
+        let t = twice.neg().exp(w, Nearest);
+        let four_t = Float::mul(&t, &Float::from_f64(4., 1, Nearest), w, Nearest);
+        let u = Float::sub(&one, &t, w, Nearest);
+        let trig = if cot { &s } else { &c };
+        let square = Float::mul(trig, trig, w, Nearest);
+        let d = four_t.fma(&square, &Float::mul(&u, &u, w, Nearest), w, Nearest);
+        let real = Float::mul(&four_t, &Float::mul(&s, &c, w, Nearest), w, Nearest);
+        let imag = Float::neg(&t).fma(&t, &one, w, Nearest);
+        let im = Float::div(&imag, &d, p, Nearest);
+        Self::new(
+            Float::div(&real, &d, p, Nearest),
+            if y.is_sign_negative() ^ cot {
+                im.neg()
+            } else {
+                im
+            },
+        )
     }
 
-    /// `tanh z = sinh z / cosh z`. Poles at `z = i(π/2 + kπ)`.
-    pub fn tanh(&self) -> Complex<crate::float::Float> {
-        let p = self.working_precision();
-        Self::cdiv(&self.sinh(), &self.cosh(), p)
+    /// Hyperbolic sine of a complex argument.
+    pub fn sinh(&self) -> Self {
+        self.sinh_cosh().0
+    }
+
+    /// Hyperbolic cosine of a complex argument.
+    pub fn cosh(&self) -> Self {
+        self.sinh_cosh().1
+    }
+
+    /// Hyperbolic sine and cosine with common intermediate values.
+    pub fn sinh_cosh(&self) -> (Self, Self) {
+        let (s, c) = Self::circular(&self.im, &self.re, self.working_precision());
+        (Self::new(s.im, s.re), Self::new(c.re, c.im.neg()))
+    }
+
+    /// Hyperbolic tangent using the scaled tangent of `im + i·re`.
+    pub fn tanh(&self) -> Self {
+        let t = Self::tangent(&self.im, &self.re, self.working_precision(), false);
+        Self::new(t.im, t.re)
     }
 
     // Avoid cancellation in the logarithm for large negative real inputs

@@ -145,3 +145,51 @@ fn atan_log_identity() {
     };
     assert!(ceq(&z.atan(), &expect));
 }
+
+#[test]
+fn tangent_preserves_exponentially_small_components() {
+    // At |y| = 200, sinh(y) and cosh(y) have identical rounded
+    // magnitudes. Relative corrections to 2 exp(-2|y|) sin(2x)
+    // are below 2^-570, far below the tested 200-bit precision.
+    let w = P + 96;
+    let scale = f(-400.).exp(w, M).mul(&f(2.), w, M);
+    for x in [-0.25, 0.25, 1.75] {
+        let tiny = f(2. * x).sin(w, M).mul(&scale, P, M);
+        assert!(!tiny.is_zero());
+        for y in [-200_f64, 200.] {
+            let unit = f(y.signum());
+            assert_eq!(cx(x, y).tan(), Complex::new(tiny.clone(), unit.clone()));
+            assert_eq!(cx(x, y).cot(), Complex::new(tiny.clone(), unit.neg()));
+            assert_eq!(cx(y, x).tanh(), Complex::new(unit, tiny.clone()));
+        }
+    }
+    assert!(cx(1., -0.).tan().im.is_sign_negative());
+    assert!(cx(-0., 1.).tanh().re.is_sign_negative());
+}
+
+#[test]
+fn paired_functions_match_wider_scalar_products() {
+    use puremp::Int;
+    let w = P + 96;
+    for z in [
+        cx(0.7, -0.3),
+        cx(-1.25, 3.),
+        Complex::new(f(0.7), Float::from_int_exp(&Int::ONE, -1000, P, M)),
+    ] {
+        let (s, c) = z.sin_cos();
+        let (sh, ch) = z.sinh_cosh();
+        let (sx, cx) = z.re.sin_cos(w, M);
+        let (sy, cy) = z.im.sin_cos(w, M);
+        let (shx, chx) = (z.re.sinh(w, M), z.re.cosh(w, M));
+        let (shy, chy) = (z.im.sinh(w, M), z.im.cosh(w, M));
+        assert_eq!(s, Complex::new(sx.mul(&chy, P, M), cx.mul(&shy, P, M)));
+        assert_eq!(
+            c,
+            Complex::new(cx.mul(&chy, P, M), sx.mul(&shy, P, M).neg())
+        );
+        assert_eq!(sh, Complex::new(shx.mul(&cy, P, M), chx.mul(&sy, P, M)));
+        assert_eq!(ch, Complex::new(chx.mul(&cy, P, M), shx.mul(&sy, P, M)));
+        let e = z.re.exp(w, M);
+        assert_eq!(z.exp(), Complex::new(e.mul(&cy, P, M), e.mul(&sy, P, M)));
+    }
+}

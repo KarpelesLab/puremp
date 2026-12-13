@@ -1138,7 +1138,7 @@ const BZ_SPLIT: usize = BZ_BASE / 2;
 /// quotient blocks directly to their final positions.
 fn bz_div_rem(a: &Nat, b: &Nat) -> (Nat, Nat) {
     let (mut q, mut r) = (Nat::zero(), Nat::zero());
-    ArithmeticScratch::new().bz_into::<false>(&mut q, &mut r, a, b);
+    ArithmeticScratch::new().bz_into::<false>(Some(&mut q), &mut r, a, b);
     (q, r)
 }
 
@@ -2953,20 +2953,6 @@ fn hgcd(m: &Nat, n: &Nat) -> (HgcdMat, Nat, Nat) {
     (r, va, vb)
 }
 
-/// The low `k` bits of `x` (`x mod 2^k`), copied straight from the limbs.
-fn low_bits(x: &Nat, k: u64) -> Nat {
-    let full = (k / LIMB_BITS as u64) as usize;
-    let rem = (k % LIMB_BITS as u64) as u32;
-    let take = (full + usize::from(rem != 0)).min(x.limbs.len());
-    let mut limbs = x.limbs[..take].to_vec();
-    if rem != 0 && take == full + 1 {
-        limbs[full] &= (1 << rem) - 1;
-    }
-    let mut out = Nat { limbs };
-    out.normalize();
-    out
-}
-
 /// One Half-GCD reduction step of the drivers, on the top part only: runs
 /// [`hgcd`] on `(a ≫ k, b ≫ k)` and applies the resulting matrix to the full
 /// pair through [`hgcd_apply_split`] (only the low `k` bits are multiplied),
@@ -2986,7 +2972,7 @@ fn hgcd_reduce_top(a: &Nat, b: &Nat, k: u64) -> Option<(HgcdMat, Nat, Nat)> {
     if rc.is_identity() {
         return None;
     }
-    let (al, bl) = (Int::from(low_bits(a, k)), Int::from(low_bits(b, k)));
+    let (al, bl) = (Int::from(a.low_bits(k)), Int::from(b.low_bits(k)));
     let (mut va, mut vb) = hgcd_apply_split(&rc, &ri, &rip1, &al, &bl, k);
     let mut r = rc;
     hgcd_make_valid(&mut r, &mut va, &mut vb);
@@ -3780,9 +3766,39 @@ impl ArithmeticScratch {
             if newton_div_worthwhile(n, m) {
                 (*q, *r) = a.div_rem(b).expect("nonzero divisor");
             } else if n.min(m) >= BZ_THRESHOLD {
-                self.bz_into::<false>(q, r, a, b);
+                self.bz_into::<false>(Some(q), r, a, b);
             } else {
                 self.knuth_into(q, r, a, b);
+            }
+        }
+        Ok(())
+    }
+
+    /// Write `a % b` into `out`. A zero divisor returns
+    /// [`Error::DivisionByZero`] without modifying `out`.
+    /// Knuth and Burnikel–Ziegler divisions reuse this workspace for
+    /// discarded quotient limbs. Newton division manages its own buffers.
+    pub fn rem_into(&mut self, out: &mut Nat, a: &Nat, b: &Nat) -> Result<()> {
+        let n = b.limbs.len();
+        if n == 0 {
+            return Err(Error::DivisionByZero);
+        }
+        if a < b {
+            out.limbs.clone_from(&a.limbs);
+        } else if n == 1 {
+            out.assign_u128(a.rem_small(b.limbs[0]) as u128);
+        } else if let Some(bits) = b.multiword_power_of_two() {
+            out.assign_low_bits(a, bits);
+        } else if n == 2 {
+            out.assign_u128(rem_two(&a.limbs, limbs_u128(&b.limbs)));
+        } else {
+            let m = a.limbs.len() - n;
+            if newton_div_worthwhile(n, m) {
+                *out = newton_div_rem(a, b).1;
+            } else if n.min(m) >= BZ_THRESHOLD {
+                self.bz_into::<false>(None, out, a, b);
+            } else {
+                self.knuth_slices(None, out, a, b);
             }
         }
         Ok(())
@@ -3949,18 +3965,8 @@ impl ArithmeticScratch {
     pub fn isqrt_rem_into(&mut self, root: &mut Nat, rem: &mut Nat, a: &Nat) {
         if let Some(x) = a.to_u128() {
             let s = isqrt_u128(x);
-            root.limbs.clear();
-            if s != 0 {
-                root.limbs.push(s as Limb);
-            }
-            let r = x - s * s;
-            rem.limbs.clear();
-            if r != 0 {
-                rem.limbs.push(r as Limb);
-                if r >> 64 != 0 {
-                    rem.limbs.push((r >> 64) as Limb);
-                }
-            }
+            root.assign_u128(s);
+            rem.assign_u128(x - s * s);
         } else if a.limbs.len() <= 2 * SQRT_WORK_LIMBS {
             let n = a.limbs.len().div_ceil(2);
             self.limbs.resize(2 * n + sqrt_scratch_len(n), 0);
@@ -3972,7 +3978,13 @@ impl ArithmeticScratch {
         }
     }
 
-    fn bz_into<const QUOTIENT_ONLY: bool>(&mut self, q: &mut Nat, r: &mut Nat, a: &Nat, b: &Nat) {
+    fn bz_into<const QUOTIENT_ONLY: bool>(
+        &mut self,
+        q: Option<&mut Nat>,
+        r: &mut Nat,
+        a: &Nat,
+        b: &Nat,
+    ) {
         let n = b.limbs.len();
         let shift = b.limbs[n - 1].leading_zeros();
         let width = bz_width(n);
@@ -3983,11 +3995,13 @@ impl ArithmeticScratch {
         // allocation as the multiplication scratch. Full division keeps
         // this buffer in r to reuse its storage for the returned remainder.
         let len = qlen + width;
-        let total = if QUOTIENT_ONLY { need + len } else { need };
+        let discarded = if q.is_none() { qlen.min(width) } else { 0 };
+        let total = need + discarded + if QUOTIENT_ONLY { len } else { 0 };
         if self.limbs.len() < total {
             self.limbs.resize(total, 0);
         }
         let (work, tail) = self.limbs.split_at_mut(need);
+        let (discard, tail) = tail.split_at_mut(discarded);
         let (d, ws) = work.split_at_mut(width);
         d[..pad].fill(0);
         shl_limbs_into(&b.limbs, shift, &mut d[pad..]);
@@ -4000,9 +4014,19 @@ impl ArithmeticScratch {
         dividend[..pad].fill(0);
         dividend[len - 1] = 0;
         shl_limbs_into(&a.limbs, shift, &mut dividend[pad..]);
-        q.limbs.resize(qlen, 0);
-        bz_windows::<QUOTIENT_ONLY, false>(dividend, d, &mut q.limbs, ws);
-        q.normalize();
+        if let Some(q) = q {
+            q.limbs.resize(qlen, 0);
+            bz_windows::<QUOTIENT_ONLY, false>(dividend, d, &mut q.limbs, ws);
+            q.normalize();
+        } else {
+            // No quotient escapes, so every window can use the same
+            // block of digits, even for a much longer dividend.
+            for start in (0..qlen).step_by(width).rev() {
+                let k = (qlen - start).min(width);
+                let window = &mut dividend[start..start + width + k];
+                bz_div_window(window, d, &mut discard[..k], ws);
+            }
+        }
         if QUOTIENT_ONLY {
             return;
         }
@@ -4014,14 +4038,21 @@ impl ArithmeticScratch {
 
     fn knuth_into(&mut self, q: &mut Nat, r: &mut Nat, a: &Nat, b: &Nat) {
         q.limbs.resize(a.limbs.len() - b.limbs.len() + 1, 0);
-        self.knuth_slices(&mut q.limbs, r, a, b);
+        self.knuth_slices(Some(&mut q.limbs), r, a, b);
         q.normalize();
     }
 
-    fn knuth_slices(&mut self, q: &mut [Limb], r: &mut Nat, a: &Nat, b: &Nat) {
+    fn knuth_slices(&mut self, q: Option<&mut [Limb]>, r: &mut Nat, a: &Nat, b: &Nat) {
         let n = b.limbs.len();
         let shift = b.limbs[n - 1].leading_zeros();
         let m = a.limbs.len() - n;
+        let discarded = if q.is_none() { m + 1 } else { 0 };
+        let need = discarded + if shift != 0 && n > 16 && m != 0 { n } else { 0 };
+        if self.limbs.len() < need {
+            self.limbs.resize(need, 0);
+        }
+        let (discard, work) = self.limbs.split_at_mut(discarded);
+        let q = q.unwrap_or(discard);
         debug_assert_eq!(q.len(), m + 1);
         if m == 0 {
             // The ratio of the leading two words overestimates the exact
@@ -4054,8 +4085,7 @@ impl ArithmeticScratch {
             let d = if n <= local.len() {
                 &mut local[..n]
             } else {
-                self.limbs.resize(n, 0);
-                &mut self.limbs[..]
+                &mut work[..n]
             };
             shl_limbs_into(&b.limbs, shift, d);
             shl_limbs_into(&a.limbs, shift, &mut r.limbs);
@@ -5834,7 +5864,7 @@ impl Nat {
         // correction at (or immediately beside) an exact multiple.
         if (2 * BZ_BASE..=256).contains(&n) && (n / 2..=n).contains(&(a.len() - n)) {
             let mut q = Nat::zero();
-            ArithmeticScratch::new().bz_into::<true>(&mut q, &mut Nat::zero(), self, rhs);
+            ArithmeticScratch::new().bz_into::<true>(Some(&mut q), &mut Nat::zero(), self, rhs);
             return q;
         }
         // Smaller balanced dividends can defer products directly.
@@ -5878,6 +5908,9 @@ impl Nat {
         if let Some(bits) = rhs.multiword_power_of_two() {
             return self.low_bits(bits);
         }
+        if n == 2 {
+            return Nat::from_u128(rem_two(a, limbs_u128(b)));
+        }
         // As in quotient_large, fixed lengths specialize the inner loop.
         if a.len() == 2 * n && b[n - 1] >> 63 != 0 {
             macro_rules! fixed {
@@ -5888,7 +5921,6 @@ impl Nat {
                 }};
             }
             match n {
-                2 => fixed!(2),
                 4 => fixed!(4),
                 8 => fixed!(8),
                 16 => fixed!(16),
@@ -5898,7 +5930,7 @@ impl Nat {
         let m = a.len() - n;
         if m <= 64 {
             let mut r = Nat::zero();
-            ArithmeticScratch::new().knuth_slices(&mut [0; 65][..m + 1], &mut r, self, rhs);
+            ArithmeticScratch::new().knuth_slices(Some(&mut [0; 65][..m + 1]), &mut r, self, rhs);
             return r;
         }
         self.div_rem(rhs).expect("nonzero divisor").1
@@ -6209,6 +6241,30 @@ fn div_3by2(u2: Limb, u1: Limb, u0: Limb, d1: Limb, d0: Limb, v: Limb) -> (Limb,
         r -= d;
     }
     (q1, r)
+}
+
+/// Modulo a double word. Reciprocal division yields the full
+/// remainder at each step, so stream the normalized dividend in
+/// registers without a quotient or shifted temporary.
+fn rem_two(a: &[Limb], d: u128) -> u128 {
+    let shift = d.leading_zeros();
+    let d = d << shift;
+    let (d1, d0) = ((d >> 64) as Limb, d as Limb);
+    let inv = recip_3by2(d1, d0);
+    let step = |r: u128, x| div_3by2((r >> 64) as Limb, r as Limb, x, d1, d0, inv).1;
+    let n = a.len();
+    let top = limbs_u128(&a[n - 2..]);
+    if shift == 0 {
+        let r = if top >= d { top - d } else { top };
+        a[..n - 2].iter().rev().fold(r, |r, &x| step(r, x))
+    } else {
+        // The normalized high word has at most 127 bits and is < d.
+        let mut r = top >> (64 - shift);
+        for w in a[..n - 1].windows(2).rev() {
+            r = step(r, (w[1] << shift) | (w[0] >> (64 - shift)));
+        }
+        step(r, a[0] << shift) >> shift
+    }
 }
 
 /// Low limbs of `a >> shift`, including bits from just above the slice.
@@ -6700,22 +6756,31 @@ impl Nat {
 
     /// Returns the low `k` bits of this value, i.e. `self mod 2^k`.
     pub fn low_bits(&self, k: u64) -> Nat {
-        if k == 0 {
-            return Nat::zero();
+        let mut out = Nat::zero();
+        out.assign_low_bits(self, k);
+        out
+    }
+
+    fn assign_low_bits(&mut self, x: &Nat, k: u64) {
+        let full = k / u64::from(LIMB_BITS);
+        let rem = (k % u64::from(LIMB_BITS)) as u32;
+        let take = (full + u64::from(rem != 0)).min(x.limbs.len() as u64) as usize;
+        self.limbs.clear();
+        self.limbs.extend_from_slice(&x.limbs[..take]);
+        if rem != 0 && full < take as u64 {
+            self.limbs[full as usize] &= (1 << rem) - 1;
         }
-        let full = (k / LIMB_BITS as u64) as usize;
-        let rem = (k % LIMB_BITS as u64) as u32;
-        let take = full.min(self.limbs.len());
-        let mut out: Vec<Limb> = self.limbs[..take].to_vec();
-        if rem > 0 && full < self.limbs.len() {
-            while out.len() < full {
-                out.push(0);
+        self.normalize();
+    }
+
+    fn assign_u128(&mut self, x: u128) {
+        self.limbs.clear();
+        if x != 0 {
+            self.limbs.push(x as Limb);
+            if x >> 64 != 0 {
+                self.limbs.push((x >> 64) as Limb);
             }
-            out.push(self.limbs[full] & ((1u64 << rem) - 1));
         }
-        let mut n = Nat { limbs: out };
-        n.normalize();
-        n
     }
 
     /// Returns `self` raised to `exp` (`self^0 == 1`), by square-and-multiply.
@@ -10995,6 +11060,57 @@ mod tests {
     fn exact_division_rejects_inexact() {
         let d = Nat::one().shl(320);
         Int::from(d.square().add(&Nat::one())).div_exact(&Int::from(d));
+    }
+
+    #[test]
+    fn reusable_remainders_match_full_division() {
+        let mut state = 0x3920_7458_7849_2222;
+        let mut work = ArithmeticScratch::new();
+        let mut out = Nat::one();
+        assert_eq!(
+            work.rem_into(&mut out, &Nat::one(), &Nat::zero()),
+            Err(Error::DivisionByZero)
+        );
+        assert_eq!(out, Nat::one());
+        for (len, n) in [
+            (777, 193),
+            (512, 256),
+            (196, 97),
+            (124, 65),
+            (110, 23),
+            (66, 64),
+            (64, 64),
+            (18, 9),
+            (5, 3),
+            (20, 2),
+            (3, 2),
+            (2, 2),
+            (16, 1),
+            (1, 2),
+            (0, 1),
+        ] {
+            for shift in 0..64 {
+                let a = Nat::from_limb_vec(edgy_limbs(&mut state, len));
+                let mut v = edgy_limbs(&mut state, n);
+                v[n - 1] = (v[n - 1] | (1 << 63)) >> shift;
+                let b = Nat::from_limb_vec(v);
+                let r = a.div_rem(&b).unwrap().1;
+                work.rem_into(&mut out, &a, &b).unwrap();
+                assert_eq!(out, r);
+                if n >= 2 {
+                    assert_eq!(a.remainder_large(&b), r);
+                }
+                let power = Nat::one().shl(b.bit_len() - 1);
+                work.rem_into(&mut out, &a, &power).unwrap();
+                assert_eq!(
+                    out,
+                    a.checked_sub(&a.shr(b.bit_len() - 1).shl(b.bit_len() - 1))
+                        .unwrap()
+                );
+            }
+        }
+        // The full-limb count must be clamped before conversion to usize.
+        assert_eq!(Nat::one().low_bits(1u64 << 38), Nat::one());
     }
 
     #[test]

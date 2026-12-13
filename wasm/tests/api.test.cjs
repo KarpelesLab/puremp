@@ -2,7 +2,7 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { Int, Rational, Float, version } = require('..');
+const { Int, Rational, Float, FloatVector, Distribution, version } = require('..');
 
 const z = value => new Int(String(value));
 const q = value => new Rational(String(value));
@@ -152,7 +152,6 @@ test('fixed precision expressions and special functions', () => {
 });
 
 test('distributions evaluate tiny tails without passing through Number', () => {
-    const { Distribution } = require('..');
     const d = Distribution.chiSquared(f(2));
     const q = f('1e-400');
     assert.equal(d.sf(d.isf(q, 160), 100).toFixed(420), q.toFixed(420));
@@ -160,4 +159,126 @@ test('distributions evaluate tiny tails without passing through Number', () => {
     assert.equal(Distribution.fisherF(f(2),f(2)).sf(f(3), 90).toNumber(), 0.25);
     assert.equal(Distribution.normal(f(0), f(1)).cdf(f(0), 80).toNumber(), 0.5);
     assert.throws(() => Distribution.normal(f(1), f(0)));
+});
+
+test('directed rounding for conversions, arithmetic and constants', () => {
+    assert.equal(new Float('-1.25', 2, 'down').toNumber(), -1.5);
+    assert.equal(Float.fromNumber(1.25, 2, 'up').toNumber(), 1.5);
+    assert.equal(z(5).toFloat(2, 'up').toNumber(), 6);
+    assert.equal(q('5/4').toFloat(2, 'away').toNumber(), 1.5);
+    assert.equal(f('9007199254740993').toNumber('up'), 9007199254740994);
+    assert.equal(f('9007199254740993').toNumber('down'), 9007199254740992);
+    const a = f(1, 2), b = f('0.25', 2);
+    assert.equal(a.add(b, undefined, 'up').toNumber(), 1.5);
+    assert.equal(a.sub(f('1/8'), 2, 'zero').toNumber(), 0.75);
+    assert.equal(a.mul(f('-1.25'), 2, 'away').toNumber(), -1.5);
+    assert.equal(a.div(f(3), 2, 'down').toNumber(), 0.25);
+    assert.equal(a.fma(a, b, 2, 'up').toNumber(), 1.5);
+    assert.equal(Float.eval('1/3', 2, 'up').toNumber(), 0.375);
+    assert.equal(Float.pi(2, 'up').toNumber(), 4);
+    assert.equal(f(2).sqrt(2, 'down').toNumber(), 1);
+    assert.throws(() => new Float('-0', 20, 'invalid'), /rounding mode/);
+    assert.throws(() => a.add(b, 20, 'invalid'), /rounding mode/);
+    assert.throws(() => a.toNumber('invalid'), /rounding mode/);
+});
+
+test('real roots, base ten, mean and single-rounding reductions', () => {
+    assert.equal(f(-27).cbrt().toNumber(), -3);
+    assert.equal(f(-32).rootn(5).toNumber(), -2);
+    assert.equal(f(2).rootn(3, 2, 'up').toNumber(), 1.5);
+    assert.equal(f(16).recipSqrt().toNumber(), 0.25);
+    assert.equal(f(1000).log10().toNumber(), 3);
+    assert.equal(f(4).exp10().toNumber(), 10000);
+    assert.equal(f(1).agm(f(2)).toFixed(18), '1.456791031046906869');
+    for (const n of [0, -1, 1.5, Infinity, NaN, 2 ** 32 + 1]) {
+        assert.throws(() => f(2).rootn(n), /root index/);
+    }
+    assert.throws(() => f(-2).rootn(2), /domain/);
+    assert.throws(() => f(0).recipSqrt());
+    const x = new FloatVector(), y = new FloatVector();
+    assert.equal(x.sum(32).toNumber(), 0);
+    for (const value of ['1e100', '1.25', '-1e100']) {
+        const item = f(value);
+        x.push(item);
+        item.free();
+    }
+    assert.equal(x.length, 3);
+    assert.equal(x.sum(2, 'up').toNumber(), 1.5);
+    assert.throws(() => x.dot(y, 8));
+    const a = f(1);
+    y.push(a);
+    y.push(f(2));
+    y.push(a);
+    assert.equal(x.dot(y, 3).toNumber(), 2.5);
+    assert.equal(x.dot(y, 2, 'down').toNumber(), 2);
+    assert.equal(x.dot(y, 2, 'up').toNumber(), 3);
+    assert.equal(a.toNumber(), 1);
+    x.free();
+    y.free();
+});
+
+test('elliptic integrals, Jacobi functions, real integrals and Lambert branches', () => {
+    const m = f(0.5, 72), n = f(0.25, 64), u = f(0.75, 80);
+    assert.equal(m.incompleteEllipticPi(n, u).precision, 80);
+    // Reference values computed at 40 decimal digits using mpmath.
+    for (const [x, method, args, ref] of [
+        [m, 'ellipticK', [], '1.85407467730137191843385034719526'],
+        [m, 'ellipticE', [], '1.35064388104767550252017473533872'],
+        [m, 'ellipticPi', [n], '2.1676193607665559599061575715384'],
+        [m, 'ellipticF', [u], '0.78538184163930841504069523120244'],
+        [m, 'incompleteEllipticE', [u], '0.71735071607716661660415925895161'],
+        [m, 'incompleteEllipticPi', [n, u], '0.82212327500317864287425770538829'],
+        [m, 'jacobiSn', [u], '0.65851474412999668079184151472401'],
+        [m, 'jacobiCn', [u], '0.75256782535755872031220186685345'],
+        [m, 'jacobiDn', [u], '0.88497410463905806932553248087156'],
+        [f(1), 'ei', [], '1.89511781635593675546652093433163'],
+        [f(1), 'e1', [], '0.21938393439552027367716377546012'],
+        [f(1), 'fresnelC', [], '0.77989340037682282947420641365269'],
+        [f(1), 'fresnelS', [], '0.43825914739035476607675669662515'],
+        [n.neg(), 'lambertW', [], '-0.35740295618138890306881110405590'],
+        [n.neg(), 'lambertWm1', [], '-2.15329236411034964916909915009298']
+    ]) {
+        for (const mode of ['down', 'up']) {
+            assert.equal(x[method](...args, 64, mode).compare(new Float(ref, 64, mode)), 0, method);
+        }
+    }
+    assert.throws(() => f(1).ellipticK(), /domain/);
+    assert.throws(() => f(1).lambertWm1(), /domain/);
+});
+
+test('gamma and beta inverse tails operate on Float probabilities', () => {
+    const a = f(2, 80), b = f(3, 80), p = f(0.125, 80);
+    for (const [method, args] of [
+        ['gammaP', []], ['gammaQ', []],
+        ['regularizedBeta', [b]], ['regularizedBetaComplement', [b]]
+    ]) {
+        const inverse = a[method + 'Inv'](...args, p, 96, 'up');
+        assert.equal(a[method](...args, inverse, 64).compare(p), 0);
+    }
+    const tiny = f('1e-400', 64);
+    const x = f(1, 64).gammaQInv(tiny, 112);
+    assert.equal(f(1).gammaQ(x, 64).compare(tiny), 0);
+});
+
+test('certified distribution probabilities and inverse tails', () => {
+    const x = f(1, 64), p = f(0.125, 64);
+    const exp = Distribution.exponential(x);
+    assert.equal(exp.cdf(x, 3, 'up').toNumber(), 0.75);
+    assert.equal(exp.cdf(x, 3, 'down').toNumber(), 0.625);
+    assert.equal(exp.pdf(f(0), 64).toNumber(), 1);
+    assert.throws(() => exp.sf(x, 32, 'invalid'), /rounding mode/);
+    assert.throws(() => exp.isf(f(0), 32, 'down'));
+    const uniform = Distribution.uniform(f(-2), f(3));
+    assert.equal(uniform.isf(p, 32).toNumber(), 2.375);
+    assert.throws(() => Distribution.uniform(x, x), /domain/);
+    assert.throws(() => Distribution.exponential(f(0)), /domain/);
+    for (const law of [
+        exp, uniform, Distribution.normal(f(0), x), Distribution.chiSquared(f(2)),
+        Distribution.studentT(x), Distribution.fisherF(f(2), f(2))
+    ]) {
+        assert.ok(law.pdf(x, 32, 'down').toNumber() > 0);
+        assert.equal(law.cdf(law.quantile(p, 56, 'up'), 32, 'nearest').compare(p), 0);
+        assert.equal(law.sf(law.isf(p, 56, 'down'), 32, 'nearest').compare(p), 0);
+        law.free();
+    }
 });

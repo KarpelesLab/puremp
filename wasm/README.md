@@ -75,7 +75,7 @@ the absolute value.
 - `gcd`, `lcm`, `modInverse` and `modPow(exponent, modulus)` take Int values.
   Negative modular exponents require an inverse. `isProbablePrime()` uses
   the Baillie–PSW test.
-- `toRational()` is exact. `toFloat(bits)` rounds to the requested precision.
+- `toRational()` is exact. `toFloat(bits, mode?)` rounds to the requested precision.
 
 ### Rational
 
@@ -88,27 +88,31 @@ accepts two Int values and normalizes the sign. `numerator` and
   JavaScript numbers.
 - `floor()`, `ceil()`, `trunc()` and `round()` return Int values. The last
   rounds to nearest with ties to even.
-- `toFloat(bits)` rounds once from the exact fraction. `toFixed(places)`
+- `toFloat(bits, mode?)` rounds once from the exact fraction. `toFixed(places)`
   returns decimal text with ties rounded away from zero.
 
 ### Float
 
-`new Float(text, bits)` rounds from the same exact input syntax as Rational.
-`Float.fromNumber(value, bits)` starts from a finite JavaScript number, so
+`new Float(text, bits, mode?)` rounds from the same exact input syntax as Rational.
+`Float.fromNumber(value, bits, mode?)` starts from a finite JavaScript number, so
 any previously lost digits stay lost. `precision` is measured in binary
 bits. `Float.pi(bits)`, `Float.e(bits)`, `Float.ln2(bits)`, `Float.eulerGamma(bits)` and `Float.catalan(bits)` compute constants.
 
-Arithmetic and mathematical functions take an optional final precision,
-defaulting to the largest operand precision. For example, `x.sqrt(256)`
-computes a 256-bit square root of the stored input. Rounding is nearest
-with ties to even. For explicit precision conversion, `x.round(bits, mode)`
-accepts `nearest`, `zero`, `up`, `down` and `away`. The latter four mean toward
-zero, positive infinity, negative infinity and away from zero, respectively.
+Arithmetic and mathematical functions take optional precision and rounding
+arguments after their operands. Precision defaults to the largest operand
+precision. Constructors, conversions, constants and `x.round(bits, mode?)`
+accept the same final rounding argument. Use `nearest` for nearest with ties
+to even (the default), `zero` for toward zero, `up` for toward positive
+infinity, `down` for toward negative infinity or `away` for away from zero.
+
+For example, `x.sqrt(256, 'down')` rounds the square root of the stored
+input down to 256 bits. Use `x.add(y, undefined, 'up')` to keep the default
+precision while rounding up. `x.round(80)` changes precision to 80 bits.
 
 | Group | Methods |
 | --- | --- |
-| Arithmetic | `sqrt`, `pow`, `hypot`, `fma(multiplier, addend)` with one rounding |
-| Exponentials and logarithms | `exp`, `exp2`, `expm1`, `ln`, `log2`, `log1p` |
+| Arithmetic | `sqrt`, `cbrt`, `rootn(n)`, `recipSqrt`, `pow`, `hypot`, `agm`, `fma(multiplier, addend)` with one rounding |
+| Exponentials and logarithms | `exp`, `exp2`, `exp10`, `expm1`, `ln`, `log2`, `log10`, `log1p` |
 | Circular functions in radians | `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `y.atan2(x)` |
 | Pi-scaled arguments | `sinpi`, `cospi` |
 | Hyperbolic functions | `sinh`, `cosh`, `tanh`, `asinh`, `acosh`, `atanh` |
@@ -117,25 +121,63 @@ zero, positive infinity, negative infinity and away from zero, respectively.
 | Airy and Bessel | `airyAi`, `airyBi`, `besselJ(n)`, `besselI(n)`, `besselY(n)`, `besselK(n)` |
 | Gamma tails | `a.gammaP(x)`, `a.gammaQ(x)`, `a.lowerIncompleteGamma(x)`, `a.upperIncompleteGamma(x)` |
 | Beta tails | `a.incompleteBeta(b, x)`, `a.regularizedBeta(b, x)`, `a.regularizedBetaComplement(b, x)` |
+| Inverse tails | `a.gammaPInv(q)`, `a.gammaQInv(q)`, `a.regularizedBetaInv(b, q)`, `a.regularizedBetaComplementInv(b, q)` |
+| Complete elliptic integrals | `m.ellipticK()`, `m.ellipticE()`, `m.ellipticPi(n)` |
+| Incomplete elliptic integrals | `m.ellipticF(phi)`, `m.incompleteEllipticE(phi)`, `m.incompleteEllipticPi(n, phi)` |
+| Jacobi elliptic functions | `m.jacobiSn(u)`, `m.jacobiCn(u)`, `m.jacobiDn(u)` |
+| Exponential and Fresnel integrals | `ei`, `e1`, `fresnelC`, `fresnelS` |
+| Real Lambert W branches | `lambertW` (principal), `lambertWm1` (lower) |
+
+`rootn(n)` takes a positive integer index. Negative values require an odd
+index. `recipSqrt()` computes the reciprocal square root with one rounding.
+For elliptic functions, the parameter `m` is the square of the modulus,
+`phi` is the amplitude in radians and `n` is the characteristic. These
+arguments are Floats. The Jacobi methods support `0 ≤ m ≤ 1`.
 
 `toString()` returns decimal text for round trips at the same precision.
 `toFixed(places)` formats as for Rational. `toRational()` returns the exact
-stored dyadic fraction. `toNumber()` can round, underflow or overflow.
+stored dyadic fraction. `toNumber(mode?)` can round, underflow or overflow.
+
+### FloatVector
+
+Use `new FloatVector()` for a sum or dot product with one final rounding.
+`push(x)` copies the stored Float so you can free the original immediately.
+Read `length` to count entries. `sum(bits, mode?)` and
+`dot(other, bits, mode?)` return new Floats and keep both vectors intact.
+Dot products require equal lengths. Free the vector after use.
+
+```js
+const { Float, FloatVector } = require('.');
+const values = new FloatVector();
+for (const text of ['1e100', '1.25', '-1e100']) {
+    const x = new Float(text, 80);
+    values.push(x);
+    x.free();
+}
+const total = values.sum(64);
+console.log(total.toString()); // 1.25
+total.free();
+values.free();
+```
 
 ## Expressions and probability
 
-`Float.eval(expression, precision)` rounds each literal and operation at
+`Float.eval(expression, precision, mode?)` rounds each literal and operation at
 the given precision. It accepts arithmetic, powers, function calls and
 the constants `pi`, `ln2`, `e`, `euler_gamma` and `catalan`. For example,
 `Float.eval("sqrt(2) * pi", 160)` evaluates at 160 bits.
 
-Use `Distribution.normal(mean, sigma)`, `Distribution.studentT(df)`,
+Use `Distribution.normal(mean, sigma)`, `Distribution.exponential(rate)`,
+`Distribution.uniform(low, high)`, `Distribution.studentT(df)`,
 `Distribution.chiSquared(df)` or `Distribution.fisherF(df1, df2)` with
 Float arguments. The resulting object provides `pdf`, `cdf`, `sf`,
-`quantile` and `isf`. Each takes a Float and a precision in bits and
-returns a numerical approximation. `sf` and `isf` evaluate upper tails
-directly to preserve tiny probabilities. Endpoints that would produce
-infinity throw an error. Free the distribution when finished.
+`quantile` and `isf`. Each takes a Float, a precision in bits and an
+optional rounding mode. Omit the mode for a fast numerical approximation.
+Supplying a mode, including `'nearest'`, requests certified rounding.
+For example, `d.cdf(x, 80, 'down')` gives an 80-bit lower bound.
+An unresolved rounding decision throws an error. `sf` and `isf` evaluate
+upper tails directly to preserve tiny probabilities. Endpoints that would
+produce infinity throw an error. Free the distribution when finished.
 
 ## Limits
 

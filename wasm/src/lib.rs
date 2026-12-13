@@ -1,8 +1,26 @@
 //! Immutable JavaScript wrappers over exact integers and rationals and
 //! finite binary floats. Decimal inputs are parsed before any rounding.
 
-use puremp::{Float as F, Int as Z, Rational as Q, RoundingMode, RoundingMode::Nearest};
+use puremp::{Float as F, Int as Z, Rational as Q, RoundingMode};
 use wasm_bindgen::prelude::*;
+
+macro_rules! float_methods {
+    ($($name:ident => $js:ident: $method:ident $(, $arg:ident)*;)*) => {
+        #[wasm_bindgen]
+        impl Float {
+            $(
+                #[wasm_bindgen(js_name=$js)]
+                pub fn $name(&self, $($arg: &Float,)* precision: Option<f64>, mode: Option<String>) -> JsResult<Float> {
+                    let p = match precision {
+                        Some(n) => bits(n)?,
+                        None => self.0.precision()$(.max($arg.0.precision()))*,
+                    };
+                    Self::wrap(self.0.$method($(&$arg.0,)*p, rounding(mode)?)?)
+                }
+            )*
+        }
+    }
+}
 
 mod special;
 
@@ -24,6 +42,16 @@ fn bounded(x: f64, lo: u32, hi: u32, name: &str) -> JsResult<u32> {
 }
 fn bits(p: f64) -> JsResult<u64> {
     Ok(u64::from(bounded(p, 1, MAX_PRECISION, "precision")?))
+}
+fn rounding(mode: Option<String>) -> JsResult<RoundingMode> {
+    Ok(match mode.as_deref().unwrap_or("nearest") {
+        "nearest" => RoundingMode::Nearest,
+        "zero" => RoundingMode::TowardZero,
+        "up" => RoundingMode::TowardPositive,
+        "down" => RoundingMode::TowardNegative,
+        "away" => RoundingMode::AwayFromZero,
+        _ => return Err(JsError::new("invalid rounding mode")),
+    })
 }
 fn digits(n: f64) -> JsResult<u32> {
     bounded(n, 0, MAX_DECIMAL, "decimal places")
@@ -167,8 +195,8 @@ impl Int {
         Rational(Q::from(self.0.clone()))
     }
     #[wasm_bindgen(js_name=toFloat)]
-    pub fn to_float(&self, precision: f64) -> JsResult<Float> {
-        Float::wrap(F::from_int(&self.0, bits(precision)?, Nearest))
+    pub fn to_float(&self, precision: f64, mode: Option<String>) -> JsResult<Float> {
+        Float::wrap(F::from_int(&self.0, bits(precision)?, rounding(mode)?))
     }
 }
 
@@ -250,13 +278,13 @@ impl Rational {
         Int(self.0.round())
     }
     #[wasm_bindgen(js_name=toFloat)]
-    pub fn to_float(&self, precision: f64) -> JsResult<Float> {
-        Float::wrap(F::from_rational(&self.0, bits(precision)?, Nearest))
+    pub fn to_float(&self, precision: f64, mode: Option<String>) -> JsResult<Float> {
+        Float::wrap(F::from_rational(&self.0, bits(precision)?, rounding(mode)?))
     }
 }
 
 /// A finite binary float. Optional result precision defaults to the highest
-/// input precision. Arithmetic uses nearest-even rounding.
+/// input precision. Arithmetic defaults to nearest-even rounding.
 #[wasm_bindgen]
 pub struct Float(F);
 
@@ -277,35 +305,33 @@ impl Float {
     fn p(&self, precision: Option<f64>) -> JsResult<u64> {
         precision.map_or(Ok(self.0.precision()), bits)
     }
-    fn binary(&self, other: &Self, precision: Option<f64>) -> JsResult<u64> {
-        precision.map_or(Ok(self.0.precision().max(other.0.precision())), bits)
-    }
 }
 
 #[wasm_bindgen]
 impl Float {
     #[wasm_bindgen(constructor)]
-    pub fn new(text: &str, precision: f64) -> JsResult<Float> {
+    pub fn new(text: &str, precision: f64, mode: Option<String>) -> JsResult<Float> {
         let p = bits(precision)?;
+        let dir = rounding(mode)?;
         let q = rational(text)?;
         let value = if q.is_zero() && text.starts_with('-') {
             F::neg_zero(p)
         } else {
-            F::from_rational(&q, p, Nearest)
+            F::from_rational(&q, p, dir)
         };
         Self::wrap(value)
     }
     #[wasm_bindgen(js_name=fromNumber)]
-    pub fn from_number(value: f64, precision: f64) -> JsResult<Float> {
-        Self::wrap(F::from_f64(value, bits(precision)?, Nearest))
+    pub fn from_number(value: f64, precision: f64, mode: Option<String>) -> JsResult<Float> {
+        Self::wrap(F::from_f64(value, bits(precision)?, rounding(mode)?))
     }
     #[wasm_bindgen(getter)]
     pub fn precision(&self) -> u32 {
         self.0.precision() as u32
     }
     #[wasm_bindgen(js_name=toNumber)]
-    pub fn to_number(&self) -> f64 {
-        self.0.to_f64()
+    pub fn to_number(&self, mode: Option<String>) -> JsResult<f64> {
+        Ok(self.0.to_f64_round(rounding(mode)?))
     }
     #[wasm_bindgen(js_name=toRational)]
     pub fn to_rational(&self) -> Rational {
@@ -353,112 +379,121 @@ impl Float {
     }
     /// Changes precision. Modes are nearest, zero, up, down and away.
     pub fn round(&self, precision: f64, mode: Option<String>) -> JsResult<Float> {
-        let dir = match mode.as_deref().unwrap_or("nearest") {
-            "nearest" => Nearest,
-            "zero" => RoundingMode::TowardZero,
-            "up" => RoundingMode::TowardPositive,
-            "down" => RoundingMode::TowardNegative,
-            "away" => RoundingMode::AwayFromZero,
-            _ => return Err(JsError::new("invalid rounding mode")),
-        };
-        Self::wrap(self.0.round(bits(precision)?, dir))
+        Self::wrap(self.0.checked_round(bits(precision)?, rounding(mode)?)?)
     }
-    pub fn add(&self, other: &Float, precision: Option<f64>) -> JsResult<Float> {
+    /// Real nth root. A negative nonzero value requires odd n.
+    pub fn rootn(&self, n: f64, precision: Option<f64>, mode: Option<String>) -> JsResult<Float> {
+        let n = bounded(n, 1, u32::MAX, "root index")?;
         Self::wrap(
             self.0
-                .add(&other.0, self.binary(other, precision)?, Nearest),
+                .checked_rootn(n, self.p(precision)?, rounding(mode)?)?,
         )
-    }
-    pub fn sub(&self, other: &Float, precision: Option<f64>) -> JsResult<Float> {
-        Self::wrap(
-            self.0
-                .sub(&other.0, self.binary(other, precision)?, Nearest),
-        )
-    }
-    pub fn mul(&self, other: &Float, precision: Option<f64>) -> JsResult<Float> {
-        Self::wrap(
-            self.0
-                .checked_mul(&other.0, self.binary(other, precision)?, Nearest)?,
-        )
-    }
-    pub fn div(&self, other: &Float, precision: Option<f64>) -> JsResult<Float> {
-        Self::wrap(
-            self.0
-                .checked_div(&other.0, self.binary(other, precision)?, Nearest)?,
-        )
-    }
-    pub fn sqrt(&self, precision: Option<f64>) -> JsResult<Float> {
-        Self::wrap(self.0.checked_sqrt(self.p(precision)?, Nearest)?)
-    }
-    pub fn hypot(&self, other: &Float, precision: Option<f64>) -> JsResult<Float> {
-        Self::wrap(
-            self.0
-                .checked_hypot(&other.0, self.binary(other, precision)?, Nearest)?,
-        )
-    }
-    pub fn atan2(&self, x: &Float, precision: Option<f64>) -> JsResult<Float> {
-        Self::wrap(
-            self.0
-                .checked_atan2(&x.0, self.binary(x, precision)?, Nearest)?,
-        )
-    }
-    pub fn pow(&self, exponent: &Float, precision: Option<f64>) -> JsResult<Float> {
-        Self::wrap(
-            self.0
-                .checked_pow(&exponent.0, self.binary(exponent, precision)?, Nearest)?,
-        )
-    }
-    /// Multiplies by multiplier and adds addend with one final rounding.
-    pub fn fma(
-        &self,
-        multiplier: &Float,
-        addend: &Float,
-        precision: Option<f64>,
-    ) -> JsResult<Float> {
-        let p = match precision {
-            Some(p) => bits(p)?,
-            None => self.binary(multiplier, None)?.max(addend.0.precision()),
-        };
-        Self::wrap(self.0.checked_fma(&multiplier.0, &addend.0, p, Nearest)?)
-    }
-    #[wasm_bindgen(js_name=lnGamma)]
-    pub fn ln_gamma(&self, precision: Option<f64>) -> JsResult<Float> {
-        Self::wrap(self.0.checked_ln_gamma(self.p(precision)?, Nearest)?)
-    }
-    pub fn pi(precision: f64) -> JsResult<Float> {
-        Self::wrap(F::checked_pi(bits(precision)?, Nearest)?)
-    }
-    pub fn e(precision: f64) -> JsResult<Float> {
-        Self::wrap(F::checked_e(bits(precision)?, Nearest)?)
-    }
-    #[wasm_bindgen(js_name=eulerGamma)]
-    pub fn euler_gamma(precision: f64) -> JsResult<Float> {
-        Self::wrap(F::checked_euler_gamma(bits(precision)?, Nearest)?)
-    }
-    pub fn catalan(precision: f64) -> JsResult<Float> {
-        Self::wrap(F::checked_catalan(bits(precision)?, Nearest)?)
-    }
-    pub fn ln2(precision: f64) -> JsResult<Float> {
-        Self::wrap(F::checked_ln2(bits(precision)?, Nearest)?)
     }
 }
 
-macro_rules! unary {
-    ($($name:ident => $checked:ident),* $(,)?) => {
+float_methods! {
+    add => add: checked_add, other;
+    sub => sub: checked_sub, other;
+    mul => mul: checked_mul, other;
+    div => div: checked_div, other;
+    fma => fma: checked_fma, multiplier, addend;
+    sqrt => sqrt: checked_sqrt;
+    cbrt => cbrt: checked_cbrt;
+    recip_sqrt => recipSqrt: checked_recip_sqrt;
+    hypot => hypot: checked_hypot, other;
+    agm => agm: checked_agm, other;
+    atan2 => atan2: checked_atan2, x;
+    pow => pow: checked_pow, exponent;
+    ln_gamma => lnGamma: checked_ln_gamma;
+    exp => exp: checked_exp;
+    ln => ln: checked_ln;
+    expm1 => expm1: checked_expm1;
+    log1p => log1p: checked_log1p;
+    exp2 => exp2: checked_exp2;
+    log2 => log2: checked_log2;
+    sin => sin: checked_sin;
+    cos => cos: checked_cos;
+    sinpi => sinpi: checked_sinpi;
+    cospi => cospi: checked_cospi;
+    tan => tan: checked_tan;
+    asin => asin: checked_asin;
+    acos => acos: checked_acos;
+    atan => atan: checked_atan;
+    sinh => sinh: checked_sinh;
+    cosh => cosh: checked_cosh;
+    tanh => tanh: checked_tanh;
+    asinh => asinh: checked_asinh;
+    acosh => acosh: checked_acosh;
+    atanh => atanh: checked_atanh;
+    erf => erf: checked_erf;
+    erfc => erfc: checked_erfc;
+    gamma => gamma: checked_gamma;
+    zeta => zeta: checked_zeta;
+    log10 => log10: checked_log10;
+    exp10 => exp10: checked_exp10;
+}
+
+macro_rules! constants {
+    ($($name:ident => $js:ident: $method:ident;)*) => {
         #[wasm_bindgen]
         impl Float {
-            $(pub fn $name(&self,precision:Option<f64>)->JsResult<Float>{
-                Self::wrap(self.0.$checked(self.p(precision)?,Nearest)?)
-            })*
+            $(
+                #[wasm_bindgen(js_name=$js)]
+                pub fn $name(precision: f64, mode: Option<String>) -> JsResult<Float> {
+                    Self::wrap(F::$method(bits(precision)?, rounding(mode)?)?)
+                }
+            )*
         }
-    };
+    }
 }
-unary! {
-    exp=>checked_exp, ln=>checked_ln, expm1=>checked_expm1, log1p=>checked_log1p,
-    exp2=>checked_exp2, log2=>checked_log2, sin=>checked_sin, cos=>checked_cos,
-    sinpi=>checked_sinpi, cospi=>checked_cospi, tan=>checked_tan,
-    asin=>checked_asin, acos=>checked_acos, atan=>checked_atan,
-    sinh=>checked_sinh, cosh=>checked_cosh, tanh=>checked_tanh,
-    asinh=>checked_asinh, acosh=>checked_acosh, atanh=>checked_atanh,
-    erf=>checked_erf, erfc=>checked_erfc, gamma=>checked_gamma, zeta=>checked_zeta
+
+constants! {
+    pi => pi: checked_pi;
+    e => e: checked_e;
+    euler_gamma => eulerGamma: checked_euler_gamma;
+    catalan => catalan: checked_catalan;
+    ln2 => ln2: checked_ln2;
+}
+
+/// A sequence of copied Float values for single-rounding reductions.
+#[derive(Default)]
+#[wasm_bindgen]
+pub struct FloatVector(Vec<F>);
+
+#[wasm_bindgen]
+impl FloatVector {
+    #[wasm_bindgen(constructor)]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Copy the input. The caller retains ownership of the Float handle.
+    pub fn push(&mut self, value: &Float) {
+        self.0.push(value.0.clone());
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn length(&self) -> usize {
+        self.0.len()
+    }
+
+    /// Sum the stored values with one final rounding.
+    pub fn sum(&self, precision: f64, mode: Option<String>) -> JsResult<Float> {
+        Float::wrap(F::checked_sum(&self.0, bits(precision)?, rounding(mode)?)?)
+    }
+
+    /// Dot product with one final rounding. Both vectors must have equal length.
+    pub fn dot(
+        &self,
+        other: &FloatVector,
+        precision: f64,
+        mode: Option<String>,
+    ) -> JsResult<Float> {
+        Float::wrap(F::checked_dot(
+            &self.0,
+            &other.0,
+            bits(precision)?,
+            rounding(mode)?,
+        )?)
+    }
 }

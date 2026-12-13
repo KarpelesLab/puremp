@@ -525,6 +525,7 @@ fn pump(
     let top = (beta - free_dims(beta, params)).max(2).min(cap);
     let start = params.start_dim.clamp(2, top);
 
+    g.ensure_prefix(r);
     let mut s = Sieve::new(g, kappa, r, params, rng.next());
     for _ in 0..start {
         s.extend_left();
@@ -558,8 +559,7 @@ fn pump(
         Vec::new()
     };
     if g.projected_below(kappa, &x, insert) {
-        g.insert(kappa, &x);
-        g.lll(kappa, r, lll);
+        g.insert_and_lll(kappa, &x, r, lll);
         inserted = true;
     }
     if params.pump_down {
@@ -579,8 +579,7 @@ fn pump(
             {
                 old.clear();
                 old.extend_from_slice(&g.b[kappa..r]);
-                g.insert(l, &x);
-                g.lll(l, r, lll);
+                g.insert_and_lll(l, &x, r, lll);
                 // An insertion at `l` leaves the rows left of `l` alone, so
                 // `π_l` is unchanged and the carry is exactly norm-preserving:
                 // the walk re-sieves an already reduced database.
@@ -628,6 +627,7 @@ fn free_dims(d: usize, params: &SieveParams) -> usize {
 /// then proves `seed` shortest.
 fn enumerate_below(g: &Gso, radius2: &Int, seed: Vec<Int>) -> Vec<Int> {
     let n = g.n();
+    let (d, _) = g.exact(n);
     let mut best_norm = radius2.clone();
     let mut best = seed;
     let mut on_leaf = |x: &[i64]| -> bool {
@@ -643,12 +643,12 @@ fn enumerate_below(g: &Gso, radius2: &Int, seed: Vec<Int>) -> Vec<Int> {
     };
     match g.block_data::<f64>(0, n, None) {
         Some((mu, bn, _)) => {
-            let bound = ratio_f64(radius2, &g.d[1]);
+            let bound = ratio_f64(radius2, &d[1]);
             enumerate_verified(&mu, &bn, None, bound, &mut on_leaf);
         }
         None => {
             let (mu, bn, _) = g.block_data::<Rational>(0, n, None).unwrap();
-            let bound = Rational::new(radius2.clone(), g.d[1].clone());
+            let bound = Rational::new(radius2.clone(), d[1].clone());
             enumerate_verified(&mu, &bn, None, bound, &mut on_leaf);
         }
     }
@@ -736,16 +736,17 @@ struct Sieve<'a> {
 
 impl<'a> Sieve<'a> {
     fn new(g: &Gso, base: usize, r: usize, params: &'a SieveParams, seed: u64) -> Sieve<'a> {
+        let (d, lam) = g.exact(r);
         let stride = r - base;
         let mut mu = vec![Vec::new(); stride];
         let mut rn = vec![0.0; stride];
         let mut rn2 = vec![0.0; stride];
         for i in 0..stride {
             let a = base + i;
-            rn2[i] = ratio_f64(&g.d[a + 1], &g.d[a]);
+            rn2[i] = ratio_f64(&d[a + 1], &d[a]);
             rn[i] = fsqrt(rn2[i]);
             mu[i] = (0..i)
-                .map(|j| ratio_f64(&g.lam[a][base + j], &g.d[base + j + 1]))
+                .map(|j| ratio_f64(&lam[a][base + j], &d[base + j + 1]))
                 .collect();
         }
         Sieve {
@@ -863,12 +864,13 @@ impl<'a> Sieve<'a> {
     /// Re-reads the Gram–Schmidt data of the block from `g`.
     fn read_gso(&mut self, g: &Gso) {
         let base = self.base;
+        let (d, lam) = g.exact(base + self.stride);
         for i in 0..self.stride {
             let a = base + i;
-            self.rn2[i] = ratio_f64(&g.d[a + 1], &g.d[a]);
+            self.rn2[i] = ratio_f64(&d[a + 1], &d[a]);
             self.rn[i] = fsqrt(self.rn2[i]);
             for j in 0..i {
-                self.mu[i][j] = ratio_f64(&g.lam[a][base + j], &g.d[base + j + 1]);
+                self.mu[i][j] = ratio_f64(&lam[a][base + j], &d[base + j + 1]);
             }
         }
     }
@@ -1569,6 +1571,7 @@ fn project_coeffs(g: &Gso, base: usize, r: usize, v: &[Int]) -> Option<Vec<i64>>
     // `Λ_i = ⟨v, dᵢ·b*ᵢ⟩ ∈ ℤ`, by the same exact recursion the integral
     // Gram–Schmidt update uses (which is where the divisions' exactness comes
     // from): `Λ_i = (d_t·Λ_i − Λ_t·λ_{i,t})/d_t` unrolled over `t < i`.
+    let (d, lam) = g.exact(r);
     let mut lamv: Vec<Int> = Vec::with_capacity(r);
     for i in 0..r {
         let mut u = Int::ZERO;
@@ -1576,10 +1579,10 @@ fn project_coeffs(g: &Gso, base: usize, r: usize, v: &[Int]) -> Option<Vec<i64>>
             u.addmul(a, b);
         }
         for t in 0..i {
-            u = g.d[t + 1]
+            u = d[t + 1]
                 .mul(&u)
-                .sub(&lamv[t].mul(&g.lam[i][t]))
-                .div_exact(&g.d[t]);
+                .sub(&lamv[t].mul(&lam[i][t]))
+                .div_exact(&d[t]);
         }
         lamv.push(u);
     }
@@ -1592,10 +1595,10 @@ fn project_coeffs(g: &Gso, base: usize, r: usize, v: &[Int]) -> Option<Vec<i64>>
         for j in i + 1..r {
             let cj = c[j - base];
             if cj != 0 {
-                num = num.sub(&Int::from_i64(cj).mul(&g.lam[j][i]));
+                num = num.sub(&Int::from_i64(cj).mul(&lam[j][i]));
             }
         }
-        let (q, rem) = num.div_rem(&g.d[i + 1])?;
+        let (q, rem) = num.div_rem(&d[i + 1])?;
         if !rem.is_zero() {
             return None;
         }
@@ -1968,6 +1971,30 @@ mod tests {
     }
 
     #[test]
+    fn moving_pump_refreshes_exact_coordinates() {
+        let mut rng = Rng::new(0x5eed_a006);
+        let n = 24;
+        let b = rng_basis(&mut rng, n, 500);
+        let params = SieveParams::new(8).with_pump_down(true);
+        let delta = Delta::new(&params.delta);
+        let lll = delta.capped();
+        let mut g = lll99(&b);
+        for k in [0, 1, 4, 2, 10, 16] {
+            // Give each pump a pending tail, even when it finds no candidate.
+            g.insert_and_lll(k, &[1, 0, -1], k + 4, &lll);
+            let end = k + 8;
+            pump(&mut g, k, end, &params, &delta, &lll, &mut rng, usize::MAX);
+            let fresh = Gso::new(g.b.clone()).unwrap();
+            assert_eq!(g.exact(end), fresh.exact(end));
+            for i in k..end {
+                let mut want = vec![0; end - k];
+                want[i - k] = 1;
+                assert_eq!(project_coeffs(&g, k, end, &g.b[i]), Some(want));
+            }
+        }
+    }
+
+    #[test]
     fn sieve_svp_matches_exact_small() {
         let mut rng = Rng::new(0x5eed_a003);
         for n in [5usize, 8, 12, 16] {
@@ -2009,7 +2036,7 @@ mod tests {
             let lll = lll_reduce(&b);
             assert!(sq_norm(&red[0]) <= sq_norm(&lll[0]), "n={n}");
             // Same lattice: equal Gram volume (the full check lives in tests/).
-            let vol = |m: &[Vec<Int>]| Gso::new(m.to_vec()).unwrap().d[n].clone();
+            let vol = |m: &[Vec<Int>]| Gso::new(m.to_vec()).unwrap().exact(n).0[n].clone();
             assert_eq!(vol(&red), vol(&bkz_reduce(&b, 10)), "n={n}");
         }
     }

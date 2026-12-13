@@ -32,9 +32,9 @@
 //! carries the exact integer Gram matrix and hands each row sub-range to the
 //! certified floating-point L² of [`fplll`](super::fplll), which works from
 //! that Gram matrix alone; the exact data is re-derived for the rows the
-//! floating-point pass changed, and the exact loop then finishes the
-//! reduction, so every condition the output has to satisfy is still *checked*
-//! in exact integers.
+//! floating-point pass changed. Rows beyond the active prefix accumulate
+//! pending column updates until that prefix grows. The exact loop finishes
+//! the reduction and checks every output condition in exact integers.
 //!
 //! References: C. P. Schnorr, M. Euchner, *Lattice basis reduction: Improved
 //! practical algorithms and solving subset sum problems*, Math. Programming 66
@@ -297,13 +297,17 @@ impl Delta {
 /// A basis together with its exact integral Gram–Schmidt data
 /// (`d[0..=n]`, `lam[i][j]` for `j < i`; see the parent module).
 ///
-/// The inner LLL ([`Gso::lll`]) works on a prefix of the rows and keeps the
-/// data of all rows consistent, so it can later be swapped for a faster
-/// (e.g. floating-point) LLL that re-derives this state on exit.
+/// [`Gso::lll`] keeps the active prefix exact. The tail is refreshed on
+/// demand in row order so both inputs of each Bareiss step are current.
 pub(super) struct Gso {
     pub(super) b: Vec<Vec<Int>>,
-    pub(super) d: Vec<Int>,
-    pub(super) lam: Vec<Vec<Int>>,
+    d: Vec<Int>,
+    lam: Vec<Vec<Int>>,
+    /// Rows below this index are current. The others carry at most one
+    /// pending interval each, merging overlapping windows of a BKZ tour.
+    ready: usize,
+    /// Column `r` in row `r` denotes the determinant `d[r+1]`.
+    pending: Vec<core::ops::Range<usize>>,
     /// Lower triangle of the exact Gram matrix `⟨b_i, b_j⟩`, kept up to date
     /// alongside `b` — the source of truth of the floating-point LLL, and
     /// empty when it is not in use (below [`FP_LLL_RANK`], where the exact
@@ -335,7 +339,14 @@ impl Gso {
         } else {
             Vec::new()
         };
-        Some(Gso { b, d, lam, gram })
+        Some(Gso {
+            b,
+            d,
+            lam,
+            gram,
+            ready: n,
+            pending: vec![0..0; n],
+        })
     }
 
     pub(super) fn n(&self) -> usize {
@@ -343,8 +354,7 @@ impl Gso {
     }
 
     /// LLL-reduces the rows `[0, end)`, assuming `[0, start)` already are.
-    /// The Gram–Schmidt data of the rows past `end` is kept up to date
-    /// (they are not size-reduced).
+    /// Column updates past `end` may be deferred to a later window.
     ///
     /// From rank [`FP_LLL_RANK`] on, the bulk of the work is done by the
     /// certified floating-point L² on the same row sub-range
@@ -370,7 +380,7 @@ impl Gso {
                 super::fplll::RangeGoal::BestEffort,
             )
         {
-            self.recompute(lo, hi);
+            self.invalidate(lo, hi);
             from = from.min(lo); // a swap cascade may have reached below `start`
             changed = true;
         }
@@ -386,7 +396,10 @@ impl Gso {
     /// The exact integral LLL loop (Cohen §2.6.3) over the rows `[start, end)`,
     /// returning the range `[lowest, highest)` of rows it changed.
     fn lll_exact(&mut self, start: usize, end: usize, delta: &Delta) -> Option<(usize, usize)> {
-        let n = self.n();
+        self.ensure_prefix(end);
+        // Small exact-only bases maintain all rows by cheap integral swaps.
+        // With a cached Gram matrix, defer the swapped columns in the tail.
+        let n = if self.gram.is_empty() { self.n() } else { end };
         let (mut lo, mut hi) = (usize::MAX, 0);
         let mut k = start.max(1);
         while k < end {
@@ -407,6 +420,7 @@ impl Gso {
                 k += 1;
             } else {
                 int_swap(&mut self.b, &mut self.lam, &mut self.d, k, n);
+                self.defer_columns(n, k - 1, k + 1);
                 (lo, hi) = (lo.min(k - 1), hi.max(k + 1));
                 k = (k - 1).max(1);
             }
@@ -414,15 +428,35 @@ impl Gso {
         (lo != usize::MAX).then_some((lo, hi))
     }
 
-    /// Recomputes the Gram–Schmidt data after the rows `[k, h)` were replaced
-    /// by a unimodular combination of themselves: rows `[k, h)` entirely, and
-    /// the columns `[k, h)` of the later rows (everything else is unchanged,
-    /// because the spans of every prefix outside `(k, h)` are unchanged).
-    fn recompute(&mut self, k: usize, h: usize) {
-        let n = self.n();
-        for r in k..n {
-            let cols = if r < h { 0..r + 1 } else { k..h };
-            for j in cols {
+    /// Replacing rows `[k, h)` by a unimodular combination, possibly also
+    /// adding earlier rows, preserves every prefix lattice from `h` onward.
+    /// Thus later rows retain their determinants and all λ outside `[k, h)`.
+    fn invalidate(&mut self, k: usize, h: usize) {
+        self.ready = self.ready.min(k);
+        for (r, cols) in self.pending[..h].iter_mut().enumerate().skip(k) {
+            *cols = 0..r + 1;
+        }
+        self.defer_columns(h, k, h);
+    }
+
+    fn defer_columns(&mut self, start: usize, k: usize, h: usize) {
+        self.ready = self.ready.min(start);
+        for cols in &mut self.pending[start..] {
+            if cols.start == cols.end {
+                *cols = k..h;
+            } else {
+                cols.start = cols.start.min(k);
+                cols.end = cols.end.max(h);
+            }
+        }
+    }
+
+    /// Bring all rows before `end` up to date, strictly in dependency order:
+    /// λ[r][j] needs the earlier columns of row r and the earlier row j.
+    /// A row hit by several sliding windows pays for the covering interval once.
+    pub(super) fn ensure_prefix(&mut self, end: usize) {
+        for r in self.ready..end {
+            for j in core::mem::take(&mut self.pending[r]) {
                 let mut u = if self.gram.is_empty() {
                     let mut u = Int::ZERO;
                     for (x, y) in self.b[r].iter().zip(&self.b[j]) {
@@ -446,6 +480,14 @@ impl Gso {
                 }
             }
         }
+        self.ready = self.ready.max(end);
+    }
+
+    /// Only expose a refreshed prefix to immutable readers such as the
+    /// sieve and its exact change-of-basis checks.
+    pub(super) fn exact(&self, end: usize) -> (&[Int], &[Vec<Int>]) {
+        assert!(end <= self.ready, "Gram–Schmidt prefix needs refreshing");
+        (&self.d[..=end], &self.lam[..end])
     }
 
     /// `Σ xⱼ·b_{k+j}`.
@@ -472,16 +514,17 @@ impl Gso {
     fn projected_norm(&self, k: usize, x: &[i64]) -> Rational {
         let support = x.iter().rposition(|&c| c != 0).map_or(0, |i| i + 1);
         let h = k + support;
+        let (d, lam) = self.exact(h);
         let mut sum = Rational::ZERO;
         for i in k..h {
-            let mut big = Int::from_i64(x[i - k]).mul(&self.d[i + 1]);
+            let mut big = Int::from_i64(x[i - k]).mul(&d[i + 1]);
             for j in i + 1..h {
                 if x[j - k] != 0 {
-                    big.addmul(&Int::from_i64(x[j - k]), &self.lam[j][i]);
+                    big.addmul(&Int::from_i64(x[j - k]), &lam[j][i]);
                 }
             }
             if !big.is_zero() {
-                let term = Rational::new(big.mul(&big), self.d[i].mul(&self.d[i + 1]));
+                let term = Rational::new(big.mul(&big), d[i].mul(&d[i + 1]));
                 sum = sum.add(&term);
             }
         }
@@ -489,7 +532,8 @@ impl Gso {
     }
 
     fn projected_bound(&self, k: usize, delta: &Delta) -> Rational {
-        Rational::new(delta.num.mul(&self.d[k + 1]), delta.den.mul(&self.d[k]))
+        let (d, _) = self.exact(k + 1);
+        Rational::new(delta.num.mul(&d[k + 1]), delta.den.mul(&d[k]))
     }
 
     /// Replaces the block `[k, k+len(x))` by a basis of the same block lattice
@@ -497,7 +541,8 @@ impl Gso {
     /// extended-GCD row operations (unimodular), and refreshes the GSO data.
     pub(super) fn insert(&mut self, k: usize, x: &[i64]) {
         let h = self.insert_rows(k, x);
-        self.recompute(k, h);
+        self.invalidate(k, h);
+        self.ensure_prefix(self.n());
     }
 
     /// [`Gso::insert`] immediately followed by an LLL of the rows `[k, end)`,
@@ -505,7 +550,7 @@ impl Gso {
     /// floating-point LLL reduces the freshly inserted block from the exact
     /// Gram matrix alone, so the data the insertion invalidated need not be
     /// rebuilt before it runs.
-    fn insert_and_lll(&mut self, k: usize, x: &[i64], end: usize, delta: &Delta) {
+    pub(super) fn insert_and_lll(&mut self, k: usize, x: &[i64], end: usize, delta: &Delta) {
         if self.gram.is_empty() {
             self.insert(k, x);
             self.lll_exact(k, end, delta);
@@ -524,7 +569,7 @@ impl Gso {
         ) {
             (lo, hi) = (lo.min(flo), hi.max(fhi));
         }
-        self.recompute(lo, hi);
+        self.invalidate(lo, hi);
         if let Some((elo, ehi)) = self.lll_exact(lo, end, delta) {
             super::fplll::gram_refresh(&mut self.gram, &self.b, elo, ehi);
         }
@@ -650,6 +695,7 @@ impl Gso {
         target: Option<&[Int]>,
     ) -> Option<(Vec<Vec<T>>, Vec<T>, Vec<T>)> {
         let m = h - k;
+        let (d, lam) = self.exact(h);
         let mut mu = Vec::with_capacity(m);
         let mut bn = Vec::with_capacity(m);
         for i in 0..m {
@@ -657,21 +703,18 @@ impl Gso {
             let bi = if i == 0 {
                 T::from_i64(1)
             } else {
-                T::from_norm_ratio(
-                    &self.d[r + 1].mul(&self.d[k]),
-                    &self.d[r].mul(&self.d[k + 1]),
-                )?
+                T::from_norm_ratio(&d[r + 1].mul(&d[k]), &d[r].mul(&d[k + 1]))?
             };
             bn.push(bi);
             mu.push(
                 (0..i)
-                    .map(|j| T::from_coord_ratio(&self.lam[r][k + j], &self.d[k + j + 1]))
+                    .map(|j| T::from_coord_ratio(&lam[r][k + j], &d[k + j + 1]))
                     .collect::<Option<Vec<T>>>()?,
             );
         }
         let t = match target {
             Some(lt) => (0..m)
-                .map(|i| T::from_coord_ratio(&lt[k + i], &self.d[k + i + 1]))
+                .map(|i| T::from_coord_ratio(&lt[k + i], &d[k + i + 1]))
                 .collect::<Option<Vec<T>>>()?,
             None => Vec::new(),
         };
@@ -681,7 +724,8 @@ impl Gso {
     /// Exact SVP over the whole (LLL-reduced) basis.
     fn svp(&self) -> Vec<Int> {
         let n = self.n();
-        let mut best_norm = self.d[1].clone(); // ‖b_0‖²
+        let (d, _) = self.exact(n);
+        let mut best_norm = d[1].clone(); // ‖b_0‖²
         let mut best = self.b[0].clone();
         let mut on_leaf = |x: &[i64]| -> bool {
             let v = self.combine(0, x);
@@ -707,6 +751,7 @@ impl Gso {
     /// Exact CVP over the whole (LLL-reduced) basis.
     fn cvp(&self, target: &[Int]) -> Vec<Int> {
         let n = self.n();
+        let (d, lam) = self.exact(n);
         // Integral coordinates of the target: λ_t[j] = d_{j+1}·μ_{t,j}.
         let mut lt = vec![Int::ZERO; n];
         for j in 0..n {
@@ -715,10 +760,10 @@ impl Gso {
                 u.addmul(x, y);
             }
             for i in 0..j {
-                u = self.d[i + 1]
+                u = d[i + 1]
                     .mul(&u)
-                    .sub(&lt[i].mul(&self.lam[j][i]))
-                    .div_exact(&self.d[i]);
+                    .sub(&lt[i].mul(&lam[j][i]))
+                    .div_exact(&d[i]);
             }
             lt[j] = u;
         }
@@ -726,7 +771,7 @@ impl Gso {
         let mut babai = vec![Int::ZERO; target.len()];
         let two = Int::from_i64(2);
         for i in (0..n).rev() {
-            let di1 = &self.d[i + 1];
+            let di1 = &d[i + 1];
             let q = lt[i].mul(&two).add(di1).div_floor(&di1.mul(&two));
             if q.is_zero() {
                 continue;
@@ -735,7 +780,7 @@ impl Gso {
                 v.addmul(&q, b);
             }
             for j in 0..i {
-                lt[j].submul(&q, &self.lam[i][j]);
+                lt[j].submul(&q, &lam[i][j]);
             }
             lt[i].submul(&q, di1);
         }
@@ -1371,6 +1416,61 @@ mod tests {
             let (d2, _) = integral_gram_schmidt(&red).unwrap();
             assert_eq!(d1.last(), d2.last());
         }
+    }
+
+    #[test]
+    fn lazy_windows_match_fresh_exact_data() {
+        let mut rng = Rng(0x5eed_000b);
+        let delta = Delta::new(&BkzParams::new(4).delta);
+        let n = 12;
+        for fp in [false, true] {
+            let b = random_full_rank(&mut rng, n, 40);
+            let mut lazy = Gso::new_with(b.clone(), Some(fp)).unwrap();
+            let mut eager = Gso::new_with(b, Some(fp)).unwrap();
+            lazy.lll(0, n, &delta);
+            eager.lll(0, n, &delta);
+            // Slide forward, rewind, skip rows, and finally consume the tail.
+            // The last nonzero need not be at the end of the current block.
+            for (k, end) in [(0, 4), (1, 5), (2, 6), (1, 5), (5, 10), (0, 6), (6, n)] {
+                let x = [1, rng.signed(4), -1, 0];
+                lazy.lll(k, end, &delta);
+                eager.lll(k, end, &delta);
+                lazy.insert_and_lll(k, &x, end, &delta);
+                eager.insert(k, &x);
+                eager.lll(k, end, &delta);
+                assert_eq!(lazy.b, eager.b);
+                if fp {
+                    assert_eq!(lazy.ready, end);
+                    assert!(lazy.pending[end..].iter().all(|cols| cols.start < cols.end));
+                    assert_eq!(lazy.gram, super::super::fplll::gram_lower(&lazy.b));
+                }
+                let (d, lam) = integral_gram_schmidt(&lazy.b).unwrap();
+                assert_eq!(lazy.exact(end), (&d[..=end], &lam[..end]));
+                lazy.ensure_prefix(end.saturating_sub(1));
+                assert_eq!(lazy.exact(end), (&d[..=end], &lam[..end]));
+                eager.ensure_prefix(n);
+                assert_eq!(eager.exact(n), (d.as_slice(), lam.as_slice()));
+            }
+        }
+    }
+
+    #[test]
+    fn exact_swap_with_a_pending_tail() {
+        let mut rng = Rng(0x5eed_000c);
+        let b = random_full_rank(&mut rng, 10, 70);
+        let mut g = Gso::new_with(b, Some(true)).unwrap();
+        let delta = Delta::new(&BkzParams::new(4).delta);
+        // Force swaps and size reductions on a prefix with a very long first row.
+        let h = g.insert_rows(0, &[1000, 1]);
+        g.invalidate(0, h);
+        let (lo, hi) = g.lll_exact(0, 5, &delta).unwrap();
+        assert_eq!(lo, 0);
+        super::super::fplll::gram_refresh(&mut g.gram, &g.b, lo, hi);
+        g.ensure_prefix(8);
+        let (d, lam) = integral_gram_schmidt(&g.b).unwrap();
+        assert_eq!(g.exact(8), (&d[..=8], &lam[..8]));
+        g.ensure_prefix(10);
+        assert_eq!(g.exact(10), (d.as_slice(), lam.as_slice()));
     }
 
     #[test]

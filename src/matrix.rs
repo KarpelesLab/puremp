@@ -141,6 +141,119 @@ impl<T> Matrix<T> {
     }
 }
 
+#[cfg(feature = "float")]
+impl Matrix<crate::Float> {
+    fn check_arithmetic(&self, rhs: &Self, precision: u64) -> crate::Result<()> {
+        if precision == 0 || self.data.iter().chain(&rhs.data).any(|x| !x.is_finite()) {
+            return Err(crate::Error::Domain);
+        }
+        if precision >= 1 << 30 {
+            return Err(crate::Error::ResourceLimit);
+        }
+        Ok(())
+    }
+
+    fn checked_zip(
+        &self,
+        rhs: &Self,
+        p: u64,
+        mode: crate::RoundingMode,
+        op: fn(
+            &crate::Float,
+            &crate::Float,
+            u64,
+            crate::RoundingMode,
+        ) -> crate::Result<crate::Float>,
+    ) -> crate::Result<Self> {
+        if self.rows != rhs.rows || self.cols != rhs.cols {
+            return Err(crate::Error::Domain);
+        }
+        self.check_arithmetic(rhs, p)?;
+        let data = self
+            .data
+            .iter()
+            .zip(&rhs.data)
+            .map(|(a, b)| op(a, b, p, mode))
+            .collect::<crate::Result<_>>()?;
+        Ok(Self::new(self.rows, self.cols, data))
+    }
+
+    /// Entrywise sum of two finite matrices of equal shape. Each entry is
+    /// rounded once to the requested precision, between 1 and 2³⁰ − 1 bits.
+    pub fn checked_add(
+        &self,
+        rhs: &Self,
+        p: u64,
+        mode: crate::RoundingMode,
+    ) -> crate::Result<Self> {
+        self.checked_zip(rhs, p, mode, crate::Float::checked_add)
+    }
+
+    /// Entrywise difference with the precision and shape rules of [`Self::checked_add`].
+    pub fn checked_sub(
+        &self,
+        rhs: &Self,
+        p: u64,
+        mode: crate::RoundingMode,
+    ) -> crate::Result<Self> {
+        self.checked_zip(rhs, p, mode, crate::Float::checked_sub)
+    }
+
+    /// Matrix product with one final rounding per dot product. The inner
+    /// dimensions must match. A zero inner dimension gives positive zeros.
+    ///
+    /// Nonfinite inputs, incompatible dimensions and zero precision give
+    /// [`crate::Error::Domain`]. The output precision must be below 2³⁰ bits.
+    /// An unrepresentable final exponent gives [`crate::Error::Overflow`].
+    ///
+    /// ```
+    /// use puremp::{Float, Matrix, RoundingMode::Nearest};
+    /// let f = |v| Float::from_f64(v, 53, Nearest);
+    /// let x = Matrix::new(1, 3, [1e100, 1., -1e100].map(f).to_vec());
+    /// let ones = Matrix::filled(f(1.), 3, 1);
+    /// assert_eq!(x.checked_mul(&ones, 53, Nearest)?.get(0,0), &f(1.));
+    /// # Ok::<(), puremp::Error>(())
+    /// ```
+    pub fn checked_mul(
+        &self,
+        rhs: &Self,
+        p: u64,
+        mode: crate::RoundingMode,
+    ) -> crate::Result<Self> {
+        use crate::{Error, Float};
+        if self.cols != rhs.rows {
+            return Err(Error::Domain);
+        }
+        self.check_arithmetic(rhs, p)?;
+        let len = self.rows.checked_mul(rhs.cols).ok_or(Error::Overflow)?;
+        let mut data = Vec::new();
+        data.try_reserve_exact(len)
+            .map_err(|_| Error::ResourceLimit)?;
+        if self.cols == 0 || len == 0 {
+            data.resize_with(len, || Float::zero(p));
+            return Ok(Self::new(self.rows, rhs.cols, data));
+        }
+        // Transpose borrowed entries once. Share the stored significands
+        // across all products, even when their precisions differ.
+        let mut columns = Vec::new();
+        columns
+            .try_reserve_exact(rhs.data.len())
+            .map_err(|_| Error::ResourceLimit)?;
+        for j in 0..rhs.cols {
+            columns.extend(rhs.data[j..].iter().step_by(rhs.cols));
+        }
+        let mut row = Vec::with_capacity(self.cols);
+        for values in self.data.chunks_exact(self.cols) {
+            row.clear();
+            row.extend(values.iter());
+            for col in columns.chunks_exact(self.cols) {
+                data.push(Float::reduce(&row, Some(col), p, mode, true)?.0);
+            }
+        }
+        Ok(Self::new(self.rows, rhs.cols, data))
+    }
+}
+
 impl<T: Clone> Matrix<T> {
     /// Builds a `rows × cols` matrix with every entry a clone of `value`.
     ///

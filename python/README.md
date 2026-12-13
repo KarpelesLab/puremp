@@ -363,6 +363,22 @@ True
 
 ```
 
+Use `+` and `-` for matrices of equal shape and `@` for matrix
+multiplication. These operators round to nearest at the largest entry
+precision in either matrix. Each dot product rounds once after exact
+accumulation. For explicit precision and rounding, call `add`, `sub` or
+`matmul`. Existing code using nested loops can move to `@` and preserve
+small residuals that rounding individual products can lose.
+
+```pycon
+>>> row = FloatMatrix([[1e100, 1, -1e100]])
+>>> (row @ FloatMatrix([[1], [1], [1]]))[0, 0] == 1
+True
+>>> (a + a - a) == a
+True
+
+```
+
 `solve` uses LU with partial pivoting. Both solvers accept a flat sequence
 or a column matrix and return a column matrix. `least_squares`,
 `pseudoinverse` and `condition_number` accept `max_sweeps=` for the SVD.

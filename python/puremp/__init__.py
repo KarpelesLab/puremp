@@ -211,6 +211,9 @@ if hasattr(_fm, "free"):
     for _name in ("rows", "cols"):
         _fm.bind(_name, _Size, _FM)
     _fm.bind("precision", _U64, _FM)
+    for _name in ("add", "sub", "mul"):
+        if hasattr(_lib, "puremp_fmatrix_" + _name):
+            _fm.bind(_name, _FM, _FM, _FM, _U64, _CInt)
     _fm.bind("transpose", _FM, _FM)
     if hasattr(_lib, "puremp_fmatrix_exp"):
         _fm.bind("exp", _FM, _FM, _U64)
@@ -1511,6 +1514,37 @@ class FloatMatrix(_MatrixBase):
 
     def _bits(self, precision):
         return (self.precision or 53) if precision is None else _precision(precision)
+
+    def _binary(self, name, other, precision, rounding):
+        if not isinstance(other, FloatMatrix):
+            raise TypeError("expected a FloatMatrix")
+        if not hasattr(_fm, name):
+            raise NotImplementedError("Rebuild puremp for floating matrix arithmetic")
+        bits = ((max(self.precision, other.precision) or 53) if precision is None
+                else _precision(precision))
+        operation = getattr(_fm, name)
+        return self._own(operation(self, other, bits, _mode(rounding, RoundingMode)), ValueError)
+
+    def add(self, other, precision=None, rounding=RoundingMode.NEAREST):
+        """Add matrices with one rounding per entry."""
+        return self._binary("add", other, precision, rounding)
+
+    def sub(self, other, precision=None, rounding=RoundingMode.NEAREST):
+        """Subtract matrices with one rounding per entry."""
+        return self._binary("sub", other, precision, rounding)
+
+    def matmul(self, other, precision=None, rounding=RoundingMode.NEAREST):
+        """Multiply matrices with one rounding per exact dot product."""
+        return self._binary("mul", other, precision, rounding)
+
+    def __add__(self, other):
+        return self.add(other) if isinstance(other, FloatMatrix) else NotImplemented
+
+    def __sub__(self, other):
+        return self.sub(other) if isinstance(other, FloatMatrix) else NotImplemented
+
+    def __matmul__(self, other):
+        return self.matmul(other) if isinstance(other, FloatMatrix) else NotImplemented
 
     def _column(self, rhs, precision):
         if not isinstance(rhs, FloatMatrix):

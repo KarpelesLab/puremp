@@ -88,6 +88,21 @@ operation! {
     /// Transposes a floating matrix.
     fn puremp_fmatrix_transpose(a:PurempFMatrix) -> PurempFMatrix { Some(a.transpose()) }
 }
+macro_rules! binary {
+    ($name:ident, $method:ident) => {
+        operation! {
+            #[doc=concat!("Rounded arithmetic via [`Matrix::", stringify!($method), "`].")]
+            fn $name(a:PurempFMatrix,b:PurempFMatrix; precision:u64,rounding:c_int) -> PurempFMatrix {
+                if !(0..=4).contains(&rounding) { return None; }
+                a.$method(b,precision,rounding_from_c(rounding)).ok()
+            }
+        }
+    }
+}
+binary!(puremp_fmatrix_add, checked_add);
+binary!(puremp_fmatrix_sub, checked_sub);
+binary!(puremp_fmatrix_mul, checked_mul);
+
 operation! {
     /// Matrix exponential of a real square matrix.
     fn puremp_fmatrix_exp(a:PurempFMatrix; precision:u64) -> PurempFMatrix {

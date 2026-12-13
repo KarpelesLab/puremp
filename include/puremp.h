@@ -406,6 +406,12 @@ size_t puremp_fmatrix_cols(const PurempFMatrix *a);
 uint64_t puremp_fmatrix_precision(const PurempFMatrix *a); /* maximum, 0 if empty or NULL */
 PurempFloat *puremp_fmatrix_get(const PurempFMatrix *a, size_t row, size_t col);
 PurempFMatrix *puremp_fmatrix_transpose(const PurempFMatrix *a);
+/* Add and subtract equal shapes. Matrix multiplication requires matching
+ * inner dimensions and rounds each exact dot product once. Rounding is
+ * 0 through 4 and precision is 1 through 2^30 - 1. Errors return NULL. */
+PurempFMatrix *puremp_fmatrix_add(const PurempFMatrix *a, const PurempFMatrix *b, uint64_t precision, int rounding);
+PurempFMatrix *puremp_fmatrix_sub(const PurempFMatrix *a, const PurempFMatrix *b, uint64_t precision, int rounding);
+PurempFMatrix *puremp_fmatrix_mul(const PurempFMatrix *a, const PurempFMatrix *b, uint64_t precision, int rounding);
 /* Matrix functions require square input. The principal real logarithm
  * excludes eigenvalues on the nonpositive real axis. max_steps limits
  * QR steps and square roots separately. A failed evaluation returns NULL. */

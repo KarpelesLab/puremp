@@ -43,3 +43,21 @@ fn large_factorial_root_product() {
     let expected = Int::factorial(65537);
     parallel::with_threads(4, || assert_eq!(Int::factorial_parallel(65537), expected));
 }
+
+#[test]
+fn central_coefficients_across_sieve_chunks() {
+    // At least three chunks, including the last partial word. Use the
+    // factorial identity to exercise repeated borrows independently.
+    let (n, k) = (393_241, 196_601);
+    let expected = Int::binomial(n, k);
+    parallel::with_threads(3, || {
+        assert_eq!(Int::binomial_parallel(n, k), expected);
+        assert_eq!(Int::binomial_parallel(n, n - k), expected);
+    });
+    for (n, k) in [(512, 64), (729, 364), (1025, 512), (4097, 137)] {
+        let lhs = Int::binomial_parallel(n, k)
+            .mul(&Int::factorial(k))
+            .mul(&Int::factorial(n - k));
+        assert_eq!(lhs, Int::factorial(n));
+    }
+}

@@ -1447,28 +1447,21 @@ fn fib_pair(n: u64) -> (Int, Int) {
     }
 }
 
-/// Product of the consecutive integers `lo·(lo+1)·…·hi`, evaluated as a balanced
-/// binary product tree (`lo <= hi`, `lo >= 1`).
-///
-/// Splitting the range in half keeps every multiply between two operands of
-/// similar magnitude, which the sub-quadratic multiply stack (Karatsuba/Toom/
-/// NTT) exploits — versus the naive `acc·k` loop whose huge×tiny products are
-/// each linear in the accumulator, giving quadratic total work. Benchmarks show
-/// this wins over the sequential loop across the whole range (even for tiny `n`),
-/// so the tree is used unconditionally; the leaves (single value / adjacent
-/// pair) are the base case.
+/// Consecutive products split into balanced subtrees with fixed-width leaves.
 fn product_range(lo: u64, hi: u64) -> Int {
-    match hi - lo {
-        0 => Int::from_u64(lo),
-        1 => Int::from_u64(lo).mul(&Int::from_u64(hi)),
-        _ => {
-            let mid = lo + (hi - lo) / 2;
-            product_range(lo, mid).mul(&product_range(mid + 1, hi))
+    let count = hi - lo + 1;
+    if count <= 128 && count * u64::from(64 - hi.leading_zeros()) <= 128 {
+        // Every factor has at most bit_length(hi) bits.
+        let mut acc = u128::from(hi);
+        for i in lo..hi {
+            acc *= u128::from(i);
         }
+        return Int::from_u128(acc);
     }
+    let mid = lo + (hi - lo) / 2;
+    product_range(lo, mid).mul(&product_range(mid + 1, hi))
 }
 
-#[cfg(feature = "parallel")]
 mod products;
 
 /// `top·(top-1)·…·(top-count+1)` for `count ≥ 1`, as a balanced product tree.
@@ -1486,20 +1479,22 @@ fn falling_product(top: &Int, count: u64) -> Int {
 impl Int {
     /// Returns `n!` (`0! == 1! == 1`).
     ///
-    /// Evaluated as a balanced product tree over `2·3·…·n` so the multiplies
-    /// feed the fast multiply stack, rather than a sequential huge×tiny loop.
+    /// Uses a prime swing recurrence for large inputs within the sieve
+    /// limit and balanced product trees elsewhere.
     pub fn factorial(n: u64) -> Int {
         if n < 2 {
             return Int::ONE;
+        }
+        if products::use_sieve(n, n) {
+            return products::factorial::<false>(n as u32);
         }
         product_range(2, n)
     }
 
     /// Returns the binomial coefficient `C(n, k)` (`0` if `k > n`).
     ///
-    /// Computes the `k`-term falling product `(n-k+1)·…·n` and `k!` each as a
-    /// balanced product tree, then a single exact division — avoiding the
-    /// per-step `div_exact` of the sequential accumulator loop.
+    /// For large central coefficients a prime sieve gives the factors
+    /// directly. Other inputs use two product trees and an exact division.
     pub fn binomial(n: u64, k: u64) -> Int {
         if k > n {
             return Int::ZERO;
@@ -1507,6 +1502,9 @@ impl Int {
         let k = k.min(n - k);
         if k == 0 {
             return Int::ONE;
+        }
+        if products::use_sieve(n, k) {
+            return products::binomial::<false>(n as u32, k as u32);
         }
         // num / den = C(n, k) is an integer, so the division is exact.
         let num = product_range(n - k + 1, n);

@@ -32,7 +32,7 @@
 //!
 //! # How a step is built
 //!
-//! 1. For fundamental discriminants `D < 0` (increasing `|D|`, from
+//! 1. For fundamental discriminants `D < 0` (increasing class number, from
 //!    [`DISCRIMINANTS`]) with `(D/n) = 1`, solve `4n = t² + |D|v²` by **Cornacchia**
 //!    (Cohen, Algorithm 1.5.3).
 //! 2. The candidate curve orders are `m = n + 1 ∓ a` for the CM traces `a`
@@ -80,56 +80,10 @@ struct Disc {
     poly: &'static [i128],
 }
 
-/// Discriminant table, smallest `|D|` first. The nine class-number-one entries
-/// carry `H_D = x − j` with the classical integral `j`-invariants; a couple of
-/// class-number-two entries carry the full quadratic `H_D` (exercised by the
-/// modular root-finder). Extending this table is a data-only change — soundness
-/// does not depend on it.
-const DISCRIMINANTS: &[Disc] = &[
-    // --- class number 1: H_D(x) = x - j ---
-    Disc {
-        d: -3,
-        poly: &[0, 1],
-    },
-    Disc {
-        d: -4,
-        poly: &[-1728, 1],
-    },
-    Disc {
-        d: -7,
-        poly: &[3375, 1],
-    },
-    Disc {
-        d: -8,
-        poly: &[-8000, 1],
-    },
-    Disc {
-        d: -11,
-        poly: &[32768, 1],
-    },
-    Disc {
-        d: -19,
-        poly: &[884736, 1],
-    },
-    Disc {
-        d: -43,
-        poly: &[884736000, 1],
-    },
-    Disc {
-        d: -67,
-        poly: &[147197952000, 1],
-    },
-    Disc {
-        d: -163,
-        poly: &[262537412640768000, 1],
-    },
-    // --- class number 2: H_D(x) = x² - (j1+j2) x + j1 j2 ---
-    // D = -15: roots (-191025 ± 85995√5)/2.
-    Disc {
-        d: -15,
-        poly: &[-121287375, 191025, 1],
-    },
-];
+// Precomputed Hilbert class polynomials up to degree six. The independent
+// certificate checks do not depend on the numerical generation process.
+mod discriminants;
+use discriminants::DISCRIMINANTS;
 
 /// An affine point on `E/(ℤ/nℤ)`, or the point at infinity (`None`).
 type Pt = Option<(ModInt, ModInt)>;
@@ -173,7 +127,14 @@ fn ec_add(a: &ModInt, p: &Pt, q: &Pt) -> EcResult {
         if y1 == y2 {
             return ec_double(a, p);
         }
-        return Ok(None); // P = -Q
+        // Over a composite modulus, equal squares need not imply that
+        // unequal ordinates are opposite. Reduction modulo every prime
+        // factor must agree on the point at infinity.
+        return if y1.add(y2).is_zero() {
+            Ok(None)
+        } else {
+            Err(())
+        };
     }
     let den = x2.sub(x1);
     let inv = den.inv().ok_or(())?;
@@ -306,28 +267,18 @@ fn candidate_orders(n: &Int, d: i64, t: &Int, v: &Int) -> Vec<Int> {
 /// with `m = k·q` when the residual cofactor `q` is a probable prime satisfying
 /// `q < n` (so the downrun makes progress) and `q > (n^{1/4}+1)²`. Otherwise
 /// `None`.
-fn split_order(m: &Int, n: &Int) -> Option<(Int, Int)> {
-    let mut c = m.clone();
-    let two = Int::from(2);
-    while c.is_even() {
-        c = c.div_trunc(&two);
-    }
-    let mut d = 3u64;
-    while d <= SMOOTH_BOUND {
-        let dd = Int::from(d);
-        if dd.mul(&dd) > c {
-            break;
+fn split_order(m: &Int, n: &Int, primes: &[u64]) -> Option<(Int, Int)> {
+    let mut c = m.magnitude();
+    for &p in primes {
+        // For n ≥ 2^64 even a 32-bit cofactor is too small by Hasse.
+        if c.bit_len() <= 32 {
+            return None;
         }
-        loop {
-            let (quot, rem) = c.div_rem_trunc(&dd);
-            if rem.is_zero() {
-                c = quot;
-            } else {
-                break;
-            }
+        while c.rem_small(p) == 0 {
+            c = c.divmod_small(p).0;
         }
-        d += 2;
     }
+    let c = Int::from(c);
     if c <= Int::ONE || &c >= n {
         return None;
     }
@@ -512,7 +463,7 @@ fn witness_on_curve(a: &ModInt, b: &ModInt, k: &Int, q: &Int, sample: &ModInt) -
         }
         let top = ec_mul(a, &qk, q)?; // [q]([k]P) = [m]P
         if top.is_none() {
-            return Ok(qk); // success: [k]P ≠ O and [m]P = O
+            return Ok(p); // success: [k]P ≠ O and [m]P = O
         }
         // [m]P ≠ O ⇒ curve order ≠ m: wrong twist, stop scanning points.
         return Ok(None);
@@ -574,6 +525,7 @@ fn build_curve(j: &ModInt, k: &Int, q: &Int, sample: &ModInt, n: &Int) -> Option
 /// only invoking ECPP for `n ≥ 2⁶⁴`).
 pub(crate) fn prove_ecpp(n: &Int) -> Option<EcppCert> {
     let sample = ModInt::new(Int::ZERO, n.clone());
+    let primes = crate::int_roots::primes_up_to(SMOOTH_BOUND);
     for entry in DISCRIMINANTS {
         let (t, v) = match cornacchia(n, entry.d) {
             Some(sol) => sol,
@@ -583,7 +535,7 @@ pub(crate) fn prove_ecpp(n: &Int) -> Option<EcppCert> {
         // Any order must factor as k·q before the (possibly costly) root search.
         let mut splits: Vec<(Int, Int, Int)> = Vec::new(); // (m, q, k)
         for m in &orders {
-            if let Some((q, k)) = split_order(m, n) {
+            if let Some((q, k)) = split_order(m, n, &primes) {
                 splits.push((m.clone(), q, k));
             }
         }
@@ -719,6 +671,49 @@ mod tests {
         }
     }
 
+    #[test]
+    fn equal_abscissas_over_composite_ring() {
+        // On y² = x³ + 1 modulo 35 the roots 1 and 6 of y² = 1
+        // coincide mod 5 and are opposite mod 7.
+        let a = ModInt::new(Int::ZERO, 35.into());
+        let point = |y: i64| Some((a.clone(), a.of(y.into())));
+        assert!(ec_add(&a, &point(1), &point(6)).is_err());
+        assert_eq!(ec_add(&a, &point(1), &point(34)), Ok(None));
+    }
+
+    #[test]
+    fn class_polynomials_split_at_represented_primes() {
+        // Check every coefficient by reducing at primes represented by
+        // the principal form. All j-invariants must be rational there.
+        let primes = crate::int_roots::primes_up_to(4096);
+        for entry in DISCRIMINANTS {
+            let mut tested = 0;
+            for &p in &primes {
+                if p < 1000 || cornacchia(&Int::from(p), entry.d).is_none() {
+                    continue;
+                }
+                let sample = ModInt::new(Int::ZERO, p.into());
+                let f = Poly::new(entry.poly.iter().map(|&x| sample.of(x.into())).collect());
+                let x = poly_x(&sample);
+                if f.gcd(&f.derivative()).degree() == Some(0) {
+                    assert_eq!(
+                        poly_powmod(&x, &p.into(), &f, &sample),
+                        x.rem(&f),
+                        "D={}, p={p}",
+                        entry.d
+                    );
+                    let j = class_poly_root(entry, &sample).unwrap();
+                    assert!(f.eval(&j).is_zero());
+                    tested += 1;
+                }
+                if tested == 2 {
+                    break;
+                }
+            }
+            assert_eq!(tested, 2, "D={}", entry.d);
+        }
+    }
+
     /// Modular root-finding recovers a root of the class-number-two H_{-15}.
     #[test]
     fn class_poly_root_degree_two() {
@@ -755,6 +750,17 @@ mod tests {
             assert!(cert.q.is_prime_bpsw());
             assert_eq!(cert.m, cert.k.mul(&cert.q));
         }
+    }
+
+    #[test]
+    fn cubic_class_polynomial_finds_an_additional_proof() {
+        // No class number one or two order in the table yields an
+        // admissible split. The order below comes from D = -23.
+        let n = Int::from(19_807_040_628_566_084_398_385_995_847i128);
+        let cert = prove_ecpp(&n).unwrap();
+        let (t, v) = cornacchia(&n, -23).unwrap();
+        assert!(candidate_orders(&n, -23, &t, &v).contains(&cert.m));
+        assert!(verify_ecpp(&n, &cert));
     }
 
     /// Every single-field mutation of a valid ECPP certificate is rejected.

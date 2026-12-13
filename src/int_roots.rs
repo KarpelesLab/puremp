@@ -27,15 +27,17 @@ const SQUARE_MOD_256: [bool; 256] = {
 };
 
 /// Primes `≤ n` (ascending), by the sieve of Eratosthenes.
-fn primes_up_to(n: u64) -> Vec<u64> {
+pub(crate) fn primes_up_to(n: u64) -> Vec<u64> {
     let n = n as usize;
     let mut composite = alloc::vec![false; n + 1];
     let mut out = Vec::new();
     for i in 2..=n {
         if !composite[i] {
             out.push(i as u64);
-            for j in (i * i..=n).step_by(i) {
-                composite[j] = true;
+            if i <= n / i {
+                for j in (i * i..=n).step_by(i) {
+                    composite[j] = true;
+                }
             }
         }
     }

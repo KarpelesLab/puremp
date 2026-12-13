@@ -48,8 +48,12 @@
 use crate::{Error, Float, Int, Result, RoundingMode::Nearest};
 use alloc::vec::Vec;
 
+mod bayes;
+pub use bayes::Dirichlet;
 mod discrete;
-pub use discrete::{Binomial, Geometric, Hypergeometric, Multinomial, NegativeBinomial, Poisson};
+pub use discrete::{
+    Binomial, Categorical, Geometric, Hypergeometric, Multinomial, NegativeBinomial, Poisson,
+};
 mod distributions;
 pub use distributions::{
     Beta, Cauchy, ChiSquared, FisherF, Gamma, LogNormal, Logistic, Pareto, StudentT, Weibull,

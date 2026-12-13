@@ -759,23 +759,10 @@ impl Multinomial {
         if self.trials > 1 << 20 {
             return Err(Error::ResourceLimit);
         }
-        let mut accum = Int::ZERO;
-        let boundaries: Vec<_> = self
-            .weights
-            .iter()
-            .map(|x| {
-                accum = accum.add(x);
-                accum.clone()
-            })
-            .collect();
-        let bits = u64::from(self.total.sub_u64(1).bit_len());
-        let mut counts = alloc::vec![0;boundaries.len()];
+        let sampler = Categorical::from_counts(self);
+        let mut counts = alloc::vec![0;self.weights.len()];
         for _ in 0..self.trials {
-            let r = (0..128)
-                .map(|_| Int::random_bits(bits, rng))
-                .find(|x| x < &self.total)
-                .ok_or(Error::NoConvergence)?;
-            counts[boundaries.partition_point(|k| k <= &r)] += 1;
+            counts[sampler.draw(rng)?] += 1;
         }
         Ok(counts)
     }
@@ -797,5 +784,93 @@ impl Multinomial {
         };
         law.simplify();
         Ok(law)
+    }
+}
+
+/// A distribution over zero-based category indices. Cumulative integer
+/// weights are cached so draws use binary search and no rounded probabilities.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Categorical {
+    boundaries: Vec<Int>,
+    draw_bits: u64,
+}
+
+impl Categorical {
+    fn from_counts(counts: &Multinomial) -> Self {
+        let mut accum = Int::ZERO;
+        let boundaries = counts
+            .weights
+            .iter()
+            .map(|x| {
+                accum += x;
+                accum.clone()
+            })
+            .collect();
+        Self {
+            boundaries,
+            draw_bits: u64::from(counts.total.sub_u64(1).bit_len()),
+        }
+    }
+    /// Requires nonnegative probabilities with exact binary sum one.
+    pub fn new(probabilities: Vec<Float>) -> Result<Self> {
+        Ok(Self::from_counts(&Multinomial::new(1, probabilities)?))
+    }
+    /// Normalizes nonnegative weights as in [`Multinomial::from_weights`].
+    pub fn from_weights(weights: &[Float]) -> Result<Self> {
+        Ok(Self::from_counts(&Multinomial::from_weights(1, weights)?))
+    }
+    /// Fits a categorical law to aggregate counts in category order.
+    pub fn fit_mle(counts: &[u64]) -> Result<Self> {
+        Ok(Self::from_counts(&Multinomial::fit_mle(counts)?))
+    }
+    /// Number of categories, including any with zero probability.
+    pub fn categories(&self) -> usize {
+        self.boundaries.len()
+    }
+    fn total(&self) -> &Int {
+        self.boundaries.last().expect("positive total")
+    }
+    fn mass(&self, k: usize, log: bool, p: u64, mode: Mode) -> Result<Float> {
+        let right = self.boundaries.get(k).ok_or(Error::Domain)?;
+        let left = if k == 0 {
+            &Int::ZERO
+        } else {
+            &self.boundaries[k - 1]
+        };
+        exact_probability(&(right - left), self.total(), log, p, mode)
+    }
+    /// Correctly rounded mass for a valid index.
+    pub fn checked_pmf(&self, k: usize, p: u64, mode: Mode) -> Result<Float> {
+        self.mass(k, false, p, mode)
+    }
+    /// Correctly rounded log mass for a valid index. Zero mass gives −∞.
+    pub fn checked_logpmf(&self, k: usize, p: u64, mode: Mode) -> Result<Float> {
+        self.mass(k, true, p, mode)
+    }
+    /// Mass rounded to nearest.
+    pub fn pmf(&self, k: usize, p: u64) -> Result<Float> {
+        self.checked_pmf(k, p, Nearest)
+    }
+    /// Log mass rounded to nearest.
+    pub fn logpmf(&self, k: usize, p: u64) -> Result<Float> {
+        self.checked_logpmf(k, p, Nearest)
+    }
+    /// Individual probabilities rounded to nearest.
+    pub fn probabilities(&self, p: u64) -> Result<Vec<Float>> {
+        (0..self.categories()).map(|k| self.pmf(k, p)).collect()
+    }
+    fn draw(&self, rng: &mut impl crate::RandomSource) -> Result<usize> {
+        let total = self.total();
+        let r = (0..128)
+            .map(|_| Int::random_bits(self.draw_bits, rng))
+            .find(|x| x < total)
+            .ok_or(Error::NoConvergence)?;
+        Ok(self.boundaries.partition_point(|k| k <= &r))
+    }
+    /// Samples the exact integer ratios with at most 128 rejection attempts.
+    /// The precision argument is validated for consistency with count samplers.
+    pub fn sample(&self, precision: u64, rng: &mut impl crate::RandomSource) -> Result<usize> {
+        working(precision, [])?;
+        self.draw(rng)
     }
 }

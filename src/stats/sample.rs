@@ -88,7 +88,7 @@ use super::{
 // Marsaglia and Tsang's gamma sampler. For a < 1, first sample shape a+1,
 // then multiply by an independent U^(1/a). The iteration cap also handles
 // a defective source that keeps returning the same rejected proposal.
-fn unit_gamma(a: &Float, w: u64, rng: &mut impl RandomSource) -> Result<Float> {
+pub(super) fn unit_gamma(a: &Float, w: u64, rng: &mut impl RandomSource) -> Result<Float> {
     let one = num(1, w);
     if a == &one {
         return Ok(-open_unit(w, rng).checked_ln(w, Nearest)?);

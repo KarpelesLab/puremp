@@ -420,3 +420,8 @@ pub use optimize::{NonlinearSolution, levenberg_marquardt, solve_nonlinear};
 
 mod trajectory;
 pub use trajectory::{EventDirection, OdeEvent, OdeTrajectory, ode_dopri5_dense};
+
+#[cfg(feature = "linalg")]
+mod stiff;
+#[cfg(feature = "linalg")]
+pub use stiff::{ode_sdirk2, ode_sdirk2_system};

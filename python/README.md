@@ -235,3 +235,36 @@ places and decimal power exponents range from 0 through 2³² − 1. These are
 representation limits. Check input lengths, precision, scale differences,
 exponents and output sizes against available resources before calling into
 the library. Excessive requests can exhaust memory and abort the process.
+
+## Numerical functions
+
+`Float.fma(multiplier, addend)` rounds the product and sum once. `hypot`,
+`atan2` and `pow` accept a second numeric argument. The default precision
+is the largest among the `Float` operands. Use `precision=` and `rounding=`
+to choose a different result precision or rounding direction.
+
+`exp2`, `expm1`, `log2`, `log1p`, `sinpi`, `cospi`, `asin`, `acos`, `atan`,
+`sinh`, `cosh`, `tanh`, `asinh`, `acosh`, `atanh`, `erf` and `erfc` use the
+same controls. These checked methods reject nonfinite and out-of-domain
+arguments with `ValueError`.
+
+```pycon
+>>> from puremp import Float
+>>> print(Float(1.25, 3).fma(1.25, -1.5).to_string(4))
+0.0625
+>>> a = Float(1, precision=128)
+>>> print(a.regularized_beta(2, 0.5))
+0.75
+>>> a.gamma_q(100) == Float(-100, 128).exp()
+True
+
+```
+
+`a.gamma_p(x)` and `a.gamma_q(x)` evaluate the regularized lower and
+upper incomplete gamma functions. `lower_incomplete_gamma` and
+`upper_incomplete_gamma` omit normalization. `a.incomplete_beta(b, x)`,
+`a.regularized_beta(b, x)` and `a.regularized_beta_complement(b, x)`
+evaluate the incomplete beta and its probability tails. `erf_inv` and
+`erfc_inv` invert the error functions. These approximations take an
+optional `precision=`. For small upper tails use the complementary
+function directly to avoid subtracting nearly equal values.

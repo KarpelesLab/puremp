@@ -126,6 +126,21 @@ if hasattr(_lib, "puremp_float_tan"):
     _f.bind("tan", _F, _F, _U64, _CInt)
 else:
     _f.tan = None
+
+# Optional symbols keep earlier wheels usable for existing operations.
+for _names, _arity, _rounded in (
+    ("exp2 expm1 log2 log1p sinpi cospi asin acos atan sinh cosh tanh asinh acosh atanh erf erfc", 1, True),
+    ("hypot pow", 2, True),
+    ("atan2", 2, True),
+    ("fma", 3, True),
+    ("erf_inv erfc_inv", 1, False),
+    ("gamma_p gamma_q lower_incomplete_gamma upper_incomplete_gamma", 2, False),
+    ("regularized_beta regularized_beta_complement incomplete_beta", 3, False),
+):
+    for _name in _names.split():
+        if hasattr(_lib, "puremp_float_" + _name):
+            _f.bind(_name, _F, *([_F] * _arity), _U64, *((_CInt,) if _rounded else ()))
+
 _d.bind("to_scientific_string", _Raw, _D)
 _d.bind("div", _D, _D, _D, _U32, _CInt)
 _d.bind("div_quantized", _D, _D, _D, _I64, _CInt)
@@ -617,6 +632,113 @@ class Float(_Number):
         if _f.tan is None:
             raise NotImplementedError("Rebuild the puremp shared library to enable Float.tan()")
         return self._unary(_f.tan, precision, rounding)
+
+    def _math(self, name, args, precision, rounding):
+        operation = getattr(_f, name, None)
+        if operation is None:
+            raise NotImplementedError(f"Rebuild the puremp library to enable Float.{name}()")
+        bits = (_precision(precision) if precision is not None else
+                max([self.precision] + [x.precision for x in args if isinstance(x, Float)]))
+        values = [self._coerce(arg) for arg in args]
+        if any(x is NotImplemented for x in values):
+            raise TypeError("expected Float, integer or native float operands")
+        modes = () if rounding is None else (_mode(rounding, RoundingMode),)
+        return self._own(operation(self, *values, bits, *modes), ValueError)
+
+    def exp2(self, precision=None, rounding=RoundingMode.NEAREST):
+        return self._math("exp2", (), precision, rounding)
+
+    def expm1(self, precision=None, rounding=RoundingMode.NEAREST):
+        return self._math("expm1", (), precision, rounding)
+
+    def log2(self, precision=None, rounding=RoundingMode.NEAREST):
+        return self._math("log2", (), precision, rounding)
+
+    def log1p(self, precision=None, rounding=RoundingMode.NEAREST):
+        return self._math("log1p", (), precision, rounding)
+
+    def sinpi(self, precision=None, rounding=RoundingMode.NEAREST):
+        return self._math("sinpi", (), precision, rounding)
+
+    def cospi(self, precision=None, rounding=RoundingMode.NEAREST):
+        return self._math("cospi", (), precision, rounding)
+
+    def asin(self, precision=None, rounding=RoundingMode.NEAREST):
+        return self._math("asin", (), precision, rounding)
+
+    def acos(self, precision=None, rounding=RoundingMode.NEAREST):
+        return self._math("acos", (), precision, rounding)
+
+    def atan(self, precision=None, rounding=RoundingMode.NEAREST):
+        return self._math("atan", (), precision, rounding)
+
+    def sinh(self, precision=None, rounding=RoundingMode.NEAREST):
+        return self._math("sinh", (), precision, rounding)
+
+    def cosh(self, precision=None, rounding=RoundingMode.NEAREST):
+        return self._math("cosh", (), precision, rounding)
+
+    def tanh(self, precision=None, rounding=RoundingMode.NEAREST):
+        return self._math("tanh", (), precision, rounding)
+
+    def asinh(self, precision=None, rounding=RoundingMode.NEAREST):
+        return self._math("asinh", (), precision, rounding)
+
+    def acosh(self, precision=None, rounding=RoundingMode.NEAREST):
+        return self._math("acosh", (), precision, rounding)
+
+    def atanh(self, precision=None, rounding=RoundingMode.NEAREST):
+        return self._math("atanh", (), precision, rounding)
+
+    def erf(self, precision=None, rounding=RoundingMode.NEAREST):
+        return self._math("erf", (), precision, rounding)
+
+    def erfc(self, precision=None, rounding=RoundingMode.NEAREST):
+        return self._math("erfc", (), precision, rounding)
+
+    def hypot(self, other, precision=None, rounding=RoundingMode.NEAREST):
+        return self._math("hypot", (other,), precision, rounding)
+
+    def pow(self, other, precision=None, rounding=RoundingMode.NEAREST):
+        return self._math("pow", (other,), precision, rounding)
+
+    def atan2(self, x, precision=None, rounding=RoundingMode.NEAREST):
+        return self._math("atan2", (x,), precision, rounding)
+
+    def fma(self, multiplier, addend, precision=None, rounding=RoundingMode.NEAREST):
+        return self._math("fma", (multiplier, addend), precision, rounding)
+
+    def erf_inv(self, precision=None):
+        return self._math("erf_inv", (), precision, None)
+
+    def erfc_inv(self, precision=None):
+        return self._math("erfc_inv", (), precision, None)
+
+    def gamma_p(self, x, precision=None):
+        return self._math("gamma_p", (x,), precision, None)
+
+    def gamma_q(self, x, precision=None):
+        return self._math("gamma_q", (x,), precision, None)
+
+    def lower_incomplete_gamma(self, x, precision=None):
+        return self._math("lower_incomplete_gamma", (x,), precision, None)
+
+    def upper_incomplete_gamma(self, x, precision=None):
+        return self._math("upper_incomplete_gamma", (x,), precision, None)
+
+    def regularized_beta(self, b, x, precision=None):
+        return self._math("regularized_beta", (b, x), precision, None)
+
+    def regularized_beta_complement(self, b, x, precision=None):
+        return self._math("regularized_beta_complement", (b, x), precision, None)
+
+    def incomplete_beta(self, b, x, precision=None):
+        return self._math("incomplete_beta", (b, x), precision, None)
+
+    def __pow__(self, exponent, modulo=None):
+        if modulo is not None:
+            return NotImplemented
+        return self.pow(exponent)
 
 
 class Decimal(_Number):

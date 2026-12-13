@@ -252,3 +252,32 @@ int main(void) {
 
 See [the accuracy checks](https://github.com/KarpelesLab/puremp/blob/master/docs/differential.md#special-functions-and-distributions-with-mpmath)
 to compare the bindings with independent reference values.
+
+## Parallel evaluation
+
+Enable `parallel` alongside `float` to evaluate independent arguments
+on several CPU cores. `parallel::try_map` preserves input order and
+reports the first error in that order. Use `parallel::map` when you
+want an individual `Result` for each argument, including failed inputs.
+
+```rust
+# #[cfg(feature = "parallel")]
+# {
+use puremp::{Float, RoundingMode::Nearest, parallel};
+
+let inputs: Vec<_> = (1..=16)
+    .map(|k| Float::from_f64(k as f64 / 2., 128, Nearest))
+    .collect();
+let values = parallel::with_threads(4, || {
+    parallel::try_map(&inputs, |x| x.checked_gamma(128, Nearest))
+})?;
+assert_eq!(values[1], inputs[1]); // Γ(1) = 1
+assert_eq!(values[5], inputs[3]); // Γ(3) = 2
+# }
+# Ok::<(),puremp::Error>(())
+```
+
+This also works for `Complex<Float>` with the `complex` feature.
+Use larger chunks with `parallel::map_indices` to amortize thread
+creation over many inexpensive evaluations. Keep each callback
+independent of its neighbors and of the order of execution.

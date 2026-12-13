@@ -765,6 +765,17 @@ impl Float {
             if p <= 64
                 && let ([x], [y]) = (sa.as_limbs(), sb.as_limbs())
             {
+                if self.precision == p && rhs.precision == p {
+                    let sum = u128::from(*x) + u128::from(*y);
+                    return arithmetic::finish_word(
+                        na,
+                        (sum >> 1) as u64,
+                        i128::from(ea) + 1,
+                        p,
+                        mode,
+                        (sum & 1 != 0, false),
+                    );
+                }
                 return arithmetic::round_wide(
                     na,
                     u128::from(*x) + u128::from(*y),
@@ -773,7 +784,7 @@ impl Float {
                     mode,
                 );
             }
-            if p <= 2048 && p.is_multiple_of(64) && self.precision == p && rhs.precision == p {
+            if p <= 4096 && p.is_multiple_of(64) && self.precision == p && rhs.precision == p {
                 let (sum, guard) = sa.aligned_sum(sb);
                 return Self::finish_limbs(na, sum, i128::from(ea) + 1, p, mode, (guard, false));
             }
@@ -890,6 +901,23 @@ impl Float {
                         sa.as_limbs().try_into().unwrap(),
                         sb.as_limbs().try_into().unwrap(),
                     );
+                    return Self::finish_limbs(
+                        na ^ nb,
+                        sig,
+                        i128::from(*ea) + i128::from(*eb) + i128::from(shift),
+                        precision,
+                        mode,
+                        bits,
+                    );
+                }
+                if precision == 1024
+                    && self.precision == 1024
+                    && rhs.precision == 1024
+                    && let Some((sig, shift, bits)) = Nat::high_sixteen(
+                        sa.as_limbs().try_into().unwrap(),
+                        sb.as_limbs().try_into().unwrap(),
+                    )
+                {
                     return Self::finish_limbs(
                         na ^ nb,
                         sig,

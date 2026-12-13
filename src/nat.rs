@@ -3459,7 +3459,14 @@ impl Nat {
         let mut out = alloc::vec![0 as Limb; self.limbs.len() + rhs.limbs.len()];
         // Already zeroed: rows over the longer operand directly.
         let (long, short) = order_by_len(&self.limbs, &rhs.limbs);
-        mul_into_schoolbook(short, long, &mut out);
+        // Fixed row lengths let the compiler unroll the inner products.
+        if long.len() == 16 && short.len() == 16 {
+            for i in (0..16).step_by(2) {
+                addmul2_row(&mut out[i..i + 18], &long[..16], short[i], short[i + 1]);
+            }
+        } else {
+            mul_into_schoolbook(short, long, &mut out);
+        }
         let mut n = Nat { limbs: out };
         n.normalize();
         n
@@ -5169,6 +5176,24 @@ impl Nat {
     pub(crate) fn aligned_sum(&self, rhs: &Nat) -> (Nat, bool) {
         let (a, b) = (&self.limbs, &rhs.limbs);
         debug_assert_eq!(a.len(), b.len());
+        // A fixed-size addition lets the compiler unroll the carry
+        // chain and vectorize the subsequent one-bit shift.
+        if a.len() == 64 {
+            let mut buf = [0; 64];
+            let carry = add_n3(&mut buf, &a[..64], &b[..64]);
+            debug_assert!(carry);
+            let guard = buf[0] & 1 != 0;
+            for i in 0..63 {
+                buf[i] = (buf[i] >> 1) | (buf[i + 1] << 63);
+            }
+            buf[63] = (buf[63] >> 1) | (1 << 63);
+            return (
+                Nat {
+                    limbs: buf.to_vec(),
+                },
+                guard,
+            );
+        }
         let mut limbs = Vec::with_capacity(a.len());
         let mut value = a[0] as u128 + b[0] as u128;
         let guard = value & 1 != 0;
@@ -5206,6 +5231,46 @@ impl Nat {
             256 - shift,
             (guard, sticky),
         )
+    }
+
+    /// A 1024-bit product, omitting the low triangle of partial products.
+    /// Each of seven omitted two-limb rows contributes less than B^15,
+    /// where B = 2^64. In the retained window this is word 2. Even when
+    /// normalizing left by one bit we discard at least its low 62 bits.
+    #[cfg(feature = "float")]
+    pub(crate) fn high_sixteen(a: &[Limb; 16], b: &[Limb; 16]) -> Option<(Nat, u64, (bool, bool))> {
+        let mut out = [0; 19];
+        macro_rules! row {
+            ($i:literal) => {
+                addmul2_row(&mut out[..5 + $i], &b[13 - $i..], a[$i], a[$i + 1]);
+            };
+        }
+        row!(0);
+        row!(2);
+        row!(4);
+        row!(6);
+        row!(8);
+        row!(10);
+        row!(12);
+        addmul2_row(&mut out[1..], b, a[14], a[15]);
+        let low = out[2] & ((1 << 62) - 1);
+        if low == 0 || low > ((1 << 62) - 1) - 7 {
+            return None;
+        }
+        let shift = 1 - (out[18] >> 63);
+        let guard = out[2] & (1 << (63 - shift)) != 0;
+        if shift != 0 {
+            for i in (3..19).rev() {
+                out[i] = (out[i] << 1) | (out[i - 1] >> 63);
+            }
+        }
+        Some((
+            Nat {
+                limbs: out[3..].to_vec(),
+            },
+            1024 - shift,
+            (guard, true),
+        ))
     }
 
     /// Leading portion of a product, with enough low bits to round in
@@ -5296,6 +5361,14 @@ impl Nat {
             return Nat::zero();
         }
         let shift = b[n - 1].leading_zeros();
+        // A normalized four-limb divisor needs only an eight-limb
+        // dividend buffer. Constant lengths specialize the inner loop.
+        if n == 4 && a.len() == 8 && shift == 0 {
+            let mut u = [0; 8];
+            let mut q = alloc::vec![0; 5];
+            knuth_aligned::<false>(&a[..8], &b[..4], &mut q[..5], &mut u);
+            return Nat::from_limb_vec(q);
+        }
         // Enough for a double-width dividend and a shifted 4096-bit divisor.
         const STACK_LIMBS: usize = 3 * 64 + 2;
         // Only a shifted divisor needs scratch of its own and one extra
@@ -5679,6 +5752,7 @@ fn shr_limbs_in_place(x: &mut [Limb], shift: u32) {
 /// Borrow an already normalized divisor. Compare the leading n limbs
 /// once to obtain the top quotient digit (0 or 1), leaving the high
 /// remainder strictly below b, as required by the division kernel.
+#[inline]
 fn knuth_aligned<const QUOTIENT_ONLY: bool>(
     a: &[Limb],
     b: &[Limb],
@@ -5711,6 +5785,7 @@ fn knuth_aligned<const QUOTIENT_ONLY: bool>(
 /// rare one-too-large case, caught by the borrow out of the fused
 /// multiply-subtract over the remaining `n − 2` limbs and fixed by adding `d`
 /// back once.
+#[inline]
 fn div_schoolbook_normalized<const QUOTIENT_ONLY: bool>(
     u: &mut [Limb],
     d: &[Limb],
@@ -5721,6 +5796,7 @@ fn div_schoolbook_normalized<const QUOTIENT_ONLY: bool>(
 
 // A final half-block from Burnikel–Ziegler can reuse its product buffer
 // and multiplication scratch if the deferred terms must be evaluated.
+#[inline]
 fn div_schoolbook_impl<const QUOTIENT_ONLY: bool>(
     ws: &mut [Limb],
     u: &mut [Limb],
@@ -5792,8 +5868,20 @@ fn div_schoolbook_impl<const QUOTIENT_ONLY: bool>(
             // Its borrow has the same weight as the row borrows.
             prefix = n - q.len() - 2;
             let (product, scratch) = ws.split_at_mut(n - 2);
-            mul_slices(q, &d[..prefix], product, scratch);
+            mul_slices_tuned(q, &d[..prefix], product, scratch, usize::MAX);
             borrow = u128::from(sub_n(&mut u[..n - 2], product));
+            // Split the remaining triangle into one rectangular block
+            // and two smaller triangles. Each subtraction still ends at
+            // n-2, so every borrow contributes to the same two high limbs.
+            let mid = q.len() / 2;
+            let split = n - 2 - mid;
+            let partial = &mut product[..q.len()];
+            mul_slices(&q[..mid], &d[prefix..split], partial, scratch);
+            borrow += u128::from(sub_n(&mut u[prefix..n - 2], partial));
+            for (j, &digit) in q[..mid].iter().enumerate() {
+                borrow += submul_1(&mut u[split + j..n - 2], &d[split..n - 2 - j], digit) as u128;
+            }
+            first = mid;
         }
         for (j, &digit) in q.iter().take(n - 2).enumerate().skip(first) {
             borrow += submul_1(&mut u[prefix + j..n - 2], &d[prefix..n - 2 - j], digit) as u128;

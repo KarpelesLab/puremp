@@ -38,11 +38,11 @@ float.div,256,1,35
 float.sqrt,256,1,35
 float.ln,256,45,2138
 float.add,1024,1,140
-float.mul,1024,1,176
+float.mul,1024,1,140
 float.div,1024,1,140
 float.sqrt,1024,1,140
 float.ln,1024,45,6960
-float.add,4096,1,572
+float.add,4096,1,563
 float.mul,4096,1,598
 float.div,4096,1,563
 float.sqrt,4096,1,563

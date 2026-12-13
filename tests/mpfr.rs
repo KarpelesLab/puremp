@@ -52,6 +52,10 @@ fn compare_with_mpfr() {
                 type Checked = fn(&Float, u64, puremp::RoundingMode) -> puremp::Result<Float>;
                 let (ordinary, checked): (Unary, Option<Checked>) = match op {
                     "exp" => (Float::exp, Some(Float::checked_exp)),
+                    "exp2" => (Float::exp2, Some(Float::checked_exp2)),
+                    "expm1" => (Float::expm1, Some(Float::checked_expm1)),
+                    "log1p" => (Float::log1p, Some(Float::checked_log1p)),
+                    "log2" => (Float::log2, Some(Float::checked_log2)),
                     "ln" => (Float::ln, Some(Float::checked_ln)),
                     "sqrt" => (Float::sqrt, Some(Float::checked_sqrt)),
                     "sin" => (Float::sin, Some(Float::checked_sin)),

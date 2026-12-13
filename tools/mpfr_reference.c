@@ -66,8 +66,16 @@ static void arithmetic(mpfr_srcptr a, mpfr_srcptr b, mpfr_srcptr c, mpfr_prec_t 
 static void cases(mpfr_srcptr x, mpfr_prec_t p) {
     /* Bound the output exponent of exp. Very large inputs are for testing
      * trigonometric argument reduction and logarithm normalization. */
-    if (mpfr_cmpabs_ui(x, 128) <= 0) emit("exp", mpfr_exp, x, p);
-    if (mpfr_sgn(x) > 0) emit("ln", mpfr_log, x, p);
+    if (mpfr_cmpabs_ui(x, 128) <= 0) {
+        emit("exp", mpfr_exp, x, p);
+        emit("exp2", mpfr_exp2, x, p);
+        emit("expm1", mpfr_expm1, x, p);
+    }
+    if (mpfr_sgn(x) > 0) {
+        emit("ln", mpfr_log, x, p);
+        emit("log2", mpfr_log2, x, p);
+    }
+    if (mpfr_cmp_si(x, -1) > 0) emit("log1p", mpfr_log1p, x, p);
     if (mpfr_sgn(x) >= 0) emit("sqrt", mpfr_sqrt, x, p);
     emit("sin", mpfr_sin, x, p);
     emit("cos", mpfr_cos, x, p);

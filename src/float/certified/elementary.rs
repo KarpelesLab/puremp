@@ -1,0 +1,344 @@
+//! Exponentials and logarithms. Work with a scaled result near zero to
+//! avoid needing a number of fractional bits proportional to |log₂ x|.
+
+use super::*;
+use crate::float::{CERTIFICATION_GUARD, iflt, is_integral};
+
+impl Float {
+    checked_function!(
+        checked_exp2,
+        checked_exp2_with_limit,
+        Exp2,
+        "Correctly rounded base-two exponential of a finite input."
+    );
+    checked_function!(
+        checked_expm1,
+        checked_expm1_with_limit,
+        Expm1,
+        "Correctly rounded exponential minus one of a finite input."
+    );
+    checked_function!(
+        checked_log2,
+        checked_log2_with_limit,
+        Log2,
+        "Correctly rounded base-two logarithm of a positive finite input."
+    );
+    checked_function!(
+        checked_log1p,
+        checked_log1p_with_limit,
+        Log1p,
+        "Correctly rounded natural logarithm of one plus a finite input greater than −1."
+    );
+
+    /// Returns 2 raised to the power `self`, rounded once. A negative
+    /// infinity gives +0. See [`Float::checked_exp2_with_limit`] to handle
+    /// exponent overflow or insufficient working precision without panicking.
+    pub fn exp2(&self, p: u64, mode: RoundingMode) -> Float {
+        if !self.is_finite() {
+            return self.exp(p, mode);
+        }
+        self.checked_exp2_with_limit(p, mode, p.saturating_add(CERTIFICATION_GUARD))
+            .expect("exp2 evaluation failed")
+    }
+
+    /// Returns `exp(self) − 1`, correctly rounded even near zero.
+    /// A negative infinity gives −1. See [`Float::checked_expm1_with_limit`]
+    /// to handle exponent overflow or insufficient precision without panicking.
+    ///
+    /// ```
+    /// use puremp::{Float, Int, RoundingMode::Nearest};
+    /// let x = Float::from_int_exp(&Int::ONE, -200, 1, Nearest);
+    /// assert_eq!(x.expm1(53, Nearest), x);
+    /// assert_eq!(x.log1p(53, Nearest), x);
+    /// ```
+    pub fn expm1(&self, p: u64, mode: RoundingMode) -> Float {
+        if !self.is_finite() {
+            return if self.is_infinite() && self.is_sign_negative() {
+                iflt(-1, p)
+            } else {
+                self.round(p, mode)
+            };
+        }
+        self.checked_expm1_with_limit(p, mode, p.saturating_add(CERTIFICATION_GUARD))
+            .expect("expm1 evaluation failed")
+    }
+
+    /// Returns the correctly rounded base-two logarithm. Zero gives −∞
+    /// and negative inputs give NaN. See [`Float::checked_log2_with_limit`]
+    /// to handle insufficient precision without panicking.
+    pub fn log2(&self, p: u64, mode: RoundingMode) -> Float {
+        if !self.is_finite() || self.is_zero() || self.is_sign_negative() {
+            return self.ln(p, mode);
+        }
+        self.checked_log2_with_limit(p, mode, p.saturating_add(CERTIFICATION_GUARD))
+            .expect("log2 evaluation failed")
+    }
+
+    /// Returns `ln(1 + self)`, correctly rounded even near zero. Returns
+    /// −∞ at −1 and NaN below −1. See [`Float::checked_log1p_with_limit`]
+    /// to handle insufficient precision without panicking.
+    pub fn log1p(&self, p: u64, mode: RoundingMode) -> Float {
+        if self.is_nan() || self < &iflt(-1, 1) {
+            return Self::nan(p);
+        }
+        if self == &iflt(-1, 1) {
+            return Self::neg_infinity(p);
+        }
+        if self.is_infinite() {
+            return Self::infinity(p);
+        }
+        self.checked_log1p_with_limit(p, mode, p.saturating_add(CERTIFICATION_GUARD))
+            .expect("log1p evaluation failed")
+    }
+}
+
+// The true result lies strictly on the indicated side of x with error
+// less than x². Only a rounding breakpoint can then need correction.
+fn quadratic(x: &Float, exp: bool, p: u64, mode: RoundingMode) -> Option<Result<Float>> {
+    let e = top(x);
+    let bits = x.precision() - x.significand().unwrap().trailing_zeros();
+    let grid = e - i128::from(bits.max(p + 2)) + 1;
+    (e < -1 && 2 * (e + 1) <= grid).then(|| perturb(x, exp != x.is_sign_negative(), p, mode))
+}
+
+// For |x| < 1/4 evaluate expm1(x)/x or log1p(x)/x. Their integral
+// representations ∫₀¹ exp(tx)dt and ∫₀¹ 1/(1+tx)dt bound each function
+// and its derivative by 2. Truncating the argument thus costs < 2 units.
+// Powers (or factorial-scaled terms) have error < 2 units by induction,
+// since each multiplication contracts by ≥ 4. Division costs < 1 extra.
+// After the first zero, the exact remaining tail is < 3 units. Finally
+// multiply by x / 2^e of magnitude < 2. Its approximation may have up
+// to two units of uncertainty when x is a rounded difference near one.
+fn small(x: &Float, exp: bool, w: u64) -> Result<(Int, Int, i128)> {
+    let e = top(x);
+    let m = shifted_magnitude(
+        x.significand().unwrap(),
+        i128::from(w + 1) - i128::from(x.precision()),
+    )?;
+    let r = m.shr((-e) as u64);
+    let mut term = Nat::one().shl(w);
+    let mut sum = term.clone();
+    let mut k = 0;
+    loop {
+        k += 1;
+        term = term.mul(&r).shr(w);
+        if exp {
+            term = term.divmod_small(k + 1).0;
+        }
+        if term.is_zero() {
+            break;
+        }
+        let add = if exp {
+            term.clone()
+        } else {
+            term.divmod_small(k + 1).0
+        };
+        if (exp == x.is_sign_negative()) && k % 2 == 1 {
+            sum.sub_assign_limbs(add.as_limbs());
+        } else {
+            sum.add_assign_limbs(add.as_limbs());
+        }
+    }
+    let mid = Int::from_sign_magnitude(sign_of(x.is_sign_negative()), sum.mul(&m).shr(w));
+    Ok((mid, Int::from_u64(6 * k + 24), e))
+}
+
+pub(super) fn logs(
+    x: &Float,
+    op: Function,
+    p: u64,
+    mode: RoundingMode,
+    limit: u64,
+) -> Result<Float> {
+    let e = top(x);
+    let one = iflt(1, 1);
+    let mut near = false;
+    if op == Function::Log1p {
+        if x <= &iflt(-1, 1) {
+            return Err(Error::Domain);
+        }
+        if let Some(answer) = quadratic(x, false, p, mode) {
+            return answer;
+        }
+    } else {
+        if x.significand().unwrap().trailing_zeros() == x.precision() - 1 {
+            if op == Function::Log2 {
+                return Ok(Float::from_int(&Int::from_i128(e), p, mode));
+            }
+            if e == 0 {
+                return Ok(Float::zero(p));
+            }
+        }
+        if (-1..=0).contains(&e) && x.precision() > 32 {
+            let (d, exact) = x.sub_ternary(&one, (p + 1).min(limit), RoundingMode::Nearest);
+            if top(&d) < -32 {
+                if op == Function::Ln
+                    && exact == core::cmp::Ordering::Equal
+                    && let Some(answer) = quadratic(&d, false, p, mode)
+                {
+                    return answer;
+                }
+                near = true;
+            }
+        }
+    }
+    refine(p, limit, |w| {
+        let (mid, radius, scale) = if near {
+            // Subtract before rounding. The difference is rounded to
+            // w significant bits, hence has < 2 normalized units of error.
+            small(&x.sub(&one, w, RoundingMode::Nearest), false, w)?
+        } else if op == Function::Log1p && e < -32 {
+            small(x, false, w)?
+        } else if op == Function::Log1p && e <= i128::from(w) {
+            let y = one.add(x, w, RoundingMode::TowardNegative);
+            let (m, r) = logarithm(&y, w)?;
+            // Truncating a positive sum costs < 2^(1−w) relative
+            // to the truncated value, and log(1+u) ≤ u.
+            (m, r.add_u64(2), 0)
+        } else {
+            let (m, r) = logarithm(x, w)?;
+            // When x exceeds 2^w, ln(1+x)−ln(x) < 1/x < 2^-w.
+            (m, r.add_u64(u64::from(op == Function::Log1p)), 0)
+        };
+        if op == Function::Log2 {
+            // Divide by ln 2 ≥ 1/2. Its error ≤ 2 scaled units causes
+            // ≤ 4(|q|+1)/2^w additional absolute error in the quotient.
+            let q = mid.mul_2k(w).div_trunc(&constant(false, w));
+            let r = radius
+                .mul_u64(2)
+                .add(&q.abs().add_u64(1).mul_u64(4).div_2k_trunc(w))
+                .add_u64(2);
+            agree(q, r, scale - i128::from(w), p, mode)
+        } else {
+            agree(mid, radius, scale - i128::from(w), p, mode)
+        }
+    })
+}
+
+pub(super) fn exps(
+    x: &Float,
+    op: Function,
+    p: u64,
+    mode: RoundingMode,
+    limit: u64,
+) -> Result<Float> {
+    let e = top(x);
+    let binary = op == Function::Exp2;
+    let minus_one = op == Function::Expm1;
+    if minus_one {
+        if let Some(answer) = quadratic(x, true, p, mode) {
+            return answer;
+        }
+        // exp(x) < 2^x for x < 0. Avoid shifting by an enormous
+        // negative exponent when the result is immediately above −1.
+        if x < &iflt(-(p as i64) - 3, 64) {
+            return perturb(&iflt(-1, 1), false, p, mode);
+        }
+    } else if e + 2 < -i128::from(p) {
+        return perturb(&iflt(1, 1), !x.is_sign_negative(), p, mode);
+    }
+    if e >= 63 + i128::from(binary) {
+        return Err(Error::Overflow);
+    }
+    if binary && is_integral(x) {
+        let k = x.trunc().unwrap().to_i128().ok_or(Error::Overflow)?;
+        return Float::round_sig(false, Cow::Owned(Nat::one()), k, p, mode).map(|v| v.0);
+    }
+    if minus_one && e < -32 {
+        return refine(p, limit, |w| {
+            let (mid, radius, scale) = small(x, true, w)?;
+            agree(mid, radius, scale - i128::from(w), p, mode)
+        });
+    }
+    let extra = if binary { 0 } else { e.max(0) as u64 };
+    let j = halvings(p, extra, limit, true);
+    refine(p + extra + 2 * j, limit, |w| {
+        let Some((mut lo, mut hi, exp)) = exp_bounds(x, binary, w, extra, j)? else {
+            return Ok(None);
+        };
+        if minus_one {
+            if exp <= 0 {
+                let one = Int::ONE.mul_2k((-exp) as u64);
+                lo = lo.sub(&one);
+                hi = hi.sub(&one);
+            } else {
+                // The correction is positive and smaller than one unit.
+                lo = lo.sub_u64(1);
+            }
+        }
+        agree_bounds(lo, hi, exp, p, mode)
+    })
+}
+
+// Enclose exp(x) or 2^x as [lo,hi] · 2^exp, with wide exponents.
+// The caller checks x's magnitude before any argument-dependent shift.
+pub(super) fn exp_bounds(
+    x: &Float,
+    binary: bool,
+    w: u64,
+    extra: u64,
+    j: u64,
+) -> Result<Option<(Int, Int, i128)>> {
+    let (q, r, reduction_error) = if binary {
+        // 2^x = 2^q exp((x−q) ln 2), with q chosen on a dyadic grid.
+        let m = shifted_magnitude(
+            x.significand().unwrap(),
+            i128::from(x.exponent().unwrap()) + i128::from(w),
+        )?;
+        let a = Int::from_sign_magnitude(sign_of(x.is_sign_negative()), m);
+        let q = a.abs().add(&Int::ONE.mul_2k(w - 1)).div_2k_trunc(w);
+        let q = if a.is_negative() { q.neg() } else { q };
+        let r = a.sub(&q.mul_2k(w)).mul(&constant(false, w)).div_2k_trunc(w);
+        // Input truncation, ln(2) error divided by two, product truncation.
+        (q, r, Int::from(3))
+    } else {
+        let Some(tuple) = reduce(x, w, false)? else {
+            return Ok(None);
+        };
+        tuple
+    };
+    let k = q.to_i128().ok_or(Error::Overflow)?;
+    let local = w - extra;
+    let r = r.div_2k_trunc(extra + j);
+    let error = reduction_error.div_2k_trunc(extra + j).add_u64(2);
+    if j == 0
+        && (384..=crate::float_mp_consts::PLOG_BITS).contains(&local)
+        && let Some(mp) = crate::float_mp::reduce(&r, &constant(false, local), local)
+    {
+        let error = error.add_u64(mp.error);
+        if mp.residual.abs().add(&error) > Int::ONE.mul_2k(local) {
+            return Ok(None);
+        }
+        let (sum, _, truncation) = series(&mp.residual, local, true);
+        let radius = error.mul_u64(3).add_u64(truncation);
+        // Preserve at least local bits of the exact smooth factor.
+        let shift = i128::from(mp.denominator.bit_len()) - i128::from(mp.numerator.bit_len());
+        let num = mp.numerator.mul_2k(shift.max(0) as u64);
+        let den = mp.denominator.mul_2k((-shift).max(0) as u64);
+        let lo = sum.sub(&radius).mul(&num).div_floor(&den);
+        let hi = sum.add(&radius).mul(&num).div_floor(&den).add_u64(1);
+        return Ok(Some((
+            lo,
+            hi,
+            k + i128::from(mp.power) - i128::from(local) - shift,
+        )));
+    }
+    let (mut sum, _, truncation) = series(&r, local, true);
+    // exp' < 3 on [-1,1]. Before each squaring the true value lies
+    // in [0,2]. Clamp so |a²−b²| ≤ 4|a−b|. Each truncation costs < 1.
+    let radius = error.mul_u64(3).add_u64(truncation + 1).mul_2k(2 * j);
+    if j != 0 {
+        let bound = Int::ONE.mul_2k(local + 1);
+        for _ in 0..j {
+            if sum > bound {
+                sum = bound.clone();
+            }
+            sum = sum.square().div_2k_trunc(local);
+        }
+    }
+    Ok(Some((
+        sum.sub(&radius),
+        sum.add(&radius),
+        k - i128::from(local),
+    )))
+}

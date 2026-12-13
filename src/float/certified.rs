@@ -13,7 +13,11 @@ use alloc::borrow::Cow;
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Function {
     Exp,
+    Exp2,
+    Expm1,
     Ln,
+    Log2,
+    Log1p,
     Sin,
     Cos,
     Tan,
@@ -61,6 +65,8 @@ macro_rules! checked_function {
         }
     };
 }
+
+mod elementary;
 
 impl Float {
     checked_function!(
@@ -208,7 +214,9 @@ fn perturb(x: &Float, increase_magnitude: bool, p: u64, mode: RoundingMode) -> R
 }
 
 fn evaluate(x: &Float, op: Function, p: u64, mode: RoundingMode, limit: u64) -> Result<Float> {
-    if !x.is_finite() || (op == Function::Ln && (x.is_zero() || x.is_sign_negative())) {
+    if !x.is_finite()
+        || (matches!(op, Function::Ln | Function::Log2) && (x.is_zero() || x.is_sign_negative()))
+    {
         return Err(Error::Domain);
     }
     if p > limit {
@@ -216,40 +224,23 @@ fn evaluate(x: &Float, op: Function, p: u64, mode: RoundingMode, limit: u64) -> 
     }
     if x.is_zero() {
         return Ok(match op {
-            Function::Exp | Function::Cos => Float::from_int(&Int::ONE, p, mode),
+            Function::Exp | Function::Exp2 | Function::Cos => Float::from_int(&Int::ONE, p, mode),
             _ => Float::zero_signed(x.is_sign_negative(), p),
         });
     }
     let e = top(x);
-    if op == Function::Ln {
-        if e == 0 && x.significand().unwrap().trailing_zeros() == x.precision() - 1 {
-            return Ok(Float::zero(p));
+    match op {
+        Function::Ln | Function::Log2 | Function::Log1p => {
+            return elementary::logs(x, op, p, mode, limit);
         }
-        if (-1..=0).contains(&e) && x.precision() > p + 2 {
-            // ln(1+d) lies strictly between d-d² and d for 0 < |d| < 1/2.
-            // Subtract one *before* rounding to avoid losing the entire
-            // result for inputs such as 1 + 2^-100000.
-            let one = Float::from_int(&Int::ONE, 1, mode);
-            let (d, exact) = x.sub_ternary(&one, (p + 1).min(limit), RoundingMode::Nearest);
-            if exact == core::cmp::Ordering::Equal && !d.is_zero() && top(&d) < -i128::from(p) - 4 {
-                return perturb(&d, d.is_sign_negative(), p, mode);
-            }
+        Function::Exp | Function::Exp2 | Function::Expm1 => {
+            return elementary::exps(x, op, p, mode, limit);
         }
-        // AGM evaluates an integral of size O(w) before subtracting the
-        // normalization term. Cover that scale on the first attempt.
-        let scale_bits = if p >= 1536 { u64::from(p.ilog2()) } else { 0 };
-        return refine((p + scale_bits).min(limit), limit, |w| {
-            let (mid, radius) = logarithm(x, w)?;
-            agree(mid, radius, -i128::from(w), p, mode)
-        });
-    }
-    if op == Function::Exp && e >= 63 {
-        return Err(Error::Overflow);
+        _ => {}
     }
 
-    // Avoid any work proportional to a huge *negative* exponent. For
-    // |x| < 1/2, |sin(x)-x| and |tan(x)-x| are below |x|^3, while
-    // |exp(x)-1| < 2|x| and 0 < 1-cos(x) < |x|^2.
+    // For |x| < 1/2, |sin(x)-x| and |tan(x)-x| are below |x|³,
+    // while 0 < 1−cos(x) < |x|².
     if e < -1 {
         let bits = x.precision() - x.significand().unwrap().trailing_zeros();
         let grid = e - i128::from(bits.max(p + 2)) + 1;
@@ -257,39 +248,17 @@ fn evaluate(x: &Float, op: Function, p: u64, mode: RoundingMode, limit: u64) -> 
             Function::Sin | Function::Tan if 3 * (e + 1) <= grid => {
                 return perturb(x, op == Function::Tan, p, mode);
             }
-            Function::Exp | Function::Cos
-                if (if op == Function::Exp {
-                    e + 2
-                } else {
-                    2 * (e + 1)
-                }) < -i128::from(p) =>
-            {
-                let one = Float::from_int(&Int::ONE, 1, mode);
-                return perturb(&one, op == Function::Exp && !x.is_sign_negative(), p, mode);
+            Function::Cos if 2 * (e + 1) < -i128::from(p) => {
+                return perturb(&Float::from_int(&Int::ONE, 1, mode), false, p, mode);
             }
             _ => {}
         }
     }
 
     let extra = reduction_bits(e, limit)?;
-    // Divide the argument by 2^j to shorten the series, then undo it
-    // with squaring/double-angle formulas. Each stage costs two guard
-    // bits. Keep small evaluations and multi-prime exp unscaled.
-    let exponential = op == Function::Exp;
-    let j = if p < 512 || (exponential && p <= 8192) {
-        0
-    } else {
-        // Rectangular splitting costs O(√(p/j)) full multiplies,
-        // balanced by j doublings when j is about the cube root of p.
-        let split = if p >= 2048 {
-            1u64 << ((p.ilog2() + 1) / 3)
-        } else {
-            p.isqrt() / 2
-        };
-        split.min(limit.saturating_sub(p + extra + 24) / 2)
-    };
+    let j = halvings(p, extra, limit, false);
     refine(p + extra + 2 * j, limit, |w| {
-        let Some((q, r, reduction_error)) = reduce(x, w, op != Function::Exp)? else {
+        let Some((q, r, reduction_error)) = reduce(x, w, true)? else {
             return Ok(None);
         };
         // After reduction, discard the extra bits needed only to absorb
@@ -297,47 +266,7 @@ fn evaluate(x: &Float, op: Function, p: u64, mode: RoundingMode, limit: u64) -> 
         let local = w - extra;
         let r = r.div_2k_trunc(extra + j);
         let error = reduction_error.div_2k_trunc(extra + j).add_u64(2);
-        if exponential
-            && j == 0
-            && p >= 384
-            && local <= crate::float_mp_consts::PLOG_BITS
-            && let Some(mp) = crate::float_mp::reduce(&r, &constant(false, local), local)
-        {
-            let k = q.to_i128().ok_or(Error::Overflow)? + i128::from(mp.power);
-            let error = error.add_u64(mp.error);
-            if mp.residual.abs().add(&error) > Int::ONE.mul_2k(local) {
-                return Ok(None);
-            }
-            let (sum, _, truncation) = series(&mp.residual, local, true);
-            let radius = error.mul_u64(3).add_u64(truncation);
-            // Preserve at least local bits of the exact smooth factor,
-            // whatever the relative sizes of its numerator and denominator.
-            let shift = i128::from(mp.denominator.bit_len()) - i128::from(mp.numerator.bit_len());
-            let num = mp.numerator.mul_2k(shift.max(0) as u64);
-            let den = mp.denominator.mul_2k((-shift).max(0) as u64);
-            let lo = sum.sub(&radius).mul(&num).div_floor(&den);
-            let hi = sum.add(&radius).mul(&num).div_floor(&den).add_u64(1);
-            return agree_bounds(lo, hi, k - i128::from(local) - shift, p, mode);
-        }
-        let (mut even, mut odd, truncation) = series(&r, local, exponential);
-        if exponential {
-            // exp' < 3 on [-1,1]. The final multiplication by 2^q is exact.
-            let radius = error.mul_u64(3).add_u64(truncation + 1).mul_2k(2 * j);
-            if j != 0 {
-                // Before each squaring the true value lies in [0,2].
-                // Clamp to this interval so |a²-b²| ≤ 4|a-b|. Each
-                // truncation adds < 1, absorbed by one initial unit.
-                let bound = Int::ONE.mul_2k(local + 1);
-                for _ in 0..j {
-                    if even > bound {
-                        even = bound.clone();
-                    }
-                    even = even.square().div_2k_trunc(local);
-                }
-            }
-            let k = q.to_i128().ok_or(Error::Overflow)?;
-            return agree(even, radius, k - i128::from(local), p, mode);
-        }
+        let (mut even, mut odd, truncation) = series(&r, local, false);
         // Sine and cosine have derivative bounded by one.
         let radius = error.add_u64(truncation + 1).mul_2k(2 * j);
         if j != 0 {
@@ -370,6 +299,22 @@ fn evaluate(x: &Float, op: Function, p: u64, mode: RoundingMode, limit: u64) -> 
             mode,
         )
     })
+}
+
+// Divide the argument by 2^j to shorten the series, then undo it
+// with squaring/double-angle formulas. Each stage costs two guard
+// bits. Rectangular splitting costs O(√(p/j)) full multiplies,
+// balanced by j doublings when j is about the cube root of p.
+fn halvings(p: u64, extra: u64, limit: u64, exp: bool) -> u64 {
+    if p < 512 || (exp && p <= 8192) {
+        return 0;
+    }
+    let split = if p >= 2048 {
+        1u64 << ((p.ilog2() + 1) / 3)
+    } else {
+        p.isqrt() / 2
+    };
+    split.min(limit.saturating_sub(p + extra + 24) / 2)
 }
 
 fn reduction_bits(e: i128, limit: u64) -> Result<u64> {

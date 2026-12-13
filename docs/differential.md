@@ -63,7 +63,8 @@ by `cargo test` as well.
 ## Binary reference results from MPFR
 
 The separate MPFR job compares both the checked and ordinary Rust methods for
-`exp`, `ln`, `sqrt`, `sin`, `cos`, `tan`, `fma` and `hypot` against MPFR. The reference program
+`exp`, `exp2`, `expm1`, `ln`, `log1p`, `log2`, `sqrt`, `sin`, `cos`, `tan`,
+`fma` and `hypot` against MPFR. The reference program
 exports the exact input and result as signed binary significands, exponents
 and precisions. This catches a one-bit error, a lost zero sign or a changed
 output precision without using decimal approximations.

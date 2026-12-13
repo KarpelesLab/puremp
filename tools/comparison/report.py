@@ -12,12 +12,18 @@ def rows(path):
 
 def report(directory, budgets):
     times = {}
+    noisy = set()
     for row in rows(directory / "timings.csv"):
         key = row["operation"], int(row["bits"])
         backend = row["backend"]
         median = float(row["median_ns"])
         if not math.isfinite(median) or median <= 0:
             raise ValueError(f"invalid median for {key}")
+        mad = float(row["mad_ns"])
+        if not math.isfinite(mad) or mad < 0:
+            raise ValueError(f"invalid MAD for {key}")
+        if mad > 0.05 * median:
+            noisy.add((key, backend))
         if times.setdefault(key, {}).setdefault(backend, median) != median:
             raise ValueError(f"inconsistent medians for {key}")
     allocations = {}
@@ -48,18 +54,21 @@ def report(directory, budgets):
         names = ["puremp"]
         if op.startswith("int."):
             names += ["GMP", "Rug", "num-bigint"]
-        elif op.startswith("float."):
+        elif op.startswith("float.") and not op.endswith("_reused"):
             names += ["MPFR", "Rug"]
         cells = [f"{backends[b]:,.1f}" for b in names]
         cells.extend(["—"] * (4 - len(cells)))
         requests, size, peak = allocations[key]
         ratio = f"{backends['puremp']/backends[names[1]]:.2f}×" if len(names) > 1 else "—"
+        if any((key, b) in noisy for b in names[:2]):
+            ratio += " ⚠"
         print(f"| {op} | {bits} | {' | '.join(cells)} | {ratio} | {requests:,} | {size:,} | {peak:,} |")
         if requests > limits[key][0] or size > limits[key][1]:
             failures.append(f"{op} at {bits} bits used {requests} requests and {size} bytes"
                             f" (limits {limits[key][0]} and {limits[key][1]})")
     print("\nAllocation columns count warmed Rust requests for puremp, including reallocations.")
     print("Peak bytes measure the largest increase in live Rust heap storage during one call.")
+    print("⚠ indicates a median absolute deviation over 5% for puremp or its native reference.")
     if failures:
         raise SystemExit("\n".join(failures))
 

@@ -73,6 +73,7 @@ name = "puremp-comparison"
 version = "0.1.0"
 dependencies = [
  "gmp-mpfr-sys",
+ "libc",
  "num-bigint",
  "num-integer",
  "puremp",

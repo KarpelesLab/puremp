@@ -41,11 +41,11 @@ jobs:
       - name: Compare timings and enforce allocation budgets
         run: |
           mkdir results
-          cargo run --locked --no-default-features --release > results/timings.csv
+          cargo run --locked --no-default-features --features cpu-time --release > results/timings.csv
           cargo run --locked --no-default-features --release --features allocations > results/allocations.csv
           {
             printf '# Arithmetic report for `%.12s`\n\n' "$GITHUB_SHA"
-            printf 'Runner %s %s · %s\n\n' "$RUNNER_OS" "$RUNNER_ARCH" "$(rustc --version)"
+            printf 'Thread CPU time · Runner %s %s · %s\n\n' "$RUNNER_OS" "$RUNNER_ARCH" "$(rustc --version)"
             python3 report.py results
           } | tee results/summary.md >> "$GITHUB_STEP_SUMMARY"
         shell: bash

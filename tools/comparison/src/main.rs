@@ -4,7 +4,9 @@
 use gmp_mpfr_sys::{gmp, mpfr};
 use num_bigint::BigInt;
 use num_integer::Integer as _;
-use puremp::{Float, Int, Nat, RoundingMode::Nearest, Sign, performance::ArithmeticScratch};
+use puremp::{
+    Float, FloatScratch, Int, Nat, RoundingMode::Nearest, Sign, performance::ArithmeticScratch,
+};
 use rug::{Float as RFloat, Integer, integer::Order};
 use std::hint::black_box;
 
@@ -51,9 +53,43 @@ impl Run {
     }
 }
 
+// Linux CI can share a core with other jobs. Use time charged to
+// this thread to avoid counting the time it was descheduled.
+#[cfg(all(
+    feature = "cpu-time",
+    target_os = "linux",
+    not(feature = "allocations")
+))]
+struct CpuTimer(std::time::Duration);
+
+#[cfg(all(
+    feature = "cpu-time",
+    target_os = "linux",
+    not(feature = "allocations")
+))]
+impl CpuTimer {
+    fn now() -> Self {
+        let mut t = libc::timespec {
+            tv_sec: 0,
+            tv_nsec: 0,
+        };
+        // SAFETY: t is a writable timespec for the duration of the call.
+        let status = unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut t) };
+        assert_eq!(status, 0, "{}", std::io::Error::last_os_error());
+        Self(std::time::Duration::new(t.tv_sec as u64, t.tv_nsec as u32))
+    }
+    fn elapsed(&self) -> std::time::Duration {
+        Self::now().0 - self.0
+    }
+}
+
 #[cfg(not(feature = "allocations"))]
 fn sample(mut f: impl FnMut()) -> (u32, [f64; 7]) {
-    use std::time::{Duration, Instant};
+    #[cfg(all(feature = "cpu-time", target_os = "linux"))]
+    use CpuTimer as Instant;
+    use std::time::Duration;
+    #[cfg(not(all(feature = "cpu-time", target_os = "linux")))]
+    use std::time::Instant;
     let mut batch = |n: u32| {
         let start = Instant::now();
         for _ in 0..n {
@@ -256,6 +292,27 @@ fn floats(run: Run, bits: u32) {
         log,
         x
     );
+    macro_rules! reused {
+        ($name:literal,$method:ident,$expected:expr,$($value:ident),+) => {{
+            let mut ws=FloatScratch::new();
+            let mut out=Float::zero(prec);
+            // Both the scratch buffer and destination must have held
+            // a result before measuring steady-state storage.
+            for _ in 0..2 {
+                ws.$method(&mut out,$(&$value,)+Nearest).unwrap();
+                assert_eq!(out,$expected);
+            }
+            run.measure($name,bits,"puremp",||{
+                let dir=ws.$method(&mut out,$(black_box(&$value),)+Nearest).unwrap();
+                black_box(&out);
+                dir
+            });
+        }};
+    }
+    reused!("float.add_reused", add_into, a.add(&b, prec, Nearest), a, b);
+    reused!("float.mul_reused", mul_into, a.mul(&b, prec, Nearest), a, b);
+    reused!("float.div_reused", div_into, a.div(&b, prec, Nearest), a, b);
+    reused!("float.sqrt_reused", sqrt_into, a.sqrt(prec, Nearest), a);
 }
 
 fn main() {
@@ -279,6 +336,15 @@ fn main() {
         mpfr::VERSION_PATCHLEVEL
     );
     if !check_only {
+        #[cfg(not(feature = "allocations"))]
+        eprintln!(
+            "Timing: {}",
+            if cfg!(all(feature = "cpu-time", target_os = "linux")) {
+                "thread CPU"
+            } else {
+                "wall clock"
+            }
+        );
         #[cfg(feature = "allocations")]
         println!(
             "operation,bits,backend,allocations,reallocations,requested_bytes,peak_live_bytes"

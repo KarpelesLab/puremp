@@ -12,8 +12,10 @@ publish = false
 default = ["system"]
 system = ["gmp-mpfr-sys/use-system-libs"]
 allocations = []
+cpu-time = ["dep:libc"]
 
 [dependencies]
+libc = { version = "0.2", optional = true }
 puremp = { path = "../..", default-features = false, features = ["std", "float"] }
 num-bigint = "0.4"
 num-integer = "0.1"

@@ -34,9 +34,16 @@ rustc -vV
 cargo tree --locked
 cargo test --release --locked --features allocations
 cargo run --release --locked -- --check
-cargo run --release --locked > timings.csv
+cargo run --release --locked --features cpu-time > timings.csv
 cargo run --release --locked --features allocations > allocations.csv
 ```
+
+Linux CI uses `cpu-time` to measure time spent executing on the benchmark
+thread. The default timer and the fallback on other platforms measure
+elapsed wall time. Use the same timer for both runs. CPU frequency changes
+and contention for shared caches can affect either timer. The summary
+flags a timing when the median absolute deviation exceeds 5% of the
+median for puremp or its direct native reference.
 
 The lockfile includes the version of the local puremp checkout. After a
 release changes that version, run `cargo update -p puremp` from
@@ -66,7 +73,11 @@ C libraries use their own build configuration.
   result. Direct GMP and MPFR calls use fresh Rug-owned destinations.
   Text conversions and correctness checks occur outside the timed region.
   `nat.mul_reused` retains a puremp scratch buffer and result between
-  iterations. Compare it with `nat.mul` at the same bit length.
+  iterations. The four `float.*_reused` rows reuse a `FloatScratch` and
+  a destination with the desired output precision. Each result is checked
+  against the corresponding ordinary operation. The warmed allocation
+  budget for these exact workloads is zero. Other operand shapes and
+  precision changes can require more storage.
 
 `--check` runs the cross-checks alone. The test suite adds nonstandard
 precisions and partial limbs. A mismatch exits with an error. Keep CSV

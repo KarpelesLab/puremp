@@ -2,11 +2,15 @@
 //!
 //! [`minimize_bfgs`] and [`minimize_lbfgs`] solve smooth unconstrained
 //! minimization problems, and [`minimize_bounded`] enforces box constraints.
+//! [`minimize_constrained`] accepts smooth equalities and inequalities.
 //! With `linalg`, `solve_nonlinear` applies damped Newton iteration and
 //! `levenberg_marquardt` fits nonlinear least squares. All check the rounded result.
 //!
 //! [`integrate`] and [`solve_ivp`] extrapolate in the squared mesh size.
 //! [`ode_dopri5`] and [`ode_dopri5_system`] adapt the step size locally.
+//! [`ode_dopri5_dense`] supports interpolation and locating event crossings.
+//! With `linalg`, `ode_sdirk2` and `ode_sdirk2_system` handle stiff equations.
+//!
 //! The requested precision is the **output** precision in bits. The callback
 //! receives [`Float`] arguments at a higher working precision, so use
 //! `x.precision()` when computing its result. Error estimates are heuristic.
@@ -22,6 +26,10 @@
 //! let result = integrate(|x| x.mul(x, x.precision(), Nearest), &a, &b, 100, &tol, 500).unwrap();
 //! assert_eq!(result.value.to_decimal_string(20), "0.33333333333333333333");
 //! ```
+#![cfg_attr(
+    all(feature = "linalg", feature = "complex", feature = "sparse"),
+    doc = include_str!("../docs/numerics.md")
+)]
 
 use alloc::{vec, vec::Vec};
 use core::fmt;

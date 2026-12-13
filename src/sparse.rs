@@ -4,6 +4,10 @@
 //! including cancellations. Storage is proportional to the number of nonzero
 //! entries, even for a matrix with billions of empty rows.
 //!
+//! With `float`, use `lsqr` or `lsmr` for rectangular least squares and
+//! `sparse_solve_refined` for sparse LU with a verified residual bound.
+//! Solving requires dense vectors and a factorization can add fill.
+//!
 //! ```
 //! use puremp::{Int, SparseMatrix, SparsePoly};
 //! let a = SparseMatrix::new(2, 3, [(0, 2, Int::from(4)), (1, 0, Int::ONE)]);

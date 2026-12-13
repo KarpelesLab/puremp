@@ -7,9 +7,13 @@
 //!   rotations.
 //! * [`schur`] reduces a general square matrix to real Schur form.
 //! * With `complex`, `eigen` returns complex right eigenvectors of a real matrix.
-//!   `complex_qr` and `complex_cholesky` accept complex input matrices.
+//!   For complex input use `complex_qr`, `complex_cholesky`, `complex_svd`,
+//!   `complex_schur`, `complex_eigenvalues` and `complex_eigen`.
 //! * [`matrix_exp`], [`matrix_log`], [`matrix_sqrt`], [`matrix_pow`] and
 //!   [`matrix_powi`] compute real matrix functions.
+//! * [`matrix_sin_cos`] and [`matrix_sinh_cosh`] compute pairs of matrix
+//!   functions. [`matrix_frechet`] differentiates a primary matrix function
+//!   along a perturbation direction.
 //! * [`solve_sylvester`] solves `AX + XB = C` using real Schur forms.
 //! * [`symmetric_eigen`] computes the eigenvalues and eigenvectors of an
 //!   exactly symmetric real matrix by two-sided Jacobi rotations.

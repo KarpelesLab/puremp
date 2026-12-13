@@ -59,6 +59,21 @@ fn reciprocal_beta(a: &Float, b: &Float, sum: &Float, w: u64) -> Result<B> {
         let k = Int::binomial(2 * n, n).mul_u64(n);
         return B::at(|m| Ok(Float::from_int_exp(&k, -2 * (n as i64), w, m)));
     }
+    // A positive integer shape turns the gamma ratio into a rising
+    // factorial. This preserves dyadic densities for mixed shapes.
+    for (z, n) in [(a, b), (b, a)] {
+        if n <= &num(128, w)
+            && let Some(k) = n.trunc().and_then(|v| v.to_u64())
+            && n == &num(k as usize, w)
+        {
+            let mut r = B::point(z);
+            for j in 1..k {
+                let j = B::integer(j, w);
+                r = r.mul(&B::point(z).add(&j))?.div(&j)?;
+            }
+            return Ok(r);
+        }
+    }
     // Direct gamma ratios preserve exact answers for small integer shapes.
     let gamma = |x: &Float| B::at(|m| x.checked_gamma(w, m));
     gamma(sum)?.div(&gamma(a)?)?.div(&gamma(b)?)
@@ -431,3 +446,6 @@ impl FisherF {
         }
     }
 }
+
+mod continuous;
+pub use continuous::{Beta, Cauchy, Gamma, LogNormal, Logistic, Weibull};

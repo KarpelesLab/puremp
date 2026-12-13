@@ -119,6 +119,59 @@ fn gamma_tail(
     })
 }
 
+// For positive integer n, I_x(a,n) = x^a Σ_{j<n} (a)_j (1−x)^j/j!.
+// If a is dyadic and x has the required root, this is rational. Inverse
+// searches often hit an exactly representable value at a trial point.
+// An enclosure that straddles that value cannot resolve directed rounding.
+fn mixed_beta(
+    a: &Float,
+    n: u64,
+    x: &Float,
+    swap: bool,
+    upper: bool,
+    regular: bool,
+) -> Option<Rational> {
+    if n > 256 {
+        return None;
+    }
+    let a = a.to_rational()?;
+    let x = x.to_rational()?;
+    let (x, y) = if swap {
+        (Rational::ONE.sub(&x), x)
+    } else {
+        (x.clone(), Rational::ONE.sub(&x))
+    };
+    let d = u32::try_from(a.denominator().to_u64()?).ok()?;
+    let k = a.numerator().to_u64()?;
+    if d > 256 || k > 65536 || n.saturating_add(k) * u64::from(x.denominator().bit_len()) > 65536 {
+        return None;
+    }
+    let root = Rational::new(
+        x.numerator().nth_root_exact(d)?,
+        x.denominator().nth_root_exact(d)?,
+    );
+    let mut term = root.pow(k as i32);
+    let mut sum = term.clone();
+    let mut factor = a.clone();
+    for j in 1..n {
+        term = term.mul(&y).mul(&factor).div(&Rational::from(j as i64));
+        sum = sum.add(&term);
+        factor = factor.add(&Rational::ONE);
+    }
+    if swap != upper {
+        sum = Rational::ONE.sub(&sum);
+    }
+    if !regular {
+        // B(a,n) = (n−1)! / (a)_n.
+        sum = sum.div(&a);
+        for j in 1..n {
+            let j = Rational::from(j as i64);
+            sum = sum.mul(&j).div(&a.add(&j));
+        }
+    }
+    Some(sum)
+}
+
 // Integral shapes give a polynomial binomial tail. Evaluate it exactly
 // for modest sizes, including dyadic ties invisible to shrinking bounds.
 fn exact_beta(
@@ -137,7 +190,24 @@ fn exact_beta(
         let k = v.trunc()?.to_u64()?;
         (v == &num(k, 16)).then_some(k)
     };
-    let (a, b) = (shape(a)?, shape(b)?);
+    let (a, b) = match (shape(a), shape(b)) {
+        (Some(a), Some(b)) => (a, b),
+        (None, Some(n)) => {
+            return Some(Float::from_rational(
+                &mixed_beta(a, n, x, false, upper, regular)?,
+                p,
+                mode,
+            ));
+        }
+        (Some(n), None) => {
+            return Some(Float::from_rational(
+                &mixed_beta(b, n, x, true, upper, regular)?,
+                p,
+                mode,
+            ));
+        }
+        _ => return None,
+    };
     let n = a + b - 1;
     let r = x.to_rational()?;
     let (u, d) = (r.numerator(), r.denominator());

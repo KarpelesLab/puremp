@@ -39,7 +39,9 @@ use crate::{Error, Float, Int, Result, RoundingMode::Nearest};
 use alloc::vec::Vec;
 
 mod distributions;
-pub use distributions::{ChiSquared, FisherF, StudentT};
+pub use distributions::{
+    Beta, Cauchy, ChiSquared, FisherF, Gamma, LogNormal, Logistic, StudentT, Weibull,
+};
 mod sample;
 
 fn top(x: &Float) -> Option<i128> {

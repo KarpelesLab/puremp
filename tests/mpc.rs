@@ -32,6 +32,7 @@ fn compare_with_mpc() {
         let mode = modes[fields.next().unwrap().parse::<usize>().unwrap()];
         let mut value = || Float::from_exact_string(fields.next().unwrap()).unwrap();
         let z = Complex::new(value(), value());
+        let exponent = (op == "pow").then(|| Complex::new(value(), value()));
         let re = fields.next().unwrap();
         let im = fields.next().unwrap();
         assert!(fields.next().is_none());
@@ -52,6 +53,7 @@ fn compare_with_mpc() {
             "asinh" => z.checked_asinh(p, mode),
             "acosh" => z.checked_acosh(p, mode),
             "atanh" => z.checked_atanh(p, mode),
+            "pow" => z.checked_pow(&exponent.unwrap(), p, mode),
             _ => panic!("unknown operation {op}"),
         }
         .map(|z| (z.re.to_exact_string(), z.im.to_exact_string()));

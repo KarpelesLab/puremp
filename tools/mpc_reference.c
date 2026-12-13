@@ -48,6 +48,21 @@ static void sample(mpc_srcptr z, mpfr_prec_t p) {
             putchar('\n');
         }
     }
+    /* A genuinely complex exponent, avoiding real-axis exact powers. */
+    if (!mpfr_zero_p(mpc_realref(z)) && !mpfr_zero_p(mpc_imagref(z))) {
+        mpc_t power;
+        mpc_init2(power, 53);
+        mpc_set_d_d(power, -0.125, 0.5, MPC_RNDNN);
+        for (int k = 0; k < 5; ++k) {
+            mpc_pow(result, z, power, modes[k]);
+            printf("pow %d", k);
+            pair(z);
+            pair(power);
+            pair(result);
+            putchar('\n');
+        }
+        mpc_clear(power);
+    }
     mpc_clear(result);
 }
 

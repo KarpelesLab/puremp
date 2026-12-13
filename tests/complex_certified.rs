@@ -84,3 +84,33 @@ fn principal_inverses_and_branch_endpoints() {
     let cos = z.checked_acos(80, Nearest).unwrap();
     assert!(!cos.re.is_zero() && !cos.re.is_sign_negative());
 }
+
+#[test]
+fn principal_powers_and_exact_breakpoints() {
+    assert_eq!(
+        z(1., 1.).checked_pow(&z(2., 0.), 80, Nearest).unwrap(),
+        z(0., 2.)
+    );
+    assert_eq!(
+        z(1., 1.).checked_pow(&z(-2., 0.), 80, Nearest).unwrap(),
+        z(0., -0.5)
+    );
+    assert_eq!(
+        z(-4., -0.).checked_pow(&z(0.5, 0.), 80, Nearest).unwrap(),
+        z(0., -2.)
+    );
+    assert_eq!(
+        z(-4., -0.).checked_pow(&z(1.5, 0.), 80, Nearest).unwrap(),
+        z(0., 8.)
+    );
+    assert_eq!(
+        z(0., 0.).checked_pow(&z(-1., 0.), 53, Nearest),
+        Err(Error::Domain)
+    );
+    let a = z(0.25, -2.);
+    let b = z(-0.125, 0.5);
+    let hi = a.checked_pow(&b, 53, Up).unwrap();
+    let lo = a.checked_pow(&b, 53, Down).unwrap();
+    assert_eq!(lo.re.next_up(), hi.re);
+    assert_eq!(lo.im.next_up(), hi.im);
+}

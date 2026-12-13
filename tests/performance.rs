@@ -313,3 +313,23 @@ fn large_transform_workers_recombine_across_block_boundaries() {
         assert_eq!(with_threads(threads, || a.mul_parallel(&b)), serial);
     }
 }
+
+#[test]
+fn montgomery_full_carries_at_fixed_widths() {
+    for width in [2, 3, 4, 6, 8, 16] {
+        let radix = Nat::one().shl(64 * width);
+        for m in [
+            radix.checked_sub(&Nat::one()).unwrap(),
+            radix.shr(63).add(&Nat::one()),
+        ] {
+            let mut ctx = ModContext::new(&m);
+            let last = m.checked_sub(&Nat::one()).unwrap();
+            let exp = Nat::from_u64(65537);
+            for x in [&last, &last.shr(1), &sample(width as usize, 29)] {
+                let prod = last.mul(x).div_rem(&m).unwrap().1;
+                assert_eq!(ctx.mul(&last, x), prod);
+                assert_eq!(ctx.pow(x, &exp), reference_power(x, &exp, &m));
+            }
+        }
+    }
+}

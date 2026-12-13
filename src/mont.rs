@@ -142,6 +142,39 @@ fn dot2(x: &[Limb], y: &[Limb], u: &[Limb], v: &[Limb]) -> (Acc, Acc) {
     (s, t)
 }
 
+// Integrated Montgomery reduction for common fixed widths. Keeping
+// the accumulator in an array of known size lets the compiler keep
+// consecutive rows and their carries in registers. With β=2^64 each
+// step takes T to (T + x·b + q·m)/β. The low word determines q so
+// the division is exact. Since T < b+m and x,q < β, the next T is
+// also < b+m, requiring only one additional high bit. After N rows
+// the input bound a·b < m·β^N ensures T < 2m.
+#[inline(never)]
+fn fixed<const N: usize>(out: &mut [Limb], a: &[Limb], b: &[Limb], m: &[Limb], inv: Limb) {
+    let (a, b, m) = (&a[..N], &b[..N], &m[..N]);
+    let mut t = [0u64; N];
+    let mut high = 0u64;
+    for &x in a {
+        let mut c = 0u64;
+        for j in 0..N {
+            let v = prod(x, b[j]) + t[j] as u128 + c as u128;
+            t[j] = v as u64;
+            c = (v >> 64) as u64;
+        }
+        let q = t[0].wrapping_mul(inv);
+        let mut carry = ((prod(q, m[0]) + t[0] as u128) >> 64) as u64;
+        for j in 1..N {
+            let v = prod(q, m[j]) + t[j] as u128 + carry as u128;
+            t[j - 1] = v as u64;
+            carry = (v >> 64) as u64;
+        }
+        let top = c as u128 + carry as u128 + high as u128;
+        t[N - 1] = top as u64;
+        high = (top >> 64) as u64;
+    }
+    final_sub(&mut out[..N], &t, high, m);
+}
+
 /// Small-operand FIPS product: `out = a·b·R⁻¹ mod m`, `q` is `n` limbs of
 /// scratch.
 fn mul_cols(out: &mut [Limb], a: &[Limb], b: &[Limb], m: &[Limb], n0inv: Limb, q: &mut [Limb]) {
@@ -346,25 +379,28 @@ impl<'a> Mont<'a> {
     /// `out = a·b·R⁻¹ mod m` (`R = 2^(64n)`) for `a·b < m·R` (e.g. `a < R`,
     /// `b < m`).
     pub(crate) fn mul(&mut self, out: &mut [Limb], a: &[Limb], b: &[Limb]) {
-        let n = self.m.len();
-        let (q, rev) = self.t.split_at_mut(n);
-        let (m, n0inv) = (self.m, self.n0inv);
-        if n < DOT_MUL_THRESHOLD {
-            mul_cols(out, a, b, m, n0inv, q);
-        } else {
-            mul_dot(out, a, b, m, &self.mrev, n0inv, q, rev);
-        }
+        self.product::<false>(out, a, b);
     }
 
     /// `out = a²·R⁻¹ mod m` for `a < m`.
     pub(crate) fn sqr(&mut self, out: &mut [Limb], a: &[Limb]) {
-        let n = self.m.len();
-        let (q, rev) = self.t.split_at_mut(n);
-        let (m, n0inv) = (self.m, self.n0inv);
-        if n < DOT_SQR_THRESHOLD {
-            sqr_cols(out, a, m, n0inv, q);
-        } else {
-            sqr_dot(out, a, m, &self.mrev, n0inv, q, rev);
+        self.product::<true>(out, a, a);
+    }
+
+    fn product<const SQUARE: bool>(&mut self, out: &mut [Limb], a: &[Limb], b: &[Limb]) {
+        let (m, inv) = (self.m, self.n0inv);
+        let (q, rev) = self.t.split_at_mut(m.len());
+        match m.len() {
+            2 => fixed::<2>(out, a, b, m, inv),
+            3 => fixed::<3>(out, a, b, m, inv),
+            4 => fixed::<4>(out, a, b, m, inv),
+            6 => fixed::<6>(out, a, b, m, inv),
+            8 => fixed::<8>(out, a, b, m, inv),
+            16 => fixed::<16>(out, a, b, m, inv),
+            n if SQUARE && n < DOT_SQR_THRESHOLD => sqr_cols(out, a, m, inv, q),
+            _ if SQUARE => sqr_dot(out, a, m, &self.mrev, inv, q, rev),
+            n if n < DOT_MUL_THRESHOLD => mul_cols(out, a, b, m, inv, q),
+            _ => mul_dot(out, a, b, m, &self.mrev, inv, q, rev),
         }
     }
 

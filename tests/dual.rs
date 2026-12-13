@@ -19,6 +19,8 @@ fn quotient_and_directional_seed() {
 fn elementary_chain_rule() {
     use puremp::{Float, RoundingMode::Nearest};
     let x = Dual::variable(Float::from_f64(0.25, 192, Nearest));
+    // The first-order method must remain unambiguous with nested duals.
+    assert_eq!(Dual::sin(&x), x.sin());
     let f = x.sin().pow(2) + x.cos().pow(2);
     assert!(f.derivative.to_f64().abs() < 1e-55);
     let g = x.ln().exp().sqrt();

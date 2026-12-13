@@ -117,26 +117,67 @@ impl<T: Field> Div for Dual<T> {
 
 #[cfg(feature = "float")]
 mod elementary {
-    use super::Dual;
+    use super::{Dual, Ring};
     use crate::{Float, Int, RoundingMode::Nearest};
 
-    /// Elementary functions use the larger component precision and nearest-even
-    /// arithmetic. Singular derivatives follow `Float` NaN and infinity rules.
+    // Keep a single inherent definition for each function, so calls such
+    // as Dual::sin(&x) still infer the order from the argument.
+    pub trait Elementary: Sized {
+        fn dual_exp(&self) -> Self;
+        fn dual_ln(&self) -> Self;
+        fn dual_sqrt(&self) -> Self;
+        fn dual_sin(&self) -> Self;
+        fn dual_cos(&self) -> Self;
+        fn dual_tan(&self) -> Self;
+    }
+
+    /// Elementary functions use nearest-even arithmetic at the component
+    /// precision. Nest duals once for mixed second derivatives. Singular
+    /// derivatives follow floating-point NaN and infinity rules.
+    impl<T> Dual<T>
+    where
+        Self: Elementary,
+    {
+        /// Exponential and its derivative.
+        pub fn exp(&self) -> Self {
+            self.dual_exp()
+        }
+        /// Natural logarithm and its derivative on the positive reals.
+        pub fn ln(&self) -> Self {
+            self.dual_ln()
+        }
+        /// Principal square root and its derivative.
+        pub fn sqrt(&self) -> Self {
+            self.dual_sqrt()
+        }
+        /// Sine and its derivative, with the argument in radians.
+        pub fn sin(&self) -> Self {
+            self.dual_sin()
+        }
+        /// Cosine and its derivative, with the argument in radians.
+        pub fn cos(&self) -> Self {
+            self.dual_cos()
+        }
+        /// Tangent and its derivative, with the argument in radians.
+        pub fn tan(&self) -> Self {
+            self.dual_tan()
+        }
+    }
+
     impl Dual<Float> {
         fn bits(&self) -> u64 {
             self.value.precision().max(self.derivative.precision())
         }
-
-        /// Exponential and its derivative.
-        pub fn exp(&self) -> Self {
+    }
+    impl Elementary for Dual<Float> {
+        fn dual_exp(&self) -> Self {
             let p = self.bits();
             let y = self.value.exp(p, Nearest);
             let d = self.derivative.mul(&y, p, Nearest);
             Self::new(y, d)
         }
 
-        /// Natural logarithm and its derivative on the positive reals.
-        pub fn ln(&self) -> Self {
+        fn dual_ln(&self) -> Self {
             let p = self.bits();
             let y = self.value.ln(p, Nearest);
             let d = if y.is_nan() {
@@ -147,16 +188,14 @@ mod elementary {
             Self::new(y, d)
         }
 
-        /// Principal square root and its derivative.
-        pub fn sqrt(&self) -> Self {
+        fn dual_sqrt(&self) -> Self {
             let p = self.bits();
             let y = self.value.sqrt(p, Nearest);
             let d = self.derivative.div(&y.add(&y, p, Nearest), p, Nearest);
             Self::new(y, d)
         }
 
-        /// Sine and its derivative, with the argument in radians.
-        pub fn sin(&self) -> Self {
+        fn dual_sin(&self) -> Self {
             let p = self.bits();
             Self::new(
                 self.value.sin(p, Nearest),
@@ -164,8 +203,7 @@ mod elementary {
             )
         }
 
-        /// Cosine and its derivative, with the argument in radians.
-        pub fn cos(&self) -> Self {
+        fn dual_cos(&self) -> Self {
             let p = self.bits();
             Self::new(
                 self.value.cos(p, Nearest),
@@ -175,13 +213,49 @@ mod elementary {
             )
         }
 
-        /// Tangent and its derivative, with the argument in radians.
-        pub fn tan(&self) -> Self {
+        fn dual_tan(&self) -> Self {
             let p = self.bits();
             let y = self.value.tan(p, Nearest);
             let one = Float::from_int(&Int::ONE, p, Nearest);
             let slope = one.add(&y.mul(&y, p, Nearest), p, Nearest);
             Self::new(y, self.derivative.mul(&slope, p, Nearest))
+        }
+    }
+    impl Elementary for Dual<Dual<Float>> {
+        fn dual_exp(&self) -> Self {
+            let y = self.value.exp();
+            Self::new(y.clone(), self.derivative.clone() * y)
+        }
+
+        fn dual_ln(&self) -> Self {
+            let y = self.value.ln();
+            let d = if y.value.is_nan() {
+                y.clone()
+            } else {
+                self.derivative.clone() / self.value.clone()
+            };
+            Self::new(y, d)
+        }
+
+        fn dual_sqrt(&self) -> Self {
+            let y = self.value.sqrt();
+            Self::new(y.clone(), self.derivative.clone() / (y.clone() + y))
+        }
+
+        fn dual_sin(&self) -> Self {
+            Self::new(self.value.sin(), self.derivative.clone() * self.value.cos())
+        }
+
+        fn dual_cos(&self) -> Self {
+            Self::new(
+                self.value.cos(),
+                -self.derivative.clone() * self.value.sin(),
+            )
+        }
+
+        fn dual_tan(&self) -> Self {
+            let y = self.value.tan();
+            Self::new(y.clone(), self.derivative.clone() * (y.one() + y.pow(2)))
         }
     }
 }
@@ -194,51 +268,6 @@ impl<T: Field> Div for Dual<Dual<T>> {
         let value = self.value / rhs.value.clone();
         let d = (self.derivative - value.clone() * rhs.derivative) / rhs.value;
         Self::new(value, d)
-    }
-}
-
-#[cfg(feature = "float")]
-impl Dual<Dual<crate::Float>> {
-    /// Exponential with first and mixed second derivatives.
-    pub fn exp(&self) -> Self {
-        let y = self.value.exp();
-        Self::new(y.clone(), self.derivative.clone() * y)
-    }
-
-    /// Natural logarithm with first and mixed second derivatives.
-    pub fn ln(&self) -> Self {
-        let y = self.value.ln();
-        let d = if y.value.is_nan() {
-            y.clone()
-        } else {
-            self.derivative.clone() / self.value.clone()
-        };
-        Self::new(y, d)
-    }
-
-    /// Principal square root with first and mixed second derivatives.
-    pub fn sqrt(&self) -> Self {
-        let y = self.value.sqrt();
-        Self::new(y.clone(), self.derivative.clone() / (y.clone() + y))
-    }
-
-    /// Sine in radians with first and mixed second derivatives.
-    pub fn sin(&self) -> Self {
-        Self::new(self.value.sin(), self.derivative.clone() * self.value.cos())
-    }
-
-    /// Cosine in radians with first and mixed second derivatives.
-    pub fn cos(&self) -> Self {
-        Self::new(
-            self.value.cos(),
-            -self.derivative.clone() * self.value.sin(),
-        )
-    }
-
-    /// Tangent in radians with first and mixed second derivatives.
-    pub fn tan(&self) -> Self {
-        let y = self.value.tan();
-        Self::new(y.clone(), self.derivative.clone() * (y.one() + y.pow(2)))
     }
 }
 

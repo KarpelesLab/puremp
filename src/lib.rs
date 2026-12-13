@@ -20,7 +20,7 @@
 )]
 #![cfg_attr(
     feature = "float",
-    doc = "- [`Float`] takes a binary precision and [`RoundingMode`]. [`FixedFloat`] fixes the precision in the type. [`Float::eval`] rounds each step of an expression. [`Float::sum`] and [`Float::dot`] round once. [`FloatScratch`] reuses arithmetic buffers (`float`)."
+    doc = "- [`Float`] takes a binary precision and [`RoundingMode`]. [`FixedFloat`] fixes the precision in the type. [`Float::eval`] rounds each step of an expression. [`Float::sum`], [`Float::dot`] and [`Float::norm`] round once. [`FloatScratch`] reuses arithmetic buffers (`float`)."
 )]
 #![cfg_attr(
     feature = "decimal",
@@ -119,11 +119,11 @@
 )]
 #![cfg_attr(
     feature = "numerics",
-    doc = "- [`integrate`], [`solve_ivp`], [`ode_dopri5`] and [`ode_dopri5_system`] return empirical error estimates. [`minimize_bfgs`], [`minimize_lbfgs`] and [`minimize_bounded`] take gradients (`numerics`)."
+    doc = "- [`integrate`], [`solve_ivp`], [`ode_dopri5`] and [`ode_dopri5_system`] return empirical error estimates. [`minimize_bfgs`], [`minimize_lbfgs`] [`minimize_bounded`] and [`minimize_constrained`] take gradients. [`ode_dopri5_dense`] retains an interpolant for event searches (`numerics`)."
 )]
 #![cfg_attr(
     all(feature = "numerics", feature = "linalg"),
-    doc = "- [`solve_nonlinear`] solves nonlinear systems. [`levenberg_marquardt`] fits nonlinear least squares (`numerics` and `linalg`)."
+    doc = "- [`solve_nonlinear`] solves nonlinear systems. [`levenberg_marquardt`] fits nonlinear least squares. [`ode_sdirk2_system`] integrates stiff systems (`numerics` and `linalg`)."
 )]
 #![cfg_attr(
     feature = "integral",
@@ -135,7 +135,7 @@
 )]
 #![cfg_attr(
     feature = "stats",
-    doc = "- [`stats`] provides descriptive statistics and checked densities, probabilities and quantiles for [`Normal`], [`StudentT`], [`ChiSquared`], [`FisherF`], [`Exponential`] and [`Uniform`] (`stats`)."
+    doc = "- [`stats`] provides descriptive statistics and checked densities, probabilities and quantiles for continuous and discrete distributions. See [`stats::fit`] for maximum likelihood and confidence intervals (`stats`)."
 )]
 #![cfg_attr(
     feature = "units",
@@ -151,11 +151,11 @@
 )]
 #![cfg_attr(
     all(feature = "linalg", feature = "complex"),
-    doc = "- [`eigen`] finds complex right eigenvectors of real matrices. [`complex_qr`] and [`complex_cholesky`] factor complex matrices (`linalg` and `complex`)."
+    doc = "- [`eigen`] finds complex right eigenvectors of real matrices. [`complex_qr`], [`complex_cholesky`], [`complex_schur`] and [`complex_svd`] factor complex matrices (`linalg` and `complex`)."
 )]
 #![cfg_attr(
     all(feature = "sparse", feature = "float"),
-    doc = "- [`conjugate_gradient`], [`bicgstab`], [`gmres`], [`sparse_lu`] and [`sparse_cholesky`] solve sparse systems. Use [`ichol0`] or [`Ssor`] with [`conjugate_gradient_preconditioned`] (`sparse` and `float`)."
+    doc = "- [`conjugate_gradient`], [`bicgstab`], [`gmres`], [`sparse_lu`] and [`sparse_cholesky`] solve sparse systems. Use [`ichol0`] or [`Ssor`] with [`conjugate_gradient_preconditioned`]. [`lsqr`] and [`lsmr`] solve sparse least squares (`sparse` and `float`)."
 )]
 //!
 //! # Controlling work
@@ -240,11 +240,15 @@ pub use dual::{Reverse, ReverseTape, reverse_gradient};
 pub mod numerics;
 #[cfg(feature = "numerics")]
 pub use numerics::{
-    Estimate, NumericalError, OptimizationResult, integrate, minimize_bfgs, minimize_bounded,
-    minimize_lbfgs, ode_dopri5, ode_dopri5_system, solve_ivp,
+    ConstrainedResult, Constraint, Estimate, EventDirection, NumericalError, OdeEvent,
+    OdeTrajectory, OptimizationResult, integrate, minimize_bfgs, minimize_bounded,
+    minimize_constrained, minimize_lbfgs, ode_dopri5, ode_dopri5_dense, ode_dopri5_system,
+    solve_ivp,
 };
 #[cfg(all(feature = "numerics", feature = "linalg"))]
-pub use numerics::{NonlinearSolution, levenberg_marquardt, solve_nonlinear};
+pub use numerics::{
+    NonlinearSolution, levenberg_marquardt, ode_sdirk2, ode_sdirk2_system, solve_nonlinear,
+};
 #[cfg(feature = "int")]
 mod checked;
 #[cfg(feature = "int")]
@@ -259,9 +263,10 @@ pub use performance::{ArithmeticScratch, ModContext, Thresholds};
 pub mod sparse;
 #[cfg(all(feature = "sparse", feature = "float"))]
 pub use sparse::{
-    IterativeSolution, Jacobi, SparseCholesky, SparseLu, Ssor, bicgstab, conjugate_gradient,
-    conjugate_gradient_preconditioned, gmres, gmres_preconditioned, ichol0, ilu0, sparse_cholesky,
-    sparse_lu,
+    IterativeSolution, Jacobi, SparseCholesky, SparseLeastSquares, SparseLu, SparseRefinedSolution,
+    Ssor, bicgstab, conjugate_gradient, conjugate_gradient_preconditioned, gmres,
+    gmres_preconditioned, ichol0, ilu0, lsmr, lsqr, sparse_cholesky, sparse_lu,
+    sparse_solve_refined,
 };
 #[cfg(feature = "sparse")]
 pub use sparse::{SparseMatrix, SparsePoly};
@@ -299,14 +304,17 @@ pub mod linalg;
 #[cfg(feature = "linalg")]
 pub use linalg::{
     Cholesky, Lu, Qr, RefinedSolution, Schur, Svd, SymmetricEigen, cholesky, condition_number,
-    condition_number_with_rcond, least_squares, least_squares_with_rcond, lu, matrix_exp,
-    matrix_log, matrix_pow, matrix_powi, matrix_sqrt, pseudoinverse, pseudoinverse_with_rcond, qr,
-    schur, solve_refined, solve_sylvester, svd, symmetric_eigen,
+    condition_number_with_rcond, least_squares, least_squares_with_rcond, lu, matrix_cos,
+    matrix_cosh, matrix_exp, matrix_exp_frechet, matrix_frechet, matrix_log, matrix_log_frechet,
+    matrix_pow, matrix_powi, matrix_sin, matrix_sin_cos, matrix_sinh, matrix_sinh_cosh,
+    matrix_sqrt, matrix_sqrt_frechet, matrix_tan, matrix_tanh, pseudoinverse,
+    pseudoinverse_with_rcond, qr, schur, solve_refined, solve_sylvester, svd, symmetric_eigen,
 };
 
 #[cfg(all(feature = "linalg", feature = "complex"))]
 pub use linalg::{
-    ComplexCholesky, ComplexQr, Eigen, complex_cholesky, complex_qr, eigen, eigenvalues,
+    ComplexCholesky, ComplexQr, ComplexSchur, ComplexSvd, Eigen, complex_cholesky, complex_eigen,
+    complex_eigenvalues, complex_qr, complex_schur, complex_svd, eigen, eigenvalues,
 };
 #[cfg(feature = "roots")]
 pub mod roots;
@@ -320,8 +328,11 @@ pub use roots::{
 pub mod stats;
 #[cfg(feature = "stats")]
 pub use stats::{
-    ChiSquared, Exponential, FisherF, Normal, StudentT, Uniform, correlation, covariance, mean,
-    median, quantile, sample_covariance, sample_std_dev, sample_variance, std_dev, variance,
+    Beta, Binomial, Cauchy, ChiSquared, ConfidenceInterval, Exponential, FisherF, Gamma, LogNormal,
+    Logistic, NegativeBinomial, Normal, Poisson, StudentT, Uniform, Weibull,
+    binomial_proportion_interval, correlation, covariance, exponential_rate_interval, mean, median,
+    normal_mean_interval, poisson_rate_interval, quantile, sample_covariance, sample_std_dev,
+    sample_variance, std_dev, variance,
 };
 
 #[cfg(feature = "integral")]

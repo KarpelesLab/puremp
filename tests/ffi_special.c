@@ -10,6 +10,12 @@ static void expect(PurempFloat *value, double reference) {
 }
 
 int main(void) {
+    expect(puremp_float_eval("sqrt(4) + sinpi(0.5)", 80, 0), 3.0);
+    expect(puremp_float_eval("1 + 0.125 - 1", 3, 2), 0.25);
+    assert(!puremp_float_eval(NULL, 80, 0));
+    assert(!puremp_float_eval("1/0", 80, 0));
+    assert(!puremp_float_eval("1", 80, 8));
+    assert(!puremp_float_eval("\xff", 80, 0));
     PurempFloat *zero = puremp_float_from_double(0, 80);
     PurempFloat *half = puremp_float_from_double(0.5, 80);
     PurempFloat *one = puremp_float_from_double(1, 80);

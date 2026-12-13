@@ -238,6 +238,13 @@ the library. Excessive requests can exhaust memory and abort the process.
 
 ## Numerical functions
 
+`Float.eval("sqrt(2) + pi", precision=128)` evaluates a real arithmetic
+expression using puremp's parser. Each literal, constant and operation
+rounds at the requested precision. Use `^` for right-associative powers
+and `*` for multiplication. Invalid expressions, division by zero and
+exhausted evaluation budgets raise `ValueError`. The parser accepts up
+to 16,384 ASCII bytes and 65,536 bits of precision.
+
 `Float.fma(multiplier, addend)` rounds the product and sum once. `hypot`,
 `atan2` and `pow` accept a second numeric argument. The default precision
 is the largest among the `Float` operands. Use `precision=` and `rounding=`

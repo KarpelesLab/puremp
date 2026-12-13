@@ -151,6 +151,28 @@ operation! {
     }
 }
 
+/// Evaluates the real arithmetic expression with [`Float::eval`], rounding
+/// each literal and operation. Returns a new handle or `NULL` on error.
+///
+/// # Safety
+/// `expression` must be `NULL` or point to a NUL-terminated C string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn puremp_float_eval(
+    expression: *const c_char,
+    precision: u64,
+    rounding: c_int,
+) -> *mut PurempFloat {
+    if expression.is_null() || !(0..=4).contains(&rounding) {
+        return ptr::null_mut();
+    }
+    catch_pointer(|| {
+        let text = unsafe { CStr::from_ptr(expression) }.to_str().ok()?;
+        Float::eval(text, precision, rounding_from_c(rounding))
+            .ok()
+            .map(flt_handle)
+    })
+}
+
 /// Parses an exact float string, including its precision. Returns `NULL` on error.
 ///
 /// # Safety

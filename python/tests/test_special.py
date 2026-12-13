@@ -5,6 +5,18 @@ from puremp import Float, RoundingMode
 
 
 class SpecialTests(unittest.TestCase):
+    def test_expression(self):
+        self.assertEqual(Float.eval("2^3^2"), 512)
+        self.assertEqual(Float.eval("sqrt(4) + sinpi(1/2)", 160), 3)
+        self.assertEqual(Float.eval("pi", 128), Float.pi(128))
+        self.assertEqual(Float.eval("1+0.125-1", 3), 0)
+        self.assertEqual(Float.eval("1+0.125-1", 3, RoundingMode.TOWARD_POSITIVE), 0.25)
+        for expression in ["1/0", "e\x00+1", "2pi", "(", "x", "1" * 16385]:
+            with self.assertRaises(ValueError):
+                Float.eval(expression)
+        with self.assertRaises(TypeError):
+            Float.eval(2)
+
     def test_integral_orders(self):
         one = Float(1, 96)
         self.assertEqual(one.bessel_j(-1), -one.bessel_j(1))

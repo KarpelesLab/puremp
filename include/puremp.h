@@ -150,6 +150,12 @@ PurempFloat *puremp_float_sqrt(const PurempFloat *a, uint64_t precision, int rou
  * IEEE special results remain handles, including ln(0) = -inf and ln(x < 0) = NaN. */
 PurempFloat *puremp_float_ln(const PurempFloat *a, uint64_t precision, int rounding);
 PurempFloat *puremp_float_exp(const PurempFloat *a, uint64_t precision, int rounding);
+/* Evaluate an ASCII expression with rounding at each literal and operation.
+ * Accepts decimal numbers, parentheses, + - * / ^, constants such as pi and
+ * mathematical functions such as sqrt and sin. A malformed expression, domain
+ * error, input over 16384 bytes or precision outside 1..65536 returns NULL. */
+PurempFloat *puremp_float_eval(const char *expression, uint64_t precision, int rounding);
+
 /* Trigonometric arguments in radians. */
 PurempFloat *puremp_float_sin(const PurempFloat *a, uint64_t precision, int rounding);
 PurempFloat *puremp_float_cos(const PurempFloat *a, uint64_t precision, int rounding);

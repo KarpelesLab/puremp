@@ -118,6 +118,8 @@ _f.bind("to_shortest_string", _Raw, _F)
 _f.bind("to_double", _Double, _F)
 _f.bind("precision", _U64, _F)
 _f.bind("pi", _F, _U64, _CInt)
+if hasattr(_lib, "puremp_float_eval"):
+    _f.bind("eval", _F, _Text, _U64, _CInt)
 _f.bind("div", _F, _F, _F, _U64, _CInt)
 for _name in ("sqrt", "ln", "exp", "sin", "cos"):
     _f.bind(_name, _F, _F, _U64, _CInt)
@@ -543,6 +545,14 @@ class Float(_Number):
         if isinstance(value, Rational):
             return cls._own(_f.from_rat(value, bits, mode))
         raise TypeError("expected an integer, fraction, numeric string or float")
+
+    @classmethod
+    def eval(cls, expression, precision=53, rounding=RoundingMode.NEAREST):
+        """Evaluate puremp arithmetic with rounding at each literal and operation."""
+        if not hasattr(_f, "eval"):
+            raise NotImplementedError("Rebuild the puremp library to enable Float.eval()")
+        return cls._own(_f.eval(_text(expression), _precision(precision),
+                                _mode(rounding, RoundingMode)), ValueError)
 
     @classmethod
     def pi(cls, precision=53, rounding=RoundingMode.NEAREST):

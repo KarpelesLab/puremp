@@ -1,0 +1,165 @@
+//! End-to-end calculator checks using the built executable.
+#![cfg(feature = "cli")]
+
+use std::{
+    io::Write,
+    process::{Command, Output, Stdio},
+};
+
+fn cli(args: &[&str], input: &str) -> Output {
+    let mut process = Command::new(env!("CARGO_BIN_EXE_puremp"))
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    process
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(input.as_bytes())
+        .unwrap();
+    process.wait_with_output().unwrap()
+}
+
+fn run(args: &[&str], input: &str) -> String {
+    let out = cli(args, input);
+    assert!(out.status.success(), "{out:?}");
+    assert!(out.stderr.is_empty(), "{out:?}");
+    String::from_utf8(out.stdout).unwrap()
+}
+
+#[test]
+fn exact_arithmetic_and_precedence() {
+    let input = "1/3+1/6\n-2**2\n2**-2\n2**3**2\n1.5e-3+2E-3\n.5\n0xff+0o10+0b11\n-7%3\n";
+    assert_eq!(run(&[], input), "1/2\n-4\n1/4\n512\n7/2000\n1/2\n266\n-1\n");
+    let input = "sqrt(81/16)\nround(5/2)\nround(-7/2)\nfrac(-7/3)\ntrunc(-7/3)\nrecip(-2/7)\napprox(355/113,10)\ncf(3,7,16)\nmin(3,4,1/2)\nmax(-2,-3)\n";
+    assert_eq!(
+        run(&[], input),
+        "9/4\n2\n-4\n-1/3\n-2\n-7/2\n22/7\n355/113\n1/2\n-2\n"
+    );
+}
+
+#[test]
+fn modular_and_number_theory() {
+    let input = "mod(-7,3)\nmodpow(2,100,17)\nmodpow(3,-1,11)\nmodinv(-3,11)\ncrt(1,2,2,3,3,5)\nmodpow(sqrtmod(4,7),2,7)\norder(2,7)\nprimitive_root(7)\njacobi(2,3)\nkronecker(3,2)\n";
+    assert_eq!(run(&[], input), "2\n16\n4\n7\n23\n4\n3\n3\n-1\n-1\n");
+    let input = "phi(20)\nmu(6)\nlambda(8)\ntau(12)\nsigma(6,2)\nisprime(97)\nisprime(91)\nprevprime(10)\nnextprime(10)\n";
+    assert_eq!(run(&[], input), "8\n1\n2\n6\n50\n1\n0\n7\n11\n");
+    let input = "fact(20)\nfib(100)\nlucas(10)\nbinom(8,3)\nbinom(-4,2)\niroot(-28,3)\n";
+    assert_eq!(
+        run(&[], input),
+        "2432902008176640000\n354224848179261915075\n123\n56\n10\n-3\n"
+    );
+}
+
+#[test]
+fn commands_and_bindings() {
+    let input = "x = 15**2\ny=x/2\n:base 16\n:vars\n:base 10\n:factor -360\n:cf 355/113\n:clear\n:vars\n:quit\n42\n";
+    assert_eq!(
+        run(&[], input),
+        "x = e1\ny = 225/2\n-1 * 2^3 * 3^2 * 5\n[3, 7, 16]\n(no variables bound)\n"
+    );
+    let help = run(&["--help"], "");
+    assert_eq!(run(&[], ":help\n"), help);
+    for name in ["modpow", "isprime", "sqrt", ":factor", ":clear", ":exact"] {
+        assert!(help.contains(name), "{name}");
+    }
+    assert!(run(&["-V"], "").contains(puremp::VERSION));
+}
+
+#[test]
+fn failed_lines_recover_without_rebinding() {
+    for text in [
+        "x=1/0",
+        "x=0**-1",
+        "x=1 trailing",
+        "1e-",
+        "1.2.3",
+        "x=foo(1)",
+        "x=cf(1,0)",
+        "recip(0)",
+        "approx(2,0)",
+        "fact(-2)",
+        "sqrt(-1)",
+        "iroot(-2,2)",
+        "mod(1,0)",
+        "crt(1,0)",
+        "crt(1,2,2,4)",
+        "crt(1,2,3)",
+        "modinv(4,6)",
+        "modpow(4,-1,6)",
+        "gcd(1/2,3)",
+        "jacobi(2,2)",
+        "sqrtmod(1,9)",
+        "prevprime(2)",
+        "min()",
+        ":factor 0",
+        ":base 65",
+        ":unknown",
+        ":cf 2/0",
+        "🦀",
+        "2**2147483647",
+        "fact(18446744073709551615)",
+    ] {
+        let result = run(&[], &format!("x=7\n{text}\nx\n"));
+        assert!(
+            result.starts_with("error: ") && result.ends_with("\n7\n"),
+            "{text}: {result}"
+        );
+    }
+    let input = format!("{}1\n2+3\n", "-".repeat(5000));
+    assert_eq!(run(&[], &input), "error: expression nested too deeply\n5\n");
+}
+
+#[test]
+fn one_shot_options_and_exit_status() {
+    assert_eq!(run(&["--base", "16", "--eval", "2**8 - 1"], ""), "ff\n");
+    assert_eq!(run(&["-e", "-2/3"], ""), "-2/3\n");
+    for args in [
+        &["--unknown"][..],
+        &["-e", "1/0"],
+        &["-e"],
+        &["-e", "a=1"],
+        &["--base", "1"],
+        &["--approx", "-1"],
+    ] {
+        let out = cli(args, "");
+        assert!(!out.status.success());
+        assert!(out.stdout.is_empty());
+        assert!(
+            String::from_utf8(out.stderr)
+                .unwrap()
+                .starts_with("error: ")
+        );
+    }
+}
+
+#[cfg(feature = "float")]
+#[test]
+fn approximate_mode_is_opt_in_and_reversible() {
+    let input = "x=1/3\nsin(0)\n:approx 12\nx\nsqrt(2)\nsin(pi()/6)\ntan(pi()/4)\nln(e())\nhypot(3,4)\natan2(1,1)\n:exact\nx\n";
+    assert_eq!(
+        run(&[], input),
+        "error: sin requires approximate mode (use :approx)\n0.333333333333\n1.414213562373\n0.500000000000\n1.000000000000\n1.000000000000\n5.000000000000\n0.785398163397\n1/3\n"
+    );
+    assert_eq!(
+        run(&["--approx", "40", "-e", "pi()"], ""),
+        "3.1415926535897932384626433832795028841972\n"
+    );
+    for bad in ["ln(0)", "asin(2)", "sqrt(-1)", "exp(10**13)", ":approx -1"] {
+        let result = run(&["--approx", "3"], &format!("{bad}\ncos(0)\n"));
+        assert!(
+            result.starts_with("error: ") && result.ends_with("1.000\n"),
+            "{bad}: {result}"
+        );
+    }
+}
+
+#[cfg(not(feature = "float"))]
+#[test]
+fn exact_only_build_has_clear_diagnostic() {
+    assert!(!run(&["--help"], "").contains("--approx"));
+    assert!(run(&[], ":approx\npi()\n1/2\n").ends_with("requires the float feature\n1/2\n"));
+}

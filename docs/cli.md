@@ -1,0 +1,121 @@
+# puremp calculator
+
+Run `cargo run --release --bin puremp` to open the calculator in a checkout.
+The `cli` feature builds the exact calculator. The default features also
+enable `float` and the optional real functions.
+
+## One expression or a session
+
+```console
+$ puremp -e '1/3 + 1/6'
+1/2
+$ puremp --base 16 --eval '2**64 - 1'
+ffffffffffffffff
+$ puremp --approx 20 -e 'sqrt(2)'
+1.41421356237309504880
+$ printf 'x = 1/3\nx + 1/6\nx**2\n' | puremp
+1/2
+1/9
+```
+
+Quote expressions in the shell so it leaves operators and parentheses
+intact. `--eval` or `-e` accepts a single expression. An invalid expression or
+option writes an error to standard error and exits unsuccessfully. Use
+`--help` for the available functions and `--version` for the library version.
+
+Without `-e`, the calculator reads one line at a time from standard input.
+Prompts appear only on a terminal. Assignments are silent. A failed line
+prints an error on standard output, retains the previous bindings and
+continues reading.
+
+```text
+puremp> x = 355/113
+puremp> :cf x
+[3, 7, 16]
+puremp> approx(x, 10)
+22/7
+puremp> :factor -360
+-1 * 2^3 * 3^2 * 5
+puremp> :approx 12
+puremp> sin(pi()/6)
+0.500000000000
+puremp> :exact
+puremp> x
+355/113
+```
+
+| Command | Effect |
+| --- | --- |
+| `name = expression` | Save a value under an ASCII identifier. |
+| `:vars`, `:clear` | List the bindings or remove them all. |
+| `:base n` | Set the exact integer output radix from 2 through 62, as with `--base n`. |
+| `:factor expression` | Display the prime factorization of a nonzero integer in decimal. |
+| `:cf expression` | Display the simple continued fraction in decimal. |
+| `:approx [places]` | Enable real functions and fixed decimal output, defaulting to 20 places. |
+| `:exact` | Restore exact evaluation and the saved integer output radix. |
+| `:help`, `:quit` | Show help or leave the session. |
+
+## Exact arithmetic
+
+Decimal and scientific literals such as `1.25`, `.125` and `2e-7` denote
+exact rationals. Integer literals also support `0x`, `0o` and `0b`. The
+output radix does not change how input is read. Fractions always display
+as reduced decimal integers separated by `/` in exact mode.
+
+The operators are `+`, `-`, `*`, `/`, `%` and `**`. Division is exact.
+Remainder requires integers and uses division toward zero, so `-7 % 3`
+gives `-1` and `mod(-7,3)` gives `2`. Exponentiation accepts signed
+32-bit integer exponents, associates to the right and binds more tightly
+than unary minus. For example, `-2**2` gives `-4`.
+
+| Functions | Meaning |
+| --- | --- |
+| `abs(x)`, `sign(x)`, `min(...)`, `max(...)` | Magnitude, sign or extrema of one or more values. |
+| `floor(x)`, `ceil(x)`, `trunc(x)`, `round(x)` | Integer rounding down, up, toward zero or to nearest with ties to even. |
+| `frac(x)`, `recip(x)`, `num(x)`, `den(x)` | Signed fractional part, reciprocal, numerator or denominator. |
+| `sqrt(x)` | Exact square root if rational. Otherwise requires approximate mode. |
+| `approx(x, bound)` | Closest rational with denominator at most the positive integer bound. |
+| `cf(a, b, ...)` | Reconstruct a continued fraction. Terms after the first must be positive integers. |
+| `isqrt(n)`, `iroot(n, k)` | Integer roots truncated toward zero. Negative inputs require an odd degree. |
+| `fact(n)`, `binom(n, k)`, `fib(n)`, `lucas(n)` | Factorial, generalized binomial coefficient and Fibonacci or Lucas numbers. Only the first argument of `binom` can be negative. |
+
+## Number theory
+
+The following functions require integers. Primality and prime searches
+use the Baillie–PSW probable-prime test. Factoring large integers can take
+considerable time.
+
+| Functions | Meaning |
+| --- | --- |
+| `gcd(a,b)`, `lcm(a,b)` | Nonnegative greatest common divisor or least common multiple. |
+| `isprime(n)`, `nextprime(n)`, `prevprime(n)` | A 1 or 0 primality result, or the strictly next or previous probable prime. |
+| `phi(n)`, `lambda(n)`, `mu(n)` | Euler totient, Carmichael function and Möbius function. |
+| `tau(n)`, `sigma(n,k)` | Count positive divisors or sum their nonnegative integer powers. |
+| `mod(a,m)`, `modinv(a,m)` | Euclidean remainder or multiplicative inverse for a nonzero modulus. |
+| `modpow(a,e,m)` | Modular power. A negative exponent requires an invertible base. |
+| `sqrtmod(a,p)` | One square root modulo a prime, if it exists. |
+| `crt(a,m,b,n,...)` | Smallest nonnegative simultaneous residue for pairs with pairwise coprime nonzero moduli. |
+| `order(a,m)`, `primitive_root(m)` | Multiplicative order or least primitive root, if defined. |
+| `jacobi(a,n)`, `kronecker(a,n)` | Jacobi symbol for positive odd `n`, or the Kronecker extension. |
+
+## Approximate results
+
+With the `float` feature, `--approx places` or `:approx [places]` enables
+`pi()`, `e()`, `ln2()`, `sqrt(x)`, `exp(x)`, `ln(x)`, `log2(x)`, `log10(x)`,
+`sin(x)`, `cos(x)`, `tan(x)`, `asin(x)`, `acos(x)`, `atan(x)`, `atan2(y,x)`
+and `hypot(x,y)`. Angles use radians.
+
+The requested count ranges from 0 to 100,000. It controls the number
+of digits after the decimal point. Formatting rounds ties away from zero.
+Functions without an exact rational result use nearest-even arithmetic
+at `4 × places + 48` binary bits. The calculator stores the resulting
+dyadic fraction, so subsequent rational arithmetic operates exactly on that
+approximation. Switching modes retains bindings. Returning to exact mode
+can reveal a long fraction for a previously approximated value. For
+sensitive calculations, increase the precision and recompute the expression.
+
+Expressions have a nesting limit of 128. Compact inputs such as powers,
+factorials, binomial coefficients, Fibonacci and Lucas indices, divisor
+powers and conversions of approximate results have conservative growth
+checks at 2²⁶ bits. These checks do not bound all memory use, factorization
+time or output length. Use bounded inputs in unattended sessions.

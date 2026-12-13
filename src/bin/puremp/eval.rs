@@ -10,7 +10,7 @@
 //! unary   := ('+' | '-') unary | power
 //! power   := primary ('**' unary)?              // right-associative
 //! primary := number | ident '(' args ')' | ident | '(' expr ')'
-//! number  := decimal | '0x'hex | '0b'bin | '0o'oct
+//! number  := decimal (e[+-]digits)? | '0x'hex | '0b'bin | '0o'oct
 //! ```
 
 use std::collections::BTreeMap;
@@ -64,7 +64,25 @@ fn parse_number(input: &str, bytes: &[u8], i: &mut usize) -> Result<Tok, String>
     }
     let text = &input[start..*i];
     let r: Rational = text.parse().map_err(|_| format!("bad number `{text}`"))?;
-    Ok(Tok::Num(r))
+    if !matches!(bytes.get(*i), Some(b'e' | b'E')) {
+        return Ok(Tok::Num(r));
+    }
+    *i += 1;
+    let begin = *i;
+    if matches!(bytes.get(*i), Some(b'+' | b'-')) {
+        *i += 1;
+    }
+    while *i < bytes.len() && bytes[*i].is_ascii_digit() {
+        *i += 1;
+    }
+    let exponent = input[begin..*i]
+        .parse::<i32>()
+        .map_err(|_| "invalid decimal exponent")?;
+    if r.is_zero() {
+        return Ok(Tok::Num(r));
+    }
+    let scale = power(&Rational::from(10), exponent)?;
+    Ok(Tok::Num(r.mul(&scale)))
 }
 
 fn tokenize(input: &str) -> Result<Vec<Tok>, String> {
@@ -99,7 +117,12 @@ fn tokenize(input: &str) -> Result<Vec<Tok>, String> {
                 }
                 toks.push(Tok::Ident(input[start..i].to_string()));
             }
-            other => return Err(format!("unexpected character `{}`", other as char)),
+            _ => {
+                return Err(format!(
+                    "unexpected character `{}`",
+                    input[i..].chars().next().unwrap()
+                ));
+            }
         }
     }
     Ok(toks)
@@ -111,9 +134,11 @@ fn push(toks: &mut Vec<Tok>, t: Tok, i: &mut usize) {
 }
 
 struct Parser<'a> {
-    toks: Vec<Tok>,
+    toks: &'a [Tok],
     pos: usize,
     env: &'a Env,
+    places: Option<u32>,
+    depth: usize,
 }
 
 impl<'a> Parser<'a> {
@@ -167,7 +192,13 @@ impl<'a> Parser<'a> {
     }
 
     fn unary(&mut self) -> Result<Rational, String> {
-        match self.peek() {
+        // Every recursive descent through an operator, group or function
+        // argument passes here. Avoid overflowing the native stack.
+        if self.depth >= 128 {
+            return Err("expression nested too deeply".into());
+        }
+        self.depth += 1;
+        let value = match self.peek() {
             Some(Tok::Minus) => {
                 self.pos += 1;
                 Ok(self.unary()?.neg())
@@ -177,7 +208,9 @@ impl<'a> Parser<'a> {
                 self.unary()
             }
             _ => self.power(),
-        }
+        };
+        self.depth -= 1;
+        value
     }
 
     fn power(&mut self) -> Result<Rational, String> {
@@ -186,7 +219,7 @@ impl<'a> Parser<'a> {
             self.pos += 1;
             let exp = self.unary()?;
             let e = to_exponent(&exp)?;
-            Ok(base.pow(e))
+            power(&base, e)
         } else {
             Ok(base)
         }
@@ -203,7 +236,7 @@ impl<'a> Parser<'a> {
                 if matches!(self.peek(), Some(Tok::LParen)) {
                     self.pos += 1;
                     let args = self.args()?;
-                    call_function(&name, &args)
+                    super::functions::call(&name, &args, self.places)
                 } else {
                     self.env
                         .get(&name)
@@ -247,7 +280,7 @@ impl<'a> Parser<'a> {
 }
 
 /// Requires an integer value and returns it as [`Int`].
-fn as_int(r: &Rational, what: &str) -> Result<Int, String> {
+pub(crate) fn as_int(r: &Rational, what: &str) -> Result<Int, String> {
     r.to_integer()
         .ok_or_else(|| format!("{what} requires an integer, got {r}"))
 }
@@ -264,107 +297,59 @@ fn int_rem(a: &Rational, b: &Rational) -> Result<Rational, String> {
 /// Converts an exponent to `i32` for `Rational::pow`.
 fn to_exponent(r: &Rational) -> Result<i32, String> {
     let i = as_int(r, "exponent")?;
-    i.to_string()
-        .parse::<i32>()
-        .map_err(|_| "exponent out of range".to_string())
+    i.to_i64()
+        .and_then(|x| i32::try_from(x).ok())
+        .ok_or_else(|| "exponent out of range".into())
 }
 
-/// Dispatches a built-in function call.
-fn call_function(name: &str, args: &[Rational]) -> Result<Rational, String> {
-    let arity = |n: usize| -> Result<(), String> {
-        if args.len() == n {
-            Ok(())
-        } else {
-            Err(format!(
-                "{name}() takes {n} argument(s), got {}",
-                args.len()
-            ))
-        }
+// Bounds for expressions with a compact spelling but potentially vast output.
+pub(crate) const MAX_BITS: u64 = 1 << 26;
+
+fn power(base: &Rational, e: i32) -> Result<Rational, String> {
+    if base.is_zero() && e < 0 {
+        return Err("division by zero".into());
+    }
+    let bits = base.numerator().bit_len().max(base.denominator().bit_len());
+    if bits > 1 && u64::from(bits) * u64::from(e.unsigned_abs()) > MAX_BITS {
+        return Err("power result too large".into());
+    }
+    Ok(base.pow(e))
+}
+
+fn parse(toks: &[Tok], env: &Env, places: Option<u32>) -> Result<Rational, String> {
+    let mut parser = Parser {
+        toks,
+        pos: 0,
+        env,
+        places,
+        depth: 0,
     };
-    match name {
-        "abs" => {
-            arity(1)?;
-            Ok(args[0].abs())
-        }
-        "floor" => {
-            arity(1)?;
-            Ok(Rational::from_integer(args[0].floor()))
-        }
-        "ceil" => {
-            arity(1)?;
-            Ok(Rational::from_integer(args[0].ceil()))
-        }
-        "num" => {
-            arity(1)?;
-            Ok(Rational::from_integer(args[0].numerator().clone()))
-        }
-        "den" => {
-            arity(1)?;
-            Ok(Rational::from_integer(args[0].denominator().clone()))
-        }
-        "gcd" => {
-            arity(2)?;
-            Ok(Rational::from_integer(
-                as_int(&args[0], "gcd")?.gcd(&as_int(&args[1], "gcd")?),
-            ))
-        }
-        "lcm" => {
-            arity(2)?;
-            Ok(Rational::from_integer(
-                as_int(&args[0], "lcm")?.lcm(&as_int(&args[1], "lcm")?),
-            ))
-        }
-        "isqrt" => {
-            arity(1)?;
-            let n = as_int(&args[0], "isqrt")?;
-            if n.is_negative() {
-                return Err("isqrt of a negative number".to_string());
-            }
-            Ok(Rational::from_integer(Int::from(n.magnitude().isqrt())))
-        }
-        "fact" => {
-            arity(1)?;
-            let n = as_int(&args[0], "fact")?;
-            let k = n
-                .to_string()
-                .parse::<u64>()
-                .map_err(|_| "fact argument out of range".to_string())?;
-            let mut acc = Int::ONE;
-            for m in 2..=k {
-                acc = acc.mul(&Int::from_i64(m as i64));
-            }
-            Ok(Rational::from_integer(acc))
-        }
-        _ => Err(format!("unknown function `{name}`")),
-    }
-}
-
-/// Evaluates one input line, returning `Some(value)` for an expression or `None`
-/// for an assignment.
-pub(crate) fn eval_line(line: &str, env: &mut Env) -> Result<Option<Rational>, String> {
-    let toks = tokenize(line)?;
-    if toks.is_empty() {
-        return Ok(None);
-    }
-    if let (Some(Tok::Ident(name)), Some(Tok::Eq)) = (toks.first(), toks.get(1)) {
-        let name = name.clone();
-        let mut parser = Parser {
-            toks: toks[2..].to_vec(),
-            pos: 0,
-            env,
-        };
-        let value = parser.expr()?;
-        if parser.pos != parser.toks.len() {
-            return Err("trailing tokens after assignment".to_string());
-        }
-        env.insert(name, value);
-        return Ok(None);
-    }
-
-    let mut parser = Parser { toks, pos: 0, env };
     let value = parser.expr()?;
     if parser.pos != parser.toks.len() {
-        return Err("trailing tokens after expression".to_string());
+        return Err("trailing tokens after expression".into());
     }
-    Ok(Some(value))
+    Ok(value)
+}
+
+/// Evaluate an expression without allowing assignments in display commands.
+pub(crate) fn expression(line: &str, env: &Env, places: Option<u32>) -> Result<Rational, String> {
+    parse(&tokenize(line)?, env, places)
+}
+
+/// Evaluate one line. Commit a binding only after the entire input succeeds.
+pub(crate) fn eval_line(
+    line: &str,
+    env: &mut Env,
+    places: Option<u32>,
+) -> Result<Option<Rational>, String> {
+    let toks = tokenize(line)?;
+    match toks.as_slice() {
+        [] => Ok(None),
+        [Tok::Ident(name), Tok::Eq, rest @ ..] => {
+            let value = parse(rest, env, places)?;
+            env.insert(name.clone(), value);
+            Ok(None)
+        }
+        _ => parse(&toks, env, places).map(Some),
+    }
 }

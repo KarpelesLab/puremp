@@ -1,4 +1,7 @@
-//! Numerical complex roots and certified real roots of polynomials.
+//! Numerical and certified real and complex roots of polynomials.
+//!
+//! [`isolate_complex_roots`] and [`isolate_gaussian_roots`] certify all complex
+//! roots in disjoint closed disks with exact radii and multiplicities.
 //!
 //! [`isolate_real_roots`] and [`isolate_float_roots`] isolate distinct real
 //! roots in disjoint closed rational intervals with certified error bounds.
@@ -15,7 +18,7 @@
 //! multiple roots before iteration. A modular coprimality test usually
 //! avoids the more costly rational arithmetic.
 //!
-//! Results are numerical approximations. Small corrections and residuals
+//! Results of the two numerical solvers are approximations. Small corrections and residuals
 //! do not prove a forward error bound. Increase the precision to check
 //! sensitive roots. A mathematically real root may have a small imaginary
 //! residue, and the order of roots with nearly equal real parts may change.
@@ -84,17 +87,40 @@ fn factors(a: &[C], w: u64) -> Result<Vec<(Vec<C>, usize)>> {
     if a.len() <= 2 || is_squarefree(a) {
         return Ok(alloc::vec![(a.iter().map(|c| round(c, w)).collect(), 1)]);
     }
-    let exact = |x: &Float| {
+    let f = exact_polynomial(a)?;
+    Ok(exact_factors(&f)
+        .into_iter()
+        .map(|(part, m)| (rounded_coeffs(&part, w), m))
+        .collect())
+}
+
+fn exact(z: &C) -> Result<Q> {
+    let scalar = |x: &Float| {
         if x.exponent().is_some_and(|e| e.unsigned_abs() > 1 << 20) {
             return Err(Error::ResourceLimit);
         }
         x.to_rational().ok_or(Error::Domain)
     };
-    let f = Poly::new(
-        a.iter()
-            .map(|z| Ok(Q::new(exact(&z.re)?, exact(&z.im)?)))
-            .collect::<Result<Vec<_>>>()?,
-    );
+    Ok(Q::new(scalar(&z.re)?, scalar(&z.im)?))
+}
+
+fn exact_polynomial(a: &[C]) -> Result<Poly<Q>> {
+    Ok(Poly::new(a.iter().map(exact).collect::<Result<_>>()?))
+}
+
+fn rounded_coeffs(part: &Poly<Q>, w: u64) -> Vec<C> {
+    part.coeffs()
+        .iter()
+        .map(|z| {
+            C::new(
+                Float::from_rational(&z.re, w, Nearest),
+                Float::from_rational(&z.im, w, Nearest),
+            )
+        })
+        .collect()
+}
+
+fn exact_factors(f: &Poly<Q>) -> Vec<(Poly<Q>, usize)> {
     let mut repeated = f.gcd(&f.derivative());
     let mut distinct = f.div_rem(&repeated).0;
     let mut parts = Vec::new();
@@ -103,23 +129,13 @@ fn factors(a: &[C], w: u64) -> Result<Vec<(Vec<C>, usize)>> {
         let next = distinct.gcd(&repeated);
         let part = distinct.div_rem(&next).0;
         if part.degree().unwrap_or(0) > 0 {
-            let rounded = part
-                .coeffs()
-                .iter()
-                .map(|z| {
-                    C::new(
-                        Float::from_rational(&z.re, w, Nearest),
-                        Float::from_rational(&z.im, w, Nearest),
-                    )
-                })
-                .collect();
-            parts.push((rounded, multiplicity));
+            parts.push((part, multiplicity));
         }
         repeated = repeated.div_rem(&next).0;
         distinct = next;
         multiplicity += 1;
     }
-    Ok(parts)
+    parts
 }
 
 fn initial(a: &[C], w: u64) -> Result<Vec<C>> {
@@ -340,3 +356,6 @@ pub fn complex_roots(
 
 mod certified;
 pub use certified::{CertifiedRoot, isolate_float_roots, isolate_real_roots};
+
+mod disks;
+pub use disks::{CertifiedComplexRoot, isolate_complex_roots, isolate_gaussian_roots};

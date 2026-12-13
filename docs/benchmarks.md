@@ -18,6 +18,11 @@ in nanoseconds per operation, revision IDs, compiler version, features and
 machine information. Timing flags create an advisory warning. Build failures,
 invalid samples and missing workloads fail the job.
 
+The workflow also saves `parallel.txt` with serial and threaded wall times
+for twelve workloads. Each timed result must equal the serial result.
+Thread creation, allocation and final reductions count toward the time.
+See the [parallel guide](parallel.md) for input sizes and a local example.
+
 ## Workload and rounding checks
 
 The paired runner checks expected values before timing these workloads.

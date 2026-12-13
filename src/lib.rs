@@ -119,7 +119,7 @@
 )]
 #![cfg_attr(
     feature = "numerics",
-    doc = "- [`integrate`], [`solve_ivp`], [`ode_dopri5`] and [`ode_dopri5_system`] return empirical error estimates. [`minimize_bfgs`], [`minimize_lbfgs`], [`minimize_bounded`] and [`minimize_constrained`] take gradients. [`ode_dopri5_dense`] retains an interpolant for event searches (`numerics`)."
+    doc = "- [`integrate`], [`integrate_gauss_kronrod`], [`integrate_tanh_sinh`], [`solve_ivp`] and [`ode_dopri5_system`] return empirical error estimates. [`brent_root`] and [`minimize_brent`] work without derivatives. [`minimize_bfgs`], [`minimize_lbfgs`], [`minimize_bounded`] and [`minimize_constrained`] take gradients. [`ode_dopri5_dense`] retains an interpolant for event searches (`numerics`)."
 )]
 #![cfg_attr(
     all(feature = "numerics", feature = "linalg"),
@@ -163,6 +163,10 @@
 #![cfg_attr(
     feature = "int",
     doc = "[`Limits`] bounds inputs for selected operations. [`ArithmeticScratch`] reuses temporary buffers. [`ModContext`] caches reduction data for a fixed modulus. The `parallel` feature adds scoped worker limits and explicit parallel operations."
+)]
+#![cfg_attr(
+    feature = "parallel",
+    doc = "Use [`parallel::with_threads`] to set the maximum number of threads for a call. For example, `parallel::with_threads(4, || Int::factorial_parallel(100_000))` includes the caller in its four-thread budget. [`parallel::map`] preserves input order."
 )]
 #![cfg_attr(
     feature = "wire",

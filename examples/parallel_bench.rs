@@ -5,7 +5,10 @@ use puremp::{
     RoundingMode::Nearest,
     SeedRng,
     parallel::{threads, with_threads},
-    stats::{bootstrap_interval, bootstrap_interval_parallel, variance},
+    stats::{
+        anderson_darling_test, anderson_darling_test_parallel, bootstrap_interval,
+        bootstrap_interval_parallel, variance,
+    },
 };
 use std::{hint::black_box, time::Instant};
 
@@ -50,6 +53,16 @@ fn main() {
     println!(
         "{:28}{:>11}{:>11}{:>11}{:>11}{:>11}",
         "Operation", "Serial", "1", "2", "4", "8"
+    );
+    compare(
+        "Factorial (131072)",
+        || Int::factorial(131072),
+        || Int::factorial_parallel(131072),
+    );
+    compare(
+        "Binomial (131072, 65536)",
+        || Int::binomial(131072, 65536),
+        || Int::binomial_parallel(131072, 65536),
     );
     let f = |i: usize| Float::from_f64((i % 101) as f64 / 17. - 2., 128, Nearest);
     let x: Vec<_> = (0..65536).map(f).collect();
@@ -120,5 +133,14 @@ fn main() {
         "Bootstrap variance (512)",
         || bootstrap(false),
         || bootstrap(true),
+    );
+    let uniform: Vec<_> = (1..=32)
+        .map(|i| Float::from_f64(i as f64 / 33.0, 128, Nearest))
+        .collect();
+    let cdf = |x: &Float, _: u64| Ok(x.clone());
+    compare(
+        "Anderson-Darling (512)",
+        || anderson_darling_test(&uniform, cdf, 512, 128, &mut SeedRng::new(42)).unwrap(),
+        || anderson_darling_test_parallel(&uniform, cdf, 512, 128, &mut SeedRng::new(42)).unwrap(),
     );
 }

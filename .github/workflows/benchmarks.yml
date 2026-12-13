@@ -6,6 +6,7 @@ on:
       - 'src/**'
       - 'Cargo.toml'
       - 'tools/benchmarks.*'
+      - 'examples/parallel_bench.rs'
       - '.github/workflows/benchmarks.yml'
   push:
     branches: [master]
@@ -13,6 +14,7 @@ on:
       - 'src/**'
       - 'Cargo.toml'
       - 'tools/benchmarks.*'
+      - 'examples/parallel_bench.rs'
       - '.github/workflows/benchmarks.yml'
   workflow_dispatch:
     inputs:
@@ -41,6 +43,15 @@ jobs:
           if [[ "$BASE" =~ ^0+$ ]]; then BASE='HEAD^'; fi
           python3 tools/benchmarks.py --base="$BASE" --head HEAD --output measurements
           cat measurements/summary.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Verify threaded results and record worker scaling
+        run: |
+          cargo run --release --features parallel --example parallel_bench > measurements/parallel.txt
+          {
+            echo '## Parallel operations'
+            echo '```text'
+            cat measurements/parallel.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
           name: benchmarks-${{ github.sha }}

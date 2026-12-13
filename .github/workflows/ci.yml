@@ -127,7 +127,7 @@ jobs:
           RUSTDOCFLAGS: -D warnings -D rustdoc::broken-intra-doc-links
         run: |
           cargo doc --no-deps --no-default-features
-          for features in poly numberfield sparse,float linalg stats ffi; do
+          for features in poly numberfield sparse,float linalg stats ffi parallel; do
             cargo doc --no-deps --no-default-features --features "$features"
           done
 
@@ -138,6 +138,8 @@ jobs:
           cargo test --no-default-features --features int,serde --test integration --test serde --test serde_extended --test serde_values
           cargo test --no-default-features --features wire --test wire
           cargo test --no-default-features --features cli --test cli
+          cargo test --no-default-features --features parallel --test parallel --test parallel_combinatorics
+          cargo check --all-targets --no-default-features --features parallel,fft,poly,matrix,stats
           cargo check --all-targets --no-default-features --features sparse,multivariate,simplex
 
   msrv:
@@ -283,4 +285,4 @@ jobs:
           mkdir "$RUNNER_TEMP/baseline"
           git archive "$tag" | tar -x -C "$RUNNER_TEMP/baseline"
           cargo semver-checks check-release --baseline-root "$RUNNER_TEMP/baseline" \
-            --default-features --features serde,num-traits,ffi,rand,gnfs,dlog
+            --default-features --features serde,num-traits,ffi,rand,gnfs,dlog,parallel

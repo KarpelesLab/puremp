@@ -14,6 +14,26 @@ fn prat(cs: &[i64]) -> Poly<Rational> {
 }
 
 #[test]
+fn derivative_and_batched_evaluation() {
+    let p = Poly::new((0..=255).map(|i| Int::from(i - 17)).collect());
+    let expected = Poly::new((1..=255).map(|i| Int::from(i * (i - 17))).collect());
+    assert_eq!(p.derivative(), expected);
+    let points = (0..129).map(|i| Int::from(i % 13 - 6)).collect::<Vec<_>>();
+    for poly in [p, Poly::zero(), pint(&[11])] {
+        let reference = points.iter().map(|x| poly.eval(x)).collect::<Vec<_>>();
+        assert!(poly.eval_many(&[]).is_empty());
+        assert_eq!(poly.eval_many(&points), reference);
+        #[cfg(feature = "parallel")]
+        for threads in [1, 3, 8] {
+            puremp::parallel::with_threads(threads, || {
+                assert!(poly.eval_many_parallel(&[]).is_empty());
+                assert_eq!(poly.eval_many_parallel(&points), reference);
+            });
+        }
+    }
+}
+
+#[test]
 fn ring_operations() {
     // (x + 1)(x - 1) = x^2 - 1
     let a = pint(&[1, 1]);

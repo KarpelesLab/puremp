@@ -281,14 +281,47 @@ impl<T: Ring> Poly<T> {
         acc
     }
 
-    /// Returns the formal derivative `d/dx`.
+    /// Evaluate at each point in input order using the same Horner steps
+    /// as [`Self::eval`]. An empty input returns an empty vector.
+    pub fn eval_many(&self, points: &[T]) -> Vec<T> {
+        points.iter().map(|x| self.eval(x)).collect()
+    }
+
+    /// Evaluate independent points in parallel. The output order, repeated
+    /// points and rounding of each evaluation match [`Self::eval_many`].
+    #[cfg(feature = "parallel")]
+    pub fn eval_many_parallel(&self, points: &[T]) -> Vec<T>
+    where
+        T: Send + Sync,
+    {
+        if self.is_zero() {
+            return self.eval_many(points);
+        }
+        let grain = 2048usize.div_ceil(self.coeffs.len());
+        crate::parallel::map_indices(points.len(), grain, |i| self.eval(&points[i]))
+    }
+
+    /// Returns the formal derivative `d/dx`. Exact rings need at most
+    /// twice the bit length of each index in additions per coefficient.
     pub fn derivative(&self) -> Poly<T> {
         if self.coeffs.len() < 2 {
             return Poly::zero();
         }
         let mut out = Vec::with_capacity(self.coeffs.len() - 1);
         for (i, c) in self.coeffs.iter().enumerate().skip(1) {
-            // i·c via repeated addition (no integer-scalar trait required).
+            // Double and add along the binary digits of i. Only exact
+            // rings may regroup additions without changing rounding.
+            if T::EXACT {
+                let mut acc = c.clone();
+                for bit in (0..i.ilog2()).rev() {
+                    acc = acc.clone() + acc;
+                    if (i >> bit) & 1 != 0 {
+                        acc = acc + c.clone();
+                    }
+                }
+                out.push(acc);
+                continue;
+            }
             let mut acc = c.zero();
             for _ in 0..i {
                 acc = acc + c.clone();

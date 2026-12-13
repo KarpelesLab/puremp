@@ -97,6 +97,13 @@ fn main() {
         || poly.mul_fft(&poly).unwrap(),
         || poly.mul_fft_parallel(&poly).unwrap(),
     );
+    let points: Vec<_> = (0..512).map(|i| Int::from(i % 31 - 15)).collect();
+    let small = Poly::new(poly.coeffs()[..128].to_vec());
+    compare(
+        "Horner (128 x 512)",
+        || small.eval_many(&points),
+        || small.eval_many_parallel(&points),
+    );
     let confidence = Float::from_f64(0.95, 128, Nearest);
     let bootstrap = |par| {
         let mut rng = SeedRng::new(42);

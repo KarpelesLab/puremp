@@ -318,3 +318,6 @@ operation! {
         count_law!(d,isf,q).map(Int::from_u64)
     }
 }
+
+mod inference;
+pub use inference::*;

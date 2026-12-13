@@ -690,6 +690,11 @@ impl Multinomial {
         self.trials
     }
 
+    /// Number of categories including any with zero probability.
+    pub fn categories(&self) -> usize {
+        self.weights.len()
+    }
+
     /// Probability of the zero-based category, rounded to nearest.
     pub fn probability(&self, index: usize, p: u64) -> Result<Float> {
         let weight = self.weights.get(index).ok_or(Error::Domain)?;

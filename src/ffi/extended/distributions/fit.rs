@@ -13,7 +13,7 @@ unsafe fn observations<'a, T>(data: *const T, len: usize) -> Option<&'a [T]> {
 
 // SAFETY: In addition to the array validity requirements of observations,
 // every non-null element must be a live float handle.
-unsafe fn floats(data: *const *const PurempFloat, len: usize) -> Option<Vec<Float>> {
+pub(super) unsafe fn floats(data: *const *const PurempFloat, len: usize) -> Option<Vec<Float>> {
     let mut values = Vec::new();
     let inputs = unsafe { observations(data, len) }?;
     values.try_reserve_exact(len).ok()?;
@@ -132,7 +132,7 @@ operation! {
 }
 
 /// Joint distribution of category counts with exact normalized weights.
-pub struct PurempMultinomial(Multinomial);
+pub struct PurempMultinomial(pub(super) Multinomial);
 
 /// Releases an owned multinomial. Null is ignored.
 ///

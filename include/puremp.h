@@ -17,7 +17,8 @@
  *   - Passing NULL where a handle is expected yields NULL / a sentinel rather
  *     than crashing; every call catches Rust panics at the boundary.
  *
- * Handles are immutable. Never free a borrowed handle or a static string.
+ * Handles other than random streams are immutable. Never free a borrowed
+ * handle or a static string.
  * The caller must bound input lengths, output digits, precision, scale and
  * exponents to fit available memory. Allocation failure can abort the process.
  *
@@ -665,6 +666,66 @@ PurempMultinomial *puremp_multinomial_fit(const uint64_t *counts, size_t len);
 PurempFloat *puremp_multinomial_probability(const PurempMultinomial *d, size_t index, uint64_t precision);
 PurempFloat *puremp_multinomial_pmf(const PurempMultinomial *d, const uint64_t *counts, size_t len, uint64_t precision, int rounding);
 PurempFloat *puremp_multinomial_logpmf(const PurempMultinomial *d, const uint64_t *counts, size_t len, uint64_t precision, int rounding);
+
+/* Seeded streams advance on each draw. Clone to resume at the same
+ * position independently. Calls sharing a stream are serialized.
+ * For simulation only. All returned handles are owned by the caller. */
+typedef struct PurempSeedRng PurempSeedRng;
+PurempSeedRng *puremp_rng_new(uint64_t seed);
+PurempSeedRng *puremp_rng_clone(const PurempSeedRng *rng);
+void puremp_rng_free(PurempSeedRng *rng);
+PurempFloat *puremp_distribution_sample(const PurempDistribution *d, const PurempSeedRng *rng, uint64_t precision);
+PurempInt *puremp_discrete_sample(const PurempDiscrete *d, const PurempSeedRng *rng, uint64_t precision);
+/* Supply one writable slot per category. Returns one on success or zero
+ * on error, leaving out unchanged on failure. */
+int puremp_multinomial_sample(const PurempMultinomial *d, const PurempSeedRng *rng, uint64_t precision, uint64_t *out, size_t len);
+
+/* Percentile bootstrap of the mean. Confidence must lie strictly between
+ * zero and one. Set threads to 1 for serial execution or 0 for automatic
+ * selection. Larger values require a build with the parallel feature. */
+typedef struct PurempConfidence PurempConfidence;
+PurempConfidence *puremp_bootstrap_mean_interval(const PurempFloat *const *data, size_t len, const PurempFloat *confidence, size_t resamples, uint64_t precision, const PurempSeedRng *rng, size_t threads);
+void puremp_confidence_free(PurempConfidence *ci);
+PurempFloat *puremp_confidence_lower(const PurempConfidence *ci);
+PurempFloat *puremp_confidence_upper(const PurempConfidence *ci);
+
+/* Least squares line with intercept for len pairs. */
+typedef struct PurempRegression PurempRegression;
+PurempRegression *puremp_regression_fit(const PurempFloat *const *xs, const PurempFloat *const *ys, size_t len, uint64_t precision);
+void puremp_regression_free(PurempRegression *fit);
+PurempFloat *puremp_regression_slope(const PurempRegression *fit);
+PurempFloat *puremp_regression_intercept(const PurempRegression *fit);
+PurempFloat *puremp_regression_r_squared(const PurempRegression *fit);
+PurempFloat *puremp_regression_residual_sum_squares(const PurempRegression *fit);
+PurempFloat *puremp_regression_predict(const PurempRegression *fit, const PurempFloat *x, uint64_t precision);
+
+/* Streaming summaries. Push and merge each return a new owned handle.
+ * Merge requires matching precisions. Counts return zero for NULL.
+ * Undefined statistics return NULL. */
+typedef struct PurempStream PurempStream;
+PurempStream *puremp_stream_new(uint64_t precision);
+void puremp_stream_free(PurempStream *h);
+uint64_t puremp_stream_count(const PurempStream *h);
+PurempStream *puremp_stream_push(const PurempStream *h, const PurempFloat *x);
+PurempStream *puremp_stream_merge(const PurempStream *h, const PurempStream *other);
+PurempFloat *puremp_stream_mean(const PurempStream *h);
+PurempFloat *puremp_stream_variance(const PurempStream *h);
+PurempFloat *puremp_stream_sample_variance(const PurempStream *h);
+PurempFloat *puremp_stream_std_dev(const PurempStream *h);
+PurempFloat *puremp_stream_sample_std_dev(const PurempStream *h);
+PurempFloat *puremp_stream_min(const PurempStream *h);
+PurempFloat *puremp_stream_max(const PurempStream *h);
+typedef struct PurempPairStream PurempPairStream;
+PurempPairStream *puremp_pair_stream_new(uint64_t precision);
+void puremp_pair_stream_free(PurempPairStream *h);
+uint64_t puremp_pair_stream_count(const PurempPairStream *h);
+PurempPairStream *puremp_pair_stream_push(const PurempPairStream *h, const PurempFloat *x, const PurempFloat *y);
+PurempPairStream *puremp_pair_stream_merge(const PurempPairStream *h, const PurempPairStream *other);
+PurempFloat *puremp_pair_stream_covariance(const PurempPairStream *h);
+PurempFloat *puremp_pair_stream_sample_covariance(const PurempPairStream *h);
+PurempFloat *puremp_pair_stream_correlation(const PurempPairStream *h);
+PurempStream *puremp_pair_stream_x(const PurempPairStream *h);
+PurempStream *puremp_pair_stream_y(const PurempPairStream *h);
 
 #ifdef __cplusplus
 } /* extern "C" */

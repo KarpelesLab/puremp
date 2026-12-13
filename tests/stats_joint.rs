@@ -64,3 +64,19 @@ fn invalid_and_degenerate_samples() {
     assert!(FisherF::fit_mle(&[0., 1., 2.].map(f), 64).is_err());
     assert!(Logistic::fit_mle(&[1., 1.].map(f), 64).is_err());
 }
+
+#[test]
+fn asymmetric_f_information() {
+    let xs = [
+        3.5625, 3.4375, 1.3125, 2.28125, 0.28125, 2.75, 4.4375, 3.15625, 0.53125, 1.4375,
+    ]
+    .map(f);
+    let law = FisherF::fit_mle(&xs, 80).unwrap();
+    assert_eq!(
+        law.df(),
+        (
+            &r("17.971594251550910860248180281768641117478346261639271990538893972"),
+            &r("2.8608532058464135110561177415900988570662786459630908207774639738")
+        )
+    );
+}

@@ -32,15 +32,25 @@ fn solve(
     for _ in 0..128 {
         let [x, y, z] = &eq.h;
         let [u, v] = &eq.g;
-        let det = x * z - y * y;
+        // Solve for a reduction in the scaled score. Its Jacobian includes
+        // the derivatives of the scale factors (a,b) or (b,b) as well as
+        // the observed information. The latter alone can give an uphill
+        // direction for the scaled norm, especially for unequal F shapes.
+        let (xx, xy) = if both_positive {
+            (x - u, y.clone())
+        } else {
+            (x.clone(), y - u)
+        };
+        let zz = z - v;
+        let det = &xx * &zz - &xy * y;
         if det.is_zero() {
             return Err(Error::NoConvergence);
         }
-        let da = (z * u - y * v) / &det;
-        let db = (x * v - y * u) / &det;
+        let da = (zz * u - xy * v) / &det;
+        let db = (xx * v - y * u) / &det;
         let norm = eq.norm();
         if da.abs() < eps && db.abs() < eps && norm < &eps * &eps {
-            if x.is_sign_negative() || det.is_sign_negative() {
+            if x.is_sign_negative() || x * z <= y * y {
                 return Err(Error::NoConvergence);
             }
             return Ok((a.checked_round(p, Nearest)?, b.checked_round(p, Nearest)?));

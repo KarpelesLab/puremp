@@ -280,3 +280,43 @@ The final optional argument to `integrate` is the evaluation budget
 absolute tolerance are the method, Jacobian and budget. The default
 `"dopri5"` needs no Jacobian. Both `"sdirk2"` and `"bdf2"` require a
 function `(t, y) => Float` returning the derivative with respect to y.
+
+### Fitting distributions
+
+`Distribution.fitMLE(family, samples, precision)` accepts a FloatVector
+of independent observations. Use the constructor name as the family
+string, one of `normal`, `logNormal`, `uniform`, `exponential`, `gamma`,
+`beta`, `weibull`, `logistic`, `cauchy`, `studentT`, `chiSquared`,
+`fisherF` or `pareto`. The fitted model has the usual probability methods.
+`parameters()` returns a FloatVector in JavaScript constructor order.
+
+```js
+const xs = new FloatVector();
+xs.push(new Float('1', 100));
+xs.push(new Float('3', 100));
+const normal = Distribution.fitMLE('normal', xs, 100);
+console.log(normal.parameters().get(0).toNumber()); // 2
+const counts = new BigUint64Array([0n, 2n]);
+const geo = DiscreteDistribution.fitGeometric(counts, 100);
+console.log(geo.pmf(0, 100).toNumber()); // 0.5
+```
+
+Count data use BigUint64Array. DiscreteDistribution also provides
+`fitPoisson(counts, bits)`, `fitBinomial(trials, counts, bits)`,
+`fitNegativeBinomial(shape, counts, bits)` and
+`fitHypergeometric(population, draws, counts)`. Geometric observations
+count failures before the first success. `Multinomial.fitMLE(counts)`
+takes one aggregate count per category. Use
+`Multinomial.fromWeights(trials, weights)` with a FloatVector to specify
+exact proportions. Read `trials` as a bigint, `probabilities(bits)` as a
+FloatVector and evaluate `pmf(counts, bits)` or `logpmf(counts, bits)`.
+See the [statistics guide](../docs/stats.md) for convergence limits.
+
+### Additional special functions
+
+`x.hypergeometricPFQ(upper, lower, bits, mode)` takes two FloatVector
+parameter lists. Empty lists are valid. The default precision is the
+largest input precision. `x.erfi()`, `x.struveH(n)`, `x.struveL(n)`
+and `x.sphericalBesselJ(n)`, `Y`, `I` and `K` also accept optional
+precision and rounding arguments. See the [special functions guide](../docs/special.md)
+for normalization and domains.

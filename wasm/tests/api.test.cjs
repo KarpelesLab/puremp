@@ -486,3 +486,48 @@ test('scalar integration and ODE solvers preserve handles and callback errors', 
     assert.throws(() => integrate(x => x, a, b, 90, tol, 1.5));
     assert.equal(integrate(x => x, a, b, 90, tol).value.toNumber(), 0.5);
 });
+
+test('generalized series and spherical and Struve functions', () => {
+    const v = new FloatVector(), x = f(1, 120);
+    assert.equal(x.hypergeometricPFQ(v, v).compare(x.exp()), 0);
+    v.push(f(2, 190));
+    assert.equal(x.hypergeometricPFQ(v, v).precision, 190);
+    assert.equal(x.sphericalBesselJ(0).compare(x.sin()), 0);
+    assert.equal(x.sphericalBesselY(0).toNumber(), -Math.cos(1));
+    assert.ok(Math.abs(x.sphericalBesselI(0).toNumber() - Math.sinh(1)) < 1e-15);
+    assert.ok(Math.abs(x.sphericalBesselK(0).toNumber() - Math.PI / (2 * Math.E)) < 1e-15);
+    assert.equal(x.struveH(0).toFixed(8), '0.56865663');
+    assert.equal(x.struveL(0).toFixed(8), '0.71024319');
+    assert.equal(x.erfi().toFixed(8), '1.65042576');
+    for (const n of [-1, 1.5, 65537]) assert.throws(() => x.sphericalBesselJ(n));
+});
+
+test('likelihood fits, parameter access and count laws', () => {
+    const { Multinomial } = require('..');
+    const xs = new FloatVector();
+    xs.push(f(1));
+    xs.push(f(3));
+    const law = Distribution.fitMLE('normal', xs, 100);
+    const params = law.parameters();
+    law.free();
+    assert.equal(params.get(0).toNumber(), 2);
+    assert.equal(params.get(1).toNumber(), 1);
+    assert.equal(Distribution.fitMLE('pareto', xs, 100).parameters().get(0).toNumber(), 1);
+    assert.equal(Distribution.pareto(f(1), f(2)).sf(f(2), 100).toNumber(), 0.25);
+    assert.throws(() => Distribution.fitMLE('unknown', xs, 80));
+    assert.throws(() => Distribution.fitMLE('normal', new FloatVector(), 80));
+    const counts = new BigUint64Array([0n, 2n]);
+    const D = DiscreteDistribution;
+    assert.equal(D.fitPoisson(counts, 96).parameters().get(0).toNumber(), 1);
+    assert.equal(D.fitGeometric(counts, 96).pmf(0, 96).toNumber(), 0.5);
+    assert.equal(D.fitBinomial(2, counts, 96).parameters().get(1).toNumber(), 0.5);
+    assert.equal(D.fitNegativeBinomial(f(1), counts, 96).parameters().get(1).toNumber(), 0.5);
+    assert.equal(D.fitHypergeometric(10, 2, counts).parameters().get(1).toNumber(), 5);
+    assert.equal(D.hypergeometric(10, 5, 2).pmf(2, 96).toNumber(), 2/9);
+    assert.throws(() => D.fitBinomial(1, counts, 96));
+    const m = Multinomial.fitMLE(counts);
+    assert.equal(m.trials, 2n);
+    assert.equal(m.probabilities(120).get(1).toNumber(), 1);
+    assert.equal(m.pmf(counts, 80).toNumber(), 1);
+    assert.equal(Multinomial.fromWeights(2, xs).pmf(counts, 96).toNumber(), 0.5625);
+});

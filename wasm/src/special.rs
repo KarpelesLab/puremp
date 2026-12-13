@@ -1,12 +1,14 @@
 //! Real special functions, expressions and distribution probabilities.
-use super::{F, Float, JsResult, bits, bounded, rounding};
+use super::{F, Float, FloatVector, JsResult, bits, bounded, rounding};
 use puremp::stats::{
     Beta, Binomial, Cauchy, ChiSquared, Exponential, FisherF, Gamma, LogNormal, Logistic,
     NegativeBinomial, Normal, Poisson, StudentT, Uniform, Weibull,
 };
+use puremp::stats::{Geometric, Hypergeometric, Pareto};
 use wasm_bindgen::prelude::*;
 
 float_methods! {
+    erfi => erfi: checked_erfi;
     erfcx => erfcx: checked_erfcx;
     log1mexp => log1mexp: checked_log1mexp;
     logaddexp => logaddexp: checked_logaddexp, other;
@@ -56,21 +58,27 @@ float_methods! {
     lambert_wm1 => lambertWm1: checked_lambert_wm1;
 }
 
-macro_rules! polynomial {
-    ($($name:ident => $js:ident: $method:ident;)*) => {
+macro_rules! unsigned_order {
+    ($max:literal, $($name:ident => $js:ident: $method:ident;)*) => {
         #[wasm_bindgen]
         impl Float {
             $(
                 #[wasm_bindgen(js_name=$js)]
                 pub fn $name(&self, n:f64, precision: Option<f64>, mode: Option<String>) -> JsResult<Float> {
-                    let degree = bounded(n, 0, 4096, "degree")?;
+                    let degree = bounded(n, 0, $max, "order")?;
                     Self::wrap(self.0.$method(degree, self.p(precision)?, rounding(mode)?)?)
                 }
             )*
         }
     }
 }
-polynomial! {
+unsigned_order! {65536,
+    spherical_bessel_j => sphericalBesselJ: checked_spherical_bessel_j;
+    spherical_bessel_y => sphericalBesselY: checked_spherical_bessel_y;
+    spherical_bessel_i => sphericalBesselI: checked_spherical_bessel_i;
+    spherical_bessel_k => sphericalBesselK: checked_spherical_bessel_k;
+}
+unsigned_order! {4096,
     legendre => legendre: checked_legendre;
     laguerre => laguerre: checked_laguerre;
     hermite => hermite: checked_hermite;
@@ -93,6 +101,8 @@ macro_rules! ordered {
     }
 }
 ordered! {
+    struve_h => struveH: checked_struve_h;
+    struve_l => struveL: checked_struve_l;
     bessel_j => besselJ: checked_bessel_j;
     bessel_i => besselI: checked_bessel_i;
     bessel_y => besselY: checked_bessel_y;
@@ -120,7 +130,35 @@ impl Float {
     }
 }
 
+#[wasm_bindgen]
+impl Float {
+    #[wasm_bindgen(js_name=hypergeometricPFQ)]
+    pub fn hypergeometric_pfq(
+        &self,
+        upper: &FloatVector,
+        lower: &FloatVector,
+        precision: Option<f64>,
+        mode: Option<String>,
+    ) -> JsResult<Float> {
+        let p = match precision {
+            Some(n) => bits(n)?,
+            None => upper
+                .0
+                .iter()
+                .chain(&lower.0)
+                .fold(self.0.precision(), |p, x| p.max(x.precision())),
+        };
+        Self::wrap(
+            self.0
+                .checked_hypergeometric_pfq(&upper.0, &lower.0, p, rounding(mode)?)?,
+        )
+    }
+}
+
+mod fit;
+
 enum Law {
+    Pareto(Pareto),
     Exponential(Exponential),
     Uniform(Uniform),
     Normal(Normal),
@@ -141,6 +179,12 @@ pub struct Distribution(Law);
 
 #[wasm_bindgen]
 impl Distribution {
+    pub fn pareto(minimum: &Float, shape: &Float) -> JsResult<Distribution> {
+        Ok(Self(Law::Pareto(Pareto::new(
+            minimum.0.clone(),
+            shape.0.clone(),
+        )?)))
+    }
     /// Gamma distribution with positive shape and scale.
     pub fn gamma(shape: &Float, scale: &Float) -> JsResult<Distribution> {
         Ok(Self(Law::Gamma(Gamma::new(
@@ -231,6 +275,7 @@ macro_rules! probability {
                         }
                     }
                     Float::wrap(match &self.0 {
+                        Law::Pareto(law) => evaluate!(law),
                         Law::Gamma(law) => evaluate!(law),
                         Law::Beta(law) => evaluate!(law),
                         Law::Weibull(law) => evaluate!(law),
@@ -261,6 +306,8 @@ probability! {
 }
 
 enum CountLaw {
+    Geometric(Geometric),
+    Hypergeometric(Hypergeometric),
     Binomial(Binomial),
     Poisson(Poisson),
     NegativeBinomial(NegativeBinomial),
@@ -282,6 +329,8 @@ pub struct DiscreteDistribution(CountLaw);
 macro_rules! evaluate_count {
     ($law:expr, $method:ident, $($arg:expr),+) => {
         match $law {
+            CountLaw::Geometric(law) => law.$method($($arg),+),
+            CountLaw::Hypergeometric(law) => law.$method($($arg),+),
             CountLaw::Binomial(law) => law.$method($($arg),+),
             CountLaw::Poisson(law) => law.$method($($arg),+),
             CountLaw::NegativeBinomial(law) => law.$method($($arg),+),
@@ -291,6 +340,20 @@ macro_rules! evaluate_count {
 
 #[wasm_bindgen]
 impl DiscreteDistribution {
+    pub fn geometric(p: &Float) -> JsResult<DiscreteDistribution> {
+        Ok(Self(CountLaw::Geometric(Geometric::new(p.0.clone())?)))
+    }
+    pub fn hypergeometric(
+        population: f64,
+        successes: f64,
+        draws: f64,
+    ) -> JsResult<DiscreteDistribution> {
+        Ok(Self(CountLaw::Hypergeometric(Hypergeometric::new(
+            count(population)?,
+            count(successes)?,
+            count(draws)?,
+        )?)))
+    }
     pub fn binomial(n: f64, p: &Float) -> JsResult<DiscreteDistribution> {
         Ok(Self(CountLaw::Binomial(Binomial::new(
             count(n)?,

@@ -1081,9 +1081,12 @@ fn ntt_worthwhile(la: usize, lb: usize, square: bool) -> bool {
 /// division; smaller ones use Knuth Algorithm D directly.
 const BZ_THRESHOLD: usize = crate::performance::Thresholds::DEFAULT.burnikel_ziegler;
 
-/// Recursion base case (in half-block limbs) for Burnikel–Ziegler, tuned with
-/// the addmul_2 basecase (larger Knuth blocks now beat recursion overhead).
+/// Stop padding for even splits once the divisor block is this small.
+/// An already even block can recurse again without increasing scratch.
 const BZ_BASE: usize = 96;
+/// Split even windows down to 48 limbs. A short quotient or an odd
+/// divisor still goes directly to Knuth division.
+const BZ_SPLIT: usize = BZ_BASE / 2;
 
 /// Burnikel–Ziegler division. The normalized dividend doubles as the
 /// remainder buffer. Process overlapping windows from high to low, writing
@@ -1386,7 +1389,7 @@ fn bz_div_window(a: &mut [Limb], b: &[Limb], q: &mut [Limb], ws: &mut [Limb]) {
     debug_assert_eq!(a.len(), n + q.len());
     debug_assert!(q.len() <= n);
     debug_assert!(a[q.len()..].iter().rev().cmp(b.iter().rev()).is_lt());
-    if n < BZ_BASE || q.len() < BZ_BASE / 2 || n % 2 == 1 {
+    if n < BZ_SPLIT || q.len() < BZ_SPLIT / 2 || n % 2 == 1 {
         div_schoolbook_normalized::<false>(a, b, q);
         return;
     }
@@ -3632,8 +3635,8 @@ impl ArithmeticScratch {
     fn bz_into<const QUOTIENT_ONLY: bool>(&mut self, q: &mut Nat, r: &mut Nat, a: &Nat, b: &Nat) {
         let n = b.limbs.len();
         let shift = b.limbs[n - 1].leading_zeros();
-        // Pad by the minimum number of low zero limbs that allows even
-        // splits down to the Knuth leaves. Scale both operands identically.
+        // Pad with low zero limbs for even splits down to BZ_BASE. Let
+        // smaller blocks split only when already even. Scale both operands identically.
         let mut block = 1;
         while n.div_ceil(block) >= BZ_BASE {
             block *= 2;

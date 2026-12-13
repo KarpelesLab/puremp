@@ -83,7 +83,16 @@ fn quotient_with_deferred_products_near_multiples() {
         (256, 127),
         (256, 129),
         (256, 256),
+        // Even and odd recursive windows, including partial high blocks.
         (257, 257),
+        (267, 283),
+        (272, 295),
+        (288, 311),
+        (288, 312),
+        (288, 313),
+        (352, 352),
+        (384, 385),
+        (512, 512),
     ] {
         for shift in [0, 1, 33, 63] {
             let mut divisor: Vec<_> = (0..n).map(|_| word()).collect();

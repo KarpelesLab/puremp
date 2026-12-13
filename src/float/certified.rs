@@ -26,6 +26,12 @@ enum Function {
     Atan,
     Asin,
     Acos,
+    Sinh,
+    Cosh,
+    Tanh,
+    Asinh,
+    Acosh,
+    Atanh,
 }
 
 // Fractional bits available for extra work, including argument reduction.
@@ -72,6 +78,7 @@ macro_rules! checked_function {
 }
 
 mod elementary;
+mod hyperbolic;
 mod inverse;
 mod trigonometry;
 mod two_over_pi;
@@ -270,6 +277,17 @@ fn evaluate(x: &Float, op: Function, p: u64, mode: RoundingMode, limit: u64) -> 
     }
     if p > limit {
         return Err(Error::ResourceLimit);
+    }
+    if matches!(
+        op,
+        Function::Sinh
+            | Function::Cosh
+            | Function::Tanh
+            | Function::Asinh
+            | Function::Acosh
+            | Function::Atanh
+    ) {
+        return hyperbolic::evaluate_hyperbolic(x, op, p, mode, limit);
     }
     if matches!(op, Function::Asin | Function::Acos | Function::Atan) {
         return inverse::evaluate_inverse(x, op, p, mode, limit);

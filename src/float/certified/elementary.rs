@@ -143,6 +143,25 @@ fn small(x: &Float, exp: bool, w: u64) -> Result<(Int, Int, i128)> {
     Ok((mid, Int::from_u64(6 * k + 24), e))
 }
 
+// Enclose log(1+x) at scale 2^(scale−w), for nonzero x > −1.
+pub(super) fn log_one_plus(x: &Float, w: u64) -> Result<(Int, Int, i128)> {
+    let e = top(x);
+    if e < -32 {
+        return small(x, false, w);
+    }
+    if e <= i128::from(w) {
+        let y = iflt(1, 1).add(x, w, RoundingMode::TowardNegative);
+        let (m, r) = logarithm(&y, w)?;
+        // Truncating a positive sum costs < 2^(1−w) relative
+        // to the truncated value, and log(1+u) ≤ u.
+        Ok((m, r.add_u64(2), 0))
+    } else {
+        let (m, r) = logarithm(x, w)?;
+        // When x exceeds 2^w, ln(1+x)−ln(x) < 1/x < 2^-w.
+        Ok((m, r.add_u64(1), 0))
+    }
+}
+
 pub(super) fn logs(
     x: &Float,
     op: Function,
@@ -187,18 +206,11 @@ pub(super) fn logs(
             // Subtract before rounding. The difference is rounded to
             // w significant bits, hence has < 2 normalized units of error.
             small(&x.sub(&one, w, RoundingMode::Nearest), false, w)?
-        } else if op == Function::Log1p && e < -32 {
-            small(x, false, w)?
-        } else if op == Function::Log1p && e <= i128::from(w) {
-            let y = one.add(x, w, RoundingMode::TowardNegative);
-            let (m, r) = logarithm(&y, w)?;
-            // Truncating a positive sum costs < 2^(1−w) relative
-            // to the truncated value, and log(1+u) ≤ u.
-            (m, r.add_u64(2), 0)
+        } else if op == Function::Log1p {
+            log_one_plus(x, w)?
         } else {
             let (m, r) = logarithm(x, w)?;
-            // When x exceeds 2^w, ln(1+x)−ln(x) < 1/x < 2^-w.
-            (m, r.add_u64(u64::from(op == Function::Log1p)), 0)
+            (m, r, 0)
         };
         if op == Function::Log2 {
             // Divide by ln 2 ≥ 1/2. Its error ≤ 2 scaled units causes

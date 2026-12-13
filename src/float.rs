@@ -20,8 +20,9 @@
 //!
 //! Exponentials (`exp`, `exp2`, `expm1`), logarithms (`ln`, `log2`,
 //! `log1p`), circular functions (`sin`, `cos`, `tan`, `sin_cos`, `sinpi`,
-//! `cospi`) and their inverses (`asin`, `acos`, `atan`, `atan2`) use
-//! certified enclosures for finite in-domain inputs. Ordinary methods
+//! `cospi`), inverse circular functions (`asin`, `acos`, `atan`, `atan2`)
+//! and hyperbolic functions (`sinh`, `cosh`, `tanh`, `asinh`, `acosh`,
+//! `atanh`) use certified enclosures for finite in-domain inputs. Ordinary methods
 //! panic on unrepresentable exponents or unresolved rounding after
 //! 65,536 extra bits. Checked methods return an error instead and use
 //! 4096 extra bits by default. For explicit control of the
@@ -1636,97 +1637,6 @@ impl Float {
         .expect("tan evaluation failed")
     }
 
-    // For |x| < 1/2, each of atan, asin, sinh, tanh, asinh and atanh
-    // differs from x by less than |x|³. If this correction is smaller
-    // than the common grid of the input and all rounding breakpoints,
-    // only its sign matters. This includes exact and halfway inputs.
-    fn cubic_correction(&self, p: u64, mode: RoundingMode, outward: bool) -> Option<Float> {
-        if self.is_zero() {
-            return Some(self.round(p, mode));
-        }
-        let Repr::Normal { sig, exp, neg } = &self.repr else {
-            return None;
-        };
-        let e = i128::from(*exp) + i128::from(sig.bit_len()) - 1;
-        if e >= -1 {
-            return None;
-        }
-        let grid =
-            (i128::from(*exp) + i128::from(sig.trailing_zeros())).min(e - i128::from(p.max(1)) - 1);
-        if 3 * (e + 1) <= grid {
-            Some(self.round_perturbed(*neg == outward, p.max(1), mode).0)
-        } else {
-            None
-        }
-    }
-
-    /// Returns `sinh(self) = (eˣ − e⁻ˣ)/2`.
-    pub fn sinh(&self, precision: u64, mode: RoundingMode) -> Float {
-        if self.is_nan() {
-            return Float::nan(precision);
-        }
-        if self.is_infinite() {
-            return self.clone().round(precision, mode);
-        }
-        if let Some(value) = self.cubic_correction(precision, mode, true) {
-            return value;
-        }
-        let x = self.clone();
-        Float::ziv(precision, mode, move |w| {
-            // Subtraction loses about −log₂|x| bits.
-            let w = w + cancellation_bits(&x, w);
-            let ex = x.exp(w, NEAR);
-            let emx = x.neg().exp(w, NEAR);
-            ex.sub(&emx, w, NEAR).scale_pow2(-1)
-        })
-    }
-
-    /// Returns `cosh(self) = (eˣ + e⁻ˣ)/2`.
-    pub fn cosh(&self, precision: u64, mode: RoundingMode) -> Float {
-        if self.is_nan() {
-            return Float::nan(precision);
-        }
-        if self.is_infinite() {
-            return Float::infinity(precision);
-        }
-        if self.is_zero() {
-            return iflt(1, precision);
-        }
-        // 0 < cosh(x)−1 < x² for |x| < 1/2.
-        if 2 * (i128::from(float_msb(self)) + 1) < -i128::from(precision.max(1)) {
-            return iflt(1, 1).round_perturbed(false, precision.max(1), mode).0;
-        }
-        let x = self.clone();
-        Float::ziv(precision, mode, move |w| {
-            let ex = x.exp(w, NEAR);
-            let emx = x.neg().exp(w, NEAR);
-            ex.add(&emx, w, NEAR).scale_pow2(-1)
-        })
-    }
-
-    /// Returns `tanh(self) = sinh/cosh`.
-    pub fn tanh(&self, precision: u64, mode: RoundingMode) -> Float {
-        if self.is_nan() {
-            return Float::nan(precision);
-        }
-        if self.is_infinite() {
-            return Float::from_int(&Int::from_i64(self.signum_i()), precision, mode);
-        }
-        if let Some(value) = self.cubic_correction(precision, mode, false) {
-            return value;
-        }
-        // 0 < 1−tanh(|x|) < 2 exp(−2|x|).
-        if self.abs() >= Float::from_int(&Int::from_u64(precision.saturating_add(3)), 64, NEAR) {
-            return iflt(self.signum_i(), 1)
-                .round_perturbed(!self.is_sign_negative(), precision.max(1), mode)
-                .0;
-        }
-        let x = self.clone();
-        Float::ziv(precision, mode, move |w| {
-            x.sinh(w, NEAR).div(&x.cosh(w, NEAR), w, NEAR)
-        })
-    }
-
     /// Returns `self` raised to the floating exponent `y` via `exp(y·ln self)`.
     /// Defined for `self > 0`; `self == 0` gives `0` (for `y > 0`), and `self < 0`
     /// gives `NaN`.
@@ -1773,72 +1683,6 @@ impl Float {
         let (base, y) = (self.clone(), y.clone());
         Float::ziv(precision, mode, move |w| {
             y.mul(&base.ln(w, NEAR), w, NEAR).exp(w, NEAR)
-        })
-    }
-
-    /// Returns `asinh(self) = ln(self + √(self² + 1))`.
-    pub fn asinh(&self, precision: u64, mode: RoundingMode) -> Float {
-        if !self.is_finite() {
-            return self.clone().round(precision, mode);
-        }
-        if let Some(value) = self.cubic_correction(precision, mode, false) {
-            return value;
-        }
-        let x = self.clone();
-        Float::ziv(precision, mode, move |w| {
-            let w = w + cancellation_bits(&x, w);
-            let one = iflt(1, w);
-            // Use odd symmetry to avoid subtraction at large negative x.
-            let a = x.abs();
-            let value = if i128::from(float_msb(&a)) * 2 > i128::from(w) + 8 {
-                // |asinh(a)−ln(2a)| ≤ 1/(4a²). Avoid squaring a when
-                // only the exponent of a² would be out of range.
-                a.ln(w, NEAR).add(&ln2_at(w), w, NEAR)
-            } else {
-                let root = a.mul(&a, w, NEAR).add(&one, w, NEAR).sqrt(w, NEAR);
-                a.add(&root, w, NEAR).ln(w, NEAR)
-            };
-            if x.is_sign_negative() {
-                value.neg()
-            } else {
-                value
-            }
-        })
-    }
-
-    /// Returns `acosh(self) = ln(self + √(self² − 1))` for `self ≥ 1` (else
-    /// `NaN`).
-    pub fn acosh(&self, precision: u64, mode: RoundingMode) -> Float {
-        if self.is_nan() {
-            return Float::nan(precision);
-        }
-        let x = self.clone();
-        Float::ziv(precision, mode, move |w| {
-            let one = Float::from_int(&Int::ONE, w, NEAR);
-            // acosh(x) = 2 asinh(sqrt((x−1)/2)), including near x=1.
-            x.sub(&one, w, NEAR)
-                .scale_pow2(-1)
-                .sqrt(w, NEAR)
-                .asinh(w, NEAR)
-                .scale_pow2(1)
-        })
-    }
-
-    /// Returns `atanh(self) = ½·ln((1 + self)/(1 − self))` for `|self| < 1`
-    /// (else `±∞`/`NaN`).
-    pub fn atanh(&self, precision: u64, mode: RoundingMode) -> Float {
-        if !self.is_finite() {
-            return Float::nan(precision);
-        }
-        if let Some(value) = self.cubic_correction(precision, mode, true) {
-            return value;
-        }
-        let x = self.clone();
-        Float::ziv(precision, mode, move |w| {
-            let one = Float::from_int(&Int::ONE, w, NEAR);
-            let w = w + cancellation_bits(&x, w);
-            let ratio = one.add(&x, w, NEAR).div(&one.sub(&x, w, NEAR), w, NEAR);
-            ratio.ln(w, NEAR).scale_pow2(-1)
         })
     }
 

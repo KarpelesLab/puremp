@@ -73,6 +73,8 @@ static void cases(mpfr_srcptr x, mpfr_prec_t p) {
         emit("exp", mpfr_exp, x, p);
         emit("exp2", mpfr_exp2, x, p);
         emit("expm1", mpfr_expm1, x, p);
+        emit("sinh", mpfr_sinh, x, p);
+        emit("cosh", mpfr_cosh, x, p);
     }
     if (mpfr_sgn(x) > 0) {
         emit("ln", mpfr_log, x, p);
@@ -84,6 +86,10 @@ static void cases(mpfr_srcptr x, mpfr_prec_t p) {
     emit("cos", mpfr_cos, x, p);
     emit("tan", mpfr_tan, x, p);
     emit("atan", mpfr_atan, x, p);
+    emit("tanh", mpfr_tanh, x, p);
+    emit("asinh", mpfr_asinh, x, p);
+    if (mpfr_cmp_ui(x, 1) >= 0) emit("acosh", mpfr_acosh, x, p);
+    if (mpfr_cmpabs_ui(x, 1) < 0) emit("atanh", mpfr_atanh, x, p);
     if (mpfr_cmpabs_ui(x, 1) <= 0) {
         emit("asin", mpfr_asin, x, p);
         emit("acos", mpfr_acos, x, p);

@@ -380,3 +380,36 @@ fn direct_factor_errors_and_empty_inputs() {
     assert_eq!(cholesky(&a, 0), Err(Error::Domain));
     assert_eq!(lu(&a, 0), Err(Error::Domain));
 }
+
+#[test]
+fn verify_cancellation_before_accepting_or_rejecting_a_pivot() {
+    use puremp::linalg::{cholesky, lu};
+    // 1/3 is never exactly representable in binary. A rounded multiple
+    // leaves a small nonzero remainder whose sign depends on precision.
+    let a = matrix(2, 2, &[9, 3, 3, 1]);
+    for p in [P, P + 1] {
+        assert_eq!(lu(&a, p), Err(Error::Domain));
+        assert_eq!(cholesky(&a, p), Err(Error::Domain));
+    }
+    let rank_two = matrix(3, 3, &[1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    assert_eq!(lu(&rank_two, P), Err(Error::Domain));
+
+    // The determinant is +1, hidden in products of two 100-bit numbers.
+    let m = pow2(100);
+    let a = M::new(
+        2,
+        2,
+        vec![&m + &num(1), m.clone(), &m + &num(2), &m + &num(1)],
+    );
+    let factors = lu(&a, P).unwrap();
+    assert_eq!(factors.permutation, [1, 0]);
+    assert_eq!(*factors.u.get(1, 1), num(-1) / (&m + &num(2)));
+
+    // This positive pivot is many orders smaller than the original
+    // entry. The rational fallback must restore the row scaling.
+    let mut spd = matrix(2, 2, &[9, 3, 3, 1]);
+    spd.set(1, 1, &num(1) + &pow2(-120));
+    let c = cholesky(&spd, P).unwrap();
+    assert_eq!(*c.l.get(1, 1), pow2(-60));
+    assert_eq!(c.l.mul(&c.l.transpose()), spd);
+}

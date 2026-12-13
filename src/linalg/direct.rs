@@ -3,6 +3,7 @@
 use super::{
     Error, Float, Matrix, Nearest, Result, Vec, extreme_exponent, one, rounded, working_precision,
 };
+use crate::{Int, Rational};
 
 /// LU factors with partial row pivoting, satisfying `P A ≈ L U`.
 #[derive(Clone, Debug, PartialEq)]
@@ -30,7 +31,7 @@ fn work(a: &Matrix<Float>, p: u64) -> Result<u64> {
     working_precision(a, p.max(max))
 }
 
-fn swap_rows(a: &mut Matrix<Float>, i: usize, j: usize, cols: core::ops::Range<usize>) {
+fn swap_rows<T: Clone>(a: &mut Matrix<T>, i: usize, j: usize, cols: core::ops::Range<usize>) {
     for col in cols {
         let x = a.get(i, col).clone();
         a.set(i, col, a.get(j, col).clone());
@@ -38,13 +39,163 @@ fn swap_rows(a: &mut Matrix<Float>, i: usize, j: usize, cols: core::ops::Range<u
     }
 }
 
+// A rounded multiplier such as 1/3 can leave a residual pivot after
+// elimination, even if the rows were exactly dependent. Significant loss
+// relative to the same original entry triggers exact verification.
+fn unresolved(pivot: &Float, original: &Float, p: u64) -> bool {
+    let Some(e) = pivot.exponent() else {
+        return true;
+    };
+    original.exponent().is_some_and(|old| {
+        let loss = i128::from(old) + i128::from(original.precision())
+            - i128::from(e)
+            - i128::from(pivot.precision());
+        loss > i128::from(pivot.precision() - p) - 8
+    })
+}
+
+// Rare fallback for an unresolved pivot. Pack U on and above the diagonal
+// and L below it. Positive row scalings preserve the signs of the LDLᵀ
+// pivots and avoid expanding a large common binary exponent.
+struct Exact {
+    packed: Matrix<Rational>,
+    permutation: Vec<usize>,
+    shifts: Vec<i64>,
+}
+
+fn scaled(q: &Rational, shift: i64, p: u64) -> Result<Float> {
+    let y = Float::from_rational(q, p, Nearest);
+    let scale = Float::checked_from_int_exp(&Int::ONE, shift, p, Nearest)?;
+    y.checked_mul(&scale, p, Nearest)
+}
+
+// Compare |a| 2^ea and |b| 2^eb without allocating across large exponent gaps.
+fn larger(a: &Rational, ea: i64, b: &Rational, eb: i64) -> bool {
+    if a.is_zero() || b.is_zero() {
+        return !a.is_zero();
+    }
+    let x = a.numerator().abs().mul(b.denominator());
+    let y = b.numerator().abs().mul(a.denominator());
+    let (tx, ty) = (ea + i64::from(x.bit_len()), eb + i64::from(y.bit_len()));
+    if tx != ty {
+        return tx > ty;
+    }
+    // For equal leading exponents the shift is bounded by the bit lengths.
+    let base = ea.min(eb);
+    x.mul_2k((ea - base) as u64) > y.mul_2k((eb - base) as u64)
+}
+
+impl Exact {
+    fn factor(a: &Matrix<Float>, pivoting: bool) -> Result<Self> {
+        let n = a.rows();
+        let mut m = Matrix::zeros(n, n);
+        let mut shifts = Vec::with_capacity(n);
+        for i in 0..n {
+            let base = (0..n)
+                .filter_map(|j| a.get(i, j).exponent())
+                .min()
+                .ok_or(Error::Domain)?;
+            shifts.push(base);
+            for j in 0..n {
+                let x = a.get(i, j);
+                if let Some(e) = x.exponent() {
+                    let gap = (e - base) as u64;
+                    if gap > 1 << 20 {
+                        return Err(Error::ResourceLimit);
+                    }
+                    let v = Int::from_sign_magnitude(x.sign(), x.significand().unwrap().clone());
+                    m.set(i, j, Rational::from(v.mul_2k(gap)));
+                }
+            }
+        }
+        let mut permutation: Vec<usize> = (0..n).collect();
+        for k in 0..n {
+            if pivoting {
+                // Any exact nonzero pivot works. Keep partial pivoting on
+                // the original scale, including the row permutation.
+                let mut pivot = k;
+                for i in k + 1..n {
+                    if larger(m.get(i, k), shifts[i], m.get(pivot, k), shifts[pivot]) {
+                        pivot = i;
+                    }
+                }
+                if pivot != k {
+                    swap_rows(&mut m, k, pivot, 0..n);
+                    shifts.swap(k, pivot);
+                    permutation.swap(k, pivot);
+                }
+            }
+            if m.get(k, k).is_zero() || (!pivoting && m.get(k, k).is_negative()) {
+                return Err(Error::Domain);
+            }
+            for i in k + 1..n {
+                if m.get(i, k).is_zero() {
+                    continue;
+                }
+                let factor = m.get(i, k).div(m.get(k, k));
+                for j in k + 1..n {
+                    let y = m.get(i, j).sub(&factor.mul(m.get(k, j)));
+                    m.set(i, j, y);
+                }
+                m.set(i, k, factor);
+            }
+        }
+        Ok(Self {
+            packed: m,
+            permutation,
+            shifts,
+        })
+    }
+    // If the input is S A = L' U', then A = (S⁻¹ L' S) (S⁻¹ U').
+    fn entry(&self, i: usize, j: usize, p: u64) -> Result<Float> {
+        let shift = if i > j {
+            self.shifts[i] - self.shifts[j]
+        } else {
+            self.shifts[i]
+        };
+        scaled(self.packed.get(i, j), shift, p)
+    }
+
+    fn lu(self, p: u64) -> Result<Lu> {
+        let n = self.packed.rows();
+        let mut l = Matrix::identity_like(&one(p), n);
+        let mut u = Matrix::filled(Float::zero(p), n, n);
+        for i in 0..n {
+            for j in 0..n {
+                let target = if i > j { &mut l } else { &mut u };
+                target.set(i, j, self.entry(i, j, p)?);
+            }
+        }
+        Ok(Lu {
+            l,
+            u,
+            permutation: self.permutation,
+        })
+    }
+
+    fn cholesky(self, p: u64, w: u64) -> Result<Cholesky> {
+        let n = self.packed.rows();
+        let mut l = Matrix::filled(Float::zero(p), n, n);
+        for j in 0..n {
+            let diag = self.entry(j, j, w)?.checked_sqrt(w, Nearest)?;
+            l.set(j, j, diag.round(p, Nearest));
+            for i in j + 1..n {
+                l.set(i, j, self.entry(i, j, w)?.checked_mul(&diag, p, Nearest)?);
+            }
+        }
+        Ok(Cholesky { l })
+    }
+}
+
 /// Factors a square matrix with partial row pivoting in cubic time.
 ///
 /// Selects the largest absolute entry remaining in the pivot column.
 /// A nonsquare matrix or zero computed pivot gives [`Error::Domain`].
-/// A small nonzero pivot is retained. Rounding may conceal exact singularity
-/// or make a nearly singular matrix appear singular. Use [`super::svd`]
-/// for numerical rank decisions.
+/// When pivot cancellation consumes the guard bits, the factorization
+/// is recomputed with exact rational elimination. This fallback can be
+/// expensive and returns [`Error::ResourceLimit`] for a stored exponent
+/// spread above `2^20` in any row. Very small independent pivots are
+/// retained. Use [`super::svd`] for numerical rank decisions.
 ///
 /// ```
 /// use puremp::{Float, Matrix, RoundingMode::Nearest, linalg::lu};
@@ -67,6 +218,9 @@ pub fn lu(a: &Matrix<Float>, precision: u64) -> Result<Lu> {
             if u.get(i, k).abs() > u.get(pivot, k).abs() {
                 pivot = i;
             }
+        }
+        if k > 0 && unresolved(u.get(pivot, k), a.get(permutation[pivot], k), precision) {
+            return Exact::factor(a, true)?.lu(precision);
         }
         if u.get(pivot, k).is_zero() {
             return Err(Error::Domain);
@@ -102,8 +256,8 @@ pub fn lu(a: &Matrix<Float>, precision: u64) -> Result<Lu> {
 /// Uses lower-triangular updates to form the Schur complements, then scales
 /// each column by the square root of its pivot. Checks symmetry at the
 /// original input precision. A nonsquare, nonsymmetric input or a nonpositive
-/// computed pivot gives [`Error::Domain`]. Near the boundary, finite
-/// precision can affect the sign of a pivot. This is a numerical test.
+/// computed pivot gives [`Error::Domain`]. Unresolved pivots trigger
+/// exact rational elimination with the same limits as [`lu`].
 pub fn cholesky(a: &Matrix<Float>, precision: u64) -> Result<Cholesky> {
     let w = work(a, precision)?;
     let n = a.rows();
@@ -114,6 +268,9 @@ pub fn cholesky(a: &Matrix<Float>, precision: u64) -> Result<Cholesky> {
     let mut l = Matrix::filled(Float::zero(w), n, n);
     for k in 0..n {
         let d = s.get(k, k).clone();
+        if k > 0 && unresolved(&d, a.get(k, k), precision) {
+            return Exact::factor(a, false)?.cholesky(precision, w);
+        }
         if d.is_sign_negative() || d.is_zero() {
             return Err(Error::Domain);
         }

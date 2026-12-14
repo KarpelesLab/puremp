@@ -53,6 +53,8 @@ use crate::rational::Rational;
 mod cvp;
 mod enumeration;
 mod exact;
+mod ratio;
+pub(super) use ratio::ratio_f64;
 mod search;
 pub use cvp::{CvpPlan, babai_nearest_plane, lattice_contains, lattice_coordinates};
 pub use enumeration::{
@@ -517,7 +519,7 @@ impl Block {
             self.bn.push(if i == 0 {
                 1.0
             } else {
-                f64::from_norm_ratio(&d[r + 1].mul(&d[k]), &d[r].mul(&d[k + 1]))?
+                f64::from_norm_ratio(&d[r + 1], &d[k], &d[r], &d[k + 1])?
             });
             let row = &mut self.mu[i];
             if i < reused {
@@ -1095,7 +1097,7 @@ impl Gso {
             let bi = if i == 0 {
                 T::from_i64(1)
             } else {
-                T::from_norm_ratio(&d[r + 1].mul(&d[k]), &d[r].mul(&d[k + 1]))?
+                T::from_norm_ratio(&d[r + 1], &d[k], &d[r], &d[k + 1])?
             };
             bn.push(bi);
             mu.push(
@@ -1289,7 +1291,7 @@ trait Scalar: Clone {
     fn zero() -> Self;
     fn from_i64(v: i64) -> Self;
     /// A positive normalized `‖b*‖²` ratio, or `None` if unrepresentable.
-    fn from_norm_ratio(num: &Int, den: &Int) -> Option<Self>;
+    fn from_norm_ratio(a: &Int, b: &Int, c: &Int, d: &Int) -> Option<Self>;
     /// A coordinate (`μ` or target) ratio, or `None` if unrepresentable.
     fn from_coord_ratio(num: &Int, den: &Int) -> Option<Self>;
     fn add(&self, o: &Self) -> Self;
@@ -1303,8 +1305,8 @@ impl Scalar for f64 {
     fn from_i64(v: i64) -> f64 {
         v as f64
     }
-    fn from_norm_ratio(num: &Int, den: &Int) -> Option<f64> {
-        let r = ratio_f64(num, den);
+    fn from_norm_ratio(a: &Int, b: &Int, c: &Int, d: &Int) -> Option<f64> {
+        let r = ratio::product_ratio(a, b, c, d);
         (F64_NORM_MIN..=F64_NORM_CAP).contains(&r).then_some(r)
     }
     fn from_coord_ratio(num: &Int, den: &Int) -> Option<f64> {
@@ -1326,8 +1328,8 @@ impl Scalar for Rational {
     fn from_i64(v: i64) -> Rational {
         Rational::from_integer(Int::from_i64(v))
     }
-    fn from_norm_ratio(num: &Int, den: &Int) -> Option<Rational> {
-        Some(Rational::new(num.clone(), den.clone()))
+    fn from_norm_ratio(a: &Int, b: &Int, c: &Int, d: &Int) -> Option<Rational> {
+        Some(Rational::new(a.mul(b), c.mul(d)))
     }
     fn from_coord_ratio(num: &Int, den: &Int) -> Option<Rational> {
         Some(Rational::new(num.clone(), den.clone()))
@@ -1338,39 +1340,6 @@ impl Scalar for Rational {
     fn mul(&self, o: &Rational) -> Rational {
         Rational::mul(self, o)
     }
-}
-
-/// `num/den` (`den > 0`) as an `f64`, with relative error ≲ 2^-52 and no
-/// intermediate overflow; `±∞`/`0` only when the true value is out of range.
-pub(super) fn ratio_f64(num: &Int, den: &Int) -> f64 {
-    if num.is_zero() {
-        return 0.0;
-    }
-    let e = i64::from(num.bit_len()) - i64::from(den.bit_len());
-    let s = 65 - e; // quotient lands in [2^64, 2^66)
-    let q = if s >= 0 {
-        num.mul_2k(s as u64).div_trunc(den)
-    } else {
-        num.div_trunc(&den.mul_2k(s.unsigned_abs()))
-    };
-    ldexp(q.to_f64(), -s)
-}
-
-/// `x·2^e` without `f64::powi` (unavailable in `core`).
-fn ldexp(mut x: f64, mut e: i64) -> f64 {
-    let pow2 = |k: i64| f64::from_bits(((k + 1023) as u64) << 52); // −1022 ≤ k ≤ 1023
-    while e > 1000 && x.is_finite() && x != 0.0 {
-        x *= pow2(1000);
-        e -= 1000;
-    }
-    while e < -1000 && x != 0.0 {
-        x *= pow2(-1000);
-        e += 1000;
-    }
-    if x == 0.0 || !x.is_finite() {
-        return x;
-    }
-    x * pow2(e.clamp(-1000, 1000))
 }
 
 #[cfg(test)]

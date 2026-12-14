@@ -9,6 +9,11 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
 
 ### Added
 
+- C, Python and WebAssembly bindings for Babai nearest-plane approximation,
+  lattice membership, coefficients on the original and reduced bases, and
+  access to the reduced basis in a closest-vector plan.
+- `FloatScratch::square_into` and `hypot_into` with reusable storage, plus
+  `Float::square_assign_round` and `hypot_assign_round` for in-place updates.
 - `lll_reduce_transform` and `lll_reduce_transform_delta` return the
   unimodular change of basis for exact integer LLL. All four exact LLL
   entry points support `_parallel` variants.

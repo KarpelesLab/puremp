@@ -664,11 +664,13 @@ reuse an output `Nat`. Treat these operations as variable time.
 
 For repeated binary floating-point calculations, retain a `FloatScratch`
 and an output `Float`. The methods `add_into`, `sub_into`, `mul_into`,
-`fma_into`, `div_into` and `sqrt_into` round to the output precision and
-leave the destination unchanged on error. Call `release` to free the buffers.
+`square_into`, `fma_into`, `div_into`, `sqrt_into` and `hypot_into` round
+to the output precision and leave the destination unchanged on error.
+Call `release` to free the buffers.
 The `Float` methods `add_assign_round`, `sub_assign_round`,
-`mul_assign_round`, `div_assign_round`, `sqrt_assign_round` and
-`fma_assign_round` replace the receiver and report the rounding direction.
+`mul_assign_round`, `square_assign_round`, `div_assign_round`,
+`sqrt_assign_round`, `hypot_assign_round` and `fma_assign_round` replace
+the receiver and report the rounding direction.
 Use `round_assign` to change precision in place. `neg_assign` and
 `checked_ldexp_assign` change the sign and binary scale, respectively,
 without copying the significand.

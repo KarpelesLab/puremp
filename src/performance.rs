@@ -6,7 +6,6 @@
 //! [`Thresholds`] value applies only to the calls made through it, so a
 //! benchmark never changes process-wide state.
 
-use alloc::borrow::Cow;
 use alloc::vec::Vec;
 
 use crate::Nat;
@@ -135,17 +134,31 @@ impl Default for Thresholds {
 /// buffers, with powers of two using a mask. Inputs and results are
 /// ordinary integers in all cases.
 ///
+/// Keep this context and output values alive across calls to
+/// [`Self::reduce_into`], [`Self::mul_into`], [`Self::square_into`] and
+/// [`Self::pow_into`] to reuse storage. Oversized inputs may still need
+/// temporary allocations for Newton division or NTT products.
+///
 /// ```
 /// use puremp::{Nat, performance::ModContext};
 /// let m = Nat::from_u64(17);
 /// let mut ctx = ModContext::new(&m);
 /// let a = Nat::from_u64(5);
 /// assert_eq!(ctx.pow(&a, &Nat::from_u64(3)), Nat::from_u64(6));
-/// assert_eq!(ctx.mul(&a, &a), Nat::from_u64(8));
+/// assert_eq!(ctx.square(&a), Nat::from_u64(8));
+/// let mut out = Nat::zero();
+/// ctx.mul_into(&mut out, &a, &Nat::from_u64(7));
+/// assert_eq!(out, Nat::one());
+/// ctx.pow_into(&mut out, &a, &Nat::from_u64(4));
+/// assert_eq!(out, Nat::from_u64(13));
 /// ```
 pub struct ModContext<'a> {
     modulus: &'a Nat,
     backend: Reduction<'a>,
+    // Ordinary residues bypass these buffers. Oversized inputs can
+    // be reduced repeatedly without rebuilding division workspaces.
+    scratch: ArithmeticScratch,
+    inputs: [Nat; 2],
 }
 
 enum Reduction<'a> {
@@ -173,7 +186,12 @@ impl<'a> ModContext<'a> {
             },
             None => Reduction::Montgomery(MontPower::new(modulus)),
         };
-        Some(Self { modulus, backend })
+        Some(Self {
+            modulus,
+            backend,
+            scratch: ArithmeticScratch::new(),
+            inputs: [Nat::zero(), Nat::zero()],
+        })
     }
 
     /// The modulus shared by all operations on this context.
@@ -192,93 +210,197 @@ impl<'a> ModContext<'a> {
         x.remainder_large(self.modulus)
     }
 
+    /// Write `x mod m` into `out`, reusing the output and division workspace.
+    pub fn reduce_into(&mut self, out: &mut Nat, x: &Nat) {
+        self.scratch
+            .rem_into(out, x, self.modulus)
+            .expect("nonzero modulus");
+    }
+
     /// Return `a · b mod m`.
     pub fn mul(&mut self, a: &Nat, b: &Nat) -> Nat {
+        if let Reduction::Word(m) = self.backend {
+            return Nat::from_u64(word_mul(a, b, m));
+        }
+        let mut out = Nat::zero();
+        self.mul_into(&mut out, a, b);
+        out
+    }
+
+    /// Return `a² mod m`.
+    pub fn square(&mut self, a: &Nat) -> Nat {
+        self.mul(a, a)
+    }
+
+    /// Write `a² mod m` into `out`, reusing its storage.
+    pub fn square_into(&mut self, out: &mut Nat, a: &Nat) {
+        self.mul_into(out, a, a);
+    }
+
+    /// Write `a · b mod m` into `out`, reusing its storage.
+    /// Inputs may be larger than the modulus.
+    pub fn mul_into(&mut self, out: &mut Nat, a: &Nat, b: &Nat) {
+        let same = core::ptr::eq(a, b);
+        if let Reduction::Word(m) = self.backend {
+            out.assign_u128(word_mul(a, b, m) as u128);
+            return;
+        }
+        let n = self.modulus.as_limbs().len();
+        // Montgomery conversion costs two products for an isolated
+        // multiplication. At 12 limbs ordinary multiplication followed
+        // by division is faster on x86-64. Powers still amortize the
+        // conversion over all their squares and multiplies.
+        const DIRECT_PRODUCT: usize = 12;
+        // With R = β^n, the wide kernel needs a·b < m·R. Montgomery
+        // first forms a·R mod m, so both inputs can be below R for a
+        // general product. Its square kernel still needs a < m.
+        let full = match &self.backend {
+            Reduction::Montgomery(_) => !same || n >= DIRECT_PRODUCT,
+            Reduction::Wide { kernel, .. } => kernel.is_power_of_two(),
+            Reduction::Word(_) => unreachable!(),
+        };
+        let [left, right] = &mut self.inputs;
+        let a = prepared(a, self.modulus, full, &mut self.scratch, left);
+        let b = (!same).then(|| prepared(b, self.modulus, true, &mut self.scratch, right));
         match &mut self.backend {
-            Reduction::Word(m) => Nat::from_u64(
-                ((a.rem_small(*m) as u128 * b.rem_small(*m) as u128) % *m as u128) as u64,
-            ),
             Reduction::Wide { kernel, work } => {
-                let n = self.modulus.as_limbs().len();
                 work.resize(2 * n, 0);
                 let (x, y) = work.split_at_mut(n);
-                pad(&reduced(a, self.modulus), x);
-                let mut out = alloc::vec![0; n];
-                if core::ptr::eq(a, b) {
-                    kernel.product(&mut out, x, None);
-                } else {
-                    pad(&reduced(b, self.modulus), y);
-                    kernel.product(&mut out, x, Some(y));
-                }
-                Nat::from_limb_vec(out)
+                pad(a, x);
+                let y = b.map(|b| {
+                    pad(b, y);
+                    &*y
+                });
+                out.write_limbs(n, |out| kernel.product(out, x, y));
             }
-            Reduction::Montgomery(ws) => {
-                ws.mul(&reduced(a, self.modulus), &reduced(b, self.modulus))
+            Reduction::Montgomery(ws) if n >= DIRECT_PRODUCT => {
+                // No power table is live, so reuse its allocation for
+                // the ordinary product, including for oversized inputs.
+                let mut product = Nat::from_limb_vec(core::mem::take(&mut ws.work));
+                self.scratch.mul_into(&mut product, a, b.unwrap_or(a));
+                self.scratch
+                    .rem_into(out, &product, self.modulus)
+                    .expect("nonzero modulus");
+                ws.work = product.into_limbs();
             }
+            Reduction::Montgomery(ws) => out.write_limbs(n, |out| ws.mul(out, a, b)),
+            Reduction::Word(_) => unreachable!(),
         }
     }
 
     /// Return `base^exp mod m`. A zero exponent gives `1 mod m`.
     pub fn pow(&mut self, base: &Nat, exp: &Nat) -> Nat {
+        let mut out = Nat::zero();
+        self.pow_into(&mut out, base, exp);
+        out
+    }
+
+    /// Write `base^exp mod m` into `out`. Reuse this context to retain
+    /// the odd-power table allocation across changes of base and exponent.
+    /// A zero exponent gives `1 mod m`.
+    pub fn pow_into(&mut self, out: &mut Nat, base: &Nat, exp: &Nat) {
         if self.modulus.is_one() {
-            return Nat::zero();
+            out.assign_u128(0);
+            return;
         }
-        if exp.is_zero() {
-            return Nat::one();
+        match exp.to_u64() {
+            Some(0) => {
+                out.assign_u128(1);
+                return;
+            }
+            Some(1) => return self.reduce_into(out, base),
+            Some(2) => return self.square_into(out, base),
+            _ => {}
         }
+        if base.is_zero() || base.is_one() {
+            out.assign_u128(u128::from(base.is_one()));
+            return;
+        }
+        let n = self.modulus.as_limbs().len();
         match &mut self.backend {
             Reduction::Word(m) => {
                 let m = *m as u128;
-                let mut acc = 1u128;
                 let b = base.rem_small(m as u64) as u128;
-                for i in (0..exp.bit_len()).rev() {
+                let mut acc = b;
+                for i in (0..exp.bit_len() - 1).rev() {
                     acc = acc * acc % m;
                     if exp.bit(i) {
                         acc = acc * b % m;
                     }
                 }
-                Nat::from_u64(acc as u64)
+                out.assign_u128(acc);
             }
-            Reduction::Wide { kernel, .. }
+            Reduction::Wide { kernel, work } => {
                 if kernel.is_power_of_two()
                     && base.is_even()
-                    && (base.is_zero()
-                        || exp.to_u64().is_none_or(|e| {
-                            base.trailing_zeros().saturating_mul(e) >= self.modulus.bit_len() - 1
-                        })) =>
-            {
-                // The exponent supplies enough low zero bits to clear
-                // the full residue. Zero exponents were handled above.
-                Nat::zero()
+                    && exp.to_u64().is_none_or(|e| {
+                        base.trailing_zeros().saturating_mul(e) >= self.modulus.bit_len() - 1
+                    })
+                {
+                    out.assign_u128(0);
+                    return;
+                }
+                let base = prepared(
+                    base,
+                    self.modulus,
+                    kernel.is_power_of_two(),
+                    &mut self.scratch,
+                    &mut self.inputs[0],
+                );
+                out.write_limbs(n, |out| {
+                    windowed(out, base, exp, work, None, |out, a, b| {
+                        kernel.product(out, a, b)
+                    })
+                });
             }
-            Reduction::Wide { kernel, work } => windowed(
-                &reduced(base, self.modulus),
-                exp,
-                self.modulus.as_limbs().len(),
-                work,
-                None,
-                |out, a, b| kernel.product(out, a, b),
-            ),
-            Reduction::Montgomery(ws) => windowed(
-                &reduced(base, self.modulus),
-                exp,
-                ws.r2.len(),
-                &mut ws.work,
-                Some(&ws.r2),
-                |out, a, b| match b {
-                    Some(b) => ws.mont.mul(out, a, b),
-                    None => ws.mont.sqr(out, a),
-                },
-            ),
+            Reduction::Montgomery(ws) => {
+                let base = prepared(
+                    base,
+                    self.modulus,
+                    true,
+                    &mut self.scratch,
+                    &mut self.inputs[0],
+                );
+                out.write_limbs(n, |out| {
+                    windowed(
+                        out,
+                        base,
+                        exp,
+                        &mut ws.work,
+                        Some(&ws.r2),
+                        |out, a, b| match b {
+                            Some(b) => ws.mont.mul(out, a, b),
+                            None => ws.mont.sqr(out, a),
+                        },
+                    )
+                });
+            }
         }
     }
 }
 
-fn reduced<'a>(x: &'a Nat, m: &Nat) -> Cow<'a, Nat> {
-    if x < m {
-        Cow::Borrowed(x)
+fn word_mul(a: &Nat, b: &Nat, m: u64) -> u64 {
+    let x = a.to_u64().unwrap_or_else(|| a.rem_small(m));
+    let y = if core::ptr::eq(a, b) {
+        x
     } else {
-        Cow::Owned(x.remainder_large(m))
+        b.to_u64().unwrap_or_else(|| b.rem_small(m))
+    };
+    (x as u128 * y as u128 % m as u128) as u64
+}
+
+fn prepared<'a>(
+    x: &'a Nat,
+    m: &Nat,
+    full_width: bool,
+    scratch: &mut ArithmeticScratch,
+    reduced: &'a mut Nat,
+) -> &'a Nat {
+    if (full_width && x.as_limbs().len() <= m.as_limbs().len()) || x < m {
+        x
+    } else {
+        scratch.rem_into(reduced, x, m).expect("nonzero modulus");
+        reduced
     }
 }
 
@@ -299,9 +421,7 @@ impl<'a> MontPower<'a> {
         let n = modulus.as_limbs().len();
         let mut r2 = Nat::one()
             .shl(128 * n as u64)
-            .div_rem(modulus)
-            .expect("nonzero modulus")
-            .1
+            .remainder_large(modulus)
             .into_limbs();
         r2.resize(n, 0);
         Self {
@@ -311,18 +431,20 @@ impl<'a> MontPower<'a> {
         }
     }
 
-    fn mul(&mut self, a: &Nat, b: &Nat) -> Nat {
+    fn mul(&mut self, out: &mut [u64], a: &Nat, b: Option<&Nat>) {
         let n = self.r2.len();
         self.work.resize(2 * n, 0);
         let (tmp, ar) = self.work.split_at_mut(n);
         pad(a, tmp);
-        self.mont.mul(ar, tmp, &self.r2);
-        pad(b, tmp);
-        // Only the first operand is in Montgomery form, so the product
-        // comes out in ordinary form.
-        let mut out = alloc::vec![0; n];
-        self.mont.mul(&mut out, ar, tmp);
-        Nat::from_limb_vec(out)
+        if let Some(b) = b {
+            self.mont.mul(ar, tmp, &self.r2);
+            pad(b, tmp);
+            self.mont.mul(out, ar, tmp);
+        } else {
+            // Compute a²/R first, then multiply by R²/R to obtain a².
+            self.mont.sqr(ar, tmp);
+            self.mont.mul(out, ar, &self.r2);
+        }
     }
 }
 
@@ -330,13 +452,14 @@ impl<'a> MontPower<'a> {
 // An absent second input requests a square. Only Montgomery products
 // need conversion into and out of a different residue representation.
 fn windowed(
+    out: &mut [u64],
     base: &Nat,
     exp: &Nat,
-    n: usize,
     work: &mut Vec<u64>,
     r2: Option<&[u64]>,
     mut product: impl FnMut(&mut [u64], &[u64], Option<&[u64]>),
-) -> Nat {
+) {
+    let n = out.len();
     let bits = exp.bit_len();
     // Window width minimizing table cost 2^(w−1) plus ≈ bits/(w+1)
     // window multiplies.
@@ -402,20 +525,27 @@ fn windowed(
                 product(tmp, acc, None);
                 core::mem::swap(&mut acc, &mut tmp);
             }
+            if lo == 0 && val == 1 && r2.is_some() {
+                // A final multiply by the ordinary base also removes
+                // the Montgomery factor from the accumulator.
+                pad(base, tmp);
+                product(out, acc, Some(tmp));
+                return;
+            }
             product(tmp, acc, Some(entry));
             core::mem::swap(&mut acc, &mut tmp);
         }
         i = lo;
     }
     if r2.is_none() {
-        return Nat::from_limbs(acc);
+        out.copy_from_slice(acc);
+        return;
     }
     // The odd-power table can now hold the unit for conversion out.
     let one = &mut table[..n];
     one.fill(0);
     one[0] = 1;
-    product(tmp, acc, Some(one));
-    Nat::from_limbs(tmp)
+    product(out, acc, Some(one));
 }
 
 #[cfg(feature = "parallel")]

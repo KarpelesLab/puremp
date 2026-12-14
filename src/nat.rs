@@ -3494,6 +3494,18 @@ impl Nat {
         0
     }
 
+    /// Reuse an output allocation for a fixed-width limb kernel and
+    /// restore the canonical form after the kernel has written all limbs.
+    pub(crate) fn write_limbs(&mut self, len: usize, f: impl FnOnce(&mut [Limb])) {
+        if self.limbs.capacity() == 0 {
+            self.limbs = alloc::vec![0; len];
+        } else {
+            self.limbs.resize(len, 0);
+        }
+        f(&mut self.limbs);
+        self.normalize();
+    }
+
     /// Drops any trailing zero limbs, restoring the canonical form.
     fn normalize(&mut self) {
         while matches!(self.limbs.last(), Some(&0)) {
@@ -6773,7 +6785,8 @@ impl Nat {
         self.normalize();
     }
 
-    fn assign_u128(&mut self, x: u128) {
+    #[inline]
+    pub(crate) fn assign_u128(&mut self, x: u128) {
         self.limbs.clear();
         if x != 0 {
             self.limbs.push(x as Limb);

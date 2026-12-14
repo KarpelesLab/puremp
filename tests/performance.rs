@@ -264,6 +264,53 @@ fn montgomery_reuses_storage_across_sparse_and_dense_powers() {
 }
 
 #[test]
+fn modular_outputs_reuse_storage_for_unreduced_inputs() {
+    let one = Nat::one();
+    for n in [1, 2, 4, 8, 11, 12, 13, 47, 96, 159, 160, 161] {
+        let high = one.shl(64 * (n - 1));
+        // The largest n-limb value can be nearly β times the modulus.
+        let full = one.shl(64 * n).checked_sub(&one).unwrap();
+        let large = sample(n as usize + 3, 51867);
+        let other = sample(2 * n as usize + 1, 3331);
+        for m in [&high, &high.add_u64(1), &high.add_u64(2), &full] {
+            let mut ctx = ModContext::new(m);
+            let mut out = sample(4 * n as usize + 8, 773);
+            let ptr = out.as_limbs().as_ptr();
+            for (a, b) in [
+                (&full, &full),
+                (&full, &full.clone()),
+                (&large, &other),
+                (&one, &full),
+                (m, &Nat::zero()),
+            ] {
+                ctx.reduce_into(&mut out, a);
+                assert_eq!(out, a.div_rem(m).unwrap().1);
+                ctx.mul_into(&mut out, a, b);
+                assert_eq!(out, a.mul(b).div_rem(m).unwrap().1);
+                ctx.square_into(&mut out, b);
+                assert_eq!(out, b.square().div_rem(m).unwrap().1);
+                assert_eq!(ctx.square(b), out);
+                assert_eq!(out.as_limbs().as_ptr(), ptr);
+            }
+            for e in [
+                sample(2, 991),
+                Nat::zero(),
+                Nat::one(),
+                Nat::from_u64(2),
+                Nat::from_u64(65537),
+            ] {
+                ctx.pow_into(&mut out, &full, &e);
+                assert_eq!(out, reference_power(&full, &e, m));
+                assert_eq!(out.as_limbs().as_ptr(), ptr);
+                // Product and power operations can share one allocation.
+                ctx.mul_into(&mut out, &full, &other);
+                assert_eq!(out, full.mul(&other).div_rem(m).unwrap().1);
+            }
+        }
+    }
+}
+
+#[test]
 fn even_moduli_and_power_of_two_masks() {
     let one = Nat::one();
     for n in [2, 3, 4, 8, 17, 47, 48, 49, 95, 96, 97, 159, 160] {

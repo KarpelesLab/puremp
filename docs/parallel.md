@@ -99,7 +99,7 @@ The second column lists additional features when building with
 | Monte Carlo inference | `stats` | `bootstrap_interval_parallel`, `bootstrap_mean_interval_parallel`, `kolmogorov_smirnov_test_parallel` and `anderson_darling_test_parallel` |
 | Exact integer LLL | `lattice` | `lll_reduce_parallel`, `lll_reduce_delta_parallel`, `lll_reduce_transform_parallel`, `lll_reduce_transform_delta_parallel` |
 | Certified floating-point LLL | `lattice` | `lll_reduce_fp_parallel`, `lll_reduce_fp_with_parallel`, `lll_reduce_fp_transform_parallel`, `lll_reduce_fp_transform_with_parallel` |
-| BKZ | `lattice` | `bkz_reduce_parallel`, `bkz_reduce_with_parallel`, `bkz_reduce_transform_parallel`, `bkz_reduce_transform_with_parallel`, `bkz_reduce_with_stats_parallel` |
+| BKZ | `lattice` | `bkz_reduce_parallel`, `bkz_reduce_with_parallel`, `bkz_reduce_transform_parallel`, `bkz_reduce_transform_with_parallel`, `bkz_reduce_with_stats_parallel`, `BkzState::new_parallel` |
 | Independent reductions | `lattice` | `lll_reduce_fp_batch_parallel`, `lll_reduce_fp_with_batch_parallel`, `bkz_reduce_batch_parallel`, `bkz_reduce_with_batch_parallel` |
 | Vector search | `lattice` | `shortest_vector_parallel`, `closest_vector_parallel`, `CvpPlan::new_parallel`, `CvpPlan::closest_vector_parallel`, `CvpPlan::closest_vectors_parallel` |
 | Lattice sieving | `lattice` | `SieveParams::with_threads(n)` sets a separate limit, one by default. The scoped budget also applies |
@@ -212,6 +212,37 @@ let reduced = pool.install(|| bkz_reduce_with_batch_parallel(&bases, &params));
 assert_eq!(reduced, bases);
 ```
 
+### Resuming BKZ
+
+`BkzState::new` prepares an independent basis and runs LLL once.
+`BkzState::new_parallel` uses the current thread budget during setup
+and again on each call. The state can be moved between pools.
+
+```rust
+use puremp::{Int, lattice::{BkzParams, BkzState}, parallel};
+
+let rows = [[4, 0, 1], [1, 3, 1], [2, 1, 3]]
+    .map(|row| row.map(Int::from).to_vec());
+let mut state = BkzState::new_parallel(&rows, &BkzParams::new(2));
+for size in [2, 3] {
+    state.set_block_size(size);
+    let stats = parallel::with_threads(4, || state.advance()).unwrap();
+    assert_eq!(stats.tours, size - 1);
+    assert_eq!(state.basis().len(), 3);
+}
+let (reduced, stats) = state.finish();
+assert_eq!(reduced.len(), 3);
+assert_eq!(stats.tours, 2);
+```
+
+Each `advance` runs a whole tour, including the last unchanged tour.
+It returns `None` once the current block size has converged or the
+cumulative tour limit is reached. Use `is_converged` to tell which
+happened. Change the limit with `set_max_tours`, or pass `None` to
+remove it. Changing the effective block size restarts the convergence
+check and keeps the exact Gram data. `finish` runs final LLL without
+starting another tour.
+
 ### Closest-vector queries
 
 Use `closest_vector_parallel(&basis, &target)` for a single target.
@@ -310,7 +341,13 @@ there is no budget and a single optimum is needed.
 
 ### Lattice benchmarks
 
-The example checks every output against its serial result, including both
+Run `cargo run --release --example lattice_bench -- --progressive` to
+compare restarting BKZ against retaining the state for one tour each
+at block sizes 4, 8 and 12. The example reports medians over nine
+interleaved runs. Reinitializing can select another valid basis, so
+the last column reports whether both runs gave identical rows.
+
+For worker scaling, the example checks every output against its serial result, including both
 matrices when tracking a transformation. Pool startup and plan construction
 are outside the timed region. One-shot queries include basis reduction.
 

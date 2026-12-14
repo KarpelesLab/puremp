@@ -582,6 +582,8 @@ The exact-algebra layers stack on top of these:
   of basis. For stronger block Korkine–Zolotarev reduction, `bkz_reduce`
   and `bkz_reduce_transform` accept the same generating rows. Use
   `bkz_reduce_with_stats` to count swaps, insertions, nodes and tours.
+  [`BkzState`](docs/parallel.md#resuming-bkz) lets you inspect each tour
+  and change the block size without starting over.
   `find_integer_relation` recognizes constants such as `a·√2 + b`, and
   `minimal_polynomial` recovers a real algebraic number's defining polynomial.
 - `lattice::shortest_vector` finds a shortest nonzero vector.

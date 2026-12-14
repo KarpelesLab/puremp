@@ -14,6 +14,7 @@
 //!
 //! For worker scaling, enable `parallel` and pass `--parallel`. With
 //! `parallel-pool`, pass `--pool` to reuse workers between calls.
+//! Pass `--progressive` to compare restarting and resuming BKZ tours.
 
 #[cfg(feature = "parallel")]
 #[path = "lattice_bench/workers.rs"]
@@ -66,8 +67,56 @@ fn time<T>(f: impl FnOnce() -> T) -> (T, f64) {
     (r, t.elapsed().as_secs_f64())
 }
 
+/// Time one tour each at increasing block sizes. Reinitializing can select
+/// another valid basis, so report agreement separately from elapsed time.
+fn progressive() {
+    use puremp::lattice::{BkzParams, BkzState, bkz_reduce_with};
+    let mut rng = puremp::SeedRng::new(0x5eed);
+    println!("Median ms for block sizes 4, 8, 12 (one tour each)");
+    println!("    Basis   Bits    Restart     Resume   Same rows");
+    for (n, bits) in [(16, 32), (24, 64), (32, 128)] {
+        let b: Vec<Vec<_>> = (0..n)
+            .map(|_| (0..n).map(|_| Int::random_bits(bits, &mut rng)).collect())
+            .collect();
+        let restart = || {
+            let mut rows = bkz_reduce_with(&b, &BkzParams::new(4).with_max_tours(1));
+            for beta in [8, 12] {
+                rows = bkz_reduce_with(&rows, &BkzParams::new(beta).with_max_tours(1));
+            }
+            rows
+        };
+        let resume = || {
+            let mut state = BkzState::new(&b, &BkzParams::new(4));
+            for beta in [4, 8, 12] {
+                state.set_block_size(beta);
+                state.advance().unwrap();
+            }
+            state.finish().0
+        };
+        let mut samples = [[0.0; 9]; 2];
+        let mut same = true;
+        for round in 0..9 {
+            let ((a, t), (b, u)) = if round % 2 == 0 {
+                (time(restart), time(resume))
+            } else {
+                let second = time(resume);
+                (time(restart), second)
+            };
+            samples[0][round] = t * 1000.;
+            samples[1][round] = u * 1000.;
+            same &= a == b;
+        }
+        let [t, u] = samples.map(|mut values| {
+            values.sort_unstable_by(f64::total_cmp);
+            values[4]
+        });
+        println!("    {n}x{n} {bits:6} {t:10.3} {u:10.3} {same:>11}");
+    }
+}
+
 fn main() {
     match std::env::args().nth(1).as_deref() {
+        Some("--progressive") => return progressive(),
         #[cfg(feature = "parallel")]
         Some("--parallel") => return workers::run(),
         #[cfg(feature = "parallel-pool")]

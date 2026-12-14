@@ -9,6 +9,8 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
 
 ### Added
 
+- `BkzState` supports serial and parallel reduction one tour at a time,
+  with adjustable block size and tour limit and cumulative statistics.
 - C, Python and WebAssembly bindings for Babai nearest-plane approximation,
   lattice membership, coefficients on the original and reduced bases, and
   access to the reduced basis in a closest-vector plan.
@@ -49,7 +51,8 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
 ### Changed
 
 - Exact LLL uses bounds to settle Lovász comparisons, falling back to the
-  full products near equality. Bounded searches update sibling distances
+  full products near equality. Workers reuse product buffers across wide
+  swap updates. Bounded searches update sibling distances
   without a fresh division at every node.
 - Faster certified exponential and logarithm evaluation at medium precisions.
 - Faster ordinary products with medium-width odd moduli in `ModContext`.

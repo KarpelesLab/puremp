@@ -18,6 +18,7 @@
 //! and [`shortest_vector`] / [`closest_vector`] solve SVP / CVP exactly by
 //! Schnorr–Euchner enumeration. Use [`bkz_reduce_transform`] to recover
 //! the change of basis and [`bkz_reduce_with_stats`] to measure search work.
+//! [`BkzState`] runs one tour at a time and supports changing the block size.
 //!
 //! For repeated queries, [`CvpPlan`] caches the basis and exact projection.
 //! [`babai_nearest_plane`] offers a quick approximation. [`lattice_coordinates`]
@@ -50,11 +51,11 @@ pub use batch::{
 };
 mod bkz;
 pub use bkz::{
-    BkzParams, BkzStats, CvpPlan, EnumerationLimits, EnumerationResult, EnumerationStatus,
-    EnumerationSummary, VectorSearchResult, babai_nearest_plane, bkz_reduce, bkz_reduce_transform,
-    bkz_reduce_transform_with, bkz_reduce_with, bkz_reduce_with_stats, closest_vector,
-    closest_vector_with_limits, lattice_contains, lattice_coordinates, shortest_vector,
-    shortest_vector_with_limits, vectors_within, vectors_within_with,
+    BkzParams, BkzState, BkzStats, CvpPlan, EnumerationLimits, EnumerationResult,
+    EnumerationStatus, EnumerationSummary, VectorSearchResult, babai_nearest_plane, bkz_reduce,
+    bkz_reduce_transform, bkz_reduce_transform_with, bkz_reduce_with, bkz_reduce_with_stats,
+    closest_vector, closest_vector_with_limits, lattice_contains, lattice_coordinates,
+    shortest_vector, shortest_vector_with_limits, vectors_within, vectors_within_with,
 };
 #[cfg(feature = "parallel")]
 pub use bkz::{

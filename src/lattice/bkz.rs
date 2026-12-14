@@ -54,6 +54,7 @@ mod enumeration;
 mod exact;
 pub(super) use super::leading::ratio_f64;
 mod search;
+mod state;
 pub use cvp::{CvpPlan, babai_nearest_plane, lattice_contains, lattice_coordinates};
 pub use enumeration::{
     EnumerationLimits, EnumerationResult, EnumerationStatus, EnumerationSummary,
@@ -61,6 +62,7 @@ pub use enumeration::{
     vectors_within_with,
 };
 use search::{Scratch, Search};
+pub use state::BkzState;
 
 // ---------------------------------------------------------------------------
 // Public API
@@ -258,50 +260,18 @@ fn reduce(
     parallel: bool,
     track: bool,
 ) -> Reduction {
-    let quarter = Rational::new(Int::ONE, Int::from_i64(4));
-    assert!(
-        params.delta > quarter && params.delta <= Rational::ONE,
-        "bkz_reduce: delta must lie in (1/4, 1]"
-    );
     let mut result = Reduction::default();
-    let mut u = track.then(Vec::new);
-    let rows = independent_tracked(
+    let mut state = BkzState::start(
         basis,
+        params,
+        fp,
         parallel,
-        &mut u,
-        &mut result.transform,
-        &mut result.stats.swaps,
+        track.then_some(&mut result.transform),
     );
-    // The pre-reduction goes by rank alone: whatever the inner LLL ends up
-    // doing, building the exact Gram–Schmidt data of an unreduced basis is
-    // expensive (see `fp_prereduce`).
-    let pre = fp.unwrap_or(rows.len() >= FP_LLL_RANK);
-    let rows = if pre && rows.len() >= 2 {
-        super::fplll::pre_reduce(
-            &rows,
-            FP_DELTA,
-            FP_ETA,
-            parallel,
-            &mut u,
-            &mut result.stats.swaps,
-        )
-    } else {
-        rows
-    };
-    let Some(mut g) = Gso::new_impl(rows, fp, parallel) else {
+    while state.advance().is_some() {}
+    let Some(g) = state.finalize() else {
         return result;
     };
-    g.u = u;
-    g.stats = result.stats;
-    let n = g.n();
-    let bkz = Delta::new(&params.delta);
-    let lll = bkz.capped();
-    g.lll(0, n, &lll);
-    let beta = params.block_size.min(n);
-    if beta >= 2 {
-        g.bkz_tours(beta, &bkz, &lll, params.max_tours);
-    }
-    g.lll(0, n, &lll); // final full size-reduction of the trailing rows
     result.basis = g.b;
     result.stats = g.stats;
     if let Some(u) = g.u {
@@ -357,7 +327,12 @@ fn shortest_vector_impl(basis: &[Vec<Int>], parallel: bool) -> Option<Vec<Int>> 
     let n = g.n();
     let lll = Delta::new(&BkzParams::new(0).delta);
     if n >= SVP_PREPROCESS_RANK {
-        g.bkz_tours(SVP_PREPROCESS_BLOCK, &lll, &lll, Some(8));
+        let mut block = Block::default();
+        for _ in 0..8 {
+            if !g.bkz_tour(SVP_PREPROCESS_BLOCK, &lll, &lll, &mut block) {
+                break;
+            }
+        }
         g.lll(0, n, &lll);
     }
     Some(g.svp())
@@ -1006,41 +981,34 @@ impl Gso {
         }
     }
 
-    /// Classic Schnorr–Euchner BKZ tours over the whole basis, which must be
-    /// LLL-reduced on entry.
-    fn bkz_tours(&mut self, beta: usize, bkz: &Delta, lll: &Delta, max_tours: Option<usize>) {
+    /// One complete Schnorr–Euchner tour. Returns whether any rows changed.
+    fn bkz_tour(&mut self, beta: usize, bkz: &Delta, lll: &Delta, block: &mut Block) -> bool {
         let n = self.n();
-        let mut block = Block::default();
-        let mut tours = 0usize;
-        while max_tours.is_none_or(|t| tours < t) {
-            tours += 1;
-            // A complete tour finishes with a fully reduced prefix. Only
-            // insertions can expose a row needing reduction on the next step.
-            let mut reduced = n;
-            let mut changed = false;
-            block.valid = false;
-            for k in 0..n - 1 {
-                let h = (k + beta).min(n);
-                if reduced < h {
-                    if self.lll(reduced, h, lll) {
-                        block.valid = false;
-                        changed = true;
-                    }
-                    reduced = h;
-                }
-                if let Some(x) = self.block_svp(k, h, bkz, &mut block) {
-                    self.stats.insertions = self.stats.insertions.saturating_add(1);
-                    self.insert_block(k, &x, h, lll);
-                    reduced = h;
+        debug_assert!(beta >= 2 && beta <= n);
+        // A complete tour finishes with a fully reduced prefix. Only
+        // insertions can expose a row needing reduction on the next step.
+        let mut reduced = n;
+        let mut changed = false;
+        block.valid = false;
+        for k in 0..n - 1 {
+            let h = (k + beta).min(n);
+            if reduced < h {
+                if self.lll(reduced, h, lll) {
                     block.valid = false;
                     changed = true;
                 }
+                reduced = h;
             }
-            self.stats.tours += 1;
-            if !changed {
-                break;
+            if let Some(x) = self.block_svp(k, h, bkz, block) {
+                self.stats.insertions = self.stats.insertions.saturating_add(1);
+                self.insert_block(k, &x, h, lll);
+                reduced = h;
+                block.valid = false;
+                changed = true;
             }
         }
+        self.stats.tours = self.stats.tours.saturating_add(1);
+        changed
     }
 
     /// Enumerates the block `[k, h)` for a projected vector shorter than

@@ -1,5 +1,6 @@
 //! Inclusive sphere enumeration using integral Gram determinants.
 use super::*;
+use core::ops::ControlFlow;
 
 /// Optional limits for a single sphere, closest-vector or shortest-vector search.
 ///
@@ -40,7 +41,7 @@ impl<'a> EnumerationLimits<'a> {
         self
     }
 
-    /// Stop as soon as `n` vectors have been collected. For minimization
+    /// Stop as soon as `n` vectors have been emitted. For minimization
     /// searches this counts strict improvements over the initial candidate.
     pub fn with_max_vectors(mut self, n: usize) -> Self {
         self.vectors = Some(n);
@@ -78,6 +79,20 @@ pub enum EnumerationStatus {
     VectorLimit,
     /// The cancellation callback requested a stop.
     Cancelled,
+    /// The visitor returned [`ControlFlow::Break`].
+    VisitorStopped,
+}
+
+/// Work performed by [`CvpPlan::visit_vectors_within`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct EnumerationSummary {
+    /// Number of trial coefficients tested, including rejected branches.
+    pub visited_nodes: u64,
+    /// Number of visitor calls, including one that requested a stop.
+    pub found_vectors: usize,
+    /// Reason for stopping.
+    pub status: EnumerationStatus,
 }
 
 /// The points found so far and the work done in a bounded search.
@@ -96,7 +111,8 @@ pub struct EnumerationResult {
 ///
 /// Includes the zero vector when in range. Handles dependent rows and targets
 /// outside the span. Traversal order need not be sorted by distance. Output
-/// can be very large. Use [`vectors_within_with`] to bound time and memory.
+/// can be very large. Use [`vectors_within_with`] to bound time and memory
+/// or [`CvpPlan::visit_vectors_within`] to stream the points.
 ///
 /// Panics on a negative squared radius or inconsistent dimensions.
 ///
@@ -187,26 +203,99 @@ impl CvpPlan {
         radius_squared: &Int,
         limits: &EnumerationLimits<'_>,
     ) -> EnumerationResult {
-        assert!(!radius_squared.is_negative(), "negative squared radius");
-        let lt = self.project(target);
         let mut vectors = Vec::new();
-        let (visited_nodes, status) = if let Some(g) = self.state() {
-            g.enumerate_ball(target, &lt, radius_squared, limits, Goal::All, |v| {
-                vectors.push(v)
-            })
-        } else if let Some(reason) = limits.stop(0, 0) {
-            (0, reason)
-        } else {
-            if &sq_norm(target) <= radius_squared {
-                vectors.push(vec![Int::ZERO; target.len()]);
-            }
-            (1, EnumerationStatus::Complete)
-        };
+        let summary = self.visit_vectors_within(target, radius_squared, limits, |v, _| {
+            vectors.push(v.to_vec());
+            ControlFlow::Continue(())
+        });
         EnumerationResult {
             vectors,
-            visited_nodes,
-            status,
+            visited_nodes: summary.visited_nodes,
+            status: summary.status,
         }
+    }
+
+    /// Visit each lattice point in the inclusive ball and its exact squared
+    /// distance to `target`, in the same order as [`Self::vectors_within`].
+    ///
+    /// The visitor borrows a reusable point buffer. Clone the points you need
+    /// to keep. Returning [`ControlFlow::Break`] stops immediately with
+    /// [`EnumerationStatus::VisitorStopped`], even if a limit would also
+    /// prevent another visit.
+    ///
+    /// # Panics
+    ///
+    /// If `radius_squared` is negative or dimensions differ.
+    ///
+    /// ```
+    /// use core::ops::ControlFlow;
+    /// use puremp::{Int, lattice::{CvpPlan, EnumerationLimits, EnumerationStatus}};
+    /// let plan = CvpPlan::new(&[vec![Int::from(2)]]);
+    /// let mut boundary = 0;
+    /// let summary = plan.visit_vectors_within(
+    ///     &[Int::ONE], &Int::ONE, &EnumerationLimits::new(), |_, distance| {
+    ///         if distance.is_one() {
+    ///             boundary += 1;
+    ///         }
+    ///         ControlFlow::Continue(())
+    ///     },
+    /// );
+    /// assert_eq!(summary.status, EnumerationStatus::Complete);
+    /// assert_eq!(boundary, 2);
+    /// ```
+    pub fn visit_vectors_within(
+        &self,
+        target: &[Int],
+        radius_squared: &Int,
+        limits: &EnumerationLimits<'_>,
+        mut visit: impl FnMut(&[Int], &Int) -> ControlFlow<()>,
+    ) -> EnumerationSummary {
+        assert!(!radius_squared.is_negative(), "negative squared radius");
+        let lt = self.project(target);
+        let mut point = vec![Int::ZERO; target.len()];
+        let Some(g) = self.state() else {
+            let mut summary = EnumerationSummary {
+                visited_nodes: 0,
+                found_vectors: 0,
+                status: EnumerationStatus::Complete,
+            };
+            if let Some(reason) = limits.stop(0, 0) {
+                summary.status = reason;
+                return summary;
+            }
+            summary.visited_nodes = 1;
+            let distance = sq_norm(target);
+            if &distance <= radius_squared {
+                summary.found_vectors = 1;
+                if visit(&point, &distance).is_break() {
+                    summary.status = EnumerationStatus::VisitorStopped;
+                }
+            }
+            return summary;
+        };
+        let mut previous = vec![Int::ZERO; g.n()];
+        g.enumerate_ball(
+            target,
+            &lt,
+            radius_squared,
+            limits,
+            Goal::All,
+            |x, distance| {
+                // Neighboring leaves typically differ in just a few low rows.
+                for ((old, new), row) in previous.iter_mut().zip(x).zip(&g.b) {
+                    if old != new {
+                        let delta = new.sub(old);
+                        for (v, b) in point.iter_mut().zip(row) {
+                            if !b.is_zero() {
+                                v.addmul(&delta, b);
+                            }
+                        }
+                        *old = new.clone();
+                    }
+                }
+                visit(&point, distance)
+            },
+        )
     }
 
     /// Like [`closest_vector_with_limits`] using this plan's cached projections.
@@ -227,14 +316,19 @@ impl CvpPlan {
                 distance.addmul(&diff, &diff);
             }
             if !distance.is_zero() {
-                (result.visited_nodes, result.status) = g.enumerate_ball(
+                let summary = g.enumerate_ball(
                     target,
                     &lt,
                     &distance.sub(&Int::ONE),
                     limits,
                     Goal::Closest,
-                    |v| result.vector = v,
+                    |x, _| {
+                        result.vector = g.combine(0, x);
+                        ControlFlow::Continue(())
+                    },
                 );
+                result.visited_nodes = summary.visited_nodes;
+                result.status = summary.status;
             }
         }
         result
@@ -252,14 +346,19 @@ impl CvpPlan {
                 .min_by(|a, b| a.0.cmp(&b.0))?;
         let mut result = VectorSearchResult::seed(row.clone());
         if !self.orthogonal() && !distance.is_one() {
-            (result.visited_nodes, result.status) = g.enumerate_ball(
+            let summary = g.enumerate_ball(
                 &[],
                 &[],
                 &distance.sub(&Int::ONE),
                 limits,
                 Goal::Shortest,
-                |v| result.vector = v,
+                |x, _| {
+                    result.vector = g.combine(0, x);
+                    ControlFlow::Continue(())
+                },
             );
+            result.visited_nodes = summary.visited_nodes;
+            result.status = summary.status;
         }
         Some(result)
     }
@@ -280,9 +379,14 @@ impl Gso {
         radius_squared: &Int,
         limits: &EnumerationLimits<'_>,
         goal: Goal,
-        mut visit: impl FnMut(Vec<Int>),
-    ) -> (u64, EnumerationStatus) {
+        mut visit: impl FnMut(&[Int], &Int) -> ControlFlow<()>,
+    ) -> EnumerationSummary {
         let (mut visited, mut found) = (0u64, 0usize);
+        let summary = |visited_nodes, found_vectors, status| EnumerationSummary {
+            visited_nodes,
+            found_vectors,
+            status,
+        };
         let n = self.n();
         let (d, lam) = self.exact(n);
         // partial[i] = d[i] times the squared distance remaining after
@@ -295,7 +399,7 @@ impl Gso {
                 off = off.mul(&d[i + 1]).sub(&lt[i].square()).div_exact(&d[i]);
             }
             if off > radius_squared.mul(&d[n]) {
-                return (visited, EnumerationStatus::Complete);
+                return summary(visited, found, EnumerationStatus::Complete);
             }
             partial[n] = off;
         }
@@ -310,7 +414,7 @@ impl Gso {
         let mut descend = true;
         loop {
             if let Some(reason) = limits.stop(visited, found) {
-                return (visited, reason);
+                return summary(visited, found, reason);
             }
             visited = visited.saturating_add(1);
             let scale = &d[i + 1];
@@ -346,13 +450,15 @@ impl Gso {
                     continue;
                 }
                 if goal != Goal::Shortest || !partial[0].is_zero() {
-                    visit(self.combine(0, &x));
                     found = found.saturating_add(1);
+                    if visit(&x, &partial[0]).is_break() {
+                        return summary(visited, found, EnumerationStatus::VisitorStopped);
+                    }
                     if goal != Goal::All {
                         // Squared distances are integral. Only strict improvements
                         // remain relevant, even when several points tie.
                         if partial[0].is_zero() || (goal == Goal::Shortest && partial[0].is_one()) {
-                            return (visited, EnumerationStatus::Complete);
+                            return summary(visited, found, EnumerationStatus::Complete);
                         }
                         let smaller = partial[0].sub(&Int::ONE);
                         for (b, di) in bound.iter_mut().zip(d) {
@@ -364,7 +470,7 @@ impl Gso {
                 // Siblings are visited in order of increasing distance.
                 i += 1;
                 if i == n {
-                    return (visited, EnumerationStatus::Complete);
+                    return summary(visited, found, EnumerationStatus::Complete);
                 }
             }
             descend = false;

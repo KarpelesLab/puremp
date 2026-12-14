@@ -51,7 +51,7 @@ pub use batch::{
 mod bkz;
 pub use bkz::{
     BkzParams, BkzStats, CvpPlan, EnumerationLimits, EnumerationResult, EnumerationStatus,
-    VectorSearchResult, babai_nearest_plane, bkz_reduce, bkz_reduce_transform,
+    EnumerationSummary, VectorSearchResult, babai_nearest_plane, bkz_reduce, bkz_reduce_transform,
     bkz_reduce_transform_with, bkz_reduce_with, bkz_reduce_with_stats, closest_vector,
     closest_vector_with_limits, lattice_contains, lattice_coordinates, shortest_vector,
     shortest_vector_with_limits, vectors_within, vectors_within_with,

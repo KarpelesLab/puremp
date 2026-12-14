@@ -1,6 +1,7 @@
 //! Sphere boundary, exact projection and interrupted traversal regressions.
 #![cfg(feature = "lattice")]
 
+use core::ops::ControlFlow;
 use puremp::Int;
 use puremp::lattice::{
     CvpPlan, EnumerationLimits, EnumerationStatus, vectors_within, vectors_within_with,
@@ -75,6 +76,90 @@ fn bounded_work_returns_a_prefix() {
     assert_eq!(r.visited_nodes, 10);
     assert_eq!(r.status, EnumerationStatus::Cancelled);
     assert_eq!(r.vectors, run(&limits.with_max_nodes(10)).vectors);
+}
+
+#[test]
+fn streamed_points_have_exact_distances_and_match_bounded_prefixes() {
+    let basis = [row(2, 1, -1), row(0, 2, 1), row(2, 3, 0)];
+    let plan = CvpPlan::new(&basis);
+    let target = row(5, 2, -4);
+    let radius = Int::from(100);
+    let limits = EnumerationLimits::new();
+    let all = plan.vectors_within_with(&target, &radius, &limits);
+    assert!(all.vectors.len() > 10);
+    for limit in [
+        limits,
+        limits.with_max_nodes(17),
+        limits.with_max_vectors(10),
+        limits.with_cancellation(&|| true),
+    ] {
+        let expected = plan.vectors_within_with(&target, &radius, &limit);
+        let mut count = 0;
+        let summary = plan.visit_vectors_within(&target, &radius, &limit, |p, distance| {
+            assert_eq!(p, all.vectors[count]);
+            let squared = p
+                .iter()
+                .zip(&target)
+                .fold(Int::ZERO, |s, (a, b)| s.add(&a.sub(b).square()));
+            assert_eq!(distance, &squared);
+            count += 1;
+            ControlFlow::Continue(())
+        });
+        assert_eq!(summary.found_vectors, count);
+        assert_eq!(summary.found_vectors, expected.vectors.len());
+        assert_eq!(summary.visited_nodes, expected.visited_nodes);
+        assert_eq!(summary.status, expected.status);
+    }
+}
+
+#[test]
+fn visitor_stop_includes_last_call_even_at_a_limit() {
+    let plan = CvpPlan::new(&[vec![Int::from(3)]]);
+    let target = Int::ONE.mul_2k(300);
+    let radius = Int::ONE.mul_2k(500);
+    let mut calls = 0;
+    let summary = plan.visit_vectors_within(
+        core::slice::from_ref(&target),
+        &radius,
+        &EnumerationLimits::new().with_max_vectors(10),
+        |point, distance| {
+            assert_eq!(*distance, target.sub(&point[0]).square());
+            calls += 1;
+            if calls == 10 {
+                ControlFlow::Break(())
+            } else {
+                ControlFlow::Continue(())
+            }
+        },
+    );
+    assert_eq!(summary.status, EnumerationStatus::VisitorStopped);
+    assert_eq!(summary.visited_nodes, 10);
+    assert_eq!(summary.found_vectors, 10);
+    assert_eq!(calls, 10);
+}
+
+#[test]
+fn zero_lattice_visitor_can_stop_or_skip_the_only_point() {
+    let plan = CvpPlan::new(&[]);
+    let t = row(3, 4, 0);
+    let run = |r, limits: &EnumerationLimits| {
+        plan.visit_vectors_within(&t, &Int::from(r), limits, |v, d| {
+            assert_eq!(v, row(0, 0, 0));
+            assert_eq!(d, &Int::from(25));
+            ControlFlow::Break(())
+        })
+    };
+    let limits = EnumerationLimits::new();
+    let none = run(24_i32, &limits);
+    assert_eq!(none.status, EnumerationStatus::Complete);
+    assert_eq!(none.found_vectors, 0);
+    let stop = run(25, &limits);
+    assert_eq!(stop.status, EnumerationStatus::VisitorStopped);
+    assert_eq!(stop.found_vectors, 1);
+    assert_eq!(
+        run(25, &limits.with_max_nodes(0)).status,
+        EnumerationStatus::NodeLimit
+    );
 }
 
 #[test]

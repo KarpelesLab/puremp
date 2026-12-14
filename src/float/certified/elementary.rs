@@ -318,7 +318,7 @@ pub(super) fn exp_bounds(
         && let Some(mp) = crate::float_mp::reduce(&r, &constant(false, local), local)
     {
         let error = error.add_u64(mp.error);
-        if mp.residual.abs().add(&error) > Int::ONE.mul_2k(local) {
+        if !within_unit(&mp.residual, &error, local) {
             return Ok(None);
         }
         let (sum, _, truncation) = series(&mp.residual, local, true);
@@ -327,8 +327,11 @@ pub(super) fn exp_bounds(
         let shift = i128::from(mp.denominator.bit_len()) - i128::from(mp.numerator.bit_len());
         let num = mp.numerator.mul_2k(shift.max(0) as u64);
         let den = mp.denominator.mul_2k((-shift).max(0) as u64);
-        let lo = sum.sub(&radius).mul(&num).div_floor(&den);
-        let hi = sum.add(&radius).mul(&num).div_floor(&den).add_u64(1);
+        // Derive the upper endpoint from the lower division's remainder.
+        // The full numerators differ by just 2·radius·num.
+        let (lo, rem) = sum.sub(&radius).mul(&num).div_rem_floor(&den);
+        let span = rem.add(&radius.mul(&num).mul_2k(1)).div_trunc(&den);
+        let hi = lo.add(&span).add_u64(1);
         return Ok(Some((
             lo,
             hi,
@@ -340,13 +343,17 @@ pub(super) fn exp_bounds(
     // in [0,2]. Clamp so |a²−b²| ≤ 4|a−b|. Each truncation costs < 1.
     let radius = error.mul_u64(3).add_u64(truncation + 1).mul_2k(2 * j);
     if j != 0 {
-        let bound = Int::ONE.mul_2k(local + 1);
+        let mut value = sum.into_magnitude();
+        let mut next = Nat::zero();
+        let mut scratch = crate::ArithmeticScratch::new();
         for _ in 0..j {
-            if sum > bound {
-                sum = bound.clone();
+            if value.bit_len() > local + 1 {
+                value = Nat::one().shl(local + 1);
             }
-            sum = sum.square().div_2k_trunc(local);
+            scratch.mul_shr_into(&mut next, &value, &value, local);
+            core::mem::swap(&mut value, &mut next);
         }
+        sum = Int::from(value);
     }
     Ok(Some((
         sum.sub(&radius),

@@ -96,3 +96,40 @@ fn special_values_domains_and_limits() {
         assert_eq!(op(&x, 64, Nearest, 12), Err(Error::ResourceLimit));
     }
 }
+
+#[test]
+fn reduction_transitions_match_directed_enclosures() {
+    // The first attempt uses 24 guard bits. At p=103 and p=360 the
+    // exponential changes reductions, and at p=744 the logarithm does.
+    for v in [0.21875, 0.25, 0.5, 1.0, 1.875, 2.0] {
+        let x = Float::from_f64(v, 53, Nearest);
+        for (input, f) in [
+            (
+                &x,
+                Float::exp as fn(&Float, u64, puremp::RoundingMode) -> Float,
+            ),
+            (&x.neg(), Float::exp),
+            (&x, Float::ln),
+        ] {
+            let lo = f(input, 2304, TowardNegative);
+            let hi = f(input, 2304, TowardPositive);
+            for p in [102, 103, 256, 359, 360, 743, 744, 1024, 1536] {
+                for mode in [
+                    Nearest,
+                    TowardNegative,
+                    TowardPositive,
+                    TowardZero,
+                    AwayFromZero,
+                ] {
+                    let want = lo.round(p, mode);
+                    assert_eq!(want, hi.round(p, mode));
+                    assert_eq!(
+                        f(input, p, mode),
+                        want,
+                        "{input:?} at {p} bits with {mode:?}"
+                    );
+                }
+            }
+        }
+    }
+}

@@ -352,7 +352,11 @@ fn evaluate(x: &Float, op: Function, p: u64, mode: RoundingMode, limit: u64) -> 
 // bits. Rectangular splitting costs O(√(p/j)) full multiplies,
 // balanced by j doublings when j is about the cube root of p.
 fn halvings(p: u64, extra: u64, limit: u64, exp: bool) -> u64 {
-    if p < 192 || (exp && p <= 8192) {
+    // With the initial 24 guard bits the register-only series ends
+    // at p=102 and multi-prime reduction starts at p=360. Between
+    // these sizes, a few squarings shorten the direct recurrence.
+    let start = if exp { 103 } else { 192 };
+    if p < start || (exp && (360..=8192).contains(&p)) {
         return 0;
     }
     let split = if p >= 2048 {
@@ -370,14 +374,30 @@ fn reduction_bits(e: i128, limit: u64) -> Result<u64> {
     Ok(e.max(0) as u64)
 }
 
+// If both parts are smaller than half a unit in real scale, the
+// fixed-point sum fits without constructing either |mid|+error or 2^w.
+fn within_unit(mid: &Int, error: &Int, w: u64) -> bool {
+    u64::from(mid.bit_len().max(error.bit_len())) < w || mid.abs().add(error) <= Int::ONE.mul_2k(w)
+}
+
 // x = q·C + r, with C either π/2 or ln(2). Any integer q works provided
 // the *true* residual lies in [-1,1]. Each unit lost in C costs |q| units
 // in the residual. Truncating the original input costs less than one unit.
 fn reduce(x: &Float, w: u64, half_pi: bool) -> Result<Option<(Int, Int, Int)>> {
     let shift = i128::from(x.exponent().unwrap()) + i128::from(w);
     let a = Int::from(shifted_magnitude(x.significand().unwrap(), shift)?);
-    let (q, r) = if top(x) < -2 {
+    let e = top(x);
+    let (q, r) = if e < -2 {
         (Int::ZERO, a)
+    } else if !half_pi && e <= 0 {
+        // For |x| in [1/4,1) subtract ln 2, for [1,2) subtract
+        // twice that. Either leaves |r| < 1 without a division.
+        let c = constant(false, w);
+        if e < 0 {
+            (Int::ONE, a.sub(&c))
+        } else {
+            (Int::from(2), a.sub(&c.mul_2k(1)))
+        }
     } else {
         let c = constant(half_pi, w);
         let q = a.add(&c.div_2k_trunc(1)).div_trunc(&c);
@@ -385,11 +405,11 @@ fn reduce(x: &Float, w: u64, half_pi: bool) -> Result<Option<(Int, Int, Int)>> {
         (q, r)
     };
     let error = q.mul_u64(constant_error(half_pi, w)).add_u64(1);
-    if r.abs().add(&error) > Int::ONE.mul_2k(w) {
+    if !within_unit(&r, &error, w) {
         return Ok(None);
     }
     Ok(Some(if x.is_sign_negative() {
-        (q.neg(), r.neg(), error)
+        (-q, -r, error)
     } else {
         (q, r, error)
     }))

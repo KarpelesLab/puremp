@@ -72,40 +72,11 @@ const ANCHORS: [u16; 256] = {
 /// only suggests prime exponents. Reconstruct ln(A) from certified tables
 /// and the atanh argument from the full input, independently of the hint.
 fn prime_reduced(m: &Nat, e: i128, w: u64) -> Option<(Int, Int)> {
-    let lead = m.shr(w - 63).to_u64()?;
+    let lead = crate::binary::shifted_word(m.as_limbs(), w - 63);
     // Use the smallest fixed-point scale accepted by the reducer.
     let hint = word(lead, 0, 80).0.mul_2k(384 - 80);
     let powers = crate::float_mp::exponents(&hint, 384)?;
-    let weight: u64 = powers[1..].iter().map(|v| v.unsigned_abs()).sum();
-    if weight > 512 {
-        return None;
-    }
-    let mut numerator = Nat::one();
-    let mut denominator = Nat::one();
-    let mut mid = Int::ZERO;
-    let shift = PLOG_BITS - w;
-    for ((&power, &prime), sig) in powers[1..].iter().zip(&PRIMES[1..]).zip(SIGS) {
-        if power == 0 {
-            continue;
-        }
-        let factor = if power < 0 {
-            &mut denominator
-        } else {
-            &mut numerator
-        };
-        for _ in 0..power.unsigned_abs() {
-            factor.mul_assign_u64(prime);
-        }
-        let digits = &sig[(shift / 64) as usize..];
-        let mut log = Nat::from_limbs_with_capacity(digits, digits.len() + 1);
-        log.shr_assign_bits(shift % 64);
-        log.mul_assign_u64(power.unsigned_abs());
-        if power < 0 {
-            mid -= Int::from(log);
-        } else {
-            mid += Int::from(log);
-        }
-    }
+    let (numerator, denominator, mut mid, weight) = crate::float_mp::odd_factors(&powers, w)?;
     let x = m.mul(&denominator);
     let a = numerator.shl(w.checked_add_signed(powers[0])?);
     let (negative, difference) = if x >= a {
@@ -141,7 +112,7 @@ fn prime_reduced(m: &Nat, e: i128, w: u64) -> Option<(Int, Int)> {
 /// The table is only an accelerator: 1 ≤ a ≤ m guarantees y ≤ 1/3.
 /// The truncated input costs < 1 unit and flooring y costs < 3 units.
 pub(super) fn reduced(m: &Nat, e: i128, w: u64) -> (Int, Int) {
-    if w >= 2048
+    if w >= 768
         && let Some(value) = prime_reduced(m, e, w)
     {
         return value;

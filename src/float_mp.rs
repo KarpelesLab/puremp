@@ -53,45 +53,70 @@ pub(crate) fn exponents(r: &Int, w: u64) -> Option<[i64; 12]> {
     Some(e)
 }
 
+/// Reconstruct the smooth rational factor N/D contributed by the odd
+/// primes, and ln(N/D) at scale 2^w. Each prime logarithm costs at
+/// most two scaled units per copy including truncation, so the error
+/// is bounded by twice the returned weight.
+pub(crate) fn odd_factors(powers: &[i64; 12], w: u64) -> Option<(Nat, Nat, Int, u64)> {
+    let weight: u64 = powers[1..].iter().map(|v| v.unsigned_abs()).sum();
+    if weight > 512 {
+        return None;
+    }
+    let mut numerator = Nat::one();
+    let mut denominator = Nat::one();
+    let mut mid = Int::ZERO;
+    let shift = c::PLOG_BITS - w;
+    // The truncated logs have equal storage requirements. Keep one
+    // extra limb for the product with the (small) exponent.
+    let mut words = alloc::vec::Vec::with_capacity((w / 64) as usize + 2);
+    for ((&power, &prime), sig) in powers[1..].iter().zip(&PRIMES[1..]).zip(SIGS) {
+        if power == 0 {
+            continue;
+        }
+        let factor = if power < 0 {
+            &mut denominator
+        } else {
+            &mut numerator
+        };
+        for _ in 0..power.unsigned_abs() {
+            factor.mul_assign_u64(prime);
+        }
+        words.clear();
+        words.extend_from_slice(&sig[(shift / 64) as usize..]);
+        let mut log = Nat::from_limb_vec(words);
+        log.shr_assign_bits(shift % 64);
+        log.mul_assign_u64(power.unsigned_abs());
+        let log = Int::from(log);
+        if power < 0 {
+            mid -= &log;
+        } else {
+            mid += &log;
+        }
+        words = log.into_magnitude().into_limbs();
+    }
+    Some((numerator, denominator, mid, weight))
+}
+
 /// exp(r) = 2^power · (numerator / denominator) · exp(residual ± error)
 /// with r, residual and error in units of 2^-w.
 pub(crate) fn reduce(r: &Int, ln2: &Int, w: u64) -> Option<Reduction> {
     let e = exponents(r, w)?;
 
-    // A table is within one unit at full precision (certified by test).
-    // Truncation to w fractional bits costs at most one additional unit.
-    let mut error = 0;
-    let mut residual = r.clone();
-    let shift = c::PLOG_BITS - w;
-    for (j, &ej) in e.iter().enumerate() {
-        if ej == 0 {
-            continue;
-        }
-        let log = if j == 0 {
-            ln2.clone()
-        } else {
-            Int::from(Nat::from_limbs(&SIGS[j - 1][(shift / 64) as usize..]).shr(shift % 64))
-        };
-        error += 2 * ej.unsigned_abs();
-        residual.addmul(&Int::from_i64(-ej), &log);
+    let (numerator, denominator, log, weight) = odd_factors(&e, w)?;
+    let error = 2 * (weight + e[0].unsigned_abs());
+    let mut residual = r.sub(&log);
+    if e[0] != 0 {
+        residual.submul(&Int::from_i64(e[0]), ln2);
     }
     // Fall back when no appreciable reduction was achieved.
     if residual.bit_len() as u64 + 24 > w {
         return None;
     }
-    let (mut numerator, mut denominator) = (Int::ONE, Int::ONE);
-    for (j, &ej) in e.iter().enumerate().skip(1) {
-        if ej > 0 {
-            numerator = numerator.mul(&Int::from_u64(PRIMES[j]).pow(ej as u64));
-        } else if ej < 0 {
-            denominator = denominator.mul(&Int::from_u64(PRIMES[j]).pow((-ej) as u64));
-        }
-    }
     Some(Reduction {
         residual,
         error,
-        numerator,
-        denominator,
+        numerator: Int::from(numerator),
+        denominator: Int::from(denominator),
         power: e[0],
     })
 }
@@ -103,35 +128,63 @@ fn round_f64(x: f64) -> f64 {
     (x + if x >= 0.0 { 0.5 } else { -0.5 }) as i64 as f64
 }
 
-/// f64 Gram–Schmidt of the (constant) reduced basis, then Babai nearest-plane for
-/// the target `(0,…,0, r_scaled)`. Returns the integer coefficients, or `None` if
-/// `r_scaled` is too large for f64 to place accurately.
-#[allow(clippy::needless_range_loop)] // the index drives bstar[i][t] / b[j][t] / bv[t] together
-fn babai_f64(r_scaled: &Int) -> Option<[i64; 12]> {
-    let dim = 13;
-    let rt = r_scaled.to_i64()? as f64; // r is small; must fit f64 exactly-ish
-    let b: [[f64; 13]; 12] =
-        core::array::from_fn(|i| core::array::from_fn(|j| c::MP_BASIS[i][j] as f64));
-    // Gram–Schmidt.
-    let mut bstar = b;
-    let dotf = |a: &[f64; 13], c: &[f64; 13]| a.iter().zip(c).map(|(x, y)| x * y).sum::<f64>();
-    for i in 0..12 {
-        for j in 0..i {
-            let mu = dotf(&b[i], &bstar[j]) / dotf(&bstar[j], &bstar[j]);
-            for t in 0..dim {
-                bstar[i][t] -= mu * bstar[j][t];
-            }
-        }
+// Orthogonalize the fixed basis once at compile time. The resulting
+// vectors only guide the nearest-plane search. All error bounds are
+// still derived from the exact integer coefficients and the log tables.
+const fn dot(a: &[f64; 13], b: &[f64; 13]) -> f64 {
+    let mut s = 0.0;
+    let mut i = 0;
+    while i < 13 {
+        s += a[i] * b[i];
+        i += 1;
     }
-    let norm2: [f64; 12] = core::array::from_fn(|i| dotf(&bstar[i], &bstar[i]));
-    // Nearest-plane on target = [0,…,0, rt].
-    let mut bv = [0.0f64; 13];
-    bv[12] = rt;
+    s
+}
+
+struct Basis {
+    rows: [[f64; 13]; 12],
+    orthogonal: [[f64; 13]; 12],
+    norms: [f64; 12],
+}
+
+static BASIS: Basis = {
+    let mut b = Basis {
+        rows: [[0.0; 13]; 12],
+        orthogonal: [[0.0; 13]; 12],
+        norms: [0.0; 12],
+    };
+    let mut i = 0;
+    while i < 12 {
+        let mut t = 0;
+        while t < 13 {
+            b.rows[i][t] = c::MP_BASIS[i][t] as f64;
+            t += 1;
+        }
+        b.orthogonal[i] = b.rows[i];
+        let mut j = 0;
+        while j < i {
+            let mu = dot(&b.rows[i], &b.orthogonal[j]) / b.norms[j];
+            let mut t = 0;
+            while t < 13 {
+                b.orthogonal[i][t] -= mu * b.orthogonal[j][t];
+                t += 1;
+            }
+            j += 1;
+        }
+        b.norms[i] = dot(&b.orthogonal[i], &b.orthogonal[i]);
+        i += 1;
+    }
+    b
+};
+
+fn babai_f64(r_scaled: &Int) -> Option<[i64; 12]> {
+    let mut bv = [0.0; 13];
+    bv[12] = r_scaled.to_i64()? as f64;
     let mut coeffs = [0i64; 12];
     for i in (0..12).rev() {
-        let ci = round_f64(dotf(&bv, &bstar[i]) / norm2[i]);
-        for t in 0..dim {
-            bv[t] -= ci * b[i][t];
+        let ci = round_f64(dot(&bv, &BASIS.orthogonal[i]) / BASIS.norms[i]);
+        for (v, x) in bv.iter_mut().zip(BASIS.rows[i]) {
+            *v -= ci * x;
         }
         coeffs[i] = ci as i64;
     }

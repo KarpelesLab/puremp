@@ -406,6 +406,7 @@ fn reduce_independent(
         st.u.as_deref_mut(),
         &f64_to_rational(delta),
         &mut st.swaps,
+        parallel,
     ) {
         return None;
     }

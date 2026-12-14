@@ -2,9 +2,10 @@
 use super::{Rng, knapsack, square, time};
 use puremp::lattice::{
     BkzParams, CvpPlan, bkz_reduce_with, bkz_reduce_with_batch_parallel, bkz_reduce_with_parallel,
-    closest_vector, closest_vector_parallel, lll_reduce_fp, lll_reduce_fp_batch_parallel,
-    lll_reduce_fp_parallel, lll_reduce_fp_transform, lll_reduce_fp_transform_parallel,
-    shortest_vector, shortest_vector_parallel,
+    closest_vector, closest_vector_parallel, lll_reduce, lll_reduce_fp,
+    lll_reduce_fp_batch_parallel, lll_reduce_fp_parallel, lll_reduce_fp_transform,
+    lll_reduce_fp_transform_parallel, lll_reduce_parallel, shortest_vector,
+    shortest_vector_parallel,
 };
 use puremp::{Int, parallel};
 
@@ -85,6 +86,11 @@ pub(super) fn run() {
     }
     // Large Gram determinants make parallel exact swap updates worthwhile.
     let wide = square(&mut Rng(0x5eed), 32, 128);
+    compare(
+        "Exact LLL 32x32, 128 bits",
+        || lll_reduce(&wide),
+        || lll_reduce_parallel(&wide),
+    );
     let params = BkzParams::new(12).with_max_tours(1);
     compare(
         "BKZ-12 32x32, 128 bits, one tour",

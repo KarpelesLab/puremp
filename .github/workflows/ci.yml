@@ -139,7 +139,7 @@ jobs:
           cargo test --no-default-features --features wire --test wire
           cargo test --no-default-features --features cli --test cli
           cargo test --no-default-features --features parallel --test parallel --test parallel_combinatorics
-          cargo test --no-default-features --features lattice,parallel --test parallel_lll --test parallel_bkz --test parallel_lattice_batch --test lattice_cvp --test lattice_enumeration
+          cargo test --no-default-features --features lattice,parallel --test lattice_exact_transform --test parallel_lll --test parallel_bkz --test parallel_lattice_batch --test lattice_cvp --test lattice_enumeration
           cargo test --no-default-features --features matrix,parallel --test parallel_matrix
           cargo check --all-targets --no-default-features --features parallel,fft,poly,matrix,stats
           cargo check --all-targets --no-default-features --features sparse,multivariate,simplex

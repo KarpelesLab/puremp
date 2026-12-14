@@ -7467,8 +7467,8 @@ pub(crate) fn horner_base_chunks(chunks: &[Limb], base: Limb) -> Nat {
 impl Nat {
     /// Returns `self^exp mod modulus`. Panics if `modulus` is zero.
     ///
-    /// Multi-limb moduli use Montgomery or Barrett reduction, switching
-    /// to recursive division for large widths. For repeated operations,
+    /// Multi-limb moduli use Montgomery reduction, normalized division
+    /// or a power-of-two mask. For repeated operations,
     /// reuse a [`crate::performance::ModContext`].
     pub fn modpow(&self, exp: &Nat, modulus: &Nat) -> Nat {
         assert!(!modulus.is_zero(), "modpow: zero modulus");

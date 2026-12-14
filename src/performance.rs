@@ -11,7 +11,7 @@ use alloc::vec::Vec;
 
 use crate::Nat;
 use crate::mont::Mont;
-use crate::nat::{Reciprocal, Wide, modpow_windowed};
+use crate::nat::Wide;
 
 /// Reusable workspace for [`Nat`] products, squares, division, GCD and square roots.
 ///
@@ -130,10 +130,10 @@ impl Default for Thresholds {
 
 /// Cached, variable-time modular arithmetic for a fixed nonzero modulus.
 ///
-/// Word-sized moduli use native wide products. Moderate sizes use
-/// Montgomery conversion (odd) or a cached Barrett reciprocal (even).
-/// For wide moduli, subquadratic products and recursive division share
-/// workspace. Inputs and results are ordinary integers in all cases.
+/// Word-sized moduli use native wide products. Moderate odd moduli use
+/// Montgomery conversion. Even and wide moduli share product and division
+/// buffers, with powers of two using a mask. Inputs and results are
+/// ordinary integers in all cases.
 ///
 /// ```
 /// use puremp::{Nat, performance::ModContext};
@@ -150,7 +150,6 @@ pub struct ModContext<'a> {
 
 enum Reduction<'a> {
     Word(u64),
-    Barrett(Reciprocal),
     Wide { kernel: Wide, work: Vec<u64> },
     Montgomery(MontPower<'a>),
 }
@@ -168,11 +167,10 @@ impl<'a> ModContext<'a> {
             Some(m) => Reduction::Word(m),
             // On x86-64 the product and recursive reduction win by
             // 160 limbs for both sparse and dense exponents.
-            None if modulus.as_limbs().len() >= 160 => Reduction::Wide {
+            None if modulus.is_even() || modulus.as_limbs().len() >= 160 => Reduction::Wide {
                 kernel: Wide::new(modulus),
                 work: Vec::new(),
             },
-            None if modulus.is_even() => Reduction::Barrett(Reciprocal::new(modulus)),
             None => Reduction::Montgomery(MontPower::new(modulus)),
         };
         Some(Self { modulus, backend })
@@ -188,15 +186,10 @@ impl<'a> ModContext<'a> {
         if x < self.modulus {
             return x.clone();
         }
-        if let Reduction::Barrett(recip) = &self.backend
-            && x.bit_len() <= 2 * (self.modulus.bit_len() - 1)
-        {
-            return recip.reduce(x);
-        }
         if let Reduction::Word(m) = self.backend {
             return Nat::from_u64(x.rem_small(m));
         }
-        x.div_rem(self.modulus).expect("nonzero modulus").1
+        x.remainder_large(self.modulus)
     }
 
     /// Return `a · b mod m`.
@@ -205,17 +198,18 @@ impl<'a> ModContext<'a> {
             Reduction::Word(m) => Nat::from_u64(
                 ((a.rem_small(*m) as u128 * b.rem_small(*m) as u128) % *m as u128) as u64,
             ),
-            Reduction::Barrett(r) => {
-                r.reduce(&reduced(a, self.modulus).mul(&reduced(b, self.modulus)))
-            }
             Reduction::Wide { kernel, work } => {
                 let n = self.modulus.as_limbs().len();
                 work.resize(2 * n, 0);
                 let (x, y) = work.split_at_mut(n);
                 pad(&reduced(a, self.modulus), x);
-                pad(&reduced(b, self.modulus), y);
-                let mut out = alloc::vec![0;n];
-                kernel.product(&mut out, x, Some(y));
+                let mut out = alloc::vec![0; n];
+                if core::ptr::eq(a, b) {
+                    kernel.product(&mut out, x, None);
+                } else {
+                    pad(&reduced(b, self.modulus), y);
+                    kernel.product(&mut out, x, Some(y));
+                }
                 Nat::from_limb_vec(out)
             }
             Reduction::Montgomery(ws) => {
@@ -245,9 +239,17 @@ impl<'a> ModContext<'a> {
                 }
                 Nat::from_u64(acc as u64)
             }
-            Reduction::Barrett(r) => {
-                let a = reduced(base, self.modulus).into_owned();
-                modpow_windowed(a, Nat::one(), exp, |a, b| r.reduce(&a.mul(b)))
+            Reduction::Wide { kernel, .. }
+                if kernel.is_power_of_two()
+                    && base.is_even()
+                    && (base.is_zero()
+                        || exp.to_u64().is_none_or(|e| {
+                            base.trailing_zeros().saturating_mul(e) >= self.modulus.bit_len() - 1
+                        })) =>
+            {
+                // The exponent supplies enough low zero bits to clear
+                // the full residue. Zero exponents were handled above.
+                Nat::zero()
             }
             Reduction::Wide { kernel, work } => windowed(
                 &reduced(base, self.modulus),
@@ -276,7 +278,7 @@ fn reduced<'a>(x: &'a Nat, m: &Nat) -> Cow<'a, Nat> {
     if x < m {
         Cow::Borrowed(x)
     } else {
-        Cow::Owned(x.div_rem(m).expect("nonzero modulus").1)
+        Cow::Owned(x.remainder_large(m))
     }
 }
 

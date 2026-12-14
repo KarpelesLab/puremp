@@ -264,6 +264,38 @@ fn montgomery_reuses_storage_across_sparse_and_dense_powers() {
 }
 
 #[test]
+fn even_moduli_and_power_of_two_masks() {
+    let one = Nat::one();
+    for n in [2, 3, 4, 8, 17, 47, 48, 49, 95, 96, 97, 159, 160] {
+        let a = sample(n + 1, 6731);
+        let b = sample(n + 2, 1567);
+        for bits in [64 * n as u64 - 64, 64 * n as u64 - 63, 64 * n as u64 - 1] {
+            let high = one.shl(bits);
+            for m in [
+                &high,
+                &high.add_u64(2),
+                &high.add(&sample(n - 1, 723).shl(1)),
+            ] {
+                let mut ctx = ModContext::new(m);
+                let last = m.checked_sub(&one).unwrap();
+                assert_eq!(ctx.mul(&last, &last), one);
+                assert_eq!(ctx.mul(&a, &a), a.square().div_rem(m).unwrap().1);
+                assert_eq!(ctx.mul(&a, &b), a.mul(&b).div_rem(m).unwrap().1);
+                assert_eq!(ctx.reduce(&a), a.div_rem(m).unwrap().1);
+                let e = Nat::from_u64(353);
+                assert_eq!(ctx.pow(&a, &e), reference_power(&a, &e, m));
+            }
+            let mut ctx = ModContext::new(&high);
+            let two = Nat::from_u64(2);
+            assert_eq!(ctx.pow(&two, &Nat::from_u64(bits - 1)), high.shr(1));
+            assert_eq!(ctx.pow(&two, &Nat::from_u64(bits)), Nat::zero());
+            assert_eq!(ctx.pow(&two, &one.shl(64)), Nat::zero());
+            assert_eq!(ctx.pow(&Nat::zero(), &Nat::zero()), one);
+        }
+    }
+}
+
+#[test]
 fn wide_reduction_matches_arbitrary_precision_division() {
     let one = Nat::one();
     // Exact and padded block lengths. Exercise both extreme normalization

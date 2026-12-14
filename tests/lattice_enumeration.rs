@@ -50,6 +50,63 @@ fn boundaries_and_large_coordinates() {
 }
 
 #[test]
+fn sibling_distances_on_both_sides_of_half_steps() {
+    let step = Int::ONE.mul_2k(127);
+    let half = step.div_2k_trunc(1);
+    let plan = CvpPlan::new(&[vec![step.clone()]]);
+    let radius = step.mul_u64(5).square();
+    for center in [half.neg(), Int::ZERO, half] {
+        for target in [center.sub_u64(1), center.clone(), center.add_u64(1)] {
+            let mut expected: Vec<_> = (-6..=6)
+                .map(|i| step.mul(&Int::from(i)))
+                .filter(|x| x.sub(&target).square() <= radius)
+                .collect();
+            let mut points = Vec::new();
+            let summary = plan.visit_vectors_within(
+                core::slice::from_ref(&target),
+                &radius,
+                &EnumerationLimits::new(),
+                |v, distance| {
+                    assert_eq!(*distance, v[0].sub(&target).square());
+                    points.push(v[0].clone());
+                    ControlFlow::Continue(())
+                },
+            );
+            assert_eq!(summary.status, EnumerationStatus::Complete);
+            points.sort();
+            expected.sort();
+            assert_eq!(points, expected);
+        }
+    }
+}
+
+#[test]
+fn translating_a_wide_target_preserves_every_bounded_answer() {
+    let scale = |v: Vec<Int>| v.iter().map(|x| x.mul_2k(117)).collect::<Vec<_>>();
+    let plan = CvpPlan::new(&[scale(row(4, 0, 0)), scale(row(2, 4, 0))]);
+    let t = scale(row(0, 2, 3));
+    let translate = |v: &[Int]| {
+        vec![
+            v[0].add(&Int::ONE.mul_2k(800)),
+            v[1].sub(&Int::ONE.mul_2k(702)),
+            v[2].clone(),
+        ]
+    };
+    let limits = EnumerationLimits::new();
+    let result = plan.closest_vector_with_limits(&t, &limits);
+    assert_eq!(result.vector, row(0, 0, 0));
+    assert_ne!(result.vector, plan.babai_nearest_plane(&t));
+    for cap in 0..=result.visited_nodes {
+        let limits = limits.with_max_nodes(cap);
+        let a = plan.closest_vector_with_limits(&t, &limits);
+        let b = plan.closest_vector_with_limits(&translate(&t), &limits);
+        assert_eq!(b.status, a.status);
+        assert_eq!(b.visited_nodes, a.visited_nodes);
+        assert_eq!(b.vector, translate(&a.vector));
+    }
+}
+
+#[test]
 fn bounded_work_returns_a_prefix() {
     let b = [row(1, 0, 0), row(0, 1, 0), row(0, 0, 1)];
     let t = row(0, 0, 0);

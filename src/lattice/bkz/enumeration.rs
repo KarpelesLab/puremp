@@ -1,5 +1,6 @@
 //! Inclusive sphere enumeration using integral Gram determinants.
 use super::*;
+use crate::int::Bareiss;
 use core::ops::ControlFlow;
 
 /// Optional limits for a single sphere, closest-vector or shortest-vector search.
@@ -275,7 +276,7 @@ impl CvpPlan {
         };
         let mut previous = vec![Int::ZERO; g.n()];
         g.enumerate_ball(
-            target,
+            (g.n() < target.len()).then(|| sq_norm(target)),
             &lt,
             radius_squared,
             limits,
@@ -304,33 +305,42 @@ impl CvpPlan {
         target: &[Int],
         limits: &EnumerationLimits<'_>,
     ) -> VectorSearchResult {
-        let lt = self.project(target);
+        let mut lt = self.project(target);
         let Some(g) = self.state() else {
             return VectorSearchResult::seed(vec![Int::ZERO; target.len()]);
         };
-        let mut result = VectorSearchResult::seed(g.babai(&mut lt.clone()));
-        if !self.orthogonal() {
-            let mut distance = Int::ZERO;
-            for (x, y) in target.iter().zip(&result.vector) {
-                let diff = x.sub(y);
-                distance.addmul(&diff, &diff);
-            }
-            if !distance.is_zero() {
-                let summary = g.enumerate_ball(
-                    target,
-                    &lt,
-                    &distance.sub(&Int::ONE),
-                    limits,
-                    Goal::Closest,
-                    |x, _| {
-                        result.vector = g.combine(0, x);
-                        ControlFlow::Continue(())
-                    },
-                );
-                result.visited_nodes = summary.visited_nodes;
-                result.status = summary.status;
+        // Translate the target by Babai's lattice vector. This leaves small
+        // residual coordinates even when the original target was very large.
+        let mut result = VectorSearchResult::seed(g.babai(&mut lt));
+        if self.orthogonal() || lt.iter().all(Int::is_zero) {
+            return result;
+        }
+        let mut distance = Int::ZERO;
+        for (x, y) in target.iter().zip(&result.vector) {
+            let diff = x.sub(y);
+            distance.addmul(&diff, &diff);
+        }
+        let mut best = Vec::new();
+        let radius = distance.sub_u64(1);
+        let summary = g.enumerate_ball(
+            (g.n() < target.len()).then_some(distance),
+            &lt,
+            &radius,
+            limits,
+            Goal::Closest,
+            |x, _| {
+                best.clear();
+                best.extend_from_slice(x);
+                ControlFlow::Continue(())
+            },
+        );
+        if !best.is_empty() {
+            for (v, correction) in result.vector.iter_mut().zip(g.combine(0, &best)) {
+                *v = v.add(&correction);
             }
         }
+        result.visited_nodes = summary.visited_nodes;
+        result.status = summary.status;
         result
     }
 
@@ -347,7 +357,7 @@ impl CvpPlan {
         let mut result = VectorSearchResult::seed(row.clone());
         if !self.orthogonal() && !distance.is_one() {
             let summary = g.enumerate_ball(
-                &[],
+                None,
                 &[],
                 &distance.sub(&Int::ONE),
                 limits,
@@ -374,7 +384,7 @@ enum Goal {
 impl Gso {
     fn enumerate_ball(
         &self,
-        target: &[Int],
+        target_norm: Option<Int>,
         lt: &[Int],
         radius_squared: &Int,
         limits: &EnumerationLimits<'_>,
@@ -389,14 +399,14 @@ impl Gso {
         };
         let n = self.n();
         let (d, lam) = self.exact(n);
+        let mut work = Bareiss::default();
         // partial[i] = d[i] times the squared distance remaining after
         // projecting away the first i basis rows. This is a bordered Gram
         // determinant, integral even for a target outside the span.
         let mut partial = vec![Int::ZERO; n + 1];
-        if goal != Goal::Shortest && n < target.len() {
-            let mut off = sq_norm(target);
+        if let Some(mut off) = target_norm {
             for i in 0..n {
-                off = off.mul(&d[i + 1]).sub(&lt[i].square()).div_exact(&d[i]);
+                work.step(&mut off, &d[i + 1], &lt[i], &lt[i], &d[i]);
             }
             if off > radius_squared.mul(&d[n]) {
                 return summary(visited, found, EnumerationStatus::Complete);
@@ -405,7 +415,8 @@ impl Gso {
         }
         let mut bound: Vec<_> = d[..n].iter().map(|di| radius_squared.mul(di)).collect();
         let mut x = vec![Int::ZERO; n];
-        let mut offsets = vec![Int::ZERO; n];
+        let mut positive = vec![Int::ZERO; n];
+        let mut negative = vec![Int::ZERO; n];
         let mut steps = vec![Int::ZERO; n];
         // Skip zero terms when forming a center. A zero suffix in SVP
         // also means that only nonnegative coefficients are needed here.
@@ -427,21 +438,57 @@ impl Gso {
                 };
                 let mut j = next[i];
                 while j < n {
-                    center.submul(&x[j], &lam[j][i]);
+                    let coefficient = &lam[j][i];
+                    if x[j].is_one() {
+                        center -= coefficient;
+                    } else if x[j].is_minus_one() {
+                        center += coefficient;
+                    } else {
+                        center.submul(&x[j], coefficient);
+                    }
                     j = next[j];
                 }
-                (x[i], offsets[i], steps[i]) = exact::nearest(&center, scale);
+                let (value, offset, step) = exact::nearest(center, scale);
+                x[i] = value;
+                let mut distance = partial[i + 1].clone();
+                work.step(&mut distance, &d[i], &offset.neg(), &offset, scale);
+                partial[i] = distance;
+                // With sibling offset e' = e + step · scale, the distance
+                // changes by (e'² - e²) / scale = step · (e' + e). The
+                // zigzag makes e' + e constant for each direction. Cache
+                // both so siblings need no squaring or exact division.
+                if !symmetric && partial[i] <= bound[i] {
+                    let twice = offset.add(&offset);
+                    if step.is_positive() {
+                        positive[i] = twice.add(scale);
+                        negative[i] = twice;
+                    } else {
+                        negative[i] = twice.sub(scale);
+                        positive[i] = twice;
+                    }
+                }
+                steps[i] = step;
             } else {
-                x[i] = x[i].add(&steps[i]);
-                offsets[i].addmul(&steps[i], scale);
-                if !symmetric {
+                x[i] += &steps[i];
+                if symmetric {
+                    // The zero SVP suffix takes only nonnegative steps.
+                    partial[i].addmul(&x[i].add(&x[i]).sub_u64(1), scale);
+                } else {
+                    let sum = if steps[i].is_positive() {
+                        &positive[i]
+                    } else {
+                        &negative[i]
+                    };
+                    if steps[i].is_one() {
+                        partial[i] += sum;
+                    } else if steps[i].is_minus_one() {
+                        partial[i] -= sum;
+                    } else {
+                        partial[i].addmul(&steps[i], sum);
+                    }
                     steps[i] = exact::next_step(&steps[i]);
                 }
             }
-            partial[i] = partial[i + 1]
-                .mul(&d[i])
-                .add(&offsets[i].square())
-                .div_exact(scale);
             if partial[i] <= bound[i] {
                 if i > 0 {
                     next[i - 1] = if x[i].is_zero() { next[i] } else { i };

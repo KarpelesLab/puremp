@@ -1,6 +1,7 @@
 //! Exact Schnorr–Euchner fallback for profiles and search coordinates
 //! outside the range of the floating-point search.
 
+use crate::lattice::twice_abs_cmp;
 use crate::{Int, Rational};
 use alloc::{vec, vec::Vec};
 
@@ -63,19 +64,30 @@ impl Axis {
         for (j, m) in &self.coefficients {
             center.submul(&x[*j], m);
         }
-        let (value, offset, step) = nearest(&center, &self.scale);
+        let (value, offset, step) = nearest(center, &self.scale);
         x[i] = value;
         (offset, step)
     }
 }
 
 /// Nearest coefficient with ties rounded up, scaled error and initial step.
-pub(super) fn nearest(center: &Int, scale: &Int) -> (Int, Int, Int) {
+pub(super) fn nearest(center: Int, scale: &Int) -> (Int, Int, Int) {
+    if center.is_zero() || scale.is_one() {
+        return (center, Int::ZERO, Int::ONE);
+    }
+    if twice_abs_cmp(&center, scale).is_lt() {
+        let step = if center.is_negative() {
+            -Int::ONE
+        } else {
+            Int::ONE
+        };
+        return (Int::ZERO, -center, step);
+    }
     let (q, r) = center.div_rem_floor(scale);
-    if &r.mul_2k(1) >= scale {
+    if twice_abs_cmp(&r, scale).is_ge() {
         (q.add_u64(1), scale.sub(&r), Int::ONE.neg())
     } else {
-        (q, r.neg(), Int::ONE)
+        (q, -r, Int::ONE)
     }
 }
 

@@ -278,6 +278,12 @@ assert_eq!(result.status, EnumerationStatus::Complete);
 assert_eq!(result.vectors.len(), 2); // 0 and 2, both on the boundary
 ```
 
+To process a large ball incrementally, call `plan.visit_vectors_within`.
+The callback borrows the current point and its exact squared distance.
+Copy only the points you need to keep. Return `ControlFlow::Continue(())`
+to keep searching or `ControlFlow::Break(())` to stop immediately.
+The summary counts the final callback and reports `VisitorStopped`.
+
 `closest_vector_with_limits` starts from Babai's nearest-plane vector and
 `shortest_vector_with_limits` starts from a shortest row of the reduced
 basis. For these two calls the vector limit counts strict improvements.

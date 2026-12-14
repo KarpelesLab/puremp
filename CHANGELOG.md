@@ -9,6 +9,8 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
 
 ### Added
 
+- `CvpPlan::visit_vectors_within` streams points and exact squared distances
+  through a visitor. `EnumerationSummary` reports visits and early stops.
 - `Matrix<Int>::determinant_parallel` for exact fraction-free elimination.
 - `babai_nearest_plane`, `lattice_contains` and `lattice_coordinates` for
   approximation and exact membership tests, including dependent generators.
@@ -36,6 +38,10 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
 
 ### Changed
 
+- BKZ, vector searches and sieving use leading limbs for Gram ratios when
+  they determine the same rounded quotient as a full division.
+- `ModContext` reuses buffers for even moduli and computes power-of-two
+  residues with a mask.
 - Parallel lattice searches split promising branches more deeply and share
   pruning bounds after exact verification. Integer determinants, Hermite
   form pivot searches and lattice projections reuse Bareiss product buffers.

@@ -201,6 +201,7 @@ static void check_lattice(void) {
     PurempIMatrix *basis = puremp_imatrix_new(2, 2, entries, 4);
     PurempIMatrix *targets = puremp_imatrix_new(2, 2, queries, 4);
     PurempIMatrix *target = puremp_imatrix_new(1, 2, queries, 2);
+    PurempIMatrix *member = puremp_imatrix_new(1, 2, queries + 2, 2);
     PurempIMatrix *wrong = puremp_imatrix_new(1, 1, entries, 1);
     entries[1] = NULL;
     if (!basis || !targets || !target || !wrong ||
@@ -217,11 +218,42 @@ static void check_lattice(void) {
     PurempIMatrix *bkz = puremp_imatrix_bkz_reduce(basis, 2, 1);
     PurempIMatrix *shortest = puremp_imatrix_shortest_vector(basis, 1);
     PurempIMatrix *closest = puremp_imatrix_closest_vector(basis, target, 0);
+    PurempIMatrix *nearby = puremp_imatrix_babai_nearest_plane(basis, target);
+    PurempIMatrix *coords = puremp_imatrix_lattice_coordinates(basis, member);
+    PurempIMatrix *outside = puremp_imatrix_lattice_coordinates(basis, target);
+    if (puremp_imatrix_lattice_contains(basis, member) != 1 ||
+        puremp_imatrix_lattice_contains(basis, target) != 0 ||
+        puremp_imatrix_lattice_contains(basis, wrong) != -1 ||
+        puremp_imatrix_lattice_contains(NULL, member) != -1 ||
+        puremp_imatrix_lattice_contains(basis, NULL) != -1 ||
+        puremp_imatrix_lattice_contains(basis, targets) != -1 ||
+        puremp_imatrix_lattice_coordinates(basis, wrong) ||
+        puremp_imatrix_babai_nearest_plane(basis, targets) ||
+        puremp_imatrix_rows(coords) != 1 || puremp_imatrix_cols(coords) != 2 ||
+        puremp_imatrix_rows(outside) != 0 || puremp_imatrix_cols(outside) != 2)
+        failures++;
+    puremp_imatrix_free(outside);
     PurempCvpPlan *plan = puremp_cvp_plan_new(basis, 0);
     if (!plan || puremp_cvp_plan_new(NULL, 1) || puremp_imatrix_closest_vector(basis, wrong, 1) ||
         puremp_imatrix_closest_vector(basis, targets, 0))
         failures++;
     puremp_imatrix_free(basis);
+    PurempIMatrix *reduced = puremp_cvp_plan_reduced_basis(plan);
+    PurempIMatrix *reduced_coords = puremp_cvp_plan_reduced_coordinates(plan, member);
+    PurempIMatrix *plan_nearby = puremp_cvp_plan_babai_nearest_plane(plan, target);
+    outside = puremp_cvp_plan_reduced_coordinates(plan, target);
+    if (puremp_cvp_plan_contains(plan, member) != 1 ||
+        puremp_cvp_plan_contains(plan, target) != 0 ||
+        puremp_cvp_plan_contains(plan, wrong) != -1 ||
+        puremp_cvp_plan_contains(plan, NULL) != -1 ||
+        puremp_cvp_plan_contains(NULL, target) != -1 ||
+        puremp_cvp_plan_babai_nearest_plane(plan, wrong) ||
+        puremp_cvp_plan_reduced_coordinates(plan, targets) ||
+        puremp_cvp_plan_reduced_basis(NULL) ||
+        puremp_imatrix_rows(outside) != 0 || puremp_imatrix_cols(outside) != 2)
+        failures++;
+    puremp_imatrix_free(outside);
+    puremp_imatrix_free(member);
     PurempIMatrix *single = puremp_cvp_plan_closest_vector(plan, target, 1);
     PurempIMatrix *batch = puremp_cvp_plan_closest_vectors(plan, targets, 0);
     if (puremp_cvp_plan_closest_vectors(plan, wrong, 1) ||
@@ -230,6 +262,23 @@ static void check_lattice(void) {
         puremp_cvp_plan_closest_vectors(NULL, targets, 1))
         failures++;
     puremp_cvp_plan_free(plan);
+    if (puremp_imatrix_rows(reduced) != 2 || puremp_imatrix_cols(reduced) != 2 ||
+        puremp_imatrix_rows(reduced_coords) != 1 || puremp_imatrix_cols(reduced_coords) != 2)
+        failures++;
+    PurempInt *c = puremp_imatrix_get(coords, 0, 1);
+    PurempInt *u = puremp_imatrix_get(nearby, 0, 0);
+    PurempInt *v = puremp_imatrix_get(plan_nearby, 0, 1);
+    check_str("original coefficient", puremp_int_to_string(c), "1");
+    check_str("Babai, x", puremp_int_to_string(u), "6");
+    check_str("planned Babai, y", puremp_int_to_string(v), "5");
+    puremp_int_free(c);
+    puremp_int_free(u);
+    puremp_int_free(v);
+    puremp_imatrix_free(coords);
+    puremp_imatrix_free(nearby);
+    puremp_imatrix_free(reduced);
+    puremp_imatrix_free(reduced_coords);
+    puremp_imatrix_free(plan_nearby);
     puremp_imatrix_free(target);
     puremp_imatrix_free(targets);
     puremp_imatrix_free(wrong);
@@ -252,8 +301,21 @@ static void check_lattice(void) {
     puremp_imatrix_free(single);
     PurempIMatrix *empty = puremp_imatrix_new(0, 7, NULL, 0);
     PurempIMatrix *none = puremp_imatrix_shortest_vector(empty, 1);
-    if (puremp_imatrix_rows(none) != 0 || puremp_imatrix_cols(none) != 7)
+    plan = puremp_cvp_plan_new(empty, 1);
+    reduced = puremp_cvp_plan_reduced_basis(plan);
+    PurempIMatrix *origin = puremp_imatrix_new(1, 0, NULL, 0);
+    PurempIMatrix *empty_basis = puremp_imatrix_new(0, 0, NULL, 0);
+    coords = puremp_imatrix_lattice_coordinates(empty_basis, origin);
+    if (puremp_imatrix_rows(none) != 0 || puremp_imatrix_cols(none) != 7 ||
+        puremp_imatrix_rows(reduced) != 0 || puremp_imatrix_cols(reduced) != 7 ||
+        puremp_cvp_plan_contains(plan, origin) != -1 ||
+        puremp_imatrix_rows(coords) != 1 || puremp_imatrix_cols(coords) != 0)
         failures++;
+    puremp_imatrix_free(coords);
+    puremp_imatrix_free(origin);
+    puremp_imatrix_free(empty_basis);
+    puremp_imatrix_free(reduced);
+    puremp_cvp_plan_free(plan);
     puremp_imatrix_free(none);
     puremp_imatrix_free(empty);
 }

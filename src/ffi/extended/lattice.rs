@@ -134,6 +134,55 @@ impl Rows {
             data: vec![vector],
         }
     }
+
+    // Outside the lattice gives zero rows. A member of a rank-zero
+    // lattice has a genuine solution with one row and zero columns.
+    fn coordinates(solution: Option<Vec<Int>>, cols: usize) -> Self {
+        Self {
+            data: solution.into_iter().collect(),
+            cols,
+        }
+    }
+}
+
+fn membership(f: impl FnOnce() -> Option<bool>) -> c_int {
+    catch_unwind(AssertUnwindSafe(f))
+        .ok()
+        .flatten()
+        .map_or(-1, c_int::from)
+}
+
+/// Returns 1 for membership in the row lattice, 0 for nonmembership,
+/// or −1 on invalid input.
+///
+/// # Safety
+/// Pass live integer matrix handles or null.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn puremp_imatrix_lattice_contains(
+    basis: *const PurempIMatrix,
+    target: *const PurempIMatrix,
+) -> c_int {
+    membership(|| {
+        let basis = &unsafe { basis.as_ref() }?.0;
+        let target = unsafe { target.as_ref() }?.0.vector(basis.dimension())?;
+        Some(lat::lattice_contains(&basis.data, target))
+    })
+}
+
+operation! {
+    /// Return one nearby lattice row using Babai's nearest-plane algorithm.
+    fn puremp_imatrix_babai_nearest_plane(basis: PurempIMatrix, target: PurempIMatrix) -> PurempIMatrix {
+        let t = target.vector(basis.dimension())?;
+        Some(Rows::single(lat::babai_nearest_plane(&basis.data, t)))
+    }
+}
+
+operation! {
+    /// One coefficient per original basis row, or zero rows for nonmembership.
+    fn puremp_imatrix_lattice_coordinates(basis: PurempIMatrix, target: PurempIMatrix) -> PurempIMatrix {
+        let t = target.vector(basis.dimension())?;
+        Some(Rows::coordinates(lat::lattice_coordinates(&basis.data, t), basis.data.len()))
+    }
 }
 
 operation! {
@@ -171,6 +220,46 @@ operation! {
         let cvp = run!(threads, lat::CvpPlan::new(&basis.data),
                        lat::CvpPlan::new_parallel(&basis.data));
         Some(Plan {dimension: basis.dimension(), cvp})
+    }
+}
+
+operation! {
+    /// Copy the plan's independent LLL-reduced basis rows.
+    fn puremp_cvp_plan_reduced_basis(plan: PurempCvpPlan) -> PurempIMatrix {
+        Some(Rows { data: plan.cvp.reduced_basis().to_vec(), cols: plan.dimension.unwrap_or(0) })
+    }
+}
+
+operation! {
+    /// Return one nearby lattice row using the plan's reduced basis.
+    fn puremp_cvp_plan_babai_nearest_plane(plan: PurempCvpPlan, target: PurempIMatrix) -> PurempIMatrix {
+        let t = target.vector(plan.dimension)?;
+        Some(Rows::single(plan.cvp.babai_nearest_plane(t)))
+    }
+}
+
+/// Returns 1 for membership in the plan's lattice, 0 for nonmembership,
+/// or −1 on invalid input.
+///
+/// # Safety
+/// Pass live handles of the indicated types or null.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn puremp_cvp_plan_contains(
+    plan: *const PurempCvpPlan,
+    target: *const PurempIMatrix,
+) -> c_int {
+    membership(|| {
+        let plan = &unsafe { plan.as_ref() }?.0;
+        let target = unsafe { target.as_ref() }?.0.vector(plan.dimension)?;
+        Some(plan.cvp.contains(target))
+    })
+}
+
+operation! {
+    /// One coefficient per reduced basis row, or zero rows for nonmembership.
+    fn puremp_cvp_plan_reduced_coordinates(plan: PurempCvpPlan, target: PurempIMatrix) -> PurempIMatrix {
+        let t = target.vector(plan.dimension)?;
+        Some(Rows::coordinates(plan.cvp.reduced_coordinates(t), plan.cvp.reduced_basis().len()))
     }
 }
 

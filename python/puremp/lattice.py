@@ -2,9 +2,18 @@
 
 import ctypes as _ct
 
-from . import Int, _API, _Handle, _I, _MatrixBase, _Size, _integer
+from . import Int, _API, _CInt, _Handle, _I, _MatrixBase, _Size, _integer
 
-__all__ = ["CvpPlan", "bkz_reduce", "closest_vector", "lll_reduce_fp", "shortest_vector"]
+__all__ = [
+    "CvpPlan",
+    "babai_nearest_plane",
+    "bkz_reduce",
+    "closest_vector",
+    "lattice_contains",
+    "lattice_coordinates",
+    "lll_reduce_fp",
+    "shortest_vector",
+]
 
 _matrix = _API("imatrix", aggregate=True)
 _plan = _API("cvp_plan", aggregate=True)
@@ -17,7 +26,14 @@ _matrix.bind("lll_reduce_fp", _M, _M, _Size)
 _matrix.bind("bkz_reduce", _M, _M, _Size, _Size)
 _matrix.bind("shortest_vector", _M, _M, _Size)
 _matrix.bind("closest_vector", _M, _M, _M, _Size)
+_matrix.bind("babai_nearest_plane", _M, _M, _M)
+_matrix.bind("lattice_contains", _CInt, _M, _M)
+_matrix.bind("lattice_coordinates", _M, _M, _M)
 _plan.bind("new", _P, _M, _Size)
+_plan.bind("reduced_basis", _M, _P)
+_plan.bind("babai_nearest_plane", _M, _P, _M)
+_plan.bind("contains", _CInt, _P, _M)
+_plan.bind("reduced_coordinates", _M, _P, _M)
 _plan.bind("closest_vector", _M, _P, _M, _Size)
 _plan.bind("closest_vectors", _M, _P, _M, _Size)
 
@@ -59,11 +75,43 @@ def closest_vector(basis, target, *, threads=1):
     return _Rows._own(result, ValueError)[0]
 
 
+def babai_nearest_plane(basis, target):
+    """Find a nearby lattice vector by rounding without exhaustive search."""
+    result = _matrix.babai_nearest_plane(_Rows(basis), _Rows([target]))
+    return _Rows._own(result, ValueError)[0]
+
+
+def _membership(status):
+    if status < 0:
+        raise ValueError("lattice membership query failed, check the target width")
+    return bool(status)
+
+
+def lattice_contains(basis, target):
+    """Return whether target is an integer combination of the input rows."""
+    return _membership(_matrix.lattice_contains(_Rows(basis), _Rows([target])))
+
+
+def _coordinates(result):
+    rows = _Rows._own(result, ValueError)
+    return rows[0] if rows else None
+
+
+def lattice_coordinates(basis, target):
+    """Return one coefficient per original row, or None outside the lattice.
+
+    Dependent rows can have several valid solutions. A wrong target width
+    raises ValueError.
+    """
+    return _coordinates(_matrix.lattice_coordinates(_Rows(basis), _Rows([target])))
+
+
 class CvpPlan(_Handle):
     """Preprocess the basis once for repeated closest-vector queries.
 
-    Each call has its own thread limit. One means serial and zero lets the
-    library select automatically. The plan owns its reduced basis.
+    Preprocessing and closest-vector searches have separate thread limits.
+    One means serial and zero lets the library select automatically. The
+    plan owns its reduced basis.
     """
 
     __slots__ = ()
@@ -71,6 +119,22 @@ class CvpPlan(_Handle):
 
     def __new__(cls, basis, *, threads=1):
         return cls._own(_plan.new(_Rows(basis), _size(threads)), ValueError)
+
+    def reduced_basis(self):
+        """Return the independent LLL-reduced rows used by this plan."""
+        return tuple(_Rows._own(_plan.reduced_basis(self), ValueError))
+
+    def babai_nearest_plane(self, target):
+        """Find a nearby vector using the plan's preprocessed basis."""
+        return _Rows._own(_plan.babai_nearest_plane(self, _Rows([target])), ValueError)[0]
+
+    def contains(self, target):
+        """Return whether target belongs to the lattice, without enumeration."""
+        return _membership(_plan.contains(self, _Rows([target])))
+
+    def reduced_coordinates(self, target):
+        """Return coefficients in reduced_basis(), or None outside the lattice."""
+        return _coordinates(_plan.reduced_coordinates(self, _Rows([target])))
 
     def closest_vector(self, target, *, threads=1):
         """Return one closest lattice vector as a tuple of Int."""

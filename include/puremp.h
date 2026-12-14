@@ -509,10 +509,25 @@ PurempIMatrix *puremp_imatrix_bkz_reduce(const PurempIMatrix *basis, size_t bloc
 PurempIMatrix *puremp_imatrix_shortest_vector(const PurempIMatrix *basis, size_t threads);
 PurempIMatrix *puremp_imatrix_closest_vector(const PurempIMatrix *basis, const PurempIMatrix *target,
                                             size_t threads);
+/* Babai's nearest-plane approximation returns one nearby lattice vector.
+ * Both membership tests return 1 for a member, 0 for a nonmember and -1
+ * on error, including a target of the wrong shape.
+ * Both coordinate queries return one row for a member, zero rows for a
+ * nonmember and NULL on error. The width equals the number of basis rows.
+ * An empty basis therefore has a 1-by-0 solution for the zero target. */
+PurempIMatrix *puremp_imatrix_babai_nearest_plane(const PurempIMatrix *basis, const PurempIMatrix *target);
+int puremp_imatrix_lattice_contains(const PurempIMatrix *basis, const PurempIMatrix *target);
+/* Coordinates refer to the original rows, even for dependent generators. */
+PurempIMatrix *puremp_imatrix_lattice_coordinates(const PurempIMatrix *basis, const PurempIMatrix *target);
 /* The plan retains its own reduced basis. The original matrix may be freed
  * immediately. Batch results follow the order of the target rows. */
 PurempCvpPlan *puremp_cvp_plan_new(const PurempIMatrix *basis, size_t threads);
 void puremp_cvp_plan_free(PurempCvpPlan *plan);
+/* Returns an owned copy. Plan coordinates refer to these independent rows. */
+PurempIMatrix *puremp_cvp_plan_reduced_basis(const PurempCvpPlan *plan);
+PurempIMatrix *puremp_cvp_plan_babai_nearest_plane(const PurempCvpPlan *plan, const PurempIMatrix *target);
+int puremp_cvp_plan_contains(const PurempCvpPlan *plan, const PurempIMatrix *target);
+PurempIMatrix *puremp_cvp_plan_reduced_coordinates(const PurempCvpPlan *plan, const PurempIMatrix *target);
 PurempIMatrix *puremp_cvp_plan_closest_vector(const PurempCvpPlan *plan, const PurempIMatrix *target,
                                              size_t threads);
 PurempIMatrix *puremp_cvp_plan_closest_vectors(const PurempCvpPlan *plan, const PurempIMatrix *targets,

@@ -65,9 +65,10 @@ True
 ## Integer lattices
 
 Supply one generator per row. Each coordinate can be a Python integer, an
-`Int` or a decimal integer string. Results are tuples of `Int` values.
+`Int` or a decimal integer string. Vector results are tuples of `Int` values.
 Use a `CvpPlan` to reduce the basis once and reuse it across searches.
-The plan owns its data. Each query chooses its own thread limit.
+The plan owns its data. Preprocessing and closest-vector searches accept
+separate thread limits.
 
 ```pycon
 >>> from puremp import lattice
@@ -85,6 +86,37 @@ Int('9')
 (2, 2)
 
 ```
+
+Babai's nearest-plane method finds a nearby lattice vector without enumerating
+candidates. It gives a closest vector for an orthogonal reduced basis. Use
+`closest_vector` for an exact search on a general basis. Membership and
+coordinate queries are exact and skip enumeration.
+
+```pycon
+>>> lattice.babai_nearest_plane(basis, (4, 8))
+(Int('3'), Int('10'))
+>>> plan.babai_nearest_plane((4, 8))
+(Int('3'), Int('10'))
+>>> lattice.lattice_contains(basis, (6, -5)), plan.contains((4, 8))
+(True, False)
+>>> lattice.lattice_coordinates(basis, (4, 8)) is None
+True
+>>> len(lattice.lattice_coordinates(basis, (6, -5)))
+3
+>>> rows = plan.reduced_basis()
+>>> coords = plan.reduced_coordinates((6, -5))
+>>> len(rows), len(coords)
+(2, 2)
+>>> tuple(sum(c * x for c, x in zip(coords, column)) for column in zip(*rows))
+(Int('6'), Int('-5'))
+
+```
+
+`lattice_coordinates` returns one coefficient per original row. Dependent
+rows can give several valid solutions. A plan's `reduced_coordinates` refer
+to the independent rows returned by `reduced_basis()`. Both return `None`
+when the target is outside the lattice and raise `ValueError` on a width
+mismatch. A zero target has the empty solution `()` in an empty basis.
 
 The certified floating-point LLL and BKZ reductions remove dependent rows.
 `shortest_vector` returns `None` for the zero lattice. Tied searches return

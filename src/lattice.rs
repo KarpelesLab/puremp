@@ -64,6 +64,7 @@ pub use bkz::{
 };
 mod fplll;
 mod gram;
+mod leading;
 pub use fplll::{
     lll_reduce_fp, lll_reduce_fp_transform, lll_reduce_fp_transform_with, lll_reduce_fp_with,
 };
@@ -133,21 +134,20 @@ fn lll_in_place(
     let Some((mut d, mut lam)) = integral_gram_schmidt(b) else {
         return false;
     };
-    // δ = num/den with den > 0 (Rational is normalized); the Lovász test is
-    // cross-multiplied into a pure integer comparison.
-    let num = delta.numerator().clone();
-    let den = delta.denominator().clone();
-
     let mut k = 1;
     while k < n {
         int_size_reduce_tracked(b, u.as_deref_mut(), &mut lam, &d, k, k - 1);
 
         // Lovász condition ‖b*_k‖² ≥ (δ − μ_{k,k-1}²)·‖b*_{k-1}‖², cleared of
         // denominators: pass when den·(d_{k+1}·d_{k-1} + λ_{k,k-1}²) ≥ num·d_k².
-        let lamkk = lam[k][k - 1].clone();
-        let lhs = den.mul(&d[k + 1].mul(&d[k - 1]).add(&lamkk.mul(&lamkk)));
-        let rhs = num.mul(&d[k].mul(&d[k]));
-        if lhs.cmp(&rhs) != Ordering::Less {
+        if leading::lovasz(
+            &d[k - 1],
+            &d[k],
+            &d[k + 1],
+            &lam[k][k - 1],
+            delta.numerator(),
+            delta.denominator(),
+        ) {
             // Fully size-reduce b_k against the remaining earlier vectors.
             for l in (0..k - 1).rev() {
                 int_size_reduce_tracked(b, u.as_deref_mut(), &mut lam, &d, k, l);

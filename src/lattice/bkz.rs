@@ -43,7 +43,6 @@
 
 use alloc::vec;
 use alloc::vec::Vec;
-use core::cmp::Ordering;
 
 use super::gram::{bareiss, dot, gram_lower, gram_refresh, gram_schmidt_columns};
 use super::{int_size_reduce_tracked, int_swap, integral_gram_schmidt};
@@ -53,8 +52,7 @@ use crate::rational::Rational;
 mod cvp;
 mod enumeration;
 mod exact;
-mod ratio;
-pub(super) use ratio::ratio_f64;
+pub(super) use super::leading::ratio_f64;
 mod search;
 pub use cvp::{CvpPlan, babai_nearest_plane, lattice_contains, lattice_coordinates};
 pub use enumeration::{
@@ -653,12 +651,14 @@ impl Gso {
             ) {
                 (lo, hi) = (lo.min(k), hi.max(k + 1));
             }
-            let lamkk = &self.lam[k][k - 1];
-            let lhs = delta
-                .den
-                .mul(&self.d[k + 1].mul(&self.d[k - 1]).add(&lamkk.mul(lamkk)));
-            let rhs = delta.num.mul(&self.d[k].mul(&self.d[k]));
-            if lhs.cmp(&rhs) != Ordering::Less {
+            if super::leading::lovasz(
+                &self.d[k - 1],
+                &self.d[k],
+                &self.d[k + 1],
+                &self.lam[k][k - 1],
+                &delta.num,
+                &delta.den,
+            ) {
                 for l in (0..k - 1).rev() {
                     if int_size_reduce_tracked(
                         &mut self.b,
@@ -1307,7 +1307,7 @@ impl Scalar for f64 {
         v as f64
     }
     fn from_norm_ratio(a: &Int, b: &Int, c: &Int, d: &Int) -> Option<f64> {
-        let r = ratio::product_ratio(a, b, c, d);
+        let r = super::leading::product_ratio(a, b, c, d);
         (F64_NORM_MIN..=F64_NORM_CAP).contains(&r).then_some(r)
     }
     fn from_coord_ratio(num: &Int, den: &Int) -> Option<f64> {

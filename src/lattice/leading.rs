@@ -1,9 +1,9 @@
-//! Convert a Gram ratio from the leading limbs when they determine
-//! the same rounded quotient as the full integer calculation.
+//! Leading-limb bounds for exact Lovász decisions and Gram ratios.
 use crate::Int;
 
 // The exact magnitude is (word + tail) * 2^(bits-64), 0 <= tail < 1
 // for an integer, or < 5 for a product. The word always has its top bit set.
+#[derive(Clone, Copy)]
 struct Head {
     word: u64,
     bits: i64,
@@ -53,9 +53,67 @@ impl Head {
     }
 }
 
+// Each factor lies between its leading 20 bits and the next integer in
+// the same scale. Three upper bounds multiply to at most 2^60, so their
+// products and the sum of two products fit u64.
+struct Product {
+    low: u64,
+    high: u64,
+    bits: i64,
+}
+
+impl Product {
+    fn new(a: Head, b: Head, c: Head) -> Self {
+        let (x, y, z) = (a.word >> 44, b.word >> 44, c.word >> 44);
+        Self {
+            low: x * y * z,
+            high: (x + 1) * (y + 1) * (z + 1),
+            bits: a.bits + b.bits + c.bits,
+        }
+    }
+
+    // Align to the largest scale, rounding endpoints outwards. For a
+    // shift above 60 bits any positive term lies strictly between 0 and 1.
+    fn at(&self, bits: i64) -> (u64, u64) {
+        let shift = (bits - self.bits).min(63);
+        (self.low >> shift, ((self.high - 1) >> shift) + 1)
+    }
+}
+
+/// Test den·(A·C + λ²) ≥ num·B². Resolve overlapping intervals exactly.
+pub(super) fn lovasz(a: &Int, b: &Int, c: &Int, lambda: &Int, num: &Int, den: &Int) -> bool {
+    if !num.is_positive() {
+        return true;
+    }
+    let dh = Head::new(den);
+    let bh = Head::new(b);
+    let lhs = Product::new(dh, Head::new(a), Head::new(c));
+    let rhs = Product::new(Head::new(num), bh, bh);
+    let sq = if lambda.is_zero() {
+        None
+    } else {
+        let h = Head::new(lambda);
+        Some(Product::new(dh, h, h))
+    };
+    let mut bits = lhs.bits.max(rhs.bits);
+    if let Some(v) = &sq {
+        bits = bits.max(v.bits);
+    }
+    let (lo, hi) = lhs.at(bits);
+    let (x, y) = sq.map_or((0, 0), |t| t.at(bits));
+    let (r, s) = rhs.at(bits);
+    if lo + x >= s {
+        true
+    } else if hi + y < r {
+        false
+    } else {
+        den.mul(&a.mul(c).add(&lambda.square())) >= num.mul(&b.square())
+    }
+}
+
 /// `num/den` (`den > 0`) as an `f64`, with relative error ≲ 2^-52 and no
 /// intermediate overflow; `±∞`/`0` only when the true value is out of range.
-pub(in crate::lattice) fn ratio_f64(num: &Int, den: &Int) -> f64 {
+pub(super) fn ratio_f64(num: &Int, den: &Int) -> f64 {
     if num.is_zero() {
         return 0.0;
     }
@@ -108,6 +166,37 @@ fn ldexp(mut x: f64, mut e: i64) -> f64 {
 mod tests {
     use super::*;
     use crate::{Nat, SeedRng};
+
+    #[test]
+    fn lovasz_bounds_match_integer_products() {
+        let mut rng = SeedRng::new(7013);
+        let mut draw = |n| Int::from(Nat::random_bits(n, &mut rng)).add_u64(1);
+        for i in 0..600u64 {
+            let a = draw(i);
+            let b = draw(i * 2 + 1);
+            let c = draw(i * 3);
+            let l = if i % 3 == 0 {
+                Int::ZERO
+            } else {
+                draw(2 * i).neg()
+            };
+            let num = draw(i % 29);
+            let den = draw(i % 29);
+            let left = a.mul(&c).add(&l.square());
+            let right = b.square();
+            for (p, q) in [
+                (num, den),
+                (left.clone(), right.clone()),
+                (left.add_u64(1), right.clone()),
+                (left.sub_u64(1), right.clone()),
+            ] {
+                assert_eq!(
+                    lovasz(&a, &b, &c, &l, &p, &q),
+                    q.mul(&left) >= p.mul(&right)
+                );
+            }
+        }
+    }
 
     #[test]
     fn same_bits_as_full_quotients() {

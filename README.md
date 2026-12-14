@@ -574,7 +574,9 @@ The exact-algebra layers stack on top of these:
 - `Algebraic` is a real root of a rational polynomial, with exact `+ − × ÷`,
   comparison, and `sqrt` — and `Algebraic::from_float` recovers one *exactly* from
   a floating-point approximation.
-- `lattice::lll_reduce` applies exact LLL. The faster `lll_reduce_fp`
+- `lattice::lll_reduce` applies exact LLL. Use `lll_reduce_transform` for
+  the change of basis. On dependent inputs exact LLL returns the original
+  rows and the transform is the identity. The faster `lll_reduce_fp`
   implements Nguyen–Stehlé L², certifies the output and handles dependent
   generators. Use `lll_reduce_fp_transform` to keep the unimodular change
   of basis. For stronger block Korkine–Zolotarev reduction, `bkz_reduce`
@@ -657,7 +659,8 @@ number products, squares, divisions, GCDs and integer square roots.
 Use `div_exact_into` when divisibility is known, `rem_into` for the
 remainder alone, and `isqrt_rem_into` for the floor square root and
 its remainder together. For a fixed modulus, `ModContext` reuses reduction
-data for `reduce`, `mul` and `pow`. Treat these operations as variable time.
+data for `reduce`, `mul`, `square` and `pow`. Their `_into` forms also
+reuse an output `Nat`. Treat these operations as variable time.
 
 For repeated binary floating-point calculations, retain a `FloatScratch`
 and an output `Float`. The methods `add_into`, `sub_into`, `mul_into`,

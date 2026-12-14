@@ -97,6 +97,7 @@ The second column lists additional features when building with
 | Batch statistics | `stats` | `mean_parallel`, `variance_parallel`, `std_dev_parallel`, `covariance_parallel`, `correlation_parallel`, `linear_regression_parallel` and the `sample_` variants of variance, standard deviation and covariance |
 | Model fitting | `stats` | `fit_mle_parallel` on `Normal`, `LogNormal`, `Gamma` and `Exponential`. Add `linalg` for `multiple_linear_regression_parallel` and `logistic_regression_parallel` |
 | Monte Carlo inference | `stats` | `bootstrap_interval_parallel`, `bootstrap_mean_interval_parallel`, `kolmogorov_smirnov_test_parallel` and `anderson_darling_test_parallel` |
+| Exact integer LLL | `lattice` | `lll_reduce_parallel`, `lll_reduce_delta_parallel`, `lll_reduce_transform_parallel`, `lll_reduce_transform_delta_parallel` |
 | Certified floating-point LLL | `lattice` | `lll_reduce_fp_parallel`, `lll_reduce_fp_with_parallel`, `lll_reduce_fp_transform_parallel`, `lll_reduce_fp_transform_with_parallel` |
 | BKZ | `lattice` | `bkz_reduce_parallel`, `bkz_reduce_with_parallel`, `bkz_reduce_transform_parallel`, `bkz_reduce_transform_with_parallel`, `bkz_reduce_with_stats_parallel` |
 | Independent reductions | `lattice` | `lll_reduce_fp_batch_parallel`, `lll_reduce_fp_with_batch_parallel`, `bkz_reduce_batch_parallel`, `bkz_reduce_with_batch_parallel` |
@@ -149,6 +150,16 @@ rows represent basis vectors. Add `_parallel` to the
 serial function name and keep its arguments, including any reduction
 parameters or `BkzParams`.
 
+For exact integer LLL, `lll_reduce_transform_parallel` returns the same
+`(reduced, U)` as the serial function, with `U · input = reduced`. Dependent
+rows leave the basis unchanged and give an identity transform. Larger
+bases can share Gram products, fraction-free column updates and swap
+updates across workers. A persistent pool helps when there are many
+short updates.
+
+To remove redundant generators and recover the relations between them,
+use the certified floating-point reducer.
+
 ```rust
 use puremp::{Int, parallel, lattice::lll_reduce_fp_transform_parallel};
 
@@ -178,7 +189,7 @@ row additions and swaps preserve the exact data without rebuilding the
 whole block. Within a build, changing the thread budget preserves the
 serial result, including any transformation.
 
-The BKZ transform uses the same convention as the LLL transform. For
+The BKZ transform uses the same convention as the floating-point LLL transform. For
 an input with `m` rows and rank `r`, the first `m − r` rows of the transform
 give relations. The remaining rows give the reduced vectors in input
 coordinates. `bkz_reduce_with_stats_parallel(&basis, &params)` returns

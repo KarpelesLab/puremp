@@ -9,6 +9,11 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
 
 ### Added
 
+- `lll_reduce_transform` and `lll_reduce_transform_delta` return the
+  unimodular change of basis for exact integer LLL. All four exact LLL
+  entry points support `_parallel` variants.
+- `ModContext::square` and reusable `reduce_into`, `mul_into`, `square_into`
+  and `pow_into` for fixed-modulus arithmetic.
 - `CvpPlan::visit_vectors_within` streams points and exact squared distances
   through a visitor. `EnumerationSummary` reports visits and early stops.
 - `Matrix<Int>::determinant_parallel` for exact fraction-free elimination.
@@ -38,6 +43,11 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
 
 ### Changed
 
+- Exact LLL uses bounds to settle Lovász comparisons, falling back to the
+  full products near equality. Bounded searches update sibling distances
+  without a fresh division at every node.
+- Faster certified exponential and logarithm evaluation at medium precisions.
+- Faster ordinary products with medium-width odd moduli in `ModContext`.
 - BKZ, vector searches and sieving use leading limbs for Gram ratios when
   they determine the same rounded quotient as a full division.
 - `ModContext` reuses buffers for even moduli and computes power-of-two

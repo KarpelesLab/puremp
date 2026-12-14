@@ -381,6 +381,22 @@ fn int_swap(
     next.addmul(lambda, lambda);
     let next = next.div_exact(&d[k]);
     let update = |part: &mut [Vec<Int>]| {
+        // Each worker reuses the two product buffers across its tail rows.
+        // A single-limb λ cannot take the multi-limb Bareiss fast path.
+        if part.len() > 1 && lambda.limbs().len() > 1 {
+            let minus_lambda = -lambda;
+            let mut work = crate::int::Bareiss::default();
+            for row in part {
+                let (left, right) = row.split_at_mut(k);
+                let (x, y) = (&mut left[k - 1], &mut right[0]);
+                // Save x, then use its buffer for y′ and y's for x′.
+                let old_x = x.clone();
+                work.step(x, &d[k + 1], lambda, y, &d[k]);
+                work.step(y, &d[k - 1], &minus_lambda, &old_x, &d[k]);
+                core::mem::swap(x, y);
+            }
+            return;
+        }
         for row in part {
             let (x, y) = (&row[k - 1], &row[k]);
             let mut left = d[k - 1].mul(y);
@@ -804,6 +820,23 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn wide_swaps_match_rebuilt_signed_entries() {
+        let n = 8;
+        let mut rng = crate::SeedRng::new(0x58a9);
+        let mut rows: Vec<Vec<_>> = (0..n)
+            .map(|_| (0..n).map(|_| Int::random_bits(96, &mut rng)).collect())
+            .collect();
+        let (mut d, mut lam) = super::integral_gram_schmidt(&rows).unwrap();
+        for k in 1..n {
+            // Compare all columns as the tail shrinks through both paths.
+            super::int_swap(&mut rows, &mut lam, &mut d, k, n, false);
+            let (expected_d, expected_lam) = super::integral_gram_schmidt(&rows).unwrap();
+            assert_eq!(d, expected_d);
+            assert_eq!(lam, expected_lam);
         }
     }
 

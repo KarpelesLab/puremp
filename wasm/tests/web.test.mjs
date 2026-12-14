@@ -21,6 +21,13 @@ test('web module initializes from a Wasm response and evaluates expressions', as
     const target = new IntVector();
     target.push(new Int('7'));
     assert.equal(plan.closestVector(target).get(0).toString(), '5');
+    assert.equal(basis.latticeContains(target), false);
+    assert.equal(plan.reducedCoordinates(target), undefined);
+    const candidate = plan.babaiNearestPlane(target);
+    assert.equal(plan.contains(candidate), true);
+    assert.equal(basis.latticeCoordinates(candidate).get(0).toString(), '1');
+    assert.equal(plan.reducedBasis().rows, 1);
+    candidate.free();
     assert.equal(new Rational('1.5').toString(), '3/2');
     assert.equal(Float.pi(128).toFixed(16), '3.1415926535897932');
     const x = new Float('1', 72);

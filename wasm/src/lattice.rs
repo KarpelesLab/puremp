@@ -125,6 +125,31 @@ impl IntMatrix {
         check_width(self.cols, target.length())?;
         Ok(IntVector(lattice::closest_vector(self.basis()?, &target.0)))
     }
+
+    /// Find a nearby lattice point using Babai's nearest-plane approximation.
+    #[wasm_bindgen(js_name=babaiNearestPlane)]
+    pub fn babai_nearest_plane(&self, target: &IntVector) -> JsResult<IntVector> {
+        check_width(self.cols, target.length())?;
+        Ok(IntVector(lattice::babai_nearest_plane(
+            self.basis()?,
+            &target.0,
+        )))
+    }
+
+    /// Whether target is an integer combination of the input rows.
+    #[wasm_bindgen(js_name=latticeContains)]
+    pub fn lattice_contains(&self, target: &IntVector) -> JsResult<bool> {
+        check_width(self.cols, target.length())?;
+        Ok(lattice::lattice_contains(self.basis()?, &target.0))
+    }
+
+    /// Return one coefficient per original row, or undefined for a nonmember.
+    /// Dependent rows may admit multiple solutions.
+    #[wasm_bindgen(js_name=latticeCoordinates)]
+    pub fn lattice_coordinates(&self, target: &IntVector) -> JsResult<Option<IntVector>> {
+        check_width(self.cols, target.length())?;
+        Ok(lattice::lattice_coordinates(self.basis()?, &target.0).map(IntVector))
+    }
 }
 
 /// A reduced integer basis for repeated closest-vector searches.
@@ -143,6 +168,35 @@ impl CvpPlan {
             cols: basis.cols,
             plan: lattice::CvpPlan::new(basis.basis()?),
         })
+    }
+
+    /// Copy the independent rows used by the plan.
+    #[wasm_bindgen(js_name=reducedBasis)]
+    pub fn reduced_basis(&self) -> IntMatrix {
+        IntMatrix {
+            cols: self.cols,
+            rows: self.plan.reduced_basis().to_vec(),
+        }
+    }
+
+    /// Find a nearby lattice point without enumerating alternatives.
+    #[wasm_bindgen(js_name=babaiNearestPlane)]
+    pub fn babai_nearest_plane(&self, target: &IntVector) -> JsResult<IntVector> {
+        check_width(self.cols, target.length())?;
+        Ok(IntVector(self.plan.babai_nearest_plane(&target.0)))
+    }
+
+    /// Test lattice membership exactly using the precomputed projection.
+    pub fn contains(&self, target: &IntVector) -> JsResult<bool> {
+        check_width(self.cols, target.length())?;
+        Ok(self.plan.contains(&target.0))
+    }
+
+    /// Return coordinates in reducedBasis(), or undefined for a nonmember.
+    #[wasm_bindgen(js_name=reducedCoordinates)]
+    pub fn reduced_coordinates(&self, target: &IntVector) -> JsResult<Option<IntVector>> {
+        check_width(self.cols, target.length())?;
+        Ok(self.plan.reduced_coordinates(&target.0).map(IntVector))
     }
 
     /// Find a closest lattice vector to one target.

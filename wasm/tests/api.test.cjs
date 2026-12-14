@@ -3,6 +3,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { Int, Rational, Float, FloatVector, FloatMatrix, Distribution, DiscreteDistribution, version } = require('..');
+const { IntVector, IntMatrix, CvpPlan } = require('..');
 
 const z = value => new Int(String(value));
 const q = value => new Rational(String(value));
@@ -602,26 +603,27 @@ test('likelihood fits, parameter access and count laws', () => {
     assert.equal(Multinomial.fromWeights(2, xs).pmf(counts, 96).toNumber(), 0.5625);
 });
 
+function intVector(...values) {
+    const result = new IntVector();
+    for (const n of values) {
+        const x = z(n);
+        result.push(x);
+        x.free();
+    }
+    return result;
+}
+
+function intMatrix(rows, cols, ...values) {
+    const data = intVector(...values);
+    try {
+        return new IntMatrix(rows, cols, data);
+    } finally {
+        data.free();
+    }
+}
+
 test('lattice reduction and reusable closest-vector search preserve integer coordinates', () => {
-    const { IntVector, IntMatrix, CvpPlan } = require('..');
-    function vector(...values) {
-        const result = new IntVector();
-        for (const n of values) {
-            const x = z(n);
-            result.push(x);
-            x.free();
-        }
-        return result;
-    }
-    function matrix(rows, cols, ...values) {
-        const data = vector(...values);
-        try {
-            return new IntMatrix(rows, cols, data);
-        } finally {
-            data.free();
-        }
-    }
-    const basis = matrix(3, 2, 3, 0, 3, 5, 0, 10);
+    const basis = intMatrix(3, 2, 3, 0, 3, 5, 0, 10);
     for (const reduced of [basis.lllReduceFp(), basis.bkzReduce(2)]) {
         assert.equal(reduced.rows, 2);
         assert.equal(reduced.cols, 2);
@@ -633,13 +635,13 @@ test('lattice reduction and reusable closest-vector search preserve integer coor
     assert.equal(shortest.length, 2);
     assert.equal(shortest.get(0).abs().toString(), '3');
     assert.equal(shortest.get(1).toString(), '0');
-    const target = vector(4, 8);
+    const target = intVector(4, 8);
     assert.equal(basis.closestVector(target).get(1).toString(), '10');
     const plan = new CvpPlan(basis);
     basis.free();
     assert.equal(plan.closestVector(target).get(0).toString(), '3');
     const huge = 3n << 350n;
-    const queries = matrix(3, 2, 4, 8, -8, 1, huge + 1n, 17);
+    const queries = intMatrix(3, 2, 4, 8, -8, 1, huge + 1n, 17);
     const result = plan.closestVectors(queries);
     plan.free();
     queries.free();
@@ -651,13 +653,84 @@ test('lattice reduction and reusable closest-vector search preserve integer coor
     result.free();
 });
 
+test('membership and integer coordinates in original and reduced rows', () => {
+    function read(obj, ...indices) {
+        const v = obj.get(...indices);
+        try {
+            return BigInt(v.toString());
+        } finally {
+            v.free();
+        }
+    }
+    function reconstruct(basis, coordinates) {
+        assert.equal(coordinates.length, basis.rows);
+        const point = Array(basis.cols).fill(0n);
+        for (let i = 0; i < basis.rows; i++) {
+            const q = read(coordinates, i);
+            for (let j = 0; j < basis.cols; j++) point[j] += q * read(basis, i, j);
+        }
+        return point;
+    }
+    const basis = intMatrix(3, 3, 6, 0, 0, 9, 0, 0, 1, 7, 0);
+    const plan = new CvpPlan(basis);
+    const expected = [(3n << 350n) + 2n, 14n, 0n];
+    const member = intVector(...expected);
+    assert.equal(basis.latticeContains(member), true);
+    const original = basis.latticeCoordinates(member);
+    assert.deepEqual(reconstruct(basis, original), expected);
+    for (const t of [intVector(2, 0, 0), intVector(3, 0, 1)]) {
+        assert.equal(basis.latticeContains(t), false);
+        assert.equal(basis.latticeCoordinates(t), undefined);
+        assert.equal(plan.contains(t), false);
+        assert.equal(plan.reducedCoordinates(t), undefined);
+        t.free();
+    }
+    basis.free();
+    original.free();
+    assert.equal(plan.contains(member), true);
+    const coordinates = plan.reducedCoordinates(member);
+    const reduced = plan.reducedBasis();
+    member.free();
+    plan.free();
+    assert.equal(reduced.rows, 2);
+    assert.deepEqual(reconstruct(reduced, coordinates), expected);
+    coordinates.free();
+    reduced.free();
+});
+
+test('Babai approximation can differ from the exact closest point', () => {
+    const basis = intMatrix(2, 2, 4, 0, 2, 4);
+    const plan = new CvpPlan(basis);
+    const target = intVector(0, 2);
+    for (const source of [basis, plan]) {
+        const v = source.babaiNearestPlane(target);
+        assert.equal(v.get(1).toString(), '4');
+        assert.equal(plan.contains(v), true);
+        assert.equal(source.closestVector(target).get(1).toString(), '0');
+        v.free();
+    }
+    target.free();
+    plan.free();
+    basis.free();
+});
+
 test('integer lattice dimensions, indices and zero lattices', () => {
-    const { IntVector, IntMatrix, CvpPlan } = require('..');
     const empty = new IntVector();
     const basis = new IntMatrix(0, 3, empty);
     assert.equal(basis.shortestVector(), undefined);
     assert.equal(basis.lllReduceFp().cols, 3);
     const plan = new CvpPlan(basis);
+    assert.equal(plan.reducedBasis().cols, 3);
+    const origin = intVector(0, 0, 0);
+    assert.equal(plan.contains(origin), true);
+    assert.equal(basis.latticeContains(origin), true);
+    assert.equal(plan.reducedCoordinates(origin).length, 0);
+    assert.equal(basis.latticeCoordinates(origin).length, 0);
+    for (const source of [basis, plan]) assert.throws(() => source.babaiNearestPlane(empty));
+    assert.throws(() => basis.latticeContains(empty));
+    assert.throws(() => basis.latticeCoordinates(empty));
+    assert.throws(() => plan.contains(empty));
+    assert.throws(() => plan.reducedCoordinates(empty));
     assert.equal(plan.closestVectors(basis).rows, 0);
     assert.throws(() => basis.closestVector(empty));
     assert.throws(() => plan.closestVector(empty));
@@ -676,4 +749,6 @@ test('integer lattice dimensions, indices and zero lattices', () => {
     assert.throws(() => data.get(-1));
     for (let i = 0; i < 2; i++) data.push(z(7));
     assert.equal(plan.closestVector(data).get(2).toString(), '0');
+    assert.equal(plan.babaiNearestPlane(data).get(2).toString(), '0');
+    assert.equal(basis.babaiNearestPlane(data).get(2).toString(), '0');
 });

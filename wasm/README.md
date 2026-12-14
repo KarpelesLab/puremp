@@ -98,8 +98,16 @@ function vector(...values) {
 const data = vector(3, 0, 0, 5);
 const basis = new IntMatrix(2, 2, data);
 data.free();
+const point = vector(6, -5);
+const coefficients = basis.latticeCoordinates(point);
+const first = coefficients.get(0);
+console.log(first.toString()); // 2, since (6, -5) = 2(3, 0) - (0, 5)
+first.free();
+coefficients.free();
 const plan = new CvpPlan(basis);
 basis.free();
+console.log(plan.contains(point)); // true
+point.free();
 const queryData = vector(4, 8, -8, 1);
 const targets = new IntMatrix(2, 2, queryData);
 queryData.free();
@@ -119,6 +127,23 @@ dependent rows. `basis.shortestVector()` returns an `IntVector` or
 `plan.closestVector(target)` take and return an `IntVector`. A plan reuses
 the reduced basis. `plan.closestVectors(targets)` preserves row order.
 All targets must match the number of basis columns.
+
+For a quick approximation, `basis.babaiNearestPlane(target)` and
+`plan.babaiNearestPlane(target)` return an `IntVector` using exact
+nearest-plane rounding. They skip enumeration and can miss the closest point.
+
+`basis.latticeContains(target)` and `plan.contains(target)` test exact
+membership. To recover integer coefficients, choose the rows you want to use.
+
+- `basis.latticeCoordinates(target)` returns an `IntVector` with one coefficient
+  per original row. For dependent generators it returns one possible solution.
+- `plan.reducedCoordinates(target)` returns an `IntVector` with one coefficient
+  per independent row of `plan.reducedBasis()`. The returned basis is an
+  independent copy you can use after freeing the plan.
+
+Both coordinate methods return `undefined` for a target outside the lattice.
+For a zero lattice, only the origin is a member and its reduced coordinates
+are an empty `IntVector`.
 
 The matrix and the square Gram matrix of the input basis must each fit
 the 1,048,576-entry matrix limit. WebAssembly calls run synchronously.

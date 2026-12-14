@@ -193,6 +193,47 @@ fn integral_gram_schmidt(b: &[Vec<Int>]) -> Option<(Vec<Int>, Vec<Vec<Int>>)> {
     Some((d, lam))
 }
 
+// Compare 2|x| with a positive Gram determinant, starting at the
+// most significant limb. The common no-reduction case needs no allocation.
+fn twice_abs_cmp(x: &Int, det: &Int) -> Ordering {
+    let a = x.limbs();
+    let b = det.limbs();
+    let Some(&top) = a.last() else {
+        return Ordering::Less;
+    };
+    let carry = (top >> 63) as usize;
+    let order = (a.len() + carry).cmp(&b.len());
+    if order != Ordering::Equal {
+        return order;
+    }
+    if carry != 0 && b[a.len()] > 1 {
+        return Ordering::Less;
+    }
+    for i in (1..a.len()).rev() {
+        let order = ((a[i] << 1) | (a[i - 1] >> 63)).cmp(&b[i]);
+        if order != Ordering::Equal {
+            return order;
+        }
+    }
+    (a[0] << 1).cmp(&b[0])
+}
+
+fn subtract_multiple(dst: &mut [Int], q: &Int, src: &[Int]) {
+    if q.is_one() {
+        for (x, y) in dst.iter_mut().zip(src) {
+            *x -= y;
+        }
+    } else if q == &Int::from_i64(-1) {
+        for (x, y) in dst.iter_mut().zip(src) {
+            *x += y;
+        }
+    } else {
+        for (x, y) in dst.iter_mut().zip(src) {
+            x.submul(q, y);
+        }
+    }
+}
+
 /// Integral size-reduction (`RED`, Cohen §2.6.3): if `|μ_{k,l}| > 1/2` — i.e.
 /// `2·|λ[k][l]| > d[l+1]` — subtract `round(μ_{k,l})·b_l` from `b_k`, updating
 /// `b` and the affected `λ[k][·]` entries integrally. `d` is unchanged.
@@ -208,31 +249,23 @@ fn int_size_reduce_tracked(
 ) -> bool {
     let dl1 = &d[l + 1];
     // μ_{k,l} = λ[k][l]/d[l+1]; skip unless |μ_{k,l}| > 1/2, i.e. 2|λ| > d[l+1].
-    if lam[k][l].abs().mul(&Int::from_i64(2)).cmp(dl1) != Ordering::Greater {
+    if twice_abs_cmp(&lam[k][l], dl1) != Ordering::Greater {
         return false;
     }
-    // q = round(λ[k][l]/d[l+1]) with ties toward +∞ = ⌊(2λ + d[l+1]) / (2·d[l+1])⌋
-    // (bit-for-bit the rational `round_to_int`, whose floor is scale-invariant).
-    let two = Int::from_i64(2);
-    let q = lam[k][l].mul(&two).add(dl1).div_floor(&dl1.mul(&two));
-    if q.is_zero() {
-        return false;
+    // The centered remainder is the new λ entry. Treat an exact half
+    // as a round up even for a negative numerator.
+    let (mut q, mut rem) = lam[k][l].div_rem_floor(dl1);
+    if twice_abs_cmp(&rem, dl1) != Ordering::Less {
+        q.add_assign_u64(1);
+        rem -= dl1;
     }
-    let (prefix, rows) = b.split_at_mut(k);
-    for (x, y) in rows[0].iter_mut().zip(&prefix[l]) {
-        x.submul(&q, y);
-    }
-    if let Some(u) = u {
-        let (lo, hi) = u.split_at_mut(k);
-        for (x, y) in hi[0].iter_mut().zip(&lo[l]) {
-            x.submul(&q, y);
-        }
+    for matrix in core::iter::once(b).chain(u) {
+        let (prefix, rows) = matrix.split_at_mut(k);
+        subtract_multiple(&mut rows[0], &q, &prefix[l]);
     }
     let (prefix, rows) = lam.split_at_mut(k);
-    for (x, y) in rows[0][..l].iter_mut().zip(&prefix[l]) {
-        x.submul(&q, y);
-    }
-    rows[0][l].submul(&q, dl1);
+    subtract_multiple(&mut rows[0][..l], &q, &prefix[l]);
+    rows[0][l] = rem;
     true
 }
 
@@ -668,6 +701,22 @@ mod tests {
     //! kept solely to prove the integral [`lll_reduce_delta`] returns a
     //! bit-identical basis, and to benchmark the two against each other.
     use super::{Int, Ordering, Rational, Vec, lll_reduce_delta, round_to_int, vec};
+
+    #[test]
+    fn magnitude_doubling_handles_limb_boundaries() {
+        for k in [0, 1, 62, 63, 64, 65, 126, 127, 128, 129, 510, 511, 512] {
+            let z = Int::ONE.mul_2k(k);
+            for a in [z.sub_u64(1), z.clone(), z.add_u64(1)] {
+                let twice = a.mul_2k(1);
+                for b in [z.clone(), twice.sub_u64(1), twice.clone(), twice.add_u64(1)] {
+                    if b.is_positive() {
+                        assert_eq!(super::twice_abs_cmp(&a, &b), twice.cmp(&b));
+                        assert_eq!(super::twice_abs_cmp(&a.neg(), &b), twice.cmp(&b));
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn swap_tail_matches_rebuilt_gram_schmidt() {

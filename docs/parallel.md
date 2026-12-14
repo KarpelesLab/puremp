@@ -347,53 +347,64 @@ at block sizes 4, 8 and 12. The example reports medians over nine
 interleaved runs. Reinitializing can select another valid basis, so
 the last column reports whether both runs gave identical rows.
 
-For worker scaling, the example checks every output against its serial result, including both
-matrices when tracking a transformation. Pool startup and plan construction
-are outside the timed region. One-shot queries include basis reduction.
+For worker scaling, the example checks every output against its serial
+result, including both matrices when tracking a transformation. Pool
+startup and plan construction are outside the timed region. One-shot
+queries include basis reduction.
 
 ```sh
 export CARGO_PROFILE_RELEASE_LTO=false
+cargo run --release --no-default-features --features lattice,float,parallel-pool --example lattice_bench -- --progressive
 cargo run --release --no-default-features --features lattice,float,parallel-pool --example lattice_bench -- --parallel
 cargo run --release --no-default-features --features lattice,float,parallel-pool --example lattice_bench -- --pool
 ```
 
-Each entry is the median of three runs in milliseconds. Each run takes
-the median over five interleaved rounds. Measurements used eight cores of
-an AMD Ryzen Threadripper 9970X with Rust 1.100.0, LTO disabled and only
-`lattice,float,parallel-pool` enabled. The serial column comes from the
-pooled runs. The machine was shared and timings varied across runs.
+Both tables report median milliseconds over three runs on an AMD Ryzen
+Threadripper 9970X with Rust 1.100.0 and the features shown above. Each
+progressive BKZ run used one core. Both methods gave identical rows for
+all three seeded inputs.
+
+| Basis | Restart | Resume | Speedup |
+| --- | ---: | ---: | ---: |
+| 16×16, 32 bits | 1.011 | 0.803 | 1.26× |
+| 24×24, 64 bits | 6.841 | 4.492 | 1.52× |
+| 32×32, 128 bits | 73.982 | 52.985 | 1.40× |
+
+The worker benchmark used eight cores. Each run took the median of five
+interleaved rounds. The serial column comes from the pooled runs.
+LLL uses the certified floating-point algorithm unless marked exact.
 
 | Operation | Serial | Scoped 8 | Pooled 2 | Pooled 4 | Pooled 8 |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| LLL 24×24, 64 bits | 0.774 | 0.752 | 0.840 | 0.738 | 0.805 |
-| LLL 64×64, 128 bits | 13.731 | 13.236 | 13.536 | 13.628 | 13.545 |
-| LLL 64×64, 1024 bits | 59.837 | 58.918 | 74.769 | 82.056 | 57.282 |
-| LLL 40×40, 2048 bits | 34.888 | 35.306 | 37.549 | 33.879 | 34.427 |
-| Knapsack 48, 100 bits | 16.530 | 17.511 | 16.568 | 17.332 | 16.903 |
-| Transform 48×48, 512 bits | 15.702 | 15.053 | 17.343 | 18.592 | 17.209 |
-| BKZ-6 32×32, 32 bits, one tour | 7.468 | 7.303 | 8.765 | 7.745 | 7.660 |
-| BKZ-12 32×32, 32 bits, one tour | 10.432 | 10.574 | 10.591 | 10.456 | 10.580 |
-| BKZ-20 32×32, 32 bits, one tour | 16.771 | 17.227 | 16.976 | 16.886 | 16.689 |
-| BKZ-12 32×32, 128 bits, one tour | 64.973 | 66.295 | 105.921 | 61.862 | 53.085 |
-| LLL 16 bases 32×32, 128 bits | 42.023 | 30.225 | 35.207 | 23.288 | 24.997 |
-| BKZ-12 8 bases 20×20, one tour | 32.766 | 11.214 | 18.956 | 12.579 | 12.436 |
-| SVP 24×24, 32 bits | 2.154 | 2.087 | 2.193 | 2.107 | 2.187 |
-| CVP 16 targets, 24×24, one-shot | 38.339 | 21.749 | 38.927 | 21.682 | 19.782 |
-| CVP 16 targets, 24×24, prepared | 1.828 | 2.355 | 1.503 | 1.478 | 1.326 |
-| CVP near-diagonal 24×24, one-shot | 15.966 | 12.878 | 12.220 | 10.182 | 9.628 |
-| CVP near-diagonal 24×24, prepared | 15.621 | 17.585 | 10.555 | 10.157 | 8.460 |
-| CVP skewed 36×36, prepared | 2.447 | 0.616 | 2.222 | 1.158 | 0.255 |
+| LLL 24×24, 64 bits | 0.524 | 0.524 | 0.527 | 0.524 | 0.527 |
+| LLL 64×64, 128 bits | 9.024 | 8.832 | 9.024 | 9.031 | 9.016 |
+| LLL 64×64, 1024 bits | 32.393 | 31.653 | 24.381 | 21.653 | 20.543 |
+| LLL 40×40, 2048 bits | 20.087 | 18.571 | 14.421 | 12.617 | 11.492 |
+| Knapsack 48, 100 bits | 11.631 | 11.576 | 11.635 | 11.611 | 11.603 |
+| Transform 48×48, 512 bits | 9.845 | 9.802 | 8.784 | 8.618 | 8.391 |
+| BKZ-6 32×32, 32 bits, one tour | 4.268 | 4.279 | 4.248 | 4.141 | 4.304 |
+| BKZ-12 32×32, 32 bits, one tour | 5.781 | 5.840 | 5.773 | 5.746 | 5.684 |
+| BKZ-20 32×32, 32 bits, one tour | 9.093 | 9.136 | 9.141 | 9.031 | 9.053 |
+| Exact LLL 32×32, 128 bits | 26.674 | 26.428 | 17.091 | 14.352 | 11.689 |
+| BKZ-12 32×32, 128 bits, one tour | 34.516 | 34.751 | 22.907 | 20.925 | 18.114 |
+| LLL 16 bases 32×32, 128 bits | 28.024 | 7.724 | 15.367 | 9.620 | 7.983 |
+| BKZ-12 8 bases 20×20, one tour | 7.538 | 2.310 | 3.979 | 2.660 | 1.879 |
+| SVP 24×24, 32 bits | 1.401 | 1.419 | 1.405 | 1.404 | 1.403 |
+| CVP 16 targets, 24×24, one-shot | 25.515 | 6.535 | 12.839 | 8.542 | 6.239 |
+| CVP 16 targets, 24×24, prepared | 1.339 | 0.476 | 0.806 | 0.463 | 0.320 |
+| CVP near-diagonal 24×24, one-shot | 10.965 | 2.348 | 6.084 | 3.827 | 2.256 |
+| CVP near-diagonal 24×24, prepared | 10.709 | 1.991 | 5.931 | 3.274 | 2.024 |
+| CVP skewed 36×36, prepared | 1.508 | 0.150 | 1.011 | 0.192 | 0.057 |
 
-For 16 targets on a single basis, reusing the plan cut the serial batch
-from 38.34 ms to 1.83 ms. Eight pooled workers brought that batch to
-1.33 ms. The skewed 36×36 search took 2.45 ms in serial and 0.26 ms
-with eight pooled workers.
+For exact LLL on the 32×32 basis, eight pooled workers reduced the time
+from 26.67 ms to 11.69 ms. For 16 closest-vector queries, reusing a
+plan cut the serial batch from 25.52 ms to 1.34 ms. Eight pooled workers
+brought the prepared batch to 0.32 ms.
 
 Small BKZ blocks and the 24-dimensional shortest-vector search showed
-little benefit from threading. Eight independent BKZ reductions went
-from 32.77 ms to 12.44 ms with eight pooled workers. The fastest pooled
-LLL batch used four workers. Measure representative inputs at several
-thread counts on the deployment machine.
+little benefit from threading. Measure representative inputs at several
+thread counts on the deployment machine. The machine was shared and
+timings varied across runs.
 
 ## Accuracy and reproducibility
 

@@ -76,6 +76,8 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
 
 ### Fixed
 
+- Exact LLL rejects a delta outside the documented interval `(1/4, 1]`.
+  Values above one could cause repeated swaps without termination.
 - Large dependent generating sets near full rank use certified LLL to
   avoid runaway coefficient growth during row elimination.
 - `Nat::low_bits` handles bit counts larger than `usize` on 32-bit targets.

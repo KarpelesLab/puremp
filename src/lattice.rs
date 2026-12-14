@@ -102,8 +102,12 @@ pub fn lll_reduce(basis: &[Vec<Int>]) -> Vec<Vec<Int>> {
 /// Gram–Schmidt data lives in the bounded integers `d_i` and `λ_{i,j}` (see the
 /// module docs), so the deterministic reduced basis is produced without any
 /// rational-coefficient explosion.
+///
+/// # Panics
+///
+/// If `delta` is outside `(1/4, 1]` or the input rows have unequal lengths.
 pub fn lll_reduce_delta(basis: &[Vec<Int>], delta: &Rational) -> Vec<Vec<Int>> {
-    exact_reduction(basis, delta, None, false)
+    exact_reduction(basis, delta, false, false).0
 }
 
 /// Exact [`lll_reduce`] with the unimodular change of basis.
@@ -118,7 +122,11 @@ pub fn lll_reduce_transform(basis: &[Vec<Int>]) -> (Vec<Vec<Int>>, Vec<Vec<Int>>
 /// remove relations and retain an independent basis, use
 /// [`lll_reduce_fp_transform`].
 ///
-/// Panics if the input rows have unequal lengths.
+/// # Panics
+///
+/// If `delta` is outside `(1/4, 1]` or the input rows have unequal lengths.
+///
+/// # Examples
 ///
 /// ```
 /// use puremp::{Int, lattice::lll_reduce_transform};
@@ -131,7 +139,7 @@ pub fn lll_reduce_transform_delta(
     basis: &[Vec<Int>],
     delta: &Rational,
 ) -> (Vec<Vec<Int>>, Vec<Vec<Int>>) {
-    exact_transform(basis, delta, false)
+    exact_reduction(basis, delta, true, false)
 }
 
 /// Parallel [`lll_reduce`] with the same exact reduction order.
@@ -145,7 +153,7 @@ pub fn lll_reduce_parallel(basis: &[Vec<Int>]) -> Vec<Vec<Int>> {
 /// Small inputs can run entirely on the caller.
 #[cfg(feature = "parallel")]
 pub fn lll_reduce_delta_parallel(basis: &[Vec<Int>], delta: &Rational) -> Vec<Vec<Int>> {
-    exact_reduction(basis, delta, None, true)
+    exact_reduction(basis, delta, false, true).0
 }
 
 /// Parallel [`lll_reduce_transform`] with the same transformation.
@@ -160,43 +168,38 @@ pub fn lll_reduce_transform_delta_parallel(
     basis: &[Vec<Int>],
     delta: &Rational,
 ) -> (Vec<Vec<Int>>, Vec<Vec<Int>>) {
-    exact_transform(basis, delta, true)
+    exact_reduction(basis, delta, true, true)
 }
 
 fn classic_delta() -> Rational {
     Rational::new(Int::from_i64(3), Int::from_i64(4))
 }
 
-fn exact_transform(
-    basis: &[Vec<Int>],
-    delta: &Rational,
-    parallel: bool,
-) -> (Vec<Vec<Int>>, Vec<Vec<Int>>) {
-    let mut u = fplll::identity(basis.len());
-    let rows = exact_reduction(basis, delta, Some(&mut u), parallel);
-    (rows, u)
-}
-
 fn exact_reduction(
     basis: &[Vec<Int>],
     delta: &Rational,
-    u: Option<&mut [Vec<Int>]>,
+    track: bool,
     parallel: bool,
-) -> Vec<Vec<Int>> {
+) -> (Vec<Vec<Int>>, Vec<Vec<Int>>) {
+    // With δ > 1 even an orthonormal pair can swap back and forth forever.
+    let (num, den) = (delta.numerator(), delta.denominator());
+    assert!(
+        num <= den && num.mul_2k(2) > *den,
+        "lll_reduce: delta must lie in (1/4, 1]"
+    );
+    let dim = basis.first().map_or(0, Vec::len);
+    assert!(
+        basis.iter().all(|v| v.len() == dim),
+        "lll_reduce: all basis vectors must share the same dimension"
+    );
     let mut b = basis.to_vec();
-    if b.len() >= 2 {
-        let dim = b[0].len();
-        assert!(
-            b.iter().all(|v| v.len() == dim),
-            "lll_reduce: all basis vectors must share the same dimension"
-        );
-        // A dependent basis is returned unchanged. Avoid Gram products
-        // altogether when there are more generators than coordinates.
-        if b.len() <= dim {
-            lll_in_place(&mut b, u, delta, &mut 0, parallel);
-        }
+    let mut u = track.then(|| fplll::identity(b.len()));
+    // More generators than coordinates prove dependence without a Gram
+    // matrix. Exact LLL leaves dependent inputs unchanged.
+    if (2..=dim).contains(&b.len()) {
+        lll_in_place(&mut b, u.as_deref_mut(), delta, &mut 0, parallel);
     }
-    b
+    (b, u.unwrap_or_default())
 }
 
 /// The integral LLL loop of [`lll_reduce_delta`] on `b` in place (at least two

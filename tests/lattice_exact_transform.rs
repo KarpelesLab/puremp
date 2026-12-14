@@ -110,3 +110,29 @@ fn dense_and_half_integer_reductions() {
 fn check_dimensions_before_rank_shortcut() {
     lll_reduce_transform(&[vec![Int::ONE], vec![]]);
 }
+
+#[test]
+fn reject_invalid_delta_before_rank_shortcuts() {
+    use std::panic::catch_unwind;
+    let big = Int::ONE.mul_2k(200);
+    for invalid in [
+        Rational::ZERO,
+        Rational::new(Int::ONE, Int::from(4)),
+        Rational::new(big.add_u64(1), big.clone()),
+    ] {
+        assert!(catch_unwind(|| lll_reduce_delta(&[], &invalid)).is_err());
+        assert!(catch_unwind(|| lll_reduce_transform_delta(&[], &invalid)).is_err());
+        #[cfg(feature = "parallel")]
+        {
+            use puremp::lattice::{lll_reduce_delta_parallel, lll_reduce_transform_delta_parallel};
+            assert!(catch_unwind(|| lll_reduce_delta_parallel(&[], &invalid)).is_err());
+            assert!(catch_unwind(|| lll_reduce_transform_delta_parallel(&[], &invalid)).is_err());
+        }
+    }
+    // One unit above the lower endpoint must not be lost to floating rounding.
+    let near = Rational::new(big.add_u64(1), big.mul_2k(2));
+    check(
+        &[vec![Int::ONE, Int::ZERO], vec![Int::ZERO, Int::ONE]],
+        &near,
+    );
+}

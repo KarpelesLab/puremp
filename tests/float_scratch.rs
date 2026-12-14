@@ -40,6 +40,14 @@ fn shared_workspace_matches_scalar_rounding() {
                     check!(add_ternary, add_into, add_assign_round);
                     check!(sub_ternary, sub_into, sub_assign_round);
                     check!(mul_ternary, mul_into, mul_assign_round);
+                    check!(hypot_ternary, hypot_into, hypot_assign_round);
+                    let (expected, flag) = a.mul_ternary(a, p, m);
+                    assert_eq!(ws.square_into(&mut out, a, m), Ok(flag));
+                    assert_eq!(out, expected);
+                    assert!(!out.is_sign_negative());
+                    let mut squared = a.clone();
+                    assert_eq!(squared.square_assign_round(m), Ok(flag));
+                    assert_eq!(squared.to_exact_string(), expected.to_exact_string());
                     check!(div_ternary, div_into, div_assign_round);
                     let u = a.abs();
                     let flag = ws.sqrt_into(&mut out, &u, m).unwrap();
@@ -82,9 +90,29 @@ fn failed_writes_preserve_output() {
         ws.fma_into(&mut out, &x, &Float::nan(1), &x, Nearest),
         Err(Error::Domain)
     );
+    assert_eq!(ws.square_into(&mut out, &x, Nearest), Err(Error::Overflow));
+    assert_eq!(
+        ws.square_into(&mut out, &Float::nan(11), Nearest),
+        Err(Error::Domain)
+    );
+    assert_eq!(
+        ws.hypot_into(&mut out, &x, &x, TowardPositive),
+        Err(Error::Overflow)
+    );
+    assert_eq!(
+        ws.hypot_into(&mut out, &x, &Float::infinity(11), Nearest),
+        Err(Error::Domain)
+    );
     assert_eq!(out.to_f64(), 1.);
     let mut a = x.clone();
     assert_eq!(a.add_assign_round(&x, Nearest), Err(Error::Overflow));
+    assert_eq!(a, x);
+    assert_eq!(a.square_assign_round(Nearest), Err(Error::Overflow));
+    assert_eq!(a, x);
+    assert_eq!(
+        a.hypot_assign_round(&x, TowardPositive),
+        Err(Error::Overflow)
+    );
     assert_eq!(a, x);
 }
 
@@ -190,5 +218,39 @@ fn fused_workspace_aligns_wide_exponents_and_preserves_zero_signs() {
             Ok(Equal)
         );
         assert!(out.is_zero() && out.is_sign_negative());
+    }
+}
+
+#[test]
+fn workspace_hypot_keeps_wide_scales_and_signed_axes() {
+    use core::cmp::Ordering::{Equal, Greater, Less};
+    let mut ws = FloatScratch::new();
+    let mut out = Float::zero(1);
+    let huge = Float::from_int_exp(&Int::ONE, i64::MAX, 1, Nearest);
+    let tiny = Float::from_int_exp(&Int::ONE, i64::MIN, 1, Nearest);
+    assert_eq!(ws.hypot_into(&mut out, &huge, &tiny, Nearest), Ok(Less));
+    assert_eq!(out, huge);
+    assert_eq!(
+        ws.hypot_into(&mut out, &tiny, &tiny, TowardPositive),
+        Ok(Greater)
+    );
+    assert_eq!(out, tiny.next_up());
+    let z = Float::neg_zero(4);
+    assert_eq!(ws.hypot_into(&mut out, &z, &z, TowardNegative), Ok(Equal));
+    assert!(out.is_zero() && !out.is_sign_negative());
+    // A short result and much wider inputs exercise the shifted
+    // integer-root fallback, including exact and inexact squares.
+    for p in [3, 64, 127, 257] {
+        out.round_assign(p, Nearest).unwrap();
+        let a = Float::from_f64(-3., 1024, Nearest);
+        let b = Float::from_f64(4., 1024, Nearest);
+        assert_eq!(ws.hypot_into(&mut out, &a, &b, Nearest), Ok(Equal));
+        let five = Float::from_f64(5., p, Nearest);
+        assert_eq!(out, five);
+        assert_eq!(
+            ws.hypot_into(&mut out, &a, &b.next_up(), TowardPositive),
+            Ok(Greater)
+        );
+        assert_eq!(out, five.next_up());
     }
 }

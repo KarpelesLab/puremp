@@ -86,6 +86,51 @@ pub(super) fn mul_pair(a: u128, b: u128) -> (u128, u32, u128) {
     (sig, shift, tail)
 }
 
+// Normalized products for operands and output of the same precision.
+// Both scalar and scratch callers round the same limbs and tail bits.
+// A truncated product too close to a breakpoint falls back to more work.
+#[inline]
+pub(super) fn fixed_product(
+    a: &Nat,
+    b: &Nat,
+    p: u64,
+    storage: &mut Nat,
+) -> Option<(Nat, u64, (bool, bool))> {
+    Some(match p {
+        1..=64 => {
+            // The normalizing shift is at most p, so only the low
+            // word can contain discarded bits.
+            let product = u128::from(a.as_limbs()[0]) * u128::from(b.as_limbs()[0]);
+            let shift = 128 - u64::from(product.leading_zeros()) - p;
+            let bits = crate::binary::discarded(&[product as u64], shift);
+            (
+                Nat::fixed_significand::<true>(storage, &[(product >> shift) as u64]),
+                shift,
+                bits,
+            )
+        }
+        128 => {
+            let (sig, shift, tail) = mul_pair(a.to_u128().unwrap(), b.to_u128().unwrap());
+            (
+                Nat::fixed_significand::<true>(storage, &[sig as u64, (sig >> 64) as u64]),
+                128 - u64::from(shift),
+                (tail >> 127 != 0, tail << 1 != 0),
+            )
+        }
+        256 => Nat::mul_four::<true>(
+            a.as_limbs().try_into().unwrap(),
+            b.as_limbs().try_into().unwrap(),
+            storage,
+        ),
+        1024 => Nat::high_sixteen::<true>(
+            a.as_limbs().try_into().unwrap(),
+            b.as_limbs().try_into().unwrap(),
+            storage,
+        )?,
+        _ => return None,
+    })
+}
+
 /// Both significands and the rounded quotient fit in one limb. Left-align
 /// the operands so their ratio is in (1/2, 2). The scaled dividend then
 /// needs at most 128 bits even when the requested precision is 64.
@@ -405,7 +450,7 @@ impl Float {
         self.try_hypot(other, precision.max(1), mode).map(|v| v.0)
     }
 
-    fn try_hypot(&self, other: &Float, p: u64, mode: RoundingMode) -> Rounded {
+    pub(super) fn try_hypot(&self, other: &Float, p: u64, mode: RoundingMode) -> Rounded {
         use Repr::*;
         match (&self.repr, &other.repr) {
             (Inf(_), _) | (_, Inf(_)) => Ok((Self::infinity(p), Ordering::Equal)),

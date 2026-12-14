@@ -977,9 +977,10 @@ impl Float {
                     );
                 }
                 if precision == 256 && self.precision == 256 && rhs.precision == 256 {
-                    let (sig, shift, bits) = Nat::mul_four(
+                    let (sig, shift, bits) = Nat::mul_four::<false>(
                         sa.as_limbs().try_into().unwrap(),
                         sb.as_limbs().try_into().unwrap(),
+                        &mut Nat::zero(),
                     );
                     return Self::finish_limbs(
                         na ^ nb,
@@ -993,9 +994,10 @@ impl Float {
                 if precision == 1024
                     && self.precision == 1024
                     && rhs.precision == 1024
-                    && let Some((sig, shift, bits)) = Nat::high_sixteen(
+                    && let Some((sig, shift, bits)) = Nat::high_sixteen::<false>(
                         sa.as_limbs().try_into().unwrap(),
                         sb.as_limbs().try_into().unwrap(),
+                        &mut Nat::zero(),
                     )
                 {
                     return Self::finish_limbs(

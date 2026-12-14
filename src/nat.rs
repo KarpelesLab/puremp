@@ -5691,11 +5691,32 @@ impl Nat {
         (Nat { limbs }, guard)
     }
 
+    // The fixed-width product kernels have already normalized these
+    // limbs. Only the rounded significand needs to outlive the call.
+    #[cfg(feature = "float")]
+    #[inline(always)]
+    pub(crate) fn fixed_significand<const REUSE: bool>(storage: &mut Nat, limbs: &[Limb]) -> Nat {
+        if REUSE && storage.limbs.capacity() >= limbs.len() {
+            let mut out = core::mem::take(storage);
+            out.limbs.clear();
+            out.limbs.extend_from_slice(limbs);
+            out
+        } else {
+            Nat {
+                limbs: limbs.to_vec(),
+            }
+        }
+    }
+
     /// Fixed-width products need at most twice the input space. Read the
     /// rounding bits in place, then allocate only the final significand.
     #[cfg(feature = "float")]
-    #[inline]
-    pub(crate) fn mul_four(a: &[Limb; 4], b: &[Limb; 4]) -> (Nat, u64, (bool, bool)) {
+    #[inline(always)]
+    pub(crate) fn mul_four<const REUSE: bool>(
+        a: &[Limb; 4],
+        b: &[Limb; 4],
+        storage: &mut Nat,
+    ) -> (Nat, u64, (bool, bool)) {
         let mut out = [0; 8];
         addmul2_row(&mut out[..6], b, a[0], a[1]);
         addmul2_row(&mut out[2..], b, a[2], a[3]);
@@ -5709,9 +5730,7 @@ impl Nat {
             }
         }
         (
-            Nat {
-                limbs: out[4..].to_vec(),
-            },
+            Self::fixed_significand::<REUSE>(storage, &out[4..]),
             256 - shift,
             (guard, sticky),
         )
@@ -5722,7 +5741,11 @@ impl Nat {
     /// where B = 2^64. In the retained window this is word 2. Even when
     /// normalizing left by one bit we discard at least its low 62 bits.
     #[cfg(feature = "float")]
-    pub(crate) fn high_sixteen(a: &[Limb; 16], b: &[Limb; 16]) -> Option<(Nat, u64, (bool, bool))> {
+    pub(crate) fn high_sixteen<const REUSE: bool>(
+        a: &[Limb; 16],
+        b: &[Limb; 16],
+        storage: &mut Nat,
+    ) -> Option<(Nat, u64, (bool, bool))> {
         let mut out = [0; 19];
         macro_rules! row {
             ($i:literal) => {
@@ -5749,9 +5772,7 @@ impl Nat {
             }
         }
         Some((
-            Nat {
-                limbs: out[3..].to_vec(),
-            },
+            Self::fixed_significand::<REUSE>(storage, &out[3..]),
             1024 - shift,
             (guard, true),
         ))

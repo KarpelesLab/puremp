@@ -325,6 +325,21 @@ fn floats(run: Run, bits: u32) {
         y
     );
     case!(
+        "float.square",
+        black_box(&a).mul(&a, prec, Nearest),
+        black_box(&x).square_ref(),
+        sqr,
+        x
+    );
+    case!(
+        "float.hypot",
+        black_box(&a).hypot(&b, prec, Nearest),
+        black_box(&x).hypot_ref(&y),
+        hypot,
+        x,
+        y
+    );
+    case!(
         "float.fma",
         black_box(&a).fma(&b, &c, prec, Nearest),
         black_box(&x).mul_add_ref(&y, &z),
@@ -405,6 +420,19 @@ fn floats(run: Run, bits: u32) {
         c
     );
     reused!("float.div_reused", div_into, a.div(&b, prec, Nearest), a, b);
+    reused!(
+        "float.square_reused",
+        square_into,
+        a.mul(&a, prec, Nearest),
+        a
+    );
+    reused!(
+        "float.hypot_reused",
+        hypot_into,
+        a.hypot(&b, prec, Nearest),
+        a,
+        b
+    );
     reused!("float.sqrt_reused", sqrt_into, a.sqrt(prec, Nearest), a);
 }
 
@@ -515,6 +543,40 @@ fn compare_fma_cancellation_and_rounding_direction() {
             assert_eq!(ws.fma_into(&mut out, &a, &a, &c, mode), Ok(direction));
             assert_eq!(out, expected);
             assert_eq!(out.is_sign_negative(), reference.is_sign_negative());
+        }
+    }
+}
+
+#[test]
+fn compare_reused_products_and_hypotenuse() {
+    use mpfr::rnd_t::*;
+    use puremp::RoundingMode::*;
+    let mut ws = FloatScratch::new();
+    for bits in [1, 53, 64, 128, 256, 257, 1024, 4096] {
+        let mut out = Float::zero(bits.into());
+        let x = -RFloat::with_val(bits, operand(bits, 11).1);
+        let y = RFloat::with_val(bits, operand(bits, 19).1) >> 37;
+        let (a, b) = (exact(&x), exact(&y));
+        for (mode, rnd) in [
+            (Nearest, RNDN),
+            (TowardNegative, RNDD),
+            (TowardPositive, RNDU),
+            (TowardZero, RNDZ),
+            (AwayFromZero, RNDA),
+        ] {
+            let mut reference = RFloat::new(bits);
+            // SAFETY: all inputs are initialized and the destination is distinct.
+            let dir = unsafe { mpfr::sqr(reference.as_raw_mut(), x.as_raw(), rnd) };
+            assert_eq!(ws.square_into(&mut out, &a, mode), Ok(dir.cmp(&0)));
+            assert_eq!(out, exact(&reference));
+            // SAFETY: both inputs are initialized and distinct from the output.
+            let dir = unsafe { mpfr::mul(reference.as_raw_mut(), x.as_raw(), y.as_raw(), rnd) };
+            assert_eq!(ws.mul_into(&mut out, &a, &b, mode), Ok(dir.cmp(&0)));
+            assert_eq!(out, exact(&reference));
+            // SAFETY: the same initialized inputs and separate destination are reused.
+            let dir = unsafe { mpfr::hypot(reference.as_raw_mut(), x.as_raw(), y.as_raw(), rnd) };
+            assert_eq!(ws.hypot_into(&mut out, &a, &b, mode), Ok(dir.cmp(&0)));
+            assert_eq!(out, exact(&reference));
         }
     }
 }

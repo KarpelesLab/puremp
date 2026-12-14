@@ -166,12 +166,37 @@ impl FloatScratch {
             },
         ) = (&a.repr, &b.repr)
         {
+            let exp = i128::from(*ea) + i128::from(*eb);
+            let p = out.precision;
+            if a.precision == p
+                && b.precision == p
+                && let Some((sig, shift, bits)) =
+                    super::arithmetic::fixed_product(sa, sb, p, &mut self.value)
+            {
+                let (value, flag) =
+                    Float::finish_limbs(na ^ nb, sig, exp + i128::from(shift), p, mode, bits)?;
+                self.store(out, value);
+                return Ok(flag);
+            }
             self.arithmetic.mul_into(&mut self.value, sa, sb);
-            self.finish(out, na ^ nb, i128::from(*ea) + i128::from(*eb), mode)
+            self.finish(out, na ^ nb, exp, mode)
         } else {
             *out = a.mul(b, out.precision, mode);
             Ok(Ordering::Equal)
         }
+    }
+
+    /// Writes a² with one rounding, using the square kernel of
+    /// [`Self::mul_into`]. Either signed zero yields positive zero.
+    /// Returns [`Error::Domain`] for nonfinite input and [`Error::Overflow`]
+    /// if the rounded exponent is outside the representable range.
+    pub fn square_into(
+        &mut self,
+        out: &mut Float,
+        a: &Float,
+        mode: RoundingMode,
+    ) -> Result<Ordering> {
+        self.mul_into(out, a, a, mode)
     }
 
     /// Writes a × b + c with a single rounding at the output precision.
@@ -285,6 +310,66 @@ impl FloatScratch {
         }
     }
 
+    /// Writes √(a² + b²) with a single rounding at the output precision.
+    /// Intermediate squares may exceed the exponent range. Returns the
+    /// same errors as [`Float::checked_hypot`].
+    ///
+    /// ```
+    /// use puremp::{Float, FloatScratch, RoundingMode::Nearest};
+    /// let a = Float::from_f64(-3., 64, Nearest);
+    /// let b = Float::from_f64(4., 64, Nearest);
+    /// let mut out = Float::zero(64);
+    /// let mut scratch = FloatScratch::new();
+    /// scratch.hypot_into(&mut out, &a, &b, Nearest)?;
+    /// assert_eq!(out.to_f64(), 5.);
+    /// scratch.square_into(&mut out, &a, Nearest)?;
+    /// assert_eq!(out.to_f64(), 9.);
+    /// # Ok::<(), puremp::Error>(())
+    /// ```
+    pub fn hypot_into(
+        &mut self,
+        out: &mut Float,
+        a: &Float,
+        b: &Float,
+        mode: RoundingMode,
+    ) -> Result<Ordering> {
+        if !a.is_finite() || !b.is_finite() {
+            return Err(Error::Domain);
+        }
+        let (
+            Repr::Normal {
+                sig: sa, exp: ea, ..
+            },
+            Repr::Normal {
+                sig: sb, exp: eb, ..
+            },
+        ) = (&a.repr, &b.repr)
+        else {
+            let (value, flag) = a.try_hypot(b, out.precision, mode)?;
+            self.store(out, value);
+            return Ok(flag);
+        };
+        self.arithmetic.square_into(&mut self.aligned, sb);
+        let exp = if ea == eb {
+            self.arithmetic.square_into(&mut self.remainder, sa);
+            self.remainder.add_assign_limbs(self.aligned.as_limbs());
+            2 * i128::from(*ea)
+        } else {
+            self.arithmetic.square_into(&mut self.value, sa);
+            // As in Float::hypot, the squared rounding breakpoints
+            // need twice the output precision when aligning the sum.
+            let (_, exp) = super::arithmetic::sum_into(
+                &mut self.remainder,
+                (false, &self.value, 2 * i128::from(*ea)),
+                (false, &self.aligned, 2 * i128::from(*eb)),
+                2 * i128::from(out.precision),
+                mode,
+            )?;
+            exp
+        };
+        self.sqrt_scaled_into(out, None, exp, mode)
+    }
+
     /// Writes √a, with the errors of [`Float::checked_sqrt`].
     pub fn sqrt_into(
         &mut self,
@@ -304,7 +389,19 @@ impl FloatScratch {
         else {
             return Err(Error::Domain);
         };
-        let exp = i128::from(*exp);
+        self.sqrt_scaled_into(out, Some(sig), i128::from(*exp), mode)
+    }
+
+    // hypot stores the radicand in the remainder buffer. Once the
+    // input is aligned this buffer is free for the exactness check.
+    fn sqrt_scaled_into(
+        &mut self,
+        out: &mut Float,
+        external: Option<&Nat>,
+        exp: i128,
+        mode: RoundingMode,
+    ) -> Result<Ordering> {
+        let sig = external.unwrap_or(&self.remainder);
         if let Some(answer) =
             super::arithmetic::sqrt_aligned::<true>(sig, exp, out.precision, mode, &mut self.value)
         {
@@ -312,13 +409,15 @@ impl FloatScratch {
             self.store(out, value);
             return Ok(flag);
         }
-        let shift = 2 * (i128::from(out.precision) + 2) - i128::from(a.precision);
+        let shift = 2 * (i128::from(out.precision) + 2) - i128::from(sig.bit_len());
         let shift = shift + ((exp - shift) & 1);
         let lost = self.aligned.assign_shifted(sig, shift)?;
         self.arithmetic.isqrt_into(&mut self.value, &self.aligned);
         if self.value.is_even() {
-            self.arithmetic
-                .square_into(&mut self.remainder, &self.value);
+            if !lost {
+                self.arithmetic
+                    .square_into(&mut self.remainder, &self.value);
+            }
             if lost || self.remainder != self.aligned {
                 self.value.add_assign_u64(1);
             }
@@ -397,6 +496,29 @@ impl Float {
         *self = value;
         Ok(flag)
     }
+    /// Square in place, rounded to the receiver's precision. Leaves
+    /// the receiver unchanged on nonfinite input or exponent overflow.
+    pub fn square_assign_round(&mut self, mode: RoundingMode) -> Result<Ordering> {
+        if !self.is_finite() {
+            return Err(Error::Domain);
+        }
+        let (value, flag) = self.try_mul_ternary(self, self.precision, mode)?;
+        *self = value;
+        Ok(flag)
+    }
+
+    /// Replace this value by its Euclidean norm with `rhs`, rounded
+    /// once. Follows [`Self::checked_hypot`] and preserves the receiver
+    /// on error.
+    pub fn hypot_assign_round(&mut self, rhs: &Self, mode: RoundingMode) -> Result<Ordering> {
+        if !self.is_finite() || !rhs.is_finite() {
+            return Err(Error::Domain);
+        }
+        let (value, flag) = self.try_hypot(rhs, self.precision, mode)?;
+        *self = value;
+        Ok(flag)
+    }
+
     /// Square root in place, rounded to the receiver's precision.
     /// Leaves the receiver unchanged on error.
     pub fn sqrt_assign_round(&mut self, mode: RoundingMode) -> Result<Ordering> {

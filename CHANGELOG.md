@@ -6,6 +6,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html) from `1.0.0`
 onward (pre-`1.0`, minor versions may contain breaking changes).
 
 ## [Unreleased]
+## [0.3.11](https://github.com/KarpelesLab/puremp/compare/v0.3.10...v0.3.11) - 2026-12-14
 
 ### Added
 

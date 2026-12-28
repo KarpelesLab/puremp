@@ -61,3 +61,35 @@ fn parallel_many_rows() {
         r
     );
 }
+
+#[test]
+fn projected_path_eigenpairs_match_explicit_spectrum() {
+    let n = 15;
+    let a = S::new(
+        n,
+        n,
+        (0..n).flat_map(|i| {
+            (0..n)
+                .filter(move |j| j.abs_diff(i) <= 1)
+                .map(move |j| (i, j, f(if i == j { 2. } else { -1. })))
+        }),
+    );
+    let mut x = vec![f(0.); n];
+    x[0] = f(1.);
+    let tol = f(1.).ldexp(-88);
+    let r = lanczos(&a, &x, 3, 96, &tol, n).unwrap();
+    assert_eq!(r.iterations, n);
+    for (j, v) in r.values.iter().enumerate() {
+        let t = f((j + 1) as f64).ldexp(-4);
+        let expected = f(2.) + t.cospi(96, Nearest).ldexp(1);
+        assert!((v - expected).abs() < tol);
+        let u: Vec<_> = (0..n).map(|i| r.vectors.get(i, j).clone()).collect();
+        let au = a.checked_mul_vec(&u, 128, Nearest).unwrap();
+        let residual: Vec<_> = au
+            .iter()
+            .zip(u)
+            .map(|(y, x)| y - x.mul(v, 128, Nearest))
+            .collect();
+        assert!(Float::norm(&residual, 128, Nearest) <= tol);
+    }
+}

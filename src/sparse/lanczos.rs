@@ -1,6 +1,9 @@
 //! Sparse symmetric eigenpairs by fully reorthogonalized Lanczos iteration.
 use super::{SparseMatrix, factor::work};
-use crate::{Error, Float, Int, Matrix, Result, RoundingMode::Nearest, linalg::symmetric_eigen};
+use crate::{
+    Error, Float, FloatScratch, Int, Matrix, Result, RoundingMode::Nearest,
+    linalg::tridiagonal_eigen,
+};
 use alloc::{vec, vec::Vec};
 type M = SparseMatrix<Float>;
 
@@ -21,7 +24,7 @@ pub struct LanczosSolution {
 /// matrix starting from a nonzero vector. Reorthogonalizes each new vector
 /// against all earlier vectors. At step k the storage is O(kn + k²) in
 /// addition to the original sparse matrix. The projected tridiagonal
-/// problem is solved by dense Jacobi sweeps.
+/// problem is solved directly by implicit QL.
 ///
 /// Stops when all returned vectors satisfy the numerical residual test
 /// `‖A v − λ v‖₂ ≤ tolerance`. This does not guarantee the globally largest
@@ -109,15 +112,7 @@ impl Krylov {
         let n = self.basis[0].len();
         let w = self.bits;
         let zero = Float::zero(w);
-        let mut t = Matrix::filled(zero.clone(), k, k);
-        for (i, d) in self.diagonal.iter().enumerate() {
-            t.set(i, i, d.clone());
-            if i > 0 {
-                t.set(i, i - 1, self.off[i - 1].clone());
-                t.set(i - 1, i, self.off[i - 1].clone());
-            }
-        }
-        let ritz = symmetric_eigen(&t, w, 64)?;
+        let ritz = tridiagonal_eigen(&self.diagonal, &self.off, w, 64)?;
         let mut order = (0..k).collect::<Vec<_>>();
         order.sort_by(|&i, &j| {
             ritz.values[j]
@@ -200,6 +195,9 @@ fn run(
     }
     limit.checked_mul(limit).ok_or(Error::Overflow)?;
     let eps = Float::from_int_exp(&Int::ONE, 16 - w as i64, w, Nearest);
+    let mut scratch = FloatScratch::new();
+    let mut projection = Float::zero(w);
+    let mut next = Float::zero(w);
     let mut space = Krylov {
         basis: vec![x],
         diagonal: Vec::new(),
@@ -221,8 +219,14 @@ fn run(
         // Two projection passes suppress spurious copies of converged roots.
         for _ in 0..2 {
             for u in &space.basis {
-                let projection = Float::checked_dot(u, &y, w, Nearest)?;
-                subtract(&mut y, &projection, u, w)?;
+                scratch.dot_into(&mut projection, u, &y, Nearest)?;
+                if !projection.is_zero() {
+                    projection.neg_assign();
+                    for (yi, ui) in y.iter_mut().zip(u) {
+                        scratch.fma_into(&mut next, &projection, ui, yi, Nearest)?;
+                        core::mem::swap(&mut next, yi);
+                    }
+                }
             }
         }
         let beta = Float::checked_norm(&y, w, Nearest)?;

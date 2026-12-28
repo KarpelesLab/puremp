@@ -4,6 +4,9 @@
 
 use crate::{Error, Float, Int, Result, RoundingMode::Nearest};
 
+mod solve;
+pub use solve::{TridiagonalLu, tridiagonal_lu};
+
 // Test |e| <= 2^(8-w) sqrt(|ab|) using exponents alone. All values have
 // the same precision. Rounding the left side up to a power of two and
 // both factors on the right down makes this test conservative.

@@ -352,6 +352,8 @@ pub use linalg::{
     cholesky_parallel, inverse_parallel, lu_parallel, qr_parallel, svd_parallel,
     symmetric_eigen_parallel,
 };
+#[cfg(any(feature = "numerics", feature = "linalg"))]
+pub use tridiagonal::{TridiagonalLu, tridiagonal_lu};
 
 #[cfg(all(feature = "linalg", feature = "complex"))]
 pub use linalg::{

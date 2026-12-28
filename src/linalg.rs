@@ -963,6 +963,7 @@ fn condition(
 }
 
 mod tridiagonal;
+pub use crate::{TridiagonalLu, tridiagonal_lu};
 pub use tridiagonal::{tridiagonal_eigen, tridiagonal_eigenvalues};
 
 mod direct;

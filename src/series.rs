@@ -30,10 +30,10 @@ use alloc::{vec, vec::Vec};
 use crate::{Error, Field, Rational, Result, Ring};
 
 mod composition;
-mod division;
 mod functions;
 mod pade;
 mod power;
+mod recurrence;
 
 pub use pade::Pade;
 
@@ -254,11 +254,7 @@ impl<T: Field> Taylor<T> {
             return Err(Error::DivisionByZero);
         }
         let inv = rhs.value().inv().ok_or(Error::Domain)?;
-        Ok(Self::new(division::quotient(
-            self.coefficients(),
-            &rhs.active()[1..],
-            &inv,
-        )))
+        recurrence::quotient(self.coefficients(), &rhs.active()[1..], &inv).map(Self::new)
     }
 
     /// Reciprocal of a series with invertible constant term.
@@ -298,6 +294,10 @@ impl<T: Field> Taylor<T> {
         y.push(initial);
         let one = self.value().one();
         let terms = self.active();
+        if recurrence::blocked(self.coefficients.len() + 1, terms) {
+            y.extend_from_slice(forcing.coefficients());
+            return recurrence::ode(&y, terms).map(Self::new);
+        }
         // (k + 1) y_{k+1} = b_k + sum_{i=0}^k a_i y_{k-i}.
         for b in &forcing.coefficients {
             let sum = convolution(terms, &y) + b.clone();
@@ -554,6 +554,9 @@ impl<T: TaylorCoefficient> Taylor<T> {
         let one = self.value().one();
         if let Some(dx) = self.differentiate() {
             let terms = dx.active();
+            if recurrence::blocked(out.coefficients.len(), terms) {
+                return recurrence::ode(&out.coefficients, terms).map(Self::new);
+            }
             for n in 1..=self.order() {
                 let sum = convolution(terms, &out.coefficients[..n]);
                 out.coefficients[n] = sum / multiple(&one, n);

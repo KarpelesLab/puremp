@@ -160,8 +160,10 @@ Dense exact series use blocks of powers, and enabling `poly` also permits
 packed multiplication for dense rational coefficients. With `poly`,
 division by a long dense exact series solves first for the low terms,
 then uses a product to find the residual. For a reciprocal, Newton's
-method reuses the low terms to solve for the rest. Floating-point
-division and composition keep the original evaluation order. Exact recurrences
+method reuses the low terms to solve for the rest. Dense exact exponentials
+and linear differential equations use the same block splitting, with each
+row scaled by its degree. Floating-point division and composition keep the
+original evaluation order. Exact recurrences
 for exp, ln and paired trigonometric functions skip trailing zero terms.
 For sparse exact square roots, the identity 2*x y′* = *x′ y* lets each
 new coefficient depend only on the nonzero terms of *x*. Padé

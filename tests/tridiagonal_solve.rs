@@ -83,6 +83,25 @@ fn singular_and_almost_singular() {
 }
 
 #[test]
+fn determinant_can_recover_after_a_large_partial_product() {
+    let shift = 1i64 << 58;
+    let band = vec![f(0); 79];
+    for exponent in [shift, -shift] {
+        let mut diag = vec![f(1).ldexp(exponent); 80];
+        assert_eq!(
+            tridiagonal_lu(&band, &diag, &band, 96)
+                .unwrap()
+                .determinant(),
+            Err(Error::Overflow)
+        );
+        diag[40..].fill(f(1).ldexp(-exponent));
+        diag[0] = f(-3).ldexp(exponent);
+        let factors = tridiagonal_lu(&band, &diag, &band, 96).unwrap();
+        assert_eq!(factors.determinant().unwrap(), f(-3));
+    }
+}
+
+#[test]
 fn malformed_and_empty_inputs() {
     let empty = tridiagonal_lu(&[], &[], &[], 72).unwrap();
     assert_eq!(empty.order(), 0);
@@ -119,14 +138,24 @@ fn shared_factorization_for_many_columns() {
     let a = tridiagonal_lu(&[f(4), f(5)], &[f(0), f(-2), f(1)], &[f(-1), f(2)], 108).unwrap();
     let b = Matrix::new(3, 100, (0..300).map(f).collect());
     let result = a.solve_matrix(&b).unwrap();
+    let transposed = a.solve_transpose_matrix(&b).unwrap();
     for j in 0..b.cols() {
-        let r = a.solve(&[0, 1, 2].map(|i| b.get(i, j).clone())).unwrap();
+        let col = [0, 1, 2].map(|i| b.get(i, j).clone());
+        let r = a.solve(&col).unwrap();
+        let t = a.solve_transpose(&col).unwrap();
         for (i, v) in r.iter().enumerate() {
             assert_eq!(result.get(i, j), v);
+            assert_eq!(transposed.get(i, j), &t[i]);
         }
     }
     #[cfg(feature = "parallel")]
     assert_eq!(a.solve_matrix_parallel(&b).unwrap(), result);
+    #[cfg(feature = "parallel")]
+    assert_eq!(a.solve_transpose_matrix_parallel(&b).unwrap(), transposed);
+    let empty = tridiagonal_lu(&[], &[], &[], 100).unwrap();
+    let wide = Matrix::new(0, usize::MAX, vec![]);
+    assert_eq!(empty.solve_transpose_matrix(&wide).unwrap(), wide);
+    assert_eq!(empty.solve_matrix(&wide).unwrap(), wide);
     assert_eq!(
         a.solve_matrix(&Matrix::new(3, 0, vec![])).unwrap().cols(),
         0

@@ -105,9 +105,16 @@ impl TridiagonalLu {
         let (mut lower, mut diag, mut upper) = (copy(l)?, copy(d)?, copy(u)?);
         let mut second = vec![Float::zero(w); n.saturating_sub(2)];
         let mut swaps = vec![false; lower.len()];
+        let mut scratch = FloatScratch::new();
+        let mut tmp = Float::zero(w);
+        // All nonzero significands now have w bits. Compare magnitudes
+        // without allocating copies, treating zero as the smallest.
+        fn magnitude(x: &Float) -> (Option<i64>, Option<&crate::Nat>) {
+            (x.exponent(), x.significand())
+        }
         for i in 0..lower.len() {
             // No other row can contain a nonzero entry in column i.
-            if lower[i].abs() > diag[i].abs() {
+            if magnitude(&lower[i]) > magnitude(&diag[i]) {
                 swaps[i] = true;
                 swap(&mut lower[i], &mut diag[i]);
                 swap(&mut upper[i], &mut diag[i + 1]);
@@ -121,18 +128,20 @@ impl TridiagonalLu {
             if lower[i].is_zero() {
                 continue;
             }
-            lower[i] = -lower[i].checked_div(&diag[i], w, Nearest)?;
-            let y = lower[i].checked_fma(&upper[i], &diag[i + 1], w, Nearest)?;
+            scratch.div_into(&mut tmp, &lower[i], &diag[i], Nearest)?;
+            tmp.neg_assign();
+            swap(&mut lower[i], &mut tmp);
+            scratch.fma_into(&mut tmp, &lower[i], &upper[i], &diag[i + 1], Nearest)?;
             // A rounded multiplier can give a spurious nonzero pivot
             // on a dependent row. Allow an adjacent row to rescue it.
             if let Some(e) = diag[i + 1].exponent() {
                 let threshold = e - (w - precision - 8) as i64;
                 let small = |x: &Float| x.exponent().is_none_or(|v| v < threshold);
-                if small(&y) && lower.get(i + 1).is_none_or(small) {
+                if small(&tmp) && lower.get(i + 1).is_none_or(small) {
                     return Err(Error::NoConvergence);
                 }
             }
-            diag[i + 1] = y;
+            swap(&mut diag[i + 1], &mut tmp);
             if swaps[i] && i < second.len() {
                 upper[i + 1] = lower[i].checked_mul(&second[i], w, Nearest)?;
             }
@@ -167,42 +176,67 @@ impl TridiagonalLu {
     /// Determinant from the pivot signs and diagonal of U.
     pub fn determinant(&self) -> Result<Float> {
         let mut det = Float::from_int(&Int::ONE, self.work, Nearest);
+        // Keep an independent scale so that a prefix of the product
+        // can overflow the binary exponent range and later cancel.
+        let mut scale = 0i128;
+        let mut tmp = Float::zero(self.work);
+        let mut scratch = FloatScratch::new();
         for value in &self.diag {
-            det.mul_assign_round(value, Nearest)?;
+            scratch.mul_into(&mut tmp, &det, value, Nearest)?;
+            swap(&mut det, &mut tmp);
+            let e = i128::from(det.exponent().unwrap()) + i128::from(self.work) - 1;
+            scale += e;
+            det.checked_ldexp_assign(-e)?;
         }
         if self.swaps.iter().filter(|&&x| x).count() % 2 == 1 {
             det.neg_assign();
         }
-        det.checked_round(self.precision, Nearest)
+        det.round_assign(self.precision, Nearest)?;
+        det.checked_ldexp_assign(scale)?;
+        Ok(det)
     }
 
     /// Solve A x = b in linear time. The right-hand side must be finite
     /// and match the matrix order or [`Error::Domain`] is returned.
     pub fn solve(&self, b: &[Float]) -> Result<Vec<Float>> {
-        self.apply(b, false)
+        self.apply(b, 1, false)
     }
 
     /// Solve Aᵀ x = b with the same factors and input rules as [`Self::solve`].
     pub fn solve_transpose(&self, b: &[Float]) -> Result<Vec<Float>> {
-        self.apply(b, true)
+        self.apply(b, 1, true)
     }
 
-    fn apply(&self, b: &[Float], transpose: bool) -> Result<Vec<Float>> {
+    fn apply(&self, b: &[Float], width: usize, transpose: bool) -> Result<Vec<Float>> {
         let n = self.order();
-        if b.len() != n {
+        if b.len() != n * width {
             return Err(Error::Domain);
         }
-        let mut x = Vec::with_capacity(n);
+        if b.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut x = Vec::with_capacity(b.len());
         for v in b {
             check(v)?;
             x.push(v.checked_round(self.work, Nearest)?);
         }
         let mut temp = Float::zero(self.work);
         let mut scratch = FloatScratch::new();
+        // Each row stores the same unknown across all right-hand sides.
+        // Visit those entries together and reuse the scalar temporaries.
+        let exchange = |x: &mut [Float], i: usize| {
+            let (before, after) = x.split_at_mut((i + 1) * width);
+            before[i * width..].swap_with_slice(&mut after[..width]);
+        };
         let mut update = |x: &mut [Float], i: usize, j: usize, c: &Float| -> Result<()> {
-            if !c.is_zero() && !x[j].is_zero() {
-                scratch.fma_into(&mut temp, c, &x[j], &x[i], Nearest)?;
-                swap(&mut x[i], &mut temp);
+            if !c.is_zero() {
+                for k in 0..width {
+                    let (a, b) = (i * width + k, j * width + k);
+                    if !x[b].is_zero() {
+                        scratch.fma_into(&mut temp, c, &x[b], &x[a], Nearest)?;
+                        swap(&mut x[a], &mut temp);
+                    }
+                }
             }
             Ok(())
         };
@@ -211,7 +245,7 @@ impl TridiagonalLu {
         if !transpose {
             for i in 0..self.lower.len() {
                 if self.swaps[i] {
-                    x.swap(i, i + 1);
+                    exchange(&mut x, i);
                 }
                 update(&mut x, i + 1, i, &self.lower[i])?;
             }
@@ -228,14 +262,16 @@ impl TridiagonalLu {
                 let k = if transpose { i - 2 } else { i + 2 };
                 update(&mut x, i, k, &self.second[i.min(k)])?;
             }
-            div.div_into(&mut quotient, &x[i], &self.diag[i], Nearest)?;
-            swap(&mut quotient, &mut x[i]);
+            for v in &mut x[i * width..(i + 1) * width] {
+                div.div_into(&mut quotient, v, &self.diag[i], Nearest)?;
+                swap(&mut quotient, v);
+            }
         }
         if transpose {
             for i in (0..self.lower.len()).rev() {
                 update(&mut x, i, i + 1, &self.lower[i])?;
                 if self.swaps[i] {
-                    x.swap(i, i + 1);
+                    exchange(&mut x, i);
                 }
             }
         }
@@ -244,33 +280,47 @@ impl TridiagonalLu {
         }
         Ok(x)
     }
+}
 
-    /// Solve all columns of a dense right-hand side with one factorization.
-    #[cfg(feature = "linalg")]
-    pub fn solve_matrix(&self, b: &crate::Matrix<Float>) -> Result<crate::Matrix<Float>> {
+#[cfg(feature = "linalg")]
+impl TridiagonalLu {
+    fn batch(&self, b: &crate::Matrix<Float>, transpose: bool) -> Result<crate::Matrix<Float>> {
         if b.rows() != self.order() {
             return Err(Error::Domain);
         }
-        let mut result = b.clone();
-        if !b.as_slice().is_empty() {
-            let mut column = Vec::with_capacity(b.rows());
-            for j in 0..b.cols() {
-                column.clear();
-                column.extend((0..b.rows()).map(|i| b.get(i, j).clone()));
-                for (i, value) in self.solve(&column)?.into_iter().enumerate() {
-                    result.set(i, j, value);
-                }
-            }
-        }
-        Ok(result)
+        let data = self.apply(b.as_slice(), b.cols(), transpose)?;
+        Ok(crate::Matrix::new(b.rows(), b.cols(), data))
+    }
+
+    /// Solve A X = B with one shared factorization. The right-hand sides
+    /// are columns of B and the result has the same shape as B.
+    pub fn solve_matrix(&self, b: &crate::Matrix<Float>) -> Result<crate::Matrix<Float>> {
+        self.batch(b, false)
+    }
+
+    /// Solve Aᵀ X = B with one shared factorization.
+    pub fn solve_transpose_matrix(&self, b: &crate::Matrix<Float>) -> Result<crate::Matrix<Float>> {
+        self.batch(b, true)
     }
 
     /// Solve independent columns concurrently with serial rounding order.
-    #[cfg(all(feature = "linalg", feature = "parallel"))]
+    #[cfg(feature = "parallel")]
     pub fn solve_matrix_parallel(&self, b: &crate::Matrix<Float>) -> Result<crate::Matrix<Float>> {
         if b.rows() != self.order() {
             return Err(Error::Domain);
         }
         crate::parallel::solve::columns(b, 3 * b.rows(), |v| self.solve(v))
+    }
+
+    /// Parallel version of [`Self::solve_transpose_matrix`].
+    #[cfg(feature = "parallel")]
+    pub fn solve_transpose_matrix_parallel(
+        &self,
+        b: &crate::Matrix<Float>,
+    ) -> Result<crate::Matrix<Float>> {
+        if b.rows() != self.order() {
+            return Err(Error::Domain);
+        }
+        crate::parallel::solve::columns(b, 3 * b.rows(), |v| self.solve_transpose(v))
     }
 }

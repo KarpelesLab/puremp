@@ -28,6 +28,33 @@ The two inputs must have equal orders. Each new coefficient divides
 by its degree, so in characteristic *p* the solution order must be
 less than *p*. This restriction also applies to homogeneous equations.
 
+## Rational powers and real roots
+
+`pow_ratio(p, q)` first reduces the exponent. If the reduced denominator
+is odd, the input may have a negative center. For example, the real
+cube root of −8 + *t* starts at −2 and has slope 1/12.
+
+```rust
+use puremp::{Rational, Taylor};
+
+let x = Taylor::variable(Rational::from(-8), 6);
+let y = x.cbrt()?;
+assert_eq!(y, x.rootn(3)?);
+assert_eq!(y, x.pow_ratio(2, 6)?);
+assert_eq!(y.derivative(1), Some("1/12".parse()?));
+assert_eq!(y.pow(3), x);
+assert_eq!(x.pow_ratio(-2, 3)?, y.pow(2).checked_recip()?);
+# Ok::<(), puremp::Error>(())
+```
+
+At zero only nonnegative integer powers are supported. A nonintegral
+power there can require fractional powers of the offset or additional
+input coefficients. For exact rational expansions, the numerator and
+denominator of the center must both admit the reduced root. Floating-point
+constants use directed root bounds and checked integer powers to avoid
+rounding the root twice. Later coefficients use the differential identity
+*q x y′* = *p x′ y* with roundoff at the working precision.
+
 ## Substitution
 
 Use `compose` when the argument of a known series is itself a series.

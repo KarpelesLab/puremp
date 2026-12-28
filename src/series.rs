@@ -32,6 +32,7 @@ use crate::{Error, Field, Rational, Result, Ring};
 mod composition;
 mod functions;
 mod pade;
+mod power;
 
 pub use pade::Pade;
 
@@ -86,7 +87,11 @@ impl<T> Taylor<T> {
 }
 
 // Natural multiples by doubling. Works in positive characteristic too.
-fn multiple<T: Ring>(value: &T, mut n: usize) -> T {
+fn multiple<T: Ring>(value: &T, n: usize) -> T {
+    unsigned_multiple(value, n as u128)
+}
+
+fn unsigned_multiple<T: Ring>(value: &T, mut n: u128) -> T {
     if T::EXACT && (n == 1 || value.is_zero()) {
         return value.clone();
     }
@@ -381,6 +386,21 @@ pub trait TaylorCoefficient: Field {
     /// Sine and cosine at the expansion point, in radians.
     fn sin_cos_constant(&self) -> Result<(Self, Self)>;
 
+    /// Integer in the coefficient field at the working precision.
+    /// Recurrence weights may be large even at low Taylor orders.
+    fn integer_constant(&self, n: i128) -> Self {
+        let y = unsigned_multiple(&self.one(), n.unsigned_abs());
+        if n < 0 { -y } else { y }
+    }
+
+    /// Real power at a nonzero expansion point for a reduced exponent
+    /// `p/q`, with `q > 0`. The default supports the center one.
+    fn pow_ratio_constant(&self, _p: i32, _q: u32) -> Result<Self> {
+        (*self == self.one())
+            .then(|| self.one())
+            .ok_or(Error::Domain)
+    }
+
     /// Tangent at the expansion point, in radians.
     fn tan_constant(&self) -> Result<Self> {
         let (s, c) = self.sin_cos_constant()?;
@@ -434,6 +454,12 @@ pub trait TaylorCoefficient: Field {
 }
 
 impl TaylorCoefficient for Rational {
+    fn integer_constant(&self, n: i128) -> Self {
+        Self::from(crate::Int::from(n))
+    }
+    fn pow_ratio_constant(&self, p: i32, q: u32) -> Result<Self> {
+        power::rational_constant(self, p, q)
+    }
     fn exp_constant(&self) -> Result<Self> {
         self.is_zero().then_some(Self::ONE).ok_or(Error::Domain)
     }
@@ -458,6 +484,16 @@ impl TaylorCoefficient for Rational {
 
 #[cfg(feature = "float")]
 impl TaylorCoefficient for crate::Float {
+    fn integer_constant(&self, n: i128) -> Self {
+        Self::from_int(
+            &crate::Int::from(n),
+            self.precision(),
+            crate::RoundingMode::Nearest,
+        )
+    }
+    fn pow_ratio_constant(&self, p: i32, q: u32) -> Result<Self> {
+        power::float_constant(self, p, q)
+    }
     fn exp_constant(&self) -> Result<Self> {
         self.checked_exp(self.precision(), crate::RoundingMode::Nearest)
     }
@@ -556,7 +592,7 @@ impl<T: TaylorCoefficient> Taylor<T> {
                 .count()
                 <= self.order() / 8
         {
-            self.sparse_sqrt(&mut out);
+            self.power_recurrence(&mut out, 1, 2);
             return Ok(out);
         }
         let divisor = out.value().clone() + out.value().clone();
@@ -581,44 +617,6 @@ impl<T: TaylorCoefficient> Taylor<T> {
             out.coefficients[n] = v / divisor.clone();
         }
         Ok(out)
-    }
-
-    // When x is sparse, use 2x y' = x' y instead of squaring the
-    // generally dense y. For each k > 0 the contribution to 2n x₀ yₙ
-    // is (3k - 2n) xₖ y_{n-k}. Only exact characteristic-zero fields
-    // use this recurrence, which can involve substantial cancellation.
-    fn sparse_sqrt(&self, out: &mut Self) {
-        let one = self.value().one();
-        let two = one.clone() + one;
-        let three = two.clone() + self.value().one();
-        let terms: Vec<_> = self
-            .coefficients
-            .iter()
-            .enumerate()
-            .skip(1)
-            .filter(|(_, x)| !x.is_zero())
-            .map(|(k, x)| (k, x, multiple(&three, k)))
-            .collect();
-        if terms.is_empty() {
-            return;
-        }
-        let mut twice_n = self.value().zero();
-        for n in 1..=self.order() {
-            twice_n = twice_n + two.clone();
-            let mut sum = self.value().zero();
-            for &(k, x, ref triple_k) in &terms {
-                if k > n {
-                    break;
-                }
-                let y = &out.coefficients[n - k];
-                if !y.is_zero() {
-                    sum = sum + (triple_k.clone() - twice_n.clone()) * x.clone() * y.clone();
-                }
-            }
-            if !sum.is_zero() {
-                out.coefficients[n] = sum / (twice_n.clone() * self.value().clone());
-            }
-        }
     }
 
     /// Sine and cosine in radians via their coupled differential equations.

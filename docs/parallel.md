@@ -91,10 +91,10 @@ The second column lists additional features when building with
 | Multiple right-hand sides | `linalg` or `sparse,float` | `solve_matrix_parallel` on dense or sparse LU and Cholesky factors |
 | Tridiagonal solves | `linalg` | `TridiagonalLu::solve_matrix_parallel` and `solve_transpose_matrix_parallel` |
 | Spline evaluation | `numerics` | `CubicSpline::eval_many_parallel` |
-| Two-dimensional complex transforms | `fft,matrix` | `fft2_parallel`, `ifft2_parallel` and the corresponding `Fft2Plan` methods, including in-place transforms |
+| [Two-dimensional transforms](fft.md#two-dimensional-transforms) | `fft,matrix` | `fft2_parallel`, `ifft2_parallel`, `rfft2_parallel`, `irfft2_parallel`, `dct2_parallel`, `idct2_parallel` and the corresponding `Fft2Plan` and `Dct2Plan` methods |
 | [Fourier and cosine transforms](fft.md) | `fft` | `fft_parallel`, `ifft_parallel`, `rfft_parallel`, `irfft_parallel`, `dct_parallel`, `idct_parallel` and the corresponding `FftPlan` and `DctPlan` methods |
 | Convolution and correlation | `fft` | `convolve_parallel`, `convolve_real_parallel`, `correlate_real_parallel`, `autocorrelate_real_parallel` |
-| Chebyshev interpolation | `numerics,fft` | `ChebyshevSeries::interpolate_parallel` |
+| Chebyshev interpolation | `numerics,fft` | `ChebyshevSeries::interpolate_parallel`, `ChebyshevSeries::interpolate_adaptive_parallel`, `ChebyshevPlan::interpolate_parallel` |
 | Polynomials | `poly` | `eval_many_parallel`. Add `fft` for `mul_fft_parallel` on integer, real and complex coefficients |
 | Automatic differentiation | None | `dual::gradient_parallel`, `dual::hessian_vector_product_parallel` and, with `matrix`, `dual::jacobian_parallel` and `dual::hessian_parallel` |
 | Numerical integration | `numerics` | `GaussRule::integrate_parallel`, `integrate_gauss_kronrod_parallel` and `integrate_tanh_sinh_parallel` |
@@ -119,8 +119,9 @@ per worker, or `for_each_chunk_mut(slice, size, f)` for disjoint writes.
 For repeated transforms of the same length, reuse a plan. At lengths with
 a prime factor above seven, `FftPlan::new_parallel` can also parallelize
 the transform of the Bluestein kernel during setup. Either kind of plan
-supports both serial and parallel calls. For matrices, `Fft2Plan` splits
-rows among workers, then splits columns. Reuse `Fft2Workspace` for the
+supports both serial and parallel calls. For matrices, `Fft2Plan` and
+`Dct2Plan` distribute independent rows or columns among workers for
+each pass. Reuse `Fft2Workspace` for the
 temporary buffers and benchmark the worker count on your matrix shape.
 
 For real samples, `rfft` and `rfft_parallel` return the nonnegative

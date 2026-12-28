@@ -28,7 +28,7 @@ impl GaussRule {
     /// Gauss–Jacobi for ∫₋₁¹ f(x) (1−x)^α (1+x)^β dx.
     /// Both exponents must be finite and strictly greater than −1.
     /// The weights sum to 2^(α+β+1) B(α+1,β+1). For the corresponding
-    /// expectation on [0,1] use [`Self::beta`] with shapes β+1 and α+1.
+    /// expectation on `[0,1]` use [`Self::beta`] with shapes β+1 and α+1.
     ///
     /// Equal exponents give exactly mirrored nodes and weights.
     /// The construction uses extra precision for large exponents because

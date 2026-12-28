@@ -223,12 +223,49 @@ assert!((p.integral()? - exact).abs() < tolerance);
 # Ok::<(), puremp::Error>(())
 ```
 
-`eval` uses Clenshaw's recurrence inside the interval, including both
-endpoints. The derivative is with respect to the original coordinate.
-`integral` computes the ordinary definite integral over the interval.
-Each uses only the stored coefficients and interval, so you can reuse
-the interpolant without calling the sampled function again. Check the
-approximation by increasing the order, especially for derivatives.
+Alternatively, `interpolate_lobatto` includes both endpoints. The
+type-I cosine transform here uses the real FFT of the even extension
+of length 2(*n* − 1). Both methods store the constant coefficient in
+full. Use `from_coefficients` for a known polynomial in the basis
+T₀(t), T₁(t), … with t = (2x − a − b)/(b − a).
+
+Inside the interval `eval` uses Clenshaw's recurrence. At the endpoints
+it sums the coefficients with the signs given by Tₖ(±1) = (±1)ᵏ.
+The derivative and antiderivative use the original coordinate x.
+`antiderivative(&c)` chooses the constant so the value at the left
+endpoint is c, up to rounding. `integral()` gives the ordinary integral
+over the entire interval. For a short subinterval use
+`integral_between(&u, &v)`. It multiplies a divided difference by the
+original width v − u, avoiding subtraction of two nearby primitive values.
+
+### Reusing a grid
+
+Build a `ChebyshevPlan` when working with several functions on the same
+interval. Choose `new` for interior nodes or `lobatto` to include the
+endpoints. Both accept samples in **ascending** order. The following
+example recovers slopes at all nine nodes and integrates x² on [0, 3].
+
+```rust
+use puremp::{ChebyshevPlan, Float, RoundingMode::Nearest};
+
+let f = |v| Float::from_f64(v, 128, Nearest);
+let grid = ChebyshevPlan::lobatto(9, &f(0.), &f(3.), 128)?;
+let samples: Vec<_> = grid.nodes().iter().map(|x| x * x).collect();
+let s = grid.interpolate_values(&samples)?;
+let slopes = grid.values(&s.derivative()?)?;
+assert_eq!(slopes[4], f(3.));
+assert_eq!(s.integral_between(&f(1.), &f(2.))?, f(7.) / f(3.));
+let weights = grid.quadrature_weights()?;
+assert_eq!(Float::checked_dot(&weights, &samples, 128, Nearest)?, f(9.));
+# Ok::<(), puremp::Error>(())
+```
+
+The weights implement Fejér's first rule on interior nodes and
+Clenshaw–Curtis quadrature on the endpoint grid. They include the
+interval scale. `values` evaluates a series with up to *n* coefficients
+on all *n* nodes in O(*n* log *n*) time. For an unknown degree,
+[adaptive interpolation](numerics.md#chebyshev-approximation) refines
+nested Lobatto grids and reuses samples.
 
 ## Precision and parallelism
 

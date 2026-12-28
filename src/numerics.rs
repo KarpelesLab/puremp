@@ -11,6 +11,8 @@
 //! `levenberg_marquardt` or `constrained_least_squares`. All check the rounded result.
 //!
 //! [`GaussRule`] reuses fixed-order quadrature nodes and weights.
+//! With `fft`, `ChebyshevSeries` fits a polynomial on a fixed or adaptive
+//! grid and `ChebyshevPlan` reuses nodes and transform phases.
 //! [`integrate`] and [`solve_ivp`] extrapolate in the squared mesh size.
 //! [`ode_dopri5`] and [`ode_dopri5_system`] adapt the step size locally.
 //! [`ode_dopri5_dense`] supports interpolation and locating event crossings.

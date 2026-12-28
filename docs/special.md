@@ -6,6 +6,29 @@ precision in bits and a rounding mode. On success it returns the correctly
 rounded value for the stored binary inputs. A decimal rounded on input
 can change the answer, especially near a pole or a branch point.
 
+## Logistic functions
+
+Use `checked_sigmoid` to convert log odds to a probability and
+`checked_logit` for the inverse on the open interval `(0,1)`. For
+log likelihoods, `checked_log_sigmoid(x)` retains the small negative
+tail even when the probability rounds to one. The related function
+`softplus(x)` gives ln(1 + exp(x)) and equals −log_sigmoid(−x).
+
+```rust
+use puremp::{Float, RoundingMode::Nearest};
+let x = Float::from_f64(1000., 128, Nearest);
+let one = Float::from_f64(1., 128, Nearest);
+assert_eq!(x.checked_sigmoid(128, Nearest)?, one);
+let log_p = x.checked_log_sigmoid(128, Nearest)?;
+assert!(log_p < Float::zero(128));
+assert_eq!(log_p, -(-x).checked_softplus(128, Nearest)?);
+# Ok::<(), puremp::Error>(())
+```
+
+The four functions also provide `checked_*_with_limit` methods and
+outward-rounded interval bounds. For predictions from fitted coefficients
+see [logistic regression](stats.md#multiple-predictors).
+
 ## Inverting probabilities
 
 Use the smaller probability directly. Suppose the upper tail probability

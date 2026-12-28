@@ -111,11 +111,11 @@
 )]
 #![cfg_attr(
     feature = "series",
-    doc = "- [`Taylor`] computes truncated series, higher derivatives, [rational powers](Taylor::pow_ratio), inverse series and [Padé approximants](Pade). [`Taylor::solve_linear_ode`] expands solutions of first-order linear equations (`series`)."
+    doc = "- [`Taylor`] computes truncated series, higher derivatives, [rational powers](Taylor::pow_ratio), inverse series and [Padé approximants](Pade). Expand solutions with [`Taylor::solve_implicit`], [`Taylor::solve_linear_ode`] and [`Taylor::solve_second_order_ode`] (`series`)."
 )]
 #![cfg_attr(
     feature = "float",
-    doc = "- [`special`] covers certified special functions and probability tails (`float`)."
+    doc = "- [`special`] covers certified special functions and probability tails. See [`Float::checked_sigmoid`], [`Float::checked_log_sigmoid`], [`Float::checked_softplus`] and [`Float::checked_logit`] for logistic functions (`float`)."
 )]
 #![cfg_attr(
     feature = "numerics",
@@ -155,11 +155,11 @@
 )]
 #![cfg_attr(
     all(feature = "fft", feature = "matrix"),
-    doc = "- [`fft2`] and [`ifft2`] transform complex matrices. [`Fft2Plan`] and [`Fft2Workspace`] support repeated in-place transforms (`fft` and `matrix`)."
+    doc = "- [`fft2`], [`rfft2`] and [`dct2`] transform matrices. [`Fft2Plan`] and [`Dct2Plan`] share [`Fft2Workspace`] for repeated transforms (`fft` and `matrix`)."
 )]
 #![cfg_attr(
     all(feature = "fft", feature = "numerics"),
-    doc = "- [`ChebyshevSeries`] interpolates a function for repeated evaluation, differentiation and integration (`fft` and `numerics`)."
+    doc = "- [`ChebyshevSeries`] supports fixed and [adaptive interpolation](ChebyshevSeries::interpolate_adaptive), differentiation and integration. Reuse [`ChebyshevPlan`] for grid evaluation or quadrature (`fft` and `numerics`)."
 )]
 #![cfg_attr(
     feature = "linalg",

@@ -11,9 +11,10 @@ any Bluestein convolution kernel.
 | Complex samples | `fft` | `ifft` | `FftPlan` |
 | Real samples | `rfft` | `irfft` | `FftPlan` |
 | Real samples in a cosine basis | `dct` | `idct` | `DctPlan` |
+| Complex matrix entries with `matrix` | `fft2` | `ifft2` | `Fft2Plan` |
 
-Each transform takes O(*n* log *n*) arithmetic operations and O(*n*)
-space. Empty inputs produce empty outputs. A length made up of factors
+Each one-dimensional transform takes O(*n* log *n*) arithmetic operations
+and O(*n*) space. Empty inputs produce empty outputs. A length made up of factors
 2, 3, 5 and 7 uses those radices directly. For example, a 1,536-point
 FFT uses three 512-point transforms and one radix-three stage. The
 complex workspace has 1,536 entries. Powers of two need no complex
@@ -22,9 +23,8 @@ transform pack adjacent samples into a half-length transform.
 
 Other lengths use Bluestein's algorithm, with a convolution padded to
 the next power of two at least 2*n* − 1. For small prime lengths,
-Bluestein setup and padding can make a direct
-transform with precomputed coefficients faster. Benchmark at the lengths
-and precisions you use.
+Bluestein setup and padding can make a direct transform with precomputed
+coefficients faster. Benchmark at the lengths and precisions you use.
 
 ## Real spectra
 
@@ -62,6 +62,35 @@ unchanged on validation errors. Complex signals can use
 `fft_in_place` and `ifft_in_place` with the same workspace. Plans
 are immutable, so concurrent operations can share a plan with separate
 workspaces.
+
+## Two-dimensional transforms
+
+With `matrix` enabled, `fft2` transforms the rows and columns of a
+`Matrix<Complex<Float>>`, keeping guard bits between passes. Output
+entry `(u, v)` represents frequency *u* along the row index and *v*
+along the column index. Entry `(0, 0)` holds the sum of all entries.
+The inverse divides by the total number of entries. Both directions
+preserve the matrix shape, including empty dimensions.
+
+```rust
+use puremp::{Complex, Float, Matrix, RoundingMode::Nearest, fft::Fft2Plan};
+
+let plan = Fft2Plan::new(2, 4, 96)?;
+let mut work = plan.workspace();
+let z = |x| Complex::new(Float::from_f64(x, 96, Nearest), Float::zero(96));
+let mut data = Matrix::new(2, 4, [1., 2., 3., 4., 5., 6., 7., 8.].map(z).to_vec());
+plan.fft2_in_place(&mut data, &mut work)?;
+assert_eq!(data.get(0, 0), &z(36.));
+assert_eq!(data.get(1, 0), &z(-16.));
+plan.ifft2_in_place(&mut data, &mut work)?;
+assert_eq!(data.get(1, 3), &z(8.));
+# Ok::<(), puremp::Error>(())
+```
+
+Serial execution uses one column buffer and one reusable workspace for
+both axes. Parallel execution distributes rows and then groups of columns
+across workers. Each worker retains its own scratch space in the supplied
+`Fft2Workspace`.
 
 ## Convolution and correlation
 

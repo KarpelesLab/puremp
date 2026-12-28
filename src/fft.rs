@@ -3,7 +3,8 @@
 //! For real signals, [`rfft`] and [`irfft`] use only the nonnegative
 //! frequencies. [`dct`] and [`idct`] transform between real samples and
 //! cosine coefficients. Reuse [`FftPlan`] or [`DctPlan`] for repeated
-//! transforms at the same length and precision.
+//! transforms at the same length and precision. With the `matrix`
+//! feature, `fft2` and `ifft2` transform complex rectangular matrices.
 //!
 //! With the `poly` feature, `Poly::mul_fft` multiplies float, complex float
 //! or integer polynomials. Integers use exact modular transforms.
@@ -449,6 +450,11 @@ impl FftPlan {
 
     fn build<const PAR: bool>(len: usize, precision: u64) -> Result<Self> {
         let working = working_precision(precision, len)?;
+        Self::build_at::<PAR>(len, precision, working)
+    }
+
+    // Both axes of a matrix transform share the same guard precision.
+    fn build_at<const PAR: bool>(len: usize, precision: u64, working: u64) -> Result<Self> {
         padded_length(len)?;
         let (m, mixed) = if len == 0 || len.is_power_of_two() {
             (len, None)
@@ -742,6 +748,13 @@ fn convolution<const PAR: bool>(a: &[C], b: &[C], precision: u64) -> Result<Vec<
     }
     Ok(x)
 }
+
+#[cfg(feature = "matrix")]
+mod two_dimensional;
+#[cfg(feature = "matrix")]
+pub use two_dimensional::{Fft2Plan, Fft2Workspace, fft2, ifft2};
+#[cfg(all(feature = "matrix", feature = "parallel"))]
+pub use two_dimensional::{fft2_parallel, ifft2_parallel};
 
 mod cosine;
 pub use cosine::{DctPlan, dct, idct};

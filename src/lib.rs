@@ -310,12 +310,16 @@ pub use fft::{
     DctPlan, FftPlan, FftWorkspace, autocorrelate_real, convolve, convolve_real, correlate_real,
     dct, fft, idct, ifft, irfft, rfft,
 };
+#[cfg(all(feature = "fft", feature = "matrix"))]
+pub use fft::{Fft2Plan, Fft2Workspace, fft2, ifft2};
 #[cfg(all(feature = "fft", feature = "parallel"))]
 pub use fft::{
     autocorrelate_real_parallel, convolve_parallel, convolve_real_parallel,
     correlate_real_parallel, dct_parallel, fft_parallel, idct_parallel, ifft_parallel,
     irfft_parallel, rfft_parallel,
 };
+#[cfg(all(feature = "fft", feature = "matrix", feature = "parallel"))]
+pub use fft::{fft2_parallel, ifft2_parallel};
 
 #[cfg(feature = "units")]
 pub mod units;

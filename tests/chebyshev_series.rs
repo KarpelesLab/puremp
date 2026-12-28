@@ -154,3 +154,47 @@ fn parallel_sampling_has_identical_results_and_reports_leftmost_error() {
         assert_eq!(err, Err(Error::DivisionByZero));
     });
 }
+
+#[test]
+fn primitive_derivative_and_oriented_integrals() {
+    let (a, b) = (f(-3), f(5));
+    for n in [1, 2, 3, 7, 18] {
+        let c: Vec<_> = (0..n).map(|i| f(i % 9 - 3)).collect();
+        let s = ChebyshevSeries::from_coefficients(&c, &a, &b, 128).unwrap();
+        let primitive = s.antiderivative(&f(7)).unwrap();
+        assert_eq!(primitive.order(), s.order() + 1);
+        close(primitive.eval(&a).unwrap(), f(7));
+        close(primitive.eval(&b).unwrap(), s.integral().unwrap() + f(7));
+        let derivative = primitive.derivative().unwrap();
+        for (actual, expected) in derivative.coefficients().iter().zip(&c) {
+            assert!((actual - expected).abs() < f(1).ldexp(-128));
+        }
+        for i in -6..=10 {
+            let x = f(i).ldexp(-1);
+            let y = f(2) - &x;
+            let area = s.integral_between(&x, &y).unwrap();
+            assert_eq!(s.integral_between(&y, &x).unwrap(), -&area);
+            close(
+                area,
+                primitive.eval(&y).unwrap() - primitive.eval(&x).unwrap(),
+            );
+        }
+        assert_eq!(s.integral_between(&a, &f(6)), Err(Error::Domain));
+        assert_eq!(s.antiderivative(&Float::infinity(128)), Err(Error::Domain));
+    }
+}
+
+#[test]
+fn narrow_interval_and_endpoint_cancellation() {
+    let s = ChebyshevSeries::from_coefficients(&[f(2), f(1)], &f(-1), &f(1), 128).unwrap();
+    let x = f(1).ldexp(-1);
+    let h = f(1).ldexp(-4000);
+    let y = x.add(&h, 4100, Nearest);
+    assert_eq!(s.integral_between(&x, &y).unwrap(), f(5) * h.ldexp(-1));
+    let huge = f(1).ldexp(2000);
+    let p =
+        ChebyshevSeries::from_coefficients(&[f(1), huge.clone(), f(0), -huge], &f(-1), &f(1), 128)
+            .unwrap();
+    assert_eq!(p.eval(&f(-1)).unwrap(), f(1));
+    assert_eq!(p.eval(&f(1)).unwrap(), f(1));
+}

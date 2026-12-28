@@ -8,6 +8,7 @@ use crate::{Error, Float, FloatScratch, Int, Result, RoundingMode::Nearest};
 use alloc::{vec, vec::Vec};
 
 mod adaptive;
+mod calculus;
 mod plan;
 pub use plan::ChebyshevPlan;
 
@@ -32,6 +33,24 @@ impl Domain {
             precision,
         })
     }
+
+    fn coordinate(&self, x: &Float) -> Result<Float> {
+        check(x)?;
+        if x < &self.a || x > &self.b {
+            return Err(Error::Domain);
+        }
+        let w = self.half.precision();
+        if x == &self.a || x == &self.b {
+            return Ok(Float::from_f64(
+                if x == &self.a { -1. } else { 1. },
+                w,
+                Nearest,
+            ));
+        }
+        x.checked_sub(&self.center, w, Nearest)?
+            .checked_div(&self.half, w, Nearest)
+    }
+
     fn map(&self, t: &Float) -> Result<Float> {
         let w = self.half.precision();
         let x = t.checked_fma(&self.half, &self.center, w, Nearest)?;
@@ -172,14 +191,21 @@ impl ChebyshevSeries {
     /// Evaluates the series by Clenshaw's recurrence. Nonfinite arguments
     /// and arguments outside the interpolation interval give [`Error::Domain`].
     pub fn eval(&self, x: &Float) -> Result<Float> {
-        check(x)?;
-        if x < &self.domain.a || x > &self.domain.b {
-            return Err(Error::Domain);
-        }
+        let t = self.domain.coordinate(x)?;
         let w = self.domain.half.precision();
-        let t = x
-            .checked_sub(&self.domain.center, w, Nearest)?
-            .checked_div(&self.domain.half, w, Nearest)?;
+        if self.order() == 1 {
+            return self.coefficients[0].checked_round(self.precision(), Nearest);
+        }
+        if x == &self.domain.b {
+            return Float::checked_sum(&self.coefficients, self.precision(), Nearest);
+        }
+        if x == &self.domain.a {
+            let mut terms = self.coefficients.clone();
+            for x in terms.iter_mut().skip(1).step_by(2) {
+                x.neg_assign();
+            }
+            return Float::checked_sum(&terms, self.precision(), Nearest);
+        }
         let twice = t.checked_ldexp(1)?;
         let (mut b1, mut b2) = (Float::zero(w), Float::zero(w));
         let mut diff = Float::zero(w);

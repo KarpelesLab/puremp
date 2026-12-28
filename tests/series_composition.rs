@@ -138,7 +138,7 @@ fn rounded_composition_keeps_horner_order() {
 }
 
 #[test]
-fn binomial_inverses_at_nonunit_scales() {
+fn binomial_inverses_with_rational_scales() {
     for n in [31, 32, 33, 47, 64] {
         let t = Taylor::variable(q(0), n);
         for m in 2..=9 {
@@ -178,5 +178,42 @@ fn reversion_at_uneven_precision_steps() {
         let g = f.revert().unwrap();
         assert_eq!(f.compose(&g).unwrap(), t);
         assert_eq!(g.compose(&f).unwrap(), t);
+    }
+}
+
+#[test]
+fn short_inner_powers_match_full_horner() {
+    for order in [15, 16, 17, 32, 47] {
+        let outer = Taylor::new((0..=order).map(|k| q(k as i64 % 5 - 2)).collect());
+        for degree in [2, 3, 5, 7, 8] {
+            let mut terms = vec![q(0); order + 1];
+            terms[1] = q(-2);
+            terms[degree] = q(3);
+            let inner = Taylor::new(terms);
+            assert_eq!(outer.compose(&inner).unwrap(), horner(&outer, &inner));
+        }
+    }
+}
+
+#[cfg(feature = "float")]
+#[test]
+fn sparse_right_operand_preserves_rounded_order() {
+    use puremp::{Float, RoundingMode::Nearest};
+    let scalar = |i: i64| Float::from_int(&Int::from(i), 7 + i.unsigned_abs() % 11, Nearest);
+    let f = Taylor::new((0..=48).map(|k| scalar(k * 5 % 37 - 17)).collect());
+    let mut terms = vec![Float::zero(23); 49];
+    for (k, c) in [(1, 13), (13, -19), (31, 17), (47, 31)] {
+        terms[k] = scalar(c);
+    }
+    let g = Taylor::new(terms);
+    for (expected, actual) in [
+        (product(&f, &g), f.mul(&g)),
+        (horner(&f, &g), f.compose(&g).unwrap()),
+    ] {
+        assert_eq!(actual, expected);
+        for (x, y) in actual.coefficients().iter().zip(expected.coefficients()) {
+            assert_eq!(x.precision(), y.precision());
+            assert_eq!(x.is_sign_negative(), y.is_sign_negative());
+        }
     }
 }

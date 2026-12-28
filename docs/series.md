@@ -235,13 +235,16 @@ check the result at higher precision. Intermediate binary exponents must
 fit in `i64`.
 
 Composition skips terms that cannot contribute to the requested order.
-Dense exact series use blocks of powers, and enabling `poly` also permits
-packed multiplication for dense rational coefficients. With `poly`,
+Exact composition uses wider blocks for low-degree inner polynomials
+and stores only the coefficients their powers can reach. Products skip
+long gaps between nonzero terms, including for rounded coefficients.
+Enabling `poly` permits packed multiplication for dense rational
+coefficients. With `poly`,
 division by a long dense exact series solves first for the low terms,
 then uses a product to find the residual. For a reciprocal, Newton's
 method reuses the low terms to solve for the rest. Dense exact exponentials
-and linear differential equations use the same block splitting, with each
-row scaled by its degree. Floating-point division and composition keep the
+and first-order linear differential equations use the same block splitting,
+with each row scaled by its degree. Floating-point division and composition keep the
 original evaluation order. Exact division skips long gaps between
 nonzero denominator terms. Exact recurrences for exp, ln and paired
 trigonometric functions skip trailing zero terms.

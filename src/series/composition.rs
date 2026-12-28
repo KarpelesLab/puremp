@@ -46,6 +46,22 @@ pub(super) fn product<T: Ring>(a: &[T], b: &[T], count: usize, zero: &T) -> Vec<
         }
         return out;
     }
+    // Keep the same order of products, including for rounded fields,
+    // while avoiding repeated scans through a long sparse right operand.
+    if a.len() >= 8 && b.len() >= 8 && b.iter().filter(|x| !x.is_zero()).count() <= b.len() / 4 {
+        let active: Vec<_> = b.iter().enumerate().filter(|(_, x)| !x.is_zero()).collect();
+        for (k, x) in a.iter().enumerate() {
+            if !x.is_zero() {
+                for &(j, y) in &active {
+                    if k + j >= dst.len() {
+                        break;
+                    }
+                    accumulate(&mut dst[k + j], x.clone() * y.clone(), zero);
+                }
+            }
+        }
+        return out;
+    }
     for (k, x) in a.iter().enumerate() {
         if !x.is_zero() {
             for (d, y) in dst[k..].iter_mut().zip(b) {
@@ -119,8 +135,11 @@ fn compose<T: Ring>(outer: &[T], inner: &[T], n: usize) -> Vec<T> {
     // Brent–Kung rectangular splitting. Store u^1,...,u^m once, evaluate
     // each block as a linear combination, then use Horner in u^m. This
     // takes about 2 sqrt(n) series products for a dense order-n input.
-    let block = if T::EXACT && outer.len() >= 16 && inner.len() - v >= 8 {
-        outer.len().isqrt()
+    let block = if T::EXACT && outer.len() >= 16 {
+        let m = outer.len().isqrt();
+        // Powers of a low-degree polynomial are short. A wider block
+        // reduces the number of full-length Horner multiplications.
+        if inner.len() - v < 8 { 2 * m } else { m }
     } else {
         1
     };
@@ -128,7 +147,9 @@ fn compose<T: Ring>(outer: &[T], inner: &[T], n: usize) -> Vec<T> {
     if block > 1 {
         powers.push(inner.to_vec());
         for i in 1..block {
-            let next = product(&powers[i - 1], inner, n + 1, &zero);
+            let prev = &powers[i - 1];
+            let count = (n + 1).min(prev.len().saturating_add(inner.len() - 1));
+            let next = product(prev, inner, count, &zero);
             powers.push(next);
         }
     }

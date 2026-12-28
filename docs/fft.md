@@ -13,9 +13,16 @@ any Bluestein convolution kernel.
 | Real samples in a cosine basis | `dct` | `idct` | `DctPlan` |
 
 Each transform takes O(*n* log *n*) arithmetic operations and O(*n*)
-space. Power-of-two lengths use radix two. Other positive lengths use
-Bluestein's algorithm. Empty inputs produce empty outputs.
-For small prime lengths, Bluestein setup and padding can make a direct
+space. Empty inputs produce empty outputs. A length made up of factors
+2, 3, 5 and 7 uses those radices directly. For example, a 1,536-point
+FFT uses three 512-point transforms and one radix-three stage. The
+complex workspace has 1,536 entries. Powers of two need no complex
+workspace. At even lengths in this family the real FFT and cosine
+transform pack adjacent samples into a half-length transform.
+
+Other lengths use Bluestein's algorithm, with a convolution padded to
+the next power of two at least 2*n* − 1. For small prime lengths,
+Bluestein setup and padding can make a direct
 transform with precomputed coefficients faster. Benchmark at the lengths
 and precisions you use.
 

@@ -9,8 +9,9 @@
 //! or integer polynomials. Integers use exact modular transforms.
 //! [`fft`] uses the negative sign in the exponent. [`ifft`] uses the
 //! positive sign and divides by the length. Both return frequencies or
-//! samples in natural order. The transform uses radix two for power-of-two
-//! lengths and Bluestein's chirp convolution otherwise. Both paths take
+//! samples in natural order. The transform uses radices 2, 3, 5 and 7 for
+//! lengths factored entirely into these primes, and Bluestein's chirp
+//! convolution for other lengths. All paths take
 //! `O(n log n)` complex operations and `O(n)` storage.
 //!
 //! The precision is the number of bits in each output component. Guard bits
@@ -266,24 +267,28 @@ impl Butterfly {
                     core::mem::swap(b, &mut self.temp);
                 }
             }
-            let Self {
-                temp, sum, scratch, ..
-            } = self;
-            scratch
-                .add_into(&mut sum.re, &a.re, &b.re, Nearest)
-                .unwrap();
-            scratch
-                .add_into(&mut sum.im, &a.im, &b.im, Nearest)
-                .unwrap();
-            scratch
-                .sub_into(&mut temp.re, &a.re, &b.re, Nearest)
-                .unwrap();
-            scratch
-                .sub_into(&mut temp.im, &a.im, &b.im, Nearest)
-                .unwrap();
-            core::mem::swap(b, temp);
-            core::mem::swap(a, sum);
+            self.pair(a, b);
         }
+    }
+
+    fn pair(&mut self, a: &mut C, b: &mut C) {
+        let Self {
+            temp, sum, scratch, ..
+        } = self;
+        scratch
+            .add_into(&mut sum.re, &a.re, &b.re, Nearest)
+            .unwrap();
+        scratch
+            .add_into(&mut sum.im, &a.im, &b.im, Nearest)
+            .unwrap();
+        scratch
+            .sub_into(&mut temp.re, &a.re, &b.re, Nearest)
+            .unwrap();
+        scratch
+            .sub_into(&mut temp.im, &a.im, &b.im, Nearest)
+            .unwrap();
+        core::mem::swap(b, temp);
+        core::mem::swap(a, sum);
     }
 }
 
@@ -393,10 +398,18 @@ impl FftWorkspace {
     }
 }
 
+mod mixed;
+
+enum Algorithm {
+    RadixTwo,
+    Mixed(mixed::Mixed),
+    Bluestein(Chirp),
+}
+
 /// Reusable forward and inverse transforms at one length and output precision.
 ///
-/// Roots of unity and, for non-power-of-two lengths, the Bluestein phases
-/// and transformed convolution kernel are computed once. A plan is immutable
+/// Roots of unity and any Bluestein phases and transformed convolution
+/// kernel are computed once. A plan is immutable
 /// and can be shared by multiple threads.
 ///
 /// ```
@@ -416,7 +429,7 @@ pub struct FftPlan {
     precision: u64,
     working: u64,
     roots: Vec<C>,
-    chirp: Option<Chirp>,
+    algorithm: Algorithm,
 }
 
 impl FftPlan {
@@ -427,7 +440,7 @@ impl FftPlan {
     }
 
     /// As [`Self::new`], using parallel butterflies for the transformed
-    /// chirp kernel at non-power-of-two lengths. Either plan supports
+    /// chirp kernel when Bluestein is needed. Either plan supports
     /// both serial and parallel execution.
     #[cfg(feature = "parallel")]
     pub fn new_parallel(len: usize, precision: u64) -> Result<Self> {
@@ -436,28 +449,35 @@ impl FftPlan {
 
     fn build<const PAR: bool>(len: usize, precision: u64) -> Result<Self> {
         let working = working_precision(precision, len)?;
-        let padded = len > 0 && !len.is_power_of_two();
-        let m = if padded {
-            padded_length(len.checked_add(len - 1).ok_or(Error::Overflow)?)?
+        padded_length(len)?;
+        let (m, mixed) = if len == 0 || len.is_power_of_two() {
+            (len, None)
+        } else if let Some(mixed) = mixed::Mixed::new(len, working)? {
+            (1 << len.trailing_zeros(), Some(mixed))
         } else {
-            padded_length(len)?
+            (
+                padded_length(len.checked_add(len - 1).ok_or(Error::Overflow)?)?,
+                None,
+            )
         };
         let roots = if m <= 2 {
             Vec::new()
         } else {
             roots(m, working)
         };
-        let chirp = if padded {
-            Some(Chirp::new::<PAR>(len, m, working, &roots)?)
+        let algorithm = if let Some(mixed) = mixed {
+            Algorithm::Mixed(mixed)
+        } else if len == m {
+            Algorithm::RadixTwo
         } else {
-            None
+            Algorithm::Bluestein(Chirp::new::<PAR>(len, m, working, &roots)?)
         };
         Ok(Self {
             len,
             precision,
             working,
             roots,
-            chirp,
+            algorithm,
         })
     }
 
@@ -477,10 +497,29 @@ impl FftPlan {
     }
 
     /// Temporary complex entries for in-place complex transforms.
-    /// Radix-two plans require none. A packed real inverse can instead
-    /// use the workspace to hold half the sample count.
+    /// Radix-two plans require none, mixed-radix plans use the sample
+    /// count and Bluestein plans use the padded convolution length.
+    /// A packed real transform can use half the sample count.
     pub fn workspace_len(&self) -> usize {
-        self.chirp.as_ref().map_or(0, |c| c.spectrum.len())
+        match &self.algorithm {
+            Algorithm::RadixTwo => 0,
+            Algorithm::Mixed(_) => self.len,
+            Algorithm::Bluestein(c) => c.spectrum.len(),
+        }
+    }
+
+    // Full complex transforms and packed real transforms use the same
+    // plan. A packed transform needs only half the power-of-two factor.
+    fn smooth<const PAR: bool>(&self, data: &mut [C], work: &mut FftWorkspace) {
+        match &self.algorithm {
+            Algorithm::Mixed(mixed) => {
+                work.buffer.clear();
+                work.buffer.resize(data.len(), zero(self.working));
+                mixed.run::<PAR>(data, &self.roots, &mut work.buffer);
+            }
+            Algorithm::RadixTwo => radix_two::<PAR>(data, &self.roots),
+            Algorithm::Bluestein(_) => unreachable!(),
+        }
     }
 
     /// Creates scratch storage sized for this plan.
@@ -510,7 +549,7 @@ impl FftPlan {
             return;
         }
         let w = self.working;
-        if let Some(c) = &self.chirp {
+        if let Algorithm::Bluestein(c) = &self.algorithm {
             // 2jk = j² + k² - (j-k)². Never reuse the old padding
             // after a convolution or a change of transform length.
             let buffer = &mut work.buffer;
@@ -536,7 +575,7 @@ impl FftPlan {
                 }
             });
         } else {
-            radix_two::<PAR>(data, &self.roots);
+            self.smooth::<PAR>(data, work);
         }
         if inverse {
             finish_inverse::<PAR>(data, w);
@@ -625,7 +664,7 @@ fn transform(input: &[C], precision: u64, inverse: bool) -> Result<Vec<C>> {
 /// Computes `X[k] = Σ x[j] exp(-2πi jk/n)` at any input length.
 /// An empty slice transforms to an empty vector. Returns [`Error::Domain`]
 /// for nonfinite input or zero precision, and [`Error::Overflow`] for
-/// unrepresentable workspace dimensions or precision. Bluestein transforms
+/// unrepresentable workspace dimensions or precision. Transform setup
 /// may return [`Error::ResourceLimit`] if the starting phase cannot be
 /// certified within the checked trigonometric functions' budget.
 pub fn fft(input: &[Complex<Float>], precision: u64) -> Result<Vec<Complex<Float>>> {

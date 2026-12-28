@@ -12,7 +12,7 @@ fn samples(n: usize) -> Vec<Complex<Float>> {
 
 #[test]
 fn forward_inverse_and_workspace() {
-    for n in [0, 1, 129, 256, 385, 1024] {
+    for n in [0, 1, 129, 256, 385, 945, 1024, 1536] {
         let x = samples(n);
         let p = FftPlan::new(n, 84).unwrap();
         let mut work = p.workspace();
@@ -90,5 +90,26 @@ fn late_stages_with_different_worker_limits() {
     for threads in [1, 2, 5, 8] {
         let parallel = with_threads(threads, || plan.fft_parallel(&x).unwrap());
         assert_eq!(parallel, serial);
+    }
+}
+
+#[test]
+fn mixed_radix_strips_and_groups_match_across_worker_limits() {
+    // Exercise both early independent groups and the final long strips,
+    // including a packed real transform with an odd half length.
+    for n in [1575, 1890, 2400] {
+        let x = samples(n);
+        let real = x.iter().map(|z| z.re.clone()).collect::<Vec<_>>();
+        let plan = FftPlan::new(n, 84).unwrap();
+        let serial = plan.fft(&x).unwrap();
+        let bins = plan.rfft(&real).unwrap();
+        let back = plan.irfft(&bins).unwrap();
+        for threads in [1, 3, 7] {
+            with_threads(threads, || {
+                assert_eq!(plan.fft_parallel(&x).unwrap(), serial);
+                assert_eq!(plan.rfft_parallel(&real).unwrap(), bins);
+                assert_eq!(plan.irfft_parallel(&bins).unwrap(), back);
+            });
+        }
     }
 }

@@ -10,7 +10,7 @@ fn value(n: i32) -> Float {
 fn packed_matches_full_transform() {
     let tol = value(1).ldexp(-104);
     for n in [
-        0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 16, 17, 64, 128, 256, 1024, 2048,
+        0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 14, 16, 17, 30, 60, 64, 98, 128, 210, 256, 1024, 1536, 2048,
     ] {
         let x: Vec<_> = (0..n).map(|i| value((i * 31 % 57) as i32 - 28)).collect();
         let full = fft(
@@ -132,7 +132,7 @@ fn real_plan_validation_leaves_outputs_unchanged() {
 #[test]
 fn planned_bins_match_high_precision_direct_formula() {
     use puremp::FftPlan;
-    for n in [1, 2, 3, 4, 5, 8, 11, 16, 32] {
+    for n in [1, 2, 3, 4, 5, 6, 8, 11, 16, 18, 28, 32, 50, 70, 105] {
         let samples = (0..n)
             .map(|i| value((17 * i % 19) as i32 - 8))
             .collect::<Vec<_>>();

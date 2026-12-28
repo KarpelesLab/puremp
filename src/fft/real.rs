@@ -5,8 +5,8 @@ use super::*;
 /// 0 through floor(n/2), or an empty vector for an empty input. The DC
 /// and (for even n) Nyquist bins have zero imaginary component.
 ///
-/// Power-of-two lengths pack adjacent samples into a half-length FFT.
-/// Other lengths use the arbitrary-length complex transform. Precision
+/// Even lengths with factors only from 2, 3, 5 and 7 pack adjacent
+/// samples into a half-length FFT. Other lengths use a full FFT. Precision
 /// and error conventions are those of [`super::fft`].
 ///
 /// ```
@@ -147,6 +147,17 @@ impl FftPlan {
         self.real_inverse::<true>(input, output, work)
     }
 
+    fn packed_roots(&self) -> Option<&[C]> {
+        if self.len < 2 || !self.len.is_multiple_of(2) {
+            return None;
+        }
+        match &self.algorithm {
+            Algorithm::RadixTwo => Some(&self.roots),
+            Algorithm::Mixed(mixed) => Some(&mixed.phases),
+            Algorithm::Bluestein(_) => None,
+        }
+    }
+
     fn real_forward<const PAR: bool>(
         &self,
         input: &[Float],
@@ -170,7 +181,17 @@ impl FftPlan {
     ) {
         let (n, w, p) = (self.len, self.working, self.precision);
         output.clear();
-        if n < 2 || !n.is_power_of_two() {
+        if let Some(roots) = self.packed_roots() {
+            output.reserve_exact(n / 2 + 1);
+            pack(input, output, w);
+            self.smooth::<PAR>(output, work);
+            split::<PAR, false>(output, roots, p);
+            let nyquist = core::mem::replace(&mut output[0].im, Float::zero(p));
+            for v in &mut output[1..] {
+                round_output(v, p);
+            }
+            output.push(C::new(nyquist, Float::zero(p)));
+        } else {
             output.extend(input.map(|x| C::new(x.round(w, Nearest), Float::zero(w))));
             self.execute::<PAR>(output, work, false);
             output.truncate(bins(n));
@@ -180,16 +201,6 @@ impl FftPlan {
                     output[n / 2].im = Float::zero(p);
                 }
             }
-        } else {
-            output.reserve_exact(n / 2 + 1);
-            pack(input, output, w);
-            radix_two::<PAR>(output, &self.roots);
-            split::<PAR, false>(output, &self.roots, p);
-            let nyquist = core::mem::replace(&mut output[0].im, Float::zero(p));
-            for v in &mut output[1..] {
-                round_output(v, p);
-            }
-            output.push(C::new(nyquist, Float::zero(p)));
         }
     }
 
@@ -214,7 +225,7 @@ impl FftPlan {
         let (n, w, p) = (self.len, self.working, self.precision);
         output.clear();
         output.reserve_exact(n);
-        if n < 2 || !n.is_power_of_two() {
+        let Some(roots) = self.packed_roots() else {
             // The complex inverse starts with a conjugation. Fill the
             // reflected half in its final orientation, rounding only once.
             let mut full = Vec::with_capacity(n);
@@ -222,20 +233,35 @@ impl FftPlan {
             full.extend((input.len()..n).map(|k| rounded(&input[n - k], w)));
             self.execute::<PAR>(&mut full, work, true);
             output.extend(full.into_iter().map(|z| z.re));
+            return;
+        };
+        let z = &mut work.buffer;
+        z.clear();
+        z.reserve_exact(if matches!(self.algorithm, Algorithm::Mixed(_)) {
+            n
         } else {
-            let z = &mut work.buffer;
-            z.clear();
-            z.reserve_exact(n / 2);
-            z.push(C::new(
-                input[0].re.round(w, Nearest),
-                input[n / 2].re.round(w, Nearest),
-            ));
-            z.extend(input[1..n / 2].iter().map(|v| rounded(v, w)));
-            unpack::<PAR>(z, &self.roots, w);
-            for mut v in z.drain(..) {
-                round_output(&mut v, p);
-                output.extend([v.re, v.im]);
-            }
+            n / 2
+        });
+        z.push(C::new(
+            input[0].re.round(w, Nearest),
+            input[n / 2].re.round(w, Nearest),
+        ));
+        z.extend(input[1..n / 2].iter().map(|v| rounded(v, w)));
+        if let Algorithm::Mixed(mixed) = &self.algorithm {
+            // Reuse the second half of the complex workspace for
+            // the permutation of the half-length packed input.
+            split::<PAR, true>(z, roots, w);
+            z.resize(n, zero(w));
+            let (packed, scratch) = z.split_at_mut(n / 2);
+            mixed.run::<PAR>(packed, &self.roots, scratch);
+            z.truncate(n / 2);
+            finish_inverse::<PAR>(z, w);
+        } else {
+            unpack::<PAR>(z, roots, w);
+        }
+        for mut v in z.drain(..) {
+            round_output(&mut v, p);
+            output.extend([v.re, v.im]);
         }
     }
 }
@@ -279,14 +305,14 @@ pub(super) fn split<const PAR: bool, const INVERSE: bool>(z: &mut [C], roots: &[
     if m == 1 {
         return;
     }
-    if !INVERSE {
+    if !INVERSE && m.is_multiple_of(2) {
         z[m / 2].im.neg_assign();
     }
     if m == 2 {
         return;
     }
     let (left, right) = z.split_at_mut(m / 2 + 1);
-    let left = &mut left[1..m / 2];
+    let left = &mut left[1..m.div_ceil(2)];
     #[cfg(feature = "parallel")]
     if PAR {
         let jobs = crate::parallel::workers(left.len(), 128);

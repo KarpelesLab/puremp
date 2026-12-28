@@ -28,7 +28,9 @@ fn close(z: &C, target: &C) {
 
 #[test]
 fn forward_matches_direct_dft() {
-    for n in [1, 2, 3, 4, 5, 6, 8, 9, 12, 13, 16] {
+    for n in [
+        1, 2, 3, 4, 5, 6, 7, 8, 9, 12, 13, 16, 21, 25, 27, 35, 42, 49, 60, 105,
+    ] {
         let x = signal(n);
         let y = fft(&x, P).unwrap();
         let step =
@@ -54,7 +56,7 @@ fn forward_matches_direct_dft() {
 
 #[test]
 fn inverse_normalization() {
-    for n in [1, 2, 4, 7, 16, 21, 32, 67, 128] {
+    for n in [1, 2, 4, 7, 16, 21, 32, 67, 128, 384, 625, 729, 1000, 1536] {
         let x = signal(n);
         let y = ifft(&fft(&x, P).unwrap(), P).unwrap();
         for (a, b) in y.iter().zip(x) {
@@ -130,7 +132,7 @@ fn extreme_precision_and_exponents_are_rejected() {
 fn reuse_plans_and_scratch_without_carrying_samples() {
     use puremp::{FftPlan, FftWorkspace};
     let mut work = FftWorkspace::new();
-    for n in [0, 1, 2, 8, 73, 17, 4, 3, 71] {
+    for n in [0, 1, 2, 8, 73, 17, 4, 3, 50, 105, 71] {
         let plan = FftPlan::new(n, P).unwrap();
         assert_eq!(plan.len(), n);
         assert_eq!(plan.precision(), P);
@@ -156,6 +158,43 @@ fn reuse_plans_and_scratch_without_carrying_samples() {
             for (x, y) in data.iter().zip(original) {
                 close(x, &y);
             }
+        }
+    }
+}
+
+#[test]
+fn workspace_size_tracks_the_selected_algorithm() {
+    use puremp::FftPlan;
+    for (n, needed) in [
+        (0, 0),
+        (128, 0),
+        (3, 3),
+        (75, 75),
+        (210, 210),
+        (2400, 2400),
+        (11, 32),
+        (22, 64),
+        (257, 1024),
+    ] {
+        let plan = FftPlan::new(n, 93).unwrap();
+        assert_eq!(plan.workspace_len(), needed, "n={n}");
+        let mut work = plan.workspace();
+        let before = work.capacity();
+        let mut data = signal(n);
+        plan.fft_in_place(&mut data, &mut work).unwrap();
+        plan.ifft_in_place(&mut data, &mut work).unwrap();
+        assert_eq!(work.capacity(), before);
+        if needed == n {
+            let x = signal(n).into_iter().map(|z| z.re).collect::<Vec<_>>();
+            let (mut bins, mut back) = (Vec::new(), Vec::new());
+            plan.rfft_into(&x, &mut bins, &mut work).unwrap();
+            plan.irfft_into(&bins, &mut back, &mut work).unwrap();
+            assert_eq!(work.capacity(), before);
+            assert!(
+                x.iter()
+                    .zip(back)
+                    .all(|(a, b)| (a - b).abs() < num(1).ldexp(-75))
+            );
         }
     }
 }

@@ -278,37 +278,79 @@ fn sin_cos(run: Run, bits: u32, a: &Float, x: &RFloat) {
     run.measure("float.sin_cos", bits, "MPFR", native);
 }
 
+fn dyadic(bits: u32, seed: u64) -> (Float, RFloat) {
+    let (n, z, _) = operand(bits, seed);
+    let a = Float::from_int_exp(&n, 1 - i64::from(bits), bits.into(), Nearest);
+    let x = RFloat::with_val(bits, &z) >> (bits - 1);
+    (a, x)
+}
+
+fn float_case(
+    run: Run,
+    bits: u32,
+    label: &str,
+    pure: impl Fn() -> Float,
+    rug: impl Fn() -> RFloat,
+    native: impl Fn() -> RFloat,
+) {
+    let reference = native();
+    assert_eq!(rug(), reference, "{label} Rug {bits}");
+    let value = pure();
+    assert_eq!(value.precision(), u64::from(bits));
+    assert_eq!(value, exact(&reference), "{label} puremp {bits}");
+    run.measure(label, bits, "puremp", pure);
+    run.measure(label, bits, "Rug", rug);
+    run.measure(label, bits, "MPFR", native);
+}
+
+// The regular workloads and high-precision pairs share the same operand
+// conversion, checks and measurement code.
+macro_rules! scalar {
+    ($run:ident, $bits:ident, $label:literal, $pure:expr, $rug:expr, $op:ident, $($arg:ident),+) => {
+        float_case($run, $bits, $label, || $pure, || RFloat::with_val($bits, $rug), || {
+            let mut out = RFloat::new($bits);
+            // SAFETY: all operands are initialized, finite and positive,
+            // and the output is disjoint from the borrowed inputs.
+            unsafe { mpfr::$op(out.as_raw_mut(), $(black_box(&$arg).as_raw(),)+ mpfr::rnd_t::RNDN) };
+            out
+        })
+    };
+}
+
+fn exp_ln(run: Run, bits: u32, a: &Float, x: &RFloat) {
+    scalar!(
+        run,
+        bits,
+        "float.ln",
+        black_box(a).ln(bits.into(), Nearest),
+        black_box(x).ln_ref(),
+        log,
+        x
+    );
+    scalar!(
+        run,
+        bits,
+        "float.exp",
+        black_box(a).exp(bits.into(), Nearest),
+        black_box(x).exp_ref(),
+        exp,
+        x
+    );
+}
+
+// Compare both sides of the old and new table cutoffs with identical inputs.
+// The logarithm uses 24 initial guard bits, so its last table-backed output
+// precision is 24 bits below the corresponding table size.
+const EXP_LN_BOUNDARIES: [u32; 4] = [8192, 9216 - 24, 16384, 16448 - 24];
+
 fn floats(run: Run, bits: u32) {
     let prec = u64::from(bits);
-    let make = |seed| {
-        let (n, z, _) = operand(bits, seed);
-        let a = Float::from_int_exp(&n, 1 - i64::from(bits), prec, Nearest);
-        let x = RFloat::with_val(bits, &z) >> (bits - 1);
-        (a, x)
-    };
-    let (a, x) = make(1);
-    let (b, y) = make(2);
-    let (c, z) = make(3);
-    macro_rules! case {
-        ($label:literal, $pure:expr, $rug:expr, $op:ident, $($arg:ident),+) => {{
-            let pure = || $pure;
-            let rug = || RFloat::with_val(bits, $rug);
-            let native = || {
-                let mut out = RFloat::new(bits);
-                // SAFETY: all operands are initialized, finite and positive,
-                // and the output is disjoint from the borrowed inputs.
-                unsafe { mpfr::$op(out.as_raw_mut(), $(black_box(&$arg).as_raw(),)+ mpfr::rnd_t::RNDN) };
-                out
-            };
-            let reference = native();
-            assert_eq!(rug(), reference, "{} Rug {bits}", $label);
-            assert_eq!(pure(), exact(&reference), "{} puremp {bits}", $label);
-            run.measure($label, bits, "puremp", pure);
-            run.measure($label, bits, "Rug", rug);
-            run.measure($label, bits, "MPFR", native);
-        }};
-    }
-    case!(
+    let (a, x) = dyadic(bits, 1);
+    let (b, y) = dyadic(bits, 2);
+    let (c, z) = dyadic(bits, 3);
+    scalar!(
+        run,
+        bits,
         "float.add",
         black_box(&a).add(&b, prec, Nearest),
         black_box(&x) + &y,
@@ -316,7 +358,9 @@ fn floats(run: Run, bits: u32) {
         x,
         y
     );
-    case!(
+    scalar!(
+        run,
+        bits,
         "float.mul",
         black_box(&a).mul(&b, prec, Nearest),
         black_box(&x) * &y,
@@ -324,14 +368,18 @@ fn floats(run: Run, bits: u32) {
         x,
         y
     );
-    case!(
+    scalar!(
+        run,
+        bits,
         "float.square",
         black_box(&a).mul(&a, prec, Nearest),
         black_box(&x).square_ref(),
         sqr,
         x
     );
-    case!(
+    scalar!(
+        run,
+        bits,
         "float.hypot",
         black_box(&a).hypot(&b, prec, Nearest),
         black_box(&x).hypot_ref(&y),
@@ -339,7 +387,9 @@ fn floats(run: Run, bits: u32) {
         x,
         y
     );
-    case!(
+    scalar!(
+        run,
+        bits,
         "float.fma",
         black_box(&a).fma(&b, &c, prec, Nearest),
         black_box(&x).mul_add_ref(&y, &z),
@@ -348,7 +398,9 @@ fn floats(run: Run, bits: u32) {
         y,
         z
     );
-    case!(
+    scalar!(
+        run,
+        bits,
         "float.div",
         black_box(&a).div(&b, prec, Nearest),
         black_box(&x) / &y,
@@ -356,35 +408,28 @@ fn floats(run: Run, bits: u32) {
         x,
         y
     );
-    case!(
+    scalar!(
+        run,
+        bits,
         "float.sqrt",
         black_box(&a).sqrt(prec, Nearest),
         black_box(&x).sqrt_ref(),
         sqrt,
         x
     );
-    case!(
-        "float.ln",
-        black_box(&a).ln(prec, Nearest),
-        black_box(&x).ln_ref(),
-        log,
-        x
-    );
-    case!(
-        "float.exp",
-        black_box(&a).exp(prec, Nearest),
-        black_box(&x).exp_ref(),
-        exp,
-        x
-    );
-    case!(
+    exp_ln(run, bits, &a, &x);
+    scalar!(
+        run,
+        bits,
         "float.sin",
         black_box(&a).sin(prec, Nearest),
         black_box(&x).sin_ref(),
         sin,
         x
     );
-    case!(
+    scalar!(
+        run,
+        bits,
         "float.cos",
         black_box(&a).cos(prec, Nearest),
         black_box(&x).cos_ref(),
@@ -480,6 +525,12 @@ fn main() {
     for bits in [53, 256, 1024, 4096] {
         floats(run, bits);
     }
+    for boundary in EXP_LN_BOUNDARIES {
+        let (a, x) = dyadic(boundary, 1);
+        for bits in [boundary, boundary + 1] {
+            exp_ln(run, bits, &a, &x);
+        }
+    }
     eprintln!("all results verified");
 }
 
@@ -489,6 +540,40 @@ fn compare_partial_limbs() {
     for bits in [17, 63, 65, 127, 193, 521] {
         integers(run, bits);
         floats(run, bits);
+    }
+}
+
+#[test]
+fn compare_exp_ln_transitions() {
+    use puremp::RoundingMode::*;
+    use rug::float::Round;
+
+    for boundary in EXP_LN_BOUNDARIES {
+        for seed in [1, 9, 24, 45, 87] {
+            let (a, x) = dyadic(boundary, seed);
+            for bits in [boundary, boundary + 1] {
+                for (mode, rnd) in [
+                    (Nearest, Round::Nearest),
+                    (TowardNegative, Round::Down),
+                    (TowardPositive, Round::Up),
+                    (TowardZero, Round::Zero),
+                    (AwayFromZero, Round::AwayZero),
+                ] {
+                    let exp = RFloat::with_val_round(bits, x.exp_ref(), rnd).0;
+                    let ln = RFloat::with_val_round(bits, x.ln_ref(), rnd).0;
+                    assert_eq!(
+                        a.checked_exp(bits.into(), mode),
+                        Ok(exact(&exp)),
+                        "exp at {bits} bits, {mode:?}, seed {seed}"
+                    );
+                    assert_eq!(
+                        a.checked_ln(bits.into(), mode),
+                        Ok(exact(&ln)),
+                        "ln at {bits} bits, {mode:?}, seed {seed}"
+                    );
+                }
+            }
+        }
     }
 }
 

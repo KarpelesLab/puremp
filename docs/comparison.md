@@ -73,6 +73,16 @@ C libraries use their own build configuration.
   and cosine.
   Each reference comparison uses the complete MPFR significand and binary
   exponent.
+- `float.exp` and `float.ln` also measure pairs of output precisions
+  starting at 8192, 9192, 16384 and 16424 bits. Each pair uses the same
+  exact input, first at its own precision and then with one extra output
+  bit. The first two pairs cover the former reduction limits. The last
+  two cover the current switch from table reduction to repeated squaring
+  for `exp` and to the arithmetic–geometric mean for `ln`. With the initial
+  24 guard bits, the 16448-bit log table covers requests through 16424
+  bits. A hard rounding decision can require an earlier fallback.
+  The test suite checks both sides of each boundary with five inputs
+  in all five rounding modes against MPFR.
 - `float.square` compares `a.mul(&a, ...)` with Rug's square and
   `mpfr_sqr`. The `float.hypot` row compares the single-rounding
   Euclidean norm √(a² + b²) with Rug and `mpfr_hypot`.

@@ -3,8 +3,9 @@
 //! For real signals, [`rfft`] and [`irfft`] use only the nonnegative
 //! frequencies. [`dct`] and [`idct`] transform between real samples and
 //! cosine coefficients. Reuse [`FftPlan`] or [`DctPlan`] for repeated
-//! transforms at the same length and precision. With the `matrix`
-//! feature, `fft2` and `ifft2` transform complex rectangular matrices.
+//! transforms at the same length and precision. The `matrix` feature
+//! adds two-dimensional transforms of rectangular matrices with
+//! `fft2`, `rfft2`, `dct2` and their normalized inverses.
 //!
 //! With the `poly` feature, `Poly::mul_fft` multiplies float, complex float
 //! or integer polynomials. Integers use exact modular transforms.
@@ -399,6 +400,14 @@ impl FftWorkspace {
     }
 }
 
+// One independent line of a separable real or complex transform.
+#[derive(Default)]
+struct LineScratch {
+    fft: FftWorkspace,
+    column: Vec<C>,
+    samples: Vec<Float>,
+}
+
 mod mixed;
 
 enum Algorithm {
@@ -754,9 +763,13 @@ fn convolution<const PAR: bool>(a: &[C], b: &[C], precision: u64) -> Result<Vec<
 #[cfg(feature = "matrix")]
 mod two_dimensional;
 #[cfg(feature = "matrix")]
-pub use two_dimensional::{Fft2Plan, Fft2Workspace, fft2, ifft2, irfft2, rfft2};
+pub use two_dimensional::{
+    Dct2Plan, Fft2Plan, Fft2Workspace, dct2, fft2, idct2, ifft2, irfft2, rfft2,
+};
 #[cfg(all(feature = "matrix", feature = "parallel"))]
-pub use two_dimensional::{fft2_parallel, ifft2_parallel, irfft2_parallel, rfft2_parallel};
+pub use two_dimensional::{
+    dct2_parallel, fft2_parallel, idct2_parallel, ifft2_parallel, irfft2_parallel, rfft2_parallel,
+};
 
 mod cosine;
 pub use cosine::{DctPlan, dct, idct};

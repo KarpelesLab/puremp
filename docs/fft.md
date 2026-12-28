@@ -13,6 +13,7 @@ any Bluestein convolution kernel.
 | Real samples in a cosine basis | `dct` | `idct` | `DctPlan` |
 | Complex matrix entries with `matrix` | `fft2` | `ifft2` | `Fft2Plan` |
 | Real matrix entries with `matrix` | `rfft2` | `irfft2` | `Fft2Plan` |
+| Cosine coefficients of real matrices with `matrix` | `dct2` | `idct2` | `Dct2Plan` |
 
 Each one-dimensional transform takes O(*n* log *n*) arithmetic operations
 and O(*n*) space. Empty inputs produce empty outputs. A length made up of factors
@@ -172,6 +173,30 @@ assert_eq!(c[0].to_f64(), 12.);
 c[1..].fill(Float::zero(96));
 let mean = plan.idct(&c)?;
 assert!(mean.iter().all(|v| v.to_f64() == 3.));
+# Ok::<(), puremp::Error>(())
+```
+
+### Two-dimensional cosine transforms
+
+With `matrix` enabled, `dct2` applies the type-II transform on each axis
+of a real matrix. The coefficient at `(0, 0)` holds the sum of all samples.
+Both directions preserve the full shape. The inverse `idct2` applies
+the normalized type-III transform on each axis. Guard bits carry through
+both passes. A `Dct2Plan` and an `Fft2Plan` can share an `Fft2Workspace`
+across successive transforms.
+
+```rust
+use puremp::{Dct2Plan, Float, Matrix, RoundingMode::Nearest};
+
+let plan = Dct2Plan::new(2, 4, 96)?;
+let mut work = plan.workspace();
+let mut x = Matrix::new(2, 4, (1..=8).map(|i| Float::from_f64(i as f64, 96, Nearest)).collect());
+plan.dct2_in_place(&mut x, &mut work)?;
+assert_eq!(x.get(0, 0).to_f64(), 36.);
+// Keep just the horizontal and vertical DC component.
+x.as_mut_slice()[1..].fill(Float::zero(96));
+plan.idct2_in_place(&mut x, &mut work)?;
+assert!(x.as_slice().iter().all(|v| v.to_f64() == 4.5));
 # Ok::<(), puremp::Error>(())
 ```
 

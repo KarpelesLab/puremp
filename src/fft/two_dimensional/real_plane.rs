@@ -185,6 +185,7 @@ impl Fft2Plan {
         let workers = work.active::<PAR>(self.rows, self.cols);
         let data = output.as_mut_slice();
         each_row(data, b, workers, |i, row, s| {
+            let s = &mut s.line;
             let x = &input.as_slice()[i * self.cols..(i + 1) * self.cols];
             self.row
                 .forward_samples::<PAR>(x.iter(), &mut s.column, &mut s.fft);
@@ -241,6 +242,7 @@ impl Fft2Plan {
         // DC, Re(1), Im(1), Re(2), Im(2), ..., optional Nyquist.
         let offset = |k: usize| (2 * k).saturating_sub(1).min(n);
         column_groups(data, b, workers, offset, |range, strip, s| {
+            let s = &mut s.line;
             let first = offset(range.start);
             for k in range {
                 s.column.clear();
@@ -262,6 +264,7 @@ impl Fft2Plan {
             }
         });
         each_row(data, n, workers, |_, row, s| {
+            let s = &mut s.line;
             s.column.clear();
             let mut take = |i: usize| core::mem::replace(&mut row[i], Float::zero(w));
             for k in 0..b {

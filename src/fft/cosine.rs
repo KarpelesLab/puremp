@@ -66,11 +66,13 @@ impl DctPlan {
     }
 
     fn build<const PAR: bool>(len: usize, precision: u64) -> Result<Self> {
-        let mut fft = FftPlan::build::<PAR>(len, precision)?;
+        Self::build_at::<PAR>(len, precision, working_precision(precision, len)?)
+    }
+
+    pub(super) fn build_at<const PAR: bool>(len: usize, precision: u64, w: u64) -> Result<Self> {
         // Keep all the FFT guard bits for the rotation. Only the final
         // cosine coefficients or real samples are rounded to precision.
-        let w = fft.working;
-        fft.precision = w;
+        let fft = FftPlan::build_at::<PAR>(len, w, w)?;
         let mut phases = Vec::with_capacity(len / 2);
         if len > 2 {
             let denominator = Float::from_int(&Int::from(len), w, Nearest).ldexp(1);
@@ -112,32 +114,45 @@ impl DctPlan {
     /// Transforms a real signal into cosine coefficients as in [`dct`].
     /// Returns [`Error::Domain`] on a length mismatch or nonfinite input.
     pub fn dct(&self, input: &[Float]) -> Result<Vec<Float>> {
-        self.forward::<false>(input)
+        self.transform::<false>(input, false)
     }
 
     /// Reconstructs the samples from the coefficients as in [`idct`].
     /// Input requirements are the same as for [`Self::dct`].
     pub fn idct(&self, input: &[Float]) -> Result<Vec<Float>> {
-        self.inverse::<false>(input)
+        self.transform::<false>(input, true)
     }
 
     /// Parallel [`Self::dct`] with identical rounding.
     #[cfg(feature = "parallel")]
     pub fn dct_parallel(&self, input: &[Float]) -> Result<Vec<Float>> {
-        self.forward::<true>(input)
+        self.transform::<true>(input, false)
     }
 
     /// Parallel [`Self::idct`] with identical rounding.
     #[cfg(feature = "parallel")]
     pub fn idct_parallel(&self, input: &[Float]) -> Result<Vec<Float>> {
-        self.inverse::<true>(input)
+        self.transform::<true>(input, true)
     }
 
-    fn check(&self, input: &[Float]) -> Result<()> {
+    fn transform<const PAR: bool>(&self, input: &[Float], inverse: bool) -> Result<Vec<Float>> {
         if input.len() != self.len() {
             return Err(Error::Domain);
         }
-        validate_values(input.iter())
+        validate_values(input.iter())?;
+        let mut output = vec![Float::zero(self.precision); self.len()];
+        self.apply::<PAR>(
+            Some(input),
+            &mut output,
+            &mut LineScratch::default(),
+            inverse,
+        );
+        Ok(output)
+    }
+
+    #[cfg(feature = "matrix")]
+    pub(super) fn scratch_len(&self) -> usize {
+        self.fft.workspace_len().max(self.len())
     }
 
     // With the even samples followed by the reversed odd samples,
@@ -168,34 +183,46 @@ impl DctPlan {
         }
     }
 
-    fn forward<const PAR: bool>(&self, input: &[Float]) -> Result<Vec<Float>> {
-        self.check(input)?;
-        let even = input.iter().step_by(2);
-        let odd = input.iter().skip(1).step_by(2).rev();
-        let mut spectrum = Vec::new();
-        self.fft
-            .forward_samples::<PAR>(even.chain(odd), &mut spectrum, &mut FftWorkspace::new());
-        self.rotate::<PAR>(&mut spectrum, false);
-        let n = self.len();
-        let mut output = vec![Float::zero(self.precision); n];
-        for (k, mut z) in spectrum.into_iter().enumerate() {
-            round_output(&mut z, self.precision);
-            output[k] = z.re;
-            if k > 0 && 2 * k < n {
-                output[n - k] = z.im;
-            }
-        }
-        Ok(output)
-    }
-
-    fn inverse<const PAR: bool>(&self, input: &[Float]) -> Result<Vec<Float>> {
-        self.check(input)?;
+    // Matrix passes can reuse the line buffers and supply the input
+    // in the destination itself. Finish reading before writing any entry.
+    pub(super) fn apply<const PAR: bool>(
+        &self,
+        source: Option<&[Float]>,
+        output: &mut [Float],
+        scratch: &mut LineScratch,
+        inverse: bool,
+    ) {
         let n = self.len();
         if n == 0 {
-            return Ok(Vec::new());
+            return;
         }
+        let input = source.unwrap_or(output);
+        let LineScratch {
+            fft,
+            column: spectrum,
+            samples,
+        } = scratch;
+        if !inverse {
+            let even = input.iter().step_by(2);
+            let odd = input.iter().skip(1).step_by(2).rev();
+            self.fft
+                .forward_samples::<PAR>(even.chain(odd), spectrum, fft);
+            self.rotate::<PAR>(spectrum, false);
+            for (k, mut z) in spectrum.drain(..).enumerate() {
+                if self.precision != self.fft.working {
+                    round_output(&mut z, self.precision);
+                }
+                output[k] = z.re;
+                if k > 0 && 2 * k < n {
+                    output[n - k] = z.im;
+                }
+            }
+            return;
+        }
+
         let w = self.fft.working;
-        let mut spectrum = Vec::with_capacity(n / 2 + 1);
+        spectrum.clear();
+        spectrum.reserve_exact(n / 2 + 1);
         for k in 0..=n / 2 {
             let re = input[k].round(w, Nearest);
             let im = if k > 0 && 2 * k < n {
@@ -205,20 +232,18 @@ impl DctPlan {
             };
             spectrum.push(C::new(re, im));
         }
-        self.rotate::<PAR>(&mut spectrum, true);
-        let mut permuted = Vec::new();
-        self.fft
-            .inverse_bins::<PAR>(&spectrum, &mut permuted, &mut FftWorkspace::new());
-        let mut output = vec![Float::zero(self.precision); n];
-        for (k, mut x) in permuted.into_iter().enumerate() {
+        self.rotate::<PAR>(spectrum, true);
+        self.fft.inverse_bins::<PAR>(spectrum, samples, fft);
+        for (k, mut x) in samples.drain(..).enumerate() {
             let j = if k < n.div_ceil(2) {
                 2 * k
             } else {
                 2 * (n - 1 - k) + 1
             };
-            x.round_assign(self.precision, Nearest)?;
+            if self.precision != w {
+                x.round_assign(self.precision, Nearest).unwrap();
+            }
             output[j] = x;
         }
-        Ok(output)
     }
 }

@@ -3,6 +3,11 @@ use super::*;
 use crate::Matrix;
 use core::{mem::swap, ops::Range};
 
+mod cosine_plane;
+pub use cosine_plane::{Dct2Plan, dct2, idct2};
+#[cfg(feature = "parallel")]
+pub use cosine_plane::{dct2_parallel, idct2_parallel};
+
 mod real_plane;
 pub use real_plane::{irfft2, rfft2};
 #[cfg(feature = "parallel")]
@@ -49,12 +54,11 @@ pub fn ifft2_parallel(input: &Matrix<C>, precision: u64) -> Result<Matrix<C>> {
 
 #[derive(Default)]
 struct Scratch {
-    fft: FftWorkspace,
-    column: Vec<C>,
-    samples: Vec<Float>,
+    line: LineScratch,
+    real_column: Vec<Float>,
 }
 
-/// Reusable scratch storage for [`Fft2Plan`]. Holds line buffers and
+/// Reusable scratch storage for [`Fft2Plan`] and [`Dct2Plan`]. Holds line buffers and
 /// a one-dimensional transform workspace for each active worker.
 /// Retains its buffers across changes of shape and worker count.
 #[derive(Default)]
@@ -71,13 +75,43 @@ impl Fft2Workspace {
     }
 
     /// Total capacity of the retained complex buffers, in entries.
-    /// Excludes the separate real sample buffers.
+    /// Excludes the separate real sample buffers counted by [`Self::real_capacity`].
     pub fn capacity(&self) -> usize {
         self.workers
             .iter()
-            .map(|s| s.fft.capacity() + s.column.capacity())
+            .map(|s| s.line.fft.capacity() + s.line.column.capacity())
             .sum()
     }
+
+    /// Total capacity of the retained real sample buffers, in entries.
+    pub fn real_capacity(&self) -> usize {
+        self.workers
+            .iter()
+            .map(|s| s.line.samples.capacity() + s.real_column.capacity())
+            .sum()
+    }
+}
+
+// Use a common working precision for both axes. Empty matrices need no
+// roots, even if the other dimension is very large.
+fn axes<T>(
+    rows: usize,
+    cols: usize,
+    precision: u64,
+    build: impl Fn(usize, u64) -> Result<T>,
+) -> Result<(T, Option<T>)> {
+    let size = rows.checked_mul(cols).ok_or(Error::Overflow)?;
+    if size > isize::MAX as usize / core::mem::size_of::<C>() {
+        return Err(Error::Overflow);
+    }
+    let w = working_precision(precision, size)?;
+    let row = build(if size == 0 { 0 } else { cols }, w)?;
+    let column = if size == 0 || rows == cols {
+        None
+    } else {
+        Some(build(rows, w)?)
+    };
+    Ok((row, column))
 }
 
 /// A reusable two-dimensional Fourier transform for a fixed matrix shape.
@@ -113,17 +147,9 @@ impl Fft2Plan {
     }
 
     fn build<const PAR: bool>(rows: usize, cols: usize, precision: u64) -> Result<Self> {
-        let size = rows.checked_mul(cols).ok_or(Error::Overflow)?;
-        if size > isize::MAX as usize / core::mem::size_of::<C>() {
-            return Err(Error::Overflow);
-        }
-        let w = working_precision(precision, size)?;
-        let row = FftPlan::build_at::<PAR>(if size == 0 { 0 } else { cols }, w, w)?;
-        let column = if size == 0 || rows == cols {
-            None
-        } else {
-            Some(FftPlan::build_at::<PAR>(rows, w, w)?)
-        };
+        let (row, column) = axes(rows, cols, precision, |n, w| {
+            FftPlan::build_at::<PAR>(n, w, w)
+        })?;
         Ok(Self {
             rows,
             cols,
@@ -175,11 +201,14 @@ impl Fft2Plan {
         let (column, fft) = self.lengths();
         Fft2Workspace {
             workers: vec![Scratch {
-                fft: FftWorkspace {
-                    buffer: Vec::with_capacity(fft),
+                line: LineScratch {
+                    fft: FftWorkspace {
+                        buffer: Vec::with_capacity(fft),
+                    },
+                    column: Vec::with_capacity(column),
+                    samples: Vec::new(),
                 },
-                column: Vec::with_capacity(column),
-                samples: Vec::new(),
+                real_column: Vec::new(),
             }],
         }
     }
@@ -279,10 +308,10 @@ impl Fft2Plan {
             } else {
                 self.column()
             };
-            axis.execute::<PAR>(data, &mut workers[0].fft, false);
+            axis.execute::<PAR>(data, &mut workers[0].line.fft, false);
         } else {
             each_row(data, self.cols, workers, |_, row, s| {
-                self.row.execute::<false>(row, &mut s.fft, false);
+                self.row.execute::<false>(row, &mut s.line.fft, false);
             });
             self.forward_columns(data, self.cols, workers);
         }
@@ -306,12 +335,12 @@ impl Fft2Plan {
             workers,
             |k| k,
             |range, strip, s| {
-                s.column.resize(self.rows, zero(self.row.working));
+                s.line.column.resize(self.rows, zero(self.row.working));
                 for j in 0..range.len() {
-                    exchange(strip, j, &mut s.column);
+                    exchange(strip, j, &mut s.line.column);
                     self.column()
-                        .execute::<false>(&mut s.column, &mut s.fft, false);
-                    exchange(strip, j, &mut s.column);
+                        .execute::<false>(&mut s.line.column, &mut s.line.fft, false);
+                    exchange(strip, j, &mut s.line.column);
                 }
             },
         );

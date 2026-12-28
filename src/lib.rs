@@ -317,13 +317,13 @@ pub use simplex::{LinearProgram, LpResult, Relation, simplex};
 
 #[cfg(feature = "fft")]
 pub mod fft;
+#[cfg(all(feature = "fft", feature = "matrix"))]
+pub use fft::{Dct2Plan, Fft2Plan, Fft2Workspace, dct2, fft2, idct2, ifft2, irfft2, rfft2};
 #[cfg(feature = "fft")]
 pub use fft::{
     DctPlan, FftPlan, FftWorkspace, autocorrelate_real, convolve, convolve_real, correlate_real,
     dct, fft, idct, ifft, irfft, rfft,
 };
-#[cfg(all(feature = "fft", feature = "matrix"))]
-pub use fft::{Fft2Plan, Fft2Workspace, fft2, ifft2, irfft2, rfft2};
 #[cfg(all(feature = "fft", feature = "parallel"))]
 pub use fft::{
     autocorrelate_real_parallel, convolve_parallel, convolve_real_parallel,
@@ -331,7 +331,9 @@ pub use fft::{
     irfft_parallel, rfft_parallel,
 };
 #[cfg(all(feature = "fft", feature = "matrix", feature = "parallel"))]
-pub use fft::{fft2_parallel, ifft2_parallel, irfft2_parallel, rfft2_parallel};
+pub use fft::{
+    dct2_parallel, fft2_parallel, idct2_parallel, ifft2_parallel, irfft2_parallel, rfft2_parallel,
+};
 
 #[cfg(feature = "units")]
 pub mod units;

@@ -1,29 +1,47 @@
-//! Multi-prime exp fast path: must match the series path (bit-for-bit) across
-//! the precision band where it engages, over many arguments.
+//! Cross-check multi-prime reduction against the independent exponential
+//! series and AGM logarithm above the embedded table precision.
 #![cfg(feature = "float")]
 
 use core::str::FromStr;
-use puremp::{Float, RoundingMode};
+use puremp::{Float, RoundingMode, RoundingMode::*};
 
-const M: RoundingMode = RoundingMode::Nearest;
+const MODES: &[RoundingMode] = &[
+    Nearest,
+    TowardNegative,
+    TowardPositive,
+    TowardZero,
+    AwayFromZero,
+];
 
-// Reference: exp at a precision above the embedded range (forces the series),
-// rounded down to `prec` — the correctly-rounded value.
-fn reference(x: &Float, prec: u64) -> Float {
-    x.exp(9600, M).round(prec, M)
+fn check_rounding(
+    x: &Float,
+    f: fn(&Float, u64, RoundingMode) -> Float,
+    precisions: &[u64],
+    modes: &[RoundingMode],
+) {
+    // Use an enclosure to rule out double rounding of the reference.
+    let lo = f(x, 16_640, TowardNegative);
+    let hi = lo.next_up();
+    for &p in precisions {
+        for &mode in modes {
+            let want = lo.round(p, mode);
+            assert_eq!(want, hi.round(p, mode), "ambiguous reference");
+            assert_eq!(f(x, p, mode), want, "{x:?} at {p} bits with {mode:?}");
+        }
+    }
 }
 
 #[test]
 fn multiprime_exp_matches_series_random() {
     let mut seed = 0x0BADF00Du64;
-    for &prec in &[384u64, 512, 1000, 2048, 4096, 8000, 9000] {
+    for prec in [384, 512, 1000, 2048, 4096, 8000, 9000, 12_288, 16_384] {
         for _ in 0..40 {
             seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
             let whole = (seed >> 40) as i64 % 200 - 100;
             seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
             let frac = (seed >> 40) % 1_000_000_000;
             let x = Float::from_str(&format!("{whole}.{frac:09}")).unwrap();
-            assert_eq!(x.exp(prec, M), reference(&x, prec), "exp({x:?}) @ {prec}");
+            check_rounding(&x, Float::exp, &[prec], &[Nearest]);
         }
     }
 }
@@ -36,26 +54,28 @@ fn multiprime_exp_edge_cases() {
         "1",
         "-1",
         "0.6931471805599453",
+        "3.14159",
         "88.5",
         "-88.5",
         "709.78",
     ] {
         let x = Float::from_str(s).unwrap();
-        for &prec in &[500u64, 1500, 4096] {
-            assert_eq!(x.exp(prec, M), reference(&x, prec), "exp({s}) @ {prec}");
-        }
+        check_rounding(&x, Float::exp, &[500, 1500, 2048, 4096], MODES);
     }
-    // Directed rounding modes must also agree.
-    let x = Float::from_str("3.14159").unwrap();
-    for mode in [
-        RoundingMode::TowardZero,
-        RoundingMode::TowardPositive,
-        RoundingMode::TowardNegative,
-    ] {
-        assert_eq!(
-            x.exp(2048, mode),
-            x.exp(9600, mode).round(2048, mode),
-            "mode {mode:?}"
-        );
-    }
+}
+
+#[test]
+fn upper_reduction_transitions() {
+    // Exp reserves a full guard limb before switching to halving. Ln uses
+    // the table until its initial 24 guard bits exceed 16,448 bits.
+    let x = Float::from_f64(0.8125, 53, Nearest);
+    let exp_precisions = &[8192, 8193, 16_384, 16_385];
+    let log_precisions = &[9192, 9193, 16_424, 16_425];
+    check_rounding(&x, Float::exp, exp_precisions, MODES);
+    check_rounding(&x.neg(), Float::exp, exp_precisions, MODES);
+    check_rounding(&x, Float::exp2, exp_precisions, MODES);
+    check_rounding(&x.neg(), Float::expm1, exp_precisions, MODES);
+    check_rounding(&x, Float::ln, log_precisions, MODES);
+    check_rounding(&x, Float::log2, log_precisions, MODES);
+    check_rounding(&x, Float::log1p, log_precisions, MODES);
 }

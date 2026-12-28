@@ -185,15 +185,47 @@ fn certify_constant_tables() {
 #[test]
 fn certify_prime_log_tables() {
     use crate::float_mp::{PRIMES, SIGS};
+    // Above the table, logarithm uses the AGM independently of these entries.
+    // The full enclosure must lie within half a unit of the stored integer.
     let w = crate::float_mp_consts::PLOG_BITS + 48;
     for (&prime, sig) in PRIMES[1..].iter().zip(SIGS) {
         let x = Float::from_int(&Int::from_u64(prime), 6, RoundingMode::Nearest);
         let (mid, radius) = logarithm(&x, w).unwrap();
         let table = Int::from(Nat::from_limbs(sig)).mul_2k(48);
         assert!(
-            table.sub(&mid).abs().add(&radius) <= Int::ONE.mul_2k(48),
+            table.sub(&mid).abs().add(&radius) < Int::ONE.mul_2k(47),
             "ln {prime}"
         );
+    }
+}
+
+#[cfg(all(test, feature = "std"))]
+#[test]
+#[ignore = "print the prime log tables using the AGM above the embedded precision"]
+fn regenerate_prime_log_tables() {
+    use crate::float_mp::PRIMES;
+    use crate::float_mp_consts::PLOG_BITS;
+    use RoundingMode::*;
+
+    std::println!("pub(crate) const PLOG_BITS: u64 = {PLOG_BITS};");
+    for &prime in &PRIMES[1..] {
+        let x = Float::from_int(&Int::from_u64(prime), 6, Nearest);
+        let scaled = |mode| {
+            x.checked_ln(PLOG_BITS + 64, mode)
+                .unwrap()
+                .checked_ldexp(PLOG_BITS)
+                .unwrap()
+                .round_to_int()
+                .unwrap()
+        };
+        let sig = scaled(TowardNegative);
+        assert_eq!(sig, scaled(TowardPositive), "ln {prime}");
+        let words = sig.into_magnitude().into_limbs();
+        std::println!("pub(crate) const LN_{prime}: [u64; {}] = [", words.len());
+        for word in words {
+            std::println!("    0x{word:016x},");
+        }
+        std::println!("];");
     }
 }
 
@@ -355,8 +387,11 @@ fn halvings(p: u64, extra: u64, limit: u64, exp: bool) -> u64 {
     // With the initial 24 guard bits the register-only series ends
     // at p=102 and multi-prime reduction starts at p=360. Between
     // these sizes, a few squarings shorten the direct recurrence.
+    // Reserve a limb for the initial guard and the first 48-bit retry.
+    // A later attempt beyond the table falls back to the direct series.
+    const EXP_TABLE_LIMIT: u64 = crate::float_mp_consts::PLOG_BITS - 64;
     let start = if exp { 103 } else { 192 };
-    if p < start || (exp && (360..=8192).contains(&p)) {
+    if p < start || (exp && (360..=EXP_TABLE_LIMIT).contains(&p)) {
         return 0;
     }
     let split = if p >= 2048 {

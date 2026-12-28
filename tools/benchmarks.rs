@@ -4,7 +4,8 @@ use puremp::{
     Ball, Decimal, Float, Int, Interval, Matrix, Nat, Poly, Rational, Rounding, RoundingMode,
 };
 use std::hint::black_box;
-use std::time::{Duration, Instant};
+mod benchmark_measure;
+use benchmark_measure::measure;
 
 fn operand(n: usize, mut s: u64) -> Nat {
     let mut words = Vec::with_capacity(n);
@@ -16,24 +17,6 @@ fn operand(n: usize, mut s: u64) -> Nat {
     }
     words[n - 1] |= 1 << 63;
     Nat::from_limb_vec(words)
-}
-
-fn measure<T>(name: &str, f: impl Fn() -> T) {
-    black_box(f());
-    let mut runs = 1u64;
-    loop {
-        let start = Instant::now();
-        for _ in 0..runs {
-            black_box(f());
-        }
-        let elapsed = start.elapsed();
-        if elapsed >= Duration::from_millis(10) {
-            let ns = elapsed.as_secs_f64() * 1e9 / runs as f64;
-            println!("{name}\t{ns:.4}");
-            return;
-        }
-        runs *= 2;
-    }
 }
 
 fn aligned_arithmetic() {

@@ -31,11 +31,13 @@ def snapshot(revision, dest):
     return dest, sha
 
 
-def build(revision, work):
+def build(revision, work, suite, features):
     source, sha = snapshot(revision, work / "source")
     runner = work / "runner"
     runner.mkdir(parents=True)
-    (runner / "main.rs").write_bytes((ROOT / "tools/benchmarks.rs").read_bytes())
+    (runner / "main.rs").write_bytes((ROOT / "tools" / suite).read_bytes())
+    shared = "benchmark_measure.rs"
+    (runner / shared).write_bytes((ROOT / "tools" / shared).read_bytes())
     (runner / "Cargo.toml").write_text(f"""
 [package]
 name = "arithmetic-timing"
@@ -49,7 +51,7 @@ path = "main.rs"
 [dependencies.puremp]
 path = {json.dumps(str(source))}
 default-features = false
-features = {json.dumps(FEATURES)}
+features = {json.dumps(features)}
 
 [profile.release]
 lto = "thin"
@@ -91,11 +93,11 @@ def compare(pairs):
     }
 
 
-def report(base, head, pairs, dest):
+def report(base, head, pairs, dest, suite, features):
     results = {name: compare(data) for name, data in pairs.items()}
     regressions = sum(r["status"] == "regression" for r in results.values())
     metadata = {
-        "base": base, "head": head, "features": FEATURES,
+        "base": base, "head": head, "features": features, "suite": suite,
         "rustc": output("rustc", "-Vv"), "platform": platform.platform(),
         "cpu_count": os.cpu_count(), "rustflags": os.environ.get("RUSTFLAGS", ""),
     }
@@ -104,7 +106,7 @@ def report(base, head, pairs, dest):
         metadata["cpu"] = next((line.split(":", 1)[1].strip() for line in
             cpuinfo.read_text().splitlines() if line.startswith("model name")), "")
     summary = [
-        "## Arithmetic benchmarks", "",
+        "## Numerical benchmarks" if suite == "numerics_benchmarks.rs" else "## Arithmetic benchmarks", "",
         f"Compared `{base[:12]}` with `{head[:12]}` on the same runner. "
         f"Flagged **{regressions}** potential regressions.", "",
         "| Operation | Base ns | Current ns | Paired change | Result |",
@@ -124,6 +126,8 @@ def report(base, head, pairs, dest):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--numerics", action="store_true",
+                        help="compare real transforms, Taylor series and sparse Lanczos")
     parser.add_argument("--base", default="HEAD", help="baseline git revision")
     parser.add_argument("--head", default=".", help="candidate git revision or . for working tree")
     parser.add_argument("--pairs", type=int, default=7)
@@ -132,9 +136,14 @@ def main():
     args = parser.parse_args()
     if args.pairs < 3:
         parser.error("--pairs must be at least 3")
+    if args.numerics:
+        suite = "numerics_benchmarks.rs"
+        features = ["std", "fft", "series", "linalg", "sparse"]
+    else:
+        suite, features = "benchmarks.rs", FEATURES
     with tempfile.TemporaryDirectory() as temp:
-        a, base = build(args.base, Path(temp) / "before")
-        b, head = build(args.head, Path(temp) / "after")
+        a, base = build(args.base, Path(temp) / "before", suite, features)
+        b, head = build(args.head, Path(temp) / "after", suite, features)
         # Warm both binaries, then alternate which revision runs first.
         names = sample(a).keys()
         if sample(b).keys() != names:
@@ -149,7 +158,7 @@ def main():
                 raise ValueError("inconsistent benchmark output")
             for name in names:
                 pairs[name].append((x[name], y[name]))
-    regressions = report(base, head, pairs, args.output)
+    regressions = report(base, head, pairs, args.output, suite, features)
     if regressions and os.environ.get("GITHUB_ACTIONS"):
         print(f"::warning::{regressions} potential performance regressions. See the job summary.")
     if regressions and args.fail_on_regression:

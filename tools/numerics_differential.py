@@ -92,6 +92,46 @@ def transform_reference(inputs):
     }
 
 
+def spline_reference(kind, samples, left, right):
+    """Solve a dense system in curvatures, independent of the Rust slope equations."""
+    x = list(map(mp.mpf, [-3, -2.75, -1, 0, 0.25, 1.5, 2, 2.5, 4]))
+    y = list(samples)
+    n = len(x) - 1
+    if kind == "periodic":
+        y[n] = y[0]
+    h = [x[i+1] - x[i] for i in range(n)]
+    d = [(y[i+1] - y[i]) / h[i] for i in range(n)]
+    a, rhs = mp.matrix(n+1), mp.matrix(n+1, 1)
+    for i in range(1, n):
+        a[i, i-1], a[i, i], a[i, i+1] = h[i-1], 2*(h[i-1]+h[i]), h[i]
+        rhs[i] = 6*(d[i] - d[i-1])
+    if kind == "natural":
+        a[0, 0] = a[n, n] = 1
+    elif kind == "clamped":
+        a[0, 0], a[0, 1] = 2*h[0], h[0]
+        a[n, n], a[n, n-1] = 2*h[-1], h[-1]
+        rhs[0], rhs[n] = 6*(d[0] - left), 6*(right - d[-1])
+    elif kind == "periodic":
+        a[0, 0], a[0, n] = 1, -1
+        a[n, n-1], a[n, n], a[n, 1] = h[-1], 2*(h[-1]+h[0]), h[0]
+        rhs[n] = 6*(d[0] - d[-1])
+    elif kind == "not_a_knot":
+        a[0, 0], a[0, 1], a[0, 2] = h[1], -h[0]-h[1], h[0]
+        a[n, n], a[n, n-1], a[n, n-2] = h[-2], -h[-1]-h[-2], h[-1]
+    else:
+        raise ValueError(kind)
+    m = mp.lu_solve(a, rhs)
+    out, area = [], mp.mpf(0)
+    for i, width in enumerate(h):
+        t = width * 3 / 8
+        b = d[i] - width*(2*m[i]+m[i+1])/6
+        c = m[i] / 2
+        e = (m[i+1]-m[i]) / (6*width)
+        out.extend([y[i] + b*t + c*t**2 + e*t**3, b + 2*c*t + 3*e*t**2, 2*c + 6*e*t])
+        area += y[i]*width + b*width**2/2 + c*width**3/3 + e*width**4/4
+    return [*out, area]
+
+
 def reference(inputs):
     if not inputs:
         # Exact solution of y' = k(t² - y) at t=1 with y(0)=0.
@@ -145,7 +185,16 @@ def reference(inputs):
     for j, entry in enumerate(y):
         tri[j, j+1] = tri[j+1, j] = entry
     n, m = len(x), len(y)
+    system = mp.diag([v + 2 for v in x])
+    for i in range(m):
+        system[i+1, i], system[i, i+1] = y[i], y[m-1-i]
+    rhs = mp.matrix([mp.mpf(v) / 8 for v in inputs[9:]])
     return {
+        "tridiagonal_solve": list(mp.lu_solve(system, rhs)),
+        "tridiagonal_transpose": list(mp.lu_solve(system.T, rhs)),
+        "tridiagonal_determinant": [mp.det(system)],
+        **{f"spline_{kind}": spline_reference(kind, x, rhs[0], rhs[8])
+           for kind in ("natural", "clamped", "periodic", "not_a_knot")},
         "tridiagonal_eigenvalues": list(mp.eigsy(tri, eigvals_only=True)),
         "dct": [mp.fsum(v * mp.cos(mp.pi * (j + 0.5) * k / n) for j, v in enumerate(x))
                 for k in range(n)],

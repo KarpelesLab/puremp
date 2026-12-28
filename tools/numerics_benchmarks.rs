@@ -1,7 +1,8 @@
 //! Paired numerical workloads for tools/benchmarks.py --numerics.
 //! Keep both revisions on exactly the same inputs and public APIs.
 use puremp::{
-    Float, Rational, RoundingMode::Nearest, SparseMatrix, Taylor, convolve_real, lanczos, rfft,
+    Float, Matrix, Rational, Ring, RoundingMode::Nearest, SparseMatrix, Taylor, convolve_real,
+    lanczos, lu, rfft,
 };
 use std::hint::black_box;
 mod benchmark_measure;
@@ -10,6 +11,7 @@ use benchmark_measure::measure;
 fn main() {
     signals();
     series();
+    factor();
     spectrum();
 }
 
@@ -24,6 +26,14 @@ fn signals() {
     assert!(spectrum[0].im.is_zero());
     measure("2048-point real FFT, 128 bits", || {
         rfft(black_box(&a), p).unwrap()
+    });
+    let mixed = &a[..1536];
+    let bins = rfft(mixed, p).unwrap();
+    assert_eq!(bins.len(), 769);
+    assert_eq!(bins[0].re, Float::sum(mixed, p, Nearest));
+    assert!(bins[0].im.is_zero());
+    measure("1536-point real FFT, 128 bits", || {
+        rfft(black_box(mixed), p).unwrap()
     });
     for (name, other) in [("real convolution", &b), ("real self-convolution", &a)] {
         let product = convolve_real(&a, other, p).unwrap();
@@ -76,6 +86,68 @@ fn series() {
     measure("rational sqrt(1+t), order 256", || {
         black_box(&x).sqrt().unwrap()
     });
+
+    let dense = Taylor::new(
+        (0..=512)
+            .map(|i| {
+                Rational::from(if i == 0 {
+                    3
+                } else {
+                    (i * i + 5 * i + 7) % 31 - 16
+                })
+            })
+            .collect(),
+    );
+    assert_eq!(dense.mul(&dense.checked_recip().unwrap()), dense.one());
+    measure("dense rational reciprocal, order 512", || {
+        black_box(&dense).checked_recip().unwrap()
+    });
+    let exponent = Taylor::new(
+        (0..=256)
+            .map(|i| {
+                Rational::from(if i == 0 {
+                    0
+                } else {
+                    (i * i + 3 * i + 22) % 29 - 13
+                })
+            })
+            .collect(),
+    );
+    assert_eq!(exponent.exp().unwrap().ln().unwrap(), exponent);
+    measure("dense rational exponential, order 256", || {
+        black_box(&exponent).exp().unwrap()
+    });
+}
+
+fn factor() {
+    let n = 96usize;
+    let p = 128;
+    let f = |x| Float::from_f64(x, p, Nearest);
+    let a = Matrix::new(
+        n,
+        n,
+        (0..n * n)
+            .map(|i| {
+                f(match (i / n).abs_diff(i % n) {
+                    0 => 2.,
+                    1 => -1.,
+                    _ => 0.,
+                })
+            })
+            .collect(),
+    );
+    let mut rhs = vec![f(0.); n];
+    rhs[0] = f(1.);
+    rhs[n - 1] = f(1.);
+    let solve = || {
+        lu(black_box(&a), p)
+            .unwrap()
+            .solve(black_box(&rhs), p)
+            .unwrap()
+    };
+    let tolerance = f(1.).ldexp(-116);
+    assert!(solve().iter().all(|v| (v - f(1.)).abs() < tolerance));
+    measure("dense LU and solve, tridiagonal order 96, 128 bits", solve);
 }
 
 fn spectrum() {

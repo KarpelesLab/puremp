@@ -3,7 +3,7 @@
 //! Transform requests have odd length after the precision. They start with
 //! 2, rows, cols for complex matrices or 1 for a pair of real data sets.
 use puremp::{
-    Complex, Float, GaussRule, Matrix, Result,
+    Complex, CubicSpline, Float, GaussRule, Matrix, Result,
     RoundingMode::Nearest,
     SparseMatrix, correlate_real, dct, fft2, idct, ifft2, irfft,
     linalg::{
@@ -18,6 +18,7 @@ use puremp::{
     },
     rfft,
     sparse::{SparseRefiner, lanczos},
+    tridiagonal_lu,
 };
 use std::io::{self, BufRead};
 
@@ -82,6 +83,30 @@ fn matrices(case: usize, p: u64, inputs: &[i32]) -> Result<()> {
     // two short signals. The DCT lengths exercise radix two and radix three.
     let data: Vec<_> = inputs.iter().map(|&v| f(f64::from(v) / 8.)).collect();
     let (a, b) = data.split_at(9);
+    let diagonal: Vec<_> = a.iter().map(|x| x + f(2.)).collect();
+    let upper: Vec<_> = b[..8].iter().rev().cloned().collect();
+    let lu = tridiagonal_lu(&b[..8], &diagonal, &upper, p)?;
+    emit(case, "tridiagonal_solve", &lu.solve(b)?);
+    emit(case, "tridiagonal_transpose", &lu.solve_transpose(b)?);
+    emit(case, "tridiagonal_determinant", &[lu.determinant()?]);
+
+    let grid = [-3., -2.75, -1., 0., 0.25, 1.5, 2., 2.5, 4.].map(f);
+    let mut cyclic = a.to_vec();
+    cyclic[8] = a[0].clone();
+    for (name, s) in [
+        ("natural", CubicSpline::natural(&grid, a, p)?),
+        ("clamped", CubicSpline::clamped(&grid, a, &b[0], &b[8], p)?),
+        ("periodic", CubicSpline::periodic(&grid, &cyclic, p)?),
+        ("not_a_knot", CubicSpline::not_a_knot(&grid, a, p)?),
+    ] {
+        let mut values = Vec::new();
+        for pair in grid.windows(2) {
+            let t = &pair[0] + (&pair[1] - &pair[0]) * f(0.375);
+            values.extend([s.eval(&t)?, s.derivative(&t)?, s.second_derivative(&t)?]);
+        }
+        values.push(s.integral(&grid[0], &grid[8])?);
+        emit(case, &format!("spline_{name}"), &values);
+    }
     emit(
         case,
         "tridiagonal_eigenvalues",

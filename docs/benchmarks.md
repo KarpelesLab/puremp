@@ -60,23 +60,29 @@ under load. Inspect the paired samples before attributing a change to code.
 ## Numerical workloads
 
 Use `--numerics` to select the [numerical suite](../tools/numerics_benchmarks.rs).
-Both revisions need real FFTs, Taylor series and sparse Lanczos. For example,
-to compare against the implementation before the packed real convolution
-and new tridiagonal solver, run
+Both revisions need real FFTs, Taylor series, LU and sparse Lanczos. To
+compare against the implementation before mixed-radix transforms and
+blocked exact division, run
 
 ```sh
-python3 tools/benchmarks.py --numerics --base 49db1e5 --head HEAD --pairs 7 \
+python3 tools/benchmarks.py --numerics --base 92cbcf1 --head HEAD --pairs 7 \
     --output target/benchmarks/numerics
 ```
 
 The runner measures the following operations after checking representative
 results against known values.
 
-- A 2,048-point real FFT, a linear convolution of two distinct signals
-  and a self-convolution at 128 bits. Each call includes transform setup.
+- Real FFTs at 1,536 and 2,048 points, a linear convolution of two distinct
+  signals and a self-convolution at 128 bits. Each call includes transform setup.
 - Multiplication and composition of order-128 geometric series. The
   composition uses both exact rationals and 128-bit floats. An order-256
   square root of 1 + t exercises a sparse input with a dense result.
+- A dense rational reciprocal of order 512 and exponential of order 256.
+  The checks multiply the reciprocal back and take the logarithm of the
+  exponential.
+- Dense LU factorization and solution of a 96 × 96 second-difference
+  system at 128 bits. This measures the general dense path on a matrix
+  with many zeros. Use `tridiagonal_lu` when the three bands are available.
 - Three eigenpairs of a 32 × 32 second-difference matrix by sparse
   Lanczos at 112 bits. The initial vector is the first coordinate vector.
 

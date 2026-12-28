@@ -12,6 +12,7 @@ use std::hint::black_box;
 
 #[cfg(feature = "allocations")]
 mod allocations;
+mod reductions;
 
 #[derive(Clone, Copy)]
 struct Run {
@@ -524,6 +525,7 @@ fn main() {
     }
     for bits in [53, 256, 1024, 4096] {
         floats(run, bits);
+        reductions::compare(run, bits);
     }
     for boundary in EXP_LN_BOUNDARIES {
         let (a, x) = dyadic(boundary, 1);
@@ -540,6 +542,7 @@ fn compare_partial_limbs() {
     for bits in [17, 63, 65, 127, 193, 521] {
         integers(run, bits);
         floats(run, bits);
+        reductions::compare(run, bits);
     }
 }
 

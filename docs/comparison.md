@@ -66,7 +66,7 @@ C libraries use their own build configuration.
   use a double-width dividend. Integer square root takes a double-width
   input and returns the floor. Modular powers use
   exponent 65537 and an odd modulus.
-- Floating-point inputs are exact dyadics in [1, 2) at 53, 256, 1024 and
+- Scalar floating-point inputs are exact dyadics in [1, 2) at 53, 256, 1024 and
   4096 bits. All measured operations round to nearest with ties to even.
   The suite covers addition, multiplication, squaring, fused multiply-add,
   division, square root, hypotenuse, natural logarithm, exponential, sine
@@ -95,11 +95,19 @@ C libraries use their own build configuration.
   listed precision. Times and heap counts cover the pair. The harness checks
   each component against `mpfr_sin_cos` before timing, and the test suite
   also exercises inputs in all four quadrants.
+- `float.sum`, `float.dot` and `float.norm` reduce 16 dense values with
+  one final rounding. The left vector alternates signs and scales entry
+  *i* by 2⁻ⁱ for *i* from 0 to 15. The right vector for the dot product
+  has positive entries in [1, 2). Native calls use `mpfr_sum` and
+  `mpfr_dot` with pointer arrays constructed before timing. For the norm,
+  both MPFR and Rug compute the sum of squares exactly at 2(*p* + 15) + 4
+  bits and round its square root to *p* bits. The tests check rounding
+  directions for all three operations in every mode.
 - Operands are built once. Each iteration creates, consumes and drops the
   result. Direct GMP and MPFR calls use fresh Rug-owned destinations.
   Text conversions and correctness checks occur outside the timed region.
   `nat.mul_reused` retains a puremp scratch buffer and result between
-  iterations. The seven `float.*_reused` rows reuse a `FloatScratch` and
+  iterations. The `float.*_reused` rows reuse a `FloatScratch` and
   a destination with the desired output precision. Each result is checked
   against the corresponding ordinary operation. The warmed allocation
   budget for these exact workloads is zero. Other operand shapes and
@@ -148,7 +156,7 @@ allocations plus reallocations and total requested bytes per warmed puremp
 operation. The byte ceilings allow approximately 10% headroom. For the dense,
 fixed-precision inputs above, ordinary multiplication, division and square
 root must fit in one request each. All `*_reused` rows, including
-`float.square_reused` and `float.hypot_reused`, must make zero requests
+`float.sum_reused`, `float.dot_reused` and `float.norm_reused`, must make zero requests
 after warm-up.
 Review the count and byte deltas when changing a budget.
 

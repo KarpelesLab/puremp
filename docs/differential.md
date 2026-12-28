@@ -74,7 +74,11 @@ MPFR. It checks `fmod` and `remainder` and verifies all five mathematical
 constants (`pi`, `ln2`, `e`, `euler_gamma`, `catalan`) in every rounding mode
 through 32,768 bits. With MPFR 4.2 or newer it checks `sinpi`, `cospi`,
 `sin_cospi`, `tanpi`, `asinpi`, `acospi`, `atanpi` and `atan2pi`, including
-arguments near multiples of a half turn.
+arguments near multiples of a half turn. It also compares `exp2m1`,
+`exp10m1`, `log2p1` and `log10p1` directly with MPFR 4.2 or newer.
+For `sinc` and `sincpi` the reference program uses directed MPFR bounds
+on the quotient. It increases precision until both endpoints agree in
+each of the five rounding modes.
 
 Inputs with aligned exponents exercise addition, multiplication, division
 and square root at 53, 128, 256, 1024, 2048 and 4096 bits. They include

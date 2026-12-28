@@ -15,6 +15,7 @@ or Jacobians inside a callback.
 | Directional change in a matrix function | `matrix_frechet`, `matrix_exp_frechet`, `matrix_log_frechet`, `matrix_sqrt_frechet` | `linalg` |
 | Complex matrix exponential, logarithm or square root | `complex_matrix_exp`, `complex_matrix_log`, `complex_matrix_sqrt` | `linalg,complex` |
 | Real symmetric A, positive definite B in A x = λ B x | `generalized_symmetric_eigen` | `linalg` |
+| Real symmetric tridiagonal matrix | `tridiagonal_eigenvalues`, `tridiagonal_eigen` | `linalg` |
 | Hermitian eigensystem | `hermitian_eigen`, `generalized_hermitian_eigen` | `linalg,complex` |
 | General A x = λ B x with invertible B | `generalized_eigen`, `complex_generalized_eigen` | `linalg,complex` |
 | Generalized Schur form, including singular B | `generalized_schur`, `complex_generalized_schur` | `linalg,complex` |
@@ -25,6 +26,8 @@ or Jacobians inside a callback.
 | Sparse least squares | `sparse::lsqr`, `sparse::lsmr` | `sparse,float` |
 | Sparse square system with a residual bound | `sparse::sparse_solve_refined`, `SparseRefiner` | `sparse,float` |
 | Finite interval with locally varying smoothness | `numerics::integrate_gauss_kronrod` | `numerics` |
+| Repeated integrals or weighted expectations | `GaussRule` | `numerics` |
+| Interpolate a smooth function, differentiate or integrate its polynomial | `ChebyshevSeries` | `numerics,fft` |
 | Integrable endpoint singularities | `integrate_tanh_sinh` | `numerics` |
 | Bracketed scalar root or unimodal minimum | `brent_root`, `minimize_brent` | `numerics` |
 | Smooth ODE with interpolation or event location | `numerics::ode_dopri5_dense` | `numerics` |
@@ -209,11 +212,34 @@ distance. To refine multiple right-hand sides, construct
 `solve(&b, output_precision, max_steps)` reuses the factors and checks
 the rounded result against the original matrix.
 
+## Tridiagonal eigenpairs
+
+For a symmetric tridiagonal matrix, supply the diagonal and just one of
+the two adjacent diagonals. The implicit QL solver uses a per-eigenvalue
+iteration limit. `tridiagonal_eigenvalues` uses linear memory and returns
+ascending values. `tridiagonal_eigen` also computes the corresponding
+orthonormal columns in a dense matrix. For example, the second difference
+operator on three interior points has a middle eigenvalue of 2.
+
+```rust
+use puremp::{Float, RoundingMode::Nearest, tridiagonal_eigenvalues};
+
+fn main() -> puremp::Result<()> {
+    let f = |x| Float::from_f64(x, 128, Nearest);
+    let values = tridiagonal_eigenvalues(&vec![f(2.); 3], &vec![f(-1.); 2], 128, 64)?;
+    assert_eq!(values[1], f(2.));
+    let expected = f(2.) - f(2.).sqrt(160, Nearest);
+    assert!((&values[0] - expected).abs() < f(1.).ldexp(-126));
+    Ok(())
+}
+```
+
 ## Sparse eigenpairs
 
 For an exactly symmetric sparse matrix use `lanczos` to seek a few
 large-magnitude eigenvalues. It builds an orthonormal basis from repeated
-matrix-vector products and diagonalizes the projected tridiagonal matrix.
+matrix-vector products and applies the same QL solver to the projected
+tridiagonal matrix.
 Each returned column v passes the numerical test ‖A v − λ v‖₂ ≤ tolerance
 after rounding. Check that the starting vector overlaps each desired
 eigenspace. A single run can miss eigenvalues or recover only one direction
@@ -232,6 +258,55 @@ fn main() -> puremp::Result<()> {
     Ok(())
 }
 ```
+
+## Reusable quadrature rules
+
+Build a `GaussRule` once when integrating several functions against the
+same weight. Each call to `integrate` samples the unweighted part of the
+integrand once at each node. Use `integrate_values` for data already
+evaluated at `rule.nodes()` in ascending order. The nodes and weights carry
+extra precision. The dot product rounds once at the requested precision.
+
+| Constructors | Interval | Weight or distribution |
+| --- | --- | --- |
+| `legendre`, `legendre_on` | `[−1,1]` or `[a,b]` | Uniform weight 1, interior nodes |
+| `radau`, `radau_on` | `[−1,1]` or `[a,b]` | Weight 1, includes the left endpoint |
+| `lobatto`, `lobatto_on` | `[−1,1]` or `[a,b]` | Weight 1, includes both endpoints |
+| `chebyshev_first`, `chebyshev_second` | `[−1,1]` | 1/√(1−x²) and √(1−x²), respectively |
+| `hermite` | Entire line | exp(−x²) |
+| `laguerre` | `[0,∞)` | exp(−x) |
+| `standard_normal` | Entire line | Normal with mean 0 and variance 1 |
+| `beta` | `[0,1]` | Beta with two positive shapes |
+| `gamma` | `[0,∞)` | Gamma with positive shape and unit scale |
+
+The last three rules include the probability density and its normalization.
+For example, a single set of standard normal samples gives both the second
+and fourth moments.
+
+```rust
+use puremp::{Float, GaussRule, RoundingMode::Nearest};
+
+fn main() -> puremp::Result<()> {
+    let rule = GaussRule::standard_normal(8, 128)?;
+    let squares: Vec<_> = rule.nodes().iter().map(|x| x * x).collect();
+    let second = rule.integrate_values(&squares)?;
+    let fourth = rule.integrate(|x| { let y = x * x; &y * &y })?;
+    assert_eq!(second, Float::from_f64(1., 128, Nearest));
+    assert_eq!(fourth, Float::from_f64(3., 128, Nearest));
+    Ok(())
+}
+```
+
+For other positive measures use `from_recurrence` with the diagonal and
+positive off-diagonal of the orthonormal polynomial recurrence and the
+total mass. The Golub–Welsch construction needs just the first row of
+the eigenvectors and uses linear storage.
+
+In exact arithmetic, an n-node Gaussian rule integrates polynomials
+through degree 2n−1, Radau through 2n−2 and Lobatto through 2n−3.
+Fixed-order rules give no error estimate. Compare different orders to
+check discretization and repeat at higher precision to check rounding.
+For uneven local accuracy requirements, use an adaptive method below.
 
 ## Adaptive quadrature and scalar search
 
@@ -441,7 +516,8 @@ callback fails, other calls in the same batch may still complete.
 | Right-hand sides sharing one dense or sparse LU or Cholesky factorization | `solve_matrix_parallel` |
 | Forward seeds and second derivatives | `dual::gradient_parallel`, `jacobian_parallel`, `hessian_parallel`, `hessian_vector_product_parallel` |
 | Solver Jacobian columns | `numerics::automatic_jacobian_parallel`, `finite_difference_jacobian_parallel` |
-| Quadrature nodes within each sampling batch | `numerics::integrate_gauss_kronrod_parallel`, `integrate_tanh_sinh_parallel` |
+| Quadrature nodes within each sampling batch | `GaussRule::integrate_parallel`, `numerics::integrate_gauss_kronrod_parallel`, `integrate_tanh_sinh_parallel` |
+| Interpolation samples and cosine transform | `ChebyshevSeries::interpolate_parallel` with `fft` |
 
 For repeated solves, factor the matrix once and reuse its `solve_matrix`
 or `solve_matrix_parallel` method. If you need the inverse itself,
@@ -463,10 +539,12 @@ with analytic solutions or mpmath computations at two higher precisions.
 The table reports the largest entrywise error divided by the larger of
 one and the largest reference magnitude. Complex eigenvalues are matched
 independently of their order, including the ratios from QZ. The checks
-include the known discrete Laplacian spectrum, analytic Jacobians,
+include dense reference spectra for random tridiagonal matrices, Gaussian
+moments, direct cosine sums and correlations, the discrete Laplacian spectrum, analytic Jacobians,
 scalar roots and minima, and integrals with a cusp or singular endpoints.
-Matrix, sparse, derivative and event checks allow 2^(4−p) scaled error for
-p output bits. Quadrature, Brent searches and optimization allow 2^(10−p).
+Matrix, transform, moment, sparse, derivative and event checks allow 2^(4−p)
+scaled error for p output bits. Adaptive quadrature, Brent searches and
+optimization allow 2^(10−p).
 The stiff solvers use a fixed absolute tolerance of 2^−18 and a check
 threshold of 2^−15. These are regression thresholds for the chosen
 examples. They give no guarantees for other inputs or conditioning.

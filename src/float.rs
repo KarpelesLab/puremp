@@ -18,8 +18,9 @@
 //! arithmetic with explicit errors, see [`Float::checked_from_int_exp`],
 //! [`Float::checked_add`], [`Float::checked_sub`], [`Float::checked_mul`], [`Float::checked_div`] and [`Float::checked_sqrt`].
 //!
-//! Powers (`pow`), exponentials (`exp`, `exp2`, `expm1`), logarithms (`ln`, `log2`,
-//! `log1p`), circular functions (`sin`, `cos`, `tan`, `sin_cos`, `sinpi`,
+//! Powers (`pow`), exponentials (`exp`, `exp2`, `expm1`, `exp2m1`, `exp10m1`),
+//! logarithms (`ln`, `log2`, `log1p`, `log2p1`, `log10p1`),
+//! circular functions (`sin`, `cos`, `tan`, `sin_cos`, `sinpi`,
 //! `cospi`), inverse circular functions (`asin`, `acos`, `atan`, `atan2`),
 //! hyperbolic functions (`sinh`, `cosh`, `tanh`, `asinh`, `acosh`,
 //! `atanh`), `erf`, `erfc`, `gamma`, `ln_gamma`, `zeta` and all five constants

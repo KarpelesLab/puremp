@@ -115,7 +115,21 @@ fn small(x: &Float, exp: bool, w: u64) -> Result<(Int, Int, i128)> {
         x.significand().unwrap(),
         i128::from(w + 1) - i128::from(x.precision()),
     )?;
+    Ok(small_parts(m, e, x.is_sign_negative(), exp, w))
+}
+
+// The argument is ±m · 2^(e−w), with m < 2^(w+1). Keeping its scale
+// separate also allows an intermediate below the Float exponent range.
+pub(super) fn small_parts(m: Nat, e: i128, negative: bool, exp: bool, w: u64) -> (Int, Int, i128) {
     let r = m.shr((-e) as u64);
+    if r.is_zero() {
+        // The first term would vanish. Use the same bound as k = 1.
+        return (
+            Int::from_sign_magnitude(sign_of(negative), m),
+            Int::from(30),
+            e,
+        );
+    }
     let mut term = Nat::one().shl(w);
     let mut sum = term.clone();
     let mut k = 0;
@@ -133,14 +147,14 @@ fn small(x: &Float, exp: bool, w: u64) -> Result<(Int, Int, i128)> {
         } else {
             term.divmod_small(k + 1).0
         };
-        if (exp == x.is_sign_negative()) && k % 2 == 1 {
+        if (exp == negative) && k % 2 == 1 {
             sum.sub_assign_limbs(add.as_limbs());
         } else {
             sum.add_assign_limbs(add.as_limbs());
         }
     }
-    let mid = Int::from_sign_magnitude(sign_of(x.is_sign_negative()), sum.mul(&m).shr(w));
-    Ok((mid, Int::from_u64(6 * k + 24), e))
+    let mid = Int::from_sign_magnitude(sign_of(negative), sum.mul(&m).shr(w));
+    (mid, Int::from_u64(6 * k + 24), e)
 }
 
 // Enclose log(1+x) at scale 2^(scale−w), for nonzero x > −1.
@@ -280,21 +294,34 @@ pub(super) fn exps(
     let extra = if binary { 0 } else { e.max(0) as u64 };
     let j = halvings(p, extra, limit, true);
     refine(p + extra + 2 * j, limit, |w| {
-        let Some((mut lo, mut hi, exp)) = exp_bounds(x, binary, w, extra, j)? else {
+        let Some((lo, hi, exp)) = exp_bounds(x, binary, w, extra, j)? else {
             return Ok(None);
         };
         if minus_one {
-            if exp <= 0 {
-                let one = Int::ONE.mul_2k((-exp) as u64);
-                lo = lo.sub(&one);
-                hi = hi.sub(&one);
-            } else {
-                // The correction is positive and smaller than one unit.
-                lo = lo.sub_u64(1);
-            }
+            return agree_minus_one(lo, hi, exp, p, mode);
         }
         agree_bounds(lo, hi, exp, p, mode)
     })
+}
+
+// Subtract one from an exponential enclosure before testing agreement.
+// Callers first handle very negative inputs to keep the shift bounded.
+pub(super) fn agree_minus_one(
+    mut lo: Int,
+    mut hi: Int,
+    exp: i128,
+    p: u64,
+    mode: RoundingMode,
+) -> Result<Option<Float>> {
+    if exp <= 0 {
+        let one = Int::ONE.mul_2k((-exp) as u64);
+        lo = lo.sub(&one);
+        hi = hi.sub(&one);
+    } else {
+        // The correction is positive and smaller than one unit.
+        lo = lo.sub_u64(1);
+    }
+    agree_bounds(lo, hi, exp, p, mode)
 }
 
 // Enclose exp(x) or 2^x as [lo,hi] · 2^exp, with wide exponents.

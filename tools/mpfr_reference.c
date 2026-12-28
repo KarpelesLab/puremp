@@ -137,6 +137,10 @@ static void cases(mpfr_srcptr x, mpfr_prec_t p) {
         emit("exp2", mpfr_exp2, x, p);
         emit("exp10", mpfr_exp10, x, p);
         emit("expm1", mpfr_expm1, x, p);
+#if MPFR_VERSION >= MPFR_VERSION_NUM(4, 2, 0)
+        emit("exp2m1", mpfr_exp2m1, x, p);
+        emit("exp10m1", mpfr_exp10m1, x, p);
+#endif
         emit("sinh", mpfr_sinh, x, p);
         emit("cosh", mpfr_cosh, x, p);
         if (p <= 1024) {
@@ -154,7 +158,13 @@ static void cases(mpfr_srcptr x, mpfr_prec_t p) {
         emit("log10", mpfr_log10, x, p);
         emit("recip_sqrt", mpfr_rec_sqrt, x, p);
     }
-    if (mpfr_cmp_si(x, -1) > 0) emit("log1p", mpfr_log1p, x, p);
+    if (mpfr_cmp_si(x, -1) > 0) {
+        emit("log1p", mpfr_log1p, x, p);
+#if MPFR_VERSION >= MPFR_VERSION_NUM(4, 2, 0)
+        emit("log2p1", mpfr_log2p1, x, p);
+        emit("log10p1", mpfr_log10p1, x, p);
+#endif
+    }
     if (mpfr_sgn(x) >= 0) emit("sqrt", mpfr_sqrt, x, p);
     emit("cbrt", mpfr_cbrt, x, p);
     emit("sin", mpfr_sin, x, p);
@@ -317,6 +327,31 @@ int main(int argc, char **argv) {
     gmp_randseed_ui(rng, seed);
     mpfr_t x, epsilon;
     mpfr_inits2(321, x, epsilon, (mpfr_ptr)0);
+#if MPFR_VERSION >= MPFR_VERSION_NUM(4, 2, 0)
+    /* Tiny arguments, shifted powers and their immediate neighbours. */
+    for (int sign = -1; sign <= 1; sign += 2) {
+        mpfr_set_si_2exp(x, sign, -20000, MPFR_RNDN);
+        emit("exp2m1", mpfr_exp2m1, x, 113);
+        emit("exp10m1", mpfr_exp10m1, x, 113);
+        emit("log2p1", mpfr_log2p1, x, 113);
+        emit("log10p1", mpfr_log10p1, x, 113);
+    }
+    for (int k = 1; k <= 80; ++k) {
+        mpfr_set_si(x, k, MPFR_RNDN);
+        emit("exp2m1", mpfr_exp2m1, x, 24);
+        emit("exp10m1", mpfr_exp10m1, x, 53);
+        mpfr_set_ui_2exp(x, 1, -k, MPFR_RNDN);
+        mpfr_sub_ui(x, x, 1, MPFR_RNDN);
+        emit("log2p1", mpfr_log2p1, x, 5);
+        mpfr_nextbelow(x);
+        emit("log2p1", mpfr_log2p1, x, 5);
+        mpfr_ui_pow_ui(x, 10, (unsigned long)k, MPFR_RNDN);
+        mpfr_sub_ui(x, x, 1, MPFR_RNDN);
+        emit("log10p1", mpfr_log10p1, x, 5);
+        mpfr_nextabove(x);
+        emit("log10p1", mpfr_log10p1, x, 5);
+    }
+#endif
     for (int sign = -1; sign <= 1; sign += 2) {
         mpfr_set_zero(x, sign);
         cases(x, 53);

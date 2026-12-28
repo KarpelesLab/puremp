@@ -15,9 +15,13 @@ enum Function {
     Exp,
     Exp2,
     Expm1,
+    Exp2m1,
+    Exp10m1,
     Ln,
     Log2,
     Log1p,
+    Log2p1,
+    Log10p1,
     Sin,
     Cos,
     Tan,
@@ -84,6 +88,7 @@ mod gamma;
 mod hyperbolic;
 mod inverse;
 mod power;
+mod shifted;
 mod trigonometry;
 mod two_over_pi;
 mod zeta;
@@ -354,6 +359,12 @@ fn evaluate(x: &Float, op: Function, p: u64, mode: RoundingMode, limit: u64) -> 
         }
         Function::Exp | Function::Exp2 | Function::Expm1 => {
             return elementary::exps(x, op, p, mode, limit);
+        }
+        Function::Exp2m1 | Function::Exp10m1 => {
+            return shifted::exps(x, op == Function::Exp10m1, p, mode, limit);
+        }
+        Function::Log2p1 | Function::Log10p1 => {
+            return shifted::logs(x, op == Function::Log10p1, p, mode, limit);
         }
         _ => {}
     }

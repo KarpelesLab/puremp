@@ -149,6 +149,7 @@ refine an enclosure until both bounds round to the same value.
 |---|---|
 | Roots and arithmetic–geometric mean | `sqrt`, `cbrt`, `rootn`, `recip_sqrt`, `agm` |
 | Exponentials, powers and logarithms | `exp`, `expm1`, `exp2`, `exp10`, `pow`, `ln`, `log1p`, `log2`, `log10` |
+| Shifted functions in bases 2 and 10 | `exp2m1`, `exp10m1`, `log2p1`, `log10p1` |
 | Sums and differences in the log domain | `logaddexp`, `logsumexp`, `log1mexp` |
 | Error functions and related integrals | `erf`, `erfc`, `erfcx`, `erfi`, `erf_inv`, `erfc_inv`, `dawson` |
 | Hypergeometric series | `hypergeometric_0f1`, `hypergeometric_1f1`, `hypergeometric_2f1`, `hypergeometric_pfq` |
@@ -166,16 +167,21 @@ refine an enclosure until both bounds round to the same value.
 | Struve functions | `struve_h`, `struve_l` |
 | Constants | `pi`, `e`, `ln2`, `euler_gamma`, `catalan` |
 | Circular functions and inverses | `sin`, `cos`, `sin_cos`, `tan`, `asin`, `acos`, `atan`, `atan2` |
+| Cardinal sines | `sinc` for sin(x)/x, `sincpi` for sin(πx)/(πx) |
 | Angles in multiples of π | `sinpi`, `cospi`, `sin_cospi`, `tanpi`, `asinpi`, `acospi`, `atanpi`, `atan2pi` |
 | Hyperbolic functions and inverses | `sinh`, `cosh`, `tanh`, `asinh`, `acosh`, `atanh` |
 
 Use `expm1(x)` for `exp(x) − 1` and `log1p(x)` for `ln(1 + x)` near zero.
+The pairs `exp2m1` and `log2p1`, `exp10m1` and `log10p1` preserve small
+differences in bases two and ten. All four have interval versions.
 For negative x, `checked_log1mexp` gives ln(1 − exp(x)) even when exp(x)
 would round to one. Use `checked_logsumexp` for a nonempty slice of finite
 logarithms. It shifts by the largest input before exponentiation.
 
 Use `sin_cos` for an angle in radians and `sin_cospi` for an angle in
 half turns. The inverse functions ending in `pi` return half turns.
+Both cardinal sines return one at zero. `sincpi` returns exact zero at
+every other integer. Interval bounds can widen around outer extrema.
 On finite intervals, `checked_sinpi`, `checked_cospi` and `checked_tanpi`
 account for interior extrema and poles. For example, the ordinary
 radian functions on [1, 2] have to account for π/2.
@@ -250,10 +256,15 @@ weighted sum of output gradients in one backward pass.
 | Task | API | Considerations |
 |---|---|---|
 | Compute several derivatives at once | `Taylor::variable`, `derivatives` | The coefficient of order `k` is the derivative divided by `k!`. Use equal orders for arithmetic. |
+| Invert or approximate a [Taylor series](docs/series.md) | `revert`, `pade` | Reversion requires a zero constant and invertible slope. A Padé approximant can have poles. |
 | Differentiate a function of several variables | `dual::gradient`, `jacobian`, `hessian`, `hessian_vector_product`, `directional_derivatives` | Use a Hessian-vector product to avoid building the full Hessian. |
 | Simplify or differentiate a polynomial | `Expr`, `derivative`, `substitute` | Products expand into named monomials with exact rational coefficients. |
 | Convert physical quantities | `Unit`, `Quantity`, `Dimension` | Scales are rational and multiplicative. Offset units require a separate conversion. |
-| Transform samples or convolve signals | `fft`, `ifft`, `rfft`, `irfft`, `convolve`, `convolve_real` | Arbitrary lengths are supported. Reuse `FftPlan::new(len, precision)?` and `plan.workspace()` for repeated in-place transforms. |
+| Transform [real or complex samples](docs/fft.md) | `fft`, `ifft`, `rfft`, `irfft`, `dct`, `idct` | Reuse `FftPlan` and its workspace or `DctPlan` for repeated transforms at any length. |
+| Compare or filter signals | `convolve`, `convolve_real`, `correlate_real`, `autocorrelate_real` | Cross-correlation includes all overlapping lags. Autocorrelation returns nonnegative lags. |
+| [Interpolate a smooth function](docs/fft.md#chebyshev-interpolation) | `ChebyshevSeries::interpolate` | Evaluate, differentiate and integrate the interpolant without additional samples. |
+| Integrate repeatedly against one weight | [`GaussRule`](docs/numerics.md#reusable-quadrature-rules) | Reuse fixed nodes and weights. Compare different orders to check accuracy. |
+| Find a symmetric tridiagonal spectrum | `tridiagonal_eigenvalues`, `tridiagonal_eigen` | Only the two distinct diagonals are needed. Eigenvalues alone take linear storage. |
 | Decompose a real matrix | `qr`, `svd`, `symmetric_eigen` | QR and SVD return thin factors. Jacobi methods take a sweep limit and can return `Error::NoConvergence`. |
 | Analyze a nonsymmetric real matrix | `schur`, `eigenvalues`, `eigen` | With `complex`, use `eigen` for right eigenvectors or `eigenvalues` for the spectrum alone. |
 | Factor a complex matrix | `complex_qr`, `complex_cholesky`, `complex_svd`, `complex_schur`, `complex_eigen` | Enable `complex` and `linalg`. Cholesky requires a Hermitian positive definite matrix. |
@@ -522,14 +533,14 @@ component order, validation and examples.
 | `sparse` | ✔ | Sparse matrices and univariate polynomials, plus iterative solvers, preconditioners, sparse LU and Cholesky with `float` |
 | `multivariate` | ✔ | Sparse multivariate polynomials and Gröbner bases (implies `sparse`) |
 | `simplex` | ✔ | Two-phase simplex over the rationals |
-| `numerics` | ✔ | Quadrature, ODEs with dense output and events, BFGS, L-BFGS and constrained optimization. Add `linalg` for stiff ODEs, Newton systems, trust regions and nonlinear least squares (implies `float`) |
+| `numerics` | ✔ | Fixed and adaptive quadrature, ODEs with dense output and events, BFGS, L-BFGS and constrained optimization. Add `fft` for Chebyshev interpolation or `linalg` for stiff ODEs, Newton systems, trust regions and nonlinear least squares (implies `float`) |
 | `integral` | ✔ | Certified quadrature with interval callbacks (implies `interval`) |
 | `stats` | ✔ | Descriptive statistics, continuous and discrete distributions, sampling, fitting and confidence intervals (implies `float`) |
 | `roots` | ✔ | Numerical polynomial roots and certified real and complex root isolation (implies `poly`, `complex` and `float`) |
 | `wire` | ✔ | Portable binary encoding for enabled numeric types (implies `int`) |
-| `fft` | ✔ | Fourier transforms and convolution, plus polynomial products with `poly` (implies `complex` and `float`) |
+| `fft` | ✔ | [Fourier and cosine transforms](docs/fft.md), convolution, correlation and polynomial products with `poly` (implies `complex` and `float`) |
 | `linalg` | ✔ | LU, Cholesky, QR, SVD, real Schur form, matrix functions and Fréchet derivatives, verified linear solves, least squares and condition numbers. Add `complex` for general eigenpairs and complex factorizations (implies `matrix` and `float`) |
-| `series` | ✔ | Truncated Taylor series (implies `rational`) |
+| `series` | ✔ | [Taylor series, reversion and Padé approximants](docs/series.md) (implies `rational`) |
 | `symbolic` | ✔ | Exact polynomial expressions (implies `multivariate`) |
 | `units` | ✔ | SI dimensions and exact quantities (implies `rational`) |
 | `lattice` | ✔ | Exact LLL, certified floating-point LLL, BKZ transforms and statistics, membership, [bounded search](docs/parallel.md#bounded-search), shortest and closest vectors, [reusable closest-vector plans](docs/parallel.md#closest-vector-queries) and sieving (implies `rational`) |

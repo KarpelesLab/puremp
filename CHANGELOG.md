@@ -9,6 +9,27 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
 
 ### Added
 
+- Correctly rounded `Float` methods `exp2m1`, `exp10m1`, `log2p1`, `log10p1`,
+  `sinc` and `sincpi`, with checked work limits and outward-rounded
+  `Interval` bounds. The scalar functions are also available in expressions,
+  the [calculator](docs/cli.md), C, Python, NumPy and WebAssembly.
+- [Taylor series](docs/series.md) reversion, normalized Padé approximation,
+  tangent, inverse circular functions and direct and inverse hyperbolic
+  functions. `Pade::to_taylor` expands a ratio to a requested order.
+- [Real FFT plans, discrete cosine transforms and correlation](docs/fft.md)
+  with parallel variants. `DctPlan` supports DCT-II and its normalized
+  inverse. `FftPlan` supports real input and reusable output buffers.
+- [Chebyshev interpolation](docs/fft.md#chebyshev-interpolation) with
+  `numerics,fft`. Evaluate, differentiate and integrate the polynomial
+  without further calls to the sampled function.
+- [Symmetric tridiagonal eigensolvers](docs/numerics.md#tridiagonal-eigenpairs)
+  with optional eigenvectors and linear storage for eigenvalues alone.
+- [Reusable Gaussian quadrature](docs/numerics.md#reusable-quadrature-rules)
+  with Legendre, Radau, Lobatto, Hermite, Laguerre and Chebyshev rules,
+  standard normal, beta and gamma expectations, user-defined recurrences
+  and parallel evaluation.
+- [Paired numerical benchmarks](docs/benchmarks.md#numerical-workloads)
+  and independent mpmath checks of spectra, moments and real transforms.
 - `Rational::square` and `RationalScratch` for repeated exact arithmetic,
   multiply-accumulate, sums and dot products in lowest terms.
 - `Limits::check_rational`, `mul_rational`, `div_rational` and `pow_rational`
@@ -25,6 +46,13 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
 
 ### Changed
 
+- Sparse Lanczos uses implicit QL on the projected tridiagonal matrix
+  and reuses buffers during reorthogonalization.
+- Real power-of-two FFTs and convolutions use packed transforms.
+  Passing the same slice twice to `convolve_real` saves one forward
+  transform. Rounding can change the last bits and residuals near zero.
+- Taylor products omit terms beyond the requested order. Exact series
+  use blocked composition and skip zero terms in elementary recurrences.
 - Certified `exp` and `ln` can use prime logarithm tables through 16,384
   bits. Higher-precision logarithms reuse storage for geometric means
   and need fewer refinement attempts.

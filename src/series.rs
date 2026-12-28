@@ -30,6 +30,7 @@ use alloc::{vec, vec::Vec};
 use crate::{Error, Field, Rational, Result, Ring};
 
 mod composition;
+mod division;
 mod functions;
 mod pade;
 mod power;
@@ -253,18 +254,11 @@ impl<T: Field> Taylor<T> {
             return Err(Error::DivisionByZero);
         }
         let inv = rhs.value().inv().ok_or(Error::Domain)?;
-        let mut out: Vec<T> = Vec::with_capacity(self.coefficients.len());
-        let tail = &rhs.active()[1..];
-        for a in &self.coefficients {
-            let mut v = a.clone();
-            for (b, q) in tail.iter().zip(out.iter().rev()) {
-                if !T::EXACT || (!b.is_zero() && !q.is_zero()) {
-                    v = v - b.clone() * q.clone();
-                }
-            }
-            out.push(v * inv.clone());
-        }
-        Ok(Self::new(out))
+        Ok(Self::new(division::quotient(
+            self.coefficients(),
+            &rhs.active()[1..],
+            &inv,
+        )))
     }
 
     /// Reciprocal of a series with invertible constant term.

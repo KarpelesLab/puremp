@@ -225,7 +225,7 @@ impl FftPlan {
     }
 }
 
-fn pack(input: &[Float], data: &mut Vec<C>, w: u64) {
+pub(super) fn pack(input: &[Float], data: &mut Vec<C>, w: u64) {
     let (pairs, last) = input.as_chunks::<2>();
     data.extend(
         pairs
@@ -237,7 +237,7 @@ fn pack(input: &[Float], data: &mut Vec<C>, w: u64) {
     }
 }
 
-fn unpack<const PAR: bool>(data: &mut [C], roots: &[C], w: u64) {
+pub(super) fn unpack<const PAR: bool>(data: &mut [C], roots: &[C], w: u64) {
     split::<PAR, true>(data, roots, w);
     radix_two::<PAR>(data, roots);
     finish_inverse::<PAR>(data, w);
@@ -252,7 +252,7 @@ fn halve(z: &mut C) {
 // in entry zero. The other bins occur in k, m-k pairs, m = n/2.
 // In the inverse direction prepare the conjugated packed samples
 // required by the normalized inverse transformation.
-fn split<const PAR: bool, const INVERSE: bool>(z: &mut [C], roots: &[C], axis: u64) {
+pub(super) fn split<const PAR: bool, const INVERSE: bool>(z: &mut [C], roots: &[C], axis: u64) {
     let m = z.len();
     let a = &mut z[0];
     let sum = a.re.add(&a.im, axis, Nearest);

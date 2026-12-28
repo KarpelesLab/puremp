@@ -699,33 +699,12 @@ fn convolution<const PAR: bool>(a: &[C], b: &[C], precision: u64) -> Result<Vec<
     Ok(x)
 }
 
-/// Real-valued linear convolution, with the same precision and length
-/// rules as [`convolve`]. Discards the imaginary roundoff residual.
-pub fn convolve_real(a: &[Float], b: &[Float], precision: u64) -> Result<Vec<Float>> {
-    real_product::<false>(a, b, precision)
-}
-
-/// Parallel [`convolve_real`] preserving the serial transform order.
+mod signal;
+#[cfg(feature = "poly")]
+use signal::real_product;
+pub use signal::{autocorrelate_real, convolve_real, correlate_real};
 #[cfg(feature = "parallel")]
-pub fn convolve_real_parallel(a: &[Float], b: &[Float], precision: u64) -> Result<Vec<Float>> {
-    real_product::<true>(a, b, precision)
-}
-
-fn real_product<const PAR: bool>(a: &[Float], b: &[Float], precision: u64) -> Result<Vec<Float>> {
-    let embed = |x: &[Float]| {
-        x.iter()
-            .map(|v| C::new(v.clone(), Float::zero(v.precision())))
-            .collect::<Vec<_>>()
-    };
-    let x = embed(a);
-    let y = (!core::ptr::eq(a, b)).then(|| embed(b));
-    Ok(
-        convolution::<PAR>(&x, y.as_deref().unwrap_or(&x), precision)?
-            .into_iter()
-            .map(|z| z.re)
-            .collect(),
-    )
-}
+pub use signal::{autocorrelate_real_parallel, convolve_real_parallel, correlate_real_parallel};
 
 mod real;
 pub use real::{irfft, rfft};

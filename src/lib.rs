@@ -322,7 +322,7 @@ pub use symbolic::Expr;
 #[cfg(feature = "series")]
 pub mod series;
 #[cfg(feature = "series")]
-pub use series::{Taylor, TaylorCoefficient};
+pub use series::{Pade, Taylor, TaylorCoefficient};
 
 #[cfg(feature = "linalg")]
 pub mod linalg;

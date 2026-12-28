@@ -30,6 +30,7 @@ use alloc::{vec, vec::Vec};
 use crate::{Error, Field, Rational, Result, Ring};
 
 mod composition;
+mod functions;
 mod pade;
 
 pub use pade::Pade;
@@ -322,6 +323,57 @@ pub trait TaylorCoefficient: Field {
     fn sqrt_constant(&self) -> Result<Self>;
     /// Sine and cosine at the expansion point, in radians.
     fn sin_cos_constant(&self) -> Result<(Self, Self)>;
+
+    /// Tangent at the expansion point, in radians.
+    fn tan_constant(&self) -> Result<Self> {
+        let (s, c) = self.sin_cos_constant()?;
+        Ok(s * c.inv().ok_or(Error::Domain)?)
+    }
+
+    /// Hyperbolic sine and cosine at the expansion point.
+    fn sinh_cosh_constant(&self) -> Result<(Self, Self)> {
+        let p = self.exp_constant()?;
+        let q = (-self.clone()).exp_constant()?;
+        let half = (self.one() + self.one()).inv().ok_or(Error::Domain)?;
+        Ok(((p.clone() - q.clone()) * half.clone(), (p + q) * half))
+    }
+
+    /// Hyperbolic tangent at the expansion point.
+    fn tanh_constant(&self) -> Result<Self> {
+        let (s, c) = self.sinh_cosh_constant()?;
+        Ok(s * c.inv().ok_or(Error::Domain)?)
+    }
+
+    /// Inverse sine in radians. The default supports the origin.
+    fn asin_constant(&self) -> Result<Self> {
+        self.is_zero().then(|| self.zero()).ok_or(Error::Domain)
+    }
+
+    /// Inverse cosine in radians. Requires an implementation with
+    /// representable values at nonsingular expansion points.
+    fn acos_constant(&self) -> Result<Self> {
+        Err(Error::Domain)
+    }
+
+    /// Inverse tangent in radians. The default supports the origin.
+    fn atan_constant(&self) -> Result<Self> {
+        self.is_zero().then(|| self.zero()).ok_or(Error::Domain)
+    }
+
+    /// Inverse hyperbolic sine. The default supports the origin.
+    fn asinh_constant(&self) -> Result<Self> {
+        self.is_zero().then(|| self.zero()).ok_or(Error::Domain)
+    }
+
+    /// Inverse hyperbolic cosine at a nonsingular expansion point.
+    fn acosh_constant(&self) -> Result<Self> {
+        Err(Error::Domain)
+    }
+
+    /// Inverse hyperbolic tangent. The default supports the origin.
+    fn atanh_constant(&self) -> Result<Self> {
+        self.is_zero().then(|| self.zero()).ok_or(Error::Domain)
+    }
 }
 
 impl TaylorCoefficient for Rational {
@@ -364,6 +416,46 @@ impl TaylorCoefficient for crate::Float {
     fn sin_cos_constant(&self) -> Result<(Self, Self)> {
         use crate::RoundingMode::Nearest;
         self.checked_sin_cos(self.precision(), Nearest)
+    }
+    fn tan_constant(&self) -> Result<Self> {
+        self.checked_tan(self.precision(), crate::RoundingMode::Nearest)
+    }
+    fn sinh_cosh_constant(&self) -> Result<(Self, Self)> {
+        use crate::RoundingMode::Nearest;
+        Ok((
+            self.checked_sinh(self.precision(), Nearest)?,
+            self.checked_cosh(self.precision(), Nearest)?,
+        ))
+    }
+    fn tanh_constant(&self) -> Result<Self> {
+        self.checked_tanh(self.precision(), crate::RoundingMode::Nearest)
+    }
+    fn asin_constant(&self) -> Result<Self> {
+        if self.abs() == self.one() {
+            return Err(Error::Domain);
+        }
+        self.checked_asin(self.precision(), crate::RoundingMode::Nearest)
+    }
+    fn acos_constant(&self) -> Result<Self> {
+        if self.abs() == self.one() {
+            return Err(Error::Domain);
+        }
+        self.checked_acos(self.precision(), crate::RoundingMode::Nearest)
+    }
+    fn atan_constant(&self) -> Result<Self> {
+        self.checked_atan(self.precision(), crate::RoundingMode::Nearest)
+    }
+    fn asinh_constant(&self) -> Result<Self> {
+        self.checked_asinh(self.precision(), crate::RoundingMode::Nearest)
+    }
+    fn acosh_constant(&self) -> Result<Self> {
+        if self == &self.one() {
+            return Err(Error::Domain);
+        }
+        self.checked_acosh(self.precision(), crate::RoundingMode::Nearest)
+    }
+    fn atanh_constant(&self) -> Result<Self> {
+        self.checked_atanh(self.precision(), crate::RoundingMode::Nearest)
     }
 }
 
@@ -413,18 +505,7 @@ impl<T: TaylorCoefficient> Taylor<T> {
     /// Sine and cosine in radians via their coupled differential equations.
     /// For rational coefficients the constant term must be zero.
     pub fn sin_cos(&self) -> Result<(Self, Self)> {
-        let (s, c) = self.value().sin_cos_constant()?;
-        let mut sin = Self::constant(s, self.order());
-        let mut cos = Self::constant(c, self.order());
-        let one = self.value().one();
-        if let Some(dx) = self.differentiate() {
-            for n in 1..=self.order() {
-                let divisor = multiple(&one, n);
-                sin.coefficients[n] = convolution(&dx, &cos, n - 1) / divisor.clone();
-                cos.coefficients[n] = -convolution(&dx, &sin, n - 1) / divisor;
-            }
-        }
-        Ok((sin, cos))
+        Ok(self.coupled(self.value().sin_cos_constant()?, false))
     }
 
     /// Sine in radians, with the same domain as [`Self::sin_cos`].

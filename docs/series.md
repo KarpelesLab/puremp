@@ -75,6 +75,28 @@ pole returns `Error::DivisionByZero`. Further terms from `to_taylor`
 describe the ratio. Matching a series alone gives no bound on the
 approximation error away from the expansion point.
 
+## Circular and hyperbolic functions
+
+For rational coefficients at the origin, `tan`, `asin`, `atan`, `sinh`,
+`cosh`, `tanh`, `asinh` and `atanh` give exact series. Use `sin_cos` or
+`sinh_cosh` to compute both members of a pair together. For example,
+the fifth derivative of tan at zero is 16.
+
+```rust
+use puremp::{Rational, Taylor};
+
+let t = Taylor::variable(Rational::ZERO, 9);
+assert_eq!(t.tan()?.derivative(5), Some(Rational::from(16)));
+let (s, c) = t.sinh_cosh()?;
+assert_eq!(s.checked_div(&c)?.atanh()?, t);
+# Ok::<(), puremp::Error>(())
+```
+
+For `Float`, `asin`, `acos` and `atanh` require a center strictly between
+−1 and 1. The real branch of `acosh` requires a center greater than 1.
+The constants for `acos` and `acosh` at nonsingular rational points
+require a floating-point expansion. Angles are in radians.
+
 ## Precision and cost
 
 Rational elementary expansions require representable constants. For

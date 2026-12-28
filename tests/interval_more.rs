@@ -83,3 +83,62 @@ fn half_turn_grid_including_wrapped_indices() {
     assert!(huge.sinpi().contains_zero());
     assert_eq!(huge.cospi().lower(), &f(1.));
 }
+
+#[test]
+fn cardinal_sine_central_and_monotone_ranges() {
+    let x = iv(-3., 4.);
+    assert_eq!(x.sinc().lower(), &f(4.).sinc(80, TowardNegative));
+    assert_eq!(x.sinc().upper(), &f(1.));
+    assert_eq!(iv(-1., 1.).sincpi().lower(), &f(0.));
+    assert_eq!(iv(-1., 1.).sincpi().upper(), &f(1.));
+    let r = iv(-1.25, -0.5).sincpi();
+    assert_eq!(r.lower(), &f(1.25).sincpi(80, TowardNegative));
+    assert_eq!(r.upper(), &f(0.5).sincpi(80, TowardPositive));
+
+    // Increasing and decreasing subintervals of the outer lobes.
+    let r = iv(1.875, 2.125).sincpi();
+    assert_eq!(r.lower(), &f(1.875).sincpi(80, TowardNegative));
+    assert_eq!(r.upper(), &f(2.125).sincpi(80, TowardPositive));
+    let r = iv(-9.5, -9.25).sinc();
+    assert_eq!(r.lower(), &f(9.5).sinc(80, TowardNegative));
+    assert_eq!(r.upper(), &f(9.25).sinc(80, TowardPositive));
+
+    let huge = Float::from_int_exp(&Int::ONE, i64::MAX, 1, Nearest);
+    let r = Interval::point(huge.clone()).sincpi();
+    assert!(r.lower().is_zero() && r.upper().is_zero());
+    let all = Interval::new(huge.neg(), huge, 80);
+    for r in [all.sinc(), all.sincpi()] {
+        assert_eq!(r.upper(), &f(1.));
+        assert!(r.lower() >= &f(-0.26) && r.lower() <= &f(-0.217));
+    }
+    for bad in [iv(2., 1.), Interval::point(Float::infinity(53))] {
+        assert!(matches!(bad.checked_sinc(), Err(Error::Domain)));
+        assert!(matches!(bad.checked_sincpi(), Err(Error::Domain)));
+    }
+}
+
+#[test]
+fn cardinal_sine_encloses_oscillating_lobes() {
+    // Compare against a dense grid with additional precision, including
+    // intervals with a zero, one interior extremum and many extrema.
+    let samples: Vec<_> = (-384..=384)
+        .map(|i| {
+            let x = f(i as f64 / 32.);
+            (x.sinc(160, Nearest), x.sincpi(160, Nearest))
+        })
+        .collect();
+    for p in [1, 4, 53, 113] {
+        for start in (0..samples.len()).step_by(9) {
+            for width in [0, 1, 7, 24, 67, 151, 273] {
+                let end = (start + width).min(samples.len() - 1);
+                let arg = |i| f(i as f64 / 32. - 12.);
+                let x = Interval::new(arg(start), arg(end), p);
+                let (r, s) = (x.sinc(), x.sincpi());
+                for (rad, scaled) in &samples[start..=end] {
+                    assert!(r.contains(rad), "sinc({x}) at {p} bits");
+                    assert!(s.contains(scaled), "sincpi({x}) at {p} bits");
+                }
+            }
+        }
+    }
+}

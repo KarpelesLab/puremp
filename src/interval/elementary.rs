@@ -113,6 +113,108 @@ impl Interval {
         self.checked_cosh().expect("invalid cosh interval")
     }
 
+    /// Encloses sin(x)/x in radians, with value one at zero. Point
+    /// intervals and intervals inside [−4, 4] use directed endpoint
+    /// rounding after folding about zero. Farther out, interior extrema
+    /// may give wider bounds. Both endpoints must be finite.
+    pub fn checked_sinc(&self) -> Result<Self> {
+        self.cardinal_sine(false)
+    }
+
+    /// Encloses sin(πx)/(πx), with value one at zero. Point intervals
+    /// and intervals inside [−5/4, 5/4] use directed endpoint rounding
+    /// after folding about zero. Farther out, interior extrema may give
+    /// wider bounds. Both endpoints must be finite.
+    pub fn checked_sincpi(&self) -> Result<Self> {
+        self.cardinal_sine(true)
+    }
+
+    /// Cardinal sine in radians. See [`Self::checked_sinc`].
+    pub fn sinc(&self) -> Self {
+        self.checked_sinc().expect("invalid sinc interval")
+    }
+
+    /// Normalized cardinal sine. See [`Self::checked_sincpi`].
+    pub fn sincpi(&self) -> Self {
+        self.checked_sincpi().expect("invalid sincpi interval")
+    }
+
+    fn cardinal_sine(&self, scaled: bool) -> Result<Self> {
+        let p = self.finite_precision()?;
+        let (a, b) = self.magnitudes();
+        // The sign of sinc'(t) for t>0 is that of g=t cos(t)−sin(t).
+        // Since g'=−t sin(t), g decreases from zero to π, then
+        // increases to g(4π/3)=−2π/3+√3/2 < 0. Both cutoffs are
+        // inside that decreasing part of sinc, beyond its first zero.
+        let f = if scaled {
+            Float::checked_sincpi
+        } else {
+            Float::checked_sinc
+        };
+        let cutoff = if scaled {
+            Float::from_int_exp(&Int::from(5), -2, 3, DOWN)
+        } else {
+            Float::from_int(&Int::from(4), 1, DOWN)
+        };
+        if a == b || b <= cutoff {
+            return Ok(Self::new(f(&b, p, DOWN)?, f(&a, p, UP)?, p));
+        }
+
+        // The tail has a strictly positive denominator. For a negative
+        // numerator its *larger* endpoint gives the upper quotient.
+        let tail = Self::new(fmax(a.clone(), cutoff), b, p);
+        let divide = |y: &Float, mode| {
+            let upper = y.is_sign_negative() == (mode == UP);
+            let d = if upper { &tail.hi } else { &tail.lo };
+            let q = y.checked_div(d, p, mode)?;
+            if scaled {
+                q.checked_div(
+                    &Float::checked_pi(p, if upper { UP } else { DOWN })?,
+                    p,
+                    mode,
+                )
+            } else {
+                Ok(q)
+            }
+        };
+        // For long intervals the full sine range avoids reduction of
+        // arbitrarily large arguments. It is also safe if the width
+        // itself cannot be represented at this precision.
+        let period = Float::from_int(&Int::from(if scaled { 2 } else { 8 }), 1, DOWN);
+        let wide = match tail.hi.checked_sub(&tail.lo, 3, DOWN) {
+            Ok(width) => width >= period,
+            Err(Error::Overflow) => true,
+            Err(err) => return Err(err),
+        };
+        let (lo, mut hi) = if wide {
+            let bound = divide(&Float::from_int(&Int::ONE, 1, UP), UP)?;
+            (bound.neg(), bound)
+        } else {
+            let (s, c) = if scaled {
+                (tail.checked_sinpi()?, tail.checked_cospi()?)
+            } else {
+                (tail.checked_sin()?, tail.checked_cos()?)
+            };
+            let lo = divide(&s.lo, DOWN)?;
+            let hi = divide(&s.hi, UP)?;
+            // t·sinc'(t) = cos(t)−sinc(t). If these ranges are
+            // ordered, monotonicity gives the tight endpoint hull.
+            if c.hi <= lo {
+                return Ok(Self::new(f(&tail.hi, p, DOWN)?, f(&a, p, UP)?, p));
+            } else if c.lo >= hi {
+                (f(&tail.lo, p, DOWN)?, f(&tail.hi, p, UP)?)
+            } else {
+                (lo, hi)
+            }
+        };
+        // The decreasing segment ends at the included left tail
+        // endpoint, so only its upper bound can enlarge the hull.
+        if a < tail.lo {
+            hi = fmax(hi, f(&a, p, UP)?);
+        }
+        Ok(Self::new(lo, hi, p))
+    }
+
     /// Integer powers on finite intervals. A negative power requires
     /// an interval excluding zero. Power zero returns the singleton one.
     pub fn checked_powi(&self, n: i64) -> Result<Self> {

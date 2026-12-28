@@ -157,6 +157,8 @@ fn compare_with_mpfr() {
                     "sqrt" => (Float::sqrt, Some(Float::checked_sqrt)),
                     "sin" => (Float::sin, Some(Float::checked_sin)),
                     "sinpi" => (Float::sinpi, Some(Float::checked_sinpi)),
+                    "sinc" => (Float::sinc, Some(Float::checked_sinc)),
+                    "sincpi" => (Float::sincpi, Some(Float::checked_sincpi)),
                     "cospi" => (Float::cospi, Some(Float::checked_cospi)),
                     "asinpi" => (Float::asinpi, Some(Float::checked_asinpi)),
                     "acospi" => (Float::acospi, Some(Float::checked_acospi)),

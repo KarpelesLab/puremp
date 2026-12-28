@@ -17,6 +17,46 @@ impl Float {
         Cospi,
         "Correctly rounded cosine of π times a finite input."
     );
+    checked_function!(
+        checked_sinc,
+        checked_sinc_with_limit,
+        Sinc,
+        "Correctly rounded sin(x)/x for finite x, extended by 1 at zero."
+    );
+    checked_function!(
+        checked_sincpi,
+        checked_sincpi_with_limit,
+        Sincpi,
+        "Correctly rounded sin(πx)/(πx) for finite x, extended by 1 at zero."
+    );
+
+    /// Returns sin(x)/x in radians with a single rounding. Either signed
+    /// zero gives 1 and nonfinite inputs give NaN. See [`Self::checked_sinc`].
+    pub fn sinc(&self, p: u64, mode: RoundingMode) -> Float {
+        if !self.is_finite() {
+            return Self::nan(p);
+        }
+        self.checked_sinc_with_limit(p, mode, p.saturating_add(CERTIFICATION_GUARD))
+            .expect("sinc evaluation failed")
+    }
+
+    /// Returns sin(πx)/(πx) with a single rounding. Either signed zero gives
+    /// 1, nonzero integers give +0 and nonfinite inputs give NaN. Argument
+    /// reduction precedes multiplication by π. See [`Self::checked_sincpi`].
+    ///
+    /// ```
+    /// use puremp::{Float, RoundingMode::Nearest};
+    /// let half = Float::from_f64(0.5, 53, Nearest);
+    /// assert_eq!(half.sincpi(53, Nearest).to_f64(), core::f64::consts::FRAC_2_PI);
+    /// assert!(half.ldexp(1).sincpi(53, Nearest).is_zero());
+    /// ```
+    pub fn sincpi(&self, p: u64, mode: RoundingMode) -> Float {
+        if !self.is_finite() {
+            return Self::nan(p);
+        }
+        self.checked_sincpi_with_limit(p, mode, p.saturating_add(CERTIFICATION_GUARD))
+            .expect("sincpi evaluation failed")
+    }
 
     /// Correctly rounded sine and cosine in radians, using a common
     /// argument reduction and Taylor evaluation. Nonfinite inputs give
@@ -144,18 +184,47 @@ pub(super) fn circular(
             let (s, c, radius) = pair(q, r, error, w, j);
             return tangent(s, c, radius, p, mode);
         }
-        let sin = op == Function::Sin;
+        let sin = op != Function::Cos;
         let odd = sin == (q % 2 == 0);
         let negate = if sin { q >= 2 } else { q == 1 || q == 2 };
         let (value, radius) = component(r, error, w, j, odd);
-        agree(
-            if negate { -value } else { value },
-            radius,
-            -i128::from(w),
-            p,
-            mode,
-        )
+        let value = if negate { -value } else { value };
+        let (mid, radius, scale) = if op == Function::Sinc {
+            divide_argument(x, None, value, radius, w)?
+        } else {
+            (value, radius, 0)
+        };
+        agree(mid, radius, scale - i128::from(w), p, mode)
     })
+}
+
+// Divide a sine enclosure by x or πx, factoring out 2^top(x).
+// The true remaining divisor has magnitude ≥ 1. In units of 2^-w,
+// truncating |x|/2^top(x) costs < 1. Multiplying it by π costs
+// < 4 + 4·err + 1 including the initial truncation and final shift.
+fn divide_argument(
+    x: &Float,
+    half_pi: Option<&Int>,
+    mid: Int,
+    radius: Int,
+    w: u64,
+) -> Result<(Int, Int, i128)> {
+    let m = shifted_magnitude(
+        x.significand().unwrap(),
+        i128::from(w + 1) - i128::from(x.precision()),
+    )?;
+    let mut divisor = Int::from_sign_magnitude(sign_of(x.is_sign_negative()), m);
+    let mut error = 1;
+    if let Some(c) = half_pi {
+        divisor = divisor.mul(c).div_2k_trunc(w - 1);
+        error = 5 + 4 * constant_error(true, w);
+    }
+    // The unrounded quotient has magnitude < |q|+1, so the divisor
+    // uncertainty adds at most (|q|+1)·error/2^w to the sine radius.
+    // Charge one unit each for truncating the quotient and the bound.
+    let q = mid.mul_2k(w).div_trunc(&divisor);
+    let extra = q.abs().add_u64(1).mul_u64(error).div_2k_trunc(w);
+    Ok((q, radius.add(&extra).add_u64(2), -top(x)))
 }
 
 // A single series needs fewer reconstruction steps. Reduce by about
@@ -430,67 +499,128 @@ fn turns(x: &Float) -> (u64, Nat, bool, u64) {
 
 pub(super) fn pi_scaled(
     x: &Float,
-    sin: bool,
+    op: Function,
     p: u64,
     mode: RoundingMode,
     limit: u64,
 ) -> Result<Float> {
     let (q, f, negative, d) = turns(x);
+    let sin = op != Function::Cospi;
+    let sinc = op == Function::Sincpi;
     let odd = sin == (q % 2 == 0);
     let negate = if sin { q >= 2 } else { q == 1 || q == 2 };
     let unit = || iflt(if negate { -1 } else { 1 }, 1);
-    if f.is_zero() {
+    if f.is_zero() && (!sinc || odd) {
         return Ok(if odd {
-            Float::zero_signed(sin && x.is_sign_negative(), p)
+            Float::zero_signed(op == Function::Sinpi && x.is_sign_negative(), p)
         } else {
             unit().round(p, mode)
         });
     }
     let e = i128::from(f.bit_len()) - 1 - i128::from(d);
-    if !odd && 2 * (e + 2) < -i128::from(p) {
+    if !sinc && !odd && 2 * (e + 2) < -i128::from(p) {
         return perturb(&unit(), false, p, mode);
+    }
+    if sinc && odd && e < -2 && top(x) >= -1 {
+        // Near a nonzero integer n, put δ=x−n. Then |δ/x|=F/M
+        // with 0<F<M and M odd of m bits, since δ and x have the
+        // same binary valuation. This ratio is never dyadic. For
+        // E=floor(log₂(F/M))<0 every p-bit breakpoint (including
+        // midpoints) in [2^E,2^(E+1)] is a multiple of 2^(E−p).
+        // Clearing M gives relative separation >2^(−m−p−1).
+        // If 1−sinc(πδ)<(πδ)²/6<2^(2e+1) is smaller, the rounded
+        // ratio is unchanged even thousands of bits from the root.
+        let m = x.precision() - x.significand().unwrap().trailing_zeros();
+        if 2 * e + 2 <= -i128::from(m) - i128::from(p) {
+            let bits = f.bit_len();
+            let n = Int::from_sign_magnitude(sign_of(negative ^ negate), f);
+            let delta = Float::from_int_exp(&n, x.exponent().unwrap(), bits, RoundingMode::Nearest);
+            return delta.checked_div(x, p, mode);
+        }
     }
     let j = steps(p, 0, limit);
     refine(p + 2 * j, limit, |w| {
         let c = constant(true, w);
-        let err = constant_error(true, w);
-        if odd && e < -32 {
-            return tiny_sine(&f, negative ^ negate, e, w, p, mode);
-        }
-        let mag = shifted_magnitude(&f, i128::from(w) - i128::from(d))?;
-        // Truncate the dyadic residual, multiply by π/2, truncate
-        // again. Error < 2 + err/2 + 1. Magnitude is below one.
-        let r = Int::from_sign_magnitude(sign_of(negative), mag)
-            .mul(&c)
-            .div_2k_trunc(w);
-        let (value, radius) = component(r, Int::from_u64(3 + err / 2), w, j, odd);
-        agree(
-            if negate { -value } else { value },
-            radius,
-            -i128::from(w),
-            p,
-            mode,
-        )
+        let (value, radius, exp) = if f.is_zero() {
+            (Int::ONE.mul_2k(w), Int::ZERO, 0)
+        } else if odd && e < -32 {
+            let (mid, radius) = tiny_sine(&f, negative, e, w, &c)?;
+            (mid, radius, e)
+        } else {
+            let mag = shifted_magnitude(&f, i128::from(w) - i128::from(d))?;
+            // Truncate the dyadic residual, multiply by π/2, truncate
+            // again. Error < 2 + err/2 + 1. Magnitude is below one.
+            let r = Int::from_sign_magnitude(sign_of(negative), mag)
+                .mul(&c)
+                .div_2k_trunc(w);
+            let error = Int::from_u64(3 + constant_error(true, w) / 2);
+            let (value, radius) = component(r, error, w, j, odd);
+            (value, radius, 0)
+        };
+        let value = if negate { -value } else { value };
+        let (mid, radius, scale) = if sinc {
+            divide_argument(x, Some(&c), value, radius, w)?
+        } else {
+            (value, radius, 0)
+        };
+        agree(mid, radius, exp + scale - i128::from(w), p, mode)
     })
 }
 
 // For a tiny angle use sin(t) = t·sinc(t). Work with t normalized
 // by 2^e and sinc near 1 to preserve significant bits for every e.
-fn tiny_sine(
-    f: &Nat,
-    neg: bool,
-    e: i128,
-    w: u64,
-    p: u64,
-    mode: RoundingMode,
-) -> Result<Option<Float>> {
+fn tiny_sine(f: &Nat, neg: bool, e: i128, w: u64, half_pi: &Int) -> Result<(Int, Int)> {
     let m = shifted_magnitude(f, i128::from(w + 1) - i128::from(f.bit_len()))?;
-    let norm = Int::from(m).mul(&constant(true, w)).div_2k_trunc(w);
+    let norm = Int::from(m).mul(half_pi).div_2k_trunc(w);
     // Normalized angle magnitude ≤ 4, error ≤ 3 + 2·err units.
     // Scaling down to t absorbs that uncertainty plus a truncation,
     // giving < 2 units. |sinc'| ≤ 1 by its integral representation.
     let t = norm.div_2k_trunc((-e) as u64);
+    let (sum, error) = sinc_series(&t, w);
+    let mid = norm.mul(&sum).div_2k_trunc(w);
+    let radius = Int::from_u64(4 * error + 16 + 2 * constant_error(true, w));
+    Ok((if neg { -mid } else { mid }, radius))
+}
+
+pub(super) fn small_sinc(
+    x: &Float,
+    pi: bool,
+    p: u64,
+    mode: RoundingMode,
+    limit: u64,
+) -> Result<Float> {
+    // |t| < 2^k ≤ 1/2. If the correction is below the midpoint
+    // immediately preceding one, only its strictly negative sign matters.
+    let k = top(x) + if pi { 3 } else { 1 };
+    if 2 * k <= -i128::from(p) {
+        // 0 < 1−sinc(t) < t²/6 < 2^(−p−1).
+        return perturb(&iflt(1, 1), false, p, mode);
+    }
+    refine(p, limit, |w| {
+        let shift = i128::from(x.exponent().unwrap()) + i128::from(w);
+        let mut t = Int::from(shifted_magnitude(x.significand().unwrap(), shift)?);
+        let mut error = 1;
+        if pi {
+            // |x| < 1/8. Truncating x costs <4 units after multiplying
+            // by π. Add one for the product and the π/2 table error.
+            t = t.mul(&constant(true, w)).div_2k_trunc(w - 1);
+            error = 5 + constant_error(true, w);
+        }
+        // sinc(t) = ∫₀¹ cos(ut) du so |sinc'| ≤ 1.
+        let (sum, tail) = sinc_series(&t, w);
+        agree(sum, Int::from_u64(tail + error), -i128::from(w), p, mode)
+    })
+}
+
+// Evaluate 1−t²/3!+t⁴/5!−… for |t| ≤ 1/2 in units of 2^-w.
+fn sinc_series(t: &Int, w: u64) -> (Int, u64) {
     let z = t.square().div_2k_trunc(w);
+    if w >= 1152 && !z.is_zero() {
+        // Squaring and truncating costs ≤ 4 units as in component().
+        let (powers, error) = block_powers(z.into_magnitude(), w);
+        let sum = factorial_blocks(&powers, w, true, |k| (2 * k) * (2 * k + 1));
+        return (Int::from(sum), error + 4);
+    }
     let mut term = Int::ONE.mul_2k(w);
     let mut sum = term.clone();
     let mut k = 0;
@@ -511,15 +641,7 @@ fn tiny_sine(
             sum = sum.add(&term);
         }
     }
-    let mid = norm.mul(&sum).div_2k_trunc(w);
-    let radius = Int::from_u64(12 * k + 32 + 2 * constant_error(true, w));
-    agree(
-        if neg { mid.neg() } else { mid },
-        radius,
-        e - i128::from(w),
-        p,
-        mode,
-    )
+    (sum, 3 * k + 4)
 }
 
 #[test]

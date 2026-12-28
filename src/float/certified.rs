@@ -27,6 +27,8 @@ enum Function {
     Tan,
     Sinpi,
     Cospi,
+    Sinc,
+    Sincpi,
     Atan,
     Asin,
     Acos,
@@ -346,9 +348,12 @@ fn evaluate(x: &Float, op: Function, p: u64, mode: RoundingMode, limit: u64) -> 
     }
     if x.is_zero() {
         return Ok(match op {
-            Function::Exp | Function::Exp2 | Function::Cos | Function::Cospi => {
-                Float::from_int(&Int::ONE, p, mode)
-            }
+            Function::Exp
+            | Function::Exp2
+            | Function::Cos
+            | Function::Cospi
+            | Function::Sinc
+            | Function::Sincpi => Float::from_int(&Int::ONE, p, mode),
             _ => Float::zero_signed(x.is_sign_negative(), p),
         });
     }
@@ -366,11 +371,13 @@ fn evaluate(x: &Float, op: Function, p: u64, mode: RoundingMode, limit: u64) -> 
         Function::Log2p1 | Function::Log10p1 => {
             return shifted::logs(x, op == Function::Log10p1, p, mode, limit);
         }
+        Function::Sinc | Function::Sincpi if e <= -4 => {
+            return trigonometry::small_sinc(x, op == Function::Sincpi, p, mode, limit);
+        }
+        Function::Sinpi | Function::Cospi | Function::Sincpi => {
+            return trigonometry::pi_scaled(x, op, p, mode, limit);
+        }
         _ => {}
-    }
-
-    if matches!(op, Function::Sinpi | Function::Cospi) {
-        return trigonometry::pi_scaled(x, op == Function::Sinpi, p, mode, limit);
     }
     // For |x| < 1/2, |sin(x)-x| and |tan(x)-x| are below |x|³,
     // while 0 < 1−cos(x) < |x|².

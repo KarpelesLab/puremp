@@ -455,6 +455,9 @@ pub use chebyshev::ChebyshevSeries;
 mod gaussian;
 pub use gaussian::GaussRule;
 
+mod spline;
+pub use spline::CubicSpline;
+
 mod quadrature;
 pub use quadrature::{integrate_gauss_kronrod, integrate_tanh_sinh};
 #[cfg(feature = "parallel")]

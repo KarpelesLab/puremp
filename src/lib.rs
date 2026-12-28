@@ -253,10 +253,11 @@ pub mod numerics;
 pub use numerics::ChebyshevSeries;
 #[cfg(feature = "numerics")]
 pub use numerics::{
-    ConstrainedResult, Constraint, Estimate, EventDirection, GaussRule, NumericalError, OdeEvent,
-    OdeTrajectory, OptimizationResult, brent_root, integrate, integrate_gauss_kronrod,
-    integrate_tanh_sinh, minimize_bfgs, minimize_bounded, minimize_brent, minimize_constrained,
-    minimize_lbfgs, ode_dopri5, ode_dopri5_dense, ode_dopri5_system, solve_ivp,
+    ConstrainedResult, Constraint, CubicSpline, Estimate, EventDirection, GaussRule,
+    NumericalError, OdeEvent, OdeTrajectory, OptimizationResult, brent_root, integrate,
+    integrate_gauss_kronrod, integrate_tanh_sinh, minimize_bfgs, minimize_bounded, minimize_brent,
+    minimize_constrained, minimize_lbfgs, ode_dopri5, ode_dopri5_dense, ode_dopri5_system,
+    solve_ivp,
 };
 #[cfg(all(feature = "numerics", feature = "linalg"))]
 pub use numerics::{

@@ -10,6 +10,7 @@ enum Function {
     Ln,
     Sin,
     Cos,
+    Cosm1,
     Tan,
 }
 
@@ -71,6 +72,13 @@ impl Interval {
         checked_cos_with_limit,
         Cos,
         "Encloses the cosine in radians, including interior maxima and minima."
+    );
+    interval_function!(
+        cosm1,
+        checked_cosm1,
+        checked_cosm1_with_limit,
+        Cosm1,
+        "Encloses cos(x) − 1 in radians, including interior maxima and minima."
     );
     interval_function!(
         tan,
@@ -139,22 +147,34 @@ impl Interval {
             ));
         }
         let peak = usize::from(op == Function::Sin);
-        let endpoint = |x: &Float, mode| {
-            if op == Function::Sin {
-                x.checked_sin_with_limit(p, mode, limit)
-            } else {
-                x.checked_cos_with_limit(p, mode, limit)
-            }
-        };
+        let shift = -i64::from(op == Function::Cosm1);
+        self.trig_range(crossed, peak, shift, |x, mode| match op {
+            Function::Sin => x.checked_sin_with_limit(p, mode, limit),
+            Function::Cos => x.checked_cos_with_limit(p, mode, limit),
+            Function::Cosm1 => x.checked_cosm1_with_limit(p, mode, limit),
+            _ => unreachable!(),
+        })
+    }
+
+    // Use the same extrema in radians and half turns. Evaluate the
+    // shifted endpoint functions directly to avoid cancellation.
+    pub(super) fn trig_range(
+        &self,
+        crossed: [bool; 4],
+        peak: usize,
+        shift: i64,
+        endpoint: impl Fn(&Float, crate::RoundingMode) -> Result<Float>,
+    ) -> Result<Self> {
+        let p = self.precision.max(1);
         let lo = if crossed[peak + 2] {
-            Float::from_int(&Int::MINUS_ONE, p, DOWN)
+            Float::from_int(&Int::from(shift - 1), p, DOWN)
         } else {
-            fmin(endpoint(a, DOWN)?, endpoint(b, DOWN)?)
+            fmin(endpoint(&self.lo, DOWN)?, endpoint(&self.hi, DOWN)?)
         };
         let hi = if crossed[peak] {
-            Float::from_int(&Int::ONE, p, UP)
+            Float::from_int(&Int::from(shift + 1), p, UP)
         } else {
-            fmax(endpoint(a, UP)?, endpoint(b, UP)?)
+            fmax(endpoint(&self.lo, UP)?, endpoint(&self.hi, UP)?)
         };
         Ok(Self::new(lo, hi, p))
     }

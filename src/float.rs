@@ -21,8 +21,8 @@
 //! Powers (`pow`), exponentials (`exp`, `exp2`, `expm1`, `exp2m1`, `exp10m1`,
 //! `exprel`), logarithms (`ln`, `log2`, `log1p`, `log2p1`, `log10p1`, `log1pmx`),
 //! circular functions (`sin`, `cos`, `tan`, `sin_cos`, `sinpi`,
-//! `cospi`, `sinc`, `sincpi`), inverse circular functions (`asin`, `acos`,
-//! `atan`, `atan2`),
+//! `cospi`, `sinc`, `sincpi`, `cosm1`, `cospi_m1`), inverse circular functions
+//! (`asin`, `acos`, `atan`, `atan2`),
 //! hyperbolic functions (`sinh`, `cosh`, `tanh`, `asinh`, `acosh`,
 //! `atanh`), `erf`, `erfc`, `gamma`, `ln_gamma`, `zeta` and all five constants
 //! use certified enclosures for finite in-domain inputs. Unless otherwise

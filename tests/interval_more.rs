@@ -165,3 +165,27 @@ fn relative_exponential_and_log_remainder_ranges() {
     assert!(matches!(iv(-1., 1.).checked_log1pmx(), Err(Error::Domain)));
     assert!(matches!(iv(1., 0.).checked_exprel(), Err(Error::Domain)));
 }
+
+#[test]
+fn cosine_differences_include_interior_extrema_and_tiny_ranges() {
+    for r in [iv(-1., 4.).cosm1(), iv(-0.5, 1.5).cospi_m1()] {
+        assert_eq!((r.lower(), r.upper()), (&f(-2.), &f(0.)));
+    }
+    let h = Float::from_int_exp(&Int::ONE, -20_000, 1, Nearest);
+    let around = Interval::new(h.neg(), h.clone(), 80);
+    assert_eq!(around.cosm1().lower(), &h.cosm1(80, TowardNegative));
+    assert_eq!(around.cosm1().upper(), &f(0.));
+    assert_eq!(around.cospi_m1().lower(), &h.cospi_m1(80, TowardNegative));
+    assert_eq!(around.cospi_m1().upper(), &f(0.));
+    let r = iv(0.5, 0.875).cospi_m1();
+    assert_eq!(r.lower(), &f(0.875).cospi_m1(80, TowardNegative));
+    assert_eq!(r.upper(), &f(-1.));
+    let r = iv(3.4, 3.8).cosm1();
+    assert_eq!(r.lower(), &f(3.4).cosm1(80, TowardNegative));
+    assert_eq!(r.upper(), &f(3.8).cosm1(80, TowardPositive));
+    assert!(matches!(
+        iv(-1., 1.).checked_cosm1_with_limit(79),
+        Err(Error::ResourceLimit)
+    ));
+    assert!(matches!(iv(2., 1.).checked_cospi_m1(), Err(Error::Domain)));
+}

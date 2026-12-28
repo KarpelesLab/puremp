@@ -38,10 +38,10 @@ static void emit(const char *name, unary f, mpfr_srcptr x, mpfr_prec_t precision
 
 /* For functions without a direct MPFR equivalent, refine both
  * directed bounds until every rounding is decided. */
-enum composed_op { SINC, SINCPI, EXPREL, LOG1PMX };
+enum composed_op { SINC, SINCPI, EXPREL, LOG1PMX, COSM1, COSPI_M1 };
 
 static void composed(mpfr_srcptr x, mpfr_prec_t p, enum composed_op op) {
-    static const char *names[] = {"sinc", "sincpi", "exprel", "log1pmx"};
+    static const char *names[] = {"sinc", "sincpi", "exprel", "log1pmx", "cosm1", "cospi_m1"};
     mpfr_t a, lo, hi, pi, y, z;
     mpfr_init2(a, mpfr_get_prec(x));
     mpfr_abs(a, x, MPFR_RNDN);
@@ -57,7 +57,16 @@ static void composed(mpfr_srcptr x, mpfr_prec_t p, enum composed_op op) {
             mpfr_ptr b = upper ? hi : lo;
             mpfr_rnd_t d = upper ? MPFR_RNDU : MPFR_RNDD;
             if (mpfr_zero_p(a)) {
-                mpfr_set_ui(b, op == LOG1PMX ? 0 : 1, d);
+                mpfr_set_ui(b, op == SINC || op == SINCPI || op == EXPREL, d);
+            } else if (op == COSM1 || op == COSPI_M1) {
+#if MPFR_VERSION >= MPFR_VERSION_NUM(4, 2, 0)
+                (op == COSPI_M1 ? mpfr_cospi : mpfr_cos)(b, a, d);
+#else
+                if (op == COSPI_M1) abort();
+                mpfr_cos(b, a, d);
+#endif
+                mpfr_sub_ui(b, b, 1, d);
+                if (mpfr_zero_p(b)) mpfr_set_zero(b, 1);
             } else if (op == EXPREL) {
                 /* Division by x reverses the bounds for negative x. */
                 int upper_num = upper != (mpfr_sgn(x) < 0);
@@ -238,6 +247,7 @@ static void cases(mpfr_srcptr x, mpfr_prec_t p) {
     emit("cbrt", mpfr_cbrt, x, p);
     emit("sin", mpfr_sin, x, p);
     composed(x, p, SINC);
+    composed(x, p, COSM1);
     emit("cos", mpfr_cos, x, p);
     emit("tan", mpfr_tan, x, p);
     emit("atan", mpfr_atan, x, p);
@@ -252,6 +262,7 @@ static void cases(mpfr_srcptr x, mpfr_prec_t p) {
 #if MPFR_VERSION >= MPFR_VERSION_NUM(4, 2, 0)
     emit("sinpi", mpfr_sinpi, x, p);
     composed(x, p, SINCPI);
+    composed(x, p, COSPI_M1);
     emit("cospi", mpfr_cospi, x, p);
     emit("atanpi", mpfr_atanpi, x, p);
     if (mpfr_cmpabs_ui(x, 1) <= 0) {
@@ -401,6 +412,9 @@ int main(int argc, char **argv) {
 #if MPFR_VERSION >= MPFR_VERSION_NUM(4, 2, 0)
     /* Tiny arguments, shifted powers and their immediate neighbours. */
     for (int sign = -1; sign <= 1; sign += 2) {
+        mpfr_set_si_2exp(x, sign, -5000, MPFR_RNDN);
+        composed(x, 113, COSM1);
+        composed(x, 113, COSPI_M1);
         mpfr_set_si_2exp(x, sign, -20000, MPFR_RNDN);
         composed(x, 113, EXPREL);
         composed(x, 113, LOG1PMX);

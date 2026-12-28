@@ -4,6 +4,8 @@ use super::two_over_pi::RECIPROCAL;
 use super::*;
 use crate::float::{CERTIFICATION_GUARD, iflt};
 
+pub(super) mod difference;
+
 impl Float {
     checked_function!(
         checked_sinpi,
@@ -477,6 +479,16 @@ fn turns(x: &Float) -> (u64, Nat, bool, u64) {
     }
 }
 
+// Truncate the dyadic residual, multiply by π/2, truncate again.
+// Error < 2 + err/2 + 1. Magnitude is below one.
+fn phase(f: &Nat, negative: bool, d: u64, w: u64, half_pi: &Int) -> Result<(Int, Int)> {
+    let mag = shifted_magnitude(f, i128::from(w) - i128::from(d))?;
+    let r = Int::from_sign_magnitude(sign_of(negative), mag)
+        .mul(half_pi)
+        .div_2k_trunc(w);
+    Ok((r, Int::from_u64(3 + constant_error(true, w) / 2)))
+}
+
 pub(super) fn pi_scaled(
     x: &Float,
     op: Function,
@@ -524,16 +536,10 @@ pub(super) fn pi_scaled(
         let (value, radius, exp) = if f.is_zero() {
             (Int::ONE.mul_2k(w), Int::ZERO, 0)
         } else if odd && e < -32 {
-            let (mid, radius) = tiny_sine(&f, negative, e, w, &c)?;
+            let (mid, radius) = tiny_sine(&f, negative, e, w, Some(&c))?;
             (mid, radius, e)
         } else {
-            let mag = shifted_magnitude(&f, i128::from(w) - i128::from(d))?;
-            // Truncate the dyadic residual, multiply by π/2, truncate
-            // again. Error < 2 + err/2 + 1. Magnitude is below one.
-            let r = Int::from_sign_magnitude(sign_of(negative), mag)
-                .mul(&c)
-                .div_2k_trunc(w);
-            let error = Int::from_u64(3 + constant_error(true, w) / 2);
+            let (r, error) = phase(&f, negative, d, w, &c)?;
             let (value, radius) = component(r, error, w, j, odd);
             (value, radius, 0)
         };
@@ -549,12 +555,16 @@ pub(super) fn pi_scaled(
 
 // For a tiny angle use sin(t) = t·sinc(t). Work with t normalized
 // by 2^e and sinc near 1 to preserve significant bits for every e.
-fn tiny_sine(f: &Nat, neg: bool, e: i128, w: u64, half_pi: &Int) -> Result<(Int, Int)> {
+fn tiny_sine(f: &Nat, neg: bool, e: i128, w: u64, half_pi: Option<&Int>) -> Result<(Int, Int)> {
     let m = shifted_magnitude(f, i128::from(w + 1) - i128::from(f.bit_len()))?;
-    let norm = Int::from(m).mul(half_pi).div_2k_trunc(w);
-    // Normalized angle magnitude ≤ 4, error ≤ 3 + 2·err units.
-    // Scaling down to t absorbs that uncertainty plus a truncation,
-    // giving < 2 units. |sinc'| ≤ 1 by its integral representation.
+    let mut norm = Int::from(m);
+    if let Some(c) = half_pi {
+        norm = norm.mul(c).div_2k_trunc(w);
+    }
+    // Normalized magnitude ≤ 4, error ≤ 3 + 2·err units with π/2
+    // (e ≤ −6), or ≤ 1 unit in radians (e ≤ −2). Scaling down to t
+    // adds one truncation and gives < 2 units of uncertainty.
+    // |sinc'| ≤ 1 by its integral representation.
     let t = norm.div_2k_trunc((-e) as u64);
     let (sum, error) = sinc_series(&t, w);
     let mid = norm.mul(&sum).div_2k_trunc(w);
@@ -751,11 +761,8 @@ impl Float {
         }
         let j = steps(p, 0, limit);
         refine(p + 2 * j, limit, |w| {
-            let r = shifted_magnitude(&f, i128::from(w) - i128::from(d))?;
-            let r = Int::from_sign_magnitude(sign_of(negative), r)
-                .mul(&constant(true, w))
-                .div_2k_trunc(w);
-            let (s, c, radius) = pair(q, r, Int::from_u64(3 + constant_error(true, w) / 2), w, j);
+            let (r, error) = phase(&f, negative, d, w, &constant(true, w))?;
+            let (s, c, radius) = pair(q, r, error, w, j);
             let Some(s) = agree(s, radius.clone(), -i128::from(w), p, m)? else {
                 return Ok(None);
             };

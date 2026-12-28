@@ -161,6 +161,8 @@ fn compare_with_mpfr() {
                     "sinpi" => (Float::sinpi, Some(Float::checked_sinpi)),
                     "sinc" => (Float::sinc, Some(Float::checked_sinc)),
                     "sincpi" => (Float::sincpi, Some(Float::checked_sincpi)),
+                    "cosm1" => (Float::cosm1, Some(Float::checked_cosm1)),
+                    "cospi_m1" => (Float::cospi_m1, Some(Float::checked_cospi_m1)),
                     "cospi" => (Float::cospi, Some(Float::checked_cospi)),
                     "asinpi" => (Float::asinpi, Some(Float::checked_asinpi)),
                     "acospi" => (Float::acospi, Some(Float::checked_acospi)),

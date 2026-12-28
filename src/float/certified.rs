@@ -29,6 +29,8 @@ enum Function {
     Tan,
     Sinpi,
     Cospi,
+    Cosm1,
+    CospiM1,
     Sinc,
     Sincpi,
     Atan,
@@ -364,7 +366,7 @@ fn evaluate(x: &Float, op: Function, p: u64, mode: RoundingMode, limit: u64) -> 
     }
     if x.is_zero() {
         return Ok(match op {
-            Function::Log1pmx => Float::zero(p),
+            Function::Log1pmx | Function::Cosm1 | Function::CospiM1 => Float::zero(p),
             Function::Exp
             | Function::Exprel
             | Function::Exp2
@@ -393,6 +395,9 @@ fn evaluate(x: &Float, op: Function, p: u64, mode: RoundingMode, limit: u64) -> 
         }
         Function::Sinc | Function::Sincpi if e <= -4 => {
             return trigonometry::small_sinc(x, op == Function::Sincpi, p, mode, limit);
+        }
+        Function::Cosm1 | Function::CospiM1 => {
+            return trigonometry::difference::cosm1(x, op == Function::CospiM1, p, mode, limit);
         }
         Function::Sinpi | Function::Cospi | Function::Sincpi => {
             return trigonometry::pi_scaled(x, op, p, mode, limit);

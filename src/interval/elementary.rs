@@ -302,11 +302,18 @@ impl Interval {
 
     /// Encloses sin(πx), including interior maxima and minima.
     pub fn checked_sinpi(&self) -> Result<Self> {
-        self.periodic_pi(false)
+        let p = self.finite_precision()?;
+        self.trig_range(self.half_steps()?, 1, 0, |x, d| x.checked_sinpi(p, d))
     }
     /// Encloses cos(πx), including interior maxima and minima.
     pub fn checked_cospi(&self) -> Result<Self> {
-        self.periodic_pi(true)
+        let p = self.finite_precision()?;
+        self.trig_range(self.half_steps()?, 0, 0, |x, d| x.checked_cospi(p, d))
+    }
+    /// Encloses cos(πx) − 1 on a finite interval, including interior extrema.
+    pub fn checked_cospi_m1(&self) -> Result<Self> {
+        let p = self.finite_precision()?;
+        self.trig_range(self.half_steps()?, 0, -1, |x, d| x.checked_cospi_m1(p, d))
     }
     /// Encloses tan(πx). Any included half-integer pole gives [`Error::Domain`].
     pub fn checked_tanpi(&self) -> Result<Self> {
@@ -329,32 +336,13 @@ impl Interval {
     pub fn cospi(&self) -> Self {
         self.checked_cospi().expect("invalid cospi interval")
     }
+    /// Cosine minus one in half turns. See [`Self::checked_cospi_m1`].
+    pub fn cospi_m1(&self) -> Self {
+        self.checked_cospi_m1().expect("invalid cospi_m1 interval")
+    }
     /// Tangent in half turns. See [`Self::checked_tanpi`].
     pub fn tanpi(&self) -> Self {
         self.checked_tanpi().expect("invalid tanpi interval")
-    }
-
-    fn periodic_pi(&self, cos: bool) -> Result<Self> {
-        let p = self.finite_precision()?;
-        let grid = self.half_steps()?;
-        let f = if cos {
-            Float::checked_cospi
-        } else {
-            Float::checked_sinpi
-        };
-        let peak = usize::from(!cos);
-        let one = Float::from_int(&Int::ONE, p, UP);
-        let lo = if grid[peak + 2] {
-            one.neg()
-        } else {
-            fmin(f(&self.lo, p, DOWN)?, f(&self.hi, p, DOWN)?)
-        };
-        let hi = if grid[peak] {
-            one
-        } else {
-            fmax(f(&self.lo, p, UP)?, f(&self.hi, p, UP)?)
-        };
-        Ok(Self::new(lo, hi, p))
     }
 
     // Return which k mod 4 occur with k/2 in [lo,hi]. No large

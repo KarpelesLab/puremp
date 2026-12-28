@@ -125,7 +125,7 @@ float.ln,16385,50,249242
 float.exp,16385,87,263278
 float.ln,16424,51,259195
 float.exp,16424,90,266041
-float.ln,16425,519,4634194
+float.ln,16425,42,161893
 float.exp,16425,90,266147
 float.sum,53,2,167
 float.dot,53,2,193
@@ -151,3 +151,5 @@ float.norm,4096,5,11519
 float.sum_reused,4096,0,0
 float.dot_reused,4096,0,0
 float.norm_reused,4096,0,0
+float.ln,32768,43,327782
+float.exp,32768,124,582313

@@ -81,8 +81,9 @@ C libraries use their own build configuration.
   for `exp` and to the arithmetic–geometric mean for `ln`. With the initial
   24 guard bits, the 16448-bit log table covers requests through 16424
   bits. A hard rounding decision can require an earlier fallback.
-  The test suite checks both sides of each boundary with five inputs
-  in all five rounding modes against MPFR.
+  A separate 32768-bit measurement exercises both fallback algorithms.
+  The test suite compares all nine output precisions with MPFR on five
+  inputs in all five rounding modes.
 - `float.square` compares `a.mul(&a, ...)` with Rug's square and
   `mpfr_sqr`. The `float.hypot` row compares the single-rounding
   Euclidean norm √(a² + b²) with Rug and `mpfr_hypot`.

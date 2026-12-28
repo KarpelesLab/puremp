@@ -342,7 +342,13 @@ fn exp_ln(run: Run, bits: u32, a: &Float, x: &RFloat) {
 // Compare both sides of the old and new table cutoffs with identical inputs.
 // The logarithm uses 24 initial guard bits, so its last table-backed output
 // precision is 24 bits below the corresponding table size.
-const EXP_LN_BOUNDARIES: [u32; 4] = [8192, 9216 - 24, 16384, 16448 - 24];
+// Also include a larger precision well into both fallback algorithms.
+fn exp_ln_precisions() -> impl Iterator<Item = (u32, u32)> {
+    [8192, 9216 - 24, 16384, 16448 - 24]
+        .into_iter()
+        .flat_map(|p| [(p, p), (p, p + 1)])
+        .chain([(32768, 32768)])
+}
 
 fn floats(run: Run, bits: u32) {
     let prec = u64::from(bits);
@@ -527,11 +533,9 @@ fn main() {
         floats(run, bits);
         reductions::compare(run, bits);
     }
-    for boundary in EXP_LN_BOUNDARIES {
-        let (a, x) = dyadic(boundary, 1);
-        for bits in [boundary, boundary + 1] {
-            exp_ln(run, bits, &a, &x);
-        }
+    for (input_bits, bits) in exp_ln_precisions() {
+        let (a, x) = dyadic(input_bits, 1);
+        exp_ln(run, bits, &a, &x);
     }
     eprintln!("all results verified");
 }
@@ -551,30 +555,28 @@ fn compare_exp_ln_transitions() {
     use puremp::RoundingMode::*;
     use rug::float::Round;
 
-    for boundary in EXP_LN_BOUNDARIES {
+    for (input_bits, bits) in exp_ln_precisions() {
         for seed in [1, 9, 24, 45, 87] {
-            let (a, x) = dyadic(boundary, seed);
-            for bits in [boundary, boundary + 1] {
-                for (mode, rnd) in [
-                    (Nearest, Round::Nearest),
-                    (TowardNegative, Round::Down),
-                    (TowardPositive, Round::Up),
-                    (TowardZero, Round::Zero),
-                    (AwayFromZero, Round::AwayZero),
-                ] {
-                    let exp = RFloat::with_val_round(bits, x.exp_ref(), rnd).0;
-                    let ln = RFloat::with_val_round(bits, x.ln_ref(), rnd).0;
-                    assert_eq!(
-                        a.checked_exp(bits.into(), mode),
-                        Ok(exact(&exp)),
-                        "exp at {bits} bits, {mode:?}, seed {seed}"
-                    );
-                    assert_eq!(
-                        a.checked_ln(bits.into(), mode),
-                        Ok(exact(&ln)),
-                        "ln at {bits} bits, {mode:?}, seed {seed}"
-                    );
-                }
+            let (a, x) = dyadic(input_bits, seed);
+            for (mode, rnd) in [
+                (Nearest, Round::Nearest),
+                (TowardNegative, Round::Down),
+                (TowardPositive, Round::Up),
+                (TowardZero, Round::Zero),
+                (AwayFromZero, Round::AwayZero),
+            ] {
+                let exp = RFloat::with_val_round(bits, x.exp_ref(), rnd).0;
+                let ln = RFloat::with_val_round(bits, x.ln_ref(), rnd).0;
+                assert_eq!(
+                    a.checked_exp(bits.into(), mode),
+                    Ok(exact(&exp)),
+                    "exp at {bits} bits, {mode:?}, seed {seed}"
+                );
+                assert_eq!(
+                    a.checked_ln(bits.into(), mode),
+                    Ok(exact(&ln)),
+                    "ln at {bits} bits, {mode:?}, seed {seed}"
+                );
             }
         }
     }

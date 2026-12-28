@@ -419,6 +419,10 @@ float_methods! {
     log1p => log1p: checked_log1p;
     log2p1 => log2p1: checked_log2p1;
     log10p1 => log10p1: checked_log10p1;
+    exprel => exprel: checked_exprel;
+    log1pmx => log1pmx: checked_log1pmx;
+    cosm1 => cosm1: checked_cosm1;
+    cospi_m1 => cospiM1: checked_cospi_m1;
     exp2 => exp2: checked_exp2;
     log2 => log2: checked_log2;
     sin => sin: checked_sin;

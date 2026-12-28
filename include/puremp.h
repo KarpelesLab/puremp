@@ -292,6 +292,12 @@ PurempFloat *puremp_float_log2(const PurempFloat *a, uint64_t precision, int rou
 PurempFloat *puremp_float_log1p(const PurempFloat *a, uint64_t precision, int rounding);
 PurempFloat *puremp_float_log2p1(const PurempFloat *a, uint64_t precision, int rounding);
 PurempFloat *puremp_float_log10p1(const PurempFloat *a, uint64_t precision, int rounding);
+/* (exp(x)-1)/x with value 1 at zero, log(1+x)-x for x > -1,
+ * cos(x)-1 in radians, and cos(pi*x)-1 in half turns. */
+PurempFloat *puremp_float_exprel(const PurempFloat *a, uint64_t precision, int rounding);
+PurempFloat *puremp_float_log1pmx(const PurempFloat *a, uint64_t precision, int rounding);
+PurempFloat *puremp_float_cosm1(const PurempFloat *a, uint64_t precision, int rounding);
+PurempFloat *puremp_float_cospi_m1(const PurempFloat *a, uint64_t precision, int rounding);
 PurempFloat *puremp_float_sinpi(const PurempFloat *a, uint64_t precision, int rounding);
 /* sinc(x) = sin(x)/x and sincpi(x) = sin(pi*x)/(pi*x). Both give 1 at zero. */
 PurempFloat *puremp_float_sinc(const PurempFloat *a, uint64_t precision, int rounding);

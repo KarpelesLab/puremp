@@ -54,6 +54,9 @@ class NumPyTests(unittest.TestCase):
         self.assertEqual(out.tolist(), [[-1, -1, -1], [2, 4, 6]])
         self.assertEqual(out[1, 1].precision, 180)
         self.assertEqual(mp.sinpi(a).tolist(), [[0], [0]])
+        self.assertEqual(mp.cospi_m1(a).tolist(), [[0], [-2]])
+        for name in ("exprel", "cosm1", "log1pmx"):
+            self.assertEqual(getattr(mp, name)(b).tolist(), [getattr(x, name)() for x in b])
         self.assertEqual(mp.sincpi(a).tolist(), [[1], [0]])
         self.assertEqual(mp.sinc(a)[1, 0], a[1, 0].sin())
         self.assertEqual(mp.log2p1(mp.exp2m1(b)).tolist(), [1, 2, 3])

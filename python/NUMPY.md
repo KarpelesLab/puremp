@@ -34,6 +34,8 @@ object ufuncs support broadcasting and the `out` and `where` arguments.
 | Group | Functions in puremp.numpy |
 | --- | --- |
 | Fused arithmetic | `fma(x, y, z)` |
+| Exponential ratio and log remainder | `exprel`, `log1pmx` |
+| Cosine minus one | `cosm1` (radians), `cospi_m1` (half turns) |
 | Shifted exponentials and logarithms | `exp2m1`, `exp10m1`, `log2p1`, `log10p1` |
 | Cardinal sines | `sinc` (radians), `sincpi` (same normalization as `np.sinc`) |
 | Angles | `sinpi`, `cospi`, `tanpi`, `asinpi`, `acospi`, `atanpi`, `atan2pi` |

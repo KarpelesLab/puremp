@@ -116,6 +116,14 @@ test('checked constants, elementary and special functions', () => {
     assert.equal(f(0).sinc().toNumber(), 1);
     assert.equal(f(3).sincpi().toNumber(), 0);
     assert.throws(() => f(-1).log10p1());
+    const x = f(1, 96).ldexp(-2000);
+    const leading = f(-1, 96).ldexp(-4001);
+    assert.equal(x.cosm1().compare(leading), 0);
+    assert.equal(x.log1pmx().compare(leading), 0);
+    assert.equal(x.exprel(3, 'up').toNumber(), 1.25);
+    assert.equal(f(0).exprel().toNumber(), 1);
+    assert.equal(f(1).cospiM1().toNumber(), -2);
+    assert.throws(() => f(-1).log1pmx());
     assert.equal(Float.eulerGamma(96).toFixed(8), '0.57721566');
     assert.equal(Float.catalan(96).toFixed(8), '0.91596559');
     assert.equal(f(0).zeta().toNumber(), -0.5);

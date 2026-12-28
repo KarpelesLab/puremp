@@ -415,6 +415,19 @@ difference. Its inverse is `log2p1`. Use `exp10m1` and `log10p1` for base
 ten. The cardinal sines `sinc` and `sincpi` evaluate sin(x)/x and
 sin(πx)/(πx) respectively. Both return 1 at zero.
 
+Use `exprel` for (exp(x) − 1)/x with value 1 at zero and `log1pmx` for
+ln(1 + x) − x when x > −1. The cosine differences `cosm1` and
+`cospi_m1` take radians and half turns respectively. Each computes
+the result with a single final rounding, even near zero.
+
+```pycon
+>>> from puremp import Float
+>>> x = Float(1, 96).ldexp(-2000)
+>>> x.cosm1() == x.log1pmx() == Float(-1, 96).ldexp(-4001)
+True
+
+```
+
 ```pycon
 >>> from puremp import Float
 >>> print(Float(1.25, 3).fma(1.25, -1.5).to_string(4))

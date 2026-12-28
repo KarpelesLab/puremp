@@ -6,6 +6,18 @@ from puremp import Float, RoundingMode
 
 
 class ScalarTests(unittest.TestCase):
+    def test_cancellation_near_zero(self):
+        x = Float(1, 96).ldexp(-2000)
+        leading = Float(-1, 96).ldexp(-4001)
+        self.assertEqual(x.log1pmx(), leading)
+        self.assertEqual(x.cosm1(), leading)
+        self.assertEqual(x.exprel(), 1)
+        self.assertGreater(x.exprel(rounding=RoundingMode.TOWARD_POSITIVE), 1)
+        self.assertEqual(Float(1).cospi_m1(), -2)
+        self.assertEqual(Float(0).exprel(), 1)
+        with self.assertRaises(ValueError):
+            Float(-1).log1pmx()
+
     def test_shifted_bases_and_cardinal_sines(self):
         x = Float(1, 96).ldexp(-2000)
         self.assertEqual(x.exp2m1(180).log2p1(96), x)

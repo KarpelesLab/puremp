@@ -142,6 +142,7 @@ else:
 
 # Optional symbols keep earlier wheels usable for existing operations.
 for _names, _arity, _rounded in (
+    ("exprel log1pmx cosm1 cospi_m1", 1, True),
     ("exp2m1 exp10m1 log2p1 log10p1 sinc sincpi", 1, True),
     ("log1mexp erfcx atanpi acospi asinpi tanpi dawson erfi", 1, True),
     ("logaddexp remainder fmod atan2pi hypergeometric_0f1", 2, True),
@@ -1062,6 +1063,22 @@ class Float(_Number):
 
     def log1p(self, precision=None, rounding=RoundingMode.NEAREST):
         return self._math("log1p", (), precision, rounding)
+
+    def exprel(self, precision=None, rounding=RoundingMode.NEAREST):
+        """Return (exp(x) - 1)/x, extended by 1 at zero."""
+        return self._math("exprel", (), precision, rounding)
+
+    def log1pmx(self, precision=None, rounding=RoundingMode.NEAREST):
+        """Return ln(1 + x) - x for x > -1."""
+        return self._math("log1pmx", (), precision, rounding)
+
+    def cosm1(self, precision=None, rounding=RoundingMode.NEAREST):
+        """Return cos(x) - 1 in radians."""
+        return self._math("cosm1", (), precision, rounding)
+
+    def cospi_m1(self, precision=None, rounding=RoundingMode.NEAREST):
+        """Return cos(pi*x) - 1 in half turns."""
+        return self._math("cospi_m1", (), precision, rounding)
 
     def exp2m1(self, precision=None, rounding=RoundingMode.NEAREST):
         """Return 2**x - 1."""

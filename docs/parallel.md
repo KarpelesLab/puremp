@@ -89,6 +89,9 @@ The second column lists additional features when building with
 | Dense factorizations | `linalg` | `lu_parallel`, `cholesky_parallel`, `qr_parallel`, `inverse_parallel`, `svd_parallel`, `symmetric_eigen_parallel`. Add `complex` for `eigen_parallel` |
 | Sparse matrices | `sparse,float` | `checked_mul_parallel`, `checked_mul_vec_parallel` and, with `linalg`, `lanczos_parallel` |
 | Multiple right-hand sides | `linalg` or `sparse,float` | `solve_matrix_parallel` on dense or sparse LU and Cholesky factors |
+| Tridiagonal solves | `linalg` | `TridiagonalLu::solve_matrix_parallel` and `solve_transpose_matrix_parallel` |
+| Spline evaluation | `numerics` | `CubicSpline::eval_many_parallel` |
+| Two-dimensional complex transforms | `fft,matrix` | `fft2_parallel`, `ifft2_parallel` and the corresponding `Fft2Plan` methods, including in-place transforms |
 | [Fourier and cosine transforms](fft.md) | `fft` | `fft_parallel`, `ifft_parallel`, `rfft_parallel`, `irfft_parallel`, `dct_parallel`, `idct_parallel` and the corresponding `FftPlan` and `DctPlan` methods |
 | Convolution and correlation | `fft` | `convolve_parallel`, `convolve_real_parallel`, `correlate_real_parallel`, `autocorrelate_real_parallel` |
 | Chebyshev interpolation | `numerics,fft` | `ChebyshevSeries::interpolate_parallel` |
@@ -113,18 +116,21 @@ Other callbacks can still run. Avoid side effects that depend on scheduling.
 Use `map_indices(len, min_per_worker, f)` to set a minimum amount of work
 per worker, or `for_each_chunk_mut(slice, size, f)` for disjoint writes.
 
-For repeated transforms of the same length, reuse a plan. For lengths
-other than powers of two, `FftPlan::new_parallel` can also parallelize
+For repeated transforms of the same length, reuse a plan. At lengths with
+a prime factor above seven, `FftPlan::new_parallel` can also parallelize
 the transform of the Bluestein kernel during setup. Either kind of plan
-supports both serial and parallel calls.
+supports both serial and parallel calls. For matrices, `Fft2Plan` splits
+rows among workers, then splits columns. Reuse `Fft2Workspace` for the
+temporary buffers and benchmark the worker count on your matrix shape.
 
 For real samples, `rfft` and `rfft_parallel` return the nonnegative
 frequencies. For an input of length n > 0, the result has ⌊n/2⌋ + 1
 bins. Pass the original length to `irfft(&bins, n, precision)` or
 `irfft_parallel` to distinguish even and odd inputs. The inverse divides
 by n. It requires real values for the DC bin and, for even lengths, the
-Nyquist bin. For powers of two above one, adjacent real samples share
-a half-length complex transform. Other lengths use the general transform.
+Nyquist bin. Even lengths containing only the prime factors 2, 3, 5 and 7
+pack adjacent real samples into a half-length complex transform. Other
+lengths use the general transform.
 
 Balanced integer products can split into three Karatsuba or five Toom
 subproducts with a private workspace for each job. For larger operands,

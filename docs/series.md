@@ -54,6 +54,9 @@ denominator of the center must both admit the reduced root. Floating-point
 constants use directed root bounds and checked integer powers to avoid
 rounding the root twice. Later coefficients use the differential identity
 *q x y′* = *p x′ y* with roundoff at the working precision.
+When the reduced numerator has magnitude greater than one, the exact
+rational constant power has a limit of 2²⁴ bits each for its numerator
+and denominator. Exceeding the limit returns `Error::ResourceLimit`.
 
 ## Substitution
 
@@ -163,8 +166,9 @@ then uses a product to find the residual. For a reciprocal, Newton's
 method reuses the low terms to solve for the rest. Dense exact exponentials
 and linear differential equations use the same block splitting, with each
 row scaled by its degree. Floating-point division and composition keep the
-original evaluation order. Exact recurrences
-for exp, ln and paired trigonometric functions skip trailing zero terms.
+original evaluation order. Exact division skips long gaps between
+nonzero denominator terms. Exact recurrences for exp, ln and paired
+trigonometric functions skip trailing zero terms.
 For sparse exact square roots, the identity 2*x y′* = *x′ y* lets each
 new coefficient depend only on the nonzero terms of *x*. Padé
 approximation uses polynomial Euclidean division and linear coefficient

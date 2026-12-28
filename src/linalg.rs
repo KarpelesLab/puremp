@@ -1,6 +1,7 @@
 //! Dense matrix factorizations at arbitrary binary precision.
 //!
 //! * [`lu`] and [`cholesky`] factor square matrices for repeated solves.
+//! * [`tridiagonal_lu`] factors three bands in linear work and storage.
 //! * [`inverse`] computes a real square inverse with guarded pivoted LU.
 //! * [`solve_refined`] verifies residual and forward error bounds after refinement.
 //! * [`qr`] computes a thin Householder QR factorization.

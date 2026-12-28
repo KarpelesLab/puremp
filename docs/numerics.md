@@ -9,6 +9,7 @@ or Jacobians inside a callback.
 | Problem | Rust API | Features |
 |---|---|---|
 | Solve a dense real system with one or more right-hand sides | `linalg::lu` or `cholesky`, then `solve` or `solve_matrix` | `linalg` |
+| Solve a real tridiagonal system or its transpose | `tridiagonal_lu`, then `solve` or `solve_transpose` | `linalg` or `numerics` |
 | Form the inverse of a square real matrix | `linalg::inverse` | `linalg` |
 | Sine, cosine or tangent of a real matrix | `linalg::matrix_sin_cos`, `matrix_tan` | `linalg` |
 | Hyperbolic functions of a real matrix | `matrix_sinh_cosh`, `matrix_tanh` | `linalg` |
@@ -28,6 +29,7 @@ or Jacobians inside a callback.
 | Finite interval with locally varying smoothness | `numerics::integrate_gauss_kronrod` | `numerics` |
 | Repeated integrals or weighted expectations | `GaussRule` | `numerics` |
 | Interpolate a smooth function, differentiate or integrate its polynomial | `ChebyshevSeries` | `numerics,fft` |
+| Interpolate samples on an irregular grid | `CubicSpline` | `numerics` |
 | Integrable endpoint singularities | `integrate_tanh_sinh` | `numerics` |
 | Bracketed scalar root or unimodal minimum | `brent_root`, `minimize_brent` | `numerics` |
 | Smooth ODE with interpolation or event location | `numerics::ode_dopri5_dense` | `numerics` |
@@ -212,6 +214,33 @@ distance. To refine multiple right-hand sides, construct
 `solve(&b, output_precision, max_steps)` reuses the factors and checks
 the rounded result against the original matrix.
 
+## Tridiagonal systems
+
+For a matrix of order *n*, pass the *n* diagonal entries and the *n* − 1
+entries on each side, all in increasing row order. The two off-diagonals
+may differ. With partial pivoting, elimination can introduce a second
+upper band. The factors keep this band and the row swaps, so setup,
+storage and each vector solve take linear work or space.
+
+```rust
+use puremp::{Float, RoundingMode::Nearest, tridiagonal_lu};
+
+let f = |v| Float::from_f64(v, 128, Nearest);
+// The zero at the start of the diagonal requires a pivot.
+let lu = tridiagonal_lu(&[f(1.)], &[f(0.), f(2.)], &[f(3.)], 128)?;
+assert_eq!(lu.solve(&[f(6.), f(5.)])?, [f(1.), f(2.)]);
+assert_eq!(lu.solve_transpose(&[f(2.), f(7.)])?, [f(1.), f(2.)]);
+assert_eq!(lu.determinant()?, f(-3.));
+# Ok::<(), puremp::Error>(())
+```
+
+With `linalg`, `solve_matrix` and `solve_transpose_matrix` accept one
+right-hand side per column. The vector methods also work with `numerics`
+alone. The factors retain guard bits, and solutions use the precision
+chosen at construction. A singular or numerically unresolved pivot gives
+`Error::Domain`. For ill-conditioned systems, repeat at higher precision
+and check the residual.
+
 ## Tridiagonal eigenpairs
 
 For a symmetric tridiagonal matrix, supply the diagonal and just one of
@@ -258,6 +287,46 @@ fn main() -> puremp::Result<()> {
     Ok(())
 }
 ```
+
+## Cubic splines
+
+Use `CubicSpline` with at least two strictly increasing coordinates and
+one value per coordinate. Each piece passes through its two endpoint
+values. Choose an endpoint condition or a rule for the slopes.
+
+| Constructor | When to use it |
+|---|---|
+| `natural` | The curvature should vanish at both endpoints. |
+| `clamped` | You know the two endpoint slopes. |
+| `periodic` | The data covers one period and repeats the first value at the last knot. The slopes and curvatures also match. |
+| `not_a_knot` | You want a smooth interpolant without prescribed endpoint data. The first two pieces share a cubic, as do the last two. Two knots give a line and three give a parabola. |
+| `pchip` | Each monotone section should stay monotone. Flat sections stay flat. |
+| `hermite` | You have a first derivative at every sample. |
+
+The first four choices match second derivatives at the knots. PCHIP and
+Hermite match first derivatives and can have jumps in curvature.
+`second_derivative` uses the piece to the right at an interior knot.
+
+```rust
+use puremp::{CubicSpline, Float, RoundingMode::Nearest};
+
+let f = |v| Float::from_f64(v, 128, Nearest);
+let x = [0., 0.5, 2., 3.].map(f);
+let y = [0., 1., 1., 4.].map(f);
+let s = CubicSpline::pchip(&x, &y, 128)?;
+assert_eq!(s.eval_many(&[f(0.5), f(1.25), f(2.)])?, vec![f(1.); 3]);
+assert_eq!(s.derivative(&f(1.25))?, f(0.));
+assert_eq!(s.integral(&f(0.5), &f(2.))?, f(1.5));
+# Ok::<(), puremp::Error>(())
+```
+
+Construction takes linear time and storage. Single queries locate a piece
+by binary search. `eval_many` preserves input order and reuses the current
+piece for nearby queries. The integral uses the cubic on each interval
+crossed, including any partial intervals. Reversed bounds negate it.
+Every query must be inside the closed grid, even for a periodic spline.
+Rounding and interpolation errors are separate. More precision can reduce
+roundoff, while poorly sampled regions may need more knots.
 
 ## Reusable quadrature rules
 
@@ -514,6 +583,8 @@ callback fails, other calls in the same batch may still complete.
 | Sparse product rows | `SparseMatrix::checked_mul_parallel`, `checked_mul_vec_parallel` |
 | Sparse products within each Lanczos step | `sparse::lanczos_parallel` |
 | Right-hand sides sharing one dense or sparse LU or Cholesky factorization | `solve_matrix_parallel` |
+| Tridiagonal right-hand sides | `TridiagonalLu::solve_matrix_parallel` and `solve_transpose_matrix_parallel` with `linalg` |
+| Spline queries | `CubicSpline::eval_many_parallel` |
 | Forward seeds and second derivatives | `dual::gradient_parallel`, `jacobian_parallel`, `hessian_parallel`, `hessian_vector_product_parallel` |
 | Solver Jacobian columns | `numerics::automatic_jacobian_parallel`, `finite_difference_jacobian_parallel` |
 | Quadrature nodes within each sampling batch | `GaussRule::integrate_parallel`, `numerics::integrate_gauss_kronrod_parallel`, `integrate_tanh_sinh_parallel` |
@@ -539,8 +610,9 @@ with analytic solutions or mpmath computations at two higher precisions.
 The table reports the largest entrywise error divided by the larger of
 one and the largest reference magnitude. Complex eigenvalues are matched
 independently of their order, including the ratios from QZ. The checks
-include dense reference spectra for random tridiagonal matrices, Gaussian
-moments, direct cosine sums and correlations, the discrete Laplacian spectrum, analytic Jacobians,
+include dense references for tridiagonal spectra and solves, cubic spline
+curvatures, Gaussian moments, direct Fourier and cosine sums, correlations,
+the discrete Laplacian spectrum, analytic Jacobians,
 scalar roots and minima, and integrals with a cusp or singular endpoints.
 Matrix, transform, moment, sparse, derivative and event checks allow 2^(4−p)
 scaled error for p output bits. Adaptive quadrature, Brent searches and

@@ -9,8 +9,19 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
 
 ### Added
 
+- [Cubic splines](docs/numerics.md#cubic-splines) on irregular grids with
+  natural, clamped, periodic, not-a-knot, Hermite and shape-preserving
+  PCHIP interpolation, two derivatives, definite integrals and batch queries.
+- [Tridiagonal LU](docs/numerics.md#tridiagonal-systems) with partial
+  pivoting, determinants, transposed solves and parallel right-hand sides.
+- [Two-dimensional Fourier transforms](docs/fft.md#two-dimensional-transforms)
+  with reusable plans, in-place execution and parallel row and column passes.
+- [Taylor series](docs/series.md) for rational powers, real roots and
+  first-order linear differential equations.
+- `Float::cmp_abs` compares magnitudes without copying significands.
 - Correctly rounded `Float` methods `exp2m1`, `exp10m1`, `log2p1`, `log10p1`,
-  `sinc` and `sincpi`, with checked work limits and outward-rounded
+  `exprel`, `log1pmx`, `cosm1`, `cospi_m1`, `sinc` and `sincpi`, with
+  checked work limits and outward-rounded
   `Interval` bounds. The scalar functions are also available in expressions,
   the [calculator](docs/cli.md), C, Python, NumPy and WebAssembly.
 - [Taylor series](docs/series.md) reversion, normalized Padé approximation,
@@ -46,11 +57,17 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
 
 ### Changed
 
+- FFT lengths with prime factors up to seven use direct radix stages.
+  Even lengths in this family pack real samples into a half-length FFT.
+  Different arithmetic order can change the last bits and residuals near zero.
+- With `poly`, long dense exact Taylor quotients, exponentials and
+  linear ODEs use blocks of coefficients. Reciprocals reuse low terms
+  through Newton iteration. Sparse denominators skip long runs of zeros.
+- Dense LU and Cholesky reuse factorization scratch space and validate
+  shared factors once per batch of right-hand sides.
 - Sparse Lanczos uses implicit QL on the projected tridiagonal matrix
   and reuses buffers during reorthogonalization.
-- Real power-of-two FFTs and convolutions use packed transforms.
-  Passing the same slice twice to `convolve_real` saves one forward
-  transform. Rounding can change the last bits and residuals near zero.
+- Passing the same slice twice to `convolve_real` saves one forward transform.
 - Taylor products omit terms beyond the requested order. Exact series
   use blocked composition and skip zero terms in elementary recurrences.
 - Certified `exp` and `ln` can use prime logarithm tables through 16,384

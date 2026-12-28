@@ -111,7 +111,7 @@
 )]
 #![cfg_attr(
     feature = "series",
-    doc = "- [`Taylor`] computes truncated series, higher derivatives, inverse series and [Padé approximants](Pade) (`series`)."
+    doc = "- [`Taylor`] computes truncated series, higher derivatives, [rational powers](Taylor::pow_ratio), inverse series and [Padé approximants](Pade). [`Taylor::solve_linear_ode`] expands solutions of first-order linear equations (`series`)."
 )]
 #![cfg_attr(
     feature = "float",
@@ -120,6 +120,14 @@
 #![cfg_attr(
     feature = "numerics",
     doc = "- [`GaussRule`] stores reusable nodes and weights. [`integrate`], [`integrate_gauss_kronrod`], [`integrate_tanh_sinh`], [`solve_ivp`] and [`ode_dopri5_system`] return empirical error estimates. [`brent_root`] and [`minimize_brent`] work without derivatives. [`minimize_bfgs`], [`minimize_lbfgs`], [`minimize_bounded`] and [`minimize_constrained`] take gradients. [`ode_dopri5_dense`] retains an interpolant for event searches (`numerics`)."
+)]
+#![cfg_attr(
+    feature = "numerics",
+    doc = "- [`CubicSpline`] interpolates irregularly spaced samples and evaluates derivatives and definite integrals (`numerics`)."
+)]
+#![cfg_attr(
+    any(feature = "linalg", feature = "numerics"),
+    doc = "- [`tridiagonal_lu`] solves real tridiagonal systems and their transposes in linear time (`linalg` or `numerics`)."
 )]
 #![cfg_attr(
     all(feature = "numerics", feature = "linalg"),
@@ -144,6 +152,10 @@
 #![cfg_attr(
     feature = "fft",
     doc = "- [`fft()`], [`rfft`] and [`dct`] work at arbitrary lengths. Reuse [`FftPlan`], [`FftWorkspace`] or [`DctPlan`] across calls. See also [`convolve`] and [`correlate_real`] (`fft`)."
+)]
+#![cfg_attr(
+    all(feature = "fft", feature = "matrix"),
+    doc = "- [`fft2`] and [`ifft2`] transform complex matrices. [`Fft2Plan`] and [`Fft2Workspace`] support repeated in-place transforms (`fft` and `matrix`)."
 )]
 #![cfg_attr(
     all(feature = "fft", feature = "numerics"),

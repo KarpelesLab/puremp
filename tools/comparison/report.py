@@ -10,6 +10,31 @@ def rows(path):
         yield from csv.DictReader(stream)
 
 
+def reuse_report(times, allocations, noisy):
+    pairs = []
+    for operation, bits in sorted(times):
+        if operation.endswith("_reused"):
+            ordinary = operation.removesuffix("_reused"), bits
+            if ordinary not in times:
+                raise ValueError(f"no ordinary operation for {operation} at {bits} bits")
+            pairs.append((ordinary, (operation, bits)))
+    if not pairs:
+        return
+    print("\n## Reusing puremp workspaces\n")
+    print("Speedup is ordinary time divided by reused time. Values above one favor reuse.")
+    print("Savings subtract the warmed workspace cost from the ordinary operation.\n")
+    print("| Operation | Bits | Ordinary (ns) | Reused (ns) | Speedup | Requests saved | Bytes saved |")
+    print("|---|---:|---:|---:|---:|---:|---:|")
+    for ordinary, reused in pairs:
+        operation, bits = ordinary
+        before, after = times[ordinary]["puremp"], times[reused]["puremp"]
+        requests, size, _ = allocations[ordinary]
+        warm_requests, warm_size, _ = allocations[reused]
+        warning = " ⚠" if any((key, "puremp") in noisy for key in (ordinary, reused)) else ""
+        print(f"| {operation} | {bits} | {before:,.1f} | {after:,.1f} | {before/after:.2f}×{warning}"
+              f" | {requests-warm_requests:,} | {size-warm_size:,} |")
+
+
 def report(directory, budgets):
     times = {}
     noisy = set()
@@ -68,7 +93,8 @@ def report(directory, budgets):
                             f" (limits {limits[key][0]} and {limits[key][1]})")
     print("\nAllocation columns count warmed Rust requests for puremp, including reallocations.")
     print("Peak bytes measure the largest increase in live Rust heap storage during one call.")
-    print("⚠ indicates a median absolute deviation over 5% for puremp or its native reference.")
+    print("⚠ indicates a median absolute deviation over 5% for either time in a ratio.")
+    reuse_report(times, allocations, noisy)
     if failures:
         raise SystemExit("\n".join(failures))
 

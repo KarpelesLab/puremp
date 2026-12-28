@@ -36,6 +36,7 @@ jobs:
       - name: Check equal results with bundled GMP and MPFR
         run: |
           cargo update -p puremp
+          python3 -B -m unittest test_report
           cargo test --locked --no-default-features --features allocations --release
           cargo run --locked --no-default-features --release -- --check
       - name: Compare timings and enforce allocation budgets

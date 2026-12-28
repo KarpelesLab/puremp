@@ -12,6 +12,7 @@ use std::hint::black_box;
 
 #[cfg(feature = "allocations")]
 mod allocations;
+mod rational;
 mod reductions;
 
 #[derive(Clone, Copy)]
@@ -528,6 +529,9 @@ fn main() {
     let run = Run { check_only };
     for bits in [256, 1024, 4096, 16384] {
         integers(run, bits);
+    }
+    for bits in [256, 1024] {
+        rational::compare(run, bits);
     }
     for bits in [53, 256, 1024, 4096] {
         floats(run, bits);

@@ -4,7 +4,9 @@ The [comparison executable](../tools/comparison/) checks equal results
 before timing an operation. It compares puremp with num-bigint, Rug and
 direct GMP calls for integers, and with Rug and direct MPFR calls for
 binary floats. Rug uses GMP and MPFR internally. Its rows show the cost of
-the high-level Rust API for the same native libraries.
+the high-level Rust API for the same native libraries. Rational rows
+compare ordinary puremp operations with a reusable workspace and use
+num-bigint for an independent check.
 
 The executable has its own workspace, lockfile and optional profiling
 allocator. None of its dependencies or native libraries enter puremp.
@@ -33,6 +35,7 @@ cd tools/comparison
 rustc -vV
 cargo tree --locked
 cargo test --release --locked --features allocations
+python3 -B -m unittest test_report
 cargo run --release --locked -- --check
 cargo run --release --locked --features cpu-time > timings.csv
 cargo run --release --locked --features allocations > allocations.csv
@@ -66,6 +69,14 @@ C libraries use their own build configuration.
   use a double-width dividend. Integer square root takes a double-width
   input and returns the floor. Modular powers use
   exponent 65537 and an odd modulus.
+- Rational numerators and denominators have 256 or 1024 bits. From four
+  pairwise coprime integers A, B, C and D, the harness forms *x* = AB/CD
+  and *y* = −AC/BD. Addition and subtraction share the denominator factor
+  D. Multiplication cancels B and C, and division cancels A and D.
+  The suite also squares *x*. The `rational.addmul_submul` row starts
+  at *x*, adds *xy* and subtracts *xy*, timing both updates together.
+  The reference calculation forms full products with num-bigint, reduces
+  the fraction and checks both signed numerator and positive denominator.
 - Scalar floating-point inputs are exact dyadics in [1, 2) at 53, 256, 1024 and
   4096 bits. All measured operations round to nearest with ties to even.
   The suite covers addition, multiplication, squaring, fused multiply-add,
@@ -109,10 +120,13 @@ C libraries use their own build configuration.
   Text conversions and correctness checks occur outside the timed region.
   `nat.mul_reused` retains a puremp scratch buffer and result between
   iterations. The `float.*_reused` rows reuse a `FloatScratch` and
-  a destination with the desired output precision. Each result is checked
-  against the corresponding ordinary operation. The warmed allocation
-  budget for these exact workloads is zero. Other operand shapes and
-  precision changes can require more storage.
+  a destination with the desired output precision. The `rational.*_reused`
+  rows keep a `RationalScratch` and a result. The paired accumulator runs
+  eight warmup pairs to let its buffers rotate between intermediate and
+  final sizes. Each result is checked against the corresponding ordinary
+  operation. The warmed allocation budget for these exact workloads
+  is zero. Other operand shapes and precision changes can require more
+  storage.
 
 `--check` runs the cross-checks alone. The test suite adds nonstandard
 precisions and partial limbs. A mismatch exits with an error. Keep CSV
@@ -125,6 +139,12 @@ takes at least 3 ms, then measures seven batches of that size. Compare
 medians at matching sizes and inspect the raw samples when the difference
 is near the observed variation. The same fixed inputs repeat in every
 batch, so cached results and warm data can affect the timings.
+
+The workspace comparison table pairs each `_reused` measurement with
+its ordinary puremp operation at the same size. Speedup is the ordinary
+median divided by the reused median, so values above one favor reuse.
+Requests and bytes saved use the difference between the two allocation
+profiles. A negative difference means reuse cost more on that input.
 
 ## Allocation profiling
 

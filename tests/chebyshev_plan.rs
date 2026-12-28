@@ -141,3 +141,69 @@ fn check_limits_and_grid_compatibility() {
     let s = ChebyshevSeries::from_coefficients(&[f(1)], &f(-1), &b, 128).unwrap();
     assert_eq!(plan.values(&s), Err(Error::Domain));
 }
+
+#[test]
+fn adaptive_samples_each_point_once_and_detects_aliasing() {
+    let (a, b, tol) = (f(-1), f(1), f(1).ldexp(-116));
+    let exp = |x: &Float| x.checked_exp(x.precision(), Nearest);
+    let mut seen = vec![];
+    let fit = ChebyshevSeries::interpolate_adaptive(&a, &b, 128, &tol, 131, |x| {
+        assert!(!seen.contains(x));
+        seen.push(x.clone());
+        exp(x)
+    })
+    .unwrap();
+    assert_eq!(fit.evaluations, seen.len());
+    assert_eq!(fit.evaluations, fit.value.order() + 2);
+    assert!(fit.error <= tol);
+    assert!(fit.evaluations < 131);
+    #[cfg(feature = "parallel")]
+    puremp::parallel::with_threads(4, || {
+        assert_eq!(
+            ChebyshevSeries::interpolate_adaptive_parallel(&a, &b, 128, &tol, 131, exp).unwrap(),
+            fit
+        );
+    });
+    for i in -40..=40 {
+        let t = f(i) / f(40);
+        near(&fit.value.eval(&t).unwrap(), &exp(&t).unwrap());
+    }
+
+    // T₁₆ is one at every point of the initial nine-node grid.
+    let mode = |x: &Float| (0..4).fold(x.clone(), |t, _| (&t * &t).ldexp(1) - f(1));
+    assert_eq!(
+        ChebyshevSeries::interpolate_adaptive(&a, &b, 128, &tol, 11, mode),
+        Err(Error::ResourceLimit)
+    );
+    let fit = ChebyshevSeries::interpolate_adaptive(&a, &b, 128, &tol, 35, mode).unwrap();
+    assert_eq!(fit.evaluations, 35);
+    near(&fit.value.coefficients()[16], &f(1));
+    near(
+        &fit.value.eval(&f(1).ldexp(-2)).unwrap(),
+        &mode(&f(1).ldexp(-2)),
+    );
+}
+
+#[test]
+fn adaptive_reports_budget_and_callback_errors() {
+    let (a, b, tol) = (f(0), f(1), f(1).ldexp(-60));
+    let mut calls = 0;
+    let mut run = |t: &Float, budget| {
+        ChebyshevSeries::interpolate_adaptive(&a, &b, 128, t, budget, |x| {
+            calls += 1;
+            if calls == 12 {
+                Err(Error::DivisionByZero)
+            } else {
+                x.checked_exp(x.precision(), Nearest)
+            }
+        })
+    };
+    for t in [f(0), f(-1), Float::nan(10)] {
+        assert_eq!(run(&t, 99), Err(Error::Domain));
+    }
+    assert_eq!(run(&tol, 10), Err(Error::ResourceLimit));
+    assert_eq!(run(&tol, 19), Err(Error::DivisionByZero));
+    assert_eq!(calls, 12);
+    let fit = ChebyshevSeries::interpolate_adaptive(&a, &b, 128, &tol, 11, |x| x * x).unwrap();
+    assert_eq!(fit.evaluations, 11);
+}

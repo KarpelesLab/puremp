@@ -7,6 +7,7 @@ use super::{
 use crate::{Error, Float, FloatScratch, Int, Result, RoundingMode::Nearest};
 use alloc::{vec, vec::Vec};
 
+mod adaptive;
 mod plan;
 pub use plan::ChebyshevPlan;
 

@@ -245,7 +245,10 @@ impl ChebyshevPlan {
 
 // Unscaled DCT-I via the real transform of an even extension. The two
 // endpoints occur once and all intervening samples occur twice.
-fn dct_one<const PAR: bool>(plan: &FftPlan, mut values: Vec<Float>) -> Result<Vec<Float>> {
+pub(super) fn dct_one<const PAR: bool>(
+    plan: &FftPlan,
+    mut values: Vec<Float>,
+) -> Result<Vec<Float>> {
     let n = values.len();
     values
         .try_reserve_exact(n - 2)

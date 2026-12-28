@@ -1,7 +1,7 @@
 //! Reusable arithmetic on finite floating-point values.
-use super::{Float, Repr, RoundingMode};
+use super::{Float, Repr, RoundingMode, reduce::Reduction};
 use crate::{ArithmeticScratch, Error, Nat, Result};
-use alloc::borrow::Cow;
+use alloc::{borrow::Cow, vec::Vec};
 use core::{cmp::Ordering, mem};
 
 /// Reusable storage for finite floating-point arithmetic. The output's
@@ -29,6 +29,7 @@ pub struct FloatScratch {
     value: Nat,
     aligned: Nat,
     remainder: Nat,
+    bins: Vec<i128>,
 }
 
 impl FloatScratch {
@@ -62,6 +63,99 @@ impl FloatScratch {
             exp,
             p,
             mode,
+        )?;
+        self.store(out, value);
+        Ok(flag)
+    }
+
+    /// Sums finite inputs exactly and rounds once at the output precision.
+    /// Empty input gives +0. The signs of zeros and rounding direction
+    /// follow [`Float::sum_ternary`], with the errors of [`Float::checked_sum`].
+    pub fn sum_into(
+        &mut self,
+        out: &mut Float,
+        xs: &[Float],
+        mode: RoundingMode,
+    ) -> Result<Ordering> {
+        self.reduce_into(out, Reduction::Sum(xs), mode)
+    }
+
+    /// Writes the dot product with a single rounding, even if individual
+    /// products exceed the exponent range. Returns [`Error::Domain`] for
+    /// unequal lengths or nonfinite inputs. See [`Float::checked_dot`].
+    ///
+    /// ```
+    /// use puremp::{Float, FloatScratch, RoundingMode::Nearest};
+    /// let xs = [1e100, 1., -1e100].map(|v| Float::from_f64(v, 53, Nearest));
+    /// let ys = [3., 2., 3.].map(|v| Float::from_f64(v, 53, Nearest));
+    /// let mut out = Float::zero(53);
+    /// let mut scratch = FloatScratch::new();
+    /// scratch.dot_into(&mut out, &xs, &ys, Nearest)?;
+    /// assert_eq!(out.to_f64(), 2.);
+    /// scratch.sum_into(&mut out, &xs, Nearest)?;
+    /// assert_eq!(out.to_f64(), 1.);
+    /// # Ok::<(), puremp::Error>(())
+    /// ```
+    pub fn dot_into(
+        &mut self,
+        out: &mut Float,
+        xs: &[Float],
+        ys: &[Float],
+        mode: RoundingMode,
+    ) -> Result<Ordering> {
+        self.reduce_into(out, Reduction::Dot(xs, ys), mode)
+    }
+
+    /// Writes the Euclidean norm of a finite vector. Only the final
+    /// square root is rounded. Empty or all-zero inputs give +0.
+    /// Returns the same errors as [`Float::checked_norm`].
+    pub fn norm_into(
+        &mut self,
+        out: &mut Float,
+        xs: &[Float],
+        mode: RoundingMode,
+    ) -> Result<Ordering> {
+        self.reduce_into(out, Reduction::Norm(xs), mode)
+    }
+
+    fn reduce_into(
+        &mut self,
+        out: &mut Float,
+        op: Reduction<'_>,
+        mode: RoundingMode,
+    ) -> Result<Ordering> {
+        let p = out.precision;
+        let (negative, exp) = op.collapse(
+            &mut self.bins,
+            &mut self.arithmetic,
+            &mut self.aligned,
+            &mut self.remainder,
+            p,
+            mode,
+        )?;
+        if self.remainder.is_zero() {
+            self.store(out, Float::zero_signed(negative, p));
+            return Ok(Ordering::Equal);
+        }
+        if matches!(op, Reduction::Norm(_)) {
+            return self.sqrt_scaled_into(out, None, exp, mode);
+        }
+        // Normalize directly into a reusable output, even if cancellation
+        // left only a few nonzero bits or the terms were much wider than p.
+        let bits = self.remainder.bit_len();
+        let shift = i128::from(p) - i128::from(bits);
+        if shift > 0 && exp - shift < i128::from(i64::MIN) {
+            return Err(Error::Overflow);
+        }
+        let rounding = crate::binary::discarded(self.remainder.as_limbs(), bits.saturating_sub(p));
+        self.value.assign_shifted(&self.remainder, shift)?;
+        let (value, flag) = Float::finish_limbs(
+            negative,
+            mem::take(&mut self.value),
+            exp - shift,
+            p,
+            mode,
+            rounding,
         )?;
         self.store(out, value);
         Ok(flag)
@@ -392,7 +486,7 @@ impl FloatScratch {
         self.sqrt_scaled_into(out, Some(sig), i128::from(*exp), mode)
     }
 
-    // hypot stores the radicand in the remainder buffer. Once the
+    // hypot and norm store the radicand in the remainder buffer. Once the
     // input is aligned this buffer is free for the exactness check.
     fn sqrt_scaled_into(
         &mut self,

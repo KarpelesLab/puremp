@@ -2,7 +2,7 @@
 use super::{Float, Repr, RoundingMode};
 use crate::{ArithmeticScratch, Error, Nat, Result};
 use alloc::{borrow::Cow, collections::BTreeMap, vec::Vec};
-use core::cmp::Ordering;
+use core::{cmp::Ordering, mem};
 
 const BASE: i128 = 1 << 64;
 
@@ -105,13 +105,15 @@ impl Accumulator {
         self.bins.entry(self.base).or_default();
     }
 
-    fn finish_dense(self, p: u64, mode: RoundingMode, root: bool) -> Result<(Float, Ordering)> {
+    fn finish_dense(&self, sig: &mut Nat, mode: RoundingMode) -> (bool, i128) {
         // Carry arithmetic right shifts through the dense window. The
         // signed final carry fits one limb since there are < 2^63 terms.
-        let mut limbs = Vec::with_capacity(self.dense.len() + 1);
+        let mut limbs = mem::take(sig).into_limbs();
+        limbs.clear();
+        limbs.reserve_exact(self.dense.len() + 1);
         let mut carry = 0;
         let mut base = self.base;
-        for x in self.dense {
+        for &x in &self.dense {
             let v = x + carry;
             if v as u64 == 0 && limbs.is_empty() {
                 base += 1;
@@ -125,10 +127,8 @@ impl Accumulator {
             limbs.push(carry as u64);
         }
         if limbs.is_empty() {
-            return Ok((
-                Float::zero_signed(mode == RoundingMode::TowardNegative, p),
-                Ordering::Equal,
-            ));
+            *sig = Nat::from_limb_vec(limbs);
+            return (mode == RoundingMode::TowardNegative, 0);
         }
         if negative {
             // Negate the two's complement result. We skipped zero low
@@ -138,21 +138,31 @@ impl Accumulator {
                 *w = !*w;
             }
         }
-        Self::round(limbs, negative, base, p, mode, root)
+        *sig = Nat::from_limb_vec(limbs);
+        (negative, base * 64)
     }
 
-    fn finish(mut self, p: u64, mode: RoundingMode, root: bool) -> Result<(Float, Ordering)> {
-        let p = p.max(1);
+    // Store the unsigned magnitude, returning the sign (including for
+    // zero) and binary scale. Sparse compression preserves the final
+    // rounding decision for either the sum or its square root.
+    fn collapse(
+        &mut self,
+        sig: &mut Nat,
+        p: u64,
+        mode: RoundingMode,
+        root: bool,
+    ) -> Result<(bool, i128)> {
         if !self.dense.is_empty() {
             if self.bins.is_empty() {
-                return self.finish_dense(p, mode, root);
+                return Ok(self.finish_dense(sig, mode));
             }
             self.flush();
         }
         let down = mode == RoundingMode::TowardNegative;
         if self.bins.is_empty() {
             let negative = self.negative_zero && (!self.positive_zero || down);
-            return Ok((Float::zero_signed(negative, p), Ordering::Equal));
+            sig.assign_u128(0);
+            return Ok((negative, 0));
         }
         // Truncate carries toward zero, so a negative digit doesn't
         // propagate through an arbitrarily long gap. The highest surviving
@@ -167,7 +177,8 @@ impl Accumulator {
             }
         }
         let Some(&(_, top)) = digits.last() else {
-            return Ok((Float::zero_signed(down, p), Ordering::Equal));
+            sig.assign_u128(0);
+            return Ok((down, 0));
         };
         let negative = top < 0;
         // Convert to unsigned magnitude. A borrow through a gap creates
@@ -196,7 +207,8 @@ impl Accumulator {
         let width = i128::from(p.div_ceil(64)) * if root { 2 } else { 1 };
         let start = runs[0].0.max(end - width - 2);
         let n = usize::try_from(end - start).map_err(|_| Error::ResourceLimit)?;
-        let mut limbs = Vec::new();
+        let mut limbs = mem::take(sig).into_limbs();
+        limbs.clear();
         limbs
             .try_reserve_exact(n)
             .map_err(|_| Error::ResourceLimit)?;
@@ -208,23 +220,19 @@ impl Accumulator {
             }
         }
         limbs[0] |= u64::from(sticky);
-        Self::round(limbs, negative, start, p, mode, root)
+        *sig = Nat::from_limb_vec(limbs);
+        Ok((negative, start * 64))
     }
 
-    fn round(
-        limbs: Vec<u64>,
-        negative: bool,
-        start: i128,
-        p: u64,
-        mode: RoundingMode,
-        root: bool,
-    ) -> Result<(Float, Ordering)> {
-        let sig = Nat::from_limb_vec(limbs);
-        if root {
+    fn finish(mut self, p: u64, mode: RoundingMode, root: bool) -> Result<(Float, Ordering)> {
+        let p = p.max(1);
+        let mut sig = Nat::zero();
+        let (negative, exp) = self.collapse(&mut sig, p, mode, root)?;
+        if root && !sig.is_zero() {
             debug_assert!(!negative);
-            return super::arithmetic::sqrt_scaled(&sig, start * 64, p, mode);
+            return super::arithmetic::sqrt_scaled(&sig, exp, p, mode);
         }
-        Float::round_sig(negative, Cow::Owned(sig), start * 64, p, mode)
+        Float::round_sig(negative, Cow::Owned(sig), exp, p, mode)
     }
 }
 
@@ -240,6 +248,55 @@ struct Product {
 }
 
 impl Product {
+    fn accumulate<T: core::borrow::Borrow<Float>>(
+        &mut self,
+        acc: &mut Accumulator,
+        xs: &[T],
+        ys: Option<&[T]>,
+        checked: bool,
+    ) -> Result<Option<bool>> {
+        if ys.is_some_and(|y| y.len() != xs.len()) {
+            return Err(Error::Domain);
+        }
+        let mut infinity = None;
+        for (i, x) in xs.iter().enumerate() {
+            let x = x.borrow();
+            let y = ys.map(|ys| ys[i].borrow());
+            let neg = x.is_sign_negative() ^ y.is_some_and(Float::is_sign_negative);
+            if !x.is_finite() || y.is_some_and(|v| !v.is_finite()) {
+                if checked
+                    || x.is_nan()
+                    || x.is_zero()
+                    || y.is_some_and(|v| v.is_nan() || v.is_zero())
+                    || infinity.is_some_and(|s| s != neg)
+                {
+                    return Err(Error::Domain);
+                }
+                infinity = Some(neg);
+                continue;
+            }
+            self.accumulate_finite(acc, x, y, neg);
+        }
+        Ok(infinity)
+    }
+
+    fn squares<T: core::borrow::Borrow<Float>>(
+        &mut self,
+        acc: &mut Accumulator,
+        xs: &[T],
+    ) -> Result<()> {
+        for x in xs {
+            match &x.borrow().repr {
+                Repr::Normal { sig, exp, .. } => {
+                    self.add_to(acc, false, sig, sig, 2 * i128::from(*exp))
+                }
+                Repr::Zero(_) => (),
+                _ => return Err(Error::Domain),
+            }
+        }
+        Ok(())
+    }
+
     #[inline]
     fn accumulate_finite(
         &mut self,
@@ -284,6 +341,49 @@ impl Product {
                 acc.add(negative, self.value.as_limbs(), exp);
             }
         }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Reduction<'a> {
+    Sum(&'a [Float]),
+    Dot(&'a [Float], &'a [Float]),
+    Norm(&'a [Float]),
+}
+
+impl Reduction<'_> {
+    // Only the dense bins need extra persistent storage. Borrow the
+    // scalar operation's multiplication buffers, returning all three
+    // even if the caller supplied an invalid term or mismatched slices.
+    pub(super) fn collapse(
+        self,
+        dense: &mut Vec<i128>,
+        scratch: &mut ArithmeticScratch,
+        value: &mut Nat,
+        sig: &mut Nat,
+        p: u64,
+        mode: RoundingMode,
+    ) -> Result<(bool, i128)> {
+        let mut acc = Accumulator {
+            dense: mem::take(dense),
+            ..Accumulator::default()
+        };
+        let mut product = Product {
+            scratch: mem::take(scratch),
+            value: mem::take(value),
+        };
+        let result = match self {
+            Self::Sum(xs) => product.accumulate(&mut acc, xs, None, true).map(|_| ()),
+            Self::Dot(xs, ys) => product.accumulate(&mut acc, xs, Some(ys), true).map(|_| ()),
+            Self::Norm(xs) => product.squares(&mut acc, xs),
+        };
+        *scratch = product.scratch;
+        *value = product.value;
+        let result =
+            result.and_then(|()| acc.collapse(sig, p, mode, matches!(self, Self::Norm(_))));
+        acc.dense.clear();
+        *dense = acc.dense;
+        result
     }
 }
 
@@ -333,30 +433,8 @@ impl Float {
         ys: Option<&[T]>,
         checked: bool,
     ) -> Result<(Accumulator, Option<bool>)> {
-        if ys.is_some_and(|y| y.len() != xs.len()) {
-            return Err(Error::Domain);
-        }
         let mut acc = Accumulator::default();
-        let mut product = Product::default();
-        let mut infinity = None;
-        for (i, x) in xs.iter().enumerate() {
-            let x = x.borrow();
-            let y = ys.map(|ys| ys[i].borrow());
-            let neg = x.is_sign_negative() ^ y.is_some_and(Self::is_sign_negative);
-            if !x.is_finite() || y.is_some_and(|v| !v.is_finite()) {
-                if checked
-                    || x.is_nan()
-                    || x.is_zero()
-                    || y.is_some_and(|v| v.is_nan() || v.is_zero())
-                    || infinity.is_some_and(|s| s != neg)
-                {
-                    return Err(Error::Domain);
-                }
-                infinity = Some(neg);
-                continue;
-            }
-            product.accumulate_finite(&mut acc, x, y, neg);
-        }
+        let infinity = Product::default().accumulate(&mut acc, xs, ys, checked)?;
         Ok((acc, infinity))
     }
 
@@ -464,16 +542,7 @@ impl Float {
 
     fn squares<T: core::borrow::Borrow<Self>>(xs: &[T]) -> Result<Accumulator> {
         let mut acc = Accumulator::default();
-        let mut product = Product::default();
-        for x in xs {
-            match &x.borrow().repr {
-                Repr::Normal { sig, exp, .. } => {
-                    product.add_to(&mut acc, false, sig, sig, 2 * i128::from(*exp))
-                }
-                Repr::Zero(_) => (),
-                _ => return Err(Error::Domain),
-            }
-        }
+        Product::default().squares(&mut acc, xs)?;
         Ok(acc)
     }
 

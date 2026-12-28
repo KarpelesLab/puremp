@@ -254,3 +254,153 @@ fn workspace_hypot_keeps_wide_scales_and_signed_axes() {
         assert_eq!(out, five.next_up());
     }
 }
+
+#[test]
+fn reductions_reuse_one_workspace_across_widths_and_signs() {
+    let mut ws = FloatScratch::new();
+    let mut out = Float::zero(17);
+    for width in [53, 64, 65, 127, 128, 129, 512, 4096, 1] {
+        let n = Int::ONE.mul_2k(width).sub(&Int::ONE);
+        let big = n.mul_2k(193);
+        // The outer pair cancels from both the sum and the dot product.
+        // The remaining smaller terms test exact shifts and rounding.
+        let terms = [big.clone(), n.neg(), Int::from(3), big.neg()];
+        let weights = [n.clone(), n.clone(), Int::from(5), n.clone()];
+        let sum = Int::from(3).sub(&n);
+        let dot = Int::from(15).sub(&n.square());
+        let squares = big.square().mul_2k(1).add(&n.square()).add(&Int::from(9));
+        let exact = Float::from_int(&squares, 2 * width + 400, Nearest);
+        let xs = terms.map(|x| Float::from_int(&x, width.max(3), Nearest));
+        let ys = weights.map(|y| Float::from_int(&y, width.max(3), Nearest));
+        for p in [1, 2, 53, 64, 65, width, width + 129] {
+            out.round_assign(p, Nearest).unwrap();
+            for mode in [
+                Nearest,
+                TowardNegative,
+                TowardPositive,
+                TowardZero,
+                AwayFromZero,
+            ] {
+                let expected = Float::from_int_ternary(&sum, p, mode);
+                assert_eq!(ws.sum_into(&mut out, &xs, mode), Ok(expected.1));
+                assert_eq!(out, expected.0);
+                let expected = Float::from_int_ternary(&dot, p, mode);
+                assert_eq!(ws.dot_into(&mut out, &xs, &ys, mode), Ok(expected.1));
+                assert_eq!(out, expected.0);
+                let expected = exact.sqrt_ternary(p, mode);
+                assert_eq!(ws.norm_into(&mut out, &xs, mode), Ok(expected.1));
+                assert_eq!(out, expected.0);
+                assert_eq!(out.precision(), p);
+            }
+        }
+        ws.release();
+    }
+}
+
+#[test]
+fn reductions_preserve_signed_zeros_and_round_across_gaps() {
+    use core::cmp::Ordering::{Equal, Greater, Less};
+    let mut ws = FloatScratch::new();
+    let mut out = Float::zero(1);
+    let huge = Float::from_int_exp(&Int::ONE, i64::MAX, 1, Nearest);
+    let tiny = Float::from_int_exp(&Int::ONE, i64::MIN, 1, Nearest);
+    let one = Float::from_int(&Int::ONE, 1, Nearest);
+    let xs = [huge.clone(), tiny.clone(), huge.neg()];
+    let ys = [huge.clone(), one.clone(), huge.clone()];
+    assert_eq!(ws.sum_into(&mut out, &xs, Nearest), Ok(Equal));
+    assert_eq!(out, tiny);
+    assert_eq!(ws.dot_into(&mut out, &xs, &ys, Nearest), Ok(Equal));
+    assert_eq!(out, tiny);
+    let z = [Float::neg_zero(53), Float::neg_zero(1)];
+    for mode in [
+        Nearest,
+        TowardNegative,
+        TowardPositive,
+        TowardZero,
+        AwayFromZero,
+    ] {
+        assert_eq!(ws.sum_into(&mut out, &z, mode), Ok(Equal));
+        assert!(out.is_zero() && out.is_sign_negative());
+        assert_eq!(ws.dot_into(&mut out, &z, &ys[..2], mode), Ok(Equal));
+        assert!(out.is_zero() && out.is_sign_negative());
+        assert_eq!(ws.norm_into(&mut out, &z, mode), Ok(Equal));
+        assert!(out.is_zero() && !out.is_sign_negative());
+        assert_eq!(ws.sum_into(&mut out, &[], mode), Ok(Equal));
+        assert!(out.is_zero() && !out.is_sign_negative());
+        assert_eq!(ws.dot_into(&mut out, &[], &[], mode), Ok(Equal));
+        assert!(out.is_zero() && !out.is_sign_negative());
+        assert_eq!(ws.norm_into(&mut out, &[], mode), Ok(Equal));
+        assert!(out.is_zero() && !out.is_sign_negative());
+        for scale in [one.clone(), huge.clone()] {
+            let pair = [scale.clone(), scale.neg()];
+            assert_eq!(ws.sum_into(&mut out, &pair, mode), Ok(Equal));
+            assert!(out.is_zero());
+            assert_eq!(out.is_sign_negative(), mode == TowardNegative);
+            assert_eq!(
+                ws.dot_into(&mut out, &pair, &[huge.clone(), huge.clone()], mode),
+                Ok(Equal)
+            );
+            assert!(out.is_zero());
+            assert_eq!(out.is_sign_negative(), mode == TowardNegative);
+        }
+    }
+    out.round_assign(2, Nearest).unwrap();
+    let v = [
+        Float::from_int(&Int::from(3), 2, Nearest),
+        Float::from_int(&Int::from(-4), 2, Nearest),
+        tiny,
+    ];
+    // 5 is a midpoint at p = 2. Even the tiniest nonzero square
+    // makes the rounding direction change.
+    assert_eq!(ws.norm_into(&mut out, &v[..2], Nearest), Ok(Less));
+    assert_eq!(out.to_f64(), 4.);
+    assert_eq!(ws.norm_into(&mut out, &v, Nearest), Ok(Greater));
+    assert_eq!(out.to_f64(), 6.);
+}
+
+#[test]
+fn failed_reductions_leave_destination_and_workspace_usable() {
+    use core::cmp::Ordering::Equal;
+    let mut ws = FloatScratch::new();
+    let mut out = Float::neg_zero(1);
+    let huge = Float::from_int_exp(&Int::ONE, i64::MAX, 1, Nearest);
+    let tiny = Float::from_int_exp(&Int::ONE, i64::MIN, 1, Nearest);
+    let invalid = [huge.clone(), tiny.clone(), Float::infinity(1)];
+    let xs = [huge.clone(), huge.clone()];
+    assert_eq!(ws.sum_into(&mut out, &invalid, Nearest), Err(Error::Domain));
+    assert_eq!(
+        ws.dot_into(&mut out, &xs, &xs[..1], Nearest),
+        Err(Error::Domain)
+    );
+    assert_eq!(
+        ws.dot_into(&mut out, &invalid, &invalid, Nearest),
+        Err(Error::Domain)
+    );
+    assert_eq!(
+        ws.norm_into(&mut out, &invalid, Nearest),
+        Err(Error::Domain)
+    );
+    assert_eq!(ws.sum_into(&mut out, &xs, Nearest), Err(Error::Overflow));
+    assert_eq!(
+        ws.dot_into(&mut out, &xs, &xs, Nearest),
+        Err(Error::Overflow)
+    );
+    assert_eq!(
+        ws.norm_into(&mut out, &xs, TowardPositive),
+        Err(Error::Overflow)
+    );
+    assert!(out.is_zero() && out.is_sign_negative() && out.precision() == 1);
+    assert_eq!(ws.norm_into(&mut out, &invalid[1..2], Nearest), Ok(Equal));
+    assert_eq!(out, tiny);
+    out = Float::neg_zero(2);
+    assert_eq!(
+        ws.sum_into(&mut out, &invalid[1..2], Nearest),
+        Err(Error::Overflow)
+    );
+    assert!(out.is_zero() && out.is_sign_negative() && out.precision() == 2);
+    assert_eq!(ws.sum_into(&mut out, &xs, Nearest), Ok(Equal));
+    assert_eq!(
+        out,
+        Float::from_int_exp(&Int::from(2), i64::MAX, 2, Nearest)
+    );
+}

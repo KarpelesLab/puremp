@@ -586,8 +586,10 @@ impl FftPlan {
         if inverse {
             finish_inverse::<PAR>(data, w);
         }
-        for z in data {
-            round_output(z, self.precision);
+        if self.precision != w {
+            for z in data {
+                round_output(z, self.precision);
+            }
         }
     }
 
@@ -752,9 +754,9 @@ fn convolution<const PAR: bool>(a: &[C], b: &[C], precision: u64) -> Result<Vec<
 #[cfg(feature = "matrix")]
 mod two_dimensional;
 #[cfg(feature = "matrix")]
-pub use two_dimensional::{Fft2Plan, Fft2Workspace, fft2, ifft2};
+pub use two_dimensional::{Fft2Plan, Fft2Workspace, fft2, ifft2, irfft2, rfft2};
 #[cfg(all(feature = "matrix", feature = "parallel"))]
-pub use two_dimensional::{fft2_parallel, ifft2_parallel};
+pub use two_dimensional::{fft2_parallel, ifft2_parallel, irfft2_parallel, rfft2_parallel};
 
 mod cosine;
 pub use cosine::{DctPlan, dct, idct};

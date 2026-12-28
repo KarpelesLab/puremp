@@ -43,7 +43,7 @@ pub fn irfft_parallel(input: &[C], len: usize, precision: u64) -> Result<Vec<Flo
     FftPlan::new_parallel(len, precision)?.irfft_parallel(input)
 }
 
-fn bins(n: usize) -> usize {
+pub(super) fn bins(n: usize) -> usize {
     n / 2 + usize::from(n != 0)
 }
 

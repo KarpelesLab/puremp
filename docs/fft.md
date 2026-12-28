@@ -12,6 +12,7 @@ any Bluestein convolution kernel.
 | Real samples | `rfft` | `irfft` | `FftPlan` |
 | Real samples in a cosine basis | `dct` | `idct` | `DctPlan` |
 | Complex matrix entries with `matrix` | `fft2` | `ifft2` | `Fft2Plan` |
+| Real matrix entries with `matrix` | `rfft2` | `irfft2` | `Fft2Plan` |
 
 Each one-dimensional transform takes O(*n* log *n*) arithmetic operations
 and O(*n*) space. Empty inputs produce empty outputs. A length made up of factors
@@ -91,6 +92,41 @@ Serial execution uses one column buffer and one reusable workspace for
 both axes. Parallel execution distributes rows and then groups of columns
 across workers. Each worker retains its own scratch space in the supplied
 `Fft2Workspace`.
+
+### Real matrices
+
+`rfft2` stores all rows and the nonnegative frequencies of the last
+axis. An *m* × *n* real matrix yields *m* rows and floor(*n*/2) + 1
+complex columns for positive *n*. A zero width stays zero. Keep the
+original width for `irfft2(&bins, width, precision)`, or reuse the plan.
+
+When editing the spectrum, preserve the symmetry
+`X[u,v] = conj(X[−u mod m, −v mod n])`. Column zero and the last column
+for even widths each contain both members of every conjugate pair.
+For example, in a five-row matrix, entries in rows 1 and 4 of column
+zero must be conjugates. Row zero and the middle row for even heights
+must be real in these columns. The inverse checks these conditions
+exactly. The remaining stored columns can be edited freely.
+
+```rust
+use puremp::{Complex, Fft2Plan, Float, Matrix, RoundingMode::Nearest};
+
+let plan = Fft2Plan::new(2, 4, 96)?;
+let mut work = plan.workspace();
+let x = Matrix::new(2, 4, (1..=8).map(|i| Float::from_f64(i as f64, 96, Nearest)).collect());
+let zero = Float::zero(96);
+let mut bins = Matrix::filled(Complex::new(zero.clone(), zero.clone()), 2, plan.spectrum_cols());
+let mut restored = Matrix::filled(zero, 2, 4);
+plan.rfft2_into(&x, &mut bins, &mut work)?;
+plan.irfft2_into(&bins, &mut restored, &mut work)?;
+assert_eq!(restored, x);
+# Ok::<(), puremp::Error>(())
+```
+
+Supply output matrices of the indicated shapes. Validation errors leave
+the output unchanged. During reconstruction, the intermediate row spectra
+fit into the real output storage. Each worker needs only line buffers
+and one-dimensional transform scratch space.
 
 ## Convolution and correlation
 

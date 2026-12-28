@@ -1,7 +1,12 @@
-//! Separable complex transforms of dense rectangular matrices.
+//! Separable transforms of dense rectangular matrices.
 use super::*;
 use crate::Matrix;
-use core::mem::swap;
+use core::{mem::swap, ops::Range};
+
+mod real_plane;
+pub use real_plane::{irfft2, rfft2};
+#[cfg(feature = "parallel")]
+pub use real_plane::{irfft2_parallel, rfft2_parallel};
 
 /// Computes the two-dimensional Fourier transform of a complex matrix.
 ///
@@ -46,10 +51,11 @@ pub fn ifft2_parallel(input: &Matrix<C>, precision: u64) -> Result<Matrix<C>> {
 struct Scratch {
     fft: FftWorkspace,
     column: Vec<C>,
+    samples: Vec<Float>,
 }
 
-/// Reusable scratch storage for [`Fft2Plan`]. Holds a column and
-/// one-dimensional transform workspace for each active worker.
+/// Reusable scratch storage for [`Fft2Plan`]. Holds line buffers and
+/// a one-dimensional transform workspace for each active worker.
 /// Retains its buffers across changes of shape and worker count.
 #[derive(Default)]
 pub struct Fft2Workspace {
@@ -65,6 +71,7 @@ impl Fft2Workspace {
     }
 
     /// Total capacity of the retained complex buffers, in entries.
+    /// Excludes the separate real sample buffers.
     pub fn capacity(&self) -> usize {
         self.workers
             .iter()
@@ -155,7 +162,8 @@ impl Fft2Plan {
         (column, fft)
     }
 
-    /// Temporary complex entries required for serial in-place execution.
+    /// Temporary complex entries required for serial complex in-place
+    /// execution. Real transforms may grow the line buffers on demand.
     pub fn workspace_len(&self) -> usize {
         let (column, fft) = self.lengths();
         column + fft
@@ -171,6 +179,7 @@ impl Fft2Plan {
                     buffer: Vec::with_capacity(fft),
                 },
                 column: Vec::with_capacity(column),
+                samples: Vec::new(),
             }],
         }
     }
@@ -263,37 +272,20 @@ impl Fft2Plan {
         if data.is_empty() {
             return;
         }
-        #[cfg(feature = "parallel")]
-        let jobs = if PAR {
-            crate::parallel::workers(data.len(), 256).min(self.rows.min(self.cols))
-        } else {
-            1
-        };
-        #[cfg(not(feature = "parallel"))]
-        let jobs = 1;
-        if work.workers.len() < jobs {
-            work.workers.resize_with(jobs, Scratch::default);
-        }
-        let s = &mut work.workers[0];
+        let workers = work.active::<PAR>(self.rows, self.cols);
         if self.rows == 1 || self.cols == 1 {
             let axis = if self.rows == 1 {
                 &self.row
             } else {
                 self.column()
             };
-            axis.execute::<PAR>(data, &mut s.fft, false);
-        } else if jobs == 1 {
-            self.transform_rows(data, s);
-            self.transform_columns(self.cols, s, |j, col| {
-                for (row, x) in data.chunks_exact_mut(self.cols).zip(col) {
-                    swap(&mut row[j], x);
-                }
-            });
+            axis.execute::<PAR>(data, &mut workers[0].fft, false);
         } else {
-            #[cfg(feature = "parallel")]
-            self.parallel(data, &mut work.workers[..jobs]);
+            each_row(data, self.cols, workers, |_, row, s| {
+                self.row.execute::<false>(row, &mut s.fft, false);
+            });
+            self.forward_columns(data, self.cols, workers);
         }
-
         if inverse {
             finish_inverse::<PAR>(data, self.row.working);
         }
@@ -302,61 +294,119 @@ impl Fft2Plan {
         }
     }
 
-    fn transform_rows(&self, data: &mut [C], work: &mut Scratch) {
-        for row in data.chunks_exact_mut(self.cols) {
-            self.row.execute::<false>(row, &mut work.fft, false);
-        }
-    }
-
     // Move one column at a time into contiguous storage, then scatter
-    // it back with the same swaps. No matrix-sized transpose is needed.
-    fn transform_columns(
-        &self,
-        cols: usize,
-        work: &mut Scratch,
-        mut exchange: impl FnMut(usize, &mut [C]),
-    ) {
-        work.column.resize(self.rows, zero(self.row.working));
-        for j in 0..cols {
-            exchange(j, &mut work.column);
-            self.column()
-                .execute::<false>(&mut work.column, &mut work.fft, false);
-            exchange(j, &mut work.column);
+    // it back with the same swaps. Applies to full or half spectra.
+    fn forward_columns(&self, data: &mut [C], cols: usize, workers: &mut [Scratch]) {
+        if self.rows == 1 {
+            return;
         }
+        column_groups(
+            data,
+            cols,
+            workers,
+            |k| k,
+            |range, strip, s| {
+                s.column.resize(self.rows, zero(self.row.working));
+                for j in 0..range.len() {
+                    exchange(strip, j, &mut s.column);
+                    self.column()
+                        .execute::<false>(&mut s.column, &mut s.fft, false);
+                    exchange(strip, j, &mut s.column);
+                }
+            },
+        );
     }
+}
 
+impl Fft2Workspace {
+    fn active<const PAR: bool>(&mut self, rows: usize, cols: usize) -> &mut [Scratch] {
+        debug_assert!(rows > 0 && cols > 0);
+        #[cfg(feature = "parallel")]
+        let jobs = if PAR {
+            crate::parallel::workers(rows * cols, 256).min(rows.min(cols))
+        } else {
+            1
+        };
+        #[cfg(not(feature = "parallel"))]
+        let jobs = 1;
+        if self.workers.len() < jobs {
+            self.workers.resize_with(jobs, Scratch::default);
+        }
+        &mut self.workers[..jobs]
+    }
+}
+
+fn exchange<T>(rows: &mut [&mut [T]], j: usize, column: &mut [T]) {
+    for (row, entry) in rows.iter_mut().zip(column) {
+        swap(&mut row[j], entry);
+    }
+}
+
+fn each_row<T: Send>(
+    data: &mut [T],
+    cols: usize,
+    workers: &mut [Scratch],
+    f: impl Fn(usize, &mut [T], &mut Scratch) + Sync,
+) {
+    let run = |start: usize, part: &mut [T], s: &mut Scratch| {
+        for (index, row) in (start..).zip(part.chunks_exact_mut(cols)) {
+            f(index, row, s);
+        }
+    };
     #[cfg(feature = "parallel")]
-    fn parallel(&self, data: &mut [C], workers: &mut [Scratch]) {
-        let jobs = workers.len();
-        let rows = self.rows.div_ceil(jobs);
+    if workers.len() > 1 {
+        let rows = (data.len() / cols).div_ceil(workers.len());
         let mut parts = data
-            .chunks_mut(rows * self.cols)
-            .zip(workers.iter_mut())
+            .chunks_mut(rows * cols)
+            .zip(workers)
             .collect::<Vec<_>>();
-        crate::parallel::for_each_chunk_mut(&mut parts, 1, |_, tasks| {
-            let (part, work) = &mut tasks[0];
-            self.transform_rows(part, work);
+        crate::parallel::for_each_chunk_mut(&mut parts, 1, |i, tasks| {
+            let (part, s) = &mut tasks[0];
+            run(i * rows, part, s);
         });
+        return;
+    }
+    run(0, data, &mut workers[0]);
+}
 
-        // Each worker owns disjoint column ranges across all rows.
-        let width = self.cols.div_ceil(jobs);
-        let mut strips = workers
-            .iter_mut()
-            .take(self.cols.div_ceil(width))
-            .map(|work| (work, Vec::with_capacity(self.rows)))
+// Split disjoint ranges of logical columns across workers. In a packed
+// real inverse a logical column can occupy one or two real entries.
+fn column_groups<T: Send>(
+    data: &mut [T],
+    cols: usize,
+    workers: &mut [Scratch],
+    offset: impl Fn(usize) -> usize,
+    f: impl Fn(Range<usize>, &mut [&mut [T]], &mut Scratch) + Sync,
+) {
+    let width = offset(cols);
+    #[cfg(feature = "parallel")]
+    if workers.len() > 1 {
+        let size = cols.div_ceil(workers.len());
+        let mut strips = (0..cols)
+            .step_by(size)
+            .zip(workers)
+            .map(|(start, s)| {
+                (
+                    start..(start + size).min(cols),
+                    Vec::with_capacity(data.len() / width),
+                    s,
+                )
+            })
             .collect::<Vec<_>>();
-        for row in data.chunks_exact_mut(self.cols) {
-            for (chunk, (_, strip)) in row.chunks_mut(width).zip(&mut strips) {
+        for row in data.chunks_exact_mut(width) {
+            let mut rest = row;
+            for (range, strip, _) in &mut strips {
+                let (chunk, tail) = rest.split_at_mut(offset(range.end) - offset(range.start));
                 strip.push(chunk);
+                rest = tail;
             }
         }
         crate::parallel::for_each_chunk_mut(&mut strips, 1, |_, tasks| {
-            let (work, strip) = &mut tasks[0];
-            self.transform_columns(strip[0].len(), work, |j, col| {
-                for (row, x) in strip.iter_mut().zip(col) {
-                    swap(&mut row[j], x);
-                }
-            });
+            let (range, strip, s) = &mut tasks[0];
+            f(range.clone(), strip, s);
         });
+        return;
     }
+    let mut rows = data.chunks_exact_mut(width).collect::<Vec<_>>();
+    f(0..cols, &mut rows, &mut workers[0]);
 }

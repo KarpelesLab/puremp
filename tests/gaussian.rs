@@ -84,6 +84,22 @@ fn mapped_nodes_and_repeated_callback() {
     let short = GaussRule::legendre_on(8, &a, &b, 112).unwrap();
     assert!(short.nodes().iter().all(|x| x > &a && x < &b));
     assert_eq!(short.integrate(|_| f(1)).unwrap(), &b - &a);
+    let width = &b - &a;
+    // Mapping must preserve relative differences at the output precision,
+    // even when a and b are adjacent at the input precision.
+    for rule in [
+        short,
+        GaussRule::radau_on(6, &a, &b, 112).unwrap(),
+        GaussRule::lobatto_on(6, &a, &b, 112).unwrap(),
+    ] {
+        let result = rule
+            .integrate(|x| {
+                let t = (x - &a) / &width;
+                &t * &t
+            })
+            .unwrap();
+        assert_eq!(result, width.div(&f(3), 112, Nearest));
+    }
     let mut calls = 0;
     let result = rule.integrate(|x| {
         assert_eq!(x, &rule.nodes()[calls]);

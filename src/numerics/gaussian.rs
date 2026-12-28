@@ -3,6 +3,27 @@ use super::{Evaluation, optimize::check};
 use crate::{Error, Float, Int, Result, RoundingMode::Nearest, tridiagonal::diagonalize};
 use alloc::vec::Vec;
 
+// Mapping a node from [-1,1] to a narrow interval far from zero can
+// discard most bits of its offset. Add the gap in binary exponents to
+// the requested precision before applying the usual guard bits.
+pub(super) fn mapping_bits(a: &Float, b: &Float, precision: u64) -> Result<u64> {
+    check(a)?;
+    check(b)?;
+    if a >= b || precision == 0 {
+        return Err(Error::Domain);
+    }
+    let top = |x: &Float| {
+        x.exponent()
+            .map(|e| i128::from(e) + i128::from(x.precision()))
+    };
+    let span = b.checked_sub(a, 64, Nearest)?;
+    let loss = top(a).max(top(b)).unwrap() - top(&span).unwrap();
+    let bits = precision
+        .checked_add(loss.max(0) as u64)
+        .ok_or(Error::Overflow)?;
+    Ok(bits.max(a.precision()).max(b.precision()))
+}
+
 fn working(order: usize, precision: u64, input_bits: u64) -> Result<u64> {
     if order == 0 || precision == 0 {
         return Err(Error::Domain);
@@ -217,12 +238,7 @@ impl GaussRule {
     }
 
     fn mapped(order: usize, a: &Float, b: &Float, precision: u64, ends: Endpoints) -> Result<Self> {
-        check(a)?;
-        check(b)?;
-        if a >= b {
-            return Err(Error::Domain);
-        }
-        let w = working(order, precision, a.precision().max(b.precision()))?;
+        let w = working(order, precision, mapping_bits(a, b, precision)?)?;
         let mut rule = Self::legendre_at(order, precision, w, ends)?;
         let half = b.checked_sub(a, w, Nearest)?.checked_ldexp(-1)?;
         let center = a.checked_add(&half, w, Nearest)?;

@@ -36,27 +36,48 @@ static void emit(const char *name, unary f, mpfr_srcptr x, mpfr_prec_t precision
     mpfr_clear(y);
 }
 
-#if MPFR_VERSION >= MPFR_VERSION_NUM(4, 2, 0)
-/* MPFR has no direct sinc. Use evenness to keep the divisor positive,
- * then refine both directed bounds until every rounding is decided. */
-static void cardinal_sine(mpfr_srcptr x, mpfr_prec_t p, int scaled) {
+/* For functions without a direct MPFR equivalent, refine both
+ * directed bounds until every rounding is decided. */
+enum composed_op { SINC, SINCPI, EXPREL, LOG1PMX };
+
+static void composed(mpfr_srcptr x, mpfr_prec_t p, enum composed_op op) {
+    static const char *names[] = {"sinc", "sincpi", "exprel", "log1pmx"};
     mpfr_t a, lo, hi, pi, y, z;
     mpfr_init2(a, mpfr_get_prec(x));
     mpfr_abs(a, x, MPFR_RNDN);
     mpfr_inits2(p, y, z, (mpfr_ptr)0);
-    for (mpfr_prec_t w = p + 32; ; w *= 2) {
+    for (mpfr_prec_t guard = 32; ; guard *= 2) {
+        if (guard > 65536) {
+            fprintf(stderr, "MPFR bounds unresolved for %s at %ld bits\n", names[op], (long)p);
+            abort();
+        }
+        mpfr_prec_t w = p + guard;
         mpfr_inits2(w, lo, hi, pi, (mpfr_ptr)0);
         for (int upper = 0; upper <= 1; ++upper) {
             mpfr_ptr b = upper ? hi : lo;
             mpfr_rnd_t d = upper ? MPFR_RNDU : MPFR_RNDD;
             if (mpfr_zero_p(a)) {
-                mpfr_set_ui(b, 1, d);
-            } else if (scaled && mpfr_integer_p(a)) {
+                mpfr_set_ui(b, op == LOG1PMX ? 0 : 1, d);
+            } else if (op == EXPREL) {
+                /* Division by x reverses the bounds for negative x. */
+                int upper_num = upper != (mpfr_sgn(x) < 0);
+                mpfr_expm1(b, x, upper_num ? MPFR_RNDU : MPFR_RNDD);
+                mpfr_div(b, b, x, d);
+            } else if (op == LOG1PMX) {
+                mpfr_log1p(b, x, d);
+                mpfr_sub(b, b, x, d);
+            } else if (op == SINCPI && mpfr_integer_p(a)) {
                 mpfr_set_zero(b, 1);
             } else {
-                (scaled ? mpfr_sinpi : mpfr_sin)(b, a, d);
+                /* Both cardinal sines are even. */
+#if MPFR_VERSION >= MPFR_VERSION_NUM(4, 2, 0)
+                (op == SINCPI ? mpfr_sinpi : mpfr_sin)(b, a, d);
+#else
+                if (op == SINCPI) abort();
+                mpfr_sin(b, a, d);
+#endif
                 mpfr_div(b, b, a, d);
-                if (scaled) {
+                if (op == SINCPI) {
                     int round_pi_up = upper == (mpfr_sgn(b) < 0);
                     mpfr_const_pi(pi, round_pi_up ? MPFR_RNDU : MPFR_RNDD);
                     mpfr_div(b, b, pi, d);
@@ -67,12 +88,12 @@ static void cardinal_sine(mpfr_srcptr x, mpfr_prec_t p, int scaled) {
         for (int i = 0; i < 5; ++i) {
             mpfr_set(y, lo, modes[i]);
             mpfr_set(z, hi, modes[i]);
-            if (!mpfr_equal_p(y, z)) done = 0;
+            if (!mpfr_number_p(y) || !mpfr_equal_p(y, z)) done = 0;
         }
         if (done) {
             for (int i = 0; i < 5; ++i) {
                 mpfr_set(y, lo, modes[i]);
-                printf("%s %d ", scaled ? "sincpi" : "sinc", i);
+                printf("%s %d ", names[op], i);
                 exact(x); putchar(' '); exact(y); putchar('\n');
             }
         }
@@ -81,7 +102,6 @@ static void cardinal_sine(mpfr_srcptr x, mpfr_prec_t p, int scaled) {
     }
     mpfr_clears(a, y, z, (mpfr_ptr)0);
 }
-#endif
 
 static void constants(mpfr_prec_t p) {
     static const char *names[] = {"pi", "ln2", "euler_gamma", "catalan", "e"};
@@ -184,6 +204,7 @@ static void cases(mpfr_srcptr x, mpfr_prec_t p) {
         emit("exp2", mpfr_exp2, x, p);
         emit("exp10", mpfr_exp10, x, p);
         emit("expm1", mpfr_expm1, x, p);
+        composed(x, p, EXPREL);
 #if MPFR_VERSION >= MPFR_VERSION_NUM(4, 2, 0)
         emit("exp2m1", mpfr_exp2m1, x, p);
         emit("exp10m1", mpfr_exp10m1, x, p);
@@ -207,6 +228,7 @@ static void cases(mpfr_srcptr x, mpfr_prec_t p) {
     }
     if (mpfr_cmp_si(x, -1) > 0) {
         emit("log1p", mpfr_log1p, x, p);
+        composed(x, p, LOG1PMX);
 #if MPFR_VERSION >= MPFR_VERSION_NUM(4, 2, 0)
         emit("log2p1", mpfr_log2p1, x, p);
         emit("log10p1", mpfr_log10p1, x, p);
@@ -215,6 +237,7 @@ static void cases(mpfr_srcptr x, mpfr_prec_t p) {
     if (mpfr_sgn(x) >= 0) emit("sqrt", mpfr_sqrt, x, p);
     emit("cbrt", mpfr_cbrt, x, p);
     emit("sin", mpfr_sin, x, p);
+    composed(x, p, SINC);
     emit("cos", mpfr_cos, x, p);
     emit("tan", mpfr_tan, x, p);
     emit("atan", mpfr_atan, x, p);
@@ -228,8 +251,7 @@ static void cases(mpfr_srcptr x, mpfr_prec_t p) {
     }
 #if MPFR_VERSION >= MPFR_VERSION_NUM(4, 2, 0)
     emit("sinpi", mpfr_sinpi, x, p);
-    cardinal_sine(x, p, 0);
-    cardinal_sine(x, p, 1);
+    composed(x, p, SINCPI);
     emit("cospi", mpfr_cospi, x, p);
     emit("atanpi", mpfr_atanpi, x, p);
     if (mpfr_cmpabs_ui(x, 1) <= 0) {
@@ -380,6 +402,8 @@ int main(int argc, char **argv) {
     /* Tiny arguments, shifted powers and their immediate neighbours. */
     for (int sign = -1; sign <= 1; sign += 2) {
         mpfr_set_si_2exp(x, sign, -20000, MPFR_RNDN);
+        composed(x, 113, EXPREL);
+        composed(x, 113, LOG1PMX);
         emit("exp2m1", mpfr_exp2m1, x, 113);
         emit("exp10m1", mpfr_exp10m1, x, 113);
         emit("log2p1", mpfr_log2p1, x, 113);

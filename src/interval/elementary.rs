@@ -34,6 +34,8 @@ impl Interval {
     monotone!(log10, checked_log10, false);
     monotone!(log1mexp, checked_log1mexp, true);
     monotone!(expm1, checked_expm1, false);
+    // exprel(x) = ∫₀¹ exp(tx) dt is strictly increasing.
+    monotone!(exprel, checked_exprel, false);
     monotone!(exp2m1, checked_exp2m1, false);
     monotone!(exp10m1, checked_exp10m1, false);
     monotone!(exp2, checked_exp2, false);
@@ -54,6 +56,35 @@ impl Interval {
     monotone!(erf, checked_erf, false);
     monotone!(erfc, checked_erfc, true);
     monotone!(erfcx, checked_erfcx, true);
+
+    /// Encloses ln(1 + x) − x on a finite interval above −1, including
+    /// its interior maximum of zero if the interval straddles the origin.
+    pub fn checked_log1pmx(&self) -> Result<Self> {
+        let p = self.finite_precision()?;
+        let zero = Float::zero(p);
+        // The derivative −x/(1+x) changes from positive to negative.
+        let (a, b) = if self.hi <= zero {
+            (&self.lo, &self.hi)
+        } else if self.lo >= zero {
+            (&self.hi, &self.lo)
+        } else {
+            let lo = fmin(
+                self.lo.checked_log1pmx(p, DOWN)?,
+                self.hi.checked_log1pmx(p, DOWN)?,
+            );
+            return Ok(Self::new(lo, zero, p));
+        };
+        Ok(Self::new(
+            a.checked_log1pmx(p, DOWN)?,
+            b.checked_log1pmx(p, UP)?,
+            p,
+        ))
+    }
+
+    /// Remainder ln(1 + x) − x. See [`Self::checked_log1pmx`].
+    pub fn log1pmx(&self) -> Self {
+        self.checked_log1pmx().expect("invalid log1pmx interval")
+    }
 
     fn magnitudes(&self) -> (Float, Float) {
         let (a, b) = (self.lo.abs(), self.hi.abs());

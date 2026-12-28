@@ -198,35 +198,6 @@ pub(super) fn circular(
     })
 }
 
-// Divide a sine enclosure by x or πx, factoring out 2^top(x).
-// The true remaining divisor has magnitude ≥ 1. In units of 2^-w,
-// truncating |x|/2^top(x) costs < 1. Multiplying it by π costs
-// < 4 + 4·err + 1 including the initial truncation and final shift.
-fn divide_argument(
-    x: &Float,
-    half_pi: Option<&Int>,
-    mid: Int,
-    radius: Int,
-    w: u64,
-) -> Result<(Int, Int, i128)> {
-    let m = shifted_magnitude(
-        x.significand().unwrap(),
-        i128::from(w + 1) - i128::from(x.precision()),
-    )?;
-    let mut divisor = Int::from_sign_magnitude(sign_of(x.is_sign_negative()), m);
-    let mut error = 1;
-    if let Some(c) = half_pi {
-        divisor = divisor.mul(c).div_2k_trunc(w - 1);
-        error = 5 + 4 * constant_error(true, w);
-    }
-    // The unrounded quotient has magnitude < |q|+1, so the divisor
-    // uncertainty adds at most (|q|+1)·error/2^w to the sine radius.
-    // Charge one unit each for truncating the quotient and the bound.
-    let q = mid.mul_2k(w).div_trunc(&divisor);
-    let extra = q.abs().add_u64(1).mul_u64(error).div_2k_trunc(w);
-    Ok((q, radius.add(&extra).add_u64(2), -top(x)))
-}
-
 // A single series needs fewer reconstruction steps. Reduce by about
 // √p/3 powers for the simple recurrence and half the cube-root split
 // for the rectangular series. Each step still costs two guard bits.

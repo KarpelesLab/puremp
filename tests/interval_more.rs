@@ -142,3 +142,26 @@ fn cardinal_sine_encloses_oscillating_lobes() {
         }
     }
 }
+
+#[test]
+fn relative_exponential_and_log_remainder_ranges() {
+    let tiny = Float::from_int_exp(&Int::ONE, -20_000, 1, Nearest);
+    let x = Interval::new(tiny.neg(), tiny.clone(), 80);
+    let one = f(1.);
+    let r = x.exprel();
+    assert_eq!(r.lower(), &one.next_down());
+    assert_eq!(r.upper(), &one.next_up());
+    let r = x.log1pmx();
+    assert_eq!(r.lower(), &tiny.neg().log1pmx(80, TowardNegative));
+    assert_eq!(r.upper(), &f(0.));
+    let r = iv(-0.25, 2.).log1pmx();
+    assert_eq!(r.lower(), &f(2.).log1pmx(80, TowardNegative));
+    assert_eq!(r.upper(), &f(0.));
+    for (a, b) in [(-0.8, -0.25), (2., 0.125)] {
+        let r = iv(f64::min(a, b), f64::max(a, b)).log1pmx();
+        assert_eq!(r.lower(), &f(a).log1pmx(80, TowardNegative));
+        assert_eq!(r.upper(), &f(b).log1pmx(80, TowardPositive));
+    }
+    assert!(matches!(iv(-1., 1.).checked_log1pmx(), Err(Error::Domain)));
+    assert!(matches!(iv(1., 0.).checked_exprel(), Err(Error::Domain)));
+}

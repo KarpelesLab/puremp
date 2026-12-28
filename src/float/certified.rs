@@ -15,11 +15,13 @@ enum Function {
     Exp,
     Exp2,
     Expm1,
+    Exprel,
     Exp2m1,
     Exp10m1,
     Ln,
     Log2,
     Log1p,
+    Log1pmx,
     Log2p1,
     Log10p1,
     Sin,
@@ -90,6 +92,7 @@ mod gamma;
 mod hyperbolic;
 mod inverse;
 mod power;
+mod relative;
 mod shifted;
 mod trigonometry;
 mod two_over_pi;
@@ -266,20 +269,33 @@ fn perturb(x: &Float, increase_magnitude: bool, p: u64, mode: RoundingMode) -> R
     let Repr::Normal { neg, sig, exp } = &x.repr else {
         unreachable!()
     };
-    if x.precision() > p + 1 && sig.trailing_zeros() < x.precision() - p - 1 {
+    perturb_sig(*neg, sig, i128::from(*exp), increase_magnitude, p, mode)
+}
+
+// Keep a wide exponent for leading terms such as −x²/2 and 1/|x|.
+// Only the rounded value must have a representable normalized exponent.
+fn perturb_sig(
+    neg: bool,
+    sig: &Nat,
+    exp: i128,
+    increase_magnitude: bool,
+    p: u64,
+    mode: RoundingMode,
+) -> Result<Float> {
+    let bits = sig.bit_len();
+    if bits > p + 1 && sig.trailing_zeros() < bits - p - 1 {
         // The input is neither exact nor a tie at the target precision.
         // Its rounding is unchanged. Avoid copying a huge significand.
-        return Float::round_sig(*neg, Cow::Borrowed(sig), i128::from(*exp), p, mode)
-            .map(|(value, _)| value);
+        return Float::round_sig(neg, Cow::Borrowed(sig), exp, p, mode).map(|(value, _)| value);
     }
-    let shift = i128::from(p + 3) - i128::from(x.precision());
+    let shift = i128::from(p + 3) - i128::from(bits);
     let mut m = shifted_magnitude(sig, shift)?;
     if increase_magnitude {
         m.add_assign_u64(1);
     } else {
         m.sub_assign_u64_unchecked(1);
     }
-    Float::round_sig(*neg, Cow::Owned(m), i128::from(*exp) - shift, p, mode).map(|(value, _)| value)
+    Float::round_sig(neg, Cow::Owned(m), exp - shift, p, mode).map(|(value, _)| value)
 }
 
 // A strict correction below |x|³ can only affect tie breaking
@@ -348,7 +364,9 @@ fn evaluate(x: &Float, op: Function, p: u64, mode: RoundingMode, limit: u64) -> 
     }
     if x.is_zero() {
         return Ok(match op {
+            Function::Log1pmx => Float::zero(p),
             Function::Exp
+            | Function::Exprel
             | Function::Exp2
             | Function::Cos
             | Function::Cospi
@@ -365,6 +383,8 @@ fn evaluate(x: &Float, op: Function, p: u64, mode: RoundingMode, limit: u64) -> 
         Function::Exp | Function::Exp2 | Function::Expm1 => {
             return elementary::exps(x, op, p, mode, limit);
         }
+        Function::Exprel => return relative::exprel(x, p, mode, limit),
+        Function::Log1pmx => return relative::log1pmx(x, p, mode, limit),
         Function::Exp2m1 | Function::Exp10m1 => {
             return shifted::exps(x, op == Function::Exp10m1, p, mode, limit);
         }
@@ -890,6 +910,35 @@ fn log_agm(m: Nat, e: i128, w: u64) -> Result<(Int, Int)> {
         .add(&factor.abs().mul_u64(2))
         .add_u64(4); // division, radius truncation, integral and input errors
     Ok((q.add(&factor.mul(&constant(false, w))), radius))
+}
+
+// Divide an enclosure by x or πx, factoring out 2^top(x).
+// The true remaining divisor has magnitude ≥ 1. In units of 2^-w,
+// truncating |x|/2^top(x) costs < 1. Multiplying it by π costs
+// < 4 + 4·err + 1 including the initial truncation and final shift.
+fn divide_argument(
+    x: &Float,
+    half_pi: Option<&Int>,
+    mid: Int,
+    radius: Int,
+    w: u64,
+) -> Result<(Int, Int, i128)> {
+    let m = shifted_magnitude(
+        x.significand().unwrap(),
+        i128::from(w + 1) - i128::from(x.precision()),
+    )?;
+    let mut divisor = Int::from_sign_magnitude(sign_of(x.is_sign_negative()), m);
+    let mut error = 1;
+    if let Some(c) = half_pi {
+        divisor = divisor.mul(c).div_2k_trunc(w - 1);
+        error = 5 + 4 * constant_error(true, w);
+    }
+    // The unrounded quotient has magnitude < |q|+1, so the divisor
+    // uncertainty adds at most (|q|+1)·error/2^w to the numerator radius.
+    // Charge one unit each for truncating the quotient and the bound.
+    let q = mid.mul_2k(w).div_trunc(&divisor);
+    let extra = q.abs().add_u64(1).mul_u64(error).div_2k_trunc(w);
+    Ok((q, radius.add(&extra).add_u64(2), -top(x)))
 }
 
 fn agree(mid: Int, radius: Int, exp: i128, p: u64, mode: RoundingMode) -> Result<Option<Float>> {

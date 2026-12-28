@@ -130,31 +130,75 @@ pub(super) fn small_parts(m: Nat, e: i128, negative: bool, exp: bool, w: u64) ->
             e,
         );
     }
-    let mut term = Nat::one().shl(w);
-    let mut sum = term.clone();
+    let (sum, k) = small_series(&r, negative, exp, 1, w);
+    let mid = Int::from_sign_magnitude(sign_of(negative), sum.mul(&m).shr(w));
+    (mid, Int::from_u64(6 * k + 24), e)
+}
+
+// ∑ x^k/(k+1)! for exp or ∑ (−x)^k/(k+offset) with offset 1
+// or 2 for the log remainders. |x|<1/4. For S=2^w, r=floor(S·|x|)
+// gives <2 units of input error by the integral derivative bounds.
+// At each step, multiplication contracts the previous error by ≥4,
+// then flooring loses <1. Each power has error <2. The final log
+// division adds <1. At the first zero power, the remaining exact
+// tail is <3. Including the input, 3k+5 units suffice in all cases.
+pub(super) fn small_series(r: &Nat, negative: bool, exp: bool, offset: u64, w: u64) -> (Nat, u64) {
+    let alternating = exp == negative;
     let mut k = 0;
+    if w <= 126 {
+        let r = r.to_u128().unwrap();
+        let mut term = 1u128 << w;
+        let mut sum = term >> (offset - 1);
+        loop {
+            k += 1;
+            term = product_shift(term, r, w);
+            if exp {
+                term /= u128::from(k + 1);
+            }
+            if term == 0 {
+                return (Nat::from_u128(sum), k);
+            }
+            let add = if exp {
+                term
+            } else {
+                term / u128::from(k + offset)
+            };
+            if alternating && k % 2 == 1 {
+                sum -= add;
+            } else {
+                sum += add;
+            }
+        }
+    }
+
+    let mut term = Nat::one().shl(w);
+    let mut sum = term.shr(offset - 1);
+    let mut scratch = crate::ArithmeticScratch::new();
+    let mut product = Nat::zero();
+    let mut divided = Nat::zero();
     loop {
         k += 1;
-        term = term.mul(&r).shr(w);
+        scratch.mul_shr_into(&mut product, &term, r, w);
         if exp {
-            term = term.divmod_small(k + 1).0;
+            term.assign_div_word(&product, k + 1);
+        } else {
+            core::mem::swap(&mut term, &mut product);
         }
         if term.is_zero() {
-            break;
+            return (sum, k);
         }
         let add = if exp {
-            term.clone()
+            &term
         } else {
-            term.divmod_small(k + 1).0
+            divided.assign_div_word(&term, k + offset);
+            &divided
         };
-        if (exp == negative) && k % 2 == 1 {
+        if alternating && k % 2 == 1 {
             sum.sub_assign_limbs(add.as_limbs());
         } else {
             sum.add_assign_limbs(add.as_limbs());
         }
     }
-    let mid = Int::from_sign_magnitude(sign_of(negative), sum.mul(&m).shr(w));
-    (mid, Int::from_u64(6 * k + 24), e)
 }
 
 // Enclose log(1+x) at scale 2^(scale−w), for nonzero x > −1.
@@ -307,12 +351,17 @@ pub(super) fn exps(
 // Subtract one from an exponential enclosure before testing agreement.
 // Callers first handle very negative inputs to keep the shift bounded.
 pub(super) fn agree_minus_one(
-    mut lo: Int,
-    mut hi: Int,
+    lo: Int,
+    hi: Int,
     exp: i128,
     p: u64,
     mode: RoundingMode,
 ) -> Result<Option<Float>> {
+    let (lo, hi) = minus_one_bounds(lo, hi, exp);
+    agree_bounds(lo, hi, exp, p, mode)
+}
+
+pub(super) fn minus_one_bounds(mut lo: Int, mut hi: Int, exp: i128) -> (Int, Int) {
     if exp <= 0 {
         let one = Int::ONE.mul_2k((-exp) as u64);
         lo = lo.sub(&one);
@@ -321,7 +370,7 @@ pub(super) fn agree_minus_one(
         // The correction is positive and smaller than one unit.
         lo = lo.sub_u64(1);
     }
-    agree_bounds(lo, hi, exp, p, mode)
+    (lo, hi)
 }
 
 // Enclose exp(x) or 2^x as [lo,hi] · 2^exp, with wide exponents.

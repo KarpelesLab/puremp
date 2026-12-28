@@ -18,8 +18,8 @@
 //! arithmetic with explicit errors, see [`Float::checked_from_int_exp`],
 //! [`Float::checked_add`], [`Float::checked_sub`], [`Float::checked_mul`], [`Float::checked_div`] and [`Float::checked_sqrt`].
 //!
-//! Powers (`pow`), exponentials (`exp`, `exp2`, `expm1`, `exp2m1`, `exp10m1`),
-//! logarithms (`ln`, `log2`, `log1p`, `log2p1`, `log10p1`),
+//! Powers (`pow`), exponentials (`exp`, `exp2`, `expm1`, `exp2m1`, `exp10m1`,
+//! `exprel`), logarithms (`ln`, `log2`, `log1p`, `log2p1`, `log10p1`, `log1pmx`),
 //! circular functions (`sin`, `cos`, `tan`, `sin_cos`, `sinpi`,
 //! `cospi`, `sinc`, `sincpi`), inverse circular functions (`asin`, `acos`,
 //! `atan`, `atan2`),

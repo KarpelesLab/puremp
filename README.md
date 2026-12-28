@@ -153,6 +153,7 @@ refine an enclosure until both bounds round to the same value.
 | Exponential ratio and logarithmic remainder | `exprel` for (exp(x) − 1)/x, `log1pmx` for ln(1 + x) − x |
 | Cosine minus one | `cosm1` for cos(x) − 1, `cospi_m1` for cos(πx) − 1 |
 | Sums and differences in the log domain | `logaddexp`, `logsumexp`, `log1mexp` |
+| [Logistic functions](docs/special.md#logistic-functions) | `sigmoid`, `log_sigmoid`, `softplus`, `logit` |
 | Error functions and related integrals | `erf`, `erfc`, `erfcx`, `erfi`, `erf_inv`, `erfc_inv`, `dawson` |
 | Hypergeometric series | `hypergeometric_0f1`, `hypergeometric_1f1`, `hypergeometric_2f1`, `hypergeometric_pfq` |
 | Orthogonal polynomials | `legendre`, `laguerre`, `hermite`, `chebyshev_t`, `chebyshev_u` |
@@ -219,7 +220,8 @@ For an interval that straddles zero, `checked_square` keeps the lower
 bound at zero. Use `checked_powi` for integer powers and `checked_fma`
 to enclose a product plus a sum with a single rounding at each corner.
 Outward rounding is also available for `log1p`, `expm1`, the hyperbolic
-functions and their inverses, `erf`, `erfc` and `erfcx`.
+functions and their inverses, `erf`, `erfc`, `erfcx` and the four logistic
+functions. A `checked_logit` interval must lie strictly between zero and one.
 
 Checked elementary functions normally allow 4096 extra bits for argument
 reduction and rounding. Use a method such as `checked_sin_with_limit` to
@@ -276,16 +278,18 @@ weighted sum of output gradients in one backward pass.
 |---|---|---|
 | Compute several derivatives at once | `Taylor::variable`, `derivatives` | The coefficient of order `k` is the derivative divided by `k!`. Use equal orders for arithmetic. |
 | Expand [powers and roots](docs/series.md#rational-powers-and-real-roots) | `Taylor::pow_ratio`, `rootn`, `cbrt` | Odd reduced denominators allow negative centers. Rational centers must admit the exact root. |
-| Expand a [linear ODE solution](docs/series.md#first-order-linear-differential-equations) | `a.solve_linear_ode(&b, y0)` | For y′ = ay + b, two order-n input series give the solution through order n + 1. |
+| Expand a [linear ODE solution](docs/series.md#first-order-linear-differential-equations) | `solve_linear_ode`, `solve_second_order_ode` | Order-n input series give the solution through order n + 1 or n + 2, respectively. |
+| Expand an [implicit function](docs/series.md#implicit-equations) | `solve_implicit`, `lambert_w`, `lambert_wm1` | At a simple root, supply the residual and its partial derivative. Both real Lambert W branches have dedicated methods. |
 | Invert or approximate a [Taylor series](docs/series.md) | `revert`, `pade` | Reversion requires a zero constant and invertible slope. A Padé approximant can have poles. |
 | Differentiate a function of several variables | `dual::gradient`, `jacobian`, `hessian`, `hessian_vector_product`, `directional_derivatives` | Use a Hessian-vector product to avoid building the full Hessian. |
 | Simplify or differentiate a polynomial | `Expr`, `derivative`, `substitute` | Products expand into named monomials with exact rational coefficients. |
 | Convert physical quantities | `Unit`, `Quantity`, `Dimension` | Scales are rational and multiplicative. Offset units require a separate conversion. |
 | Transform [real or complex samples](docs/fft.md) | `fft`, `ifft`, `rfft`, `irfft`, `dct`, `idct` | Reuse `FftPlan` and its workspace or `DctPlan` for repeated transforms at any length. |
-| Transform [rectangular complex matrices](docs/fft.md#two-dimensional-transforms) | `fft2`, `ifft2`, `Fft2Plan` | Keep guard bits across both axes. Reuse `Fft2Workspace` for in-place transforms. |
+| Transform [rectangular matrices](docs/fft.md#two-dimensional-transforms) | `fft2`, `ifft2`, `rfft2`, `irfft2`, `dct2`, `idct2` | `Fft2Plan` and `Dct2Plan` reuse `Fft2Workspace`. The real FFT stores the nonnegative frequencies along the last axis. |
 | [Interpolate irregular samples](docs/numerics.md#cubic-splines) | `CubicSpline` | Choose `pchip` to preserve monotone sections, `periodic` for repeating data or `hermite` for known slopes. |
 | Compare or filter signals | `convolve`, `convolve_real`, `correlate_real`, `autocorrelate_real` | Cross-correlation includes all overlapping lags. Autocorrelation returns nonnegative lags. |
-| [Interpolate a smooth function](docs/fft.md#chebyshev-interpolation) | `ChebyshevSeries::interpolate` | Evaluate, differentiate and integrate the interpolant without additional samples. |
+| [Interpolate a smooth function](docs/fft.md#chebyshev-interpolation) | `ChebyshevSeries::interpolate`, `interpolate_lobatto`, `interpolate_adaptive` | Choose interior nodes or include both endpoints. Adaptive refinement reuses earlier samples and estimates the maximum absolute error. |
+| [Reuse a cosine grid](docs/fft.md#reusing-a-grid) | `ChebyshevPlan::new`, `ChebyshevPlan::lobatto` | Transform samples, evaluate a series on the grid or obtain Fejér I and Clenshaw–Curtis integration weights. |
 | Integrate repeatedly against one weight | [`GaussRule`](docs/numerics.md#reusable-quadrature-rules) | Reuse fixed nodes and weights. Compare different orders to check accuracy. |
 | Find a symmetric tridiagonal spectrum | `tridiagonal_eigenvalues`, `tridiagonal_eigen` | Only the two distinct diagonals are needed. Eigenvalues alone take linear storage. |
 | Solve a [tridiagonal system](docs/numerics.md#tridiagonal-systems) | `tridiagonal_lu` | Pass three bands. Reuse one factorization for the system and its transpose. |
@@ -319,6 +323,7 @@ weighted sum of output gradients in one backward pass.
 | Estimate uncertainty | `bootstrap_interval`, `bootstrap_mean_interval` | Pass a random source for reproducible percentile intervals. |
 | Summarize observations | `mean`, `variance`, `sample_variance`, `covariance`, `correlation`, `quantile` | Choose population or sample moments explicitly. |
 | Evaluate probability tails | `checked_sf`, `checked_isf`, `checked_logsf` | Pass small upper-tail probabilities directly. See the [distribution table](docs/stats.md#selecting-a-distribution) for parameter conventions. |
+| Predict [binary outcomes](docs/stats.md#multiple-predictors) | `LogisticRegression::predict_log_odds`, `predict_probabilities`, `predict_log_probabilities` | The probability pairs are in class order (zero, one). A small tail can survive even when the other probability rounds to one. |
 | Fit a distribution | `fit_mle` | All 13 continuous and six count models support fitting. Some count models require known parameters. |
 | Store mostly zero data | `SparseMatrix<T>`, `SparsePoly<T>` | Repeated entries are summed and zeros are discarded. |
 | Eliminate variables | `MultiPoly<T>`, `groebner_basis` | Choose `Lex`, `GrLex` or `GrevLex` and an exact coefficient field. |

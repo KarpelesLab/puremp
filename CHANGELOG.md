@@ -9,6 +9,22 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
 
 ### Added
 
+- [Logistic functions](docs/special.md#logistic-functions) with correctly
+  rounded `sigmoid`, `log_sigmoid`, `softplus` and `logit`, checked work
+  limits and interval bounds. The scalar functions are available in
+  expressions, the calculator, C, Python, NumPy and WebAssembly.
+- [Logistic regression](docs/stats.md#multiple-predictors) predictions for
+  log odds and both classes' probabilities and log probabilities.
+- [Implicit Taylor solutions](docs/series.md#implicit-equations), both real
+  Lambert W branches and second-order linear differential equations.
+- [Two-dimensional real FFTs](docs/fft.md#real-matrices) with compact
+  spectra, [cosine transforms](docs/fft.md#two-dimensional-cosine-transforms)
+  and parallel execution with shared workspace types.
+- [Chebyshev plans](docs/fft.md#reusing-a-grid), endpoint grids, adaptive
+  interpolation, antiderivatives and subinterval integrals. Plans provide
+  Fejér I and Clenshaw–Curtis weights and fast evaluation on a whole grid.
+- [Gauss–Jacobi and generalized Gauss–Laguerre rules](docs/numerics.md#reusable-quadrature-rules)
+  for real exponents greater than −1.
 - [Cubic splines](docs/numerics.md#cubic-splines) on irregular grids with
   natural, clamped, periodic, not-a-knot, Hermite and shape-preserving
   PCHIP interpolation, two derivatives, definite integrals and batch queries.
@@ -57,6 +73,16 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
 
 ### Changed
 
+- Symmetric classical Gaussian rules solve a smaller eigenproblem.
+  Chebyshev grids advance by a guarded cosine recurrence. Rounding of
+  stored nodes and weights can differ in the last bits.
+- Exact Taylor reversion skips unnecessary Newton orders and uses a
+  coefficient recurrence for eligible binomials. Composition stores
+  shorter powers for low-degree inputs. Products skip sparse factors.
+- Logistic regression reuses likelihood terms for repeated observations
+  and scratch buffers for the Hessian.
+- Matrix and cosine inverses reuse prepared spectra. Fourier inverses
+  normalize by an exact small integer or a power-of-two shift.
 - FFT lengths with prime factors up to seven use direct radix stages.
   Even lengths in this family pack real samples into a half-length FFT.
   Different arithmetic order can change the last bits and residuals near zero.

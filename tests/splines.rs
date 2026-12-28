@@ -20,6 +20,7 @@ fn clamped_and_hermite_reproduce_cubics() {
     let slopes = x.each_ref().map(d);
     for spline in [
         CubicSpline::hermite(&x, &values, &slopes, 128).unwrap(),
+        CubicSpline::not_a_knot(&x, &values, 128).unwrap(),
         CubicSpline::clamped(&x, &values, &slopes[0], &slopes[5], 128).unwrap(),
     ] {
         assert_eq!(spline.knots(), x);
@@ -109,4 +110,97 @@ fn rejects_bad_mesh_and_extrapolation() {
     assert_eq!(s.eval(&f(-0.1)), Err(Error::Domain));
     assert_eq!(s.derivative(&Float::nan(30)), Err(Error::Domain));
     assert_eq!(s.integral(&f(2.), &f(2.)), Err(Error::Domain));
+}
+
+#[test]
+fn short_grids_and_periodic_joins() {
+    let x = [0., 1., 3.].map(f);
+    let y = [0., 1., 9.].map(f);
+    for s in [
+        CubicSpline::not_a_knot(&x[..2], &y[..2], 128).unwrap(),
+        CubicSpline::pchip(&x[..2], &y[..2], 128).unwrap(),
+    ] {
+        assert_eq!(s.eval(&f(0.75)).unwrap(), f(0.75));
+    }
+    let q = CubicSpline::not_a_knot(&x, &y, 128).unwrap();
+    assert_eq!(q.eval(&f(2.)).unwrap(), f(4.));
+    assert_eq!(q.second_derivative(&x[0]).unwrap(), f(2.));
+    assert_eq!(CubicSpline::periodic(&x, &y, 128), Err(Error::Domain));
+    let constant = CubicSpline::periodic(&x[..2], &[f(7.), f(7.)], 128).unwrap();
+    assert_eq!(constant.eval(&f(0.5)).unwrap(), f(7.));
+    for (x, y) in [
+        (vec![0., 1., 3.], vec![0., 1., 0.]),
+        (vec![-5., -3., -1., 2.], vec![0., 2., 3., 0.]),
+        (
+            vec![0., 0.125, 1., 2.25, 3., 7.],
+            vec![4., -1., 7., 2., 1.5, 4.],
+        ),
+    ] {
+        let x: Vec<_> = x.into_iter().map(f).collect();
+        let y: Vec<_> = y.into_iter().map(f).collect();
+        let s = CubicSpline::periodic(&x, &y, 128).unwrap();
+        let last = x.last().unwrap();
+        assert_eq!(s.derivative(&x[0]), s.derivative(last));
+        near(
+            s.second_derivative(&x[0]).unwrap(),
+            s.second_derivative(last).unwrap(),
+        );
+        for i in 1..x.len() {
+            near(s.eval(&x[i]).unwrap(), y[i].clone());
+            let prev = x[i].next_down();
+            near(
+                s.second_derivative(&prev).unwrap(),
+                s.second_derivative(&x[i]).unwrap(),
+            );
+        }
+        assert_eq!(s.eval(&last.next_up()), Err(Error::Domain));
+    }
+}
+
+#[test]
+fn pchip_limits_endpoints_and_preserves_monotone_sections() {
+    let x = [-1., 0., 2., 3., 4., 5., 7., 8.].map(f);
+    let y = [0., 1., 7., 7., 4., 9., -80., -79.].map(f);
+    let s = CubicSpline::pchip(&x, &y, 128).unwrap();
+    // The left tangent is the derivative of the local quadratic.
+    near(s.derivative(&x[0]).unwrap(), f(1.) / f(3.));
+    near(s.derivative(&x[1]).unwrap(), f(27.) / f(19.));
+    for t in &x[2..7] {
+        assert_eq!(s.derivative(t).unwrap(), f(0.));
+    }
+    assert_eq!(s.derivative(&x[7]).unwrap(), f(3.));
+    for i in 0..x.len() - 1 {
+        let mut prev = y[i].clone();
+        for k in 1..=64 {
+            let t = &x[i] + (&x[i + 1] - &x[i]) * f(k as f64 / 64.);
+            let v = s.eval(&t).unwrap();
+            if y[i] < y[i + 1] {
+                assert!(prev <= v && v <= y[i + 1]);
+            } else {
+                assert!(prev >= v && v >= y[i + 1]);
+            }
+            prev = v;
+        }
+    }
+}
+
+#[test]
+fn batched_queries_keep_order_and_errors() {
+    let x: Vec<_> = (0..100).map(|i| f(i as f64)).collect();
+    let y: Vec<_> = x.iter().map(|t| t * t).collect();
+    let s = CubicSpline::pchip(&x, &y, 128).unwrap();
+    assert!(s.eval_many(&[]).unwrap().is_empty());
+    let mut points: Vec<_> = (0..=792).map(|i| f(i as f64 / 8.)).collect();
+    points.extend(x.iter().rev().cloned());
+    points.extend([f(0.), f(72.), f(72.), f(0.5), f(99.)]);
+    let expected: Vec<_> = points.iter().map(|t| s.eval(t).unwrap()).collect();
+    assert_eq!(s.eval_many(&points).unwrap(), expected);
+    #[cfg(feature = "parallel")]
+    assert_eq!(s.eval_many_parallel(&points).unwrap(), expected);
+    for bad in [f(-0.5), f(100.), Float::nan(20), Float::infinity(20)] {
+        points[299] = bad;
+        assert_eq!(s.eval_many(&points), Err(Error::Domain));
+        #[cfg(feature = "parallel")]
+        assert_eq!(s.eval_many_parallel(&points), Err(Error::Domain));
+    }
 }

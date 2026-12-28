@@ -6,9 +6,10 @@ use alloc::{vec, vec::Vec};
 
 /// A piecewise cubic interpolant on strictly increasing real knots.
 ///
-/// [`Self::natural`] and [`Self::clamped`] match both first and second
-/// derivatives across adjacent pieces. [`Self::hermite`] uses the supplied
-/// slope at each knot. The domain is closed and extrapolation is rejected.
+/// [`Self::natural`], [`Self::clamped`], [`Self::periodic`] and [`Self::not_a_knot`]
+/// match both first and second derivatives across adjacent pieces.
+/// [`Self::pchip`] preserves local monotonicity and [`Self::hermite`] uses
+/// supplied slopes. The domain is closed and extrapolation is rejected.
 /// Construction uses linear work and storage. A point query takes a binary
 /// search and a constant number of operations at the working precision.
 ///
@@ -46,6 +47,12 @@ struct Piece {
     left: Float,
     right: Float,
     cubic: Float,
+}
+
+enum Boundary<'a> {
+    Natural,
+    Clamped(&'a Float, &'a Float),
+    NotAKnot,
 }
 
 struct Grid<'a> {
@@ -108,7 +115,18 @@ impl<'a> Grid<'a> {
         (a, b, rhs)
     }
 
-    fn smooth(self, ends: Option<(&Float, &Float)>) -> Result<CubicSpline> {
+    // Equate the cubic terms on both sides of the first interior
+    // knot and eliminate the third slope using the interior equation.
+    // Reverse interval order for the other end.
+    fn not_a_knot(&self, i: usize, j: usize) -> (Float, Float, Float) {
+        let width = &self.h[i] + &self.h[j];
+        let a = &self.h[i] / &width;
+        let b = &self.h[j] / width;
+        let rhs = (number(2, self.w) + &a) * &b * &self.secant[i] + &a * &a * &self.secant[j];
+        (b, number(1, self.w), rhs)
+    }
+
+    fn smooth(self, ends: Boundary<'_>) -> Result<CubicSpline> {
         let n = self.x.len();
         let w = self.w;
         let mut lower = vec![Float::zero(w); n - 1];
@@ -118,19 +136,56 @@ impl<'a> Grid<'a> {
         for i in 1..n - 1 {
             (lower[i - 1], upper[i], rhs[i]) = self.interior(i - 1, i);
         }
-        if let Some((left, right)) = ends {
-            diag[0] = number(1, w);
-            diag[n - 1] = number(1, w);
-            rhs[0] = left.clone();
-            rhs[n - 1] = right.clone();
-        } else {
-            upper[0] = number(1, w);
-            lower[n - 2] = number(1, w);
-            rhs[0] = number(3, w) * &self.secant[0];
-            rhs[n - 1] = number(3, w) * &self.secant[n - 2];
+        match ends {
+            Boundary::Clamped(left, right) => {
+                diag[0] = number(1, w);
+                diag[n - 1] = number(1, w);
+                rhs[0] = left.clone();
+                rhs[n - 1] = right.clone();
+            }
+            Boundary::Natural => {
+                upper[0] = number(1, w);
+                lower[n - 2] = number(1, w);
+                rhs[0] = number(3, w) * &self.secant[0];
+                rhs[n - 1] = number(3, w) * &self.secant[n - 2];
+            }
+            Boundary::NotAKnot => {
+                (diag[0], upper[0], rhs[0]) = self.not_a_knot(0, 1);
+                (diag[n - 1], lower[n - 2], rhs[n - 1]) = self.not_a_knot(n - 2, n - 3);
+            }
         }
         let slopes = tridiagonal_lu(&lower, &diag, &upper, w)?.solve(&rhs)?;
         Ok(self.finish(slopes))
+    }
+
+    fn pchip_endpoint(&self, i: usize, j: usize) -> Float {
+        let d = &self.secant[i];
+        let e = &self.secant[j];
+        let alpha = &self.h[i] / (&self.h[i] + &self.h[j]);
+        let slope = d + alpha * (d - e);
+        if d.is_zero() || slope.is_sign_negative() != d.is_sign_negative() {
+            return Float::zero(self.w);
+        }
+        let limit = number(3, self.w) * d;
+        if slope.abs() > limit.abs() {
+            limit
+        } else {
+            slope
+        }
+    }
+
+    fn pchip_interior(&self, i: usize) -> Float {
+        let a = &self.secant[i - 1];
+        let b = &self.secant[i];
+        if a.is_zero() || b.is_zero() || a.is_sign_negative() != b.is_sign_negative() {
+            return Float::zero(self.w);
+        }
+        // Fritsch–Butland weighted harmonic mean.
+        let l = &self.h[i - 1];
+        let r = &self.h[i];
+        let u = l + r.ldexp(1);
+        let v = l.ldexp(1) + r;
+        (&u + &v) / (u / a + v / b)
     }
 
     fn finish(self, slopes: Vec<Float>) -> CubicSpline {
@@ -156,7 +211,7 @@ impl<'a> Grid<'a> {
 impl CubicSpline {
     /// Natural cubic spline with zero second derivatives at both ends.
     pub fn natural(x: &[Float], y: &[Float], precision: u64) -> Result<Self> {
-        Grid::new(x, y, &[], precision)?.smooth(None)
+        Grid::new(x, y, &[], precision)?.smooth(Boundary::Natural)
     }
 
     /// Cubic spline with prescribed first derivatives at the two endpoints.
@@ -167,7 +222,98 @@ impl CubicSpline {
         right: &Float,
         precision: u64,
     ) -> Result<Self> {
-        Grid::new(x, y, &[left.clone(), right.clone()], precision)?.smooth(Some((left, right)))
+        Grid::new(x, y, &[left.clone(), right.clone()], precision)?
+            .smooth(Boundary::Clamped(left, right))
+    }
+
+    /// Makes the first two pieces a single cubic, and likewise the last
+    /// two. For two or three knots uses a line or a parabola respectively.
+    pub fn not_a_knot(x: &[Float], y: &[Float], precision: u64) -> Result<Self> {
+        let g = Grid::new(x, y, &[], precision)?;
+        match g.h.len() {
+            1 => {
+                let d = g.secant[0].clone();
+                Ok(g.finish(vec![d; 2]))
+            }
+            2 => {
+                let c = (&g.secant[1] - &g.secant[0]) / (&g.h[0] + &g.h[1]);
+                let a = &g.h[0] * &c;
+                let slopes = vec![
+                    &g.secant[0] - &a,
+                    &g.secant[0] + a,
+                    &g.secant[1] + &g.h[1] * c,
+                ];
+                Ok(g.finish(slopes))
+            }
+            _ => g.smooth(Boundary::NotAKnot),
+        }
+    }
+
+    /// Periodic spline with matching values, slopes and second derivatives
+    /// at the endpoints. The final value must repeat the first. Queries
+    /// must still lie inside this single period.
+    pub fn periodic(x: &[Float], y: &[Float], precision: u64) -> Result<Self> {
+        let g = Grid::new(x, y, &[], precision)?;
+        if y.first() != y.last() {
+            return Err(Error::Domain);
+        }
+        let w = g.w;
+        let r = g.h.len() - 1;
+        if r == 0 {
+            return Ok(g.finish(vec![Float::zero(w); 2]));
+        }
+        // Remove the last distinct knot from the cycle. For its unknown
+        // slope t the remaining system is tridiagonal, T*s = rhs - v*t.
+        let mut lower = vec![Float::zero(w); r - 1];
+        let mut upper = lower.clone();
+        let diag = vec![number(2, w); r];
+        let mut v = vec![Float::zero(w); r];
+        let mut rhs = Vec::with_capacity(r);
+        for i in 0..r {
+            let (a, b, c) = g.interior(if i == 0 { r } else { i - 1 }, i);
+            if i == 0 {
+                v[0] = a
+            } else {
+                lower[i - 1] = a
+            }
+            if i == r - 1 {
+                v[i] = &v[i] + b
+            } else {
+                upper[i] = b
+            }
+            rhs.push(c);
+        }
+        let lu = tridiagonal_lu(&lower, &diag, &upper, w)?;
+        let mut s = lu.solve(&rhs)?;
+        let z = lu.solve(&v)?;
+        let (a, b, c) = g.interior(r - 1, r);
+        let border = |x: &[Float]| &a * &x[r - 1] + &b * &x[0];
+        let t = (c - border(&s)) / (number(2, w) - border(&z));
+        let minus = -&t;
+        for (m, z) in s.iter_mut().zip(z) {
+            *m = minus.checked_fma(&z, m, w, Nearest)?;
+        }
+        s.push(t);
+        s.push(s[0].clone());
+        Ok(g.finish(s))
+    }
+
+    /// Shape-preserving piecewise cubic Hermite interpolation (PCHIP).
+    /// Uses weighted harmonic means on monotone sections, zero slopes at
+    /// interior extrema and limited one-sided slopes at the ends.
+    /// Second derivatives need not be continuous.
+    pub fn pchip(x: &[Float], y: &[Float], precision: u64) -> Result<Self> {
+        let g = Grid::new(x, y, &[], precision)?;
+        let m = g.h.len();
+        if m == 1 {
+            let d = g.secant[0].clone();
+            return Ok(g.finish(vec![d; 2]));
+        }
+        let mut slopes = Vec::with_capacity(m + 1);
+        slopes.push(g.pchip_endpoint(0, 1));
+        slopes.extend((1..m).map(|i| g.pchip_interior(i)));
+        slopes.push(g.pchip_endpoint(m - 1, m - 2));
+        Ok(g.finish(slopes))
     }
 
     /// Cubic Hermite interpolation with one prescribed first derivative
@@ -237,6 +383,37 @@ impl CubicSpline {
     /// Interpolated value. Out-of-range points give [`Error::Domain`].
     pub fn eval(&self, x: &Float) -> Result<Float> {
         self.at(self.locate(x)?, x, 0, self.precision)
+    }
+
+    // Reuse the last piece for nearby queries, including a single step
+    // in either direction. Large jumps fall back to a binary search.
+    fn nearby(&self, i: &mut usize, x: &Float) -> Result<Float> {
+        if x >= &self.x[*i + 1] && *i + 1 < self.pieces.len() {
+            *i += 1;
+        } else if x < &self.x[*i] && *i > 0 {
+            *i -= 1;
+        }
+        if !(x >= &self.x[*i] && x < &self.x[*i + 1]) {
+            *i = self.locate(x)?;
+        } else {
+            check(x)?;
+        }
+        self.at(*i, x, 0, self.precision)
+    }
+
+    /// Evaluates a batch in input order. Sorted, closely spaced queries
+    /// reuse the previous interval without repeating the binary search.
+    pub fn eval_many(&self, xs: &[Float]) -> Result<Vec<Float>> {
+        let mut i = 0;
+        xs.iter().map(|x| self.nearby(&mut i, x)).collect()
+    }
+
+    /// Like [`Self::eval_many`], with independent chunks run in parallel.
+    #[cfg(feature = "parallel")]
+    pub fn eval_many_parallel(&self, xs: &[Float]) -> Result<Vec<Float>> {
+        crate::parallel::map_init(xs, 128, || 0, |i, x| self.nearby(i, x))
+            .into_iter()
+            .collect()
     }
 
     /// First derivative in the original coordinate.

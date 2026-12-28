@@ -336,8 +336,20 @@ fn lu_swaps_previous_multipliers_and_reuses_factors() {
         }
     }
     assert_eq!(f.solve(&[num(0)], P), Err(Error::Domain));
+    let rhs = matrix(3, 2, &[7, 1, 11, 2, 23, 4]);
+    let x = f.solve_matrix(&rhs, 97).unwrap();
+    for j in 0..2 {
+        let column = [0, 1, 2].map(|i| rhs.get(i, j).clone());
+        assert_eq!(
+            f.solve(&column, 97).unwrap(),
+            [0, 1, 2].map(|i| x.get(i, j).clone())
+        );
+    }
     f.permutation[0] = 2;
     assert_eq!(f.solve(&[0, 1, 2].map(num), P), Err(Error::Domain));
+    assert_eq!(f.solve_matrix(&rhs, P), Err(Error::Domain));
+    #[cfg(feature = "parallel")]
+    assert_eq!(f.solve_matrix_parallel(&rhs, P), Err(Error::Domain));
 }
 
 #[test]

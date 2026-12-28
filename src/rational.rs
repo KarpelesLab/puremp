@@ -9,6 +9,7 @@ use core::cmp::Ordering;
 use core::fmt;
 use core::str::FromStr;
 
+use alloc::borrow::Cow;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -46,8 +47,8 @@ impl Rational {
     fn normalize(mut num: Int, mut den: Int) -> Rational {
         debug_assert!(!den.is_zero(), "Rational::normalize with zero denominator");
         if den.is_negative() {
-            num = num.neg();
-            den = den.neg();
+            num = -num;
+            den = -den;
         }
         if num.is_zero() {
             return Rational::ZERO;
@@ -58,7 +59,7 @@ impl Rational {
         if den.is_one() {
             return Rational { num, den };
         }
-        let g = Int::from(num.magnitude().gcd(&den.magnitude()));
+        let g = num.gcd(&den);
         if !g.is_one() {
             num = num.div_exact(&g);
             den = den.div_exact(&g);
@@ -219,18 +220,32 @@ impl Rational {
     /// Returns `1/self`. Panics if `self` is zero.
     pub fn recip(&self) -> Rational {
         assert!(!self.is_zero(), "Rational::recip: reciprocal of zero");
-        Rational::normalize(self.den.clone(), self.num.clone())
+        Self::coprime(self.den.clone(), self.num.clone())
+    }
+
+    // Swapping coprime factors or raising them to the same power preserves
+    // coprimality. Only the sign of the new denominator needs attention.
+    fn coprime(num: Int, den: Int) -> Self {
+        debug_assert!(!den.is_zero());
+        if den.is_negative() {
+            Self {
+                num: -num,
+                den: -den,
+            }
+        } else {
+            Self { num, den }
+        }
     }
 
     /// Divides `x` by `g` exactly, but skips the division when `g == 1` (the
     /// common outcome of the cross-reduction gcds — dividing by a unit is pure
     /// overhead). `g` must be a positive divisor of `x`.
     #[inline]
-    fn div_by_gcd(x: &Int, g: &Int) -> Int {
+    fn div_by_gcd<'a>(x: &'a Int, g: &Int) -> Cow<'a, Int> {
         if g.is_one() {
-            x.clone()
+            Cow::Borrowed(x)
         } else {
-            x.div_exact(g)
+            Cow::Owned(x.div_exact(g))
         }
     }
 
@@ -271,6 +286,14 @@ impl Rational {
         if rhs.num.is_zero() {
             return self.clone();
         }
+        if self.den == rhs.den {
+            let num = if subtract {
+                self.num.sub(&rhs.num)
+            } else {
+                self.num.add(&rhs.num)
+            };
+            return Self::normalize(num, self.den.clone());
+        }
         let g1 = self.den.gcd(&rhs.den); // gcd(b, d) > 0
         let d_over = Self::div_by_gcd(&rhs.den, &g1); // d / g1
         let b_over = Self::div_by_gcd(&self.den, &g1); // b / g1
@@ -299,6 +322,9 @@ impl Rational {
     pub fn mul(&self, rhs: &Rational) -> Rational {
         if self.num.is_zero() || rhs.num.is_zero() {
             return Rational::ZERO;
+        }
+        if core::ptr::eq(self, rhs) {
+            return self.square();
         }
         if self.is_small() && rhs.is_small() {
             return Rational::normalize(self.num.mul(&rhs.num), self.den.mul(&rhs.den));
@@ -329,14 +355,7 @@ impl Rational {
         let g2 = rhs.den.gcd(&self.den);
         let num = Self::div_by_gcd(&self.num, &g1).mul(&Self::div_by_gcd(&rhs.den, &g2));
         let den = Self::div_by_gcd(&self.den, &g2).mul(&Self::div_by_gcd(&rhs.num, &g1));
-        if den.is_negative() {
-            Rational {
-                num: num.neg(),
-                den: den.neg(),
-            }
-        } else {
-            Rational { num, den }
-        }
+        Self::coprime(num, den)
     }
 
     /// Returns the remainder `self − rhs·trunc(self/rhs)` (the truncated-division
@@ -346,15 +365,33 @@ impl Rational {
         self.sub(&rhs.mul(&Rational::from_integer(q)))
     }
 
+    /// Returns the exact square without reducing the fraction again.
+    pub fn square(&self) -> Self {
+        Self {
+            num: self.num.mul(&self.num),
+            den: self.den.mul(&self.den),
+        }
+    }
+
     /// Returns `self` raised to `n` (negative `n` via the reciprocal). Panics on
     /// `0` to a negative power.
     pub fn pow(&self, n: i32) -> Rational {
-        if n >= 0 {
-            Rational::normalize(self.num.pow(n as u64), self.den.pow(n as u64))
-        } else {
+        if n < 0 {
             assert!(!self.is_zero(), "Rational::pow: zero to a negative power");
-            let m = n.unsigned_abs();
-            Rational::normalize(self.den.pow(u64::from(m)), self.num.pow(u64::from(m)))
+        }
+        let power = match n.unsigned_abs() {
+            0 => return Self::ONE,
+            1 => self.clone(),
+            2 => self.square(),
+            m => Self {
+                num: self.num.pow(u64::from(m)),
+                den: self.den.pow(u64::from(m)),
+            },
+        };
+        if n < 0 {
+            Self::coprime(power.den, power.num)
+        } else {
+            power
         }
     }
 
@@ -644,6 +681,9 @@ impl PartialOrd for Rational {
 
 impl Ord for Rational {
     fn cmp(&self, other: &Self) -> Ordering {
+        if self.den == other.den {
+            return self.num.cmp(&other.num);
+        }
         // a/b vs c/d, with b, d > 0: compare a·d against c·b.
         self.num.mul(&other.den).cmp(&other.num.mul(&self.den))
     }
@@ -806,7 +846,10 @@ impl core::ops::Neg for Rational {
     type Output = Rational;
     #[inline]
     fn neg(self) -> Rational {
-        Rational::neg(&self)
+        Rational {
+            num: -self.num,
+            den: self.den,
+        }
     }
 }
 

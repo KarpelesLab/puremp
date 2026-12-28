@@ -14,7 +14,13 @@ pub(super) fn blocked<T: Field>(n: usize, tail: &[T]) -> bool {
 
 // b₀ has already been inverted. The remaining diagonals are b₁,b₂,...
 pub(super) fn quotient<T: Field>(a: &[T], tail: &[T], inv: &T) -> Result<Vec<T>> {
-    solve(a, tail, 0, true, &|_, v| Ok(v * inv.clone()))
+    let unit = T::EXACT && *inv == inv.one();
+    if unit && tail.is_empty() {
+        return Ok(a.to_vec());
+    }
+    solve(a, tail, 0, true, &|_, v| {
+        Ok(if unit { v } else { v * inv.clone() })
+    })
 }
 
 // y′ = a y + b has right side [y₀, b₀, b₁, ...] and main diagonal
@@ -67,13 +73,35 @@ fn solve<T: Field>(
         low.extend(high);
         return Ok(low);
     }
-    // Preserve the original evaluation order for rounded fields.
+    // A few widely separated diagonals otherwise cost a full scan of
+    // every gap on every row. Retain all terms for rounded fields.
+    let sparse = (T::EXACT
+        && tail.len() >= 8
+        && tail.iter().filter(|x| !x.is_zero()).count() <= tail.len() / 4)
+        .then(|| {
+            tail.iter()
+                .enumerate()
+                .filter(|(_, x)| !x.is_zero())
+                .collect::<Vec<_>>()
+        });
     let mut out: Vec<T> = Vec::with_capacity(n);
     for x in rhs {
         let mut v = x.clone();
-        for (b, q) in tail.iter().zip(out.iter().rev()) {
-            if !T::EXACT || (!q.is_zero() && !b.is_zero()) {
-                v = v - b.clone() * q.clone();
+        if let Some(active) = &sparse {
+            for &(i, b) in active {
+                if i >= out.len() {
+                    break;
+                }
+                let q = &out[out.len() - 1 - i];
+                if !q.is_zero() {
+                    v = v - b.clone() * q.clone();
+                }
+            }
+        } else {
+            for (b, q) in tail.iter().zip(out.iter().rev()) {
+                if !T::EXACT || (!q.is_zero() && !b.is_zero()) {
+                    v = v - b.clone() * q.clone();
+                }
             }
         }
         out.push(scale(offset + out.len(), v)?);

@@ -46,6 +46,24 @@ fn sparse_answers_and_fractional_denominators() {
 }
 
 #[test]
+fn widely_separated_denominator_terms() {
+    for gap in [7, 8, 17, 64, 129] {
+        let t = Taylor::variable(Rational::ZERO, 2 * gap + 5);
+        let x = &t.one() + &t - t.pow(gap as u64);
+        assert_eq!(x.checked_recip().unwrap(), school(&t.one(), &x));
+        let y = &x + &x.one();
+        assert_eq!(x.checked_div(&y).unwrap(), school(&x, &y));
+        assert_eq!(y.checked_div(&y.one()).unwrap(), y);
+    }
+    // 1/(1-t^1024) has a one at every multiple of 1024.
+    let t = Taylor::variable(Rational::ZERO, 4096);
+    let y = (t.one() - t.pow(1024)).checked_recip().unwrap();
+    for (i, c) in y.coefficients().iter().enumerate() {
+        assert_eq!(*c, Rational::from(i64::from(i % 1024 == 0)));
+    }
+}
+
+#[test]
 fn even_moduli_and_noninvertible_constant() {
     for modulus in [2, 4, 17] {
         let z = ModInt::new(Int::ZERO, Int::from(modulus));

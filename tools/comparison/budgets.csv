@@ -177,3 +177,11 @@ rational.square,1024,2,563
 rational.square_reused,1024,0,0
 rational.addmul_submul,1024,49,8580
 rational.addmul_submul_reused,1024,0,0
+rational.sum,256,106,6309
+rational.sum_reused,256,0,0
+rational.dot,256,141,7515
+rational.dot_reused,256,0,0
+rational.sum,1024,105,23909
+rational.sum_reused,1024,0,0
+rational.dot,1024,141,28494
+rational.dot_reused,1024,0,0

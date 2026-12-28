@@ -77,6 +77,13 @@ C libraries use their own build configuration.
   at *x*, adds *xy* and subtracts *xy*, timing both updates together.
   The reference calculation forms full products with num-bigint, reduces
   the fraction and checks both signed numerator and positive denominator.
+- `rational.sum` and `rational.dot` use eight fractions per vector.
+  The left vector alternates signs and denominators CD and BD. The right
+  vector uses positive entries and the same denominators in reverse order.
+  Each numerator is coprime to its denominator. Ordinary calls use
+  iterator sums, multiplying each pair first for the dot product. The
+  independent checks accumulate full numerators over (CD)(BD) before
+  reducing the final result.
 - Scalar floating-point inputs are exact dyadics in [1, 2) at 53, 256, 1024 and
   4096 bits. All measured operations round to nearest with ties to even.
   The suite covers addition, multiplication, squaring, fused multiply-add,
@@ -121,12 +128,11 @@ C libraries use their own build configuration.
   `nat.mul_reused` retains a puremp scratch buffer and result between
   iterations. The `float.*_reused` rows reuse a `FloatScratch` and
   a destination with the desired output precision. The `rational.*_reused`
-  rows keep a `RationalScratch` and a result. The paired accumulator runs
-  eight warmup pairs to let its buffers rotate between intermediate and
-  final sizes. Each result is checked against the corresponding ordinary
-  operation. The warmed allocation budget for these exact workloads
-  is zero. Other operand shapes and precision changes can require more
-  storage.
+  rows keep a `RationalScratch` and a result. Eight warmup calls let
+  rational buffers rotate between intermediate and final sizes. Each
+  result is checked against the corresponding ordinary operation.
+  The warmed allocation budget for these exact workloads is zero.
+  Other operand shapes and precision changes can require more storage.
 
 `--check` runs the cross-checks alone. The test suite adds nonstandard
 precisions and partial limbs. A mismatch exits with an error. Keep CSV

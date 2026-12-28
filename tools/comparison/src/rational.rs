@@ -49,7 +49,8 @@ fn case(
     check(&expected, num, den);
     let mut scratch = RationalScratch::new();
     let mut out = Rational::ZERO;
-    for _ in 0..2 {
+    // Give the accumulator, product and factor buffers time to rotate.
+    for _ in 0..8 {
         reused(&mut scratch, &mut out);
         assert_eq!(out, expected);
     }
@@ -58,6 +59,49 @@ fn case(
         reused(&mut scratch, &mut out);
         black_box(&out);
     });
+}
+
+fn reductions(run: Run, bits: u32, b: &BigInt, d: &BigInt) {
+    let numerator = |seed, den: &BigInt| {
+        let mut n = operand(bits, seed).2;
+        while n.gcd(den) != BigInt::from(1) {
+            n += 2;
+        }
+        assert_eq!(n.bits(), u64::from(bits));
+        n
+    };
+    let mut xs = Vec::new();
+    let mut ys = Vec::new();
+    let mut sum = BigInt::from(0);
+    let mut dot = BigInt::from(0);
+    // Alternate the two denominators in opposite orders. Both references
+    // can then accumulate on the unreduced common denominator b*d.
+    for i in 0..8 {
+        let (u, v) = if i % 2 == 0 { (b, d) } else { (d, b) };
+        let n = numerator(i + 1, u);
+        let n = if i % 2 == 0 { n } else { -n };
+        let m = numerator(i + 9, v);
+        xs.push(Rational::new(integer(&n), integer(u)));
+        ys.push(Rational::new(integer(&m), integer(v)));
+        sum += &n * v;
+        dot += &n * &m;
+    }
+    case(
+        run,
+        bits,
+        "rational.sum",
+        (sum, b * d),
+        || black_box(&xs).iter().sum(),
+        |ws, out| ws.sum_into(out, black_box(&xs)),
+    );
+    case(
+        run,
+        bits,
+        "rational.dot",
+        (dot, b * d),
+        || black_box(&xs).iter().zip(&ys).map(|(x, y)| x.mul(y)).sum(),
+        |ws, out| ws.dot_into(out, black_box(&xs), &ys).unwrap(),
+    );
 }
 
 pub(super) fn compare(run: Run, bits: u32) {
@@ -132,6 +176,7 @@ pub(super) fn compare(run: Run, bits: u32) {
         scratch.submul(&mut out, black_box(&x), &y);
         black_box(&out);
     });
+    reductions(run, bits, &b, &d);
 }
 
 #[test]

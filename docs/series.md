@@ -1,0 +1,92 @@
+# Taylor series and Padé approximants
+
+The `series` feature includes exact rational coefficients and works
+with `no_std` and an allocator. Enable `float` as well to use
+`Taylor<Float>`. The coefficient of degree *k* is the derivative of
+order *k* divided by `k!`. All operations retain the specified order,
+including any trailing zeros, unless differentiation or integration
+changes the order by one.
+
+## Substitution
+
+Use `compose` when the argument of a known series is itself a series.
+For example, substituting *t*² in the geometric series produces the
+expansion of 1/(1 − *t*²).
+
+```rust
+use puremp::{Rational, Ring, Taylor};
+
+let t = Taylor::variable(Rational::ZERO, 6);
+let geom = (&t.one() - &t).checked_recip()?;
+let evens = geom.compose(&t.pow(2))?;
+assert_eq!(evens.coefficients(), [1, 0, 1, 0, 1, 0, 1].map(Rational::from));
+# Ok::<(), puremp::Error>(())
+```
+
+Both orders must match. The inner constant must be zero because otherwise
+an unknown high coefficient could affect even the constant of the result.
+Use `eval` to evaluate the stored polynomial at an offset.
+
+## Reversion
+
+Use `revert` to recover the input offset from an output offset. Solving
+*y* = *t* − *t*² near zero gives the Catalan coefficients.
+
+```rust
+use puremp::{Rational, Taylor};
+
+let t = Taylor::variable(Rational::ZERO, 6);
+let f = &t - &t.pow(2);
+let g = f.revert()?;
+assert_eq!(g.coefficients(), [0, 1, 1, 2, 5, 14, 42].map(Rational::from));
+assert_eq!(f.compose(&g)?, t);
+assert_eq!(g.compose(&f)?, t);
+# Ok::<(), puremp::Error>(())
+```
+
+The constant must vanish and the linear coefficient must be known and
+invertible. For a series about another point, first subtract its value
+at that point. Reversion uses Newton iteration and works in positive
+characteristic because it never divides by the degree. For the
+multiplicative inverse 1/*f*, use `checked_recip` on a series with
+invertible constant.
+
+## Padé approximation
+
+Use `pade(m, n)` to match a series by a numerator of degree at most *m*
+divided by a denominator of degree at most *n*. The denominator starts
+with one. Here the `[2/2]` approximation to exp(*t*) matches all five
+coefficients through degree four.
+
+```rust
+use puremp::{Rational, Taylor};
+
+let exp = Taylor::variable(Rational::ZERO, 4).exp()?;
+let ratio = exp.pade(2, 2)?;
+assert_eq!(ratio.to_taylor(4)?, exp);
+assert_eq!(ratio.checked_eval(&Rational::ONE)?, "19/7".parse()?);
+# Ok::<(), puremp::Error>(())
+```
+
+Only coefficients through degree *m* + *n* are used. Missing input or
+the absence of a normalized solution returns `Error::Domain`. A simpler
+ratio may already match every requested coefficient. Evaluating at a
+pole returns `Error::DivisionByZero`. Further terms from `to_taylor`
+describe the ratio. Matching a series alone gives no bound on the
+approximation error away from the expansion point.
+
+## Precision and cost
+
+Rational elementary expansions require representable constants. For
+example, exp can start at zero, ln at one and sqrt at a positive rational
+square. For real expansion points outside those sets, use `Float` within
+the analytic domain. Roundoff affects intermediate terms, especially for
+inverse series and nearly singular Padé problems. Use extra precision and
+check the result at higher precision. Intermediate binary exponents must
+fit in `i64`.
+
+Composition skips terms that cannot contribute to the requested order.
+Dense exact series use blocks of powers, and enabling `poly` also permits
+packed multiplication for dense rational coefficients. Floating-point
+composition keeps the original Horner evaluation order. Padé approximation
+uses polynomial Euclidean division and linear coefficient storage.

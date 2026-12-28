@@ -23,11 +23,16 @@
 //! exponents in the recurrences must fit in `i64`. For high derivatives,
 //! allow extra precision for cancellation.
 
+#![doc = include_str!("../docs/series.md")]
+
 use alloc::{vec, vec::Vec};
 
 use crate::{Error, Field, Rational, Result, Ring};
 
 mod composition;
+mod pade;
+
+pub use pade::Pade;
 
 // A field element is annihilated by zero. Float NaNs and infinities
 // violate this identity, including when wrapped in a complex coefficient.

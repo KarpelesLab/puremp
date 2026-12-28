@@ -228,7 +228,7 @@ impl Rational {
 
     // Swapping coprime factors or raising them to the same power preserves
     // coprimality. Only the sign of the new denominator needs attention.
-    fn coprime(num: Int, den: Int) -> Self {
+    pub(crate) fn coprime(num: Int, den: Int) -> Self {
         debug_assert!(!den.is_zero());
         if den.is_negative() {
             Self {
@@ -244,7 +244,7 @@ impl Rational {
     /// common outcome of the cross-reduction gcds — dividing by a unit is pure
     /// overhead). `g` must be a positive divisor of `x`.
     #[inline]
-    fn div_by_gcd<'a>(x: &'a Int, g: &Int) -> Cow<'a, Int> {
+    pub(crate) fn div_by_gcd<'a>(x: &'a Int, g: &Int) -> Cow<'a, Int> {
         if g.is_one() {
             Cow::Borrowed(x)
         } else {

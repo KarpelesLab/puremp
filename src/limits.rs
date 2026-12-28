@@ -19,6 +19,8 @@
 //! assert_eq!(limits.pow(&n, u64::MAX), Err(Error::ResourceLimit));
 //! # Ok::<(), Error>(())
 //! ```
+#[cfg(feature = "rational")]
+use crate::Rational;
 #[cfg(feature = "decimal")]
 use crate::{Decimal, Rounding};
 use crate::{Error, Int, Result};
@@ -73,16 +75,6 @@ impl Limits {
         let n = text.parse()?;
         self.check_int(&n)?;
         Ok(n)
-    }
-
-    /// Parses a decimal, integer or fraction and checks both reduced components.
-    #[cfg(feature = "rational")]
-    pub fn parse_rational(&self, text: &str) -> Result<crate::Rational> {
-        require(text.len() <= self.max_input_bytes)?;
-        let r: crate::Rational = text.parse()?;
-        self.check_int(r.numerator())?;
-        self.check_int(r.denominator())?;
-        Ok(r)
     }
 
     /// Parses [`crate::Float::to_exact_string`] output. Checks precision before
@@ -149,6 +141,100 @@ impl Limits {
         }
         require(shift <= self.max_bits && bits(n) <= self.max_bits - shift)?;
         Ok(n.mul_2k(shift))
+    }
+}
+
+#[cfg(feature = "rational")]
+impl Limits {
+    /// Checks the magnitude of each component of a reduced fraction.
+    /// Even zero has a one-bit denominator.
+    pub fn check_rational(&self, value: &Rational) -> Result<()> {
+        self.check_int(value.numerator())?;
+        self.check_int(value.denominator())
+    }
+
+    /// Parses a decimal, integer or fraction and checks both reduced components.
+    pub fn parse_rational(&self, text: &str) -> Result<Rational> {
+        require(text.len() <= self.max_input_bytes)?;
+        let r = text.parse()?;
+        self.check_rational(&r)?;
+        Ok(r)
+    }
+
+    /// Multiplies two bounded fractions. Checks both inputs, then cancels
+    /// common factors before checking the reduced numerator and denominator.
+    ///
+    /// ```
+    /// use puremp::{Error, Limits, Rational};
+    /// let limits = Limits::new(8, 8, 0);
+    /// let x = limits.parse_rational("254/255")?;
+    /// let y = limits.parse_rational("255/127")?;
+    /// assert_eq!(limits.mul_rational(&x, &y)?, Rational::from(2));
+    /// assert_eq!(limits.mul_rational(&x, &x), Err(Error::ResourceLimit));
+    /// # Ok::<(), Error>(())
+    /// ```
+    pub fn mul_rational(&self, a: &Rational, b: &Rational) -> Result<Rational> {
+        self.rational_product(a, b, false)
+    }
+
+    /// Divides two bounded fractions, cancelling common factors before
+    /// multiplication. A zero divisor returns [`Error::DivisionByZero`].
+    pub fn div_rational(&self, a: &Rational, b: &Rational) -> Result<Rational> {
+        self.rational_product(a, b, true)
+    }
+
+    fn rational_product(&self, x: &Rational, y: &Rational, divide: bool) -> Result<Rational> {
+        self.check_rational(x)?;
+        self.check_rational(y)?;
+        if divide && y.is_zero() {
+            return Err(Error::DivisionByZero);
+        }
+        if x.is_zero() || y.is_zero() {
+            return Ok(Rational::ZERO);
+        }
+        // For (a/b)(c/d) the two cross GCDs remove all common factors.
+        // In a quotient d can be negative. Normalize its sign at the end.
+        let (a, b) = (x.numerator(), x.denominator());
+        let (c, d) = if divide {
+            (y.denominator(), y.numerator())
+        } else {
+            (y.numerator(), y.denominator())
+        };
+        let g = a.gcd(d);
+        let h = b.gcd(c);
+        let num = self.mul(&Rational::div_by_gcd(a, &g), &Rational::div_by_gcd(c, &h))?;
+        let den = self.mul(&Rational::div_by_gcd(b, &h), &Rational::div_by_gcd(d, &g))?;
+        Ok(Rational::coprime(num, den))
+    }
+
+    /// Raises a bounded fraction to a signed power, limiting each component
+    /// throughout exponentiation. The zeroth power is one, including 0⁰.
+    /// Negative powers of zero return [`Error::DivisionByZero`].
+    pub fn pow_rational(&self, base: &Rational, exponent: i32) -> Result<Rational> {
+        self.check_rational(base)?;
+        // These powers only copy or exchange already-bounded components.
+        if (-1..=1).contains(&exponent) {
+            return base.checked_pow(exponent);
+        }
+        if exponent < 0 && base.is_zero() {
+            return Err(Error::DivisionByZero);
+        }
+        let e = u64::from(exponent.unsigned_abs());
+        let (n, d) = (base.numerator(), base.denominator());
+        // Check the wider component first so the integer power's growth
+        // bound can reject either side before constructing a large result.
+        let (num, den) = if bits(n) >= bits(d) {
+            (self.pow(n, e)?, self.pow(d, e)?)
+        } else {
+            let den = self.pow(d, e)?;
+            (self.pow(n, e)?, den)
+        };
+        // Powers of coprime components are already in lowest terms.
+        if exponent < 0 {
+            Ok(Rational::coprime(den, num))
+        } else {
+            Ok(Rational::coprime(num, den))
+        }
     }
 }
 

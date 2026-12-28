@@ -27,6 +27,14 @@ use alloc::{vec, vec::Vec};
 
 use crate::{Error, Field, Rational, Result, Ring};
 
+mod composition;
+
+// A field element is annihilated by zero. Float NaNs and infinities
+// violate this identity, including when wrapped in a complex coefficient.
+fn finite_coefficients<T: Ring>(xs: &[T]) -> bool {
+    T::EXACT || xs.iter().all(|x| (x.clone() * x.zero()).is_zero())
+}
+
 /// A nonempty vector of Taylor coefficients, ordered by increasing degree.
 /// Trailing zeros are significant because they specify the truncation order.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -174,21 +182,17 @@ impl<T: Ring> Taylor<T> {
         )
     }
 
-    /// Truncated Cauchy product in quadratic time. Panics on an order mismatch.
+    /// Truncated Cauchy product. Panics on an order mismatch.
+    /// Dense exact products can use the coefficient ring's polynomial
+    /// multiplication algorithm when available.
     pub fn mul(&self, rhs: &Self) -> Self {
         self.check_order(rhs);
-        let mut out = self.zero();
-        for (i, a) in self.coefficients.iter().enumerate() {
-            if a.is_zero() {
-                continue;
-            }
-            for (v, b) in out.coefficients[i..].iter_mut().zip(&rhs.coefficients) {
-                if !b.is_zero() {
-                    *v = v.clone() + a.clone() * b.clone();
-                }
-            }
-        }
-        out
+        Self::new(composition::product(
+            &self.coefficients,
+            &rhs.coefficients,
+            self.coefficients.len(),
+            &self.value().zero(),
+        ))
     }
 
     /// Nonnegative power by repeated squaring, with `x⁰ = 1`.
@@ -205,21 +209,6 @@ impl<T: Ring> Taylor<T> {
             }
         }
         y
-    }
-
-    /// Substitutes `inner(t)` for the offset. Returns [`Error::Domain`] if
-    /// orders differ or the inner constant is nonzero. A nonzero shift
-    /// would require coefficients beyond the known truncation order.
-    pub fn compose(&self, inner: &Self) -> Result<Self> {
-        if self.order() != inner.order() || !inner.value().is_zero() {
-            return Err(Error::Domain);
-        }
-        let mut out = self.zero();
-        for c in self.coefficients.iter().rev() {
-            out = out.mul(inner);
-            out.coefficients[0] = c.clone();
-        }
-        Ok(out)
     }
 }
 

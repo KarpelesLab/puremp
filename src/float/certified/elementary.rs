@@ -201,7 +201,22 @@ pub(super) fn logs(
             }
         }
     }
-    refine(p, limit, |w| {
+    // The AGM enclosure loses about log2(w) bits when subtracting
+    // (w + 2) ln 2. When the first attempt needs an AGM, give it an
+    // extra 24 bits if the budget allows. Keep π and ln 2 in their
+    // tables whenever the ordinary initial guard would have fit.
+    let mut base = p;
+    if !near
+        && (op != Function::Log1p || e >= -32)
+        && p + 24 > crate::float_mp_consts::PLOG_BITS
+        && p + 48 <= limit
+    {
+        base += 24;
+        if base <= CONST_BITS {
+            base = base.min(CONST_BITS - 24);
+        }
+    }
+    refine(base, limit, |w| {
         let (mid, radius, scale) = if near {
             // Subtract before rounding. The difference is rounded to
             // w significant bits, hence has < 2 normalized units of error.

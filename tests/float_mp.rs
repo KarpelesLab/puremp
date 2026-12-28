@@ -3,7 +3,7 @@
 #![cfg(feature = "float")]
 
 use core::str::FromStr;
-use puremp::{Float, RoundingMode, RoundingMode::*};
+use puremp::{Error, Float, RoundingMode, RoundingMode::*};
 
 const MODES: &[RoundingMode] = &[
     Nearest,
@@ -78,4 +78,30 @@ fn upper_reduction_transitions() {
     check_rounding(&x, Float::ln, log_precisions, MODES);
     check_rounding(&x, Float::log2, log_precisions, MODES);
     check_rounding(&x, Float::log1p, log_precisions, MODES);
+}
+
+#[test]
+fn agm_logarithm_respects_work_limits() {
+    let x = Float::from_f64(1. + 2f64.powi(-20), 53, Nearest);
+    let large = x.checked_ldexp(1000).unwrap();
+    for p in [16_424, 16_425, 32_768] {
+        let reference = |input: &Float| {
+            let lo = input.ln(p + 256, TowardNegative);
+            let want = lo.round(p, Nearest);
+            assert_eq!(want, lo.next_up().round(p, Nearest));
+            Ok(want)
+        };
+        // Twenty bits of cancellation exhaust a small budget. At the
+        // last table precision a retry has to cross over to the AGM.
+        assert_eq!(
+            x.checked_ln_with_limit(p, Nearest, p + 24),
+            Err(Error::ResourceLimit)
+        );
+        assert_eq!(x.checked_ln_with_limit(p, Nearest, p + 64), reference(&x));
+        // A tight limit may still suffice for a larger result.
+        assert_eq!(
+            large.checked_ln_with_limit(p, Nearest, p + 24),
+            reference(&large)
+        );
+    }
 }

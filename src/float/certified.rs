@@ -755,6 +755,91 @@ fn logarithm(x: &Float, w: u64) -> Result<(Int, Int)> {
     Ok((mid, e.abs().mul_u64(2).add_u64(6 * k + 10)))
 }
 
+// Geometric half of an AGM iteration for two positive w-bit values.
+// Their significand product has 2w or 2w−1 bits. For an odd exponent a
+// single shift gives an even exponent while keeping either valid width.
+// Truncating a half-integer radicand preserves the floor of its square
+// root, so the only rounding is downward to a w-bit geometric mean.
+fn geometric_mean_down(
+    a: &Float,
+    b: &mut Float,
+    product: &mut Nat,
+    scratch: &mut crate::ArithmeticScratch,
+) {
+    debug_assert_eq!(a.precision(), b.precision());
+    let Repr::Normal { sig, exp, .. } = &mut b.repr else {
+        unreachable!()
+    };
+    scratch.mul_into(product, a.significand().unwrap(), sig);
+    // w < 2^30 and m < 2^(w+1), so both exponents are in [−2w, 0].
+    *exp += a.exponent().unwrap();
+    if *exp & 1 != 0 {
+        if product.bit_len() == 2 * a.precision() {
+            product.shr_assign_bits(1);
+            *exp += 1;
+        } else {
+            product.mul_assign_u64(2);
+            *exp -= 1;
+        }
+    }
+    *exp /= 2;
+    scratch.isqrt_into(sig, product);
+    debug_assert_eq!(sig.bit_len(), a.precision());
+}
+
+#[test]
+fn geometric_mean_uses_the_full_product() {
+    use RoundingMode::TowardNegative as down;
+    let mut scratch = crate::ArithmeticScratch::new();
+    let mut product = Nat::zero();
+    for w in [7, 64, 65, 256, 16_425, 32_768] {
+        // Odd product exponents require either a left or right shift,
+        // depending on the leading bit. Include a nonzero discarded bit.
+        for (x, y) in [(1., 0.5), (0.75, 0.375), (0.625, 0.625), (1., 1.)] {
+            let a = Float::from_f64(x, w, down).next_up();
+            let mut b = Float::from_f64(y, w, down).next_up();
+            let expected = a.mul(&b, 2 * w, down).sqrt(w, down);
+            geometric_mean_down(&a, &mut b, &mut product, &mut scratch);
+            assert_eq!(b, expected, "{x}, {y} at {w} bits");
+        }
+    }
+}
+
+// Return the rounded mean D and iteration count for AGM(1, 1/m).
+fn log_agm_mean(m: Nat, w: u64) -> Result<(Float, u64)> {
+    use RoundingMode::TowardNegative as down;
+    let mut a = Float::from_int(&Int::ONE, w, down);
+    let mut b = a.div(&Float::from_int(&Int::from(m), w + 1, down), w, down);
+    let mut n = 0;
+    let mut scratch = crate::ArithmeticScratch::new();
+    let mut product = Nat::zero();
+    let mut sums = crate::FloatScratch::new();
+    let mut next = Float::zero(w);
+    // Both means are monotone and homogeneous. With u=2^(1−w),
+    // each computed component therefore lies between (1−u)^(n+1)
+    // times its ideal value and that value (one rounding per step).
+    loop {
+        sums.add_into(&mut next, &a, &b, down)?;
+        next.checked_ldexp_assign(-1)?;
+        geometric_mean_down(&a, &mut b, &mut product, &mut scratch);
+        core::mem::swap(&mut a, &mut next);
+        n += 1;
+        sums.sub_into(&mut next, &a, &b, down)?;
+        if next.is_zero() || top(&next) < top(&a) - i128::from(w.div_ceil(2)) - 1 {
+            // |a−b| ≤ 2^(-w/2)·a, including rounding of the difference.
+            // For A=(a+b)/2, G=√(ab), A−G=(a−b)²/(4(A+G)) ≤ 2^-w A.
+            // One arithmetic mean gives full precision without another
+            // product and square root. Write D for its rounded-down value.
+            sums.add_into(&mut next, &a, &b, down)?;
+            next.checked_ldexp_assign(-1)?;
+            return Ok((next, n));
+        }
+        if n >= 2 * u64::from(w.ilog2()) + 8 {
+            return Err(Error::ResourceLimit);
+        }
+    }
+}
+
 // Let I(a,b) = ∫₀^∞ dt / √((t²+a²)(t²+b²)). The substitution
 // u = (t−ab/t)/2, then symmetry about zero, gives AGM invariance.
 // Consequently π/(2a_n) ≤ I(1,b) ≤ π/(2b_n) at every step.
@@ -765,42 +850,24 @@ fn logarithm(x: &Float, w: u64) -> Result<(Int, Int)> {
 // The resulting 2 asinh(1/√b) exceeds ln(4/b) by 2 ln((1+√(1+b))/2)
 // in [0,b/2]. Thus |I−ln(4/b)| ≤ b/2, less than one unit.
 fn log_agm(m: Nat, e: i128, w: u64) -> Result<(Int, Int)> {
-    use RoundingMode::TowardNegative as down;
-    let mut a = Float::from_int(&Int::ONE, w, down);
-    let mut b = a.div(&Float::from_int(&Int::from(m), w + 1, down), w, down);
-    let mut n = 0;
-    // Both means are monotone and homogeneous. With u=2^(1−w),
-    // each computed component therefore lies between (1−u)^(2n+1)
-    // times its ideal value and that value (≤2 roundings per step).
-    let mean = loop {
-        let next = a.add(&b, w, down).scale_pow2(-1);
-        b = a.mul(&b, w, down).sqrt(w, down);
-        a = next;
-        n += 1;
-        let diff = a.sub(&b, w, down);
-        if diff.is_zero() || top(&diff) < top(&a) - i128::from(w.div_ceil(2)) - 1 {
-            // |a−b| ≤ 2^(-w/2)·a, including rounding of the difference.
-            // For A=(a+b)/2, G=√(ab), A−G=(a−b)²/(4(A+G)) ≤ 2^-w A.
-            // One arithmetic mean gives full precision without another
-            // product and square root. Write D for its rounded-down value.
-            break a.add(&b, w, down).scale_pow2(-1);
-        }
-        if n >= 2 * u64::from(w.ilog2()) + 8 {
-            return Err(Error::ResourceLimit);
-        }
-    };
-    // The ideal AGM lies between (1−2^-w)D and D/(1−u)^(2n+2).
-    // For P approximating π/2, |P−π/2| ≤ 20·2^-w and P ≥ 1.
-    // Thus I relative to P/D is at least 1−(4n+4+20)·2^-w
-    // by Bernoulli, and at most 1+42·2^-w by the geometric bound.
+    let (mean, n) = log_agm_mean(m, w)?;
+    // The ideal AGM lies between (1−2^-w)D and D/(1−u)^(n+2).
+    // For P approximating π/2, |P−π/2| ≤ E·2^-w and P ≥ 1.
+    // Thus I relative to P/D is at least 1−(2n+4+E)·2^-w
+    // by Bernoulli, and at most 1+(2E+2)·2^-w by the geometric bound.
     // Use one integer division and charge its truncation to the radius.
+    let err = constant_error(true, w);
+    let relative = (2 * n + 4 + err).max(2 * err + 2);
+    let Repr::Normal { sig, exp, .. } = mean.repr else {
+        unreachable!()
+    };
     let q = constant(true, w)
-        .mul_2k(mean.exponent().unwrap().unsigned_abs())
-        .div_trunc(&Int::from(mean.significand().unwrap().clone()));
+        .mul_2k(exp.unsigned_abs())
+        .div_trunc(&Int::from(sig));
     let factor = Int::from_i128(e - i128::from(w) - 2);
     let radius = q
         .add_u64(1)
-        .mul_u64(4 * n + 42)
+        .mul_u64(relative)
         .div_2k_trunc(w)
         .add(&factor.abs().mul_u64(2))
         .add_u64(4); // division, radius truncation, integral and input errors

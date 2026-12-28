@@ -70,3 +70,33 @@ fn shared_and_coprime_denominators() {
         }
     }
 }
+
+#[test]
+fn workspace_handles_cancellation_and_zero_division() {
+    let mut scratch = puremp::RationalScratch::new();
+    let mut out = Rational::ZERO;
+    for bits in [2049, 1, 127, 64, 1024, 63, 4096, 65] {
+        let g = Int::ONE.mul_2k(bits);
+        let x = Rational::new(g.add(&Int::ONE), g.clone());
+        let y = Rational::new(g.sub(&Int::ONE), g.clone());
+        scratch.add_into(&mut out, &x, &y);
+        assert_eq!(out, Rational::from(2));
+        scratch.sub_into(&mut out, &x, &x);
+        assert_eq!(out, Rational::ZERO);
+        scratch.add_into(&mut out, &x, &x.neg());
+        assert_eq!(out, Rational::ZERO);
+        scratch.mul_into(&mut out, &x, &x.recip().neg());
+        assert_eq!(out, Rational::MINUS_ONE);
+        scratch.mul_into(&mut out, &x, &x);
+        assert_eq!(out, x.square());
+        assert_eq!(
+            scratch.div_into(&mut out, &y, &Rational::ZERO),
+            Err(Error::DivisionByZero)
+        );
+        assert_eq!(out, x.square());
+        scratch.div_into(&mut out, &x, &x.neg()).unwrap();
+        assert_eq!(out, Rational::MINUS_ONE);
+        scratch.release();
+        assert_eq!(out, Rational::MINUS_ONE);
+    }
+}

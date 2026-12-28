@@ -166,6 +166,8 @@ fn rational_cross_reduction_differential() {
         }
     };
 
+    let mut scratch = puremp::RationalScratch::new();
+    let mut out = Rational::ZERO;
     for i in 0..4000u64 {
         let a = make(&mut rng, i);
         let b = make(&mut rng, i / 6 + 1);
@@ -183,6 +185,27 @@ fn rational_cross_reduction_differential() {
         let mut fms = a.clone();
         fms.submul(&a, &b);
         assert_eq!(fms, ref_sub(&a, &ref_mul(&a, &b)));
+
+        // Keep one output and workspace through changes in sign and size.
+        scratch.add_into(&mut out, &a, &b);
+        assert_eq!(out, a.add(&b));
+        scratch.sub_into(&mut out, &a, &b);
+        assert_eq!(out, a.sub(&b));
+        scratch.mul_into(&mut out, &a, &b);
+        assert_eq!(out, a.mul(&b));
+        if !b.is_zero() {
+            scratch.div_into(&mut out, &a, &b).unwrap();
+            assert_eq!(out, a.div(&b));
+        }
+        scratch.square_into(&mut out, &a);
+        assert_eq!(out, a.square());
+        let mut acc = a.clone();
+        scratch.addmul(&mut acc, &a, &b);
+        assert_eq!(acc, fma);
+        scratch.submul(&mut acc, &a, &b);
+        assert_eq!(acc, a);
+        scratch.submul(&mut acc, &a, &b);
+        assert_eq!(acc, fms);
 
         // Exact byte-for-byte numerator/denominator identity (not just value).
         let s = a.add(&b);

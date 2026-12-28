@@ -383,6 +383,18 @@ impl Int {
         }
     }
 
+    /// Borrow a large magnitude or write the inline word to reusable storage.
+    #[cfg(feature = "rational")]
+    pub(crate) fn magnitude_in<'a>(&'a self, word: &'a mut Nat) -> &'a Nat {
+        match &self.0 {
+            Repr::Large { mag, .. } => mag,
+            Repr::Small { mag, .. } => {
+                word.assign_u128(u128::from(*mag));
+                word
+            }
+        }
+    }
+
     /// Consumes `self` and returns its unsigned magnitude `|self|` without
     /// copying the limbs.
     pub fn into_magnitude(self) -> Nat {

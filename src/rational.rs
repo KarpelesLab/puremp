@@ -17,6 +17,9 @@ use crate::error::{Error, Result};
 use crate::int::{Int, Sign};
 use crate::nat::Nat;
 
+mod scratch;
+pub use scratch::RationalScratch;
+
 /// An arbitrary-precision rational number kept in lowest terms.
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub struct Rational {

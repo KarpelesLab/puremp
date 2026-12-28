@@ -12,7 +12,7 @@
 )]
 #![cfg_attr(
     feature = "rational",
-    doc = "- [`Rational`] stores reduced fractions. [`InfRational`] adds infinities and NaN. [`EgyptianExpansion`] represents sums of unit fractions (`rational`)."
+    doc = "- [`Rational`] stores reduced fractions. [`RationalScratch`] reuses arithmetic buffers. [`InfRational`] adds infinities and NaN. [`EgyptianExpansion`] represents sums of unit fractions (`rational`)."
 )]
 #![cfg_attr(
     feature = "dyadic",
@@ -575,7 +575,7 @@ pub use egyptian::{EgyptianExpansion, ShortestEgyptian};
 #[cfg(feature = "rational")]
 pub use inf_rational::InfRational;
 #[cfg(feature = "rational")]
-pub use rational::Rational;
+pub use rational::{Rational, RationalScratch};
 
 #[cfg(feature = "int")]
 pub use mod_int::ModInt;

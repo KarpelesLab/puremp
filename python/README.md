@@ -144,6 +144,13 @@ lattice rank or BKZ block size.
 3/10
 >>> print(Rational(0.1))
 3602879701896397/36028797018963968
+>>> r = Rational(14, -21)
+>>> r.as_integer_ratio()
+(-2, 3)
+>>> print(r.square(), r.reciprocal(), r ** -3)
+4/9 -3/2 -27/8
+>>> print(round(Rational("2.5")), round(Rational("1.245"), 2))
+2 31/25
 
 ```
 
@@ -152,7 +159,7 @@ convert back. The operators `//`, `%` and `divmod` follow Python's floor
 division convention. The methods `div_trunc` and `rem_trunc` expose the C
 library's division toward zero. The `/` operator returns a reduced `Rational`.
 
-Integer exponents must be nonnegative. For ordinary powers they fit in 32
+For `Int`, exponents must be nonnegative. For ordinary powers they fit in 32
 unsigned bits, extended to 64 bits for bases 0, 1 and −1. Modular powers accept
 arbitrary-size exponents. For a negative modulus, `pow(n, e, m)` uses Python's
 remainder convention and `n.modpow(e, m)` returns the nonnegative residue.
@@ -161,6 +168,14 @@ remainder convention and `n.modpow(e, m)` returns the nonnegative residue.
 string, or a finite Python float. Passing a float preserves its exact binary
 value. Use a decimal string to preserve decimal input. Calling `float(r)`
 rounds to binary64 with ties to even.
+
+The `numerator` and `denominator` properties return independent `Int` values.
+Use `as_integer_ratio()` for a pair of Python integers. `int`, `math.trunc`,
+`math.floor`, `math.ceil` and `round` convert directly to Python integers.
+Passing a decimal place count to `round` gives a reduced fraction. Ties go
+to the even neighbor at the requested scale. Powers accept signed 32-bit
+exponents. Each fraction component for a power must fit in 2³² − 1 bits.
+A negative power or reciprocal of zero raises `ZeroDivisionError`.
 
 ## Binary floats
 

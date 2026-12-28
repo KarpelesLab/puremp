@@ -84,6 +84,46 @@ pub unsafe extern "C" fn puremp_rat_to_double(a: *const PurempRat) -> f64 {
 }
 
 operation! {
+    /// The signed numerator of a reduced fraction.
+    fn puremp_rat_numerator(a: PurempRat) -> PurempInt { Some(a.numerator().clone()) }
+}
+operation! {
+    /// The positive denominator of a reduced fraction.
+    fn puremp_rat_denominator(a: PurempRat) -> PurempInt { Some(a.denominator().clone()) }
+}
+operation! {
+    /// Greatest integer no larger than the fraction.
+    fn puremp_rat_floor(a: PurempRat) -> PurempInt { Some(a.floor()) }
+}
+operation! {
+    /// Least integer no smaller than the fraction.
+    fn puremp_rat_ceil(a: PurempRat) -> PurempInt { Some(a.ceil()) }
+}
+operation! {
+    /// Truncation toward zero.
+    fn puremp_rat_trunc(a: PurempRat) -> PurempInt { Some(a.trunc()) }
+}
+operation! {
+    /// Round to the nearest integer with ties to even.
+    fn puremp_rat_round(a: PurempRat) -> PurempInt { Some(a.round()) }
+}
+operation! {
+    /// Exact square of a reduced fraction.
+    fn puremp_rat_square(a: PurempRat) -> PurempRat { Some(a.square()) }
+}
+operation! {
+    /// Exact reciprocal of a nonzero fraction.
+    fn puremp_rat_recip(a: PurempRat) -> PurempRat { a.checked_recip().ok() }
+}
+operation! {
+    /// Exact signed power. Each input and result component must fit in
+    /// `u32::MAX` bits. Zero to a negative power is undefined.
+    fn puremp_rat_pow(a: PurempRat; exponent: i32) -> PurempRat {
+        crate::Limits::new(0, u64::from(u32::MAX), 0).pow_rational(a, exponent).ok()
+    }
+}
+
+operation! {
     /// Rounds an exact fraction directly to the requested precision.
     fn puremp_float_from_rat(a: PurempRat; precision: u64, rounding: c_int) -> PurempFloat {
         if precision > MAX_PRECISION { return None; }

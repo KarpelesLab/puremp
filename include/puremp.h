@@ -106,6 +106,21 @@ PurempRat *puremp_rat_sub(const PurempRat *a, const PurempRat *b);
 PurempRat *puremp_rat_mul(const PurempRat *a, const PurempRat *b);
 PurempRat *puremp_rat_div(const PurempRat *a, const PurempRat *b); /* NULL if b==0 */
 
+PurempRat *puremp_rat_square(const PurempRat *a);
+PurempRat *puremp_rat_recip(const PurempRat *a); /* NULL for zero */
+/* Returns NULL for a negative power of zero or if any input or result
+ * component exceeds UINT32_MAX bits. The zeroth power is one. */
+PurempRat *puremp_rat_pow(const PurempRat *a, int32_t exponent);
+
+/* Reduced components and integer rounding. Each result is an independent
+ * handle owned by the caller. Release it with puremp_int_free. */
+PurempInt *puremp_rat_numerator(const PurempRat *a);
+PurempInt *puremp_rat_denominator(const PurempRat *a);
+PurempInt *puremp_rat_floor(const PurempRat *a);
+PurempInt *puremp_rat_ceil(const PurempRat *a);
+PurempInt *puremp_rat_trunc(const PurempRat *a); /* toward zero */
+PurempInt *puremp_rat_round(const PurempRat *a); /* nearest, ties to even */
+
 /* Compare: -1, 0, 1; returns -2 if either argument is NULL. */
 int puremp_rat_cmp(const PurempRat *a, const PurempRat *b);
 

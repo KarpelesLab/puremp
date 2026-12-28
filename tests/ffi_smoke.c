@@ -376,6 +376,40 @@ int main(void) {
         failures++;
     }
 
+    PurempRat *negative_half = puremp_rat_from_str("-15/6");
+    PurempInt *numer = puremp_rat_numerator(negative_half);
+    PurempInt *denom = puremp_rat_denominator(negative_half);
+    PurempInt *lower = puremp_rat_floor(negative_half);
+    PurempInt *upper = puremp_rat_ceil(negative_half);
+    PurempInt *whole = puremp_rat_trunc(negative_half);
+    PurempInt *rounded = puremp_rat_round(negative_half);
+    PurempRat *squared = puremp_rat_square(negative_half);
+    PurempRat *reciprocal = puremp_rat_recip(negative_half);
+    PurempRat *inverse_cube = puremp_rat_pow(negative_half, -3);
+    if (puremp_rat_recip(zero) || puremp_rat_pow(zero, -1) ||
+        puremp_rat_pow(negative_half, INT32_MIN) || puremp_rat_square(NULL) ||
+        puremp_rat_numerator(NULL) || puremp_rat_denominator(NULL) ||
+        puremp_rat_round(NULL)) failures++;
+    puremp_rat_free(negative_half);
+    check_str("fraction numerator", puremp_int_to_string(numer), "-5");
+    check_str("fraction denominator", puremp_int_to_string(denom), "2");
+    check_str("fraction floor", puremp_int_to_string(lower), "-3");
+    check_str("fraction ceiling", puremp_int_to_string(upper), "-2");
+    check_str("fraction truncation", puremp_int_to_string(whole), "-2");
+    check_str("fraction nearest even", puremp_int_to_string(rounded), "-2");
+    check_str("fraction square", puremp_rat_to_string(squared), "25/4");
+    check_str("fraction reciprocal", puremp_rat_to_string(reciprocal), "-2/5");
+    check_str("fraction power", puremp_rat_to_string(inverse_cube), "-8/125");
+    puremp_int_free(numer);
+    puremp_int_free(denom);
+    puremp_int_free(lower);
+    puremp_int_free(upper);
+    puremp_int_free(whole);
+    puremp_int_free(rounded);
+    puremp_rat_free(squared);
+    puremp_rat_free(reciprocal);
+    puremp_rat_free(inverse_cube);
+
     /* Float: sqrt(2) ≈ 1.4142, and π to 5 places. */
     PurempFloat *ftwo = puremp_float_from_double(2.0, 200);
     PurempFloat *root2 = puremp_float_sqrt(ftwo, 200, 0);

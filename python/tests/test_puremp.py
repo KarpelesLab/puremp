@@ -74,6 +74,47 @@ class RationalTests(unittest.TestCase):
         self.assertEqual(Int(1) - Rational("3/4"), Rational(1, 4))
         self.assertEqual(abs(Rational("-1/2")), Rational("0.5"))
 
+    def test_reduced_parts_and_signed_powers(self):
+        r = Rational(14, -21)
+        n, d = r.numerator, r.denominator
+        self.assertIsInstance(n, Int)
+        self.assertIsInstance(d, Int)
+        self.assertEqual(r.as_integer_ratio(), (-2, 3))
+        self.assertEqual(Rational(2**17000, 3).as_integer_ratio(), (2**17000, 3))
+        self.assertEqual(r.square(), Rational(4, 9))
+        self.assertEqual(r.reciprocal(), Rational(-3, 2))
+        self.assertEqual(r ** Int(-3), Rational(-27, 8))
+        self.assertEqual(r ** 4, Rational(16, 81))
+        self.assertEqual(Rational(0) ** 0, 1)
+        self.assertEqual(Rational(-1) ** (-(2**31)), 1)
+        with self.assertRaises(OverflowError):
+            r ** 2**31
+        with self.assertRaises(OverflowError):
+            Rational(5, 2) ** (-(2**31))
+        with self.assertRaises(TypeError):
+            r ** 2.5
+        with self.assertRaises(TypeError):
+            pow(r, 3, 7)
+        with self.assertRaises(ZeroDivisionError):
+            Rational(0) ** -1
+        with self.assertRaises(ZeroDivisionError):
+            Rational(0).reciprocal()
+        del r
+        self.assertEqual((n, d), (-2, 3))
+
+    def test_exact_integer_and_decimal_rounding(self):
+        from fractions import Fraction
+        for n in (-15, -7, -5, -1, 0, 1, 5, 7, 15, 2**250 + 1):
+            for d in (2, 3, 10):
+                r, ref = Rational(n, d), Fraction(n, d)
+                for op in (int, math.trunc, math.floor, math.ceil, round):
+                    self.assertIsInstance(op(r), int)
+                    self.assertEqual(op(r), op(ref))
+                for places in (-1, 0, 1, 2):
+                    rounded = round(r, places)
+                    self.assertIsInstance(rounded, Rational)
+                    self.assertEqual(rounded.as_integer_ratio(), round(ref, places).as_integer_ratio())
+
     def test_binary64(self):
         self.assertNotEqual(Rational(0.1), Rational("0.1"))
         for value in (0.1, -2.5, 5e-324, 1.7976931348623157e308):

@@ -111,6 +111,15 @@ _r.bind("new", _R, _I, _I)
 _r.bind("div", _R, _R, _R)
 _r.bind("from_double", _R, _Double)
 _r.bind("to_double", _Double, _R)
+# Existing fraction arithmetic remains usable with older shared libraries.
+for _name in ("numerator", "denominator", "floor", "ceil", "trunc", "round"):
+    if hasattr(_lib, "puremp_rat_" + _name):
+        _r.bind(_name, _I, _R)
+for _name in ("square", "recip"):
+    if hasattr(_lib, "puremp_rat_" + _name):
+        _r.bind(_name, _R, _R)
+if hasattr(_lib, "puremp_rat_pow"):
+    _r.bind("pow", _R, _R, _ct.c_int32)
 _f.bind("from_double", _F, _Double, _U64)
 _f.bind("from_int", _F, _I, _U64, _CInt)
 _f.bind("from_rat", _F, _R, _U64, _CInt)
@@ -576,6 +585,63 @@ class Rational(_Number):
 
     def __float__(self):
         return _r.to_double(self)
+
+    @staticmethod
+    def _operation(name):
+        op = getattr(_r, name, None)
+        if op is None:
+            raise NotImplementedError(f"Rebuild the puremp library to enable Rational.{name}")
+        return op
+
+    @property
+    def numerator(self):
+        """The signed numerator in lowest terms, as a puremp Int."""
+        return Int._own(self._operation("numerator")(self))
+
+    @property
+    def denominator(self):
+        """The positive denominator in lowest terms, as a puremp Int."""
+        return Int._own(self._operation("denominator")(self))
+
+    def as_integer_ratio(self):
+        """Return the reduced numerator and denominator as Python integers."""
+        return int(self.numerator), int(self.denominator)
+
+    def square(self):
+        """Return the exact square."""
+        return self._own(self._operation("square")(self))
+
+    def reciprocal(self):
+        """Return the reciprocal of a nonzero fraction."""
+        return self._own(self._operation("recip")(self), ZeroDivisionError)
+
+    def __pow__(self, exponent, modulo=None):
+        if modulo is not None:
+            return NotImplemented
+        n = _integer(exponent, 32, signed=True)
+        if n < 0 and not self:
+            raise ZeroDivisionError("negative power of zero")
+        return self._own(self._operation("pow")(self, n), OverflowError)
+
+    def __floor__(self):
+        return int(Int._own(self._operation("floor")(self)))
+
+    def __ceil__(self):
+        return int(Int._own(self._operation("ceil")(self)))
+
+    def __trunc__(self):
+        return int(Int._own(self._operation("trunc")(self)))
+
+    __int__ = __trunc__
+
+    def __round__(self, ndigits=None):
+        """Round ties to even. With a decimal place count return a Rational."""
+        if ndigits is None:
+            return int(Int._own(self._operation("round")(self)))
+        n = _integer(ndigits, 32, signed=True)
+        scale = Rational(10) ** n
+        scaled = self * scale
+        return Rational(Int._own(self._operation("round")(scaled))) / scale
 
     def __truediv__(self, other):
         other = self._coerce(other)

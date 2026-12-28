@@ -177,6 +177,124 @@ impl GaussRule {
         Ok(rule)
     }
 
+    /// Expectation under a gamma distribution with positive shape and
+    /// unit scale. For scale θ use f(θx). The weights include the
+    /// normalization 1/Γ(shape). Shape one gives [`Self::laguerre`].
+    pub fn gamma(order: usize, shape: &Float, precision: u64) -> Result<Self> {
+        positive(shape)?;
+        let w = working(order, precision, shape.precision())?;
+        let mut d = buffer(order)?;
+        let mut e = buffer(order - 1)?;
+        // The Laguerre parameter is shape - 1. Combine the integer
+        // offsets first to avoid losing a small shape near zero.
+        for k in 0..order {
+            d.push(shape.checked_add(&number(2 * k, w), w, Nearest)?);
+            if k != 0 {
+                let v = shape.checked_add(&number(k - 1, w), w, Nearest)?;
+                e.push((v * number(k, w)).checked_sqrt(w, Nearest)?);
+            }
+        }
+        let rule = Self::build(d, e, number(1, w), precision, false)?;
+        if rule.nodes[0] <= Float::zero(w) {
+            return Err(Error::NoConvergence);
+        }
+        Ok(rule)
+    }
+
+    /// Expectation on (0, 1) with density proportional to
+    /// `x^(alpha-1) (1-x)^(beta-1)` for strictly positive shapes.
+    /// The weights include the inverse beta function. The rule uses
+    /// shifted Jacobi polynomials and supports integrable singularities
+    /// at either endpoint.
+    ///
+    /// ```
+    /// use puremp::{Float, GaussRule, RoundingMode::Nearest};
+    /// let f = |x| Float::from_f64(x, 96, Nearest);
+    /// let b = GaussRule::beta(8, &f(0.5), &f(0.5), 96)?;
+    /// assert_eq!(b.integrate(|x| x * x)?, f(0.375));
+    /// # Ok::<(), puremp::Error>(())
+    /// ```
+    pub fn beta(order: usize, alpha: &Float, beta: &Float, precision: u64) -> Result<Self> {
+        positive(alpha)?;
+        positive(beta)?;
+        let w = working(order, precision, alpha.precision().max(beta.precision()))?;
+        let mut d = buffer(order)?;
+        let mut e = buffer(order - 1)?;
+        let h = alpha.checked_add(beta, w, Nearest)?;
+        let mut u = alpha.checked_div(&h, w, Nearest)?;
+        d.push(u.clone());
+        for k in 1..order {
+            // Write the Jacobi matrix as L Lᵀ. The squares of L's
+            // diagonal and subdiagonal are u_k and l_k. This form has
+            // positive terms even at alpha + beta = 1 and 2.
+            let j = number(k, w);
+            let prev = number(k - 1, w);
+            let hm = &h + number(2 * k - 2, w);
+            let mid = &h + number(2 * k - 1, w);
+            let hp = &h + number(2 * k, w);
+            let l = (&j * (beta + &prev)) / (&hm * &mid);
+            e.push((&u * &l).checked_sqrt(w, Nearest)?);
+            u = ((alpha + &j) * (&h + &prev)) / (&mid * hp);
+            d.push(&u + l);
+        }
+        let one = number(1, w);
+        let rule = Self::build(d, e, one.clone(), precision, false)?;
+        if rule.nodes[0] <= Float::zero(w) || rule.nodes[order - 1] >= one {
+            return Err(Error::NoConvergence);
+        }
+        Ok(rule)
+    }
+
+    /// First-kind Gauss–Chebyshev for ∫₋₁¹ f(x) / √(1−x²) dx.
+    /// Explicit cosines give all nodes in linear time at fixed precision.
+    pub fn chebyshev_first(order: usize, precision: u64) -> Result<Self> {
+        Self::chebyshev(order, precision, false)
+    }
+
+    /// Second-kind Gauss–Chebyshev for ∫₋₁¹ f(x) √(1−x²) dx.
+    /// Uses explicit sines and cosines with exact reflection symmetry.
+    pub fn chebyshev_second(order: usize, precision: u64) -> Result<Self> {
+        Self::chebyshev(order, precision, true)
+    }
+
+    fn chebyshev(n: usize, precision: u64, second: bool) -> Result<Self> {
+        let w = working(n, precision, 0)?;
+        let mut nodes = buffer(n)?;
+        let mut weights = buffer(n)?;
+        let den = number(n + usize::from(second), w);
+        let scale = Float::checked_pi(w, Nearest)?.checked_div(&den, w, Nearest)?;
+        for k in 0..n / 2 {
+            let index = if second {
+                number(k + 1, w)
+            } else {
+                number(2 * k + 1, w).ldexp(-1)
+            };
+            let angle = index.checked_div(&den, w, Nearest)?;
+            if second {
+                let (sin, cos) = angle.checked_sin_cospi(w, Nearest)?;
+                nodes.push(-cos);
+                weights.push(&scale * (&sin * &sin));
+            } else {
+                nodes.push(-angle.checked_cospi(w, Nearest)?);
+                weights.push(scale.clone());
+            }
+        }
+        if n % 2 == 1 {
+            nodes.push(Float::zero(w));
+            weights.push(scale);
+        }
+        for k in (0..n / 2).rev() {
+            nodes.push(-&nodes[k]);
+            weights.push(weights[k].clone());
+        }
+        Self {
+            nodes,
+            weights,
+            precision,
+        }
+        .validated()
+    }
+
     /// Build a Gaussian rule from a positive measure's Jacobi matrix.
     /// For orthonormal polynomials pₖ, supply the coefficients of
     /// `x pₖ = bₖ₋₁ pₖ₋₁ + aₖ pₖ + bₖ pₖ₊₁` with p₋₁ = 0.
@@ -305,6 +423,14 @@ impl GaussRule {
         }
         Ok(self)
     }
+}
+
+fn positive(x: &Float) -> Result<()> {
+    check(x)?;
+    if x.is_zero() || x.is_sign_negative() {
+        return Err(Error::Domain);
+    }
+    Ok(())
 }
 
 fn sample(value: impl Evaluation<Float>) -> Result<Float> {

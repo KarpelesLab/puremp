@@ -164,3 +164,59 @@ fn parallel_preserves_rounding_and_order_of_errors() {
         Err(Error::Overflow)
     );
 }
+
+#[test]
+fn normalized_distributions_have_the_expected_moments() {
+    for (a, b) in [
+        (0.25, 0.75),
+        (0.5, 0.5),
+        (1., 1.),
+        (1., 3.),
+        (5., 2.5),
+        (12., 0.125),
+    ] {
+        let (a, b) = (
+            Float::from_f64(a, 128, Nearest),
+            Float::from_f64(b, 128, Nearest),
+        );
+        let mut moment = f(1);
+        moments(&GaussRule::beta(10, &a, &b, 108).unwrap(), |k| {
+            if k != 0 {
+                let shift = f((k - 1) as i32);
+                moment = &moment * (&a + &shift) / (&a + &b + shift);
+            }
+            moment.clone()
+        });
+        moment = f(1);
+        moments(&GaussRule::gamma(10, &a, 108).unwrap(), |k| {
+            if k != 0 {
+                moment = &moment * (&a + f((k - 1) as i32));
+            }
+            moment.clone()
+        });
+    }
+    for bad in [f(-1), f(0), Float::nan(96)] {
+        assert_eq!(GaussRule::beta(2, &f(1), &bad, 128), Err(Error::Domain));
+        assert_eq!(GaussRule::gamma(2, &bad, 128), Err(Error::Domain));
+    }
+}
+
+#[test]
+fn chebyshev_integrates_weighted_monomials() {
+    for n in [1, 2, 9, 16] {
+        let first = GaussRule::chebyshev_first(n, 150).unwrap();
+        let second = GaussRule::chebyshev_second(n, 150).unwrap();
+        for (r, offset) in [(&first, 0), (&second, 2)] {
+            let mut moment = Float::pi(256, Nearest).ldexp(-offset / 2);
+            moments(r, |k| {
+                if k % 2 == 1 {
+                    return f(0);
+                }
+                if k != 0 {
+                    moment = &moment * f(k as i32 - 1) / f(k as i32 + offset);
+                }
+                moment.clone()
+            });
+        }
+    }
+}

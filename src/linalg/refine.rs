@@ -3,7 +3,11 @@
 use super::{
     Error, Float, Matrix, Nearest, Result, Vec, extreme_exponent, lu, one, working_precision,
 };
-use crate::RoundingMode::{self, TowardNegative as Down, TowardPositive as Up};
+use crate::{
+    FloatScratch,
+    RoundingMode::{self, AwayFromZero, TowardNegative as Down, TowardPositive as Up},
+};
+use core::mem::swap;
 
 type M = Matrix<Float>;
 
@@ -25,18 +29,23 @@ fn max(x: Float, y: Float) -> Float {
     if x > y { x } else { y }
 }
 
-// A single dot product over [row, b_i] and [-x, 1] rounds the entire
-// residual once. This retains small residuals even after large cancellation.
+fn magnitude(mut x: Float) -> Float {
+    if x.is_sign_negative() {
+        x.neg_assign();
+    }
+    x
+}
+
+// Accumulate b_i and all negated products in the same bins. This
+// retains small residuals even after large cancellation.
 fn residual(a: &M, b: &[Float], x: &[Float], w: u64, m: RoundingMode) -> Result<Vec<Float>> {
-    let mut args: Vec<_> = x.iter().map(Float::neg).collect();
-    args.push(one(w));
-    let mut row = Vec::with_capacity(args.len());
+    let mut scratch = FloatScratch::new();
     let mut result = Vec::with_capacity(x.len());
     for (i, bi) in b.iter().enumerate() {
-        row.clear();
-        row.extend_from_slice(&a.as_slice()[i * x.len()..(i + 1) * x.len()]);
-        row.push(bi.clone());
-        result.push(Float::checked_dot(&row, &args, w, m)?);
+        let row = &a.as_slice()[i * x.len()..(i + 1) * x.len()];
+        let mut r = Float::zero(w);
+        scratch.residual_into(&mut r, row, x, bi, m)?;
+        result.push(r);
     }
     Ok(result)
 }
@@ -45,25 +54,45 @@ fn residual(a: &M, b: &[Float], x: &[Float], w: u64, m: RoundingMode) -> Result<
 // lower bound on 1 − ‖I − Y A‖∞. A successful check proves A invertible.
 fn margin(a: &M, y: &M, w: u64) -> Result<Float> {
     let n = a.rows();
-    let mut rho = Float::zero(w);
+    let unit = one(w);
+    let mut sums = alloc::vec![Float::zero(w); n];
+    let mut scratch = FloatScratch::new();
     let mut col = Vec::with_capacity(n);
-    for i in 0..n {
-        let row = &y.as_slice()[i * n..(i + 1) * n];
-        let mut sum = Float::zero(w);
-        for j in 0..n {
-            col.clear();
-            col.extend((0..n).map(|k| a.get(k, j).clone()));
-            let d = if i == j { one(w) } else { Float::zero(w) };
-            let lo = Float::checked_dot(row, &col, w, Down)?.checked_sub(&d, w, Down)?;
-            let hi = Float::checked_dot(row, &col, w, Up)?.checked_sub(&d, w, Up)?;
-            sum = sum.checked_add(&max(lo.abs(), hi.abs()), w, Up)?;
+    let mut term = Float::zero(w);
+    let mut next = Float::zero(w);
+    // Gather each column once. Row sums still accumulate left to right.
+    for j in 0..n {
+        col.clear();
+        col.extend(a.as_slice()[j..].iter().step_by(n));
+        for (i, sum) in sums.iter_mut().enumerate() {
+            let row = &y.as_slice()[i * n..(i + 1) * n];
+            if i == j {
+                scratch.dot_column_into(&mut term, row, &col, Down)?;
+                let lo = term.checked_sub(&unit, w, Down)?;
+                scratch.dot_column_into(&mut term, row, &col, Up)?;
+                let hi = term.checked_sub(&unit, w, Up)?;
+                term = max(magnitude(lo), magnitude(hi));
+            } else {
+                // Here the identity entry is zero. Rounding away from
+                // zero picks the larger absolute endpoint in one pass.
+                scratch.dot_column_into(&mut term, row, &col, AwayFromZero)?;
+                term = magnitude(term);
+            }
+            if !term.is_zero() {
+                if sum.is_zero() {
+                    swap(sum, &mut term);
+                } else {
+                    scratch.add_into(&mut next, sum, &term, Up)?;
+                    swap(sum, &mut next);
+                }
+            }
         }
-        rho = max(rho, sum);
     }
-    if rho >= one(w) {
+    let rho = sums.into_iter().fold(Float::zero(w), max);
+    if rho >= unit {
         return Err(Error::NoConvergence);
     }
-    one(w).checked_sub(&rho, w, Down)
+    unit.checked_sub(&rho, w, Down)
 }
 
 fn bounds(
@@ -77,15 +106,11 @@ fn bounds(
 ) -> Result<RefinedSolution> {
     let lower = residual(a, b, &x, w, Down)?;
     let upper = residual(a, b, &x, w, Up)?;
-    let r = lower
-        .iter()
-        .chain(&upper)
-        .map(Float::abs)
-        .fold(Float::zero(w), max);
-
     // Bound Y r directly, avoiding a loose ‖Y‖∞ ‖r‖∞ bound when the
     // equations are on very different scales.
     let mut z = Float::zero(w);
+    let mut next = Float::zero(w);
+    let mut scratch = FloatScratch::new();
     for i in 0..x.len() {
         let mut lo = Float::zero(w);
         let mut hi = Float::zero(w);
@@ -96,11 +121,18 @@ fn bounds(
             } else {
                 (&lower[j], &upper[j])
             };
-            lo = v.checked_fma(l, &lo, w, Down)?;
-            hi = v.checked_fma(h, &hi, w, Up)?;
+            scratch.fma_into(&mut next, v, l, &lo, Down)?;
+            swap(&mut lo, &mut next);
+            scratch.fma_into(&mut next, v, h, &hi, Up)?;
+            swap(&mut hi, &mut next);
         }
-        z = max(z, max(lo.abs(), hi.abs()));
+        z = max(z, max(magnitude(lo), magnitude(hi)));
     }
+    let r = lower
+        .into_iter()
+        .chain(upper)
+        .map(magnitude)
+        .fold(Float::zero(w), max);
     Ok(RefinedSolution {
         solution: x,
         residual_bound: r.checked_round(p, Up)?,

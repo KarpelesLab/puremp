@@ -280,6 +280,30 @@ impl Product {
         Ok(infinity)
     }
 
+    // Matrix products and iterative refinement validate their operands
+    // before entering the row loops. A residual deposits b once, then
+    // negates each product to compute b - row·col with one rounding.
+    #[cfg(feature = "matrix")]
+    fn matrix_dot<T: core::borrow::Borrow<Float>>(
+        &mut self,
+        acc: &mut Accumulator,
+        row: &[Float],
+        col: &[T],
+        rhs: Option<&Float>,
+    ) {
+        debug_assert_eq!(row.len(), col.len());
+        if let Some(b) = rhs {
+            debug_assert!(b.is_finite());
+            self.accumulate_finite(acc, b, None, b.is_sign_negative());
+        }
+        for (x, y) in row.iter().zip(col) {
+            let y = y.borrow();
+            debug_assert!(x.is_finite() && y.is_finite());
+            let neg = x.is_sign_negative() ^ y.is_sign_negative() ^ rhs.is_some();
+            self.accumulate_finite(acc, x, Some(y), neg);
+        }
+    }
+
     fn squares<T: core::borrow::Borrow<Float>>(
         &mut self,
         acc: &mut Accumulator,
@@ -349,6 +373,10 @@ pub(super) enum Reduction<'a> {
     Sum(&'a [Float]),
     Dot(&'a [Float], &'a [Float]),
     Norm(&'a [Float]),
+    #[cfg(feature = "matrix")]
+    Column(&'a [Float], &'a [&'a Float]),
+    #[cfg(feature = "linalg")]
+    Residual(&'a [Float], &'a [Float], &'a Float),
 }
 
 impl Reduction<'_> {
@@ -376,6 +404,16 @@ impl Reduction<'_> {
             Self::Sum(xs) => product.accumulate(&mut acc, xs, None, true).map(|_| ()),
             Self::Dot(xs, ys) => product.accumulate(&mut acc, xs, Some(ys), true).map(|_| ()),
             Self::Norm(xs) => product.squares(&mut acc, xs),
+            #[cfg(feature = "matrix")]
+            Self::Column(row, col) => {
+                product.matrix_dot(&mut acc, row, col, None);
+                Ok(())
+            }
+            #[cfg(feature = "linalg")]
+            Self::Residual(row, x, b) => {
+                product.matrix_dot(&mut acc, row, x, Some(b));
+                Ok(())
+            }
         };
         *scratch = product.scratch;
         *value = product.value;

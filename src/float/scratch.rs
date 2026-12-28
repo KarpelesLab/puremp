@@ -106,6 +106,31 @@ impl FloatScratch {
         self.reduce_into(out, Reduction::Dot(xs, ys), mode)
     }
 
+    // A finite row and a borrowed, finite column of the same length.
+    #[cfg(feature = "matrix")]
+    pub(crate) fn dot_column_into(
+        &mut self,
+        out: &mut Float,
+        row: &[Float],
+        col: &[&Float],
+        mode: RoundingMode,
+    ) -> Result<Ordering> {
+        self.reduce_into(out, Reduction::Column(row, col), mode)
+    }
+
+    // One rounded b - row·x for finite inputs with matching dimensions.
+    #[cfg(feature = "linalg")]
+    pub(crate) fn residual_into(
+        &mut self,
+        out: &mut Float,
+        row: &[Float],
+        x: &[Float],
+        b: &Float,
+        mode: RoundingMode,
+    ) -> Result<Ordering> {
+        self.reduce_into(out, Reduction::Residual(row, x, b), mode)
+    }
+
     /// Writes the Euclidean norm of a finite vector. Only the final
     /// square root is rounded. Empty or all-zero inputs give +0.
     /// Returns the same errors as [`Float::checked_norm`].
@@ -147,8 +172,20 @@ impl FloatScratch {
         if shift > 0 && exp - shift < i128::from(i64::MIN) {
             return Err(Error::Overflow);
         }
-        let rounding = crate::binary::discarded(self.remainder.as_limbs(), bits.saturating_sub(p));
-        self.value.assign_shifted(&self.remainder, shift)?;
+        let limbs = self.remainder.as_limbs();
+        let drop = bits.saturating_sub(p);
+        let rounding = crate::binary::discarded(limbs, drop);
+        if p <= bits {
+            // The shifted words fit in the input length, even on 32-bit
+            // targets. Write a final-size result without an alignment limb.
+            self.value.write_limbs(p.div_ceil(64) as usize, |out| {
+                for (i, word) in out.iter_mut().enumerate() {
+                    *word = crate::binary::shifted_word(limbs, drop + 64 * i as u64);
+                }
+            });
+        } else {
+            self.value.assign_shifted(&self.remainder, shift)?;
+        }
         let (value, flag) = Float::finish_limbs(
             negative,
             mem::take(&mut self.value),

@@ -105,3 +105,21 @@ fn random_systems_at_low_precision() {
         verify(&a, &b, &s, 13);
     }
 }
+
+#[test]
+fn wide_residuals_and_mixed_sign_margin() {
+    // Perturb every nonzero entry below a single limb. Cancellation
+    // in the residual and both signs in the approximate inverse must
+    // retain their directed bounds.
+    let wide = |k: i32| {
+        let n = Int::from(k).mul_2k(190).add(&Int::ONE);
+        Float::from_int_exp(&n, -190, 203, Nearest)
+    };
+    let a = Matrix::new(3, 3, [9, -2, 3, 2, 7, -1, -3, 1, 11].map(wide).to_vec());
+    let b = [7, -5, 3].map(wide);
+    for p in [53, 129, 256] {
+        let answer = solve_refined(&a, &b, p, 2).unwrap();
+        verify(&a, &b, &answer, p);
+        assert!(answer.error_bound < power(3 - p as i64));
+    }
+}

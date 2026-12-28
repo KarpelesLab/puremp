@@ -160,3 +160,71 @@ fn negative_low_limbs_and_cancellation() {
         assert!(!Float::sum(&xs, 64, Nearest).is_sign_negative());
     }
 }
+
+#[cfg(feature = "matrix")]
+#[test]
+fn borrowed_matrix_columns_preserve_cancellation_and_zero_signs() {
+    use puremp::Matrix;
+    let huge = Float::from_int_exp(&Int::ONE, i64::MAX, 1, Nearest);
+    let one = f(1, 0);
+    let z = Float::neg_zero(1);
+    let a = Matrix::new(
+        2,
+        3,
+        vec![
+            huge.clone(),
+            one.clone(),
+            huge.neg(),
+            z.clone(),
+            z.clone(),
+            z,
+        ],
+    );
+    // Enough output columns to split inside a row when parallelism is
+    // enabled. Alternating columns cancel exactly or leave just one.
+    let n = 769;
+    let mut b = Matrix::filled(huge.clone(), 3, n);
+    for j in 0..n {
+        b.set(
+            1,
+            j,
+            if j % 2 == 0 {
+                one.clone()
+            } else {
+                Float::zero(37)
+            },
+        );
+    }
+    for mode in [
+        Nearest,
+        TowardNegative,
+        TowardPositive,
+        TowardZero,
+        AwayFromZero,
+    ] {
+        let check = |result: Matrix<Float>| {
+            for j in 0..n {
+                let v = result.get(0, j);
+                assert_eq!(v.precision(), 64);
+                if j % 2 == 0 {
+                    assert_eq!(v, &one);
+                } else {
+                    assert!(v.is_zero());
+                    assert_eq!(v.is_sign_negative(), mode == TowardNegative);
+                }
+                let v = result.get(1, j);
+                assert!(v.is_zero() && v.is_sign_negative());
+            }
+        };
+        check(a.checked_mul(&b, 64, mode).unwrap());
+        #[cfg(feature = "parallel")]
+        check(puremp::parallel::with_threads(3, || a.checked_mul_parallel(&b, 64, mode)).unwrap());
+    }
+    b.set(2, n - 1, one);
+    assert_eq!(a.checked_mul(&b, 64, Nearest), Err(Error::Overflow));
+    #[cfg(feature = "parallel")]
+    assert_eq!(
+        a.checked_mul_parallel(&b, 64, Nearest),
+        Err(Error::Overflow)
+    );
+}

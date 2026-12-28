@@ -293,14 +293,18 @@ impl Matrix<crate::Float> {
             if let Some(packed) = &packed {
                 return packed.fill(self, rhs, r, p, mode, out);
             }
+            // Keep exact bins and product storage local to the output
+            // range. Only each rounded result passes into the matrix.
+            let mut scratch = crate::FloatScratch::new();
             if rhs.cols == 1 {
                 let values = &self.data[r.start * self.cols..r.end * self.cols];
                 for row in values.chunks_exact(self.cols) {
-                    out.push(Float::checked_dot(row, &rhs.data, p, mode)?);
+                    let mut dot = Float::zero(p);
+                    scratch.dot_into(&mut dot, row, &rhs.data, mode)?;
+                    out.push(dot);
                 }
                 return Ok(());
             }
-            let mut row = Vec::with_capacity(self.cols);
             let mut col = Vec::new();
             if columns.is_empty() {
                 col.try_reserve_exact(self.cols)
@@ -310,8 +314,7 @@ impl Matrix<crate::Float> {
             let mut j = r.start % rhs.cols;
             let mut remaining = r.len();
             while remaining != 0 {
-                row.clear();
-                row.extend(self.data[i * self.cols..(i + 1) * self.cols].iter());
+                let row = &self.data[i * self.cols..(i + 1) * self.cols];
                 let take = remaining.min(rhs.cols - j);
                 for k in j..j + take {
                     let right = if columns.is_empty() {
@@ -321,7 +324,9 @@ impl Matrix<crate::Float> {
                     } else {
                         &columns[k * self.cols..(k + 1) * self.cols]
                     };
-                    out.push(Float::reduce(&row, Some(right), p, mode, true)?.0);
+                    let mut dot = Float::zero(p);
+                    scratch.dot_column_into(&mut dot, row, right, mode)?;
+                    out.push(dot);
                 }
                 i += 1;
                 j = 0;

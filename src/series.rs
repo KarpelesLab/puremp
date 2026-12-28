@@ -87,6 +87,9 @@ impl<T> Taylor<T> {
 
 // Natural multiples by doubling. Works in positive characteristic too.
 fn multiple<T: Ring>(value: &T, mut n: usize) -> T {
+    if T::EXACT && (n == 1 || value.is_zero()) {
+        return value.clone();
+    }
     let mut sum = value.zero();
     let mut term = value.clone();
     while n > 0 {
@@ -102,6 +105,21 @@ fn multiple<T: Ring>(value: &T, mut n: usize) -> T {
 }
 
 impl<T: Ring> Taylor<T> {
+    // Ignore trailing zeros in exact recurrences. Even a zero term can
+    // affect precision or the sign of a zero in a rounded calculation.
+    fn active(&self) -> &[T] {
+        if T::EXACT {
+            let last = self
+                .coefficients
+                .iter()
+                .rposition(|x| !x.is_zero())
+                .unwrap_or(0);
+            &self.coefficients[..=last]
+        } else {
+            &self.coefficients
+        }
+    }
+
     /// Seeds `value + t`, or just `value` for order zero.
     pub fn variable(value: T, order: usize) -> Self {
         let mut out = Self::constant(value, order);
@@ -231,10 +249,13 @@ impl<T: Field> Taylor<T> {
         }
         let inv = rhs.value().inv().ok_or(Error::Domain)?;
         let mut out: Vec<T> = Vec::with_capacity(self.coefficients.len());
-        for (n, a) in self.coefficients.iter().enumerate() {
+        let tail = &rhs.active()[1..];
+        for a in &self.coefficients {
             let mut v = a.clone();
-            for (b, q) in rhs.coefficients[1..1 + n].iter().zip(out.iter().rev()) {
-                v = v - b.clone() * q.clone();
+            for (b, q) in tail.iter().zip(out.iter().rev()) {
+                if !T::EXACT || (!b.is_zero() && !q.is_zero()) {
+                    v = v - b.clone() * q.clone();
+                }
             }
             out.push(v * inv.clone());
         }
@@ -466,8 +487,9 @@ impl<T: TaylorCoefficient> Taylor<T> {
         let mut out = Self::constant(self.value().exp_constant()?, self.order());
         let one = self.value().one();
         if let Some(dx) = self.differentiate() {
+            let terms = dx.active();
             for n in 1..=self.order() {
-                let sum = convolution(&dx, &out, n - 1);
+                let sum = convolution(terms, &out.coefficients[..n]);
                 out.coefficients[n] = sum / multiple(&one, n);
             }
         }
@@ -485,21 +507,82 @@ impl<T: TaylorCoefficient> Taylor<T> {
         dx.checked_div(&truncated)?.antiderivative(constant)
     }
 
-    /// Principal square root by equating coefficients of `y² = x`. Requires
+    /// Principal square root satisfying `y² = x`. Requires
     /// a strictly positive constant term with a square root in the field.
     /// Returns [`Error::Domain`] at zero even when a formal square root exists.
     pub fn sqrt(&self) -> Result<Self> {
         let root = self.value().sqrt_constant()?;
-        let divisor = root.clone() + root.clone();
         let mut out = Self::constant(root, self.order());
+        if T::EXACT
+            && self.coefficients[1..]
+                .iter()
+                .filter(|x| !x.is_zero())
+                .count()
+                <= self.order() / 8
+        {
+            self.sparse_sqrt(&mut out);
+            return Ok(out);
+        }
+        let divisor = out.value().clone() + out.value().clone();
         for n in 1..=self.order() {
             let mut v = self.coefficients[n].clone();
-            for k in 1..n {
-                v = v - out.coefficients[k].clone() * out.coefficients[n - k].clone();
+            if T::EXACT {
+                // Off-diagonal terms occur in equal pairs.
+                if n > 2 {
+                    let sum =
+                        convolution(&out.coefficients[1..n.div_ceil(2)], &out.coefficients[..n]);
+                    v = v - (sum.clone() + sum);
+                }
+                if n.is_multiple_of(2) {
+                    let middle = &out.coefficients[n / 2];
+                    v = v - middle.clone() * middle.clone();
+                }
+            } else {
+                for k in 1..n {
+                    v = v - out.coefficients[k].clone() * out.coefficients[n - k].clone();
+                }
             }
             out.coefficients[n] = v / divisor.clone();
         }
         Ok(out)
+    }
+
+    // When x is sparse, use 2x y' = x' y instead of squaring the
+    // generally dense y. For each k > 0 the contribution to 2n x₀ yₙ
+    // is (3k - 2n) xₖ y_{n-k}. Only exact characteristic-zero fields
+    // use this recurrence, which can involve substantial cancellation.
+    fn sparse_sqrt(&self, out: &mut Self) {
+        let one = self.value().one();
+        let two = one.clone() + one;
+        let three = two.clone() + self.value().one();
+        let terms: Vec<_> = self
+            .coefficients
+            .iter()
+            .enumerate()
+            .skip(1)
+            .filter(|(_, x)| !x.is_zero())
+            .map(|(k, x)| (k, x, multiple(&three, k)))
+            .collect();
+        if terms.is_empty() {
+            return;
+        }
+        let mut twice_n = self.value().zero();
+        for n in 1..=self.order() {
+            twice_n = twice_n + two.clone();
+            let mut sum = self.value().zero();
+            for &(k, x, ref triple_k) in &terms {
+                if k > n {
+                    break;
+                }
+                let y = &out.coefficients[n - k];
+                if !y.is_zero() {
+                    sum = sum + (triple_k.clone() - twice_n.clone()) * x.clone() * y.clone();
+                }
+            }
+            if !sum.is_zero() {
+                out.coefficients[n] = sum / (twice_n.clone() * self.value().clone());
+            }
+        }
     }
 
     /// Sine and cosine in radians via their coupled differential equations.
@@ -519,10 +602,12 @@ impl<T: TaylorCoefficient> Taylor<T> {
     }
 }
 
-fn convolution<T: Ring>(a: &Taylor<T>, b: &Taylor<T>, n: usize) -> T {
-    let mut sum = a.value().zero();
-    for k in 0..=n {
-        sum = sum + a.coefficients[k].clone() * b.coefficients[n - k].clone();
+fn convolution<T: Ring>(left: &[T], right: &[T]) -> T {
+    let mut sum = left[0].zero();
+    for (a, b) in left.iter().zip(right.iter().rev()) {
+        if !T::EXACT || (!a.is_zero() && !b.is_zero()) {
+            sum = sum + a.clone() * b.clone();
+        }
     }
     sum
 }

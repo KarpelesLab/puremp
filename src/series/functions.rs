@@ -11,10 +11,11 @@ impl<T: TaylorCoefficient> Taylor<T> {
         let mut cos = Self::constant(c, self.order());
         let one = self.value().one();
         if let Some(dx) = self.differentiate() {
+            let terms = dx.active();
             for n in 1..=self.order() {
                 let divisor = multiple(&one, n);
-                sin.coefficients[n] = convolution(&dx, &cos, n - 1) / divisor.clone();
-                let dc = convolution(&dx, &sin, n - 1);
+                sin.coefficients[n] = convolution(terms, &cos.coefficients[..n]) / divisor.clone();
+                let dc = convolution(terms, &sin.coefficients[..n]);
                 cos.coefficients[n] = if hyperbolic { dc } else { -dc } / divisor;
             }
         }

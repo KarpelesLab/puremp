@@ -73,6 +73,34 @@ fn zero_order_and_rational_domains() {
     }
 }
 
+#[test]
+fn exact_sparse_and_dense_square_root_recurrences() {
+    use puremp::Int;
+    // sqrt(1-4t) = 1 - 2t C(t), where C generates Catalan numbers.
+    let t = Taylor::variable(Rational::ZERO, 128);
+    let f = t.one() - Taylor::constant(q("4"), 128) * t;
+    let root = f.sqrt().unwrap();
+    for n in 1u64..=128 {
+        let expected = Rational::new(-Int::binomial(2 * n - 2, n - 1).mul_u64(2), Int::from(n));
+        assert_eq!(root.coefficient(n as usize), Some(&expected));
+    }
+    // Exercise both sides of the density cutoff, including large gaps
+    // and a nonunit expansion value.
+    for order in [0, 7, 8, 15, 16, 23, 24, 31, 32, 48] {
+        let mut coefficients = vec![Rational::ZERO; order + 1];
+        coefficients[0] = q("9/16");
+        for (i, c) in [(3, "2/3"), (6, "-5"), (12, "1/7"), (25, "-3")] {
+            if i <= order {
+                coefficients[i] = q(c);
+            }
+        }
+        let series = Taylor::new(coefficients);
+        let root = series.sqrt().unwrap();
+        assert_eq!(root.value(), &q("3/4"));
+        assert_eq!(root.pow(2), series);
+    }
+}
+
 #[cfg(feature = "float")]
 #[test]
 fn real_branches_at_nonzero_centers() {

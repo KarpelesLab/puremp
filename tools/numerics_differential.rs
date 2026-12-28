@@ -1,9 +1,11 @@
 //! Exact binary outputs for the optional mpmath numerical solver check.
-//! Each request is a precision followed by either zero or 18 integers.
+//! After the precision, zero integers select solvers and 18 select matrices.
+//! Transform requests have odd length after the precision. They start with
+//! 2, rows, cols for complex matrices or 1 for a pair of real data sets.
 use puremp::{
     Complex, Float, GaussRule, Matrix, Result,
     RoundingMode::Nearest,
-    SparseMatrix, correlate_real, dct, idct,
+    SparseMatrix, correlate_real, dct, fft2, idct, ifft2, irfft,
     linalg::{
         complex_generalized_eigen, complex_generalized_schur, complex_matrix_exp,
         complex_matrix_log, complex_matrix_sqrt, generalized_hermitian_eigen,
@@ -14,6 +16,7 @@ use puremp::{
         finite_difference_jacobian, integrate_gauss_kronrod, integrate_tanh_sinh, minimize_brent,
         minimize_trust_region, ode_bdf2, ode_dopri5_dense, ode_sdirk2,
     },
+    rfft,
     sparse::{SparseRefiner, lanczos},
 };
 use std::io::{self, BufRead};
@@ -36,11 +39,47 @@ fn emit_complex(case: usize, name: &str, values: &[C]) {
     emit(case, name, &components);
 }
 
+fn transforms(case: usize, p: u64, inputs: &[i32]) -> Result<()> {
+    let f = |v: i32| Float::from_f64(f64::from(v) / 8., p, Nearest);
+    match inputs {
+        [2, rows, cols, values @ ..] => {
+            let (rows, cols) = (*rows as usize, *cols as usize);
+            let (pairs, tail) = values.as_chunks::<2>();
+            assert!(tail.is_empty());
+            let data = pairs.iter().map(|&[x, y]| C::new(f(x), f(y))).collect();
+            let z = Matrix::new(rows, cols, data);
+            // Feed the same arbitrary data to both directions. A round trip
+            // alone would miss a shared indexing or normalization mistake.
+            for (name, result) in [("fft2", fft2(&z, p)?), ("ifft2", ifft2(&z, p)?)] {
+                assert_eq!((result.rows(), result.cols()), (rows, cols));
+                let label = format!("complex_{name}_{rows}x{cols}");
+                emit_complex(case, &label, result.as_slice());
+            }
+        }
+        [1, values @ ..] => {
+            let n = values.len() / 2;
+            assert!(n >= 2 && n.is_multiple_of(2) && values.len() == 2 * n);
+            let (signal, spectrum) = values.split_at(n);
+            let signal: Vec<_> = signal.iter().copied().map(f).collect();
+            emit_complex(case, &format!("complex_rfft_{n}"), &rfft(&signal, p)?);
+            // Independent half spectrum. Only DC and Nyquist are real.
+            let mut bins = vec![C::new(f(spectrum[0]), f(0))];
+            for pair in spectrum[1..n - 1].chunks_exact(2) {
+                bins.push(C::new(f(pair[0]), f(pair[1])));
+            }
+            bins.push(C::new(f(spectrum[n - 1]), f(0)));
+            emit(case, &format!("irfft_{n}"), &irfft(&bins, n, p)?);
+        }
+        _ => panic!("invalid transform request"),
+    }
+    Ok(())
+}
+
 fn matrices(case: usize, p: u64, inputs: &[i32]) -> Result<()> {
     assert_eq!(inputs.len(), 18);
     let f = |v| Float::from_f64(v, p, Nearest);
     // Reuse the same dyadic data as a signed tridiagonal matrix and
-    // two short signals. The DCT lengths exercise radix two and Bluestein.
+    // two short signals. The DCT lengths exercise radix two and radix three.
     let data: Vec<_> = inputs.iter().map(|&v| f(f64::from(v) / 8.)).collect();
     let (a, b) = data.split_at(9);
     emit(
@@ -267,10 +306,10 @@ fn main() -> Result<()> {
         let mut fields = line.split_ascii_whitespace();
         let p = fields.next().unwrap().parse().unwrap();
         let inputs: Vec<i32> = fields.map(|v| v.parse().unwrap()).collect();
-        if inputs.is_empty() {
-            solvers(case, p)?;
-        } else {
-            matrices(case, p, &inputs)?;
+        match inputs.len() {
+            0 => solvers(case, p)?,
+            18 => matrices(case, p, &inputs)?,
+            _ => transforms(case, p, &inputs)?,
         }
     }
     Ok(())

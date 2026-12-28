@@ -51,6 +51,47 @@ features = ["linalg", "complex", "numerics", "roots", "sparse", "fft"]
     return results
 
 
+def direct_dft(values, rows, cols, *, inverse=False, half=False):
+    """Sum each bin independently, with no FFT or row/column factorization."""
+    size = rows * cols
+    if len(values) != size:
+        raise ValueError("invalid transform shape")
+    step = mp.mpf(2 if inverse else -2) / size
+    roots = [mp.expjpi(step * i) for i in range(size)]
+    scale = size if inverse else 1
+    if rows == 1:
+        count = cols // 2 + 1 if half else cols
+        return [mp.fsum(x * roots[j * k % size] for j, x in enumerate(values)) / scale
+                for k in range(count)]
+    # The phase in turns is ju/rows + kv/cols. Keep the indices integral
+    # until lookup to avoid any binary64 arithmetic in the reference.
+    points = [(j * cols, k * rows, values[j * cols + k])
+              for j in range(rows) for k in range(cols)]
+    return [mp.fsum(z * roots[(a * u + b * v) % size] for a, b, z in points) / scale
+            for u in range(rows) for v in range(cols)]
+
+
+def transform_reference(inputs):
+    if inputs[0] == 2:
+        _, rows, cols, *data = inputs
+        z = [mp.mpc(a, b) / 8 for a, b in zip(data[::2], data[1::2])]
+        return {
+            f"complex_fft2_{rows}x{cols}": direct_dft(z, rows, cols),
+            f"complex_ifft2_{rows}x{cols}": direct_dft(z, rows, cols, inverse=True),
+        }
+    if inputs[0] != 1:
+        raise ValueError("invalid transform request")
+    data = [mp.mpf(x) / 8 for x in inputs[1:]]
+    n = len(data) // 2
+    signal, spectrum = data[:n], data[n:]
+    positive = [mp.mpc(spectrum[i], spectrum[i + 1]) for i in range(1, n - 1, 2)]
+    full = [spectrum[0], *positive, spectrum[-1], *(mp.conj(x) for x in reversed(positive))]
+    return {
+        f"complex_rfft_{n}": direct_dft(signal, 1, n, half=True),
+        f"irfft_{n}": [mp.re(x) for x in direct_dft(full, 1, n, inverse=True)],
+    }
+
+
 def reference(inputs):
     if not inputs:
         # Exact solution of y' = k(t² - y) at t=1 with y(0)=0.
@@ -76,6 +117,9 @@ def reference(inputs):
             "minimize_trust_region": [mp.root(2, 3)],
             "constrained_least_squares": [i / mp.sqrt(13) for i in (2, 3)],
         }
+
+    if len(inputs) != 18:
+        return transform_reference(inputs)
 
     # The shift keeps the spectrum away from the logarithm's branch cut.
     # Inputs in both programs are exact multiples of 1/8.
@@ -185,6 +229,16 @@ def main():
     rng = random.Random(args.seed)
     samples = [[]] + [[rng.randint(-4, 4) for _ in range(18)] for _ in range(args.cases)]
     requests = [[p, *sample] for p in args.bits for sample in samples]
+    # Append new samples after the existing corpus to keep its seed and case IDs.
+    # The two prime axes require Bluestein on different passes. The real
+    # transform packs 210 samples into an odd length of 3 * 5 * 7.
+    transforms = []
+    for _ in range(args.cases):
+        for rows, cols in [(6, 10), (5, 11), (13, 3)]:
+            data = [rng.randint(-32, 32) for _ in range(2 * rows * cols)]
+            transforms.append([2, rows, cols, *data])
+        transforms.append([1, *(rng.randint(-32, 32) for _ in range(2 * 210))])
+    requests.extend([p, *sample] for p in args.bits for sample in transforms)
     print(f"mpmath {mp.__version__}  seed {args.seed}  matrices per precision {args.cases}")
     results = run(requests)
     rows = [row for case, request in enumerate(requests)

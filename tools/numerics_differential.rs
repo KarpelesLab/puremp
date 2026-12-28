@@ -5,7 +5,7 @@
 use puremp::{
     Complex, CubicSpline, Float, GaussRule, Matrix, Result,
     RoundingMode::Nearest,
-    SparseMatrix, correlate_real, dct, fft2, idct, ifft2, irfft,
+    SparseMatrix, correlate_real, dct, dct2, fft2, idct, idct2, ifft2, irfft, irfft2,
     linalg::{
         complex_generalized_eigen, complex_generalized_schur, complex_matrix_exp,
         complex_matrix_log, complex_matrix_sqrt, generalized_hermitian_eigen,
@@ -16,7 +16,7 @@ use puremp::{
         finite_difference_jacobian, integrate_gauss_kronrod, integrate_tanh_sinh, minimize_brent,
         minimize_trust_region, ode_bdf2, ode_dopri5_dense, ode_sdirk2,
     },
-    rfft,
+    rfft, rfft2,
     sparse::{SparseRefiner, lanczos},
     tridiagonal_lu,
 };
@@ -55,6 +55,35 @@ fn transforms(case: usize, p: u64, inputs: &[i32]) -> Result<()> {
                 assert_eq!((result.rows(), result.cols()), (rows, cols));
                 let label = format!("complex_{name}_{rows}x{cols}");
                 emit_complex(case, &label, result.as_slice());
+            }
+            let x = Matrix::new(rows, cols, pairs.iter().map(|&[a, _]| f(a)).collect());
+            let y = Matrix::new(rows, cols, pairs.iter().map(|&[_, b]| f(b)).collect());
+            let half = rfft2(&x, p)?;
+            let width = cols / 2 + 1;
+            assert_eq!((half.rows(), half.cols()), (rows, width));
+            emit_complex(
+                case,
+                &format!("complex_rfft2_{rows}x{cols}"),
+                half.as_slice(),
+            );
+
+            // Project arbitrary complex entries onto Hermitian symmetry,
+            // independently of the forward transform.
+            let mut bins = Vec::with_capacity(rows * width);
+            for u in 0..rows {
+                for v in 0..width {
+                    let reflected = z.get((rows - u) % rows, (cols - v) % cols);
+                    bins.push(z.get(u, v).add(&reflected.conj()));
+                }
+            }
+            let spectrum = Matrix::new(rows, width, bins);
+            for (name, result) in [
+                ("irfft2", irfft2(&spectrum, cols, p)?),
+                ("dct2", dct2(&x, p)?),
+                ("idct2", idct2(&y, p)?),
+            ] {
+                assert_eq!((result.rows(), result.cols()), (rows, cols));
+                emit(case, &format!("{name}_{rows}x{cols}"), result.as_slice());
             }
         }
         [1, values @ ..] => {

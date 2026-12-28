@@ -59,8 +59,8 @@ def direct_dft(values, rows, cols, *, inverse=False, half=False):
     step = mp.mpf(2 if inverse else -2) / size
     roots = [mp.expjpi(step * i) for i in range(size)]
     scale = size if inverse else 1
+    count = cols // 2 + 1 if half else cols
     if rows == 1:
-        count = cols // 2 + 1 if half else cols
         return [mp.fsum(x * roots[j * k % size] for j, x in enumerate(values)) / scale
                 for k in range(count)]
     # The phase in turns is ju/rows + kv/cols. Keep the indices integral
@@ -68,6 +68,22 @@ def direct_dft(values, rows, cols, *, inverse=False, half=False):
     points = [(j * cols, k * rows, values[j * cols + k])
               for j in range(rows) for k in range(cols)]
     return [mp.fsum(z * roots[(a * u + b * v) % size] for a, b, z in points) / scale
+            for u in range(rows) for v in range(count)]
+
+
+def direct_dct2(values, rows, cols, *, inverse=False):
+    """Use the cosine product basis, with normalized transposed weights for DCT-III."""
+    def weight(i, k, n):
+        sample, freq = (k, i) if inverse else (i, k)
+        value = mp.cospi(mp.mpf((2 * sample + 1) * freq) / (2 * n))
+        return value * (2 if freq else 1) / n if inverse else value
+
+    def basis(n):
+        return [[weight(i, k, n) for i in range(n)] for k in range(n)]
+
+    a, b = basis(rows), basis(cols)
+    return [mp.fsum(values[j * cols + k] * a[u][j] * b[v][k]
+                    for j in range(rows) for k in range(cols))
             for u in range(rows) for v in range(cols)]
 
 
@@ -75,9 +91,17 @@ def transform_reference(inputs):
     if inputs[0] == 2:
         _, rows, cols, *data = inputs
         z = [mp.mpc(a, b) / 8 for a, b in zip(data[::2], data[1::2])]
+        x, y = list(map(mp.re, z)), list(map(mp.im, z))
+        inverse = direct_dft(z, rows, cols, inverse=True)
+        # The full spectrum behind the inverse real request is
+        # Z[u,v] + conj(Z[-u,-v]). Its inverse is twice Re(IDFT(Z)).
         return {
             f"complex_fft2_{rows}x{cols}": direct_dft(z, rows, cols),
-            f"complex_ifft2_{rows}x{cols}": direct_dft(z, rows, cols, inverse=True),
+            f"complex_ifft2_{rows}x{cols}": inverse,
+            f"complex_rfft2_{rows}x{cols}": direct_dft(x, rows, cols, half=True),
+            f"irfft2_{rows}x{cols}": [2 * mp.re(v) for v in inverse],
+            f"dct2_{rows}x{cols}": direct_dct2(x, rows, cols),
+            f"idct2_{rows}x{cols}": direct_dct2(y, rows, cols, inverse=True),
         }
     if inputs[0] != 1:
         raise ValueError("invalid transform request")

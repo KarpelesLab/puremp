@@ -413,3 +413,51 @@ fn verify_cancellation_before_accepting_or_rejecting_a_pivot() {
     assert_eq!(*c.l.get(1, 1), pow2(-60));
     assert_eq!(c.l.mul(&c.l.transpose()), spd);
 }
+
+#[test]
+fn triangular_solves_match_scalar_rounding_and_signed_zeros() {
+    use puremp::linalg::{Cholesky, Lu};
+    let z = Float::neg_zero(P);
+    let wide = Float::from_int(&Int::ONE.mul_2k(512).add(&Int::ONE), 513, Nearest);
+    for p in [1, 53, 128, 257] {
+        // Two rows give 32 + 2 guard bits. Round the RHS before
+        // substitution and retain the individual scalar FMA steps.
+        let w = p.max(P) + 34;
+        for a in [z.clone(), num(0), num(3), num(-7), pow2(-1000)] {
+            let l = M::new(2, 2, vec![num(1), num(0), a.clone(), num(3)]);
+            let u = M::new(2, 2, vec![num(-5), a.clone(), num(0), num(1)]);
+            let lu = Lu {
+                l: l.clone(),
+                u,
+                permutation: vec![1, 0],
+            };
+            let ch = Cholesky { l };
+            for b in [
+                [z.clone(), z.clone()],
+                [num(0), z.clone()],
+                [num(-1), num(0)],
+                [num(1), a.clone()],
+                [wide.clone(), pow2(-1000)],
+            ] {
+                let y0 = b[0].round(w, Nearest);
+                let y1 =
+                    a.neg()
+                        .fma(&y0, &b[1].round(w, Nearest), w, Nearest)
+                        .div(&num(3), w, Nearest);
+                let check = |got: Vec<Float>, d0: Float, d1: Float| {
+                    let x1 = y1.div(&d1, w, Nearest);
+                    let x0 = a.neg().fma(&x1, &y0, w, Nearest).div(&d0, w, Nearest);
+                    for (v, want) in got.iter().zip([x0, x1]) {
+                        assert_eq!(
+                            v.to_exact_string(),
+                            want.round(p, Nearest).to_exact_string()
+                        );
+                    }
+                };
+                check(ch.solve(&b, p).unwrap(), num(1), num(3));
+                let [b0, b1] = b;
+                check(lu.solve(&[b1, b0], p).unwrap(), num(-5), num(1));
+            }
+        }
+    }
+}

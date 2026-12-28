@@ -3,7 +3,8 @@
 use super::{
     Error, Float, Matrix, Nearest, Result, Vec, extreme_exponent, one, rounded, working_precision,
 };
-use crate::{Int, Rational};
+use crate::{FloatScratch, Int, Rational};
+use core::mem::swap;
 
 /// LU factors with partial row pivoting, satisfying `P A ≈ L U`.
 #[derive(Clone, Debug, PartialEq)]
@@ -417,17 +418,46 @@ pub fn inverse_parallel(a: &Matrix<Float>, precision: u64) -> Result<Matrix<Floa
     lu_parallel(a, w)?.solve_matrix_parallel(&Matrix::identity_like(&one(w), a.rows()), precision)
 }
 
+// Keep solved entries negated while they contribute to other rows.
+// a·(-x) and (-a)·x have identical signs even for zero, and the same
+// single FMA rounding. This avoids cloning every matrix coefficient.
+fn solve_row<'a>(
+    y: &mut Float,
+    products: impl Iterator<Item = (&'a Float, &'a Float)>,
+    diag: &Float,
+    unit: &Float,
+    scratch: &mut FloatScratch,
+    next: &mut Float,
+) -> Result<()> {
+    for (a, neg_x) in products {
+        // A nonzero accumulator already has the working precision.
+        // If it is zero, the product sign can still change its sign.
+        if !y.is_zero() && (a.is_zero() || neg_x.is_zero()) {
+            continue;
+        }
+        scratch.fma_into(next, a, neg_x, y, Nearest)?;
+        swap(y, next);
+    }
+    if diag != unit {
+        scratch.div_into(next, y, diag, Nearest)?;
+        swap(y, next);
+    }
+    y.neg_assign();
+    Ok(())
+}
+
 // The lower triangle is always L. The upper triangle is U or Lᵀ.
 fn substitute(
     l: &Matrix<Float>,
     u: Option<&Matrix<Float>>,
-    mut x: Vec<Float>,
+    b: &[Float],
+    permutation: Option<&[usize]>,
     p: u64,
 ) -> Result<Vec<Float>> {
-    if x.len() != l.rows() || x.iter().any(|v| !v.is_finite()) {
+    if b.len() != l.rows() || b.iter().any(|v| !v.is_finite()) {
         return Err(Error::Domain);
     }
-    if x.iter().any(extreme_exponent) {
+    if b.iter().any(extreme_exponent) {
         return Err(Error::Overflow);
     }
     let mut w = work(l, p)?;
@@ -437,26 +467,42 @@ fn substitute(
         }
         w = w.max(work(u, p)?);
     }
-    for i in 0..x.len() {
+    let mut x = Vec::with_capacity(b.len());
+    let mut scratch = FloatScratch::new();
+    let mut next = Float::zero(w);
+    let unit = one(1);
+    for i in 0..b.len() {
         let diag = l.get(i, i);
         if diag.is_zero() || diag.is_sign_negative() || u.is_some_and(|u| u.get(i, i).is_zero()) {
             return Err(Error::Domain);
         }
-        let mut y = x[i].round(w, Nearest);
-        for (j, v) in x[..i].iter().enumerate() {
-            y = l.get(i, j).neg().checked_fma(v, &y, w, Nearest)?;
-        }
-        x[i] = y.checked_div(diag, w, Nearest)?;
+        let mut y = b[permutation.map_or(i, |order| order[i])].checked_round(w, Nearest)?;
+        let row = &l.as_slice()[i * b.len()..i * b.len() + i];
+        solve_row(
+            &mut y,
+            row.iter().zip(&x),
+            diag,
+            &unit,
+            &mut scratch,
+            &mut next,
+        )?;
+        x.push(y);
     }
     for i in (0..x.len()).rev() {
-        let mut y = x[i].clone();
-        for (j, v) in x.iter().enumerate().skip(i + 1) {
-            let a = u.map_or_else(|| l.get(j, i), |u| u.get(i, j));
-            y = a.neg().checked_fma(v, &y, w, Nearest)?;
-        }
-        x[i] = y.checked_div(u.unwrap_or(l).get(i, i), w, Nearest)?;
+        let (pending, solved) = x.split_at_mut(i + 1);
+        let y = &mut pending[i];
+        y.neg_assign(); // Restore the right-hand side for this row.
+        let products = (i + 1..)
+            .zip(solved.iter())
+            .map(|(j, v)| (u.map_or_else(|| l.get(j, i), |u| u.get(i, j)), v));
+        let diag = u.unwrap_or(l).get(i, i);
+        solve_row(y, products, diag, &unit, &mut scratch, &mut next)?;
     }
-    Ok(x.into_iter().map(|x| x.round(p, Nearest)).collect())
+    for v in &mut x {
+        v.neg_assign();
+        v.round_assign(p, Nearest)?;
+    }
+    Ok(x)
 }
 
 impl Lu {
@@ -469,15 +515,19 @@ impl Lu {
             return Err(Error::Domain);
         }
         let mut seen = alloc::vec![false;b.len()];
-        let mut x = Vec::with_capacity(b.len());
         for &i in &self.permutation {
             if i >= b.len() || seen[i] {
                 return Err(Error::Domain);
             }
             seen[i] = true;
-            x.push(b[i].clone());
         }
-        substitute(&self.l, Some(&self.u), x, precision)
+        substitute(
+            &self.l,
+            Some(&self.u),
+            b,
+            Some(&self.permutation),
+            precision,
+        )
     }
 }
 
@@ -486,7 +536,7 @@ impl Cholesky {
     /// Returns [`Error::Domain`] for inconsistent dimensions, nonfinite data
     /// or nonpositive factor diagonal. Accuracy depends on factor precision.
     pub fn solve(&self, b: &[Float], precision: u64) -> Result<Vec<Float>> {
-        substitute(&self.l, None, b.to_vec(), precision)
+        substitute(&self.l, None, b, None, precision)
     }
 }
 

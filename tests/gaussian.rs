@@ -334,3 +334,76 @@ fn cosine_recurrence_matches_direct_angles() {
         }
     }
 }
+
+#[test]
+fn jacobi_moments_for_asymmetric_and_singular_weights() {
+    let real = |x| Float::from_f64(x, 256, Nearest);
+    for (a, b) in [
+        (-0.75, -0.25),
+        (-0.5, -0.5),
+        (0.5, 0.5),
+        (0., 1.),
+        (1.75, -0.875),
+        (2., 3.),
+    ] {
+        let (a, b) = (real(a), real(b));
+        let mass = (&a + &b + f(1)).exp2(256, Nearest)
+            * Float::beta(&(&a + f(1)), &(&b + f(1)), 256, Nearest);
+        for n in [1, 2, 7, 12] {
+            let rule = GaussRule::jacobi(n, &a, &b, 128).unwrap();
+            assert!(rule.nodes().iter().all(|x| x.abs() < f(1)));
+            // Integrate the derivative of x^k (1-x²) times the weight.
+            let (mut prev, mut curr) = (f(0), mass.clone());
+            moments(&rule, |k| {
+                let k = f(k as i32);
+                let next = ((&b - &a) * &curr + &k * &prev) / (&a + &b + k + f(2));
+                prev = core::mem::replace(&mut curr, next);
+                prev.clone()
+            });
+        }
+    }
+    assert_eq!(
+        GaussRule::jacobi(5, &f(0), &f(0), 96),
+        GaussRule::legendre(5, 96)
+    );
+    // Both factors of the beta-function expression would be outside
+    // the exponent range. Their product is asymptotic to sqrt(π/α).
+    let large = f(1).ldexp(200);
+    let rule = GaussRule::jacobi(5, &large, &large, 96).unwrap();
+    let mass = rule.integrate(|_| f(1)).unwrap();
+    assert_eq!(mass, Float::pi(256, Nearest).sqrt(96, Nearest).ldexp(-100));
+    assert!(rule.integrate(|x| x.clone()).unwrap().is_zero());
+}
+
+#[test]
+fn generalized_laguerre_moments_and_exponent_validation() {
+    assert_eq!(
+        GaussRule::generalized_laguerre(6, &f(0), 128),
+        GaussRule::laguerre(6, 128)
+    );
+    for alpha in [f(-1).ldexp(-1), f(1).ldexp(-2), f(3)] {
+        let mut moment = (&alpha + f(1)).gamma(256, Nearest);
+        moments(
+            &GaussRule::generalized_laguerre(10, &alpha, 144).unwrap(),
+            |k| {
+                if k > 0 {
+                    moment = &moment * (&alpha + f(k as i32));
+                }
+                moment.clone()
+            },
+        );
+    }
+    for bad in [f(-1), f(-2), Float::infinity(128), Float::nan(128)] {
+        assert_eq!(
+            GaussRule::generalized_laguerre(1, &bad, 96),
+            Err(Error::Domain)
+        );
+        assert_eq!(GaussRule::jacobi(1, &bad, &f(0), 96), Err(Error::Domain));
+        assert_eq!(GaussRule::jacobi(1, &f(0), &bad, 96), Err(Error::Domain));
+    }
+    assert_eq!(GaussRule::jacobi(0, &f(0), &f(1), 96), Err(Error::Domain));
+    assert_eq!(
+        GaussRule::generalized_laguerre(3, &f(1), 0),
+        Err(Error::Domain)
+    );
+}

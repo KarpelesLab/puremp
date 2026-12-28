@@ -196,6 +196,11 @@ def reference(inputs):
             "gauss_normal": [mp.fac2(17)],
             "gauss_beta": [mp.rf(0.25, 19) / mp.rf(1.75, 19)],
             "gauss_gamma": [mp.rf(0.5, 19)],
+            # x = 1 - 2t. The Jacobi exponents sum to -1, so the
+            # power of two in the change of measure cancels.
+            "gauss_jacobi": [mp.fsum(mp.binomial(19, j) * (-2)**j * mp.beta(0.25 + j, 0.75)
+                                     for j in range(20))],
+            "gauss_laguerre": [mp.gamma(19.75)],
             "integrate_tanh_sinh": [mp.beta(mp.mpf('0.5'), mp.mpf('0.5'))],
             "automatic_jacobian": jac,
             "finite_difference_jacobian": jac,

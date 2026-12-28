@@ -279,6 +279,16 @@ fn solvers(case: usize, p: u64) -> Result<()> {
             19.,
         ),
         ("gauss_gamma", GaussRule::gamma(10, &f(0.5), p)?, 19.),
+        (
+            "gauss_jacobi",
+            GaussRule::jacobi(10, &f(-0.75), &f(-0.25), p)?,
+            19.,
+        ),
+        (
+            "gauss_laguerre",
+            GaussRule::generalized_laguerre(10, &f(-0.25), p)?,
+            19.,
+        ),
     ] {
         let moment = rule.integrate(|x| x.checked_pow(&f(k), x.precision(), Nearest))?;
         emit(case, name, &[moment]);

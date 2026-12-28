@@ -28,7 +28,7 @@ or Jacobians inside a callback.
 | Sparse square system with a residual bound | `sparse::sparse_solve_refined`, `SparseRefiner` | `sparse,float` |
 | Finite interval with locally varying smoothness | `numerics::integrate_gauss_kronrod` | `numerics` |
 | Repeated integrals or weighted expectations | `GaussRule` | `numerics` |
-| Interpolate a smooth function, differentiate or integrate its polynomial | `ChebyshevSeries` | `numerics,fft` |
+| Interpolate a smooth function, differentiate or integrate its polynomial | `ChebyshevSeries`, `ChebyshevPlan` | `numerics,fft` |
 | Interpolate samples on an irregular grid | `CubicSpline` | `numerics` |
 | Integrable endpoint singularities | `integrate_tanh_sinh` | `numerics` |
 | Bracketed scalar root or unimodal minimum | `brent_root`, `minimize_brent` | `numerics` |
@@ -328,6 +328,32 @@ Every query must be inside the closed grid, even for a periodic spline.
 Rounding and interpolation errors are separate. More precision can reduce
 roundoff, while poorly sampled regions may need more knots.
 
+## Chebyshev approximation
+
+With `numerics,fft`, use `ChebyshevSeries::interpolate` for a smooth
+function on a finite interval. Supply the number of samples, the two
+endpoints, the output precision and the callback. The interior nodes
+avoid evaluating at the endpoints. If endpoint values are important
+and finite, use `interpolate_lobatto` to include both of them.
+
+When the required degree is unknown, `interpolate_adaptive` starts with
+nine Lobatto nodes and two extra samples away from the grid. It doubles
+the degree at each refinement and samples only the new nodes. The
+callback receives the same working precision throughout. On success
+`evaluations` equals the final coefficient count plus two. A budget below
+eleven or too small for the next complete grid gives `Error::ResourceLimit`.
+
+The returned `Estimate` uses the high-degree coefficients, the residuals
+at the two extra points and an allowance for output rounding to estimate
+the maximum absolute error. It can miss narrow peaks or oscillations
+that agree on the sampled points. Check sensitive results on a finer
+grid or split the interval. Differentiation can amplify small errors.
+
+For many functions on the same interval, a [Chebyshev plan](fft.md#chebyshev-interpolation)
+reuses the grid and cosine transform. Its quadrature weights integrate
+against ordinary length on the interval. The Gaussian Chebyshev rules
+below use a different weight.
+
 ## Reusable quadrature rules
 
 Build a `GaussRule` once when integrating several functions against the
@@ -342,8 +368,10 @@ extra precision. The dot product rounds once at the requested precision.
 | `radau`, `radau_on` | `[−1,1]` or `[a,b]` | Weight 1, includes the left endpoint |
 | `lobatto`, `lobatto_on` | `[−1,1]` or `[a,b]` | Weight 1, includes both endpoints |
 | `chebyshev_first`, `chebyshev_second` | `[−1,1]` | 1/√(1−x²) and √(1−x²), respectively |
+| `jacobi` | `[−1,1]` | (1−x)^α (1+x)^β with α, β > −1 |
 | `hermite` | Entire line | exp(−x²) |
 | `laguerre` | `[0,∞)` | exp(−x) |
+| `generalized_laguerre` | `[0,∞)` | x^α exp(−x) with α > −1 |
 | `standard_normal` | Entire line | Normal with mean 0 and variance 1 |
 | `beta` | `[0,1]` | Beta with two positive shapes |
 | `gamma` | `[0,∞)` | Gamma with positive shape and unit scale |
@@ -365,6 +393,14 @@ fn main() -> puremp::Result<()> {
     Ok(())
 }
 ```
+
+For an integrable singularity, put its exponent in the rule and pass only
+the smooth factor to the callback. For example, `jacobi` with α = −½ and
+β = 0 integrates against 1/√(1−x), singular at the **right** endpoint.
+With the change of variable t = (1+x)/2, the corresponding `beta`
+expectation has shapes β+1 and α+1. Multiply that expectation by
+2^(α+β+1) B(α+1,β+1) to recover the Jacobi integral. The generalized
+Laguerre integral is Γ(α+1) times the unit-scale gamma expectation.
 
 For other positive measures use `from_recurrence` with the diagonal and
 positive off-diagonal of the orthonormal polynomial recurrence and the
@@ -588,7 +624,7 @@ callback fails, other calls in the same batch may still complete.
 | Forward seeds and second derivatives | `dual::gradient_parallel`, `jacobian_parallel`, `hessian_parallel`, `hessian_vector_product_parallel` |
 | Solver Jacobian columns | `numerics::automatic_jacobian_parallel`, `finite_difference_jacobian_parallel` |
 | Quadrature nodes within each sampling batch | `GaussRule::integrate_parallel`, `numerics::integrate_gauss_kronrod_parallel`, `integrate_tanh_sinh_parallel` |
-| Interpolation samples and cosine transform | `ChebyshevSeries::interpolate_parallel` with `fft` |
+| Interpolation samples and cosine transform | `ChebyshevPlan::interpolate_parallel`, `ChebyshevSeries::interpolate_parallel` and `interpolate_adaptive_parallel` with `fft` |
 
 For repeated solves, factor the matrix once and reuse its `solve_matrix`
 or `solve_matrix_parallel` method. If you need the inverse itself,
@@ -611,7 +647,8 @@ The table reports the largest entrywise error divided by the larger of
 one and the largest reference magnitude. Complex eigenvalues are matched
 independently of their order, including the ratios from QZ. The checks
 include dense references for tridiagonal spectra and solves, cubic spline
-curvatures, Gaussian moments, direct Fourier and cosine sums, correlations,
+curvatures, Gaussian moments, Chebyshev interpolants and quadrature weights
+from monomial systems, direct Fourier and cosine sums, correlations,
 the discrete Laplacian spectrum, analytic Jacobians,
 scalar roots and minima, and integrals with a cusp or singular endpoints.
 Matrix, transform, moment, sparse, derivative and event checks allow 2^(4−p)

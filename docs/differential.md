@@ -281,6 +281,7 @@ spectra, it chooses the permutation with the smallest maximum difference.
 | Dense ODE output | Crossing time √2 for y(t) = t² at level 2 | 2^(4−p) |
 | Brent root and minimization | Root of cos(x) − x and minimizer √2 | 2^(10−p) |
 | Gauss–Kronrod and tanh–sinh | Integral of abs(x)¹³ over [−1, 1] and beta integral B(½, ½) | 2^(10−p) |
+| Ten-node Gaussian rules | Degree 18 or 19 moments of the Legendre, normal, beta, gamma, Jacobi and generalized Laguerre weights | 2^(4−p) |
 | Automatic and central difference Jacobians | Analytic derivatives of exp(xy) and sin(x + y) | 2^(4−p) |
 | Lanczos | Three leading eigenvalues of a tridiagonal matrix from a cosine formula | 2^(4−p) |
 | Tridiagonal LU | Dense determinant and solves for a nonsymmetric matrix and its transpose | 2^(4−p) |

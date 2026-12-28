@@ -5,6 +5,8 @@ use crate::{
 };
 use alloc::vec::Vec;
 
+mod weighted;
+
 // Mapping a node from [-1,1] to a narrow interval far from zero can
 // discard most bits of its offset. Add the gap in binary exponents to
 // the requested precision before applying the usual guard bits.
@@ -344,6 +346,11 @@ impl GaussRule {
     pub fn gamma(order: usize, shape: &Float, precision: u64) -> Result<Self> {
         positive(shape)?;
         let w = working(order, precision, shape.precision())?;
+        Self::laguerre_rule(order, shape, number(1, w), precision)
+    }
+
+    fn laguerre_rule(order: usize, shape: &Float, mass: Float, precision: u64) -> Result<Self> {
+        let w = mass.precision();
         let mut d = buffer(order)?;
         let mut e = buffer(order - 1)?;
         // The Laguerre parameter is shape - 1. Combine the integer
@@ -355,7 +362,7 @@ impl GaussRule {
                 e.push((v * number(k, w)).checked_sqrt(w, Nearest)?);
             }
         }
-        let rule = Self::build(d, e, number(1, w), precision, false)?;
+        let rule = Self::build(d, e, mass, precision, false)?;
         if rule.nodes[0] <= Float::zero(w) {
             return Err(Error::NoConvergence);
         }
@@ -413,7 +420,7 @@ impl GaussRule {
     }
 
     /// Second-kind Gauss–Chebyshev for ∫₋₁¹ f(x) √(1−x²) dx.
-    /// Uses explicit sines and cosines with exact reflection symmetry.
+    /// Uses the cosine recurrence with exact reflection symmetry.
     pub fn chebyshev_second(order: usize, precision: u64) -> Result<Self> {
         Self::chebyshev(order, precision, true)
     }

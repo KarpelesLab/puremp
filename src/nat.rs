@@ -3871,8 +3871,8 @@ impl ArithmeticScratch {
     }
 
     /// Write `gcd(a, b)` into `out`. Lehmer reduction reuses the output
-    /// and scratch buffers. Half-GCD and full division steps allocate
-    /// their own intermediates.
+    /// and scratch buffers, including full schoolbook division steps.
+    /// Half-GCD and large recursive divisions use additional storage.
     pub fn gcd_into(&mut self, out: &mut Nat, a: &Nat, b: &Nat) {
         if a.is_zero() || b.is_zero() {
             out.limbs
@@ -3932,8 +3932,38 @@ impl ArithmeticScratch {
                 lehmer_apply(&mut u[..n], &mut v[..n], &m);
                 n = sig_len(u, n);
                 debug_assert!(cmp_limbs(&u[..n], &v[..sig_len(v, n)]) == Ordering::Greater);
-            } else {
+            } else if vn == 1 {
+                u.truncate(n);
+                let d = v[0];
+                let r = out.rem_small(d);
+                out.assign_u128(u64_gcd(d, r).into());
+                return;
+            } else if vn == 2 {
+                let d = limbs_u128(&v[..vn]);
+                let r = rem_two(&u[..n], d);
+                out.assign_u128(u128_gcd_euclid(d, r));
+                return;
+            } else if vn.min(n - vn) >= BZ_THRESHOLD {
+                // Preserve recursive division for very lopsided pairs.
                 n = lehmer_div_step(u, v, n, vn).0;
+            } else {
+                // Only the remainder survives. The unused high words of
+                // v hold the quotient, with one extra word in each buffer
+                // for the high quotient digit and normalization carry.
+                u.resize(n + 1, 0);
+                u[n] = 0;
+                v.resize(n + 1, 0);
+                let (divisor, quotient) = v.split_at_mut(vn);
+                let shift = divisor[vn - 1].leading_zeros();
+                if shift != 0 {
+                    shl_in_place(divisor, shift);
+                    shl_in_place(u, shift);
+                }
+                div_schoolbook_normalized::<false>(u, divisor, quotient);
+                shr_limbs_in_place(divisor, shift);
+                shr_limbs_in_place(&mut u[..vn], shift);
+                u[..vn].swap_with_slice(divisor);
+                n = vn;
             }
         }
     }

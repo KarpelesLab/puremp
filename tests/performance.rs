@@ -412,3 +412,25 @@ fn montgomery_full_carries_at_fixed_widths() {
         }
     }
 }
+
+#[test]
+fn gcd_workspace_reuses_full_division_buffers() {
+    let mut scratch = ArithmeticScratch::new();
+    let mut out = Nat::zero();
+    for limbs in [4, 17, 2, 3, 96, 9, 51, 6] {
+        for shift in [0, 1, 31, 63] {
+            let low = sample(limbs - 1, limbs as u64 + 19);
+            let d = Nat::one().shl(64 * limbs as u64 - 1 - shift).add(&low);
+            let q = sample(limbs + 7, 181 + shift);
+            let multiple = d.mul(&q);
+            for r in [Nat::zero(), Nat::one(), d.checked_sub(&Nat::one()).unwrap()] {
+                let a = multiple.add(&r);
+                let expected = if r.is_zero() { &d } else { &Nat::one() };
+                scratch.gcd_into(&mut out, &a, &d);
+                assert_eq!(&out, expected);
+                scratch.gcd_into(&mut out, &d, &a);
+                assert_eq!(&out, expected);
+            }
+        }
+    }
+}

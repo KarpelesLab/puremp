@@ -39,6 +39,13 @@ class NumPyTests(unittest.TestCase):
         self.assertEqual(list(np.arctan2(a, a)), [x.atan2(x) for x in a])
         self.assertEqual(np.sum(a), a[0] + a[1])
 
+    def test_sqrt_with_strict_invalid_handling(self):
+        # The integer square root seed can exceed the signed 64-bit range.
+        # Its conversion must not signal an invalid operation to NumPy.
+        a = mp.array(["0.25", "1", "4"], 160)
+        with np.errstate(invalid="raise"):
+            self.assertEqual(np.sqrt(a).tolist(), [0.5, 1, 2])
+
     def test_special_functions(self):
         a = mp.array([[0], [1]], 180)
         b = mp.array([1, 2, 3], 100)

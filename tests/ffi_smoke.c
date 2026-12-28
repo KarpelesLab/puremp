@@ -11,6 +11,7 @@
  */
 #include "puremp.h"
 
+#include <fenv.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -336,6 +337,21 @@ int main(void) {
     PurempInt *sq = puremp_int_mul(big, big);
     check_str("2^64 * 2^64", puremp_int_to_string(sq),
               "340282366920938463463374607431768211456");
+
+#ifdef FE_INVALID
+    /* The floating-point estimate of the root of 2^128 - 1 rounds up
+     * to 2^64. NumPy checks the hardware exception flags after a call. */
+    PurempInt *max128 = puremp_int_from_str("340282366920938463463374607431768211455");
+    feclearexcept(FE_INVALID);
+    PurempInt *root = puremp_int_isqrt(max128);
+    if (fetestexcept(FE_INVALID)) {
+        fprintf(stderr, "FAIL isqrt raised FE_INVALID\n");
+        failures++;
+    }
+    check_str("isqrt(2^128 - 1)", puremp_int_to_string(root), "18446744073709551615");
+    puremp_int_free(root);
+    puremp_int_free(max128);
+#endif
 
     /* Signed subtraction: 3 - 5 == -2 */
     PurempInt *three = puremp_int_from_i64(3);

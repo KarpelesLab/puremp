@@ -2076,10 +2076,12 @@ pub(crate) fn isqrt_u128(v: u128) -> u128 {
         return isqrt_u64(v as u64) as u128;
     }
     #[cfg(feature = "std")]
-    // For s = √v ≥ 2^32, conversion and hardware sqrt give a seed
-    // with |x₀−s| ≤ 1 + 2^−50·s including truncation. One Newton
-    // step has error (x₀−s)²/(2x₀) < 1, even if x₀ was below s.
-    let x0 = (v as f64).sqrt() as u64 as u128;
+    // The hardware estimate can round up to 2^64. A direct cast to u64
+    // can set FE_INVALID even at 2^63 on targets using signed conversions.
+    // Scale into [2^30, 2^62] before converting, then restore the scale.
+    // For s = √v ≥ 2^32 this gives |x₀−s| ≤ 4 + 2^−50·s including
+    // truncation. The Newton error (x₀−s)²/(2x₀) is still below 1.
+    let x0 = (((v as f64).sqrt() * 0.25) as i64 as u128) << 2;
     #[cfg(not(feature = "std"))]
     let x0 = {
         // The top 63–64 bits have root ≥ 2^31, so rounding that root
@@ -8727,6 +8729,9 @@ mod tests {
             u64::MAX as u128,
             1 << 64,
             (1 << 64) + 1,
+            (1 << 126) - 1,
+            1 << 126,
+            (1 << 126) + 1,
             u128::MAX,
             u128::MAX - 1,
         ] {

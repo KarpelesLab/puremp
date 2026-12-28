@@ -34,6 +34,13 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
   Integer rounding uses one quotient and remainder, and GCDs reuse
   division buffers for schoolbook remainder steps.
 
+### Fixed
+
+- Large integer square roots could set the hardware invalid-operation
+  flag while converting a floating-point estimate. This caused spurious
+  warnings or exceptions in NumPy for valid inputs to `sqrt` and other
+  functions that use square roots.
+
 ## [0.3.11](https://github.com/KarpelesLab/puremp/compare/v0.3.10...v0.3.11) - 2026-12-14
 
 ### Added

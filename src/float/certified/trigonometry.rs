@@ -363,42 +363,10 @@ fn component(r: Int, error: Int, w: u64, j: u64, sine: bool) -> (Int, Int) {
             )
         }
     } else {
-        // Let S=2^w, u=term/S and z=floor(S·u²). For either parity the
-        // initial term is exact. The recurrence for S·u^k/k! loses <1
-        // unit to truncation (the two floors compose). Error in the
-        // previous term, flooring z and shortening z all get divided by
-        // k(k−1). Thus at k=2 the error is <1+1/2 and subsequently
-        // <1+(2+1+1)/6. At the first zero, the alternating tail is bounded by
-        // that first omitted term. The total error is at most k units.
-        let mut k = u64::from(sine);
         if !sine {
             term = unit.clone();
         }
-        let mut sum = term.clone();
-        let mut shift = w;
-        loop {
-            // Drop whole limbs of z as terms shrink (none for k=2).
-            // All dropped bits together cost <1 unit before division,
-            // since term < 2^shift once we start shortening z.
-            let drop = shift.saturating_sub(term.bit_len()) & !63;
-            if drop != 0 {
-                z.shr_assign_bits(drop);
-                shift -= drop;
-            }
-            scratch.mul_shr_into(&mut product, &term, &z, shift);
-            k += 2;
-            term.assign_div_word(&product, k * (k - 1));
-            if term.is_zero() {
-                break;
-            }
-            if k & 2 == 0 {
-                sum.add_assign_limbs(term.as_limbs());
-            } else {
-                sum.sub_assign_limbs(term.as_limbs());
-            }
-        }
-
-        (sum, k)
+        trig_series(&mut term, z, w, sine, &mut scratch, &mut product)
     };
 
     // The reduced angle has magnitude ≤1. Before each reconstruction,
@@ -428,6 +396,47 @@ fn component(r: Int, error: Int, w: u64, j: u64, sine: bool) -> (Int, Int) {
         }
     }
     (Int::from_sign_magnitude(sign, sum), radius)
+}
+
+// For S=2^w and z=floor(S·u²), start with exact S·u for sin,
+// S for cos and S for sinc (using sine's odd factorials). Each
+// recurrence loses <1 unit to truncation (the two floors compose).
+// Error in the previous term, flooring z and shortening z all get
+// divided by k(k−1). Thus at k=2 the error is <1+1/2 and subsequently
+// <1+(2+1+1)/6. At the first zero, the alternating tail is bounded by
+// that first omitted term. The total error is at most k units.
+fn trig_series(
+    term: &mut Nat,
+    mut z: Nat,
+    w: u64,
+    odd: bool,
+    scratch: &mut crate::ArithmeticScratch,
+    product: &mut Nat,
+) -> (Nat, u64) {
+    let mut k = u64::from(odd);
+    let mut sum = term.clone();
+    let mut shift = w;
+    loop {
+        // Drop whole limbs of z as terms shrink (none for k=2).
+        // All dropped bits together cost <1 unit before division,
+        // since term < 2^shift once we start shortening z.
+        let drop = shift.saturating_sub(term.bit_len()) & !63;
+        if drop != 0 {
+            z.shr_assign_bits(drop);
+            shift -= drop;
+        }
+        scratch.mul_shr_into(product, term, &z, shift);
+        k += 2;
+        term.assign_div_word(product, k * (k - 1));
+        if term.is_zero() {
+            return (sum, k);
+        }
+        if k & 2 == 0 {
+            sum.add_assign_limbs(term.as_limbs());
+        } else {
+            sum.sub_assign_limbs(term.as_limbs());
+        }
+    }
 }
 
 // Both derivatives are bounded by 1. Before each doubling the true
@@ -614,34 +623,44 @@ pub(super) fn small_sinc(
 
 // Evaluate 1−t²/3!+t⁴/5!−… for |t| ≤ 1/2 in units of 2^-w.
 fn sinc_series(t: &Int, w: u64) -> (Int, u64) {
-    let z = t.square().div_2k_trunc(w);
+    if w <= 126 {
+        // The same odd-factorial recurrence as trig_series, without
+        // shortening z. All terms and partial sums fit in a register.
+        let t = t.to_i128().unwrap().unsigned_abs();
+        let z = product_shift(t, t, w);
+        let mut term = 1u128 << w;
+        let mut sum = term;
+        let mut k = 1;
+        loop {
+            k += 2;
+            term = product_shift(term, z, w) / u128::from(k * (k - 1));
+            if term == 0 {
+                return (Int::from_u128(sum), k);
+            }
+            if k & 2 == 0 {
+                sum += term;
+            } else {
+                sum -= term;
+            }
+        }
+    }
+    let mut z = t.magnitude_ref().square();
+    z.shr_assign_bits(w);
     if w >= 1152 && !z.is_zero() {
         // Squaring and truncating costs ≤ 4 units as in component().
-        let (powers, error) = block_powers(z.into_magnitude(), w);
+        let (powers, error) = block_powers(z, w);
         let sum = factorial_blocks(&powers, w, true, |k| (2 * k) * (2 * k + 1));
         return (Int::from(sum), error + 4);
     }
-    let mut term = Int::ONE.mul_2k(w);
-    let mut sum = term.clone();
-    let mut k = 0;
-    // A term costs < 3 units: prior error times z ≤ 3/4, one for
-    // truncating t², one for division. Tail at first zero < 4.
-    loop {
-        k += 1;
-        term = term
-            .mul(&z)
-            .div_2k_trunc(w)
-            .div_trunc(&Int::from_u64((2 * k) * (2 * k + 1)));
-        if term.is_zero() {
-            break;
-        }
-        if k % 2 == 1 {
-            sum = sum.sub(&term);
-        } else {
-            sum = sum.add(&term);
-        }
-    }
-    (sum, 3 * k + 4)
+    let (sum, k) = trig_series(
+        &mut Nat::one().shl(w),
+        z,
+        w,
+        true,
+        &mut crate::ArithmeticScratch::new(),
+        &mut Nat::zero(),
+    );
+    (Int::from(sum), k)
 }
 
 #[test]

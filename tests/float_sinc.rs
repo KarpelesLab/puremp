@@ -121,7 +121,7 @@ fn direct_series_and_reduced_arguments_agree_with_quotient_bounds() {
                 r.div(&pi, w, mode)
             };
             let (lo, hi) = (bounds(TowardNegative), bounds(TowardPositive));
-            for p in [1, 2, 53, 113, 512, 2048] {
+            for p in [1, 2, 53, 102, 103, 113, 512, 1127, 1128, 2048] {
                 for mode in MODES {
                     let expected = lo.round(p, mode);
                     assert_eq!(expected, hi.round(p, mode));

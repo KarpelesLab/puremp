@@ -448,6 +448,10 @@ pub use trust::{constrained_least_squares, minimize_trust_region};
 mod brent;
 pub use brent::{brent_root, minimize_brent};
 
+#[cfg(feature = "fft")]
+mod chebyshev;
+#[cfg(feature = "fft")]
+pub use chebyshev::ChebyshevSeries;
 mod gaussian;
 pub use gaussian::GaussRule;
 

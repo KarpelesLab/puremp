@@ -103,6 +103,36 @@ assert!(mean.iter().all(|v| v.to_f64() == 3.));
 # Ok::<(), puremp::Error>(())
 ```
 
+## Chebyshev interpolation
+
+Enable both `numerics` and `fft` to approximate a smooth function on a
+closed interval. `ChebyshevSeries::interpolate` calls the function at
+*n* interior points in ascending order. A DCT-II of the reversed samples
+gives the coefficients after scaling by 1/*n* for the constant and
+2/*n* for all higher terms. The resulting polynomial has degree at most
+*n* − 1.
+
+```rust
+use puremp::{ChebyshevSeries, Float, RoundingMode::Nearest};
+
+let f = |v| Float::from_f64(v, 128, Nearest);
+let p = ChebyshevSeries::interpolate(32, &f(-1.), &f(1.), 128,
+    |x| x.checked_exp(x.precision(), Nearest))?;
+let tolerance = f(1.).ldexp(-110);
+assert!((p.eval(&f(0.))? - f(1.)).abs() < tolerance);
+assert!((p.derivative()?.eval(&f(0.))? - f(1.)).abs() < tolerance);
+let exact = f(1.).exp(128, Nearest) - f(-1.).exp(128, Nearest);
+assert!((p.integral()? - exact).abs() < tolerance);
+# Ok::<(), puremp::Error>(())
+```
+
+`eval` uses Clenshaw's recurrence inside the interval, including both
+endpoints. The derivative is with respect to the original coordinate.
+`integral` computes the ordinary definite integral over the interval.
+Each uses only the stored coefficients and interval, so you can reuse
+the interpolant without calling the sampled function again. Check the
+approximation by increasing the order, especially for derivatives.
+
 ## Precision and parallelism
 
 Specify a positive output precision in bits per component. Inputs must

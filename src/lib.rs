@@ -111,7 +111,7 @@
 )]
 #![cfg_attr(
     feature = "series",
-    doc = "- [`Taylor`] computes truncated series and higher derivatives (`series`)."
+    doc = "- [`Taylor`] computes truncated series, higher derivatives, inverse series and [Padé approximants](Pade) (`series`)."
 )]
 #![cfg_attr(
     feature = "float",
@@ -119,7 +119,7 @@
 )]
 #![cfg_attr(
     feature = "numerics",
-    doc = "- [`integrate`], [`integrate_gauss_kronrod`], [`integrate_tanh_sinh`], [`solve_ivp`] and [`ode_dopri5_system`] return empirical error estimates. [`brent_root`] and [`minimize_brent`] work without derivatives. [`minimize_bfgs`], [`minimize_lbfgs`], [`minimize_bounded`] and [`minimize_constrained`] take gradients. [`ode_dopri5_dense`] retains an interpolant for event searches (`numerics`)."
+    doc = "- [`GaussRule`] stores reusable nodes and weights. [`integrate`], [`integrate_gauss_kronrod`], [`integrate_tanh_sinh`], [`solve_ivp`] and [`ode_dopri5_system`] return empirical error estimates. [`brent_root`] and [`minimize_brent`] work without derivatives. [`minimize_bfgs`], [`minimize_lbfgs`], [`minimize_bounded`] and [`minimize_constrained`] take gradients. [`ode_dopri5_dense`] retains an interpolant for event searches (`numerics`)."
 )]
 #![cfg_attr(
     all(feature = "numerics", feature = "linalg"),
@@ -143,11 +143,15 @@
 )]
 #![cfg_attr(
     feature = "fft",
-    doc = "- [`fft()`], [`ifft`] and [`convolve`] work at arbitrary lengths. Reuse [`FftPlan`] and [`FftWorkspace`] across calls (`fft`)."
+    doc = "- [`fft()`], [`rfft`] and [`dct`] work at arbitrary lengths. Reuse [`FftPlan`], [`FftWorkspace`] or [`DctPlan`] across calls. See also [`convolve`] and [`correlate_real`] (`fft`)."
+)]
+#![cfg_attr(
+    all(feature = "fft", feature = "numerics"),
+    doc = "- [`ChebyshevSeries`] interpolates a function for repeated evaluation, differentiation and integration (`fft` and `numerics`)."
 )]
 #![cfg_attr(
     feature = "linalg",
-    doc = "- [`lu`], [`cholesky`], [`qr`], [`svd`], [`schur`] and [`symmetric_eigen`] decompose real matrices. [`least_squares`], [`pseudoinverse`] and [`condition_number`] use singular values. [`solve_refined`] bounds the residual and solution error. See also [`solve_sylvester`], [`matrix_sqrt`] and [`matrix_pow`] (`linalg`)."
+    doc = "- [`lu`], [`cholesky`], [`qr`], [`svd`], [`schur`] and [`symmetric_eigen`] decompose real matrices. [`tridiagonal_eigenvalues`] uses linear storage for symmetric tridiagonal input. [`least_squares`], [`pseudoinverse`] and [`condition_number`] use singular values. [`solve_refined`] bounds the residual and solution error. See also [`solve_sylvester`], [`matrix_sqrt`] and [`matrix_pow`] (`linalg`)."
 )]
 #![cfg_attr(
     all(feature = "linalg", feature = "complex"),
@@ -245,6 +249,8 @@ pub use dual::{Reverse, ReverseTape, reverse_gradient};
 
 #[cfg(feature = "numerics")]
 pub mod numerics;
+#[cfg(all(feature = "numerics", feature = "fft"))]
+pub use numerics::ChebyshevSeries;
 #[cfg(feature = "numerics")]
 pub use numerics::{
     ConstrainedResult, Constraint, Estimate, EventDirection, GaussRule, NumericalError, OdeEvent,

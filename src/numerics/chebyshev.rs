@@ -1,0 +1,220 @@
+//! Polynomial interpolation in the Chebyshev basis.
+use super::{Evaluation, GaussRule, gaussian::mapping_bits, optimize::check};
+use crate::{Error, Float, FloatScratch, Int, Result, RoundingMode::Nearest};
+use alloc::{vec, vec::Vec};
+
+/// A real polynomial interpolant on a finite interval `[a, b]`.
+///
+/// With `t = (2x − a − b)/(b − a)` the polynomial is
+/// `Σ c[k] Tₖ(t)`, where `Tₖ(cos θ) = cos(kθ)`. The constant term
+/// is `c[0]` in full. An order of n means n coefficients and degree at
+/// most n−1. Coefficients retain guard bits. Evaluation, differentiation
+/// and integration each take linear time and use no further samples.
+///
+/// The series approximates the sampled function. Increase the order to
+/// check interpolation error, especially when differentiating, and the
+/// precision to check roundoff. Neither error is certified.
+///
+/// ```
+/// use puremp::{ChebyshevSeries, Float, RoundingMode::Nearest};
+/// let f = |x| Float::from_f64(x, 96, Nearest);
+/// let p = ChebyshevSeries::interpolate(8, &f(0.), &f(3.), 96, |x| x * x)?;
+/// assert_eq!(p.eval(&f(2.))?, f(4.));
+/// assert_eq!(p.derivative()?.eval(&f(1.5))?, f(3.));
+/// assert_eq!(p.integral()?, f(9.));
+/// # Ok::<(), puremp::Error>(())
+/// ```
+#[derive(Clone, Debug, PartialEq)]
+pub struct ChebyshevSeries {
+    a: Float,
+    b: Float,
+    center: Float,
+    half: Float,
+    precision: u64,
+    coefficients: Vec<Float>,
+}
+
+fn sample(value: impl Evaluation<Float>) -> Result<Float> {
+    let value = value.evaluate()?;
+    check(&value)?;
+    Ok(value)
+}
+
+impl ChebyshevSeries {
+    /// Samples `f` in ascending order at the `order` interior roots of
+    /// Tₙ mapped onto `[a, b]`. Use `x.precision()` in the callback to
+    /// preserve guard bits. The callback can return a [`Float`] or a
+    /// [`crate::Result`]. The first error stops sampling.
+    ///
+    /// Requires positive order and precision and finite endpoints with
+    /// `a < b`. Invalid inputs and nonfinite samples give [`Error::Domain`].
+    /// As in other numerical routines, a stored binary exponent of
+    /// magnitude 2⁵⁶ or more gives [`Error::Overflow`]. Precision and storage
+    /// limits follow [`GaussRule::chebyshev_first`] and [`crate::dct`].
+    /// Indistinguishable nodes give [`Error::NoConvergence`].
+    pub fn interpolate<T: Evaluation<Float>>(
+        order: usize,
+        a: &Float,
+        b: &Float,
+        precision: u64,
+        mut f: impl FnMut(&Float) -> T,
+    ) -> Result<Self> {
+        Self::build(
+            order,
+            a,
+            b,
+            precision,
+            |nodes| nodes.iter().map(|x| sample(f(x))).collect(),
+            crate::dct,
+        )
+    }
+
+    /// As [`Self::interpolate`], with parallel sampling and transform.
+    /// Deterministic callbacks give the same coefficients. Later callbacks
+    /// may run after an error. Errors are reported in ascending node order.
+    #[cfg(feature = "parallel")]
+    pub fn interpolate_parallel<T: Evaluation<Float>>(
+        order: usize,
+        a: &Float,
+        b: &Float,
+        precision: u64,
+        f: impl Fn(&Float) -> T + Sync,
+    ) -> Result<Self> {
+        Self::build(
+            order,
+            a,
+            b,
+            precision,
+            |nodes| crate::parallel::try_map(nodes, |x| sample(f(x))),
+            crate::dct_parallel,
+        )
+    }
+
+    fn build(
+        order: usize,
+        a: &Float,
+        b: &Float,
+        precision: u64,
+        evaluate: impl FnOnce(&[Float]) -> Result<Vec<Float>>,
+        transform: impl FnOnce(&[Float], u64) -> Result<Vec<Float>>,
+    ) -> Result<Self> {
+        let bits = mapping_bits(a, b, precision)?;
+        let rule = GaussRule::chebyshev_first(order, bits)?;
+        let w = rule.nodes()[0].precision();
+        let half = b.checked_sub(a, w, Nearest)?.checked_ldexp(-1)?;
+        let center = a.checked_add(&half, w, Nearest)?;
+        let mut nodes = Vec::with_capacity(order);
+        for t in rule.nodes() {
+            let x = t.checked_fma(&half, &center, w, Nearest)?;
+            if &x <= nodes.last().unwrap_or(a) || &x >= b {
+                return Err(Error::NoConvergence);
+            }
+            nodes.push(x);
+        }
+        drop(rule);
+        let mut values = evaluate(&nodes)?;
+        drop(nodes);
+        // DCT-II expects decreasing cosines. Its first coefficient
+        // has norm factor n and all the others have factor n/2.
+        values.reverse();
+        let mut coefficients = transform(&values, w)?;
+        let n = Float::from_int(&Int::from(order), w, Nearest);
+        let half_n = n.checked_ldexp(-1)?;
+        for (k, c) in coefficients.iter_mut().enumerate() {
+            *c = c.checked_div(if k == 0 { &n } else { &half_n }, w, Nearest)?;
+        }
+        Ok(Self {
+            a: a.clone(),
+            b: b.clone(),
+            center,
+            half,
+            precision,
+            coefficients,
+        })
+    }
+
+    /// Number of coefficients, including any trailing zeros.
+    pub fn order(&self) -> usize {
+        self.coefficients.len()
+    }
+
+    /// Output precision of [`Self::eval`] and [`Self::integral`] in bits.
+    pub fn precision(&self) -> u64 {
+        self.precision
+    }
+
+    /// The closed interpolation interval, in ascending order.
+    pub fn interval(&self) -> (&Float, &Float) {
+        (&self.a, &self.b)
+    }
+
+    /// Coefficients in increasing degree order, including guard bits.
+    pub fn coefficients(&self) -> &[Float] {
+        &self.coefficients
+    }
+
+    /// Evaluates the series by Clenshaw's recurrence. Nonfinite arguments
+    /// and arguments outside the interpolation interval give [`Error::Domain`].
+    pub fn eval(&self, x: &Float) -> Result<Float> {
+        check(x)?;
+        if x < &self.a || x > &self.b {
+            return Err(Error::Domain);
+        }
+        let w = self.half.precision();
+        let t = x
+            .checked_sub(&self.center, w, Nearest)?
+            .checked_div(&self.half, w, Nearest)?;
+        let twice = t.checked_ldexp(1)?;
+        let (mut b1, mut b2) = (Float::zero(w), Float::zero(w));
+        let mut diff = Float::zero(w);
+        let mut scratch = FloatScratch::new();
+        for c in self.coefficients[1..].iter().rev() {
+            scratch.sub_into(&mut diff, c, &b2, Nearest)?;
+            scratch.fma_into(&mut b2, &twice, &b1, &diff, Nearest)?;
+            core::mem::swap(&mut b1, &mut b2);
+        }
+        let constant = self.coefficients[0].checked_sub(&b2, w, Nearest)?;
+        t.checked_fma(&b1, &constant, self.precision, Nearest)
+    }
+
+    /// Differentiates with respect to `x`, preserving the interval and
+    /// output precision. A constant gives an order-one zero series.
+    pub fn derivative(&self) -> Result<Self> {
+        let w = self.half.precision();
+        let zero = Float::zero(w);
+        let mut coefficients = vec![zero.clone(); (self.order() - 1).max(1)];
+        // d[k-1] = d[k+1] + 2k c[k], with the final d[0] halved.
+        for k in (1..self.order()).rev() {
+            let twice = Float::from_int(&Int::from(2 * k), w, Nearest);
+            let tail = coefficients.get(k + 1).unwrap_or(&zero);
+            coefficients[k - 1] = twice.checked_fma(&self.coefficients[k], tail, w, Nearest)?;
+        }
+        coefficients[0].checked_ldexp_assign(-1)?;
+        for c in &mut coefficients {
+            *c = c.checked_div(&self.half, w, Nearest)?;
+        }
+        Ok(Self {
+            coefficients,
+            a: self.a.clone(),
+            b: self.b.clone(),
+            center: self.center.clone(),
+            half: self.half.clone(),
+            precision: self.precision,
+        })
+    }
+
+    /// Computes the ordinary, unweighted definite integral of the polynomial
+    /// from `a` to `b`. Only even-degree coefficients contribute.
+    pub fn integral(&self) -> Result<Float> {
+        let w = self.half.precision();
+        let mut terms = Vec::with_capacity(self.order().div_ceil(2));
+        terms.push(self.coefficients[0].clone());
+        for k in (2..self.order()).step_by(2) {
+            // The mean of T_k on [-1,1] for even k is 1/(1-k²).
+            let den = Float::from_int(&Int::from_u128((k as u128).pow(2) - 1), w, Nearest);
+            terms.push(-self.coefficients[k].checked_div(&den, w, Nearest)?);
+        }
+        let mean = Float::checked_sum(&terms, w, Nearest)?;
+        mean.checked_mul(&self.half.checked_ldexp(1)?, self.precision, Nearest)
+    }
+}

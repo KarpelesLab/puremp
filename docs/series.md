@@ -5,7 +5,7 @@ with `no_std` and an allocator. Enable `float` as well to use
 `Taylor<Float>`. The coefficient of degree *k* is the derivative of
 order *k* divided by `k!`. All operations retain the specified order,
 including any trailing zeros, unless differentiation, integration or
-solving a differential equation changes the order by one.
+solving a differential equation changes the number of known coefficients.
 
 ## First-order linear differential equations
 
@@ -27,6 +27,31 @@ assert_eq!(y.derivative(8), Some(Rational::from(1680)));
 The two inputs must have equal orders. Each new coefficient divides
 by its degree, so in characteristic *p* the solution order must be
 less than *p*. This restriction also applies to homogeneous equations.
+
+## Second-order linear differential equations
+
+Use `a.solve_second_order_ode(&b, &f, value, slope)` for
+*y″* = *a y′* + *b y* + *f*. All three inputs must have the same
+order *n*. Given the initial value and slope, the solution has order
+*n* + 2. For example, the equation *y″* = −*y* with initial value 0
+and slope 1 gives the sine series.
+
+```rust
+use puremp::{Rational, Taylor};
+
+let zero = Taylor::constant(Rational::ZERO, 8);
+let minus_one = Taylor::constant(-Rational::ONE, 8);
+let y = zero.solve_second_order_ode(&minus_one, &zero, Rational::ZERO, Rational::ONE)?;
+let t = Taylor::variable(Rational::ZERO, 10);
+assert_eq!(y, t.sin()?);
+# Ok::<(), puremp::Error>(())
+```
+
+The solver integrates *y* and its derivative together. As with the
+first-order solver, every degree through the solution order must be
+invertible. For an equation with a nonconstant coefficient multiplying
+*y″*, first divide through by that series using `checked_div`. This
+requires a nonzero invertible constant term.
 
 ## Rational powers and real roots
 

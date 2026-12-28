@@ -83,6 +83,34 @@ When the reduced numerator has magnitude greater than one, the exact
 rational constant power has a limit of 2²⁴ bits each for its numerator
 and denominator. Exceeding the limit returns `Error::ResourceLimit`.
 
+## Implicit equations
+
+Use `x.solve_implicit(initial, equation)` to expand a branch of
+*F*(*x*, *y*) = 0. The callback returns both the residual and its
+partial derivative with respect to *y*, holding *x* fixed. For example,
+the solution of *y* = 1 + *t y*² with *y*(0) = 1 generates the
+Catalan numbers.
+
+```rust
+use puremp::{Rational, Ring, Taylor};
+
+let t = Taylor::variable(Rational::ZERO, 6);
+let y = t.solve_implicit(Rational::ONE, |t, y| {
+    let ty = t * y;
+    let residual = y - &y.one() - &ty * y;
+    let partial = y.one() - (&ty + &ty);
+    Ok((residual, partial))
+})?;
+assert_eq!(y.coefficients(), [1, 1, 2, 5, 14, 42, 132].map(Rational::from));
+# Ok::<(), puremp::Error>(())
+```
+
+Newton iteration calls the equation at increasing orders. Construct
+constants at the order of the supplied arguments. The value of *F* at
+the initial point must be exactly zero, even for floating-point inputs,
+and the partial derivative there must be invertible. No division by
+the degree is needed, so the solver also works in finite characteristic.
+
 ## Substitution
 
 Use `compose` when the argument of a known series is itself a series.

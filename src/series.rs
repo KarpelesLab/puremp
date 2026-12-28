@@ -31,6 +31,7 @@ use crate::{Error, Field, Rational, Result, Ring};
 
 mod composition;
 mod functions;
+mod implicit;
 mod ode;
 mod pade;
 mod power;

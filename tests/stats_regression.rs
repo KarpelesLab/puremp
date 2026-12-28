@@ -123,3 +123,87 @@ fn ordered_parallel_regression() {
         });
     }
 }
+
+#[test]
+fn logistic_predictions_keep_both_tails() {
+    let model = LogisticRegression {
+        intercept: f(0.),
+        coefficients: vec![f(1.)],
+        log_likelihood: f(-1.),
+        iterations: 0,
+    };
+    for z in [-1000., -1., 0., 1., 1000.].map(f) {
+        let row = core::slice::from_ref(&z);
+        for bits in [1, 53, 128, 256] {
+            let (p0, p1) = model.predict_probabilities(row, bits).unwrap();
+            let (l0, l1) = model.predict_log_probabilities(row, bits).unwrap();
+            assert_eq!(
+                model.predict_log_odds(row, bits).unwrap(),
+                z.round(bits, Nearest)
+            );
+            assert_eq!(model.predict(row, bits).unwrap(), p1);
+            assert_eq!(p0, z.neg().sigmoid(bits, Nearest));
+            assert_eq!(p1, z.sigmoid(bits, Nearest));
+            assert_eq!(l0, z.softplus(bits, Nearest).neg());
+            assert_eq!(l1, z.log_sigmoid(bits, Nearest));
+            assert_eq!(model.predict_log_probability(row, false, bits).unwrap(), l0);
+            assert_eq!(model.predict_log_probability(row, true, bits).unwrap(), l1);
+            assert!(p0 > f(0.) && p1 > f(0.));
+            assert!(l0 < f(0.) && l1 < f(0.));
+        }
+    }
+
+    let z = f(1.).ldexp(100);
+    let row = core::slice::from_ref(&z);
+    assert_eq!(model.predict(row, 104).unwrap(), f(1.));
+    assert_eq!(model.predict_probabilities(row, 104), Err(Error::Overflow));
+    assert_eq!(
+        model.predict_log_probabilities(row, 104),
+        Err(Error::Overflow)
+    );
+    assert_eq!(
+        model.predict_log_probability(row, false, 104).unwrap(),
+        z.neg()
+    );
+    assert_eq!(
+        model
+            .predict_log_probability(&[z.neg()], true, 104)
+            .unwrap(),
+        z.neg()
+    );
+
+    assert_eq!(model.predict_log_odds(&[], 53), Err(Error::Domain));
+    assert_eq!(
+        model.predict_log_probability(&[f(0.)], true, 0),
+        Err(Error::Domain)
+    );
+    assert_eq!(
+        model.predict_log_probabilities(&[Float::nan(1)], 53),
+        Err(Error::Domain)
+    );
+    assert_eq!(
+        model.predict_probabilities(&[Float::infinity(1)], 53),
+        Err(Error::Domain)
+    );
+}
+
+#[test]
+fn the_intercept_and_predictor_products_share_one_rounding() {
+    let big = f(1.).ldexp(20_000);
+    let model = LogisticRegression {
+        intercept: big.neg(),
+        coefficients: vec![big, f(1.)],
+        log_likelihood: f(-1.),
+        iterations: 0,
+    };
+    let row = [f(1.), f(1.)];
+    assert_eq!(model.predict_log_odds(&row, 53).unwrap(), f(1.));
+    assert_eq!(model.predict(&row, 53).unwrap(), f(1.).sigmoid(53, Nearest));
+    let linear = MultipleLinearRegression {
+        intercept: model.intercept,
+        coefficients: model.coefficients,
+        r_squared: f(1.),
+        residual_sum_squares: f(0.),
+    };
+    assert_eq!(linear.predict(&row, 53).unwrap(), f(1.));
+}

@@ -314,6 +314,29 @@ predictors and linearly independent centered columns.
   finite optimum. Unresolved curvature or failure to converge within the
   iteration limit gives `Error::NoConvergence`.
 
+For a fitted logistic model, `predict_log_odds(&row, bits)` adds the
+intercept and all predictor products before rounding once. For probabilities,
+the model keeps guard bits in this linear predictor before applying the
+logistic function. The following calls preserve small tails even when the
+opposite class probability rounds to one.
+
+| Method | Result |
+| --- | --- |
+| `predict_probabilities(&row, bits)` | Pair of class probabilities in order (zero, one). |
+| `predict_log_probabilities(&row, bits)` | Natural logarithms of both probabilities in the same order. |
+| `predict_log_probability(&row, success, bits)` | One log probability. Pass `true` for class one and `false` for class zero. |
+
+The pair methods return an error if either result exceeds the available
+exponent range. A single log probability can remain representable even
+when the probability itself is too small. For example, with log odds −1000,
+the class-one log probability is about −1000, while the class-zero log
+probability is close to −exp(−1000).
+
+When many rows repeat, the logistic solver evaluates each distinct
+predictor and response combination once per Newton trial. It restores
+the rounded contributions in observation order before taking sums.
+This preserves the weight of every observation.
+
 Enable `parallel` alongside `stats,linalg` to call
 `multiple_linear_regression_parallel` and `logistic_regression_parallel`
 with the same arguments. Workers share the QR work and evaluate residuals

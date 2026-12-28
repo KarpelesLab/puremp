@@ -1,7 +1,7 @@
 //! Regression on centered and scaled columns with an automatic intercept.
 use super::*;
 use crate::{
-    Matrix,
+    FloatScratch, Matrix,
     linalg::{Qr, cholesky},
 };
 use alloc::vec;
@@ -30,7 +30,7 @@ impl Design {
             let mut values = Vec::with_capacity(n);
             let mut scale = Float::zero(w);
             for value in centered(&column, w)? {
-                if value.abs() > scale {
+                if value.cmp_abs(&scale).is_some_and(|order| order.is_gt()) {
                     scale = value.abs();
                 }
                 values.push(value);
@@ -72,16 +72,27 @@ impl Design {
     }
 }
 
-fn predict(x: &[Float], coefficients: &[Float], intercept: &Float, bits: u64) -> Result<Float> {
+// Round the affine predictor once, adding the intercept to the same
+// exact dot product. A nonlinear link needs guard bits for this step.
+fn predictor(
+    x: &[Float],
+    coefficients: &[Float],
+    intercept: &Float,
+    bits: u64,
+    guarded: bool,
+) -> Result<Float> {
     if x.len() != coefficients.len() {
         return Err(Error::Domain);
     }
-    working(bits, x.iter().chain(coefficients).chain([intercept]))?;
-    let mut augmented = x.to_vec();
-    augmented.push(num(1, 1));
-    let mut params = coefficients.to_vec();
-    params.push(intercept.clone());
-    Float::checked_dot(&augmented, &params, bits, Nearest)
+    let w = working(bits, x.iter().chain(coefficients).chain([intercept]))?;
+    let p = if guarded { w } else { bits };
+    if let ([x], [b]) = (x, coefficients) {
+        return x.checked_fma(b, intercept, p, Nearest);
+    }
+    let one = num(1, 1);
+    let augmented: Vec<_> = x.iter().chain([&one]).collect();
+    let params: Vec<_> = coefficients.iter().chain([intercept]).collect();
+    Float::reduce(&augmented, Some(&params), p, Nearest, true).map(|r| r.0)
 }
 
 /// Ordinary least squares with multiple predictors and a fitted intercept.
@@ -101,7 +112,7 @@ pub struct MultipleLinearRegression {
 impl MultipleLinearRegression {
     /// Predicts from the stored coefficients with one final rounding.
     pub fn predict(&self, x: &[Float], bits: u64) -> Result<Float> {
-        predict(x, &self.coefficients, &self.intercept, bits)
+        predictor(x, &self.coefficients, &self.intercept, bits, false)
     }
 }
 
@@ -186,17 +197,95 @@ pub struct LogisticRegression {
 }
 
 impl LogisticRegression {
+    fn margin(&self, x: &[Float], bits: u64) -> Result<Float> {
+        predictor(x, &self.coefficients, &self.intercept, bits, true)
+    }
+
+    /// Log odds of a one response, from the stored coefficients with
+    /// one final rounding. Also called the linear predictor.
+    pub fn predict_log_odds(&self, x: &[Float], bits: u64) -> Result<Float> {
+        predictor(x, &self.coefficients, &self.intercept, bits, false)
+    }
+
     /// Predicted probability of a one response.
     pub fn predict(&self, x: &[Float], bits: u64) -> Result<Float> {
-        let w = working(
-            bits,
-            x.iter().chain(&self.coefficients).chain([&self.intercept]),
-        )?;
-        let z = predict(x, &self.coefficients, &self.intercept, w)?;
-        let e = z.abs().neg().checked_exp(w, Nearest)?;
-        let one = num(1, w);
-        let a = if z.is_sign_negative() { &e } else { &one };
-        a.checked_div(&(&one + &e), bits, Nearest)
+        self.margin(x, bits)?.checked_sigmoid(bits, Nearest)
+    }
+
+    /// Predicted probabilities in (class zero, class one) order. Both
+    /// tails use the same guarded linear predictor and are evaluated
+    /// independently so a small probability survives rounding of the
+    /// other probability to one.
+    pub fn predict_probabilities(&self, x: &[Float], bits: u64) -> Result<(Float, Float)> {
+        let z = self.margin(x, bits)?;
+        Ok((
+            z.neg().checked_sigmoid(bits, Nearest)?,
+            z.checked_sigmoid(bits, Nearest)?,
+        ))
+    }
+
+    /// Log probability of the requested outcome, with `success = true`
+    /// for class one. Evaluates the log probability directly, even if
+    /// the underlying probability would underflow.
+    pub fn predict_log_probability(&self, x: &[Float], success: bool, bits: u64) -> Result<Float> {
+        let mut z = self.margin(x, bits)?;
+        if !success {
+            z.neg_assign();
+        }
+        z.checked_log_sigmoid(bits, Nearest)
+    }
+
+    /// Predicted log probabilities in (class zero, class one) order.
+    /// Returns an error if either result cannot be represented. To
+    /// evaluate just one outcome use [`Self::predict_log_probability`].
+    pub fn predict_log_probabilities(&self, x: &[Float], bits: u64) -> Result<(Float, Float)> {
+        let z = self.margin(x, bits)?;
+        Ok((
+            z.neg().checked_log_sigmoid(bits, Nearest)?,
+            z.checked_log_sigmoid(bits, Nearest)?,
+        ))
+    }
+}
+
+// Repeated feature rows and outcomes have identical likelihood terms
+// at every step. Keep a representative of each distinct observation
+// and expand the rounded terms in input order before any reductions.
+struct Groups {
+    representatives: Vec<usize>,
+    index: Vec<usize>,
+}
+
+impl Groups {
+    fn repeated(x: &M, y: &[Float]) -> Option<Self> {
+        let n = y.len();
+        let d = x.cols();
+        let row = |i: usize| &x.as_slice()[i * d..(i + 1) * d];
+        let mut sorted: Vec<_> = (0..n).collect();
+        // The design and binary responses are finite. Signed zeros
+        // yield the same probability, score, loss and curvature.
+        sorted.sort_unstable_by(|&a, &b| {
+            row(a)
+                .partial_cmp(row(b))
+                .unwrap()
+                .then_with(|| y[a].is_zero().cmp(&y[b].is_zero()))
+        });
+        let mut index = vec![0; n];
+        let mut representatives = Vec::new();
+        for group in sorted.chunk_by(|&a, &b| y[a].is_zero() == y[b].is_zero() && row(a) == row(b))
+        {
+            // Avoid a second vector of triples for mostly unique rows.
+            if representatives.len() >= n / 2 {
+                return None;
+            }
+            for &i in group {
+                index[i] = representatives.len();
+            }
+            representatives.push(group[0]);
+        }
+        Some(Self {
+            representatives,
+            index,
+        })
     }
 }
 
@@ -225,7 +314,30 @@ fn rows<const PAR: bool, T: Send>(
 }
 
 impl Likelihood {
-    fn evaluate<const PAR: bool>(x: &M, y: &[Float], beta: &[Float], w: u64) -> Result<Self> {
+    // At the initial zero coefficients all observations have probability
+    // 1/2, curvature 1/4 and the same rounded negative log likelihood.
+    fn initial(y: &[Float], w: u64) -> Result<Self> {
+        let h = half(w);
+        let loss = Float::checked_ln2(w, Nearest)?.checked_mul(&num(y.len(), w), w, Nearest)?;
+        let score = y
+            .iter()
+            .map(|v| if v.is_zero() { h.neg() } else { h.clone() })
+            .collect();
+        let weights = vec![h.ldexp(-1); y.len()];
+        Ok(Self {
+            loss,
+            score,
+            weights,
+        })
+    }
+
+    fn evaluate<const PAR: bool>(
+        x: &M,
+        y: &[Float],
+        beta: &[Float],
+        w: u64,
+        groups: Option<&Groups>,
+    ) -> Result<Self> {
         let mut loss = Vec::with_capacity(y.len());
         let mut score = Vec::with_capacity(y.len());
         let mut weights = Vec::with_capacity(y.len());
@@ -235,12 +347,15 @@ impl Likelihood {
             let yi = &y[i];
             // Work with the signed margin and exp(-|z|). Avoid the
             // subtraction 1−sigmoid(z) near a confident classification.
-            let z = Float::checked_dot(row, beta, w, Nearest)?;
+            let mut z = Float::checked_dot(row, beta, w, Nearest)?;
             let wrong = yi.is_zero() != z.is_sign_negative();
-            let e = z.abs().neg().checked_exp(w, Nearest)?;
+            if !z.is_sign_negative() {
+                z.neg_assign();
+            }
+            let e = z.checked_exp(w, Nearest)?;
             let denom = &one + &e;
             let v = e.checked_log1p(w, Nearest)?;
-            let loss = if wrong { v + z.abs() } else { v };
+            let loss = if wrong { v - z } else { v };
             let magnitude = if wrong { &one } else { &e } / &denom;
             let score = if yi.is_zero() { -magnitude } else { magnitude };
             Ok((loss, score, e / (&denom * &denom)))
@@ -254,7 +369,14 @@ impl Likelihood {
         let parallel = PAR && crate::parallel::workers(y.len(), 32) > 1;
         #[cfg(not(feature = "parallel"))]
         let parallel = false;
-        if parallel {
+        if let Some(groups) = groups {
+            let terms = rows::<PAR, _>(groups.representatives.len(), 32, |i| {
+                term(groups.representatives[i])
+            })?;
+            for &i in &groups.index {
+                push(terms[i].clone());
+            }
+        } else if parallel {
             for item in rows::<PAR, _>(y.len(), 32, term)? {
                 push(item);
             }
@@ -276,17 +398,29 @@ impl Likelihood {
         let col = |j: usize| &xt.as_slice()[j * n..(j + 1) * n];
         let mut g = Vec::with_capacity(d);
         let mut h = M::filled(Float::zero(w), d, d);
-        for i in 0..d {
+        // The intercept column consists entirely of ones. Its terms
+        // are exact sums. Reuse the weighted column and product buffers
+        // for every other column, keeping the previous rounding order.
+        g.push(Float::checked_sum(&self.score, w, Nearest)?);
+        h.set(0, 0, Float::checked_sum(&self.weights, w, Nearest)?);
+        let mut weighted = vec![Float::zero(w); n];
+        let mut scratch = FloatScratch::new();
+        let mut v = Float::zero(w);
+        for i in 1..d {
             g.push(Float::checked_dot(col(i), &self.score, w, Nearest)?);
-            let weighted: Vec<_> = col(i)
-                .iter()
-                .zip(&self.weights)
-                .map(|(a, b)| a * b)
-                .collect();
+            for ((out, a), b) in weighted.iter_mut().zip(col(i)).zip(&self.weights) {
+                scratch.mul_into(out, a, b, Nearest)?;
+            }
             for j in 0..=i {
-                let v = Float::checked_dot(&weighted, col(j), w, Nearest)?;
+                if j == 0 {
+                    scratch.sum_into(&mut v, &weighted, Nearest)?;
+                } else {
+                    scratch.dot_into(&mut v, &weighted, col(j), Nearest)?;
+                }
                 h.set(i, j, v.clone());
-                h.set(j, i, v);
+                if i != j {
+                    h.set(j, i, v.clone());
+                }
             }
         }
         cholesky(&h, w)
@@ -342,7 +476,8 @@ fn logistic_regression_impl<const PAR: bool>(
     }
     let xt = design.x.transpose();
     let mut beta = vec![Float::zero(w); xt.rows()];
-    let mut state = Likelihood::evaluate::<PAR>(&design.x, response, &beta, w)?;
+    let groups = Groups::repeated(&design.x, response);
+    let mut state = Likelihood::initial(response, w)?;
     let tolerance = one.checked_ldexp(-(bits as i64) - 8)?;
     for iterations in 1..=max_iterations {
         let direction = state.step(&xt, w)?;
@@ -367,7 +502,8 @@ fn logistic_regression_impl<const PAR: bool>(
                 .zip(&direction)
                 .map(|(x, d)| d.checked_fma(&scale, x, w, Nearest))
                 .collect::<Result<_>>()?;
-            let candidate = Likelihood::evaluate::<PAR>(&design.x, response, &next, w)?;
+            let candidate =
+                Likelihood::evaluate::<PAR>(&design.x, response, &next, w, groups.as_ref())?;
             if candidate.loss <= &state.loss + (&state.loss + &one).checked_ldexp(8 - w as i64)? {
                 accepted = Some((next, candidate));
                 break;
@@ -377,4 +513,35 @@ fn logistic_regression_impl<const PAR: bool>(
         (beta, state) = accepted.ok_or(Error::NoConvergence)?;
     }
     Err(Error::NoConvergence)
+}
+
+#[test]
+fn repeated_rows_keep_observation_rounding_and_order() {
+    let w = 165;
+    let n = 128;
+    let mut values = Vec::new();
+    let mut y = Vec::new();
+    for i in 0..n {
+        values.push(num(1, w));
+        let z = num((i * 11) % 5, w);
+        values.push(if i % 3 == 0 { z.neg() } else { z });
+        y.push(num(i % 2, w));
+    }
+    let x = M::new(n, 2, values);
+    let groups = Groups::repeated(&x, &y).unwrap();
+    assert!(groups.representatives.len() < n / 4);
+    for scale in [0, 1, 400] {
+        let beta = [num(scale, w), num(scale * 2, w).neg()];
+        let direct = Likelihood::evaluate::<false>(&x, &y, &beta, w, None).unwrap();
+        let grouped = Likelihood::evaluate::<false>(&x, &y, &beta, w, Some(&groups)).unwrap();
+        assert_eq!(grouped.loss, direct.loss);
+        assert_eq!(grouped.score, direct.score);
+        assert_eq!(grouped.weights, direct.weights);
+        if scale == 0 {
+            let initial = Likelihood::initial(&y, w).unwrap();
+            assert_eq!(initial.loss, direct.loss);
+            assert_eq!(initial.score, direct.score);
+            assert_eq!(initial.weights, direct.weights);
+        }
+    }
 }

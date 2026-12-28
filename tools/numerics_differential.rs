@@ -3,7 +3,7 @@
 //! Transform requests have odd length after the precision. They start with
 //! 2, rows, cols for complex matrices or 1 for a pair of real data sets.
 use puremp::{
-    Complex, CubicSpline, Float, GaussRule, Matrix, Result,
+    ChebyshevPlan, Complex, CubicSpline, Float, GaussRule, Matrix, Result,
     RoundingMode::Nearest,
     SparseMatrix, correlate_real, dct, dct2, fft2, idct, idct2, ifft2, irfft, irfft2,
     linalg::{
@@ -215,6 +215,28 @@ fn solvers(case: usize, p: u64) -> Result<()> {
     let tol = f(1.).checked_ldexp(8 - p as i64)?;
     let zero = f(0.);
     let one = f(1.);
+    // Interpolate arbitrary sample vectors so every mode, including
+    // the last one on the endpoint grid, can contribute.
+    for (name, grid) in [
+        ("fejer_first", ChebyshevPlan::new(16, &f(-2.), &f(4.), p)?),
+        (
+            "clenshaw_curtis",
+            ChebyshevPlan::lobatto(17, &f(-2.), &f(4.), p)?,
+        ),
+    ] {
+        let samples: Vec<_> = (0..grid.order())
+            .map(|j| f(((j * j + 2 * j) % 13) as f64 - 5.))
+            .collect();
+        let s = grid.interpolate_values(&samples)?;
+        let derivative = s.derivative()?;
+        let primitive = s.antiderivative(&f(7.))?;
+        let mut out = vec![s.integral()?, s.integral_between(&f(-0.5), &f(3.25))?];
+        for x in [-2., -0.5, 0., 1., 3.25, 4.].map(f) {
+            out.extend([s.eval(&x)?, derivative.eval(&x)?, primitive.eval(&x)?]);
+        }
+        emit(case, &format!("chebyshev_{name}"), &out);
+        emit(case, name, &grid.quadrature_weights()?);
+    }
     let root = brent_root(
         |x| x.cos(x.precision(), Nearest) - x,
         &zero,

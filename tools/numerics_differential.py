@@ -156,6 +156,30 @@ def spline_reference(kind, samples, left, right):
     return [*out, area]
 
 
+def interpolation_reference():
+    """Solve in ordinary powers of t=(x-1)/3, independently of cosine transforms."""
+    results = {}
+    for name, n in [("fejer_first", 16), ("clenshaw_curtis", 17)]:
+        offset = mp.mpf("0.5") if name == "fejer_first" else 0
+        nodes = [-mp.cospi((mp.mpf(j) + offset) / (n - 1 + 2 * offset)) for j in range(n)]
+        powers = mp.matrix([[t**k for k in range(n)] for t in nodes])
+        samples = mp.matrix([(j*j + 2*j) % 13 - 5 for j in range(n)])
+        c = mp.lu_solve(powers, samples)
+        moments = mp.matrix([mp.mpf(6) / (k+1) if k % 2 == 0 else 0 for k in range(n)])
+        results[name] = list(mp.lu_solve(powers.T, moments))
+
+        def primitive(t):
+            return 3 * mp.fsum(v * t**(k+1) / (k+1) for k, v in enumerate(c))
+
+        points = [(mp.mpf(x) - 1) / 3 for x in (-2, -0.5, 0, 1, 3.25, 4)]
+        out = [primitive(1) - primitive(-1), primitive(points[4]) - primitive(points[1])]
+        for t in points:
+            value, slope = mp.polyval(list(reversed(list(c))), t, derivative=True)
+            out.extend([value, slope / 3, 7 + primitive(t) - primitive(-1)])
+        results[f"chebyshev_{name}"] = out
+    return results
+
+
 def reference(inputs):
     if not inputs:
         # Exact solution of y' = k(t² - y) at t=1 with y(0)=0.
@@ -164,6 +188,7 @@ def reference(inputs):
         x0, x1 = mp.mpf('0.75'), mp.mpf('-1.5')
         jac = [x1 * mp.exp(x0 * x1), x0 * mp.exp(x0 * x1)] + [mp.cos(x0 + x1)] * 2
         return {
+            **interpolation_reference(),
             "brent_root": [mp.findroot(lambda x: mp.cos(x) - x, (0, 1))],
             "minimize_brent": [mp.sqrt(2)],
             "integrate_gauss_kronrod": [mp.mpf(1) / 7],

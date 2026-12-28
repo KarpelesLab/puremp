@@ -76,7 +76,8 @@ through 32,768 bits. With MPFR 4.2 or newer it checks `sinpi`, `cospi`,
 `sin_cospi`, `tanpi`, `asinpi`, `acospi`, `atanpi` and `atan2pi`, including
 arguments near multiples of a half turn. It also compares `exp2m1`,
 `exp10m1`, `log2p1` and `log10p1` directly with MPFR 4.2 or newer.
-For `sinc`, `sincpi`, `exprel`, `log1pmx`, `cosm1` and `cospi_m1` the
+For `sigmoid`, `softplus`, `log_sigmoid`, `logit`, `sinc`, `sincpi`,
+`exprel`, `log1pmx`, `cosm1` and `cospi_m1` the
 reference program computes directed MPFR bounds on the full expression.
 It increases precision until both endpoints round identically in all
 five modes. A reference still undecided after 65,536 extra bits fails
@@ -285,7 +286,10 @@ spectra, it chooses the permutation with the smallest maximum difference.
 | Tridiagonal LU | Dense determinant and solves for a nonsymmetric matrix and its transpose | 2^(4−p) |
 | Natural, clamped, periodic and not-a-knot splines | Dense system in knot curvatures, polynomial values, first two derivatives and definite integral | 2^(4−p) |
 | Real FFT and inverse | Direct sums for a 210-point signal and an independent half spectrum | 2^(4−p) |
-| Two-dimensional complex FFT and inverse | Direct sums for 6×10, 5×11 and 13×3 matrices | 2^(4−p) |
+| Two-dimensional complex and real FFTs and inverses | Direct sums for 6×10, 5×11 and 13×3 matrices, with independent Hermitian spectra for real inverses | 2^(4−p) |
+| Two-dimensional DCT-II and inverse | Direct cosine products and normalized transposed weights | 2^(4−p) |
+| Chebyshev interpolation, derivative and integrals | Ordinary polynomial coefficients from a Vandermonde solve on interior and endpoint grids | 2^(4−p) |
+| Fejér I and Clenshaw–Curtis quadrature | Transposed Vandermonde system with analytic polynomial moments | 2^(4−p) |
 | Trust-region minimization and constrained least squares | Quartic minimum at ∛2 and projection of (2, 3) onto the unit disk | 2^(10−p) |
 | Complex 3×3 matrix exponential, square root and logarithm | mpmath matrix functions | 2^(4−p) |
 | Hermitian and generalized eigenvalues, including QZ | mpmath Hermitian eigensolver and ordinary eigenvalues of B⁻¹A | 2^(4−p) |

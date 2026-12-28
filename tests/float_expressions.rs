@@ -23,6 +23,11 @@ fn precedence_and_functions() {
         ("log1pmx(-0)", 0.),
         ("cosm1(0)", 0.),
         ("cospi_m1(1 / 2)", -1.),
+        ("sigmoid(0)", 0.5),
+        ("logit(1/2)", 0.),
+        ("logit(sigmoid(-2))", -2.),
+        ("log_sigmoid(1000) * exp(1000)", -1.),
+        ("softplus(-1000) * exp(1000)", 1.),
         (" .25e+2 + 1.E-1 ", 25.1),
         ("fma(hypot(3,4),2,-1)", 9.),
         ("atan2(1,0)*2/pi", 1.),
@@ -96,6 +101,8 @@ fn malformed_and_bounded() {
     }
     assert_eq!(eval("1/-0"), Err(Error::DivisionByZero));
     assert_eq!(eval("sqrt(-1)"), Err(Error::Domain));
+    assert_eq!(eval("logit(0)"), Err(Error::Domain));
+    assert_eq!(eval("logit(1)"), Err(Error::Domain));
     assert_eq!(eval("log1pmx(-1)"), Err(Error::Domain));
     assert_eq!(eval("log2p1(-1)"), Err(Error::Domain));
     assert_eq!(eval("log10p1(-2)"), Err(Error::Domain));
@@ -119,6 +126,10 @@ fn small_differences_respect_the_expression_rounding_mode() {
     ] {
         let eval = |s: &str| Float::eval(s, 53, mode).unwrap();
         let x = eval("2^-20000");
+        assert_eq!(eval("sigmoid(2^-20000)"), x.sigmoid(53, mode));
+        assert_eq!(eval("softplus(2^-20000)"), x.softplus(53, mode));
+        assert_eq!(eval("log_sigmoid(2^-20000)"), x.log_sigmoid(53, mode));
+        assert_eq!(eval("logit(2^-20000)"), x.logit(53, mode));
         assert_eq!(eval("exprel(2^-20000)"), x.exprel(53, mode));
         assert_eq!(eval("log1pmx(-2^-20000)"), x.neg().log1pmx(53, mode));
         assert_eq!(eval("cosm1(2^-20000)"), x.cosm1(53, mode));

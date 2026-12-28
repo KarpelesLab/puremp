@@ -110,6 +110,7 @@ the following real functions.
 | Logarithms | `ln`, `log2`, `log10`, `log1p`, `log2p1`, `log10p1`, `log1pmx` |
 | Radians | `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2(y,x)`, `sinc`, `cosm1` |
 | Half turns | `sinpi`, `cospi`, `sincpi`, `cospi_m1` |
+| Probability transforms | `sigmoid`, `softplus`, `log_sigmoid`, `logit` |
 
 For small arguments use `exp2m1(x)` for 2ˣ − 1 and `log2p1(x)` for log₂(1 + x).
 The natural and base-ten variants work the same way. The cardinal sines
@@ -123,6 +124,20 @@ rounding. For example, scaling the result makes its leading term visible.
 ```console
 $ puremp --approx 6 --eval 'log1pmx(1e-200) * 1e400'
 -0.500000
+```
+
+`sigmoid(x)` returns the probability 1/(1 + exp(−x)). Its inverse
+`logit(p)` returns ln(p/(1 − p)) for 0 < p < 1. The calculator uses
+exact rational differences near 1/2 and 1 before rounding. For a log
+probability use `log_sigmoid(x)`, which retains the tail even if
+`sigmoid(x)` rounds to 1. The related function `softplus(x)` returns
+ln(1 + exp(x)).
+
+```console
+$ puremp --approx 6 --eval 'logit(1 - 1e-200)'
+460.517019
+$ puremp --approx 6 --eval 'log_sigmoid(1000) * exp(1000)'
+-1.000000
 ```
 
 The requested count ranges from 0 to 100,000. It controls the number

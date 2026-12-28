@@ -203,7 +203,7 @@ fn floating(name: &str, args: &[Rational], places: Option<u32>) -> Result<Ration
         "sqrt" | "exp" | "exp2" | "exp10" | "expm1" | "exp2m1" | "exp10m1" | "exprel" | "ln"
         | "log2" | "log10" | "log1p" | "log2p1" | "log10p1" | "log1pmx" | "sin" | "cos" | "tan"
         | "sinpi" | "cospi" | "sinc" | "sincpi" | "cosm1" | "cospi_m1" | "asin" | "acos"
-        | "atan" => 1,
+        | "atan" | "sigmoid" | "softplus" | "log_sigmoid" | "logit" => 1,
         "atan2" | "hypot" => 2,
         _ => return Err(format!("unknown function `{name}`")),
     };
@@ -229,6 +229,25 @@ fn approximate(name: &str, args: &[Rational], p: u64) -> Result<Rational, String
         "pi" => Float::pi(p, Nearest),
         "e" => Float::e(p, Nearest),
         "ln2" => Float::ln2(p, Nearest),
+        "logit" => {
+            // Form the distance to the centre or nearest endpoint
+            // before rounding the calculator's exact rational input.
+            let a = &args[0];
+            let t = a.add(a).sub(&Rational::ONE);
+            let result = if t.abs() <= Rational::new(Int::ONE, Int::from(2)) {
+                // logit(a) = 2 atanh(2a−1)
+                Float::from_rational(&t, p, Nearest)
+                    .checked_atanh(p, Nearest)
+                    .and_then(|v| v.checked_ldexp(1))
+            } else if t.is_negative() {
+                arg(0).checked_logit(p, Nearest)
+            } else {
+                Float::from_rational(&Rational::ONE.sub(a), p, Nearest)
+                    .checked_logit(p, Nearest)
+                    .map(|v| v.neg())
+            };
+            result.map_err(|e| format!("{name}: {e}"))?
+        }
         _ => {
             let x = arg(0);
             let result = match name {
@@ -248,6 +267,9 @@ fn approximate(name: &str, args: &[Rational], p: u64) -> Result<Rational, String
                 "log2p1" => x.checked_log2p1(p, Nearest),
                 "log10p1" => x.checked_log10p1(p, Nearest),
                 "log1pmx" => x.checked_log1pmx(p, Nearest),
+                "sigmoid" => x.checked_sigmoid(p, Nearest),
+                "softplus" => x.checked_softplus(p, Nearest),
+                "log_sigmoid" => x.checked_log_sigmoid(p, Nearest),
                 "sin" => x.checked_sin(p, Nearest),
                 "cos" => x.checked_cos(p, Nearest),
                 "cosm1" => x.checked_cosm1(p, Nearest),

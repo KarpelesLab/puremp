@@ -20,8 +20,9 @@ impl Float {
     ///   `log10p1`, `log1pmx`, `sin`, `cos`, `tan`, `sinpi`, `cospi`, `sinc`, `sincpi`,
     ///   `cosm1`, `cospi_m1`, `asin`, `acos`, `atan`,
     ///   `sinh`, `cosh`, `tanh`, `asinh`, `acosh`, `atanh`, `erf`, `erfc`, `gamma`,
-    ///   `ln_gamma`, `zeta`, `tanpi`, `asinpi`, `acospi`, `atanpi`, `erfcx`
-    ///   and `log1mexp`. Circular functions use radians except for names
+    ///   `ln_gamma`, `zeta`, `tanpi`, `asinpi`, `acospi`, `atanpi`, `erfcx`, `log1mexp`,
+    ///   `sigmoid`, `softplus`, `log_sigmoid` and `logit`.
+    ///   Circular functions use radians except for names
     ///   ending in `pi` and `cospi_m1`, which use half turns.
     /// - Also accepts `agm(x,y)`, `atan2(y,x)`, `atan2pi(y,x)`, `logaddexp(x,y)`,
     ///   `fmod(x,y)`, `remainder(x,y)`, `hypot(x,y)`, `pow(x,y)` and `fma(x,y,z)`.
@@ -201,6 +202,10 @@ impl<'a> Parser<'a> {
             "log2p1" => x.checked_log2p1(p, m),
             "log10p1" => x.checked_log10p1(p, m),
             "log1pmx" => x.checked_log1pmx(p, m),
+            "sigmoid" => x.checked_sigmoid(p, m),
+            "softplus" => x.checked_softplus(p, m),
+            "log_sigmoid" => x.checked_log_sigmoid(p, m),
+            "logit" => x.checked_logit(p, m),
             "sin" => x.checked_sin(p, m),
             "cos" => x.checked_cos(p, m),
             "cosm1" => x.checked_cosm1(p, m),

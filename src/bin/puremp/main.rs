@@ -222,6 +222,7 @@ fn print_help() {
         println!("                        ln log2 log10 log1p log2p1 log10p1 log1pmx");
         println!("                        sin cos tan asin acos atan atan2 sinc cosm1 (radians)");
         println!("                        sinpi cospi sincpi cospi_m1 (half turns)");
+        println!("                        sigmoid softplus log_sigmoid logit");
     }
     println!("  :exact                return to exact rational output");
     println!("  :base <n>             set the integer output radix (2..=62)");

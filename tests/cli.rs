@@ -186,6 +186,30 @@ fn relative_functions_and_small_cosine_differences() {
     }
 }
 
+#[cfg(feature = "float")]
+#[test]
+fn logistic_probabilities_and_log_odds() {
+    let input = "sigmoid(0)\nlogit(sigmoid(1))\nsoftplus(0)\nlog_sigmoid(1000)*exp(1000)\nlogit(1-1e-200)\nlogit(1/2+1e-200)*1e200\n";
+    assert_eq!(
+        run(&["--approx", "6"], input),
+        "0.500000\n1.000000\n0.693147\n-1.000000\n460.517019\n4.000000\n"
+    );
+    let help = run(&["--help"], "");
+    for name in ["sigmoid", "softplus", "log_sigmoid", "logit"] {
+        assert!(help.contains(name));
+        assert!(run(&[], &format!("{name}(0)\n")).contains("requires approximate mode"));
+    }
+    for bad in [
+        "logit(0)",
+        "logit(1)",
+        "logit(1+1e-200)",
+        "sigmoid(1,2)",
+        "softplus()",
+    ] {
+        assert!(run(&["--approx", "6"], &format!("{bad}\n")).starts_with("error: "));
+    }
+}
+
 #[cfg(not(feature = "float"))]
 #[test]
 fn exact_only_build_has_clear_diagnostic() {

@@ -35,7 +35,7 @@ path = {json.dumps(str(ROOT / "tools/numerics_differential.rs"))}
 [dependencies.puremp]
 path = {json.dumps(str(ROOT))}
 default-features = false
-features = ["linalg", "complex", "numerics", "roots", "sparse"]
+features = ["linalg", "complex", "numerics", "roots", "sparse", "fft"]
 """)
         data = "".join(" ".join(map(str, request)) + "\n" for request in requests)
         output = subprocess.check_output(
@@ -62,6 +62,10 @@ def reference(inputs):
             "brent_root": [mp.findroot(lambda x: mp.cos(x) - x, (0, 1))],
             "minimize_brent": [mp.sqrt(2)],
             "integrate_gauss_kronrod": [mp.mpf(1) / 7],
+            "gauss_legendre": [mp.mpf(2) / 19],
+            "gauss_normal": [mp.fac2(17)],
+            "gauss_beta": [mp.rf(0.25, 19) / mp.rf(1.75, 19)],
+            "gauss_gamma": [mp.rf(0.5, 19)],
             "integrate_tanh_sinh": [mp.beta(mp.mpf('0.5'), mp.mpf('0.5'))],
             "automatic_jacobian": jac,
             "finite_difference_jacobian": jac,
@@ -89,7 +93,23 @@ def reference(inputs):
     # For the generalized spectra use a general eigensolver on B^-1 H,
     # independently of the Rust Cholesky and Jacobi reduction.
     spectrum = mp.eig(b**-1 * a, right=False)
+    # Independently form the dense symmetric matrix and sum each
+    # cosine coefficient and correlation lag from its definition.
+    x = [mp.mpf(v) / 8 for v in inputs[:9]]
+    y = [mp.mpf(v) / 8 for v in inputs[9:17]]
+    tri = mp.diag(x)
+    for j, entry in enumerate(y):
+        tri[j, j+1] = tri[j+1, j] = entry
+    n, m = len(x), len(y)
     return {
+        "tridiagonal_eigenvalues": list(mp.eigsy(tri, eigvals_only=True)),
+        "dct": [mp.fsum(v * mp.cos(mp.pi * (j + 0.5) * k / n) for j, v in enumerate(x))
+                for k in range(n)],
+        "idct": [(2 * mp.fsum(v * mp.cos(mp.pi * (j + 0.5) * k / m)
+                               for k, v in enumerate(y)) - y[0]) / m
+                 for j in range(m)],
+        "correlate_real": [mp.fsum(x[j + lag] * v for j, v in enumerate(y)
+                                    if 0 <= j + lag < n) for lag in range(1 - m, n)],
         "complex_matrix_exp": flatten(mp.expm(a)),
         "complex_matrix_sqrt": flatten(mp.sqrtm(a)),
         "complex_matrix_log": flatten(mp.logm(a)),

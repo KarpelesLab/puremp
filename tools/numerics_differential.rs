@@ -1,13 +1,13 @@
 //! Exact binary outputs for the optional mpmath numerical solver check.
 //! Each request is a precision followed by either zero or 18 integers.
 use puremp::{
-    Complex, Float, Matrix, Result,
+    Complex, Float, GaussRule, Matrix, Result,
     RoundingMode::Nearest,
-    SparseMatrix,
+    SparseMatrix, correlate_real, dct, idct,
     linalg::{
         complex_generalized_eigen, complex_generalized_schur, complex_matrix_exp,
         complex_matrix_log, complex_matrix_sqrt, generalized_hermitian_eigen,
-        generalized_symmetric_eigen, hermitian_eigen,
+        generalized_symmetric_eigen, hermitian_eigen, tridiagonal_eigenvalues,
     },
     numerics::{
         Constraint, automatic_jacobian, brent_root, constrained_least_squares,
@@ -39,6 +39,18 @@ fn emit_complex(case: usize, name: &str, values: &[C]) {
 fn matrices(case: usize, p: u64, inputs: &[i32]) -> Result<()> {
     assert_eq!(inputs.len(), 18);
     let f = |v| Float::from_f64(v, p, Nearest);
+    // Reuse the same dyadic data as a signed tridiagonal matrix and
+    // two short signals. The DCT lengths exercise radix two and Bluestein.
+    let data: Vec<_> = inputs.iter().map(|&v| f(f64::from(v) / 8.)).collect();
+    let (a, b) = data.split_at(9);
+    emit(
+        case,
+        "tridiagonal_eigenvalues",
+        &tridiagonal_eigenvalues(a, &b[..8], p, 64)?,
+    );
+    emit(case, "dct", &dct(a, p)?);
+    emit(case, "idct", &idct(&b[..8], p)?);
+    emit(case, "correlate_real", &correlate_real(a, &b[..8], p)?);
     let z = Matrix::new(
         3,
         3,
@@ -142,6 +154,20 @@ fn solvers(case: usize, p: u64) -> Result<()> {
         45,
     )?;
     emit(case, "integrate_gauss_kronrod", &[gauss.value]);
+    // The two highest even/odd moments of ten-node Gaussian rules.
+    for (name, rule, k) in [
+        ("gauss_legendre", GaussRule::legendre(10, p)?, 18.),
+        ("gauss_normal", GaussRule::standard_normal(10, p)?, 18.),
+        (
+            "gauss_beta",
+            GaussRule::beta(10, &f(0.25), &f(1.5), p)?,
+            19.,
+        ),
+        ("gauss_gamma", GaussRule::gamma(10, &f(0.5), p)?, 19.),
+    ] {
+        let moment = rule.integrate(|x| x.checked_pow(&f(k), x.precision(), Nearest))?;
+        emit(case, name, &[moment]);
+    }
     let tanh = integrate_tanh_sinh(
         |x| (x * (&one - x)).recip_sqrt(x.precision(), Nearest),
         &zero,

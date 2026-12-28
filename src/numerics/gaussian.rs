@@ -1,6 +1,8 @@
 //! Fixed-order quadrature for positive measures.
 use super::{Evaluation, optimize::check};
-use crate::{Error, Float, Int, Result, RoundingMode::Nearest, tridiagonal::diagonalize};
+use crate::{
+    Error, Float, FloatScratch, Int, Result, RoundingMode::Nearest, tridiagonal::diagonalize,
+};
 use alloc::vec::Vec;
 
 // Mapping a node from [-1,1] to a narrow interval far from zero can
@@ -24,7 +26,7 @@ pub(super) fn mapping_bits(a: &Float, b: &Float, precision: u64) -> Result<u64> 
     Ok(bits.max(a.precision()).max(b.precision()))
 }
 
-fn working(order: usize, precision: u64, input_bits: u64) -> Result<u64> {
+pub(super) fn working(order: usize, precision: u64, input_bits: u64) -> Result<u64> {
     if order == 0 || precision == 0 {
         return Err(Error::Domain);
     }
@@ -43,12 +45,58 @@ fn number(n: usize, w: u64) -> Float {
     Float::from_int(&Int::from(n), w, Nearest)
 }
 
-fn buffer(n: usize) -> Result<Vec<Float>> {
+pub(super) fn buffer(n: usize) -> Result<Vec<Float>> {
     let mut values = Vec::new();
     values
         .try_reserve_exact(n)
         .map_err(|_| Error::ResourceLimit)?;
     Ok(values)
+}
+
+// First- or second-kind interior nodes in ascending order. The
+// recurrence c[k+1] = 2 cos(step) c[k] - c[k-1] needs only one
+// transcendental evaluation (two for half steps). Round after adding
+// guard bits for phase drift, including the small cosine near zero.
+pub(super) fn cosine_nodes(n: usize, w: u64, second: bool) -> Result<Vec<Float>> {
+    let mut nodes = buffer(n)?;
+    if n >= 2 {
+        let bits = w + 16 + 3 * u64::from(usize::BITS - n.leading_zeros());
+        if bits >= 1 << 30 {
+            return Err(Error::ResourceLimit);
+        }
+        let step =
+            number(1, bits).checked_div(&number(n + usize::from(second), bits), bits, Nearest)?;
+        let cos = step.checked_cospi(bits, Nearest)?;
+        let twice = cos.ldexp(1);
+        let mut curr = if second {
+            cos
+        } else {
+            step.ldexp(-1).checked_cospi(bits, Nearest)?
+        };
+        let mut prev = if second {
+            number(1, bits)
+        } else {
+            curr.clone()
+        };
+        let mut scratch = FloatScratch::new();
+        let mut tmp = Float::zero(bits);
+        for i in 0..n / 2 {
+            if i != 0 {
+                prev.neg_assign();
+                scratch.fma_into(&mut tmp, &twice, &curr, &prev, Nearest)?;
+                core::mem::swap(&mut prev, &mut curr);
+                core::mem::swap(&mut curr, &mut tmp);
+            }
+            nodes.push(-curr.checked_round(w, Nearest)?);
+        }
+    }
+    if n % 2 != 0 {
+        nodes.push(Float::zero(w));
+    }
+    for i in (0..n / 2).rev() {
+        nodes.push(-&nodes[i]);
+    }
+    Ok(nodes)
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -176,27 +224,29 @@ impl GaussRule {
         if ends == Endpoints::Both && n < 2 {
             return Err(Error::Domain);
         }
-        let mut d = buffer(n)?;
-        d.resize_with(n, || Float::zero(w));
-        let mut e = buffer(n - 1)?;
-        // Prescribe roots of the characteristic polynomial at ±1 by
-        // changing only the last row and column of the Jacobi matrix.
-        // The ratio of consecutive monic Legendre polynomials at 1
-        // is Pₖ(1)/Pₖ₋₁(1) = k/(2k−1), with opposite sign at −1.
-        if ends == Endpoints::Left {
-            d[n - 1] = -number(n, w).checked_div(&number(2 * n - 1, w), w, Nearest)?;
-        }
-        for k in 1..n {
+        let square = |k: usize| {
             let t = number(k, w);
-            e.push(if ends == Endpoints::Both && k == n - 1 {
-                t.checked_div(&number(2 * k - 1, w), w, Nearest)?
-                    .checked_sqrt(w, Nearest)?
+            if ends == Endpoints::Both && k == n - 1 {
+                t.checked_div(&number(2 * k - 1, w), w, Nearest)
             } else {
-                let den = (&t * &t).ldexp(2) - number(1, w);
-                t.checked_div(&den.checked_sqrt(w, Nearest)?, w, Nearest)?
-            });
-        }
-        let mut rule = Self::build(d, e, number(2, w), p, ends != Endpoints::Left)?;
+                let a = &t * &t;
+                let den = a.ldexp(2) - number(1, w);
+                a.checked_div(&den, w, Nearest)
+            }
+        };
+        let mut rule = if ends == Endpoints::Left {
+            // Prescribe a root at −1 by changing only the last diagonal.
+            let mut d = buffer(n)?;
+            d.resize_with(n, || Float::zero(w));
+            d[n - 1] = -number(n, w).checked_div(&number(2 * n - 1, w), w, Nearest)?;
+            let mut e = buffer(n - 1)?;
+            for k in 1..n {
+                e.push(square(k)?.checked_sqrt(w, Nearest)?);
+            }
+            Self::build(d, e, number(2, w), p, false)?
+        } else {
+            Self::symmetric(n, p, number(2, w), square)?
+        };
         // Use the prescribed abscissas exactly, even for callbacks that
         // distinguish an endpoint from its floating-point neighbors.
         if ends != Endpoints::Neither {
@@ -264,18 +314,14 @@ impl GaussRule {
     pub fn hermite(order: usize, precision: u64) -> Result<Self> {
         let w = working(order, precision, 0)?;
         let mass = Float::checked_pi(w, Nearest)?.checked_sqrt(w, Nearest)?;
-        Self::symmetric(order, precision, mass, |k| {
-            number(k, w).ldexp(-1).checked_sqrt(w, Nearest)
-        })
+        Self::symmetric(order, precision, mass, |k| number(k, w).checked_ldexp(-1))
     }
 
     /// Gaussian expectation E[f(Z)] for a standard normal Z, with total
     /// weight one. For a normal variable with mean μ and standard deviation σ, evaluate f(μ + σx).
     pub fn standard_normal(order: usize, precision: u64) -> Result<Self> {
         let w = working(order, precision, 0)?;
-        Self::symmetric(order, precision, number(1, w), |k| {
-            number(k, w).checked_sqrt(w, Nearest)
-        })
+        Self::symmetric(order, precision, number(1, w), |k| Ok(number(k, w)))
     }
 
     /// Gauss–Laguerre for ∫₀^∞ f(x) exp(−x) dx.
@@ -374,33 +420,21 @@ impl GaussRule {
 
     fn chebyshev(n: usize, precision: u64, second: bool) -> Result<Self> {
         let w = working(n, precision, 0)?;
-        let mut nodes = buffer(n)?;
+        let nodes = cosine_nodes(n, w, second)?;
         let mut weights = buffer(n)?;
         let den = number(n + usize::from(second), w);
         let scale = Float::checked_pi(w, Nearest)?.checked_div(&den, w, Nearest)?;
-        for k in 0..n / 2 {
-            let index = if second {
-                number(k + 1, w)
-            } else {
-                number(2 * k + 1, w).ldexp(-1)
-            };
-            let angle = index.checked_div(&den, w, Nearest)?;
-            if second {
-                let (sin, cos) = angle.checked_sin_cospi(w, Nearest)?;
-                nodes.push(-cos);
-                weights.push(&scale * (&sin * &sin));
-            } else {
-                nodes.push(-angle.checked_cospi(w, Nearest)?);
-                weights.push(scale.clone());
+        if second {
+            let one = number(1, w);
+            for x in &nodes[..n.div_ceil(2)] {
+                let square = (-x).checked_fma(x, &one, w, Nearest)?;
+                weights.push(&scale * square);
             }
-        }
-        if n % 2 == 1 {
-            nodes.push(Float::zero(w));
-            weights.push(scale);
-        }
-        for k in (0..n / 2).rev() {
-            nodes.push(-&nodes[k]);
-            weights.push(weights[k].clone());
+            for k in (0..n / 2).rev() {
+                weights.push(weights[k].clone());
+            }
+        } else {
+            weights.resize(n, scale);
         }
         Self {
             nodes,
@@ -455,19 +489,59 @@ impl GaussRule {
         )
     }
 
+    // For a zero-diagonal Jacobi matrix J, J² preserves the even
+    // coordinates (0, 2, ...), including the initial vector e₀. Its
+    // spectral measure there is the pushforward by x ↦ x². Split each
+    // positive mass equally between ±√x and keep any central atom whole.
+    // Squaring can worsen conditioning, so use this reduction only for
+    // the classical families with known spacing, not arbitrary inputs.
     fn symmetric(
         n: usize,
         p: u64,
         mass: Float,
-        off: impl Fn(usize) -> Result<Float>,
+        square: impl Fn(usize) -> Result<Float>,
     ) -> Result<Self> {
-        let mut d = buffer(n)?;
-        d.resize_with(n, || Float::zero(mass.precision()));
-        let mut e = buffer(n - 1)?;
-        for k in 1..n {
-            e.push(off(k)?);
+        let w = mass.precision();
+        let m = n.div_ceil(2);
+        let mut nodes = buffer(n)?;
+        let mut weights = buffer(n)?;
+        let mut d = buffer(m)?;
+        let mut e = buffer(m - 1)?;
+        let mut prev = Float::zero(w);
+        for i in 0..m {
+            let j = 2 * i + 1;
+            let next = if j < n { square(j)? } else { Float::zero(w) };
+            d.push(prev + &next);
+            if i + 1 < m {
+                prev = square(j + 1)?;
+                e.push((&next * &prev).checked_sqrt(w, Nearest)?);
+            } else {
+                break;
+            }
         }
-        Self::build(d, e, mass, p, true)
+        let folded = Self::build(d, e, mass, p, false)?;
+        for i in (n % 2..m).rev() {
+            let t = &folded.nodes[i];
+            if t.is_zero() || t.is_sign_negative() {
+                return Err(Error::NoConvergence);
+            }
+            nodes.push(-t.checked_sqrt(w, Nearest)?);
+            weights.push(folded.weights[i].checked_ldexp(-1)?);
+        }
+        if n % 2 != 0 {
+            nodes.push(Float::zero(w));
+            weights.push(folded.weights[0].clone());
+        }
+        for i in (0..n / 2).rev() {
+            nodes.push(-&nodes[i]);
+            weights.push(weights[i].clone());
+        }
+        Self {
+            nodes,
+            weights,
+            precision: p,
+        }
+        .validated()
     }
 
     fn build(

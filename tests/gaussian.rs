@@ -273,3 +273,64 @@ fn prescribed_endpoints_and_degree_of_exactness() {
     assert_eq!(rule.nodes()[0], tiny);
     assert_eq!(rule.nodes()[7], f(10));
 }
+
+#[test]
+fn compare_reduced_rules_to_full_jacobi_spectra() {
+    for n in [1, 2, 3, 10, 15, 32, 41] {
+        for (kind, rule) in [
+            (0, GaussRule::legendre(n, 128).unwrap()),
+            (1, GaussRule::standard_normal(n, 128).unwrap()),
+            (2, GaussRule::hermite(n, 128).unwrap()),
+        ] {
+            let mass = match kind {
+                0 => f(2),
+                1 => f(1),
+                _ => Float::pi(256, Nearest).sqrt(256, Nearest),
+            };
+            let off: Vec<_> = (1..n)
+                .map(|k| {
+                    let t = f(k as i32);
+                    match kind {
+                        0 => &t / ((&t * &t).ldexp(2) - f(1)).sqrt(256, Nearest),
+                        1 => t.sqrt(256, Nearest),
+                        _ => t.ldexp(-1).sqrt(256, Nearest),
+                    }
+                })
+                .collect();
+            let full = GaussRule::from_recurrence(&vec![f(0); n], &off, &mass, 224).unwrap();
+            for i in 0..n {
+                let j = n - 1 - i;
+                let x = &rule.nodes()[i];
+                let w = &rule.weights()[i];
+                assert_eq!(x, &(-&rule.nodes()[j]));
+                assert_eq!(w, &rule.weights()[j]);
+                assert!((x - &full.nodes()[i]).abs() <= x.abs().ldexp(-144));
+                assert!((w - &full.weights()[i]).abs() <= w.ldexp(-144));
+            }
+        }
+    }
+}
+
+#[test]
+fn cosine_recurrence_matches_direct_angles() {
+    for n in [2usize, 3, 4, 5, 63, 128, 255, 1024, 4097] {
+        for (second, rule) in [
+            (false, GaussRule::chebyshev_first(n, 136).unwrap()),
+            (true, GaussRule::chebyshev_second(n, 136).unwrap()),
+        ] {
+            let d = f((n + usize::from(second)) as i32);
+            let scale = Float::pi(256, Nearest) / &d;
+            for i in [0, 1, n / 3, n / 2 - 1, n / 2, n - 1] {
+                let theta = f((2 * i + 1 + usize::from(second)) as i32).ldexp(-1) / &d;
+                let (s, c) = theta.sin_cospi(256, Nearest);
+                let w = if second {
+                    &scale * &s * s
+                } else {
+                    scale.clone()
+                };
+                assert!((&rule.nodes()[i] + &c).abs() <= c.abs().ldexp(-155));
+                assert!((&rule.weights()[i] - &w).abs() <= w.ldexp(-155));
+            }
+        }
+    }
+}

@@ -111,6 +111,28 @@ the initial point must be exactly zero, even for floating-point inputs,
 and the partial derivative there must be invertible. No division by
 the degree is needed, so the solver also works in finite characteristic.
 
+## Lambert W
+
+The equation *w* exp(*w*) = *x* defines two real branches. Use
+`lambert_w` for the branch through zero. Its derivatives at zero
+are (−*k*) raised to the power *k* − 1 for *k* ≥ 1.
+
+```rust
+use puremp::{Rational, Taylor};
+
+let t = Taylor::variable(Rational::ZERO, 8);
+let w = t.lambert_w()?;
+assert_eq!(w.derivative(4), Some(Rational::from(-64)));
+assert_eq!(&w * &w.exp()?, t);
+# Ok::<(), puremp::Error>(())
+```
+
+Rational coefficients require the principal branch at zero. For
+`Float`, the principal branch accepts centers greater than −1/e.
+Use `lambert_wm1` for the lower branch between −1/e and 0. Both
+branches become ill-conditioned near −1/e. Increase the precision
+if the scalar result rounds to the singular value −1.
+
 ## Substitution
 
 Use `compose` when the argument of a known series is itself a series.

@@ -1,7 +1,7 @@
 //! Implicit functions at a simple root.
 
-use super::{Taylor, finite_coefficients, recurrence};
-use crate::{Error, Field, Result};
+use super::{Taylor, TaylorCoefficient, finite_coefficients, recurrence};
+use crate::{Error, Field, Result, Ring};
 
 impl<T: Field> Taylor<T> {
     /// Solves `F(self, y) = 0` for the branch with `y(0) = initial`.
@@ -69,5 +69,50 @@ impl<T: Field> Taylor<T> {
                 return Ok(y);
             }
         }
+    }
+}
+
+impl<T: TaylorCoefficient> Taylor<T> {
+    /// Principal real Lambert W, the branch of `w exp(w) = self` through
+    /// zero. Requires an expansion point greater than −1/e, exactly zero
+    /// for rational coefficients. A center whose W rounds to the singular
+    /// value −1 returns [`Error::Domain`].
+    pub fn lambert_w(&self) -> Result<Self> {
+        self.lambert_branch(self.value().lambert_w_constant()?)
+    }
+
+    /// Lower real Lambert W, the branch with `w < -1`. Requires a center
+    /// strictly between −1/e and 0 whose W is distinguishable from −1.
+    /// Rational coefficients return [`Error::Domain`].
+    pub fn lambert_wm1(&self) -> Result<Self> {
+        self.lambert_branch(self.value().lambert_wm1_constant()?)
+    }
+
+    fn lambert_branch(&self, w0: T) -> Result<Self> {
+        if !finite_coefficients(self.coefficients()) || w0 == -w0.one() {
+            return Err(Error::Domain);
+        }
+        if self.order() == 0 {
+            return Ok(Self::constant(w0, 0));
+        }
+        // Subtract the scalar equation and divide by exp(w₀). The shifted
+        // equation w exp(w - w₀) - w₀ = (x - x₀) exp(-w₀) has exactly
+        // zero constant residual even when w₀ is rounded. At nonzero x₀
+        // obtain the scale from w₀/x₀, avoiding another transcendental.
+        let mut rhs = self.clone();
+        if !self.value().is_zero() {
+            let scale = w0.clone() / self.value().clone();
+            rhs.coefficients[0] = self.value().zero();
+            for x in &mut rhs.coefficients[1..] {
+                *x = x.clone() * scale.clone();
+            }
+        }
+        rhs.solve_implicit(w0.clone(), |x, w| {
+            let center = Self::constant(w0.clone(), w.order());
+            let e = (w - &center).exp()?;
+            let residual = w * &e - center - x.clone();
+            let partial = (w.one() + w.clone()) * e;
+            Ok((residual, partial))
+        })
     }
 }

@@ -115,3 +115,46 @@ fn nonlinear_rounded_equation_and_nonfinite_inputs() {
         Err(Error::Domain)
     );
 }
+
+#[test]
+fn exact_lambert_coefficients_and_substitution() {
+    for n in [0, 1, 2, 11, 16, 25] {
+        let t = Taylor::variable(Rational::ZERO, n);
+        let w = t.lambert_w().unwrap();
+        assert!(w.value().is_zero());
+        for (k, derivative) in w.derivatives().iter().enumerate().skip(1) {
+            assert_eq!(derivative, &Rational::from(-(k as i64)).pow(k as i32 - 1));
+        }
+        let x = t.clone() - t.pow(2) + t.pow(5);
+        let w = x.lambert_w().unwrap();
+        assert_eq!(&w * &w.exp().unwrap(), x);
+        assert_eq!(t.lambert_wm1(), Err(Error::Domain));
+        assert_eq!(t.one().lambert_w(), Err(Error::Domain));
+    }
+}
+
+#[cfg(feature = "float")]
+#[test]
+fn both_real_lambert_branches() {
+    use puremp::{Float, RoundingMode::Nearest};
+    let p = 112;
+    let t = Taylor::variable(Float::from_f64(-0.25, p, Nearest), 6);
+    let principal = t.lambert_w().unwrap();
+    let lower = t.lambert_wm1().unwrap();
+    assert!(principal.value() > &-t.value().one());
+    assert!(lower.value() < &-t.value().one());
+    let tolerance = Float::from_int_exp(&Int::ONE, -82, p, Nearest);
+    for w in [principal, lower] {
+        let residual = &w * &w.exp().unwrap() - t.clone();
+        assert!(residual.coefficients().iter().all(|x| x.abs() < tolerance));
+        let slope = w.value() / &(t.value() * &(w.value() + &w.value().one()));
+        assert!((w.derivative(1).unwrap() - slope).abs() < tolerance);
+    }
+    for center in [-0.375, -1.] {
+        let x = Taylor::variable(Float::from_f64(center, p, Nearest), 2);
+        assert_eq!(x.lambert_w(), Err(Error::Domain));
+        assert_eq!(x.lambert_wm1(), Err(Error::Domain));
+    }
+    assert_eq!(t.zero().lambert_wm1(), Err(Error::Domain));
+    assert_eq!(t.one().lambert_wm1(), Err(Error::Domain));
+}

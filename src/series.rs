@@ -357,6 +357,17 @@ pub trait TaylorCoefficient: Field {
             .ok_or(Error::Domain)
     }
 
+    /// Principal real Lambert W at the expansion point.
+    /// The default supports zero.
+    fn lambert_w_constant(&self) -> Result<Self> {
+        self.is_zero().then(|| self.zero()).ok_or(Error::Domain)
+    }
+
+    /// Lower real Lambert W at the expansion point.
+    fn lambert_wm1_constant(&self) -> Result<Self> {
+        Err(Error::Domain)
+    }
+
     /// Tangent at the expansion point, in radians.
     fn tan_constant(&self) -> Result<Self> {
         let (s, c) = self.sin_cos_constant()?;
@@ -465,6 +476,12 @@ impl TaylorCoefficient for crate::Float {
     fn sin_cos_constant(&self) -> Result<(Self, Self)> {
         use crate::RoundingMode::Nearest;
         self.checked_sin_cos(self.precision(), Nearest)
+    }
+    fn lambert_w_constant(&self) -> Result<Self> {
+        self.checked_lambert_w(self.precision(), crate::RoundingMode::Nearest)
+    }
+    fn lambert_wm1_constant(&self) -> Result<Self> {
+        self.checked_lambert_wm1(self.precision(), crate::RoundingMode::Nearest)
     }
     fn tan_constant(&self) -> Result<Self> {
         self.checked_tan(self.precision(), crate::RoundingMode::Nearest)

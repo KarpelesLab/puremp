@@ -54,6 +54,10 @@ test('fractions reduce, retain sign and round ties', () => {
     assert.equal(x.sub(q('.25')).toString(), '-11/12');
     assert.equal(x.mul(q('1.5')).toString(), '-1');
     assert.equal(x.div(q('-2')).toString(), '1/3');
+    assert.equal(x.square().toString(), '4/9');
+    assert.equal(q('0').square().toString(), '0');
+    const wide = q(((1n << 256n) + 1n) + '/7');
+    assert.equal(wide.square().compare(wide.mul(wide)), 0);
     assert.equal(x.reciprocal().toString(), '-3/2');
     assert.equal(x.pow(-3).toString(), '-27/8');
     assert.equal(q('1.25e-2').toString(), '1/80');

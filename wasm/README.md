@@ -157,7 +157,7 @@ denominator or a decimal such as `'1.25e-4'`. `Rational.fromInts(n,d)`
 accepts two Int values and normalizes the sign. `numerator` and
 `denominator` are Int values.
 
-- `reciprocal()` and `pow(n)` are exact. Powers accept signed integer
+- `square()`, `reciprocal()` and `pow(n)` are exact. Powers accept signed integer
   JavaScript numbers.
 - `floor()`, `ceil()`, `trunc()` and `round()` return Int values. The last
   rounds to nearest with ties to even.

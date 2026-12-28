@@ -28,7 +28,12 @@ test('web module initializes from a Wasm response and evaluates expressions', as
     assert.equal(basis.latticeCoordinates(candidate).get(0).toString(), '1');
     assert.equal(plan.reducedBasis().rows, 1);
     candidate.free();
-    assert.equal(new Rational('1.5').toString(), '3/2');
+    const fraction = new Rational('1.5');
+    const squared = fraction.square();
+    assert.equal(fraction.toString(), '3/2');
+    fraction.free();
+    assert.equal(squared.toString(), '9/4');
+    squared.free();
     assert.equal(Float.pi(128).toFixed(16), '3.1415926535897932');
     const x = new Float('1', 72);
     assert.equal(integrate(t => t.mul(t), new Float("0", 72), x, 72,

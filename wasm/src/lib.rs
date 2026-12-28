@@ -256,6 +256,9 @@ impl Rational {
     pub fn div(&self, other: &Rational) -> JsResult<Rational> {
         Ok(Self(self.0.checked_div(&other.0)?))
     }
+    pub fn square(&self) -> Rational {
+        Self(self.0.square())
+    }
     pub fn reciprocal(&self) -> JsResult<Rational> {
         Ok(Self(self.0.checked_recip()?))
     }

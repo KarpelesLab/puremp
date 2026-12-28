@@ -7,6 +7,7 @@
 //! `minimize_trust_region` uses a Hessian. Fit nonlinear residuals using
 //! `levenberg_marquardt` or `constrained_least_squares`. All check the rounded result.
 //!
+//! [`GaussRule`] reuses fixed-order quadrature nodes and weights.
 //! [`integrate`] and [`solve_ivp`] extrapolate in the squared mesh size.
 //! [`ode_dopri5`] and [`ode_dopri5_system`] adapt the step size locally.
 //! [`ode_dopri5_dense`] supports interpolation and locating event crossings.
@@ -446,6 +447,9 @@ pub use trust::{constrained_least_squares, minimize_trust_region};
 
 mod brent;
 pub use brent::{brent_root, minimize_brent};
+
+mod gaussian;
+pub use gaussian::GaussRule;
 
 mod quadrature;
 pub use quadrature::{integrate_gauss_kronrod, integrate_tanh_sinh};

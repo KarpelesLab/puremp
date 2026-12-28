@@ -247,7 +247,7 @@ pub use dual::{Reverse, ReverseTape, reverse_gradient};
 pub mod numerics;
 #[cfg(feature = "numerics")]
 pub use numerics::{
-    ConstrainedResult, Constraint, Estimate, EventDirection, NumericalError, OdeEvent,
+    ConstrainedResult, Constraint, Estimate, EventDirection, GaussRule, NumericalError, OdeEvent,
     OdeTrajectory, OptimizationResult, brent_root, integrate, integrate_gauss_kronrod,
     integrate_tanh_sinh, minimize_bfgs, minimize_bounded, minimize_brent, minimize_constrained,
     minimize_lbfgs, ode_dopri5, ode_dopri5_dense, ode_dopri5_system, solve_ivp,
@@ -326,7 +326,7 @@ pub use series::{Taylor, TaylorCoefficient};
 
 #[cfg(feature = "linalg")]
 pub mod linalg;
-#[cfg(feature = "linalg")]
+#[cfg(any(feature = "numerics", feature = "linalg"))]
 mod tridiagonal;
 #[cfg(all(feature = "linalg", feature = "parallel", feature = "complex"))]
 pub use linalg::eigen_parallel;

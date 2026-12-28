@@ -1,0 +1,166 @@
+//! Gaussian quadrature against analytic moments and a discrete measure.
+#![cfg(feature = "numerics")]
+
+use puremp::{Error, Float, GaussRule, Int, RoundingMode::Nearest};
+
+fn f(x: i32) -> Float {
+    Float::from_int(&Int::from(x), 256, Nearest)
+}
+
+fn moments(rule: &GaussRule, mut exact: impl FnMut(usize) -> Float) {
+    let n = rule.order();
+    let p = rule.precision();
+    assert_eq!(rule.weights().len(), n);
+    assert!(rule.nodes().windows(2).all(|v| v[0] < v[1]));
+    assert!(rule.weights().iter().all(|v| v > &f(0)));
+    let mut powers = vec![f(1); n];
+    for k in 0..2 * n {
+        let value = rule.integrate_values(&powers).unwrap();
+        let want = exact(k);
+        assert_eq!(value.precision(), p);
+        let error = (&value - &want).abs();
+        assert!(
+            error <= want.abs().ldexp(3 - p as i64),
+            "order {n}, moment {k}: {value:e} vs {want:e}"
+        );
+        for (v, x) in powers.iter_mut().zip(rule.nodes()) {
+            *v = &*v * x;
+        }
+    }
+}
+
+#[test]
+fn classical_rules_integrate_through_degree_two_n_minus_one() {
+    for (n, p) in [(1, 53), (2, 97), (5, 160), (12, 112), (32, 128)] {
+        moments(&GaussRule::legendre(n, p).unwrap(), |k| {
+            if k % 2 == 0 {
+                f(2) / f((k + 1) as i32)
+            } else {
+                f(0)
+            }
+        });
+        let mut factorial = f(1);
+        moments(&GaussRule::laguerre(n, p).unwrap(), |k| {
+            if k > 0 {
+                factorial = &factorial * f(k as i32);
+            }
+            factorial.clone()
+        });
+        let mut normal = f(1);
+        let c = Float::pi(256, Nearest).sqrt(256, Nearest);
+        for (rule, gaussian) in [
+            (GaussRule::hermite(n, p).unwrap(), false),
+            (GaussRule::standard_normal(n, p).unwrap(), true),
+        ] {
+            moments(&rule, |k| {
+                if k % 2 == 1 {
+                    return f(0);
+                }
+                normal = if k == 0 {
+                    f(1)
+                } else {
+                    &normal * f((k - 1) as i32)
+                };
+                if gaussian {
+                    normal.clone()
+                } else {
+                    (&normal * &c).ldexp(-((k / 2) as i64))
+                }
+            });
+        }
+    }
+}
+
+#[test]
+fn mapped_nodes_and_repeated_callback() {
+    let rule = GaussRule::legendre_on(8, &f(-2), &f(3), 108).unwrap();
+    moments(&rule, |k| {
+        let j = (k + 1) as u64;
+        let numerator = Int::from(3).pow(j).sub(&Int::from(-2).pow(j));
+        Float::from_int(&numerator, 256, Nearest) / f(j as i32)
+    });
+    let a = f(1).ldexp(512);
+    let b = a.next_up();
+    let short = GaussRule::legendre_on(8, &a, &b, 112).unwrap();
+    assert!(short.nodes().iter().all(|x| x > &a && x < &b));
+    assert_eq!(short.integrate(|_| f(1)).unwrap(), &b - &a);
+    let mut calls = 0;
+    let result = rule.integrate(|x| {
+        assert_eq!(x, &rule.nodes()[calls]);
+        calls += 1;
+        if calls == 3 {
+            Err(Error::DivisionByZero)
+        } else {
+            Ok(x.clone())
+        }
+    });
+    assert_eq!(result, Err(Error::DivisionByZero));
+    assert_eq!(calls, 3);
+    assert_eq!(
+        rule.integrate(|x| x * x).unwrap(),
+        f(35).div(&f(3), 108, Nearest)
+    );
+}
+
+#[test]
+fn user_defined_measure_recovered_from_recurrence() {
+    // This Jacobi matrix has eigenvalues 1 and 5 with weights 3 and 1.
+    let rule =
+        GaussRule::from_recurrence(&[f(2), f(4)], &[f(3).sqrt(256, Nearest)], &f(4), 160).unwrap();
+    moments(&rule, |k| f(3 + 5i32.pow(k as u32)));
+    let reconstructed = rule
+        .integrate(|x| x.checked_exp(x.precision(), Nearest))
+        .unwrap();
+    let want = f(3) * f(1).exp(256, Nearest) + f(5).exp(256, Nearest);
+    assert_eq!(reconstructed, want.round(160, Nearest));
+}
+
+#[test]
+fn rejects_malformed_measures_and_invalid_evaluations() {
+    assert_eq!(GaussRule::legendre(0, 50), Err(Error::Domain));
+    assert_eq!(GaussRule::laguerre(1, 0), Err(Error::Domain));
+    assert_eq!(
+        GaussRule::standard_normal(usize::MAX, 64),
+        Err(Error::ResourceLimit)
+    );
+    assert_eq!(GaussRule::hermite(2, u64::MAX), Err(Error::Overflow));
+    assert_eq!(
+        GaussRule::legendre_on(2, &f(2), &f(2), 96),
+        Err(Error::Domain)
+    );
+    assert_eq!(
+        GaussRule::from_recurrence(&[f(2)], &[], &f(0), 32),
+        Err(Error::Domain)
+    );
+    assert_eq!(
+        GaussRule::from_recurrence(&[f(2), f(0)], &[], &f(1), 32),
+        Err(Error::Domain)
+    );
+    for bad in [f(-1), f(0), Float::nan(64), Float::infinity(64)] {
+        assert_eq!(
+            GaussRule::from_recurrence(&[f(2), f(0)], &[bad], &f(1), 32),
+            Err(Error::Domain)
+        );
+    }
+    let rule = GaussRule::legendre(4, 80).unwrap();
+    assert_eq!(rule.integrate_values(&[]), Err(Error::Domain));
+    assert_eq!(rule.integrate(|_| Float::infinity(96)), Err(Error::Domain));
+}
+
+#[cfg(feature = "parallel")]
+#[test]
+fn parallel_preserves_rounding_and_order_of_errors() {
+    let rule = GaussRule::standard_normal(16, 96).unwrap();
+    let exp = |x: &Float| x.checked_exp(x.precision(), Nearest);
+    assert_eq!(rule.integrate_parallel(exp), rule.integrate(exp));
+    assert_eq!(
+        rule.integrate_parallel(|x| -> puremp::Result<Float> {
+            Err(if x.is_sign_negative() {
+                Error::Overflow
+            } else {
+                Error::NoConvergence
+            })
+        }),
+        Err(Error::Overflow)
+    );
+}

@@ -28,10 +28,14 @@ impl Interval {
     }
 
     monotone!(log1p, checked_log1p, false);
+    monotone!(log2p1, checked_log2p1, false);
+    monotone!(log10p1, checked_log10p1, false);
     monotone!(log2, checked_log2, false);
     monotone!(log10, checked_log10, false);
     monotone!(log1mexp, checked_log1mexp, true);
     monotone!(expm1, checked_expm1, false);
+    monotone!(exp2m1, checked_exp2m1, false);
+    monotone!(exp10m1, checked_exp10m1, false);
     monotone!(exp2, checked_exp2, false);
     monotone!(exp10, checked_exp10, false);
     monotone!(cbrt, checked_cbrt, false);

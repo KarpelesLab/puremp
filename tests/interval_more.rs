@@ -42,6 +42,27 @@ fn monotone_and_decreasing_ranges() {
 }
 
 #[test]
+fn shifted_powers_and_logs_preserve_tiny_endpoints() {
+    let tiny = Float::from_int_exp(&Int::ONE, -20_000, 1, Nearest);
+    let x = Interval::new(tiny.neg(), tiny, 53);
+    type Scalar = fn(&Float, u64, puremp::RoundingMode) -> Float;
+    for (range, f) in [
+        (x.exp2m1(), Float::exp2m1 as Scalar),
+        (x.exp10m1(), Float::exp10m1),
+        (x.log2p1(), Float::log2p1),
+        (x.log10p1(), Float::log10p1),
+    ] {
+        assert_eq!(range.lower(), &f(x.lower(), 53, TowardNegative));
+        assert_eq!(range.upper(), &f(x.upper(), 53, TowardPositive));
+        assert!(range.lower() < &Float::zero(53) && range.upper() > &Float::zero(53));
+    }
+    for x in [iv(-1., 2.), iv(-2., 1.)] {
+        assert!(matches!(x.checked_log2p1(), Err(Error::Domain)));
+        assert!(matches!(x.checked_log10p1(), Err(Error::Domain)));
+    }
+}
+
+#[test]
 fn half_turn_grid_including_wrapped_indices() {
     for a in -18..=18 {
         for b in a..=a + 18 {

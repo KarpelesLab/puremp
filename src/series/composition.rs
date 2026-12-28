@@ -161,9 +161,10 @@ impl<T: Field> Taylor<T> {
     ///
     /// Returns [`Error::Domain`] for a nonzero constant, an unknown linear
     /// term (order zero), a linear term without an inverse, or nonfinite
-    /// input coefficients. No division by the degree is needed, even in
-    /// positive characteristic. Rounded coefficients inherit the element
-    /// precision and may lose accuracy through cancellation.
+    /// input coefficients. Newton iteration works in every characteristic.
+    /// Low-degree exact binomials can use a coefficient formula when
+    /// its integer divisors are invertible. Rounded coefficients inherit
+    /// the element precision and may lose accuracy through cancellation.
     ///
     /// ```
     /// use puremp::{Rational, Taylor};
@@ -181,6 +182,13 @@ impl<T: Field> Taylor<T> {
         }
         let inverse = self.coefficients[1].inv().ok_or(Error::Domain)?;
         let zero = self.value().zero();
+        if T::EXACT
+            && T::CHEAP_INV
+            && self.order() >= 32
+            && let Some(g) = revert_binomial(&self.coefficients, &inverse)
+        {
+            return Ok(Self::new(g));
+        }
         let mut g = vec![zero.clone(), inverse];
         // No correction is needed below the first nonlinear term.
         let known = self.coefficients[2..]
@@ -193,7 +201,17 @@ impl<T: Field> Taylor<T> {
         // -(f(g)-t)*g'. Only the new high coefficients are required.
         while g.len() <= self.order() {
             let d = g.len() - 1;
-            let next = d.saturating_mul(2).min(self.order());
+            let limit = d.saturating_mul(2);
+            // Plan exact precisions backwards from the requested order.
+            // For order 192, computing through 96 suffices before the
+            // last step. Keep the original rounding sequence for floats.
+            let mut next = limit.min(self.order());
+            if T::EXACT {
+                next = self.order();
+                while next > limit {
+                    next = next.div_ceil(2);
+                }
+            }
             let residual = compose(&self.coefficients, &g, next);
             let slope: Vec<_> = (1..=next - d).map(|i| multiple(&g[i], i)).collect();
             let correction = product(&residual[d + 1..], &slope, next - d, &zero);
@@ -201,4 +219,42 @@ impl<T: Field> Taylor<T> {
         }
         Ok(Self::new(g))
     }
+}
+
+// For f(t) = a t + b t^m, Lagrange inversion gives
+// g_{1+(m-1)k} = a⁻¹ (-b/a^m)^k binom(mk,k) / (1+(m-1)k).
+// Other coefficients vanish. Use successive ratios for low degrees,
+// falling back to Newton if any required integer is a nonunit.
+fn revert_binomial<T: Field>(f: &[T], inverse: &T) -> Option<Vec<T>> {
+    let mut terms = f.iter().enumerate().skip(2).filter(|(_, x)| !x.is_zero());
+    let (m, b) = terms.next()?;
+    if m > 8 || terms.next().is_some() {
+        return None;
+    }
+    let r = m - 1;
+    let one = inverse.one();
+    let mut ratio = -b.clone();
+    if *inverse != one {
+        for _ in 0..m {
+            ratio = ratio * inverse.clone();
+        }
+    }
+    let mut g = vec![inverse.zero(); f.len()];
+    g[1] = inverse.clone();
+    g[m] = ratio.clone() * inverse.clone();
+    let factor = multiple(&ratio, m);
+    for k in 2..=(f.len() - 2) / r {
+        // Cancel mk/k = m and common factors of the remaining two
+        // products. The numerator ends at mk-1, the denominator starts
+        // at r(k-1)+2, and at most min(r,k-2) factors survive on each side.
+        let mut numerator = factor.clone();
+        let mut denominator = one.clone();
+        for i in 0..r.min(k - 2) {
+            numerator = multiple(&numerator, m * k - 1 - i);
+            denominator = multiple(&denominator, r * (k - 1) + 2 + i);
+        }
+        let scale = numerator * denominator.inv()?;
+        g[1 + r * k] = g[1 + r * (k - 1)].clone() * scale;
+    }
+    Some(g)
 }

@@ -136,3 +136,47 @@ fn rounded_composition_keeps_horner_order() {
         );
     }
 }
+
+#[test]
+fn binomial_inverses_at_nonunit_scales() {
+    for n in [31, 32, 33, 47, 64] {
+        let t = Taylor::variable(q(0), n);
+        for m in 2..=9 {
+            let mut coefficients = vec![q(0); n + 1];
+            coefficients[1] = "-3/2".parse().unwrap();
+            coefficients[m] = "2/7".parse().unwrap();
+            let f = Taylor::new(coefficients);
+            let g = f.revert().unwrap();
+            assert_eq!(f.compose(&g).unwrap(), t);
+            assert_eq!(g.compose(&f).unwrap(), t);
+        }
+    }
+    let t = Taylor::variable(q(0), 256);
+    let inverse = (&t - &t.pow(2)).revert().unwrap();
+    for (k, c) in inverse.coefficients().iter().enumerate().skip(1) {
+        let expected = Rational::new(Int::binomial(2 * k as u64 - 2, k as u64 - 1), Int::from(k));
+        assert_eq!(c, &expected);
+    }
+}
+
+#[test]
+fn reversion_at_uneven_precision_steps() {
+    for n in [34, 45, 63, 65, 77, 94, 131] {
+        let z = ModInt::new(Int::ZERO, Int::from(3));
+        let t = Taylor::variable(z.clone(), n);
+        let f = Taylor::new(
+            (0..=n)
+                .map(|i| {
+                    if i == 1 || (i >= 5 && i % 4 != 0) {
+                        z.one()
+                    } else {
+                        z.clone()
+                    }
+                })
+                .collect(),
+        );
+        let g = f.revert().unwrap();
+        assert_eq!(f.compose(&g).unwrap(), t);
+        assert_eq!(g.compose(&f).unwrap(), t);
+    }
+}

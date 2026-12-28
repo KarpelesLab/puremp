@@ -172,10 +172,11 @@ assert_eq!(g.compose(&f)?, t);
 
 The constant must vanish and the linear coefficient must be known and
 invertible. For a series about another point, first subtract its value
-at that point. Reversion uses Newton iteration and works in positive
-characteristic because it never divides by the degree. For the
-multiplicative inverse 1/*f*, use `checked_recip` on a series with
-invertible constant.
+at that point. Newton iteration works in positive characteristic
+because it only needs the inverse of the linear coefficient. For long
+rational expansions of *a t* + *b tᵐ* with small *m*, reversion uses
+the coefficient formula from Lagrange inversion. For the multiplicative
+inverse 1/*f*, use `checked_recip` on a series with invertible constant.
 
 ## Padé approximation
 

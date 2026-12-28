@@ -1,7 +1,45 @@
 //! Polynomial interpolation in the Chebyshev basis.
-use super::{Evaluation, GaussRule, gaussian::mapping_bits, optimize::check};
+use super::{
+    Evaluation,
+    gaussian::{buffer, cosine_nodes, mapping_bits, working},
+    optimize::check,
+};
 use crate::{Error, Float, FloatScratch, Int, Result, RoundingMode::Nearest};
 use alloc::{vec, vec::Vec};
+
+mod plan;
+pub use plan::ChebyshevPlan;
+
+#[derive(Clone, Debug, PartialEq)]
+struct Domain {
+    a: Float,
+    b: Float,
+    center: Float,
+    half: Float,
+    precision: u64,
+}
+
+impl Domain {
+    fn new(a: &Float, b: &Float, precision: u64, w: u64) -> Result<Self> {
+        let half = b.checked_sub(a, w, Nearest)?.checked_ldexp(-1)?;
+        let center = a.checked_add(&half, w, Nearest)?;
+        Ok(Self {
+            a: a.clone(),
+            b: b.clone(),
+            center,
+            half,
+            precision,
+        })
+    }
+    fn map(&self, t: &Float) -> Result<Float> {
+        let w = self.half.precision();
+        let x = t.checked_fma(&self.half, &self.center, w, Nearest)?;
+        if x <= self.a || x >= self.b {
+            return Err(Error::NoConvergence);
+        }
+        Ok(x)
+    }
+}
 
 /// A real polynomial interpolant on a finite interval `[a, b]`.
 ///
@@ -26,11 +64,7 @@ use alloc::{vec, vec::Vec};
 /// ```
 #[derive(Clone, Debug, PartialEq)]
 pub struct ChebyshevSeries {
-    a: Float,
-    b: Float,
-    center: Float,
-    half: Float,
-    precision: u64,
+    domain: Domain,
     coefficients: Vec<Float>,
 }
 
@@ -50,23 +84,28 @@ impl ChebyshevSeries {
     /// `a < b`. Invalid inputs and nonfinite samples give [`Error::Domain`].
     /// As in other numerical routines, a stored binary exponent of
     /// magnitude 2⁵⁶ or more gives [`Error::Overflow`]. Precision and storage
-    /// limits follow [`GaussRule::chebyshev_first`] and [`crate::dct`].
+    /// limits follow [`crate::GaussRule::chebyshev_first`] and [`crate::dct`].
     /// Indistinguishable nodes give [`Error::NoConvergence`].
     pub fn interpolate<T: Evaluation<Float>>(
         order: usize,
         a: &Float,
         b: &Float,
         precision: u64,
-        mut f: impl FnMut(&Float) -> T,
+        f: impl FnMut(&Float) -> T,
     ) -> Result<Self> {
-        Self::build(
-            order,
-            a,
-            b,
-            precision,
-            |nodes| nodes.iter().map(|x| sample(f(x))).collect(),
-            crate::dct,
-        )
+        ChebyshevPlan::new(order, a, b, precision)?.interpolate(f)
+    }
+
+    /// Interpolates at both endpoints and the interior extrema of
+    /// Tₙ₋₁. Requires at least two samples. See [`ChebyshevPlan::lobatto`].
+    pub fn interpolate_lobatto<T: Evaluation<Float>>(
+        order: usize,
+        a: &Float,
+        b: &Float,
+        precision: u64,
+        f: impl FnMut(&Float) -> T,
+    ) -> Result<Self> {
+        ChebyshevPlan::lobatto(order, a, b, precision)?.interpolate(f)
     }
 
     /// As [`Self::interpolate`], with parallel sampling and transform.
@@ -80,55 +119,31 @@ impl ChebyshevSeries {
         precision: u64,
         f: impl Fn(&Float) -> T + Sync,
     ) -> Result<Self> {
-        Self::build(
-            order,
-            a,
-            b,
-            precision,
-            |nodes| crate::parallel::try_map(nodes, |x| sample(f(x))),
-            crate::dct_parallel,
-        )
+        ChebyshevPlan::new(order, a, b, precision)?.interpolate_parallel(f)
     }
 
-    fn build(
-        order: usize,
+    /// Constructs a series directly from coefficients of T₀, T₁, …
+    /// in increasing order, with a full constant term. The input must
+    /// be nonempty and finite. Trailing zeros are retained.
+    pub fn from_coefficients(
+        coefficients: &[Float],
         a: &Float,
         b: &Float,
         precision: u64,
-        evaluate: impl FnOnce(&[Float]) -> Result<Vec<Float>>,
-        transform: impl FnOnce(&[Float], u64) -> Result<Vec<Float>>,
     ) -> Result<Self> {
-        let bits = mapping_bits(a, b, precision)?;
-        let rule = GaussRule::chebyshev_first(order, bits)?;
-        let w = rule.nodes()[0].precision();
-        let half = b.checked_sub(a, w, Nearest)?.checked_ldexp(-1)?;
-        let center = a.checked_add(&half, w, Nearest)?;
-        let mut nodes = Vec::with_capacity(order);
-        for t in rule.nodes() {
-            let x = t.checked_fma(&half, &center, w, Nearest)?;
-            if &x <= nodes.last().unwrap_or(a) || &x >= b {
-                return Err(Error::NoConvergence);
-            }
-            nodes.push(x);
+        let mut bits = mapping_bits(a, b, precision)?;
+        for c in coefficients {
+            check(c)?;
+            bits = bits.max(c.precision());
         }
-        drop(rule);
-        let mut values = evaluate(&nodes)?;
-        drop(nodes);
-        // DCT-II expects decreasing cosines. Its first coefficient
-        // has norm factor n and all the others have factor n/2.
-        values.reverse();
-        let mut coefficients = transform(&values, w)?;
-        let n = Float::from_int(&Int::from(order), w, Nearest);
-        let half_n = n.checked_ldexp(-1)?;
-        for (k, c) in coefficients.iter_mut().enumerate() {
-            *c = c.checked_div(if k == 0 { &n } else { &half_n }, w, Nearest)?;
-        }
+        let w = working(coefficients.len(), bits, 0)?;
+        let domain = Domain::new(a, b, precision, w)?;
+        let coefficients = coefficients
+            .iter()
+            .map(|x| x.checked_round(w, Nearest))
+            .collect::<Result<_>>()?;
         Ok(Self {
-            a: a.clone(),
-            b: b.clone(),
-            center,
-            half,
-            precision,
+            domain,
             coefficients,
         })
     }
@@ -140,12 +155,12 @@ impl ChebyshevSeries {
 
     /// Output precision of [`Self::eval`] and [`Self::integral`] in bits.
     pub fn precision(&self) -> u64 {
-        self.precision
+        self.domain.precision
     }
 
     /// The closed interpolation interval, in ascending order.
     pub fn interval(&self) -> (&Float, &Float) {
-        (&self.a, &self.b)
+        (&self.domain.a, &self.domain.b)
     }
 
     /// Coefficients in increasing degree order, including guard bits.
@@ -157,13 +172,13 @@ impl ChebyshevSeries {
     /// and arguments outside the interpolation interval give [`Error::Domain`].
     pub fn eval(&self, x: &Float) -> Result<Float> {
         check(x)?;
-        if x < &self.a || x > &self.b {
+        if x < &self.domain.a || x > &self.domain.b {
             return Err(Error::Domain);
         }
-        let w = self.half.precision();
+        let w = self.domain.half.precision();
         let t = x
-            .checked_sub(&self.center, w, Nearest)?
-            .checked_div(&self.half, w, Nearest)?;
+            .checked_sub(&self.domain.center, w, Nearest)?
+            .checked_div(&self.domain.half, w, Nearest)?;
         let twice = t.checked_ldexp(1)?;
         let (mut b1, mut b2) = (Float::zero(w), Float::zero(w));
         let mut diff = Float::zero(w);
@@ -174,13 +189,13 @@ impl ChebyshevSeries {
             core::mem::swap(&mut b1, &mut b2);
         }
         let constant = self.coefficients[0].checked_sub(&b2, w, Nearest)?;
-        t.checked_fma(&b1, &constant, self.precision, Nearest)
+        t.checked_fma(&b1, &constant, self.domain.precision, Nearest)
     }
 
     /// Differentiates with respect to `x`, preserving the interval and
     /// output precision. A constant gives an order-one zero series.
     pub fn derivative(&self) -> Result<Self> {
-        let w = self.half.precision();
+        let w = self.domain.half.precision();
         let zero = Float::zero(w);
         let mut coefficients = vec![zero.clone(); (self.order() - 1).max(1)];
         // d[k-1] = d[k+1] + 2k c[k], with the final d[0] halved.
@@ -191,22 +206,18 @@ impl ChebyshevSeries {
         }
         coefficients[0].checked_ldexp_assign(-1)?;
         for c in &mut coefficients {
-            *c = c.checked_div(&self.half, w, Nearest)?;
+            *c = c.checked_div(&self.domain.half, w, Nearest)?;
         }
         Ok(Self {
             coefficients,
-            a: self.a.clone(),
-            b: self.b.clone(),
-            center: self.center.clone(),
-            half: self.half.clone(),
-            precision: self.precision,
+            domain: self.domain.clone(),
         })
     }
 
     /// Computes the ordinary, unweighted definite integral of the polynomial
     /// from `a` to `b`. Only even-degree coefficients contribute.
     pub fn integral(&self) -> Result<Float> {
-        let w = self.half.precision();
+        let w = self.domain.half.precision();
         let mut terms = Vec::with_capacity(self.order().div_ceil(2));
         terms.push(self.coefficients[0].clone());
         for k in (2..self.order()).step_by(2) {
@@ -215,6 +226,10 @@ impl ChebyshevSeries {
             terms.push(-self.coefficients[k].checked_div(&den, w, Nearest)?);
         }
         let mean = Float::checked_sum(&terms, w, Nearest)?;
-        mean.checked_mul(&self.half.checked_ldexp(1)?, self.precision, Nearest)
+        mean.checked_mul(
+            &self.domain.half.checked_ldexp(1)?,
+            self.domain.precision,
+            Nearest,
+        )
     }
 }

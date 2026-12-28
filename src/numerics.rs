@@ -454,7 +454,7 @@ pub use brent::{brent_root, minimize_brent};
 #[cfg(feature = "fft")]
 mod chebyshev;
 #[cfg(feature = "fft")]
-pub use chebyshev::ChebyshevSeries;
+pub use chebyshev::{ChebyshevPlan, ChebyshevSeries};
 mod gaussian;
 pub use gaussian::GaussRule;
 

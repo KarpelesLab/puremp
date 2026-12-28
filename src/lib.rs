@@ -262,7 +262,7 @@ pub use dual::{Reverse, ReverseTape, reverse_gradient};
 #[cfg(feature = "numerics")]
 pub mod numerics;
 #[cfg(all(feature = "numerics", feature = "fft"))]
-pub use numerics::ChebyshevSeries;
+pub use numerics::{ChebyshevPlan, ChebyshevSeries};
 #[cfg(feature = "numerics")]
 pub use numerics::{
     ConstrainedResult, Constraint, CubicSpline, Estimate, EventDirection, GaussRule,

@@ -21,6 +21,14 @@ int main(void) {
     PurempFloat *one = puremp_float_from_double(1, 80);
     PurempFloat *two = puremp_float_from_double(2, 80);
     PurempFloat *neg = puremp_float_from_double(-1, 80);
+    expect(puremp_float_exp2m1(two, 80, 0), 3);
+    expect(puremp_float_exp10m1(two, 80, 0), 99);
+    expect(puremp_float_log2p1(one, 80, 0), 1);
+    expect(puremp_float_log10p1(zero, 80, 0), 0);
+    expect(puremp_float_sinc(zero, 80, 0), 1);
+    expect(puremp_float_sincpi(neg, 80, 0), 0);
+    assert(!puremp_float_log10p1(neg, 80, 0));
+    assert(!puremp_float_sincpi(NULL, 80, 0));
     const PurempFloat *xs[] = { one, half, neg };
     const PurempFloat *bad[] = { NULL };
     PurempInt *exponent = NULL;

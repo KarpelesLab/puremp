@@ -142,6 +142,7 @@ else:
 
 # Optional symbols keep earlier wheels usable for existing operations.
 for _names, _arity, _rounded in (
+    ("exp2m1 exp10m1 log2p1 log10p1 sinc sincpi", 1, True),
     ("log1mexp erfcx atanpi acospi asinpi tanpi dawson erfi", 1, True),
     ("logaddexp remainder fmod atan2pi hypergeometric_0f1", 2, True),
     ("hypergeometric_1f1", 3, True),
@@ -1061,6 +1062,30 @@ class Float(_Number):
 
     def log1p(self, precision=None, rounding=RoundingMode.NEAREST):
         return self._math("log1p", (), precision, rounding)
+
+    def exp2m1(self, precision=None, rounding=RoundingMode.NEAREST):
+        """Return 2**x - 1."""
+        return self._math("exp2m1", (), precision, rounding)
+
+    def exp10m1(self, precision=None, rounding=RoundingMode.NEAREST):
+        """Return 10**x - 1."""
+        return self._math("exp10m1", (), precision, rounding)
+
+    def log2p1(self, precision=None, rounding=RoundingMode.NEAREST):
+        """Return log2(1 + x) for x > -1."""
+        return self._math("log2p1", (), precision, rounding)
+
+    def log10p1(self, precision=None, rounding=RoundingMode.NEAREST):
+        """Return log10(1 + x) for x > -1."""
+        return self._math("log10p1", (), precision, rounding)
+
+    def sinc(self, precision=None, rounding=RoundingMode.NEAREST):
+        """Return sin(x)/x in radians, extended by 1 at zero."""
+        return self._math("sinc", (), precision, rounding)
+
+    def sincpi(self, precision=None, rounding=RoundingMode.NEAREST):
+        """Return sin(pi*x)/(pi*x), extended by 1 at zero."""
+        return self._math("sincpi", (), precision, rounding)
 
     def sinpi(self, precision=None, rounding=RoundingMode.NEAREST):
         return self._math("sinpi", (), precision, rounding)

@@ -402,9 +402,15 @@ threaded_reduction!(puremp_float_logsumexp_parallel, Reduction::LogSumExp);
 
 rounded!(puremp_float_exp2, checked_exp2);
 rounded!(puremp_float_expm1, checked_expm1);
+rounded!(puremp_float_exp2m1, checked_exp2m1);
+rounded!(puremp_float_exp10m1, checked_exp10m1);
 rounded!(puremp_float_log2, checked_log2);
 rounded!(puremp_float_log1p, checked_log1p);
+rounded!(puremp_float_log2p1, checked_log2p1);
+rounded!(puremp_float_log10p1, checked_log10p1);
 rounded!(puremp_float_sinpi, checked_sinpi);
+rounded!(puremp_float_sinc, checked_sinc);
+rounded!(puremp_float_sincpi, checked_sincpi);
 rounded!(puremp_float_cospi, checked_cospi);
 rounded!(puremp_float_asin, checked_asin);
 rounded!(puremp_float_acos, checked_acos);

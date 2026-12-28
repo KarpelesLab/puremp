@@ -401,13 +401,19 @@ to 16,384 ASCII bytes and 65,536 bits of precision.
 is the largest among the `Float` operands. Use `precision=` and `rounding=`
 to choose a different result precision or rounding direction.
 
-`exp2`, `expm1`, `log2`, `log1p`, `sinpi`, `cospi`, `asin`, `acos`, `atan`,
+`exp2`, `exp10`, `expm1`, `exp2m1`, `exp10m1`, `log2`, `log10`, `log1p`,
+`log2p1`, `log10p1`, `sinc`, `sincpi`, `sinpi`, `cospi`, `asin`, `acos`, `atan`,
 `sinh`, `cosh`, `tanh`, `asinh`, `acosh`, `atanh`, `erf`, `erfc`,
 `gamma`, `ln_gamma` and `zeta` use the
 same controls. These checked methods reject nonfinite and out-of-domain
 arguments with `ValueError`. For `zeta`, supply a nonnegative argument
 other than one. The class methods `Float.pi`, `Float.e`, `Float.ln2`,
 `Float.euler_gamma` and `Float.catalan` accept precision and rounding.
+
+For tiny inputs, `x.exp2m1()` computes 2ˣ − 1 without losing the small
+difference. Its inverse is `log2p1`. Use `exp10m1` and `log10p1` for base
+ten. The cardinal sines `sinc` and `sincpi` evaluate sin(x)/x and
+sin(πx)/(πx) respectively. Both return 1 at zero.
 
 ```pycon
 >>> from puremp import Float

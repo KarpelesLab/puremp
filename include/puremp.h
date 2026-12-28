@@ -286,9 +286,16 @@ PurempFloat *puremp_float_logsumexp_parallel(const PurempFloat *const *xs, size_
 
 PurempFloat *puremp_float_exp2(const PurempFloat *a, uint64_t precision, int rounding);
 PurempFloat *puremp_float_expm1(const PurempFloat *a, uint64_t precision, int rounding);
+PurempFloat *puremp_float_exp2m1(const PurempFloat *a, uint64_t precision, int rounding);
+PurempFloat *puremp_float_exp10m1(const PurempFloat *a, uint64_t precision, int rounding);
 PurempFloat *puremp_float_log2(const PurempFloat *a, uint64_t precision, int rounding);
 PurempFloat *puremp_float_log1p(const PurempFloat *a, uint64_t precision, int rounding);
+PurempFloat *puremp_float_log2p1(const PurempFloat *a, uint64_t precision, int rounding);
+PurempFloat *puremp_float_log10p1(const PurempFloat *a, uint64_t precision, int rounding);
 PurempFloat *puremp_float_sinpi(const PurempFloat *a, uint64_t precision, int rounding);
+/* sinc(x) = sin(x)/x and sincpi(x) = sin(pi*x)/(pi*x). Both give 1 at zero. */
+PurempFloat *puremp_float_sinc(const PurempFloat *a, uint64_t precision, int rounding);
+PurempFloat *puremp_float_sincpi(const PurempFloat *a, uint64_t precision, int rounding);
 PurempFloat *puremp_float_cospi(const PurempFloat *a, uint64_t precision, int rounding);
 PurempFloat *puremp_float_asin(const PurempFloat *a, uint64_t precision, int rounding);
 PurempFloat *puremp_float_acos(const PurempFloat *a, uint64_t precision, int rounding);

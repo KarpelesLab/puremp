@@ -4,8 +4,29 @@ The `series` feature includes exact rational coefficients and works
 with `no_std` and an allocator. Enable `float` as well to use
 `Taylor<Float>`. The coefficient of degree *k* is the derivative of
 order *k* divided by `k!`. All operations retain the specified order,
-including any trailing zeros, unless differentiation or integration
-changes the order by one.
+including any trailing zeros, unless differentiation, integration or
+solving a differential equation changes the order by one.
+
+## First-order linear differential equations
+
+Given *a* and *b* through degree *n*, `a.solve_linear_ode(&b, y0)`
+solves *y′* = *a y* + *b* with *y*(0) = *y₀* through degree *n* + 1.
+For example, the solution of *y′* = 2*t y*, *y*(0) = 1 is exp(*t*²).
+
+```rust
+use puremp::{Rational, Taylor};
+
+let t = Taylor::variable(Rational::ZERO, 7);
+let b = Taylor::constant(Rational::ZERO, 7);
+let y = (&t + &t).solve_linear_ode(&b, Rational::ONE)?;
+assert_eq!(y.order(), 8);
+assert_eq!(y.derivative(8), Some(Rational::from(1680)));
+# Ok::<(), puremp::Error>(())
+```
+
+The two inputs must have equal orders. Each new coefficient divides
+by its degree, so in characteristic *p* the solution order must be
+less than *p*. This restriction also applies to homogeneous equations.
 
 ## Substitution
 

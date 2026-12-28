@@ -280,6 +280,42 @@ impl<T: Field> Taylor<T> {
         }
         Ok(Self::new(out))
     }
+
+    /// Solves `y′ = self * y + forcing` with `y(0) = initial`.
+    /// Inputs through degree `n` determine the solution through degree
+    /// `n + 1`. The derivative of the result has the input order.
+    ///
+    /// Returns [`Error::Domain`] for unequal orders, nonfinite inputs or
+    /// an integer from 1 through `n + 1` without a multiplicative inverse.
+    pub fn solve_linear_ode(&self, forcing: &Self, initial: T) -> Result<Self> {
+        if self.order() != forcing.order()
+            || !finite_coefficients(self.coefficients())
+            || !finite_coefficients(forcing.coefficients())
+            || !finite_coefficients(core::slice::from_ref(&initial))
+        {
+            return Err(Error::Domain);
+        }
+        let mut y = Vec::with_capacity(self.coefficients.len() + 1);
+        y.push(initial);
+        let one = self.value().one();
+        let terms = self.active();
+        // (k + 1) y_{k+1} = b_k + sum_{i=0}^k a_i y_{k-i}.
+        for b in &forcing.coefficients {
+            let sum = convolution(terms, &y) + b.clone();
+            let divisor = multiple(&one, y.len());
+            let next = if T::EXACT {
+                sum * divisor.inv().ok_or(Error::Domain)?
+            } else {
+                if divisor.is_zero() {
+                    return Err(Error::Domain);
+                }
+                // Round the quotient once, including for a non-dyadic 1/n.
+                sum / divisor
+            };
+            y.push(next);
+        }
+        Ok(Self::new(y))
+    }
 }
 
 impl<T: Ring> Ring for Taylor<T> {

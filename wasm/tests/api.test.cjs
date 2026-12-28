@@ -123,6 +123,12 @@ test('checked constants, elementary and special functions', () => {
     assert.equal(x.exprel(3, 'up').toNumber(), 1.25);
     assert.equal(f(0).exprel().toNumber(), 1);
     assert.equal(f(1).cospiM1().toNumber(), -2);
+    assert.equal(f(0).sigmoid().toNumber(), 0.5);
+    assert.equal(f(0.5).logit().toNumber(), 0);
+    assert.equal(f(1000).logSigmoid().compare(f(-1000).softplus().neg()), 0);
+    assert.equal(f(1000).logSigmoid().compare(f(0)), -1);
+    assert.throws(() => f(1).logit());
+    assert.throws(() => f(0).logit());
     assert.throws(() => f(-1).log1pmx());
     assert.equal(Float.eulerGamma(96).toFixed(8), '0.57721566');
     assert.equal(Float.catalan(96).toFixed(8), '0.91596559');

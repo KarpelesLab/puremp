@@ -298,6 +298,12 @@ PurempFloat *puremp_float_exprel(const PurempFloat *a, uint64_t precision, int r
 PurempFloat *puremp_float_log1pmx(const PurempFloat *a, uint64_t precision, int rounding);
 PurempFloat *puremp_float_cosm1(const PurempFloat *a, uint64_t precision, int rounding);
 PurempFloat *puremp_float_cospi_m1(const PurempFloat *a, uint64_t precision, int rounding);
+/* Logistic probability, ln(1+exp(x)), ln(sigmoid(x)) and log odds.
+ * All require finite inputs. Logit also requires 0 < x < 1. */
+PurempFloat *puremp_float_sigmoid(const PurempFloat *a, uint64_t precision, int rounding);
+PurempFloat *puremp_float_softplus(const PurempFloat *a, uint64_t precision, int rounding);
+PurempFloat *puremp_float_log_sigmoid(const PurempFloat *a, uint64_t precision, int rounding);
+PurempFloat *puremp_float_logit(const PurempFloat *a, uint64_t precision, int rounding);
 PurempFloat *puremp_float_sinpi(const PurempFloat *a, uint64_t precision, int rounding);
 /* sinc(x) = sin(x)/x and sincpi(x) = sin(pi*x)/(pi*x). Both give 1 at zero. */
 PurempFloat *puremp_float_sinc(const PurempFloat *a, uint64_t precision, int rounding);

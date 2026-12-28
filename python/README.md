@@ -428,6 +428,20 @@ True
 
 ```
 
+`sigmoid` converts log odds to a probability and `logit` inverts it on
+the open interval (0, 1). `softplus` computes ln(1 + exp(x)). Use
+`log_sigmoid` to retain the log probability when the probability itself
+would round to one.
+
+```pycon
+>>> x = Float(1000, 113)
+>>> x.sigmoid() == 1
+True
+>>> x.log_sigmoid() == -(-x).softplus() < 0
+True
+
+```
+
 ```pycon
 >>> from puremp import Float
 >>> print(Float(1.25, 3).fma(1.25, -1.5).to_string(4))

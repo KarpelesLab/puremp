@@ -189,6 +189,7 @@ precision while rounding up. `x.round(80)` changes precision to 80 bits.
 | Shifted functions | `exp2m1`, `exp10m1`, `log2p1`, `log10p1` |
 | Exponential ratio and log remainder | `exprel` for (exp(x) − 1)/x with value 1 at zero, `log1pmx` for ln(1 + x) − x |
 | Cosine minus one | `cosm1` (radians), `cospiM1` (half turns) |
+| Probability transforms | `sigmoid`, `softplus`, `logSigmoid`, `logit` for inputs strictly between 0 and 1 |
 | Cardinal sines | `sinc` for sin(x)/x, `sincpi` for sin(πx)/(πx), both 1 at zero |
 | Circular functions in radians | `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `y.atan2(x)` |
 | Half turns | `sinpi`, `cospi`, `sinCospi`, `tanpi`, `asinpi`, `acospi`, `atanpi`, `y.atan2pi(x)` |

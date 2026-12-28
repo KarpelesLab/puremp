@@ -6,6 +6,19 @@ from puremp import Float, RoundingMode
 
 
 class ScalarTests(unittest.TestCase):
+    def test_probability_transforms(self):
+        x = Float(1000, 113)
+        self.assertEqual(x.sigmoid(), 1)
+        self.assertLess(x.sigmoid(rounding=RoundingMode.TOWARD_NEGATIVE), 1)
+        self.assertLess(x.log_sigmoid(), 0)
+        self.assertEqual(x.log_sigmoid(), -(-x).softplus())
+        self.assertEqual(Float(0).sigmoid(), 0.5)
+        self.assertEqual(Float(0.5).logit(), 0)
+        self.assertEqual(Float(-3, 80).sigmoid(160).logit(80), -3)
+        for invalid in (0, 1, -1, 2):
+            with self.assertRaises(ValueError):
+                Float(invalid).logit()
+
     def test_cancellation_near_zero(self):
         x = Float(1, 96).ldexp(-2000)
         leading = Float(-1, 96).ldexp(-4001)

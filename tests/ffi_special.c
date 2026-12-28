@@ -21,6 +21,14 @@ int main(void) {
     PurempFloat *one = puremp_float_from_double(1, 80);
     PurempFloat *two = puremp_float_from_double(2, 80);
     PurempFloat *neg = puremp_float_from_double(-1, 80);
+    expect(puremp_float_sigmoid(zero, 80, 0), 0.5);
+    expect(puremp_float_logit(half, 80, 0), 0);
+    expect(puremp_float_softplus(zero, 80, 0), 0.6931471805599453);
+    expect(puremp_float_log_sigmoid(zero, 80, 0), -0.6931471805599453);
+    expect(puremp_float_sigmoid(two, 3, 3), 0.875);
+    assert(!puremp_float_logit(one, 80, 0));
+    assert(!puremp_float_logit(zero, 80, 0));
+    assert(!puremp_float_sigmoid(NULL, 80, 0));
     expect(puremp_float_exprel(zero, 80, 0), 1);
     expect(puremp_float_log1pmx(zero, 80, 0), 0);
     expect(puremp_float_cosm1(zero, 80, 0), 0);

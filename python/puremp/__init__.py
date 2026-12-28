@@ -142,6 +142,7 @@ else:
 
 # Optional symbols keep earlier wheels usable for existing operations.
 for _names, _arity, _rounded in (
+    ("sigmoid softplus log_sigmoid logit", 1, True),
     ("exprel log1pmx cosm1 cospi_m1", 1, True),
     ("exp2m1 exp10m1 log2p1 log10p1 sinc sincpi", 1, True),
     ("log1mexp erfcx atanpi acospi asinpi tanpi dawson erfi", 1, True),
@@ -1079,6 +1080,22 @@ class Float(_Number):
     def cospi_m1(self, precision=None, rounding=RoundingMode.NEAREST):
         """Return cos(pi*x) - 1 in half turns."""
         return self._math("cospi_m1", (), precision, rounding)
+
+    def sigmoid(self, precision=None, rounding=RoundingMode.NEAREST):
+        """Return the logistic probability 1/(1 + exp(-x))."""
+        return self._math("sigmoid", (), precision, rounding)
+
+    def softplus(self, precision=None, rounding=RoundingMode.NEAREST):
+        """Return ln(1 + exp(x))."""
+        return self._math("softplus", (), precision, rounding)
+
+    def log_sigmoid(self, precision=None, rounding=RoundingMode.NEAREST):
+        """Return ln(sigmoid(x)), preserving small negative tails."""
+        return self._math("log_sigmoid", (), precision, rounding)
+
+    def logit(self, precision=None, rounding=RoundingMode.NEAREST):
+        """Return the log odds ln(x/(1 - x)) for 0 < x < 1."""
+        return self._math("logit", (), precision, rounding)
 
     def exp2m1(self, precision=None, rounding=RoundingMode.NEAREST):
         """Return 2**x - 1."""

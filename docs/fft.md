@@ -1,0 +1,117 @@
+# Fourier and cosine transforms
+
+The `fft` feature provides arbitrary-length transforms over `Float` and
+`Complex<Float>`. It works with `no_std` and an allocator. For a single
+transform, use a free function. For repeated transforms at the same
+length and precision, a plan saves the cost of generating the roots and
+any Bluestein convolution kernel.
+
+| Input | Forward | Normalized inverse | Plan |
+| --- | --- | --- | --- |
+| Complex samples | `fft` | `ifft` | `FftPlan` |
+| Real samples | `rfft` | `irfft` | `FftPlan` |
+| Real samples in a cosine basis | `dct` | `idct` | `DctPlan` |
+
+Each transform takes O(*n* log *n*) arithmetic operations and O(*n*)
+space. Power-of-two lengths use radix two. Other positive lengths use
+Bluestein's algorithm. Empty inputs produce empty outputs.
+For small prime lengths, Bluestein setup and padding can make a direct
+transform with precomputed coefficients faster. Benchmark at the lengths
+and precisions you use.
+
+## Real spectra
+
+The forward Fourier transform uses the negative sign in the exponent.
+The inverse uses the positive sign and divides by the sample count.
+For real samples, the negative frequencies are complex conjugates of
+the positive frequencies. `rfft` returns just the bins at indices 0
+through floor(*n*/2) for *n* positive. Bin zero holds the sum of the
+samples. It must be real, as must the last bin for even lengths, the
+Nyquist frequency.
+
+Store the sample count alongside the bins. For example, both four and
+five samples produce three bins. Use `irfft(&bins, n, precision)` or
+a plan with the original length to reconstruct the signal.
+
+```rust
+use puremp::{FftPlan, Float, RoundingMode::Nearest};
+
+let plan = FftPlan::new(4, 128)?;
+let mut work = plan.workspace();
+let (mut bins, mut samples) = (Vec::new(), Vec::new());
+for amplitude in [1., 2.] {
+    let x = [amplitude, 0., -amplitude, 0.].map(|v| Float::from_f64(v, 128, Nearest));
+    plan.rfft_into(&x, &mut bins, &mut work)?;
+    assert_eq!(bins.len(), 3);
+    assert_eq!(bins[1].re.to_f64(), 2. * amplitude);
+    plan.irfft_into(&bins, &mut samples, &mut work)?;
+    assert_eq!(samples, x);
+}
+# Ok::<(), puremp::Error>(())
+```
+
+The `_into` methods resize the output vector on success and leave it
+unchanged on validation errors. Complex signals can use
+`fft_in_place` and `ifft_in_place` with the same workspace. Plans
+are immutable, so concurrent operations can share a plan with separate
+workspaces.
+
+## Convolution and correlation
+
+`convolve_real` returns the linear convolution. The inputs are padded
+internally to avoid wraparound. For nonempty inputs the result has
+length `a.len() + b.len() - 1`.
+
+`correlate_real` sums `a[j + lag] * b[j]` over the overlapping samples
+at each lag. The output begins at lag `-(b.len() - 1)` and ends at
+`a.len() - 1`. Index `b.len() - 1` holds the zero-lag result.
+`autocorrelate_real` computes just the nonnegative lags using one forward
+spectrum. At lag zero it returns the signal energy. All three operations
+return an empty vector if either input is empty.
+
+```rust
+use puremp::{Float, RoundingMode::Nearest, autocorrelate_real, convolve_real, correlate_real};
+
+let sample = |v| Float::from_f64(v, 96, Nearest);
+let a = [1., 2., 3.].map(sample);
+let b = [4., 5.].map(sample);
+assert_eq!(convolve_real(&a, &b, 96)?, [4., 13., 22., 15.].map(sample));
+assert_eq!(correlate_real(&a, &b, 96)?, [5., 14., 23., 12.].map(sample));
+assert_eq!(autocorrelate_real(&a, 96)?, [14., 8., 3.].map(sample));
+# Ok::<(), puremp::Error>(())
+```
+
+## Cosine coefficients
+
+The type-II discrete cosine transform uses the unscaled sum
+`C[k] = Σ x[j] cos(π (j + ½) k / n)` over all samples. The normalized
+type-III inverse computes `(C[0] + 2 Σ C[k] cos(π (j + ½) k / n)) / n`
+at sample *j*, summing over *k* from 1 through *n* − 1.
+
+Keeping only the first coefficient reconstructs the mean.
+
+```rust
+use puremp::{Float, RoundingMode::Nearest, fft::DctPlan};
+
+let plan = DctPlan::new(4, 96)?;
+let x = [2., 0., 4., 6.].map(|v| Float::from_f64(v, 96, Nearest));
+let mut c = plan.dct(&x)?;
+assert_eq!(c[0].to_f64(), 12.);
+c[1..].fill(Float::zero(96));
+let mean = plan.idct(&c)?;
+assert!(mean.iter().all(|v| v.to_f64() == 3.));
+# Ok::<(), puremp::Error>(())
+```
+
+## Precision and parallelism
+
+Specify a positive output precision in bits per component. Inputs must
+be finite. The transforms use guard bits and round to nearest.
+Cancellation can still leave small absolute errors in bins whose true
+value is near zero. Use a tolerance based on the signal scale and repeat
+at higher precision to check sensitive results.
+
+Enable `parallel` for the `_parallel` variants. They preserve the serial
+rounding order. Either a serial or parallel plan constructor works with
+both execution modes. See [parallel execution](parallel.md) for worker
+limits and pool configuration.

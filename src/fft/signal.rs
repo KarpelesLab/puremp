@@ -96,7 +96,7 @@ fn linear<const PAR: bool>(a: &[Float], b: &[Float], p: u64, op: Operation) -> R
     let roots = roots(n, w);
     let spectrum = |values: &[Float]| {
         let mut z = Vec::with_capacity(n / 2);
-        real::pack(values, &mut z, w);
+        real::pack(values.iter(), &mut z, w);
         z.resize(n / 2, zero(w));
         radix_two::<PAR>(&mut z, &roots);
         real::split::<PAR, false>(&mut z, &roots, w);

@@ -300,13 +300,14 @@ pub use simplex::{LinearProgram, LpResult, Relation, simplex};
 pub mod fft;
 #[cfg(feature = "fft")]
 pub use fft::{
-    FftPlan, FftWorkspace, autocorrelate_real, convolve, convolve_real, correlate_real, fft, ifft,
-    irfft, rfft,
+    DctPlan, FftPlan, FftWorkspace, autocorrelate_real, convolve, convolve_real, correlate_real,
+    dct, fft, idct, ifft, irfft, rfft,
 };
 #[cfg(all(feature = "fft", feature = "parallel"))]
 pub use fft::{
     autocorrelate_real_parallel, convolve_parallel, convolve_real_parallel,
-    correlate_real_parallel, fft_parallel, ifft_parallel, irfft_parallel, rfft_parallel,
+    correlate_real_parallel, dct_parallel, fft_parallel, idct_parallel, ifft_parallel,
+    irfft_parallel, rfft_parallel,
 };
 
 #[cfg(feature = "units")]

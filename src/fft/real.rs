@@ -157,14 +157,21 @@ impl FftPlan {
             return Err(Error::Domain);
         }
         validate_values(input.iter())?;
+        self.forward_samples::<PAR>(input.iter(), output, work);
+        Ok(())
+    }
+
+    // Also used with a permuted iterator for a cosine transform.
+    pub(super) fn forward_samples<'a, const PAR: bool>(
+        &self,
+        input: impl Iterator<Item = &'a Float>,
+        output: &mut Vec<C>,
+        work: &mut FftWorkspace,
+    ) {
         let (n, w, p) = (self.len, self.working, self.precision);
         output.clear();
         if n < 2 || !n.is_power_of_two() {
-            output.extend(
-                input
-                    .iter()
-                    .map(|x| C::new(x.round(w, Nearest), Float::zero(w))),
-            );
+            output.extend(input.map(|x| C::new(x.round(w, Nearest), Float::zero(w))));
             self.execute::<PAR>(output, work, false);
             output.truncate(bins(n));
             if n != 0 {
@@ -184,7 +191,6 @@ impl FftPlan {
             }
             output.push(C::new(nyquist, Float::zero(p)));
         }
-        Ok(())
     }
 
     fn real_inverse<const PAR: bool>(
@@ -193,9 +199,19 @@ impl FftPlan {
         output: &mut Vec<Float>,
         work: &mut FftWorkspace,
     ) -> Result<()> {
-        let (n, w, p) = (self.len, self.working, self.precision);
-        check_bins(input, n)?;
+        check_bins(input, self.len)?;
         validate(input)?;
+        self.inverse_bins::<PAR>(input, output, work);
+        Ok(())
+    }
+
+    pub(super) fn inverse_bins<const PAR: bool>(
+        &self,
+        input: &[C],
+        output: &mut Vec<Float>,
+        work: &mut FftWorkspace,
+    ) {
+        let (n, w, p) = (self.len, self.working, self.precision);
         output.clear();
         output.reserve_exact(n);
         if n < 2 || !n.is_power_of_two() {
@@ -221,19 +237,15 @@ impl FftPlan {
                 output.extend([v.re, v.im]);
             }
         }
-        Ok(())
     }
 }
 
-pub(super) fn pack(input: &[Float], data: &mut Vec<C>, w: u64) {
-    let (pairs, last) = input.as_chunks::<2>();
-    data.extend(
-        pairs
-            .iter()
-            .map(|[a, b]| C::new(a.round(w, Nearest), b.round(w, Nearest))),
-    );
-    if let [a] = last {
-        data.push(C::new(a.round(w, Nearest), Float::zero(w)));
+pub(super) fn pack<'a>(mut input: impl Iterator<Item = &'a Float>, data: &mut Vec<C>, w: u64) {
+    while let Some(a) = input.next() {
+        let b = input
+            .next()
+            .map_or_else(|| Float::zero(w), |b| b.round(w, Nearest));
+        data.push(C::new(a.round(w, Nearest), b));
     }
 }
 

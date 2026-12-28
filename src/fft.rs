@@ -1,4 +1,9 @@
-//! Arbitrary-precision discrete Fourier transforms and linear convolution.
+//! Arbitrary-precision Fourier and cosine transforms, convolution and correlation.
+//!
+//! For real signals, [`rfft`] and [`irfft`] use only the nonnegative
+//! frequencies. [`dct`] and [`idct`] transform between real samples and
+//! cosine coefficients. Reuse [`FftPlan`] or [`DctPlan`] for repeated
+//! transforms at the same length and precision.
 //!
 //! With the `poly` feature, `Poly::mul_fft` multiplies float, complex float
 //! or integer polynomials. Integers use exact modular transforms.
@@ -698,6 +703,11 @@ fn convolution<const PAR: bool>(a: &[C], b: &[C], precision: u64) -> Result<Vec<
     }
     Ok(x)
 }
+
+mod cosine;
+pub use cosine::{DctPlan, dct, idct};
+#[cfg(feature = "parallel")]
+pub use cosine::{dct_parallel, idct_parallel};
 
 mod signal;
 #[cfg(feature = "poly")]

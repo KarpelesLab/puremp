@@ -200,9 +200,10 @@ pub(crate) fn call(name: &str, args: &[Rational], places: Option<u32>) -> Result
 fn floating(name: &str, args: &[Rational], places: Option<u32>) -> Result<Rational, String> {
     let nargs = match name {
         "pi" | "e" | "ln2" => 0,
-        "sqrt" | "exp" | "exp2" | "exp10" | "expm1" | "exp2m1" | "exp10m1" | "ln" | "log2"
-        | "log10" | "log1p" | "log2p1" | "log10p1" | "sin" | "cos" | "tan" | "sinpi" | "cospi"
-        | "sinc" | "sincpi" | "asin" | "acos" | "atan" => 1,
+        "sqrt" | "exp" | "exp2" | "exp10" | "expm1" | "exp2m1" | "exp10m1" | "exprel" | "ln"
+        | "log2" | "log10" | "log1p" | "log2p1" | "log10p1" | "log1pmx" | "sin" | "cos" | "tan"
+        | "sinpi" | "cospi" | "sinc" | "sincpi" | "cosm1" | "cospi_m1" | "asin" | "acos"
+        | "atan" => 1,
         "atan2" | "hypot" => 2,
         _ => return Err(format!("unknown function `{name}`")),
     };
@@ -239,17 +240,21 @@ fn approximate(name: &str, args: &[Rational], p: u64) -> Result<Rational, String
                 "expm1" => x.checked_expm1(p, Nearest),
                 "exp2m1" => x.checked_exp2m1(p, Nearest),
                 "exp10m1" => x.checked_exp10m1(p, Nearest),
+                "exprel" => x.checked_exprel(p, Nearest),
                 "ln" => x.checked_ln(p, Nearest),
                 "log2" => x.checked_log2(p, Nearest),
                 "log10" => x.checked_log10(p, Nearest),
                 "log1p" => x.checked_log1p(p, Nearest),
                 "log2p1" => x.checked_log2p1(p, Nearest),
                 "log10p1" => x.checked_log10p1(p, Nearest),
+                "log1pmx" => x.checked_log1pmx(p, Nearest),
                 "sin" => x.checked_sin(p, Nearest),
                 "cos" => x.checked_cos(p, Nearest),
+                "cosm1" => x.checked_cosm1(p, Nearest),
                 "tan" => x.checked_tan(p, Nearest),
                 "sinpi" => x.checked_sinpi(p, Nearest),
                 "cospi" => x.checked_cospi(p, Nearest),
+                "cospi_m1" => x.checked_cospi_m1(p, Nearest),
                 "sinc" => x.checked_sinc(p, Nearest),
                 "sincpi" => x.checked_sincpi(p, Nearest),
                 "asin" => x.checked_asin(p, Nearest),

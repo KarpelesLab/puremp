@@ -19,6 +19,10 @@ fn precedence_and_functions() {
         ("log10p1(99)", 2.),
         ("sinc(0)", 1.),
         ("sincpi(3)", 0.),
+        ("exprel(0)", 1.),
+        ("log1pmx(-0)", 0.),
+        ("cosm1(0)", 0.),
+        ("cospi_m1(1 / 2)", -1.),
         (" .25e+2 + 1.E-1 ", 25.1),
         ("fma(hypot(3,4),2,-1)", 9.),
         ("atan2(1,0)*2/pi", 1.),
@@ -75,6 +79,8 @@ fn malformed_and_bounded() {
         "(1+2",
         "x",
         "sin()",
+        "exprel()",
+        "cospi_m1(1,2)",
         "2pi",
         "1 2",
         "3π",
@@ -90,6 +96,7 @@ fn malformed_and_bounded() {
     }
     assert_eq!(eval("1/-0"), Err(Error::DivisionByZero));
     assert_eq!(eval("sqrt(-1)"), Err(Error::Domain));
+    assert_eq!(eval("log1pmx(-1)"), Err(Error::Domain));
     assert_eq!(eval("log2p1(-1)"), Err(Error::Domain));
     assert_eq!(eval("log10p1(-2)"), Err(Error::Domain));
     assert_eq!(eval("1e-9999999"), Err(Error::ResourceLimit));
@@ -98,5 +105,23 @@ fn malformed_and_bounded() {
     assert_eq!(eval(&" ".repeat(16385)), Err(Error::ResourceLimit));
     for prefix in ["(", "-", "sin(", "1^"] {
         assert_eq!(eval(&prefix.repeat(65)), Err(Error::ResourceLimit));
+    }
+}
+
+#[test]
+fn small_differences_respect_the_expression_rounding_mode() {
+    for mode in [
+        Nearest,
+        TowardNegative,
+        TowardPositive,
+        TowardZero,
+        AwayFromZero,
+    ] {
+        let eval = |s: &str| Float::eval(s, 53, mode).unwrap();
+        let x = eval("2^-20000");
+        assert_eq!(eval("exprel(2^-20000)"), x.exprel(53, mode));
+        assert_eq!(eval("log1pmx(-2^-20000)"), x.neg().log1pmx(53, mode));
+        assert_eq!(eval("cosm1(2^-20000)"), x.cosm1(53, mode));
+        assert_eq!(eval("cospi_m1(2^-20000)"), x.cospi_m1(53, mode));
     }
 }

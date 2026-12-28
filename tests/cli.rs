@@ -168,9 +168,31 @@ fn stable_exponentials_and_cardinal_sines() {
     assert!(run(&["--approx", "4"], "log2p1(-1)\n").starts_with("error: "));
 }
 
+#[cfg(feature = "float")]
+#[test]
+fn relative_functions_and_small_cosine_differences() {
+    let input = "exprel(0)\nexprel(1)\nlog1pmx(1e-200)*1e400\ncosm1(1e-200)*1e400\ncospi_m1(1e-200)*1e400\ncospi_m1(1/2)\n";
+    assert_eq!(
+        run(&["--approx", "6"], input),
+        "1.000000\n1.718282\n-0.500000\n-0.500000\n-4.934802\n-1.000000\n"
+    );
+    let help = run(&["--help"], "");
+    for name in ["exprel", "log1pmx", "cosm1", "cospi_m1"] {
+        assert!(help.contains(name));
+        assert!(run(&[], &format!("{name}(0)\n")).contains("requires approximate mode"));
+    }
+    for bad in ["log1pmx(-1)", "cospi_m1(1,2)", "exprel()"] {
+        assert!(run(&["--approx", "6"], &format!("{bad}\n")).starts_with("error: "));
+    }
+}
+
 #[cfg(not(feature = "float"))]
 #[test]
 fn exact_only_build_has_clear_diagnostic() {
     assert!(!run(&["--help"], "").contains("--approx"));
+    assert_eq!(
+        run(&[], "cospi_m1(0)\n"),
+        "error: cospi_m1 requires the float feature\n"
+    );
     assert!(run(&[], ":approx\npi()\n1/2\n").ends_with("requires the float feature\n1/2\n"));
 }

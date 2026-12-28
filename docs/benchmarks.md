@@ -60,12 +60,12 @@ under load. Inspect the paired samples before attributing a change to code.
 ## Numerical workloads
 
 Use `--numerics` to select the [numerical suite](../tools/numerics_benchmarks.rs).
-Both revisions need real FFTs, Taylor series, LU and sparse Lanczos. To
-compare against the implementation before mixed-radix transforms and
-blocked exact division, run
+Both revisions need real FFTs, Taylor reversion, quadrature, Chebyshev
+interpolation, logistic regression, LU and sparse Lanczos. To compare
+with a revision that supports the full suite, run
 
 ```sh
-python3 tools/benchmarks.py --numerics --base 92cbcf1 --head HEAD --pairs 7 \
+python3 tools/benchmarks.py --numerics --base 6c825f8 --head HEAD --pairs 7 \
     --output target/benchmarks/numerics
 ```
 
@@ -77,6 +77,15 @@ results against known values.
 - Multiplication and composition of order-128 geometric series. The
   composition uses both exact rationals and 128-bit floats. An order-256
   square root of 1 + t exercises a sparse input with a dense result.
+- Exact reversion of t − t² and substitution of t + t² into a geometric
+  series through degree 256. The final coefficients are a Catalan number
+  and a Fibonacci number, respectively.
+- Setup of 48-point Gauss–Legendre and 512-point Gauss–Chebyshev rules,
+  and interpolation of x² at 512 interior Chebyshev nodes. The setup
+  timings exclude evaluation of the second moment used for validation.
+- Logistic regression with 512 observations split evenly across four
+  distinct predictor rows. The fitted probabilities must reproduce
+  the four observed rates of 7/8, 3/4, 1/4 and 1/8.
 - A dense rational reciprocal of order 512 and exponential of order 256.
   The checks multiply the reciprocal back and take the logarithm of the
   exponential.

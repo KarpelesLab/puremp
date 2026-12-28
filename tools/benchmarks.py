@@ -127,7 +127,7 @@ def report(base, head, pairs, dest, suite, features):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--numerics", action="store_true",
-                        help="compare real transforms, Taylor series and sparse Lanczos")
+                        help="compare transforms, series, quadrature, regression and linear algebra")
     parser.add_argument("--base", default="HEAD", help="baseline git revision")
     parser.add_argument("--head", default=".", help="candidate git revision or . for working tree")
     parser.add_argument("--pairs", type=int, default=7)
@@ -138,7 +138,7 @@ def main():
         parser.error("--pairs must be at least 3")
     if args.numerics:
         suite = "numerics_benchmarks.rs"
-        features = ["std", "fft", "series", "linalg", "sparse"]
+        features = ["std", "fft", "series", "linalg", "sparse", "numerics", "stats"]
     else:
         suite, features = "benchmarks.rs", FEATURES
     with tempfile.TemporaryDirectory() as temp:

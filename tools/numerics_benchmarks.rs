@@ -1,8 +1,8 @@
 //! Paired numerical workloads for tools/benchmarks.py --numerics.
 //! Keep both revisions on exactly the same inputs and public APIs.
 use puremp::{
-    Float, Matrix, Rational, Ring, RoundingMode::Nearest, SparseMatrix, Taylor, convolve_real,
-    lanczos, lu, rfft,
+    ChebyshevSeries, Float, GaussRule, Int, Matrix, Rational, Ring, RoundingMode::Nearest,
+    SparseMatrix, Taylor, convolve_real, lanczos, logistic_regression, lu, rfft,
 };
 use std::hint::black_box;
 mod benchmark_measure;
@@ -11,6 +11,8 @@ use benchmark_measure::measure;
 fn main() {
     signals();
     series();
+    interpolation();
+    regression();
     factor();
     spectrum();
 }
@@ -86,6 +88,25 @@ fn series() {
     measure("rational sqrt(1+t), order 256", || {
         black_box(&x).sqrt().unwrap()
     });
+    let t = Taylor::variable(Rational::ZERO, 256);
+    let quadratic = &t - &t.pow(2);
+    let catalan = Rational::new(Int::binomial(510, 255), Int::from(256));
+    assert_eq!(quadratic.revert().unwrap().coefficients()[256], catalan);
+    measure("rational reversion of t-t², order 256", || {
+        black_box(&quadratic).revert().unwrap()
+    });
+
+    // 1/(1-t-t²) generates the Fibonacci numbers starting with 1, 1.
+    let geom = Taylor::new(vec![Rational::ONE; 257]);
+    let inner = &t + &t.pow(2);
+    let expected = (0..256).fold((Int::ONE, Int::ONE), |(a, b), _| (b.clone(), a + b));
+    assert_eq!(
+        geom.compose(&inner).unwrap().coefficients()[256],
+        Rational::from(expected.0)
+    );
+    measure("rational composition with t+t², order 256", || {
+        black_box(&geom).compose(&inner).unwrap()
+    });
 
     let dense = Taylor::new(
         (0..=512)
@@ -117,6 +138,52 @@ fn series() {
     measure("dense rational exponential, order 256", || {
         black_box(&exponent).exp().unwrap()
     });
+}
+
+fn interpolation() {
+    let p = 128;
+    let f = |x| Float::from_f64(x, p, Nearest);
+    let (a, b) = (f(-1.), f(1.));
+    let second = f(2.) / f(3.);
+    let legendre = || GaussRule::legendre(black_box(48), p).unwrap();
+    assert_eq!(legendre().integrate(|x| x * x).unwrap(), second);
+    measure("48-point Gauss-Legendre setup, 128 bits", legendre);
+    let chebyshev = || GaussRule::chebyshev_first(black_box(512), p).unwrap();
+    assert_eq!(
+        chebyshev().integrate(|x| x * x).unwrap(),
+        Float::pi(p, Nearest).ldexp(-1)
+    );
+    measure("512-point Gauss-Chebyshev setup, 128 bits", chebyshev);
+    let fit = || ChebyshevSeries::interpolate(black_box(512), &a, &b, p, |x| x * x).unwrap();
+    assert_eq!(fit().integral().unwrap(), second);
+    measure("512-point Chebyshev interpolation, 128 bits", fit);
+}
+
+fn regression() {
+    let p = 128;
+    let f = |x| Float::from_f64(x, p, Nearest);
+    // Four groups of 128 observations. The empirical logits are
+    // ±ln(7) and ±ln(3), exactly representable by a linear predictor.
+    let mut rows = Vec::new();
+    let mut outcomes = Vec::new();
+    for (x, y, wins) in [(1., 1., 112), (1., -1., 96), (-1., 1., 32), (-1., -1., 16)] {
+        for i in 0..128 {
+            rows.extend([f(x), f(y)]);
+            outcomes.push(f(if i < wins { 1. } else { 0. }));
+        }
+    }
+    let design = Matrix::new(512, 2, rows);
+    let fit = || logistic_regression(black_box(&design), &outcomes, p, 32).unwrap();
+    let model = fit();
+    let tol = f(1.).ldexp(-116);
+    for (j, rate) in [0.875, 0.75, 0.25, 0.125].into_iter().enumerate() {
+        let row = &design.as_slice()[256 * j..][..2];
+        assert!((model.predict(row, p).unwrap() - f(rate)).abs() < tol);
+    }
+    measure(
+        "logistic fit, 512 observations in four groups, 128 bits",
+        fit,
+    );
 }
 
 fn factor() {

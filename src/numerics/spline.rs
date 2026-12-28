@@ -167,7 +167,7 @@ impl<'a> Grid<'a> {
             return Float::zero(self.w);
         }
         let limit = number(3, self.w) * d;
-        if slope.abs() > limit.abs() {
+        if slope.cmp_abs(&limit).is_some_and(|v| v.is_gt()) {
             limit
         } else {
             slope
@@ -353,7 +353,7 @@ impl CubicSpline {
         let w = piece.cubic.precision();
         let l = x.checked_sub(&self.x[i], w, Nearest)?;
         let r = x.checked_sub(&self.x[i + 1], w, Nearest)?;
-        let (k, t, a) = if l <= r.abs() {
+        let (k, t, a) = if l.cmp_abs(&r).is_some_and(|v| v.is_le()) {
             (i, l, &piece.left)
         } else {
             (i + 1, r, &piece.right)

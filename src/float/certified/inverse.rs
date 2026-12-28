@@ -134,7 +134,7 @@ fn angle(y: &Float, x: &Float, p: u64, mode: RoundingMode, limit: u64) -> Result
     if x.is_zero() || y.is_infinite() {
         return multiple_of_pi(2 * sign, p, mode, limit);
     }
-    let swap = y.abs() > x.abs();
+    let swap = y.cmp_abs(x).is_some_and(|v| v.is_gt());
     let (a, b) = if swap { (x, y) } else { (y, x) };
     let quadrant = Quadrant {
         offset: if swap {

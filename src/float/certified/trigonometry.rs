@@ -905,7 +905,7 @@ impl Float {
         if x.is_zero() || (self.is_infinite() && !x.is_infinite()) {
             return Ok(quarters(2 * a, p, m));
         }
-        if self.abs() == x.abs() {
+        if self.cmp_abs(x).is_some_and(|v| v.is_eq()) {
             return Ok(quarters(if left { 3 * a } else { a }, p, m));
         }
         if p > MAX_BITS {

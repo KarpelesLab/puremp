@@ -149,7 +149,7 @@ fn sum(values: impl Iterator<Item = Float>, w: u64) -> Float {
     let mut correction = Float::zero(w);
     for x in values {
         let next = &sum + &x;
-        let low = if sum.abs() >= x.abs() {
+        let low = if sum.cmp_abs(&x).is_some_and(|v| v.is_ge()) {
             (&sum - &next) + x
         } else {
             (&x - &next) + sum

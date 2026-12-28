@@ -18,7 +18,29 @@ fn mixed_precision_order_at_limb_boundaries() {
                 assert_eq!(a.partial_cmp(&y), Some(expected));
                 assert_eq!(y.partial_cmp(&a), Some(expected.reverse()));
                 assert_eq!(a.neg().partial_cmp(&y.neg()), Some(expected.reverse()));
+                assert_eq!(a.neg().cmp_abs(&y), Some(expected));
+                assert_eq!(y.cmp_abs(&a.neg()), Some(expected.reverse()));
             }
+        }
+    }
+}
+
+#[test]
+fn magnitude_comparison_including_special_values() {
+    let values = [
+        Float::nan(113),
+        Float::neg_infinity(1),
+        Float::infinity(128),
+        Float::zero(2),
+        Float::neg_zero(31),
+        from_i64(-1, 129).ldexp(1i64 << 60),
+        from_i64(3, 2).ldexp(-(1i64 << 60)),
+        from_i64(-3, 64),
+        from_i64(3, 512),
+    ];
+    for a in &values {
+        for b in &values {
+            assert_eq!(a.cmp_abs(b), a.abs().partial_cmp(&b.abs()));
         }
     }
 }

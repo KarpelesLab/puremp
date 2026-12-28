@@ -1560,21 +1560,40 @@ fn cmp_aligned(wide: &Nat, narrow: &Nat, shift: u64) -> Ordering {
 }
 
 impl Float {
-    /// Compares two finite values by magnitude-and-sign (neither NaN).
-    fn cmp_finite(&self, other: &Float) -> Ordering {
+    /// Compares absolute values without copying the significands or
+    /// rounding to a common precision. Either NaN gives `None`. The two
+    /// signs of zero compare equal, as do the two signs of infinity.
+    ///
+    /// ```
+    /// use core::cmp::Ordering;
+    /// use puremp::{Float, RoundingMode::Nearest};
+    /// let a = Float::from_f64(-2., 53, Nearest);
+    /// let b = Float::from_f64(1., 200, Nearest);
+    /// assert_eq!(a.cmp_abs(&b), Some(Ordering::Greater));
+    /// ```
+    #[inline]
+    pub fn cmp_abs(&self, other: &Float) -> Option<Ordering> {
+        self.compare::<true>(other)
+    }
+
+    fn compare<const ABS: bool>(&self, other: &Float) -> Option<Ordering> {
+        if self.is_nan() || other.is_nan() {
+            return None;
+        }
         let rank = |f: &Float| -> i8 {
-            match &f.repr {
+            let signed: i8 = match &f.repr {
                 Repr::Inf(true) => -2,
                 Repr::Normal { neg: true, .. } => -1,
                 Repr::Zero(_) => 0,
                 Repr::Normal { neg: false, .. } => 1,
                 Repr::Inf(false) => 2,
                 Repr::NaN => unreachable!(),
-            }
+            };
+            if ABS { signed.abs() } else { signed }
         };
         match rank(self).cmp(&rank(other)) {
             Ordering::Equal => {}
-            non_eq => return non_eq,
+            non_eq => return Some(non_eq),
         }
         // Same class: only Normal-vs-Normal needs a magnitude compare.
         if let (
@@ -1601,9 +1620,9 @@ impl Float {
                     }
                     Ordering::Greater => cmp_aligned(sa, sb, self.precision - other.precision),
                 });
-            return if *neg { m.reverse() } else { m };
+            return Some(if !ABS && *neg { m.reverse() } else { m });
         }
-        Ordering::Equal
+        Some(Ordering::Equal)
     }
 }
 
@@ -1615,10 +1634,7 @@ impl PartialEq for Float {
 
 impl PartialOrd for Float {
     fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        if self.is_nan() || other.is_nan() {
-            return None;
-        }
-        Some(self.cmp_finite(other))
+        self.compare::<false>(other)
     }
 }
 

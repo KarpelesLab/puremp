@@ -263,12 +263,6 @@ pub fn lu_parallel(a: &Matrix<Float>, precision: u64) -> Result<Lu> {
     lu_impl::<true>(a, precision)
 }
 
-// Partial pivoting on finite values at one working precision. Normal
-// significands have equal bit lengths, and zero sorts below every exponent.
-fn magnitude(x: &Float) -> (Option<i64>, Option<&crate::Nat>) {
-    (x.exponent(), x.significand())
-}
-
 // One destination and scratch space per block. Retain the working
 // precision and single rounding of each Schur complement update.
 fn update_row(
@@ -299,7 +293,10 @@ fn lu_impl<const PAR: bool>(a: &Matrix<Float>, precision: u64) -> Result<Lu> {
     for k in 0..n {
         let mut pivot = k;
         for i in k + 1..n {
-            if magnitude(u.get(i, k)) > magnitude(u.get(pivot, k)) {
+            if u.get(i, k)
+                .cmp_abs(u.get(pivot, k))
+                .is_some_and(|v| v.is_gt())
+            {
                 pivot = i;
             }
         }
@@ -310,7 +307,7 @@ fn lu_impl<const PAR: bool>(a: &Matrix<Float>, precision: u64) -> Result<Lu> {
             if reference.is_zero() {
                 for i in 0..n {
                     let x = a.get(i, k);
-                    if x.abs() > reference.abs() {
+                    if x.cmp_abs(reference).is_some_and(|v| v.is_gt()) {
                         reference = x;
                     }
                 }

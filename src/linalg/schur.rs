@@ -113,7 +113,7 @@ impl Schur {
         let mid = (&a + &d) * half;
         let (mut left, mut right) = (&mid + &root, &mid - &root);
         let det = a * d - b * c;
-        if left.abs() > right.abs() {
+        if left.cmp_abs(&right).is_some_and(|v| v.is_gt()) {
             right = det / &left;
         } else if !right.is_zero() {
             left = det / &right;

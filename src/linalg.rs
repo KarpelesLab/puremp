@@ -784,7 +784,7 @@ fn projection(terms: impl Iterator<Item = Float>, w: u64) -> Float {
     for x in terms {
         let (next, rounding) = sum.add_ternary(&x, w, Nearest);
         if !rounding.is_eq() {
-            let residual = if sum.abs() >= x.abs() {
+            let residual = if sum.cmp_abs(&x).is_some_and(|v| v.is_ge()) {
                 (&sum - &next) + x
             } else {
                 (&x - &next) + sum

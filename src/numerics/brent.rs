@@ -78,7 +78,7 @@ pub fn brent_root<T: Evaluation<Float>>(
     if !fb.is_zero() && fa.is_sign_negative() == fb.is_sign_negative() {
         return Err(Error::Domain);
     }
-    if fa.abs() < fb.abs() {
+    if fa.cmp_abs(&fb).is_some_and(|v| v.is_lt()) {
         core::mem::swap(&mut a, &mut b);
         core::mem::swap(&mut fa, &mut fb);
     }
@@ -127,7 +127,7 @@ pub fn brent_root<T: Evaluation<Float>>(
         } else {
             (a, fa) = (s, fs);
         }
-        if fa.abs() < fb.abs() {
+        if fa.cmp_abs(&fb).is_some_and(|v| v.is_lt()) {
             core::mem::swap(&mut a, &mut b);
             core::mem::swap(&mut fa, &mut fb);
         }

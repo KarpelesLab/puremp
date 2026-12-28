@@ -107,14 +107,9 @@ impl TridiagonalLu {
         let mut swaps = vec![false; lower.len()];
         let mut scratch = FloatScratch::new();
         let mut tmp = Float::zero(w);
-        // All nonzero significands now have w bits. Compare magnitudes
-        // without allocating copies, treating zero as the smallest.
-        fn magnitude(x: &Float) -> (Option<i64>, Option<&crate::Nat>) {
-            (x.exponent(), x.significand())
-        }
         for i in 0..lower.len() {
             // No other row can contain a nonzero entry in column i.
-            if magnitude(&lower[i]) > magnitude(&diag[i]) {
+            if lower[i].cmp_abs(&diag[i]).is_some_and(|v| v.is_gt()) {
                 swaps[i] = true;
                 swap(&mut lower[i], &mut diag[i]);
                 swap(&mut upper[i], &mut diag[i + 1]);

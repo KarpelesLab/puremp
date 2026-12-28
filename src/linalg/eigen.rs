@@ -47,7 +47,7 @@ fn back_substitute(
         // [b, λ−a] and [λ−d, c] span the same complex line.
         let b = t.get(end, end + 1);
         let c = t.get(end + 1, end);
-        if b.abs() >= c.abs() {
+        if b.cmp_abs(c).is_some_and(|v| v.is_ge()) {
             x[end] = real(b.clone());
             x[end + 1] = shifted(end).neg();
         } else {

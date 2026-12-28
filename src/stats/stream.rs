@@ -9,7 +9,7 @@ fn count(n: u64, w: u64) -> Float {
 // Error-free summation of two values already at precision w.
 fn add_pair(x: &Float, y: &Float, w: u64) -> (Float, Float) {
     let hi = x.add(y, w, Nearest);
-    let lo = if x.abs() >= y.abs() {
+    let lo = if x.cmp_abs(y).is_some_and(|v| v.is_ge()) {
         (x - &hi) + y
     } else {
         (y - &hi) + x

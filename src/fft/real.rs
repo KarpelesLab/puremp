@@ -18,13 +18,13 @@ use super::*;
 /// # Ok::<(), puremp::Error>(())
 /// ```
 pub fn rfft(input: &[Float], precision: u64) -> Result<Vec<C>> {
-    forward::<false>(input, precision)
+    FftPlan::new(input.len(), precision)?.rfft(input)
 }
 
 /// Parallel [`rfft`] with identical rounding.
 #[cfg(feature = "parallel")]
 pub fn rfft_parallel(input: &[Float], precision: u64) -> Result<Vec<C>> {
-    forward::<true>(input, precision)
+    FftPlan::new_parallel(input.len(), precision)?.rfft_parallel(input)
 }
 
 /// Inverts the nonnegative frequencies returned by [`rfft`], including
@@ -32,117 +32,301 @@ pub fn rfft_parallel(input: &[Float], precision: u64) -> Result<Vec<C>> {
 /// length to distinguish even and odd signals. Returns [`Error::Domain`]
 /// for a mismatched bin count or a nonreal DC or Nyquist bin.
 pub fn irfft(input: &[C], len: usize, precision: u64) -> Result<Vec<Float>> {
-    inverse::<false>(input, len, precision)
+    check_bins(input, len)?;
+    FftPlan::new(len, precision)?.irfft(input)
 }
 
 /// Parallel [`irfft`] with identical rounding.
 #[cfg(feature = "parallel")]
 pub fn irfft_parallel(input: &[C], len: usize, precision: u64) -> Result<Vec<Float>> {
-    inverse::<true>(input, len, precision)
+    check_bins(input, len)?;
+    FftPlan::new_parallel(len, precision)?.irfft_parallel(input)
 }
 
 fn bins(n: usize) -> usize {
     n / 2 + usize::from(n != 0)
 }
 
-fn forward<const PAR: bool>(input: &[Float], p: u64) -> Result<Vec<C>> {
-    let n = input.len();
-    let w = working_precision(p, n)?;
-    if n < 2 || !n.is_power_of_two() {
-        let plan = FftPlan::build::<PAR>(n, p)?;
-        let x: Vec<_> = input
-            .iter()
-            .map(|v| C::new(v.clone(), Float::zero(p)))
-            .collect();
-        plan.check(&x)?;
-        let mut y = plan.transform::<PAR>(&x, false);
-        y.truncate(bins(n));
-        if n != 0 {
-            y[0].im = Float::zero(p);
-            if n.is_multiple_of(2) {
-                y[n / 2].im = Float::zero(p);
-            }
-        }
-        return Ok(y);
-    }
-    let m = n / 2;
-    let mut z: Vec<_> = input
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .map(|[a, b]| C::new(a.clone(), b.clone()))
-        .collect();
-    validate(&z)?;
-    for v in &mut z {
-        round_output(v, w);
-    }
-    let roots = roots(n, w);
-    radix_two::<PAR>(&mut z, &roots);
-    let mut y = vec![zero(w); m + 1];
-    // Z = FFT(even + i·odd). E and O follow from Z[k] and conj(Z[m-k]).
-    // X[k] = E[k] + W^k O[k]. Treat the two real axes separately.
-    y[0].re = z[0].re.add(&z[0].im, p, Nearest);
-    y[m].re = z[0].re.sub(&z[0].im, p, Nearest);
-    y[0].im = Float::zero(p);
-    y[m].im = Float::zero(p);
-    batches::<PAR>(&mut y[1..m], 256, |start, part| {
-        for (k, dst) in (start + 1..).zip(part) {
-            let (a, b) = (&z[k], &z[m - k]);
-            let even = C::new(&a.re + &b.re, &a.im - &b.im);
-            let odd = C::new(&a.im + &b.im, &b.re - &a.re);
-            let t = product(&roots[k], &odd);
-            *dst = half(C::new(&even.re + &t.re, &even.im + &t.im));
-            round_output(dst, p);
-        }
-    });
-    Ok(y)
-}
-
-fn half(mut z: C) -> C {
-    z.re.checked_ldexp_assign(-1).unwrap();
-    z.im.checked_ldexp_assign(-1).unwrap();
-    z
-}
-
-fn inverse<const PAR: bool>(input: &[C], n: usize, p: u64) -> Result<Vec<Float>> {
+fn check_bins(input: &[C], n: usize) -> Result<()> {
     if input.len() != bins(n)
         || (n != 0
             && (!input[0].im.is_zero() || (n.is_multiple_of(2) && !input[n / 2].im.is_zero())))
     {
         return Err(Error::Domain);
     }
-    let w = working_precision(p, n)?;
-    validate(input)?;
-    if n < 2 || !n.is_power_of_two() {
-        let plan = FftPlan::build::<PAR>(n, p)?;
-        let mut full = input.to_vec();
-        full.extend((input.len()..n).map(|k| input[n - k].conj()));
-        return Ok(plan
-            .transform::<PAR>(&full, true)
-            .into_iter()
-            .map(|x| x.re)
-            .collect());
+    Ok(())
+}
+
+impl FftPlan {
+    /// Real forward transform at this plan's length and precision.
+    /// Returns nonnegative frequencies as in [`rfft`].
+    pub fn rfft(&self, input: &[Float]) -> Result<Vec<C>> {
+        let mut output = Vec::new();
+        self.rfft_into(input, &mut output, &mut FftWorkspace::new())?;
+        Ok(output)
     }
-    let m = n / 2;
-    let roots = roots(n, w);
-    let bins: Vec<_> = input.iter().map(|x| rounded(x, w)).collect();
-    let mut z = vec![zero(w); m];
-    // conj(Z[k]) = conj(E[k] + i·O[k]), where 2O[k] =
-    // conj(W^k)·(X[k] - conj(X[m-k])). Conjugate before the forward FFT.
-    batches::<PAR>(&mut z, 256, |start, part| {
-        for (k, out) in (start..).zip(part) {
-            let (a, b) = (&bins[k], &bins[m - k]);
-            let dif = C::new(&a.re - &b.re, &a.im + &b.im);
-            let odd = product(&roots[k].conj(), &dif);
-            *out = half(C::new((&a.re + &b.re) - odd.im, (&b.im - &a.im) - odd.re));
+
+    /// Real inverse transform using the plan's original signal length.
+    /// The DC bin and any Nyquist bin must be real. See [`irfft`].
+    pub fn irfft(&self, input: &[C]) -> Result<Vec<Float>> {
+        let mut output = Vec::new();
+        self.irfft_into(input, &mut output, &mut FftWorkspace::new())?;
+        Ok(output)
+    }
+
+    /// Writes a real signal's half spectrum into a reusable vector.
+    /// Resizes the vector on success. Errors leave it unchanged.
+    ///
+    /// ```
+    /// use puremp::{FftPlan, Float, RoundingMode::Nearest};
+    /// let plan = FftPlan::new(4, 128)?;
+    /// let x = [1., 0., -1., 0.].map(|v| Float::from_f64(v, 128, Nearest));
+    /// let mut work = plan.workspace();
+    /// let (mut bins, mut samples) = (Vec::new(), Vec::new());
+    /// plan.rfft_into(&x, &mut bins, &mut work)?;
+    /// assert_eq!(bins.len(), 3);
+    /// plan.irfft_into(&bins, &mut samples, &mut work)?;
+    /// assert_eq!(samples, x);
+    /// # Ok::<(),puremp::Error>(())
+    /// ```
+    pub fn rfft_into(
+        &self,
+        input: &[Float],
+        output: &mut Vec<C>,
+        work: &mut FftWorkspace,
+    ) -> Result<()> {
+        self.real_forward::<false>(input, output, work)
+    }
+
+    /// Writes normalized real samples into a reusable vector. Errors
+    /// leave the output unchanged. The vector is resized on success.
+    pub fn irfft_into(
+        &self,
+        input: &[C],
+        output: &mut Vec<Float>,
+        work: &mut FftWorkspace,
+    ) -> Result<()> {
+        self.real_inverse::<false>(input, output, work)
+    }
+
+    /// Parallel [`Self::rfft`] with identical rounding.
+    #[cfg(feature = "parallel")]
+    pub fn rfft_parallel(&self, input: &[Float]) -> Result<Vec<C>> {
+        let mut output = Vec::new();
+        self.rfft_into_parallel(input, &mut output, &mut FftWorkspace::new())?;
+        Ok(output)
+    }
+
+    /// Parallel [`Self::irfft`] with identical rounding.
+    #[cfg(feature = "parallel")]
+    pub fn irfft_parallel(&self, input: &[C]) -> Result<Vec<Float>> {
+        let mut output = Vec::new();
+        self.irfft_into_parallel(input, &mut output, &mut FftWorkspace::new())?;
+        Ok(output)
+    }
+
+    /// Parallel [`Self::rfft_into`] with caller-owned buffers.
+    #[cfg(feature = "parallel")]
+    pub fn rfft_into_parallel(
+        &self,
+        input: &[Float],
+        output: &mut Vec<C>,
+        work: &mut FftWorkspace,
+    ) -> Result<()> {
+        self.real_forward::<true>(input, output, work)
+    }
+
+    /// Parallel [`Self::irfft_into`] with caller-owned buffers.
+    #[cfg(feature = "parallel")]
+    pub fn irfft_into_parallel(
+        &self,
+        input: &[C],
+        output: &mut Vec<Float>,
+        work: &mut FftWorkspace,
+    ) -> Result<()> {
+        self.real_inverse::<true>(input, output, work)
+    }
+
+    fn real_forward<const PAR: bool>(
+        &self,
+        input: &[Float],
+        output: &mut Vec<C>,
+        work: &mut FftWorkspace,
+    ) -> Result<()> {
+        if input.len() != self.len {
+            return Err(Error::Domain);
         }
-    });
-    radix_two::<PAR>(&mut z, &roots);
-    finish_inverse::<PAR>(&mut z, w);
-    let mut out = Vec::with_capacity(n);
-    for mut v in z {
-        round_output(&mut v, p);
-        out.extend([v.re, v.im]);
+        validate_values(input.iter())?;
+        let (n, w, p) = (self.len, self.working, self.precision);
+        output.clear();
+        if n < 2 || !n.is_power_of_two() {
+            output.extend(
+                input
+                    .iter()
+                    .map(|x| C::new(x.round(w, Nearest), Float::zero(w))),
+            );
+            self.execute::<PAR>(output, work, false);
+            output.truncate(bins(n));
+            if n != 0 {
+                output[0].im = Float::zero(p);
+                if n.is_multiple_of(2) {
+                    output[n / 2].im = Float::zero(p);
+                }
+            }
+        } else {
+            output.reserve_exact(n / 2 + 1);
+            pack(input, output, w);
+            radix_two::<PAR>(output, &self.roots);
+            split::<PAR, false>(output, &self.roots, p);
+            let nyquist = core::mem::replace(&mut output[0].im, Float::zero(p));
+            for v in &mut output[1..] {
+                round_output(v, p);
+            }
+            output.push(C::new(nyquist, Float::zero(p)));
+        }
+        Ok(())
     }
-    Ok(out)
+
+    fn real_inverse<const PAR: bool>(
+        &self,
+        input: &[C],
+        output: &mut Vec<Float>,
+        work: &mut FftWorkspace,
+    ) -> Result<()> {
+        let (n, w, p) = (self.len, self.working, self.precision);
+        check_bins(input, n)?;
+        validate(input)?;
+        output.clear();
+        output.reserve_exact(n);
+        if n < 2 || !n.is_power_of_two() {
+            // The complex inverse starts with a conjugation. Fill the
+            // reflected half in its final orientation, rounding only once.
+            let mut full = Vec::with_capacity(n);
+            full.extend(input.iter().map(|z| self.prepare(z, true)));
+            full.extend((input.len()..n).map(|k| rounded(&input[n - k], w)));
+            self.execute::<PAR>(&mut full, work, true);
+            output.extend(full.into_iter().map(|z| z.re));
+        } else {
+            let z = &mut work.buffer;
+            z.clear();
+            z.reserve_exact(n / 2);
+            z.push(C::new(
+                input[0].re.round(w, Nearest),
+                input[n / 2].re.round(w, Nearest),
+            ));
+            z.extend(input[1..n / 2].iter().map(|v| rounded(v, w)));
+            unpack::<PAR>(z, &self.roots, w);
+            for mut v in z.drain(..) {
+                round_output(&mut v, p);
+                output.extend([v.re, v.im]);
+            }
+        }
+        Ok(())
+    }
+}
+
+fn pack(input: &[Float], data: &mut Vec<C>, w: u64) {
+    let (pairs, last) = input.as_chunks::<2>();
+    data.extend(
+        pairs
+            .iter()
+            .map(|[a, b]| C::new(a.round(w, Nearest), b.round(w, Nearest))),
+    );
+    if let [a] = last {
+        data.push(C::new(a.round(w, Nearest), Float::zero(w)));
+    }
+}
+
+fn unpack<const PAR: bool>(data: &mut [C], roots: &[C], w: u64) {
+    split::<PAR, true>(data, roots, w);
+    radix_two::<PAR>(data, roots);
+    finish_inverse::<PAR>(data, w);
+}
+
+fn halve(z: &mut C) {
+    z.re.checked_ldexp_assign(-1).unwrap();
+    z.im.checked_ldexp_assign(-1).unwrap();
+}
+
+// A packed spectrum stores the real DC and Nyquist values together
+// in entry zero. The other bins occur in k, m-k pairs, m = n/2.
+// In the inverse direction prepare the conjugated packed samples
+// required by the normalized inverse transformation.
+fn split<const PAR: bool, const INVERSE: bool>(z: &mut [C], roots: &[C], axis: u64) {
+    let m = z.len();
+    let a = &mut z[0];
+    let sum = a.re.add(&a.im, axis, Nearest);
+    if INVERSE {
+        a.im = a.im.sub(&a.re, axis, Nearest);
+        a.re = sum;
+        halve(a);
+    } else {
+        a.im = a.re.sub(&a.im, axis, Nearest);
+        a.re = sum;
+    }
+    if m == 1 {
+        return;
+    }
+    if !INVERSE {
+        z[m / 2].im.neg_assign();
+    }
+    if m == 2 {
+        return;
+    }
+    let (left, right) = z.split_at_mut(m / 2 + 1);
+    let left = &mut left[1..m / 2];
+    #[cfg(feature = "parallel")]
+    if PAR {
+        let jobs = crate::parallel::workers(left.len(), 128);
+        if jobs > 1 {
+            let size = left.len().div_ceil(jobs);
+            let mut parts: Vec<_> = left.chunks_mut(size).zip(right.rchunks_mut(size)).collect();
+            crate::parallel::for_each_chunk_mut(&mut parts, 1, |j, task| {
+                let (low, high) = &mut task[0];
+                pairs::<INVERSE>(low, high, &roots[1 + j * size..]);
+            });
+            return;
+        }
+    }
+    pairs::<INVERSE>(left, right, &roots[1..]);
+}
+
+fn pairs<const INVERSE: bool>(left: &mut [C], right: &mut [C], roots: &[C]) {
+    let w = left[0].re.precision();
+    let mut op = Butterfly::new(w);
+    let mut even = zero(w);
+    let mut odd = zero(w);
+    for ((a, b), root) in left.iter_mut().zip(right.iter_mut().rev()).zip(roots) {
+        // E = a + conj(b), D = a - conj(b). In the forward direction
+        // T = W·(-iD), giving (E+T)/2 and conj(E-T)/2. For the inverse
+        // use T = W·conj(D) and undo the even/odd interleaving.
+        let s = &mut op.scratch;
+        s.add_into(&mut even.re, &a.re, &b.re, Nearest).unwrap();
+        s.sub_into(&mut even.im, &a.im, &b.im, Nearest).unwrap();
+        if INVERSE {
+            s.sub_into(&mut odd.re, &a.re, &b.re, Nearest).unwrap();
+            s.add_into(&mut odd.im, &a.im, &b.im, Nearest).unwrap();
+            odd.im.neg_assign();
+        } else {
+            s.add_into(&mut odd.re, &a.im, &b.im, Nearest).unwrap();
+            s.sub_into(&mut odd.im, &b.re, &a.re, Nearest).unwrap();
+        }
+        op.product(root, &odd);
+        let s = &mut op.scratch;
+        let t = &op.temp;
+        if INVERSE {
+            s.add_into(&mut a.re, &even.re, &t.im, Nearest).unwrap();
+            s.add_into(&mut a.im, &even.im, &t.re, Nearest).unwrap();
+            a.im.neg_assign();
+            s.sub_into(&mut b.re, &even.re, &t.im, Nearest).unwrap();
+            s.sub_into(&mut b.im, &even.im, &t.re, Nearest).unwrap();
+        } else {
+            s.add_into(&mut a.re, &even.re, &t.re, Nearest).unwrap();
+            s.add_into(&mut a.im, &even.im, &t.im, Nearest).unwrap();
+            s.sub_into(&mut b.re, &even.re, &t.re, Nearest).unwrap();
+            s.sub_into(&mut b.im, &t.im, &even.im, Nearest).unwrap();
+        }
+        halve(a);
+        halve(b);
+    }
 }

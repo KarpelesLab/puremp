@@ -60,10 +60,14 @@ fn product(a: &C, b: &C) -> C {
 }
 
 fn validate(data: &[C]) -> Result<()> {
-    if data.iter().any(|z| !z.re.is_finite() || !z.im.is_finite()) {
+    validate_values(data.iter().flat_map(|z| [&z.re, &z.im]))
+}
+
+fn validate_values<'a>(values: impl Iterator<Item = &'a Float> + Clone) -> Result<()> {
+    if values.clone().any(|v| !v.is_finite()) {
         return Err(Error::Domain);
     }
-    for x in data.iter().flat_map(|z| [&z.re, &z.im]) {
+    for x in values {
         if x.exponent()
             .is_some_and(|e| (i128::from(e) + i128::from(x.precision()) - 1).abs() >= 1 << 59)
         {
@@ -467,7 +471,9 @@ impl FftPlan {
         self.precision
     }
 
-    /// Number of temporary complex entries. Radix-two plans require none.
+    /// Temporary complex entries for in-place complex transforms.
+    /// Radix-two plans require none. A packed real inverse can instead
+    /// use the workspace to hold half the sample count.
     pub fn workspace_len(&self) -> usize {
         self.chirp.as_ref().map_or(0, |c| c.spectrum.len())
     }

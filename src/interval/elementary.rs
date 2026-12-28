@@ -33,6 +33,10 @@ impl Interval {
     monotone!(log2, checked_log2, false);
     monotone!(log10, checked_log10, false);
     monotone!(log1mexp, checked_log1mexp, true);
+    monotone!(sigmoid, checked_sigmoid, false);
+    monotone!(softplus, checked_softplus, false);
+    monotone!(log_sigmoid, checked_log_sigmoid, false);
+    monotone!(logit, checked_logit, false);
     monotone!(expm1, checked_expm1, false);
     // exprel(x) = ∫₀¹ exp(tx) dt is strictly increasing.
     monotone!(exprel, checked_exprel, false);

@@ -189,3 +189,26 @@ fn cosine_differences_include_interior_extrema_and_tiny_ranges() {
     ));
     assert!(matches!(iv(2., 1.).checked_cospi_m1(), Err(Error::Domain)));
 }
+
+#[test]
+fn probability_transforms_round_both_endpoints_outward() {
+    let x = iv(-20_000., 20_000.);
+    type Scalar = fn(&Float, u64, puremp::RoundingMode) -> Float;
+    for (r, f) in [
+        (x.sigmoid(), Float::sigmoid as Scalar),
+        (x.softplus(), Float::softplus),
+        (x.log_sigmoid(), Float::log_sigmoid),
+    ] {
+        assert_eq!(r.lower(), &f(x.lower(), 80, TowardNegative));
+        assert_eq!(r.upper(), &f(x.upper(), 80, TowardPositive));
+        assert!(!r.lower().is_zero() && !r.upper().is_zero());
+    }
+    let half = f(0.5);
+    let x = Interval::new(half.next_down(), half.next_up(), 80);
+    assert_eq!(x.logit().lower(), &x.lower().logit(80, TowardNegative));
+    assert_eq!(x.logit().upper(), &x.upper().logit(80, TowardPositive));
+    assert!(x.logit().contains_zero());
+    for x in [iv(0., 0.5), iv(0.5, 1.), iv(1., 0.)] {
+        assert!(matches!(x.checked_logit(), Err(Error::Domain)));
+    }
+}

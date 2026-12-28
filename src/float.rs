@@ -24,7 +24,8 @@
 //! `cospi`, `sinc`, `sincpi`, `cosm1`, `cospi_m1`), inverse circular functions
 //! (`asin`, `acos`, `atan`, `atan2`),
 //! hyperbolic functions (`sinh`, `cosh`, `tanh`, `asinh`, `acosh`,
-//! `atanh`), `erf`, `erfc`, `gamma`, `ln_gamma`, `zeta` and all five constants
+//! `atanh`), probability transforms (`sigmoid`, `softplus`, `log_sigmoid`, `logit`),
+//! `erf`, `erfc`, `gamma`, `ln_gamma`, `zeta` and all five constants
 //! use certified enclosures for finite in-domain inputs. Unless otherwise
 //! specified, ordinary methods panic on unrepresentable exponents or
 //! unresolved rounding after 65,536 extra bits. Checked methods return

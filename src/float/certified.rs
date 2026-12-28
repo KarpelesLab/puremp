@@ -42,6 +42,10 @@ enum Function {
     Asinh,
     Acosh,
     Atanh,
+    Sigmoid,
+    Softplus,
+    LogSigmoid,
+    Logit,
 }
 
 // Fractional bits available for extra work, including argument reduction.
@@ -94,6 +98,7 @@ mod gamma;
 mod hyperbolic;
 mod inverse;
 mod power;
+mod probability;
 mod relative;
 mod shifted;
 mod trigonometry;
@@ -363,6 +368,12 @@ fn evaluate(x: &Float, op: Function, p: u64, mode: RoundingMode, limit: u64) -> 
     }
     if matches!(op, Function::Asin | Function::Acos | Function::Atan) {
         return inverse::evaluate_inverse(x, op, p, mode, limit);
+    }
+    if matches!(
+        op,
+        Function::Sigmoid | Function::Softplus | Function::LogSigmoid | Function::Logit
+    ) {
+        return probability::transform(x, op, p, mode, limit);
     }
     if x.is_zero() {
         return Ok(match op {

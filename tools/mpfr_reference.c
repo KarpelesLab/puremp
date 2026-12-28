@@ -38,13 +38,23 @@ static void emit(const char *name, unary f, mpfr_srcptr x, mpfr_prec_t precision
 
 /* For functions without a direct MPFR equivalent, refine both
  * directed bounds until every rounding is decided. */
-enum composed_op { SINC, SINCPI, EXPREL, LOG1PMX, COSM1, COSPI_M1 };
+enum composed_op {
+    SINC, SINCPI, EXPREL, LOG1PMX, COSM1, COSPI_M1,
+    SIGMOID, SOFTPLUS, LOG_SIGMOID, LOGIT
+};
 
 static void composed(mpfr_srcptr x, mpfr_prec_t p, enum composed_op op) {
-    static const char *names[] = {"sinc", "sincpi", "exprel", "log1pmx", "cosm1", "cospi_m1"};
+    static const char *names[] = {
+        "sinc", "sincpi", "exprel", "log1pmx", "cosm1", "cospi_m1",
+        "sigmoid", "softplus", "log_sigmoid", "logit"
+    };
     mpfr_t a, lo, hi, pi, y, z;
     mpfr_init2(a, mpfr_get_prec(x));
-    mpfr_abs(a, x, MPFR_RNDN);
+    if (op == SIGMOID || op == LOG_SIGMOID) {
+        mpfr_neg(a, x, MPFR_RNDN);
+    } else {
+        mpfr_abs(a, x, MPFR_RNDN);
+    }
     mpfr_inits2(p, y, z, (mpfr_ptr)0);
     for (mpfr_prec_t guard = 32; ; guard *= 2) {
         if (guard > 65536) {
@@ -56,7 +66,23 @@ static void composed(mpfr_srcptr x, mpfr_prec_t p, enum composed_op op) {
         for (int upper = 0; upper <= 1; ++upper) {
             mpfr_ptr b = upper ? hi : lo;
             mpfr_rnd_t d = upper ? MPFR_RNDU : MPFR_RNDD;
-            if (mpfr_zero_p(a)) {
+            mpfr_rnd_t opposite = upper ? MPFR_RNDD : MPFR_RNDU;
+            if (op == SIGMOID) {
+                mpfr_exp(b, a, opposite);
+                mpfr_add_ui(b, b, 1, opposite);
+                mpfr_ui_div(b, 1, b, d);
+            } else if (op == SOFTPLUS) {
+                mpfr_exp(b, x, d);
+                mpfr_log1p(b, b, d);
+            } else if (op == LOG_SIGMOID) {
+                mpfr_exp(b, a, opposite);
+                mpfr_log1p(b, b, opposite);
+                mpfr_neg(b, b, d);
+            } else if (op == LOGIT) {
+                mpfr_ui_sub(b, 1, x, opposite);
+                mpfr_div(b, x, b, d);
+                mpfr_log(b, b, d);
+            } else if (mpfr_zero_p(a)) {
                 mpfr_set_ui(b, op == SINC || op == SINCPI || op == EXPREL, d);
             } else if (op == COSM1 || op == COSPI_M1) {
 #if MPFR_VERSION >= MPFR_VERSION_NUM(4, 2, 0)
@@ -214,6 +240,10 @@ static void cases(mpfr_srcptr x, mpfr_prec_t p) {
         emit("exp10", mpfr_exp10, x, p);
         emit("expm1", mpfr_expm1, x, p);
         composed(x, p, EXPREL);
+        composed(x, p, SIGMOID);
+        composed(x, p, SOFTPLUS);
+        composed(x, p, LOG_SIGMOID);
+        if (mpfr_sgn(x) > 0 && mpfr_cmp_ui(x, 1) < 0) composed(x, p, LOGIT);
 #if MPFR_VERSION >= MPFR_VERSION_NUM(4, 2, 0)
         emit("exp2m1", mpfr_exp2m1, x, p);
         emit("exp10m1", mpfr_exp10m1, x, p);
@@ -409,6 +439,22 @@ int main(int argc, char **argv) {
     gmp_randseed_ui(rng, seed);
     mpfr_t x, epsilon;
     mpfr_inits2(321, x, epsilon, (mpfr_ptr)0);
+    for (int sign = -1; sign <= 1; sign += 2) {
+        /* Explore saturation, the linear sigmoid midpoint, and the
+         * nearest neighbours of a probability of one half. */
+        mpfr_set_si(x, sign * 20000, MPFR_RNDN);
+        composed(x, 113, SIGMOID);
+        composed(x, 113, SOFTPLUS);
+        composed(x, 113, LOG_SIGMOID);
+        mpfr_set_si_2exp(x, sign, sign < 0 ? -113 : -112, MPFR_RNDN);
+        composed(x, 113, SIGMOID);
+        mpfr_set_ui_2exp(x, 1, -1, MPFR_RNDN);
+        if (sign < 0) mpfr_nextbelow(x);
+        else mpfr_nextabove(x);
+        composed(x, 113, LOGIT);
+    }
+    mpfr_set_ui_2exp(x, 1, -20000, MPFR_RNDN);
+    composed(x, 113, LOGIT);
 #if MPFR_VERSION >= MPFR_VERSION_NUM(4, 2, 0)
     /* Tiny arguments, shifted powers and their immediate neighbours. */
     for (int sign = -1; sign <= 1; sign += 2) {

@@ -142,6 +142,10 @@ fn compare_with_mpfr() {
                 let (ordinary, checked): (Unary, Option<Checked>) = match op {
                     "exp" => (Float::exp, Some(Float::checked_exp)),
                     "exp2" => (Float::exp2, Some(Float::checked_exp2)),
+                    "sigmoid" => (Float::sigmoid, Some(Float::checked_sigmoid)),
+                    "softplus" => (Float::softplus, Some(Float::checked_softplus)),
+                    "log_sigmoid" => (Float::log_sigmoid, Some(Float::checked_log_sigmoid)),
+                    "logit" => (Float::logit, Some(Float::checked_logit)),
                     "exprel" => (Float::exprel, Some(Float::checked_exprel)),
                     "log1pmx" => (Float::log1pmx, Some(Float::checked_log1pmx)),
                     "expm1" => (Float::expm1, Some(Float::checked_expm1)),

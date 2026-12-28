@@ -413,27 +413,43 @@ impl Rational {
     /// Returns the greatest integer `≤ self`.
     #[inline]
     pub fn floor(&self) -> Int {
-        self.num.div_floor(&self.den)
+        let q = self.trunc();
+        // An integer is the only canonical fraction with no remainder.
+        if self.is_negative() && !self.is_integer() {
+            q.sub(&Int::ONE)
+        } else {
+            q
+        }
     }
 
     /// Returns the least integer `≥ self`.
     pub fn ceil(&self) -> Int {
-        // ceil(a/b) = -floor(-a/b) for b > 0.
-        self.num.neg().div_floor(&self.den).neg()
+        let q = self.trunc();
+        if self.is_positive() && !self.is_integer() {
+            q.add(&Int::ONE)
+        } else {
+            q
+        }
     }
 
     /// Returns `self` truncated toward zero.
     #[inline]
     pub fn trunc(&self) -> Int {
-        self.num.div_trunc(&self.den)
+        if self.is_integer() {
+            self.num.clone()
+        } else {
+            self.num.div_trunc(&self.den)
+        }
     }
 
     /// Returns the nearest integer, rounding halves to even (banker's rounding,
     /// matching Mathematica's `Round`). E.g. `5/2 → 2`, `7/2 → 4`, `-5/2 → -2`.
     pub fn round(&self) -> Int {
-        let floor = self.num.div_floor(&self.den);
-        let rem = self.num.sub(&floor.mul(&self.den)); // 0 ≤ rem < den
-        let twice = rem.mul(&Int::from_i64(2));
+        if self.is_integer() {
+            return self.num.clone();
+        }
+        let (floor, rem) = self.num.div_rem_floor(&self.den);
+        let twice = rem.mul_u64(2);
         match twice.cmp(&self.den) {
             core::cmp::Ordering::Less => floor,
             core::cmp::Ordering::Greater => floor.add(&Int::ONE),

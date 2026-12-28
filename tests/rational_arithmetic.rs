@@ -100,3 +100,40 @@ fn workspace_handles_cancellation_and_zero_division() {
         assert_eq!(out, Rational::MINUS_ONE);
     }
 }
+
+#[test]
+fn rounding_uses_exact_remainders_even_for_wide_quotients() {
+    for k in [
+        Int::ZERO,
+        Int::ONE,
+        Int::ONE.mul_2k(200),
+        Int::ONE.mul_2k(257).add(&Int::ONE),
+    ] {
+        let next = k.add(&Int::ONE);
+        let d = Int::ONE.mul_2k(193);
+        let half = d.div_2k_trunc(1);
+        for r in [
+            Int::ZERO,
+            Int::ONE,
+            half.sub(&Int::ONE),
+            half.clone(),
+            half.add(&Int::ONE),
+        ] {
+            let x = Rational::new(k.mul(&d).add(&r), d.clone());
+            let ceil = if r.is_zero() { &k } else { &next };
+            let nearest = if r < half || (r == half && k.is_even()) {
+                &k
+            } else {
+                &next
+            };
+            assert_eq!(x.floor(), k);
+            assert_eq!(x.ceil(), *ceil);
+            assert_eq!(x.trunc(), k);
+            assert_eq!(x.round(), *nearest);
+            assert_eq!(x.neg().floor(), ceil.neg());
+            assert_eq!(x.neg().ceil(), k.neg());
+            assert_eq!(x.neg().trunc(), k.neg());
+            assert_eq!(x.neg().round(), nearest.neg());
+        }
+    }
+}

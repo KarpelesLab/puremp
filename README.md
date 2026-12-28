@@ -131,6 +131,10 @@ to avoid expanding a large exponent into a long run of zeros.
 
 `Limits` checks input bytes, integer magnitude bits and precision. Its
 `mul`, `pow`, `shl`, `add_decimal` and `quantize` methods check growth.
+For fractions, `check_rational` applies the bit limit to the numerator and
+denominator separately. `mul_rational` and `div_rational` check both inputs
+and cancel common factors before multiplying. `pow_rational` bounds each
+component throughout exponentiation and accepts signed powers.
 Bounds apply only to calls made through the limits object. Temporary buffers
 still require memory. The `checked_*` methods handle arithmetic errors such
 as a zero denominator, an invalid root or an unrepresentable exponent.
@@ -664,11 +668,25 @@ its remainder together. For a fixed modulus, `ModContext` reuses reduction
 data for `reduce`, `mul`, `square` and `pow`. Their `_into` forms also
 reuse an output `Nat`. Treat these operations as variable time.
 
+For exact fractions, keep a `RationalScratch` and a `Rational` result.
+Use `add_into`, `sub_into`, `mul_into`, `div_into` and `square_into` for
+individual operations. Use `sum_into` and `dot_into` for slices, or
+`addmul` and `submul` to update a running total one product at a time.
+Results stay in lowest terms. Division by zero and mismatched dot product
+lengths leave the destination unchanged.
+
 For repeated binary floating-point calculations, retain a `FloatScratch`
 and an output `Float`. The methods `add_into`, `sub_into`, `mul_into`,
 `square_into`, `fma_into`, `div_into`, `sqrt_into` and `hypot_into` round
 to the output precision and leave the destination unchanged on error.
-Call `release` to free the buffers.
+The vector methods `sum_into`, `dot_into` and `norm_into` round only the
+final result. They return its ordering relative to the exact answer.
+See the [dot product example](docs/cookbook.md#preserve-a-small-dot-product).
+
+Keeping both the result and workspace lets later calls reuse storage.
+Changes in size, cancellation and large intermediate products can still
+require allocations. Call `release` to free the workspace buffers.
+
 The `Float` methods `add_assign_round`, `sub_assign_round`,
 `mul_assign_round`, `square_assign_round`, `div_assign_round`,
 `sqrt_assign_round`, `hypot_assign_round` and `fma_assign_round` replace
@@ -712,10 +730,10 @@ available drafts) is the umbrella reference for much of this list.
 
 **Faster algorithms** (existing operations, correct today, just not maximally fast):
 
-- **Deeper multi-prime argument reduction** — the current `exp` multi-prime fast
-  path finds the reducing prime-log combination with an f64 Babai nearest-plane,
-  which caps its winning range; a higher-precision Babai over more primes would
-  widen it. Johansson, arXiv:2207.02501.
+- **Deeper multi-prime argument reduction** — certified `exp` and `ln` can
+  use precomputed prime logarithms through 16,384 bits. Measure whether
+  more primes and a higher-precision search for a reducing combination
+  improve performance beyond this range. Johansson, arXiv:2207.02501.
 
 - **Sieve throughput** — the reduction pass buckets BGJ1-style (eight centers
   per database scan), pre-filters pairs with a SimHash and threads its bucket

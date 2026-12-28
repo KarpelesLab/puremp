@@ -27,9 +27,10 @@ fn cancellation() -> Result<()> {
         sum.add_assign_round(&product, Nearest)?;
     }
     assert!(sum.is_zero());
-    let dot = Float::dot(&x, &y, P, Nearest);
-    assert_eq!(dot, -(&d * &d));
-    println!("Dot product with one final rounding ≈ {dot:e}");
+    let direction = scratch.dot_into(&mut sum, &x, &y, Nearest)?;
+    assert_eq!(direction, core::cmp::Ordering::Equal);
+    assert_eq!(sum, -(&d * &d));
+    println!("Dot product with one final rounding ≈ {sum:e}");
     Ok(())
 }
 

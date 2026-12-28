@@ -21,9 +21,19 @@ precision, so accumulating separately rounded products gives zero.
 the small result. Use `Float::checked_dot` to reject nonfinite inputs or
 mismatched lengths.
 
-When each product needs its own rounding, keep a `FloatScratch` and an
-output variable across calls to `mul_into` to reuse storage. The output
-variable sets the precision.
+For repeated dot products, retain a `FloatScratch` and an output `Float`.
+The example first obtains zero with `mul_into` and separate additions.
+It then reuses the same storage for a single rounding at the output
+precision. The returned ordering compares the result with the exact sum.
+
+```rust
+let direction = scratch.dot_into(&mut sum, &x, &y, Nearest)?;
+assert_eq!(direction, core::cmp::Ordering::Equal);
+assert_eq!(sum, -(&d * &d));
+```
+
+Use `sum_into` for a slice of terms or `norm_into` for a Euclidean norm
+with only the final square root rounded.
 
 ## Bound a special function
 

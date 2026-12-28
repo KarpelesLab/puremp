@@ -6,6 +6,34 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html) from `1.0.0`
 onward (pre-`1.0`, minor versions may contain breaking changes).
 
 ## [Unreleased]
+
+### Added
+
+- `Rational::square` and `RationalScratch` for repeated exact arithmetic,
+  multiply-accumulate, sums and dot products in lowest terms.
+- `Limits::check_rational`, `mul_rational`, `div_rational` and `pow_rational`
+  to bound numerator and denominator sizes. Products and quotients cancel
+  common factors before checking result sizes.
+- `FloatScratch::sum_into`, `dot_into` and `norm_into` reuse storage, round
+  once at the output precision and report the rounding direction.
+- [C](include/puremp.h) and [Python](python/README.md) access to reduced
+  rational components, integer rounding, reciprocals and signed powers.
+  Exact rational squaring is available in C, Python and [WebAssembly](wasm/README.md).
+- [Comparison reports](docs/comparison.md) for rational arithmetic and
+  floating-point reductions, including allocation budgets for reusable
+  workspaces and MPFR checks across the `exp` and `ln` reduction cutoffs.
+
+### Changed
+
+- Certified `exp` and `ln` can use prime logarithm tables through 16,384
+  bits. Higher-precision logarithms reuse storage for geometric means
+  and need fewer refinement attempts.
+- Checked floating-point matrix products and iterative refinement reuse
+  exact accumulators. LU and Cholesky solves reuse buffers across rows.
+- Rational arithmetic skips redundant reductions and integer copies.
+  Integer rounding uses one quotient and remainder, and GCDs reuse
+  division buffers for schoolbook remainder steps.
+
 ## [0.3.11](https://github.com/KarpelesLab/puremp/compare/v0.3.10...v0.3.11) - 2026-12-14
 
 ### Added
@@ -1304,5 +1332,5 @@ Initial release: the project scaffold and a working integer/rational core.
 > not yet tuned; sub-quadratic multiplication/division, subquadratic GCD, and
 > the floating-point arithmetic layer are on the roadmap.
 
-[Unreleased]: https://github.com/KarpelesLab/puremp/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/KarpelesLab/puremp/compare/v0.3.11...HEAD
 [0.1.0]: https://github.com/KarpelesLab/puremp/releases/tag/v0.1.0

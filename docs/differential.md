@@ -117,6 +117,27 @@ integer zeta values and points within 2⁻²⁰⁰ of 1 and −1. A separate sam
 compares ordinary `digamma` with MPFR as a regression test for its
 heuristic rounding.
 
+## Check and regenerate the prime logarithm tables
+
+The [comparison suite](comparison.md#what-is-measured) checks `exp` and
+`ln` against MPFR on both sides of the table cutoffs. The Rust unit test
+`certify_prime_log_tables` independently checks each stored integer for
+the primes 3 through 37. It computes a logarithm enclosure with the
+arithmetic–geometric mean at 48 extra bits, beyond the table's range.
+The entire enclosure must lie within half a unit of the stored value
+when scaled by 2^16448.
+
+Run the following commands to check the constants and print Rust arrays
+for [the table source](../src/float_mp_consts.rs).
+
+```sh
+cargo test --release --lib certify_prime_log_tables
+cargo test --release --lib regenerate_prime_log_tables -- --ignored --nocapture
+```
+
+The generator computes upper and lower bounds with 64 extra bits and
+requires both to round to the same integer. Neither command needs MPFR.
+
 ## Rebuild the reciprocal used for angle reduction
 
 The sine and cosine kernels read windows of a 65,536-bit approximation

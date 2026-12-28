@@ -99,6 +99,51 @@ impl RationalScratch {
         self.accumulate(out, a, b, true);
     }
 
+    /// Write the exact sum of a slice into `out`. An empty slice gives zero.
+    pub fn sum_into(&mut self, out: &mut Rational, xs: &[Rational]) {
+        let mut terms = xs.iter().filter(|x| !x.is_zero());
+        let Some(first) = terms.next() else {
+            *out = Rational::ZERO;
+            return;
+        };
+        self.add_into(out, first, terms.next().unwrap_or(&Rational::ZERO));
+        for x in terms {
+            let negative = self.sum(out, x, false);
+            self.store(out, negative);
+        }
+    }
+
+    /// Write the exact dot product into `out`. Two empty slices give zero.
+    /// Unequal lengths return [`Error::Domain`] and leave `out` unchanged.
+    ///
+    /// ```
+    /// use puremp::{Rational, RationalScratch};
+    /// let xs = ["1/3".parse()?, "2/3".parse()?];
+    /// let mut scratch = RationalScratch::new();
+    /// let mut out = Rational::ZERO;
+    /// scratch.sum_into(&mut out, &xs);
+    /// assert_eq!(out, Rational::ONE);
+    /// scratch.dot_into(&mut out, &xs, &xs)?;
+    /// assert_eq!(out.to_string(), "5/9");
+    /// # Ok::<(), puremp::Error>(())
+    /// ```
+    pub fn dot_into(&mut self, out: &mut Rational, xs: &[Rational], ys: &[Rational]) -> Result<()> {
+        if xs.len() != ys.len() {
+            return Err(Error::Domain);
+        }
+        let mut pairs = xs.iter().zip(ys);
+        // Start with a nonzero product to reuse the old destination's storage.
+        if let Some((x, y)) = pairs.find(|(x, y)| !x.is_zero() && !y.is_zero()) {
+            self.mul_into(out, x, y);
+            for (x, y) in pairs {
+                self.addmul(out, x, y);
+            }
+        } else {
+            *out = Rational::ZERO;
+        }
+        Ok(())
+    }
+
     fn accumulate(&mut self, out: &mut Rational, a: &Rational, b: &Rational, sub: bool) {
         if a.is_zero() || b.is_zero() {
             return;
@@ -134,6 +179,12 @@ impl RationalScratch {
 
     // Compute the magnitudes first so an accumulator can also be an input.
     fn sum(&mut self, x: &Rational, y: &Rational, sub: bool) -> bool {
+        if x.is_zero() || y.is_zero() {
+            let (v, negate) = if x.is_zero() { (y, sub) } else { (x, false) };
+            copy_limbs(&mut self.num, v.num.limbs());
+            copy_limbs(&mut self.den, v.den.limbs());
+            return v.is_negative() ^ negate;
+        }
         let [a, b, c, d] = &mut self.words;
         let a = x.num.magnitude_in(a);
         let b = x.den.magnitude_in(b);
@@ -181,6 +232,10 @@ impl RationalScratch {
     }
 }
 
+fn copy_limbs(out: &mut Nat, limbs: &[u64]) {
+    out.write_limbs(limbs.len(), |dest| dest.copy_from_slice(limbs));
+}
+
 // Borrow coprime factors directly. When a common factor is present, the two
 // quotients occupy separate buffers, leaving the GCD available to the caller.
 fn cancel<'a>(
@@ -191,7 +246,7 @@ fn cancel<'a>(
     b: &'a Nat,
 ) -> (&'a Nat, &'a Nat) {
     if a == b {
-        gcd.assign_div_exact_word(a.as_limbs(), 1);
+        copy_limbs(gcd, a.as_limbs());
         u.assign_u128(1);
         v.assign_u128(1);
         return (u, v);

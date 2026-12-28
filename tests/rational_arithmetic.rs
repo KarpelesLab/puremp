@@ -102,6 +102,33 @@ fn workspace_handles_cancellation_and_zero_division() {
 }
 
 #[test]
+fn workspace_sums_and_dots_overwrite_outputs_and_handle_cancellation() {
+    let mut scratch = puremp::RationalScratch::new();
+    let mut out = Rational::MINUS_ONE;
+    let n = Int::ONE.mul_2k(1025);
+    let a = Rational::new(n.add(&Int::ONE), n.clone());
+    let b = Rational::new(n.sub(&Int::ONE), n);
+    let xs = [Rational::ZERO, a.clone(), a.neg(), b.clone(), Rational::ONE];
+    let ys = [a, b.clone(), b, Rational::ZERO, Rational::MINUS_ONE];
+
+    for len in [5, 0, 4, 2, 1, 3, 5] {
+        let (x, y) = (&xs[..len], &ys[..len]);
+        scratch.sum_into(&mut out, x);
+        assert_eq!(out, x.iter().sum::<Rational>());
+        for z in [x, y] {
+            let expected = x.iter().zip(z).map(|(u, v)| u * v).sum::<Rational>();
+            scratch.dot_into(&mut out, x, z).unwrap();
+            assert_eq!(out, expected);
+        }
+    }
+    assert_eq!(out, Rational::MINUS_ONE);
+    for (x, y) in [(&xs[..], &ys[..4]), (&xs[..0], &ys[..])] {
+        assert_eq!(scratch.dot_into(&mut out, x, y), Err(Error::Domain));
+        assert_eq!(out, Rational::MINUS_ONE);
+    }
+}
+
+#[test]
 fn rounding_uses_exact_remainders_even_for_wide_quotients() {
     for k in [
         Int::ZERO,

@@ -30,12 +30,20 @@ fn buffer(n: usize) -> Result<Vec<Float>> {
     Ok(values)
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Endpoints {
+    Neither,
+    Left,
+    Both,
+}
+
 /// Reusable Gaussian quadrature with `order` nodes and positive weights.
 /// A rule evaluates the unweighted part of the integrand at each node.
 /// The weight function and its normalization are already in the rule.
 ///
 /// In exact arithmetic, an n-point Gaussian rule integrates polynomials
-/// through degree 2n−1 exactly. Here the nodes and weights have extra guard
+/// through degree 2n−1 exactly. Each prescribed endpoint (Radau or
+/// Lobatto) lowers this degree by one. The nodes and weights have guard
 /// bits and the final weighted sum rounds once to `precision` bits. This
 /// does not certify the integral. Compare orders to check discretization
 /// error and increase precision to check rounding or cancellation.
@@ -111,35 +119,126 @@ impl GaussRule {
 
     /// Gauss–Legendre for ∫₋₁¹ f(x) dx.
     pub fn legendre(order: usize, precision: u64) -> Result<Self> {
-        Self::legendre_at(order, precision, working(order, precision, 0)?)
+        Self::legendre_at(
+            order,
+            precision,
+            working(order, precision, 0)?,
+            Endpoints::Neither,
+        )
     }
 
-    fn legendre_at(n: usize, p: u64, w: u64) -> Result<Self> {
-        Self::symmetric(n, p, number(2, w), |k| {
+    /// Gauss–Radau for ∫₋₁¹ f(x) dx with the left endpoint fixed.
+    /// Exact through degree 2n−2 in exact arithmetic. To prescribe the
+    /// right endpoint instead, evaluate the reflected function f(−x).
+    pub fn radau(order: usize, precision: u64) -> Result<Self> {
+        Self::legendre_at(
+            order,
+            precision,
+            working(order, precision, 0)?,
+            Endpoints::Left,
+        )
+    }
+
+    /// Gauss–Lobatto for ∫₋₁¹ f(x) dx including both endpoints. Requires
+    /// at least two nodes. Exact through degree 2n−3 in exact arithmetic.
+    /// Orders two and three give the trapezoidal and Simpson rules.
+    pub fn lobatto(order: usize, precision: u64) -> Result<Self> {
+        Self::legendre_at(
+            order,
+            precision,
+            working(order, precision, 0)?,
+            Endpoints::Both,
+        )
+    }
+
+    fn legendre_at(n: usize, p: u64, w: u64, ends: Endpoints) -> Result<Self> {
+        if ends == Endpoints::Both && n < 2 {
+            return Err(Error::Domain);
+        }
+        let mut d = buffer(n)?;
+        d.resize_with(n, || Float::zero(w));
+        let mut e = buffer(n - 1)?;
+        // Prescribe roots of the characteristic polynomial at ±1 by
+        // changing only the last row and column of the Jacobi matrix.
+        // The ratio of consecutive monic Legendre polynomials at 1
+        // is Pₖ(1)/Pₖ₋₁(1) = k/(2k−1), with opposite sign at −1.
+        if ends == Endpoints::Left {
+            d[n - 1] = -number(n, w).checked_div(&number(2 * n - 1, w), w, Nearest)?;
+        }
+        for k in 1..n {
             let t = number(k, w);
-            let den = (&t * &t).ldexp(2) - number(1, w);
-            t.checked_div(&den.checked_sqrt(w, Nearest)?, w, Nearest)
-        })
+            e.push(if ends == Endpoints::Both && k == n - 1 {
+                t.checked_div(&number(2 * k - 1, w), w, Nearest)?
+                    .checked_sqrt(w, Nearest)?
+            } else {
+                let den = (&t * &t).ldexp(2) - number(1, w);
+                t.checked_div(&den.checked_sqrt(w, Nearest)?, w, Nearest)?
+            });
+        }
+        let mut rule = Self::build(d, e, number(2, w), p, ends != Endpoints::Left)?;
+        // Use the prescribed abscissas exactly, even for callbacks that
+        // distinguish an endpoint from its floating-point neighbors.
+        if ends != Endpoints::Neither {
+            let m = if ends == Endpoints::Both { n - 1 } else { n };
+            rule.nodes[0] = -number(1, w);
+            rule.weights[0] =
+                number(2, w).checked_div(&(number(n, w) * number(m, w)), w, Nearest)?;
+            if ends == Endpoints::Both {
+                rule.nodes[n - 1] = number(1, w);
+                rule.weights[n - 1] = rule.weights[0].clone();
+            }
+        }
+        rule.validated()
     }
 
     /// Gauss–Legendre mapped to a finite interval `a < b`. All nodes are
     /// strictly interior. The weights include the interval's half-length.
     pub fn legendre_on(order: usize, a: &Float, b: &Float, precision: u64) -> Result<Self> {
+        Self::mapped(order, a, b, precision, Endpoints::Neither)
+    }
+
+    /// Gauss–Radau on `[a,b]` for finite `a < b`. Includes `a` and excludes `b`.
+    pub fn radau_on(order: usize, a: &Float, b: &Float, precision: u64) -> Result<Self> {
+        Self::mapped(order, a, b, precision, Endpoints::Left)
+    }
+
+    /// Gauss–Lobatto on `[a,b]` for finite `a < b`, including both endpoints.
+    ///
+    /// ```
+    /// use puremp::{Float, GaussRule, RoundingMode::Nearest};
+    /// let f = |x| Float::from_f64(x, 96, Nearest);
+    /// let rule = GaussRule::lobatto_on(3, &f(0.), &f(2.), 96)?;
+    /// assert_eq!(rule.nodes(), [f(0.), f(1.), f(2.)]);
+    /// assert_eq!(rule.integrate(|x| x * x * x)?, f(4.));
+    /// # Ok::<(), puremp::Error>(())
+    /// ```
+    pub fn lobatto_on(order: usize, a: &Float, b: &Float, precision: u64) -> Result<Self> {
+        Self::mapped(order, a, b, precision, Endpoints::Both)
+    }
+
+    fn mapped(order: usize, a: &Float, b: &Float, precision: u64, ends: Endpoints) -> Result<Self> {
         check(a)?;
         check(b)?;
         if a >= b {
             return Err(Error::Domain);
         }
         let w = working(order, precision, a.precision().max(b.precision()))?;
-        let mut rule = Self::legendre_at(order, precision, w)?;
+        let mut rule = Self::legendre_at(order, precision, w, ends)?;
         let half = b.checked_sub(a, w, Nearest)?.checked_ldexp(-1)?;
         let center = a.checked_add(&half, w, Nearest)?;
-        for (x, weight) in rule.nodes.iter_mut().zip(&mut rule.weights) {
-            *x = x.checked_fma(&half, &center, w, Nearest)?;
+        for (i, (x, weight)) in rule.nodes.iter_mut().zip(&mut rule.weights).enumerate() {
+            *x = if i == 0 && ends != Endpoints::Neither {
+                a.checked_round(w, Nearest)?
+            } else if i == order - 1 && ends == Endpoints::Both {
+                b.checked_round(w, Nearest)?
+            } else {
+                let node = x.checked_fma(&half, &center, w, Nearest)?;
+                if &node <= a || &node >= b {
+                    return Err(Error::NoConvergence);
+                }
+                node
+            };
             *weight = weight.checked_mul(&half, w, Nearest)?;
-        }
-        if &rule.nodes[0] <= a || &rule.nodes[order - 1] >= b {
-            return Err(Error::NoConvergence);
         }
         rule.validated()
     }

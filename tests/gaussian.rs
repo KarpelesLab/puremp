@@ -220,3 +220,40 @@ fn chebyshev_integrates_weighted_monomials() {
         }
     }
 }
+
+#[test]
+fn prescribed_endpoints_and_degree_of_exactness() {
+    assert_eq!(GaussRule::lobatto(1, 80), Err(Error::Domain));
+    assert_eq!(GaussRule::radau(0, 80), Err(Error::Domain));
+    assert_eq!(GaussRule::radau(1, 80).unwrap().nodes(), [f(-1)]);
+    assert_eq!(GaussRule::lobatto(2, 80).unwrap().weights(), [f(1), f(1)]);
+    for n in [2, 3, 4, 7, 16, 32] {
+        for (ends, rule) in [
+            (1, GaussRule::radau_on(n, &f(0), &f(1), 136).unwrap()),
+            (2, GaussRule::lobatto_on(n, &f(0), &f(1), 136).unwrap()),
+        ] {
+            assert_eq!(rule.nodes()[0], f(0));
+            assert_eq!(rule.nodes()[n - 1] == f(1), ends == 2);
+            assert!(rule.nodes().windows(2).all(|w| w[0] < w[1]));
+            let mut powers = vec![f(1); n];
+            for k in 1..=2 * n - ends {
+                let value = rule.integrate_values(&powers).unwrap();
+                assert!((value - f(1) / f(k as i32)).abs() <= f(1).ldexp(-136));
+                for (x, y) in rule.nodes().iter().zip(&mut powers) {
+                    *y = &*y * x;
+                }
+            }
+            // The next degree is outside the exactness guarantee.
+            assert_ne!(
+                rule.integrate_values(&powers).unwrap(),
+                f(1).div(&f((2 * n - ends + 1) as i32), 136, Nearest)
+            );
+        }
+    }
+    // The left endpoint is far too small to recover by subtracting the
+    // rounded half-length from the center.
+    let tiny = f(1).ldexp(-1000);
+    let rule = GaussRule::lobatto_on(8, &tiny, &f(10), 64).unwrap();
+    assert_eq!(rule.nodes()[0], tiny);
+    assert_eq!(rule.nodes()[7], f(10));
+}

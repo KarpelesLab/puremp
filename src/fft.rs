@@ -323,12 +323,19 @@ fn finish_inverse<const PAR: bool>(data: &mut [C], w: u64) {
         });
         return;
     }
-    let n = Float::from_int(&Int::from(data.len()), w, Nearest);
+    // Represent the length exactly in one limb. Padding the divisor to
+    // the working precision would also widen every dividend.
+    let bits = u64::from(data.len().ilog2()) + 1;
+    let n = Float::from_int(&Int::from(data.len()), bits, Nearest);
     batches::<PAR>(data, 512, |_, part| {
+        let mut scratch = FloatScratch::new();
+        let mut result = Float::zero(w);
         for x in part {
-            x.re = x.re.div(&n, w, Nearest);
             x.im.neg_assign();
-            x.im = x.im.div(&n, w, Nearest);
+            for v in [&mut x.re, &mut x.im] {
+                scratch.div_into(&mut result, v, &n, Nearest).unwrap();
+                core::mem::swap(v, &mut result);
+            }
         }
     });
 }
@@ -794,6 +801,35 @@ mod polynomial;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn inverse_scaling_matches_full_precision_division() {
+        for w in [32, 64, 65, 160, 512] {
+            let values = [
+                Float::zero(w),
+                Float::neg_zero(w),
+                Float::from_f64(1.5, w, Nearest).next_up(),
+                Float::from_f64(-1., w, Nearest).ldexp(-5000),
+                Float::from_f64(0.75, w, Nearest).ldexp(5000),
+            ];
+            for n in [3, 5, 12, 75, 257] {
+                let denominator = Float::from_int(&Int::from(n), w, Nearest);
+                let mut x: Vec<_> = (0..n)
+                    .map(|i| C::new(values[i % 5].clone(), values[(3 * i + 2) % 5].clone()))
+                    .collect();
+                let original = x.clone();
+                finish_inverse::<false>(&mut x, w);
+                for (result, input) in x.iter().zip(original) {
+                    let re = input.re.div(&denominator, w, Nearest);
+                    let im = input.im.neg().div(&denominator, w, Nearest);
+                    assert_eq!(result.re, re);
+                    assert_eq!(result.im, im);
+                    assert_eq!(result.re.is_sign_negative(), re.is_sign_negative());
+                    assert_eq!(result.im.is_sign_negative(), im.is_sign_negative());
+                }
+            }
+        }
+    }
 
     #[test]
     fn scratch_matches_generic_butterflies_including_signed_zeros() {

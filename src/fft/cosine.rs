@@ -233,7 +233,7 @@ impl DctPlan {
             spectrum.push(C::new(re, im));
         }
         self.rotate::<PAR>(spectrum, true);
-        self.fft.inverse_bins::<PAR>(spectrum, samples, fft);
+        self.fft.inverse_prepared::<PAR>(spectrum, samples, fft);
         for (k, mut x) in samples.drain(..).enumerate() {
             let j = if k < n.div_ceil(2) {
                 2 * k

@@ -277,7 +277,7 @@ impl Fft2Plan {
                 s.column.push(C::new(re, im));
             }
             self.row
-                .inverse_bins::<PAR>(&s.column, &mut s.samples, &mut s.fft);
+                .inverse_prepared::<PAR>(&mut s.column, &mut s.samples, &mut s.fft);
             for (x, mut v) in row.iter_mut().zip(s.samples.drain(..)) {
                 v.round_assign(self.precision, Nearest).unwrap();
                 *x = v;

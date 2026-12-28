@@ -212,28 +212,14 @@ impl FftPlan {
     ) -> Result<()> {
         check_bins(input, self.len)?;
         validate(input)?;
-        self.inverse_bins::<PAR>(input, output, work);
-        Ok(())
-    }
-
-    pub(super) fn inverse_bins<const PAR: bool>(
-        &self,
-        input: &[C],
-        output: &mut Vec<Float>,
-        work: &mut FftWorkspace,
-    ) {
         let (n, w, p) = (self.len, self.working, self.precision);
         output.clear();
         output.reserve_exact(n);
         let Some(roots) = self.packed_roots() else {
-            // The complex inverse starts with a conjugation. Fill the
-            // reflected half in its final orientation, rounding only once.
             let mut full = Vec::with_capacity(n);
-            full.extend(input.iter().map(|z| self.prepare(z, true)));
-            full.extend((input.len()..n).map(|k| rounded(&input[n - k], w)));
-            self.execute::<PAR>(&mut full, work, true);
-            output.extend(full.into_iter().map(|z| z.re));
-            return;
+            full.extend(input.iter().map(|z| rounded(z, w)));
+            self.inverse_full::<PAR>(&mut full, output, work);
+            return Ok(());
         };
         let z = &mut work.buffer;
         z.clear();
@@ -263,6 +249,54 @@ impl FftPlan {
             round_output(&mut v, p);
             output.extend([v.re, v.im]);
         }
+        Ok(())
+    }
+
+    // Matrix and cosine inverses already own half spectra at working
+    // precision. Consume those bins directly and keep the line buffer.
+    pub(super) fn inverse_prepared<const PAR: bool>(
+        &self,
+        spectrum: &mut Vec<C>,
+        output: &mut Vec<Float>,
+        work: &mut FftWorkspace,
+    ) {
+        let (n, w) = (self.len, self.working);
+        debug_assert_eq!(self.precision, w);
+        debug_assert_eq!(spectrum.len(), bins(n));
+        output.clear();
+        output.reserve_exact(n);
+        if let Some(roots) = self.packed_roots() {
+            let nyquist = spectrum.pop().unwrap();
+            spectrum[0].im = nyquist.re;
+            split::<PAR, true>(spectrum, roots, w);
+            self.smooth::<PAR>(spectrum, work);
+            finish_inverse::<PAR>(spectrum, w);
+            for z in spectrum.drain(..) {
+                output.extend([z.re, z.im]);
+            }
+        } else {
+            self.inverse_full::<PAR>(spectrum, output, work);
+        }
+    }
+
+    fn inverse_full<const PAR: bool>(
+        &self,
+        spectrum: &mut Vec<C>,
+        output: &mut Vec<Float>,
+        work: &mut FftWorkspace,
+    ) {
+        // The complex inverse starts with a conjugation. The reflected
+        // half is already in its final orientation after copying.
+        let b = spectrum.len();
+        spectrum.reserve_exact(self.len - b);
+        for k in b..self.len {
+            spectrum.push(spectrum[self.len - k].clone());
+        }
+        for z in &mut spectrum[..b] {
+            z.im.neg_assign();
+        }
+        self.execute::<PAR>(spectrum, work, true);
+        output.extend(spectrum.drain(..).map(|z| z.re));
     }
 }
 

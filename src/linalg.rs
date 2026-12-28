@@ -20,6 +20,7 @@
 //! * [`solve_sylvester`] solves `AX + XB = C` using real Schur forms.
 //! * [`symmetric_eigen`] computes the eigenvalues and eigenvectors of an
 //!   exactly symmetric real matrix by two-sided Jacobi rotations.
+//!   [`tridiagonal_eigen`] and [`tridiagonal_eigenvalues`] use two bands directly.
 //!   [`generalized_symmetric_eigen`] accepts a positive definite metric.
 //!   Enable `complex` for `hermitian_eigen`, `generalized_hermitian_eigen`,
 //!   `generalized_eigen` and `complex_generalized_eigen`.
@@ -396,12 +397,22 @@ impl RotationWork {
         }
     }
     fn apply(&mut self, v: &mut [Float], i: usize, j: usize, r: &Rotation) -> Result<()> {
-        self.mul.mul_into(&mut self.a, &r.cos, &v[i], Nearest)?;
-        self.mul.mul_into(&mut self.b, &r.sin, &v[j], Nearest)?;
+        self.apply_pair(v, i, j, &r.cos, &r.sin)
+    }
+    fn apply_pair(
+        &mut self,
+        v: &mut [Float],
+        i: usize,
+        j: usize,
+        cos: &Float,
+        sin: &Float,
+    ) -> Result<()> {
+        self.mul.mul_into(&mut self.a, cos, &v[i], Nearest)?;
+        self.mul.mul_into(&mut self.b, sin, &v[j], Nearest)?;
         self.add
             .sub_into(&mut self.first, &self.a, &self.b, Nearest)?;
-        self.mul.mul_into(&mut self.a, &r.sin, &v[i], Nearest)?;
-        self.mul.mul_into(&mut self.b, &r.cos, &v[j], Nearest)?;
+        self.mul.mul_into(&mut self.a, sin, &v[i], Nearest)?;
+        self.mul.mul_into(&mut self.b, cos, &v[j], Nearest)?;
         self.add
             .add_into(&mut self.second, &self.a, &self.b, Nearest)?;
         core::mem::swap(&mut v[i], &mut self.first);
@@ -950,6 +961,9 @@ fn condition(
     }
     f.singular_values[0].checked_div(&f.singular_values[rank - 1], precision, Nearest)
 }
+
+mod tridiagonal;
+pub use tridiagonal::{tridiagonal_eigen, tridiagonal_eigenvalues};
 
 mod direct;
 pub use direct::{Cholesky, Lu, cholesky, inverse, lu};

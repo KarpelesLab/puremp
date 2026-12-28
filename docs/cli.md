@@ -101,9 +101,19 @@ considerable time.
 ## Approximate results
 
 With the `float` feature, `--approx places` or `:approx [places]` enables
-`pi()`, `e()`, `ln2()`, `sqrt(x)`, `exp(x)`, `ln(x)`, `log2(x)`, `log10(x)`,
-`sin(x)`, `cos(x)`, `tan(x)`, `asin(x)`, `acos(x)`, `atan(x)`, `atan2(y,x)`
-and `hypot(x,y)`. Angles use radians.
+the following real functions.
+
+| Group | Functions |
+| --- | --- |
+| Constants and lengths | `pi()`, `e()`, `ln2()`, `sqrt(x)`, `hypot(x,y)` |
+| Exponentials | `exp`, `exp2`, `exp10`, `expm1`, `exp2m1`, `exp10m1` |
+| Logarithms | `ln`, `log2`, `log10`, `log1p`, `log2p1`, `log10p1` |
+| Radians | `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2(y,x)`, `sinc` |
+| Half turns | `sinpi`, `cospi`, `sincpi` |
+
+For small arguments use `exp2m1(x)` for 2ˣ − 1 and `log2p1(x)` for log₂(1 + x).
+The natural and base-ten variants work the same way. The cardinal sines
+`sinc(x)` and `sincpi(x)` return sin(x)/x and sin(πx)/(πx), with value 1 at zero.
 
 The requested count ranges from 0 to 100,000. It controls the number
 of digits after the decimal point. Formatting rounds ties away from zero.

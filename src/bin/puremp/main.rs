@@ -217,8 +217,10 @@ fn print_help() {
     {
         println!("  --approx PLACES       enable decimal output and real functions");
         println!("  :approx [places]      enable approximate mode (default 20 decimal places)");
-        println!("  Real functions        pi() e() ln2() sqrt exp ln log2 log10 sin cos tan");
-        println!("                        asin acos atan atan2 hypot (angles in radians)");
+        println!("  Real functions        pi() e() ln2() sqrt hypot exp exp2 exp10");
+        println!("                        expm1 exp2m1 exp10m1 ln log2 log10 log1p log2p1 log10p1");
+        println!("                        sin cos tan asin acos atan atan2 sinc (radians)");
+        println!("                        sinpi cospi sincpi (half turns)");
     }
     println!("  :exact                return to exact rational output");
     println!("  :base <n>             set the integer output radix (2..=62)");

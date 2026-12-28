@@ -157,6 +157,17 @@ fn approximate_mode_is_opt_in_and_reversible() {
     }
 }
 
+#[cfg(feature = "float")]
+#[test]
+fn stable_exponentials_and_cardinal_sines() {
+    let input = "log2p1(exp2m1(1e-200))*1e200\nlog10p1(exp10m1(1e-200))*1e200\nlog1p(expm1(-1e-200))*1e200\nsinc(0)\nsincpi(3)\nsinpi(1/2)+cospi(1)\nexp2(3)+exp10(2)\n";
+    assert_eq!(
+        run(&["--approx", "4"], input),
+        "1.0000\n1.0000\n-1.0000\n1.0000\n0.0000\n0.0000\n108.0000\n"
+    );
+    assert!(run(&["--approx", "4"], "log2p1(-1)\n").starts_with("error: "));
+}
+
 #[cfg(not(feature = "float"))]
 #[test]
 fn exact_only_build_has_clear_diagnostic() {

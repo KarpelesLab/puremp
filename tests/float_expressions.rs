@@ -13,6 +13,12 @@ fn precedence_and_functions() {
         ("  2 + 3*4", 14.),
         ("2*-3^2", -18.),
         ("sinpi(1 / 2) + sqrt(4)", 3.),
+        ("exp2m1(3)", 7.),
+        ("exp10m1(2)", 99.),
+        ("log2p1(7)", 3.),
+        ("log10p1(99)", 2.),
+        ("sinc(0)", 1.),
+        ("sincpi(3)", 0.),
         (" .25e+2 + 1.E-1 ", 25.1),
         ("fma(hypot(3,4),2,-1)", 9.),
         ("atan2(1,0)*2/pi", 1.),
@@ -84,6 +90,8 @@ fn malformed_and_bounded() {
     }
     assert_eq!(eval("1/-0"), Err(Error::DivisionByZero));
     assert_eq!(eval("sqrt(-1)"), Err(Error::Domain));
+    assert_eq!(eval("log2p1(-1)"), Err(Error::Domain));
+    assert_eq!(eval("log10p1(-2)"), Err(Error::Domain));
     assert_eq!(eval("1e-9999999"), Err(Error::ResourceLimit));
     assert_eq!(Float::eval("1", 0, Nearest), Err(Error::Domain));
     assert_eq!(Float::eval("1", 65537, Nearest), Err(Error::ResourceLimit));

@@ -15,8 +15,9 @@ impl Float {
     /// signs, so `-2^2` is −4. Multiplication always requires `*`.
     ///
     /// - Constants are `pi`, `e`, `ln2`, `euler_gamma` and `catalan`.
-    /// - Unary functions are `abs`, `sqrt`, `cbrt`, `recip_sqrt`, `exp`, `exp2`, `exp10`, `expm1`, `ln`, `log2`, `log10`,
-    ///   `log1p`, `sin`, `cos`, `tan`, `sinpi`, `cospi`, `asin`, `acos`, `atan`,
+    /// - Unary functions are `abs`, `sqrt`, `cbrt`, `recip_sqrt`, `exp`, `exp2`, `exp10`,
+    ///   `expm1`, `exp2m1`, `exp10m1`, `ln`, `log2`, `log10`, `log1p`, `log2p1`, `log10p1`,
+    ///   `sin`, `cos`, `tan`, `sinpi`, `cospi`, `sinc`, `sincpi`, `asin`, `acos`, `atan`,
     ///   `sinh`, `cosh`, `tanh`, `asinh`, `acosh`, `atanh`, `erf`, `erfc`, `gamma`,
     ///   `ln_gamma`, `zeta`, `tanpi`, `asinpi`, `acospi`, `atanpi`, `erfcx`
     ///   and `log1mexp`. Circular functions use radians except for the
@@ -190,9 +191,13 @@ impl<'a> Parser<'a> {
             "exp" => x.checked_exp(p, m),
             "exp2" => x.checked_exp2(p, m),
             "expm1" => x.checked_expm1(p, m),
+            "exp2m1" => x.checked_exp2m1(p, m),
+            "exp10m1" => x.checked_exp10m1(p, m),
             "ln" => x.checked_ln(p, m),
             "log2" => x.checked_log2(p, m),
             "log1p" => x.checked_log1p(p, m),
+            "log2p1" => x.checked_log2p1(p, m),
+            "log10p1" => x.checked_log10p1(p, m),
             "sin" => x.checked_sin(p, m),
             "cos" => x.checked_cos(p, m),
             "tan" => x.checked_tan(p, m),
@@ -203,6 +208,8 @@ impl<'a> Parser<'a> {
             "erfcx" => x.checked_erfcx(p, m),
             "log1mexp" => x.checked_log1mexp(p, m),
             "sinpi" => x.checked_sinpi(p, m),
+            "sinc" => x.checked_sinc(p, m),
+            "sincpi" => x.checked_sincpi(p, m),
             "cospi" => x.checked_cospi(p, m),
             "asin" => x.checked_asin(p, m),
             "acos" => x.checked_acos(p, m),

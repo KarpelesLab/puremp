@@ -200,8 +200,9 @@ pub(crate) fn call(name: &str, args: &[Rational], places: Option<u32>) -> Result
 fn floating(name: &str, args: &[Rational], places: Option<u32>) -> Result<Rational, String> {
     let nargs = match name {
         "pi" | "e" | "ln2" => 0,
-        "sqrt" | "exp" | "ln" | "log2" | "log10" | "sin" | "cos" | "tan" | "asin" | "acos"
-        | "atan" => 1,
+        "sqrt" | "exp" | "exp2" | "exp10" | "expm1" | "exp2m1" | "exp10m1" | "ln" | "log2"
+        | "log10" | "log1p" | "log2p1" | "log10p1" | "sin" | "cos" | "tan" | "sinpi" | "cospi"
+        | "sinc" | "sincpi" | "asin" | "acos" | "atan" => 1,
         "atan2" | "hypot" => 2,
         _ => return Err(format!("unknown function `{name}`")),
     };
@@ -230,29 +231,32 @@ fn approximate(name: &str, args: &[Rational], p: u64) -> Result<Rational, String
         _ => {
             let x = arg(0);
             let result = match name {
+                "asin" | "acos" if args[0].abs() > Rational::ONE => Err(puremp::Error::Domain),
                 "sqrt" => x.checked_sqrt(p, Nearest),
                 "exp" => x.checked_exp(p, Nearest),
+                "exp2" => x.checked_exp2(p, Nearest),
+                "exp10" => x.checked_exp10(p, Nearest),
+                "expm1" => x.checked_expm1(p, Nearest),
+                "exp2m1" => x.checked_exp2m1(p, Nearest),
+                "exp10m1" => x.checked_exp10m1(p, Nearest),
                 "ln" => x.checked_ln(p, Nearest),
-                "log2" | "log10" => {
-                    let base = if name == "log2" { 2 } else { 10 };
-                    x.checked_ln(p, Nearest).and_then(|y| {
-                        let log_base =
-                            Float::from_int(&Int::from(base), p, Nearest).checked_ln(p, Nearest)?;
-                        y.checked_div(&log_base, p, Nearest)
-                    })
-                }
+                "log2" => x.checked_log2(p, Nearest),
+                "log10" => x.checked_log10(p, Nearest),
+                "log1p" => x.checked_log1p(p, Nearest),
+                "log2p1" => x.checked_log2p1(p, Nearest),
+                "log10p1" => x.checked_log10p1(p, Nearest),
                 "sin" => x.checked_sin(p, Nearest),
                 "cos" => x.checked_cos(p, Nearest),
                 "tan" => x.checked_tan(p, Nearest),
-                "asin" | "acos" if args[0].abs() > Rational::ONE => Err(puremp::Error::Domain),
-                "asin" => Ok(x.asin(p, Nearest)),
-                "acos" => Ok(x.acos(p, Nearest)),
-                "atan" => Ok(x.atan(p, Nearest)),
-                "atan2" => Ok(x.atan2(&arg(1), p, Nearest)),
-                "hypot" => {
-                    let y = arg(1);
-                    (&x * &x + &y * &y).checked_sqrt(p, Nearest)
-                }
+                "sinpi" => x.checked_sinpi(p, Nearest),
+                "cospi" => x.checked_cospi(p, Nearest),
+                "sinc" => x.checked_sinc(p, Nearest),
+                "sincpi" => x.checked_sincpi(p, Nearest),
+                "asin" => x.checked_asin(p, Nearest),
+                "acos" => x.checked_acos(p, Nearest),
+                "atan" => x.checked_atan(p, Nearest),
+                "atan2" => x.checked_atan2(&arg(1), p, Nearest),
+                "hypot" => x.checked_hypot(&arg(1), p, Nearest),
                 _ => unreachable!(),
             };
             result.map_err(|e| format!("{name}: {e}"))?

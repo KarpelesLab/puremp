@@ -50,6 +50,28 @@ fn both_directions_match_the_midpoint_sine_basis() {
 }
 
 #[test]
+fn midpoint_phases_match_direct_trigonometry_at_high_modes() {
+    // The second sample is a unit pulse. Its high modes exercise
+    // the last few steps of the phase recurrence and the reflected bins.
+    for (n, p) in [(31, 1024), (1536, 128), (2048, 128), (2056, 160)] {
+        let plan = DctPlan::new(n, p).unwrap();
+        let mut x = vec![f(0); n];
+        x[1] = f(1);
+        let cosine = plan.dct(&x).unwrap();
+        let sine = plan.dst_ii(&x).unwrap();
+        let w = p + 96;
+        let den = f((2 * n) as i32);
+        let tol = f(1).ldexp(3 - p as i64);
+        for k in [1, n / 2 - 1, n / 2, n / 2 + 1, n - 1] {
+            let angle = f(3 * k as i32).div(&den, w, Nearest);
+            let (s, c) = angle.sin_cospi(w, Nearest);
+            assert!((&cosine[k] - c).abs() < tol, "cosine n={n}, k={k}");
+            assert!((&sine[k - 1] - s).abs() < tol, "sine n={n}, k={k}");
+        }
+    }
+}
+
+#[test]
 fn cosine_plans_share_phases_across_bases_and_scales() {
     for n in [0, 1, 2, 7, 8, 11, 22, 257, 1024] {
         let plan = DctPlan::new(n, 96).unwrap();

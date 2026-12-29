@@ -92,7 +92,7 @@ fn working_precision(precision: u64, n: usize) -> Result<u64> {
     if precision == 0 {
         return Err(Error::Domain);
     }
-    // The phase error of the second-order chirp recurrence can grow as n².
+    // The errors of the phase and chirp recurrences can grow as n².
     let w = precision
         .checked_add(24 + 2 * u64::from(usize::BITS - n.leading_zeros()))
         .ok_or(Error::Overflow)?;
@@ -110,6 +110,12 @@ fn padded_length(n: usize) -> Result<usize> {
     Ok(m)
 }
 
+// Halve the rotation, retaining small sines without cancellation.
+fn half_angle(z: &C, w: u64) -> C {
+    let two_cos = (&one(w).re + &z.re).ldexp(1).sqrt(w, Nearest);
+    C::new(two_cos.ldexp(-1), z.im.div(&two_cos, w, Nearest))
+}
+
 // First half of the n-th roots of unity in forward transform order.
 // Halve the angle starting at -π/2, using sin(θ/2) = sin(θ)/(2 cos(θ/2))
 // to avoid cancellation at small angles. Reuse the same roots at each level.
@@ -118,18 +124,10 @@ fn roots(n: usize, w: u64) -> Vec<C> {
     if n <= 2 {
         return vec![one(w)];
     }
-    let unit = Float::from_int(&Int::ONE, w, Nearest);
-    let half = Float::from_f64(0.5, w, Nearest);
-    let mut cosine = Float::zero(w);
-    let mut sine = unit.neg();
+    let mut step = C::new(Float::zero(w), -one(w).re);
     for _ in 2..n.ilog2() {
-        cosine = unit
-            .add(&cosine, w, Nearest)
-            .mul(&half, w, Nearest)
-            .sqrt(w, Nearest);
-        sine = sine.div(&cosine.add(&cosine, w, Nearest), w, Nearest);
+        step = half_angle(&step, w);
     }
-    let step = C::new(cosine, sine);
     let mut roots = Vec::with_capacity(n / 2);
     roots.push(one(w));
     for k in 1..n / 4 {
@@ -560,6 +558,20 @@ impl FftPlan {
             roots,
             algorithm,
         })
+    }
+
+    // The type-I sine and type-II midpoint transforms use successive
+    // half-angles of the initial FFT rotation. An odd Bluestein plan
+    // already has exp(-πi/n) as its first chirp phase.
+    fn half_root(&self) -> C {
+        debug_assert!(self.len > 2);
+        let root = match &self.algorithm {
+            Algorithm::RadixTwo => &self.roots[1],
+            Algorithm::Mixed(mixed) => &mixed.phases[1],
+            Algorithm::Bluestein(c) if c.split.is_empty() => return c.phase[1].clone(),
+            Algorithm::Bluestein(c) => &c.split[1],
+        };
+        half_angle(root, self.working)
     }
 
     /// Number of input and output samples.

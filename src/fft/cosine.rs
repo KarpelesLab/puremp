@@ -110,17 +110,27 @@ impl DctPlan {
 
     pub(super) fn build_at<const PAR: bool>(len: usize, precision: u64, w: u64) -> Result<Self> {
         // Keep all the FFT guard bits for the rotation. Only the final
-        // cosine coefficients or real samples are rounded to precision.
+        // coefficients or real samples are rounded to precision.
         let fft = FftPlan::build_at::<PAR>(len, w, w)?;
         let mut phases = Vec::with_capacity(len / 2);
         if len > 2 {
-            let denominator = Float::from_int(&Int::from(len), w, Nearest).ldexp(1);
-            let angle = Float::from_int(&Int::ONE, w, Nearest).div(&denominator, w, Nearest);
-            let (sin, cos) = angle.checked_sin_cospi(w, Nearest)?;
-            let step = C::new(cos, sin);
-            phases.push(step.clone());
+            let mut step = half_angle(&fft.half_root(), w);
+            step.im.neg_assign();
+            // Both components obey a[k+1] = 2cos(θ) a[k] - a[k-1].
+            // Store the preceding phase negated for a single FMA.
+            let two_cos = step.re.ldexp(1);
+            phases.push(step);
+            let mut prev = one(w);
+            prev.re.neg_assign();
             for k in 1..(len - 1) / 2 {
-                phases.push(product(&phases[k - 1], &step));
+                let last = &phases[k - 1];
+                let value = C::new(
+                    last.re.fma(&two_cos, &prev.re, w, Nearest),
+                    last.im.fma(&two_cos, &prev.im, w, Nearest),
+                );
+                prev.re = last.re.neg();
+                prev.im = last.im.neg();
+                phases.push(value);
             }
         }
         if len != 0 && len.is_multiple_of(2) {

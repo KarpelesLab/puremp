@@ -288,21 +288,9 @@ fn sine_weights(fft: &FftPlan) -> Vec<Float> {
     if count == 0 {
         return weights;
     }
-    let (sin, two_cos) = match &fft.algorithm {
-        Algorithm::Bluestein(c) if c.split.is_empty() => {
-            (c.phase[1].im.neg(), c.phase[1].re.ldexp(1))
-        }
-        algorithm => {
-            let root = match algorithm {
-                Algorithm::RadixTwo => &fft.roots[1],
-                Algorithm::Mixed(mixed) => &mixed.phases[1],
-                Algorithm::Bluestein(c) => &c.split[1],
-            };
-            let two_cos = (&one(w).re + &root.re).ldexp(1).sqrt(w, Nearest);
-            (root.im.neg().div(&two_cos, w, Nearest), two_cos)
-        }
-    };
-    weights.push(sin);
+    let phase = fft.half_root();
+    let two_cos = phase.re.ldexp(1);
+    weights.push(-phase.im);
     let mut prev = Float::zero(w);
     for j in 1..count {
         weights.push(weights[j - 1].fma(&two_cos, &prev, w, Nearest));

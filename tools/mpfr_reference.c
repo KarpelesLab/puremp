@@ -401,6 +401,31 @@ static void high_precision_special_cases(mpfr_ptr x, mpfr_ptr epsilon) {
         mpfr_set_ui(x, 43, MPFR_RNDN);
         emit("erfc", mpfr_erfc, x, p);
     }
+    /* Both short dyadic and full-precision inputs. Exercise the
+     * direct inverse series and its high-precision block transition. */
+    static const mpfr_prec_t inv_bits[] = {102, 103, 512, 999, 1000, 2048, 8192, 16384};
+    static const int shifts[] = {2, 16, 17, 32, 33, 64, 256, 1024, 4000};
+    for (size_t i = 0; i < sizeof inv_bits / sizeof inv_bits[0]; ++i) {
+        mpfr_prec_t p = inv_bits[i];
+        mpfr_t t;
+        mpfr_init2(t, p + 17);
+        for (size_t j = 0; j < sizeof shifts / sizeof shifts[0]; ++j) {
+            if (2 * shifts[j] > p + 4) continue;
+            for (int k = 0; k < 2; ++k) {
+                if (k == 0) mpfr_set_si_2exp(t, -3, -1, MPFR_RNDN);
+                else {
+                    mpfr_const_pi(t, MPFR_RNDN);
+                    mpfr_div_2ui(t, t, 1, MPFR_RNDN);
+                }
+                mpfr_div_2ui(t, t, shifts[j], MPFR_RNDN);
+                emit("atan", mpfr_atan, t, p);
+                emit("asinh", mpfr_asinh, t, p);
+                emit("atanh", mpfr_atanh, t, p);
+                composed(t, p, ASINHC);
+            }
+        }
+        mpfr_clear(t);
+    }
     /* MPFR's default exponent range can still represent these tails. */
     mpfr_set_ui_2exp(x, 1, 14, MPFR_RNDN);
     emit("erfc", mpfr_erfc, x, 113);

@@ -1,7 +1,7 @@
 //! Inverse circular functions. Reduce to atan of a nonnegative ratio
 //! at most one and retain the final quadrant correction in fixed point.
 use super::*;
-use crate::float::{CERTIFICATION_GUARD, iflt, power_series_rect, rect_block_width, scaled_powers};
+use crate::float::{CERTIFICATION_GUARD, iflt, power_series_rect};
 use RoundingMode::{TowardNegative as Down, TowardPositive as Up};
 
 impl Float {
@@ -166,6 +166,20 @@ fn angle(y: &Float, x: &Float, p: u64, mode: RoundingMode, limit: u64) -> Result
             return Float::round_sig(yn, Cow::Owned(m), scale - i128::from(w) - 1, p, mode)
                 .map(|v| Some(v.0));
         }
+        if quadrant.offset == 0
+            && rem.is_zero()
+            && let Some(value) = cubic_term(
+                &center,
+                scale - i128::from(w),
+                yn,
+                Function::Atan,
+                p,
+                mode,
+                limit,
+            )
+        {
+            return value.map(Some);
+        }
         quadrant.finish(
             Ratio {
                 center,
@@ -276,7 +290,7 @@ impl Quadrant {
             // integrating 1/(1+t²z²) on [0,1]. The error in the
             // unscaled argument is < 2 units and center/S < 2.
             let t = center.shr((-scale).min(i128::from(u64::MAX)) as u64);
-            let (ratio, tail) = odd_sum(&t, w);
+            let (ratio, tail) = odd_sum(&t, w, Function::Atan);
             (
                 Int::from(center.mul(&ratio).shr(w)),
                 Int::from_u64(error + 2 * tail + 5),
@@ -299,7 +313,7 @@ impl Quadrant {
                 t = t.shl(w).div_rem(&unit.add(&root)).unwrap().0;
                 j += 1;
             }
-            let (ratio, tail) = odd_sum(&t, w);
+            let (ratio, tail) = odd_sum(&t, w, Function::Atan);
             let mid = Int::from(t.mul(&ratio).shr(w));
             let radius = Int::from_u64(error + tail + 6);
             (mid.mul_2k(j), radius.mul_2k(j), -i128::from(w))
@@ -328,34 +342,129 @@ impl Quadrant {
     }
 }
 
-// atan(t)/t = 1 − t²/3 + t⁴/5 − …, t≤1/2. Substituting floor(t²·S)/S
-// costs ≤ 4 units by differentiating the geometric majorant.
-fn odd_sum(t: &Nat, w: u64) -> (Nat, u64) {
-    let z = t.square().shr(w);
-    if w >= 1024 {
-        // Consecutive coefficient ratios (2k−1)/(2k+1) ≤ 1,
-        // so the same bounds as in rectangular() apply to each block.
-        let terms = w / (w - z.bit_len()) + 1;
-        let c = rect_block_width(terms);
-        let powers = scaled_powers(&z, w, c);
-        let sum = power_series_rect(w, c, &powers, true, true, |k| 2 * k - 1, |k| 2 * k + 1);
-        let error = terms.div_ceil(c as u64) * (2 * c as u64 + 9) + 12;
-        return (sum, error);
+// For t = M·2^(−b), M odd and 0 < t < 1/2, write f(t)/t as
+// 1 ± t²/d + r. For atan and asinh the alternating terms give
+// 0 < r < t⁴. For atanh the remaining tail is at most
+// t⁴/(5(1−t²)) < t⁴. When 3 divides M, the first two terms
+// are exactly dyadic. This can put a directed rounding boundary
+// thousands of bits before the next nonzero coefficient.
+pub(super) fn cubic_term(
+    sig: &Nat,
+    exp: i128,
+    negative: bool,
+    op: Function,
+    p: u64,
+    mode: RoundingMode,
+    limit: u64,
+) -> Option<Result<Float>> {
+    let e = exp + i128::from(sig.bit_len()) - 1;
+    // After factoring out 2^e (or 1 for the ratio), the leading
+    // value lies in [1/2, 4). Its correction is below 2·t⁴.
+    let tail = 4 * (e + 1) + 1;
+    if tail > -i128::from(p) - 2 {
+        return None;
     }
-    // Each truncated power costs < 2 units, each division < 1.
-    // At the first zero, the remaining tail is < 4 units.
-    let mut sum = Nat::one().shl(w);
-    let mut t = z.clone();
-    let mut k = 0;
-    while !t.is_zero() {
-        k += 1;
-        let v = t.divmod_small(2 * k + 1).0;
-        if k % 2 == 1 {
-            sum.sub_assign_limbs(v.as_limbs());
+    let tz = sig.trailing_zeros();
+    let b = -exp - i128::from(tz);
+    let ratio = op == Function::Asinhc;
+    let shift = 2 * b + i128::from(matches!(op, Function::Asinh | Function::Asinhc));
+    let grid = shift + if ratio { 0 } else { b + e };
+    if grid > i128::from(limit) || tail > -grid {
+        return None;
+    }
+    let m = sig.shr(tz);
+    let (third, rem) = m.divmod_small(3);
+    if rem != 0 {
+        return None;
+    }
+    let mut value = Nat::one().shl(shift as u64);
+    let term = m.mul(&third);
+    if op == Function::Atanh {
+        value.add_assign_limbs(term.as_limbs());
+    } else {
+        value.sub_assign_limbs(term.as_limbs());
+    }
+    if ratio {
+        Some(perturb_sig(false, &value, -grid, true, p, mode))
+    } else {
+        Some(perturb_sig(
+            negative,
+            &m.mul(&value),
+            e - grid,
+            true,
+            p,
+            mode,
+        ))
+    }
+}
+
+// The odd Taylor series divided by t, for 0 ≤ t ≤ 1/2. The
+// coefficient ratio is (2k−1)/(2k+1) for atan and atanh and
+// (2k−1)²/(2k(2k+1)) for asinh. Only atanh is non-alternating.
+// Replacing t² by floor(t²·S)/S costs ≤ 4 units by the geometric
+// majorant. Each recurrence loses < 3 units: < 1 to each of two
+// truncations plus 1/4 of the previous error. The tail after the
+// first zero costs < 4 units by the same geometric bound.
+pub(super) fn odd_sum(t: &Nat, w: u64, op: Function) -> (Nat, u64) {
+    let asinh = matches!(op, Function::Asinh | Function::Asinhc);
+    let alternating = op != Function::Atanh;
+    let num = |k: u64| if asinh { (2 * k - 1).pow(2) } else { 2 * k - 1 };
+    let den = |k: u64| {
+        if asinh {
+            2 * k * (2 * k + 1)
         } else {
-            sum.add_assign_limbs(v.as_limbs());
+            2 * k + 1
         }
-        t = t.mul(&z).shr(w);
+    };
+    if w <= 126 {
+        let t = t.to_u128().unwrap();
+        let z = product_shift(t, t, w);
+        let mut term = 1u128 << w;
+        let mut sum = term;
+        for k in 1u64.. {
+            // Before division the product is at most
+            // S·4^(−k)·(2k−1)² ≤ S. Partial sums are < 2S.
+            term = product_shift(term, z, w) * u128::from(num(k)) / u128::from(den(k));
+            if term == 0 {
+                return (Nat::from_u128(sum), 3 * k + 8);
+            }
+            if alternating && k % 2 == 1 {
+                sum -= term;
+            } else {
+                sum += term;
+            }
+        }
+        unreachable!()
     }
-    (sum, 3 * k + 8)
+    let mut z = t.square().shr(w);
+    if w >= 1024 && w / (w - z.bit_len()) >= 24 {
+        // All coefficient ratios are ≤ 1, so the same bounds as in
+        // rectangular() apply. The leading terms decrease at least
+        // as fast as the corresponding powers in block_powers().
+        let (powers, error) = block_powers(z, w);
+        let sum = power_series_rect(w, powers.len() - 1, &powers, alternating, true, num, den);
+        return (sum, error + 4);
+    }
+    // Strip exact low zeros, which can dominate the length of
+    // a short dyadic input at high working precision.
+    let drop = if z.is_zero() { 0 } else { z.trailing_zeros() };
+    z.shr_assign_bits(drop);
+    let mut term = Nat::one().shl(w);
+    let mut sum = term.clone();
+    let mut scratch = crate::ArithmeticScratch::new();
+    let mut product = Nat::zero();
+    for k in 1u64.. {
+        scratch.mul_shr_into(&mut product, &term, &z, w - drop);
+        product.mul_assign_u64(num(k));
+        term.assign_div_word(&product, den(k));
+        if term.is_zero() {
+            return (sum, 3 * k + 8);
+        }
+        if alternating && k % 2 == 1 {
+            sum.sub_assign_limbs(term.as_limbs());
+        } else {
+            sum.add_assign_limbs(term.as_limbs());
+        }
+    }
+    unreachable!()
 }

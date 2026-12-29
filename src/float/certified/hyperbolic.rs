@@ -324,9 +324,42 @@ pub(super) fn evaluate_hyperbolic(
     }
     let negative = x.is_sign_negative();
     if matches!(op, Asinh | Asinhc | Acosh | Atanh) {
+        if op != Acosh
+            && let Some(value) = super::inverse::cubic_term(
+                a.significand().unwrap(),
+                i128::from(a.exponent().unwrap()),
+                negative,
+                op,
+                p,
+                mode,
+                limit,
+            )
+        {
+            return value;
+        }
         return refine(p, limit, |w| {
             if w < 5 {
                 return Ok(None);
+            }
+            if e < -1 && (e < -16 || w <= 126 || i128::from(w) <= -32 * (e + 1)) {
+                // Use the ratio series directly when it converges quickly.
+                // On [0,1/2], the derivatives of asinh(t)/t and atanh(t)/t
+                // are < 2 in magnitude by integrating their derivatives
+                // on [0,1]. Truncating t thus costs < 2 units.
+                let n = shifted_magnitude(
+                    a.significand().unwrap(),
+                    i128::from(w + 1) - i128::from(a.precision()),
+                )?;
+                let t = n.shr((-e) as u64);
+                let (sum, error) = super::inverse::odd_sum(&t, w, op);
+                let scale = -i128::from(w);
+                if op == Asinhc {
+                    return agree(Int::from(sum), Int::from_u64(error + 2), scale, p, mode);
+                }
+                // Undo normalization. Both n/S and the true ratio are
+                // below 2, and truncating the final product costs < 1.
+                let mid = Int::from_sign_magnitude(sign_of(negative), n.mul(&sum).shr(w));
+                return agree(mid, Int::from_u64(2 * error + 7), e + scale, p, mode);
             }
             let (mid, radius, exp) = inverse(&a, op, w)?;
             if op == Asinhc {

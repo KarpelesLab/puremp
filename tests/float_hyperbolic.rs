@@ -265,3 +265,87 @@ fn higher_precision_bounds_cover_series_crossovers_and_saturation() {
         }
     }
 }
+
+#[test]
+fn small_inverse_series_agree_with_directed_logarithms() {
+    let one = pow2(0);
+    for (p, e) in [
+        (53, -2_i64),
+        (102, -16),
+        (103, -17),
+        (512, -33),
+        (999, -17),
+        (1000, -17),
+        (2048, -64),
+        (4096, -256),
+        (8192, -4000),
+    ] {
+        let a = Float::pi(p + 17, Nearest).ldexp(e - 1);
+        // Reserve enough extra precision for the leading 1 in both
+        // logarithms even when the argument is thousands of bits smaller.
+        let w = p + e.unsigned_abs() + 128;
+        let bound = |d, opposite| {
+            let root = one.add(&a.mul(&a, w, d), w, d).sqrt(w, d);
+            let asinh = a.add(&root, w, d).ln(w, d);
+            let asinhc = asinh.div(&a, w, d);
+            let atanh = one
+                .add(&a, w, d)
+                .div(&one.sub(&a, w, opposite), w, d)
+                .ln(w, d)
+                .ldexp(-1);
+            [asinh, asinhc, atanh]
+        };
+        let lo = bound(TowardNegative, TowardPositive);
+        let hi = bound(TowardPositive, TowardNegative);
+        for mode in MODES {
+            for x in [&a, &a.neg()] {
+                for (i, f) in [Float::asinh, Float::asinhc, Float::atanh]
+                    .iter()
+                    .enumerate()
+                {
+                    let signed = |v: &Float| {
+                        if i != 1 && x.is_sign_negative() {
+                            v.neg()
+                        } else {
+                            v.clone()
+                        }
+                    };
+                    let expected = signed(&lo[i]).round(p, mode);
+                    assert_eq!(expected, signed(&hi[i]).round(p, mode));
+                    assert_eq!(f(x, p, mode), expected);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn exact_cubic_and_strictly_positive_next_term() {
+    // Here the cubic truncation is exactly representable and the next
+    // term is more than 7,000 bits below the result precision.
+    let p = 8192;
+    let x = Float::from_int_exp(&Int::from(3), -4001, 2, Nearest);
+    let one = pow2(0);
+    let third = Float::from_int_exp(&Int::from(3), -8002, 2, Nearest);
+    let sixth = third.ldexp(-1);
+    let atan = x.mul(&one.sub(&third, p, Nearest), p, Nearest);
+    let atanh = x.mul(&one.add(&third, p, Nearest), p, Nearest);
+    let asinhc = one.sub(&sixth, p, Nearest);
+    let asinh = x.mul(&asinhc, p, Nearest);
+    for m in MODES {
+        let upward = |a: &Float| {
+            if matches!(m, TowardPositive | AwayFromZero) {
+                a.next_up()
+            } else {
+                a.clone()
+            }
+        };
+        assert_eq!(x.checked_atan_with_limit(p, m, p), Ok(upward(&atan)));
+        assert_eq!(x.checked_atanh_with_limit(p, m, p), Ok(upward(&atanh)));
+        assert_eq!(x.checked_asinh_with_limit(p, m, p), Ok(upward(&asinh)));
+        assert_eq!(
+            x.neg().checked_asinhc_with_limit(p, m, p),
+            Ok(upward(&asinhc))
+        );
+    }
+}

@@ -8,7 +8,7 @@
 //! * [`pivoted_qr`] stores reflectors for reuse and estimates column rank.
 //! * [`qr_least_squares`] fits full-column-rank systems using pivoted QR.
 //! * [`svd`] computes a thin singular value decomposition by one-sided Jacobi
-//!   rotations.
+//!   rotations. Use [`singular_values`] if you do not need the vectors.
 //! * [`schur`] reduces a general square matrix to real Schur form.
 //! * With `complex`, `eigen` returns complex right eigenvectors of a real matrix.
 //!   For complex input use `complex_qr`, `complex_cholesky`, `complex_svd`,
@@ -284,43 +284,6 @@ impl RotationWork {
         core::mem::swap(&mut v[j], &mut self.second);
         Ok(())
     }
-
-    // Exactly dependent columns can leave tiny parallel residuals that
-    // never pass a relative orthogonality test. Deflate only when every
-    // component cancels into the guard bits relative to its own old value.
-    // A small but independent component must survive, even if its entire
-    // column is tiny relative to the matrix norm.
-    fn svd_columns(
-        &mut self,
-        a: &mut Matrix<Float>,
-        i: usize,
-        j: usize,
-        p: u64,
-        rot: &Rotation,
-    ) -> Result<()> {
-        let canceled = |new: &Float, old: Option<i64>| {
-            new.is_zero()
-                || old
-                    .zip(new.exponent())
-                    .is_some_and(|(a, b)| a.saturating_sub(b) > p as i64 + 24)
-        };
-        let (mut drop_i, mut drop_j) = (true, true);
-        let n = a.cols();
-        for row in a.as_mut_slice().chunks_exact_mut(n) {
-            let (x, y) = (row[i].exponent(), row[j].exponent());
-            self.apply(row, i, j, rot)?;
-            drop_i = drop_i && canceled(&row[i], x);
-            drop_j = drop_j && canceled(&row[j], y);
-        }
-        for (col, drop) in [(i, drop_i), (j, drop_j)] {
-            if drop {
-                for row in 0..a.rows() {
-                    a.set(row, col, Float::zero(rot.cos.precision()));
-                }
-            }
-        }
-        Ok(())
-    }
 }
 
 // The evolving matrix determines the cyclic pivot order. Accumulating
@@ -470,145 +433,10 @@ fn symmetric_impl<const PAR: bool>(
     })
 }
 
-fn dot(a: &Matrix<Float>, i: usize, j: usize, w: u64) -> Float {
-    (0..a.rows()).fold(Float::zero(w), |s, k| s + a.get(k, i) * a.get(k, j))
-}
-
-// A zero singular value leaves the left vector undetermined. Choose the
-// coordinate axis with the largest projection onto the orthogonal complement,
-// then project twice to remove roundoff along previous columns.
-fn complete_column(u: &mut Matrix<Float>, j: usize, w: u64) -> Result<()> {
-    let mut axis = 0;
-    let mut best = one(w);
-    for row in 0..u.rows() {
-        let used = (0..j).fold(Float::zero(w), |s, k| s + u.get(row, k) * u.get(row, k));
-        if used < best {
-            axis = row;
-            best = used;
-            if best.is_zero() {
-                break;
-            }
-        }
-    }
-    u.set(axis, j, one(w));
-    for _ in 0..2 {
-        for k in 0..j {
-            let proj = dot(u, k, j, w);
-            if !proj.is_zero() {
-                for row in 0..u.rows() {
-                    let x = u.get(row, j) - &(&proj * u.get(row, k));
-                    u.set(row, j, x);
-                }
-            }
-        }
-    }
-    let length = dot(u, j, j, w).sqrt(w, Nearest);
-    if length.is_zero() {
-        return Err(Error::NoConvergence);
-    }
-    for row in 0..u.rows() {
-        u.set(row, j, u.get(row, j) / &length);
-    }
-    Ok(())
-}
-
-/// Computes `a ≈ U diag(singular_values) Vᵀ` by cyclic one-sided Jacobi
-/// rotations. For a wide matrix the algorithm operates on the transpose.
-/// Each sweep costs `O(m n min(m,n))` arithmetic operations.
-///
-/// Convergence requires the absolute inner product of each pair of columns
-/// to be at most the product of their norms times a relative tolerance
-/// no larger than `2^(-precision-8)`. Returns [`Error::NoConvergence`] if
-/// `max_sweeps` does not suffice or a null space basis cannot be completed.
-/// A rotated column is treated as zero if each component vanishes or
-/// loses more than `precision + 24` binary orders of magnitude through
-/// cancellation relative to its own previous value. There is no global
-/// cutoff for small singular values. An exact rank deficiency may still
-/// appear numerically as very small positive values.
-pub fn svd(a: &Matrix<Float>, precision: u64, max_sweeps: usize) -> Result<Svd> {
-    svd_impl::<false>(a, precision, max_sweeps)
-}
-
-/// As [`svd`], parallelizing the accumulation of the orthogonal factor
-/// while preserving the serial convergence test and rotation order.
+mod singular;
+pub use singular::{singular_values, svd};
 #[cfg(feature = "parallel")]
-pub fn svd_parallel(a: &Matrix<Float>, precision: u64, max_sweeps: usize) -> Result<Svd> {
-    svd_impl::<true>(a, precision, max_sweeps)
-}
-
-fn svd_impl<const PAR: bool>(a: &Matrix<Float>, precision: u64, max_sweeps: usize) -> Result<Svd> {
-    let w = working_precision(a, precision)?;
-    // An empty matrix may have an arbitrarily large other dimension.
-    // Form the thin factors directly, without iterating over empty rows.
-    if a.as_slice().is_empty() {
-        return Ok(Svd {
-            u: Matrix::new(a.rows(), 0, Vec::new()),
-            singular_values: Vec::new(),
-            vt: Matrix::new(0, a.cols(), Vec::new()),
-        });
-    }
-    let transpose = a.rows() < a.cols();
-    let mut b = if transpose {
-        rounded(&a.transpose(), w)
-    } else {
-        rounded(a, w)
-    };
-    let (m, n) = (b.rows(), b.cols());
-    let mut v = Matrix::identity_like(&one(w), n);
-    let eps = tolerance(w);
-    let mut work = RotationWork::new(w);
-    sweeps::<PAR>(&mut v, max_sweeps, |i, j, rotate| {
-        let c = dot(&b, i, j, w);
-        if c.is_zero() {
-            return Ok(None);
-        }
-        let ai = dot(&b, i, i, w);
-        let bj = dot(&b, j, j, w);
-        if c.abs() <= &eps * &(&ai * &bj).sqrt(w, Nearest) {
-            return Ok(None);
-        }
-        if !rotate {
-            return Err(Error::NoConvergence);
-        }
-        let rot = Rotation::new(&ai, &bj, &c);
-        work.svd_columns(&mut b, i, j, precision, &rot)?;
-        Ok(Some(rot))
-    })?;
-
-    let mut norms: Vec<_> = (0..n)
-        .map(|j| (j, dot(&b, j, j, w).sqrt(w, Nearest)))
-        .collect();
-    norms.sort_by(|x, y| y.1.partial_cmp(&x.1).unwrap());
-    let mut u = Matrix::filled(Float::zero(w), m, n);
-    let mut vt = Vec::with_capacity(n * n);
-    let mut singular_values = Vec::with_capacity(n);
-    for (col, (j, s)) in norms.into_iter().enumerate() {
-        if s.is_zero() {
-            complete_column(&mut u, col, w)?;
-        } else {
-            for row in 0..m {
-                u.set(row, col, b.get(row, j) / &s);
-            }
-        }
-        singular_values.push(s.round(precision, Nearest));
-        vt.extend((0..n).map(|k| v.get(k, j).round(precision, Nearest)));
-    }
-    let u = rounded(&u, precision);
-    let vt = Matrix::new(n, n, vt);
-    if transpose {
-        Ok(Svd {
-            u: vt.transpose(),
-            singular_values,
-            vt: u.transpose(),
-        })
-    } else {
-        Ok(Svd {
-            u,
-            singular_values,
-            vt,
-        })
-    }
-}
+pub use singular::{singular_values_parallel, svd_parallel};
 
 fn relative_cutoff(rcond: Option<&Float>, precision: u64, w: u64) -> Result<Float> {
     let relative = if let Some(r) = rcond {
@@ -825,11 +653,14 @@ fn condition(
     if a.as_slice().is_empty() {
         return Err(Error::Domain);
     }
-    let (f, rank, _) = truncated_svd(a, precision, max_sweeps, rcond)?;
-    if rank < f.singular_values.len() {
+    let w = working_precision(a, precision)?;
+    let relative = relative_cutoff(rcond, precision, w)?;
+    let s = singular_values(a, w, max_sweeps)?;
+    let smallest = &s[s.len() - 1];
+    if smallest <= &(&s[0] * &relative) {
         return Ok(Float::infinity(precision));
     }
-    f.singular_values[0].checked_div(&f.singular_values[rank - 1], precision, Nearest)
+    s[0].checked_div(smallest, precision, Nearest)
 }
 
 mod tridiagonal;

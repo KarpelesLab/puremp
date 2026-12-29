@@ -179,11 +179,22 @@ impl FftPlan {
         output: &mut Vec<C>,
         work: &mut FftWorkspace,
     ) {
+        self.forward_rounded::<PAR>(input.map(|x| x.round(self.working, Nearest)), output, work);
+    }
+
+    // The sine and cosine permutations can supply rounded, signed
+    // samples directly, including the alternating signs for DST-II.
+    pub(super) fn forward_rounded<const PAR: bool>(
+        &self,
+        input: impl Iterator<Item = Float>,
+        output: &mut Vec<C>,
+        work: &mut FftWorkspace,
+    ) {
         let (n, w, p) = (self.len, self.working, self.precision);
         output.clear();
         if let Some(roots) = self.packed_roots() {
             output.reserve_exact(n / 2 + 1);
-            pack(input, output, w);
+            pack_rounded(input, output, w);
             self.forward_with_work::<PAR>(output, work);
             split::<PAR, false>(output, roots, p);
             let nyquist = core::mem::replace(&mut output[0].im, Float::zero(p));
@@ -192,7 +203,7 @@ impl FftPlan {
             }
             output.push(C::new(nyquist, Float::zero(p)));
         } else {
-            output.extend(input.map(|x| C::new(x.round(w, Nearest), Float::zero(w))));
+            output.extend(input.map(|x| C::new(x, Float::zero(w))));
             self.execute::<PAR>(output, work, false);
             output.truncate(bins(n));
             if n != 0 {
@@ -293,12 +304,13 @@ impl FftPlan {
     }
 }
 
-pub(super) fn pack<'a>(mut input: impl Iterator<Item = &'a Float>, data: &mut Vec<C>, w: u64) {
+pub(super) fn pack<'a>(input: impl Iterator<Item = &'a Float>, data: &mut Vec<C>, w: u64) {
+    pack_rounded(input.map(|x| x.round(w, Nearest)), data, w);
+}
+
+fn pack_rounded(mut input: impl Iterator<Item = Float>, data: &mut Vec<C>, w: u64) {
     while let Some(a) = input.next() {
-        let b = input
-            .next()
-            .map_or_else(|| Float::zero(w), |b| b.round(w, Nearest));
-        data.push(C::new(a.round(w, Nearest), b));
+        data.push(C::new(a, input.next().unwrap_or_else(|| Float::zero(w))));
     }
 }
 

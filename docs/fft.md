@@ -12,10 +12,12 @@ any Bluestein convolution kernel.
 | Real samples | `rfft` | `irfft` | `FftPlan` |
 | Real samples in a cosine basis | `dct` | `idct` | `DctPlan` |
 | Interior samples in a sine basis | `dst_i` | `idst_i` | `DstIPlan` |
+| Midpoint samples in a sine basis | `dst_ii` | `idst_ii` | `DctPlan` |
 | Complex matrix entries with `matrix` | `fft2` | `ifft2` | `Fft2Plan` |
 | Real matrix entries with `matrix` | `rfft2` | `irfft2` | `Fft2Plan` |
 | Cosine coefficients of real matrices with `matrix` | `dct2` | `idct2` | `Dct2Plan` |
 | Interior grid in a sine basis with `matrix` | `dst_i2` | `idst_i2` | `DstI2Plan` |
+| Midpoint grid in a sine basis with `matrix` | `dst_ii2` | `idst_ii2` | `Dct2Plan` |
 
 Each one-dimensional transform takes O(*n* log *n*) arithmetic operations
 and O(*n*) space. Empty inputs produce empty outputs. A length made up of factors
@@ -24,7 +26,7 @@ FFT uses three 512-point transforms and one radix-three stage. The
 complex workspace has 1,536 entries. Powers of two need no complex
 workspace.
 
-At every even length the real FFT and cosine transform pack adjacent
+At even lengths the real FFT and both type-II transforms pack adjacent
 samples into a half-length transform. For lengths with prime factors
 above seven, Bluestein's algorithm transforms each sequence of length
 *m* by a convolution padded to the next power of two at least 2*m* − 1.
@@ -283,6 +285,32 @@ rectangular interior grid. For *m* rows and *n* columns the inverse
 `idst_i2` includes a factor of `4/((m + 1)(n + 1))`. A `DstI2Plan`
 retains guard bits between axes and shares the `Fft2Workspace` type
 with the Fourier and cosine transforms.
+
+## Sine coefficients on a midpoint grid
+
+Use the type-II sine transform `dst_ii` when samples lie at
+`(j + ½)/n` on the unit interval. Coefficient `k` is
+`Σ x[j] sin(π (j + ½)(k + 1)/n)`. The last mode alternates between
++1 and −1. The normalized type-III inverse `idst_ii` weights that mode
+by 1/*n* and all earlier modes by 2/*n*.
+
+```rust
+use puremp::{DctPlan, Float, RoundingMode::Nearest};
+
+let f = |x| Float::from_f64(x, 96, Nearest);
+let plan = DctPlan::new(4, 96)?;
+let x = [1., -1., 1., -1.].map(f);
+let modes = plan.dst_ii(&x)?;
+assert_eq!(modes, [0., 0., 0., 4.].map(f));
+assert_eq!(plan.idst_ii(&modes)?, x);
+# Ok::<(), puremp::Error>(())
+```
+
+The midpoint sine basis follows from the cosine basis by negating
+odd-indexed samples and reversing coefficient order. Both bases share
+the phases of `DctPlan` and `Dct2Plan`. With `matrix`, use `dst_ii2`
+and `idst_ii2` for a rectangular grid. Their in-place methods use the
+same `Fft2Workspace` as the cosine transforms.
 
 ## Chebyshev interpolation
 

@@ -1,4 +1,4 @@
-//! Separable real cosine transforms.
+//! Separable type-II cosine and sine transforms.
 use super::*;
 
 /// Computes the unscaled type-II cosine transform on both matrix axes.
@@ -39,7 +39,47 @@ pub fn idct2_parallel(input: &Matrix<Float>, precision: u64) -> Result<Matrix<Fl
     Dct2Plan::new_parallel(input.rows(), input.cols(), precision)?.idct2_parallel(input)
 }
 
-/// Reusable two-dimensional cosine transforms for a fixed matrix shape.
+/// Unscaled type-II sine transform on both matrix axes, using the
+/// midpoint basis of [`dst_ii`]. Output shape and validation follow
+/// [`dct2`]. Repeated calls can share a [`Dct2Plan`].
+pub fn dst_ii2(input: &Matrix<Float>, precision: u64) -> Result<Matrix<Float>> {
+    Dct2Plan::new(input.rows(), input.cols(), precision)?.dst_ii2(input)
+}
+
+/// Inverts [`dst_ii2`] with the normalized type-III weights of [`idst_ii`]
+/// along each axis.
+pub fn idst_ii2(input: &Matrix<Float>, precision: u64) -> Result<Matrix<Float>> {
+    Dct2Plan::new(input.rows(), input.cols(), precision)?.idst_ii2(input)
+}
+
+/// Parallel [`dst_ii2`] with identical rounding.
+#[cfg(feature = "parallel")]
+pub fn dst_ii2_parallel(input: &Matrix<Float>, precision: u64) -> Result<Matrix<Float>> {
+    Dct2Plan::new_parallel(input.rows(), input.cols(), precision)?.dst_ii2_parallel(input)
+}
+
+/// Parallel [`idst_ii2`] with identical rounding.
+#[cfg(feature = "parallel")]
+pub fn idst_ii2_parallel(input: &Matrix<Float>, precision: u64) -> Result<Matrix<Float>> {
+    Dct2Plan::new_parallel(input.rows(), input.cols(), precision)?.idst_ii2_parallel(input)
+}
+
+// Borrow the same phases and per-worker storage as the cosine transform.
+struct SineLine<'a>(&'a DctPlan);
+
+impl RealAxis for SineLine<'_> {
+    fn apply_line<const PAR: bool>(
+        &self,
+        source: Option<&[Float]>,
+        output: &mut [Float],
+        scratch: &mut LineScratch,
+        inverse: bool,
+    ) {
+        self.0.apply::<PAR, true>(source, output, scratch, inverse);
+    }
+}
+
+/// Reusable type-II cosine and sine transforms for a fixed matrix shape.
 ///
 /// Each axis uses [`DctPlan`]. Guard bits are retained between the row
 /// and column transforms. A square matrix shares a single set of phases.
@@ -157,5 +197,75 @@ impl Dct2Plan {
         work: &mut Fft2Workspace,
     ) -> Result<()> {
         self.0.in_place::<true>(data, work, true)
+    }
+
+    fn sine(&self) -> RealPlane<SineLine<'_>> {
+        RealPlane {
+            rows: self.rows(),
+            cols: self.cols(),
+            precision: self.precision(),
+            row: SineLine(&self.0.row),
+            column: self.0.column.as_ref().map(SineLine),
+        }
+    }
+
+    /// Forward transform as in [`dst_ii2`].
+    pub fn dst_ii2(&self, input: &Matrix<Float>) -> Result<Matrix<Float>> {
+        self.sine().transform::<false>(input, false)
+    }
+
+    /// Normalized inverse as in [`idst_ii2`].
+    pub fn idst_ii2(&self, input: &Matrix<Float>) -> Result<Matrix<Float>> {
+        self.sine().transform::<false>(input, true)
+    }
+
+    /// Forward transform using caller-owned storage.
+    pub fn dst_ii2_in_place(
+        &self,
+        data: &mut Matrix<Float>,
+        work: &mut Fft2Workspace,
+    ) -> Result<()> {
+        self.sine().in_place::<false>(data, work, false)
+    }
+
+    /// Normalized inverse using caller-owned storage.
+    pub fn idst_ii2_in_place(
+        &self,
+        data: &mut Matrix<Float>,
+        work: &mut Fft2Workspace,
+    ) -> Result<()> {
+        self.sine().in_place::<false>(data, work, true)
+    }
+
+    /// Parallel [`Self::dst_ii2`] with identical rounding.
+    #[cfg(feature = "parallel")]
+    pub fn dst_ii2_parallel(&self, input: &Matrix<Float>) -> Result<Matrix<Float>> {
+        self.sine().transform::<true>(input, false)
+    }
+
+    /// Parallel [`Self::idst_ii2`] with identical rounding.
+    #[cfg(feature = "parallel")]
+    pub fn idst_ii2_parallel(&self, input: &Matrix<Float>) -> Result<Matrix<Float>> {
+        self.sine().transform::<true>(input, true)
+    }
+
+    /// Parallel [`Self::dst_ii2_in_place`] with identical rounding.
+    #[cfg(feature = "parallel")]
+    pub fn dst_ii2_in_place_parallel(
+        &self,
+        data: &mut Matrix<Float>,
+        work: &mut Fft2Workspace,
+    ) -> Result<()> {
+        self.sine().in_place::<true>(data, work, false)
+    }
+
+    /// Parallel [`Self::idst_ii2_in_place`] with identical rounding.
+    #[cfg(feature = "parallel")]
+    pub fn idst_ii2_in_place_parallel(
+        &self,
+        data: &mut Matrix<Float>,
+        work: &mut Fft2Workspace,
+    ) -> Result<()> {
+        self.sine().in_place::<true>(data, work, true)
     }
 }

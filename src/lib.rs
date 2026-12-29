@@ -324,24 +324,25 @@ pub use simplex::{LinearProgram, LpResult, Relation, simplex};
 pub mod fft;
 #[cfg(all(feature = "fft", feature = "matrix"))]
 pub use fft::{
-    Dct2Plan, DstI2Plan, Fft2Plan, Fft2Workspace, dct2, dst_i2, fft2, idct2, idst_i2, ifft2,
-    irfft2, rfft2,
+    Dct2Plan, DstI2Plan, Fft2Plan, Fft2Workspace, dct2, dst_i2, dst_ii2, fft2, idct2, idst_i2,
+    idst_ii2, ifft2, irfft2, rfft2,
 };
 #[cfg(feature = "fft")]
 pub use fft::{
     DctPlan, DstIPlan, FftPlan, FftWorkspace, RealConvolutionPlan, autocorrelate_real, convolve,
-    convolve_real, correlate_real, dct, dst_i, fft, idct, idst_i, ifft, irfft, rfft,
+    convolve_real, correlate_real, dct, dst_i, dst_ii, fft, idct, idst_i, idst_ii, ifft, irfft,
+    rfft,
 };
 #[cfg(all(feature = "fft", feature = "parallel"))]
 pub use fft::{
     autocorrelate_real_parallel, convolve_parallel, convolve_real_parallel,
-    correlate_real_parallel, dct_parallel, dst_i_parallel, fft_parallel, idct_parallel,
-    idst_i_parallel, ifft_parallel, irfft_parallel, rfft_parallel,
+    correlate_real_parallel, dct_parallel, dst_i_parallel, dst_ii_parallel, fft_parallel,
+    idct_parallel, idst_i_parallel, idst_ii_parallel, ifft_parallel, irfft_parallel, rfft_parallel,
 };
 #[cfg(all(feature = "fft", feature = "matrix", feature = "parallel"))]
 pub use fft::{
-    dct2_parallel, dst_i2_parallel, fft2_parallel, idct2_parallel, idst_i2_parallel,
-    ifft2_parallel, irfft2_parallel, rfft2_parallel,
+    dct2_parallel, dst_i2_parallel, dst_ii2_parallel, fft2_parallel, idct2_parallel,
+    idst_i2_parallel, idst_ii2_parallel, ifft2_parallel, irfft2_parallel, rfft2_parallel,
 };
 
 #[cfg(feature = "units")]

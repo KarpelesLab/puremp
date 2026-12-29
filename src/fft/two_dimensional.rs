@@ -9,9 +9,9 @@ pub use sine_plane::{DstI2Plan, dst_i2, idst_i2};
 pub use sine_plane::{dst_i2_parallel, idst_i2_parallel};
 
 mod cosine_plane;
-pub use cosine_plane::{Dct2Plan, dct2, idct2};
+pub use cosine_plane::{Dct2Plan, dct2, dst_ii2, idct2, idst_ii2};
 #[cfg(feature = "parallel")]
-pub use cosine_plane::{dct2_parallel, idct2_parallel};
+pub use cosine_plane::{dct2_parallel, dst_ii2_parallel, idct2_parallel, idst_ii2_parallel};
 
 mod real_plane;
 pub use real_plane::{irfft2, rfft2};
@@ -465,7 +465,7 @@ impl RealAxis for DctPlan {
         scratch: &mut LineScratch,
         inverse: bool,
     ) {
-        self.apply::<PAR>(source, output, scratch, inverse);
+        self.apply::<PAR, false>(source, output, scratch, inverse);
     }
 }
 

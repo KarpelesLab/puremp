@@ -1,4 +1,4 @@
-//! Real cosine transforms by permutation, a single real FFT and phase rotations.
+//! Real type-II cosine and sine transforms by permutation, a single real FFT and phase rotations.
 use super::*;
 
 /// The unscaled type-II discrete cosine transform of a real signal.
@@ -41,7 +41,46 @@ pub fn idct_parallel(input: &[Float], precision: u64) -> Result<Vec<Float>> {
     DctPlan::new_parallel(input.len(), precision)?.idct_parallel(input)
 }
 
-/// Reusable type-II and normalized type-III cosine transforms.
+/// Unscaled type-II sine transform on a midpoint grid.
+///
+/// Coefficient `k` is `Σ x[j] sin(π (j+½)(k+1)/n)` for `n` samples.
+/// The last coefficient is the alternating sum of the samples. For
+/// repeated transforms, [`DctPlan`] shares its FFT and phase tables
+/// between the sine and cosine bases. Precision and errors follow [`dct`].
+///
+/// ```
+/// use puremp::{Float, RoundingMode::Nearest, fft::{dst_ii, idst_ii}};
+/// let f = |x| Float::from_f64(x, 96, Nearest);
+/// let x = [1., -1., 1., -1.].map(f);
+/// let modes = dst_ii(&x, 96)?;
+/// assert_eq!(modes, [0., 0., 0., 4.].map(f));
+/// assert_eq!(idst_ii(&modes, 96)?, x);
+/// # Ok::<(), puremp::Error>(())
+/// ```
+pub fn dst_ii(input: &[Float], precision: u64) -> Result<Vec<Float>> {
+    DctPlan::new(input.len(), precision)?.dst_ii(input)
+}
+
+/// Normalized type-III sine transform that inverts [`dst_ii`].
+/// Sample `j` is the sum over `k` of `S[k] sin(π (j+½)(k+1)/n)`
+/// weighted by `2/n` except for the last mode, weighted by `1/n`.
+pub fn idst_ii(input: &[Float], precision: u64) -> Result<Vec<Float>> {
+    DctPlan::new(input.len(), precision)?.idst_ii(input)
+}
+
+/// Parallel [`dst_ii`] with identical rounding.
+#[cfg(feature = "parallel")]
+pub fn dst_ii_parallel(input: &[Float], precision: u64) -> Result<Vec<Float>> {
+    DctPlan::new_parallel(input.len(), precision)?.dst_ii_parallel(input)
+}
+
+/// Parallel [`idst_ii`] with identical rounding.
+#[cfg(feature = "parallel")]
+pub fn idst_ii_parallel(input: &[Float], precision: u64) -> Result<Vec<Float>> {
+    DctPlan::new_parallel(input.len(), precision)?.idst_ii_parallel(input)
+}
+
+/// Reusable type-II and normalized type-III cosine and sine transforms.
 ///
 /// Each transform takes O(n log n) operations and O(n) space. The plan
 /// stores the real FFT setup and the phases for the cosine basis.
@@ -114,34 +153,60 @@ impl DctPlan {
     /// Transforms a real signal into cosine coefficients as in [`dct`].
     /// Returns [`Error::Domain`] on a length mismatch or nonfinite input.
     pub fn dct(&self, input: &[Float]) -> Result<Vec<Float>> {
-        self.transform::<false>(input, false)
+        self.transform::<false, false>(input, false)
     }
 
     /// Reconstructs the samples from the coefficients as in [`idct`].
     /// Input requirements are the same as for [`Self::dct`].
     pub fn idct(&self, input: &[Float]) -> Result<Vec<Float>> {
-        self.transform::<false>(input, true)
+        self.transform::<false, false>(input, true)
     }
 
     /// Parallel [`Self::dct`] with identical rounding.
     #[cfg(feature = "parallel")]
     pub fn dct_parallel(&self, input: &[Float]) -> Result<Vec<Float>> {
-        self.transform::<true>(input, false)
+        self.transform::<true, false>(input, false)
     }
 
     /// Parallel [`Self::idct`] with identical rounding.
     #[cfg(feature = "parallel")]
     pub fn idct_parallel(&self, input: &[Float]) -> Result<Vec<Float>> {
-        self.transform::<true>(input, true)
+        self.transform::<true, false>(input, true)
     }
 
-    fn transform<const PAR: bool>(&self, input: &[Float], inverse: bool) -> Result<Vec<Float>> {
+    /// Transforms midpoint samples to sine coefficients as in [`dst_ii`].
+    pub fn dst_ii(&self, input: &[Float]) -> Result<Vec<Float>> {
+        self.transform::<false, true>(input, false)
+    }
+
+    /// Reconstructs midpoint samples as in [`idst_ii`].
+    pub fn idst_ii(&self, input: &[Float]) -> Result<Vec<Float>> {
+        self.transform::<false, true>(input, true)
+    }
+
+    /// Parallel [`Self::dst_ii`] with identical rounding.
+    #[cfg(feature = "parallel")]
+    pub fn dst_ii_parallel(&self, input: &[Float]) -> Result<Vec<Float>> {
+        self.transform::<true, true>(input, false)
+    }
+
+    /// Parallel [`Self::idst_ii`] with identical rounding.
+    #[cfg(feature = "parallel")]
+    pub fn idst_ii_parallel(&self, input: &[Float]) -> Result<Vec<Float>> {
+        self.transform::<true, true>(input, true)
+    }
+
+    fn transform<const PAR: bool, const SINE: bool>(
+        &self,
+        input: &[Float],
+        inverse: bool,
+    ) -> Result<Vec<Float>> {
         if input.len() != self.len() {
             return Err(Error::Domain);
         }
         validate_values(input.iter())?;
         let mut output = vec![Float::zero(self.precision); self.len()];
-        self.apply::<PAR>(
+        self.apply::<PAR, SINE>(
             Some(input),
             &mut output,
             &mut LineScratch::default(),
@@ -185,7 +250,7 @@ impl DctPlan {
 
     // Matrix passes can reuse the line buffers and supply the input
     // in the destination itself. Finish reading before writing any entry.
-    pub(super) fn apply<const PAR: bool>(
+    pub(super) fn apply<const PAR: bool, const SINE: bool>(
         &self,
         source: Option<&[Float]>,
         output: &mut [Float],
@@ -202,31 +267,41 @@ impl DctPlan {
             column: spectrum,
             samples,
         } = scratch;
+        // sin((j+½)(k+1)π/n) = (-1)^j cos((j+½)(n-1-k)π/n).
+        // Fold the sign into the odd-sample permutation and use the
+        // reverse coefficient order without an extra pass over the data.
+        let mode = |k| if SINE { n - 1 - k } else { k };
+        let w = self.fft.working;
         if !inverse {
-            let even = input.iter().step_by(2);
-            let odd = input.iter().skip(1).step_by(2).rev();
+            let even = input.iter().step_by(2).map(|x| x.round(w, Nearest));
+            let odd = input.iter().skip(1).step_by(2).rev().map(|x| {
+                let mut y = x.round(w, Nearest);
+                if SINE {
+                    y.neg_assign();
+                }
+                y
+            });
             self.fft
-                .forward_samples::<PAR>(even.chain(odd), spectrum, fft);
+                .forward_rounded::<PAR>(even.chain(odd), spectrum, fft);
             self.rotate::<PAR>(spectrum, false);
             for (k, mut z) in spectrum.drain(..).enumerate() {
                 if self.precision != self.fft.working {
                     round_output(&mut z, self.precision);
                 }
-                output[k] = z.re;
+                output[mode(k)] = z.re;
                 if k > 0 && 2 * k < n {
-                    output[n - k] = z.im;
+                    output[mode(n - k)] = z.im;
                 }
             }
             return;
         }
 
-        let w = self.fft.working;
         spectrum.clear();
         spectrum.reserve_exact(n / 2 + 1);
         for k in 0..=n / 2 {
-            let re = input[k].round(w, Nearest);
+            let re = input[mode(k)].round(w, Nearest);
             let im = if k > 0 && 2 * k < n {
-                input[n - k].round(w, Nearest)
+                input[mode(n - k)].round(w, Nearest)
             } else {
                 Float::zero(w)
             };
@@ -242,6 +317,9 @@ impl DctPlan {
             };
             if self.precision != w {
                 x.round_assign(self.precision, Nearest).unwrap();
+            }
+            if SINE && !j.is_multiple_of(2) {
+                x.neg_assign();
             }
             output[j] = x;
         }

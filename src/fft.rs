@@ -1,13 +1,14 @@
 //! Arbitrary-precision Fourier, cosine and sine transforms, convolution and correlation.
 //!
 //! For real signals, [`rfft`] and [`irfft`] use only the nonnegative
-//! frequencies. [`dct`] and [`idct`] transform between real samples and
-//! cosine coefficients. [`dst_i`] and [`idst_i`] use sine modes between
-//! zero boundary values. Reuse [`FftPlan`], [`DctPlan`] or [`DstIPlan`] for repeated
+//! frequencies. On a midpoint grid, [`dct`] gives cosine coefficients
+//! and [`dst_ii`] gives sine coefficients. [`dst_i`] and [`idst_i`] use
+//! interior points between zero boundary values. Reuse [`FftPlan`],
+//! [`DctPlan`] or [`DstIPlan`] for repeated
 //! transforms at the same length and precision. [`RealConvolutionPlan`]
 //! filters signals of different lengths with one kernel. The `matrix` feature
 //! adds two-dimensional transforms of rectangular matrices with
-//! `fft2`, `rfft2`, `dct2`, `dst_i2` and their normalized inverses.
+//! `fft2`, `rfft2`, `dct2`, `dst_i2`, `dst_ii2` and their normalized inverses.
 //!
 //! With the `poly` feature, `Poly::mul_fft` multiplies float, complex float
 //! or integer polynomials. Integers use exact modular transforms.
@@ -836,13 +837,13 @@ fn convolution<const PAR: bool>(a: &[C], b: &[C], precision: u64) -> Result<Vec<
 mod two_dimensional;
 #[cfg(feature = "matrix")]
 pub use two_dimensional::{
-    Dct2Plan, DstI2Plan, Fft2Plan, Fft2Workspace, dct2, dst_i2, fft2, idct2, idst_i2, ifft2,
-    irfft2, rfft2,
+    Dct2Plan, DstI2Plan, Fft2Plan, Fft2Workspace, dct2, dst_i2, dst_ii2, fft2, idct2, idst_i2,
+    idst_ii2, ifft2, irfft2, rfft2,
 };
 #[cfg(all(feature = "matrix", feature = "parallel"))]
 pub use two_dimensional::{
-    dct2_parallel, dst_i2_parallel, fft2_parallel, idct2_parallel, idst_i2_parallel,
-    ifft2_parallel, irfft2_parallel, rfft2_parallel,
+    dct2_parallel, dst_i2_parallel, dst_ii2_parallel, fft2_parallel, idct2_parallel,
+    idst_i2_parallel, idst_ii2_parallel, ifft2_parallel, irfft2_parallel, rfft2_parallel,
 };
 
 mod sine;
@@ -851,9 +852,9 @@ pub use sine::{DstIPlan, dst_i, idst_i};
 pub use sine::{dst_i_parallel, idst_i_parallel};
 
 mod cosine;
-pub use cosine::{DctPlan, dct, idct};
+pub use cosine::{DctPlan, dct, dst_ii, idct, idst_ii};
 #[cfg(feature = "parallel")]
-pub use cosine::{dct_parallel, idct_parallel};
+pub use cosine::{dct_parallel, dst_ii_parallel, idct_parallel, idst_ii_parallel};
 
 mod signal;
 #[cfg(feature = "poly")]

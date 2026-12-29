@@ -107,6 +107,8 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
 - Every even-length real FFT packs pairs of samples, including lengths
   that require Bluestein convolution. Sine and cosine plans derive their
   phases from FFT roots. The last bits of transform results can change.
+- Dense LU and Cholesky combine input checks in one pass and skip
+  zero products in triangular solves when the sign cannot change.
 - Real Jacobi SVD reuses squared norms and scratch storage, applies fused
   rotations and projects observations with exact dot products. Singular
   vectors and low result bits can differ from earlier versions.

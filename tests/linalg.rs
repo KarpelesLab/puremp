@@ -473,3 +473,29 @@ fn triangular_solves_match_scalar_rounding_and_signed_zeros() {
         }
     }
 }
+
+#[test]
+fn direct_factors_preserve_zero_signs_and_input_checks() {
+    use puremp::linalg::{cholesky, lu};
+
+    // No lower-row update is needed. Keep the upper off-diagonal
+    // negative zero through both changes of precision during LU.
+    let a = M::new(2, 2, vec![num(1), Float::neg_zero(300), num(0), num(1)]);
+    let f = lu(&a, 72).unwrap();
+    let z = f.u.get(0, 1);
+    assert!(z.is_zero() && z.is_sign_negative());
+    assert_eq!(z.precision(), 72);
+
+    // Direct solves work at the maximum stored precision, including
+    // zeros. Validate all entries before reporting an exponent error.
+    let mut a = matrix(2, 2, &[1, 0, 0, 1]);
+    a.set(0, 1, Float::zero(1 << 30));
+    assert_eq!(lu(&a, P), Err(Error::ResourceLimit));
+    assert_eq!(cholesky(&a, P), Err(Error::ResourceLimit));
+    a.set(0, 1, pow2(1 << 59));
+    assert_eq!(lu(&a, P), Err(Error::Overflow));
+    assert_eq!(cholesky(&a, P), Err(Error::Overflow));
+    a.set(1, 1, Float::nan(P));
+    assert_eq!(lu(&a, P), Err(Error::Domain));
+    assert_eq!(cholesky(&a, P), Err(Error::Domain));
+}

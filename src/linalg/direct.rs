@@ -1,7 +1,7 @@
 //! Direct factorizations and triangular solves.
 
 use super::{
-    Error, Float, Matrix, Nearest, Result, Vec, extreme_exponent, one, rounded, working_precision,
+    Error, Float, Matrix, Nearest, Result, Vec, extreme_exponent, guarded_precision, one, rounded,
 };
 use crate::{FloatScratch, Int, Rational};
 use core::mem::swap;
@@ -28,8 +28,22 @@ fn work(a: &Matrix<Float>, p: u64) -> Result<u64> {
     if p == 0 || !a.is_square() {
         return Err(Error::Domain);
     }
-    let max = a.as_slice().iter().map(Float::precision).max().unwrap_or(0);
-    working_precision(a, p.max(max))
+    // Validate the entries and determine the widest input in a single pass.
+    // Keep nonfinite data and precision errors ahead of exponent errors.
+    let mut max = p;
+    let mut extreme = false;
+    for v in a.as_slice() {
+        if !v.is_finite() {
+            return Err(Error::Domain);
+        }
+        max = max.max(v.precision());
+        extreme |= extreme_exponent(v);
+    }
+    let w = guarded_precision(a.rows(), max)?;
+    if extreme {
+        return Err(Error::Overflow);
+    }
+    Ok(w)
 }
 
 fn swap_rows<T>(a: &mut Matrix<T>, i: usize, j: usize, cols: core::ops::Range<usize>) {
@@ -464,9 +478,9 @@ fn solve_row<'a>(
     next: &mut Float,
 ) -> Result<()> {
     for (a, neg_x) in products {
-        // A nonzero accumulator already has the working precision.
-        // If it is zero, the product sign can still change its sign.
-        if !y.is_zero() && (a.is_zero() || neg_x.is_zero()) {
+        // Adding a zero product under nearest rounding can only
+        // change the accumulator when it is negative zero.
+        if (a.is_zero() || neg_x.is_zero()) && !(y.is_zero() && y.is_sign_negative()) {
             continue;
         }
         scratch.fma_into(next, a, neg_x, y, Nearest)?;

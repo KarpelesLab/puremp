@@ -149,7 +149,17 @@ fn rounded(a: &Matrix<Float>, p: u64) -> Matrix<Float> {
     Matrix::new(
         a.rows(),
         a.cols(),
-        a.as_slice().iter().map(|v| v.round(p, Nearest)).collect(),
+        a.as_slice()
+            .iter()
+            .map(|v| {
+                // Common in banded systems and triangular factors.
+                if v.is_zero() && !v.is_sign_negative() {
+                    Float::zero(p)
+                } else {
+                    v.round(p, Nearest)
+                }
+            })
+            .collect(),
     )
 }
 

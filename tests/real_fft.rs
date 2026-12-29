@@ -10,7 +10,8 @@ fn value(n: i32) -> Float {
 fn packed_matches_full_transform() {
     let tol = value(1).ldexp(-104);
     for n in [
-        0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 14, 16, 17, 30, 60, 64, 98, 128, 210, 256, 1024, 1536, 2048,
+        0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 14, 16, 17, 22, 30, 44, 60, 64, 98, 128, 210, 256, 514,
+        1024, 1536, 2048,
     ] {
         let x: Vec<_> = (0..n).map(|i| value((i * 31 % 57) as i32 - 28)).collect();
         let full = fft(
@@ -62,7 +63,7 @@ fn real_plans_reuse_storage_across_lengths_and_scales() {
     let mut work = FftWorkspace::new();
     let mut bins = Vec::new();
     let mut back = Vec::new();
-    for n in [16, 0, 1, 2, 3, 4, 6, 7, 32, 17, 1024, 5] {
+    for n in [16, 0, 1, 2, 3, 4, 6, 7, 32, 22, 17, 1024, 44, 5] {
         let plan = FftPlan::new(n, 96).unwrap();
         for scale in [5000, -5000] {
             let input = (0..n)
@@ -132,7 +133,7 @@ fn real_plan_validation_leaves_outputs_unchanged() {
 #[test]
 fn planned_bins_match_high_precision_direct_formula() {
     use puremp::FftPlan;
-    for n in [1, 2, 3, 4, 5, 6, 8, 11, 16, 18, 28, 32, 50, 70, 105] {
+    for n in [1, 2, 3, 4, 5, 6, 8, 11, 16, 18, 22, 28, 32, 44, 50, 70, 105] {
         let samples = (0..n)
             .map(|i| value((17 * i % 19) as i32 - 8))
             .collect::<Vec<_>>();

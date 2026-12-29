@@ -5,8 +5,8 @@ use super::*;
 /// 0 through floor(n/2), or an empty vector for an empty input. The DC
 /// and (for even n) Nyquist bins have zero imaginary component.
 ///
-/// Even lengths with factors only from 2, 3, 5 and 7 pack adjacent
-/// samples into a half-length FFT. Other lengths use a full FFT. Precision
+/// Even lengths pack adjacent samples into a half-length FFT, including
+/// Bluestein transforms. Odd lengths use a full FFT. Precision
 /// and error conventions are those of [`super::fft`].
 ///
 /// ```
@@ -154,7 +154,7 @@ impl FftPlan {
         match &self.algorithm {
             Algorithm::RadixTwo => Some(&self.roots),
             Algorithm::Mixed(mixed) => Some(&mixed.phases),
-            Algorithm::Bluestein(_) => None,
+            Algorithm::Bluestein(c) => Some(&c.split),
         }
     }
 
@@ -184,7 +184,7 @@ impl FftPlan {
         if let Some(roots) = self.packed_roots() {
             output.reserve_exact(n / 2 + 1);
             pack(input, output, w);
-            self.smooth::<PAR>(output, work);
+            self.forward_with_work::<PAR>(output, work);
             split::<PAR, false>(output, roots, p);
             let nyquist = core::mem::replace(&mut output[0].im, Float::zero(p));
             for v in &mut output[1..] {
@@ -223,28 +223,21 @@ impl FftPlan {
         };
         let z = &mut work.buffer;
         z.clear();
-        z.reserve_exact(if matches!(self.algorithm, Algorithm::Mixed(_)) {
-            n
-        } else {
-            n / 2
-        });
+        let size = n / 2 + self.workspace_len() / 2;
+        z.reserve_exact(size);
         z.push(C::new(
             input[0].re.round(w, Nearest),
             input[n / 2].re.round(w, Nearest),
         ));
         z.extend(input[1..n / 2].iter().map(|v| rounded(v, w)));
-        if let Algorithm::Mixed(mixed) = &self.algorithm {
-            // Reuse the second half of the complex workspace for
-            // the permutation of the half-length packed input.
-            split::<PAR, true>(z, roots, w);
-            z.resize(n, zero(w));
-            let (packed, scratch) = z.split_at_mut(n / 2);
-            mixed.run::<PAR>(packed, &self.roots, scratch);
-            z.truncate(n / 2);
-            finish_inverse::<PAR>(z, w);
-        } else {
-            unpack::<PAR>(z, roots, w);
-        }
+        // Keep the packed bins and their transform scratch in one
+        // buffer. The scratch is empty for radix-two transforms.
+        split::<PAR, true>(z, roots, w);
+        z.resize(size, zero(w));
+        let (packed, scratch) = z.split_at_mut(n / 2);
+        self.forward_stage::<PAR>(packed, scratch);
+        z.truncate(n / 2);
+        finish_inverse::<PAR>(z, w);
         for mut v in z.drain(..) {
             round_output(&mut v, p);
             output.extend([v.re, v.im]);
@@ -269,7 +262,7 @@ impl FftPlan {
             let nyquist = spectrum.pop().unwrap();
             spectrum[0].im = nyquist.re;
             split::<PAR, true>(spectrum, roots, w);
-            self.smooth::<PAR>(spectrum, work);
+            self.forward_with_work::<PAR>(spectrum, work);
             finish_inverse::<PAR>(spectrum, w);
             for z in spectrum.drain(..) {
                 output.extend([z.re, z.im]);

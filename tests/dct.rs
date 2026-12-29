@@ -21,7 +21,9 @@ fn signal(n: usize, seed: usize) -> Vec<Float> {
 #[test]
 fn both_directions_match_their_defining_sums() {
     let tol = value(1).ldexp(-103);
-    for n in [1, 2, 3, 4, 5, 6, 7, 8, 11, 16, 17, 18, 30, 32, 35, 42, 60] {
+    for n in [
+        1, 2, 3, 4, 5, 6, 7, 8, 11, 16, 17, 18, 22, 30, 32, 35, 42, 44, 60,
+    ] {
         let x = signal(n, 17);
         let coefficients = signal(n, 7);
         let forward = dct(&x, 120).unwrap();
@@ -123,7 +125,7 @@ fn validation() {
 fn parallel_matches_serial_exactly() {
     use puremp::fft::{dct_parallel, idct_parallel};
     puremp::parallel::with_threads(3, || {
-        for n in [0, 1, 257, 1536, 2048] {
+        for n in [0, 1, 257, 514, 1536, 2048] {
             let x = signal(n, 7);
             let c = dct(&x, 96).unwrap();
             let y = idct(&c, 96).unwrap();

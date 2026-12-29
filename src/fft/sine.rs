@@ -289,12 +289,14 @@ fn sine_weights(fft: &FftPlan) -> Vec<Float> {
         return weights;
     }
     let (sin, two_cos) = match &fft.algorithm {
-        Algorithm::Bluestein(c) => (c.phase[1].im.neg(), c.phase[1].re.ldexp(1)),
+        Algorithm::Bluestein(c) if c.split.is_empty() => {
+            (c.phase[1].im.neg(), c.phase[1].re.ldexp(1))
+        }
         algorithm => {
             let root = match algorithm {
                 Algorithm::RadixTwo => &fft.roots[1],
                 Algorithm::Mixed(mixed) => &mixed.phases[1],
-                Algorithm::Bluestein(_) => unreachable!(),
+                Algorithm::Bluestein(c) => &c.split[1],
             };
             let two_cos = (&one(w).re + &root.re).ldexp(1).sqrt(w, Nearest);
             (root.im.neg().div(&two_cos, w, Nearest), two_cos)

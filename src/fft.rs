@@ -263,7 +263,7 @@ impl Butterfly {
                 // At a quarter-turn the root is exactly -i. Keep the
                 // full formula on axes so addition still sets zero signs.
                 let r = &roots[k * stride];
-                if k * stride == roots.len() / 2 && !b.im.is_zero() && !b.re.is_zero() {
+                if 2 * k * stride == roots.len() && !b.im.is_zero() && !b.re.is_zero() {
                     core::mem::swap(&mut b.re, &mut b.im);
                     b.im.neg_assign();
                 } else {
@@ -361,15 +361,37 @@ fn spectral_product<const PAR: bool>(a: &mut [C], spectrum: Option<&[C]>, roots:
 struct Chirp {
     phase: Vec<C>,
     spectrum: Vec<C>,
+    // For even lengths, transform even and odd samples separately with
+    // the same half-length chirp. These roots recombine the two spectra
+    // and also split packed real transforms.
+    split: Vec<C>,
 }
 
 impl Chirp {
     fn new<const PAR: bool>(n: usize, m: usize, w: u64, roots: &[C]) -> Result<Self> {
+        let even = n.is_multiple_of(2);
+        let n = if even { n / 2 } else { n };
         let angle =
             Float::pi(w, Nearest).div(&Float::from_int(&Int::from(n), w, Nearest), w, Nearest);
         // Consecutive ratios of exp(-πi k²/n) differ by a fixed rotation.
         let (sin, cos) = angle.checked_sin_cos(w, Nearest)?;
         let mut ratio = C::new(cos, sin.neg());
+        let mut split = Vec::new();
+        if even {
+            split.reserve_exact(n);
+            split.push(one(w));
+            // The first chirp ratio is also exp(-πi/n). Reflect across
+            // the imaginary axis to avoid accumulating a full turn.
+            for k in 1..n.div_ceil(2) {
+                split.push(product(&split[k - 1], &ratio));
+            }
+            if n.is_multiple_of(2) {
+                split.push(C::new(Float::zero(w), -one(w).re));
+            }
+            for k in (1..n.div_ceil(2)).rev() {
+                split.push(C::new(split[k].re.neg(), split[k].im.clone()));
+            }
+        }
         let rotation = product(&ratio, &ratio);
         let mut phase = Vec::with_capacity(n);
         let mut spectrum = vec![zero(w); m];
@@ -383,7 +405,34 @@ impl Chirp {
             ratio = product(&ratio, &rotation);
         }
         radix_two::<PAR>(&mut spectrum, roots);
-        Ok(Self { phase, spectrum })
+        Ok(Self {
+            phase,
+            spectrum,
+            split,
+        })
+    }
+
+    fn run<const PAR: bool>(&self, data: &mut [C], roots: &[C], buffer: &mut [C], w: u64) {
+        debug_assert_eq!(self.phase.len(), data.len());
+        debug_assert_eq!(self.spectrum.len(), buffer.len());
+        // 2jk = j² + k² - (j-k)². Never reuse the old padding.
+        let (signal, pad) = buffer.split_at_mut(data.len());
+        pad.fill(zero(w));
+        batches::<PAR>(signal, 512, |start, part| {
+            let mut op = Butterfly::new(w);
+            for (i, out) in (start..).zip(part) {
+                op.product(&data[i], &self.phase[i]);
+                core::mem::swap(out, &mut op.temp);
+            }
+        });
+        spectral_product::<PAR>(buffer, Some(&self.spectrum), roots, w);
+        batches::<PAR>(data, 512, |start, part| {
+            let mut op = Butterfly::new(w);
+            for (i, out) in (start..).zip(part) {
+                op.product(&self.phase[i], &buffer[i]);
+                core::mem::swap(out, &mut op.temp);
+            }
+        });
     }
 }
 
@@ -484,17 +533,24 @@ impl FftPlan {
                 None,
             )
         };
-        let roots = if m <= 2 {
+        // Even Bluestein lengths share the same padded kernel between
+        // both halves. The complex workspace still holds two buffers.
+        let period = if m > len && len.is_multiple_of(2) {
+            m / 2
+        } else {
+            m
+        };
+        let roots = if period <= 2 {
             Vec::new()
         } else {
-            roots(m, working)
+            roots(period, working)
         };
         let algorithm = if let Some(mixed) = mixed {
             Algorithm::Mixed(mixed)
         } else if len == m {
             Algorithm::RadixTwo
         } else {
-            Algorithm::Bluestein(Chirp::new::<PAR>(len, m, working, &roots)?)
+            Algorithm::Bluestein(Chirp::new::<PAR>(len, period, working, &roots)?)
         };
         Ok(Self {
             len,
@@ -523,21 +579,29 @@ impl FftPlan {
     /// Temporary complex entries for in-place complex transforms.
     /// Radix-two plans require none, mixed-radix plans use the sample
     /// count and Bluestein plans use the padded convolution length.
-    /// A packed real transform can use half the sample count.
+    /// At even lengths the real forward transform uses half this many
+    /// entries. The real inverse also stores half the input signal length.
     pub fn workspace_len(&self) -> usize {
         match &self.algorithm {
             Algorithm::RadixTwo => 0,
             Algorithm::Mixed(_) => self.len,
+            Algorithm::Bluestein(c) if !c.split.is_empty() => 2 * c.spectrum.len(),
             Algorithm::Bluestein(c) => c.spectrum.len(),
         }
     }
 
-    // Full complex transforms and packed real transforms use the same
-    // plan. A packed transform needs only half the power-of-two factor.
-    fn smooth<const PAR: bool>(&self, data: &mut [C], work: &mut FftWorkspace) {
-        if matches!(self.algorithm, Algorithm::Mixed(_)) {
-            work.buffer.clear();
-            work.buffer.resize(data.len(), zero(self.working));
+    // A packed real transform needs only half the complex scratch.
+    fn forward_with_work<const PAR: bool>(&self, data: &mut [C], work: &mut FftWorkspace) {
+        let mut size = self.workspace_len();
+        if data.len() != self.len {
+            size /= 2;
+        }
+        if size != 0 {
+            let w = self.working;
+            if work.buffer.first().is_some_and(|z| z.re.precision() != w) {
+                work.buffer.clear();
+            }
+            work.buffer.resize(size, zero(w));
         }
         self.forward_stage::<PAR>(data, &mut work.buffer);
     }
@@ -571,25 +635,25 @@ impl FftPlan {
             Algorithm::RadixTwo => radix_two::<PAR>(data, &self.roots),
             Algorithm::Mixed(mixed) => mixed.run::<PAR>(data, &self.roots, buffer),
             Algorithm::Bluestein(c) => {
-                let w = self.working;
-                // 2jk = j² + k² - (j-k)². Never reuse the old padding.
-                let (signal, pad) = buffer.split_at_mut(data.len());
-                pad.fill(zero(w));
-                batches::<PAR>(signal, 512, |start, part| {
-                    let mut op = Butterfly::new(w);
-                    for (i, out) in (start..).zip(part) {
-                        op.product(&data[i], &c.phase[i]);
-                        core::mem::swap(out, &mut op.temp);
-                    }
-                });
-                spectral_product::<PAR>(buffer, Some(&c.spectrum), &self.roots, w);
-                batches::<PAR>(data, 512, |start, part| {
-                    let mut op = Butterfly::new(w);
-                    for (i, out) in (start..).zip(part) {
-                        op.product(&c.phase[i], &buffer[i]);
-                        core::mem::swap(out, &mut op.temp);
-                    }
-                });
+                let n = c.phase.len();
+                if data.len() == n {
+                    // Either a packed real transform or an odd length.
+                    c.run::<PAR>(data, &self.roots, buffer, self.working);
+                    return;
+                }
+                // Use the start of the two convolution buffers for the
+                // even/odd permutation, then transform each half.
+                let (left, right) = buffer.split_at_mut(n);
+                for (j, [a, b]) in data.as_chunks_mut::<2>().0.iter_mut().enumerate() {
+                    core::mem::swap(&mut left[j], a);
+                    core::mem::swap(&mut right[j], b);
+                }
+                data.swap_with_slice(&mut buffer[..2 * n]);
+                let (even, odd) = data.split_at_mut(n);
+                let (a, b) = buffer.split_at_mut(c.spectrum.len());
+                c.run::<PAR>(even, &self.roots, a, self.working);
+                c.run::<PAR>(odd, &self.roots, b, self.working);
+                Butterfly::new(self.working).apply(even, odd, &c.split, 1, 0);
             }
         }
     }
@@ -599,16 +663,7 @@ impl FftPlan {
             return;
         }
         let w = self.working;
-        if let Algorithm::Bluestein(c) = &self.algorithm {
-            let buffer = &mut work.buffer;
-            if buffer.first().is_some_and(|z| z.re.precision() != w) {
-                buffer.clear();
-            }
-            buffer.resize(c.spectrum.len(), zero(w));
-            self.forward_stage::<PAR>(data, buffer);
-        } else {
-            self.smooth::<PAR>(data, work);
-        }
+        self.forward_with_work::<PAR>(data, work);
         if inverse {
             finish_inverse::<PAR>(data, w);
         }

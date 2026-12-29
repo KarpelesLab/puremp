@@ -29,7 +29,7 @@ fn close(z: &C, target: &C) {
 #[test]
 fn forward_matches_direct_dft() {
     for n in [
-        1, 2, 3, 4, 5, 6, 7, 8, 9, 12, 13, 16, 21, 25, 27, 35, 42, 49, 60, 105,
+        1, 2, 3, 4, 5, 6, 7, 8, 9, 12, 13, 16, 21, 22, 25, 27, 35, 42, 44, 49, 60, 105,
     ] {
         let x = signal(n);
         let y = fft(&x, P).unwrap();
@@ -56,7 +56,9 @@ fn forward_matches_direct_dft() {
 
 #[test]
 fn inverse_normalization() {
-    for n in [1, 2, 4, 7, 16, 21, 32, 67, 128, 384, 625, 729, 1000, 1536] {
+    for n in [
+        1, 2, 4, 7, 16, 21, 32, 67, 128, 384, 514, 625, 729, 1000, 1536,
+    ] {
         let x = signal(n);
         let y = ifft(&fft(&x, P).unwrap(), P).unwrap();
         for (a, b) in y.iter().zip(x) {
@@ -132,7 +134,7 @@ fn extreme_precision_and_exponents_are_rejected() {
 fn reuse_plans_and_scratch_without_carrying_samples() {
     use puremp::{FftPlan, FftWorkspace};
     let mut work = FftWorkspace::new();
-    for n in [0, 1, 2, 8, 73, 17, 4, 3, 50, 105, 71] {
+    for n in [0, 1, 2, 8, 73, 22, 17, 4, 3, 44, 50, 105, 71] {
         let plan = FftPlan::new(n, P).unwrap();
         assert_eq!(plan.len(), n);
         assert_eq!(plan.precision(), P);

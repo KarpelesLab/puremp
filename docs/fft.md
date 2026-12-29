@@ -22,11 +22,16 @@ and O(*n*) space. Empty inputs produce empty outputs. A length made up of factor
 2, 3, 5 and 7 uses those radices directly. For example, a 1,536-point
 FFT uses three 512-point transforms and one radix-three stage. The
 complex workspace has 1,536 entries. Powers of two need no complex
-workspace. At even lengths in this family the real FFT and cosine
-transform pack adjacent samples into a half-length transform.
+workspace.
 
-Other lengths use Bluestein's algorithm, with a convolution padded to
-the next power of two at least 2*n* − 1. For small prime lengths,
+At every even length the real FFT and cosine transform pack adjacent
+samples into a half-length transform. For lengths with prime factors
+above seven, Bluestein's algorithm transforms each sequence of length
+*m* by a convolution padded to the next power of two at least 2*m* − 1.
+An odd-length transform uses one such sequence. An even-length complex
+transform uses two half-length sequences with the same kernel. A
+514-point real FFT uses just one 257-point sequence with a 1,024-point
+convolution. For small prime lengths,
 Bluestein setup and padding can make a direct transform with precomputed
 coefficients faster. Benchmark at the lengths and precisions you use.
 

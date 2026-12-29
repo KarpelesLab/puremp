@@ -86,14 +86,15 @@ The second column lists additional features when building with
 | Certified constants | `float` | `Float::pi_parallel`, `ln2_parallel`, `e_parallel`, `catalan_parallel`, `euler_gamma_parallel` and their checked variants |
 | Float reductions | `float` | `sum_parallel`, `dot_parallel`, `weighted_sum_parallel`, `norm_parallel`, `logsumexp_parallel` and their `checked_` variants |
 | Dense matrices | `matrix` | `Matrix::mul_parallel`, `Matrix<Int>::determinant_parallel` and, with `float`, `checked_mul_parallel` |
-| Dense factorizations | `linalg` | `lu_parallel`, `cholesky_parallel`, `qr_parallel`, `inverse_parallel`, `svd_parallel`, `symmetric_eigen_parallel`. Add `complex` for `eigen_parallel` |
+| Dense factorizations | `linalg` | `lu_parallel`, `cholesky_parallel`, `qr_parallel`, `pivoted_qr_parallel`, `inverse_parallel`, `svd_parallel`, `symmetric_eigen_parallel`. Add `complex` for `eigen_parallel` |
 | Sparse matrices | `sparse,float` | `checked_mul_parallel`, `checked_mul_vec_parallel` and, with `linalg`, `lanczos_parallel` |
-| Multiple right-hand sides | `linalg` or `sparse,float` | `solve_matrix_parallel` on dense or sparse LU and Cholesky factors |
+| Multiple right-hand sides | `linalg` or `sparse,float` | `solve_matrix_parallel` on dense or sparse LU and Cholesky factors, and on dense `PivotedQr` factors |
 | Tridiagonal solves | `linalg` | `TridiagonalLu::solve_matrix_parallel` and `solve_transpose_matrix_parallel` |
-| Spline evaluation | `numerics` | `CubicSpline::eval_many_parallel` |
+| Sampled data | `numerics` | `CubicSpline::eval_many_parallel`, `BarycentricInterpolator::eval_many_parallel` and `FiniteDifference::differentiate_parallel` |
 | [Two-dimensional transforms](fft.md#two-dimensional-transforms) | `fft,matrix` | `fft2_parallel`, `ifft2_parallel`, `rfft2_parallel`, `irfft2_parallel`, `dct2_parallel`, `idct2_parallel` and the corresponding `Fft2Plan` and `Dct2Plan` methods |
 | [Fourier and cosine transforms](fft.md) | `fft` | `fft_parallel`, `ifft_parallel`, `rfft_parallel`, `irfft_parallel`, `dct_parallel`, `idct_parallel` and the corresponding `FftPlan` and `DctPlan` methods |
 | Convolution and correlation | `fft` | `convolve_parallel`, `convolve_real_parallel`, `correlate_real_parallel`, `autocorrelate_real_parallel` |
+| [Repeated filtering](fft.md#repeated-filtering) | `fft` | `RealConvolutionPlan::new_parallel`, `with_fft_len_parallel`, `convolve_parallel`, `correlate_parallel`, `convolve_into_parallel`, `correlate_into_parallel` |
 | Chebyshev interpolation | `numerics,fft` | `ChebyshevSeries::interpolate_parallel`, `ChebyshevSeries::interpolate_adaptive_parallel`, `ChebyshevPlan::interpolate_parallel` |
 | Polynomials | `poly` | `eval_many_parallel`. Add `fft` for `mul_fft_parallel` on integer, real and complex coefficients |
 | Automatic differentiation | None | `dual::gradient_parallel`, `dual::hessian_vector_product_parallel` and, with `matrix`, `dual::jacobian_parallel` and `dual::hessian_parallel` |

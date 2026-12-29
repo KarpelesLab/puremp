@@ -172,7 +172,8 @@ refine an enclosure until both bounds round to the same value.
 | Circular functions and inverses | `sin`, `cos`, `sin_cos`, `tan`, `asin`, `acos`, `atan`, `atan2` |
 | Cardinal sines | `sinc` for sin(x)/x, `sincpi` for sin(πx)/(πx) |
 | Angles in multiples of π | `sinpi`, `cospi`, `sin_cospi`, `tanpi`, `asinpi`, `acospi`, `atanpi`, `atan2pi` |
-| Hyperbolic functions and inverses | `sinh`, `cosh`, `tanh`, `asinh`, `acosh`, `atanh` |
+| Hyperbolic functions and inverses | `sinh`, `cosh`, `sinh_cosh`, `tanh`, `asinh`, `acosh`, `atanh` |
+| [Hyperbolic differences and ratios](docs/special.md#hyperbolic-differences-and-ratios) | `coshm1` for cosh(x) − 1, `sinhc`, `tanhc`, `asinhc` for the corresponding functions divided by x, with value one at zero |
 
 Use `expm1(x)` for `exp(x) − 1` and `log1p(x)` for `ln(1 + x)` near zero.
 The pairs `exp2m1` and `log2p1`, `exp10m1` and `log10p1` preserve small
@@ -193,6 +194,7 @@ let x = Float::from_f64(1., 96, Nearest).ldexp(-2000);
 let leading = Float::from_f64(-1., 96, Nearest).ldexp(-4001);
 assert_eq!(x.cosm1(96, Nearest), leading);
 assert_eq!(x.log1pmx(96, Nearest), leading);
+assert_eq!(x.coshm1(96, Nearest), -leading);
 ```
 
 To compare absolute values across precisions without allocating copies,
@@ -286,14 +288,18 @@ weighted sum of output gradients in one backward pass.
 | Convert physical quantities | `Unit`, `Quantity`, `Dimension` | Scales are rational and multiplicative. Offset units require a separate conversion. |
 | Transform [real or complex samples](docs/fft.md) | `fft`, `ifft`, `rfft`, `irfft`, `dct`, `idct` | Reuse `FftPlan` and its workspace or `DctPlan` for repeated transforms at any length. |
 | Transform [rectangular matrices](docs/fft.md#two-dimensional-transforms) | `fft2`, `ifft2`, `rfft2`, `irfft2`, `dct2`, `idct2` | `Fft2Plan` and `Dct2Plan` reuse `Fft2Workspace`. The real FFT stores the nonnegative frequencies along the last axis. |
-| [Interpolate irregular samples](docs/numerics.md#cubic-splines) | `CubicSpline` | Choose `pchip` to preserve monotone sections, `periodic` for repeating data or `hermite` for known slopes. |
+| [Interpolate irregular samples](docs/numerics.md#cubic-splines) | `CubicSpline` | Choose `pchip` to preserve monotone sections, `akima` or `makima` for local slope estimates, `periodic` for repeating data or `hermite` for known slopes. |
+| [Fit one polynomial or a rational function](docs/numerics.md#barycentric-interpolation) | `BarycentricInterpolator::polynomial`, `floater_hormann` | Evaluate values and slopes at or between nodes. Reuse weights with `set_values`. |
+| [Differentiate tabulated samples](docs/numerics.md#finite-differences) | `FiniteDifference`, `finite_difference_weights_exact` | Reuse a stencil on distinct nodes in any order, or obtain exact coefficients for rational coordinates. |
 | Compare or filter signals | `convolve`, `convolve_real`, `correlate_real`, `autocorrelate_real` | Cross-correlation includes all overlapping lags. Autocorrelation returns nonnegative lags. |
+| [Filter many signals with one kernel](docs/fft.md#repeated-filtering) | `RealConvolutionPlan` | Reuse the kernel spectrum, scratch space and output storage for real convolution or correlation. |
 | [Interpolate a smooth function](docs/fft.md#chebyshev-interpolation) | `ChebyshevSeries::interpolate`, `interpolate_lobatto`, `interpolate_adaptive` | Choose interior nodes or include both endpoints. Adaptive refinement reuses earlier samples and estimates the maximum absolute error. |
 | [Reuse a cosine grid](docs/fft.md#reusing-a-grid) | `ChebyshevPlan::new`, `ChebyshevPlan::lobatto` | Transform samples, evaluate a series on the grid or obtain Fejér I and Clenshaw–Curtis integration weights. |
 | Integrate repeatedly against one weight | [`GaussRule`](docs/numerics.md#reusable-quadrature-rules) | Reuse fixed nodes and weights. Compare different orders to check accuracy. |
 | Find a symmetric tridiagonal spectrum | `tridiagonal_eigenvalues`, `tridiagonal_eigen` | Only the two distinct diagonals are needed. Eigenvalues alone take linear storage. |
 | Solve a [tridiagonal system](docs/numerics.md#tridiagonal-systems) | `tridiagonal_lu` | Pass three bands. Reuse one factorization for the system and its transpose. |
 | Decompose a real matrix | `qr`, `svd`, `symmetric_eigen` | QR and SVD return thin factors. Jacobi methods take a sweep limit and can return `Error::NoConvergence`. |
+| [Estimate rank or fit a dense model](docs/qr.md) | `pivoted_qr`, `qr_least_squares` | Reuse the factor for full-column-rank fits. Use `least_squares` for a minimum-norm solution when the matrix is rank deficient or underdetermined. |
 | Analyze a nonsymmetric real matrix | `schur`, `eigenvalues`, `eigen` | With `complex`, use `eigen` for right eigenvectors or `eigenvalues` for the spectrum alone. |
 | Factor a complex matrix | `complex_qr`, `complex_cholesky`, `complex_svd`, `complex_schur`, `complex_eigen` | Enable `complex` and `linalg`. Cholesky requires a Hermitian positive definite matrix. |
 | Solve A x = λ B x | `generalized_symmetric_eigen`, `generalized_hermitian_eigen`, `generalized_eigen`, `complex_generalized_eigen` | The structured solvers require positive definite B. The general solvers require invertible B. For Hermitian A alone, use `hermitian_eigen`. |
@@ -562,7 +568,7 @@ component order, validation and examples.
 | `sparse` | ✔ | Sparse matrices and univariate polynomials, plus iterative solvers, preconditioners, sparse LU and Cholesky with `float` |
 | `multivariate` | ✔ | Sparse multivariate polynomials and Gröbner bases (implies `sparse`) |
 | `simplex` | ✔ | Two-phase simplex over the rationals |
-| `numerics` | ✔ | Cubic splines, tridiagonal solves, fixed and adaptive quadrature, ODEs with dense output and events, BFGS, L-BFGS and constrained optimization. Add `fft` for Chebyshev interpolation or `linalg` for stiff ODEs, Newton systems, trust regions and nonlinear least squares (implies `float`) |
+| `numerics` | ✔ | Cubic splines, barycentric interpolation, finite differences, tridiagonal solves, fixed and adaptive quadrature, ODEs with dense output and events, BFGS, L-BFGS and constrained optimization. Add `fft` for Chebyshev interpolation or `linalg` for stiff ODEs, Newton systems, trust regions and nonlinear least squares (implies `float`) |
 | `integral` | ✔ | Certified quadrature with interval callbacks (implies `interval`) |
 | `stats` | ✔ | Descriptive statistics, continuous and discrete distributions, sampling, fitting and confidence intervals (implies `float`) |
 | `roots` | ✔ | Numerical polynomial roots and certified real and complex root isolation (implies `poly`, `complex` and `float`) |

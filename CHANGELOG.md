@@ -9,6 +9,19 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
 
 ### Added
 
+- [Column-pivoted QR](docs/qr.md) with reusable Householder factors,
+  numerical rank estimates, full orthogonal transformations and
+  full-column-rank least-squares fits for one or many right-hand sides.
+- [Finite differences](docs/numerics.md#finite-differences) on arbitrary
+  grids, including exact rational weights, and [barycentric interpolation](docs/numerics.md#barycentric-interpolation)
+  with polynomial and Floater–Hormann fits, derivatives and batch queries.
+- [Real convolution plans](docs/fft.md#repeated-filtering) that reuse
+  a fixed kernel across signals, with serial and parallel convolution
+  and correlation into caller-owned buffers.
+- [Hyperbolic differences and ratios](docs/special.md#hyperbolic-differences-and-ratios)
+  with correctly rounded `coshm1`, `sinhc`, `tanhc` and `asinhc`,
+  interval bounds and calculator support. These methods and the paired
+  `sinh_cosh` are available in Rust, C, Python, NumPy and WebAssembly.
 - [Logistic functions](docs/special.md#logistic-functions) with correctly
   rounded `sigmoid`, `log_sigmoid`, `softplus` and `logit`, checked work
   limits and interval bounds. The scalar functions are available in
@@ -26,8 +39,10 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
 - [Gauss–Jacobi and generalized Gauss–Laguerre rules](docs/numerics.md#reusable-quadrature-rules)
   for real exponents greater than −1.
 - [Cubic splines](docs/numerics.md#cubic-splines) on irregular grids with
-  natural, clamped, periodic, not-a-knot, Hermite and shape-preserving
-  PCHIP interpolation, two derivatives, definite integrals and batch queries.
+  natural, clamped, periodic, not-a-knot, Hermite, Akima, modified Akima
+  and shape-preserving PCHIP interpolation. `eval_with_derivatives` returns
+  the value and first two derivatives together. Definite integrals and
+  batch queries reuse knot data.
 - [Tridiagonal LU](docs/numerics.md#tridiagonal-systems) with partial
   pivoting, determinants, transposed solves and parallel right-hand sides.
 - [Two-dimensional Fourier transforms](docs/fft.md#two-dimensional-transforms)
@@ -73,6 +88,12 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
 
 ### Changed
 
+- Real QR uses packed reflectors, exact dot products for projections and
+  fused updates. Real convolution and correlation choose between direct
+  sums, a full FFT and overlap-save blocks. Both changes can affect the
+  last bits of the result.
+- Small hyperbolic arguments use shorter series and share powers at high
+  precision. Equally spaced barycentric grids take linear time to prepare.
 - Symmetric classical Gaussian rules solve a smaller eigenproblem.
   Chebyshev grids advance by a guarded cosine recurrence. Rounding of
   stored nodes and weights can differ in the last bits.
@@ -107,6 +128,11 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
 
 ### Fixed
 
+- Checked circular and hyperbolic functions can resolve rounding at
+  exact two-term Taylor approximations even when the next term is
+  thousands of bits below the requested precision.
+- The calculator retains small rational offsets from the domain boundaries
+  of `acosh` and `atanh` during approximate evaluation.
 - Large integer square roots could set the hardware invalid-operation
   flag while converting a floating-point estimate. This caused spurious
   warnings or exceptions in NumPy for valid inputs to `sqrt` and other

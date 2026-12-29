@@ -261,16 +261,16 @@ pub use dual::{Reverse, ReverseTape, reverse_gradient};
 
 #[cfg(feature = "numerics")]
 pub mod numerics;
-#[cfg(all(feature = "numerics", feature = "fft"))]
-pub use numerics::{ChebyshevPlan, ChebyshevSeries};
 #[cfg(feature = "numerics")]
 pub use numerics::{
-    ConstrainedResult, Constraint, CubicSpline, Estimate, EventDirection, FiniteDifference,
-    GaussRule, NumericalError, OdeEvent, OdeTrajectory, OptimizationResult, brent_root,
-    finite_difference_weights_exact, integrate, integrate_gauss_kronrod, integrate_tanh_sinh,
-    minimize_bfgs, minimize_bounded, minimize_brent, minimize_constrained, minimize_lbfgs,
-    ode_dopri5, ode_dopri5_dense, ode_dopri5_system, solve_ivp,
+    BarycentricInterpolator, ConstrainedResult, Constraint, CubicSpline, Estimate, EventDirection,
+    FiniteDifference, GaussRule, NumericalError, OdeEvent, OdeTrajectory, OptimizationResult,
+    brent_root, finite_difference_weights_exact, integrate, integrate_gauss_kronrod,
+    integrate_tanh_sinh, minimize_bfgs, minimize_bounded, minimize_brent, minimize_constrained,
+    minimize_lbfgs, ode_dopri5, ode_dopri5_dense, ode_dopri5_system, solve_ivp,
 };
+#[cfg(all(feature = "numerics", feature = "fft"))]
+pub use numerics::{ChebyshevPlan, ChebyshevSeries};
 #[cfg(all(feature = "numerics", feature = "linalg"))]
 pub use numerics::{
     NonlinearSolution, automatic_jacobian, constrained_least_squares, finite_difference_jacobian,

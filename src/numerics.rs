@@ -460,6 +460,9 @@ pub use chebyshev::{ChebyshevPlan, ChebyshevSeries};
 mod gaussian;
 pub use gaussian::GaussRule;
 
+mod barycentric;
+pub use barycentric::BarycentricInterpolator;
+
 mod difference;
 pub use difference::{FiniteDifference, finite_difference_weights_exact};
 

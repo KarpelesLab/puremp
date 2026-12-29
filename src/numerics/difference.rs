@@ -199,7 +199,7 @@ pub fn finite_difference_weights_exact(
 
 // Keep the same coefficient recurrence in exact and rounded arithmetic.
 // Intermediate products can exceed the exponent range on uneven grids.
-trait Coeff: Ring {
+pub(super) trait Coeff: Ring {
     fn times(&self, b: &Self) -> Result<Self>;
     fn plus_product(&self, a: &Self, b: &Self) -> Result<Self>;
     fn over(&self, b: &Self) -> Result<Self>;
@@ -236,7 +236,10 @@ impl Coeff for Float {
 
 // D_j = product_{k != j}(x_j - x_k). On a uniform mesh the two
 // sides are prefix products, reversed and signed on the right.
-fn denominators<T: Coeff>(x: &[T], difference: impl Fn(&T, &T) -> Result<T>) -> Result<Vec<T>> {
+pub(super) fn denominators<T: Coeff>(
+    x: &[T],
+    difference: impl Fn(&T, &T) -> Result<T>,
+) -> Result<Vec<T>> {
     let n = x.len();
     let mut d = vec![x[0].one(); n];
     if n < 2 {

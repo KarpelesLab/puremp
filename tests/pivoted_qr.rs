@@ -162,3 +162,142 @@ fn parallel_pivot_selection_and_factors_are_identical() {
         }
     }
 }
+
+#[test]
+fn line_fit_and_residual_norm() {
+    use puremp::linalg::qr_least_squares;
+    let a = matrix(4, 2, &[1, 0, 1, 1, 1, 2, 1, 3]);
+    let b = [2, 3, 3, 5].map(f);
+    let factors = pivoted_qr(&a, P).unwrap();
+    assert_eq!(factors.permutation(), [1, 0]);
+    let (x, norm) = factors.solve_with_residual_norm(&b).unwrap();
+    assert_eq!(x, qr_least_squares(&a, &b, P).unwrap());
+    assert_eq!(x, factors.solve(&b).unwrap());
+    close(&x[0], &(f(19) / f(10)));
+    close(&x[1], &(f(9) / f(10)));
+    close(&norm, &(f(7) / f(10)).sqrt(P, Nearest));
+}
+
+#[test]
+fn batched_solutions_match_svd_and_normal_residuals() {
+    use puremp::linalg::least_squares;
+    let (m, n, s) = (17, 4, 5);
+    let a = M::new(
+        m,
+        n,
+        (0..m * n)
+            .map(|k| f(((k * 13 + (k / n).pow(2)) % 23) as i64 - 11))
+            .collect(),
+    );
+    let rhs = M::new(
+        m,
+        s,
+        (0..m * s)
+            .map(|k| f(((k * 17 + k / s) % 31) as i64 - 15))
+            .collect(),
+    );
+    let factors = pivoted_qr(&a, P).unwrap();
+    let solution = factors.solve_matrix(&rhs).unwrap();
+    assert_eq!((solution.rows(), solution.cols()), (n, s));
+    let residual = &a.mul(&solution) - &rhs;
+    let projection = a.transpose().mul(&residual);
+    for v in projection.as_slice() {
+        close(v, &f(0));
+    }
+    for j in 0..s {
+        let b: Vec<_> = (0..m).map(|i| rhs.get(i, j).clone()).collect();
+        let reference = least_squares(&a, &b, P, 32).unwrap();
+        let (x, norm) = factors.solve_with_residual_norm(&b).unwrap();
+        let r: Vec<_> = (0..m).map(|i| residual.get(i, j).clone()).collect();
+        close(&norm, &Float::checked_norm(&r, P, Nearest).unwrap());
+        for i in 0..n {
+            close(&x[i], &reference[i]);
+            assert_eq!(&x[i], solution.get(i, j));
+        }
+    }
+}
+
+#[test]
+fn cutoff_changes_and_minimum_norm_alternative() {
+    use puremp::linalg::{least_squares, qr_least_squares};
+    let mut a = matrix(2, 2, &[0, 0, 0, 1]);
+    a.set(0, 0, two(-220));
+    let b = [two(-219), f(3)];
+    let rhs = M::new(2, 1, b.to_vec());
+    let factor = pivoted_qr(&a, P).unwrap();
+    assert_eq!(factor.rank(), 1);
+    assert_eq!(factor.solve(&b), Err(Error::Domain));
+    assert_eq!(factor.solve_matrix(&rhs), Err(Error::Domain));
+    assert_eq!(factor.solve_with_rcond(&b, &f(0)).unwrap(), [f(2), f(3)]);
+    assert_eq!(
+        factor.solve_matrix_with_rcond(&rhs, &f(0)).unwrap(),
+        matrix(2, 1, &[2, 3])
+    );
+    for a in [matrix(1, 2, &[1, 1]), matrix(3, 2, &[1, 1, 1, 1, 1, 1])] {
+        let b = vec![f(6); a.rows()];
+        assert_eq!(qr_least_squares(&a, &b, P), Err(Error::Domain));
+        assert_eq!(least_squares(&a, &b, P, 32).unwrap(), [f(3), f(3)]);
+    }
+}
+
+#[test]
+fn empty_and_malformed_right_hand_sides() {
+    use puremp::linalg::qr_least_squares;
+    let a = M::new(2, 0, vec![]);
+    let factor = pivoted_qr(&a, P).unwrap();
+    assert_eq!(
+        factor.solve_with_residual_norm(&[f(3), f(4)]).unwrap(),
+        (vec![], f(5))
+    );
+    assert_eq!(
+        factor.solve_matrix(&matrix(2, 2, &[1, 2, 3, 4])).unwrap(),
+        M::new(0, 2, vec![])
+    );
+    let empty = M::new(0, 0, vec![]);
+    assert_eq!(qr_least_squares(&empty, &[], P), Ok(vec![]));
+    let a = matrix(3, 1, &[1, 2, 3]);
+    let factor = pivoted_qr(&a, P).unwrap();
+    assert_eq!(
+        factor.solve_matrix(&M::new(3, 0, vec![])).unwrap(),
+        M::new(1, 0, vec![])
+    );
+    assert_eq!(
+        factor.solve_matrix(&M::new(2, 0, vec![])),
+        Err(Error::Domain)
+    );
+    assert_eq!(factor.solve(&[f(1)]), Err(Error::Domain));
+    assert_eq!(qr_least_squares(&a, &[f(1)], P), Err(Error::Domain));
+    for (last, err) in [
+        (Float::nan(P), Error::Domain),
+        (Float::infinity(P), Error::Domain),
+        (two(-(1 << 59)), Error::Overflow),
+    ] {
+        let b = [f(1), f(2), last];
+        assert_eq!(factor.solve(&b), Err(err));
+        assert_eq!(factor.solve_matrix(&M::new(3, 1, b.to_vec())), Err(err));
+    }
+}
+
+#[cfg(feature = "parallel")]
+#[test]
+fn parallel_fits_match_serial_columns() {
+    let (m, n, s) = (57, 17, 11);
+    let a = M::new(
+        m,
+        n,
+        (0..m * n)
+            .map(|k| {
+                let diag = if k / n == k % n { 127 } else { 0 };
+                f(((k * 13 + (k / n).pow(2)) % 37) as i64 - 18 + diag)
+            })
+            .collect(),
+    );
+    let b = M::new(m, s, (0..m * s).map(|k| f((k % 13) as i64 - 6)).collect());
+    let factor = pivoted_qr(&a, P).unwrap();
+    let expected = factor.solve_matrix(&b).unwrap();
+    for threads in [1, 3, 5] {
+        let actual =
+            puremp::parallel::with_threads(threads, || factor.solve_matrix_parallel(&b)).unwrap();
+        assert_eq!(actual, expected);
+    }
+}

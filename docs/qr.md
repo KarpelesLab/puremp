@@ -36,3 +36,37 @@ times 2 raised to the negative output precision. Use
 
 Rank near a threshold depends on precision and scaling. The diagonal
 entries of R are not singular values. Use `svd` to inspect those values.
+
+## Least-squares fits
+
+For a tall or square matrix with full column rank, `qr_least_squares`
+fits a single right-hand side. For repeated fits, keep the factor and
+call `solve` or pass a matrix of right-hand sides to `solve_matrix`.
+Each output column holds the fitted coefficients in the original order
+of the variables.
+
+For example, fit an intercept and a slope to the four observations
+(0, 2), (1, 3), (2, 3) and (3, 5).
+
+```rust
+use puremp::{Float, Int, Matrix, RoundingMode::Nearest, linalg::pivoted_qr};
+
+let f = |n: i64| Float::from_int(&Int::from(n), 112, Nearest);
+let a = Matrix::new(4, 2, [1, 0, 1, 1, 1, 2, 1, 3].map(f).to_vec());
+let factor = pivoted_qr(&a, 112)?;
+let (coefficients, norm) = factor.solve_with_residual_norm(&[2, 3, 3, 5].map(f))?;
+assert_eq!(coefficients, [f(19) / f(10), f(9) / f(10)]);
+assert_eq!(norm, (f(7) / f(10)).sqrt(112, Nearest));
+# Ok::<(), puremp::Error>(())
+```
+
+The solver first applies the transpose of the full orthogonal matrix.
+It solves the triangular system using the first *n* coordinates, then
+undoes the column permutation. The remaining coordinates give a residual
+norm estimate before rounding the fitted coefficients.
+
+A fit returns `Error::Domain` if the matrix has more columns than rows
+or fails the numerical rank check. Use `solve_with_rcond` or
+`solve_matrix_with_rcond` to change the cutoff. To obtain a minimum-norm
+solution for a rank-deficient or underdetermined system, use
+`least_squares`, which uses the SVD.

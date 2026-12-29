@@ -7,6 +7,13 @@ use crate::{Error, Float, FloatScratch, Matrix, Result, RoundingMode::Nearest};
 use alloc::{vec, vec::Vec};
 use core::mem::swap;
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Reflection {
+    Identity,
+    Swap { offset: usize, negate: bool },
+    Dense,
+}
+
 // Keep independent reduction and update buffers. Each projection is
 // accumulated exactly, rounded once and applied with fused multiply-adds.
 struct ReflectorWork {
@@ -24,9 +31,20 @@ impl ReflectorWork {
             value: Float::zero(w),
         }
     }
-    fn apply(&mut self, column: &mut [Float], v: &[Float]) -> Result<()> {
-        if v.is_empty() {
-            return Ok(());
+    fn apply(&mut self, column: &mut [Float], v: &[Float], kind: Reflection) -> Result<()> {
+        match kind {
+            Reflection::Identity => return Ok(()),
+            Reflection::Swap { offset, negate } => {
+                column.swap(0, offset);
+                if negate {
+                    column[0].neg_assign();
+                    if offset != 0 {
+                        column[offset].neg_assign();
+                    }
+                }
+                return Ok(());
+            }
+            Reflection::Dense => {}
         }
         self.mul.dot_into(&mut self.product, v, column, Nearest)?;
         self.product.checked_ldexp_assign(1)?;
@@ -41,13 +59,26 @@ impl ReflectorWork {
 
     // Replace the active part of a column by its normalized reflector.
     // Return the associated diagonal entry of R, or zero for the identity.
-    fn normalize(&mut self, column: &mut [Float]) -> Result<Float> {
+    fn normalize(&mut self, column: &mut [Float]) -> Result<(Float, Reflection)> {
+        let mut active = column.iter().enumerate().filter(|(_, x)| !x.is_zero());
+        let Some((offset, value)) = active.next() else {
+            return Ok((column[0].clone(), Reflection::Identity));
+        };
+        // If only one coordinate is nonzero, the reflector is exactly a
+        // signed swap. Rounding a pair of 1/√2 entries instead can mix
+        // wildly different scales and erase a small right-hand side.
+        if active.next().is_none() {
+            let negate = value.is_sign_negative() == column[0].is_sign_negative();
+            let alpha = if negate {
+                -value.clone()
+            } else {
+                value.clone()
+            };
+            return Ok((alpha, Reflection::Swap { offset, negate }));
+        }
         let w = self.value.precision();
         let mut alpha = Float::zero(w);
         self.mul.norm_into(&mut alpha, column, Nearest)?;
-        if alpha.is_zero() {
-            return Ok(alpha);
-        }
         if !column[0].is_sign_negative() {
             alpha.neg_assign();
         }
@@ -60,7 +91,7 @@ impl ReflectorWork {
             self.mul.mul_into(&mut self.product, x, &scale, Nearest)?;
             swap(x, &mut self.product);
         }
-        Ok(alpha)
+        Ok((alpha, Reflection::Dense))
     }
 }
 
@@ -112,9 +143,10 @@ struct Packed {
     precision: u64,
     work: u64,
     // Column-major. Above the diagonal are entries of R. The rest of
-    // each of the first k columns holds a unit Householder vector.
+    // each column with a dense reflection holds its unit vector.
     data: Vec<Float>,
     diagonal: Vec<Float>,
+    reflections: Vec<Reflection>,
 }
 
 impl Packed {
@@ -128,6 +160,7 @@ impl Packed {
         let k = m.min(n);
         let mut data = Vec::with_capacity(a.as_slice().len());
         let mut diagonal = Vec::with_capacity(k);
+        let mut reflections = Vec::with_capacity(k);
         let mut work = ReflectorWork::new(w);
         let mut norms = Vec::new();
         if k != 0 {
@@ -160,12 +193,14 @@ impl Packed {
             }
             let (head, tail) = data.split_at_mut((col + 1) * m);
             let v = &mut head[col * m + col..];
-            diagonal.push(work.normalize(v)?);
-            if !diagonal[col].is_zero() {
+            let (alpha, kind) = work.normalize(v)?;
+            diagonal.push(alpha);
+            reflections.push(kind);
+            if kind != Reflection::Identity {
                 update_blocks::<PAR>(tail, m, RowCost::Uniform(m - col), 768, |_, block| {
                     let mut scratch = ReflectorWork::new(w);
                     for column in block.chunks_exact_mut(m) {
-                        scratch.apply(&mut column[col..], v)?;
+                        scratch.apply(&mut column[col..], v, kind)?;
                     }
                     Ok(())
                 })?;
@@ -183,15 +218,13 @@ impl Packed {
             work: w,
             data,
             diagonal,
+            reflections,
         })
     }
 
-    fn reflector(&self, j: usize) -> &[Float] {
-        if self.diagonal[j].is_zero() {
-            &[]
-        } else {
-            &self.data[j * self.rows + j..(j + 1) * self.rows]
-        }
+    fn reflect(&self, j: usize, column: &mut [Float], work: &mut ReflectorWork) -> Result<()> {
+        let v = &self.data[j * self.rows + j..(j + 1) * self.rows];
+        work.apply(&mut column[j..], v, self.reflections[j])
     }
 
     fn q<const PAR: bool>(&self) -> Result<Matrix<Float>> {
@@ -210,7 +243,7 @@ impl Packed {
                 for (j, column) in (start..).zip(block.chunks_exact_mut(m)) {
                     column[j] = one(w);
                     for i in (0..=j).rev() {
-                        work.apply(&mut column[i..], self.reflector(i))?;
+                        self.reflect(i, column, &mut work)?;
                     }
                 }
                 Ok(())
@@ -406,8 +439,11 @@ impl PivotedQr {
         let k = self.packed.diagonal.len();
         for step in 0..k {
             let i = if transpose { step } else { k - 1 - step };
-            scratch.apply(&mut out[i..], self.packed.reflector(i))?;
+            self.packed.reflect(i, out, scratch)?;
         }
         Ok(())
     }
 }
+
+mod solve;
+pub use solve::qr_least_squares;

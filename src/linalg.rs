@@ -6,6 +6,7 @@
 //! * [`solve_refined`] verifies residual and forward error bounds after refinement.
 //! * [`qr`] computes a thin Householder QR factorization.
 //! * [`pivoted_qr`] stores reflectors for reuse and estimates column rank.
+//! * [`qr_least_squares`] fits full-column-rank systems using pivoted QR.
 //! * [`svd`] computes a thin singular value decomposition by one-sided Jacobi
 //!   rotations.
 //! * [`schur`] reduces a general square matrix to real Schur form.
@@ -210,7 +211,7 @@ fn update_blocks<const PAR: bool>(
 }
 
 mod householder;
-pub use householder::{PivotedQr, pivoted_qr, qr};
+pub use householder::{PivotedQr, pivoted_qr, qr, qr_least_squares};
 #[cfg(feature = "parallel")]
 pub use householder::{pivoted_qr_parallel, qr_parallel};
 

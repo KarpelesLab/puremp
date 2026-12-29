@@ -460,6 +460,9 @@ pub use chebyshev::{ChebyshevPlan, ChebyshevSeries};
 mod gaussian;
 pub use gaussian::GaussRule;
 
+mod difference;
+pub use difference::{FiniteDifference, finite_difference_weights_exact};
+
 mod spline;
 pub use spline::CubicSpline;
 

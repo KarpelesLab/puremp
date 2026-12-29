@@ -1,4 +1,4 @@
-# Fourier and cosine transforms
+# Fourier, cosine and sine transforms
 
 The `fft` feature provides arbitrary-length transforms over `Float` and
 `Complex<Float>`. It works with `no_std` and an allocator. For a single
@@ -11,9 +11,11 @@ any Bluestein convolution kernel.
 | Complex samples | `fft` | `ifft` | `FftPlan` |
 | Real samples | `rfft` | `irfft` | `FftPlan` |
 | Real samples in a cosine basis | `dct` | `idct` | `DctPlan` |
+| Interior samples in a sine basis | `dst_i` | `idst_i` | `DstIPlan` |
 | Complex matrix entries with `matrix` | `fft2` | `ifft2` | `Fft2Plan` |
 | Real matrix entries with `matrix` | `rfft2` | `irfft2` | `Fft2Plan` |
 | Cosine coefficients of real matrices with `matrix` | `dct2` | `idct2` | `Dct2Plan` |
+| Interior grid in a sine basis with `matrix` | `dst_i2` | `idst_i2` | `DstI2Plan` |
 
 Each one-dimensional transform takes O(*n* log *n*) arithmetic operations
 and O(*n*) space. Empty inputs produce empty outputs. A length made up of factors
@@ -241,6 +243,41 @@ plan.idct2_in_place(&mut x, &mut work)?;
 assert!(x.as_slice().iter().all(|v| v.to_f64() == 4.5));
 # Ok::<(), puremp::Error>(())
 ```
+
+## Sine coefficients on an interior grid
+
+Use a type-I discrete sine transform (DST-I) for samples at the *n*
+interior points of a uniform grid with zero values at both boundaries.
+Omit the two boundary values from the input. On the unit interval,
+sample `j` lies at `(j + 1)/(n + 1)` for indices starting at zero.
+The forward coefficient at index `k` is
+`Σ x[j] sin(π (j + 1)(k + 1)/(n + 1))`. The first coefficient
+represents one half-wave across the interval. The inverse uses the
+same sum multiplied by `2/(n + 1)`.
+
+```rust
+use puremp::{Float, RoundingMode::Nearest, fft::DstIPlan};
+
+let f = |x| Float::from_f64(x, 128, Nearest);
+let plan = DstIPlan::new(3, 128)?;
+let mut work = plan.workspace();
+let mut values = [1., 0., -1.].map(f);
+plan.dst_i_in_place(&mut values, &mut work)?;
+assert_eq!(values, [0., 2., 0.].map(f));
+plan.idst_i_in_place(&mut values, &mut work)?;
+assert_eq!(values, [1., 0., -1.].map(f));
+# Ok::<(), puremp::Error>(())
+```
+
+The plan combines mirrored pairs into a single real FFT of length
+*n* + 1. For example, a grid of 1,023 interior points uses a
+1,024-point real FFT. Both directions reuse `FftWorkspace`.
+
+With `matrix`, `dst_i2` applies the transform to both axes of a
+rectangular interior grid. For *m* rows and *n* columns the inverse
+`idst_i2` includes a factor of `4/((m + 1)(n + 1))`. A `DstI2Plan`
+retains guard bits between axes and shares the `Fft2Workspace` type
+with the Fourier and cosine transforms.
 
 ## Chebyshev interpolation
 

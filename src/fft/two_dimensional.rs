@@ -3,6 +3,11 @@ use super::*;
 use crate::Matrix;
 use core::{mem::swap, ops::Range};
 
+mod sine_plane;
+pub use sine_plane::{DstI2Plan, dst_i2, idst_i2};
+#[cfg(feature = "parallel")]
+pub use sine_plane::{dst_i2_parallel, idst_i2_parallel};
+
 mod cosine_plane;
 pub use cosine_plane::{Dct2Plan, dct2, idct2};
 #[cfg(feature = "parallel")]
@@ -58,7 +63,7 @@ struct Scratch {
     real_column: Vec<Float>,
 }
 
-/// Reusable scratch storage for [`Fft2Plan`] and [`Dct2Plan`]. Holds line buffers and
+/// Reusable scratch storage for [`Fft2Plan`], [`Dct2Plan`] and [`DstI2Plan`]. Holds line buffers and
 /// a one-dimensional transform workspace for each active worker.
 /// Retains its buffers across changes of shape and worker count.
 #[derive(Default)]
@@ -438,4 +443,134 @@ fn column_groups<T: Send>(
     }
     let mut rows = data.chunks_exact_mut(width).collect::<Vec<_>>();
     f(0..cols, &mut rows, &mut workers[0]);
+}
+
+// Sine and cosine transforms share validation, guarded axis passes,
+// parallel scheduling and column storage.
+trait RealAxis: Sync {
+    fn apply_line<const PAR: bool>(
+        &self,
+        source: Option<&[Float]>,
+        output: &mut [Float],
+        scratch: &mut LineScratch,
+        inverse: bool,
+    );
+}
+
+impl RealAxis for DctPlan {
+    fn apply_line<const PAR: bool>(
+        &self,
+        source: Option<&[Float]>,
+        output: &mut [Float],
+        scratch: &mut LineScratch,
+        inverse: bool,
+    ) {
+        self.apply::<PAR>(source, output, scratch, inverse);
+    }
+}
+
+impl RealAxis for DstIPlan {
+    fn apply_line<const PAR: bool>(
+        &self,
+        source: Option<&[Float]>,
+        output: &mut [Float],
+        scratch: &mut LineScratch,
+        inverse: bool,
+    ) {
+        self.apply::<PAR>(source, output, &mut scratch.fft, inverse);
+    }
+}
+
+struct RealPlane<T> {
+    rows: usize,
+    cols: usize,
+    precision: u64,
+    row: T,
+    column: Option<T>,
+}
+
+impl<T: RealAxis> RealPlane<T> {
+    fn column(&self) -> &T {
+        self.column.as_ref().unwrap_or(&self.row)
+    }
+
+    fn check(&self, input: &Matrix<Float>) -> Result<()> {
+        if input.rows() != self.rows || input.cols() != self.cols {
+            return Err(Error::Domain);
+        }
+        validate_values(input.as_slice().iter())
+    }
+
+    fn transform<const PAR: bool>(
+        &self,
+        input: &Matrix<Float>,
+        inverse: bool,
+    ) -> Result<Matrix<Float>> {
+        self.check(input)?;
+        let mut data = Matrix::filled(Float::zero(self.precision), self.rows, self.cols);
+        self.execute::<PAR>(
+            Some(input.as_slice()),
+            data.as_mut_slice(),
+            &mut Fft2Workspace::new(),
+            inverse,
+        );
+        Ok(data)
+    }
+
+    fn in_place<const PAR: bool>(
+        &self,
+        data: &mut Matrix<Float>,
+        work: &mut Fft2Workspace,
+        inverse: bool,
+    ) -> Result<()> {
+        self.check(data)?;
+        self.execute::<PAR>(None, data.as_mut_slice(), work, inverse);
+        Ok(())
+    }
+
+    fn execute<const PAR: bool>(
+        &self,
+        source: Option<&[Float]>,
+        data: &mut [Float],
+        work: &mut Fft2Workspace,
+        inverse: bool,
+    ) {
+        if data.is_empty() {
+            return;
+        }
+        let workers = work.active::<PAR>(self.rows, self.cols);
+        if self.rows == 1 || self.cols == 1 {
+            let plan = if self.rows == 1 {
+                &self.row
+            } else {
+                self.column()
+            };
+            plan.apply_line::<PAR>(source, data, &mut workers[0].line, inverse);
+        } else {
+            each_row(data, self.cols, workers, |i, row, s| {
+                let input = source.map(|x| &x[i * self.cols..(i + 1) * self.cols]);
+                self.row
+                    .apply_line::<false>(input, row, &mut s.line, inverse);
+            });
+            column_groups(
+                data,
+                self.cols,
+                workers,
+                |k| k,
+                |range, strip, s| {
+                    let column = &mut s.real_column;
+                    column.resize(self.rows, Float::zero(self.precision));
+                    for j in 0..range.len() {
+                        exchange(strip, j, column);
+                        self.column()
+                            .apply_line::<false>(None, column, &mut s.line, inverse);
+                        exchange(strip, j, column);
+                    }
+                },
+            );
+        }
+        for x in data {
+            x.round_assign(self.precision, Nearest).unwrap();
+        }
+    }
 }

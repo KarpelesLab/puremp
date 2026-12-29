@@ -147,7 +147,7 @@ impl FftPlan {
         self.real_inverse::<true>(input, output, work)
     }
 
-    fn packed_roots(&self) -> Option<&[C]> {
+    pub(super) fn packed_roots(&self) -> Option<&[C]> {
         if self.len < 2 || !self.len.is_multiple_of(2) {
             return None;
         }

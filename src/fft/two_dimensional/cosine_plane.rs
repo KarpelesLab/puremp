@@ -46,13 +46,7 @@ pub fn idct2_parallel(input: &Matrix<Float>, precision: u64) -> Result<Matrix<Fl
 /// Precision, exponent and storage limits follow [`Fft2Plan`].
 /// Nonfinite samples or an incorrect shape give [`Error::Domain`].
 /// In-place methods validate the whole matrix before writing.
-pub struct Dct2Plan {
-    rows: usize,
-    cols: usize,
-    precision: u64,
-    row: DctPlan,
-    column: Option<DctPlan>,
-}
+pub struct Dct2Plan(RealPlane<DctPlan>);
 
 impl Dct2Plan {
     /// Precomputes forward and inverse transforms for a `rows` by `cols` matrix.
@@ -70,39 +64,35 @@ impl Dct2Plan {
         let (row, column) = axes(rows, cols, precision, |n, w| {
             DctPlan::build_at::<PAR>(n, w, w)
         })?;
-        Ok(Self {
+        Ok(Self(RealPlane {
             rows,
             cols,
             precision,
             row,
             column,
-        })
+        }))
     }
 
     /// Number of rows in the input and output.
     pub fn rows(&self) -> usize {
-        self.rows
+        self.0.rows
     }
 
     /// Number of columns in the input and output.
     pub fn cols(&self) -> usize {
-        self.cols
+        self.0.cols
     }
 
     /// Output precision in bits per coefficient or sample.
     pub fn precision(&self) -> u64 {
-        self.precision
-    }
-
-    fn column(&self) -> &DctPlan {
-        self.column.as_ref().unwrap_or(&self.row)
+        self.0.precision
     }
 
     /// Preallocates line buffers for serial transforms. A workspace can
     /// also be reused across shapes or with [`Fft2Plan`].
     pub fn workspace(&self) -> Fft2Workspace {
-        let width = self.row.len().max(self.column().len());
-        let scratch = self.row.scratch_len().max(self.column().scratch_len());
+        let width = self.0.row.len().max(self.0.column().len());
+        let scratch = self.0.row.scratch_len().max(self.0.column().scratch_len());
         Fft2Workspace {
             workers: vec![Scratch {
                 line: LineScratch {
@@ -112,41 +102,41 @@ impl Dct2Plan {
                     column: Vec::with_capacity(width),
                     samples: Vec::with_capacity(width),
                 },
-                real_column: Vec::with_capacity(self.column().len()),
+                real_column: Vec::with_capacity(self.0.column().len()),
             }],
         }
     }
 
     /// Forward transform as in [`dct2`].
     pub fn dct2(&self, input: &Matrix<Float>) -> Result<Matrix<Float>> {
-        self.transform::<false>(input, false)
+        self.0.transform::<false>(input, false)
     }
 
     /// Normalized inverse as in [`idct2`].
     pub fn idct2(&self, input: &Matrix<Float>) -> Result<Matrix<Float>> {
-        self.transform::<false>(input, true)
+        self.0.transform::<false>(input, true)
     }
 
     /// Forward transform using caller-owned storage.
     pub fn dct2_in_place(&self, data: &mut Matrix<Float>, work: &mut Fft2Workspace) -> Result<()> {
-        self.in_place::<false>(data, work, false)
+        self.0.in_place::<false>(data, work, false)
     }
 
     /// Normalized inverse using caller-owned storage.
     pub fn idct2_in_place(&self, data: &mut Matrix<Float>, work: &mut Fft2Workspace) -> Result<()> {
-        self.in_place::<false>(data, work, true)
+        self.0.in_place::<false>(data, work, true)
     }
 
     /// Parallel [`Self::dct2`] with identical rounding.
     #[cfg(feature = "parallel")]
     pub fn dct2_parallel(&self, input: &Matrix<Float>) -> Result<Matrix<Float>> {
-        self.transform::<true>(input, false)
+        self.0.transform::<true>(input, false)
     }
 
     /// Parallel [`Self::idct2`] with identical rounding.
     #[cfg(feature = "parallel")]
     pub fn idct2_parallel(&self, input: &Matrix<Float>) -> Result<Matrix<Float>> {
-        self.transform::<true>(input, true)
+        self.0.transform::<true>(input, true)
     }
 
     /// Parallel [`Self::dct2_in_place`] with identical rounding.
@@ -156,7 +146,7 @@ impl Dct2Plan {
         data: &mut Matrix<Float>,
         work: &mut Fft2Workspace,
     ) -> Result<()> {
-        self.in_place::<true>(data, work, false)
+        self.0.in_place::<true>(data, work, false)
     }
 
     /// Parallel [`Self::idct2_in_place`] with identical rounding.
@@ -166,85 +156,6 @@ impl Dct2Plan {
         data: &mut Matrix<Float>,
         work: &mut Fft2Workspace,
     ) -> Result<()> {
-        self.in_place::<true>(data, work, true)
-    }
-
-    fn check(&self, input: &Matrix<Float>) -> Result<()> {
-        if input.rows() != self.rows || input.cols() != self.cols {
-            return Err(Error::Domain);
-        }
-        validate_values(input.as_slice().iter())
-    }
-
-    fn transform<const PAR: bool>(
-        &self,
-        input: &Matrix<Float>,
-        inverse: bool,
-    ) -> Result<Matrix<Float>> {
-        self.check(input)?;
-        let mut data = Matrix::filled(Float::zero(self.precision), self.rows, self.cols);
-        self.execute::<PAR>(
-            Some(input.as_slice()),
-            data.as_mut_slice(),
-            &mut Fft2Workspace::new(),
-            inverse,
-        );
-        Ok(data)
-    }
-
-    fn in_place<const PAR: bool>(
-        &self,
-        data: &mut Matrix<Float>,
-        work: &mut Fft2Workspace,
-        inverse: bool,
-    ) -> Result<()> {
-        self.check(data)?;
-        self.execute::<PAR>(None, data.as_mut_slice(), work, inverse);
-        Ok(())
-    }
-
-    fn execute<const PAR: bool>(
-        &self,
-        source: Option<&[Float]>,
-        data: &mut [Float],
-        work: &mut Fft2Workspace,
-        inverse: bool,
-    ) {
-        if data.is_empty() {
-            return;
-        }
-        let workers = work.active::<PAR>(self.rows, self.cols);
-        if self.rows == 1 || self.cols == 1 {
-            let plan = if self.rows == 1 {
-                &self.row
-            } else {
-                self.column()
-            };
-            plan.apply::<PAR>(source, data, &mut workers[0].line, inverse);
-        } else {
-            each_row(data, self.cols, workers, |i, row, s| {
-                let input = source.map(|x| &x[i * self.cols..(i + 1) * self.cols]);
-                self.row.apply::<false>(input, row, &mut s.line, inverse);
-            });
-            column_groups(
-                data,
-                self.cols,
-                workers,
-                |k| k,
-                |range, strip, s| {
-                    let column = &mut s.real_column;
-                    column.resize(self.rows, Float::zero(self.row.precision()));
-                    for j in 0..range.len() {
-                        exchange(strip, j, column);
-                        self.column()
-                            .apply::<false>(None, column, &mut s.line, inverse);
-                        exchange(strip, j, column);
-                    }
-                },
-            );
-        }
-        for x in data {
-            x.round_assign(self.precision, Nearest).unwrap();
-        }
+        self.0.in_place::<true>(data, work, true)
     }
 }

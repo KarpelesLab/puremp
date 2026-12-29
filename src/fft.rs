@@ -1,12 +1,13 @@
-//! Arbitrary-precision Fourier and cosine transforms, convolution and correlation.
+//! Arbitrary-precision Fourier, cosine and sine transforms, convolution and correlation.
 //!
 //! For real signals, [`rfft`] and [`irfft`] use only the nonnegative
 //! frequencies. [`dct`] and [`idct`] transform between real samples and
-//! cosine coefficients. Reuse [`FftPlan`] or [`DctPlan`] for repeated
+//! cosine coefficients. [`dst_i`] and [`idst_i`] use sine modes between
+//! zero boundary values. Reuse [`FftPlan`], [`DctPlan`] or [`DstIPlan`] for repeated
 //! transforms at the same length and precision. [`RealConvolutionPlan`]
 //! filters signals of different lengths with one kernel. The `matrix` feature
 //! adds two-dimensional transforms of rectangular matrices with
-//! `fft2`, `rfft2`, `dct2` and their normalized inverses.
+//! `fft2`, `rfft2`, `dct2`, `dst_i2` and their normalized inverses.
 //!
 //! With the `poly` feature, `Poly::mul_fft` multiplies float, complex float
 //! or integer polynomials. Integers use exact modular transforms.
@@ -534,15 +535,11 @@ impl FftPlan {
     // Full complex transforms and packed real transforms use the same
     // plan. A packed transform needs only half the power-of-two factor.
     fn smooth<const PAR: bool>(&self, data: &mut [C], work: &mut FftWorkspace) {
-        match &self.algorithm {
-            Algorithm::Mixed(mixed) => {
-                work.buffer.clear();
-                work.buffer.resize(data.len(), zero(self.working));
-                mixed.run::<PAR>(data, &self.roots, &mut work.buffer);
-            }
-            Algorithm::RadixTwo => radix_two::<PAR>(data, &self.roots),
-            Algorithm::Bluestein(_) => unreachable!(),
+        if matches!(self.algorithm, Algorithm::Mixed(_)) {
+            work.buffer.clear();
+            work.buffer.resize(data.len(), zero(self.working));
         }
+        self.forward_stage::<PAR>(data, &mut work.buffer);
     }
 
     /// Creates scratch storage sized for this plan.
@@ -567,36 +564,48 @@ impl FftPlan {
         z
     }
 
+    // The caller supplies the packed or full signal and the scratch it
+    // needs. Sine transforms keep both in one reusable complex buffer.
+    fn forward_stage<const PAR: bool>(&self, data: &mut [C], buffer: &mut [C]) {
+        match &self.algorithm {
+            Algorithm::RadixTwo => radix_two::<PAR>(data, &self.roots),
+            Algorithm::Mixed(mixed) => mixed.run::<PAR>(data, &self.roots, buffer),
+            Algorithm::Bluestein(c) => {
+                let w = self.working;
+                // 2jk = j² + k² - (j-k)². Never reuse the old padding.
+                let (signal, pad) = buffer.split_at_mut(data.len());
+                pad.fill(zero(w));
+                batches::<PAR>(signal, 512, |start, part| {
+                    let mut op = Butterfly::new(w);
+                    for (i, out) in (start..).zip(part) {
+                        op.product(&data[i], &c.phase[i]);
+                        core::mem::swap(out, &mut op.temp);
+                    }
+                });
+                spectral_product::<PAR>(buffer, Some(&c.spectrum), &self.roots, w);
+                batches::<PAR>(data, 512, |start, part| {
+                    let mut op = Butterfly::new(w);
+                    for (i, out) in (start..).zip(part) {
+                        op.product(&c.phase[i], &buffer[i]);
+                        core::mem::swap(out, &mut op.temp);
+                    }
+                });
+            }
+        }
+    }
+
     fn execute<const PAR: bool>(&self, data: &mut [C], work: &mut FftWorkspace, inverse: bool) {
         if self.is_empty() {
             return;
         }
         let w = self.working;
         if let Algorithm::Bluestein(c) = &self.algorithm {
-            // 2jk = j² + k² - (j-k)². Never reuse the old padding
-            // after a convolution or a change of transform length.
             let buffer = &mut work.buffer;
             if buffer.first().is_some_and(|z| z.re.precision() != w) {
                 buffer.clear();
             }
             buffer.resize(c.spectrum.len(), zero(w));
-            let (signal, pad) = buffer.split_at_mut(data.len());
-            pad.fill(zero(w));
-            batches::<PAR>(signal, 512, |start, part| {
-                let mut op = Butterfly::new(w);
-                for (i, out) in (start..).zip(part) {
-                    op.product(&data[i], &c.phase[i]);
-                    core::mem::swap(out, &mut op.temp);
-                }
-            });
-            spectral_product::<PAR>(buffer, Some(&c.spectrum), &self.roots, w);
-            batches::<PAR>(data, 512, |start, part| {
-                let mut op = Butterfly::new(w);
-                for (i, out) in (start..).zip(part) {
-                    op.product(&c.phase[i], &buffer[i]);
-                    core::mem::swap(out, &mut op.temp);
-                }
-            });
+            self.forward_stage::<PAR>(data, buffer);
         } else {
             self.smooth::<PAR>(data, work);
         }
@@ -772,12 +781,19 @@ fn convolution<const PAR: bool>(a: &[C], b: &[C], precision: u64) -> Result<Vec<
 mod two_dimensional;
 #[cfg(feature = "matrix")]
 pub use two_dimensional::{
-    Dct2Plan, Fft2Plan, Fft2Workspace, dct2, fft2, idct2, ifft2, irfft2, rfft2,
+    Dct2Plan, DstI2Plan, Fft2Plan, Fft2Workspace, dct2, dst_i2, fft2, idct2, idst_i2, ifft2,
+    irfft2, rfft2,
 };
 #[cfg(all(feature = "matrix", feature = "parallel"))]
 pub use two_dimensional::{
-    dct2_parallel, fft2_parallel, idct2_parallel, ifft2_parallel, irfft2_parallel, rfft2_parallel,
+    dct2_parallel, dst_i2_parallel, fft2_parallel, idct2_parallel, idst_i2_parallel,
+    ifft2_parallel, irfft2_parallel, rfft2_parallel,
 };
+
+mod sine;
+pub use sine::{DstIPlan, dst_i, idst_i};
+#[cfg(feature = "parallel")]
+pub use sine::{dst_i_parallel, idst_i_parallel};
 
 mod cosine;
 pub use cosine::{DctPlan, dct, idct};

@@ -372,6 +372,7 @@ fn kronrod(mut q: Problem<'_>, eval: &mut Batch<'_>) -> Result<Estimate<Float>> 
 // values or estimates. Mesh halving starts at h=1 on every call.
 struct Level {
     exp_h: Float,
+    next: Float,
     points: Vec<(Float, Float)>,
 }
 
@@ -422,7 +423,10 @@ fn integrate_mesh(
     if mid <= q.lo || mid >= q.hi {
         return Err(Error::NoConvergence);
     }
-    let mut sum = &eval(&[mid])?[0] * (&width * &pi).ldexp(-2);
+    // Keep the weights on the unit interval. Only the final sum and
+    // tail bound need scaling by the width.
+    let negative_width = -&width;
+    let mut sum = &eval(&[mid])?[0] * pi.ldexp(-2);
     let mut previous = None;
     let mut previous_delta = None;
     let mut h = one.clone();
@@ -430,79 +434,81 @@ fn integrate_mesh(
     let mut level = 0;
     loop {
         let mut mesh = cache.as_deref_mut().filter(|_| level < 32);
-        let mut et = if let Some(item) = mesh.as_deref().and_then(|m| m.levels.get(level)) {
+        let exp_h = if let Some(item) = mesh.as_deref().and_then(|m| m.levels.get(level)) {
             item.exp_h.clone()
         } else {
             h.checked_exp(w, Nearest)?
         };
         // After halving, exp(2h) is exactly the previous level's exp(h).
         let step = previous_step
-            .replace(et.clone())
-            .unwrap_or_else(|| et.clone());
+            .replace(exp_h.clone())
+            .unwrap_or_else(|| exp_h.clone());
         if let Some(m) = mesh.as_deref_mut()
             && m.levels.len() == level
         {
             m.levels.push(Level {
-                exp_h: et.clone(),
+                exp_h: exp_h.clone(),
+                next: exp_h.clone(),
                 points: Vec::new(),
             });
         }
+        let mut et = mesh
+            .as_deref()
+            .map_or(exp_h, |m| m.levels[level].next.clone());
         let mut nodes = Vec::new();
         let mut weights = Vec::new();
         loop {
-            // qₜ=e^(-π sinh t) gives the endpoint offset without a
-            // subtraction of nearly equal terms in 1 - tanh(π sinh t/2).
-            let i = weights.len();
-            let fresh;
-            let (z, factor) =
+            let i = weights.len() / 2;
+            let (offset, weight) =
                 if let Some(point) = mesh.as_deref().and_then(|m| m.levels[level].points.get(i)) {
-                    point
+                    point.clone()
                 } else {
+                    // z=exp(−π sinh t), offset=z/(1+z). Avoid cancellation
+                    // in 1−tanh(π sinh t/2) near the endpoints.
                     let inv = &one / &et;
                     let z = (-&pi * (&et - &inv).ldexp(-1)).checked_exp(w, Nearest)?;
                     let factor = &pi * (&et + inv).ldexp(-1);
-                    fresh = (z, factor);
+                    let divisor = &one + &z;
+                    let offset = z / &divisor;
+                    let weight = factor * &offset / divisor;
+                    et = et * &step;
+                    // Store the next exponential to resume a partially
+                    // cached mesh on differently translated intervals.
+                    let capacity = if w <= 1152 { 1024 } else { 512 };
                     if let Some(m) = mesh.as_deref_mut()
-                        && m.points < 512
+                        && m.points < capacity
                     {
-                        m.levels[level].points.push(fresh.clone());
+                        let item = &mut m.levels[level];
+                        item.points.push((offset.clone(), weight.clone()));
+                        item.next = et.clone();
                         m.points += 1;
                     }
-                    &fresh
+                    (offset, weight)
                 };
-            let divisor = &one + z;
-            let delta = &width * z / &divisor;
-            let (left, right) = (&q.lo + &delta, &q.hi - &delta);
+            let left = width.checked_fma(&offset, &q.lo, w, Nearest)?;
+            let right = negative_width.checked_fma(&offset, &q.hi, w, Nearest)?;
             if left <= q.lo || right >= q.hi {
                 break;
             }
             q.reserve(2)?;
             nodes.extend([left, right]);
-            weights.push(factor * delta / divisor);
-            et = et * &step;
+            weights.extend([weight.clone(), weight]);
         }
         if weights.is_empty() {
             return Err(Error::NoConvergence);
         }
         let ys = eval(&nodes)?;
-        let mut tail = Float::zero(w);
-        let mut fresh = Vec::with_capacity(ys.len());
-        for (pair, weight) in ys.as_chunks::<2>().0.iter().zip(weights) {
-            let x = pair[0].checked_mul(&weight, w, Nearest)?;
-            let y = pair[1].checked_mul(&weight, w, Nearest)?;
-            if fresh.len() + 2 == ys.len() {
-                tail = x.abs() + y.abs();
-            }
-            fresh.extend([x, y]);
-        }
-        sum = sum + Float::checked_sum(&fresh, w, Nearest)?;
-        let estimate = &h * &sum;
+        let last = ys.last_chunk::<2>().unwrap();
+        let tail = (last[0].abs() + last[1].abs()) * weights.last().unwrap();
+        sum = sum + Float::checked_dot(&ys, &weights, w, Nearest)?;
+        let scale = &h * &width;
+        let estimate = &scale * &sum;
         check(&estimate)?;
         if let Some(last) = previous.replace(estimate.clone()) {
             let delta = (&estimate - last).abs();
             if let Some(prev) = previous_delta.replace(delta.clone()) {
                 let error = if delta > prev { delta } else { prev };
-                if let Some(answer) = q.finish(&estimate, &(error + tail * &h))? {
+                if let Some(answer) = q.finish(&estimate, &(error + tail * scale))? {
                     return Ok(answer);
                 }
             }

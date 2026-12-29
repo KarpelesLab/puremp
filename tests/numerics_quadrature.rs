@@ -200,3 +200,37 @@ fn repeated_tanh_sinh_preserves_order_errors_and_budget() {
     let shifted = integrate_tanh_sinh(|_| f(1.), &b, &f(3.), 112, &tol, 2000).unwrap();
     assert!((shifted.value - f(2.)).abs() < tol);
 }
+
+#[cfg(feature = "std")]
+#[test]
+fn tanh_sinh_resumes_partly_cached_mesh_across_widths_and_translations() {
+    let run = |lo: &Float, hi: &Float, precision| {
+        let mut nodes = Vec::new();
+        let result = integrate_tanh_sinh(
+            |x| {
+                assert!(lo < x && x < hi);
+                nodes.push(x.clone());
+                let t = (x - lo) / (hi - lo);
+                &t * &t
+            },
+            lo,
+            hi,
+            precision,
+            &f(1.).ldexp(-96),
+            10000,
+        )
+        .unwrap();
+        assert_eq!(result.evaluations, nodes.len());
+        assert_eq!(result.value, (hi - lo).div(&f(3.), precision, Nearest));
+        (nodes, result)
+    };
+    let a = f(-3.);
+    let b = f(4.);
+    let baseline = run(&a, &b, 128);
+    // Evict the first mesh, then populate a shorter prefix at each
+    // level because these endpoints are close on the floating grid.
+    run(&f(0.), &f(1.), 144);
+    let large = f(1.).ldexp(112);
+    run(&large, &(&large + f(1.)), 128);
+    assert_eq!(run(&a, &b, 128), baseline);
+}

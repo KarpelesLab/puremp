@@ -1,8 +1,6 @@
 //! Compact Householder QR with optional column pivoting.
 
-use super::{
-    Qr, RowCost, extreme_exponent, one, relative_cutoff, update_blocks, working_precision,
-};
+use super::{Qr, RowCost, one, relative_cutoff, update_blocks, validate, working_precision};
 use crate::{Error, Float, FloatScratch, Matrix, Result, RoundingMode::Nearest};
 use alloc::{vec, vec::Vec};
 use core::mem::swap;
@@ -354,16 +352,6 @@ fn pivoted<const PAR: bool>(a: &Matrix<Float>, precision: u64) -> Result<Pivoted
         permutation,
         rank,
     })
-}
-
-fn validate(values: &[Float]) -> Result<()> {
-    if values.iter().any(|v| !v.is_finite()) {
-        return Err(Error::Domain);
-    }
-    if values.iter().any(extreme_exponent) {
-        return Err(Error::Overflow);
-    }
-    Ok(())
 }
 
 impl PivotedQr {

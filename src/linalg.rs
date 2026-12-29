@@ -29,6 +29,8 @@
 //!   `generalized_eigen` and `complex_generalized_eigen`.
 //! * [`least_squares`], [`pseudoinverse`] and [`condition_number`] use
 //!   the thin SVD with a configurable numerical rank threshold.
+//!   [`ridge_least_squares`] applies a quadratic penalty. Reuse [`Svd`]
+//!   to change the right-hand side, cutoff or penalty without refactoring.
 //!
 //! The precision argument is the number of bits in each output entry.
 //! Calculations use nearest-even rounding with guard bits. The results are
@@ -68,6 +70,12 @@ pub struct Qr {
 }
 
 /// Thin singular value decomposition of an `m × n` matrix, with `k = min(m,n)`.
+///
+/// Reuse [`Self::solve`], [`Self::solve_matrix`] and [`Self::solve_ridge`]
+/// to fit additional data. Stored precision limits the accuracy of solves.
+/// The methods validate dimensions and the descending nonnegative spectrum.
+/// They assume orthonormal singular vectors.
+#[doc = include_str!("../docs/svd.md")]
 #[derive(Clone, Debug, PartialEq)]
 pub struct Svd {
     /// An `m × k` matrix of orthonormal left singular vectors as columns.
@@ -96,19 +104,37 @@ fn extreme_exponent(x: &Float) -> bool {
         .is_some_and(|e| (i128::from(e) + i128::from(x.precision()) - 1).abs() >= 1 << 59)
 }
 
-fn working_precision(a: &Matrix<Float>, precision: u64) -> Result<u64> {
-    if precision == 0 || a.as_slice().iter().any(|x| !x.is_finite()) {
+fn validate(values: &[Float]) -> Result<()> {
+    if values.iter().any(|v| !v.is_finite()) {
         return Err(Error::Domain);
     }
-    let dim_bits = u64::from(usize::BITS - a.rows().max(a.cols()).leading_zeros());
+    if values.iter().any(extreme_exponent) {
+        return Err(Error::Overflow);
+    }
+    Ok(())
+}
+
+fn working_precision(a: &Matrix<Float>, precision: u64) -> Result<u64> {
+    if a.as_slice().iter().any(|x| !x.is_finite()) {
+        return Err(Error::Domain);
+    }
+    let w = guarded_precision(a.rows().max(a.cols()), precision)?;
+    if a.as_slice().iter().any(extreme_exponent) {
+        return Err(Error::Overflow);
+    }
+    Ok(w)
+}
+
+fn guarded_precision(dim: usize, precision: u64) -> Result<u64> {
+    if precision == 0 {
+        return Err(Error::Domain);
+    }
+    let dim_bits = u64::from(usize::BITS - dim.leading_zeros());
     let w = precision
         .checked_add(32 + dim_bits)
         .ok_or(Error::Overflow)?;
     if w >= 1 << 30 {
         return Err(Error::ResourceLimit);
-    }
-    if a.as_slice().iter().any(extreme_exponent) {
-        return Err(Error::Overflow);
     }
     Ok(w)
 }
@@ -440,12 +466,7 @@ pub use singular::{singular_values_parallel, svd_parallel};
 
 fn relative_cutoff(rcond: Option<&Float>, precision: u64, w: u64) -> Result<Float> {
     let relative = if let Some(r) = rcond {
-        if !r.is_finite() || (r.is_sign_negative() && !r.is_zero()) || r > &one(w) {
-            return Err(Error::Domain);
-        }
-        if extreme_exponent(r) {
-            return Err(Error::Overflow);
-        }
+        check_rcond(r)?;
         r.round(w, Nearest)
     } else {
         Float::from_int_exp(&Int::ONE, -(precision as i64), w, Nearest)
@@ -453,215 +474,21 @@ fn relative_cutoff(rcond: Option<&Float>, precision: u64, w: u64) -> Result<Floa
     Ok(relative)
 }
 
-// Perform the inverse calculations at a higher precision than the final
-// result. A second set of guards is used inside the Jacobi sweeps.
-fn truncated_svd(
-    a: &Matrix<Float>,
-    precision: u64,
-    max_sweeps: usize,
-    rcond: Option<&Float>,
-) -> Result<(Svd, usize, u64)> {
-    let w = working_precision(a, precision)?;
-    let relative = relative_cutoff(rcond, precision, w)?;
-    let factors = svd(a, w, max_sweeps)?;
-    let rank = match factors.singular_values.first() {
-        None => 0,
-        Some(largest) => {
-            let cutoff = largest * &relative;
-            factors.singular_values.partition_point(|s| s > &cutoff)
-        }
-    };
-    Ok((factors, rank, w))
-}
-
-// Neumaier compensation preserves small terms in projections such as
-// [1,1,1]·[2^k,1,-2^k]. Only accumulate a residual for inexact additions.
-fn projection(terms: impl Iterator<Item = Float>, w: u64) -> Float {
-    let mut sum = Float::zero(w);
-    let mut low = Float::zero(w);
-    for x in terms {
-        let (next, rounding) = sum.add_ternary(&x, w, Nearest);
-        if !rounding.is_eq() {
-            let residual = if sum.cmp_abs(&x).is_some_and(|v| v.is_ge()) {
-                (&sum - &next) + x
-            } else {
-                (&x - &next) + sum
-            };
-            low = low + residual;
-        }
-        sum = next;
-    }
-    sum + low
-}
-
-/// Returns the minimum Euclidean norm solution minimizing `‖A x − b‖₂`
-/// for the numerical rank of `A`. Handles rectangular and rank-deficient
-/// matrices without forming the normal equations. The relative singular
-/// value cutoff is `2^(-precision)`. See [`least_squares_with_rcond`] for
-/// a custom threshold. Returns [`Error::Domain`] for a length mismatch or
-/// nonfinite data. The other errors are those of [`svd`].
-///
-/// ```
-/// use puremp::{Float, Int, Matrix, RoundingMode::Nearest, linalg::least_squares};
-/// let f = |x: i64| Float::from_int(&Int::from(x),100,Nearest);
-/// let a = Matrix::new(1,2,vec![f(1),f(1)]);
-/// assert_eq!(least_squares(&a,&[f(6)],100,16)?, [f(3),f(3)]);
-/// # Ok::<(),puremp::Error>(())
-/// ```
-pub fn least_squares(
-    a: &Matrix<Float>,
-    b: &[Float],
-    precision: u64,
-    max_sweeps: usize,
-) -> Result<Vec<Float>> {
-    solve(a, b, precision, max_sweeps, None)
-}
-
-/// As [`least_squares`], with a specified relative cutoff. Singular values
-/// at most `rcond * σ_max` are treated as zero. The finite cutoff must be
-/// in `[0,1]`. Zero retains every computed positive singular value, including
-/// any roundoff residuals from exact dependencies.
-pub fn least_squares_with_rcond(
-    a: &Matrix<Float>,
-    b: &[Float],
-    precision: u64,
-    max_sweeps: usize,
-    rcond: &Float,
-) -> Result<Vec<Float>> {
-    solve(a, b, precision, max_sweeps, Some(rcond))
-}
-
-fn solve(
-    a: &Matrix<Float>,
-    b: &[Float],
-    precision: u64,
-    max_sweeps: usize,
-    rcond: Option<&Float>,
-) -> Result<Vec<Float>> {
-    if b.len() != a.rows() || b.iter().any(|x| !x.is_finite()) {
+fn check_rcond(r: &Float) -> Result<()> {
+    if !r.is_finite() || (r.is_sign_negative() && !r.is_zero()) || r > &one(1) {
         return Err(Error::Domain);
     }
-    if b.iter().any(extreme_exponent) {
+    if extreme_exponent(r) {
         return Err(Error::Overflow);
     }
-    let (f, rank, w) = truncated_svd(a, precision, max_sweeps, rcond)?;
-    // Project onto each retained left singular vector before scaling.
-    // This needs only O(k + n) space beyond the thin factors.
-    let mut weights = Vec::with_capacity(rank);
-    for k in 0..rank {
-        let dot = projection(
-            b.iter()
-                .enumerate()
-                .map(|(row, y)| f.u.get(row, k).mul(y, w, Nearest)),
-            w,
-        );
-        weights.push(&dot / &f.singular_values[k]);
-    }
-    let mut solution = Vec::new();
-    solution
-        .try_reserve_exact(a.cols())
-        .map_err(|_| Error::ResourceLimit)?;
-    for col in 0..a.cols() {
-        let sum = projection(
-            weights
-                .iter()
-                .enumerate()
-                .map(|(k, x)| x * f.vt.get(k, col)),
-            w,
-        );
-        solution.push(sum.round(precision, Nearest));
-    }
-    Ok(solution)
+    Ok(())
 }
 
-/// Moore–Penrose pseudoinverse of the numerical rank approximation of `a`.
-/// Returns an `n × m` matrix for an `m × n` input. Uses the same relative
-/// cutoff `2^(-precision)` and convergence budget as [`least_squares`].
-/// Calling [`least_squares`] directly saves the cost of forming this matrix.
-pub fn pseudoinverse(
-    a: &Matrix<Float>,
-    precision: u64,
-    max_sweeps: usize,
-) -> Result<Matrix<Float>> {
-    pinv(a, precision, max_sweeps, None)
-}
-
-/// As [`pseudoinverse`], with the relative singular value threshold described
-/// in [`least_squares_with_rcond`].
-pub fn pseudoinverse_with_rcond(
-    a: &Matrix<Float>,
-    precision: u64,
-    max_sweeps: usize,
-    rcond: &Float,
-) -> Result<Matrix<Float>> {
-    pinv(a, precision, max_sweeps, Some(rcond))
-}
-
-fn pinv(
-    a: &Matrix<Float>,
-    precision: u64,
-    max_sweeps: usize,
-    rcond: Option<&Float>,
-) -> Result<Matrix<Float>> {
-    let (mut f, rank, w) = truncated_svd(a, precision, max_sweeps, rcond)?;
-    if rank == 0 {
-        return Ok(Matrix::filled(Float::zero(precision), a.cols(), a.rows()));
-    }
-    // Scale Vᵀ in place and contract only retained columns of U.
-    for k in 0..rank {
-        let reciprocal = &one(w) / &f.singular_values[k];
-        for row in 0..a.cols() {
-            f.vt.set(k, row, f.vt.get(k, row) * &reciprocal);
-        }
-    }
-    let mut data = Vec::with_capacity(a.as_slice().len());
-    for row in 0..a.cols() {
-        for col in 0..a.rows() {
-            let sum = projection((0..rank).map(|k| f.vt.get(k, row) * f.u.get(col, k)), w);
-            data.push(sum.round(precision, Nearest));
-        }
-    }
-    Ok(Matrix::new(a.cols(), a.rows(), data))
-}
-
-/// Spectral (2-norm) condition number `σ_max / σ_min`. Returns positive
-/// infinity when the numerical rank is below `min(rows, cols)`, using
-/// the same relative cutoff as [`least_squares`]. Empty matrices return
-/// [`Error::Domain`]. Other errors are those of [`svd`].
-pub fn condition_number(a: &Matrix<Float>, precision: u64, max_sweeps: usize) -> Result<Float> {
-    condition(a, precision, max_sweeps, None)
-}
-
-/// As [`condition_number`], with the relative threshold described in
-/// [`least_squares_with_rcond`]. Use a zero cutoff to distinguish a very
-/// small positive singular value from an exactly zero one.
-pub fn condition_number_with_rcond(
-    a: &Matrix<Float>,
-    precision: u64,
-    max_sweeps: usize,
-    rcond: &Float,
-) -> Result<Float> {
-    condition(a, precision, max_sweeps, Some(rcond))
-}
-
-fn condition(
-    a: &Matrix<Float>,
-    precision: u64,
-    max_sweeps: usize,
-    rcond: Option<&Float>,
-) -> Result<Float> {
-    if a.as_slice().is_empty() {
-        return Err(Error::Domain);
-    }
-    let w = working_precision(a, precision)?;
-    let relative = relative_cutoff(rcond, precision, w)?;
-    let s = singular_values(a, w, max_sweeps)?;
-    let smallest = &s[s.len() - 1];
-    if smallest <= &(&s[0] * &relative) {
-        return Ok(Float::infinity(precision));
-    }
-    s[0].checked_div(smallest, precision, Nearest)
-}
+mod svd_solve;
+pub use svd_solve::{
+    condition_number, condition_number_with_rcond, least_squares, least_squares_with_rcond,
+    pseudoinverse, pseudoinverse_with_rcond, ridge_least_squares,
+};
 
 mod tridiagonal;
 pub use crate::{TridiagonalLu, tridiagonal_lu};

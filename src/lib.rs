@@ -373,8 +373,8 @@ pub use linalg::{
     matrix_exp_frechet, matrix_frechet, matrix_log, matrix_log_frechet, matrix_pow, matrix_powi,
     matrix_sin, matrix_sin_cos, matrix_sinh, matrix_sinh_cosh, matrix_sqrt, matrix_sqrt_frechet,
     matrix_tan, matrix_tanh, pivoted_qr, pseudoinverse, pseudoinverse_with_rcond, qr,
-    qr_least_squares, schur, singular_values, solve_refined, solve_sylvester, svd, symmetric_eigen,
-    tridiagonal_eigen, tridiagonal_eigenvalues,
+    qr_least_squares, ridge_least_squares, schur, singular_values, solve_refined, solve_sylvester,
+    svd, symmetric_eigen, tridiagonal_eigen, tridiagonal_eigenvalues,
 };
 #[cfg(all(feature = "linalg", feature = "parallel"))]
 pub use linalg::{

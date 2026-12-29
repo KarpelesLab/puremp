@@ -301,10 +301,12 @@ values. Choose an endpoint condition or a rule for the slopes.
 | `periodic` | The data covers one period and repeats the first value at the last knot. The slopes and curvatures also match. |
 | `not_a_knot` | You want a smooth interpolant without prescribed endpoint data. The first two pieces share a cubic, as do the last two. Two knots give a line and three give a parabola. |
 | `pchip` | Each monotone section should stay monotone. Flat sections stay flat. |
+| `akima` | Use up to five neighboring samples to estimate each slope. Changes in distant data leave the piece unchanged. |
+| `makima` | Use modified Akima weights to reduce overshoot near flat sections. For strict monotonicity choose `pchip`. |
 | `hermite` | You have a first derivative at every sample. |
 
-The first four choices match second derivatives at the knots. PCHIP and
-Hermite match first derivatives and can have jumps in curvature.
+The first four choices match second derivatives at the knots. The other
+methods match first derivatives and can have jumps in curvature.
 `second_derivative` uses the piece to the right at an interior knot.
 
 ```rust
@@ -321,7 +323,8 @@ assert_eq!(s.integral(&f(0.5), &f(2.))?, f(1.5));
 ```
 
 Construction takes linear time and storage. Single queries locate a piece
-by binary search. `eval_many` preserves input order and reuses the current
+by binary search. Use `eval_with_derivatives` to obtain the value, slope
+and second derivative with one search. `eval_many` preserves input order and reuses the current
 piece for nearby queries. The integral uses the cubic on each interval
 crossed, including any partial intervals. Reversed bounds negate it.
 Every query must be inside the closed grid, even for a periodic spline.

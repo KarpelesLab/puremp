@@ -8,8 +8,9 @@ use alloc::{vec, vec::Vec};
 ///
 /// [`Self::natural`], [`Self::clamped`], [`Self::periodic`] and [`Self::not_a_knot`]
 /// match both first and second derivatives across adjacent pieces.
-/// [`Self::pchip`] preserves local monotonicity and [`Self::hermite`] uses
-/// supplied slopes. The domain is closed and extrapolation is rejected.
+/// [`Self::pchip`] preserves local monotonicity, [`Self::akima`] and
+/// [`Self::makima`] blend local secants and [`Self::hermite`] uses supplied
+/// slopes. The domain is closed and extrapolation is rejected.
 /// Construction uses linear work and storage. A point query takes a binary
 /// search and a constant number of operations at the working precision.
 ///
@@ -223,6 +224,48 @@ impl<'a> Grid<'a> {
         (&u + &v) / (u / a + v / b)
     }
 
+    fn akima(self, modified: bool) -> CubicSpline {
+        if self.secant.len() == 1 {
+            let d = self.secant[0].clone();
+            return self.finish(vec![d; 2]);
+        }
+        // Extend the secants by linear extrapolation at each end.
+        let d = &self.secant;
+        let n = d.len();
+        let left = d[0].ldexp(1) - &d[1];
+        let right = d[n - 1].ldexp(1) - &d[n - 2];
+        let mut padded = Vec::with_capacity(n + 4);
+        padded.extend([left.ldexp(1) - &d[0], left]);
+        padded.extend(d.iter().cloned());
+        padded.extend([right.clone(), right.ldexp(1) - &d[n - 1]]);
+        let variation = |a: &Float, b: &Float| {
+            let diff = (a - b).abs();
+            if modified {
+                diff + (a + b).abs().ldexp(-1)
+            } else {
+                diff
+            }
+        };
+        let slopes = padded
+            .windows(4)
+            .map(|s| {
+                let (l, r) = (&s[1], &s[2]);
+                if l == r {
+                    return l.clone();
+                }
+                // Weight each secant by the variation on the opposite side.
+                let u = variation(r, &s[3]);
+                let v = variation(&s[0], l);
+                if u.is_zero() && v.is_zero() {
+                    return (l + r).ldexp(-1);
+                }
+                let sum = &u + &v;
+                Float::dot(&[u, v], &s[1..3], self.w, Nearest) / sum
+            })
+            .collect();
+        self.finish(slopes)
+    }
+
     fn finish(self, slopes: Vec<Float>) -> CubicSpline {
         let mut pieces = Vec::with_capacity(self.h.len());
         for (i, (h, d)) in self.h.iter().zip(&self.secant).enumerate() {
@@ -349,6 +392,35 @@ impl CubicSpline {
         slopes.extend((1..m).map(|i| g.pchip_interior(i)));
         slopes.push(g.pchip_endpoint(m - 1, m - 2));
         Ok(g.finish(slopes))
+    }
+
+    /// Akima interpolation. Each slope uses up to five neighboring
+    /// values. Weight the two adjacent secants by the absolute change
+    /// in secant slope on the opposite side. If both weights vanish,
+    /// take the arithmetic mean. Two points give a line.
+    ///
+    /// Like [`Self::makima`], this gives a continuous first derivative
+    /// but can overshoot. Use [`Self::pchip`] for monotone data.
+    pub fn akima(x: &[Float], y: &[Float], precision: u64) -> Result<Self> {
+        Ok(Grid::new(x, y, &[], precision)?.akima(false))
+    }
+
+    /// Modified Akima interpolation. For adjacent secants a, b, the
+    /// weight is `|a−b| + |a+b|/2`. This suppresses the overshoot of
+    /// ordinary Akima interpolation next to constant regions.
+    ///
+    /// ```
+    /// use puremp::{CubicSpline, Float, RoundingMode::Nearest};
+    /// let f = |x| Float::from_f64(x, 96, Nearest);
+    /// let x = [-3., -2., -1., 0., 1., 2., 3.].map(f);
+    /// let y = [-1., -1., -1., 0., 1., 1., 1.].map(f);
+    /// let s = CubicSpline::makima(&x, &y, 96)?;
+    /// assert_eq!(s.eval(&f(1.5))?, f(1.));
+    /// assert_eq!(s.derivative(&f(1.))?, f(0.));
+    /// # Ok::<(), puremp::Error>(())
+    /// ```
+    pub fn makima(x: &[Float], y: &[Float], precision: u64) -> Result<Self> {
+        Ok(Grid::new(x, y, &[], precision)?.akima(true))
     }
 
     /// Cubic Hermite interpolation with one prescribed first derivative

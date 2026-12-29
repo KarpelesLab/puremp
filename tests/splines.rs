@@ -238,3 +238,47 @@ fn combined_queries_and_complete_piece_integrals() {
         assert!((integral - Float::sum(&expected, 128, Nearest)).abs() < f(1.).ldexp(-90));
     }
 }
+
+#[test]
+fn akima_slopes_and_plateaus() {
+    let x = [0., 1., 3., 4., 7., 8., 12.].map(f);
+    let y = [1., 4., -2., 0., 6., 7., -1.].map(f);
+    for (s, expected) in [
+        (
+            CubicSpline::akima(&x, &y, 128).unwrap(),
+            [(6, 1), (-3, 11), (2, 1), (2, 1), (2, 1), (1, 4), (-7, 2)],
+        ),
+        (
+            CubicSpline::makima(&x, &y, 128).unwrap(),
+            [
+                (9, 2),
+                (-39, 35),
+                (3, 4),
+                (2, 1),
+                (18, 11),
+                (1, 6),
+                (-73, 26),
+            ],
+        ),
+    ] {
+        for (i, (num, den)) in expected.into_iter().enumerate() {
+            assert_eq!(s.eval(&x[i]).unwrap(), y[i]);
+            near(s.derivative(&x[i]).unwrap(), f(num as f64) / f(den as f64));
+        }
+    }
+    let x = [-3., -2., -1., 0., 1., 2., 3.].map(f);
+    let y = [-1., -1., -1., 0., 1., 1., 1.].map(f);
+    let a = CubicSpline::akima(&x, &y, 128).unwrap();
+    let b = CubicSpline::makima(&x, &y, 128).unwrap();
+    assert_eq!(a.derivative(&x[2]).unwrap(), f(0.5));
+    assert!(a.eval(&f(1.5)).unwrap() > f(1.));
+    assert_eq!(b.eval(&f(1.5)).unwrap(), f(1.));
+    assert_eq!(b.derivative(&x[2]).unwrap(), f(0.));
+    for make in [CubicSpline::akima, CubicSpline::makima] {
+        assert_eq!(make(&x[..1], &y[..1], 128), Err(Error::Domain));
+        let line = make(&x[2..4], &y[2..4], 128).unwrap();
+        assert_eq!(line.eval(&f(-0.5)).unwrap(), f(-0.5));
+        let constant = make(&x[..3], &y[..3], 128).unwrap();
+        assert_eq!(constant.eval(&f(-1.5)).unwrap(), f(-1.));
+    }
+}

@@ -1,10 +1,10 @@
 //! Polynomial and rational barycentric interpolation on real grids.
 use super::{
-    difference::denominators,
+    difference::{irregular_denominators, uniform_grid},
     gaussian::{buffer, working},
     optimize::check,
 };
-use crate::{Error, Float, FloatScratch, Result, Ring, RoundingMode::Nearest};
+use crate::{Error, Float, FloatScratch, Int, Result, Ring, RoundingMode::Nearest};
 use alloc::vec::Vec;
 
 /// Interpolation on a strictly increasing grid by a single polynomial or
@@ -46,6 +46,7 @@ impl BarycentricInterpolator {
     /// Blend polynomials on consecutive windows of `degree + 1` nodes
     /// into a rational interpolant with no real poles in exact arithmetic.
     /// Setup takes O(n·(degree + 1)) operations and O(n) storage.
+    /// On an equally spaced grid setup takes O(n) operations for any degree.
     ///
     /// Requires at least two strictly increasing nodes, one finite value
     /// per node, degree below the node count and positive output precision.
@@ -161,16 +162,58 @@ impl BarycentricInterpolator {
     }
 }
 
+// On a uniform grid, each window contributes binomial(d, j-i) up to a
+// common factor. Sum a sliding window of n-d coefficients. Use symmetry
+// to stop before the sum decreases and subtraction could lose accuracy.
+fn uniform_weights(n: usize, d: usize, w: u64) -> Result<Vec<Float>> {
+    let half = n.div_ceil(2);
+    let mut weights = buffer(n)?;
+    let mut coefficients = buffer(half.min(d + 1))?;
+    let number = |k| Float::from_int(&Int::from(k), w, Nearest);
+    let mut sum = Float::zero(w);
+    for j in 0..half {
+        if j <= d {
+            let next = if j == 0 {
+                number(1)
+            } else {
+                coefficients[j - 1]
+                    .checked_mul(&number(d + 1 - j), w, Nearest)?
+                    .checked_div(&number(j), w, Nearest)?
+            };
+            if n - d == 1 {
+                sum = next.clone();
+            } else {
+                sum = sum.checked_add(&next, w, Nearest)?;
+                if j >= n - d {
+                    sum = sum.checked_sub(&coefficients[j - (n - d)], w, Nearest)?;
+                }
+            }
+            coefficients.push(next);
+        }
+        weights.push(sum.clone());
+    }
+    for j in half..n {
+        weights.push(weights[n - 1 - j].clone());
+    }
+    for value in weights.iter_mut().skip(1).step_by(2) {
+        value.neg_assign();
+    }
+    Ok(weights)
+}
+
 // Remove a common binary scale before forming products. Subtract first
 // so that translation of a narrow grid preserves the gaps between nodes.
 fn weights(x: &[Float], d: usize, w: u64) -> Result<Vec<Float>> {
     let n = x.len();
+    if d == 0 || uniform_grid(x, |a, b| a.checked_sub(b, w, Nearest))? {
+        return uniform_weights(n, d, w);
+    }
     let span = x[n - 1].checked_sub(&x[0], w, Nearest)?;
     let scale = i128::from(span.exponent().unwrap()) + i128::from(w);
     let gap = |a: &Float, b: &Float| a.checked_sub(b, w, Nearest)?.checked_ldexp(-scale);
     let one = x[0].one();
     if d == n - 1 {
-        let mut weights = denominators(x, gap)?;
+        let mut weights = irregular_denominators(x, gap)?;
         for v in &mut weights {
             *v = one.checked_div(v, w, Nearest)?;
         }

@@ -234,49 +234,60 @@ impl Coeff for Float {
     }
 }
 
-// D_j = product_{k != j}(x_j - x_k). On a uniform mesh the two
-// sides are prefix products, reversed and signed on the right.
-pub(super) fn denominators<T: Coeff>(
+pub(super) fn uniform_grid<T: Coeff>(
     x: &[T],
     difference: impl Fn(&T, &T) -> Result<T>,
-) -> Result<Vec<T>> {
-    let n = x.len();
-    let mut d = vec![x[0].one(); n];
-    if n < 2 {
-        return Ok(d);
+) -> Result<bool> {
+    if x.len() < 2 {
+        return Ok(true);
     }
     let step = difference(&x[1], &x[0])?;
     if step.is_zero() {
         return Err(Error::Domain);
     }
-    let mut uniform = true;
     for pair in x[1..].windows(2) {
         if difference(&pair[1], &pair[0])? != step {
-            uniform = false;
-            break;
+            return Ok(false);
         }
     }
-    if uniform {
-        for j in 1..n {
-            d[j] = d[j - 1].times(&difference(&x[j], &x[0])?)?;
-        }
-        for i in 0..n.div_ceil(2) {
-            let j = n - 1 - i;
-            let t = d[i].times(&d[j])?;
-            d[i] = if j % 2 == 0 { t.clone() } else { -t.clone() };
-            d[j] = if i % 2 == 0 { t } else { -t };
-        }
-    } else {
-        for j in 1..n {
-            for i in 0..j {
-                let delta = difference(&x[j], &x[i])?;
-                if delta.is_zero() {
-                    return Err(Error::Domain);
-                }
-                d[j] = d[j].times(&delta)?;
-                d[i] = d[i].times(&-delta)?;
+    Ok(true)
+}
+
+// D_j = product_{k != j}(x_j - x_k). Accumulate each gap once.
+pub(super) fn irregular_denominators<T: Coeff>(
+    x: &[T],
+    difference: impl Fn(&T, &T) -> Result<T>,
+) -> Result<Vec<T>> {
+    let mut d = vec![x[0].one(); x.len()];
+    for j in 1..x.len() {
+        for i in 0..j {
+            let delta = difference(&x[j], &x[i])?;
+            if delta.is_zero() {
+                return Err(Error::Domain);
             }
+            d[j] = d[j].times(&delta)?;
+            d[i] = d[i].times(&-delta)?;
         }
+    }
+    Ok(d)
+}
+
+fn denominators<T: Coeff>(x: &[T], difference: impl Fn(&T, &T) -> Result<T>) -> Result<Vec<T>> {
+    if !uniform_grid(x, &difference)? {
+        return irregular_denominators(x, difference);
+    }
+    // On a uniform mesh the two sides are prefix products, reversed
+    // and signed on the right.
+    let n = x.len();
+    let mut d = vec![x[0].one(); n];
+    for j in 1..n {
+        d[j] = d[j - 1].times(&difference(&x[j], &x[0])?)?;
+    }
+    for i in 0..n.div_ceil(2) {
+        let j = n - 1 - i;
+        let t = d[i].times(&d[j])?;
+        d[i] = if j % 2 == 0 { t.clone() } else { -t.clone() };
+        d[j] = if i % 2 == 0 { t } else { -t };
     }
     Ok(d)
 }

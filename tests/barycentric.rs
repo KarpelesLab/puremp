@@ -104,3 +104,29 @@ fn validation_and_unchanged_fit_on_invalid_new_data() {
         assert_eq!(fit.eval_many(&[f(0), t]), Err(Error::Domain));
     }
 }
+
+#[test]
+fn equally_spaced_weights_match_exact_window_products() {
+    for n in 2..=14_i64 {
+        let nodes: Vec<_> = (0..n).map(|i| f(3 * i as i32 - 2)).collect();
+        let sample = |i: i64| (17 * i * i + 13) % 37 - 14;
+        let values: Vec<_> = (0..n).map(|i| f(sample(i) as i32)).collect();
+        for d in 0..n {
+            // Evaluate at grid index 1/2. The common factors of 3
+            // from the mesh spacing cancel in the quotient.
+            let (mut num, mut den) = (Rational::ZERO, Rational::ZERO);
+            for i in 0..n - d {
+                for j in i..=i + d {
+                    let product: i64 = (i..=i + d).filter(|&k| k != j).map(|k| j - k).product();
+                    let sign = if i % 2 == 0 { 1_i64 } else { -1 };
+                    let term = Rational::from(sign) / Rational::from(product * (1 - 2 * j));
+                    num += &term * &Rational::from(sample(j));
+                    den += term;
+                }
+            }
+            let expected = Float::from_rational(&(num / den), 96, Nearest);
+            let fit = Fit::floater_hormann(&nodes, &values, d as usize, 96).unwrap();
+            assert_eq!(fit.eval(&f(-1).ldexp(-1)).unwrap(), expected, "n={n} d={d}");
+        }
+    }
+}

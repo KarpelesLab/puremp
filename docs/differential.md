@@ -68,7 +68,7 @@ by `cargo test` as well.
 
 The separate MPFR job compares both the checked and ordinary Rust methods for
 `exp`, `exp2`, `expm1`, `ln`, `log1p`, `log2`, `sqrt`, `sin`, `cos`, `tan`,
-`sin_cos`, `asin`, `acos`, `atan`, `atan2`, `sinh`, `cosh`, `tanh`, `asinh`, `acosh`,
+`sin_cos`, `asin`, `acos`, `atan`, `atan2`, `sinh`, `cosh`, `sinh_cosh`, `tanh`, `asinh`, `acosh`,
 `atanh`, `pow`, `erf`, `erfc`, `gamma`, `ln_gamma`, `zeta`, `fma` and `hypot` against
 MPFR. It checks `fmod` and `remainder` and verifies all five mathematical
 constants (`pi`, `ln2`, `e`, `euler_gamma`, `catalan`) in every rounding mode
@@ -77,7 +77,7 @@ through 32,768 bits. With MPFR 4.2 or newer it checks `sinpi`, `cospi`,
 arguments near multiples of a half turn. It also compares `exp2m1`,
 `exp10m1`, `log2p1` and `log10p1` directly with MPFR 4.2 or newer.
 For `sigmoid`, `softplus`, `log_sigmoid`, `logit`, `sinc`, `sincpi`,
-`exprel`, `log1pmx`, `cosm1` and `cospi_m1` the
+`coshm1`, `sinhc`, `tanhc`, `asinhc`, `exprel`, `log1pmx`, `cosm1` and `cospi_m1` the
 reference program computes directed MPFR bounds on the full expression.
 It increases precision until both endpoints round identically in all
 five modes. A reference still undecided after 65,536 extra bits fails
@@ -287,6 +287,7 @@ spectra, it chooses the permutation with the smallest maximum difference.
 | Tridiagonal LU | Dense determinant and solves for a nonsymmetric matrix and its transpose | 2^(4−p) |
 | Pivoted QR | Quadratic least-squares coefficients and residual norm from mpmath QR on nine irregular nodes | 2^(4−p) |
 | Finite differences on irregular nodes | Order 0 through 8 at a node and between nodes, by differentiating a Vandermonde interpolant | 2^(4−p) |
+| Barycentric interpolation | Blend local polynomials of degrees 0, 2, 5 and 8 and differentiate their quotient at and between nodes | 2^(4−p) |
 | Natural, clamped, periodic and not-a-knot splines | Dense system in knot curvatures, polynomial values, first two derivatives and definite integral | 2^(4−p) |
 | Akima and modified Akima splines | Exact rational secants and cubic Hermite basis for values, first two derivatives and definite integral | 2^(4−p) |
 | Real FFT and inverse | Direct sums for a 210-point signal and an independent half spectrum | 2^(4−p) |

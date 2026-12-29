@@ -187,6 +187,33 @@ def akima_reference(inputs, modified):
     return [mp.mpf(v.numerator) / v.denominator for v in [*out, area]]
 
 
+def blend_reference(grid, samples, points, degree):
+    """Blend local polynomial fits after clearing all rational denominators."""
+    n = len(grid)
+    windows = []
+    for i in range(n - degree):
+        end = i + degree + 1
+        powers = mp.matrix([[x**k for k in range(degree+1)] for x in grid[i:end]])
+        c = list(mp.lu_solve(powers, mp.matrix(samples[i:end])))
+        windows.append((c[::-1], grid[:i] + grid[end:]))
+    results = []
+    for t in points:
+        num = den = dnum = dden = mp.mpf(0)
+        for i, (c, outside) in enumerate(windows):
+            value, slope = mp.polyval(c, t, derivative=True)
+            # Multiply the window weight by the product over all nodes.
+            # The remaining factors are regular even at a sample point.
+            w, dw = (-1)**i, 0
+            for x in outside:
+                w, dw = w*(t-x), dw*(t-x) + w
+            num += w*value
+            den += w
+            dnum += dw*value + w*slope
+            dden += dw
+        results.extend([num/den, (dnum*den - num*dden)/den**2])
+    return results
+
+
 def grid_reference(inputs, samples, left, right):
     """Fit a quadratic and interpolate values on the same irregular grid."""
     grid = list(map(mp.mpf, GRID))
@@ -202,6 +229,9 @@ def grid_reference(inputs, samples, left, right):
     # Differentiate in ordinary powers after solving the full Vandermonde system.
     c = list(mp.lu_solve(powers, mp.matrix(samples)))
     points = [grid[4], mp.mpf("0.75")]
+    for degree in (0, 2, 5, 8):
+        results[f"barycentric_{degree}"] = blend_reference(
+            grid, samples, [grid[0], *points, grid[-1]], degree)
     for order in range(len(grid)):
         results[f"finite_difference_{order}"] = [mp.polyval(c[::-1], t) for t in points]
         c = [k*v for k, v in enumerate(c) if k]

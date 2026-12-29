@@ -3,7 +3,8 @@
 //! Transform requests have odd length after the precision. They start with
 //! 2, rows, cols for complex matrices or 1 for a pair of real data sets.
 use puremp::{
-    ChebyshevPlan, Complex, CubicSpline, FiniteDifference, Float, GaussRule, Matrix, Result,
+    BarycentricInterpolator, ChebyshevPlan, Complex, CubicSpline, FiniteDifference, Float,
+    GaussRule, Matrix, Result,
     RoundingMode::Nearest,
     SparseMatrix, correlate_real, dct, dct2, fft2, idct, idct2, ifft2, irfft, irfft2,
     linalg::{
@@ -134,6 +135,15 @@ fn matrices(case: usize, p: u64, inputs: &[i32]) -> Result<()> {
     // Check each order separately so high derivatives cannot mask errors
     // in lower orders. Evaluate both at a node and inside an interval.
     let points = [grid[4].clone(), f(0.75)];
+    for d in [0, 2, 5, 8] {
+        let fit = BarycentricInterpolator::floater_hormann(&grid, a, d, p)?;
+        let mut results = Vec::new();
+        for t in [&grid[0], &points[0], &points[1], &grid[8]] {
+            let (value, slope) = fit.eval_with_derivative(t)?;
+            results.extend([value, slope]);
+        }
+        emit(case, &format!("barycentric_{d}"), &results);
+    }
     for order in 0..grid.len() {
         let values = points
             .iter()

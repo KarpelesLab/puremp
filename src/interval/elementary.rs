@@ -16,6 +16,26 @@ macro_rules! monotone {
     };
 }
 
+// Fold around zero first so an interior extremum at the origin is
+// included even when both endpoints have large absolute value.
+macro_rules! even_monotone {
+    ($name:ident,$checked:ident,$decreasing:expr) => {
+        #[doc = concat!("Outward-rounded range of [`Float::", stringify!($name),
+            "`] on a finite interval, including its extremum at zero when present.")]
+        pub fn $checked(&self) -> Result<Self> {
+            let p = self.finite_precision()?;
+            let (a, b) = self.magnitudes();
+            let (lo, hi) = if $decreasing { (b, a) } else { (a, b) };
+            Ok(Self::new(lo.$checked(p, DOWN)?, hi.$checked(p, UP)?, p))
+        }
+        #[doc = concat!("Encloses [`Float::", stringify!($name), "`]. Panics on failure. See [`Self::",
+            stringify!($checked), "`].")]
+        pub fn $name(&self) -> Self {
+            self.$checked().expect("interval evaluation failed")
+        }
+    };
+}
+
 impl Interval {
     pub(super) fn finite_precision(&self) -> Result<u64> {
         if !self.lo.is_finite() || !self.hi.is_finite() || self.lo > self.hi {
@@ -132,21 +152,13 @@ impl Interval {
         self.checked_square().expect("invalid square interval")
     }
 
-    /// Hyperbolic cosine range, including the minimum at zero.
-    pub fn checked_cosh(&self) -> Result<Self> {
-        let p = self.finite_precision()?;
-        let (lo, hi) = self.magnitudes();
-        Ok(Self::new(
-            lo.checked_cosh(p, DOWN)?,
-            hi.checked_cosh(p, UP)?,
-            p,
-        ))
-    }
-
-    /// Hyperbolic cosine range. See [`Self::checked_cosh`].
-    pub fn cosh(&self) -> Self {
-        self.checked_cosh().expect("invalid cosh interval")
-    }
+    even_monotone!(cosh, checked_cosh, false);
+    even_monotone!(coshm1, checked_coshm1, false);
+    // f(a)/a = ∫₀¹ f′(ta) dt. For a ≥ 0, cosh is increasing while
+    // 1/cosh² and 1/√(1+a²) are decreasing.
+    even_monotone!(sinhc, checked_sinhc, false);
+    even_monotone!(tanhc, checked_tanhc, true);
+    even_monotone!(asinhc, checked_asinhc, true);
 
     /// Encloses sin(x)/x in radians, with value one at zero. Point
     /// intervals and intervals inside [−4, 4] use directed endpoint

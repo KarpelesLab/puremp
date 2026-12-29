@@ -40,12 +40,14 @@ static void emit(const char *name, unary f, mpfr_srcptr x, mpfr_prec_t precision
  * directed bounds until every rounding is decided. */
 enum composed_op {
     SINC, SINCPI, EXPREL, LOG1PMX, COSM1, COSPI_M1,
+    COSHM1, SINHC, TANHC, ASINHC,
     SIGMOID, SOFTPLUS, LOG_SIGMOID, LOGIT
 };
 
 static void composed(mpfr_srcptr x, mpfr_prec_t p, enum composed_op op) {
     static const char *names[] = {
         "sinc", "sincpi", "exprel", "log1pmx", "cosm1", "cospi_m1",
+        "coshm1", "sinhc", "tanhc", "asinhc",
         "sigmoid", "softplus", "log_sigmoid", "logit"
     };
     mpfr_t a, lo, hi, pi, y, z;
@@ -83,7 +85,15 @@ static void composed(mpfr_srcptr x, mpfr_prec_t p, enum composed_op op) {
                 mpfr_div(b, x, b, d);
                 mpfr_log(b, b, d);
             } else if (mpfr_zero_p(a)) {
-                mpfr_set_ui(b, op == SINC || op == SINCPI || op == EXPREL, d);
+                mpfr_set_ui(b, op == SINC || op == SINCPI || op == EXPREL ||
+                               op == SINHC || op == TANHC || op == ASINHC, d);
+            } else if (op == SINHC || op == TANHC || op == ASINHC) {
+                unary f = op == SINHC ? mpfr_sinh : op == TANHC ? mpfr_tanh : mpfr_asinh;
+                f(b, a, d);
+                mpfr_div(b, b, a, d);
+            } else if (op == COSHM1) {
+                mpfr_cosh(b, a, d);
+                mpfr_sub_ui(b, b, 1, d);
             } else if (op == COSM1 || op == COSPI_M1) {
 #if MPFR_VERSION >= MPFR_VERSION_NUM(4, 2, 0)
                 (op == COSPI_M1 ? mpfr_cospi : mpfr_cos)(b, a, d);
@@ -250,6 +260,10 @@ static void cases(mpfr_srcptr x, mpfr_prec_t p) {
 #endif
         emit("sinh", mpfr_sinh, x, p);
         emit("cosh", mpfr_cosh, x, p);
+        composed(x, p, COSHM1);
+        composed(x, p, SINHC);
+        composed(x, p, TANHC);
+        composed(x, p, ASINHC);
         if (p <= 1024) {
             emit("erf", mpfr_erf, x, p);
             emit("erfc", mpfr_erfc, x, p);
@@ -319,6 +333,10 @@ static void special_cases(mpfr_ptr x, mpfr_ptr epsilon) {
         emit("atan", mpfr_atan, x, p);
         emit("sinh", mpfr_sinh, x, p);
         emit("cosh", mpfr_cosh, x, p);
+        composed(x, p, COSHM1);
+        composed(x, p, SINHC);
+        composed(x, p, TANHC);
+        composed(x, p, ASINHC);
         emit("tanh", mpfr_tanh, x, p);
         emit("asinh", mpfr_asinh, x, p);
         emit("erf", mpfr_erf, x, p);
@@ -440,6 +458,19 @@ int main(int argc, char **argv) {
     mpfr_t x, epsilon;
     mpfr_inits2(321, x, epsilon, (mpfr_ptr)0);
     for (int sign = -1; sign <= 1; sign += 2) {
+        /* Near one and near a reciprocal, resolving a directed rounding
+         * can require many more working bits than the output precision. */
+        mpfr_set_si_2exp(x, sign, -5000, MPFR_RNDN);
+        composed(x, 113, COSHM1);
+        mpfr_set_si_2exp(x, sign, -20000, MPFR_RNDN);
+        composed(x, 113, SINHC);
+        composed(x, 113, TANHC);
+        composed(x, 113, ASINHC);
+        mpfr_set_si_2exp(x, sign, 12, MPFR_RNDN);
+        composed(x, 113, COSHM1);
+        composed(x, 113, SINHC);
+        composed(x, 113, TANHC);
+        composed(x, 113, ASINHC);
         /* Explore saturation, the linear sigmoid midpoint, and the
          * nearest neighbours of a probability of one half. */
         mpfr_set_si(x, sign * 20000, MPFR_RNDN);

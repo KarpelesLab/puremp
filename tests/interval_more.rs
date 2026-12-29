@@ -212,3 +212,44 @@ fn probability_transforms_round_both_endpoints_outward() {
         assert!(matches!(x.checked_logit(), Err(Error::Domain)));
     }
 }
+
+#[test]
+fn even_hyperbolic_ranges_follow_magnitude() {
+    type Scalar = fn(&Float, u64, puremp::RoundingMode) -> Float;
+    for (x, small, large) in [
+        (iv(-3., 2.), f(0.), f(3.)),
+        (iv(-2., -0.5), f(0.5), f(2.)),
+        (iv(0.25, 1.), f(0.25), f(1.)),
+        (iv(0., 0.), f(0.), f(0.)),
+    ] {
+        for (range, g, decreasing) in [
+            (x.cosh(), Float::cosh as Scalar, false),
+            (x.coshm1(), Float::coshm1, false),
+            (x.sinhc(), Float::sinhc, false),
+            (x.tanhc(), Float::tanhc, true),
+            (x.asinhc(), Float::asinhc, true),
+        ] {
+            let (a, b) = if decreasing {
+                (&large, &small)
+            } else {
+                (&small, &large)
+            };
+            assert_eq!(range.lower(), &g(a, 80, TowardNegative));
+            assert_eq!(range.upper(), &g(b, 80, TowardPositive));
+        }
+    }
+    let tiny = Float::from_int_exp(&Int::ONE, -20_000, 1, Nearest);
+    let x = Interval::new(tiny.neg(), tiny, 53);
+    assert!(x.coshm1().contains_zero() && x.coshm1().upper() > &f(0.));
+    assert_eq!(x.sinhc().upper(), &f(1.).round(53, Nearest).next_up());
+    assert_eq!(x.tanhc().lower(), &f(1.).round(53, Nearest).next_down());
+    let unbounded = Interval::new(f(0.), Float::infinity(80), 80);
+    for g in [
+        Interval::checked_coshm1,
+        Interval::checked_sinhc,
+        Interval::checked_tanhc,
+        Interval::checked_asinhc,
+    ] {
+        assert!(matches!(g(&unbounded), Err(Error::Domain)));
+    }
+}

@@ -103,7 +103,7 @@ pub(in crate::float::certified) fn cosm1(
         let e = top(x);
         if e < -2 {
             // 0 < cos(x)−1+x²/2 < x⁴/24.
-            if let Some(answer) = relative::half_square(x, 4, false, p, mode) {
+            if let Some(answer) = relative::half_square(x, Function::Cosm1, p, mode) {
                 return answer;
             }
             if e < -16 || p < 192 {

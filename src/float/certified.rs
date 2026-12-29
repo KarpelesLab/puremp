@@ -38,6 +38,10 @@ enum Function {
     Acos,
     Sinh,
     Cosh,
+    Coshm1,
+    Sinhc,
+    Tanhc,
+    Asinhc,
     Tanh,
     Asinh,
     Acosh,
@@ -359,6 +363,10 @@ fn evaluate(x: &Float, op: Function, p: u64, mode: RoundingMode, limit: u64) -> 
         op,
         Function::Sinh
             | Function::Cosh
+            | Function::Coshm1
+            | Function::Sinhc
+            | Function::Tanhc
+            | Function::Asinhc
             | Function::Tanh
             | Function::Asinh
             | Function::Acosh

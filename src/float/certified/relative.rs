@@ -51,17 +51,22 @@ impl Float {
     }
 }
 
-// Use the sign of the first correction to −x²/2 when its magnitude
+// Use the sign of the first correction to ±x²/2 when its magnitude
 // is below |x|^order and that bound is smaller than the common grid.
 // With m significant bits in x, x²/2 is a multiple of 2^(2e−2m+1).
 // Midpoints around x²/2 ≥ 2^(2e−1) are multiples of 2^(2e−p−2).
 pub(super) fn half_square(
     x: &Float,
-    order: i128,
-    outward: bool,
+    op: Function,
     p: u64,
     mode: RoundingMode,
 ) -> Option<Result<Float>> {
+    let (order, outward) = match op {
+        Function::Log1pmx => (3, x.is_sign_negative()),
+        Function::Cosm1 => (4, false),
+        Function::Coshm1 => (4, true),
+        _ => unreachable!(),
+    };
     let e = top(x);
     let sig = x.significand().unwrap();
     let tz = sig.trailing_zeros();
@@ -69,7 +74,30 @@ pub(super) fn half_square(
     let grid = 2 * e - (2 * m - 1).max(i128::from(p) + 2);
     (order * (e + 1) <= grid).then(|| {
         let square = sig.shr(tz).square();
-        perturb_sig(true, &square, 2 * e - 2 * m + 1, outward, p, mode)
+        perturb_sig(
+            op != Function::Coshm1,
+            &square,
+            2 * e - 2 * m + 1,
+            outward,
+            p,
+            mode,
+        )
+    })
+}
+
+// Round (1−δ)/a for positive a and 0 < δ < 2^(−a). For an odd
+// m-bit significand M>1, 1/M is never dyadic. Clearing M gives
+// relative distance >2^(−p−m−1) from every breakpoint. A power of
+// two gives an exact reciprocal perturbed downward.
+pub(super) fn near_reciprocal(a: &Float, p: u64, mode: RoundingMode) -> Option<Result<Float>> {
+    let m = a.precision() - a.significand().unwrap().trailing_zeros();
+    let cutoff = i128::from(p) + i128::from(m) + 2;
+    (a >= &Float::from_int(&Int::from_i128(cutoff), 128, mode)).then(|| {
+        if m == 1 {
+            perturb_sig(false, &Nat::one(), -top(a), false, p, mode)
+        } else {
+            iflt(1, 1).checked_div(a, p, mode)
+        }
     })
 }
 
@@ -95,21 +123,11 @@ pub(super) fn exprel(x: &Float, p: u64, mode: RoundingMode, limit: u64) -> Resul
             )
         });
     }
-    if neg && e >= 0 {
-        let m = x.precision() - x.significand().unwrap().trailing_zeros();
-        let cutoff = i128::from(p) + i128::from(m) + 2;
-        if x <= &Float::from_int(&Int::from_i128(-cutoff), 128, mode) {
-            // For a=−x, exprel(x)=(1−exp(−a))/a. If a has an odd
-            // m-bit significand M>1, 1/M is never dyadic. Clearing
-            // M gives relative distance >2^(−p−m−1) from every
-            // breakpoint, greater than exp(−a)<2^(−a). A power
-            // of two gives an exact reciprocal perturbed downward.
-            return if m == 1 {
-                perturb_sig(false, &Nat::one(), -e, false, p, mode)
-            } else {
-                iflt(1, 1).checked_div(&x.abs(), p, mode)
-            };
-        }
+    if neg
+        && e >= 0
+        && let Some(value) = near_reciprocal(&x.abs(), p, mode)
+    {
+        return value;
     }
     if e >= 63 {
         return Err(Error::Overflow);
@@ -150,7 +168,7 @@ pub(super) fn log1pmx(x: &Float, p: u64, mode: RoundingMode, limit: u64) -> Resu
     if e < -32 || (e < -2 && p < 192) {
         // ln(1+x)−x = −x² ∫₀¹ t/(1+tx) dt. The integral is <1
         // and differs from 1/2 by <|x| with the opposite sign.
-        if let Some(answer) = half_square(x, 3, neg, p, mode) {
+        if let Some(answer) = half_square(x, Function::Log1pmx, p, mode) {
             return answer;
         }
         return refine(p, limit, |w| {

@@ -177,6 +177,10 @@ fn compare_with_mpfr() {
                     "atan" => (Float::atan, Some(Float::checked_atan)),
                     "asin" => (Float::asin, Some(Float::checked_asin)),
                     "acos" => (Float::acos, Some(Float::checked_acos)),
+                    "coshm1" => (Float::coshm1, Some(Float::checked_coshm1)),
+                    "sinhc" => (Float::sinhc, Some(Float::checked_sinhc)),
+                    "tanhc" => (Float::tanhc, Some(Float::checked_tanhc)),
+                    "asinhc" => (Float::asinhc, Some(Float::checked_asinhc)),
                     "sinh" => (Float::sinh, Some(Float::checked_sinh)),
                     "cosh" => (Float::cosh, Some(Float::checked_cosh)),
                     "tanh" => (Float::tanh, Some(Float::checked_tanh)),
@@ -200,6 +204,14 @@ fn compare_with_mpfr() {
         let matches_pair = if op == "sinpi" || op == "cospi" {
             let (s, c) = x.sin_cospi(p, mode);
             (if op == "sinpi" { s } else { c }).to_exact_string() == expected
+        } else if op == "sinh" || op == "cosh" {
+            let component = |(s, c): (Float, Float)| if op == "sinh" { s } else { c };
+            component(x.sinh_cosh(p, mode)).to_exact_string() == expected
+                && x.checked_sinh_cosh(p, mode)
+                    .map(component)
+                    .map(|v| v.to_exact_string())
+                    .as_deref()
+                    == Ok(expected)
         } else if op == "sin" || op == "cos" {
             let component = |(s, c): (Float, Float)| if op == "sin" { s } else { c };
             component(x.sin_cos(p, mode)).to_exact_string() == expected

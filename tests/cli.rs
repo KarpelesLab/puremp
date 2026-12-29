@@ -220,3 +220,37 @@ fn exact_only_build_has_clear_diagnostic() {
     );
     assert!(run(&[], ":approx\npi()\n1/2\n").ends_with("requires the float feature\n1/2\n"));
 }
+
+#[cfg(feature = "float")]
+#[test]
+fn hyperbolic_ratios_remainders_and_inverse_endpoints() {
+    let input = concat!(
+        "sinhc(0)\ntanhc(-1)\nasinhc(1)\ncoshm1(1e-200)*1e400\n",
+        "sinh(asinh(2))\ncosh(acosh(3))\ntanh(atanh(1/4))\n",
+        "acosh(1+1e-200)*1e100\natanh(1-1e-200)\natanh(-1+1e-200)\n",
+    );
+    assert_eq!(
+        run(&["--approx", "6"], input),
+        concat!(
+            "1.000000\n0.761594\n0.881374\n0.500000\n",
+            "2.000000\n3.000000\n0.250000\n",
+            "1.414214\n230.605083\n-230.605083\n",
+        )
+    );
+    let help = run(&["--help"], "");
+    for name in [
+        "sinh", "cosh", "tanh", "asinh", "acosh", "atanh", "coshm1", "sinhc", "tanhc", "asinhc",
+    ] {
+        assert!(help.split_whitespace().any(|word| word == name));
+        assert!(run(&[], &format!("{name}(0)\n")).contains("requires approximate mode"));
+    }
+    for bad in [
+        "atanh(1)",
+        "atanh(-1-1e-200)",
+        "acosh(1-1e-200)",
+        "sinhc()",
+        "coshm1(0,0)",
+    ] {
+        assert!(run(&["--approx", "6"], &format!("{bad}\n")).starts_with("error: "));
+    }
+}

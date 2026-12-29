@@ -203,7 +203,8 @@ fn floating(name: &str, args: &[Rational], places: Option<u32>) -> Result<Ration
         "sqrt" | "exp" | "exp2" | "exp10" | "expm1" | "exp2m1" | "exp10m1" | "exprel" | "ln"
         | "log2" | "log10" | "log1p" | "log2p1" | "log10p1" | "log1pmx" | "sin" | "cos" | "tan"
         | "sinpi" | "cospi" | "sinc" | "sincpi" | "cosm1" | "cospi_m1" | "asin" | "acos"
-        | "atan" | "sigmoid" | "softplus" | "log_sigmoid" | "logit" => 1,
+        | "atan" | "sinh" | "cosh" | "tanh" | "asinh" | "acosh" | "atanh" | "coshm1" | "sinhc"
+        | "tanhc" | "asinhc" | "sigmoid" | "softplus" | "log_sigmoid" | "logit" => 1,
         "atan2" | "hypot" => 2,
         _ => return Err(format!("unknown function `{name}`")),
     };
@@ -229,6 +230,25 @@ fn approximate(name: &str, args: &[Rational], p: u64) -> Result<Rational, String
         "pi" => Float::pi(p, Nearest),
         "e" => Float::e(p, Nearest),
         "ln2" => Float::ln2(p, Nearest),
+        // Preserve the distance to a domain boundary before rounding.
+        "acosh" if args[0] < Rational::from(2) => {
+            // acosh(1+d) = 2 asinh(√(d/2)).
+            let t = args[0].sub(&Rational::ONE).div(&Rational::from(2));
+            Float::from_rational(&t, p, Nearest)
+                .checked_sqrt(p, Nearest)
+                .and_then(|v| v.checked_asinh(p, Nearest))
+                .and_then(|v| v.checked_ldexp(1))
+                .map_err(|e| format!("{name}: {e}"))?
+        }
+        "atanh" if args[0].abs() > Rational::new(Int::ONE, Int::from(2)) => {
+            // atanh(x) = −sign(x) logit((1−|x|)/2) / 2.
+            let t = Rational::ONE.sub(&args[0].abs()).div(&Rational::from(2));
+            Float::from_rational(&t, p, Nearest)
+                .checked_logit(p, Nearest)
+                .and_then(|v| v.checked_ldexp(-1))
+                .map(|v| if args[0].is_negative() { v } else { v.neg() })
+                .map_err(|e| format!("{name}: {e}"))?
+        }
         "logit" => {
             // Form the distance to the centre or nearest endpoint
             // before rounding the calculator's exact rational input.
@@ -270,6 +290,16 @@ fn approximate(name: &str, args: &[Rational], p: u64) -> Result<Rational, String
                 "sigmoid" => x.checked_sigmoid(p, Nearest),
                 "softplus" => x.checked_softplus(p, Nearest),
                 "log_sigmoid" => x.checked_log_sigmoid(p, Nearest),
+                "sinh" => x.checked_sinh(p, Nearest),
+                "cosh" => x.checked_cosh(p, Nearest),
+                "tanh" => x.checked_tanh(p, Nearest),
+                "asinh" => x.checked_asinh(p, Nearest),
+                "acosh" => x.checked_acosh(p, Nearest),
+                "atanh" => x.checked_atanh(p, Nearest),
+                "coshm1" => x.checked_coshm1(p, Nearest),
+                "sinhc" => x.checked_sinhc(p, Nearest),
+                "tanhc" => x.checked_tanhc(p, Nearest),
+                "asinhc" => x.checked_asinhc(p, Nearest),
                 "sin" => x.checked_sin(p, Nearest),
                 "cos" => x.checked_cos(p, Nearest),
                 "cosm1" => x.checked_cosm1(p, Nearest),

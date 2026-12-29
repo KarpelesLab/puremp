@@ -23,6 +23,10 @@ fn precedence_and_functions() {
         ("log1pmx(-0)", 0.),
         ("cosm1(0)", 0.),
         ("cospi_m1(1 / 2)", -1.),
+        ("coshm1(0)", 0.),
+        ("sinhc(0)", 1.),
+        ("tanhc(-0)", 1.),
+        ("asinhc(0)", 1.),
         ("sigmoid(0)", 0.5),
         ("logit(1/2)", 0.),
         ("logit(sigmoid(-2))", -2.),
@@ -85,6 +89,8 @@ fn malformed_and_bounded() {
         "x",
         "sin()",
         "exprel()",
+        "coshm1()",
+        "asinhc(0,0)",
         "cospi_m1(1,2)",
         "2pi",
         "1 2",
@@ -126,6 +132,10 @@ fn small_differences_respect_the_expression_rounding_mode() {
     ] {
         let eval = |s: &str| Float::eval(s, 53, mode).unwrap();
         let x = eval("2^-20000");
+        assert_eq!(eval("coshm1(2^-20000)"), x.coshm1(53, mode));
+        assert_eq!(eval("sinhc(2^-20000)"), x.sinhc(53, mode));
+        assert_eq!(eval("tanhc(2^-20000)"), x.tanhc(53, mode));
+        assert_eq!(eval("asinhc(2^-20000)"), x.asinhc(53, mode));
         assert_eq!(eval("sigmoid(2^-20000)"), x.sigmoid(53, mode));
         assert_eq!(eval("softplus(2^-20000)"), x.softplus(53, mode));
         assert_eq!(eval("log_sigmoid(2^-20000)"), x.log_sigmoid(53, mode));

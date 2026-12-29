@@ -110,6 +110,8 @@ the following real functions.
 | Logarithms | `ln`, `log2`, `log10`, `log1p`, `log2p1`, `log10p1`, `log1pmx` |
 | Radians | `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2(y,x)`, `sinc`, `cosm1` |
 | Half turns | `sinpi`, `cospi`, `sincpi`, `cospi_m1` |
+| Hyperbolic functions | `sinh`, `cosh`, `tanh`, `asinh`, `acosh`, `atanh` |
+| Hyperbolic differences and ratios | `coshm1`, `sinhc`, `tanhc`, `asinhc` |
 | Probability transforms | `sigmoid`, `softplus`, `log_sigmoid`, `logit` |
 
 For small arguments use `exp2m1(x)` for 2ˣ − 1 and `log2p1(x)` for log₂(1 + x).
@@ -124,6 +126,19 @@ rounding. For example, scaling the result makes its leading term visible.
 ```console
 $ puremp --approx 6 --eval 'log1pmx(1e-200) * 1e400'
 -0.500000
+```
+
+`coshm1(x)` returns cosh(x) − 1, retaining its quadratic term near zero.
+The ratios `sinhc(x)`, `tanhc(x)` and `asinhc(x)` divide the corresponding
+hyperbolic function by x and return 1 at zero. The calculator forms the
+distance to 1 or −1 with exact arithmetic for `acosh(x)` near 1 and
+`atanh(x)` near either endpoint. Their real domains are x ≥ 1 and −1 < x < 1.
+
+```console
+$ puremp --approx 6 --eval 'coshm1(1e-200) * 1e400'
+0.500000
+$ puremp --approx 6 --eval 'atanh(1 - 1e-200)'
+230.605083
 ```
 
 `sigmoid(x)` returns the probability 1/(1 + exp(−x)). Its inverse

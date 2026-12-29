@@ -5,6 +5,7 @@
 //! * [`inverse`] computes a real square inverse with guarded pivoted LU.
 //! * [`solve_refined`] verifies residual and forward error bounds after refinement.
 //! * [`qr`] computes a thin Householder QR factorization.
+//! * [`pivoted_qr`] stores reflectors for reuse and estimates column rank.
 //! * [`svd`] computes a thin singular value decomposition by one-sided Jacobi
 //!   rotations.
 //! * [`schur`] reduces a general square matrix to real Schur form.
@@ -208,148 +209,10 @@ fn update_blocks<const PAR: bool>(
     run(0, data)
 }
 
-// Two independent workspaces keep the full products and the narrower
-// sums at their respective capacities. Each update has exactly the
-// same two rounding points as the original multiply then add.
-struct ReflectorWork {
-    mul: crate::FloatScratch,
-    add: crate::FloatScratch,
-    product: Float,
-    value: Float,
-}
-impl ReflectorWork {
-    fn new(w: u64) -> Self {
-        Self {
-            mul: crate::FloatScratch::new(),
-            add: crate::FloatScratch::new(),
-            product: Float::zero(w),
-            value: Float::zero(w),
-        }
-    }
-    fn apply(&mut self, column: &mut [Float], v: &[Float]) -> Result<()> {
-        if v.is_empty() {
-            return Ok(());
-        }
-        let mut scale = Float::zero(self.value.precision());
-        for (x, y) in v.iter().zip(column.iter()) {
-            self.mul.mul_into(&mut self.product, x, y, Nearest)?;
-            self.add
-                .add_into(&mut self.value, &scale, &self.product, Nearest)?;
-            core::mem::swap(&mut scale, &mut self.value);
-        }
-        scale.checked_ldexp_assign(1)?;
-        for (x, y) in v.iter().zip(column) {
-            self.mul.mul_into(&mut self.product, x, &scale, Nearest)?;
-            self.add
-                .sub_into(&mut self.value, y, &self.product, Nearest)?;
-            core::mem::swap(y, &mut self.value);
-        }
-        Ok(())
-    }
-}
-
-/// Factors `a ≈ Q R` using Householder reflections without pivoting.
-/// Works for rectangular and rank-deficient matrices. The diagonal of
-/// `R` may contain either sign. The algorithm requires
-/// `O(m n min(m,n))` arithmetic operations and `O(m n)` space.
-pub fn qr(a: &Matrix<Float>, precision: u64) -> Result<Qr> {
-    qr_impl::<false>(a, precision)
-}
-
-/// As [`qr`], distributing independent columns between workers.
-/// Each column sees the same sequence of Householder reflections.
+mod householder;
+pub use householder::{PivotedQr, pivoted_qr, qr};
 #[cfg(feature = "parallel")]
-pub fn qr_parallel(a: &Matrix<Float>, precision: u64) -> Result<Qr> {
-    qr_impl::<true>(a, precision)
-}
-
-fn qr_impl<const PAR: bool>(a: &Matrix<Float>, precision: u64) -> Result<Qr> {
-    let w = working_precision(a, precision)?;
-    let (m, n) = (a.rows(), a.cols());
-    let k = m.min(n);
-    if k == 0 {
-        return Ok(Qr {
-            q: Matrix::new(m, k, Vec::new()),
-            r: Matrix::new(k, n, Vec::new()),
-        });
-    }
-    // Store the trailing columns contiguously, including for tall inputs.
-    let mut r = Vec::with_capacity(a.as_slice().len());
-    for j in 0..n {
-        r.extend(
-            a.as_slice()[j..]
-                .iter()
-                .step_by(n)
-                .map(|x| x.round(w, Nearest)),
-        );
-    }
-    let mut reflectors = Vec::with_capacity(k);
-    for col in 0..k {
-        let (head, tail) = r.split_at_mut((col + 1) * m);
-        let mut v = head[col * m + col..].to_vec();
-        let length = norm(v.iter(), w);
-        if length.is_zero() {
-            reflectors.push(Vec::new());
-            continue;
-        }
-        // Choose the sign that avoids cancellation in the leading entry.
-        let alpha = if v[0].is_sign_negative() {
-            length
-        } else {
-            -length
-        };
-        v[0] = &v[0] - &alpha;
-        let scale = one(w) / norm(v.iter(), w);
-        for x in &mut v {
-            *x = &*x * &scale;
-        }
-        update_blocks::<PAR>(tail, m, RowCost::Uniform(m - col), 768, |_, block| {
-            let mut work = ReflectorWork::new(w);
-            for column in block.chunks_exact_mut(m) {
-                work.apply(&mut column[col..], &v)?;
-            }
-            Ok(())
-        })?;
-        head[col * m + col] = alpha;
-        head[col * m + col + 1..col * m + k].fill(Float::zero(w));
-        reflectors.push(v);
-    }
-
-    // Each column of Q can apply its complete chain independently,
-    // avoiding a worker launch per reflector in the reverse pass.
-    let mut q = alloc::vec![Float::zero(w); m*k];
-    update_blocks::<PAR>(
-        &mut q,
-        m,
-        RowCost::Increasing(m * k),
-        1024,
-        |start, block| {
-            let mut work = ReflectorWork::new(w);
-            for (j, column) in (start..).zip(block.chunks_exact_mut(m)) {
-                column[j] = one(w);
-                for i in (0..=j).rev() {
-                    work.apply(&mut column[i..], &reflectors[i])?;
-                }
-            }
-            Ok(())
-        },
-    )?;
-    let unpack = |mut columns: Vec<Float>, rows, cols| -> Result<Matrix<Float>> {
-        let mut output = Vec::with_capacity(rows * cols);
-        for i in 0..rows {
-            for column in columns.chunks_exact_mut(m) {
-                let mut entry = core::mem::replace(&mut column[i], Float::zero(precision));
-                entry.round_assign(precision, Nearest)?;
-                output.push(entry);
-            }
-        }
-        Ok(Matrix::new(rows, cols, output))
-    };
-    Ok(Qr {
-        q: unpack(q, m, k)?,
-        r: unpack(r, k, n)?,
-    })
-}
+pub use householder::{pivoted_qr_parallel, qr_parallel};
 
 struct Rotation {
     cos: Float,
@@ -746,15 +609,7 @@ fn svd_impl<const PAR: bool>(a: &Matrix<Float>, precision: u64, max_sweeps: usiz
     }
 }
 
-// Perform the inverse calculations at a higher precision than the final
-// result. A second set of guards is used inside the Jacobi sweeps.
-fn truncated_svd(
-    a: &Matrix<Float>,
-    precision: u64,
-    max_sweeps: usize,
-    rcond: Option<&Float>,
-) -> Result<(Svd, usize, u64)> {
-    let w = working_precision(a, precision)?;
+fn relative_cutoff(rcond: Option<&Float>, precision: u64, w: u64) -> Result<Float> {
     let relative = if let Some(r) = rcond {
         if !r.is_finite() || (r.is_sign_negative() && !r.is_zero()) || r > &one(w) {
             return Err(Error::Domain);
@@ -766,6 +621,19 @@ fn truncated_svd(
     } else {
         Float::from_int_exp(&Int::ONE, -(precision as i64), w, Nearest)
     };
+    Ok(relative)
+}
+
+// Perform the inverse calculations at a higher precision than the final
+// result. A second set of guards is used inside the Jacobi sweeps.
+fn truncated_svd(
+    a: &Matrix<Float>,
+    precision: u64,
+    max_sweeps: usize,
+    rcond: Option<&Float>,
+) -> Result<(Svd, usize, u64)> {
+    let w = working_precision(a, precision)?;
+    let relative = relative_cutoff(rcond, precision, w)?;
     let factors = svd(a, w, max_sweeps)?;
     let rank = match factors.singular_values.first() {
         None => 0,

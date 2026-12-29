@@ -47,13 +47,51 @@ class FactorTests(unittest.TestCase):
             self.assertEqual(q @ r, x)
             u, s, vt = x.svd(164)
             self.assertEqual(s, (4, 3))
+            self.assertEqual(x.singular_values(164, max_sweeps=0), s)
+            self.assertEqual(x.singular_values()[0].precision, 112)
             self.assertEqual(s[0].precision, 164)
             self.assertEqual(u @ FloatMatrix([[s[0], 0], [0, s[1]]]) @ vt, x)
         for x in (FloatMatrix([[], []]), FloatMatrix([[], []]).T):
             self.assertEqual(x.qr()[0].shape, (x.rows, 0))
             self.assertEqual(x.svd()[1], ())
+            self.assertEqual(x.singular_values(), ())
         with self.assertRaises(ValueError):
             FloatMatrix([[1, 1], [2, 1]]).svd(max_sweeps=0)
+        with self.assertRaises(ValueError):
+            FloatMatrix([[1, 1], [2, 1]]).singular_values(max_sweeps=0)
+
+    def test_batched_least_squares(self):
+        a = FloatMatrix([[1, 1]], 88)
+        b = FloatMatrix([[6, 12]], 112)
+        fit = a.least_squares(b)
+        self.assertEqual(fit, FloatMatrix([[3, 6], [3, 6]]))
+        self.assertEqual(fit.precision, 112)
+        self.assertEqual(a.ridge_least_squares(b, 0), fit)
+        ridge = a.ridge_least_squares(b, lambda_=Float(2, 144))
+        self.assertEqual(ridge.precision, 144)
+        self.assertEqual(ridge, FloatMatrix([[1, 2], [1, 2]]))
+        self.assertEqual(a.ridge_least_squares([6], 2), FloatMatrix([[1], [1]]))
+        self.assertEqual(a.ridge_least_squares(b, "2", precision=75).precision, 75)
+        self.assertEqual(a.ridge_least_squares(FloatMatrix([[]]), 2).shape, (2, 0))
+        empty = FloatMatrix([[], []]).T
+        self.assertEqual(empty.ridge_least_squares([], 1), FloatMatrix([[0], [0]]))
+        self.assertEqual(empty.least_squares(empty).shape, (2, 2))
+
+    def test_fit_errors(self):
+        a = FloatMatrix([[1, 1], [2, 1]], 112)
+        for bad in (-1, float("nan"), float("inf")):
+            with self.assertRaises(ValueError):
+                a.ridge_least_squares([1, 2], bad)
+        with self.assertRaises(ValueError):
+            a.ridge_least_squares([1, 2], 2, max_sweeps=0)
+        with self.assertRaises(ValueError):
+            a.ridge_least_squares(FloatMatrix([[1, 2]]), 1)
+        with self.assertRaises(ValueError):
+            a.least_squares([1])
+        with self.assertRaises(ValueError):
+            a.solve(a)
+        with self.assertRaises(OverflowError):
+            a.ridge_least_squares(a, 2, max_sweeps=-1)
 
     def test_eigen(self):
         a = FloatMatrix([[0, -1], [1, 0]], 128)

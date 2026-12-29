@@ -380,6 +380,48 @@ test('thin factors, complex eigenpairs, and verified solve have independent life
     }
 });
 
+test('singular values and multiple least-squares fits share matrix conventions', () => {
+    const a = matrix(1, 2, [1, 1]);
+    const b = matrix(1, 2, [6, 12]);
+    const zero = f(0), lambda = f(2, 192), negative = f(-1);
+    const values = a.singularValues(112, 0);
+    const plain = a.leastSquares(b);
+    const unpenalized = a.ridgeLeastSquares(b, zero, 100);
+    const ridge = a.ridgeLeastSquares(b, lambda);
+    assert.deepEqual([ridge.rows, ridge.cols, ridge.precision], [2, 2, 192]);
+    assert.equal(unpenalized.precision, 100);
+    const bad = matrix(2, 2, [1, 1, 2, 1]);
+    assert.throws(() => bad.singularValues(96, 0));
+    assert.throws(() => bad.ridgeLeastSquares(bad, lambda, 96, 0));
+    assert.throws(() => bad.leastSquares(b));
+    assert.throws(() => a.ridgeLeastSquares(bad, lambda));
+    assert.throws(() => a.ridgeLeastSquares(b, negative));
+    assert.throws(() => a.ridgeLeastSquares(b, lambda, 64, -1));
+    assert.throws(() => a.singularValues(0));
+    const empty = matrix(0, 1025, []);
+    assert.throws(() => empty.leastSquares(empty));
+    assert.throws(() => empty.ridgeLeastSquares(empty, lambda));
+    const noColumns = matrix(1, 0, []);
+    const emptyFit = a.ridgeLeastSquares(noColumns, lambda);
+    assert.deepEqual([emptyFit.rows, emptyFit.cols], [2, 0]);
+    for (const obj of [a, b, lambda, negative, zero, bad, empty, noColumns, emptyFit]) obj.free();
+    assert.equal(values.length, 1);
+    const first = values.get(0);
+    assert.equal(first.toNumber(), Math.SQRT2);
+    for (const [fit, base] of [[plain, 3], [unpenalized, 3], [ridge, 1]]) {
+        for (let i = 0; i < 2; ++i) {
+            for (let j = 0; j < 2; ++j) {
+                const x = fit.get(i, j);
+                assert.equal(x.toNumber(), base * (j + 1));
+                x.free();
+            }
+        }
+        fit.free();
+    }
+    first.free();
+    values.free();
+});
+
 test('matrix functions obey scalar and Sylvester identities', () => {
     const a = matrix(2, 2, [4, 0, 0, 9]);
     assert.equal(a.sqrt().get(1, 1).toNumber(), 3);

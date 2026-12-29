@@ -211,6 +211,56 @@ impl FloatMatrix {
             limit(max_sweeps, 64)?,
         )?))
     }
+    /// Return the descending singular values without computing singular vectors.
+    #[wasm_bindgen(js_name=singularValues)]
+    pub fn singular_values(
+        &self,
+        precision: Option<f64>,
+        max_sweeps: Option<f64>,
+    ) -> JsResult<FloatVector> {
+        Ok(FloatVector(linalg::singular_values(
+            &self.0,
+            self.p(precision)?,
+            limit(max_sweeps, 64)?,
+        )?))
+    }
+    /// Minimum-norm least-squares fits for the columns of b, sharing one SVD.
+    #[wasm_bindgen(js_name=leastSquares)]
+    pub fn least_squares(
+        &self,
+        b: &FloatMatrix,
+        precision: Option<f64>,
+        max_sweeps: Option<f64>,
+    ) -> JsResult<FloatMatrix> {
+        shape(self.cols(), b.cols())?;
+        Self::wrap(linalg::least_squares_matrix(
+            &self.0,
+            &b.0,
+            self.pair(b, precision)?,
+            limit(max_sweeps, 64)?,
+        )?)
+    }
+    /// Minimize ‖Ax − bⱼ‖² + λ² ‖x‖² per column with a single SVD.
+    /// A nonnegative Float lambda is required. Zero gives leastSquares.
+    #[wasm_bindgen(js_name=ridgeLeastSquares)]
+    pub fn ridge_least_squares(
+        &self,
+        b: &FloatMatrix,
+        lambda: &Float,
+        precision: Option<f64>,
+        max_sweeps: Option<f64>,
+    ) -> JsResult<FloatMatrix> {
+        shape(self.cols(), b.cols())?;
+        let p =
+            precision.map_or_else(|| Ok(self.pair(b, None)?.max(lambda.0.precision())), bits)?;
+        Self::wrap(linalg::ridge_least_squares_matrix(
+            &self.0,
+            &b.0,
+            p,
+            limit(max_sweeps, 64)?,
+            &lambda.0,
+        )?)
+    }
     pub fn eigen(&self, precision: Option<f64>, max_steps: Option<f64>) -> JsResult<Eigen> {
         Ok(Eigen(linalg::eigen(
             &self.0,

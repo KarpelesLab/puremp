@@ -230,7 +230,19 @@ pub fn least_squares(
     precision: u64,
     max_sweeps: usize,
 ) -> Result<Vec<Float>> {
-    solve(a, b, precision, max_sweeps, Filter::Truncate(None))
+    solve(a, b, 1, precision, max_sweeps, Filter::Truncate(None))
+}
+
+/// Minimum-norm fits for all columns of `b` using one guarded SVD.
+/// For an `m × n` design and `m × s` observations, returns an `n × s`
+/// matrix. Each column agrees with [`least_squares`] on that right-hand side.
+pub fn least_squares_matrix(
+    a: &Matrix<Float>,
+    b: &Matrix<Float>,
+    precision: u64,
+    max_sweeps: usize,
+) -> Result<Matrix<Float>> {
+    solve_batch(a, b, precision, max_sweeps, Filter::Truncate(None))
 }
 
 /// As [`least_squares`], with a specified relative cutoff. Singular values
@@ -244,7 +256,14 @@ pub fn least_squares_with_rcond(
     max_sweeps: usize,
     rcond: &Float,
 ) -> Result<Vec<Float>> {
-    solve(a, b, precision, max_sweeps, Filter::Truncate(Some(rcond)))
+    solve(
+        a,
+        b,
+        1,
+        precision,
+        max_sweeps,
+        Filter::Truncate(Some(rcond)),
+    )
 }
 
 /// Moore–Penrose pseudoinverse of the numerical rank approximation of `a`.
@@ -311,7 +330,34 @@ pub fn ridge_least_squares(
     max_sweeps: usize,
     lambda: &Float,
 ) -> Result<Vec<Float>> {
-    solve(a, b, precision, max_sweeps, Filter::Ridge(lambda))
+    solve(a, b, 1, precision, max_sweeps, Filter::Ridge(lambda))
+}
+
+/// Apply [`ridge_least_squares`] to every column of `b` with a single
+/// guarded SVD. Each fit minimizes `‖A x − bⱼ‖₂² + λ² ‖x‖₂²` with the
+/// same finite nonnegative λ. Zero λ gives [`least_squares_matrix`].
+pub fn ridge_least_squares_matrix(
+    a: &Matrix<Float>,
+    b: &Matrix<Float>,
+    precision: u64,
+    max_sweeps: usize,
+    lambda: &Float,
+) -> Result<Matrix<Float>> {
+    solve_batch(a, b, precision, max_sweeps, Filter::Ridge(lambda))
+}
+
+fn solve_batch(
+    a: &Matrix<Float>,
+    b: &Matrix<Float>,
+    p: u64,
+    limit: usize,
+    filter: Filter<'_>,
+) -> Result<Matrix<Float>> {
+    if a.rows() != b.rows() {
+        return Err(Error::Domain);
+    }
+    let data = solve(a, b.as_slice(), b.cols(), p, limit, filter)?;
+    Ok(Matrix::new(a.cols(), b.cols(), data))
 }
 
 // One-shot operations keep guard bits in the factors as well as the
@@ -319,17 +365,18 @@ pub fn ridge_least_squares(
 fn solve(
     a: &Matrix<Float>,
     b: &[Float],
+    count: usize,
     p: u64,
     limit: usize,
     filter: Filter<'_>,
 ) -> Result<Vec<Float>> {
-    if b.len() != a.rows() {
+    if a.rows().checked_mul(count) != Some(b.len()) {
         return Err(Error::Domain);
     }
     validate(b)?;
     let w = working_precision(a, p)?;
     filter.check()?;
-    Solve::new(&svd(a, w, limit)?, filter, p, w)?.apply::<false>(b, 1)
+    Solve::new(&svd(a, w, limit)?, filter, p, w)?.apply::<false>(b, count)
 }
 
 fn pinv(a: &Matrix<Float>, p: u64, limit: usize, rcond: Option<&Float>) -> Result<Matrix<Float>> {

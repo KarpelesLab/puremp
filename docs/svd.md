@@ -32,10 +32,11 @@ assert_eq!(penalized.as_slice(), &[1., 2., 1., 2.].map(f));
 # Ok::<(), puremp::Error>(())
 ```
 
-For a single observation vector, use `solve` or `solve_ridge`. The
-matrix variants apply the same weights to every column. A solve projects
-the observations onto the columns of U, scales each coordinate and maps
-the result back through V. Applying this sequence costs O((*m* + *n*) *r*)
+For a single observation vector, use `solve` or `solve_ridge`. To fit a
+batch directly from A, `least_squares_matrix` and `ridge_least_squares_matrix`
+compute one guarded SVD and apply the same weights to every column.
+A solve projects the observations onto the columns of U, scales each
+coordinate and maps the result back through V. This costs O((*m* + *n*) *r*)
 operations per vector for *r* retained singular values. Forming the whole
 `pseudoinverse` costs O(*m n r*) and stores *n* × *m* entries.
 

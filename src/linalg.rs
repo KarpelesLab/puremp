@@ -486,8 +486,9 @@ fn check_rcond(r: &Float) -> Result<()> {
 
 mod svd_solve;
 pub use svd_solve::{
-    condition_number, condition_number_with_rcond, least_squares, least_squares_with_rcond,
-    pseudoinverse, pseudoinverse_with_rcond, ridge_least_squares,
+    condition_number, condition_number_with_rcond, least_squares, least_squares_matrix,
+    least_squares_with_rcond, pseudoinverse, pseudoinverse_with_rcond, ridge_least_squares,
+    ridge_least_squares_matrix,
 };
 
 mod tridiagonal;

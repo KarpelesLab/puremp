@@ -53,6 +53,23 @@ int main(void) {
     PurempFMatrix *vt = puremp_svd_vt(svd);
     puremp_svd_free(svd);
     assert(!puremp_fmatrix_svd(NULL, 128, 64));
+    PurempFMatrix *values = puremp_fmatrix_singular_values(b, 120, 0);
+    assert(!puremp_fmatrix_singular_values(NULL, 120, 64));
+    assert(!puremp_fmatrix_singular_values(b, 0, 64));
+    assert(!puremp_fmatrix_singular_values(a, 120, 0));
+    /* Fit both columns of a with design c = [2, 2]^T.
+     * The common denominator is 8 + lambda^2. */
+    PurempFMatrix *fit = puremp_fmatrix_least_squares(c, a, 100, 0);
+    PurempFMatrix *ridge = puremp_fmatrix_ridge_least_squares(c, a, two, 112, 0);
+    PurempFMatrix *plain = puremp_fmatrix_ridge_least_squares(c, a, zero, 112, 0);
+    PurempFloat *negative = puremp_float_from_double(-1, 96);
+    assert(!puremp_fmatrix_ridge_least_squares(c, a, negative, 96, 0));
+    assert(!puremp_fmatrix_ridge_least_squares(c, a, NULL, 96, 0));
+    assert(!puremp_fmatrix_ridge_least_squares(c, b, two, 96, 64));
+    assert(!puremp_fmatrix_ridge_least_squares(a, c, two, 96, 0));
+    assert(!puremp_fmatrix_ridge_least_squares(c, a, two, 0, 0));
+    assert(!puremp_fmatrix_least_squares(c, b, 96, 64));
+    puremp_float_free(negative);
 
     PurempEigen *eigen = puremp_fmatrix_eigen(b, 112, 16);
     PurempComplex *value = puremp_eigen_value(eigen, 0);
@@ -104,6 +121,21 @@ int main(void) {
     puremp_fmatrix_free(u);
     puremp_fmatrix_free(s);
     puremp_fmatrix_free(vt);
+    assert(puremp_fmatrix_precision(values) == 120);
+    assert(puremp_fmatrix_rows(values) == 1 && puremp_fmatrix_cols(values) == 1);
+    expect(values, 0, 0, 1);
+    assert(puremp_fmatrix_precision(ridge) == 112);
+    assert(puremp_fmatrix_rows(ridge) == 1 && puremp_fmatrix_cols(ridge) == 2);
+    expect(ridge, 0, 0, 1. / 6.);
+    expect(ridge, 0, 1, 0.5);
+    expect(fit, 0, 0, 0.25);
+    expect(fit, 0, 1, 0.75);
+    expect(plain, 0, 0, 0.25);
+    expect(plain, 0, 1, 0.75);
+    puremp_fmatrix_free(values);
+    puremp_fmatrix_free(fit);
+    puremp_fmatrix_free(ridge);
+    puremp_fmatrix_free(plain);
     PurempFloat *real = puremp_complex_real(value);
     PurempFloat *modulus = puremp_complex_abs(vector);
     assert(real && puremp_float_to_double(real) == 1);

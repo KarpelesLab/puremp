@@ -586,7 +586,7 @@ PurempIMatrix *puremp_cvp_plan_closest_vectors(const PurempCvpPlan *plan, const 
 
 /* Dense floating matrices own copies of their finite inputs. Dimensions,
  * coordinates, count, null errors and ownership follow PurempMatrix.
- * Solvers take a single column b and return a column of coefficients.
+ * Square solves take a single column. Least squares accepts multiple columns.
  * Statistics use all entries. Precision is in bits. Sweeps limit the SVD. */
 typedef struct PurempFMatrix PurempFMatrix;
 PurempFMatrix *puremp_fmatrix_clone(const PurempFMatrix *a);
@@ -649,6 +649,8 @@ PurempFMatrix *puremp_qr_r(const PurempQr *qr); /* k x n */
 
 typedef struct PurempSvd PurempSvd;
 PurempSvd *puremp_fmatrix_svd(const PurempFMatrix *a, uint64_t precision, size_t sweeps);
+/* Descending k x 1 values without constructing the singular vectors. */
+PurempFMatrix *puremp_fmatrix_singular_values(const PurempFMatrix *a, uint64_t precision, size_t sweeps);
 void puremp_svd_free(PurempSvd *svd);
 PurempFMatrix *puremp_svd_u(const PurempSvd *svd);  /* m x k */
 PurempFMatrix *puremp_svd_singular_values(const PurempSvd *svd); /* k x 1, descending */
@@ -673,7 +675,12 @@ PurempFloat *puremp_refined_residual_bound(const PurempRefined *result);
 PurempFloat *puremp_refined_error_bound(const PurempRefined *result);
 size_t puremp_refined_iterations(const PurempRefined *result); /* SIZE_MAX on NULL */
 
+/* Given m x n a and m x s b, fit all s columns with one SVD and return
+ * an n x s matrix. Ridge minimizes ||a x - b_j||^2 + lambda^2 ||x||^2.
+ * lambda must be finite and nonnegative. Zero selects the minimum-norm fit. */
 PurempFMatrix *puremp_fmatrix_least_squares(const PurempFMatrix *a, const PurempFMatrix *b, uint64_t precision, size_t sweeps);
+PurempFMatrix *puremp_fmatrix_ridge_least_squares(const PurempFMatrix *a, const PurempFMatrix *b,
+                                                const PurempFloat *lambda, uint64_t precision, size_t sweeps);
 PurempFMatrix *puremp_fmatrix_pseudoinverse(const PurempFMatrix *a, uint64_t precision, size_t sweeps);
 PurempFloat *puremp_fmatrix_condition_number(const PurempFMatrix *a, uint64_t precision, size_t sweeps);
 PurempFloat *puremp_fmatrix_mean(const PurempFMatrix *a, uint64_t precision);

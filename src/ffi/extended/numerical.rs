@@ -171,11 +171,22 @@ operation! {
     }
 }
 operation! {
-    /// Minimum norm least-squares solution for a column right-hand side.
+    /// Minimum-norm least-squares solutions for all columns of b.
     fn puremp_fmatrix_least_squares(a:PurempFMatrix,b:PurempFMatrix; precision:u64, sweeps:usize) -> PurempFMatrix {
-        if b.cols()!=1 || b.rows()!=a.rows() {return None;}
-        let x = linalg::least_squares(a,b.as_slice(),precision,sweeps).ok()?;
-        M::try_new(a.cols(),1,x)
+        linalg::least_squares_matrix(a,b,precision,sweeps).ok()
+    }
+}
+operation! {
+    /// Minimize ‖Ax − bⱼ‖² + λ² ‖x‖² per column using one SVD.
+    fn puremp_fmatrix_ridge_least_squares(a:PurempFMatrix,b:PurempFMatrix,lambda:PurempFloat; precision:u64,sweeps:usize) -> PurempFMatrix {
+        linalg::ridge_least_squares_matrix(a,b,precision,sweeps,lambda).ok()
+    }
+}
+operation! {
+    /// Singular values as a descending column, without computing singular vectors.
+    fn puremp_fmatrix_singular_values(a:PurempFMatrix; precision:u64,sweeps:usize) -> PurempFMatrix {
+        let values = linalg::singular_values(a,precision,sweeps).ok()?;
+        M::try_new(values.len(), 1, values)
     }
 }
 operation! {

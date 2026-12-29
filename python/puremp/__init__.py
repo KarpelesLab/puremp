@@ -303,6 +303,10 @@ if hasattr(_fm, "free"):
     _fm.bind("cholesky", _FM, _FM, _U64)
     _fm.bind("solve", _FM, _FM, _FM, _U64)
     _fm.bind("least_squares", _FM, _FM, _FM, _U64, _Size)
+    if hasattr(_lib, "puremp_fmatrix_ridge_least_squares"):
+        _fm.bind("ridge_least_squares", _FM, _FM, _FM, _F, _U64, _Size)
+    if hasattr(_lib, "puremp_fmatrix_singular_values"):
+        _fm.bind("singular_values", _FM, _FM, _U64, _Size)
     _fm.bind("pseudoinverse", _FM, _FM, _U64, _Size)
     _fm.bind("condition_number", _F, _FM, _U64, _Size)
     for _name in ("mean", "median", "variance", "sample_variance", "std_dev", "sample_std_dev"):
@@ -1962,12 +1966,20 @@ class FloatMatrix(_MatrixBase):
     def __matmul__(self, other):
         return self.matmul(other) if isinstance(other, FloatMatrix) else NotImplemented
 
-    def _column(self, rhs, precision):
+    def _rhs(self, rhs, precision, *, multiple=False, parameter=None):
+        if precision is None:
+            bits = max(self.precision,
+                       rhs.precision if isinstance(rhs, FloatMatrix) else 0,
+                       parameter.precision if isinstance(parameter, Float) else 0) or 53
+        else:
+            bits = _precision(precision)
         if not isinstance(rhs, FloatMatrix):
-            rhs = FloatMatrix(([x] for x in rhs), precision=self._bits(precision))
-        if rhs.shape != (self.rows, 1):
+            rhs = FloatMatrix(([x] for x in rhs), precision=bits)
+            if not rhs.rows:
+                # A flat empty sequence represents one empty column.
+                rhs = FloatMatrix([[]]).T
+        if rhs.rows != self.rows or (not multiple and rhs.cols != 1):
             raise ValueError("expected a right-hand side with one entry per row")
-        bits = max(self.precision, rhs.precision, 1) if precision is None else _precision(precision)
         return rhs, bits
 
     @staticmethod
@@ -1976,12 +1988,12 @@ class FloatMatrix(_MatrixBase):
 
     def solve(self, rhs, precision=None):
         """Solve a square system by pivoted LU and return a column matrix."""
-        rhs, bits = self._column(rhs, precision)
+        rhs, bits = self._rhs(rhs, precision)
         return self._own(_fm.solve(self, rhs, bits), ValueError)
 
     def solve_refined(self, rhs, precision=None, max_iterations=4):
         """Solve with verified infinity-norm bounds for the stored binary inputs."""
-        rhs, bits = self._column(rhs, precision)
+        rhs, bits = self._rhs(rhs, precision)
         with _decomposition(_refined, "solve_refined", self, rhs, bits,
                             self._sweeps(max_iterations)) as result:
             return RefinedSolution(
@@ -2003,6 +2015,14 @@ class FloatMatrix(_MatrixBase):
             s = self._own(_svd.singular_values(result))
             return (self._own(_svd.u(result)), tuple(x for x, in s), self._own(_svd.vt(result)))
 
+    def singular_values(self, precision=None, max_sweeps=64):
+        """Return a descending tuple of singular values without computing vectors."""
+        if not hasattr(_fm, "singular_values"):
+            raise NotImplementedError("Rebuild puremp for FloatMatrix.singular_values()")
+        s = self._own(_fm.singular_values(self, self._bits(precision),
+                                          self._sweeps(max_sweeps)), ValueError)
+        return tuple(x for x, in s)
+
     def eigen(self, precision=None, max_steps=256):
         """Return (values, vectors) of Complex entries. Column j belongs to values[j]."""
         with _decomposition(_eigen, "eigen", self, self._bits(precision),
@@ -2014,9 +2034,23 @@ class FloatMatrix(_MatrixBase):
             return values, vectors
 
     def least_squares(self, rhs, precision=None, max_sweeps=64):
-        """Return the minimum-norm least-squares column using an SVD."""
-        rhs, bits = self._column(rhs, precision)
+        """Fit a sequence or all columns of a FloatMatrix with one minimum-norm SVD solve."""
+        rhs, bits = self._rhs(rhs, precision, multiple=True)
         return self._own(_fm.least_squares(self, rhs, bits, self._sweeps(max_sweeps)), ValueError)
+
+    def ridge_least_squares(self, rhs, lambda_, precision=None, max_sweeps=64):
+        """Minimize ‖Ax − b‖² + λ² ‖x‖² per column of rhs with one SVD.
+
+        lambda_ must be finite and nonnegative. Zero gives least_squares.
+        Supply a flat sequence for one column or a FloatMatrix for several.
+        """
+        if not hasattr(_fm, "ridge_least_squares"):
+            raise NotImplementedError("Rebuild puremp for FloatMatrix.ridge_least_squares()")
+        rhs, bits = self._rhs(rhs, precision, multiple=True, parameter=lambda_)
+        if not isinstance(lambda_, Float):
+            lambda_ = Float(lambda_, bits)
+        return self._own(_fm.ridge_least_squares(self, rhs, lambda_, bits,
+                                                self._sweeps(max_sweeps)), ValueError)
 
     def exp(self, precision=None):
         """Matrix exponential of a square matrix."""

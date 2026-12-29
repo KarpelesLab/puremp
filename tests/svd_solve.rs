@@ -5,8 +5,9 @@ use puremp::{
     Error, Float, Int, Matrix,
     RoundingMode::Nearest,
     linalg::{
-        cholesky, condition_number_with_rcond, least_squares, least_squares_with_rcond,
-        pseudoinverse, ridge_least_squares, svd,
+        cholesky, condition_number_with_rcond, least_squares, least_squares_matrix,
+        least_squares_with_rcond, pseudoinverse, ridge_least_squares, ridge_least_squares_matrix,
+        svd,
     },
 };
 
@@ -54,6 +55,12 @@ fn reuse_for_tall_wide_and_deficient_systems() {
         close(&fit, &pinv.mul(&rhs));
         let lambda = f(3);
         let ridge = factors.solve_matrix_ridge(&rhs, P, &lambda).unwrap();
+        let batch = least_squares_matrix(&a, &rhs, P, 32).unwrap();
+        let regularized_batch = ridge_least_squares_matrix(&a, &rhs, P, 32, &lambda).unwrap();
+        assert_eq!(
+            batch,
+            ridge_least_squares_matrix(&a, &rhs, P, 32, &f(0)).unwrap()
+        );
         // Independent high-precision normal equations for positive λ.
         let at = a.transpose();
         let system = at
@@ -76,6 +83,8 @@ fn reuse_for_tall_wide_and_deficient_systems() {
             );
             let regularized = ridge_least_squares(&a, &b, P, 32, &lambda).unwrap();
             for i in 0..n {
+                assert_eq!(&single[i], batch.get(i, j));
+                assert_eq!(&regularized[i], regularized_batch.get(i, j));
                 // One-shot fits use fewer bits in their factors. At a
                 // true zero this can leave different tiny residuals.
                 assert!((&x[i] - &single[i]).abs() < power(-102));
@@ -199,6 +208,12 @@ fn invalid_factors_parameters_and_data() {
     let a = matrix(2, 2, [1, 2, 3, 4]);
     let s = svd(&a, W, 16).unwrap();
     let rhs = [f(1), f(2)];
+    let empty = M::new(3, 0, vec![]);
+    assert_eq!(least_squares_matrix(&a, &empty, P, 32), Err(Error::Domain));
+    assert_eq!(
+        ridge_least_squares_matrix(&a, &empty, P, 32, &f(1)),
+        Err(Error::Domain)
+    );
     for bad in [Float::nan(W), Float::infinity(W), f(-1)] {
         assert_eq!(
             ridge_least_squares(&a, &rhs, P, 0, &bad),

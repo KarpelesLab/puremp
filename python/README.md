@@ -569,14 +569,34 @@ True
 
 ```
 
-`solve` uses LU with partial pivoting. Both solvers accept a flat sequence
-or a column matrix and return a column matrix. `least_squares`,
-`pseudoinverse` and `condition_number` accept `max_sweeps=` for the SVD.
+`solve` uses LU with partial pivoting and accepts a flat sequence or a
+column matrix. `least_squares` and `ridge_least_squares` also accept a
+`FloatMatrix` with several right-hand sides. For an m × n design and
+m × s observations, they use one SVD and return n × s coefficients.
+
+`ridge_least_squares(rhs, lambda_)` minimizes ‖Ax − b‖² + λ² ‖x‖²
+for each observation column b. Supply a finite nonnegative λ. For
+example, `lambda_=2` gives a penalty coefficient of 4. Zero selects
+the minimum-norm solution of `least_squares`.
+
+```pycon
+>>> design = FloatMatrix([[1, 1]], precision=128)
+>>> observations = FloatMatrix([[6, 12]])
+>>> design.least_squares(observations) == FloatMatrix([[3, 6], [3, 6]])
+True
+>>> design.ridge_least_squares(observations, lambda_=2) == FloatMatrix([[1, 2], [1, 2]])
+True
+
+```
+
+Both least-squares methods, `singular_values`, `svd`, `pseudoinverse`
+and `condition_number` accept `max_sweeps=` for the SVD.
 `mean`, `median`, `quantile`, `variance` and `std_dev` operate on all
 entries. Pass `sample=True` for the sample variance or standard deviation.
 
 `qr()` returns the thin factors Q and R. `svd()` returns U, the singular
 values as a descending tuple of `Float` objects, and the transpose of V.
+Use `singular_values()` to obtain just the tuple and skip computing the vectors.
 For an m × n matrix, Q and U have min(m, n) columns, while R and Vᵀ
 have min(m, n) rows. `eigen()` returns a tuple of complex eigenvalues and
 a tuple of rows of complex right eigenvectors. Column j corresponds to
@@ -597,6 +617,8 @@ matrix precision. If verification fails, the method raises `ValueError`.
 True
 >>> u, values, vt = a.svd()
 >>> values == (4, 3)
+True
+>>> a.singular_values() == values
 True
 >>> result = a.solve_refined([6, 12])
 >>> result.solution == FloatMatrix([[2], [3]]) and result.error_bound == 0

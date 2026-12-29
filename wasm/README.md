@@ -290,6 +290,14 @@ and `vector(i, j)`, the entry in row i of the associated right eigenvector.
 These complex results have `real` and `imag` Float properties. Each component
 access creates an independent handle and needs a matching `free()`.
 
+`a.singularValues(bits?, sweeps?)` returns a descending `FloatVector`
+without computing the singular vectors. Use `a.leastSquares(b, bits?, sweeps?)`
+for a minimum-norm fit or `a.ridgeLeastSquares(b, lambda, bits?, sweeps?)`
+to minimize ‖Ax − bⱼ‖² + λ² ‖x‖² per column. Pass a finite nonnegative
+`Float` as `lambda`. Zero gives the minimum-norm fit. For m × n input
+and m × s observations in a `FloatMatrix`, both methods share one SVD
+across the s fits and return an n × s `FloatMatrix`.
+
 Use `a.solveRefined(b, bits?, iterations?)` with a single-column matrix
 for b. Its `solution`, `residualBound`, `errorBound` and `iterations`
 give the solution column, verified infinity-norm bounds and correction

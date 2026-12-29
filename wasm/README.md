@@ -193,7 +193,8 @@ precision while rounding up. `x.round(80)` changes precision to 80 bits.
 | Cardinal sines | `sinc` for sin(x)/x, `sincpi` for sin(πx)/(πx), both 1 at zero |
 | Circular functions in radians | `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `y.atan2(x)` |
 | Half turns | `sinpi`, `cospi`, `sinCospi`, `tanpi`, `asinpi`, `acospi`, `atanpi`, `y.atan2pi(x)` |
-| Hyperbolic functions | `sinh`, `cosh`, `tanh`, `asinh`, `acosh`, `atanh` |
+| Hyperbolic functions | `sinh`, `cosh`, `sinhCosh`, `tanh`, `asinh`, `acosh`, `atanh` |
+| Hyperbolic difference and ratios | `coshm1` for cosh(x) − 1, `sinhc`, `tanhc` and `asinhc` for the function divided by x, with value 1 at zero |
 | Special functions | `erf`, `erfc`, `erfcx`, `dawson`, `erfInv`, `erfcInv`, `gamma`, `lnGamma`, `digamma`, `polygamma(n)` |
 | Hypergeometric functions | `x.hypergeometric0F1(b)`, `x.hypergeometric1F1(a, b)`, `x.hypergeometric2F1(a, b, c)` |
 | Polynomials of degree n | `legendre(n)`, `laguerre(n)`, `hermite(n)` (physicists’), `chebyshevT(n)`, `chebyshevU(n)` |
@@ -208,8 +209,9 @@ precision while rounding up. `x.round(80)` changes precision to 80 bits.
 | Exponential and Fresnel integrals | `ei`, `e1`, `fresnelC`, `fresnelS` |
 | Real Lambert W branches | `lambertW` (principal), `lambertWm1` (lower) |
 
-`sinCospi()` returns a two-entry FloatVector with sine first. The result
-of `x.frexp()` has a Float `fraction` and a signed integer `exponent`.
+`sinCospi()` and `sinhCosh()` each return a two-entry FloatVector with
+the sine or hyperbolic sine first, followed by the corresponding cosine.
+The result of `x.frexp()` has a Float `fraction` and a signed integer `exponent`.
 `fraction.ldexp(exponent)` restores x. Use `x.fmod(y)` for the remainder
 with truncated quotient and `x.remainder(y)` for the nearest integer
 quotient. `x.remquo(y)` returns the latter in `remainder` and the signed

@@ -153,31 +153,46 @@ pub unsafe extern "C" fn puremp_float_frexp(
     })
 }
 
-/// Return the sine of πa and write the owned cosine on success.
-///
-/// # Safety
-/// A non-null input must be a live float. The output must be null or a
-/// writable location for a new handle, disjoint from the input.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn puremp_float_sin_cospi(
-    a: *const PurempFloat,
-    p: u64,
-    rounding: c_int,
-    cosine: *mut *mut PurempFloat,
-) -> *mut PurempFloat {
-    catch_pointer(|| {
-        if cosine.is_null() || p == 0 || p >= 1 << 30 || !(0..=4).contains(&rounding) {
-            return None;
+macro_rules! rounded_pair {
+    ($name:ident, $method:ident, $description:literal) => {
+        #[doc=$description]
+        ///
+        /// # Safety
+        /// A non-null input must be a live float. The output must be null or a
+        /// writable location for a new handle, disjoint from the input.
+        #[unsafe(no_mangle)]
+        pub unsafe extern "C" fn $name(
+            a: *const PurempFloat,
+            p: u64,
+            rounding: c_int,
+            cosine: *mut *mut PurempFloat,
+        ) -> *mut PurempFloat {
+            catch_pointer(|| {
+                if cosine.is_null() || p == 0 || p >= 1 << 30 || !(0..=4).contains(&rounding) {
+                    return None;
+                }
+                let (s, c) = unsafe { a.as_ref() }?
+                    .0
+                    .$method(p, rounding_from_c(rounding))
+                    .ok()?;
+                let result = flt_handle(s);
+                unsafe { cosine.write(flt_handle(c)) };
+                Some(result)
+            })
         }
-        let (s, c) = unsafe { a.as_ref() }?
-            .0
-            .checked_sin_cospi(p, rounding_from_c(rounding))
-            .ok()?;
-        let result = flt_handle(s);
-        unsafe { cosine.write(flt_handle(c)) };
-        Some(result)
-    })
+    };
 }
+
+rounded_pair!(
+    puremp_float_sin_cospi,
+    checked_sin_cospi,
+    "Return the sine of πa and write the owned cosine on success."
+);
+rounded_pair!(
+    puremp_float_sinh_cosh,
+    checked_sinh_cosh,
+    "Return the hyperbolic sine and write the owned hyperbolic cosine on success."
+);
 
 /// Return the remainder and write the signed low 31 quotient bits on success.
 ///
@@ -423,6 +438,10 @@ rounded!(puremp_float_cospi, checked_cospi);
 rounded!(puremp_float_asin, checked_asin);
 rounded!(puremp_float_acos, checked_acos);
 rounded!(puremp_float_atan, checked_atan);
+rounded!(puremp_float_coshm1, checked_coshm1);
+rounded!(puremp_float_sinhc, checked_sinhc);
+rounded!(puremp_float_tanhc, checked_tanhc);
+rounded!(puremp_float_asinhc, checked_asinhc);
 rounded!(puremp_float_sinh, checked_sinh);
 rounded!(puremp_float_cosh, checked_cosh);
 rounded!(puremp_float_tanh, checked_tanh);

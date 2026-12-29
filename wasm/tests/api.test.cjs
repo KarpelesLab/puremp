@@ -445,6 +445,18 @@ test('binary scaling and signed remainders preserve integer parameters', () => {
     for (const obj of [r, fraction, x]) obj.free();
 });
 
+test('hyperbolic ratios, differences and paired evaluation', () => {
+    const x = f(-2), zero = f(0), pair = x.sinhCosh(113);
+    assert.equal(pair.get(0).compare(x.sinh(113)), 0);
+    assert.equal(pair.get(1).compare(x.cosh(113)), 0);
+    for (const op of ['sinhc', 'tanhc', 'asinhc']) {
+        assert.equal(zero[op]().toNumber(), 1);
+        assert.equal(x[op]().compare(x.neg()[op]()), 0);
+    }
+    assert.ok(f('1e-80').coshm1().toNumber() > 0);
+    for (const obj of [pair, x, zero]) obj.free();
+});
+
 test('half turns, stable logarithms, weighted sums and norms', () => {
     const x = f('0.25'), one = f(1);
     const v = x.sinCospi();

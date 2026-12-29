@@ -142,6 +142,7 @@ else:
 
 # Optional symbols keep earlier wheels usable for existing operations.
 for _names, _arity, _rounded in (
+    ("coshm1 sinhc tanhc asinhc", 1, True),
     ("sigmoid softplus log_sigmoid logit", 1, True),
     ("exprel log1pmx cosm1 cospi_m1", 1, True),
     ("exp2m1 exp10m1 log2p1 log10p1 sinc sincpi", 1, True),
@@ -207,7 +208,9 @@ if hasattr(_lib, "puremp_float_frexp"):
     _f.bind("frexp", _F, _F, _ct.POINTER(_I))
     _f.bind("ldexp", _F, _F, _I)
     _f.bind("remquo", _F, _F, _F, _U64, _CInt, _ct.POINTER(_ct.c_int32))
-    _f.bind("sin_cospi", _F, _F, _U64, _CInt, _ct.POINTER(_F))
+for _name in ("sin_cospi", "sinh_cosh"):
+    if hasattr(_lib, "puremp_float_" + _name):
+        _f.bind(_name, _F, _F, _U64, _CInt, _ct.POINTER(_F))
 if hasattr(_lib, "puremp_float_hypergeometric_pfq"):
     _f.bind("hypergeometric_pfq", _F, _F, _ct.POINTER(_F), _Size,
             _ct.POINTER(_F), _Size, _U64, _CInt)
@@ -1033,11 +1036,18 @@ class Float(_Number):
 
     def sin_cospi(self, precision=None, rounding=RoundingMode.NEAREST):
         """Sine and cosine of pi times the input."""
-        if not hasattr(_f, "sin_cospi"):
-            raise NotImplementedError("Rebuild puremp for Float.sin_cospi()")
+        return self._pair("sin_cospi", precision, rounding)
+
+    def sinh_cosh(self, precision=None, rounding=RoundingMode.NEAREST):
+        """Return the hyperbolic sine and cosine together."""
+        return self._pair("sinh_cosh", precision, rounding)
+
+    def _pair(self, name, precision, rounding):
+        if not hasattr(_f, name):
+            raise NotImplementedError(f"Rebuild puremp for Float.{name}()")
         c = _F()
         bits = self.precision if precision is None else _precision(precision)
-        sine = _f.sin_cospi(self, bits, _mode(rounding, RoundingMode), _ct.byref(c))
+        sine = getattr(_f, name)(self, bits, _mode(rounding, RoundingMode), _ct.byref(c))
         return self._own(sine, ValueError), self._own(c)
 
     def remquo(self, other, precision=None, rounding=RoundingMode.NEAREST):
@@ -1135,6 +1145,22 @@ class Float(_Number):
 
     def atan(self, precision=None, rounding=RoundingMode.NEAREST):
         return self._math("atan", (), precision, rounding)
+
+    def coshm1(self, precision=None, rounding=RoundingMode.NEAREST):
+        """Return cosh(x) - 1 without cancellation near zero."""
+        return self._math("coshm1", (), precision, rounding)
+
+    def sinhc(self, precision=None, rounding=RoundingMode.NEAREST):
+        """Return sinh(x)/x, with value 1 at zero."""
+        return self._math("sinhc", (), precision, rounding)
+
+    def tanhc(self, precision=None, rounding=RoundingMode.NEAREST):
+        """Return tanh(x)/x, with value 1 at zero."""
+        return self._math("tanhc", (), precision, rounding)
+
+    def asinhc(self, precision=None, rounding=RoundingMode.NEAREST):
+        """Return asinh(x)/x, with value 1 at zero."""
+        return self._math("asinhc", (), precision, rounding)
 
     def sinh(self, precision=None, rounding=RoundingMode.NEAREST):
         return self._math("sinh", (), precision, rounding)

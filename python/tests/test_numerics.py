@@ -6,6 +6,19 @@ from puremp import Float, RoundingMode
 
 
 class ScalarTests(unittest.TestCase):
+    def test_hyperbolic_ratios_and_pair(self):
+        tiny = Float(1, 96).ldexp(-2000)
+        self.assertEqual(tiny.coshm1(), Float(1, 96).ldexp(-4001))
+        self.assertGreater(tiny.sinhc(rounding=RoundingMode.TOWARD_POSITIVE), 1)
+        for method in (Float.tanhc, Float.asinhc):
+            self.assertEqual(method(Float(0)), 1)
+            self.assertLess(method(tiny, rounding=RoundingMode.TOWARD_NEGATIVE), 1)
+        x = Float(-3, 80)
+        for mode in RoundingMode:
+            pair = x.sinh_cosh(137, mode)
+            self.assertEqual(pair, (x.sinh(137, mode), x.cosh(137, mode)))
+            self.assertEqual([y.precision for y in pair], [137, 137])
+
     def test_probability_transforms(self):
         x = Float(1000, 113)
         self.assertEqual(x.sigmoid(), 1)

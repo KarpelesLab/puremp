@@ -260,6 +260,8 @@ PurempFloat *puremp_float_frexp(const PurempFloat *a, PurempInt **exponent);
 PurempFloat *puremp_float_ldexp(const PurempFloat *a, const PurempInt *shift);
 /* Return sine, writing cosine to *cosine. */
 PurempFloat *puremp_float_sin_cospi(const PurempFloat *a, uint64_t precision, int rounding, PurempFloat **cosine);
+/* Return hyperbolic sine, writing hyperbolic cosine to *cosine. */
+PurempFloat *puremp_float_sinh_cosh(const PurempFloat *a, uint64_t precision, int rounding, PurempFloat **cosine);
 /* Return IEEE remainder and write the signed low 31 bits of the quotient. */
 PurempFloat *puremp_float_remquo(const PurempFloat *a, const PurempFloat *b, uint64_t precision, int rounding, int32_t *quotient);
 
@@ -312,6 +314,12 @@ PurempFloat *puremp_float_cospi(const PurempFloat *a, uint64_t precision, int ro
 PurempFloat *puremp_float_asin(const PurempFloat *a, uint64_t precision, int rounding);
 PurempFloat *puremp_float_acos(const PurempFloat *a, uint64_t precision, int rounding);
 PurempFloat *puremp_float_atan(const PurempFloat *a, uint64_t precision, int rounding);
+/* cosh(x)-1, sinh(x)/x, tanh(x)/x and asinh(x)/x.
+ * All three ratios have value 1 at zero. */
+PurempFloat *puremp_float_coshm1(const PurempFloat *a, uint64_t precision, int rounding);
+PurempFloat *puremp_float_sinhc(const PurempFloat *a, uint64_t precision, int rounding);
+PurempFloat *puremp_float_tanhc(const PurempFloat *a, uint64_t precision, int rounding);
+PurempFloat *puremp_float_asinhc(const PurempFloat *a, uint64_t precision, int rounding);
 PurempFloat *puremp_float_sinh(const PurempFloat *a, uint64_t precision, int rounding);
 PurempFloat *puremp_float_cosh(const PurempFloat *a, uint64_t precision, int rounding);
 PurempFloat *puremp_float_tanh(const PurempFloat *a, uint64_t precision, int rounding);

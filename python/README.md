@@ -420,10 +420,19 @@ ln(1 + x) − x when x > −1. The cosine differences `cosm1` and
 `cospi_m1` take radians and half turns respectively. Each computes
 the result with a single final rounding, even near zero.
 
+`x.coshm1()` similarly retains the small difference cosh(x) − 1.
+`sinhc`, `tanhc` and `asinhc` divide the corresponding hyperbolic
+function by x and return 1 at zero. When both values are needed,
+`x.sinh_cosh()` shares work and returns a pair in that order.
+
 ```pycon
 >>> from puremp import Float
 >>> x = Float(1, 96).ldexp(-2000)
 >>> x.cosm1() == x.log1pmx() == Float(-1, 96).ldexp(-4001)
+True
+>>> x.coshm1() == Float(1, 96).ldexp(-4001)
+True
+>>> x.sinh_cosh() == (x, 1)
 True
 
 ```

@@ -36,6 +36,7 @@ object ufuncs support broadcasting and the `out` and `where` arguments.
 | Fused arithmetic | `fma(x, y, z)` |
 | Exponential ratio and log remainder | `exprel`, `log1pmx` |
 | Cosine minus one | `cosm1` (radians), `cospi_m1` (half turns) |
+| Hyperbolic functions | `coshm1`, `sinhc`, `tanhc`, `asinhc`, `sinh_cosh` |
 | Probability transforms | `sigmoid`, `softplus`, `log_sigmoid`, `logit` |
 | Shifted exponentials and logarithms | `exp2m1`, `exp10m1`, `log2p1`, `log10p1` |
 | Cardinal sines | `sinc` (radians), `sincpi` (same normalization as `np.sinc`) |
@@ -50,6 +51,9 @@ object ufuncs support broadcasting and the `out` and `where` arguments.
 Pass Float operands to preserve a specific precision throughout. Tail
 functions use the scalar approximation by default. For certified directed
 rounding, use the scalar methods with an explicit rounding mode.
+
+`s, c = mp.sinh_cosh(x)` fills separate arrays for hyperbolic sine and
+cosine in one pass. You can reuse both arrays with `out=(s, c)`.
 
 ## Reductions and matrix products
 

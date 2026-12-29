@@ -439,6 +439,10 @@ float_methods! {
     asin => asin: checked_asin;
     acos => acos: checked_acos;
     atan => atan: checked_atan;
+    coshm1 => coshm1: checked_coshm1;
+    sinhc => sinhc: checked_sinhc;
+    tanhc => tanhc: checked_tanhc;
+    asinhc => asinhc: checked_asinhc;
     sinh => sinh: checked_sinh;
     cosh => cosh: checked_cosh;
     tanh => tanh: checked_tanh;
@@ -574,6 +578,14 @@ impl Float {
         };
         let (r, q) = self.0.checked_remquo(&other.0, p, rounding(mode)?)?;
         Ok(Remainder(Self::wrap(r)?.0, q))
+    }
+    /// Two entries, hyperbolic sine followed by hyperbolic cosine.
+    #[wasm_bindgen(js_name=sinhCosh)]
+    pub fn sinh_cosh(&self, precision: Option<f64>, mode: Option<String>) -> JsResult<FloatVector> {
+        let (s, c) = self
+            .0
+            .checked_sinh_cosh(self.p(precision)?, rounding(mode)?)?;
+        Ok(FloatVector(vec![Self::wrap(s)?.0, Self::wrap(c)?.0]))
     }
     /// Two entries, sine followed by cosine of πx.
     #[wasm_bindgen(js_name=sinCospi)]

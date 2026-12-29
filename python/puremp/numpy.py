@@ -38,17 +38,22 @@ def _convert(values, precision, rounding, preserve):
     return out
 
 
-def _ufunc(method, arity):
+def _ufunc(method, arity, outputs=1):
     def apply(x, *args):
         return method(x if isinstance(x, Float) else Float(x), *args)
     apply.__name__ = method.__name__
-    return np.frompyfunc(apply, arity, 1)
+    return np.frompyfunc(apply, arity, outputs)
 
 
 # True object ufuncs support broadcasting, out= and where=, without
 # converting the results to native floats.
 exprel = _ufunc(Float.exprel, 1)
 log1pmx = _ufunc(Float.log1pmx, 1)
+coshm1 = _ufunc(Float.coshm1, 1)
+sinhc = _ufunc(Float.sinhc, 1)
+tanhc = _ufunc(Float.tanhc, 1)
+asinhc = _ufunc(Float.asinhc, 1)
+sinh_cosh = _ufunc(Float.sinh_cosh, 1, 2)
 cosm1 = _ufunc(Float.cosm1, 1)
 cospi_m1 = _ufunc(Float.cospi_m1, 1)
 sigmoid = _ufunc(Float.sigmoid, 1)

@@ -124,7 +124,7 @@ impl Float {
         if p > limit {
             return Err(Error::ResourceLimit);
         }
-        if self.is_zero() || 2 * (top(self) + 1) < -i128::from(p) {
+        if self.is_zero() || tiny_pair(top(self), p) {
             return Ok((
                 self.checked_sinh_with_limit(p, mode, limit)?,
                 self.checked_cosh_with_limit(p, mode, limit)?,
@@ -324,19 +324,6 @@ pub(super) fn evaluate_hyperbolic(
     }
     let negative = x.is_sign_negative();
     if matches!(op, Asinh | Asinhc | Acosh | Atanh) {
-        if op != Acosh
-            && let Some(value) = super::inverse::cubic_term(
-                a.significand().unwrap(),
-                i128::from(a.exponent().unwrap()),
-                negative,
-                op,
-                p,
-                mode,
-                limit,
-            )
-        {
-            return value;
-        }
         return refine(p, limit, |w| {
             if w < 5 {
                 return Ok(None);

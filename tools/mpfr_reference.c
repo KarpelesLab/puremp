@@ -426,6 +426,30 @@ static void high_precision_special_cases(mpfr_ptr x, mpfr_ptr epsilon) {
         }
         mpfr_clear(t);
     }
+    /* First two terms exactly dyadic, third term far beyond the
+     * default working-precision budget. Also test the paired calls. */
+    for (int sign = -1; sign <= 1; sign += 2) {
+        mpfr_set_si_2exp(x, 3 * sign, -4001, MPFR_RNDN);
+        emit("sin", mpfr_sin, x, 8192);
+        emit("cos", mpfr_cos, x, 8192);
+        emit("tan", mpfr_tan, x, 8192);
+        emit("asin", mpfr_asin, x, 8192);
+        emit("sinh", mpfr_sinh, x, 8192);
+        emit("cosh", mpfr_cosh, x, 8192);
+        emit("tanh", mpfr_tanh, x, 8192);
+        composed(x, 8192, SINC);
+        composed(x, 8192, COSM1);
+        composed(x, 8192, COSHM1);
+        composed(x, 8192, SINHC);
+        composed(x, 8192, TANHC);
+        mpfr_t near;
+        mpfr_init2(near, 8192);
+        mpfr_set_si_2exp(near, 9 * sign, -8003, MPFR_RNDN);
+        mpfr_add_ui(near, near, 1, MPFR_RNDN);
+        if (sign < 0) emit("acos", mpfr_acos, near, 8192);
+        else emit("acosh", mpfr_acosh, near, 8192);
+        mpfr_clear(near);
+    }
     /* MPFR's default exponent range can still represent these tails. */
     mpfr_set_ui_2exp(x, 1, 14, MPFR_RNDN);
     emit("erfc", mpfr_erfc, x, 113);

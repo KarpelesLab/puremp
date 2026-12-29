@@ -94,7 +94,7 @@ impl Float {
         if p > limit {
             return Err(Error::ResourceLimit);
         }
-        if self.is_zero() || 2 * (top(self) + 1) < -i128::from(p) {
+        if self.is_zero() || tiny_pair(top(self), p) {
             // Handle signed zeros and very small arguments before scaling.
             return Ok((
                 self.checked_sin_with_limit(p, mode, limit)?,

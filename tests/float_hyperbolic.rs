@@ -320,7 +320,7 @@ fn small_inverse_series_agree_with_directed_logarithms() {
 }
 
 #[test]
-fn exact_cubic_and_strictly_positive_next_term() {
+fn two_exact_terms_and_strictly_positive_next_term() {
     // Here the cubic truncation is exactly representable and the next
     // term is more than 7,000 bits below the result precision.
     let p = 8192;
@@ -328,10 +328,22 @@ fn exact_cubic_and_strictly_positive_next_term() {
     let one = pow2(0);
     let third = Float::from_int_exp(&Int::from(3), -8002, 2, Nearest);
     let sixth = third.ldexp(-1);
-    let atan = x.mul(&one.sub(&third, p, Nearest), p, Nearest);
-    let atanh = x.mul(&one.add(&third, p, Nearest), p, Nearest);
+    let half = x.mul(&x, p, Nearest).ldexp(-1);
+    let twelfth = sixth.ldexp(-1);
+    let sinhc = one.add(&sixth, p, Nearest);
     let asinhc = one.sub(&sixth, p, Nearest);
-    let asinh = x.mul(&asinhc, p, Nearest);
+    let tanhc = one.sub(&third, p, Nearest);
+    let sinh = x.mul(&sinhc, p, Nearest);
+    let cosh = one.add(&half, p, Nearest);
+    let coshm1 = half.mul(&one.add(&twelfth, p, Nearest), p, Nearest);
+    let sin = x.mul(&asinhc, p, Nearest);
+    let cos = one.sub(&half, p, Nearest);
+    let cosm1 = half.mul(&one.sub(&twelfth, p, Nearest), p, Nearest).neg();
+    let tan = x.mul(&one.add(&third, p, Nearest), p, Nearest);
+    let tanh = x.mul(&tanhc, p, Nearest);
+    let quarter_sixth = sixth.ldexp(-2);
+    let acos = x.mul(&one.add(&quarter_sixth, p, Nearest), p, Nearest);
+    let acosh = x.mul(&one.sub(&quarter_sixth, p, Nearest), p, Nearest);
     for m in MODES {
         let upward = |a: &Float| {
             if matches!(m, TowardPositive | AwayFromZero) {
@@ -340,12 +352,47 @@ fn exact_cubic_and_strictly_positive_next_term() {
                 a.clone()
             }
         };
-        assert_eq!(x.checked_atan_with_limit(p, m, p), Ok(upward(&atan)));
-        assert_eq!(x.checked_atanh_with_limit(p, m, p), Ok(upward(&atanh)));
-        assert_eq!(x.checked_asinh_with_limit(p, m, p), Ok(upward(&asinh)));
+        type Limited = fn(&Float, u64, puremp::RoundingMode, u64) -> puremp::Result<Float>;
+        for (f, leading) in [
+            (Float::checked_atan_with_limit as Limited, &tanh),
+            (Float::checked_atanh_with_limit, &tan),
+            (Float::checked_asinh_with_limit, &sin),
+            (Float::checked_asinhc_with_limit, &asinhc),
+            (Float::checked_sinh_with_limit, &sinh),
+            (Float::checked_cosh_with_limit, &cosh),
+            (Float::checked_tanh_with_limit, &tanh),
+            (Float::checked_sinhc_with_limit, &sinhc),
+            (Float::checked_tanhc_with_limit, &tanhc),
+            (Float::checked_coshm1_with_limit, &coshm1),
+            (Float::checked_asin_with_limit, &sinh),
+            (Float::checked_sin_with_limit, &sin),
+            (Float::checked_cos_with_limit, &cos),
+            (Float::checked_tan_with_limit, &tan),
+            (Float::checked_sinc_with_limit, &asinhc),
+        ] {
+            assert_eq!(f(&x, p, m, p), Ok(upward(leading)));
+        }
+        let expected = if matches!(m, TowardNegative | AwayFromZero) {
+            cosm1.next_down()
+        } else {
+            cosm1.clone()
+        };
+        assert_eq!(x.checked_cosm1_with_limit(p, m, p), Ok(expected));
         assert_eq!(
-            x.neg().checked_asinhc_with_limit(p, m, p),
-            Ok(upward(&asinhc))
+            x.checked_sin_cos_with_limit(p, m, p),
+            Ok((upward(&sin), upward(&cos)))
+        );
+        assert_eq!(
+            x.checked_sinh_cosh_with_limit(p, m, p),
+            Ok((upward(&sinh), upward(&cosh)))
+        );
+        assert_eq!(
+            one.sub(&half, p, Nearest).checked_acos_with_limit(p, m, p),
+            Ok(upward(&acos))
+        );
+        assert_eq!(
+            one.add(&half, p, Nearest).checked_acosh_with_limit(p, m, p),
+            Ok(upward(&acosh))
         );
     }
 }

@@ -168,7 +168,7 @@ fn angle(y: &Float, x: &Float, p: u64, mode: RoundingMode, limit: u64) -> Result
         }
         if quadrant.offset == 0
             && rem.is_zero()
-            && let Some(value) = cubic_term(
+            && let Some(value) = two_terms(
                 &center,
                 scale - i128::from(w),
                 yn,
@@ -339,62 +339,6 @@ impl Quadrant {
             p,
             mode,
         )
-    }
-}
-
-// For t = M·2^(−b), M odd and 0 < t < 1/2, write f(t)/t as
-// 1 ± t²/d + r. For atan and asinh the alternating terms give
-// 0 < r < t⁴. For atanh the remaining tail is at most
-// t⁴/(5(1−t²)) < t⁴. When 3 divides M, the first two terms
-// are exactly dyadic. This can put a directed rounding boundary
-// thousands of bits before the next nonzero coefficient.
-pub(super) fn cubic_term(
-    sig: &Nat,
-    exp: i128,
-    negative: bool,
-    op: Function,
-    p: u64,
-    mode: RoundingMode,
-    limit: u64,
-) -> Option<Result<Float>> {
-    let e = exp + i128::from(sig.bit_len()) - 1;
-    // After factoring out 2^e (or 1 for the ratio), the leading
-    // value lies in [1/2, 4). Its correction is below 2·t⁴.
-    let tail = 4 * (e + 1) + 1;
-    if tail > -i128::from(p) - 2 {
-        return None;
-    }
-    let tz = sig.trailing_zeros();
-    let b = -exp - i128::from(tz);
-    let ratio = op == Function::Asinhc;
-    let shift = 2 * b + i128::from(matches!(op, Function::Asinh | Function::Asinhc));
-    let grid = shift + if ratio { 0 } else { b + e };
-    if grid > i128::from(limit) || tail > -grid {
-        return None;
-    }
-    let m = sig.shr(tz);
-    let (third, rem) = m.divmod_small(3);
-    if rem != 0 {
-        return None;
-    }
-    let mut value = Nat::one().shl(shift as u64);
-    let term = m.mul(&third);
-    if op == Function::Atanh {
-        value.add_assign_limbs(term.as_limbs());
-    } else {
-        value.sub_assign_limbs(term.as_limbs());
-    }
-    if ratio {
-        Some(perturb_sig(false, &value, -grid, true, p, mode))
-    } else {
-        Some(perturb_sig(
-            negative,
-            &m.mul(&value),
-            e - grid,
-            true,
-            p,
-            mode,
-        ))
     }
 }
 

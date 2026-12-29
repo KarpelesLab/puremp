@@ -318,6 +318,91 @@ fn cubic(x: &Float, outward: bool, p: u64, mode: RoundingMode) -> Option<Result<
     (e < -1 && 3 * (e + 1) <= grid).then(|| perturb(x, outward, p, mode))
 }
 
+// Both paired APIs must allow the scalar shortcuts when either
+// the first or second Taylor truncation can settle the rounding.
+fn tiny_pair(e: i128, p: u64) -> bool {
+    2 * (e + 1) < -i128::from(p) || 4 * (e + 1) + 2 <= -i128::from(p) - 2
+}
+
+// A dyadic Taylor truncation can land exactly on a rounding boundary
+// thousands of bits before the next nonzero term. For 0 < t < 1/2,
+// write the magnitude as L·(1 ± t²/d + r), L = 1, t or t²/2.
+// In all cases 0 < r < t⁴. For sin, cos, atan and asinh use the
+// alternating tail. For sinh, cosh, asin and atanh the terms after
+// t²/d start at most at t⁴/5 and decrease with ratio ≤ t².
+// For tan and tanh, integrate |f²(u)−u²|: 0 < f(u) < 2u gives
+// |f(u)−u| < 4u³/3, hence |f²(u)−u²| < 4u⁴. The sign of
+// f′(u)−(1 ± u²) is positive for both.
+fn two_terms(
+    sig: &Nat,
+    exp: i128,
+    negative: bool,
+    op: Function,
+    p: u64,
+    mode: RoundingMode,
+    limit: u64,
+) -> Option<Result<Float>> {
+    use Function::*;
+    let e = exp + i128::from(sig.bit_len()) - 1;
+    // Normalize L to [1,4) by factoring out a power of two.
+    // The remaining leading value is ≥ 1/2 and the tail < 4t⁴.
+    let tail = 4 * (e + 1) + 2;
+    if tail > -i128::from(p) - 2 {
+        return None;
+    }
+    let (d, power, add, neg): (u64, i128, bool, bool) = match op {
+        Cos => (2, 0, false, false),
+        Cosh => (2, 0, true, false),
+        Sinc | Asinhc => (6, 0, false, false),
+        Sinhc => (6, 0, true, false),
+        Tanhc => (3, 0, false, false),
+        Atan | Tanh => (3, 1, false, negative),
+        Tan | Atanh => (3, 1, true, negative),
+        Sin | Asinh => (6, 1, false, negative),
+        Asin | Sinh => (6, 1, true, negative),
+        Cosm1 => (12, 2, false, true),
+        Coshm1 => (12, 2, true, false),
+        _ => return None,
+    };
+    // t = M·2^(−b), M odd. The only possible odd denominator is 3.
+    // Require the tail to be below both the rounding and dyadic grids.
+    let tz = sig.trailing_zeros();
+    let b = -exp - i128::from(tz);
+    let shift = 2 * b + i128::from(d.trailing_zeros());
+    let grid = shift + power * (b + e);
+    if grid > i128::from(limit) || tail > -grid {
+        return None;
+    }
+    let m = sig.shr(tz);
+    let term = if d == 2 {
+        m.square()
+    } else {
+        let (third, rem) = m.divmod_small(3);
+        if rem != 0 {
+            return None;
+        }
+        m.mul(&third)
+    };
+    let mut value = Nat::one().shl(shift as u64);
+    if add {
+        value.add_assign_limbs(term.as_limbs());
+    } else {
+        value.sub_assign_limbs(term.as_limbs());
+    }
+    let scale = match power {
+        0 => 0,
+        1 => {
+            value = m.mul(&value);
+            e
+        }
+        _ => {
+            value = m.square().mul(&value);
+            2 * e - 1
+        }
+    };
+    Some(perturb_sig(neg, &value, scale - grid, true, p, mode))
+}
+
 // Near one, acos(1−d)=2 asin(sqrt(d/2)) and
 // acosh(1+d)=2 asinh(sqrt(d/2)). If sqrt(2d) is exactly dyadic,
 // the correction is strictly positive/negative and < (sqrt(2d))³.
@@ -347,7 +432,24 @@ fn endpoint(
     if exact != core::cmp::Ordering::Equal {
         return None;
     }
-    cubic(&root, !hyperbolic, p, mode)
+    cubic(&root, !hyperbolic, p, mode).or_else(|| {
+        // The half-angle formula gives a second exact approximation
+        // whenever the cubic coefficient is dyadic.
+        two_terms(
+            root.significand().unwrap(),
+            i128::from(root.exponent().unwrap()) - 1,
+            false,
+            if hyperbolic {
+                Function::Asinh
+            } else {
+                Function::Asin
+            },
+            p,
+            mode,
+            limit,
+        )
+        .map(|answer| answer.and_then(|y| y.checked_ldexp(1)))
+    })
 }
 
 fn evaluate(x: &Float, op: Function, p: u64, mode: RoundingMode, limit: u64) -> Result<Float> {
@@ -358,6 +460,11 @@ fn evaluate(x: &Float, op: Function, p: u64, mode: RoundingMode, limit: u64) -> 
     }
     if p > limit {
         return Err(Error::ResourceLimit);
+    }
+    if let Repr::Normal { sig, exp, neg } = &x.repr
+        && let Some(value) = two_terms(sig, i128::from(*exp), *neg, op, p, mode, limit)
+    {
+        return value;
     }
     if matches!(
         op,

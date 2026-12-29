@@ -60,22 +60,22 @@ under load. Inspect the paired samples before attributing a change to code.
 ## Numerical workloads
 
 Use `--numerics` to select the [numerical suite](../tools/numerics_benchmarks.rs).
-Both revisions need real FFTs and convolution, hyperbolic sine, Taylor
+Both revisions need real FFTs, DCT-II, convolution, hyperbolic sine, Taylor
 reversion, quadrature, Chebyshev interpolation, cubic splines, logistic
-regression, LU, QR and sparse Lanczos. To compare with a revision that
+regression, LU, QR, SVD and sparse Lanczos. To compare with a revision that
 supports the full suite, run
 
 ```sh
-python3 tools/benchmarks.py --numerics --base 959fa05 --head HEAD --pairs 7 \
+python3 tools/benchmarks.py --numerics --base 1c40d25 --head HEAD --pairs 7 \
     --output target/benchmarks/numerics
 ```
 
 The runner measures the following operations after checking representative
 results against known values.
 
-- Real FFTs at 1,536 and 2,048 points, a linear convolution of two distinct
-  2,048-sample signals and a self-convolution at 128 bits. Each call includes
-  transform setup.
+- Real FFTs at 514, 1,536 and 2,048 points, a 1,022-point DCT-II,
+  a linear convolution of two distinct 2,048-sample signals and a
+  self-convolution at 128 bits. Each call includes transform setup.
 - One-shot real convolution of 4,096 samples with 23 coefficients and
   8,192 samples with 600 coefficients at 128 bits. The checks cover both
   edges and three complete windows of each kernel.
@@ -91,6 +91,9 @@ results against known values.
 - Setup of 48-point Gauss–Legendre and 512-point Gauss–Chebyshev rules,
   and interpolation of x² at 512 interior Chebyshev nodes. The setup
   timings exclude evaluation of the second moment used for validation.
+- Repeated tanh–sinh integration of x² on [0, 1] at 128 bits. Each
+  call requests an absolute tolerance of 2⁻¹¹⁶ and allows 2,048 evaluations.
+  The driver checks the result against 1/3 before timing.
 - Full integral of an existing 1,024-piece clamped cubic spline at
   128 bits. Exact endpoint slopes make the spline reproduce x³ on
   [0, 1], where its integral is 1/4.
@@ -105,6 +108,9 @@ results against known values.
   with many zeros. Use `tridiagonal_lu` when the three bands are available.
 - Thin QR factorization of a dense 256 × 16 real matrix at 112 bits.
   The checks verify that QR reproduces the input and QᵀQ is the identity.
+- Thin SVD and spectral condition number of a dense 64 × 8 matrix
+  at 112 bits. The driver checks the reconstruction and compares the
+  condition number with the ratio of the largest and smallest singular values.
 - Three eigenpairs of a 32 × 32 second-difference matrix by sparse
   Lanczos at 112 bits. The initial vector is the first coordinate vector.
 

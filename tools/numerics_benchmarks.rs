@@ -3,7 +3,8 @@
 use puremp::{
     ChebyshevSeries, CubicSpline, Float, GaussRule, Int, Matrix, Rational, Ring,
     RoundingMode::{Nearest, TowardNegative as Down, TowardPositive as Up},
-    SparseMatrix, Taylor, convolve_real, lanczos, logistic_regression, lu, qr, rfft,
+    SparseMatrix, Taylor, condition_number, convolve_real, dct, integrate_tanh_sinh, lanczos,
+    logistic_regression, lu, qr, rfft, svd,
 };
 use std::hint::black_box;
 mod benchmark_measure;
@@ -16,7 +17,7 @@ fn main() {
     interpolation();
     regression();
     factor();
-    tall_qr();
+    tall_factors();
     spectrum();
 }
 
@@ -25,21 +26,22 @@ fn signals() {
     let f = |x: i32| Float::from_f64(f64::from(x), p, Nearest);
     let samples = |n, m: i32| (0..n).map(|j| f(j % m - m / 2)).collect::<Vec<_>>();
     let (a, b) = (samples(2048, 23), samples(2048, 31));
-    let spectrum = rfft(&a, p).unwrap();
-    assert_eq!(spectrum.len(), 1025);
-    assert_eq!(spectrum[0].re, Float::sum(&a, p, Nearest));
-    assert!(spectrum[0].im.is_zero());
-    measure("2048-point real FFT, 128 bits", || {
-        rfft(black_box(&a), p).unwrap()
-    });
-    let mixed = &a[..1536];
-    let bins = rfft(mixed, p).unwrap();
-    assert_eq!(bins.len(), 769);
-    assert_eq!(bins[0].re, Float::sum(mixed, p, Nearest));
-    assert!(bins[0].im.is_zero());
-    measure("1536-point real FFT, 128 bits", || {
-        rfft(black_box(mixed), p).unwrap()
-    });
+    // Lengths 514 and 1022 include prime factors above seven.
+    for n in [2048, 1536, 514] {
+        let input = &a[..n];
+        let run = || rfft(black_box(input), p).unwrap();
+        let bins = run();
+        assert_eq!(bins.len(), n / 2 + 1);
+        assert_eq!(bins[0].re, Float::sum(input, p, Nearest));
+        assert!(bins[0].im.is_zero());
+        measure(&format!("{n}-point real FFT, 128 bits"), run);
+    }
+    let input = &a[..1022];
+    let cosines = || dct(black_box(input), p).unwrap();
+    let coeffs = cosines();
+    assert_eq!(coeffs.len(), input.len());
+    assert_eq!(coeffs[0], Float::sum(input, p, Nearest));
+    measure("1022-point DCT-II, 128 bits", cosines);
     for (name, other) in [("real convolution", &b), ("real self-convolution", &a)] {
         let product = convolve_real(&a, other, p).unwrap();
         assert_eq!(product.len(), 4095);
@@ -194,6 +196,10 @@ fn interpolation() {
         Float::pi(p, Nearest).ldexp(-1)
     );
     measure("512-point Gauss-Chebyshev setup, 128 bits", chebyshev);
+    let (zero, tol) = (f(0.), b.ldexp(-116));
+    let tanh_sinh = || integrate_tanh_sinh(|x| x * x, &zero, &b, p, black_box(&tol), 2048).unwrap();
+    assert!((tanh_sinh().value - &b / f(3.)).abs() < tol);
+    measure("tanh-sinh integral of x² on [0, 1], 128 bits", tanh_sinh);
     let fit = || ChebyshevSeries::interpolate(black_box(512), &a, &b, p, |x| x * x).unwrap();
     assert_eq!(fit().integral().unwrap(), second);
     measure("512-point Chebyshev interpolation, 128 bits", fit);
@@ -269,18 +275,24 @@ fn factor() {
     measure("dense LU and solve, tridiagonal order 96, 128 bits", solve);
 }
 
-fn tall_qr() {
-    let (m, n) = (256, 16);
+fn tall_factors() {
     let p = 112;
     let f = |x| Float::from_int(&Int::from(x), p, Nearest);
-    let entries = (0..m * n)
-        .map(|k| {
-            let (i, j) = (k / n, k % n);
-            let x = (37 * i + 53 * j + 11 * i * j + 17 * j * j + 3 * i * i) % 127;
-            f(x as i64 - 63 + if i == j { 211 } else { 0 })
-        })
-        .collect();
-    let a = Matrix::new(m, n, entries);
+    let matrix = |m, n| {
+        Matrix::new(
+            m,
+            n,
+            (0..m * n)
+                .map(|k| {
+                    let (i, j) = (k / n, k % n);
+                    let x = (37 * i + 53 * j + 11 * i * j + 17 * j * j + 3 * i * i) % 127;
+                    f(x as i64 - 63 + if i == j { 211 } else { 0 })
+                })
+                .collect(),
+        )
+    };
+    let n = 16;
+    let a = matrix(256, n);
     let run = || qr(black_box(&a), p).unwrap();
     let factors = run();
     let tol = f(1).ldexp(-96);
@@ -299,6 +311,25 @@ fn tall_qr() {
         &Matrix::identity_like(&f(1), n),
     );
     measure("real QR, 256 by 16, 112 bits", run);
+
+    let a = matrix(64, 8);
+    let run = || svd(black_box(&a), p, 64).unwrap();
+    let factors = run();
+    let values = &factors.singular_values;
+    assert_eq!(values.len(), 8);
+    assert!(values.windows(2).all(|pair| pair[0] >= pair[1]));
+    assert!(values[7] > f(0));
+    let mut scaled = factors.u;
+    for row in scaled.as_mut_slice().chunks_exact_mut(8) {
+        for (x, s) in row.iter_mut().zip(values) {
+            *x = &*x * s;
+        }
+    }
+    check(&scaled.mul(&factors.vt), &a);
+    measure("real SVD, 64 by 8, 112 bits", run);
+    let condition = || condition_number(black_box(&a), p, 64).unwrap();
+    assert!((condition() - &values[0] / &values[7]).abs() < tol);
+    measure("spectral condition number, 64 by 8, 112 bits", condition);
 }
 
 fn spectrum() {

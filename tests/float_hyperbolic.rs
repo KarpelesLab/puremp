@@ -224,10 +224,11 @@ fn exponent_limits_apply_to_the_final_result() {
 
 #[test]
 fn higher_precision_bounds_cover_series_crossovers_and_saturation() {
-    let w = 1536;
+    let w = 2432;
     for a in [
         pow2(-33),
         pow2(-17),
+        Float::from_int_exp(&Int::from(37), -22, 6, Nearest),
         pow2(-16),
         pow2(-3),
         pow2(-2),
@@ -247,7 +248,7 @@ fn higher_precision_bounds_cover_series_crossovers_and_saturation() {
         };
         let lo = bounds(TowardNegative);
         let hi = bounds(TowardPositive);
-        for p in [1, 2, 53, 102, 103, 191, 192, 512, 1024] {
+        for p in [1, 2, 53, 102, 103, 191, 192, 512, 1024, 1127, 1128, 2048] {
             for m in MODES {
                 for x in [&a, &a.neg()] {
                     for (i, f) in [Float::coshm1, Float::sinhc, Float::tanhc, Float::asinhc]

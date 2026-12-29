@@ -378,6 +378,15 @@ static void high_precision_special_cases(mpfr_ptr x, mpfr_ptr epsilon) {
     static const mpfr_prec_t bits[] = {1024, 2048, 4096};
     for (size_t i = 0; i < sizeof bits / sizeof bits[0]; ++i) {
         mpfr_prec_t p = bits[i];
+        /* Reach the direct small-argument series at high precision
+         * and the first rectangular blocks of odd and even terms. */
+        mpfr_set_si_2exp(x, -37, -22, MPFR_RNDN);
+        emit("sinh", mpfr_sinh, x, p);
+        emit("cosh", mpfr_cosh, x, p);
+        emit("tanh", mpfr_tanh, x, p);
+        composed(x, p, COSHM1);
+        composed(x, p, SINHC);
+        composed(x, p, TANHC);
         mpfr_set_ui_2exp(x, 37, -5, MPFR_RNDN);
         emit("gamma", mpfr_gamma, x, p);
         emit("ln_gamma", mpfr_lngamma, x, p);

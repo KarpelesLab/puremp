@@ -67,6 +67,7 @@ impl Float {
         Asinhc,
         "Correctly rounded asinh(x)/x for finite x, extended by 1 at zero."
     );
+
     /// Returns the correctly rounded hyperbolic sine, preserving signed
     /// zeros and infinities. For fallible evaluation use [`Float::checked_sinh`].
     pub fn sinh(&self, p: u64, mode: RoundingMode) -> Float {
@@ -287,7 +288,7 @@ pub(super) fn evaluate_hyperbolic(
                 // cosh(a) − 1 = 2 sinh²(a/2). Keep the factor
                 // 2^(e−1) outside the series until after squaring.
                 return refine(p, limit, |w| {
-                    let (s, _, radius) = small(&a, e - 1, w)?;
+                    let (s, _, radius) = small(&a, e - 1, w, false)?;
                     if s <= radius {
                         return Ok(None);
                     }
@@ -305,6 +306,21 @@ pub(super) fn evaluate_hyperbolic(
         && let Some(value) = cubic(x, matches!(op, Sinh | Atanh), p, mode)
     {
         return value;
+    }
+    if matches!(op, Sinhc | Tanhc) && use_series(e, p) {
+        // The odd series already gives sinh(a)/a. Avoid multiplying
+        // and dividing by a, and use tanhc(a) = sinhc(a)/cosh(a).
+        return refine(p, limit, |w| {
+            let shift = i128::from(a.exponent().unwrap()) + i128::from(w);
+            let r = shifted_magnitude(a.significand().unwrap(), shift)?;
+            let (s, c, err) = small_series(r, w, op == Tanhc);
+            let radius = Int::from_u64(err);
+            if op == Sinhc {
+                agree(Int::from(s), radius, -i128::from(w), p, mode)
+            } else {
+                tangent(Int::from(s), Int::from(c), radius, p, mode)
+            }
+        });
     }
     let negative = x.is_sign_negative();
     if matches!(op, Asinh | Asinhc | Acosh | Atanh) {
@@ -378,6 +394,10 @@ impl Bounds {
     }
 }
 
+fn use_series(e: i128, p: u64) -> bool {
+    e < -16 || (e < -1 && p < 192)
+}
+
 fn with_pair<T>(
     a: &Float,
     p: u64,
@@ -388,9 +408,9 @@ fn with_pair<T>(
     if e >= 63 {
         return Err(Error::Overflow);
     }
-    if e < -16 || (e < -1 && p < 192) {
+    if use_series(e, p) {
         return refine(p, limit, |w| {
-            let (s, c, radius) = small(a, e, w)?;
+            let (s, c, radius) = small(a, e, w, true)?;
             let bounds = |mid: Int, scale: i128| Bounds {
                 lo: mid.sub(&radius),
                 hi: mid.add(&radius),
@@ -401,7 +421,12 @@ fn with_pair<T>(
     }
     let extra = e.max(0) as u64;
     let j = halvings(p, extra, limit, true);
-    refine(p + extra + 2 * j, limit, |w| {
+    // Subtracting exp(−a) costs about −e bits for a < 1.
+    let guard = (-e).max(0) as u64;
+    refine((p + extra + 2 * j + guard).min(limit), limit, |w| {
+        if w <= extra {
+            return Ok(None);
+        }
         let Some((lo, hi, exp)) = exp_bounds(a, false, w, extra, j)? else {
             return Ok(None);
         };
@@ -417,12 +442,12 @@ fn with_pair<T>(
         } else {
             let unit = (-exp) as u64;
             let left = if i128::from(lo.bit_len()) <= -exp {
-                Int::ONE.mul_2k(unit)
+                &Int::ONE.mul_2k(unit)
             } else {
-                lo.clone()
+                &lo
             };
-            let m = Int::ONE.mul_2k(2 * unit).div_trunc(&left);
-            (m.sub(&hi.sub(&left)), m.add_u64(1))
+            let m = Int::ONE.mul_2k(2 * unit).div_trunc(left);
+            (m.sub(&hi.sub(left)), m.add_u64(1))
         };
         let s = Bounds {
             lo: lo.sub(&h),
@@ -440,62 +465,72 @@ fn with_pair<T>(
 
 // Compute sinh(a)/2^e and cosh(a) for 0<a<1/2. The explicit
 // exponent can be decreased by one to evaluate at half the input.
-// Both sinh(a)/a and cosh(a) and their derivatives have magnitude <2.
-// One unit is lost truncating a, one truncating its normalized value.
-// Each series term has <3 units error (≤1/4 of the preceding
-// error, <1 for a², <1 for division). Once both terms truncate to
-// zero the tails cost <4. The normalized factor is smaller than 2.
-fn small(a: &Float, e: i128, w: u64) -> Result<(Int, Int, Int)> {
+// The normalized factor is < 2. Its truncation costs at most
+// two units, and truncating the product costs one.
+fn small(a: &Float, e: i128, w: u64, both: bool) -> Result<(Int, Int, Int)> {
     let n = shifted_magnitude(
         a.significand().unwrap(),
         i128::from(w + 1) - i128::from(a.precision()),
     )?;
     let r = n.shr((-e) as u64);
-    let (s, c, k) = small_series(r, w);
+    let (s, c, err) = small_series(r, w, both);
     Ok((
         Int::from(s.mul(&n).shr(w)),
         Int::from(c),
-        Int::from_u64(6 * k + 16),
+        Int::from_u64(2 * err + 3),
     ))
 }
 
-fn small_series(r: Nat, w: u64) -> (Nat, Nat, u64) {
-    let mut k = 0;
+// Return sinh(a)/a and optionally cosh(a). Both derivatives have
+// magnitude < 2 on [0,1/2], so input truncation costs < 2 units.
+fn small_series(r: Nat, w: u64, both: bool) -> (Nat, Nat, u64) {
     if w <= 126 {
+        // As in trig_series, the positive terms lose < 2 units each.
+        // The tails after the first zero terms cost < 4 units.
         let r = r.to_u128().unwrap();
         let z = product_shift(r, r, w);
-        let mut even = 1u128 << w;
-        let (mut odd, mut c, mut s) = (even, even, even);
-        loop {
-            k += 1;
-            even = product_shift(even, z, w) / u128::from((2 * k - 1) * (2 * k));
+        let mut odd = 1u128 << w;
+        let mut even = if both { odd } else { 0 };
+        let (mut c, mut s) = (even, odd);
+        for k in 1u64.. {
+            if both {
+                even = product_shift(even, z, w) / u128::from((2 * k - 1) * (2 * k));
+            }
             odd = product_shift(odd, z, w) / u128::from((2 * k) * (2 * k + 1));
             if even == 0 && odd == 0 {
-                return (Nat::from_u128(s), Nat::from_u128(c), k);
+                return (Nat::from_u128(s), Nat::from_u128(c), 2 * k + 6);
             }
             c += even;
             s += odd;
         }
+        unreachable!()
     }
     let z = r.square().shr(w);
-    let mut even = Nat::one().shl(w);
-    let mut odd = even.clone();
-    let mut c = even.clone();
-    let mut s = even.clone();
+    if w >= 1152 && !z.is_zero() {
+        // The powers of a² and the block partition are shared.
+        // Rounding a² down costs ≤ 4 units since Σ k·z^(k−1) ≤ 4.
+        let (powers, error) = block_powers(z, w);
+        let s = factorial_blocks(&powers, w, false, |k| (2 * k) * (2 * k + 1));
+        let c = if both {
+            factorial_blocks(&powers, w, false, |k| (2 * k - 1) * (2 * k))
+        } else {
+            Nat::zero()
+        };
+        return (s, c, error + 6);
+    }
     let mut scratch = crate::ArithmeticScratch::new();
     let mut product = Nat::zero();
-    loop {
-        k += 1;
-        scratch.mul_shr_into(&mut product, &even, &z, w);
-        even.assign_div_word(&product, (2 * k - 1) * (2 * k));
-        scratch.mul_shr_into(&mut product, &odd, &z, w);
-        odd.assign_div_word(&product, (2 * k) * (2 * k + 1));
-        if even.is_zero() && odd.is_zero() {
-            return (s, c, k);
-        }
-        c.add_assign_limbs(even.as_limbs());
-        s.add_assign_limbs(odd.as_limbs());
-    }
+    let mut term = Nat::one().shl(w);
+    let mut sum = |term: &mut Nat, z, odd| {
+        trigonometry::trig_series::<true>(term, z, w, odd, &mut scratch, &mut product)
+    };
+    let (c, ec) = if both {
+        sum(&mut term.clone(), z.clone(), false)
+    } else {
+        (Nat::zero(), 0)
+    };
+    let (s, es) = sum(&mut term, z, true);
+    (s, c, es.max(ec) + 2)
 }
 
 fn inverse(a: &Float, op: Function, w: u64) -> Result<(Int, Int, i128)> {

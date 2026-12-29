@@ -339,7 +339,7 @@ fn component(r: Int, error: Int, w: u64, j: u64, sine: bool) -> (Int, Int) {
         if !sine {
             term = unit.clone();
         }
-        trig_series(&mut term, z, w, sine, &mut scratch, &mut product)
+        trig_series::<false>(&mut term, z, w, sine, &mut scratch, &mut product)
     };
 
     // The reduced angle has magnitude ≤1. Before each reconstruction,
@@ -378,7 +378,9 @@ fn component(r: Int, error: Int, w: u64, j: u64, sine: bool) -> (Int, Int) {
 // divided by k(k−1). Thus at k=2 the error is <1+1/2 and subsequently
 // <1+(2+1+1)/6. At the first zero, the alternating tail is bounded by
 // that first omitted term. The total error is at most k units.
-fn trig_series(
+// Hyperbolic series have positive terms. Their tail is less than
+// twice that term, so charge two additional units on the first zero.
+pub(super) fn trig_series<const HYPERBOLIC: bool>(
     term: &mut Nat,
     mut z: Nat,
     w: u64,
@@ -402,9 +404,9 @@ fn trig_series(
         k += 2;
         term.assign_div_word(product, k * (k - 1));
         if term.is_zero() {
-            return (sum, k);
+            return (sum, k + if HYPERBOLIC { 2 } else { 0 });
         }
-        if k & 2 == 0 {
+        if HYPERBOLIC || k & 2 == 0 {
             sum.add_assign_limbs(term.as_limbs());
         } else {
             sum.sub_assign_limbs(term.as_limbs());
@@ -633,7 +635,7 @@ fn sinc_series(t: &Int, w: u64) -> (Int, u64) {
         let sum = factorial_blocks(&powers, w, true, |k| (2 * k) * (2 * k + 1));
         return (Int::from(sum), error + 4);
     }
-    let (sum, k) = trig_series(
+    let (sum, k) = trig_series::<false>(
         &mut Nat::one().shl(w),
         z,
         w,

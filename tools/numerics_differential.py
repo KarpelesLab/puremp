@@ -16,6 +16,7 @@ except ImportError as exc:
     raise SystemExit("Install mpmath in the development environment for this check") from exc
 
 ROOT = Path(__file__).resolve().parents[1]
+GRID = (-3, -2.75, -1, 0, 0.25, 1.5, 2, 2.5, 4)
 
 
 def run(requests):
@@ -116,9 +117,8 @@ def transform_reference(inputs):
     }
 
 
-def spline_reference(kind, samples, left, right):
+def spline_reference(kind, x, samples, left, right):
     """Solve a dense system in curvatures, independent of the Rust slope equations."""
-    x = list(map(mp.mpf, [-3, -2.75, -1, 0, 0.25, 1.5, 2, 2.5, 4]))
     y = list(samples)
     n = len(x) - 1
     if kind == "periodic":
@@ -154,6 +154,58 @@ def spline_reference(kind, samples, left, right):
         out.extend([y[i] + b*t + c*t**2 + e*t**3, b + 2*c*t + 3*e*t**2, 2*c + 6*e*t])
         area += y[i]*width + b*width**2/2 + c*width**3/3 + e*width**4/4
     return [*out, area]
+
+
+def akima_reference(inputs, modified):
+    """Use exact secants and the normalized cubic Hermite basis on each interval."""
+    x = list(map(Fraction, GRID))
+    y = [Fraction(v, 8) for v in inputs]
+    h = [b - a for a, b in zip(x, x[1:])]
+    d = [(b - a) / w for a, b, w in zip(y, y[1:], h)]
+    # Extend the sequence linearly on each end. Exact weights distinguish
+    # a zero denominator from a very small change between secants.
+    d = [3*d[0] - 2*d[1], 2*d[0] - d[1], *d, 2*d[-1] - d[-2], 3*d[-1] - 2*d[-2]]
+    changes = [abs(a - b) + (abs(a + b)/2 if modified else 0) for a, b in zip(d, d[1:])]
+    slopes = []
+    for i in range(len(x)):
+        left, right = changes[i], changes[i+2]
+        a, b = d[i+1], d[i+2]
+        total = left + right
+        slopes.append((right*a + left*b)/total if total else (a+b)/2)
+
+    t = Fraction(3, 8)
+    out, area = [], Fraction(0)
+    for i, w in enumerate(h):
+        a, b = y[i], y[i+1]
+        u, v = w*slopes[i], w*slopes[i+1]
+        out.extend([
+            (1+2*t)*(1-t)**2*a + t*(1-t)**2*u + (3-2*t)*t**2*b + (t-1)*t**2*v,
+            (6*t*(1-t)*(b-a) + (1-t)*(1-3*t)*u + t*(3*t-2)*v) / w,
+            (6*(1-2*t)*(b-a) + (6*t-4)*u + (6*t-2)*v) / w**2,
+        ])
+        area += w*((a+b)/2 + (u-v)/12)
+    return [mp.mpf(v.numerator) / v.denominator for v in [*out, area]]
+
+
+def grid_reference(inputs, samples, left, right):
+    """Fit a quadratic and interpolate values on the same irregular grid."""
+    grid = list(map(mp.mpf, GRID))
+    powers = mp.matrix([[t**k for k in range(len(grid))] for t in grid])
+    fit, norm = mp.qr_solve(powers[:, :3], mp.matrix(samples))
+    results = {
+        "pivoted_qr_fit": [*fit, norm],
+        **{f"spline_{kind}": spline_reference(kind, grid, samples, left, right)
+           for kind in ("natural", "clamped", "periodic", "not_a_knot")},
+        "spline_akima": akima_reference(inputs, modified=False),
+        "spline_makima": akima_reference(inputs, modified=True),
+    }
+    # Differentiate in ordinary powers after solving the full Vandermonde system.
+    c = list(mp.lu_solve(powers, mp.matrix(samples)))
+    points = [grid[4], mp.mpf("0.75")]
+    for order in range(len(grid)):
+        results[f"finite_difference_{order}"] = [mp.polyval(c[::-1], t) for t in points]
+        c = [k*v for k, v in enumerate(c) if k]
+    return results
 
 
 def interpolation_reference():
@@ -247,8 +299,7 @@ def reference(inputs):
         "tridiagonal_solve": list(mp.lu_solve(system, rhs)),
         "tridiagonal_transpose": list(mp.lu_solve(system.T, rhs)),
         "tridiagonal_determinant": [mp.det(system)],
-        **{f"spline_{kind}": spline_reference(kind, x, rhs[0], rhs[8])
-           for kind in ("natural", "clamped", "periodic", "not_a_knot")},
+        **grid_reference(inputs[:9], x, rhs[0], rhs[8]),
         "tridiagonal_eigenvalues": list(mp.eigsy(tri, eigvals_only=True)),
         "dct": [mp.fsum(v * mp.cos(mp.pi * (j + 0.5) * k / n) for j, v in enumerate(x))
                 for k in range(n)],

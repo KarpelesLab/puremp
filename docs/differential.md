@@ -285,7 +285,10 @@ spectra, it chooses the permutation with the smallest maximum difference.
 | Automatic and central difference Jacobians | Analytic derivatives of exp(xy) and sin(x + y) | 2^(4−p) |
 | Lanczos | Three leading eigenvalues of a tridiagonal matrix from a cosine formula | 2^(4−p) |
 | Tridiagonal LU | Dense determinant and solves for a nonsymmetric matrix and its transpose | 2^(4−p) |
+| Pivoted QR | Quadratic least-squares coefficients and residual norm from mpmath QR on nine irregular nodes | 2^(4−p) |
+| Finite differences on irregular nodes | Order 0 through 8 at a node and between nodes, by differentiating a Vandermonde interpolant | 2^(4−p) |
 | Natural, clamped, periodic and not-a-knot splines | Dense system in knot curvatures, polynomial values, first two derivatives and definite integral | 2^(4−p) |
+| Akima and modified Akima splines | Exact rational secants and cubic Hermite basis for values, first two derivatives and definite integral | 2^(4−p) |
 | Real FFT and inverse | Direct sums for a 210-point signal and an independent half spectrum | 2^(4−p) |
 | Two-dimensional complex and real FFTs and inverses | Direct sums for 6×10, 5×11 and 13×3 matrices, with independent Hermitian spectra for real inverses | 2^(4−p) |
 | Two-dimensional DCT-II and inverse | Direct cosine products and normalized transposed weights | 2^(4−p) |

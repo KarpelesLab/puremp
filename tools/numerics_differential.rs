@@ -3,13 +3,13 @@
 //! Transform requests have odd length after the precision. They start with
 //! 2, rows, cols for complex matrices or 1 for a pair of real data sets.
 use puremp::{
-    ChebyshevPlan, Complex, CubicSpline, Float, GaussRule, Matrix, Result,
+    ChebyshevPlan, Complex, CubicSpline, FiniteDifference, Float, GaussRule, Matrix, Result,
     RoundingMode::Nearest,
     SparseMatrix, correlate_real, dct, dct2, fft2, idct, idct2, ifft2, irfft, irfft2,
     linalg::{
         complex_generalized_eigen, complex_generalized_schur, complex_matrix_exp,
         complex_matrix_log, complex_matrix_sqrt, generalized_hermitian_eigen,
-        generalized_symmetric_eigen, hermitian_eigen, tridiagonal_eigenvalues,
+        generalized_symmetric_eigen, hermitian_eigen, pivoted_qr, tridiagonal_eigenvalues,
     },
     numerics::{
         Constraint, automatic_jacobian, brent_root, constrained_least_squares,
@@ -120,6 +120,27 @@ fn matrices(case: usize, p: u64, inputs: &[i32]) -> Result<()> {
     emit(case, "tridiagonal_determinant", &[lu.determinant()?]);
 
     let grid = [-3., -2.75, -1., 0., 0.25, 1.5, 2., 2.5, 4.].map(f);
+    let design = Matrix::new(
+        grid.len(),
+        3,
+        grid.iter()
+            .flat_map(|x| [f(1.), x.clone(), x * x])
+            .collect(),
+    );
+    let (mut fit, norm) = pivoted_qr(&design, p)?.solve_with_residual_norm(a)?;
+    fit.push(norm);
+    emit(case, "pivoted_qr_fit", &fit);
+
+    // Check each order separately so high derivatives cannot mask errors
+    // in lower orders. Evaluate both at a node and inside an interval.
+    let points = [grid[4].clone(), f(0.75)];
+    for order in 0..grid.len() {
+        let values = points
+            .iter()
+            .map(|t| FiniteDifference::new(&grid, t, order, p)?.apply(a))
+            .collect::<Result<Vec<_>>>()?;
+        emit(case, &format!("finite_difference_{order}"), &values);
+    }
     let mut cyclic = a.to_vec();
     cyclic[8] = a[0].clone();
     for (name, s) in [
@@ -127,6 +148,8 @@ fn matrices(case: usize, p: u64, inputs: &[i32]) -> Result<()> {
         ("clamped", CubicSpline::clamped(&grid, a, &b[0], &b[8], p)?),
         ("periodic", CubicSpline::periodic(&grid, &cyclic, p)?),
         ("not_a_knot", CubicSpline::not_a_knot(&grid, a, p)?),
+        ("akima", CubicSpline::akima(&grid, a, p)?),
+        ("makima", CubicSpline::makima(&grid, a, p)?),
     ] {
         let mut values = Vec::new();
         for pair in grid.windows(2) {

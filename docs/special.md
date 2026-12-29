@@ -95,6 +95,8 @@ roots is 2⁻⁶⁵⁵³⁶ to 2⁶⁵⁵³⁶. Special cases can bypass the sea
   E₁(x) = −Ei(−x) for x > 0.
 - `checked_fresnel_s` and `checked_fresnel_c` use phase πt²/2 and
   integrate from zero to x. Both approach 1/2 as x tends to +∞.
+  The calculation retains the signed corrections to 1/2 at large
+  positive x and to x for C near zero until the final rounding step.
 - `checked_dawson` evaluates exp(−x²) ∫₀ˣ exp(t²) dt and preserves signed
   zero. The related `checked_erfcx` evaluates exp(x²) erfc(x). Use the
   scaled function directly for large positive x to avoid overflow in exp(x²).

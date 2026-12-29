@@ -210,10 +210,15 @@ The default run adds 12 seeded inputs per sampled function at 96 bits.
 The seeded corpus covers incomplete gamma and beta integrals and their
 regularized tails, inverse tails, inverse error functions, Riemann and
 Hurwitz zeta, digamma, polygamma, Bessel J, I, Y and K, both Airy functions,
-integral-order polylogarithms, exponential and Fresnel integrals, both
+integral-order polylogarithms, exponential and Fresnel integrals, Si, Ci,
+Cin, Shi, Chi, both
 real Lambert W branches, complete and incomplete elliptic integrals and
 Jacobi sn, cn and dn. The inverse checks use independent bisection of
 the elementary gamma CDF with shape 2 and beta CDF with shapes 2 and 3.
+
+The integral checks include large arguments of magnitude 4096. At
+x = −2⁻⁸⁰ the reference for Cin uses a hypergeometric series to avoid
+subtracting nearly equal values of γ + ln(|x|) and Ci(|x|).
 
 Additional seeded cases compare `erfi`, integer-order Struve H and L,
 ₂F₁ at negative arguments and generalized pFq with two upper and two
@@ -281,18 +286,22 @@ spectra, it chooses the permutation with the smallest maximum difference.
 | Dense ODE output | Crossing time √2 for y(t) = t² at level 2 | 2^(4−p) |
 | Brent root and minimization | Root of cos(x) − x and minimizer √2 | 2^(10−p) |
 | Gauss–Kronrod and tanh–sinh | Integral of abs(x)¹³ over [−1, 1] and beta integral B(½, ½) | 2^(10−p) |
+| Piecewise quadrature | Integral of (1 + abs(x))⁻² over the whole real line with a breakpoint at zero | 2^(10−p) |
 | Ten-node Gaussian rules | Degree 18 or 19 moments of the Legendre, normal, beta, gamma, Jacobi and generalized Laguerre weights | 2^(4−p) |
 | Automatic and central difference Jacobians | Analytic derivatives of exp(xy) and sin(x + y) | 2^(4−p) |
 | Lanczos | Three leading eigenvalues of a tridiagonal matrix from a cosine formula | 2^(4−p) |
 | Tridiagonal LU | Dense determinant and solves for a nonsymmetric matrix and its transpose | 2^(4−p) |
 | Pivoted QR | Quadratic least-squares coefficients and residual norm from mpmath QR on nine irregular nodes | 2^(4−p) |
+| Real singular values and SVD fits | mpmath SVD and independent QR fits, with λI appended to the design for ridge regression | 2^(4−p) |
+| Poisson, screened Poisson and heat equations | Dense LU and matrix exponential of the 9×9 difference operator for a 3×3 grid with spacings 2 and ½ | 2^(4−p) |
 | Finite differences on irregular nodes | Order 0 through 8 at a node and between nodes, by differentiating a Vandermonde interpolant | 2^(4−p) |
 | Barycentric interpolation | Blend local polynomials of degrees 0, 2, 5 and 8 and differentiate their quotient at and between nodes | 2^(4−p) |
 | Natural, clamped, periodic and not-a-knot splines | Dense system in knot curvatures, polynomial values, first two derivatives and definite integral | 2^(4−p) |
 | Akima and modified Akima splines | Exact rational secants and cubic Hermite basis for values, first two derivatives and definite integral | 2^(4−p) |
-| Real FFT and inverse | Direct sums for a 210-point signal and an independent half spectrum | 2^(4−p) |
+| Real FFT and inverse | Direct sums for 46- and 210-point signals and independent half spectra | 2^(4−p) |
 | Two-dimensional complex and real FFTs and inverses | Direct sums for 6×10, 5×11 and 13×3 matrices, with independent Hermitian spectra for real inverses | 2^(4−p) |
 | Two-dimensional DCT-II and inverse | Direct cosine products and normalized transposed weights | 2^(4−p) |
+| DST-I, DST-II and inverses | Direct sine sums on interior and midpoint grids in one and two dimensions | 2^(4−p) |
 | Chebyshev interpolation, derivative and integrals | Ordinary polynomial coefficients from a Vandermonde solve on interior and endpoint grids | 2^(4−p) |
 | Fejér I and Clenshaw–Curtis quadrature | Transposed Vandermonde system with analytic polynomial moments | 2^(4−p) |
 | Trust-region minimization and constrained least squares | Quartic minimum at ∛2 and projection of (2, 3) onto the unit disk | 2^(10−p) |

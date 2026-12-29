@@ -3,10 +3,11 @@
 //! Transform requests have odd length after the precision. They start with
 //! 2, rows, cols for complex matrices or 1 for a pair of real data sets.
 use puremp::{
-    BarycentricInterpolator, ChebyshevPlan, Complex, CubicSpline, FiniteDifference, Float,
-    GaussRule, Matrix, Result,
+    BarycentricInterpolator, ChebyshevPlan, Complex, CubicSpline, Dirichlet2Plan, FiniteDifference,
+    Float, GaussRule, Matrix, Result,
     RoundingMode::Nearest,
-    SparseMatrix, correlate_real, dct, dct2, fft2, idct, idct2, ifft2, irfft, irfft2,
+    SparseMatrix, correlate_real, dct, dct2, dst_i, dst_i2, dst_ii, dst_ii2, fft2, idct, idct2,
+    idst_i, idst_i2, idst_ii, idst_ii2, ifft2, integrate_piecewise, irfft, irfft2,
     linalg::{
         complex_generalized_eigen, complex_generalized_schur, complex_matrix_exp,
         complex_matrix_log, complex_matrix_sqrt, generalized_hermitian_eigen,
@@ -17,9 +18,9 @@ use puremp::{
         finite_difference_jacobian, integrate_gauss_kronrod, integrate_tanh_sinh, minimize_brent,
         minimize_trust_region, ode_bdf2, ode_dopri5_dense, ode_sdirk2,
     },
-    rfft, rfft2,
+    rfft, rfft2, ridge_least_squares, singular_values,
     sparse::{SparseRefiner, lanczos},
-    tridiagonal_lu,
+    svd, tridiagonal_lu,
 };
 use std::io::{self, BufRead};
 
@@ -81,6 +82,10 @@ fn transforms(case: usize, p: u64, inputs: &[i32]) -> Result<()> {
             for (name, result) in [
                 ("irfft2", irfft2(&spectrum, cols, p)?),
                 ("dct2", dct2(&x, p)?),
+                ("dst_i2", dst_i2(&x, p)?),
+                ("idst_i2", idst_i2(&y, p)?),
+                ("dst_ii2", dst_ii2(&x, p)?),
+                ("idst_ii2", idst_ii2(&y, p)?),
                 ("idct2", idct2(&y, p)?),
             ] {
                 assert_eq!((result.rows(), result.cols()), (rows, cols));
@@ -93,6 +98,15 @@ fn transforms(case: usize, p: u64, inputs: &[i32]) -> Result<()> {
             let (signal, spectrum) = values.split_at(n);
             let signal: Vec<_> = signal.iter().copied().map(f).collect();
             emit_complex(case, &format!("complex_rfft_{n}"), &rfft(&signal, p)?);
+            let modes: Vec<_> = spectrum.iter().copied().map(f).collect();
+            for (name, result) in [
+                ("dst_i", dst_i(&signal, p)?),
+                ("idst_i", idst_i(&modes, p)?),
+                ("dst_ii", dst_ii(&signal, p)?),
+                ("idst_ii", idst_ii(&modes, p)?),
+            ] {
+                emit(case, &format!("{name}_{n}"), &result);
+            }
             // Independent half spectrum. Only DC and Nyquist are real.
             let mut bins = vec![C::new(f(spectrum[0]), f(0))];
             for pair in spectrum[1..n - 1].chunks_exact(2) {
@@ -131,6 +145,38 @@ fn matrices(case: usize, p: u64, inputs: &[i32]) -> Result<()> {
     let (mut fit, norm) = pivoted_qr(&design, p)?.solve_with_residual_norm(a)?;
     fit.push(norm);
     emit(case, "pivoted_qr_fit", &fit);
+
+    emit(case, "singular_values", &singular_values(&design, p, 32)?);
+    let factors = svd(&design, p + 48, 32)?;
+    emit(case, "svd_fit", &factors.solve(a, p)?);
+    emit(
+        case,
+        "ridge_fit",
+        &ridge_least_squares(&design, a, p, 32, &f(0.5))?,
+    );
+    let block = Matrix::new(
+        9,
+        2,
+        a.iter()
+            .zip(b)
+            .flat_map(|(x, y)| [x.clone(), y.clone()])
+            .collect(),
+    );
+    emit(
+        case,
+        "ridge_batch",
+        factors.solve_matrix_ridge(&block, p, &f(0.5))?.as_slice(),
+    );
+
+    let plan = Dirichlet2Plan::new(3, 3, &f(2.), &f(0.5), p)?;
+    let values = Matrix::new(3, 3, a.to_vec());
+    emit(case, "poisson2", plan.solve(&values)?.as_slice());
+    emit(
+        case,
+        "screened_poisson2",
+        plan.solve_shifted(&values, &f(0.5))?.as_slice(),
+    );
+    emit(case, "heat2", plan.heat(&values, &f(0.125))?.as_slice());
 
     // Check each order separately so high derivatives cannot mask errors
     // in lower orders. Evaluate both at a node and inside an interval.
@@ -302,6 +348,17 @@ fn solvers(case: usize, p: u64) -> Result<()> {
         45,
     )?;
     emit(case, "integrate_gauss_kronrod", &[gauss.value]);
+    let tails = integrate_piecewise(
+        |x| {
+            let t = &one + x.abs();
+            &one / (&t * &t)
+        },
+        &[Float::neg_infinity(p), zero.clone(), Float::infinity(p)],
+        p,
+        &tol,
+        90,
+    )?;
+    emit(case, "integrate_piecewise", &[tails.value]);
     // The two highest even/odd moments of ten-node Gaussian rules.
     for (name, rule, k) in [
         ("gauss_legendre", GaussRule::legendre(10, p)?, 18.),

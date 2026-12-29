@@ -72,16 +72,32 @@ def direct_dft(values, rows, cols, *, inverse=False, half=False):
             for u in range(rows) for v in range(count)]
 
 
-def direct_dct2(values, rows, cols, *, inverse=False):
-    """Use the cosine product basis, with normalized transposed weights for DCT-III."""
-    def weight(i, k, n):
-        sample, freq = (k, i) if inverse else (i, k)
-        value = mp.cospi(mp.mpf((2 * sample + 1) * freq) / (2 * n))
-        return value * (2 if freq else 1) / n if inverse else value
-
+def direct_basis(values, rows, cols, kind, *, inverse=False):
+    """Sum real basis products, transposing and normalizing each inverse."""
     def basis(n):
-        return [[weight(i, k, n) for i in range(n)] for k in range(n)]
+        # Tabulate one full period at the current reference precision.
+        half = n + 1 if kind == "dst_i" else 2 * n
+        trig = mp.cospi if kind == "dct" else mp.sinpi
+        table = [trig(mp.mpf(i) / half) for i in range(2 * half)]
 
+        def weight(i, k):
+            j, mode = (k, i) if inverse else (i, k)
+            if kind == "dst_i":
+                index = (j + 1) * (mode + 1)
+                num, den = 2, n + 1
+            elif kind == "dst_ii":
+                index = (2 * j + 1) * (mode + 1)
+                num, den = (1 if mode == n - 1 else 2), n
+            else:
+                index = (2 * j + 1) * mode
+                num, den = (1 if mode == 0 else 2), n
+            value = table[index % len(table)]
+            return value * num / den if inverse else value
+
+        return [[weight(i, k) for i in range(n)] for k in range(n)]
+
+    if rows == 1:
+        return [mp.fdot(values, row) for row in basis(cols)]
     a, b = basis(rows), basis(cols)
     return [mp.fsum(values[j * cols + k] * a[u][j] * b[v][k]
                     for j in range(rows) for k in range(cols))
@@ -101,8 +117,8 @@ def transform_reference(inputs):
             f"complex_ifft2_{rows}x{cols}": inverse,
             f"complex_rfft2_{rows}x{cols}": direct_dft(x, rows, cols, half=True),
             f"irfft2_{rows}x{cols}": [2 * mp.re(v) for v in inverse],
-            f"dct2_{rows}x{cols}": direct_dct2(x, rows, cols),
-            f"idct2_{rows}x{cols}": direct_dct2(y, rows, cols, inverse=True),
+            **{f"{prefix}{kind}2_{rows}x{cols}": direct_basis(v, rows, cols, kind, inverse=bool(prefix))
+               for kind in ("dct", "dst_i", "dst_ii") for prefix, v in (("", x), ("i", y))},
         }
     if inputs[0] != 1:
         raise ValueError("invalid transform request")
@@ -112,6 +128,8 @@ def transform_reference(inputs):
     positive = [mp.mpc(spectrum[i], spectrum[i + 1]) for i in range(1, n - 1, 2)]
     full = [spectrum[0], *positive, spectrum[-1], *(mp.conj(x) for x in reversed(positive))]
     return {
+        **{f"{prefix}{kind}_{n}": direct_basis(v, 1, n, kind, inverse=bool(prefix))
+           for kind in ("dst_i", "dst_ii") for prefix, v in (("", signal), ("i", spectrum))},
         f"complex_rfft_{n}": direct_dft(signal, 1, n, half=True),
         f"irfft_{n}": [mp.re(x) for x in direct_dft(full, 1, n, inverse=True)],
     }
@@ -214,12 +232,43 @@ def blend_reference(grid, samples, points, degree):
     return results
 
 
-def grid_reference(inputs, samples, left, right):
+def dirichlet_reference(samples):
+    """Assemble the full five-point operator with spacings 2 and 1/2."""
+    operator = mp.eye(9) * mp.mpf("8.5")
+    for i in range(9):
+        if i % 3 != 2:
+            operator[i, i + 1] = operator[i + 1, i] = -4
+        if i < 6:
+            operator[i, i + 3] = operator[i + 3, i] = -mp.mpf("0.25")
+    rhs = mp.matrix(samples)
+    return {
+        "poisson2": list(mp.lu_solve(operator, rhs)),
+        "screened_poisson2": list(mp.lu_solve(operator + mp.eye(9) / 2, rhs)),
+        "heat2": list(mp.expm(-operator / 8) * rhs),
+    }
+
+
+def grid_reference(inputs, samples, rhs):
     """Fit a quadratic and interpolate values on the same irregular grid."""
     grid = list(map(mp.mpf, GRID))
     powers = mp.matrix([[t**k for k in range(len(grid))] for t in grid])
-    fit, norm = mp.qr_solve(powers[:, :3], mp.matrix(samples))
+    left, right = rhs[0], rhs[8]
+    design = powers[:, :3]
+    fit, norm = mp.qr_solve(design, mp.matrix(samples))
+    # Stack lambda*I below A and solve by QR independently of the SVD.
+    stacked = mp.matrix(12, 3)
+    stacked[:9, :] = design
+    stacked[9:, :] = mp.eye(3) / 2
+
+    def ridge(y):
+        return list(mp.qr_solve(stacked, mp.matrix([*y, 0, 0, 0]))[0])
+
+    penalized = ridge(samples)
     results = {
+        "singular_values": list(mp.svd(design, compute_uv=False)),
+        "svd_fit": list(fit),
+        "ridge_fit": penalized,
+        "ridge_batch": [v for row in zip(penalized, ridge(rhs)) for v in row],
         "pivoted_qr_fit": [*fit, norm],
         **{f"spline_{kind}": spline_reference(kind, grid, samples, left, right)
            for kind in ("natural", "clamped", "periodic", "not_a_knot")},
@@ -273,6 +322,7 @@ def reference(inputs):
             **interpolation_reference(),
             "brent_root": [mp.findroot(lambda x: mp.cos(x) - x, (0, 1))],
             "minimize_brent": [mp.sqrt(2)],
+            "integrate_piecewise": [mp.mpf(2)],
             "integrate_gauss_kronrod": [mp.mpf(1) / 7],
             "gauss_legendre": [mp.mpf(2) / 19],
             "gauss_normal": [mp.fac2(17)],
@@ -329,7 +379,8 @@ def reference(inputs):
         "tridiagonal_solve": list(mp.lu_solve(system, rhs)),
         "tridiagonal_transpose": list(mp.lu_solve(system.T, rhs)),
         "tridiagonal_determinant": [mp.det(system)],
-        **grid_reference(inputs[:9], x, rhs[0], rhs[8]),
+        **dirichlet_reference(x),
+        **grid_reference(inputs[:9], x, rhs),
         "tridiagonal_eigenvalues": list(mp.eigsy(tri, eigvals_only=True)),
         "dct": [mp.fsum(v * mp.cos(mp.pi * (j + 0.5) * k / n) for j, v in enumerate(x))
                 for k in range(n)],
@@ -390,7 +441,7 @@ def compare(case, request, results):
                 required = 15
             elif name in ("minimize_trust_region", "constrained_least_squares",
                           "brent_root", "minimize_brent", "integrate_gauss_kronrod",
-                          "integrate_tanh_sinh"):
+                          "integrate_piecewise", "integrate_tanh_sinh"):
                 required = bits - 10
             else:
                 required = bits - 4
@@ -422,6 +473,9 @@ def main():
             data = [rng.randint(-32, 32) for _ in range(2 * rows * cols)]
             transforms.append([2, rows, cols, *data])
         transforms.append([1, *(rng.randint(-32, 32) for _ in range(2 * 210))])
+    # An even length that uses a prime-size Bluestein kernel after packing.
+    transforms.extend([1, *(rng.randint(-32, 32) for _ in range(2 * 46))]
+                      for _ in range(args.cases))
     requests.extend([p, *sample] for p in args.bits for sample in transforms)
     print(f"mpmath {mp.__version__}  seed {args.seed}  matrices per precision {args.cases}")
     results = run(requests)

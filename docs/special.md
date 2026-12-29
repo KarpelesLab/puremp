@@ -102,6 +102,44 @@ roots is 2⁻⁶⁵⁵³⁶ to 2⁶⁵⁵³⁶. Special cases can bypass the sea
   to cause overflow in exp(x²), use Dawson's integral to evaluate the
   scaled quantity √π exp(−x²) erfi(x)/2.
 
+## Sine and cosine integrals
+
+The receiver is the upper integration limit x in radians. The following
+functions use the real branch of the logarithm.
+
+| Rust method | Definition | Domain |
+|---|---|---|
+| `checked_si` | Si(x) = ∫₀ˣ sin(t)/t dt | All real x |
+| `checked_ci` | Ci(x) = γ + ln(x) − Cin(x) | x > 0 |
+| `checked_cin` | Cin(x) = ∫₀ˣ (1 − cos(t))/t dt | All real x |
+| `checked_si_ci` | The pair (Si(x), Ci(x)) | x > 0 |
+
+Si is odd and preserves signed zero. Cin is even and returns positive
+zero at either zero. Its leading term is x²/4. The direct series retains
+this term when subtracting Ci from γ + ln|x| would lose it.
+
+```rust
+use puremp::{Float, RoundingMode::Nearest};
+
+let x = Float::from_f64(1., 96, Nearest);
+let (si, ci) = x.checked_si_ci(96, Nearest)?;
+assert_eq!(si.to_f64(), 0.946083070367183);
+assert_eq!(ci.to_f64(), 0.33740392290096816);
+assert_eq!(x.ldexp(-500).checked_cin(96, Nearest)?, x.ldexp(-1002));
+# Ok::<(), puremp::Error>(())
+```
+
+The series uses fixed-point integer arithmetic. Its truncation bound
+allows for growth before the largest term.
+Near zero the sign of the first omitted term can decide directed
+rounding. For large x the pair shares a single phase reduction and
+two [auxiliary asymptotic series](https://dlmf.nist.gov/6.12#ii).
+Their remainders are bounded by the first omitted terms. The ascending
+series supports |x| ≤ 16,384 and the maximum degree is 2²⁰. Larger
+arguments require the asymptotic bounds to certify both endpoints
+at the requested precision. The leading binary exponent is limited
+to ±65,536.
+
 ## Complex arguments
 
 With `complex` and `float`, the methods `checked_erf`, `checked_erfc`,

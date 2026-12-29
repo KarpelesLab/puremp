@@ -123,7 +123,7 @@
 )]
 #![cfg_attr(
     feature = "numerics",
-    doc = "- [`CubicSpline`] interpolates irregularly spaced samples and evaluates derivatives and definite integrals (`numerics`)."
+    doc = "- [`CubicSpline`] interpolates irregular samples with derivatives and integrals. [`BarycentricInterpolator`] supports polynomial and rational interpolation. [`FiniteDifference`] differentiates sampled data (`numerics`)."
 )]
 #![cfg_attr(
     any(feature = "linalg", feature = "numerics"),
@@ -151,7 +151,7 @@
 )]
 #![cfg_attr(
     feature = "fft",
-    doc = "- [`fft()`], [`rfft`] and [`dct`] work at arbitrary lengths. Reuse [`FftPlan`], [`FftWorkspace`] or [`DctPlan`] across calls. See also [`convolve`] and [`correlate_real`] (`fft`)."
+    doc = "- [`fft()`], [`rfft`] and [`dct`] work at arbitrary lengths. Reuse [`FftPlan`], [`FftWorkspace`] or [`DctPlan`] across calls. See [`convolve`], [`correlate_real`] and [`RealConvolutionPlan`] for filtering (`fft`)."
 )]
 #![cfg_attr(
     all(feature = "fft", feature = "matrix"),
@@ -163,7 +163,7 @@
 )]
 #![cfg_attr(
     feature = "linalg",
-    doc = "- [`lu`], [`cholesky`], [`qr`], [`svd`], [`schur`] and [`symmetric_eigen`] decompose real matrices. [`tridiagonal_eigenvalues`] uses linear storage for symmetric tridiagonal input. [`least_squares`], [`pseudoinverse`] and [`condition_number`] use singular values. [`solve_refined`] bounds the residual and solution error. See also [`solve_sylvester`], [`matrix_sqrt`] and [`matrix_pow`] (`linalg`)."
+    doc = "- [`lu`], [`cholesky`], [`qr`], [`svd`], [`schur`] and [`symmetric_eigen`] decompose real matrices. [`pivoted_qr`] estimates rank and [`qr_least_squares`] fits full-column-rank systems. [`tridiagonal_eigenvalues`] uses linear storage for symmetric tridiagonal input. [`least_squares`], [`pseudoinverse`] and [`condition_number`] use singular values. [`solve_refined`] bounds the residual and solution error. See also [`solve_sylvester`], [`matrix_sqrt`] and [`matrix_pow`] (`linalg`)."
 )]
 #![cfg_attr(
     all(feature = "linalg", feature = "complex"),

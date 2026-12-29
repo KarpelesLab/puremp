@@ -9,6 +9,8 @@ or Jacobians inside a callback.
 | Problem | Rust API | Features |
 |---|---|---|
 | Solve a dense real system with one or more right-hand sides | `linalg::lu` or `cholesky`, then `solve` or `solve_matrix` | `linalg` |
+| Fit a tall matrix with independent columns | [`qr_least_squares` or `pivoted_qr`](qr.md#least-squares-fits) | `linalg` |
+| Find a minimum-norm least-squares solution, including deficient rank | `least_squares` | `linalg` |
 | Solve a real tridiagonal system or its transpose | `tridiagonal_lu`, then `solve` or `solve_transpose` | `linalg` or `numerics` |
 | Form the inverse of a square real matrix | `linalg::inverse` | `linalg` |
 | Sine, cosine or tangent of a real matrix | `linalg::matrix_sin_cos`, `matrix_tan` | `linalg` |
@@ -29,7 +31,8 @@ or Jacobians inside a callback.
 | Finite interval with locally varying smoothness | `numerics::integrate_gauss_kronrod` | `numerics` |
 | Repeated integrals or weighted expectations | `GaussRule` | `numerics` |
 | Interpolate a smooth function, differentiate or integrate its polynomial | `ChebyshevSeries`, `ChebyshevPlan` | `numerics,fft` |
-| Interpolate samples on an irregular grid | `CubicSpline` | `numerics` |
+| Interpolate samples on an irregular grid | `CubicSpline` or `BarycentricInterpolator` | `numerics` |
+| Differentiate tabulated data on a fixed stencil | `FiniteDifference`, `finite_difference_weights_exact` | `numerics` |
 | Integrable endpoint singularities | `integrate_tanh_sinh` | `numerics` |
 | Bracketed scalar root or unimodal minimum | `brent_root`, `minimize_brent` | `numerics` |
 | Smooth ODE with interpolation or event location | `numerics::ode_dopri5_dense` | `numerics` |
@@ -288,6 +291,60 @@ fn main() -> puremp::Result<()> {
 }
 ```
 
+## Finite differences
+
+Use `FiniteDifference` when the sample locations and evaluation point
+stay fixed. Supply distinct nodes in any order and an order of derivative
+less than the node count. The point can lie between nodes or at one end
+of a one-sided stencil. Order zero interpolates the value.
+
+```rust
+use puremp::{FiniteDifference, Float, RoundingMode::Nearest};
+
+let f = |v| Float::from_f64(v, 112, Nearest);
+let nodes = [0., 0.5, 1., 2.].map(f);
+let d = FiniteDifference::new(&nodes, &f(0.25), 2, 112)?;
+let cubes = nodes.each_ref().map(|x| x * x * x);
+assert_eq!(d.apply(&cubes)?, f(1.5));
+assert_eq!(d.differentiate(|x| x * x)?, f(2.));
+# Ok::<(), puremp::Error>(())
+```
+
+The weights differentiate the polynomial through all samples and include
+the derivative factorial. `apply` centers the samples for positive orders
+to avoid magnifying a common offset. For exact rational coordinates, use
+`finite_difference_weights_exact`. Exact coefficients still amplify
+measurement noise. Check sensitivity by changing the stencil width or
+spacing, particularly for high orders.
+
+## Barycentric interpolation
+
+For many queries on a small grid, `BarycentricInterpolator::polynomial`
+fits a single polynomial through all the samples. A high-degree fit on
+equally spaced samples can oscillate near the endpoints. To control the
+local degree, choose `floater_hormann`. With degree d it blends the
+polynomials through consecutive groups of d + 1 nodes. All samples
+contribute to the resulting rational function.
+
+```rust
+use puremp::{BarycentricInterpolator, Float, RoundingMode::Nearest};
+
+let f = |v| Float::from_f64(v, 112, Nearest);
+let x = [0., 0.5, 1., 2., 3.].map(f);
+let squares = x.each_ref().map(|x| x * x);
+let mut fit = BarycentricInterpolator::floater_hormann(&x, &squares, 2, 112)?;
+assert_eq!(fit.eval_with_derivative(&f(1.5))?, (f(2.25), f(3.)));
+fit.set_values(&x)?;
+assert_eq!(fit.derivative(&f(0.5))?, f(1.));
+# Ok::<(), puremp::Error>(())
+```
+
+Supply strictly increasing coordinates. Both constructors reject
+extrapolation. `set_values` keeps the weights, grid and working precision.
+Each off-grid query visits every node. Use `eval_many` to reuse temporary
+storage. For local control and fast queries on large grids, consider a
+cubic spline.
+
 ## Cubic splines
 
 Use `CubicSpline` with at least two strictly increasing coordinates and
@@ -324,8 +381,8 @@ assert_eq!(s.integral(&f(0.5), &f(2.))?, f(1.5));
 
 Construction takes linear time and storage. Single queries locate a piece
 by binary search. Use `eval_with_derivatives` to obtain the value, slope
-and second derivative with one search. `eval_many` preserves input order and reuses the current
-piece for nearby queries. The integral uses the cubic on each interval
+and second derivative with one search. `eval_many` preserves input order
+and reuses the current piece for nearby queries. The integral uses the cubic on each interval
 crossed, including any partial intervals. Reversed bounds negate it.
 Every query must be inside the closed grid, even for a periodic spline.
 Rounding and interpolation errors are separate. More precision can reduce

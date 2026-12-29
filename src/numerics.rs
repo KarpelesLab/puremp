@@ -1,7 +1,9 @@
 //! Arbitrary-precision interpolation, quadrature, initial-value problems and local optimization.
 //!
 //! [`CubicSpline`] interpolates an irregular grid, with derivatives and
-//! definite integrals. [`crate::tridiagonal_lu`] solves three-band systems.
+//! definite integrals. [`BarycentricInterpolator`] fits a polynomial or
+//! a rational function. [`FiniteDifference`] prepares a stencil for repeated
+//! differentiation. [`crate::tridiagonal_lu`] solves three-band systems.
 //!
 //! [`minimize_bfgs`] and [`minimize_lbfgs`] solve smooth unconstrained
 //! minimization problems, and [`minimize_bounded`] enforces box constraints.

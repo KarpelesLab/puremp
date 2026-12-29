@@ -6,6 +6,32 @@ precision in bits and a rounding mode. On success it returns the correctly
 rounded value for the stored binary inputs. A decimal rounded on input
 can change the answer, especially near a pole or a branch point.
 
+## Hyperbolic differences and ratios
+
+`coshm1(x)` computes cosh(x) − 1 directly. Its leading term is x²/2,
+which can be far below the spacing of representable values near one.
+`sinhc`, `tanhc` and `asinhc` compute sinh(x)/x, tanh(x)/x and asinh(x)/x
+respectively. All three return one at zero. The four functions also have
+outward-rounded interval versions.
+
+```rust
+use puremp::{Float, RoundingMode::{Nearest, TowardPositive}};
+
+let one = Float::from_f64(1., 96, Nearest);
+let x = one.ldexp(-2000);
+let (s, c) = x.checked_sinh_cosh(96, Nearest)?;
+assert_eq!(s, x);
+assert_eq!(c, one);
+assert_eq!(x.checked_coshm1(96, Nearest)?, one.ldexp(-4001));
+assert_eq!(x.checked_sinhc(96, TowardPositive)?, one.next_up());
+# Ok::<(), puremp::Error>(())
+```
+
+Use `checked_sinh_cosh` when both results are needed. The pair can share
+the exponential or series calculation, with each result rounded separately.
+All five checked methods offer a `_with_limit` variant to cap working
+precision.
+
 ## Logistic functions
 
 Use `checked_sigmoid` to convert log odds to a probability and

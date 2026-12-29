@@ -272,6 +272,8 @@ pub use numerics::{
 };
 #[cfg(all(feature = "numerics", feature = "fft"))]
 pub use numerics::{ChebyshevPlan, ChebyshevSeries};
+#[cfg(all(feature = "numerics", feature = "fft", feature = "matrix"))]
+pub use numerics::{Dirichlet2Plan, poisson2};
 #[cfg(all(feature = "numerics", feature = "linalg"))]
 pub use numerics::{
     NonlinearSolution, automatic_jacobian, constrained_least_squares, finite_difference_jacobian,

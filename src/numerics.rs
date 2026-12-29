@@ -459,6 +459,10 @@ pub use brent::{brent_root, minimize_brent};
 mod chebyshev;
 #[cfg(feature = "fft")]
 pub use chebyshev::{ChebyshevPlan, ChebyshevSeries};
+#[cfg(all(feature = "fft", feature = "matrix"))]
+mod dirichlet;
+#[cfg(all(feature = "fft", feature = "matrix"))]
+pub use dirichlet::{Dirichlet2Plan, poisson2};
 mod gaussian;
 pub use gaussian::GaussRule;
 

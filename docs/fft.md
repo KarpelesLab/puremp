@@ -144,7 +144,8 @@ return an empty vector if either input is empty.
 For short products these functions sum each output sample with a
 single rounding using `FloatScratch::dot_into`. For larger products
 they use zero-padded real FFTs. Passing the same slice twice lets
-the FFT path reuse the forward spectrum.
+the FFT path reuse the forward spectrum. With a long signal and a
+shorter kernel, the FFT path can process overlapping blocks.
 
 ```rust
 use puremp::{Float, RoundingMode::Nearest, autocorrelate_real, convolve_real, correlate_real};
@@ -157,6 +158,43 @@ assert_eq!(correlate_real(&a, &b, 96)?, [5., 14., 23., 12.].map(sample));
 assert_eq!(autocorrelate_real(&a, 96)?, [14., 8., 3.].map(sample));
 # Ok::<(), puremp::Error>(())
 ```
+
+### Repeated filtering
+
+`RealConvolutionPlan::new(&kernel, precision)` prepares a fixed kernel
+for any number of complete signals of different lengths. It stores the
+coefficients in both directions for direct sums or precomputes the
+kernel spectrum and roots for an overlap-save FFT. Each call treats the
+signal as zero outside its own bounds. It includes the filter's tail in
+the output and keeps no samples for the next call.
+
+```rust
+use puremp::{Float, RoundingMode::Nearest, fft::RealConvolutionPlan};
+
+let sample = |v| Float::from_f64(v, 96, Nearest);
+let kernel = [1., -1.].map(sample);
+let plan = RealConvolutionPlan::with_fft_len(&kernel, 4, 96)?;
+assert_eq!(plan.block_len(), 3);
+let mut work = plan.workspace();
+let mut y = Vec::new();
+for x in [[1., 2., 3., 4.], [0., 0., 1., 0.]] {
+    let input = x.map(sample);
+    plan.convolve_into(&input, &mut y, &mut work)?;
+    assert_eq!(y.len(), 5);
+    assert_eq!(y[1], sample(x[1] - x[0]));
+    plan.correlate_into(&input, &mut y, &mut work)?;
+    assert_eq!(y[1], sample(x[0] - x[1]));
+}
+# Ok::<(), puremp::Error>(())
+```
+
+To set the FFT length *N* explicitly, choose a power of two at least
+two and at least the nonzero kernel length *m*. Each full block yields
+*N* − *m* + 1 output samples. Serial execution reuses *N*/2 complex
+entries, independent of signal length. When the complete result fits
+in *N* samples, one block suffices. Changing the block size can change
+roundoff. The `_parallel` methods use the same arithmetic as the serial
+plan, with one scratch block per active worker.
 
 ## Cosine coefficients
 

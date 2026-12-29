@@ -321,8 +321,8 @@ pub mod fft;
 pub use fft::{Dct2Plan, Fft2Plan, Fft2Workspace, dct2, fft2, idct2, ifft2, irfft2, rfft2};
 #[cfg(feature = "fft")]
 pub use fft::{
-    DctPlan, FftPlan, FftWorkspace, autocorrelate_real, convolve, convolve_real, correlate_real,
-    dct, fft, idct, ifft, irfft, rfft,
+    DctPlan, FftPlan, FftWorkspace, RealConvolutionPlan, autocorrelate_real, convolve,
+    convolve_real, correlate_real, dct, fft, idct, ifft, irfft, rfft,
 };
 #[cfg(all(feature = "fft", feature = "parallel"))]
 pub use fft::{

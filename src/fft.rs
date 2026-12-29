@@ -3,7 +3,8 @@
 //! For real signals, [`rfft`] and [`irfft`] use only the nonnegative
 //! frequencies. [`dct`] and [`idct`] transform between real samples and
 //! cosine coefficients. Reuse [`FftPlan`] or [`DctPlan`] for repeated
-//! transforms at the same length and precision. The `matrix` feature
+//! transforms at the same length and precision. [`RealConvolutionPlan`]
+//! filters signals of different lengths with one kernel. The `matrix` feature
 //! adds two-dimensional transforms of rectangular matrices with
 //! `fft2`, `rfft2`, `dct2` and their normalized inverses.
 //!
@@ -786,7 +787,7 @@ pub use cosine::{dct_parallel, idct_parallel};
 mod signal;
 #[cfg(feature = "poly")]
 use signal::real_product;
-pub use signal::{autocorrelate_real, convolve_real, correlate_real};
+pub use signal::{RealConvolutionPlan, autocorrelate_real, convolve_real, correlate_real};
 #[cfg(feature = "parallel")]
 pub use signal::{autocorrelate_real_parallel, convolve_real_parallel, correlate_real_parallel};
 

@@ -1,6 +1,9 @@
 //! Linear products of real signals.
 use super::*;
 
+mod plan;
+pub use plan::RealConvolutionPlan;
+
 #[derive(Clone, Copy)]
 enum Operation {
     Convolution,
@@ -12,7 +15,8 @@ enum Operation {
 /// rules as [`convolve`]. Short products use direct dot products. The FFT
 /// path uses independent packed real transforms so different overall
 /// scales do not interfere. Passing the same slice twice needs just one
-/// forward transform.
+/// forward transform. For repeated calls with the same kernel, reuse a
+/// [`RealConvolutionPlan`].
 pub fn convolve_real(a: &[Float], b: &[Float], precision: u64) -> Result<Vec<Float>> {
     real_product::<false>(a, b, precision)
 }
@@ -86,6 +90,29 @@ fn direct_weight(bits: u64, p: u64) -> usize {
     }
 }
 
+// Estimate transform work in units of real samples times radix-two
+// stages. One complete product needs three transforms. Overlap-save
+// needs one kernel transform plus two for each output block. Keep
+// balanced inputs on the full transform, including self-products.
+fn fft_cost(len: usize, n: usize, taps: usize) -> (usize, u128) {
+    let cost = |size: usize, transforms: usize| {
+        size as u128 * u128::from(size.ilog2()) * transforms as u128
+    };
+    let mut best = (n, cost(n, 3));
+    if taps <= len / 4 {
+        let mut size = taps.next_power_of_two().max(2);
+        while size < n {
+            let blocks = len.div_ceil(size - taps + 1);
+            let work = cost(size, 2 * blocks + 1);
+            if work < best.1 {
+                best = (size, work);
+            }
+            size *= 2;
+        }
+    }
+    best
+}
+
 // The kernel is in correlation order. For convolution reverse it once,
 // then each output sample reads a contiguous window in both inputs.
 fn direct<const PAR: bool>(
@@ -143,10 +170,8 @@ fn linear<const PAR: bool>(a: &[Float], b: &[Float], p: u64, op: Operation) -> R
     let (long, short) = if a.len() < b.len() { (b, a) } else { (a, b) };
     let bits = a.iter().chain(b).map(Float::precision).max().unwrap();
     let weight = direct_weight(bits, p);
-    if n == 1
-        || long.len() as u128 * short.len() as u128
-            <= n as u128 * weight as u128 * u128::from(n.ilog2())
-    {
+    let (size, work) = fft_cost(len, n, short.len());
+    if n == 1 || 3 * long.len() as u128 * short.len() as u128 <= work * weight as u128 {
         let auto = matches!(op, Operation::Autocorrelation);
         let mut output = vec![Float::zero(p); if auto { a.len() } else { len }];
         if matches!(op, Operation::Convolution) {
@@ -166,28 +191,65 @@ fn linear<const PAR: bool>(a: &[Float], b: &[Float], p: u64, op: Operation) -> R
         }
         return Ok(output);
     }
+    let correlate = !matches!(op, Operation::Convolution);
+    if size < n {
+        let filter = plan::Filter::new::<PAR>(short, size, p, w);
+        let mut output = vec![Float::zero(p); len];
+        filter.run::<PAR>(long, &mut output, &mut FftWorkspace::new(), correlate);
+        if correlate && a.len() < b.len() {
+            // Swapping the input and kernel reverses the lag order.
+            output.reverse();
+        }
+        return Ok(output);
+    }
     let roots = roots(n, w);
-    let spectrum = |values: &[Float]| {
-        let mut z = Vec::with_capacity(n / 2);
-        real::pack(values.iter(), &mut z, w);
-        z.resize(n / 2, zero(w));
-        radix_two::<PAR>(&mut z, &roots);
-        real::split::<PAR, false>(&mut z, &roots, w);
-        z
+    let mut x = spectrum::<PAR>(a, &roots, w);
+    let y = (!same).then(|| spectrum::<PAR>(b, &roots, w));
+    multiply::<PAR>(&mut x, y.as_deref(), correlate, w);
+    drop(y);
+    real::unpack::<PAR>(&mut x, &roots, w);
+    // In a circular correlation the negative lags wrap around the end.
+    // Drop the unused padding before bringing those lags to the front.
+    let (front, back) = match op {
+        Operation::Convolution => (len, 0),
+        Operation::Correlation => (a.len(), b.len() - 1),
+        Operation::Autocorrelation => (a.len(), 0),
     };
-    let mut x = spectrum(a);
-    let y = (!same).then(|| spectrum(b));
+    let mut output = Vec::with_capacity(front + back);
+    for (i, mut x) in x.into_iter().flat_map(|v| [v.re, v.im]).enumerate() {
+        if i < front || i >= n - back {
+            x.round_assign(p, Nearest)?;
+            output.push(x);
+        }
+    }
+    output.rotate_right(back);
+    Ok(output)
+}
+
+fn forward<const PAR: bool>(x: &mut [C], roots: &[C], w: u64) {
+    radix_two::<PAR>(x, roots);
+    real::split::<PAR, false>(x, roots, w);
+}
+
+fn spectrum<const PAR: bool>(input: &[Float], roots: &[C], w: u64) -> Vec<C> {
+    let mut x = Vec::with_capacity(roots.len());
+    real::pack(input.iter(), &mut x, w);
+    x.resize(roots.len(), zero(w));
+    forward::<PAR>(&mut x, roots, w);
+    x
+}
+
+fn multiply<const PAR: bool>(x: &mut [C], y: Option<&[C]>, correlate: bool, w: u64) {
     // DC and Nyquist are two independent real bins in the first slot.
-    let axes = y.as_ref().map_or(&x[0], |v| &v[0]);
+    let axes = y.map_or(&x[0], |v| &v[0]);
     x[0] = C::new(
         x[0].re.mul(&axes.re, w, Nearest),
         x[0].im.mul(&axes.im, w, Nearest),
     );
-    let correlate = !matches!(op, Operation::Convolution);
     batches::<PAR>(&mut x[1..], 256, |start, part| {
         let mut work = Butterfly::new(w);
         for (k, v) in (start + 1..).zip(part) {
-            if let Some(y) = &y {
+            if let Some(y) = y {
                 // X·conj(Y) = conj(conj(X)·Y). Conjugating X avoids
                 // copying a shared right-hand spectrum for every bin.
                 if correlate {
@@ -212,22 +274,4 @@ fn linear<const PAR: bool>(a: &[Float], b: &[Float], p: u64, op: Operation) -> R
             }
         }
     });
-    drop(y);
-    real::unpack::<PAR>(&mut x, &roots, w);
-    // In a circular correlation the negative lags wrap around the end.
-    // Drop the unused padding before bringing those lags to the front.
-    let (front, back) = match op {
-        Operation::Convolution => (len, 0),
-        Operation::Correlation => (a.len(), b.len() - 1),
-        Operation::Autocorrelation => (a.len(), 0),
-    };
-    let mut output = Vec::with_capacity(front + back);
-    for (i, mut x) in x.into_iter().flat_map(|v| [v.re, v.im]).enumerate() {
-        if i < front || i >= n - back {
-            x.round_assign(p, Nearest)?;
-            output.push(x);
-        }
-    }
-    output.rotate_right(back);
-    Ok(output)
 }

@@ -71,6 +71,16 @@ class NumPyTests(unittest.TestCase):
         self.assertEqual(mp.regularized_beta(1, 2, mp.array(["0.5"]))[0], 0.75)
         self.assertEqual(mp.gamma(b).tolist(), [1, 1, 2])
 
+    def test_trigonometric_integrals(self):
+        x = mp.array([[1, 2], [3, 4]], 156)
+        for pair, sine, cosine in [(mp.si_ci, mp.si, mp.ci), (mp.shi_chi, mp.shi, mp.chi)]:
+            a, b = np.empty_like(x), np.empty_like(x)
+            pair(x, out=(a, b))
+            self.assertEqual(a.tolist(), sine(x).tolist())
+            self.assertEqual(b.tolist(), cosine(x).tolist())
+            self.assertEqual(b[0, 0].precision, 156)
+        self.assertEqual(mp.cin(-x).tolist(), mp.cin(x).tolist())
+
     def test_axis_reductions(self):
         big = Float(2**200, 240)
         data = [[big, 1, -big], [3, 4, 0]]

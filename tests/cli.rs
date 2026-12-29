@@ -254,3 +254,22 @@ fn hyperbolic_ratios_remainders_and_inverse_endpoints() {
         assert!(run(&["--approx", "6"], &format!("{bad}\n")).starts_with("error: "));
     }
 }
+
+#[cfg(feature = "float")]
+#[test]
+fn real_integrals() {
+    let input = concat!(
+        "si(1)\nci(1)\ncin(1)\nshi(1)\nchi(1)\n",
+        "ei(1)\ne1(1)\nfresnel_c(1)\nfresnel_s(1)\ncin(-1e-200)*1e400\n",
+    );
+    assert_eq!(
+        run(&["--approx", "6"], input),
+        concat!(
+            "0.946083\n0.337404\n0.239812\n1.057251\n0.837867\n",
+            "1.895118\n0.219384\n0.779893\n0.438259\n0.250000\n",
+        )
+    );
+    for bad in ["ci(0)", "chi(-1)", "ei(0)", "e1(-2)", "si()", "cin(0,1)"] {
+        assert!(run(&["--approx", "6"], &format!("{bad}\n")).starts_with("error: "));
+    }
+}

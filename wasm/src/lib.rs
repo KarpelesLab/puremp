@@ -579,6 +579,20 @@ impl Float {
         let (r, q) = self.0.checked_remquo(&other.0, p, rounding(mode)?)?;
         Ok(Remainder(Self::wrap(r)?.0, q))
     }
+    /// Two entries, Si(x) and Ci(x) for positive x.
+    #[wasm_bindgen(js_name=siCi)]
+    pub fn si_ci(&self, precision: Option<f64>, mode: Option<String>) -> JsResult<FloatVector> {
+        let (s, c) = self.0.checked_si_ci(self.p(precision)?, rounding(mode)?)?;
+        Ok(FloatVector(vec![Self::wrap(s)?.0, Self::wrap(c)?.0]))
+    }
+    /// Two entries, Shi(x) and Chi(x) for positive x.
+    #[wasm_bindgen(js_name=shiChi)]
+    pub fn shi_chi(&self, precision: Option<f64>, mode: Option<String>) -> JsResult<FloatVector> {
+        let (s, c) = self
+            .0
+            .checked_shi_chi(self.p(precision)?, rounding(mode)?)?;
+        Ok(FloatVector(vec![Self::wrap(s)?.0, Self::wrap(c)?.0]))
+    }
     /// Two entries, hyperbolic sine followed by hyperbolic cosine.
     #[wasm_bindgen(js_name=sinhCosh)]
     pub fn sinh_cosh(&self, precision: Option<f64>, mode: Option<String>) -> JsResult<FloatVector> {

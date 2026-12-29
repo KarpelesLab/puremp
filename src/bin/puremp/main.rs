@@ -223,6 +223,7 @@ fn print_help() {
         println!("                        sin cos tan asin acos atan atan2 sinc cosm1 (radians)");
         println!("                        sinpi cospi sincpi cospi_m1 (half turns)");
         println!("                        sinh cosh tanh asinh acosh atanh");
+        println!("                        si ci cin shi chi ei e1 fresnel_c fresnel_s");
         println!("                        coshm1 sinhc tanhc asinhc");
         println!("                        sigmoid softplus log_sigmoid logit");
     }

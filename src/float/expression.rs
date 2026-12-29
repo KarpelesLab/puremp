@@ -21,6 +21,7 @@ impl Float {
     ///   `cosm1`, `cospi_m1`, `asin`, `acos`, `atan`,
     ///   `sinh`, `cosh`, `tanh`, `asinh`, `acosh`, `atanh`,
     ///   `coshm1`, `sinhc`, `tanhc`, `asinhc`, `erf`, `erfc`, `gamma`,
+    ///   `si`, `ci`, `cin`, `shi`, `chi`, `ei`, `e1`, `fresnel_c`, `fresnel_s`,
     ///   `ln_gamma`, `zeta`, `tanpi`, `asinpi`, `acospi`, `atanpi`, `erfcx`, `log1mexp`,
     ///   `sigmoid`, `softplus`, `log_sigmoid` and `logit`.
     ///   Circular functions use radians except for names
@@ -225,6 +226,15 @@ impl<'a> Parser<'a> {
             "asin" => x.checked_asin(p, m),
             "acos" => x.checked_acos(p, m),
             "atan" => x.checked_atan(p, m),
+            "si" => x.checked_si(p, m),
+            "ci" => x.checked_ci(p, m),
+            "cin" => x.checked_cin(p, m),
+            "shi" => x.checked_shi(p, m),
+            "chi" => x.checked_chi(p, m),
+            "ei" => x.checked_ei(p, m),
+            "e1" => x.checked_e1(p, m),
+            "fresnel_c" => x.checked_fresnel_c(p, m),
+            "fresnel_s" => x.checked_fresnel_s(p, m),
             "coshm1" => x.checked_coshm1(p, m),
             "sinhc" => x.checked_sinhc(p, m),
             "tanhc" => x.checked_tanhc(p, m),

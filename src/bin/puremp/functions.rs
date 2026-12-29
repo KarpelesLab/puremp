@@ -204,7 +204,8 @@ fn floating(name: &str, args: &[Rational], places: Option<u32>) -> Result<Ration
         | "log2" | "log10" | "log1p" | "log2p1" | "log10p1" | "log1pmx" | "sin" | "cos" | "tan"
         | "sinpi" | "cospi" | "sinc" | "sincpi" | "cosm1" | "cospi_m1" | "asin" | "acos"
         | "atan" | "sinh" | "cosh" | "tanh" | "asinh" | "acosh" | "atanh" | "coshm1" | "sinhc"
-        | "tanhc" | "asinhc" | "sigmoid" | "softplus" | "log_sigmoid" | "logit" => 1,
+        | "tanhc" | "asinhc" | "sigmoid" | "softplus" | "log_sigmoid" | "logit" | "si" | "ci"
+        | "cin" | "shi" | "chi" | "ei" | "e1" | "fresnel_c" | "fresnel_s" => 1,
         "atan2" | "hypot" => 2,
         _ => return Err(format!("unknown function `{name}`")),
     };
@@ -296,6 +297,15 @@ fn approximate(name: &str, args: &[Rational], p: u64) -> Result<Rational, String
                 "asinh" => x.checked_asinh(p, Nearest),
                 "acosh" => x.checked_acosh(p, Nearest),
                 "atanh" => x.checked_atanh(p, Nearest),
+                "si" => x.checked_si(p, Nearest),
+                "ci" => x.checked_ci(p, Nearest),
+                "cin" => x.checked_cin(p, Nearest),
+                "shi" => x.checked_shi(p, Nearest),
+                "chi" => x.checked_chi(p, Nearest),
+                "ei" => x.checked_ei(p, Nearest),
+                "e1" => x.checked_e1(p, Nearest),
+                "fresnel_c" => x.checked_fresnel_c(p, Nearest),
+                "fresnel_s" => x.checked_fresnel_s(p, Nearest),
                 "coshm1" => x.checked_coshm1(p, Nearest),
                 "sinhc" => x.checked_sinhc(p, Nearest),
                 "tanhc" => x.checked_tanhc(p, Nearest),

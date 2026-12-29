@@ -154,6 +154,7 @@ for _names, _arity, _rounded in (
     ("checked_add checked_sub checked_mul checked_div agm", 2, True),
     ("exp2 expm1 log2 log1p sinpi cospi asin acos atan sinh cosh tanh asinh acosh atanh erf erfc gamma ln_gamma zeta", 1, True),
     ("e ln2 euler_gamma catalan", 0, True),
+    ("si ci cin shi chi", 1, True),
     ("lambert_w lambert_wm1 ei e1 fresnel_c fresnel_s elliptic_k elliptic_e", 1, True),
     ("gamma_p_inv gamma_q_inv elliptic_pi elliptic_f incomplete_elliptic_e jacobi_sn jacobi_cn jacobi_dn", 2, True),
     ("regularized_beta_inv regularized_beta_complement_inv incomplete_elliptic_pi", 3, True),
@@ -208,7 +209,7 @@ if hasattr(_lib, "puremp_float_frexp"):
     _f.bind("frexp", _F, _F, _ct.POINTER(_I))
     _f.bind("ldexp", _F, _F, _I)
     _f.bind("remquo", _F, _F, _F, _U64, _CInt, _ct.POINTER(_ct.c_int32))
-for _name in ("sin_cospi", "sinh_cosh"):
+for _name in ("sin_cospi", "sinh_cosh", "si_ci", "shi_chi"):
     if hasattr(_lib, "puremp_float_" + _name):
         _f.bind(_name, _F, _F, _U64, _CInt, _ct.POINTER(_F))
 if hasattr(_lib, "puremp_float_hypergeometric_pfq"):
@@ -1238,6 +1239,34 @@ class Float(_Number):
     def e1(self, precision=None, rounding=RoundingMode.NEAREST):
         """Return the exponential integral E1(x) = -Ei(-x) for x > 0."""
         return self._math("e1", (), precision, rounding)
+
+    def si(self, precision=None, rounding=RoundingMode.NEAREST):
+        """Return the sine integral Si(x)."""
+        return self._math("si", (), precision, rounding)
+
+    def ci(self, precision=None, rounding=RoundingMode.NEAREST):
+        """Return the cosine integral Ci(x) for x > 0."""
+        return self._math("ci", (), precision, rounding)
+
+    def cin(self, precision=None, rounding=RoundingMode.NEAREST):
+        """Integrate (1 - cos(t))/t from zero to x, including near zero."""
+        return self._math("cin", (), precision, rounding)
+
+    def shi(self, precision=None, rounding=RoundingMode.NEAREST):
+        """Return the hyperbolic sine integral Shi(x)."""
+        return self._math("shi", (), precision, rounding)
+
+    def chi(self, precision=None, rounding=RoundingMode.NEAREST):
+        """Return the hyperbolic cosine integral Chi(x) for x > 0."""
+        return self._math("chi", (), precision, rounding)
+
+    def si_ci(self, precision=None, rounding=RoundingMode.NEAREST):
+        """Return Si(x) and Ci(x) together for x > 0."""
+        return self._pair("si_ci", precision, rounding)
+
+    def shi_chi(self, precision=None, rounding=RoundingMode.NEAREST):
+        """Return Shi(x) and Chi(x) together for x > 0."""
+        return self._pair("shi_chi", precision, rounding)
 
     def fresnel_c(self, precision=None, rounding=RoundingMode.NEAREST):
         """Integrate cos(pi*t**2/2) from zero to x."""

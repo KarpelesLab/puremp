@@ -262,6 +262,9 @@ PurempFloat *puremp_float_ldexp(const PurempFloat *a, const PurempInt *shift);
 PurempFloat *puremp_float_sin_cospi(const PurempFloat *a, uint64_t precision, int rounding, PurempFloat **cosine);
 /* Return hyperbolic sine, writing hyperbolic cosine to *cosine. */
 PurempFloat *puremp_float_sinh_cosh(const PurempFloat *a, uint64_t precision, int rounding, PurempFloat **cosine);
+/* For positive x return Si (Shi) and write Ci (Chi) to *cosine. */
+PurempFloat *puremp_float_si_ci(const PurempFloat *x, uint64_t precision, int rounding, PurempFloat **cosine);
+PurempFloat *puremp_float_shi_chi(const PurempFloat *x, uint64_t precision, int rounding, PurempFloat **cosine);
 /* Return IEEE remainder and write the signed low 31 bits of the quotient. */
 PurempFloat *puremp_float_remquo(const PurempFloat *a, const PurempFloat *b, uint64_t precision, int rounding, int32_t *quotient);
 
@@ -354,6 +357,12 @@ PurempFloat *puremp_float_lambert_w(const PurempFloat *x, uint64_t precision, in
 PurempFloat *puremp_float_lambert_wm1(const PurempFloat *x, uint64_t precision, int rounding);
 PurempFloat *puremp_float_ei(const PurempFloat *x, uint64_t precision, int rounding);
 PurempFloat *puremp_float_e1(const PurempFloat *x, uint64_t precision, int rounding);
+/* Ci and Chi require x > 0. Cin is even and defined at zero. */
+PurempFloat *puremp_float_si(const PurempFloat *x, uint64_t precision, int rounding);
+PurempFloat *puremp_float_ci(const PurempFloat *x, uint64_t precision, int rounding);
+PurempFloat *puremp_float_cin(const PurempFloat *x, uint64_t precision, int rounding);
+PurempFloat *puremp_float_shi(const PurempFloat *x, uint64_t precision, int rounding);
+PurempFloat *puremp_float_chi(const PurempFloat *x, uint64_t precision, int rounding);
 PurempFloat *puremp_float_fresnel_c(const PurempFloat *x, uint64_t precision, int rounding);
 PurempFloat *puremp_float_fresnel_s(const PurempFloat *x, uint64_t precision, int rounding);
 

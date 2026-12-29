@@ -46,6 +46,7 @@ object ufuncs support broadcasting and the `out` and `where` arguments.
 | Probability tails | `gamma_p`, `gamma_q`, `regularized_beta`, `regularized_beta_complement` |
 | Stable logarithms | `logaddexp`, `log1mexp` |
 | Remainders | `fmod`, `remainder` |
+| Sine and cosine integrals | `si`, `ci`, `cin`, `si_ci`, `shi`, `chi`, `shi_chi` |
 | Other special functions | `lambert_w`, `lambert_wm1`, `fresnel_c`, `fresnel_s`, `hypergeometric_0f1`, `hypergeometric_1f1`, `hypergeometric_2f1` |
 
 Pass Float operands to preserve a specific precision throughout. Tail
@@ -54,6 +55,10 @@ rounding, use the scalar methods with an explicit rounding mode.
 
 `s, c = mp.sinh_cosh(x)` fills separate arrays for hyperbolic sine and
 cosine in one pass. You can reuse both arrays with `out=(s, c)`.
+
+The same two-output convention applies to `mp.si_ci(x)` and `mp.shi_chi(x)`.
+Both require positive inputs. For signed arguments use the individual
+`mp.si`, `mp.shi` or `mp.cin` functions.
 
 ## Reductions and matrix products
 

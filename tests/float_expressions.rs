@@ -23,6 +23,15 @@ fn precedence_and_functions() {
         ("log1pmx(-0)", 0.),
         ("cosm1(0)", 0.),
         ("cospi_m1(1 / 2)", -1.),
+        ("si(1)", 0.946083070367183),
+        ("ci(1)", 0.33740392290096816),
+        ("cin(1)", 0.23981174200056474),
+        ("shi(1)", 1.0572508753757286),
+        ("chi(1)", 0.8378669409802082),
+        ("ei(1)", 1.8951178163559368),
+        ("e1(1)", 0.21938393439552029),
+        ("fresnel_c(1)", 0.7798934003768229),
+        ("fresnel_s(1)", 0.43825914739035476),
         ("coshm1(0)", 0.),
         ("sinhc(0)", 1.),
         ("tanhc(-0)", 1.),
@@ -106,6 +115,8 @@ fn malformed_and_bounded() {
         assert_eq!(eval(s), Err(Error::Parse), "{s}");
     }
     assert_eq!(eval("1/-0"), Err(Error::DivisionByZero));
+    assert_eq!(eval("ci(0)"), Err(Error::Domain));
+    assert_eq!(eval("chi(-1)"), Err(Error::Domain));
     assert_eq!(eval("sqrt(-1)"), Err(Error::Domain));
     assert_eq!(eval("logit(0)"), Err(Error::Domain));
     assert_eq!(eval("logit(1)"), Err(Error::Domain));
@@ -132,6 +143,7 @@ fn small_differences_respect_the_expression_rounding_mode() {
     ] {
         let eval = |s: &str| Float::eval(s, 53, mode).unwrap();
         let x = eval("2^-20000");
+        assert_eq!(eval("cin(2^-20000)"), x.checked_cin(53, mode).unwrap());
         assert_eq!(eval("coshm1(2^-20000)"), x.coshm1(53, mode));
         assert_eq!(eval("sinhc(2^-20000)"), x.sinhc(53, mode));
         assert_eq!(eval("tanhc(2^-20000)"), x.tanhc(53, mode));

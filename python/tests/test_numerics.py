@@ -6,6 +6,18 @@ from puremp import Float, RoundingMode
 
 
 class ScalarTests(unittest.TestCase):
+    def test_trigonometric_integrals(self):
+        tiny = Float(1, 96).ldexp(-2000)
+        self.assertEqual((-tiny).cin(), Float(1, 96).ldexp(-4002))
+        for x in (tiny, Float(1), Float(1024)):
+            for mode in RoundingMode:
+                self.assertEqual(x.si_ci(137, mode), (x.si(137, mode), x.ci(137, mode)))
+                self.assertEqual(x.shi_chi(137, mode), (x.shi(137, mode), x.chi(137, mode)))
+        for op in (Float.ci, Float.chi, Float.si_ci, Float.shi_chi):
+            for invalid in (-1, 0):
+                with self.assertRaises(ValueError):
+                    op(Float(invalid))
+
     def test_hyperbolic_ratios_and_pair(self):
         tiny = Float(1, 96).ldexp(-2000)
         self.assertEqual(tiny.coshm1(), Float(1, 96).ldexp(-4001))

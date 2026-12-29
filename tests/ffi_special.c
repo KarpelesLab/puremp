@@ -41,6 +41,11 @@ int main(void) {
     expect(puremp_float_cosm1(tiny, 80, 0), -0x1p-401);
     expect(puremp_float_log1pmx(tiny, 80, 0), -0x1p-401);
     expect(puremp_float_exprel(tiny, 3, 2), 1.25);
+    expect(puremp_float_cin(tiny, 80, 0), 0x1p-402);
+    expect(puremp_float_si(neg, 80, 0), -0.946083070367183);
+    expect(puremp_float_shi(neg, 80, 0), -1.0572508753757286);
+    assert(!puremp_float_ci(zero, 80, 0));
+    assert(!puremp_float_chi(neg, 80, 0));
     puremp_float_free(tiny);
     assert(!puremp_float_log1pmx(neg, 80, 0));
     assert(!puremp_float_cospi_m1(NULL, 80, 0));
@@ -74,6 +79,14 @@ int main(void) {
     assert(!puremp_float_sinh_cosh(one, 80, 9, &cosine));
     assert(!puremp_float_sinh_cosh(one, 80, 0, NULL));
     assert(cosine == one);
+    assert(!puremp_float_si_ci(zero, 80, 0, &cosine));
+    assert(!puremp_float_shi_chi(neg, 80, 0, &cosine));
+    assert(!puremp_float_si_ci(one, 80, 0, NULL));
+    assert(cosine == one);
+    expect(puremp_float_si_ci(one, 80, 0, &cosine), 0.946083070367183);
+    expect(cosine, 0.33740392290096816);
+    expect(puremp_float_shi_chi(one, 80, 0, &cosine), 1.0572508753757286);
+    expect(cosine, 0.8378669409802082);
     expect(puremp_float_sinh_cosh(neg, 80, 0, &cosine), -1.1752011936438014);
     expect(cosine, 1.5430806348152437);
     expect(puremp_float_weighted_sum(xs, xs, 3, 80, 0), 2.25);

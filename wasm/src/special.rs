@@ -52,6 +52,11 @@ float_methods! {
     jacobi_dn => jacobiDn: checked_jacobi_dn, u;
     ei => ei: checked_ei;
     e1 => e1: checked_e1;
+    si => si: checked_si;
+    ci => ci: checked_ci;
+    cin => cin: checked_cin;
+    shi => shi: checked_shi;
+    chi => chi: checked_chi;
     fresnel_c => fresnelC: checked_fresnel_c;
     fresnel_s => fresnelS: checked_fresnel_s;
     lambert_w => lambertW: checked_lambert_w;

@@ -193,6 +193,16 @@ rounded_pair!(
     checked_sinh_cosh,
     "Return the hyperbolic sine and write the owned hyperbolic cosine on success."
 );
+rounded_pair!(
+    puremp_float_si_ci,
+    checked_si_ci,
+    "For positive x return Si(x) and write the owned Ci(x) on success."
+);
+rounded_pair!(
+    puremp_float_shi_chi,
+    checked_shi_chi,
+    "For positive x return Shi(x) and write the owned Chi(x) on success."
+);
 
 /// Return the remainder and write the signed low 31 quotient bits on success.
 ///
@@ -473,6 +483,11 @@ rounded!(puremp_float_lambert_w, checked_lambert_w);
 rounded!(puremp_float_lambert_wm1, checked_lambert_wm1);
 rounded!(puremp_float_ei, checked_ei);
 rounded!(puremp_float_e1, checked_e1);
+rounded!(puremp_float_si, checked_si);
+rounded!(puremp_float_ci, checked_ci);
+rounded!(puremp_float_cin, checked_cin);
+rounded!(puremp_float_shi, checked_shi);
+rounded!(puremp_float_chi, checked_chi);
 rounded!(puremp_float_fresnel_c, checked_fresnel_c);
 rounded!(puremp_float_fresnel_s, checked_fresnel_s);
 rounded!(puremp_float_elliptic_k, checked_elliptic_k);

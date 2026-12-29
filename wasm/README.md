@@ -206,11 +206,15 @@ precision while rounding up. `x.round(80)` changes precision to 80 bits.
 | Complete elliptic integrals | `m.ellipticK()`, `m.ellipticE()`, `m.ellipticPi(n)` |
 | Incomplete elliptic integrals | `m.ellipticF(phi)`, `m.incompleteEllipticE(phi)`, `m.incompleteEllipticPi(n, phi)` |
 | Jacobi elliptic functions | `m.jacobiSn(u)`, `m.jacobiCn(u)`, `m.jacobiDn(u)` |
+| Sine and cosine integrals | `si`, `ci`, `cin`, `siCi`, `shi`, `chi`, `shiChi` |
 | Exponential and Fresnel integrals | `ei`, `e1`, `fresnelC`, `fresnelS` |
 | Real Lambert W branches | `lambertW` (principal), `lambertWm1` (lower) |
 
 `sinCospi()` and `sinhCosh()` each return a two-entry FloatVector with
 the sine or hyperbolic sine first, followed by the corresponding cosine.
+For positive x, `x.siCi()` and `x.shiChi()` return the corresponding
+integrals in the same order. The individual `ci` and `chi` methods also
+require positive inputs. Use `cin` to integrate (1 − cos(t))/t from zero.
 The result of `x.frexp()` has a Float `fraction` and a signed integer `exponent`.
 `fraction.ldexp(exponent)` restores x. Use `x.fmod(y)` for the remainder
 with truncated quotient and `x.remainder(y)` for the nearest integer

@@ -506,6 +506,21 @@ parameter m = k². Call `m.elliptic_k()`, `m.elliptic_e()`,
 or `m.incomplete_elliptic_pi(n, phi)` with amplitudes in radians. Use
 `m.jacobi_sn(u)`, `m.jacobi_cn(u)` and `m.jacobi_dn(u)` for 0 ≤ m ≤ 1.
 
+For positive x, `x.si_ci()` returns the sine and cosine integrals together
+and `x.shi_chi()` returns their hyperbolic counterparts. The individual
+methods are `si()`, `ci()`, `shi()` and `chi()`. Both sine integrals accept
+negative arguments too. Use `cin()` for the even integral of (1 − cos(t))/t
+from zero to x. It retains the small difference near zero.
+
+```pycon
+>>> x = Float(1, 96)
+>>> x.si_ci() == (x.si(), x.ci())
+True
+>>> x.ldexp(-2000).cin() == x.ldexp(-4002)
+True
+
+```
+
 For Dawson’s integral use `x.dawson()`. The real hypergeometric methods
 are `x.hypergeometric_0f1(b)`, `x.hypergeometric_1f1(a, b)` and
 `x.hypergeometric_2f1(a, b, c)`. The last accepts x < 1, and x = 1 when c − a − b > 0.

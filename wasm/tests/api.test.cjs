@@ -258,6 +258,11 @@ test('elliptic integrals, Jacobi functions, real integrals and Lambert branches'
         [m, 'jacobiDn', [u], '0.88497410463905806932553248087156'],
         [f(1), 'ei', [], '1.89511781635593675546652093433163'],
         [f(1), 'e1', [], '0.21938393439552027367716377546012'],
+        [f(1), 'si', [], '0.946083070367183014941353313823179658'],
+        [f(1), 'ci', [], '0.33740392290096813466264620388915077'],
+        [f(1), 'cin', [], '0.239811742000564725943865886193251661'],
+        [f(1), 'shi', [], '1.05725087537572851457184235489587796'],
+        [f(1), 'chi', [], '0.83786694098020824089467857943575631'],
         [f(1), 'fresnelC', [], '0.77989340037682282947420641365269'],
         [f(1), 'fresnelS', [], '0.43825914739035476607675669662515'],
         [n.neg(), 'lambertW', [], '-0.35740295618138890306881110405590'],
@@ -443,6 +448,20 @@ test('binary scaling and signed remainders preserve integer parameters', () => {
     assert.equal(f(7).fmod(f(2)).toNumber(), 1);
     assert.equal(f(7).remainder(f(2)).toNumber(), -1);
     for (const obj of [r, fraction, x]) obj.free();
+});
+
+test('paired trigonometric integrals preserve order and require positive arguments', () => {
+    const x = f(65), zero = f(0);
+    for (const [name, sine, cosine] of [['siCi', 'si', 'ci'], ['shiChi', 'shi', 'chi']]) {
+        const pair = x[name](97, 'down');
+        assert.equal(pair.get(0).compare(x[sine](97, 'down')), 0);
+        assert.equal(pair.get(1).compare(x[cosine](97, 'down')), 0);
+        assert.throws(() => zero[name](), /domain/);
+        pair.free();
+    }
+    assert.equal(zero.cin().toNumber(), 0);
+    x.free();
+    zero.free();
 });
 
 test('hyperbolic ratios, differences and paired evaluation', () => {

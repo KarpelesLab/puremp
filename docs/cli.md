@@ -112,7 +112,15 @@ the following real functions.
 | Half turns | `sinpi`, `cospi`, `sincpi`, `cospi_m1` |
 | Hyperbolic functions | `sinh`, `cosh`, `tanh`, `asinh`, `acosh`, `atanh` |
 | Hyperbolic differences and ratios | `coshm1`, `sinhc`, `tanhc`, `asinhc` |
+| Sine and cosine integrals | `si`, `ci`, `cin`, `shi`, `chi` |
+| Exponential and Fresnel integrals | `ei`, `e1`, `fresnel_c`, `fresnel_s` |
 | Probability transforms | `sigmoid`, `softplus`, `log_sigmoid`, `logit` |
+
+Use `si(x)` to integrate sin(t)/t from zero to x or `shi(x)` for sinh(t)/t.
+The cosine integrals `ci(x)` and `chi(x)` require x > 0. The even integral
+`cin(x)` of (1 − cos(t))/t retains the leading x²/4 term near zero.
+`ei(x)` takes nonzero x and `e1(x)` takes positive x. The Fresnel
+integrals use the phase πt²/2.
 
 For small arguments use `exp2m1(x)` for 2ˣ − 1 and `log2p1(x)` for log₂(1 + x).
 The natural and base-ten variants work the same way. The cardinal sines

@@ -526,37 +526,53 @@ fn kronrod(mut q: Problem<'_>, eval: &mut Batch<'_>) -> Result<Estimate<Float>> 
         };
         panels.push(panel);
     }
-    let (mut sum, mut error) = if pieces == 1 {
-        let first = panels.peek().unwrap();
-        (first.value.clone(), first.error.clone())
-    } else {
-        let values: Vec<_> = panels.iter().map(|p| p.value.clone()).collect();
-        let errors: Vec<_> = panels.iter().map(|p| p.error.clone()).collect();
-        (
-            Float::checked_sum(&values, q.bits, Nearest)?,
-            Float::checked_sum(&errors, q.bits, Nearest)?,
-        )
-    };
+    // Maintain only a lower bound on the sum of panel error estimates.
+    // It gates a full reduction and can never decide convergence. A large
+    // parent can disappear after a split, exposing smaller contributions
+    // that would already be lost from a rounded running total.
+    use crate::RoundingMode::TowardNegative;
+    let mut lower = Float::zero(q.bits);
     loop {
-        if let Some(answer) = q.finish(&sum, &error)? {
-            return Ok(answer);
+        let worst = panels.peek().unwrap();
+        if lower <= *q.tolerance && worst.error <= *q.tolerance {
+            if panels.len() == 1 {
+                if let Some(answer) = q.finish(&worst.value, &worst.error)? {
+                    return Ok(answer);
+                }
+            } else {
+                let mut terms: Vec<_> = panels.iter().map(|p| &p.error).collect();
+                lower = Float::reduce(&terms, None, q.bits, TowardNegative, true)?.0;
+                if lower <= *q.tolerance {
+                    let error = Float::reduce(&terms, None, q.bits, Nearest, true)?.0;
+                    terms.clear();
+                    terms.extend(panels.iter().map(|p| &p.value));
+                    let value = Float::reduce(&terms, None, q.bits, Nearest, true)?.0;
+                    if let Some(answer) = q.finish(&value, &error)? {
+                        return Ok(answer);
+                    }
+                }
+            }
         }
         q.reserve(30)?;
         let worst = panels.pop().unwrap();
         let mid = (&worst.lo + &worst.hi).ldexp(-1);
         let left = rule.panel(worst.lo, mid.clone(), worst.map, eval)?;
         let right = rule.panel(mid, worst.hi, worst.map, eval)?;
-        sum = Float::checked_sum(
-            &[sum, -worst.value, left.value.clone(), right.value.clone()],
+        // The remaining panels have a nonnegative sum even when
+        // subtracting the parent from the lower bound yields a negative.
+        let rest = if lower > worst.error {
+            lower.checked_sub(&worst.error, q.bits, TowardNegative)?
+        } else {
+            Float::zero(q.bits)
+        };
+        lower = Float::reduce(
+            &[&rest, &left.error, &right.error],
+            None,
             q.bits,
-            Nearest,
-        )?;
-        error = Float::checked_sum(
-            &[error, -worst.error, left.error.clone(), right.error.clone()],
-            q.bits,
-            Nearest,
+            TowardNegative,
+            true,
         )?
-        .abs();
+        .0;
         panels.extend([left, right]);
     }
 }

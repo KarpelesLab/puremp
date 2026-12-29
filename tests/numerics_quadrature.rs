@@ -360,3 +360,33 @@ fn piecewise_errors_and_divergent_tail() {
         Err(Error::Unimplemented)
     );
 }
+
+#[test]
+fn refinement_preserves_small_panels_after_a_large_jump() {
+    // At the initial midpoint the rule samples just one side of a jump.
+    // Once split, the huge opposing halves cancel exactly. A small
+    // neighboring panel must still contribute its value and error.
+    let big = f(1.).ldexp(1000);
+    let points = [f(-1.), f(1.), f(2.)];
+    let tol = f(1e-25);
+    let step = |x: &Float| {
+        if x < &f(0.) {
+            big.clone()
+        } else if x < &f(1.) {
+            -&big
+        } else {
+            f(1.)
+        }
+    };
+    let value = integrate_piecewise(step, &points, 112, &tol, 60).unwrap();
+    assert_eq!(value.evaluations, 60);
+    assert_eq!(value.value, f(1.));
+    let two_jumps = |x: &Float| if x < &f(1.5) { step(x) } else { f(3.) };
+    assert_eq!(
+        integrate_piecewise(two_jumps, &points, 112, &tol, 60),
+        Err(Error::ResourceLimit)
+    );
+    let value = integrate_piecewise(two_jumps, &points, 112, &tol, 90).unwrap();
+    assert_eq!(value.evaluations, 90);
+    assert_eq!(value.value, f(2.));
+}

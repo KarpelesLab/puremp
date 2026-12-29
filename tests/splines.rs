@@ -204,3 +204,37 @@ fn batched_queries_keep_order_and_errors() {
         assert_eq!(s.eval_many_parallel(&points), Err(Error::Domain));
     }
 }
+
+#[test]
+fn combined_queries_and_complete_piece_integrals() {
+    let x = [0., 0.25, 1., 1.5, 3., 4.].map(f);
+    let y = [1., -4., 0., 2., 3., -1.].map(f);
+    for s in [
+        CubicSpline::natural(&x, &y, 96).unwrap(),
+        CubicSpline::pchip(&x, &y, 96).unwrap(),
+    ] {
+        let mut points: Vec<_> = (0..=128).map(|j| f(j as f64 / 32.)).collect();
+        points.extend(x.iter().rev().cloned());
+        let batch = s.eval_many(&points).unwrap();
+        for (v, t) in batch.iter().zip(&points) {
+            let (a, b, c) = s.eval_with_derivatives(t).unwrap();
+            assert_eq!(&a, v);
+            assert_eq!(a, s.eval(t).unwrap());
+            assert_eq!(b, s.derivative(t).unwrap());
+            assert_eq!(c, s.second_derivative(t).unwrap());
+        }
+        assert_eq!(s.eval_with_derivatives(&f(-2.)), Err(Error::Domain));
+        // Simpson's rule is exact on each cubic.
+        let expected: Vec<_> = x
+            .windows(2)
+            .map(|q| {
+                let m = (&q[0] + &q[1]).ldexp(-1);
+                (s.eval(&q[0]).unwrap() + s.eval(&m).unwrap().ldexp(2) + s.eval(&q[1]).unwrap())
+                    * (&q[1] - &q[0])
+                    / f(6.)
+            })
+            .collect();
+        let integral = s.integral(&x[0], x.last().unwrap()).unwrap();
+        assert!((integral - Float::sum(&expected, 128, Nearest)).abs() < f(1.).ldexp(-90));
+    }
+}

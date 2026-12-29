@@ -1,7 +1,7 @@
 //! Piecewise cubic interpolation on irregular grids.
 
 use super::optimize::check;
-use crate::{Error, Float, Result, RoundingMode::Nearest, tridiagonal_lu};
+use crate::{Error, Float, FloatScratch, Result, RoundingMode::Nearest, tridiagonal_lu};
 use alloc::{vec, vec::Vec};
 
 /// A piecewise cubic interpolant on strictly increasing real knots.
@@ -47,6 +47,41 @@ struct Piece {
     left: Float,
     right: Float,
     cubic: Float,
+}
+
+// Evaluate around the nearer knot. All three quantities share the
+// search, coordinate subtraction and choice of local coefficients.
+struct Local<'a> {
+    t: Float,
+    y: &'a Float,
+    slope: &'a Float,
+    a: &'a Float,
+    b: &'a Float,
+}
+
+impl Local<'_> {
+    fn value(&self, p: u64) -> Result<Float> {
+        if self.t.is_zero() {
+            return self.y.checked_round(p, Nearest);
+        }
+        let w = self.b.precision();
+        let v = self.b.checked_fma(&self.t, self.a, w, Nearest)?;
+        let v = v.checked_fma(&self.t, self.slope, w, Nearest)?;
+        v.checked_fma(&self.t, self.y, p, Nearest)
+    }
+
+    fn derivative(&self, p: u64) -> Result<Float> {
+        if self.t.is_zero() {
+            return self.slope.checked_round(p, Nearest);
+        }
+        let w = self.b.precision();
+        let v = (number(3, 2) * self.b).checked_fma(&self.t, &self.a.ldexp(1), w, Nearest)?;
+        v.checked_fma(&self.t, self.slope, p, Nearest)
+    }
+
+    fn second(&self, p: u64) -> Result<Float> {
+        (number(6, 3) * self.b).checked_fma(&self.t, &self.a.ldexp(1), p, Nearest)
+    }
 }
 
 enum Boundary<'a> {
@@ -348,7 +383,7 @@ impl CubicSpline {
         Ok((self.x.partition_point(|v| v <= x) - 1).min(self.pieces.len() - 1))
     }
 
-    fn at(&self, i: usize, x: &Float, order: u8, p: u64) -> Result<Float> {
+    fn local(&self, i: usize, x: &Float) -> Result<Local<'_>> {
         let piece = &self.pieces[i];
         let w = piece.cubic.precision();
         let l = x.checked_sub(&self.x[i], w, Nearest)?;
@@ -358,47 +393,46 @@ impl CubicSpline {
         } else {
             (i + 1, r, &piece.right)
         };
-        if t.is_zero() && order < 2 {
-            return if order == 0 {
-                &self.y[k]
-            } else {
-                &self.slopes[k]
-            }
-            .checked_round(p, Nearest);
-        }
-        match order {
-            0 => {
-                let v = piece.cubic.checked_fma(&t, a, w, Nearest)?;
-                let v = v.checked_fma(&t, &self.slopes[k], w, Nearest)?;
-                v.checked_fma(&t, &self.y[k], p, Nearest)
-            }
-            1 => {
-                let v = (number(3, w) * &piece.cubic).checked_fma(&t, &a.ldexp(1), w, Nearest)?;
-                v.checked_fma(&t, &self.slopes[k], p, Nearest)
-            }
-            _ => (number(6, w) * &piece.cubic).checked_fma(&t, &a.ldexp(1), p, Nearest),
-        }
+        Ok(Local {
+            t,
+            a,
+            b: &piece.cubic,
+            y: &self.y[k],
+            slope: &self.slopes[k],
+        })
+    }
+
+    /// Return the value, first derivative and second derivative from
+    /// one piece lookup. At interior knots use the right-hand curvature,
+    /// as in [`Self::second_derivative`].
+    pub fn eval_with_derivatives(&self, x: &Float) -> Result<(Float, Float, Float)> {
+        let t = self.local(self.locate(x)?, x)?;
+        let p = self.precision;
+        Ok((t.value(p)?, t.derivative(p)?, t.second(p)?))
     }
 
     /// Interpolated value. Out-of-range points give [`Error::Domain`].
     pub fn eval(&self, x: &Float) -> Result<Float> {
-        self.at(self.locate(x)?, x, 0, self.precision)
+        self.local(self.locate(x)?, x)?.value(self.precision)
     }
 
     // Reuse the last piece for nearby queries, including a single step
     // in either direction. Large jumps fall back to a binary search.
     fn nearby(&self, i: &mut usize, x: &Float) -> Result<Float> {
+        check(x)?;
         if x >= &self.x[*i + 1] && *i + 1 < self.pieces.len() {
             *i += 1;
         } else if x < &self.x[*i] && *i > 0 {
             *i -= 1;
         }
-        if !(x >= &self.x[*i] && x < &self.x[*i + 1]) {
-            *i = self.locate(x)?;
-        } else {
-            check(x)?;
+        match x.partial_cmp(&self.x[*i]) {
+            Some(core::cmp::Ordering::Equal) => {
+                return self.y[*i].checked_round(self.precision, Nearest);
+            }
+            Some(core::cmp::Ordering::Greater) if x < &self.x[*i + 1] => {}
+            _ => *i = self.locate(x)?,
         }
-        self.at(*i, x, 0, self.precision)
+        self.local(*i, x)?.value(self.precision)
     }
 
     /// Evaluates a batch in input order. Sorted, closely spaced queries
@@ -418,13 +452,13 @@ impl CubicSpline {
 
     /// First derivative in the original coordinate.
     pub fn derivative(&self, x: &Float) -> Result<Float> {
-        self.at(self.locate(x)?, x, 1, self.precision)
+        self.local(self.locate(x)?, x)?.derivative(self.precision)
     }
 
     /// Second derivative. Uses the right piece at interior knots and
     /// the left piece at the upper endpoint.
     pub fn second_derivative(&self, x: &Float) -> Result<Float> {
-        self.at(self.locate(x)?, x, 2, self.precision)
+        self.local(self.locate(x)?, x)?.second(self.precision)
     }
 
     /// Definite integral of the interpolant. Both limits must lie in
@@ -440,7 +474,9 @@ impl CubicSpline {
             return Ok(Float::zero(self.precision));
         }
         let w = self.slopes[0].precision();
-        let six = number(6, w);
+        let six = number(6, 3);
+        let mut scratch = FloatScratch::new();
+        let [mut h, mut y, mut delta, mut v] = core::array::from_fn(|_| Float::zero(w));
         let mut areas = Vec::with_capacity(end - start + 1);
         for i in start..=end {
             let lo = if i == start { a } else { &self.x[i] };
@@ -451,11 +487,29 @@ impl CubicSpline {
             // On each cubic the endpoint-corrected trapezoid formula
             // is exact. Keep h outside the sums, avoiding cancellation
             // between distant primitive values for a short subinterval.
-            let h = hi.checked_sub(lo, w, Nearest)?;
-            let y = self.at(i, lo, 0, w)? + self.at(i, hi, 0, w)?;
-            let delta = self.at(i, lo, 1, w)? - self.at(i, hi, 1, w)?;
-            let sum = delta.checked_fma(&h, &(y * &six), w, Nearest)?;
-            areas.push((sum * h / &six).ldexp(-1));
+            let edge = |k: usize, x: &Float| -> Result<_> {
+                if x == &self.x[k] {
+                    Ok(None)
+                } else {
+                    let local = self.local(i, x)?;
+                    Ok(Some((local.value(w)?, local.derivative(w)?)))
+                }
+            };
+            let l = edge(i, lo)?;
+            let r = edge(i + 1, hi)?;
+            let (yl, ml) = l
+                .as_ref()
+                .map_or((&self.y[i], &self.slopes[i]), |(y, m)| (y, m));
+            let (yr, mr) = r
+                .as_ref()
+                .map_or((&self.y[i + 1], &self.slopes[i + 1]), |(y, m)| (y, m));
+            scratch.sub_into(&mut h, hi, lo, Nearest)?;
+            scratch.add_into(&mut y, yl, yr, Nearest)?;
+            scratch.sub_into(&mut delta, ml, mr, Nearest)?;
+            scratch.mul_into(&mut v, &y, &six, Nearest)?;
+            scratch.fma_into(&mut y, &delta, &h, &v, Nearest)?;
+            scratch.mul_into(&mut v, &y, &h, Nearest)?;
+            areas.push(v.checked_div(&six, w, Nearest)?.checked_ldexp(-1)?);
         }
         Float::checked_sum(&areas, self.precision, Nearest)
     }

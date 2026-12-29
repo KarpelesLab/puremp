@@ -234,3 +234,129 @@ fn tanh_sinh_resumes_partly_cached_mesh_across_widths_and_translations() {
     run(&large, &(&large + f(1.)), 128);
     assert_eq!(run(&a, &b, 128), baseline);
 }
+
+#[test]
+fn piecewise_breakpoints_share_one_budget_and_tolerance() {
+    let tol = f(1e-27);
+    let mut points = [-4., -1., 0., 2.].map(f);
+    let split = |x: &Float| {
+        assert!(![-4., -1., 0., 2.].map(f).contains(x));
+        if x < &f(-1.) {
+            f(1.).ldexp(200)
+        } else if x < &f(0.) {
+            f(1.)
+        } else {
+            f(-1.5).ldexp(200)
+        }
+    };
+    let forward = integrate_piecewise(split, &points, 112, &tol, 45).unwrap();
+    assert_eq!(forward.evaluations, 45);
+    assert_eq!(forward.value, f(1.));
+    points.reverse();
+    let reverse = integrate_piecewise(split, &points, 112, &tol, 45).unwrap();
+    assert_eq!(reverse.value, -forward.value);
+    assert_eq!(reverse.error, forward.error);
+    assert_eq!(
+        integrate_piecewise(|_| -> Float { panic!() }, &points, 112, &tol, 44),
+        Err(Error::ResourceLimit)
+    );
+}
+
+#[test]
+fn improper_integrals_preserve_tail_origins_and_orientation() {
+    let (lo, hi) = (Float::neg_infinity(64), Float::infinity(64));
+    let tol = f(1e-24);
+    let cauchy = |x: &Float| {
+        assert!(x.is_finite());
+        f(1.) / (x * x + f(1.))
+    };
+    let pi = Float::pi(128, Nearest);
+    for bounds in [
+        vec![lo.clone(), hi.clone()],
+        vec![lo.clone(), f(-1.), f(1.), hi.clone()],
+        vec![lo.clone(), f(3.), hi.clone()],
+    ] {
+        let mut calls = 0;
+        let result = integrate_piecewise(
+            |x| {
+                calls += 1;
+                cauchy(x)
+            },
+            &bounds,
+            128,
+            &tol,
+            8192,
+        )
+        .unwrap();
+        assert_eq!(result.evaluations, calls);
+        assert!(result.error <= tol);
+        assert!((&result.value - &pi).abs() < tol);
+        #[cfg(feature = "parallel")]
+        puremp::parallel::with_threads(2, || {
+            let parallel = integrate_piecewise_parallel(cauchy, &bounds, 128, &tol, 8192).unwrap();
+            assert_eq!(result, parallel);
+        });
+        let rev: Vec<_> = bounds.into_iter().rev().collect();
+        assert_eq!(
+            integrate_piecewise(cauchy, &rev, 128, &tol, calls)
+                .unwrap()
+                .value,
+            -result.value
+        );
+    }
+    for bound in [lo, hi] {
+        let result = integrate_piecewise(
+            |x| {
+                let t = (x - f(4.)).abs() + f(1.);
+                f(1.) / (&t * &t)
+            },
+            &[f(4.), bound.clone()],
+            128,
+            &tol,
+            15,
+        )
+        .unwrap();
+        assert_eq!(
+            result.value,
+            if bound.is_sign_negative() {
+                f(-1.)
+            } else {
+                f(1.)
+            }
+        );
+    }
+}
+
+#[test]
+fn piecewise_errors_and_divergent_tail() {
+    let inf = Float::infinity(128);
+    for points in [
+        vec![],
+        vec![f(1.)],
+        vec![f(1.), f(1.)],
+        vec![f(1.), f(0.), f(2.)],
+        vec![f(1.), Float::nan(1)],
+        vec![inf.clone(), inf.clone()],
+        vec![f(1.), inf.clone(), f(2.)],
+    ] {
+        assert_eq!(
+            integrate_piecewise(|_| -> Float { panic!() }, &points, 64, &f(1e-10), 100),
+            Err(Error::Domain)
+        );
+    }
+    let bounds = [f(0.), inf];
+    assert_eq!(
+        integrate_piecewise(|_| f(1.), &bounds, 64, &f(1e-12), 105),
+        Err(Error::ResourceLimit)
+    );
+    assert_eq!(
+        integrate_piecewise(
+            |_| Err::<Float, _>(Error::Unimplemented),
+            &bounds,
+            64,
+            &f(1e-12),
+            15
+        ),
+        Err(Error::Unimplemented)
+    );
+}

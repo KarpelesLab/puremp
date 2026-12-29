@@ -1,4 +1,4 @@
-//! Adaptive numerical quadrature on finite intervals.
+//! Adaptive quadrature on finite and unbounded intervals.
 use super::{
     Estimate, Evaluation, Float, Int, Nearest,
     optimize::{check, start},
@@ -8,8 +8,7 @@ use alloc::{collections::BinaryHeap, vec, vec::Vec};
 use core::cmp::Ordering;
 
 struct Problem<'a> {
-    lo: Float,
-    hi: Float,
+    bounds: Vec<Float>,
     reversed: bool,
     bits: u64,
     precision: u64,
@@ -26,7 +25,7 @@ impl<'a> Problem<'a> {
         budget: usize,
         endpoint: bool,
     ) -> Result<Self> {
-        let (_, mut bits) = start(&[a.clone(), b.clone()], p, tol)?;
+        let (mut bounds, mut bits) = start(&[a.clone(), b.clone()], p, tol)?;
         if endpoint {
             // Endpoint subtraction can lose roughly twice the requested
             // bits even for an inverse square root.
@@ -34,12 +33,60 @@ impl<'a> Problem<'a> {
             if bits >= 1 << 30 {
                 return Err(Error::ResourceLimit);
             }
+            for x in &mut bounds {
+                x.round_assign(bits, Nearest)?;
+            }
         }
         let reversed = a > b;
-        let (lo, hi) = if reversed { (b, a) } else { (a, b) };
+        if reversed {
+            bounds.reverse();
+        }
         Ok(Self {
-            lo: lo.round(bits, Nearest),
-            hi: hi.round(bits, Nearest),
+            bounds,
+            reversed,
+            bits,
+            precision: p,
+            tolerance: tol,
+            budget,
+            count: 0,
+        })
+    }
+    fn piecewise(points: &[Float], p: u64, tol: &'a Float, budget: usize) -> Result<Self> {
+        if points.len() < 2 {
+            return Err(Error::Domain);
+        }
+        let reversed = points[0] > points[1];
+        let order = if reversed {
+            Ordering::Greater
+        } else {
+            Ordering::Less
+        };
+        if points
+            .windows(2)
+            .any(|pair| pair[0].partial_cmp(&pair[1]) != Some(order))
+        {
+            return Err(Error::Domain);
+        }
+        // Strict ordering excludes infinities at interior breakpoints.
+        let first = usize::from(points[0].is_infinite());
+        let end = points.len() - usize::from(points.last().unwrap().is_infinite());
+        let (mut bounds, bits) = if first == end {
+            // Split a whole line with no supplied breakpoints at zero.
+            start(&[Float::zero(1)], p, tol)?
+        } else {
+            start(&points[first..end], p, tol)?
+        };
+        if first != 0 {
+            bounds.insert(0, points[0].clone());
+        }
+        if end != points.len() {
+            bounds.push(points[end].clone());
+        }
+        if reversed {
+            bounds.reverse();
+        }
+        Ok(Self {
+            bounds,
             reversed,
             bits,
             precision: p,
@@ -90,6 +137,21 @@ fn valid<T: Evaluation<Float>>(value: T) -> Result<Float> {
     Ok(y)
 }
 
+#[cfg(feature = "parallel")]
+fn samples<T: Evaluation<Float>>(
+    xs: &[Float],
+    grain: usize,
+    f: &(impl Fn(&Float) -> T + Sync),
+) -> Result<Vec<Float>> {
+    if crate::parallel::workers(xs.len(), grain) == 1 {
+        crate::parallel::with_threads(1, || xs.iter().map(|x| valid(f(x))).collect())
+    } else {
+        crate::parallel::map_indices(xs.len(), grain, |i| valid(f(&xs[i])))
+            .into_iter()
+            .collect()
+    }
+}
+
 macro_rules! integrators {
     ($(#[$doc:meta])* $name:ident,$parallel:ident,$algorithm:ident,$endpoint:literal)=>{
         $(#[$doc])*
@@ -108,13 +170,7 @@ macro_rules! integrators {
             // The first few tanh–sinh meshes have too few nodes to
             // amortize thread creation. Pools can split these sooner.
             let grain = if $endpoint && !crate::parallel::pooled() { 16 } else { 4 };
-            $algorithm(q,&mut |xs| {
-                if crate::parallel::workers(xs.len(),grain) == 1 {
-                    crate::parallel::with_threads(1, || xs.iter().map(|x| valid(f(x))).collect())
-                } else {
-                    crate::parallel::map_indices(xs.len(),grain,|i|valid(f(&xs[i]))).into_iter().collect()
-                }
-            })
+            $algorithm(q,&mut |xs| samples(xs,grain,&f))
         }
     };
 }
@@ -151,6 +207,58 @@ integrators!(
     tanh_sinh,
     true
 );
+
+/// Adaptive Gauss–Kronrod quadrature with explicit breakpoints and
+/// optional infinite bounds. Supply at least two strictly increasing or
+/// strictly decreasing points. Neither endpoints nor breakpoints are
+/// sampled. Reversing the points negates the result.
+///
+/// Every segment shares one absolute tolerance and callback budget.
+/// After sampling each segment at 15 nodes, refine the panel with the
+/// largest estimated error anywhere in the domain. Infinite tails use
+/// the substitution `x = a ± (1−t)/t` on (0,1). A whole line without
+/// breakpoints splits at zero. Each tail must converge separately.
+/// The estimate is heuristic and can miss narrow peaks or slow decay.
+///
+/// ```
+/// use puremp::{Float, RoundingMode::Nearest, integrate_piecewise};
+/// let f = |x| Float::from_f64(x, 96, Nearest);
+/// let bounds = [Float::neg_infinity(96), f(0.), Float::infinity(96)];
+/// let area = integrate_piecewise(
+///     |x| {
+///         let z = x.abs() + f(1.);
+///         f(1.) / (&z * &z)
+///     }, &bounds, 96, &f(1e-20), 30)?;
+/// assert_eq!(area.value, f(2.));
+/// # Ok::<(), puremp::Error>(())
+/// ```
+///
+/// See [`integrate_gauss_kronrod`] for error and callback conventions.
+pub fn integrate_piecewise<T: Evaluation<Float>>(
+    mut f: impl FnMut(&Float) -> T,
+    points: &[Float],
+    precision: u64,
+    tolerance: &Float,
+    max_evaluations: usize,
+) -> Result<Estimate<Float>> {
+    let q = Problem::piecewise(points, precision, tolerance, max_evaluations)?;
+    kronrod(q, &mut |xs| xs.iter().map(|x| valid(f(x))).collect())
+}
+
+/// As [`integrate_piecewise`], evaluating independent nodes in parallel.
+/// Successful results and evaluation counts match the serial algorithm.
+/// More callbacks in the same batch can run after an error.
+#[cfg(feature = "parallel")]
+pub fn integrate_piecewise_parallel<T: Evaluation<Float>>(
+    f: impl Fn(&Float) -> T + Sync,
+    points: &[Float],
+    precision: u64,
+    tolerance: &Float,
+    max_evaluations: usize,
+) -> Result<Estimate<Float>> {
+    let q = Problem::piecewise(points, precision, tolerance, max_evaluations)?;
+    kronrod(q, &mut |xs| samples(xs, 4, &f))
+}
 
 fn integer(n: i64, w: u64) -> Float {
     Float::from_int(&Int::from(n), w, Nearest)
@@ -267,7 +375,13 @@ impl Rule {
             kronrod,
         })
     }
-    fn panel(&self, lo: Float, hi: Float, eval: &mut Batch<'_>) -> Result<Panel> {
+    fn panel<'a>(
+        &self,
+        lo: Float,
+        hi: Float,
+        map: Domain<'a>,
+        eval: &mut Batch<'_>,
+    ) -> Result<Panel<'a>> {
         let w = lo.precision();
         let half = (&hi - &lo).ldexp(-1);
         let mid = &lo + &half;
@@ -281,7 +395,21 @@ impl Rule {
             }
             xs.extend([left, right]);
         }
-        let ys = eval(&xs)?;
+        let ys = map.sample(&xs, eval)?;
+        // Both rules integrate constants exactly. For a flat piece,
+        // a tiny error in the sum of the computed weights can swamp
+        // a small residual after cancellation across pieces.
+        if ys[1..].iter().all(|y| y == &ys[0]) {
+            let value = ys[0].checked_mul(&half, w, Nearest)?.checked_ldexp(1)?;
+            check(&value)?;
+            return Ok(Panel {
+                lo,
+                hi,
+                map,
+                value,
+                error: Float::zero(w),
+            });
+        }
         let mut pairs = Vec::with_capacity(8);
         pairs.push(ys[0].clone());
         for pair in ys[1..].as_chunks::<2>().0 {
@@ -303,47 +431,112 @@ impl Rule {
             hi,
             value,
             error,
+            map,
         })
     }
 }
-struct Panel {
+
+#[derive(Clone, Copy)]
+enum Domain<'a> {
+    Finite,
+    Lower(&'a Float),
+    Upper(&'a Float),
+}
+
+impl Domain<'_> {
+    fn sample(&self, ts: &[Float], eval: &mut Batch<'_>) -> Result<Vec<Float>> {
+        let bound = match self {
+            Self::Finite => return eval(ts),
+            Self::Lower(a) | Self::Upper(a) => *a,
+        };
+        let w = bound.precision();
+        let one = integer(1, w);
+        let mut xs = Vec::with_capacity(ts.len());
+        for t in ts {
+            let offset = (&one - t).checked_div(t, w, Nearest)?;
+            let x = match self {
+                Self::Lower(_) => bound.checked_sub(&offset, w, Nearest)?,
+                _ => bound.checked_add(&offset, w, Nearest)?,
+            };
+            check(&x)?;
+            if x == *bound {
+                return Err(Error::NoConvergence);
+            }
+            xs.push(x);
+        }
+        let mut ys = eval(&xs)?;
+        for (y, t) in ys.iter_mut().zip(ts) {
+            *y = y.checked_div(&(t * t), w, Nearest)?;
+        }
+        Ok(ys)
+    }
+}
+
+struct Panel<'a> {
+    map: Domain<'a>,
     lo: Float,
     hi: Float,
     value: Float,
     error: Float,
 }
-impl Ord for Panel {
+impl Ord for Panel<'_> {
     fn cmp(&self, other: &Self) -> Ordering {
         self.error
             .partial_cmp(&other.error)
             .expect("finite estimates")
     }
 }
-impl PartialOrd for Panel {
+impl PartialOrd for Panel<'_> {
     fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
         Some(self.cmp(other))
     }
 }
-impl PartialEq for Panel {
+impl PartialEq for Panel<'_> {
     fn eq(&self, other: &Self) -> bool {
         self.cmp(other) == Ordering::Equal
     }
 }
-impl Eq for Panel {}
+impl Eq for Panel<'_> {}
 
 fn kronrod(mut q: Problem<'_>, eval: &mut Batch<'_>) -> Result<Estimate<Float>> {
-    if q.lo == q.hi {
+    if q.bounds[0] == q.bounds[1] {
         return q.zero();
     }
-    q.reserve(15)?;
+    let pieces = q.bounds.len() - 1;
+    q.reserve(pieces.checked_mul(15).ok_or(Error::Overflow)?)?;
     #[cfg(feature = "std")]
     let rule = Rule::cached(q.bits)?;
     #[cfg(not(feature = "std"))]
     let rule = Rule::new(q.bits)?;
-    let first = rule.panel(q.lo.clone(), q.hi.clone(), eval)?;
-    let mut sum = first.value.clone();
-    let mut error = first.error.clone();
-    let mut panels = BinaryHeap::from([first]);
+    // Keep the endpoints local so refinements can borrow tail origins
+    // without allocating a copy for each child panel.
+    let bounds = core::mem::take(&mut q.bounds);
+    let mut panels = BinaryHeap::with_capacity(pieces);
+    for pair in bounds.windows(2) {
+        let (a, b) = (&pair[0], &pair[1]);
+        let panel = if a.is_infinite() || b.is_infinite() {
+            let map = if a.is_infinite() {
+                Domain::Lower(b)
+            } else {
+                Domain::Upper(a)
+            };
+            rule.panel(Float::zero(q.bits), integer(1, q.bits), map, eval)?
+        } else {
+            rule.panel(a.clone(), b.clone(), Domain::Finite, eval)?
+        };
+        panels.push(panel);
+    }
+    let (mut sum, mut error) = if pieces == 1 {
+        let first = panels.peek().unwrap();
+        (first.value.clone(), first.error.clone())
+    } else {
+        let values: Vec<_> = panels.iter().map(|p| p.value.clone()).collect();
+        let errors: Vec<_> = panels.iter().map(|p| p.error.clone()).collect();
+        (
+            Float::checked_sum(&values, q.bits, Nearest)?,
+            Float::checked_sum(&errors, q.bits, Nearest)?,
+        )
+    };
     loop {
         if let Some(answer) = q.finish(&sum, &error)? {
             return Ok(answer);
@@ -351,8 +544,8 @@ fn kronrod(mut q: Problem<'_>, eval: &mut Batch<'_>) -> Result<Estimate<Float>> 
         q.reserve(30)?;
         let worst = panels.pop().unwrap();
         let mid = (&worst.lo + &worst.hi).ldexp(-1);
-        let left = rule.panel(worst.lo, mid.clone(), eval)?;
-        let right = rule.panel(mid, worst.hi, eval)?;
+        let left = rule.panel(worst.lo, mid.clone(), worst.map, eval)?;
+        let right = rule.panel(mid, worst.hi, worst.map, eval)?;
         sum = Float::checked_sum(
             &[sum, -worst.value, left.value.clone(), right.value.clone()],
             q.bits,
@@ -411,16 +604,16 @@ fn integrate_mesh(
     eval: &mut Batch<'_>,
     mut cache: Option<&mut Mesh>,
 ) -> Result<Estimate<Float>> {
-    if q.lo == q.hi {
+    if q.bounds[0] == q.bounds[1] {
         return q.zero();
     }
     q.reserve(1)?;
     let w = q.bits;
     let pi = Float::checked_pi(w, Nearest)?;
     let one = integer(1, w);
-    let width = &q.hi - &q.lo;
-    let mid = (&q.lo + &q.hi).ldexp(-1);
-    if mid <= q.lo || mid >= q.hi {
+    let width = &q.bounds[1] - &q.bounds[0];
+    let mid = (&q.bounds[0] + &q.bounds[1]).ldexp(-1);
+    if mid <= q.bounds[0] || mid >= q.bounds[1] {
         return Err(Error::NoConvergence);
     }
     // Keep the weights on the unit interval. Only the final sum and
@@ -485,9 +678,9 @@ fn integrate_mesh(
                     }
                     (offset, weight)
                 };
-            let left = width.checked_fma(&offset, &q.lo, w, Nearest)?;
-            let right = negative_width.checked_fma(&offset, &q.hi, w, Nearest)?;
-            if left <= q.lo || right >= q.hi {
+            let left = width.checked_fma(&offset, &q.bounds[0], w, Nearest)?;
+            let right = negative_width.checked_fma(&offset, &q.bounds[1], w, Nearest)?;
+            if left <= q.bounds[0] || right >= q.bounds[1] {
                 break;
             }
             q.reserve(2)?;

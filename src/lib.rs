@@ -266,8 +266,9 @@ pub use numerics::{
     BarycentricInterpolator, ConstrainedResult, Constraint, CubicSpline, Estimate, EventDirection,
     FiniteDifference, GaussRule, NumericalError, OdeEvent, OdeTrajectory, OptimizationResult,
     brent_root, finite_difference_weights_exact, integrate, integrate_gauss_kronrod,
-    integrate_tanh_sinh, minimize_bfgs, minimize_bounded, minimize_brent, minimize_constrained,
-    minimize_lbfgs, ode_dopri5, ode_dopri5_dense, ode_dopri5_system, solve_ivp,
+    integrate_piecewise, integrate_tanh_sinh, minimize_bfgs, minimize_bounded, minimize_brent,
+    minimize_constrained, minimize_lbfgs, ode_dopri5, ode_dopri5_dense, ode_dopri5_system,
+    solve_ivp,
 };
 #[cfg(all(feature = "numerics", feature = "fft"))]
 pub use numerics::{ChebyshevPlan, ChebyshevSeries};
@@ -280,7 +281,9 @@ pub use numerics::{
 #[cfg(all(feature = "numerics", feature = "linalg", feature = "parallel"))]
 pub use numerics::{automatic_jacobian_parallel, finite_difference_jacobian_parallel};
 #[cfg(all(feature = "numerics", feature = "parallel"))]
-pub use numerics::{integrate_gauss_kronrod_parallel, integrate_tanh_sinh_parallel};
+pub use numerics::{
+    integrate_gauss_kronrod_parallel, integrate_piecewise_parallel, integrate_tanh_sinh_parallel,
+};
 #[cfg(feature = "int")]
 mod checked;
 #[cfg(feature = "int")]

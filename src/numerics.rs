@@ -472,9 +472,11 @@ mod spline;
 pub use spline::CubicSpline;
 
 mod quadrature;
-pub use quadrature::{integrate_gauss_kronrod, integrate_tanh_sinh};
+pub use quadrature::{integrate_gauss_kronrod, integrate_piecewise, integrate_tanh_sinh};
 #[cfg(feature = "parallel")]
-pub use quadrature::{integrate_gauss_kronrod_parallel, integrate_tanh_sinh_parallel};
+pub use quadrature::{
+    integrate_gauss_kronrod_parallel, integrate_piecewise_parallel, integrate_tanh_sinh_parallel,
+};
 
 #[cfg(feature = "linalg")]
 mod jacobian;

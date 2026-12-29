@@ -1,8 +1,9 @@
 //! Paired numerical workloads for tools/benchmarks.py --numerics.
 //! Keep both revisions on exactly the same inputs and public APIs.
 use puremp::{
-    ChebyshevSeries, Float, GaussRule, Int, Matrix, Rational, Ring, RoundingMode::Nearest,
-    SparseMatrix, Taylor, convolve_real, lanczos, logistic_regression, lu, rfft,
+    ChebyshevSeries, CubicSpline, Float, GaussRule, Int, Matrix, Rational, Ring,
+    RoundingMode::{Nearest, TowardNegative as Down, TowardPositive as Up},
+    SparseMatrix, Taylor, convolve_real, lanczos, logistic_regression, lu, qr, rfft,
 };
 use std::hint::black_box;
 mod benchmark_measure;
@@ -10,18 +11,20 @@ use benchmark_measure::measure;
 
 fn main() {
     signals();
+    hyperbolic();
     series();
     interpolation();
     regression();
     factor();
+    tall_qr();
     spectrum();
 }
 
 fn signals() {
     let p = 128;
     let f = |x: i32| Float::from_f64(f64::from(x), p, Nearest);
-    let samples = |m: i32| (0..2048).map(|j| f(j % m - m / 2)).collect::<Vec<_>>();
-    let (a, b) = (samples(23), samples(31));
+    let samples = |n, m: i32| (0..n).map(|j| f(j % m - m / 2)).collect::<Vec<_>>();
+    let (a, b) = (samples(2048, 23), samples(2048, 31));
     let spectrum = rfft(&a, p).unwrap();
     assert_eq!(spectrum.len(), 1025);
     assert_eq!(spectrum[0].re, Float::sum(&a, p, Nearest));
@@ -46,6 +49,43 @@ fn signals() {
             convolve_real(black_box(&a), black_box(other), p).unwrap()
         });
     }
+    for (n, taps) in [(4096, 23), (8192, 600)] {
+        let (a, b) = (samples(n, 23), samples(taps, 31));
+        let run = || convolve_real(black_box(&a), black_box(&b), p).unwrap();
+        let product = run();
+        assert_eq!(product.len(), a.len() + b.len() - 1);
+        // Compare the two edges and three full-width windows against
+        // an exact sum of products, allowing FFT roundoff at zeros.
+        let reversed: Vec<_> = b.iter().rev().cloned().collect();
+        let tol = f(1).ldexp(-100);
+        assert!((&product[0] - &a[0] * &b[0]).abs() < tol);
+        assert!((product.last().unwrap() - a.last().unwrap() * b.last().unwrap()).abs() < tol);
+        for start in [0, a.len() / 2, a.len() - b.len()] {
+            let end = start + b.len();
+            let reference = Float::dot(&a[start..end], &reversed, p, Nearest);
+            assert!((&product[end - 1] - reference).abs() < tol);
+        }
+        measure(&format!("real convolution, {n} by {taps}, 128 bits"), run);
+    }
+}
+
+fn hyperbolic() {
+    let p = 4096;
+    let x = Float::from_int_exp(&Int::from(-37), -22, p, Nearest);
+    let run = || black_box(&x).sinh(p, Nearest);
+    // Enclose (exp(x) - exp(-x))/2 at extra precision to allow for
+    // cancellation. Both endpoints must round to the measured value.
+    let w = p + 96;
+    let bound = |mode, opposite| {
+        x.exp(w, mode)
+            .sub(&x.neg().exp(w, opposite), w, mode)
+            .ldexp(-1)
+            .round(p, Nearest)
+    };
+    let value = run();
+    assert_eq!(value, bound(Down, Up));
+    assert_eq!(value, bound(Up, Down));
+    measure("sinh of -37 × 2^-22, 4096 bits", run);
 }
 
 fn series() {
@@ -157,6 +197,18 @@ fn interpolation() {
     let fit = || ChebyshevSeries::interpolate(black_box(512), &a, &b, p, |x| x * x).unwrap();
     assert_eq!(fit().integral().unwrap(), second);
     measure("512-point Chebyshev interpolation, 128 bits", fit);
+
+    // A clamped spline with exact endpoint derivatives reproduces x³.
+    let knots: Vec<_> = (0..=1024).map(|i| f(f64::from(i)).ldexp(-10)).collect();
+    let values: Vec<_> = knots.iter().map(|x| x * x * x).collect();
+    let spline = CubicSpline::clamped(&knots, &values, &f(0.), &f(3.), p).unwrap();
+    let integral = || {
+        black_box(&spline)
+            .integral(&knots[0], &knots[1024])
+            .unwrap()
+    };
+    assert_eq!(integral(), f(0.25));
+    measure("full spline integral, 1024 pieces, 128 bits", integral);
 }
 
 fn regression() {
@@ -215,6 +267,38 @@ fn factor() {
     let tolerance = f(1.).ldexp(-116);
     assert!(solve().iter().all(|v| (v - f(1.)).abs() < tolerance));
     measure("dense LU and solve, tridiagonal order 96, 128 bits", solve);
+}
+
+fn tall_qr() {
+    let (m, n) = (256, 16);
+    let p = 112;
+    let f = |x| Float::from_int(&Int::from(x), p, Nearest);
+    let entries = (0..m * n)
+        .map(|k| {
+            let (i, j) = (k / n, k % n);
+            let x = (37 * i + 53 * j + 11 * i * j + 17 * j * j + 3 * i * i) % 127;
+            f(x as i64 - 63 + if i == j { 211 } else { 0 })
+        })
+        .collect();
+    let a = Matrix::new(m, n, entries);
+    let run = || qr(black_box(&a), p).unwrap();
+    let factors = run();
+    let tol = f(1).ldexp(-96);
+    let check = |actual: &Matrix<Float>, expected: &Matrix<Float>| {
+        assert_eq!(
+            (actual.rows(), actual.cols()),
+            (expected.rows(), expected.cols())
+        );
+        for (x, y) in actual.as_slice().iter().zip(expected.as_slice()) {
+            assert!((x - y).abs() < tol);
+        }
+    };
+    check(&factors.q.mul(&factors.r), &a);
+    check(
+        &factors.q.transpose().mul(&factors.q),
+        &Matrix::identity_like(&f(1), n),
+    );
+    measure("real QR, 256 by 16, 112 bits", run);
 }
 
 fn spectrum() {

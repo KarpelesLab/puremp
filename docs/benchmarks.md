@@ -60,12 +60,13 @@ under load. Inspect the paired samples before attributing a change to code.
 ## Numerical workloads
 
 Use `--numerics` to select the [numerical suite](../tools/numerics_benchmarks.rs).
-Both revisions need real FFTs, Taylor reversion, quadrature, Chebyshev
-interpolation, logistic regression, LU and sparse Lanczos. To compare
-with a revision that supports the full suite, run
+Both revisions need real FFTs and convolution, hyperbolic sine, Taylor
+reversion, quadrature, Chebyshev interpolation, cubic splines, logistic
+regression, LU, QR and sparse Lanczos. To compare with a revision that
+supports the full suite, run
 
 ```sh
-python3 tools/benchmarks.py --numerics --base 6c825f8 --head HEAD --pairs 7 \
+python3 tools/benchmarks.py --numerics --base 959fa05 --head HEAD --pairs 7 \
     --output target/benchmarks/numerics
 ```
 
@@ -73,7 +74,14 @@ The runner measures the following operations after checking representative
 results against known values.
 
 - Real FFTs at 1,536 and 2,048 points, a linear convolution of two distinct
-  signals and a self-convolution at 128 bits. Each call includes transform setup.
+  2,048-sample signals and a self-convolution at 128 bits. Each call includes
+  transform setup.
+- One-shot real convolution of 4,096 samples with 23 coefficients and
+  8,192 samples with 600 coefficients at 128 bits. The checks cover both
+  edges and three complete windows of each kernel.
+- Hyperbolic sine of −37 × 2⁻²² at 4,096 bits. Lower and upper bounds
+  computed with directed rounding of (exp(x) − exp(−x))/2 at 96 extra
+  bits must round to the same result.
 - Multiplication and composition of order-128 geometric series. The
   composition uses both exact rationals and 128-bit floats. An order-256
   square root of 1 + t exercises a sparse input with a dense result.
@@ -83,6 +91,9 @@ results against known values.
 - Setup of 48-point Gauss–Legendre and 512-point Gauss–Chebyshev rules,
   and interpolation of x² at 512 interior Chebyshev nodes. The setup
   timings exclude evaluation of the second moment used for validation.
+- Full integral of an existing 1,024-piece clamped cubic spline at
+  128 bits. Exact endpoint slopes make the spline reproduce x³ on
+  [0, 1], where its integral is 1/4.
 - Logistic regression with 512 observations split evenly across four
   distinct predictor rows. The fitted probabilities must reproduce
   the four observed rates of 7/8, 3/4, 1/4 and 1/8.
@@ -92,6 +103,8 @@ results against known values.
 - Dense LU factorization and solution of a 96 × 96 second-difference
   system at 128 bits. This measures the general dense path on a matrix
   with many zeros. Use `tridiagonal_lu` when the three bands are available.
+- Thin QR factorization of a dense 256 × 16 real matrix at 112 bits.
+  The checks verify that QR reproduces the input and QᵀQ is the identity.
 - Three eigenpairs of a 32 × 32 second-difference matrix by sparse
   Lanczos at 112 bits. The initial vector is the first coordinate vector.
 

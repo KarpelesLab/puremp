@@ -13,6 +13,9 @@
 //! `levenberg_marquardt` or `constrained_least_squares`. All check the rounded result.
 //!
 //! [`GaussRule`] reuses fixed-order quadrature nodes and weights.
+//! [`integrate_piecewise`] handles breakpoints and infinite limits.
+//! With `fft,matrix`, `Dirichlet2Plan` solves the discrete Poisson
+//! and heat equations on rectangular grids.
 //! With `fft`, `ChebyshevSeries` fits a polynomial on a fixed or adaptive
 //! grid and `ChebyshevPlan` reuses nodes and transform phases.
 //! [`integrate`] and [`solve_ivp`] extrapolate in the squared mesh size.

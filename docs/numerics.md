@@ -1,7 +1,7 @@
 # Choosing a numerical solver
 
 The examples below use the default features. With default features disabled
-enable `linalg,complex,numerics,sparse,roots` to run them all. Each routine takes
+enable `linalg,complex,numerics,sparse,roots,fft` to run them all. Each routine takes
 the desired **output precision in bits**. Callbacks receive extra working
 precision. Use the input's `precision()` when building constants, gradients
 or Jacobians inside a callback.
@@ -10,7 +10,10 @@ or Jacobians inside a callback.
 |---|---|---|
 | Solve a dense real system with one or more right-hand sides | `linalg::lu` or `cholesky`, then `solve` or `solve_matrix` | `linalg` |
 | Fit a tall matrix with independent columns | [`qr_least_squares` or `pivoted_qr`](qr.md#least-squares-fits) | `linalg` |
-| Find a minimum-norm least-squares solution, including deficient rank | `least_squares` | `linalg` |
+| Find a minimum-norm least-squares solution, including deficient rank | [`least_squares` or `Svd::solve`](svd.md#repeated-fits) | `linalg` |
+| Penalize large coefficients in a linear fit | [`ridge_least_squares` or `Svd::solve_ridge`](svd.md#cutoffs-and-penalties) | `linalg` |
+| Find real singular values without vectors | [`singular_values`](svd.md) | `linalg` |
+| Solve Poisson or heat equations on a rectangular grid | [`poisson2` or `Dirichlet2Plan`](#rectangular-grids) | `numerics,fft,matrix` |
 | Solve a real tridiagonal system or its transpose | `tridiagonal_lu`, then `solve` or `solve_transpose` | `linalg` or `numerics` |
 | Form the inverse of a square real matrix | `linalg::inverse` | `linalg` |
 | Sine, cosine or tangent of a real matrix | `linalg::matrix_sin_cos`, `matrix_tan` | `linalg` |
@@ -29,6 +32,7 @@ or Jacobians inside a callback.
 | Sparse least squares | `sparse::lsqr`, `sparse::lsmr` | `sparse,float` |
 | Sparse square system with a residual bound | `sparse::sparse_solve_refined`, `SparseRefiner` | `sparse,float` |
 | Finite interval with locally varying smoothness | `numerics::integrate_gauss_kronrod` | `numerics` |
+| Known breakpoints or infinite limits | `integrate_piecewise` | `numerics` |
 | Repeated integrals or weighted expectations | `GaussRule` | `numerics` |
 | Interpolate a smooth function, differentiate or integrate its polynomial | `ChebyshevSeries`, `ChebyshevPlan` | `numerics,fft` |
 | Interpolate samples on an irregular grid | `CubicSpline` or `BarycentricInterpolator` | `numerics` |
@@ -414,6 +418,54 @@ reuses the grid and cosine transform. Its quadrature weights integrate
 against ordinary length on the interval. The Gaussian Chebyshev rules
 below use a different weight.
 
+## Rectangular grids
+
+`poisson2(&rhs, &dy, &dx, p)` solves −Δₕu = f with zero boundary values.
+Each row of `rhs` stores a horizontal line of interior samples of f. A grid
+with m rows and n columns spans (m + 1)dy vertically and (n + 1)dx
+horizontally. Both spacings must be positive. For prescribed boundary
+values use `Dirichlet2Plan::solve_with_boundary`. Supply top and bottom
+from left to right and left and right from top to bottom. Omit the corners.
+
+The [type-I sine basis](fft.md#sine-coefficients-on-an-interior-grid)
+diagonalizes the five-point negative Laplacian L = −Δₕ. For mode k along
+an axis with n interior samples and spacing h, the eigenvalue is
+4 sin²(πk/(2(n+1))) / h². Add the two axis eigenvalues to get each
+two-dimensional eigenvalue μ. The plan stores both one-dimensional
+tables, taking O(m + n) space. Each solve uses two transforms and
+O(mn) temporary space.
+
+| Operation with zero boundaries | Equation | Multiplier for mode μ |
+| --- | --- | --- |
+| `solve(&rhs)` | Lu = f | 1/μ |
+| `solve_shifted(&rhs, &s)` | (L + sI)u = f, s ≥ 0 | 1/(μ + s) |
+| `heat(&initial, &t)` | du/dt = −Lu, t ≥ 0 | exp(−tμ) |
+
+On a 2×2 grid with unit spacings, a constant interior has eigenvalue 2.
+Its temperature at time ½ is exp(−1) times the initial temperature.
+
+```rust
+# #[cfg(feature = "fft")]
+# {
+use puremp::{Dirichlet2Plan, Float, Matrix, RoundingMode::Nearest};
+
+let f = |x| Float::from_f64(x, 112, Nearest);
+let plan = Dirichlet2Plan::new(2, 2, &f(1.), &f(1.), 112)?;
+let mut interior = Matrix::filled(f(2.), 2, 2);
+plan.solve_in_place(&mut interior, &mut plan.workspace())?;
+assert_eq!(interior, Matrix::filled(f(1.), 2, 2));
+let cooled = plan.heat(&interior, &f(0.5))?;
+assert_eq!(cooled, Matrix::filled(f(-1.).exp(112, Nearest), 2, 2));
+# }
+# Ok::<(), puremp::Error>(())
+```
+
+For constant diffusivity κ, pass κt as the time. The exponential separates
+into two factors, so each call computes only m + n exponentials. No time
+step is needed. To check arithmetic error, increase p and compare the
+solution or its stencil residual. To check the spatial approximation to
+a continuous equation, refine the grid at fixed domain size.
+
 ## Reusable quadrature rules
 
 Build a `GaussRule` once when integrating several functions against the
@@ -481,11 +533,36 @@ error. Each split uses 30 more samples. For logarithmic or inverse square
 root singularities at an endpoint, try `integrate_tanh_sinh`. It clusters
 nodes near the ends and reuses old samples as the mesh is halved.
 Both rules avoid evaluating the endpoints. Their error estimates can miss
-narrow peaks and rapid oscillations. Split the interval at known changes
-in the integrand.
+narrow peaks and rapid oscillations.
+
+Use `integrate_piecewise` for known jumps, corners or infinite bounds.
+Pass the endpoints and any breakpoints in strictly increasing or decreasing
+order. No supplied point is sampled. Each segment costs 15 initial samples
+and all segments share one tolerance and callback budget. The next split
+always goes to the panel with the largest estimated error. Each infinite
+tail uses x = a ± (1 − t)/t for 0 < t < 1 about its finite endpoint a.
+A whole line without an explicit breakpoint splits at zero. Each tail
+must converge separately. The error estimate cannot establish convergence
+of an improper integral.
+
+```rust
+use puremp::{Float, RoundingMode::Nearest, integrate_piecewise};
+
+let f = |x| Float::from_f64(x, 96, Nearest);
+let bounds = [Float::neg_infinity(96), f(0.), Float::infinity(96)];
+let area = integrate_piecewise(
+    |x| {
+        let d = f(1.) + x.abs();
+        f(1.) / (&d * &d)
+    }, &bounds, 96, &f(1e-20), 30,
+)?;
+assert_eq!(area.value, f(2.));
+assert_eq!(area.evaluations, 30);
+# Ok::<(), puremp::Error>(())
+```
 
 With `std`, repeated calls at the same working precision can reuse a
-Gauss–Kronrod rule through 4096 bits and tanh–sinh mesh factors through
+Gauss–Kronrod rule through 4096 bits and normalized tanh–sinh nodes and weights through
 2048 bits. Each thread keeps at most one rule and one bounded mesh.
 The caches hold no interval bounds, callbacks or function values. A
 nested integral can safely use a different precision.
@@ -675,15 +752,17 @@ callback fails, other calls in the same batch may still complete.
 | Independent work | Parallel API |
 |---|---|
 | Dense factorizations and inversion | `lu_parallel`, `cholesky_parallel`, `qr_parallel`, `inverse_parallel` |
-| Spectral computations on real matrices | `svd_parallel`, `symmetric_eigen_parallel`, and with `complex`, `eigen_parallel` |
+| Spectral computations on real matrices | `svd_parallel`, `singular_values_parallel`, `symmetric_eigen_parallel`, and with `complex`, `eigen_parallel` |
 | Sparse product rows | `SparseMatrix::checked_mul_parallel`, `checked_mul_vec_parallel` |
 | Sparse products within each Lanczos step | `sparse::lanczos_parallel` |
 | Right-hand sides sharing one dense or sparse LU or Cholesky factorization | `solve_matrix_parallel` |
 | Tridiagonal right-hand sides | `TridiagonalLu::solve_matrix_parallel` and `solve_transpose_matrix_parallel` with `linalg` |
 | Spline queries | `CubicSpline::eval_many_parallel` |
 | Forward seeds and second derivatives | `dual::gradient_parallel`, `jacobian_parallel`, `hessian_parallel`, `hessian_vector_product_parallel` |
+| Grid solves | `Dirichlet2Plan::solve_parallel`, `solve_in_place_parallel`, `solve_shifted_parallel`, `heat_parallel` with `fft,matrix` |
+| SVD fits with many right-hand sides | `Svd::solve_matrix_parallel`, `solve_matrix_with_rcond_parallel`, `solve_matrix_ridge_parallel` |
 | Solver Jacobian columns | `numerics::automatic_jacobian_parallel`, `finite_difference_jacobian_parallel` |
-| Quadrature nodes within each sampling batch | `GaussRule::integrate_parallel`, `numerics::integrate_gauss_kronrod_parallel`, `integrate_tanh_sinh_parallel` |
+| Quadrature nodes within each sampling batch | `GaussRule::integrate_parallel`, `numerics::integrate_gauss_kronrod_parallel`, `integrate_piecewise_parallel`, `integrate_tanh_sinh_parallel` |
 | Interpolation samples and cosine transform | `ChebyshevPlan::interpolate_parallel`, `ChebyshevSeries::interpolate_parallel` and `interpolate_adaptive_parallel` with `fft` |
 
 For repeated solves, factor the matrix once and reuse its `solve_matrix`
@@ -708,7 +787,8 @@ one and the largest reference magnitude. Complex eigenvalues are matched
 independently of their order, including the ratios from QZ. The checks
 include dense references for tridiagonal spectra and solves, cubic spline
 curvatures, Gaussian moments, Chebyshev interpolants and quadrature weights
-from monomial systems, direct Fourier and cosine sums, correlations,
+from monomial systems, direct Fourier, sine and cosine sums, correlations,
+dense references for Poisson and heat flow, augmented QR for ridge fits,
 the discrete Laplacian spectrum, analytic Jacobians,
 scalar roots and minima, and integrals with a cusp or singular endpoints.
 Matrix, transform, moment, sparse, derivative and event checks allow 2^(4−p)

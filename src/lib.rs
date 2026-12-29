@@ -115,11 +115,11 @@
 )]
 #![cfg_attr(
     feature = "float",
-    doc = "- [`special`] covers certified special functions and probability tails. See [`Float::checked_sigmoid`], [`Float::checked_log_sigmoid`], [`Float::checked_softplus`] and [`Float::checked_logit`] for logistic functions (`float`)."
+    doc = "- [`special`] covers certified special functions and probability tails. Use [`Float::checked_si_ci`] and [`Float::checked_shi_chi`] for paired integrals. See [`Float::checked_sigmoid`], [`Float::checked_log_sigmoid`], [`Float::checked_softplus`] and [`Float::checked_logit`] for logistic functions (`float`)."
 )]
 #![cfg_attr(
     feature = "numerics",
-    doc = "- [`GaussRule`] stores reusable nodes and weights. [`integrate`], [`integrate_gauss_kronrod`], [`integrate_tanh_sinh`], [`solve_ivp`] and [`ode_dopri5_system`] return empirical error estimates. [`brent_root`] and [`minimize_brent`] work without derivatives. [`minimize_bfgs`], [`minimize_lbfgs`], [`minimize_bounded`] and [`minimize_constrained`] take gradients. [`ode_dopri5_dense`] retains an interpolant for event searches (`numerics`)."
+    doc = "- [`GaussRule`] stores reusable nodes and weights. [`integrate`], [`integrate_gauss_kronrod`], [`integrate_piecewise`], [`integrate_tanh_sinh`], [`solve_ivp`] and [`ode_dopri5_system`] return empirical error estimates. [`brent_root`] and [`minimize_brent`] work without derivatives. [`minimize_bfgs`], [`minimize_lbfgs`], [`minimize_bounded`] and [`minimize_constrained`] take gradients. [`ode_dopri5_dense`] retains an interpolant for event searches (`numerics`)."
 )]
 #![cfg_attr(
     feature = "numerics",
@@ -151,11 +151,15 @@
 )]
 #![cfg_attr(
     feature = "fft",
-    doc = "- [`fft()`], [`rfft`] and [`dct`] work at arbitrary lengths. Reuse [`FftPlan`], [`FftWorkspace`] or [`DctPlan`] across calls. See [`convolve`], [`correlate_real`] and [`RealConvolutionPlan`] for filtering (`fft`)."
+    doc = "- [`fft()`], [`rfft`], [`dct`], [`dst_i`] and [`dst_ii`] work at arbitrary lengths. Reuse [`FftPlan`], [`DstIPlan`] or [`DctPlan`] across calls. See [`convolve`], [`correlate_real`] and [`RealConvolutionPlan`] for filtering (`fft`)."
 )]
 #![cfg_attr(
     all(feature = "fft", feature = "matrix"),
-    doc = "- [`fft2`], [`rfft2`] and [`dct2`] transform matrices. [`Fft2Plan`] and [`Dct2Plan`] share [`Fft2Workspace`] for repeated transforms (`fft` and `matrix`)."
+    doc = "- [`fft2`], [`rfft2`], [`dct2`], [`dst_i2`] and [`dst_ii2`] transform matrices. [`Fft2Plan`], [`DstI2Plan`] and [`Dct2Plan`] share [`Fft2Workspace`] for repeated transforms (`fft` and `matrix`)."
+)]
+#![cfg_attr(
+    all(feature = "fft", feature = "numerics", feature = "matrix"),
+    doc = "- [`poisson2`] solves a five-point Poisson equation. [`Dirichlet2Plan`] reuses a rectangular grid for shifted systems and heat flow (`fft`, `numerics` and `matrix`)."
 )]
 #![cfg_attr(
     all(feature = "fft", feature = "numerics"),
@@ -163,7 +167,7 @@
 )]
 #![cfg_attr(
     feature = "linalg",
-    doc = "- [`lu`], [`cholesky`], [`qr`], [`svd`], [`schur`] and [`symmetric_eigen`] decompose real matrices. [`pivoted_qr`] estimates rank and [`qr_least_squares`] fits full-column-rank systems. [`tridiagonal_eigenvalues`] uses linear storage for symmetric tridiagonal input. [`least_squares`], [`pseudoinverse`] and [`condition_number`] use singular values. [`solve_refined`] bounds the residual and solution error. See also [`solve_sylvester`], [`matrix_sqrt`] and [`matrix_pow`] (`linalg`)."
+    doc = "- [`lu`], [`cholesky`], [`qr`], [`svd`], [`schur`] and [`symmetric_eigen`] decompose real matrices. [`pivoted_qr`] estimates rank and [`qr_least_squares`] fits full-column-rank systems. [`tridiagonal_eigenvalues`] uses linear storage for symmetric tridiagonal input. [`singular_values`] skips the vectors. Use [`least_squares`] or [`ridge_least_squares`] for one fit. Reuse [`Svd`] for [repeated fits](Svd::solve), the [pseudoinverse](Svd::pseudoinverse) or the [condition number](Svd::condition_number). [`solve_refined`] bounds the residual and solution error. See also [`solve_sylvester`], [`matrix_sqrt`] and [`matrix_pow`] (`linalg`)."
 )]
 #![cfg_attr(
     all(feature = "linalg", feature = "complex"),

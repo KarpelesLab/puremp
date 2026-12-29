@@ -86,11 +86,15 @@ The second column lists additional features when building with
 | Certified constants | `float` | `Float::pi_parallel`, `ln2_parallel`, `e_parallel`, `catalan_parallel`, `euler_gamma_parallel` and their checked variants |
 | Float reductions | `float` | `sum_parallel`, `dot_parallel`, `weighted_sum_parallel`, `norm_parallel`, `logsumexp_parallel` and their `checked_` variants |
 | Dense matrices | `matrix` | `Matrix::mul_parallel`, `Matrix<Int>::determinant_parallel` and, with `float`, `checked_mul_parallel` |
-| Dense factorizations | `linalg` | `lu_parallel`, `cholesky_parallel`, `qr_parallel`, `pivoted_qr_parallel`, `inverse_parallel`, `svd_parallel`, `symmetric_eigen_parallel`. Add `complex` for `eigen_parallel` |
+| Dense factorizations | `linalg` | `lu_parallel`, `cholesky_parallel`, `qr_parallel`, `pivoted_qr_parallel`, `inverse_parallel`, `svd_parallel`, `singular_values_parallel`, `symmetric_eigen_parallel`. Add `complex` for `eigen_parallel` |
 | Sparse matrices | `sparse,float` | `checked_mul_parallel`, `checked_mul_vec_parallel` and, with `linalg`, `lanczos_parallel` |
 | Multiple right-hand sides | `linalg` or `sparse,float` | `solve_matrix_parallel` on dense or sparse LU and Cholesky factors, and on dense `PivotedQr` factors |
 | Tridiagonal solves | `linalg` | `TridiagonalLu::solve_matrix_parallel` and `solve_transpose_matrix_parallel` |
 | Sampled data | `numerics` | `CubicSpline::eval_many_parallel`, `BarycentricInterpolator::eval_many_parallel` and `FiniteDifference::differentiate_parallel` |
+| [Batched SVD fits](svd.md#repeated-fits) | `linalg` | `Svd::solve_matrix_parallel`, `solve_matrix_with_rcond_parallel`, `solve_matrix_ridge_parallel` |
+| [Sine transforms](fft.md#sine-coefficients-on-an-interior-grid) | `fft` | `dst_i_parallel`, `idst_i_parallel`, `dst_ii_parallel`, `idst_ii_parallel` and methods on `DstIPlan` and `DctPlan` |
+| Two-dimensional sine transforms | `fft,matrix` | `dst_i2_parallel`, `idst_i2_parallel`, `dst_ii2_parallel`, `idst_ii2_parallel` and methods on `DstI2Plan` and `Dct2Plan` |
+| [Grid solves](numerics.md#rectangular-grids) | `numerics,fft,matrix` | `Dirichlet2Plan::solve_parallel`, `solve_in_place_parallel`, `solve_shifted_parallel`, `heat_parallel` |
 | [Two-dimensional transforms](fft.md#two-dimensional-transforms) | `fft,matrix` | `fft2_parallel`, `ifft2_parallel`, `rfft2_parallel`, `irfft2_parallel`, `dct2_parallel`, `idct2_parallel` and the corresponding `Fft2Plan` and `Dct2Plan` methods |
 | [Fourier and cosine transforms](fft.md) | `fft` | `fft_parallel`, `ifft_parallel`, `rfft_parallel`, `irfft_parallel`, `dct_parallel`, `idct_parallel` and the corresponding `FftPlan` and `DctPlan` methods |
 | Convolution and correlation | `fft` | `convolve_parallel`, `convolve_real_parallel`, `correlate_real_parallel`, `autocorrelate_real_parallel` |
@@ -98,7 +102,7 @@ The second column lists additional features when building with
 | Chebyshev interpolation | `numerics,fft` | `ChebyshevSeries::interpolate_parallel`, `ChebyshevSeries::interpolate_adaptive_parallel`, `ChebyshevPlan::interpolate_parallel` |
 | Polynomials | `poly` | `eval_many_parallel`. Add `fft` for `mul_fft_parallel` on integer, real and complex coefficients |
 | Automatic differentiation | None | `dual::gradient_parallel`, `dual::hessian_vector_product_parallel` and, with `matrix`, `dual::jacobian_parallel` and `dual::hessian_parallel` |
-| Numerical integration | `numerics` | `GaussRule::integrate_parallel`, `integrate_gauss_kronrod_parallel` and `integrate_tanh_sinh_parallel` |
+| Numerical integration | `numerics` | `GaussRule::integrate_parallel`, `integrate_gauss_kronrod_parallel`, `integrate_piecewise_parallel` and `integrate_tanh_sinh_parallel` |
 | Solver Jacobians | `numerics,linalg` | `automatic_jacobian_parallel` and `finite_difference_jacobian_parallel` |
 | Batch statistics | `stats` | `mean_parallel`, `variance_parallel`, `std_dev_parallel`, `covariance_parallel`, `correlation_parallel`, `linear_regression_parallel` and the `sample_` variants of variance, standard deviation and covariance |
 | Model fitting | `stats` | `fit_mle_parallel` on `Normal`, `LogNormal`, `Gamma` and `Exponential`. Add `linalg` for `multiple_linear_regression_parallel` and `logistic_regression_parallel` |
@@ -120,8 +124,8 @@ per worker, or `for_each_chunk_mut(slice, size, f)` for disjoint writes.
 For repeated transforms of the same length, reuse a plan. At lengths with
 a prime factor above seven, `FftPlan::new_parallel` can also parallelize
 the transform of the Bluestein kernel during setup. Either kind of plan
-supports both serial and parallel calls. For matrices, `Fft2Plan` and
-`Dct2Plan` distribute independent rows or columns among workers for
+supports both serial and parallel calls. For matrices, `Fft2Plan`, `DstI2Plan`
+and `Dct2Plan` distribute independent rows or columns among workers for
 each pass. Reuse `Fft2Workspace` for the
 temporary buffers and benchmark the worker count on your matrix shape.
 
@@ -130,9 +134,9 @@ frequencies. For an input of length n > 0, the result has ⌊n/2⌋ + 1
 bins. Pass the original length to `irfft(&bins, n, precision)` or
 `irfft_parallel` to distinguish even and odd inputs. The inverse divides
 by n. It requires real values for the DC bin and, for even lengths, the
-Nyquist bin. Even lengths containing only the prime factors 2, 3, 5 and 7
-pack adjacent real samples into a half-length complex transform. Other
-lengths use the general transform.
+Nyquist bin. All even lengths pack adjacent real samples into a half-length
+complex transform, including lengths that require Bluestein convolution.
+Odd lengths use a full transform.
 
 Balanced integer products can split into three Karatsuba or five Toom
 subproducts with a private workspace for each job. For larger operands,

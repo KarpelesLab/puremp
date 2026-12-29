@@ -161,6 +161,8 @@ refine an enclosure until both bounds round to the same value.
 | Incomplete gamma | `lower_incomplete_gamma`, `upper_incomplete_gamma`, `gamma_p`, `gamma_q`, `gamma_p_inv`, `gamma_q_inv` |
 | Incomplete beta | `incomplete_beta`, `regularized_beta`, `regularized_beta_complement`, `regularized_beta_inv`, `regularized_beta_complement_inv` |
 | Lambert W and exponential integrals | `lambert_w`, `lambert_wm1`, `ei`, `e1` |
+| [Sine and cosine integrals](docs/special.md#sine-and-cosine-integrals) | `si`, `ci`, `cin`, `si_ci` |
+| [Hyperbolic integrals](docs/special.md#hyperbolic-and-exponential-integrals) | `shi`, `chi`, `shi_chi` |
 | Fresnel integrals | `fresnel_s`, `fresnel_c` |
 | Legendre elliptic integrals | `elliptic_k`, `elliptic_e`, `elliptic_pi`, `elliptic_f`, `incomplete_elliptic_e`, `incomplete_elliptic_pi` |
 | Jacobi elliptic functions | `jacobi_sn`, `jacobi_cn`, `jacobi_dn` |
@@ -287,6 +289,8 @@ weighted sum of output gradients in one backward pass.
 | Simplify or differentiate a polynomial | `Expr`, `derivative`, `substitute` | Products expand into named monomials with exact rational coefficients. |
 | Convert physical quantities | `Unit`, `Quantity`, `Dimension` | Scales are rational and multiplicative. Offset units require a separate conversion. |
 | Transform [real or complex samples](docs/fft.md) | `fft`, `ifft`, `rfft`, `irfft`, `dct`, `idct` | Reuse `FftPlan` and its workspace or `DctPlan` for repeated transforms at any length. |
+| Transform [interior](docs/fft.md#sine-coefficients-on-an-interior-grid) or [midpoint samples](docs/fft.md#sine-coefficients-on-a-midpoint-grid) | `dst_i`, `idst_i`, `dst_ii`, `idst_ii` | Use `DstIPlan` for interior values between zero endpoints. Midpoint transforms share `DctPlan` with cosine transforms. Append `2` for matrices. |
+| [Solve Poisson or heat equations](docs/numerics.md#rectangular-grids) | `poisson2`, `Dirichlet2Plan` | Specify positive row and column spacings and supply just the interior samples. Reuse the plan for different sources, shifts or times. |
 | Transform [rectangular matrices](docs/fft.md#two-dimensional-transforms) | `fft2`, `ifft2`, `rfft2`, `irfft2`, `dct2`, `idct2` | `Fft2Plan` and `Dct2Plan` reuse `Fft2Workspace`. The real FFT stores the nonnegative frequencies along the last axis. |
 | [Interpolate irregular samples](docs/numerics.md#cubic-splines) | `CubicSpline` | Choose `pchip` to preserve monotone sections, `akima` or `makima` for local slope estimates, `periodic` for repeating data or `hermite` for known slopes. |
 | [Fit one polynomial or a rational function](docs/numerics.md#barycentric-interpolation) | `BarycentricInterpolator::polynomial`, `floater_hormann` | Evaluate values and slopes at or between nodes. Reuse weights with `set_values`. |
@@ -295,9 +299,11 @@ weighted sum of output gradients in one backward pass.
 | [Filter many signals with one kernel](docs/fft.md#repeated-filtering) | `RealConvolutionPlan` | Reuse the kernel spectrum, scratch space and output storage for real convolution or correlation. |
 | [Interpolate a smooth function](docs/fft.md#chebyshev-interpolation) | `ChebyshevSeries::interpolate`, `interpolate_lobatto`, `interpolate_adaptive` | Choose interior nodes or include both endpoints. Adaptive refinement reuses earlier samples and estimates the maximum absolute error. |
 | [Reuse a cosine grid](docs/fft.md#reusing-a-grid) | `ChebyshevPlan::new`, `ChebyshevPlan::lobatto` | Transform samples, evaluate a series on the grid or obtain Fejér I and Clenshaw–Curtis integration weights. |
+| [Integrate across jumps or infinite tails](docs/numerics.md#adaptive-quadrature-and-scalar-search) | `integrate_piecewise` | Provide the endpoints and known breakpoints in order. All segments share one error estimate and evaluation budget. |
 | Integrate repeatedly against one weight | [`GaussRule`](docs/numerics.md#reusable-quadrature-rules) | Reuse fixed nodes and weights. Compare different orders to check accuracy. |
 | Find a symmetric tridiagonal spectrum | `tridiagonal_eigenvalues`, `tridiagonal_eigen` | Only the two distinct diagonals are needed. Eigenvalues alone take linear storage. |
 | Solve a [tridiagonal system](docs/numerics.md#tridiagonal-systems) | `tridiagonal_lu` | Pass three bands. Reuse one factorization for the system and its transpose. |
+| [Fit one or more observation vectors](docs/svd.md) | `least_squares_matrix`, `ridge_least_squares_matrix`, `Svd::solve`, `Svd::solve_ridge` | Reuse an SVD for many observations or penalty parameters. A positive λ adds λ² ‖x‖² to the squared residual. Use `singular_values` for the spectrum alone. |
 | Decompose a real matrix | `qr`, `svd`, `symmetric_eigen` | QR and SVD return thin factors. Jacobi methods take a sweep limit and can return `Error::NoConvergence`. |
 | [Estimate rank or fit a dense model](docs/qr.md) | `pivoted_qr`, `qr_least_squares` | Reuse the factor for full-column-rank fits. Use `least_squares` for a minimum-norm solution when the matrix is rank deficient or underdetermined. |
 | Analyze a nonsymmetric real matrix | `schur`, `eigenvalues`, `eigen` | With `complex`, use `eigen` for right eigenvectors or `eigenvalues` for the spectrum alone. |
@@ -517,7 +523,9 @@ assert Matrix([[1, 2], [3, 4]]).determinant() == -2
 Python's [`FloatMatrix`](python/README.md) supports `+`, `-` and `@` with one
 rounding per entry. Use `qr`, `svd` or `eigen` to obtain factors or complex
 eigenpairs. `solve_refined` returns a solution with residual and forward
-error bounds. Other methods include `solve`, `least_squares`, `cholesky`, `pseudoinverse`,
+error bounds. For spectral diagnostics use `singular_values`. Fit several columns
+at once with `least_squares` or `ridge_least_squares`. Other methods
+include `solve`, `cholesky`, `pseudoinverse`,
 `condition_number`, `exp`, `log`, `sqrt`, `powi`, `pow` and `solve_sylvester`.
 Both Python matrix types support `from_numpy`
 and `to_numpy`. The default object arrays preserve arbitrary precision.
@@ -568,12 +576,12 @@ component order, validation and examples.
 | `sparse` | ✔ | Sparse matrices and univariate polynomials, plus iterative solvers, preconditioners, sparse LU and Cholesky with `float` |
 | `multivariate` | ✔ | Sparse multivariate polynomials and Gröbner bases (implies `sparse`) |
 | `simplex` | ✔ | Two-phase simplex over the rationals |
-| `numerics` | ✔ | Cubic splines, barycentric interpolation, finite differences, tridiagonal solves, fixed and adaptive quadrature, ODEs with dense output and events, BFGS, L-BFGS and constrained optimization. Add `fft` for Chebyshev interpolation or `linalg` for stiff ODEs, Newton systems, trust regions and nonlinear least squares (implies `float`) |
+| `numerics` | ✔ | Cubic splines, barycentric interpolation, finite differences, tridiagonal solves, fixed and adaptive quadrature, ODEs with dense output and events, BFGS, L-BFGS and constrained optimization. Add `fft` for Chebyshev interpolation, `fft,matrix` for rectangular grid solves or `linalg` for stiff ODEs, Newton systems, trust regions and nonlinear least squares (implies `float`) |
 | `integral` | ✔ | Certified quadrature with interval callbacks (implies `interval`) |
 | `stats` | ✔ | Descriptive statistics, continuous and discrete distributions, sampling, fitting and confidence intervals (implies `float`) |
 | `roots` | ✔ | Numerical polynomial roots and certified real and complex root isolation (implies `poly`, `complex` and `float`) |
 | `wire` | ✔ | Portable binary encoding for enabled numeric types (implies `int`) |
-| `fft` | ✔ | [Fourier and cosine transforms](docs/fft.md), convolution and correlation. Add `matrix` for 2D transforms or `poly` for polynomial products (implies `complex` and `float`) |
+| `fft` | ✔ | [Fourier, sine and cosine transforms](docs/fft.md), convolution and correlation. Add `matrix` for 2D transforms or `poly` for polynomial products (implies `complex` and `float`) |
 | `linalg` | ✔ | LU, Cholesky, QR, SVD, real Schur form, matrix functions and Fréchet derivatives, verified linear solves, least squares and condition numbers. Add `complex` for general eigenpairs and complex factorizations (implies `matrix` and `float`) |
 | `series` | ✔ | [Taylor series, reversion and Padé approximants](docs/series.md) (implies `rational`) |
 | `symbolic` | ✔ | Exact polynomial expressions (implies `multivariate`) |

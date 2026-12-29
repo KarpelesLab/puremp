@@ -9,6 +9,22 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
 
 ### Added
 
+- [Discrete sine transforms](docs/fft.md#sine-coefficients-on-an-interior-grid)
+  on interior and midpoint grids, with normalized inverses, reusable
+  plans and serial and parallel execution in one and two dimensions.
+- [Poisson and heat solvers](docs/numerics.md#rectangular-grids) using
+  a five-point stencil on a rectangular grid. `Dirichlet2Plan` supports
+  prescribed Poisson boundary values, nonnegative shifts and heat flow.
+- [Piecewise quadrature](docs/numerics.md#adaptive-quadrature-and-scalar-search)
+  with breakpoints, infinite tails and one shared tolerance and budget.
+- [Reusable real SVD solves](docs/svd.md), numerical rank and condition
+  diagnostics, singular values without vectors and ridge regression.
+  Rust, C, Python and WebAssembly can fit multiple columns with one SVD.
+- Correctly rounded [Si, Ci, Cin](docs/special.md#sine-and-cosine-integrals),
+  [Shi and Chi](docs/special.md#hyperbolic-and-exponential-integrals) and
+  paired evaluations in Rust, C, Python, NumPy and WebAssembly. Expressions
+  and the calculator also accept the five scalar functions, Ei, E₁ and
+  both Fresnel integrals.
 - [Column-pivoted QR](docs/qr.md) with reusable Householder factors,
   numerical rank estimates, full orthogonal transformations and
   full-column-rank least-squares fits for one or many right-hand sides.
@@ -88,6 +104,16 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
 
 ### Changed
 
+- Every even-length real FFT packs pairs of samples, including lengths
+  that require Bluestein convolution. Sine and cosine plans derive their
+  phases from FFT roots. The last bits of transform results can change.
+- Real Jacobi SVD reuses squared norms and scratch storage, applies fused
+  rotations and projects observations with exact dot products. Singular
+  vectors and low result bits can differ from earlier versions.
+- Tanh–sinh quadrature reuses normalized nodes and weights with `std`
+  and accumulates products with one final rounding per mesh.
+- Exponential integrals share fixed-point series and use scaled large-argument
+  expansions that keep the final exponent separate.
 - Real QR uses packed reflectors, exact dot products for projections and
   fused updates. Real convolution and correlation choose between direct
   sums, a full FFT and overlap-save blocks. Both changes can affect the
@@ -128,6 +154,10 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
 
 ### Fixed
 
+- Adaptive Gauss–Kronrod quadrature preserves small panels when a
+  much larger estimate disappears after subdivision.
+- Fresnel integrals retain the direction of a tiny correction to the
+  input or to ±½ when rounding at extreme exponents.
 - Checked circular and hyperbolic functions can resolve rounding at
   exact two-term Taylor approximations even when the next term is
   thousands of bits below the requested precision.

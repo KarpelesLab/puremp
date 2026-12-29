@@ -1,4 +1,4 @@
-//! Zero-padded linear products of real signals.
+//! Linear products of real signals.
 use super::*;
 
 #[derive(Clone, Copy)]
@@ -9,9 +9,10 @@ enum Operation {
 }
 
 /// Real-valued linear convolution with the same precision and length
-/// rules as [`convolve`]. The two inputs use independent packed real
-/// transforms so different overall scales do not interfere. Passing the
-/// same slice twice needs just one forward transform.
+/// rules as [`convolve`]. Short products use direct dot products. The FFT
+/// path uses independent packed real transforms so different overall
+/// scales do not interfere. Passing the same slice twice needs just one
+/// forward transform.
 pub fn convolve_real(a: &[Float], b: &[Float], precision: u64) -> Result<Vec<Float>> {
     real_product::<false>(a, b, precision)
 }
@@ -35,7 +36,7 @@ pub(super) fn real_product<const PAR: bool>(
 /// Lags run from `-(b.len() - 1)` through `a.len() - 1` in order, so
 /// zero lag has index `b.len() - 1`. An empty input gives an empty result.
 ///
-/// Uses a zero-padded FFT. Precision and errors follow [`convolve_real`].
+/// Algorithm selection, precision and errors follow [`convolve_real`].
 ///
 /// ```
 /// use puremp::{Float, RoundingMode::Nearest, fft::correlate_real};
@@ -59,8 +60,8 @@ pub fn correlate_real_parallel(a: &[Float], b: &[Float], precision: u64) -> Resu
 /// Unnormalized linear autocorrelation at nonnegative lags.
 /// Entry `k` approximates the sum of `input[j + k] * input[j]` over
 /// overlapping samples. The output has the input length, and its first
-/// entry for a nonempty signal is the signal energy. Reuses one forward
-/// spectrum. Precision and errors follow [`convolve_real`].
+/// entry for a nonempty signal is the signal energy. The FFT path uses
+/// one forward spectrum. Precision and errors follow [`convolve_real`].
 pub fn autocorrelate_real(input: &[Float], precision: u64) -> Result<Vec<Float>> {
     linear::<false>(input, input, precision, Operation::Autocorrelation)
 }
@@ -69,6 +70,59 @@ pub fn autocorrelate_real(input: &[Float], precision: u64) -> Result<Vec<Float>>
 #[cfg(feature = "parallel")]
 pub fn autocorrelate_real_parallel(input: &[Float], precision: u64) -> Result<Vec<Float>> {
     linear::<true>(input, input, precision, Operation::Autocorrelation)
+}
+
+// The direct path rounds each lag just once. Single- and double-limb
+// products have specialized accumulators, making them competitive with
+// FFTs up to larger kernels. Estimate work using input precision because
+// an exact dot product consumes all of the original significands.
+fn direct_weight(bits: u64, p: u64) -> usize {
+    match bits {
+        0..=128 => 28,
+        129..=256 if bits <= 2 * p => 10,
+        257..=512 if bits <= 2 * p => 6,
+        _ if bits <= 2 * p => 4,
+        _ => 0,
+    }
+}
+
+// The kernel is in correlation order. For convolution reverse it once,
+// then each output sample reads a contiguous window in both inputs.
+fn direct<const PAR: bool>(
+    input: &[Float],
+    kernel: &[Float],
+    first: usize,
+    output: &mut [Float],
+    p: u64,
+) -> Result<()> {
+    let fill = |start: usize, part: &mut [Float]| -> Result<()> {
+        let mut scratch = FloatScratch::new();
+        for (k, out) in (first + start..).zip(part) {
+            let i = k.saturating_sub(kernel.len() - 1);
+            let j = (kernel.len() - 1).saturating_sub(k);
+            let len = (input.len() - i).min(kernel.len() - j);
+            if out.precision() != p {
+                *out = Float::zero(p);
+            }
+            scratch.dot_into(out, &input[i..i + len], &kernel[j..j + len], Nearest)?;
+        }
+        Ok(())
+    };
+    #[cfg(feature = "parallel")]
+    if PAR {
+        let grain = 16384usize.div_ceil(kernel.len().min(input.len()));
+        let jobs = crate::parallel::workers(output.len(), grain);
+        if jobs > 1 {
+            let size = output.len().div_ceil(jobs);
+            let mut tasks: Vec<_> = output.chunks_mut(size).map(|part| (part, Ok(()))).collect();
+            crate::parallel::for_each_chunk_mut(&mut tasks, 1, |i, task| {
+                let (part, result) = &mut task[0];
+                *result = fill(i * size, part);
+            });
+            return tasks.into_iter().try_for_each(|(_, result)| result);
+        }
+    }
+    fill(0, output)
 }
 
 fn linear<const PAR: bool>(a: &[Float], b: &[Float], p: u64, op: Operation) -> Result<Vec<Float>> {
@@ -86,12 +140,31 @@ fn linear<const PAR: bool>(a: &[Float], b: &[Float], p: u64, op: Operation) -> R
     let len = a.len().checked_add(b.len() - 1).ok_or(Error::Overflow)?;
     let n = padded_length(len)?;
     let w = working_precision(p, n)?;
-    if n == 1 {
-        return Ok(vec![
-            a[0].round(w, Nearest)
-                .mul(&b[0].round(w, Nearest), w, Nearest)
-                .round(p, Nearest),
-        ]);
+    let (long, short) = if a.len() < b.len() { (b, a) } else { (a, b) };
+    let bits = a.iter().chain(b).map(Float::precision).max().unwrap();
+    let weight = direct_weight(bits, p);
+    if n == 1
+        || long.len() as u128 * short.len() as u128
+            <= n as u128 * weight as u128 * u128::from(n.ilog2())
+    {
+        let auto = matches!(op, Operation::Autocorrelation);
+        let mut output = vec![Float::zero(p); if auto { a.len() } else { len }];
+        if matches!(op, Operation::Convolution) {
+            let reversed: Vec<_> = short.iter().rev().cloned().collect();
+            direct::<PAR>(long, &reversed, 0, &mut output, p)?;
+        } else if same {
+            // Real autocorrelation is even. Compute only nonnegative
+            // lags, including for a full correlation with the same slice.
+            let center = if auto { 0 } else { a.len() - 1 };
+            let (left, right) = output.split_at_mut(center);
+            direct::<PAR>(a, b, a.len() - 1, right, p)?;
+            for (out, x) in left.iter_mut().rev().zip(&right[1..]) {
+                *out = x.clone();
+            }
+        } else {
+            direct::<PAR>(a, b, 0, &mut output, p)?;
+        }
+        return Ok(output);
     }
     let roots = roots(n, w);
     let spectrum = |values: &[Float]| {

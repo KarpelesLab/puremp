@@ -4,8 +4,8 @@ use super::{C, Error, Float, Int, Nearest, Result, Vec, padded_length, rounded, 
 use crate::Poly;
 
 impl Poly<Float> {
-    /// Multiplies two real polynomials by a zero-padded FFT at the given
-    /// output precision. Computes the constant and leading terms directly
+    /// Multiplies two real polynomials with [`super::convolve_real`] at the
+    /// given output precision. Computes the constant and leading terms directly
     /// to preserve the degree even across a large dynamic range.
     ///
     /// Other coefficients can have small absolute roundoff errors even

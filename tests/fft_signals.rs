@@ -103,22 +103,41 @@ fn lag_orientation_and_degenerate_signals() {
     assert_eq!(convolve_real(&x, &y, u64::MAX), Err(Error::Overflow));
 }
 
+#[test]
+fn short_products_retain_small_terms_after_cancellation() {
+    let x = [f(1).ldexp(5000), f(3), f(-1).ldexp(5000)];
+    let y = [1, 1, 1].map(f);
+    for (a, b) in [(&x, &y), (&y, &x)] {
+        for v in [convolve_real(a, b, 96), correlate_real(a, b, 96)] {
+            let result = v.unwrap();
+            assert_eq!(result[2], f(3));
+            assert_eq!(result[2].precision(), 96);
+        }
+    }
+    let mixed = [f(1).ldexp(5000), f(1), f(-1).ldexp(5000), f(1).ldexp(-5000)];
+    let auto = autocorrelate_real(&mixed, 96).unwrap();
+    assert_eq!(auto[1], f(-1));
+    assert_eq!(auto, correlate_real(&mixed, &mixed, 96).unwrap()[3..]);
+}
+
 #[cfg(feature = "parallel")]
 #[test]
 fn serial_and_parallel_have_identical_samples() {
     use puremp::fft::{
         autocorrelate_real_parallel, convolve_real_parallel, correlate_real_parallel,
     };
-    let x = (0..531).map(|i| f(i * 11 % 63 - 30)).collect::<Vec<_>>();
-    let y = (0..509).map(|i| f(i * 7 % 59 - 21)).collect::<Vec<_>>();
-    let c = convolve_real(&x, &y, 96).unwrap();
-    let r = correlate_real(&x, &y, 96).unwrap();
-    let a = autocorrelate_real(&x, 96).unwrap();
-    for threads in [1, 3, 4] {
-        puremp::parallel::with_threads(threads, || {
-            assert_eq!(convolve_real_parallel(&x, &y, 96).unwrap(), c);
-            assert_eq!(correlate_real_parallel(&x, &y, 96).unwrap(), r);
-            assert_eq!(autocorrelate_real_parallel(&x, 96).unwrap(), a);
-        });
+    for (n, m) in [(201, 181), (531, 509)] {
+        let x = (0..n).map(|i| f(i * 11 % 63 - 30)).collect::<Vec<_>>();
+        let y = (0..m).map(|i| f(i * 7 % 59 - 21)).collect::<Vec<_>>();
+        let c = convolve_real(&x, &y, 96).unwrap();
+        let r = correlate_real(&x, &y, 96).unwrap();
+        let a = autocorrelate_real(&x, 96).unwrap();
+        for threads in [1, 3, 4] {
+            puremp::parallel::with_threads(threads, || {
+                assert_eq!(convolve_real_parallel(&x, &y, 96).unwrap(), c);
+                assert_eq!(correlate_real_parallel(&x, &y, 96).unwrap(), r);
+                assert_eq!(autocorrelate_real_parallel(&x, 96).unwrap(), a);
+            });
+        }
     }
 }

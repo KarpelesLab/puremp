@@ -131,16 +131,20 @@ and one-dimensional transform scratch space.
 
 ## Convolution and correlation
 
-`convolve_real` returns the linear convolution. The inputs are padded
-internally to avoid wraparound. For nonempty inputs the result has
+`convolve_real` returns the linear convolution. For nonempty inputs the result has
 length `a.len() + b.len() - 1`.
 
 `correlate_real` sums `a[j + lag] * b[j]` over the overlapping samples
 at each lag. The output begins at lag `-(b.len() - 1)` and ends at
 `a.len() - 1`. Index `b.len() - 1` holds the zero-lag result.
-`autocorrelate_real` computes just the nonnegative lags using one forward
-spectrum. At lag zero it returns the signal energy. All three operations
+`autocorrelate_real` computes just the nonnegative lags. At lag zero
+it returns the signal energy. All three operations
 return an empty vector if either input is empty.
+
+For short products these functions sum each output sample with a
+single rounding using `FloatScratch::dot_into`. For larger products
+they use zero-padded real FFTs. Passing the same slice twice lets
+the FFT path reuse the forward spectrum.
 
 ```rust
 use puremp::{Float, RoundingMode::Nearest, autocorrelate_real, convolve_real, correlate_real};

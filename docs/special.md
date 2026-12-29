@@ -140,6 +140,36 @@ arguments require the asymptotic bounds to certify both endpoints
 at the requested precision. The leading binary exponent is limited
 to ±65,536.
 
+## Hyperbolic and exponential integrals
+
+`checked_shi` evaluates Shi(x) = ∫₀ˣ sinh(t)/t dt and preserves signed
+zero. For positive x, `checked_chi` evaluates
+Chi(x) = γ + ln(x) + ∫₀ˣ (cosh(t) − 1)/t dt. Call `checked_shi_chi` for
+both values at the same positive argument.
+
+```rust
+use puremp::{Float, RoundingMode::Nearest};
+
+let x = Float::from_f64(1., 96, Nearest);
+let (shi, chi) = x.checked_shi_chi(96, Nearest)?;
+assert_eq!(shi.to_f64(), 1.0572508753757286);
+assert_eq!(chi.to_f64(), 0.8378669409802082);
+# Ok::<(), puremp::Error>(())
+```
+
+For positive x, Shi(x) + Chi(x) = Ei(x) and Shi(x) − Chi(x) = E₁(x).
+Use `checked_e1` for the difference. At large x the two hyperbolic
+integrals can round to the same number even though E₁(x) remains
+strictly positive.
+
+Near zero these functions share the series for Si and Cin with
+positive terms. For large x the pair shares an expansion for Ei(x)
+whose error bound also covers ±E₁(x). E₁ has its own alternating
+expansion. The implementation keeps the binary exponent separate
+until after rounding so an intermediate exponential can exceed the
+output range. The ascending series has the same argument and degree
+limits as the sine and cosine integrals.
+
 ## Complex arguments
 
 With `complex` and `float`, the methods `checked_erf`, `checked_erfc`,

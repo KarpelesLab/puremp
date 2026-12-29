@@ -1,6 +1,8 @@
 //! Sine and cosine integrals. The ascending series retain the binary
 //! scale of the first term. The two oscillatory tails share their phase.
 
+mod hyperbolic;
+
 use super::bounds::Bounds as B;
 use super::*;
 use crate::{ArithmeticScratch, Nat};
@@ -90,7 +92,7 @@ fn half_pi(w: u64) -> Result<B> {
 
 // Enclose an integer centre ± a radius in units of 2^scale.
 // At small x an exact partial sum can sit on a rounding boundary.
-// strict gives the sign of the remaining nonzero sub-unit tail.
+// strict gives the sign of a tail smaller than the rounding grid.
 struct Series {
     mid: Int,
     radius: Int,
@@ -110,7 +112,7 @@ impl Series {
         if let Some(positive) = self.strict {
             // For 0 < x < 1 the scaled results are ≥ 1/8 before
             // multiplication by 2^w. All p-bit breakpoints, including
-            // midpoints, are thus integer units as w ≥ p+48.
+            // midpoints, are thus even integer units as w ≥ p+48.
             let m = self.mid.mul_2k(1);
             let m = if positive { m.add_u64(1) } else { m.sub_u64(1) };
             let y = if negative { -m } else { m };
@@ -154,13 +156,14 @@ impl Ascending {
     }
 
     // Use the odd terms for Si(x), the even terms for Cin(x).
+    // With no alternating signs these give Shi(x) and Chi(x)−γ−ln x.
     // t_j = x^j/(j j!), t_{j+2}/t_j = j x² / ((j+1)(j+2)²).
     // The exact dyadic x² is stored as square·2^(−shift). Both floors
     // in the update compose into one, costing less than one unit.
     // Each unit lost, including at the first zero, affects this and
     // all later terms by at most Σ x^(2k)/(2k)! ≤ exp(x) ≤ 2^loss.
     // This also bounds the omitted tail, even before the peak.
-    fn sum(&self, odd: bool, w: u64) -> Result<Series> {
+    fn sum(&self, odd: bool, alternating: bool, w: u64) -> Result<Series> {
         let scale = self.exponent * if odd { 1 } else { 2 } - w as i64;
         let bits = self.mantissa.bit_len() as i64 - 1;
         let (first, shift) = if odd {
@@ -181,7 +184,7 @@ impl Ascending {
         let mut scratch = ArithmeticScratch::new();
         let mut product = Nat::zero();
         let mut j = if odd { 1u64 } else { 2 };
-        let mut positive = false;
+        let mut positive = !alternating;
         while j + 2 <= MAX_DEGREE {
             let d = (j + 1) * (j + 2).pow(2);
             term.mul_assign_u64(j);
@@ -199,16 +202,20 @@ impl Ascending {
             if term.is_zero() {
                 // At x<1 the alternating tail lies strictly between
                 // zero and the first omitted term, with that term's sign.
+                // For positive terms the tail is < 2 units. An even
+                // centre then has the same rounding as a half-unit
+                // perturbation since all breakpoints are even units.
+                let strict = prior_exact && (alternating || !pos.bit(0));
                 return Ok(Series {
                     mid: Int::from(pos).sub(&Int::from(neg)),
                     radius: Int::from_u64(j + 2).mul_2k(self.loss),
                     scale,
-                    strict: prior_exact.then_some(positive),
+                    strict: strict.then_some(positive),
                 });
             }
             let sum = if positive { &mut pos } else { &mut neg };
             sum.add_assign_limbs(term.as_limbs());
-            positive = !positive;
+            positive = !alternating || !positive;
             j += 2;
         }
         Err(Error::NoConvergence)
@@ -315,14 +322,14 @@ fn circular(x: &Float, op: Integral, p: u64, mode: RoundingMode) -> Result<(Floa
                 break;
             }
             let s = if matches!(op, Si | Pair) {
-                series.sum(true, bits)?.round(negative, p, mode)
+                series.sum(true, true, bits)?.round(negative, p, mode)
             } else {
                 None
             };
             let c = if op == Si {
                 None
             } else {
-                let even = series.sum(false, bits)?;
+                let even = series.sum(false, true, bits)?;
                 if op == Cin {
                     even.round(false, p, mode)
                 } else {

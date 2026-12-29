@@ -4,8 +4,8 @@
 //! methods certify rounding for Airy functions, integer-order Bessel functions,
 //! inverse error functions, incomplete gamma and beta functions and their
 //! regularized inverses. They also cover both real branches of Lambert W,
-//! exponential, trigonometric and Fresnel integrals, Legendre elliptic
-//! integrals and Jacobi elliptic functions, Dawson’s integral, ₀F₁, ₁F₁, ₂F₁ and
+//! exponential, trigonometric, hyperbolic and Fresnel integrals, Legendre
+//! elliptic integrals, Jacobi elliptic functions, Dawson’s integral, ₀F₁, ₁F₁, ₂F₁ and
 //! generalized hypergeometric series, spherical Bessel functions,
 //! Struve functions and classical orthogonal polynomials.
 //! The shorter inverse error functions round to nearest. The shorter

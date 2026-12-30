@@ -2131,6 +2131,9 @@ _sturm.optional("new", _Sturm, _M)
 for _name in ("real_root_count", "distinct_degree"):
     _sturm.optional(_name, _Size, _Sturm)
 _sturm.optional("count_real_roots_in", _Size, _Sturm, _R, _R)
+for _name in ("count_real_roots_at_most", "count_real_roots_greater_than"):
+    _sturm.optional(_name, _Size, _Sturm, _R)
+_sturm.optional("tarski_query", _I32, _Sturm, _M, _R, _R)
 _sturm.optional("has_all_roots_in", _CInt, _Sturm, _R, _R)
 _sturm.optional("squarefree_part", _M, _Sturm)
 _sturm.optional("isolate_real_roots", _M, _Sturm)
@@ -2150,12 +2153,16 @@ class SturmSequence(_Object):
     _api = _sturm
 
     def __new__(cls, coefficients):
+        return cls._call("new", cls._coefficient_row(coefficients))
+
+    @staticmethod
+    def _coefficient_row(coefficients):
         if isinstance(coefficients, (str, bytes)):
             raise TypeError("expected a sequence of coefficients")
         values = tuple(_islice(coefficients, 130))
         if len(values) > 129:
             raise ValueError("at most 129 coefficients are supported")
-        return cls._call("new", Matrix([values]))
+        return Matrix([values])
 
     @property
     def distinct_degree(self):
@@ -2170,6 +2177,23 @@ class SturmSequence(_Object):
         """Count distinct real roots in (lo, hi]."""
         count = _sturm.require("count_real_roots_in")(self, Rational(lo), Rational(hi))
         return _checked(count, _MAX_SIZE)
+
+    def count_real_roots_at_most(self, x):
+        """Count distinct real roots less than or equal to x."""
+        return _checked(_sturm.require("count_real_roots_at_most")(self, Rational(x)), _MAX_SIZE)
+
+    def count_real_roots_greater_than(self, x):
+        """Count distinct real roots strictly greater than x."""
+        return _checked(_sturm.require("count_real_roots_greater_than")(self, Rational(x)), _MAX_SIZE)
+
+    def tarski_query(self, q, lo, hi):
+        """Sum sign(Q(r)) over distinct real roots r in (lo, hi].
+
+        Supply q as up to 129 ascending rational coefficients. Excessive
+        combined coefficient heights raise ValueError.
+        """
+        value = _sturm.require("tarski_query")(self, self._coefficient_row(q), Rational(lo), Rational(hi))
+        return _checked(value, -(1 << 31))
 
     def has_all_roots_in(self, lo, hi):
         """Test whether every root is real and lies in [lo, hi]."""

@@ -78,3 +78,21 @@ int main(void) {
     return 0;
 }
 ```
+
+## Python
+
+The constructor and `tarski_query` accept iterables of rational
+coefficients, including `fractions.Fraction` values. A storage limit
+raises `ValueError`.
+
+```python
+from puremp import SturmSequence
+
+s = SturmSequence([-2, 0, 1])
+q = [1, -1]
+assert s.count_real_roots_at_most(0) == 1
+assert s.count_real_roots_greater_than(0) == 1
+assert s.tarski_query(q, 0, 2) == -1
+assert s.tarski_query(q, -2, 2) == 0
+assert [s.tarski_query(q, *pair) for pair in s.isolate_real_roots()] == [1, -1]
+```

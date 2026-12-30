@@ -234,6 +234,11 @@ test('finite Dirichlet polynomials at integer, real and complex arguments', () =
         const c = series.complexPartialSum(s, p, mode);
         assert.equal(c.real.compare(expected('1.53695965436616736451287287177742937981131651')), 0);
         assert.equal(c.imag.compare(expected('-0.39472765177748623951780171306357912072472792')), 0);
+        const d = series.partialSumDerivative(s.real, p, mode);
+        assert.equal(d.compare(expected('-0.5696874302298380933000627321200784361486246')), 0);
+        const dc = series.complexPartialSumDerivative(s, p, mode);
+        assert.equal(dc.real.compare(expected('-0.4419553720123572707027962846835877174145002')), 0);
+        assert.equal(dc.imag.compare(expected('0.3489666307883491630480639107704532252976740')), 0);
     }
     assert.throws(() => series.partialSum(f(1), 0), /integer/);
     assert.throws(() => series.complexPartialSum(s, 60, 'invalid'), /rounding/);
@@ -731,6 +736,13 @@ test('infinite series with explicit bounds for all omitted coefficients', () => 
     const expected = s.riemannZeta(145);
     assert.ok(re.contains(expected.real));
     assert.ok(im.contains(expected.imag));
+    assert.ok(a.encloseSumDerivative(x, bound).contains(x.zetaDerivative(115)));
+    const derivative = a.encloseComplexSumDerivative(s, bound, 0, 107);
+    const slope = s.zetaDerivative(145);
+    assert.ok(derivative.real.contains(slope.real));
+    assert.ok(derivative.imag.contains(slope.imag));
+    assert.throws(() => a.encloseSumDerivative(x, bound, 1), /domain/);
+    assert.throws(() => a.encloseComplexSumDerivative(s, bound, 0.5), /integer/);
     assert.throws(() => a.encloseSum(x, bound, 1), /domain/);
     assert.throws(() => a.encloseComplexSum(s, new Rational('-1')), /domain/);
     assert.throws(() => a.encloseSum(x, bound, 0.5), /integer/);

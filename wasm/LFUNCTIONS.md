@@ -363,6 +363,8 @@ integer. For numerical evaluation, use `partialSum(s, precision, mode)`
 with a `Float` or `complexPartialSum(s, precision, mode)` with a
 `ComplexValue`. Precision and rounding mode are optional. These
 methods evaluate the finite sum without estimating the omitted tail.
+Use `partialSumDerivative` or `complexPartialSumDerivative` with the
+same arguments to compute its first derivative.
 
 ```js
 const { DirichletSeries } = require('./pkg/lfunctions/puremp.js');
@@ -385,7 +387,8 @@ real `Interval`. `encloseComplexSum(s, C, k, precision)` returns a
 `ComplexInterval` with independently owned `real` and `imag` intervals.
 The default k is zero and precision defaults to that of s. For C > 0
 the real part of s must exceed k + 1. Use C = 0 to enclose only the
-known terms.
+known terms. For first derivatives, use `encloseSumDerivative` or
+`encloseComplexSumDerivative` with the same coefficient bound.
 
 ```js
 const { DirichletSeries, Float, Rational } = require('./pkg/lfunctions/puremp.js');

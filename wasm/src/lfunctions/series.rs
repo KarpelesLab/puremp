@@ -323,42 +323,6 @@ impl DirichletSeries {
         ))
     }
 
-    /// Assumes |a(n)| ≤ bound · n^growth at all omitted indices.
-    #[wasm_bindgen(js_name=encloseSum)]
-    pub fn enclose_sum(
-        &self,
-        s: &Float,
-        bound: &Rational,
-        growth: Option<f64>,
-        precision: Option<f64>,
-    ) -> JsResult<Interval> {
-        let k = signed_index(growth.unwrap_or(0.), "growth")?;
-        Ok(Interval(self.0.enclose_sum(
-            &s.0,
-            &bound.0,
-            k,
-            s.p(precision)?,
-        )?))
-    }
-
-    /// Assumes |a(n)| ≤ bound · n^growth at all omitted indices.
-    #[wasm_bindgen(js_name=encloseComplexSum)]
-    pub fn enclose_complex_sum(
-        &self,
-        s: &ComplexValue,
-        bound: &Rational,
-        growth: Option<f64>,
-        precision: Option<f64>,
-    ) -> JsResult<ComplexInterval> {
-        let k = signed_index(growth.unwrap_or(0.), "growth")?;
-        Ok(ComplexInterval(self.0.enclose_complex_sum(
-            &s.0,
-            &bound.0,
-            k,
-            s.p(precision)?,
-        )?))
-    }
-
     #[wasm_bindgen(js_name=partialSums)]
     pub fn partial_sums(&self) -> JsResult<IntVector> {
         Ok(IntVector(self.0.partial_sums()?))
@@ -373,8 +337,39 @@ impl DirichletSeries {
     }
 }
 
+macro_rules! enclosures {
+    ($($name:ident => $js:ident: $input:ident -> $output:ident;)*) => {
+        #[wasm_bindgen]
+        impl DirichletSeries {
+            $(
+                /// Assumes |a(n)| ≤ bound · n^growth at all omitted indices.
+                #[wasm_bindgen(js_name=$js)]
+                pub fn $name(
+                    &self,
+                    s: &$input,
+                    bound: &Rational,
+                    growth: Option<f64>,
+                    precision: Option<f64>,
+                ) -> JsResult<$output> {
+                    let k = signed_index(growth.unwrap_or(0.), "growth")?;
+                    Ok($output(self.0.$name(&s.0, &bound.0, k, s.p(precision)?)?))
+                }
+            )*
+        }
+    }
+}
+
+enclosures! {
+    enclose_sum => encloseSum: Float -> Interval;
+    enclose_complex_sum => encloseComplexSum: ComplexValue -> ComplexInterval;
+    enclose_sum_derivative => encloseSumDerivative: Float -> Interval;
+    enclose_complex_sum_derivative => encloseComplexSumDerivative: ComplexValue -> ComplexInterval;
+}
+
 analytic_methods! {
     DirichletSeries,
+    partial_sum_derivative => partialSumDerivative: checked_partial_sum_derivative, Float;
+    complex_partial_sum_derivative => complexPartialSumDerivative: checked_complex_partial_sum_derivative, ComplexValue;
     partial_sum => partialSum: checked_partial_sum, Float;
     complex_partial_sum => complexPartialSum: checked_complex_partial_sum, ComplexValue;
 }

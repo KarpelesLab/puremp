@@ -327,6 +327,49 @@ static void euler_products(void) {
     puremp_dirichlet_series_free(copy);
 }
 
+static void factor_arrays(void) {
+    PurempMatrix *denom = matrix(1, 3, (const char *[]) { "1", "-3", "2" });
+    PurempEulerFactor *sigma2 = puremp_euler_factor_new(denom);
+    puremp_matrix_free(denom);
+    denom = matrix(1, 2, (const char *[]) { "1", "-1" });
+    PurempEulerFactor *zeta = puremp_euler_factor_new(denom);
+    puremp_matrix_free(denom);
+    const PurempEulerFactor *factors[] = { sigma2, zeta, zeta, zeta };
+    size_t primes[] = { 2, 3, 5, 7 };
+    PurempEulerProductPlan *plan = puremp_euler_product_plan_new(8);
+    PurempDirichletSeries *a = puremp_dirichlet_series_from_factors(primes, factors, 4, 8);
+    PurempDirichletSeries *b = puremp_euler_product_plan_expand_factors(plan, primes, factors, 4);
+    assert(!puremp_dirichlet_series_from_factors(primes, factors, 4, 6));
+    assert(!puremp_euler_product_plan_expand_factors(plan, primes, factors, 3));
+    assert(!puremp_dirichlet_series_from_factors(NULL, factors, 4, 8));
+    assert(!puremp_dirichlet_series_from_factors(primes, NULL, 4, 8));
+    assert(!puremp_dirichlet_series_from_factors(primes, factors, 4, SIZE_MAX));
+    assert(!puremp_euler_product_plan_expand_factors(NULL, primes, factors, 4));
+    assert(!puremp_euler_product_plan_expand_factors(plan, NULL, NULL, 0));
+    assert(!puremp_euler_product_plan_expand_factors(plan, NULL, NULL, SIZE_MAX));
+    primes[2] = 3;
+    assert(!puremp_euler_product_plan_expand_factors(plan, primes, factors, 4));
+    primes[2] = 5;
+    factors[3] = NULL;
+    assert(!puremp_dirichlet_series_from_factors(primes, factors, 4, 8));
+    puremp_euler_factor_free(sigma2);
+    puremp_euler_factor_free(zeta);
+    puremp_euler_product_plan_free(plan);
+    const char *expected[] = { "1", "3", "1", "7", "1", "3", "1", "15" };
+    row(puremp_dirichlet_series_coefficients(a), 8, expected);
+    row(puremp_dirichlet_series_coefficients(b), 8, expected);
+    puremp_dirichlet_series_free(a);
+    puremp_dirichlet_series_free(b);
+    a = puremp_dirichlet_series_from_factors(NULL, NULL, 0, 0);
+    assert(puremp_dirichlet_series_through(a) == 0);
+    puremp_dirichlet_series_free(a);
+    plan = puremp_euler_product_plan_new(1);
+    b = puremp_euler_product_plan_expand_factors(plan, NULL, NULL, 0);
+    puremp_euler_product_plan_free(plan);
+    integer(puremp_dirichlet_series_coefficient(b, 1), 1);
+    puremp_dirichlet_series_free(b);
+}
+
 static void basis(void) {
     PurempModularFormBasis *b = puremp_modular_form_basis_new(12, 8);
     assert(puremp_modular_form_basis_weight(b) == 12);
@@ -417,6 +460,7 @@ int main(void) {
     expansions();
     euler_factors();
     euler_products();
+    factor_arrays();
     basis();
     cusp_forms();
     return 0;

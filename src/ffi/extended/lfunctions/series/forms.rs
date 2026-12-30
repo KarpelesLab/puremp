@@ -111,9 +111,31 @@ operation! {
     }
 }
 
+// Each source supplies exactly one entry in ascending prime order.
+// Check the expected prime as we consume each entry. This rejects
+// missing factors, duplicates and extra rows in either representation.
+fn expand_entries<T>(
+    mut entries: impl ExactSizeIterator<Item = T>,
+    through: usize,
+    plan: Option<&EulerProductPlan>,
+    factor: impl Fn(T, usize) -> Option<EulerFactor>,
+) -> Option<DirichletSeries> {
+    let local = |p| {
+        entries
+            .next()
+            .and_then(|entry| factor(entry, p))
+            .ok_or(crate::Error::Domain)
+    };
+    let series = match plan {
+        Some(plan) => plan.expand(local),
+        None => DirichletSeries::from_euler_product(through, local),
+    }
+    .ok()?;
+    (entries.len() == 0).then_some(series)
+}
+
 // A table uses a row [p, 1, c1, ..., cd] for each prime, padding smaller
-// degrees on the right with zeros. Check the prime column as we consume
-// rows. This rejects missing factors as well as misplaced or extra rows.
+// degrees on the right with zeros.
 fn expand(
     table: &RatMatrix,
     through: usize,
@@ -129,20 +151,81 @@ fn expand(
     if !(2..=4098).contains(&table.cols()) {
         return None;
     }
-    let mut rows = table.as_slice().chunks_exact(table.cols());
-    let local = |p: usize| {
-        let row = rows.next().ok_or(crate::Error::Domain)?;
+    let rows = table.as_slice().chunks_exact(table.cols());
+    expand_entries(rows, through, plan, |row, p| {
         if row[0].to_i64() != Some(p as i64) {
-            return Err(crate::Error::Domain);
+            return None;
         }
-        EulerFactor::new(integers(&row[1..]).ok_or(crate::Error::Domain)?)
-    };
-    let series = match plan {
-        Some(plan) => plan.expand(local),
-        None => DirichletSeries::from_euler_product(through, local),
+        EulerFactor::new(integers(&row[1..])?).ok()
+    })
+}
+
+// SAFETY: Both arrays are readable for count entries, or null. Each
+// non-null factor must be live through the call. Clone only the factor
+// being expanded. Other handles can alias it, even at many primes.
+unsafe fn expand_factors(
+    primes: *const usize,
+    factors: *const *const PurempEulerFactor,
+    count: usize,
+    through: usize,
+    plan: Option<&EulerProductPlan>,
+) -> Option<*mut PurempDirichletSeries> {
+    // The only possible primes are 2 and odd numbers starting at 3.
+    // Bound both lengths before reading even the first pointer.
+    if through > 1 << 20 || count > through.div_ceil(2) {
+        return None;
     }
-    .ok()?;
-    rows.next().is_none().then_some(series)
+    let series = if through < 2 {
+        if count != 0 {
+            return None;
+        }
+        DirichletSeries::unit(through).ok()?
+    } else {
+        let primes = unsafe { borrow_nonempty(primes, count) }?;
+        let factors = unsafe { borrow_nonempty(factors, count) }?;
+        expand_entries(primes.iter().zip(factors), through, plan, |(&q, &f), p| {
+            if p != q {
+                return None;
+            }
+            Some(unsafe { f.as_ref() }?.0.clone())
+        })?
+    };
+    Some(Box::into_raw(Box::new(PurempDirichletSeries(series))))
+}
+
+/// Expands one borrowed local factor per prime in ascending order.
+/// Returns a new series, or null on error.
+///
+/// # Safety
+/// Each array must be null or readable for count entries. Every non-null
+/// factor must be live throughout the call. Zero count allows null arrays.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn puremp_dirichlet_series_from_factors(
+    primes: *const usize,
+    factors: *const *const PurempEulerFactor,
+    count: usize,
+    through: usize,
+) -> *mut PurempDirichletSeries {
+    catch_pointer(|| unsafe { expand_factors(primes, factors, count, through, None) })
+}
+
+/// Expands borrowed local factors using a reusable plan.
+/// Returns a new series, or null on error.
+///
+/// # Safety
+/// Each array must be null or readable for count entries. Every non-null
+/// handle must be live throughout the call. Zero count allows null arrays.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn puremp_euler_product_plan_expand_factors(
+    plan: *const PurempEulerProductPlan,
+    primes: *const usize,
+    factors: *const *const PurempEulerFactor,
+    count: usize,
+) -> *mut PurempDirichletSeries {
+    catch_pointer(|| {
+        let plan = &unsafe { plan.as_ref() }?.0;
+        unsafe { expand_factors(primes, factors, count, plan.through(), Some(plan)) }
+    })
 }
 
 constructor!(

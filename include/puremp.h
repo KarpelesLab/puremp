@@ -766,6 +766,15 @@ void puremp_euler_product_plan_free(PurempEulerProductPlan *plan);
 size_t puremp_euler_product_plan_through(const PurempEulerProductPlan *plan);
 PurempDirichletSeries *puremp_euler_product_plan_expand(const PurempEulerProductPlan *plan, const PurempMatrix *table);
 
+/* Direct expansion from equally long arrays of primes and local factors.
+ * Include each prime through the bound exactly once in ascending order.
+ * For bounds 0 and 1 pass count 0 and optionally NULL arrays. Handles
+ * may repeat. All pointers are borrowed only during the call. */
+PurempDirichletSeries *puremp_dirichlet_series_from_factors(const size_t *primes,
+    const PurempEulerFactor *const *factors, size_t count, size_t through);
+PurempDirichletSeries *puremp_euler_product_plan_expand_factors(const PurempEulerProductPlan *plan,
+    const size_t *primes, const PurempEulerFactor *const *factors, size_t count);
+
 /* --- Level-one modular forms ---
  *
  * A basis has fixed weight up to 512 and inclusive upper exponent up to

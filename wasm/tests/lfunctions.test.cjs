@@ -680,6 +680,30 @@ test('isolated Euler terms accept exact unsigned 64-bit indices', () => {
     }
 });
 
+test('local purity and scaled duals', () => {
+    const tau = EulerFactor.ramanujan(2);
+    const q = tau.determinant();
+    const one = new Int('1');
+    assert.equal(q.toString(), '2048');
+    assert.equal(tau.isPure(q), true);
+    assert.equal(tau.isPure(one), false);
+    assert.throws(() => tau.isPure(new Int('0')), /domain/);
+    const h = tau.realWeilPolynomial(q);
+    assert.deepEqual(terms(h), ['24', '1']);
+    const f = EulerFactor.fromRealWeilPolynomial(h, q);
+    h.free();
+    assert.deepEqual(terms(f.denominator), terms(tau.denominator));
+    const adj = f.scaledAdjoint(q);
+    const line = f.tensor(f.scaledDual(q)).exactQuotient(adj);
+    assert.deepEqual(terms(line.denominator), ['1', '-2048']);
+    const unit = line.scaleParametersRational(new Rational('1/2048'));
+    assert.equal(unit.isPure(one), true);
+    assert.throws(() => f.scaledDual(one), /domain/);
+    assert.throws(() => f.realWeilPolynomial(one), /domain/);
+    assert.throws(() => f.exactQuotient(adj), /domain/);
+    assert.throws(() => EulerFactor.fromRealWeilPolynomial(integers(1, 2), q), /domain/);
+});
+
 test('recover local factors from traces and transform integral parameters', () => {
     const sums = integers(2, 5, 13);
     const factor = EulerFactor.fromPowerSums(sums);

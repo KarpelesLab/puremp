@@ -158,6 +158,52 @@ impl EulerFactor {
         Ok(Self(self.0.scale_parameters(&a.0)?))
     }
 
+    /// Product of the nonzero parameters.
+    pub fn determinant(&self) -> Int {
+        Int(self.0.determinant())
+    }
+
+    #[wasm_bindgen(js_name=exactQuotient)]
+    pub fn exact_quotient(&self, summand: &Self) -> JsResult<Self> {
+        Ok(Self(self.0.exact_quotient(&summand.0)?))
+    }
+
+    /// Multiplication by a rational scale requires an integral result.
+    #[wasm_bindgen(js_name=scaleParametersRational)]
+    pub fn scale_parameters_rational(&self, a: &Rational) -> JsResult<Self> {
+        Ok(Self(self.0.scale_parameters_rational(&a.0)?))
+    }
+
+    #[wasm_bindgen(js_name=scaledDual)]
+    pub fn scaled_dual(&self, q: &Int) -> JsResult<Self> {
+        Ok(Self(self.0.scaled_dual(&q.0)?))
+    }
+
+    #[wasm_bindgen(js_name=scaledAdjoint)]
+    pub fn scaled_adjoint(&self, q: &Int) -> JsResult<Self> {
+        Ok(Self(self.0.scaled_adjoint(&q.0)?))
+    }
+
+    /// True when every parameter has squared absolute value q.
+    #[wasm_bindgen(js_name=isPure)]
+    pub fn is_pure(&self, q: &Int) -> JsResult<bool> {
+        Ok(self.0.is_pure(&q.0)?)
+    }
+
+    #[wasm_bindgen(js_name=realWeilPolynomial)]
+    pub fn real_weil_polynomial(&self, q: &Int) -> JsResult<IntVector> {
+        Ok(IntVector(self.0.real_weil_polynomial(&q.0)?.into_coeffs()))
+    }
+
+    #[wasm_bindgen(js_name=fromRealWeilPolynomial)]
+    pub fn from_real_weil_polynomial(h: &IntVector, q: &Int) -> JsResult<Self> {
+        if h.0.len() > 513 {
+            return Err(puremp::Error::ResourceLimit.into());
+        }
+        let h = puremp::Poly::new(h.0.clone());
+        Ok(Self(Factor::from_real_weil_polynomial(&h, &q.0)?))
+    }
+
     #[wasm_bindgen(js_name=directSum)]
     pub fn direct_sum(&self, other: &Self) -> JsResult<Self> {
         Ok(Self(self.0.direct_sum(&other.0)?))

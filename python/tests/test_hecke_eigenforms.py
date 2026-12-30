@@ -3,10 +3,27 @@
 import pickle
 import unittest
 
-from puremp import HeckeEigenforms, Int, LevelOneCuspForm, Matrix, ModularFormBasis, Rational
+from puremp import (
+    DirichletSeries, HeckeEigenforms, Int, LevelOneCuspForm, Matrix, ModularFormBasis, Rational,
+)
 
 
 class TraceForms(unittest.TestCase):
+    def test_consecutive_traces(self):
+        b = ModularFormBasis(24, 2)
+        traces = b.cusp_hecke_traces(24)
+        self.assertIsInstance(traces, DirichletSeries)
+        self.assertEqual(traces.through, 24)
+        self.assertEqual(tuple(traces), tuple(b.cusp_hecke_trace(m) for m in range(1, 25)))
+        self.assertEqual(tuple(b.cusp_hecke_traces(0)), ())
+        self.assertEqual(tuple(ModularFormBasis(14, 0).cusp_hecke_traces(2)), (0, 0))
+        with self.assertRaises(ValueError):
+            b.cusp_hecke_traces(65537)
+        with self.assertRaises(OverflowError):
+            b.cusp_hecke_traces(-1)
+        del b
+        self.assertEqual(traces[3], 339480)
+
     def test_trace_forms_and_products(self):
         b = ModularFormBasis(24, 2)
         trace = b.cusp_trace_form()

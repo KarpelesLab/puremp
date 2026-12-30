@@ -1271,6 +1271,7 @@ _basis.optional("cusp_form", _L, _B, _Q)
 _basis.optional("cusp_dimension", _Size, _B)
 _basis.optional("cusp_hecke_matrix", _M, _B, _Size)
 _basis.optional("cusp_hecke_trace", _I, _B, _Size)
+_basis.optional("cusp_hecke_traces", _S, _B, _Size)
 _basis.optional("cusp_trace_form", _L, _B)
 _basis.optional("cusp_hecke_product_trace", _I, _B, _Size, _Size)
 _basis.optional("cusp_hecke_power_traces", _M, _B, _Size, _Size)
@@ -1491,6 +1492,10 @@ class ModularFormBasis(_Object):
     def cusp_hecke_trace(self, m):
         """Trace of T_m on the cusp space, independent of stored Fourier precision."""
         return self._call("cusp_hecke_trace", self, _size(m), result=Int)
+
+    def cusp_hecke_traces(self, through):
+        """DirichletSeries of Tr(T_n) for n = 1 through the given bound, at most 65536."""
+        return self._call("cusp_hecke_traces", self, _size(through), result=DirichletSeries)
 
     def cusp_trace_form(self):
         """Cusp form whose nth Fourier coefficient is the trace of T_n."""

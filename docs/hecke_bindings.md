@@ -19,6 +19,7 @@ index whose prime divisors are all at most 65,536.
 from puremp import HeckeEigenforms, ModularFormBasis
 
 b = ModularFormBasis(24, 2)
+assert tuple(b.cusp_hecke_traces(3)) == (2, 1080, 339480)
 assert b.cusp_hecke_power_traces(2, 2) == (2, 1080, 42103872)
 assert b.cusp_hecke_product_trace(2, 2) == 42103872
 assert b.cusp_trace_form().coefficient(3) == 339480
@@ -34,7 +35,8 @@ assert HeckeEigenforms(12, 1).coefficient_numerator(6) == (-6048,)
 
 For weight 24 the formula gives the two conjugate values of
 a₃ = 195660 − 48α. A one-dimensional space such as weight 12
-has D = 1.
+has D = 1. Use `b.cusp_hecke_traces(N)` for a `DirichletSeries`
+of the first N traces, where 0 ≤ N ≤ 65,536.
 
 ## C
 

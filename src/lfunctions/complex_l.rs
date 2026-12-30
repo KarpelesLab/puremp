@@ -3,7 +3,7 @@
 use super::DirichletCharacter;
 use crate::{
     Complex, Error, Float, Int, Rational, Result, RoundingMode,
-    complex::certified::{Progressions, exp_bounds, log_gamma, mul, refine, start},
+    complex::certified::{Progressions, exp_bounds, exp_gamma, mul, refine, start, strict_final},
     special::bounds::Bounds as B,
 };
 use RoundingMode::{Nearest, TowardNegative as Down, TowardPositive as Up};
@@ -270,8 +270,7 @@ fn arch(x: &C, q: usize, complex: bool, w: u64) -> Result<Pair> {
         (gamma.mul(&real.exp()?)?, B::integer(0, w))
     } else {
         let imag = log_scale.mul(&B::point(&x.im))?;
-        let gamma = log_gamma(x, w)?;
-        exp_bounds(&gamma.0.add(&real), &gamma.1.add(&imag))?
+        exp_gamma(x, w, Some(&(real, imag)))?
     };
     if complex {
         Ok((re.add(&re), im.add(&im)))
@@ -284,15 +283,35 @@ fn shift_work(s: &C, base: u64) -> u64 {
     base.max(s.re.exponent().unwrap_or(0).min(0).unsigned_abs() + 16)
 }
 
+// On the imaginary axis both archimedean factors have modulus
+// strictly below 2/|t|. Also |Γℝ(1+it)| < Γℝ(1) = 1 for t ≠ 0.
+// Use the strict bounds only for final rounding of the factors.
+fn final_arch(s: &C, complex: bool, w: u64) -> Result<Pair> {
+    if w > 8192 {
+        return Err(Error::ResourceLimit);
+    }
+    let mut value = if complex {
+        arch(s, 1, true, w)?
+    } else {
+        arch(&half_shift(s, 0, w)?, 1, false, w)?
+    };
+    if !s.im.is_zero() {
+        if s.re.is_zero() {
+            let bound = B::integer(2, w).div(&B::point(&s.im.abs()))?;
+            strict_final(&mut value.1, &bound);
+        } else if !complex && s.re == Float::from_f64(1., 1, Nearest) {
+            strict_final(&mut value.0, &B::integer(1, w));
+        }
+    }
+    Ok(value)
+}
+
 /// Componentwise correctly rounded Γℝ(s) = π^(−s/2) Γ(s/2).
 /// Poles at zero and the negative even integers give [`Error::Domain`].
 /// See the [module documentation](crate::lfunctions) for work limits.
 pub fn checked_gamma_r(s: &C, p: u64, mode: RoundingMode) -> Result<C> {
     refine(shift_work(s, work(s, p)?), p, mode, |w| {
-        if w > 8192 {
-            return Err(Error::ResourceLimit);
-        }
-        arch(&half_shift(s, 0, w)?, 1, false, w)
+        final_arch(s, false, w)
     })
 }
 
@@ -300,7 +319,9 @@ pub fn checked_gamma_r(s: &C, p: u64, mode: RoundingMode) -> Result<C> {
 /// Poles at nonpositive integers give [`Error::Domain`].
 /// See the [module documentation](crate::lfunctions) for work limits.
 pub fn checked_gamma_c(s: &C, p: u64, mode: RoundingMode) -> Result<C> {
-    refine(shift_work(s, work(s, p)?), p, mode, |w| arch(s, 1, true, w))
+    refine(shift_work(s, work(s, p)?), p, mode, |w| {
+        final_arch(s, true, w)
+    })
 }
 
 // Functional equation multiplier τ(χ) / (i^a √q), for primitive χ.

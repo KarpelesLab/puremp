@@ -60,10 +60,10 @@ fn product(z: &C, start: u64, count: u64, w: u64) -> Result<Product> {
 
 // Return the shifted argument and the sum of principal logarithms of
 // z+j. The phase count also distinguishes the two lips of the cut.
-pub(super) fn shift(z: &C, n: u64, w: u64) -> Result<(C, Pair)> {
+pub(super) fn shift(z: &C, n: u64, w: u64) -> Result<(C, Pair, i64)> {
     let mut arg = C::new(z.re.round(w, Nearest), z.im.round(w, Nearest));
     if arg.re >= B::integer(n, w).lo {
-        return Ok((arg, (B::integer(0, w), B::integer(0, w))));
+        return Ok((arg, (B::integer(0, w), B::integer(0, w)), 0));
     }
     let count = (n as i64 - arg.re.floor().unwrap().to_i64().unwrap()) as u64;
     let Product {
@@ -74,7 +74,7 @@ pub(super) fn shift(z: &C, n: u64, w: u64) -> Result<(C, Pair)> {
 
     // On the right half-plane atan2 is increasing in y. Its
     // derivative in x has the opposite sign from y.
-    let mut phase = B {
+    let phase = B {
         lo: y.lo.checked_atan2(
             if y.lo.is_sign_negative() {
                 &x.lo
@@ -94,15 +94,6 @@ pub(super) fn shift(z: &C, n: u64, w: u64) -> Result<(C, Pair)> {
             Up,
         )?,
     };
-    if quarters != 0 {
-        let half_pi = B::at(|r| Float::checked_pi(w, r)?.checked_ldexp(-1))?;
-        let turns = half_pi.mul(&B::integer(quarters.unsigned_abs(), w))?;
-        phase = if quarters < 0 {
-            phase.sub(&turns)
-        } else {
-            phase.add(&turns)
-        };
-    }
     let norm = x.mul(&x)?.add(&y.mul(&y)?);
     // If the imaginary interval straddles zero, retain x² as
     // a positive lower bound for the squared modulus.
@@ -115,5 +106,5 @@ pub(super) fn shift(z: &C, n: u64, w: u64) -> Result<(C, Pair)> {
         lo: lower.checked_ln(w, Down)?.checked_ldexp(-1)?,
         hi: norm.hi.checked_ln(w, Up)?.checked_ldexp(-1)?,
     };
-    Ok((arg, (real, phase)))
+    Ok((arg, (real, phase), quarters))
 }

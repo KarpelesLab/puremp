@@ -326,3 +326,45 @@ fn exact_sixth_root_combinations() {
         );
     }
 }
+
+#[test]
+fn archimedean_factors_at_tiny_height() {
+    let p = 101;
+    let t = z(0., 1.).im.checked_ldexp(-12000).unwrap();
+    let zero = C::new(Float::zero(p), t.clone());
+    let one = C::new(Float::from_f64(1., p, Nearest), t);
+    for m in [Nearest, TowardPositive, TowardNegative] {
+        let r = |s: &str| Float::from_rational(&s.parse::<Rational>().unwrap(), p, m);
+        let pole = one.re.neg().checked_ldexp(12001).unwrap();
+        let im = if m == TowardPositive {
+            pole.next_up()
+        } else {
+            pole
+        };
+        let real = checked_gamma_r(&zero, p, m).unwrap();
+        let complex = checked_gamma_c(&zero, p, m).unwrap();
+        assert_eq!(real.im, im);
+        assert_eq!(complex.im, im);
+        assert_eq!(
+            real.re,
+            r("-1.7219455507509330347499394414354611426894541488552351703193903063570055")
+        );
+        assert_eq!(
+            complex.re,
+            r("-4.8301854626217566883343431257872754215299085664309808488801406317007982")
+        );
+        let regular = checked_gamma_r(&one, p, m).unwrap();
+        assert_eq!(
+            regular.re,
+            if m == TowardNegative {
+                one.re.next_down()
+            } else {
+                one.re.clone()
+            }
+        );
+        assert_eq!(
+            regular.im.checked_ldexp(12000).unwrap(),
+            r("-1.5541199559354118267922018421759071394202272087878728392803751626718964")
+        );
+    }
+}

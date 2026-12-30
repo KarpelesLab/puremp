@@ -35,7 +35,9 @@ fn guard(z: &C, w: u64) -> Result<u64> {
     Ok(w.max(low + 48) + 32)
 }
 
-pub(crate) fn log_gamma(z: &C, w: u64) -> Result<Pair> {
+// Leave the exact quarter turns from the recurrence separate until
+// we know whether the result will be exponentiated.
+fn log_gamma_parts(z: &C, w: u64) -> Result<(Pair, i64)> {
     if w > 8192 {
         return Err(Error::ResourceLimit);
     }
@@ -43,7 +45,7 @@ pub(crate) fn log_gamma(z: &C, w: u64) -> Result<Pair> {
     let one = B::integer(1, w);
     let two = B::integer(2, w);
     let half = one.div(&two)?;
-    let (arg, shift) = gamma_shift::shift(z, n, w)?;
+    let (arg, shift, quarters) = gamma_shift::shift(z, n, w)?;
     let mut total = (shift.0.neg(), shift.1.neg());
     let a = B::point(&arg.re);
     let b = B::point(&arg.im);
@@ -75,12 +77,42 @@ pub(crate) fn log_gamma(z: &C, w: u64) -> Result<Pair> {
             } else {
                 error.clone()
             };
-            return Ok((total.0.widen(&error), total.1.widen(&imag)));
+            return Ok(((total.0.widen(&error), total.1.widen(&imag)), -quarters));
         }
         power = mul(&power, &inv_square)?;
         bound = bound.div(&aa)?;
     }
     unreachable!()
+}
+
+pub(crate) fn log_gamma(z: &C, w: u64) -> Result<Pair> {
+    let ((real, mut phase), quarters) = log_gamma_parts(z, w)?;
+    if quarters != 0 {
+        let half_pi = B::at(|r| Float::checked_pi(w, r)?.checked_ldexp(-1))?;
+        let turns = half_pi.mul(&B::integer(quarters.unsigned_abs(), w))?;
+        phase = if quarters < 0 {
+            phase.sub(&turns)
+        } else {
+            phase.add(&turns)
+        };
+    }
+    Ok((real, phase))
+}
+
+// Γ(z) exp(extra). Rotating the result exactly avoids losing a
+// small component when the phase is near a multiple of π/2.
+pub(crate) fn exp_gamma(z: &C, w: u64, extra: Option<&Pair>) -> Result<Pair> {
+    let (mut log, quarters) = log_gamma_parts(z, w)?;
+    if let Some(a) = extra {
+        log = add(&log, a);
+    }
+    let (x, y) = exp_bounds(&log.0, &log.1)?;
+    Ok(match quarters.rem_euclid(4) {
+        0 => (x, y),
+        1 => (y.neg(), x),
+        2 => (x.neg(), y.neg()),
+        _ => (y, x.neg()),
+    })
 }
 
 fn gamma_work(z: &C, start: u64) -> Result<u64> {
@@ -112,11 +144,21 @@ fn gamma(z: &C, p: u64, mode: RoundingMode, log: bool) -> Result<C> {
         return Err(Error::Domain);
     }
     refine(gamma_work(z, start)?, p, mode, |w| {
-        let (a, b) = log_gamma(z, w)?;
-        if log { Ok((a, b)) } else { exp_bounds(&a, &b) }
+        if log {
+            let mut value = log_gamma(z, w)?;
+            gamma_axis::near_unit(z, &mut value.0, w)?;
+            Ok(value)
+        } else {
+            let mut value = exp_gamma(z, w, None)?;
+            gamma_axis::integer_limit(z, &mut value, w)?;
+            Ok(value)
+        }
     })
 }
 
+mod gamma_axis;
+#[cfg(feature = "lfunctions")]
+pub(crate) use gamma_axis::strict_final;
 mod gamma_shift;
 mod hurwitz;
 mod polygamma;
@@ -127,7 +169,9 @@ pub(crate) use progressions::Progressions;
 impl C {
     /// Componentwise correctly rounded Γ(z). Returns [`Error::Domain`] at
     /// nonpositive integer poles. On the real axis the imaginary zero is
-    /// preserved. See [`Self::checked_ln_gamma`] for off-axis limits.
+    /// preserved. The recurrence tracks exact quarter turns separately
+    /// to retain small components close to the real axis.
+    /// See [`Self::checked_ln_gamma`] for off-axis limits.
     pub fn checked_gamma(&self, p: u64, m: RoundingMode) -> Result<Self> {
         gamma(self, p, m, false)
     }

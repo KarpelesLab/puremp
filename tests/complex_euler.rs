@@ -208,3 +208,97 @@ fn shifted_gamma_phase_is_unwrapped() {
         }
     }
 }
+
+#[test]
+fn gamma_close_to_the_real_axis() {
+    // At −n, Γ(−n+it) = (−1)^n (1/(it)+ψ(n+1)+O(t))/n!.
+    // The imaginary part is strictly smaller in magnitude than 1/(n! t).
+    let t = f(1.).checked_ldexp(-12000).unwrap();
+    let p = 103;
+    for m in [
+        Nearest,
+        TowardPositive,
+        TowardNegative,
+        TowardZero,
+        AwayFromZero,
+    ] {
+        let r = |s: &str| Float::from_rational(&s.parse::<Rational>().unwrap(), p, m);
+        for (n, finite) in [
+            (
+                0,
+                "-0.5772156649015328606065120900824024310421593359399235988057672348848677",
+            ),
+            (
+                1,
+                "-0.4227843350984671393934879099175975689578406640600764011942327651151323",
+            ),
+            (
+                2,
+                "0.4613921675492335696967439549587987844789203320300382005971163825575661",
+            ),
+        ] {
+            let s = Complex::new(f(-(n as f64)), t.clone());
+            let d = f(1.)
+                .round(p, Nearest)
+                .checked_ldexp(12000 - i64::from(n == 2))
+                .unwrap();
+            let im = if n == 1 {
+                if matches!(m, TowardNegative | TowardZero) {
+                    d.next_down()
+                } else {
+                    d
+                }
+            } else if matches!(m, TowardPositive | TowardZero) {
+                d.neg().next_up()
+            } else {
+                d.neg()
+            };
+            assert_eq!(s.checked_gamma(p, m), Ok(Complex::new(r(finite), im)));
+        }
+        let s = Complex::new(f(-2.5), t.neg());
+        let value = s.checked_gamma(p, m).unwrap();
+        assert_eq!(
+            value.re,
+            r("-0.9453087204829418812256893244486107641586930432652731350473641545882194")
+        );
+        assert_eq!(
+            value.im.checked_ldexp(12000).unwrap(),
+            r("1.0428235924606153547248631559654198100693630209448321660629388523179509")
+        );
+    }
+}
+
+#[test]
+fn near_unit_gamma() {
+    let t = f(1.).checked_ldexp(-12000).unwrap();
+    let p = 109;
+    for m in [Nearest, TowardNegative, TowardPositive] {
+        let r = |s: &str| Float::from_rational(&s.parse::<Rational>().unwrap(), p, m);
+        let lead = f(1.).round(p, Nearest);
+        let re = if m == TowardNegative {
+            lead.next_down()
+        } else {
+            lead
+        };
+        for (n, slope, quadratic) in [
+            (
+                1.,
+                "-0.5772156649015328606065120900824024310421593359399235988057672348848677",
+                "-0.8224670334241132182362075833230125946094749506033992188677791146850037",
+            ),
+            (
+                2.,
+                "0.4227843350984671393934879099175975689578406640600764011942327651151323",
+                "-0.3224670334241132182362075833230125946094749506033992188677791146850037",
+            ),
+        ] {
+            let s = Complex::new(f(n), t.clone());
+            let g = s.checked_gamma(p, m).unwrap();
+            let log = s.checked_ln_gamma(p, m).unwrap();
+            assert_eq!(g.re, re);
+            assert_eq!(g.im.checked_ldexp(12000).unwrap(), r(slope));
+            assert_eq!(log.im, g.im);
+            assert_eq!(log.re.checked_ldexp(24000).unwrap(), r(quadratic));
+        }
+    }
+}

@@ -1,0 +1,127 @@
+"""Exact q expansions and level-one critical L-values."""
+
+import pickle
+import unittest
+
+from puremp import (
+    DirichletCharacter, DirichletSeries, Float, LevelOneCuspForm, ModularFormBasis,
+    QExpansion, Rational, RoundingMode,
+)
+
+
+class Expansions(unittest.TestCase):
+    def test_laurent(self):
+        j = QExpansion.j_invariant(4)
+        self.assertEqual((j.first_exponent, j.through, len(j)), (-1, 4, 6))
+        self.assertEqual(j[-1], 1)
+        self.assertEqual(j[0], 744)
+        self.assertEqual(j[1], 196884)
+        self.assertEqual(j[4], 20245856256)
+        self.assertEqual(tuple(j), j.coefficients())
+        self.assertEqual(j.truncate(0), QExpansion([1, 744], first=-1))
+        self.assertEqual(pickle.loads(pickle.dumps(j)), j)
+        self.assertEqual(j.theta()[-1], -1)
+        self.assertEqual((j * j).through, 3)
+        self.assertEqual((j + j) - j, j)
+        self.assertEqual(j * -1, -j)
+        for n in (-2, 5, -2**60, 2**60):
+            with self.assertRaises(IndexError):
+                j[n]
+
+    def test_forms(self):
+        e4 = QExpansion.eisenstein(4, 20)
+        e6 = QExpansion.eisenstein(6, 20)
+        delta = QExpansion.discriminant(20)
+        self.assertEqual(e4 * e4 * e4 - e6 * e6, 1728 * delta)
+        self.assertEqual(e4.serre_derivative(4), Rational(-1, 3) * e6)
+        self.assertEqual(delta.serre_derivative(12), delta.scale(0))
+        self.assertEqual(delta.hecke(12, 2), -24 * delta.truncate(10))
+        self.assertEqual(delta.v_operator(3).u_operator(3), delta)
+        self.assertEqual(delta.to_dirichlet_series(), DirichletSeries.ramanujan_tau(20))
+        chi = DirichletCharacter.quadratic(-4)
+        self.assertEqual(delta.twist(chi).to_dirichlet_series(), delta.to_dirichlet_series().twist(chi))
+        self.assertEqual(QExpansion.eisenstein(12, 20)[1], Rational(65520, 691))
+
+    def test_products(self):
+        self.assertEqual(QExpansion.eta_quotient([(1, 24)], 30), QExpansion.discriminant(30))
+        partitions = QExpansion.partitions(50)
+        self.assertEqual(QExpansion.q_product([(1, -1)], 50), partitions)
+        self.assertEqual(partitions[50], 204226)
+        self.assertEqual(QExpansion.theta_series(4, 10)[5], 48)
+        self.assertEqual(QExpansion.q_product([], 3), QExpansion([1, 0, 0, 0]))
+
+    def test_errors(self):
+        with self.assertRaises(ValueError):
+            QExpansion([])
+        with self.assertRaises(OverflowError):
+            QExpansion([1], first=2**31)
+        with self.assertRaises(OverflowError):
+            QExpansion.discriminant(-1)
+        with self.assertRaises(OverflowError):
+            QExpansion.eisenstein(2**32, 3)
+        with self.assertRaises(ValueError):
+            QExpansion.eisenstein(3, 5)
+        with self.assertRaises(ValueError):
+            QExpansion.eisenstein(12, 5).to_dirichlet_series()
+        with self.assertRaises(ValueError):
+            QExpansion.eta_quotient([(1, 1)], 6)
+        with self.assertRaises(TypeError):
+            QExpansion([1]).twist(1)
+
+
+class ModularForms(unittest.TestCase):
+    def test_basis(self):
+        basis = ModularFormBasis(12, 24)
+        self.assertEqual((basis.weight, basis.through, basis.dimension, len(basis)), (12, 24, 2, 2))
+        self.assertEqual(basis[1], QExpansion.discriminant(24))
+        self.assertEqual(basis[-1], basis.form(1))
+        self.assertEqual(list(basis), [basis[0], basis[1]])
+        self.assertEqual(basis.hecke_matrix(2)[1, 1], -24)
+        e12 = QExpansion.eisenstein(12, 24)
+        coordinates = basis.decompose(e12)
+        self.assertEqual(coordinates, (1, Rational(-432000, 691)))
+        self.assertEqual(basis.compose(coordinates), e12)
+        self.assertEqual(pickle.loads(pickle.dumps(basis))[1], basis[1])
+
+    def test_critical_values(self):
+        delta = LevelOneCuspForm.discriminant()
+        self.assertEqual((delta.weight, delta.root_number), (12, 1))
+        self.assertEqual(delta.l(6), 0.7921228386460306)
+        self.assertIsInstance(delta.l(6), Float)
+        recovered = LevelOneCuspForm(12, QExpansion([0, 1]))
+        self.assertEqual(recovered.q_expansion(24), delta.q_expansion(24))
+        self.assertEqual(pickle.loads(pickle.dumps(delta)).l(6, 100), recovered.l(6, 100))
+        for mode in RoundingMode:
+            values = delta.critical_values(96, mode)
+            completed = delta.completed_critical_values(96, mode)
+            self.assertEqual(len(values), 11)
+            self.assertEqual(completed, completed[::-1])
+            self.assertEqual(values[5], recovered.l(6, 96, mode))
+            self.assertEqual(completed[8], delta.completed_l(9, 96, mode))
+            self.assertTrue(all(x.precision == 96 for x in values + completed))
+
+    def test_odd_sign(self):
+        basis = ModularFormBasis(18, 12)
+        f = basis.cusp_form(QExpansion.eisenstein(6, 12) * QExpansion.discriminant(12))
+        self.assertEqual(f.root_number, -1)
+        self.assertEqual(f.l(9, 112), 0)
+        a = f.completed_critical_values(112)
+        self.assertEqual(a, tuple(-x for x in reversed(a)))
+        self.assertEqual(f.q_expansion(18), QExpansion.eisenstein(6, 18) * QExpansion.discriminant(18))
+
+    def test_errors(self):
+        basis = ModularFormBasis(12, 12)
+        with self.assertRaises(IndexError):
+            basis[2]
+        with self.assertRaises(ValueError):
+            basis.cusp_form(basis[0])
+        with self.assertRaises(ValueError):
+            basis.compose([1])
+        with self.assertRaises(ValueError):
+            basis.decompose(QExpansion([1, 0, 1]))
+        with self.assertRaises(ValueError):
+            LevelOneCuspForm.discriminant().l(12)
+        with self.assertRaises(ValueError):
+            LevelOneCuspForm.discriminant().completed_critical_values(4097)
+        with self.assertRaises(TypeError):
+            LevelOneCuspForm.discriminant().critical_values(rounding=3)

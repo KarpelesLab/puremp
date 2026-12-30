@@ -5,12 +5,15 @@ from itertools import islice as _islice
 from operator import index as _index
 
 from . import (
-    Complex, Float, Int, Matrix, Rational, RoundingMode,
-    _API, _C, _CInt, _F, _Handle, _I, _I64, _M, _R, _Size, _U32, _U64,
+    Complex, Float, FloatMatrix, Int, Matrix, Rational, RoundingMode,
+    _API, _C, _CInt, _F, _FM, _Handle, _I, _I64, _M, _R, _Size, _U32, _U64,
     _integer, _mode, _precision, _size,
 )
 
-__all__ = ["DirichletCharacter", "DirichletSeries", "EulerFactor", "EulerProductPlan"]
+__all__ = [
+    "DirichletCharacter", "DirichletSeries", "EulerFactor", "EulerProductPlan",
+    "QExpansion", "ModularFormBasis", "LevelOneCuspForm",
+]
 
 
 def _rounded(precision, rounding):
@@ -525,3 +528,286 @@ class EulerProductPlan(_Object):
 
     def __reduce__(self):
         return type(self), (self.through,)
+
+
+_q = _API("qexpansion", aggregate=True)
+_basis = _API("modular_form_basis", aggregate=True)
+_cusp = _API("level_one_cusp_form", aggregate=True)
+_Q, _B, _L = _q.ptr, _basis.ptr, _cusp.ptr
+_I32 = _ct.c_int32
+_q.optional("new", _Q, _M, _I32)
+for _name in ("eisenstein", "theta_series"):
+    _q.optional(_name, _Q, _U32, _Size)
+for _name in ("discriminant", "j_invariant", "partitions"):
+    _q.optional(_name, _Q, _Size)
+for _name in ("q_product", "eta_quotient"):
+    _q.optional(_name, _Q, _M, _Size)
+for _name in ("first_exponent", "through"):
+    _q.optional(_name, _I32, _Q)
+_q.optional("coefficient", _R, _Q, _I32)
+_q.optional("coefficients", _M, _Q)
+_q.optional("truncate", _Q, _Q, _I32)
+_q.optional("to_dirichlet_series", _S, _Q)
+for _name in ("add", "sub", "mul"):
+    _q.optional(_name, _Q, _Q, _Q)
+_q.optional("scale", _Q, _Q, _R)
+_q.optional("theta", _Q, _Q)
+_q.optional("serre_derivative", _Q, _Q, _U32)
+_q.optional("twist", _Q, _Q, _H)
+for _name in ("u_operator", "v_operator"):
+    _q.optional(_name, _Q, _Q, _Size)
+_q.optional("hecke", _Q, _Q, _U32, _Size)
+
+_basis.optional("new", _B, _U32, _Size)
+_basis.optional("weight", _U32, _B)
+for _name in ("dimension", "through"):
+    _basis.optional(_name, _Size, _B)
+_basis.optional("form", _Q, _B, _Size)
+_basis.optional("compose", _Q, _B, _M)
+_basis.optional("decompose", _M, _B, _Q)
+_basis.optional("hecke_matrix", _M, _B, _Size)
+_basis.optional("cusp_form", _L, _B, _Q)
+
+_cusp.optional("discriminant", _L)
+_cusp.optional("weight", _U32, _L)
+_cusp.optional("root_number", _CInt, _L)
+_cusp.optional("q_expansion", _Q, _L, _Size)
+for _name in ("l", "completed_l"):
+    _cusp.optional(_name, _F, _L, _U32, _U64, _CInt)
+for _name in ("critical_values", "completed_critical_values"):
+    _cusp.optional(_name, _FM, _L, _U64, _CInt)
+
+
+class QExpansion(_Object):
+    """A finite Laurent expansion in q with exact rational coefficients.
+
+    Index by the actual exponent, including negative powers. Lower powers
+    than first_exponent are zero in arithmetic and higher terms are unknown.
+    """
+
+    __slots__ = ()
+    _api = _q
+
+    def __new__(cls, coefficients, first=0):
+        return cls._call("new", Matrix([coefficients]), _integer(first, 32, signed=True))
+
+    @classmethod
+    def eisenstein(cls, weight, through):
+        """Normalized E_k, including the quasimodular series E_2."""
+        return cls._call("eisenstein", _integer(weight, 32), _size(through))
+
+    @classmethod
+    def discriminant(cls, through):
+        """The weight-12 modular discriminant Delta."""
+        return cls._call("discriminant", _size(through))
+
+    @classmethod
+    def j_invariant(cls, through):
+        """The modular j-invariant, starting with q**(-1) + 744."""
+        return cls._call("j_invariant", _size(through))
+
+    @classmethod
+    def partitions(cls, through):
+        """Ordinary partition counts, including p(0) = 1."""
+        return cls._call("partitions", _size(through))
+
+    @classmethod
+    def theta_series(cls, dimension, through):
+        """Representation counts as ordered sums of signed integer squares."""
+        return cls._call("theta_series", _integer(dimension, 32), _size(through))
+
+    @classmethod
+    def q_product(cls, pairs, through):
+        """Multiply (1 - q**(d*m))**r for (d,r) in pairs and m >= 1."""
+        return cls._call("q_product", Matrix(pairs), _size(through))
+
+    @classmethod
+    def eta_quotient(cls, pairs, through):
+        """Include the leading exponent sum(d*r)/24, which must be integral."""
+        return cls._call("eta_quotient", Matrix(pairs), _size(through))
+
+    @property
+    def first_exponent(self):
+        return _checked(_q.first_exponent(self), -(1 << 31))
+
+    @property
+    def through(self):
+        return _checked(_q.through(self), -(1 << 31))
+
+    def coefficient(self, n):
+        n = _index(n)
+        if not -(1 << 31) <= n < (1 << 31):
+            raise IndexError("exponent out of range")
+        return Rational._own(_q.coefficient(self, n), IndexError)
+
+    __getitem__ = coefficient
+
+    def __len__(self):
+        return self.through - self.first_exponent + 1
+
+    def __iter__(self):
+        for n in range(self.first_exponent, self.through + 1):
+            yield Rational._own(_q.coefficient(self, n))
+
+    def coefficients(self):
+        return _row(_q.coefficients(self))
+
+    def __reduce__(self):
+        return type(self), (self.coefficients(), self.first_exponent)
+
+    def __eq__(self, other):
+        if not isinstance(other, QExpansion):
+            return NotImplemented
+        return self is other or (
+            self.first_exponent == other.first_exponent and self.through == other.through and
+            all(a == b for a, b in zip(self, other))
+        )
+
+    def truncate(self, through):
+        return self._call("truncate", self, _integer(through, 32, signed=True))
+
+    def to_dirichlet_series(self):
+        """Extract the positive-index coefficients, which must be integral."""
+        return self._call("to_dirichlet_series", self, result=DirichletSeries)
+
+    def __add__(self, other):
+        if not isinstance(other, QExpansion):
+            return NotImplemented
+        return self._call("add", self, other)
+
+    def __sub__(self, other):
+        if not isinstance(other, QExpansion):
+            return NotImplemented
+        return self._call("sub", self, other)
+
+    def __neg__(self):
+        return self.scale(-1)
+
+    def __mul__(self, other):
+        if isinstance(other, QExpansion):
+            return self._call("mul", self, other)
+        if isinstance(other, (Rational, Int, int, float)):
+            return self.scale(other)
+        return NotImplemented
+
+    __rmul__ = __mul__
+
+    def scale(self, scalar):
+        return self._call("scale", self, Rational(scalar))
+
+    def theta(self):
+        """Apply q d/dq."""
+        return self._call("theta", self)
+
+    def serre_derivative(self, weight):
+        return self._call("serre_derivative", self, _integer(weight, 32))
+
+    def twist(self, character):
+        return self._call("twist", self, _expect(character, DirichletCharacter))
+
+    def u_operator(self, m):
+        return self._call("u_operator", self, _size(m))
+
+    def v_operator(self, m):
+        return self._call("v_operator", self, _size(m))
+
+    def hecke(self, weight, m):
+        """Apply the level-one Hecke operator T_m in the given weight."""
+        return self._call("hecke", self, _integer(weight, 32), _size(m))
+
+
+class ModularFormBasis(_Object):
+    """An exact basis of level-one forms of fixed weight through q**through."""
+
+    __slots__ = ()
+    _api = _basis
+
+    def __new__(cls, weight, through):
+        return cls._call("new", _integer(weight, 32), _size(through))
+
+    @property
+    def weight(self):
+        return _checked(_basis.weight(self), _U32(-1).value)
+
+    @property
+    def dimension(self):
+        return _checked(_basis.dimension(self), _MAX_SIZE)
+
+    @property
+    def through(self):
+        return _checked(_basis.through(self), _MAX_SIZE)
+
+    def __reduce__(self):
+        return type(self), (self.weight, self.through)
+
+    def __len__(self):
+        return self.dimension
+
+    def form(self, index):
+        return self._call("form", self, Matrix._index(index, self.dimension), result=QExpansion)
+
+    __getitem__ = form
+
+    def compose(self, coordinates):
+        return self._call("compose", self, Matrix([coordinates]), result=QExpansion)
+
+    def decompose(self, expansion):
+        """Recover coordinates and check every supplied coefficient."""
+        return _row(_basis.decompose(self, _expect(expansion, QExpansion)))
+
+    def hecke_matrix(self, m):
+        """Matrix of T_m with basis images in columns."""
+        return self._call("hecke_matrix", self, _size(m), result=Matrix)
+
+    def cusp_form(self, expansion):
+        """Recover the basis combination with the supplied prefix and zero constant."""
+        return self._call("cusp_form", self, _expect(expansion, QExpansion), result=LevelOneCuspForm)
+
+
+class LevelOneCuspForm(_Object):
+    """An exact rational combination of cusp forms of even weight k."""
+
+    __slots__ = ()
+    _api = _cusp
+
+    def __new__(cls, weight, expansion):
+        _expect(expansion, QExpansion)
+        return ModularFormBasis(weight, expansion.through).cusp_form(expansion)
+
+    @classmethod
+    def discriminant(cls):
+        return cls._call("discriminant")
+
+    @property
+    def weight(self):
+        return _checked(_cusp.weight(self), _U32(-1).value)
+
+    @property
+    def root_number(self):
+        """The sign (-1)**(k/2) in the functional equation."""
+        return _checked(_cusp.root_number(self), 0)
+
+    def __reduce__(self):
+        return type(self), (self.weight, self.q_expansion(self.weight // 12))
+
+    def q_expansion(self, through):
+        """Generate an exact q-expansion, even beyond the original prefix."""
+        return self._call("q_expansion", self, _size(through), result=QExpansion)
+
+    def l(self, s, precision=53, rounding=RoundingMode.NEAREST):
+        """Return L(f,s) at a critical integer 1 <= s < k."""
+        return self._call("l", self, _integer(s, 32), *_rounded(precision, rounding), result=Float)
+
+    def completed_l(self, s, precision=53, rounding=RoundingMode.NEAREST):
+        """Return Gamma(s) L(f,s) / (2 pi)**s."""
+        return self._call("completed_l", self, _integer(s, 32),
+                          *_rounded(precision, rounding), result=Float)
+
+    def critical_values(self, precision=53, rounding=RoundingMode.NEAREST):
+        """Return L(f,1) through L(f,k-1), sharing one Mellin computation."""
+        return self._call("critical_values", self, *_rounded(precision, rounding), result=FloatMatrix)[0]
+
+    def completed_critical_values(self, precision=53, rounding=RoundingMode.NEAREST):
+        """Return completed values at all critical integers, starting at 1."""
+        return self._call("completed_critical_values", self,
+                          *_rounded(precision, rounding), result=FloatMatrix)[0]

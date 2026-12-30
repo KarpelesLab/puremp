@@ -2366,6 +2366,9 @@ class FloatMatrix(_MatrixBase):
 
 
 from . import lfunctions
-from .lfunctions import DirichletCharacter, DirichletSeries, EulerFactor, EulerProductPlan
+from .lfunctions import (
+    DirichletCharacter, DirichletSeries, EulerFactor, EulerProductPlan,
+    LevelOneCuspForm, ModularFormBasis, QExpansion,
+)
 
 __all__ += lfunctions.__all__

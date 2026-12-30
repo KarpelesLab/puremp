@@ -472,6 +472,62 @@ True
 
 ```
 
+## Modular forms and critical L-values
+
+Index a `QExpansion` by its actual exponent. The known range runs from
+`first_exponent` through `through`, inclusive. The Laurent expansion of
+j starts at −1. Terms beyond the upper bound are unknown, so multiplication
+by a pole can reduce the number of known coefficients.
+
+```pycon
+>>> from puremp import QExpansion, ModularFormBasis, LevelOneCuspForm
+>>> j = QExpansion.j_invariant(5)
+>>> j[-1], j[0], j[1], (j*j).through
+(Rational('1'), Rational('744'), Rational('196884'), 4)
+>>> e4, e6 = (QExpansion.eisenstein(k, 24) for k in (4, 6))
+>>> delta = QExpansion.discriminant(24)
+>>> e4 * e4 * e4 - e6 * e6 == 1728 * delta
+True
+>>> delta.hecke(12, 2) == -24 * delta.truncate(12)
+True
+>>> QExpansion.eta_quotient([(1, 24)], 24) == delta
+True
+>>> QExpansion.partitions(50)[50], QExpansion.theta_series(4, 5)[5]
+(Rational('204226'), Rational('48'))
+
+```
+
+Other operations include `q_product`, `theta` for q d/dq,
+`serre_derivative`, `twist`, `u_operator`, `v_operator` and
+`to_dirichlet_series`. The last extracts integral coefficients at
+positive indices. For a level-one basis, `decompose` checks every
+coefficient of the supplied prefix. The result identifies a linear
+combination of basis forms. A finite prefix alone cannot establish
+that an unknown series is modular.
+
+```pycon
+>>> basis = ModularFormBasis(12, 24)
+>>> basis.dimension, basis.decompose(delta), basis.hecke_matrix(2)[1, 1]
+(2, (Rational('0'), Rational('1')), Rational('-24'))
+>>> f = basis.cusp_form(delta)
+>>> f.q_expansion(48) == QExpansion.discriminant(48)
+True
+>>> f.l(6) == 0.7921228386460306
+True
+>>> completed = f.completed_critical_values(128)
+>>> len(completed), completed == completed[::-1]
+(11, True)
+
+```
+
+For a cusp form of weight k, the critical integers are 1 through k−1.
+`l(s)` and `completed_l(s)` return a `Float`. Completion multiplies the
+ordinary value by Γ(s)/(2π)ˢ. The batch methods `critical_values()` and
+`completed_critical_values()` reuse the Fourier expansion and Mellin
+integrals, returning the value at s in slot s−1. All four accept precision
+and rounding arguments. Construct Δ directly with
+`LevelOneCuspForm.discriminant()`.
+
 ## Real intervals
 
 ```pycon

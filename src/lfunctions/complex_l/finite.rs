@@ -7,6 +7,9 @@ use super::{
 use crate::{int_roots::primes_up_to, lfunctions::DirichletSeries};
 use alloc::{vec, vec::Vec};
 
+#[cfg(feature = "interval")]
+mod enclosure;
+
 // Combine fractions of comparable size. A linear sum repeatedly runs
 // gcd on the entire accumulated denominator.
 fn rational_sum(a: &[Int], first: usize, s: u64) -> Rational {

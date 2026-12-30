@@ -153,3 +153,64 @@ fn precision_and_order_limits() {
         Ok(Rational::from(-9))
     );
 }
+
+#[cfg(feature = "interval")]
+#[test]
+fn absolute_tail_bounds() {
+    for n in [0, 1, 10, 100] {
+        let a = DirichletSeries::zeta(n).unwrap();
+        for s in [z(2., 0.), z(2., 3.), z(4.5, -7.)] {
+            let enclosure = a.enclose_complex_sum(&s, &Rational::ONE, 0, 100).unwrap();
+            let expected = s.checked_riemann_zeta(180, Nearest).unwrap();
+            assert!(enclosure.re.contains(&expected.re));
+            assert!(enclosure.im.contains(&expected.im));
+            assert_eq!(enclosure.re.precision(), 100);
+            if s.im.is_zero() {
+                assert!(enclosure.im.width().is_zero());
+                let real = a.enclose_sum(&s.re, &Rational::ONE, 0, 100).unwrap();
+                assert_eq!(real.lower(), enclosure.re.lower());
+                assert_eq!(real.upper(), enclosure.re.upper());
+            }
+        }
+    }
+    let a = DirichletSeries::zeta(100).unwrap();
+    let s = z(12., 0.).re;
+    let enclosed = a.enclose_sum(&s, &Rational::ONE, 0, 110).unwrap();
+    for mode in MODES {
+        assert_eq!(
+            enclosed.unique_rounding(53, mode).unwrap(),
+            Some(s.checked_riemann_zeta(53, mode).unwrap())
+        );
+    }
+    // a(n)=n yields the shifted zeta function. Bound n by 3n/2.
+    let a = DirichletSeries::new((1..=64).map(Int::from).collect()).unwrap();
+    let t = z(3., 0.).re;
+    let bound: Rational = "3/2".parse().unwrap();
+    let enclosed = a.enclose_sum(&t, &bound, 1, 100).unwrap();
+    assert!(enclosed.contains(&z(2., 0.).re.checked_riemann_zeta(128, Nearest).unwrap()));
+    let a = sample(250);
+    let s = z(-1.25, 0.5);
+    let finite = a
+        .enclose_complex_sum(&s, &Rational::ZERO, i32::MAX, 100)
+        .unwrap();
+    let expected = a.checked_complex_partial_sum(&s, 180, Nearest).unwrap();
+    assert!(finite.re.contains(&expected.re) && finite.im.contains(&expected.im));
+}
+
+#[cfg(feature = "interval")]
+#[test]
+fn convergence_boundary() {
+    let a = DirichletSeries::zeta(10).unwrap();
+    let t = z(1., 0.).re;
+    for (bound, k, p) in [
+        (Rational::from(-1), -1, 53),
+        (Rational::ONE, 0, 100),
+        (Rational::ONE, i32::MAX, 100),
+        (Rational::ZERO, 0, 0),
+    ] {
+        assert_eq!(a.enclose_sum(&t, &bound, k, p).unwrap_err(), Error::Domain);
+    }
+    let s = t.round(110, Nearest).next_up();
+    let enclosed = a.enclose_sum(&s, &Rational::ONE, 0, 70).unwrap();
+    assert!(enclosed.contains(&s.checked_riemann_zeta(110, Nearest).unwrap()));
+}

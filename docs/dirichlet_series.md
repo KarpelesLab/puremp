@@ -179,6 +179,36 @@ timing pairs, run
 cargo test --release --no-default-features --features std,lfunctions --lib dirichlet_polynomial_timings -- --ignored --nocapture
 ```
 
+### Enclosing an infinite series
+
+With `interval`, `enclose_sum` and `enclose_complex_sum` also account
+for omitted terms. **The caller must supply a valid bound**
+|a(n)| ≤ C nᵏ for every n > N. A prefix alone cannot establish one.
+The constant C is a nonnegative rational and k is a signed integer.
+A zero constant encloses a finite polynomial.
+
+For C > 0 set δ = Re(s) − k − 1 and M = N + 1. The method requires
+δ > 0. Bounding the first omitted term and then integrating x^(−1−δ)
+from M to infinity gives an absolute error at most
+C M^(−δ) (1/M + 1/δ). This also works for an empty prefix. The real
+and imaginary intervals include rounding error in the known terms.
+They can be wide when δ is small.
+
+```rust
+# #[cfg(feature = "interval")]
+# {
+use puremp::{Float, Rational, RoundingMode::Nearest, lfunctions::DirichletSeries};
+
+// Every omitted coefficient of the Riemann zeta function equals 1.
+let z = DirichletSeries::zeta(100)?;
+let s = Float::from_f64(12., 53, Nearest);
+let enclosure = z.enclose_sum(&s, &Rational::ONE, 0, 110)?;
+let value = enclosure.unique_rounding(53, Nearest)?.unwrap();
+assert_eq!(value, s.checked_riemann_zeta(53, Nearest)?);
+# }
+# Ok::<(), puremp::Error>(())
+```
+
 ### Work limits
 
 The inclusive bound is at most 2²⁰. Integer coefficient tables and

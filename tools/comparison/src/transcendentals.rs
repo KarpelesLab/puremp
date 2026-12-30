@@ -2,7 +2,19 @@
 
 use super::{Float, Int, Nearest, RFloat, Sign, operand};
 use puremp::RoundingMode::*;
-use rug::{float::Round, integer::Order};
+use rug::{float::Round, integer::Order, ops::Pow};
+
+fn as_float(expected: RFloat) -> Float {
+    let bits = expected.prec();
+    let (sig, exponent) = expected.to_integer_exp().unwrap();
+    let sign = if sig < 0 {
+        Sign::Negative
+    } else {
+        Sign::Positive
+    };
+    let sig = Int::from_limb_vec(sign, sig.to_digits::<u64>(Order::Lsf));
+    Float::from_int_exp(&sig, exponent.into(), bits.into(), Nearest)
+}
 
 fn check(case: u64, bits: u32, input: u32, scale: i32) -> usize {
     let (n, z, _) = operand(input, case);
@@ -19,14 +31,7 @@ fn check(case: u64, bits: u32, input: u32, scale: i32) -> usize {
     ][(case % 5) as usize];
 
     let verify = |name: &str, got: puremp::Result<Float>, expected: RFloat| {
-        let (sig, exponent) = expected.to_integer_exp().unwrap();
-        let sign = if sig < 0 {
-            Sign::Negative
-        } else {
-            Sign::Positive
-        };
-        let sig = Int::from_limb_vec(sign, sig.to_digits::<u64>(Order::Lsf));
-        let target = Float::from_int_exp(&sig, exponent.into(), bits.into(), Nearest);
+        let target = as_float(expected);
         assert!(
             got.as_ref()
                 .is_ok_and(|v| v.precision() == u64::from(bits) && v == &target),
@@ -143,6 +148,77 @@ fn stress() {
         comparisons += check(case, p, input, scale);
         if (i + 1) % 100 == 0 || i + 1 == cases {
             eprintln!("through case {case}, {comparisons} comparisons");
+        }
+    }
+}
+
+// Exercise exact and truncated products, reciprocals and reciprocal roots
+// without constructing the exponent from a rounded floating-point input.
+fn check_powers(case: u64, bits: u32, input: u32, scale: i32) {
+    let (n, z, _) = operand(input, case);
+    let shift = scale + 1 - input as i32;
+    let a = Float::from_int_exp(&n, i64::from(shift), input.into(), Nearest);
+    let x = RFloat::with_val(input, z) << shift;
+    let (mode, round) = [
+        (Nearest, Round::Nearest),
+        (TowardNegative, Round::Down),
+        (TowardPositive, Round::Up),
+        (TowardZero, Round::Zero),
+        (AwayFromZero, Round::AwayZero),
+    ][(case % 5) as usize];
+
+    let verify = |base: &Float, exponent: Float, expected: RFloat| {
+        let got = base.checked_pow(&exponent, bits.into(), mode);
+        let target = as_float(expected);
+        assert!(
+            got.as_ref()
+                .is_ok_and(|v| v.precision() == u64::from(bits) && v == &target),
+            "pow, case={case}, bits={bits}, input={input}, scale={scale}, mode={mode:?}, y={}, error={:?}",
+            exponent.to_f64(),
+            got.err()
+        );
+    };
+    verify(
+        &a,
+        Float::from_int_exp(&(-Int::ONE), -1, 53, Nearest),
+        RFloat::with_val_round(bits, x.recip_sqrt_ref(), round).0,
+    );
+    let (a, x) = if case & 1 == 0 { (a, x) } else { (a.neg(), -x) };
+    let e = [
+        1, 2, 3, 4, 5, 7, 8, 9, 10, 11, 16, 31, 64, 127, 256, 1000, 1024, 65535,
+    ];
+    let k = e[(case / 2 % e.len() as u64) as usize];
+    for exponent in [k, -k] {
+        verify(
+            &a,
+            Float::from_int(&Int::from(exponent), 64, Nearest),
+            RFloat::with_val_round(bits, (&x).pow(exponent), round).0,
+        );
+    }
+}
+
+#[test]
+fn power_transitions() {
+    for case in 0..360 {
+        let bits = [1, 53, 64, 128, 257, 511, 512, 521, 1024, 2049, 4096][(case % 11) as usize];
+        let input = [bits, bits + 7, 64, bits * 2][(case / 7 % 4) as usize];
+        check_powers(case, bits, input, (case % 17) as i32 - 8);
+    }
+}
+
+#[test]
+#[ignore = "long MPFR power differential run, see docs/comparison.md"]
+fn powers_stress() {
+    let variable =
+        |name, default| std::env::var(name).map_or(default, |v| v.parse::<u64>().unwrap());
+    let start = variable("PUREMP_START", 0);
+    let cases = variable("PUREMP_CASES", 1000);
+    for i in 0..cases {
+        let case = start.checked_add(i).unwrap();
+        let (bits, input, scale) = parameters(case);
+        check_powers(case, bits, input, scale);
+        if (i + 1) % 1000 == 0 || i + 1 == cases {
+            eprintln!("through case {case}, {} comparisons", 3 * (i + 1));
         }
     }
 }

@@ -91,16 +91,26 @@ impl Float {
         if self.is_zero() {
             return Ok(Self::zero_signed(neg, p));
         }
-        let x = self.abs();
-        if x == iflt(1, 1) {
+        if top(self) == 0 && self.significand().unwrap().trailing_zeros() == self.precision() - 1 {
             return Ok(iflt(if neg { -1 } else { 1 }, p));
         }
-        if y == &iflt(1, 1).scale_pow2(-1) {
-            return x.checked_sqrt(p, mode);
+        // y is nonzero. Recognize ±1 and ±1/2 at any input precision.
+        // Each operation rounds just once, even for the reciprocal root.
+        if matches!(top(y), -1 | 0)
+            && y.significand().unwrap().trailing_zeros() == y.precision() - 1
+        {
+            match (top(y), y.is_sign_negative()) {
+                (0, false) => return self.checked_round(p, mode),
+                (0, true) => return iflt(1, 1).checked_div(self, p, mode),
+                (-1, false) => return self.checked_sqrt(p, mode),
+                (-1, true) if p <= 1 << 24 => return self.checked_recip_sqrt(p, mode),
+                _ => {}
+            }
         }
-        if let Some(result) = exact(&x, y, neg, p, mode)? {
+        if let Some(result) = exact(self, y, neg, p, mode)? {
             return Ok(result);
         }
+        let x = self.abs();
         refine(p, limit, |w| {
             let (l, r, scale) = power_log(&x, y, w)?;
             let h = i128::from(l.abs().add(&r).bit_len()) + scale;
@@ -178,10 +188,20 @@ fn exact(x: &Float, y: &Float, neg: bool, p: u64, mode: RoundingMode) -> Result<
     let mut power = if a.bit_len() == 1 {
         Nat::one()
     } else {
-        if (a.bit_len() - 1).saturating_mul(m) > p + 256 {
+        // For small powers even a dense p-bit input costs less to
+        // power exactly than to take a logarithm and exponential.
+        // Bound this extension independently of the midpoint test.
+        if (a.bit_len() - 1).saturating_mul(m) > p + 256
+            && a.bit_len().saturating_mul(m) > (8 * p).min(1 << 24)
+        {
             return Ok(None);
         }
-        a.pow(m)
+        match m {
+            1 => a.into_owned(),
+            2 => a.square(),
+            3 => a.square().mul(&a),
+            _ => a.pow(m),
+        }
     };
     let mut exp = e.checked_mul(i128::from(m)).ok_or(Error::Overflow)?;
     if exp.unsigned_abs() > 1u128 << 65 {

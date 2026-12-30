@@ -79,3 +79,82 @@ fn domains_and_budgets() {
         Err(Error::Domain)
     );
 }
+
+const MODES: [puremp::RoundingMode; 5] = [
+    Nearest,
+    TowardNegative,
+    TowardPositive,
+    TowardZero,
+    AwayFromZero,
+];
+
+#[test]
+fn reciprocal_root_with_no_extra_precision() {
+    let y = x(-1, -1).round(1025, Nearest);
+    for a in [
+        x(1, 6),
+        x(1, -7),
+        x(3, 0),
+        x(5, i64::MIN),
+        x(3, i64::MAX),
+        Float::pi(5000, Nearest),
+    ] {
+        for p in [1, 2, 11, 53, 257, 4096] {
+            for mode in MODES {
+                let expected = a.checked_recip_sqrt(p, mode).unwrap();
+                let actual = a.checked_pow_with_limit(&y, p, mode, p).unwrap();
+                assert_eq!(actual, expected);
+                assert_eq!(actual.precision(), p);
+            }
+        }
+    }
+    assert_eq!(x(-1, 0).checked_pow(&y, 53, Nearest), Err(Error::Domain));
+    assert_eq!(
+        Float::neg_zero(53).checked_pow(&y, 53, Nearest),
+        Err(Error::Domain)
+    );
+    assert_eq!(
+        x(3, 0).checked_pow_with_limit(&y, 53, Nearest, 52),
+        Err(Error::ResourceLimit)
+    );
+}
+
+#[test]
+fn dense_integer_powers_round_once() {
+    for p in [53, 257, 521, 1024] {
+        let a = Float::pi(p, Nearest);
+        for base in [a.clone(), a.neg().checked_ldexp(-2).unwrap()] {
+            for n in [-8, -5, -3, -2, -1, 1, 2, 3, 5, 8] {
+                let value = base.to_rational().unwrap().pow(n);
+                let exponent = x(n.into(), 0).round(512, Nearest);
+                for mode in MODES {
+                    let actual = base.checked_pow_with_limit(&exponent, p, mode, p).unwrap();
+                    assert_eq!(actual, Float::from_rational(&value, p, mode));
+                    assert_eq!(actual.precision(), p);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn reciprocal_and_square_with_extreme_scales() {
+    for value in [x(-3, i64::MAX), x(7, i64::MIN), x(-1, i64::MIN)] {
+        for mode in MODES {
+            for p in [1, 2, 53, 257] {
+                assert_eq!(
+                    value.checked_pow(&x(-1, 0), p, mode),
+                    x(1, 0).checked_div(&value, p, mode)
+                );
+                assert_eq!(
+                    value.checked_pow(&x(1, 0), p, mode),
+                    value.checked_round(p, mode)
+                );
+                assert_eq!(
+                    value.checked_pow(&x(2, 0), p, mode),
+                    value.checked_mul(&value, p, mode)
+                );
+            }
+        }
+    }
+}

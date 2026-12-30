@@ -166,11 +166,21 @@ PUREMP_START=0 PUREMP_CASES=1000 cargo test --release --locked \
 Each case fixes an input, input and output precision, binary exponent,
 and one of the five rounding modes. Output precision ranges from 13 to
 131,072 bits. The test compares the complete significand and exponent
-against MPFR, including separate and paired trigonometric evaluations
+against MPFR, including separate and paired trigonometric evaluations,
 two-argument arctangents across all quadrants, and inverse and
 hyperbolic functions within their real domains. To
 replay a failure, set `PUREMP_START` to the printed case number and
 `PUREMP_CASES` to 1. Disjoint ranges can run concurrently.
+
+The power checks use the same case numbering and sample each base
+with the exponent −1/2 and a pair of opposite integer exponents.
+They compare the rounded reciprocal square root and both integer
+powers to independent MPFR operations.
+
+```sh
+PUREMP_START=0 PUREMP_CASES=1000 cargo test --release --locked \
+    transcendentals::powers_stress -- --ignored --nocapture
+```
 
 ## Variable precision for elementary functions
 

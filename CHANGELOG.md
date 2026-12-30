@@ -37,6 +37,9 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
   variants with identical rounding.
 - [Complex cross-correlation and autocorrelation](docs/fft.md#complex-signals)
   with serial and parallel execution.
+- [Periodic signal processing](docs/fft.md#periodic-signals) with
+  Fourier resampling, Hilbert transforms, analytic signals and
+  reusable plans and workspaces.
 
 ### Performance
 

@@ -337,16 +337,18 @@ pub use fft::{
 };
 #[cfg(feature = "fft")]
 pub use fft::{
-    DctPlan, DstIPlan, FftPlan, FftWorkspace, RealConvolutionPlan, autocorrelate,
-    autocorrelate_real, convolve, convolve_real, correlate, correlate_real, dct, dst_i, dst_ii,
-    fft, idct, idst_i, idst_ii, ifft, irfft, rfft,
+    DctPlan, DstIPlan, FftPlan, FftWorkspace, FourierResampler, RealConvolutionPlan,
+    SignalWorkspace, analytic_signal, autocorrelate, autocorrelate_real, convolve, convolve_real,
+    correlate, correlate_real, dct, dst_i, dst_ii, fft, hilbert_transform, idct, idst_i, idst_ii,
+    ifft, irfft, resample_real, rfft,
 };
 #[cfg(all(feature = "fft", feature = "parallel"))]
 pub use fft::{
-    autocorrelate_parallel, autocorrelate_real_parallel, convolve_parallel, convolve_real_parallel,
-    correlate_parallel, correlate_real_parallel, dct_parallel, dst_i_parallel, dst_ii_parallel,
-    fft_parallel, idct_parallel, idst_i_parallel, idst_ii_parallel, ifft_parallel, irfft_parallel,
-    rfft_parallel,
+    analytic_signal_parallel, autocorrelate_parallel, autocorrelate_real_parallel,
+    convolve_parallel, convolve_real_parallel, correlate_parallel, correlate_real_parallel,
+    dct_parallel, dst_i_parallel, dst_ii_parallel, fft_parallel, hilbert_transform_parallel,
+    idct_parallel, idst_i_parallel, idst_ii_parallel, ifft_parallel, irfft_parallel,
+    resample_real_parallel, rfft_parallel,
 };
 #[cfg(all(feature = "fft", feature = "matrix", feature = "parallel"))]
 pub use fft::{

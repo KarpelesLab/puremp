@@ -190,27 +190,39 @@ impl FftPlan {
         output: &mut Vec<C>,
         work: &mut FftWorkspace,
     ) {
-        let (n, w, p) = (self.len, self.working, self.precision);
+        self.forward_at::<PAR>(input, output, work, self.precision);
+    }
+
+    // Signals that will be transformed back keep the working precision
+    // throughout. Round only bins that are part of the returned spectrum.
+    pub(super) fn forward_at<const PAR: bool>(
+        &self,
+        input: impl Iterator<Item = Float>,
+        output: &mut Vec<C>,
+        work: &mut FftWorkspace,
+        p: u64,
+    ) {
+        let (n, w) = (self.len, self.working);
         output.clear();
+        if n == 0 {
+            return;
+        }
         if let Some(roots) = self.packed_roots() {
             output.reserve_exact(n / 2 + 1);
             pack_rounded(input, output, w);
             self.forward_with_work::<PAR>(output, work);
             split::<PAR, false>(output, roots, p);
             let nyquist = core::mem::replace(&mut output[0].im, Float::zero(p));
-            for v in &mut output[1..] {
-                round_output(v, p);
-            }
             output.push(C::new(nyquist, Float::zero(p)));
         } else {
             output.extend(input.map(|x| C::new(x, Float::zero(w))));
-            self.execute::<PAR>(output, work, false);
+            self.forward_with_work::<PAR>(output, work);
             output.truncate(bins(n));
-            if n != 0 {
-                output[0].im = Float::zero(p);
-                if n.is_multiple_of(2) {
-                    output[n / 2].im = Float::zero(p);
-                }
+            output[0].im = Float::zero(p);
+        }
+        if p != w {
+            for v in output {
+                round_output(v, p);
             }
         }
     }
@@ -256,7 +268,7 @@ impl FftPlan {
         Ok(())
     }
 
-    // Matrix and cosine inverses already own half spectra at working
+    // Matrix, signal and cosine inverses already own half spectra at working
     // precision. Consume those bins directly and keep the line buffer.
     pub(super) fn inverse_prepared<const PAR: bool>(
         &self,
@@ -265,7 +277,6 @@ impl FftPlan {
         work: &mut FftWorkspace,
     ) {
         let (n, w) = (self.len, self.working);
-        debug_assert_eq!(self.precision, w);
         debug_assert_eq!(spectrum.len(), bins(n));
         output.clear();
         output.reserve_exact(n);
@@ -275,7 +286,10 @@ impl FftPlan {
             split::<PAR, true>(spectrum, roots, w);
             self.forward_with_work::<PAR>(spectrum, work);
             finish_inverse::<PAR>(spectrum, w);
-            for z in spectrum.drain(..) {
+            for mut z in spectrum.drain(..) {
+                if self.precision != w {
+                    round_output(&mut z, self.precision);
+                }
                 output.extend([z.re, z.im]);
             }
         } else {

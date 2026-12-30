@@ -2,7 +2,8 @@
 //! After the precision, zero integers select solvers and 18 select matrices.
 //! Four integers select L-functions at (real + i·imag) / 2^shift by modulus.
 //! Transform requests have odd length after the precision. They start with
-//! 2, rows, cols for complex matrices or 1 for a pair of real data sets.
+//! 2, rows, cols for complex matrices, 1 for a pair of real data sets
+//! or 3, input length, output length for periodic signal operations.
 use puremp::{
     BarycentricInterpolator, ChebyshevPlan, Complex, CubicSpline, Dirichlet2Plan, FiniteDifference,
     Float, GaussRule, Matrix, Result,
@@ -109,6 +110,25 @@ fn l_functions(case: usize, p: u64, inputs: &[i32]) -> Result<()> {
 fn transforms(case: usize, p: u64, inputs: &[i32]) -> Result<()> {
     let f = |v: i32| Float::from_f64(f64::from(v) / 8., p, Nearest);
     match inputs {
+        [3, n, m, values @ ..] => {
+            let (n, m) = (*n as usize, *m as usize);
+            let (pairs, tail) = values.as_chunks::<2>();
+            assert!(tail.is_empty() && pairs.len() == 2 * n);
+            let samples = pairs
+                .iter()
+                .map(|&[a, b]| C::new(f(a), f(b)))
+                .collect::<Vec<_>>();
+            let (a, b) = samples.split_at(n);
+            let x = a.iter().map(|z| z.re.clone()).collect::<Vec<_>>();
+            let y = puremp::resample_real(&x, m, p)?;
+            let analytic = puremp::analytic_signal(&x, p)?;
+            let corr = puremp::correlate(a, &b[1..], p)?;
+            let auto = puremp::autocorrelate(a, p)?;
+            emit(case, &format!("resample_{n}_{m}"), &y);
+            emit_complex(case, &format!("complex_analytic_{n}"), &analytic);
+            emit_complex(case, &format!("complex_correlate_{n}"), &corr);
+            emit_complex(case, &format!("complex_autocorrelate_{n}"), &auto);
+        }
         [2, rows, cols, values @ ..] => {
             let (rows, cols) = (*rows as usize, *cols as usize);
             let (pairs, tail) = values.as_chunks::<2>();

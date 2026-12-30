@@ -252,7 +252,7 @@ fn multiply<const PAR: bool>(x: &mut [C], y: Option<&[C]>, correlate: bool, w: u
         x[0].re.mul(&axes.re, w, Nearest),
         x[0].im.mul(&axes.im, w, Nearest),
     );
-    batches::<PAR>(&mut x[1..], 256, |start, part| {
+    batches::<PAR, _>(&mut x[1..], 256, |start, part| {
         let mut work = Butterfly::new(w);
         for (k, v) in (start + 1..).zip(part) {
             if let Some(y) = y {

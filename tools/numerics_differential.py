@@ -117,6 +117,35 @@ def direct_basis(values, rows, cols, kind, *, inverse=False):
 
 
 def transform_reference(inputs):
+    if inputs[0] == 3:
+        _, n, m, *data = inputs
+        z = [mp.mpc(a, b) / 8 for a, b in zip(data[::2], data[1::2])]
+        a, b = z[:n], z[n+1:]
+        x = list(map(mp.re, a))
+        freq = direct_dft(x, 1, n, half=True)
+
+        # Evaluate the Fourier series directly. Only non-endpoint
+        # input modes have separate negative-frequency partners.
+        def mode(k, j, length):
+            angle = mp.mpf(2 * j * k) / length
+            weight = 1 if k == 0 or 2*k == n else 2
+            return weight * freq[k] * mp.expjpi(angle) / n
+
+        def lag(y, k):
+            return mp.fsum(a[j+k] * mp.conj(v) for j, v in enumerate(y) if 0 <= j+k < n)
+
+        return {
+            f"resample_{n}_{m}": [
+                mp.fsum(mp.re(mode(k, j, m)) for k in range(min(n, m)//2 + 1))
+                for j in range(m)
+            ],
+            f"complex_analytic_{n}": [
+                mp.mpc(v, mp.fsum(mp.im(mode(k, j, n)) for k in range(1, (n+1)//2)))
+                for j, v in enumerate(x)
+            ],
+            f"complex_correlate_{n}": [lag(b, k) for k in range(1-len(b), n)],
+            f"complex_autocorrelate_{n}": [lag(a, k) for k in range(n)],
+        }
     if inputs[0] == 2:
         _, rows, cols, *data = inputs
         z = [mp.mpc(a, b) / 8 for a, b in zip(data[::2], data[1::2])]
@@ -553,6 +582,8 @@ def main():
     # Lengths 296 and 366 combine a short Bluestein kernel with small radices.
     for n in (22, 26, 34, 38, 58, 62, 74, 296, 366):
         transforms.append([1, *(rng.randint(-32, 32) for _ in range(2*n))])
+    for n, m in [(2, 7), (7, 2), (11, 16), (16, 11), (22, 37), (37, 22)]:
+        transforms.append([3, n, m, *(rng.randint(-32, 32) for _ in range(4*n))])
     requests.extend([p, *sample] for p in args.bits for sample in transforms)
     requests.extend([p, *sample] for p in args.bits for sample in L_INPUTS)
     print(f"mpmath {mp.__version__}  seed {args.seed}  matrices per precision {args.cases}")

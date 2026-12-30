@@ -5,7 +5,9 @@
 //! and [`dst_ii`] gives sine coefficients. [`dst_i`] and [`idst_i`] use
 //! interior points between zero boundary values. Reuse [`FftPlan`],
 //! [`DctPlan`] or [`DstIPlan`] for repeated
-//! transforms at the same length and precision. [`RealConvolutionPlan`]
+//! transforms at the same length and precision. For periodic signals,
+//! [`resample_real`] changes the sampling grid and [`analytic_signal`]
+//! adds a quadrature component. [`RealConvolutionPlan`]
 //! filters signals of different lengths with one kernel. The `matrix` feature
 //! adds two-dimensional transforms of rectangular matrices with
 //! `fft2`, `rfft2`, `dct2`, `dst_i2`, `dst_ii2` and their normalized inverses.
@@ -306,7 +308,11 @@ impl Butterfly {
 }
 
 // Provide each worker with a contiguous range, including its offset.
-fn batches<const PAR: bool>(data: &mut [C], grain: usize, f: impl Fn(usize, &mut [C]) + Sync) {
+fn batches<const PAR: bool, T: Send>(
+    data: &mut [T],
+    grain: usize,
+    f: impl Fn(usize, &mut [T]) + Sync,
+) {
     #[cfg(feature = "parallel")]
     if PAR {
         let jobs = crate::parallel::workers(data.len(), grain);
@@ -325,7 +331,7 @@ fn batches<const PAR: bool>(data: &mut [C], grain: usize, f: impl Fn(usize, &mut
 fn finish_inverse<const PAR: bool>(data: &mut [C], w: u64) {
     if data.len().is_power_of_two() {
         let shift = -i64::from(data.len().ilog2());
-        batches::<PAR>(data, 8192, |_, part| {
+        batches::<PAR, _>(data, 8192, |_, part| {
             for x in part {
                 x.re.checked_ldexp_assign(shift).unwrap();
                 x.im.checked_ldexp_assign(shift).unwrap();
@@ -338,7 +344,7 @@ fn finish_inverse<const PAR: bool>(data: &mut [C], w: u64) {
     // the working precision would also widen every dividend.
     let bits = u64::from(data.len().ilog2()) + 1;
     let n = Float::from_int(&Int::from(data.len()), bits, Nearest);
-    batches::<PAR>(data, 512, |_, part| {
+    batches::<PAR, _>(data, 512, |_, part| {
         let mut scratch = FloatScratch::new();
         let mut result = Float::zero(w);
         for x in part {
@@ -362,7 +368,7 @@ fn spectral_product<const PAR: bool, const CORRELATE: bool>(
     // The inverse expects a conjugated spectrum. For correlation we
     // need conj(X * conj(Y)) = conj(X) * Y, so conjugate before the
     // product. With a shared input the product is real and nonnegative.
-    batches::<PAR>(a, 512, |start, part| {
+    batches::<PAR, _>(a, 512, |start, part| {
         let mut op = Butterfly::new(w);
         for (i, x) in (start..).zip(part) {
             if CORRELATE {
@@ -443,7 +449,7 @@ impl Chirp {
         // 2jk = j² + k² - (j-k)². Never reuse the old padding.
         let (signal, pad) = buffer.split_at_mut(data.len());
         pad.fill(zero(w));
-        batches::<PAR>(signal, 512, |start, part| {
+        batches::<PAR, _>(signal, 512, |start, part| {
             let mut op = Butterfly::new(w);
             for (i, out) in (start..).zip(part) {
                 op.product(&data[i], &self.phase[i]);
@@ -451,7 +457,7 @@ impl Chirp {
             }
         });
         spectral_product::<PAR, false>(buffer, Some(&self.spectrum), roots, w);
-        batches::<PAR>(data, 512, |start, part| {
+        batches::<PAR, _>(data, 512, |start, part| {
             let mut op = Butterfly::new(w);
             for (i, out) in (start..).zip(part) {
                 op.product(&self.phase[i], &buffer[i]);
@@ -866,6 +872,13 @@ pub use signal::{
     autocorrelate_parallel, autocorrelate_real_parallel, convolve_real_parallel,
     correlate_parallel, correlate_real_parallel,
 };
+
+mod periodic;
+pub use periodic::{
+    FourierResampler, SignalWorkspace, analytic_signal, hilbert_transform, resample_real,
+};
+#[cfg(feature = "parallel")]
+pub use periodic::{analytic_signal_parallel, hilbert_transform_parallel, resample_real_parallel};
 
 mod real;
 pub use real::{irfft, rfft};

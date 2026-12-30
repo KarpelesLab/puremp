@@ -241,7 +241,7 @@ impl DctPlan {
         }
         let w = self.fft.working;
         let count = (n - 1) / 2;
-        batches::<PAR>(&mut bins[1..1 + count], 256, |start, part| {
+        batches::<PAR, _>(&mut bins[1..1 + count], 256, |start, part| {
             let mut op = Butterfly::new(w);
             for (z, phase) in part.iter_mut().zip(&self.phases[start..]) {
                 z.im.neg_assign();

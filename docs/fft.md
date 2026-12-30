@@ -147,6 +147,44 @@ the output unchanged. During reconstruction, the intermediate row spectra
 fit into the real output storage. Each worker needs only line buffers
 and one-dimensional transform scratch space.
 
+## Periodic signals
+
+`hilbert_transform(&x, p)` shifts a cosine below the Nyquist frequency
+to a sine. It removes the mean and, for even lengths, the alternating
+component. `analytic_signal(&x, p)` returns the original signal as the
+real part and its Hilbert transform as the imaginary part. Both use the
+packed real FFT at even lengths. `FftPlan` provides the same operations.
+
+`resample_real(&x, m, p)` evaluates a periodic signal on a new grid of
+*m* equally spaced samples. Both grids start at the same time. Omit
+the repeated endpoint from the input. Upsampling preserves values at
+shared grid points and splits a lone Nyquist coefficient into two
+equal halves. Downsampling removes frequencies above the new Nyquist
+limit and combines the conjugate pair at the limit. A target length
+of one keeps just the mean.
+
+The periodic extension matters. If the two ends of your record do
+not meet smoothly, a Fourier interpolant can oscillate near the join.
+
+For repeated calls, reuse the two transforms in a `FourierResampler`
+and the buffers in a `SignalWorkspace`.
+
+```rust
+use puremp::{Float, FourierResampler, RoundingMode::Nearest, SignalWorkspace};
+
+let f = |x| Float::from_f64(x, 96, Nearest);
+let x = [1., -1., 1., -1.].map(f);
+let plan = FourierResampler::new(4, 8, 96)?;
+let mut work = SignalWorkspace::new();
+let mut y = Vec::new();
+plan.resample_into(&x, &mut y, &mut work)?;
+assert_eq!(y, [1., 0., -1., 0., 1., 0., -1., 0.].map(f));
+# Ok::<(), puremp::Error>(())
+```
+
+The same workspace can serve `FftPlan::hilbert_transform_into`.
+With `parallel`, the `_parallel` variants preserve serial rounding.
+
 ## Convolution and correlation
 
 `convolve_real` returns the linear convolution. For nonempty inputs the result has

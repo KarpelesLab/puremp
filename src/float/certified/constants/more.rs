@@ -1,8 +1,10 @@
 //! Additional constants in the fixed-point scale of the certified evaluator.
 use super::*;
 use crate::float::scaled_floor;
+use crate::rational::bernoulli::tangent_numbers;
 use alloc::vec;
 
+#[doc = include_str!("../../../../docs/more_constants.md")]
 impl Float {
     constant_methods!(
         tau,
@@ -101,8 +103,6 @@ fn apery_bounds<const PAR: bool>(w: u64) -> Result<(Int, Int)> {
     let m = scaled_floor(&t.into_magnitude(), &q.into_magnitude(), w).shr(6);
     Ok((Int::from(m), Int::from(2)))
 }
-
-use crate::rational::bernoulli::tangent_numbers;
 
 // These series need a table of exact tangent numbers. Bound both
 // the table size and the work of constructing it.

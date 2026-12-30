@@ -68,6 +68,7 @@ CRITICAL_144 = (
 # numerator, then optional offset, index, derivative order or character data.
 # Prepend new cases to preserve the existing negative indices.
 FIXED = (
+    ("quadratic", 101, 0, 0, 0, 5),
     ("alternating", 117, 0, 1, 0),
     ("alternating", 107, 0, 70, 0),
     ("alternating", 107, 0, 257, 0),
@@ -726,11 +727,11 @@ def quadratic_reference(s, d):
         return mp.fsum(c*mp.zeta(t, a, derivative=order) for a, c in offsets)/mp.power(q, t)
 
     out = {}
-    if s in (0, 1):
+    if s == 1 or (s == 0 and d > 0):
         residue = -mp.fsum(c*mp.digamma(a) for a, c in offsets)/q
+    if s == 1:
         slope = -mp.fsum(c*mp.stieltjes(1, a) for a, c in offsets)/q
         finite_part = slope + (mp.euler-mp.log(q))*residue
-    if s == 1:
         out["residue"] = components(residue, True)
         out["finite_part"] = components(finite_part, True)
         out["euler_kronecker"] = components(finite_part/residue, True)
@@ -757,9 +758,25 @@ def quadratic_reference(s, d):
 
     if s in (0, 1):
         out["xi"] = components(special(0)/2 if d < 0 else mp.sqrt(q)*residue/2)
-        scale = mp.sqrt(q)/(mp.pi if d < 0 else 1)
-        slope = scale*(finite_part+residue*(1+arch_log_derivative(mp.mpf(1))))/2
-        out["xi_d"] = components(slope if s else -slope, True)
+        if s == 1:
+            scale = mp.sqrt(q)/(mp.pi if d < 0 else 1)
+            slope = scale*(finite_part+residue*(1+arch_log_derivative(mp.mpf(1))))/2
+        elif d < 0:
+            # Differentiate at zero directly. For imaginary fields
+            # s A(s)/2 = 1 + alpha s + O(s^2), with A the gamma
+            # multiplier. This reuses the ordinary value and slope.
+            alpha = mp.log(q)/2-mp.euler-mp.log(2*mp.pi)
+            slope = (1-alpha)*numeric(value)-slope
+        else:
+            # Here s^2 A(s)/4 = 1 + alpha s + O(s^2) and L(0)=0.
+            # The quadratic coefficient of zeta_K is zeta'(0)L'(0)
+            # + zeta(0)L''(0)/2. Avoid a full Stieltjes sum at 1.
+            alpha = mp.log(q)/2-mp.euler-mp.log(mp.pi)
+            dl = -2*slope
+            ddl = hurwitz(s, 2)-2*mp.log(q)*dl
+            quadratic = -mp.log(2*mp.pi)*dl/2-ddl/4
+            slope = 2*((1-alpha)*slope-quadratic)
+        out["xi_d"] = components(slope, True)
         return out
 
     # Use the two real gamma factors for both signatures, including

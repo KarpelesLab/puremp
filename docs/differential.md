@@ -306,6 +306,8 @@ python3 tools/analytic_differential.py
 python3 tools/analytic_differential.py --seed 925 --cases 60000 --jobs 10
 python3 tools/analytic_differential.py --seed 925 --family stieltjes --cases 512 --jobs 6
 python3 tools/analytic_differential.py --seed 731208 --family quadratic --cases 256 --jobs 6
+python3 tools/analytic_differential.py --seed 928386 --family alternating --cases 1200 --jobs 5
+python3 tools/analytic_differential.py --seed 82375 --family periodic --cases 256 --jobs 5
 python3 tools/analytic_differential.py --seed 103127 --family finite --cases 1536 --jobs 8
 python3 tools/analytic_differential.py --seed 298403 --family sparse --cases 4096 --jobs 4
 python3 tools/analytic_differential.py --seed 103128 --family high_gamma --cases 3500 --jobs 8
@@ -315,17 +317,19 @@ python3 tools/analytic_differential.py --seed 103133 --family gram --cases 4096 
 
 This checks Riemann and Hurwitz zeta, their pole-subtracted forms
 and first derivatives, gamma, log gamma, digamma, polygamma, xi,
-Riemann–Siegel theta and its derivative, Gram points, Hardy Z and
-its derivative, Dirichlet eta and beta, L-values, L-derivatives and
-completions. Fixed cases include pairs of dyadics spaced 2⁻¹⁴⁴
+Riemann–Siegel theta, Gram points, Hardy Z, Dirichlet eta and beta,
+and ordinary and completed Dirichlet L-functions. The checks include
+first derivatives of xi, theta, Z, eta, beta and both forms of L.
+Fixed cases include pairs of dyadics spaced 2⁻¹⁴⁴
 apart on opposite sides of g₀, the 127th zeta zero ordinate and
 a zero of Z′ near −282.81408. These exercise cancellation in
 theta, Z, Z′ and xi. The fixed cases also include a generalized
 Stieltjes constant. Use `--family stieltjes` to sample more offsets
 and orders through 256, checking scalar and batched evaluation
 against one another and against `mpmath.stieltjes`.
-Use `--family gamma` to stress gamma, log gamma and both archimedean
-factors near the real axis, with heights down to 2⁻⁵¹².
+Use `--family gamma` to stress gamma and log gamma near the real
+axis, with heights down to 2⁻⁵¹². This also checks the archimedean
+factors and their first derivatives.
 The `--family high_gamma` sample checks gamma, log gamma and
 Riemann–Siegel theta through |Im(s)| = 2³⁰. Scaling both gamma
 values by the same exact power of two keeps their printed
@@ -355,9 +359,20 @@ fields. The reference builds each Kronecker character from prime
 factors and direct square tests. It checks the Dedekind zeta function
 and its derivative at both real and complex arguments. Independent
 digamma and generalized Stieltjes sums give the residue, finite part
-and Euler–Kronecker constant at 1. The completion and entire function
-use two real gamma factors for both signatures. The sample includes
-trivial zeros, endpoints, the critical line and points close to the pole.
+and Euler–Kronecker constant at 1. The reference evaluates the
+completion, entire function and their derivatives using two real gamma
+factors for both signatures. At zero it computes the derivative of the
+entire function from the Taylor coefficients of the Dedekind zeta
+function. The sample includes trivial zeros, endpoints, the critical
+line and points close to the pole.
+
+Use `--family periodic` to test periodic Dirichlet series with complex
+rational coefficients. The reference combines Hurwitz zeta values
+and derivatives at rational offsets. It also checks the pole-subtracted
+value and derivative, using digamma and generalized Stieltjes constants
+at 1. Samples include repeated periods, zero-mean periods and points
+close to 1. Exact Bernoulli polynomials give the values at nonpositive
+integers.
 
 The `--family finite` sample checks finite Dirichlet polynomials and first derivatives
 with signed integer coefficients, including sparse and empty tables.

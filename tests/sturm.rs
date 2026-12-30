@@ -80,3 +80,70 @@ fn compare_with_rational_sign_variations() {
         }
     }
 }
+
+#[cfg(feature = "float")]
+#[test]
+fn accurate_rounding_over_distant_binades() {
+    use puremp::{Float, RoundingMode::*};
+    let tiny = Q::power_of_two(-450);
+    let big = Q::power_of_two(470);
+    let linear = |x: &Q| Poly::new(vec![x.neg(), Q::ONE]);
+    let cubic = linear(&tiny).mul(&linear(&big)).mul(&linear(&Q::ZERO));
+    let quadratic = Poly::new(vec![tiny.mul(&tiny).mul(&Q::from(-2)), Q::ZERO, Q::ONE]);
+    for mode in [
+        Nearest,
+        TowardZero,
+        TowardPositive,
+        TowardNegative,
+        AwayFromZero,
+    ] {
+        let bits = 57;
+        let roots = cubic.real_roots(bits, mode);
+        assert_eq!(
+            roots,
+            [Q::ZERO, tiny.clone(), big.clone()].map(|x| Float::from_rational(&x, bits, mode))
+        );
+        let r = quadratic.real_roots(bits, mode);
+        let radical = Float::from_int(&Int::from(2), bits, mode);
+        let opposite = match mode {
+            TowardPositive => TowardNegative,
+            TowardNegative => TowardPositive,
+            _ => mode,
+        };
+        assert_eq!(r[0], radical.sqrt(bits, opposite).ldexp(-450).neg());
+        assert_eq!(r[1], radical.sqrt(bits, mode).ldexp(-450));
+        #[cfg(feature = "algebraic")]
+        {
+            let a = puremp::Algebraic::new(quadratic.clone(), Q::ZERO, Q::ONE);
+            assert_eq!(a.to_float(bits, mode), r[1]);
+        }
+    }
+}
+
+#[cfg(feature = "float")]
+#[test]
+fn exact_midpoints_and_invisible_perturbations() {
+    use puremp::{Float, RoundingMode::*};
+    for i in [-1, 1] {
+        for b in [1u64, 2, 3, 7, 64, 257] {
+            let one = Q::from(i);
+            let midpoint = one.add(&Q::power_of_two(-(b as i32)).mul(&one));
+            for x in [one, midpoint] {
+                for j in [-1, 0, 1] {
+                    let r = x.add(&Q::power_of_two(-750).mul(&Q::from(j)));
+                    // A nontrivial squarefree part with one real root.
+                    let p = Poly::new(vec![r.neg(), Q::ONE]).mul(&polynomial(&[1, 0, 1]));
+                    for mode in [
+                        Nearest,
+                        TowardZero,
+                        TowardPositive,
+                        TowardNegative,
+                        AwayFromZero,
+                    ] {
+                        assert_eq!(p.real_roots(b, mode), [Float::from_rational(&r, b, mode)]);
+                    }
+                }
+            }
+        }
+    }
+}

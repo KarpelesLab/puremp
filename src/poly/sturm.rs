@@ -179,3 +179,98 @@ fn sign_at(p: &[Int], x: &Rational) -> i32 {
     }
     acc.signum()
 }
+
+#[cfg(feature = "float")]
+impl SturmSequence {
+    /// Rounds every distinct real root in ascending order. Roots that
+    /// round to the same float still have separate entries.
+    pub fn real_roots(&self, precision: u64, mode: crate::RoundingMode) -> Vec<crate::Float> {
+        self.isolate_real_roots()
+            .into_iter()
+            .map(|(lo, hi)| round_root(&self.chain[0], &lo, &hi, precision, mode))
+            .collect()
+    }
+}
+
+// The squarefree polynomial p has one root x in (lo, hi]. A fixed
+// bisection depth relative to the original interval cannot guarantee
+// relative accuracy, or decide ties. Search the exponent first, then
+// test exactly the grid points that can be rounding boundaries.
+#[cfg(feature = "float")]
+pub(super) fn round_root(
+    p: &[Int],
+    lo: &Rational,
+    hi: &Rational,
+    precision: u64,
+    mode: crate::RoundingMode,
+) -> crate::Float {
+    use crate::Float;
+    use core::cmp::Ordering::{Equal, Greater, Less};
+
+    let finish = |x: &Rational| Float::from_rational(x, precision, mode);
+    let upper = sign_at(p, hi);
+    if upper == 0 || lo == hi {
+        return finish(hi);
+    }
+    if let [a, b] = p {
+        return finish(&Rational::new(a.neg(), b.clone()));
+    }
+    // A simple root changes the sign once. A root at lo is excluded.
+    let compare = |q: &Rational| {
+        if q <= lo {
+            Greater
+        } else if q >= hi {
+            Less
+        } else {
+            match sign_at(p, q) {
+                0 => Equal,
+                s if s == upper => Less,
+                _ => Greater,
+            }
+        }
+    };
+    let sign = match compare(&Rational::ZERO) {
+        Equal => return Float::zero(precision),
+        Greater => Int::ONE,
+        Less => Int::MINUS_ONE,
+    };
+    let compare_abs = |q: &Rational| {
+        let order = compare(q);
+        if sign.is_negative() {
+            order.reverse()
+        } else {
+            order
+        }
+    };
+
+    // Cauchy bounds for p and its reversal (after removing zero
+    // roots) give 2^(-bound) < |x| < 2^bound.
+    let bound = i64::from(p.iter().map(Int::bit_len).max().unwrap()) + 1;
+    let (mut e, mut high) = (-bound, bound);
+    while high - e > 1 {
+        let middle = e + (high - e) / 2;
+        let q = Rational::from_binary(sign.clone(), middle);
+        match compare_abs(&q) {
+            Equal => return finish(&q),
+            Greater => e = middle,
+            Less => high = middle,
+        }
+    }
+    // In this binade every directed boundary is a p-bit value.
+    // Nearest adds the p+1 bit midpoints. Once those points have
+    // been tested, rounding is constant on the open interval.
+    let mut m = sign.clone();
+    let steps = precision.max(1) - 1 + u64::from(mode == crate::RoundingMode::Nearest);
+    for _ in 0..steps {
+        e -= 1;
+        m = m.mul_u64(2);
+        let trial = m.add(&sign);
+        let q = Rational::from_binary(trial.clone(), e);
+        match compare_abs(&q) {
+            Equal => return finish(&q),
+            Greater => m = trial,
+            Less => {}
+        }
+    }
+    Float::from_int_exp(&m.mul_u64(2).add(&sign), e - 1, precision, mode)
+}

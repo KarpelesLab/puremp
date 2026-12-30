@@ -377,17 +377,11 @@ impl Algebraic {
         precision: u64,
         mode: crate::float::RoundingMode,
     ) -> crate::float::Float {
-        use crate::float::Float;
-        let mut a = self.clone();
-        for _ in 0..(precision + 64) {
-            let flo = Float::from_rational(&a.lo, precision, mode);
-            let fhi = Float::from_rational(&a.hi, precision, mode);
-            if flo == fhi {
-                return flo;
-            }
-            a.refine();
+        if self.lo == self.hi {
+            return crate::Float::from_rational(&self.lo, precision, mode);
         }
-        Float::from_rational(&a.lo.add(&a.hi).div(&q_i64(2)), precision, mode)
+        self.poly
+            .round_isolated_root(&self.lo, &self.hi, precision, mode)
     }
 
     /// Approximates this algebraic number as an `f64` (~53 bits, round-to-nearest).

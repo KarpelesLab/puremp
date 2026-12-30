@@ -1315,48 +1315,25 @@ impl Poly<Rational> {
 
 #[cfg(all(feature = "rational", feature = "float"))]
 impl Poly<Rational> {
-    /// Returns every distinct real root as a [`Float`](crate::float::Float),
-    /// each correctly isolated then refined to `precision` bits.
+    /// Returns every distinct real root in increasing order, correctly
+    /// rounded to `precision` bits. See [`SturmSequence::real_roots`].
     pub fn real_roots(
         &self,
         precision: u64,
         mode: crate::float::RoundingMode,
-    ) -> alloc::vec::Vec<crate::float::Float> {
-        use crate::float::Float;
-        let sf = self.squarefree_part();
-        let two = Rational::from_integer(crate::int::Int::from_i64(2));
-        self.isolate_real_roots()
-            .into_iter()
-            .map(|(mut lo, mut hi)| {
-                // Bisect until both ends round to the same float.
-                for _ in 0..(precision + 64) {
-                    if lo == hi {
-                        break;
-                    }
-                    let flo = Float::from_rational(&lo, precision, mode);
-                    let fhi = Float::from_rational(&hi, precision, mode);
-                    if flo == fhi {
-                        return flo;
-                    }
-                    let mid = Rational::div(&Rational::add(&lo, &hi), &two);
-                    let sm = sf.eval(&mid).signum();
-                    if sm == 0 {
-                        lo = mid.clone();
-                        hi = mid;
-                    } else if sm == sf.eval(&hi).signum() {
-                        // Anchor on hi (never a spurious root of the shared poly).
-                        hi = mid;
-                    } else {
-                        lo = mid;
-                    }
-                }
-                Float::from_rational(
-                    &Rational::div(&Rational::add(&lo, &hi), &two),
-                    precision,
-                    mode,
-                )
-            })
-            .collect()
+    ) -> Vec<crate::float::Float> {
+        SturmSequence::new(self).real_roots(precision, mode)
+    }
+
+    #[cfg(feature = "algebraic")]
+    pub(crate) fn round_isolated_root(
+        &self,
+        lo: &Rational,
+        hi: &Rational,
+        precision: u64,
+        mode: crate::RoundingMode,
+    ) -> crate::Float {
+        sturm::round_root(&rational_to_primitive_int(self), lo, hi, precision, mode)
     }
 }
 

@@ -6043,7 +6043,14 @@ impl Nat {
     /// allocation across the term divisions of a fixed-point series.
     #[cfg(feature = "float")]
     pub(crate) fn assign_div_word(&mut self, x: &Nat, d: Limb) {
-        self.limbs.clone_from(&x.limbs);
+        self.assign_div_word_limbs(x.as_limbs(), d);
+    }
+
+    /// As above, using a high slice of a normalized magnitude.
+    #[cfg(feature = "float")]
+    pub(crate) fn assign_div_word_limbs(&mut self, x: &[Limb], d: Limb) {
+        self.limbs.clear();
+        self.limbs.extend_from_slice(x);
         if !self.limbs.is_empty() && d != 1 {
             let shift = d.leading_zeros();
             let dn = d << shift;

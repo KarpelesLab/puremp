@@ -20,7 +20,7 @@ fn check_rounding(
     modes: &[RoundingMode],
 ) {
     // Use an enclosure to rule out double rounding of the reference.
-    let lo = f(x, 16_640, TowardNegative);
+    let lo = f(x, 33_024, TowardNegative);
     let hi = lo.next_up();
     for &p in precisions {
         for &mode in modes {
@@ -34,7 +34,9 @@ fn check_rounding(
 #[test]
 fn multiprime_exp_matches_series_random() {
     let mut seed = 0x0BADF00Du64;
-    for prec in [384, 512, 1000, 2048, 4096, 8000, 9000, 12_288, 16_384] {
+    for prec in [
+        384, 512, 1000, 2048, 4096, 8000, 9000, 12_288, 16_384, 32_768,
+    ] {
         for _ in 0..40 {
             seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
             let whole = (seed >> 40) as i64 % 200 - 100;
@@ -67,10 +69,10 @@ fn multiprime_exp_edge_cases() {
 #[test]
 fn upper_reduction_transitions() {
     // Exp reserves a full guard limb before switching to halving. Ln uses
-    // the table until its initial 24 guard bits exceed 16,448 bits.
+    // the table until its initial 24 guard bits exceed 32,832 bits.
     let x = Float::from_f64(0.8125, 53, Nearest);
-    let exp_precisions = &[8192, 8193, 16_384, 16_385];
-    let log_precisions = &[9192, 9193, 16_424, 16_425];
+    let exp_precisions = &[8192, 8193, 16_384, 16_385, 32_768, 32_769];
+    let log_precisions = &[9192, 9193, 16_424, 16_425, 32_808, 32_809];
     check_rounding(&x, Float::exp, exp_precisions, MODES);
     check_rounding(&x.neg(), Float::exp, exp_precisions, MODES);
     check_rounding(&x, Float::exp2, exp_precisions, MODES);
@@ -84,7 +86,7 @@ fn upper_reduction_transitions() {
 fn agm_logarithm_respects_work_limits() {
     let x = Float::from_f64(1. + 2f64.powi(-20), 53, Nearest);
     let large = x.checked_ldexp(1000).unwrap();
-    for p in [16_424, 16_425, 32_768] {
+    for p in [32_808, 32_809, 49_152] {
         let reference = |input: &Float| {
             let lo = input.ln(p + 256, TowardNegative);
             let want = lo.round(p, Nearest);

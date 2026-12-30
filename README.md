@@ -786,7 +786,7 @@ available drafts) is the umbrella reference for much of this list.
 **Faster algorithms** (existing operations, correct today, just not maximally fast):
 
 - **Deeper multi-prime argument reduction** — certified `exp` and `ln` can
-  use precomputed prime logarithms through 16,384 bits. Measure whether
+  use precomputed prime logarithms through 32,768 bits. Measure whether
   more primes and a higher-precision search for a reducing combination
   improve performance beyond this range. Johansson, arXiv:2207.02501.
 

@@ -132,7 +132,7 @@ The [comparison suite](comparison.md#what-is-measured) checks `exp` and
 the primes 3 through 37. It computes a logarithm enclosure with the
 arithmetic–geometric mean at 48 extra bits, beyond the table's range.
 The entire enclosure must lie within half a unit of the stored value
-when scaled by 2^16448.
+when scaled by 2^32832.
 
 Run the following commands to check the constants and print Rust arrays
 for [the table source](../src/float_mp_consts.rs).

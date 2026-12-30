@@ -95,6 +95,7 @@ macro_rules! checked_function {
     };
 }
 
+mod blocks;
 mod constants;
 mod elementary;
 mod error_function;
@@ -860,6 +861,10 @@ fn rectangular(r: &Int, mag: &Nat, w: u64, exponential: bool) -> (Int, Int, u64)
     } else {
         mag.square().shr(w)
     };
+    if exponential && w - z.bit_len() >= 16 {
+        let (sum, error) = blocks::exponential(z, w, r.is_negative());
+        return (Int::from(sum), Int::ZERO, error);
+    }
     let (powers, error) = block_powers(z, w);
     let sum = |alternating, q: fn(u64) -> u64| factorial_blocks(&powers, w, alternating, q);
     if exponential {

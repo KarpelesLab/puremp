@@ -345,10 +345,10 @@ fn exp_ln(run: Run, bits: u32, a: &Float, x: &RFloat) {
 // precision is 24 bits below the corresponding table size.
 // Also include a larger precision well into both fallback algorithms.
 fn exp_ln_precisions() -> impl Iterator<Item = (u32, u32)> {
-    [8192, 9216 - 24, 16384, 16448 - 24]
+    [8192, 9216 - 24, 16384, 16448 - 24, 32768, 32832 - 24]
         .into_iter()
         .flat_map(|p| [(p, p), (p, p + 1)])
-        .chain([(32768, 32768)])
+        .chain([(49152, 49152)])
 }
 
 fn floats(run: Run, bits: u32) {

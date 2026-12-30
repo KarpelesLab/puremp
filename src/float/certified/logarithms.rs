@@ -7,7 +7,6 @@ use crate::float_mp::{PRIMES, SIGS};
 use crate::float_mp_consts::PLOG_BITS;
 use crate::performance::ArithmeticScratch;
 use crate::{Int, Nat};
-use alloc::vec::Vec;
 
 /// Same recurrence and proof as the direct atanh loop in `logarithm`.
 /// Here m = a / unit is exact. Split the initial division at 63 bits,
@@ -158,9 +157,11 @@ pub(super) fn reduced(m: &Nat, e: i128, w: u64) -> (Int, Int) {
 /// most 1/(1-z)² ≤ 4. The tail after t terms where z^t < 2^-w costs
 /// < 2 units. Each saved power has error < 2 units by geometric summation.
 /// Thus a c-term block costs ≤ 3c units including coefficient divisions.
-/// In the outer Horner recurrence, each previous error is attenuated by
-/// z^c ≤ 1/2, and each product adds ≤ 5 units (power error times a sum ≤ 2,
-/// plus truncation). Finally multiply by y with one more truncation.
+/// Each successive Horner block carries h more bits. Since 2^h z^c ≤ 1/2,
+/// the previous error at least halves in the new units. Truncating the
+/// multiplier to the new scale costs < 1 more unit, for ≤ 3 total. The
+/// sum is ≤ 2, so a product adds ≤ 7 units including its own truncation.
+/// Finally multiply by y with one more truncation.
 fn atanh(y: &Nat, w: u64) -> (Nat, u64) {
     if y.is_zero() {
         return (Nat::zero(), 0);
@@ -193,35 +194,25 @@ fn atanh(y: &Nat, w: u64) -> (Nat, u64) {
         }
         return (sum, 3 * k + 3);
     }
-    let terms = w / (w - z.bit_len()) + 1;
-    let c = terms.isqrt() as usize;
     let mut scratch = ArithmeticScratch::new();
-    let mut powers = Vec::with_capacity(c + 1);
-    powers.push(Nat::one().shl(w));
-    powers.push(z);
-    for i in 2..=c {
-        // Balanced products allow squaring every other step. Both inputs
-        // are ≤ 1/9, so two errors below 2 units cost ≤ 4/9 before flooring.
-        let mut power = Nat::zero();
-        scratch.mul_shr_into(&mut power, &powers[i / 2], &powers[i.div_ceil(2)], w);
-        powers.push(power);
-    }
-    let mut acc = Nat::zero();
-    let mut next = Nat::zero();
-    let mut term = Nat::zero();
-    for block in (0..(terms as usize).div_ceil(c)).rev() {
+    let table = super::blocks::Blocks::new(z, w, false, &mut scratch);
+    let c = table.width;
+    let mut acc = table.scratch(2);
+    let mut next = table.scratch(2);
+    let mut term = table.scratch(1);
+    for block in table.indices() {
         if !acc.is_zero() {
-            scratch.mul_shr_into(&mut next, &acc, &powers[c], w);
+            table.advance(block, &acc, &mut term, &mut next, &mut scratch);
             core::mem::swap(&mut acc, &mut next);
         }
-        for (r, power) in powers[..c].iter().enumerate() {
+        for r in 0..c {
             let k = (block * c + r) as u64;
-            term.assign_div_word(power, 2 * k + 1);
+            term.assign_div_word_limbs(table.high(block, r), 2 * k + 1);
             acc.add_assign_limbs(term.as_limbs());
         }
     }
     scratch.mul_shr_into(&mut next, &acc, y, w);
-    (next, 2 * (3 * c as u64 + 5) + 7)
+    (next, 2 * (3 * c as u64 + 7) + 7)
 }
 
 #[cfg(test)]
@@ -251,7 +242,10 @@ mod tests {
     #[test]
     fn prime_reduction_encloses_agm_at_large_precision() {
         let mut count = 0;
-        for (i, w) in [2048, 2079, 4096, 4117, 8192].into_iter().enumerate() {
+        for (i, w) in [2048, 2079, 4096, 4117, 8192, 16_449, PLOG_BITS]
+            .into_iter()
+            .enumerate()
+        {
             for high in [1 << 63, (1 << 63) + 1, 0xc03f_471e_95ba_aaaa, u64::MAX] {
                 let m = Nat::from_u64(high).shl(w - 63).add_u64(19);
                 let e = i as i128 - 2;

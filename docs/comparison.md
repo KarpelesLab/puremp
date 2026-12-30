@@ -92,15 +92,15 @@ C libraries use their own build configuration.
   Each reference comparison uses the complete MPFR significand and binary
   exponent.
 - `float.exp` and `float.ln` also measure pairs of output precisions
-  starting at 8192, 9192, 16384 and 16424 bits. Each pair uses the same
+  starting at 8192, 9192, 16384, 16424, 32768 and 32808 bits. Each pair uses the same
   exact input, first at its own precision and then with one extra output
-  bit. The first two pairs cover the former reduction limits. The last
+  bit. The first four pairs cover earlier reduction limits. The last
   two cover the current switch from table reduction to repeated squaring
   for `exp` and to the arithmetic–geometric mean for `ln`. With the initial
-  24 guard bits, the 16448-bit log table covers requests through 16424
+  24 guard bits, the 32832-bit log table covers requests through 32808
   bits. A hard rounding decision can require an earlier fallback.
-  A separate 32768-bit measurement exercises both fallback algorithms.
-  The test suite compares all nine output precisions with MPFR on five
+  A separate 49152-bit measurement exercises both fallback algorithms.
+  The test suite compares all thirteen output precisions with MPFR on five
   inputs in all five rounding modes.
 - `float.square` compares `a.mul(&a, ...)` with Rug's square and
   `mpfr_sqr`. The `float.hypot` row compares the single-rounding
@@ -151,6 +151,35 @@ its ordinary puremp operation at the same size. Speedup is the ordinary
 median divided by the reused median, so values above one favor reuse.
 Requests and bytes saved use the difference between the two allocation
 profiles. A negative difference means reuse cost more on that input.
+
+## High-precision exponentials and logarithms
+
+The fixed-point series for small reduced arguments run in blocks. Higher
+terms contribute fewer significant bits, so the evaluation starts at a
+lower precision and restores whole limbs toward the constant term. Each
+step keeps one extra bit so that the propagated rounding error at least
+halves in the new units. The same error bounds apply to positive and
+negative exponential arguments.
+
+The table gives median thread CPU times in milliseconds on a Linux
+Ryzen Threadripper 9970X with Rust 1.101.0, seven samples per row. The
+baseline was v0.3.12. Both builds used the same dense dyadic inputs.
+These timings illustrate the change on one machine.
+
+| Operation | Bits | v0.3.12 (ms) | With variable precision and longer tables (ms) |
+|---|---:|---:|---:|
+| `exp` | 16384 | 0.488 | 0.314 |
+| `exp` | 16385 | 0.833 | 0.309 |
+| `exp` | 32768 | 2.957 | 1.255 |
+| `ln` | 16384 | 0.464 | 0.295 |
+| `ln` | 16425 | 0.540 | 0.310 |
+| `ln` | 32768 | 1.719 | 1.181 |
+
+The eleven extended prime logarithms add 22 KiB of constant data. At
+32768 bits, the logarithm now uses a table of powers where the previous
+version used the arithmetic–geometric mean. This increases peak live
+heap storage for that input from about 87 KiB to 206 KiB. The exponential
+at the same precision reduces peak storage from about 318 KiB to 178 KiB.
 
 ## Allocation profiling
 

@@ -75,7 +75,22 @@ assert_eq!(k.checked_residue(100, Nearest)?, quarter_pi);
 Write q = |D|. For D < 0 the functional equation gives R = πL(0,χ)/√q.
 For D > 0 the cosine series of −ln(2 sin(πx)) and the quadratic Gauss
 sum give R = −2/√q ∑_{1≤a≤q/2} χ(a) ln sin(πa/q). Pairing a and q−a
-keeps the sine increasing on all input intervals.
+keeps the sine increasing. Since the character sums to zero on this
+half-period, one can divide each sine by sin(π/q), form separate
+products for the two character signs and take a single logarithm of
+their quotient.
+
+The algorithm generates uₐ = sin(aπ/q)/sin(π/q) by the recurrence
+uₐ₊₁ = (2−4 sin²(π/(2q)))uₐ − uₐ₋₁, starting with 0 and 1.
+With m = ⌊q/2⌋ and w working bits it widens the logarithm by
+m(m+28) 2^(−w) on both sides for the accumulated fixed-point and
+product errors. For D = 65,521 at 192 bits, local release timings
+were 224.5 ms for the direct sum and 2.95 ms for the recurrence.
+The following benchmark checks equality before timing both formulas.
+
+```sh
+cargo test --release --no-default-features --features lfunctions --lib quadratic_residue_timings -- --ignored --nocapture
+```
 
 ### Completed and entire functions
 

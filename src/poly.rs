@@ -955,6 +955,11 @@ impl Poly<Rational> {
 #[cfg(feature = "rational")]
 use crate::rational::Rational;
 
+#[cfg(feature = "rational")]
+mod sturm;
+#[cfg(feature = "rational")]
+pub use sturm::SturmSequence;
+
 /// Number of sign variations of a Sturm chain evaluated at `x` (zeros skipped).
 #[cfg(feature = "rational")]
 pub fn sturm_variations(chain: &[Poly<Rational>], x: &Rational) -> usize {
@@ -1284,75 +1289,27 @@ impl Poly<Rational> {
             .collect()
     }
 
-    /// A Cauchy bound: every real root lies in the open interval `(-b, b)`.
-    fn real_root_bound(&self) -> Rational {
-        let lead = match self.leading() {
-            Some(c) => c.abs(),
-            None => return Rational::ONE,
-        };
-        let mut m = Rational::ZERO;
-        let deg = self.degree().unwrap_or(0);
-        for i in 0..deg {
-            let r = Rational::div(&self.coeff(i).abs(), &lead);
-            if r > m {
-                m = r;
-            }
-        }
-        Rational::add(&m, &Rational::ONE)
-    }
-
     /// Counts the distinct real roots of `self` in `(lo, hi]`.
+    /// For multiple queries reuse a [`SturmSequence`].
     pub fn count_real_roots_in(&self, lo: &Rational, hi: &Rational) -> usize {
-        let sf = self.squarefree_part();
-        if sf.degree().unwrap_or(0) < 1 {
-            return 0;
-        }
-        sturm_count(&sf.sturm_chain(), lo, hi)
+        SturmSequence::new(self).count_real_roots_in(lo, hi)
     }
 
     /// Returns the total number of distinct real roots of `self`.
     pub fn real_root_count(&self) -> usize {
-        let sf = self.squarefree_part();
-        if sf.degree().unwrap_or(0) < 1 {
-            return 0;
-        }
-        let b = sf.real_root_bound();
-        sturm_count(&sf.sturm_chain(), &Rational::neg(&b), &b)
+        SturmSequence::new(self).real_root_count()
     }
 
-    /// Isolates every distinct real root, returning half-open rational intervals
-    /// `(lo, hi]` each containing exactly one root (an exact rational root is
-    /// returned as a degenerate `[r, r]`). Intervals come back in increasing
-    /// order.
-    pub fn isolate_real_roots(&self) -> alloc::vec::Vec<(Rational, Rational)> {
-        let mut out = alloc::vec::Vec::new();
-        let sf = self.squarefree_part();
-        if sf.degree().unwrap_or(0) < 1 {
-            return out;
-        }
-        let chain = sf.sturm_chain();
-        let two = Rational::from_integer(crate::int::Int::from_i64(2));
-        let b = sf.real_root_bound();
-        // Work stack of intervals still to resolve. The counting is half-open
-        // `(lo, hi]`, so a root exactly at a bisection midpoint stays in the
-        // left half and is never double-counted.
-        let neg_b = Rational::neg(&b);
-        let mut stack = alloc::vec![(neg_b, b)];
-        while let Some((lo, hi)) = stack.pop() {
-            let c = sturm_count(&chain, &lo, &hi);
-            if c == 0 {
-                continue;
-            }
-            if c == 1 {
-                out.push((lo, hi));
-                continue;
-            }
-            let mid = Rational::div(&Rational::add(&lo, &hi), &two);
-            stack.push((lo, mid.clone()));
-            stack.push((mid, hi));
-        }
-        out.sort_by(|a, b| a.0.cmp(&b.0));
-        out
+    /// Tests whether all complex roots are real and in `[lo, hi]`.
+    /// See [`SturmSequence::has_all_roots_in`] for boundary cases.
+    pub fn has_all_roots_in(&self, lo: &Rational, hi: &Rational) -> bool {
+        SturmSequence::new(self).has_all_roots_in(lo, hi)
+    }
+
+    /// Isolates the distinct real roots in increasing order, one per
+    /// half-open interval `(lo, hi]`.
+    pub fn isolate_real_roots(&self) -> Vec<(Rational, Rational)> {
+        SturmSequence::new(self).isolate_real_roots()
     }
 }
 

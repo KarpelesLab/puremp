@@ -45,6 +45,30 @@ a factor vanishes. Differentiating the integral remainder introduces
 a logarithm. Its first and second moments against the power weight
 bound the error, including the imaginary part close to the real axis.
 
+### Stieltjes constants
+
+With `float` alone, use `Float::checked_stieltjes(n, p, mode)` for γₙ.
+The batch method `Float::checked_stieltjes_constants(n, p, mode)`
+returns all orders from 0 through n. The generalized methods accept
+a positive floating or exact rational offset a. The normalization is
+
+ζ(1+z,a) = 1/z + ∑ γⱼ(a) (−z)ʲ/j!.
+
+```rust
+use puremp::{Float, Rational, RoundingMode::Nearest};
+
+let a: Rational = "1/3".parse()?;
+let v = Float::checked_generalized_stieltjes_constants_rational(8, &a, 120, Nearest)?;
+let one = Float::from_f64(1., 64, Nearest);
+assert_eq!(v[1].neg(), one.checked_hurwitz_zeta_regularized_derivative_rational(&a, 120, Nearest)?);
+# Ok::<(), puremp::Error>(())
+```
+
+A batch shares logarithms, endpoint powers and a Taylor recurrence
+for the Bernoulli corrections. Cauchy’s coefficient bound on |z| = 1
+turns a single integral remainder estimate into an error for every
+order. The limits are n ≤ 256 and 8192 working bits.
+
 ### Digamma and polygamma
 
 For complex z, call `z.checked_digamma(p, mode)` for the logarithmic

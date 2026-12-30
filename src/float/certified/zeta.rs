@@ -3,6 +3,7 @@
 //! immediately bounds the truncation error of the accelerated eta sum.
 mod hurwitz;
 mod polylog;
+mod stieltjes;
 
 use super::*;
 use crate::float::{CERTIFICATION_GUARD, iflt, is_integral};

@@ -4,6 +4,32 @@ use super::{Poly, int_poly_to_rational, ip_primitive, ip_sturm_chain, rational_t
 use crate::{Int, Rational};
 use alloc::{vec, vec::Vec};
 
+// Preflight a rational coefficient row before copying or clearing denominators.
+fn checked_shape(c: &[Rational]) -> crate::Result<(u64, u64)> {
+    if c.len() > 129 {
+        return Err(crate::Error::ResourceLimit);
+    }
+    let degree = c.iter().rposition(|x| !x.is_zero()).unwrap_or(0) as u64;
+    let mut numerator = 0;
+    let mut denominators = 0u64;
+    for x in c {
+        numerator = numerator.max(x.numerator().bit_len());
+        if !x.denominator().is_one() {
+            denominators += u64::from(x.denominator().bit_len());
+        }
+    }
+    let height = u64::from(numerator) + denominators;
+    check_storage(degree, height)?;
+    Ok((degree, height))
+}
+
+fn check_storage(degree: u64, height: u64) -> crate::Result<()> {
+    if degree > 128 || height > 16_384 || degree.max(1).pow(3) * (height + 16) > 1 << 27 {
+        return Err(crate::Error::ResourceLimit);
+    }
+    Ok(())
+}
+
 /// Reusable exact root counts and isolating intervals for a rational polynomial.
 ///
 /// The chain stores integer coefficients. Repeated roots count once. For
@@ -39,22 +65,7 @@ impl SturmSequence {
     /// `d³(h + 16) ≤ 2²⁷`. This estimates subresultant chain storage
     /// before copying the input. [`Self::new`] has no such restrictions.
     pub fn checked_from_coefficients(c: &[Rational]) -> crate::Result<Self> {
-        if c.len() > 129 {
-            return Err(crate::Error::ResourceLimit);
-        }
-        let d = c.iter().rposition(|x| !x.is_zero()).unwrap_or(0).max(1) as u64;
-        let mut numerator = 0;
-        let mut denominators = 0u64;
-        for x in c {
-            numerator = numerator.max(x.numerator().bit_len());
-            if !x.denominator().is_one() {
-                denominators += u64::from(x.denominator().bit_len());
-            }
-        }
-        let h = u64::from(numerator) + denominators;
-        if h > 16_384 || d.pow(3) * (h + 16) > 1 << 27 {
-            return Err(crate::Error::ResourceLimit);
-        }
+        checked_shape(c)?;
         Ok(Self::new(&Poly::new(c.to_vec())))
     }
 
@@ -143,6 +154,37 @@ impl SturmSequence {
     /// ```
     pub fn tarski_query(&self, q: &Poly<Rational>, lo: &Rational, hi: &Rational) -> isize {
         tarski_query(&self.chain[0], q, lo, hi)
+    }
+
+    /// Bounded [Sturm–Tarski query](Self::tarski_query) for bindings.
+    /// The ascending coefficients of Q must pass the checks of
+    /// [`Self::checked_from_coefficients`]. Let e and h denote its degree
+    /// and estimated height. Constant Q only needs the ordinary root count.
+    ///
+    /// For a new remainder chain, let d and b be the degree and maximum
+    /// coefficient bit length of the stored primitive squarefree P. Apply
+    /// the same limits to d and the combined height b + h + e(b + 1).
+    /// Failing either check gives [`crate::Error::ResourceLimit`].
+    pub fn checked_tarski_query(
+        &self,
+        q: &[Rational],
+        lo: &Rational,
+        hi: &Rational,
+    ) -> crate::Result<isize> {
+        let (e, h) = checked_shape(q)?;
+        let d = self.distinct_degree() as u64;
+        if d == 0 || lo >= hi || h == 0 {
+            return Ok(0);
+        }
+        if e == 0 {
+            return Ok(q[0].signum() as isize * self.count_real_roots_in(lo, hi) as isize);
+        }
+        // Forming P′Q costs at most 14 extra bits for d,e ≤ 128,
+        // covered by the 16-bit margin. Pseudo-reduction uses e steps,
+        // each multiplying by a coefficient of P and subtracting.
+        let b = u64::from(self.chain[0].iter().map(Int::bit_len).max().unwrap());
+        check_storage(d, b + h + e * (b + 1))?;
+        Ok(self.tarski_query(&Poly::new(q.to_vec()), lo, hi))
     }
 
     /// True if every complex root is real and belongs to the **closed**

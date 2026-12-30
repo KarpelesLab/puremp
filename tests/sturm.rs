@@ -199,6 +199,48 @@ fn checked_coefficients_bound_storage_before_copying() {
     );
 }
 
+#[test]
+fn checked_tarski_query_limits_and_trailing_zeros() {
+    let lo = Q::ZERO;
+    let hi = Q::from(2);
+    let limit = Err(puremp::Error::ResourceLimit);
+    let s = SturmSequence::new(&polynomial(&[-2, 0, 1]));
+    let query = |q: &[Q]| s.checked_tarski_query(q, &lo, &hi);
+    assert_eq!(query(&[]), Ok(0));
+    assert_eq!(query(&vec![Q::ZERO; 129]), Ok(0));
+    assert_eq!(query(&[Q::MINUS_ONE, Q::ZERO]), Ok(-1));
+    assert_eq!(query(&[Q::power_of_two(-1), Q::MINUS_ONE]), Ok(-1));
+    assert_eq!(query(&vec![Q::ZERO; 130]), limit);
+    assert_eq!(query(&[Q::power_of_two(16_384)]), limit);
+    assert_eq!(query(&vec![Q::power_of_two(-1); 129]), limit);
+    // Here b=2 and e=1. The combined height reaches 16384 at h=16379.
+    assert_eq!(query(&[Q::power_of_two(16_378), Q::ONE]), Ok(1));
+    assert_eq!(query(&[Q::power_of_two(16_379), Q::ONE]), limit);
+
+    // P=x^128-1, Q=x^e. Both pass the standalone checks. The combined
+    // estimate 128³(1+1+2e+16) hits 2²⁷ at e=23.
+    let mut p = vec![Q::ZERO; 129];
+    p[0] = Q::MINUS_ONE;
+    p[128] = Q::ONE;
+    let s = SturmSequence::checked_from_coefficients(&p).unwrap();
+    let mut q = vec![Q::ZERO; 129];
+    q[23] = Q::ONE;
+    assert_eq!(s.checked_tarski_query(&q, &lo, &hi), Ok(1));
+    q[24] = Q::ONE;
+    assert!(SturmSequence::checked_from_coefficients(&q).is_ok());
+    assert_eq!(s.checked_tarski_query(&q, &lo, &hi), limit);
+    assert_eq!(s.checked_tarski_query(&q, &hi, &lo), Ok(0));
+
+    // A sequence made by the unrestricted constructor can be larger.
+    p.insert(1, Q::ZERO);
+    let wide = SturmSequence::new(&Poly::new(p));
+    assert_eq!(
+        wide.checked_tarski_query(&[Q::ZERO, Q::ONE], &lo, &hi),
+        limit
+    );
+    assert_eq!(wide.checked_tarski_query(&[Q::ONE], &lo, &hi), Ok(1));
+}
+
 #[cfg(feature = "float")]
 #[test]
 fn verify_dense_roots_at_the_two_rounding_boundaries() {
@@ -287,6 +329,7 @@ fn tarski_queries_at_shared_and_repeated_endpoints() {
                     .map(|x| q.eval(x).signum() as isize)
                     .sum::<isize>();
                 assert_eq!(s.tarski_query(&q, lo, hi), expected, "{q} ({lo}, {hi}]");
+                assert_eq!(s.checked_tarski_query(q.coeffs(), lo, hi), Ok(expected));
             }
         }
     }

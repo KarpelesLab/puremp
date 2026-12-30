@@ -740,3 +740,26 @@ fn signed_products_with_long_borrows() {
     check_product(&a, &b, 1, true);
     check_product(&a, &b, 1, false);
 }
+
+#[test]
+fn signed_products_with_exceptionally_wide_terms() {
+    let mut a = vec![Int::ONE; 96];
+    let mut b = vec![-Int::ONE; 96];
+    a[0] = -Int::ONE.mul_2k(2048);
+    a[95] = Int::ONE.mul_2k(1536);
+    check_product(&a, &b, 1, true);
+    check_product(&b, &a, 1, false);
+    b[40] = Int::ONE.mul_2k(1792);
+    // Three wide terms use the ordinary dense path.
+    check_product(&a, &b, 3, false);
+    a[0] = Int::ONE;
+    // The product of the two wide terms lies beyond the prefix.
+    check_product(&a, &b, 5, false);
+    check_product(&a, &b, 5, true);
+    // The narrow product is identically zero.
+    b.fill(Int::ZERO);
+    b[0] = Int::ONE.mul_2k(1536);
+    b[95] = -Int::ONE.mul_2k(2048);
+    a.fill(Int::ONE);
+    check_product(&a, &b, 1, true);
+}

@@ -17,6 +17,38 @@ pub(crate) fn slot_bits(a: &[Int], b: &[Int]) -> u32 {
 // Both inputs are nonempty. Use the width from slot_bits so callers
 // with a resource budget can check the packed size before allocating.
 pub(crate) fn prefix(a: &[Int], b: &[Int], k: u32, len: usize) -> Vec<Int> {
+    if k < 512 || a.len().min(b.len()) < super::KRONECKER_THRESHOLD {
+        return dense(a, b, k, len);
+    }
+    // One or two exceptionally wide terms can dominate the size of
+    // every slot. Reserving k/6 bits per input leaves enough room for
+    // carries and the count term in a slot of at most half the width.
+    // Limit direct corrections to two so the extra work stays linear.
+    let wide = |x: &Int| x.bit_len() > k / 6;
+    if a.iter().chain(b).filter(|x| wide(x)).nth(2).is_some() {
+        return dense(a, b, k, len);
+    }
+    let narrow = |xs: &[Int]| -> Vec<_> {
+        xs.iter()
+            .map(|x| if wide(x) { Int::ZERO } else { x.clone() })
+            .collect()
+    };
+    let (u, v) = (narrow(a), narrow(b));
+    let mut out = dense(&u, &v, slot_bits(&u, &v), len);
+    // ab = uv + (a−u)b + (b−v)u. Each cross term occurs once.
+    for (original, rhs) in [(a, b), (b, u.as_slice())] {
+        for (i, x) in original.iter().take(len).enumerate() {
+            if wide(x) {
+                for (z, y) in out[i..].iter_mut().zip(rhs) {
+                    z.addmul(x, y);
+                }
+            }
+        }
+    }
+    out
+}
+
+fn dense(a: &[Int], b: &[Int], k: u32, len: usize) -> Vec<Int> {
     let k = k as usize;
     let full = a.len() + b.len() - 1;
     k.checked_mul(full)
@@ -120,4 +152,44 @@ fn unpack(z: &Int, k: usize, len: usize) -> Vec<Int> {
         });
     }
     out
+}
+
+#[cfg(all(test, feature = "std"))]
+#[test]
+#[ignore = "paired release timings for polynomials with uneven coefficient sizes"]
+fn measure_wide_coefficients() {
+    use std::{hint::black_box, time::Instant};
+    for (n, m, bits) in [(64, 512, 256), (512, 513, 2048), (32, 513, 4096)] {
+        let operand = |len| {
+            let mut v: Vec<_> = (0..len)
+                .map(|i| Int::from(((i * 34567) % 262139) as i64 - 131069))
+                .collect();
+            v[len / 2] = Int::ONE.mul_2k(bits) - Int::ONE;
+            v
+        };
+        let (a, b) = (operand(n), operand(m));
+        let k = slot_bits(&a, &b);
+        let len = n + m - 1;
+        assert_eq!(dense(&a, &b, k, len), prefix(&a, &b, k, len));
+        let mut samples = [Vec::with_capacity(9), Vec::with_capacity(9)];
+        for i in 0..9 {
+            for j in [i % 2, 1 - i % 2] {
+                let start = Instant::now();
+                black_box(if j == 0 {
+                    dense(&a, &b, k, len)
+                } else {
+                    prefix(&a, &b, k, len)
+                });
+                samples[j].push(start.elapsed());
+            }
+        }
+        for times in &mut samples {
+            times.sort_unstable();
+        }
+        std::println!(
+            "{n}×{m}, {bits} bits, dense {:?}, corrected {:?}",
+            samples[0][4],
+            samples[1][4]
+        );
+    }
 }

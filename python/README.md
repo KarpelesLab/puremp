@@ -985,6 +985,80 @@ representation limits. Check input lengths, precision, scale differences,
 exponents and output sizes against available resources before calling into
 the library. Excessive requests can exhaust memory and abort the process.
 
+## Constants and digits of π
+
+`Float.pi`, `Float.e`, `Float.ln2`, `Float.euler_gamma`, `Float.catalan`,
+`Float.tau`, `Float.sqrt_pi`, `Float.inv_pi`, `Float.golden_ratio`,
+`Float.apery`, `Float.glaisher` and `Float.khinchin` accept `precision`
+and `rounding`. They default to 53 bits and nearest-even rounding.
+`Float.pi_machin` and `Float.pi_chudnovsky` select the indicated series
+directly. All these names also work in `Float.eval`. The Glaisher and
+Khinchin series use at most 32,768 working bits, including guard bits.
+Failure to certify the requested rounding raises `ArithmeticError`.
+
+```pycon
+>>> from puremp import Float, Int, Rational, RoundingMode
+>>> Float.pi_machin(256) == Float.pi_chudnovsky(256) == Float.pi(256)
+True
+>>> Float.apery(113) == Float(3).zeta(113)
+True
+>>> Float.inv_pi(12, RoundingMode.TOWARD_NEGATIVE) < Float.inv_pi(12, RoundingMode.TOWARD_POSITIVE)
+True
+
+```
+
+`Float.pi_digits(places)` and `Float.pi_hex_digits(places)` truncate π
+after exactly the requested number of fractional digits, up to 2²⁴.
+`Float.pi_hex_block(offset, count)` starts at fractional digit zero
+and preserves leading zeros. It can extract up to 4,096 digits at
+offsets through 2²⁶ without generating the entire prefix.
+For a complete prefix, use `pi_hex_digits`.
+
+```pycon
+>>> Float.pi_digits(6)
+'3.141592'
+>>> Float.pi_hex_digits(8)
+'3.243f6a88'
+>>> Float.pi_hex_block(12, 6)
+'08d313'
+
+```
+
+`best_pi(max_denominator)` returns the closest `Rational` to π under
+the given bound. `best_rational(name, max_denominator)` accepts any
+constant name above and returns a `RationalApproximation` named tuple.
+The fields `value`, `error_lower` and `error_upper` are exact rationals.
+The error bounds enclose the constant minus `value`. For example, a
+negative upper bound proves the chosen fraction is too large. Pass a
+positive Python integer or `Int` of at most 4,096 bits as the bound.
+
+```pycon
+>>> from puremp import best_pi, best_rational, verify_machin
+>>> best_pi(7) == Rational(22, 7)
+True
+>>> a = best_rational("pi", Int(314))
+>>> a.value == Rational(355, 113) and a.error_upper < 0
+True
+>>> best_rational("golden_ratio", 314).value == Rational(377, 233)
+True
+
+```
+
+`verify_machin(denominators, coefficients)` checks the exact angle sum
+`a[0] π/4 + Σ a[i+1] atan(1/n[i]) = 0`, including full turns. Both
+iterables contain signed 64-bit integers. Supply at most 4,096
+denominators of at least two and one more coefficient than denominator.
+Invalid inputs or excessive work raise an exception. The verifier and
+both fraction functions are also available as static methods on `Float`.
+
+```pycon
+>>> verify_machin([5, 239], [1, -4, 1])
+True
+>>> verify_machin([5, 239], [9, -4, 1])
+False
+
+```
+
 ## Numerical functions
 
 `Float.eval("sqrt(2) + pi", precision=128)` evaluates a real arithmetic
@@ -1005,8 +1079,7 @@ to choose a different result precision or rounding direction.
 `gamma`, `ln_gamma` and `zeta` use the
 same controls. These checked methods reject nonfinite and out-of-domain
 arguments with `ValueError`. For `zeta`, supply a nonnegative argument
-other than one. The class methods `Float.pi`, `Float.e`, `Float.ln2`,
-`Float.euler_gamma` and `Float.catalan` accept precision and rounding.
+other than one.
 
 For tiny inputs, `x.exp2m1()` computes 2ˣ − 1 without losing the small
 difference. Its inverse is `log2p1`. Use `exp10m1` and `log10p1` for base

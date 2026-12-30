@@ -17,6 +17,7 @@ import sys as _sys
 __all__ = [
     "Int", "Rational", "Float", "Decimal", "Complex", "Interval", "Matrix", "FloatMatrix",
     "RoundingMode", "Rounding", "RefinedSolution", "CertifiedZero", "parallel_threads", "__version__",
+    "RationalApproximation", "best_pi", "best_rational", "verify_machin",
 ]
 
 
@@ -140,6 +141,9 @@ _f.bind("to_shortest_string", _Raw, _F)
 _f.bind("to_double", _Double, _F)
 _f.bind("precision", _U64, _F)
 _f.bind("pi", _F, _U64, _CInt)
+_f.optional("pi_digits", _Raw, _U32)
+_f.optional("pi_hex_digits", _Raw, _U32)
+_f.optional("pi_hex_block", _Raw, _U64, _U32)
 if hasattr(_lib, "puremp_float_eval"):
     _f.bind("eval", _F, _Text, _U64, _CInt)
 _f.bind("div", _F, _F, _F, _U64, _CInt)
@@ -165,6 +169,7 @@ for _names, _arity, _rounded in (
     ("checked_add checked_sub checked_mul checked_div agm", 2, True),
     ("exp2 expm1 log2 log1p sinpi cospi asin acos atan sinh cosh tanh asinh acosh atanh erf erfc gamma ln_gamma zeta", 1, True),
     ("e ln2 euler_gamma catalan", 0, True),
+    ("pi_machin pi_chudnovsky tau sqrt_pi inv_pi golden_ratio apery glaisher khinchin", 0, True),
     ("si ci cin shi chi", 1, True),
     ("lambert_w lambert_wm1 ei e1 fresnel_c fresnel_s elliptic_k elliptic_e", 1, True),
     ("gamma_p_inv gamma_q_inv elliptic_pi elliptic_f incomplete_elliptic_e jacobi_sn jacobi_cn jacobi_dn", 2, True),
@@ -197,6 +202,11 @@ _d.bind("pow", _D, _D, _U32)
 
 
 _Size = _ct.c_size_t
+_best_pi = _bind("best_pi", _R, _I) if hasattr(_lib, "puremp_best_pi") else None
+_best_rational = (_bind("best_rational", _R, _Text, _I, _ct.POINTER(_R), _ct.POINTER(_R))
+                  if hasattr(_lib, "puremp_best_rational") else None)
+_verify_machin = (_bind("verify_machin", _CInt, _ct.POINTER(_I64), _Size, _ct.POINTER(_I64), _Size)
+                  if hasattr(_lib, "puremp_verify_machin") else None)
 _threads = (_bind("parallel_threads", _Size)
             if hasattr(_lib, "puremp_parallel_threads") else None)
 
@@ -779,6 +789,59 @@ class Rational(_Number):
         return NotImplemented if other is NotImplemented else other / self
 
 
+RationalApproximation = _namedtuple("RationalApproximation", "value error_lower error_upper")
+RationalApproximation.__doc__ = """Closest fraction and bounds on the constant minus that fraction."""
+
+
+def _denominator_bound(value):
+    return value if isinstance(value, Int) else Int(_op.index(value))
+
+
+def best_pi(max_denominator):
+    """Return the closest Rational to pi with denominator at most max_denominator."""
+    if _best_pi is None:
+        raise NotImplementedError("Rebuild puremp for best_pi()")
+    return Rational._own(_best_pi(_denominator_bound(max_denominator)), ValueError)
+
+
+def best_rational(name, max_denominator):
+    """Return a RationalApproximation to a named constant, including signed error bounds."""
+    if _best_rational is None:
+        raise NotImplementedError("Rebuild puremp for best_rational()")
+    lo, hi = _R(), _R()
+    value = _best_rational(_text(name), _denominator_bound(max_denominator),
+                           _ct.byref(lo), _ct.byref(hi))
+    return RationalApproximation(Rational._own(value, ValueError), Rational._own(lo), Rational._own(hi))
+
+
+def verify_machin(denominators, coefficients):
+    """Check a[0] pi/4 + sum(a[i+1] atan(1/n[i])) == 0 exactly, including full turns."""
+    if _verify_machin is None:
+        raise NotImplementedError("Rebuild puremp for verify_machin()")
+
+    def array(seq, limit):
+        values = []
+        for x in seq:
+            if len(values) == limit:
+                raise ValueError("too many Machin terms")
+            values.append(_integer(x, 64, signed=True))
+        return (_I64 * len(values))(*values)
+
+    ns = array(denominators, 4096)
+    a = array(coefficients, len(ns) + 1)
+    result = _verify_machin(ns, len(ns), a, len(a))
+    if result < 0:
+        raise ValueError("invalid Machin parameters or work limit exceeded")
+    return bool(result)
+
+
+def _pi_text(name, *args):
+    ptr = _f.require(name)(*args)
+    if not ptr:
+        raise ValueError(f"Float.{name} request exceeds the work limit")
+    return _read(ptr)
+
+
 def _precision(value):
     # The ABI receives a uint64_t but the underlying bit count is uint32_t.
     return _integer(value, 32, positive=True)
@@ -910,6 +973,35 @@ class Float(_Number, _ZetaFunctions):
     @classmethod
     def pi(cls, precision=53, rounding=RoundingMode.NEAREST):
         return cls._own(_f.pi(_precision(precision), _mode(rounding, RoundingMode)))
+
+    @classmethod
+    def pi_machin(cls, precision=53, rounding=RoundingMode.NEAREST):
+        """Compute pi with Machin's arctangent formula."""
+        return cls._constant("pi_machin", precision, rounding)
+
+    @classmethod
+    def pi_chudnovsky(cls, precision=53, rounding=RoundingMode.NEAREST):
+        """Compute pi with the Chudnovsky series."""
+        return cls._constant("pi_chudnovsky", precision, rounding)
+
+    @staticmethod
+    def pi_digits(places):
+        """Truncate pi to exactly `places` fractional decimal digits."""
+        return _pi_text("pi_digits", _integer(places, 32))
+
+    @staticmethod
+    def pi_hex_digits(places):
+        """Truncate pi to exactly `places` lowercase hexadecimal fractional digits."""
+        return _pi_text("pi_hex_digits", _integer(places, 32))
+
+    @staticmethod
+    def pi_hex_block(offset, count):
+        """Extract `count` hexadecimal fractional digits of pi, starting at zero-based offset."""
+        return _pi_text("pi_hex_block", _integer(offset, 64), _integer(count, 32))
+
+    best_pi = staticmethod(best_pi)
+    best_rational = staticmethod(best_rational)
+    verify_machin = staticmethod(verify_machin)
 
     @classmethod
     def from_exact_string(cls, text):
@@ -1621,6 +1713,41 @@ class Float(_Number, _ZetaFunctions):
     @classmethod
     def catalan(cls, precision=53, rounding=RoundingMode.NEAREST):
         return cls._constant("catalan", precision, rounding)
+
+    @classmethod
+    def tau(cls, precision=53, rounding=RoundingMode.NEAREST):
+        """Return the full turn in radians, 2 pi."""
+        return cls._constant("tau", precision, rounding)
+
+    @classmethod
+    def sqrt_pi(cls, precision=53, rounding=RoundingMode.NEAREST):
+        """Return the square root of pi."""
+        return cls._constant("sqrt_pi", precision, rounding)
+
+    @classmethod
+    def inv_pi(cls, precision=53, rounding=RoundingMode.NEAREST):
+        """Return the reciprocal of pi."""
+        return cls._constant("inv_pi", precision, rounding)
+
+    @classmethod
+    def golden_ratio(cls, precision=53, rounding=RoundingMode.NEAREST):
+        """Return the golden ratio (1 + sqrt(5))/2."""
+        return cls._constant("golden_ratio", precision, rounding)
+
+    @classmethod
+    def apery(cls, precision=53, rounding=RoundingMode.NEAREST):
+        """Return Apéry's constant zeta(3)."""
+        return cls._constant("apery", precision, rounding)
+
+    @classmethod
+    def glaisher(cls, precision=53, rounding=RoundingMode.NEAREST):
+        """Return the Glaisher–Kinkelin constant."""
+        return cls._constant("glaisher", precision, rounding)
+
+    @classmethod
+    def khinchin(cls, precision=53, rounding=RoundingMode.NEAREST):
+        """Return Khinchin's continued fraction constant."""
+        return cls._constant("khinchin", precision, rounding)
 
     @staticmethod
     def _stieltjes(name, n, precision, rounding, a):

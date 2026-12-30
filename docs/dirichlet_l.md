@@ -225,3 +225,29 @@ tables from evaluation on previously constructed characters.
 cargo test --release --no-default-features --features lfunctions \
   --test dirichlet_l character_benchmarks -- --ignored --nocapture
 ```
+
+### Calling from C
+
+Build with the `ffi` feature and include `puremp.h`. Each character owns
+a copy of its table. Use `SIZE_MAX` for zero entries. The real and complex
+L-function calls borrow their inputs and return independently owned values.
+
+```c
+#include "puremp.h"
+
+PurempComplex *quartic_l(const PurempComplex *s) {
+    const size_t table[] = { SIZE_MAX, 0, 1, 3, 2 };
+    PurempCharacter *chi = puremp_character_from_exponents(5, 4, table);
+    if (!chi) return NULL;
+    PurempComplex *value = puremp_character_complex_l(chi, s, 128, 0);
+    puremp_character_free(chi);
+    return value;  /* Caller frees a non-null result with puremp_complex_free. */
+}
+```
+
+For an exact result, `puremp_character_l_at_nonpositive_coefficients`
+and `puremp_character_jacobi_sum_coefficients` return a one-row
+`PurempMatrix`. Read a coefficient with `puremp_matrix_get(m, 0, j)`,
+free the returned rational with `puremp_rat_free`, and release the row
+with `puremp_matrix_free`. The [C tests](https://github.com/KarpelesLab/puremp/blob/master/tests/ffi_lfunctions.c)
+show the exact and numerical APIs together.

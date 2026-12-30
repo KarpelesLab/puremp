@@ -39,7 +39,7 @@ fn restrict_units(table: &mut [Phase], old: usize) {
     }
 }
 
-fn check_modulus(q: usize) -> Result<()> {
+pub(crate) fn check_modulus(q: usize) -> Result<()> {
     match q {
         0 => Err(Error::Domain),
         1..=MAX_MODULUS => Ok(()),

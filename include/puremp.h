@@ -501,6 +501,121 @@ PurempComplex *puremp_complex_sub(const PurempComplex *a, const PurempComplex *b
 PurempComplex *puremp_complex_mul(const PurempComplex *a, const PurempComplex *b);
 PurempComplex *puremp_complex_div(const PurempComplex *a, const PurempComplex *b);
 
+/* --- Dirichlet characters and L-functions ---
+ *
+ * Each constructor or transformation returns a fresh, owned handle.
+ * Moduli range from 1 through 65536. The quadratic discriminant must be
+ * nonzero, congruent to 0 or 1 modulo 4, and have magnitude at most 65536.
+ * from_exponents copies a table of exactly modulus entries, indexed by
+ * residues starting at 0. Use SIZE_MAX for zero, otherwise e < order for
+ * exp(2*pi*i*e/order). It validates multiplicativity and reduces the order.
+ */
+typedef struct PurempCharacter PurempCharacter;
+PurempCharacter *puremp_character_principal(size_t modulus);
+PurempCharacter *puremp_character_quadratic(int64_t discriminant);
+PurempCharacter *puremp_character_from_exponents(size_t modulus, size_t order, const size_t *table);
+void puremp_character_free(PurempCharacter *c);
+
+/* Modulus, order and conductor return zero on error. */
+size_t puremp_character_modulus(const PurempCharacter *c);
+size_t puremp_character_order(const PurempCharacter *c);
+size_t puremp_character_conductor(const PurempCharacter *c);
+/* Parity is 0 for even and 1 for odd. Predicates give 0 or 1.
+ * These four accessors return -1 on error. */
+int puremp_character_parity(const PurempCharacter *c);
+int puremp_character_is_real(const PurempCharacter *c);
+int puremp_character_is_principal(const PurempCharacter *c);
+int puremp_character_is_primitive(const PurempCharacter *c);
+/* Exponent in the reduced order, -1 for a zero value, -2 on error. */
+int puremp_character_exponent(const PurempCharacter *c, size_t n);
+/* Value at n, or -2 for a nonreal character or invalid handle. */
+int puremp_character_real_value(const PurempCharacter *c, size_t n);
+
+/* Induction requires a multiple of the original modulus. Multiplication
+ * uses the least common multiple. The zeroth power is principal. */
+PurempCharacter *puremp_character_primitive(const PurempCharacter *c);
+PurempCharacter *puremp_character_conjugate(const PurempCharacter *c);
+PurempCharacter *puremp_character_induce(const PurempCharacter *c, size_t modulus);
+PurempCharacter *puremp_character_pow(const PurempCharacter *c, uint64_t n);
+PurempCharacter *puremp_character_mul(const PurempCharacter *a, const PurempCharacter *b);
+
+/* Exact L(-n,chi) for a real character, with n <= 512. */
+PurempRat *puremp_character_l_at_nonpositive(const PurempCharacter *c, uint64_t n);
+/* Each coefficient vector is an owned one-row rational matrix, indexed by
+ * increasing powers of the root of unity starting at exponent zero. For
+ * L(-n,chi) its width is the order of chi. For a Jacobi sum the characters
+ * must have equal moduli and the width is the LCM of their orders. */
+PurempMatrix *puremp_character_l_at_nonpositive_coefficients(const PurempCharacter *c, uint64_t n);
+PurempMatrix *puremp_character_jacobi_sum_coefficients(const PurempCharacter *a, const PurempCharacter *b);
+
+/* All rounded functions below take precision > 0 in bits and rounding
+ * code 0 through 4. Components are rounded independently. Poles, domain
+ * errors and unresolved rounding at the work limit give NULL. */
+PurempComplex *puremp_character_value(const PurempCharacter *c, size_t n, uint64_t precision, int rounding);
+PurempFloat *puremp_character_l(const PurempCharacter *c, const PurempFloat *s, uint64_t precision, int rounding);
+PurempComplex *puremp_character_complex_l(const PurempCharacter *c, const PurempComplex *s, uint64_t precision, int rounding);
+/* The first derivative is taken with respect to s. */
+PurempFloat *puremp_character_l_derivative(const PurempCharacter *c, const PurempFloat *s, uint64_t precision, int rounding);
+PurempComplex *puremp_character_complex_l_derivative(const PurempCharacter *c, const PurempComplex *s, uint64_t precision, int rounding);
+/* The completion multiplies L(s,chi) by (q/pi)^((s+a)/2) Gamma((s+a)/2)
+ * using modulus q and parity a. */
+PurempComplex *puremp_character_completed_l(const PurempCharacter *c, const PurempComplex *s, uint64_t precision, int rounding);
+
+/* The Gauss sum uses exp(2*pi*i*k*n/q), with k = 1 by default.
+ * Root numbers require primitive characters. Jacobi sums require equal moduli. */
+PurempComplex *puremp_character_gauss_sum(const PurempCharacter *c, uint64_t precision, int rounding);
+PurempComplex *puremp_character_gauss_sum_at(const PurempCharacter *c, int64_t k, uint64_t precision, int rounding);
+PurempComplex *puremp_character_root_number(const PurempCharacter *c, uint64_t precision, int rounding);
+PurempComplex *puremp_character_jacobi_sum(const PurempCharacter *a, const PurempCharacter *b, uint64_t precision, int rounding);
+
+/* Gamma_R(s) = pi^(-s/2) Gamma(s/2), Gamma_C(s) = 2 (2*pi)^(-s) Gamma(s).
+ * Completed zeta is Gamma_R(s) zeta(s), with poles at zero and one. */
+PurempComplex *puremp_complex_gamma_r(const PurempComplex *s, uint64_t precision, int rounding);
+PurempComplex *puremp_complex_gamma_c(const PurempComplex *s, uint64_t precision, int rounding);
+PurempComplex *puremp_complex_completed_zeta(const PurempComplex *s, uint64_t precision, int rounding);
+PurempComplex *puremp_complex_digamma(const PurempComplex *s, uint64_t precision, int rounding);
+PurempComplex *puremp_complex_polygamma(const PurempComplex *s, uint64_t n, uint64_t precision, int rounding);
+
+/* Dirichlet eta and beta. At s=1 these give log(2) and pi/4. */
+PurempFloat *puremp_float_dirichlet_eta(const PurempFloat *s, uint64_t precision, int rounding);
+PurempFloat *puremp_float_dirichlet_beta(const PurempFloat *s, uint64_t precision, int rounding);
+PurempComplex *puremp_complex_dirichlet_eta(const PurempComplex *s, uint64_t precision, int rounding);
+PurempComplex *puremp_complex_dirichlet_beta(const PurempComplex *s, uint64_t precision, int rounding);
+
+/* Entire Riemann xi equals s*(s-1)/2 times completed zeta, with xi(0)
+ * and xi(1) equal to 1/2. Riemann-Siegel theta is continuous from theta(0)=0.
+ * Hardy Z(t) = exp(i*theta(t)) zeta(1/2+i*t) is real and even. */
+PurempFloat *puremp_float_riemann_xi(const PurempFloat *s, uint64_t precision, int rounding);
+PurempComplex *puremp_complex_riemann_xi(const PurempComplex *s, uint64_t precision, int rounding);
+PurempFloat *puremp_float_riemann_siegel_theta(const PurempFloat *t, uint64_t precision, int rounding);
+PurempFloat *puremp_float_hardy_z(const PurempFloat *t, uint64_t precision, int rounding);
+
+/* The regularized functions subtract 1/(s-1) and continue through s=1.
+ * Derivatives are first derivatives in s, after regularization when requested.
+ * A Hurwitz shift a must be positive. The rational variants take a exactly. */
+PurempComplex *puremp_complex_riemann_zeta(const PurempComplex *s, uint64_t precision, int rounding);
+PurempComplex *puremp_complex_hurwitz_zeta(const PurempComplex *s, const PurempFloat *a, uint64_t precision, int rounding);
+PurempFloat *puremp_float_zeta_regularized(const PurempFloat *s, uint64_t precision, int rounding);
+PurempFloat *puremp_float_zeta_derivative(const PurempFloat *s, uint64_t precision, int rounding);
+PurempFloat *puremp_float_zeta_regularized_derivative(const PurempFloat *s, uint64_t precision, int rounding);
+PurempFloat *puremp_float_hurwitz_zeta_rational(const PurempFloat *s, const PurempRat *a, uint64_t precision, int rounding);
+PurempFloat *puremp_float_hurwitz_zeta_regularized(const PurempFloat *s, const PurempFloat *a, uint64_t precision, int rounding);
+PurempFloat *puremp_float_hurwitz_zeta_regularized_rational(const PurempFloat *s, const PurempRat *a, uint64_t precision, int rounding);
+PurempFloat *puremp_float_hurwitz_zeta_derivative(const PurempFloat *s, const PurempFloat *a, uint64_t precision, int rounding);
+PurempFloat *puremp_float_hurwitz_zeta_derivative_rational(const PurempFloat *s, const PurempRat *a, uint64_t precision, int rounding);
+PurempFloat *puremp_float_hurwitz_zeta_regularized_derivative(const PurempFloat *s, const PurempFloat *a, uint64_t precision, int rounding);
+PurempFloat *puremp_float_hurwitz_zeta_regularized_derivative_rational(const PurempFloat *s, const PurempRat *a, uint64_t precision, int rounding);
+PurempComplex *puremp_complex_zeta_regularized(const PurempComplex *s, uint64_t precision, int rounding);
+PurempComplex *puremp_complex_zeta_derivative(const PurempComplex *s, uint64_t precision, int rounding);
+PurempComplex *puremp_complex_zeta_regularized_derivative(const PurempComplex *s, uint64_t precision, int rounding);
+PurempComplex *puremp_complex_hurwitz_zeta_rational(const PurempComplex *s, const PurempRat *a, uint64_t precision, int rounding);
+PurempComplex *puremp_complex_hurwitz_zeta_regularized(const PurempComplex *s, const PurempFloat *a, uint64_t precision, int rounding);
+PurempComplex *puremp_complex_hurwitz_zeta_regularized_rational(const PurempComplex *s, const PurempRat *a, uint64_t precision, int rounding);
+PurempComplex *puremp_complex_hurwitz_zeta_derivative(const PurempComplex *s, const PurempFloat *a, uint64_t precision, int rounding);
+PurempComplex *puremp_complex_hurwitz_zeta_derivative_rational(const PurempComplex *s, const PurempRat *a, uint64_t precision, int rounding);
+PurempComplex *puremp_complex_hurwitz_zeta_regularized_derivative(const PurempComplex *s, const PurempFloat *a, uint64_t precision, int rounding);
+PurempComplex *puremp_complex_hurwitz_zeta_regularized_derivative_rational(const PurempComplex *s, const PurempRat *a, uint64_t precision, int rounding);
+
 /* The bounds must be ordered. They are rounded outward. Infinite endpoints
  * are allowed for unbounded real intervals. Precision is a positive bit count. */
 PurempInterval *puremp_interval_new(const PurempFloat *lo, const PurempFloat *hi, uint64_t precision);

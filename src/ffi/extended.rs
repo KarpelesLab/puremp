@@ -18,6 +18,15 @@ fn decimal_rounding(code: c_int) -> Option<Rounding> {
     })
 }
 
+// SAFETY: Non-null data points to len initialized items, valid for the
+// duration of the call.
+unsafe fn borrow_nonempty<'a, T>(data: *const T, len: usize) -> Option<&'a [T]> {
+    if data.is_null() || len == 0 || len > isize::MAX as usize / size_of::<T>() {
+        return None;
+    }
+    Some(unsafe { core::slice::from_raw_parts(data, len) })
+}
+
 // Each entry point validates nulls before borrowing the handles. The closure
 // computes an Option so nulls, arithmetic errors and unwinds share one exit.
 macro_rules! operation {
@@ -369,6 +378,9 @@ operation! {
 
 mod aggregate;
 pub use aggregate::*;
+
+mod lfunctions;
+pub use lfunctions::*;
 
 mod lattice;
 pub use lattice::*;

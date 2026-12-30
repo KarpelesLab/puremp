@@ -1,0 +1,323 @@
+//! Exact Dirichlet characters, finite sums and certified L-functions.
+use super::*;
+use crate::{
+    Complex, Matrix,
+    lfunctions::{
+        DirichletCharacter, check_modulus, checked_completed_zeta, checked_gamma_c, checked_gamma_r,
+    },
+};
+use alloc::vec::Vec;
+
+type C = Complex<Float>;
+
+/// One full period of a Dirichlet character, stored as exact roots of unity.
+pub struct PurempCharacter(DirichletCharacter);
+aggregate::release!(puremp_character_free, PurempCharacter);
+
+fn character_handle(chi: DirichletCharacter) -> *mut PurempCharacter {
+    Box::into_raw(Box::new(PurempCharacter(chi)))
+}
+
+/// Principal character of modulus 1 through 65,536, or null on error.
+#[unsafe(no_mangle)]
+pub extern "C" fn puremp_character_principal(modulus: usize) -> *mut PurempCharacter {
+    catch_pointer(|| {
+        DirichletCharacter::principal(modulus)
+            .ok()
+            .map(character_handle)
+    })
+}
+
+/// Kronecker character of a nonzero discriminant, or null on error.
+#[unsafe(no_mangle)]
+pub extern "C" fn puremp_character_quadratic(discriminant: i64) -> *mut PurempCharacter {
+    catch_pointer(|| {
+        DirichletCharacter::quadratic(discriminant)
+            .ok()
+            .map(character_handle)
+    })
+}
+
+/// Copies and validates one period, returning null on error. An entry
+/// `usize::MAX` represents zero and every other entry e gives exp(2πi e/order).
+///
+/// # Safety
+/// For a valid modulus and positive order, a non-null table must address
+/// `modulus` initialized entries readable for the duration of the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn puremp_character_from_exponents(
+    modulus: usize,
+    order: usize,
+    table: *const usize,
+) -> *mut PurempCharacter {
+    catch_pointer(|| {
+        check_modulus(modulus).ok()?;
+        if order == 0 {
+            return None;
+        }
+        let table = unsafe { borrow_nonempty(table, modulus) }?;
+        let mut exponents = Vec::new();
+        exponents.try_reserve_exact(modulus).ok()?;
+        exponents.extend(table.iter().map(|&e| (e != usize::MAX).then_some(e)));
+        DirichletCharacter::from_exponents(modulus, order, &exponents)
+            .ok()
+            .map(character_handle)
+    })
+}
+
+macro_rules! inspect {
+    ($name:ident($chi:ident $(, $n:ident)?) -> $out:ty, $error:expr, $body:expr, $doc:literal) => {
+        #[doc=$doc]
+        ///
+        /// # Safety
+        /// The character handle must be null or live.
+        #[unsafe(no_mangle)]
+        pub unsafe extern "C" fn $name($chi: *const PurempCharacter $(, $n:usize)?) -> $out {
+            catch_unwind(AssertUnwindSafe(|| {
+                let $chi = &unsafe { $chi.as_ref() }?.0;
+                Some($body)
+            }))
+            .ok()
+            .flatten()
+            .unwrap_or($error)
+        }
+    };
+}
+
+inspect!(puremp_character_modulus(c) -> usize, 0, c.modulus(), "Modulus, or zero on error.");
+inspect!(puremp_character_order(c) -> usize, 0, c.order(), "Order, or zero on error.");
+inspect!(puremp_character_conductor(c) -> usize, 0, c.conductor(), "Conductor, or zero on error.");
+inspect!(puremp_character_parity(c) -> c_int, -1, c.parity() as c_int, "Zero if even, one if odd, −1 on error.");
+inspect!(puremp_character_is_real(c) -> c_int, -1, c.is_real().into(), "One if real, zero otherwise, −1 on error.");
+inspect!(puremp_character_is_principal(c) -> c_int, -1, c.is_principal().into(), "One if principal, zero otherwise, −1 on error.");
+inspect!(puremp_character_is_primitive(c) -> c_int, -1, c.is_primitive().into(), "One if primitive, zero otherwise, −1 on error.");
+inspect!(
+    puremp_character_exponent(c, n) -> c_int, -2,
+    c.exponent(n).map_or(-1, |e| e as c_int),
+    "Reduced root exponent of χ(n), −1 if χ(n) vanishes, −2 on error."
+);
+inspect!(
+    puremp_character_real_value(c, n) -> c_int, -2,
+    c.real_value(n).ok()?,
+    "Value of a real character at n, or −2 on error."
+);
+
+operation! {
+    /// Primitive character inducing the input.
+    fn puremp_character_primitive(c: PurempCharacter) -> PurempCharacter { Some(c.primitive()) }
+}
+operation! {
+    /// Complex conjugate of the character.
+    fn puremp_character_conjugate(c: PurempCharacter) -> PurempCharacter { Some(c.conjugate()) }
+}
+operation! {
+    /// Induces a character at a multiple of its modulus.
+    fn puremp_character_induce(c: PurempCharacter; modulus: usize) -> PurempCharacter {
+        c.induce(modulus).ok()
+    }
+}
+operation! {
+    /// Pointwise power on the units, zero on nonunits.
+    fn puremp_character_pow(c: PurempCharacter; n: u64) -> PurempCharacter { Some(c.pow(n)) }
+}
+operation! {
+    /// Product at the least common multiple of the two moduli.
+    fn puremp_character_mul(a: PurempCharacter, b: PurempCharacter) -> PurempCharacter {
+        a.checked_mul(b).ok()
+    }
+}
+operation! {
+    /// Exact L(−n,χ) for a real character.
+    fn puremp_character_l_at_nonpositive(c: PurempCharacter; n: u64) -> PurempRat {
+        c.l_at_nonpositive(n).ok()
+    }
+}
+operation! {
+    /// One row of rational coefficients of L(−n,χ) in increasing root powers.
+    fn puremp_character_l_at_nonpositive_coefficients(c: PurempCharacter; n: u64) -> PurempMatrix {
+        let values = c.l_at_nonpositive_coefficients(n).ok()?;
+        Matrix::try_new(1, values.len(), values)
+    }
+}
+operation! {
+    /// One row of counts for each root power in the Jacobi sum.
+    fn puremp_character_jacobi_sum_coefficients(a: PurempCharacter, b: PurempCharacter) -> PurempMatrix {
+        let counts = a.jacobi_sum_coefficients(b).ok()?;
+        let mut values = Vec::new();
+        values.try_reserve_exact(counts.len()).ok()?;
+        values.extend(counts.into_iter().map(|n| Rational::from(Int::from(n))));
+        Matrix::try_new(1, values.len(), values)
+    }
+}
+
+// Inputs are borrowed handles followed by an optional integer argument.
+// All rounded entry points share the same precision and mode checks.
+macro_rules! evaluate {
+    ($name:ident($($arg:ident : $ty:ident),+ $(; $n:ident : $type:ty)?) -> $out:ident, $method:path) => {
+        operation! {
+            #[doc=concat!("Correctly rounded evaluation via `", stringify!($method), "`.")]
+            fn $name($($arg:$ty),+; $($n:$type,)? precision:u64, rounding:c_int) -> $out {
+                if precision == 0 || precision >= 1 << 30 || !(0..=4).contains(&rounding) {
+                    return None;
+                }
+                let y = $method($($arg,)+ $($n,)? precision, rounding_from_c(rounding)).ok()?;
+                evaluate!(@output $out, y)
+            }
+        }
+    };
+    (@output PurempFloat, $y:ident) => { Some($y) };
+    (@output PurempComplex, $y:ident) => { aggregate::complex($y) };
+}
+
+evaluate!(puremp_character_value(c: PurempCharacter; n: usize) -> PurempComplex,
+    DirichletCharacter::checked_value);
+evaluate!(
+    puremp_character_l(c: PurempCharacter, s: PurempFloat) -> PurempFloat,
+    DirichletCharacter::checked_l
+);
+evaluate!(
+    puremp_character_complex_l(c: PurempCharacter, s: PurempComplex) -> PurempComplex,
+    DirichletCharacter::checked_complex_l
+);
+evaluate!(
+    puremp_character_l_derivative(c: PurempCharacter, s: PurempFloat) -> PurempFloat,
+    DirichletCharacter::checked_l_derivative
+);
+evaluate!(
+    puremp_character_complex_l_derivative(c: PurempCharacter, s: PurempComplex) -> PurempComplex,
+    DirichletCharacter::checked_complex_l_derivative
+);
+evaluate!(
+    puremp_character_completed_l(c: PurempCharacter, s: PurempComplex) -> PurempComplex,
+    DirichletCharacter::checked_completed_l
+);
+evaluate!(
+    puremp_character_gauss_sum(c: PurempCharacter) -> PurempComplex,
+    DirichletCharacter::checked_gauss_sum
+);
+evaluate!(puremp_character_gauss_sum_at(c: PurempCharacter; k: i64) -> PurempComplex,
+    DirichletCharacter::checked_gauss_sum_at);
+evaluate!(
+    puremp_character_jacobi_sum(c: PurempCharacter, other: PurempCharacter) -> PurempComplex,
+    DirichletCharacter::checked_jacobi_sum
+);
+evaluate!(
+    puremp_character_root_number(c: PurempCharacter) -> PurempComplex,
+    DirichletCharacter::checked_root_number
+);
+
+evaluate!(
+    puremp_complex_gamma_r(s: PurempComplex) -> PurempComplex,
+    checked_gamma_r
+);
+evaluate!(
+    puremp_complex_gamma_c(s: PurempComplex) -> PurempComplex,
+    checked_gamma_c
+);
+evaluate!(
+    puremp_complex_completed_zeta(s: PurempComplex) -> PurempComplex,
+    checked_completed_zeta
+);
+evaluate!(
+    puremp_complex_digamma(s: PurempComplex) -> PurempComplex,
+    C::checked_digamma
+);
+evaluate!(puremp_complex_polygamma(s: PurempComplex; n: u64) -> PurempComplex, C::checked_polygamma);
+evaluate!(
+    puremp_complex_riemann_zeta(s: PurempComplex) -> PurempComplex,
+    C::checked_riemann_zeta
+);
+evaluate!(
+    puremp_complex_hurwitz_zeta(s: PurempComplex, a: PurempFloat) -> PurempComplex,
+    C::checked_hurwitz_zeta
+);
+
+// Pair real and complex variants with the same shift type.
+macro_rules! both {
+    ($real:ident, $complex:ident, $method:ident $(, $shift:ident)?) => {
+        evaluate!($real(s: PurempFloat $(, a:$shift)?) -> PurempFloat, Float::$method);
+        evaluate!($complex(s: PurempComplex $(, a:$shift)?) -> PurempComplex, C::$method);
+    };
+}
+
+both!(
+    puremp_float_dirichlet_eta,
+    puremp_complex_dirichlet_eta,
+    checked_dirichlet_eta
+);
+both!(
+    puremp_float_dirichlet_beta,
+    puremp_complex_dirichlet_beta,
+    checked_dirichlet_beta
+);
+both!(
+    puremp_float_zeta_regularized,
+    puremp_complex_zeta_regularized,
+    checked_zeta_regularized
+);
+both!(
+    puremp_float_zeta_derivative,
+    puremp_complex_zeta_derivative,
+    checked_zeta_derivative
+);
+both!(
+    puremp_float_zeta_regularized_derivative,
+    puremp_complex_zeta_regularized_derivative,
+    checked_zeta_regularized_derivative
+);
+both!(
+    puremp_float_hurwitz_zeta_rational,
+    puremp_complex_hurwitz_zeta_rational,
+    checked_hurwitz_zeta_rational,
+    PurempRat
+);
+both!(
+    puremp_float_hurwitz_zeta_regularized,
+    puremp_complex_hurwitz_zeta_regularized,
+    checked_hurwitz_zeta_regularized,
+    PurempFloat
+);
+both!(
+    puremp_float_hurwitz_zeta_regularized_rational,
+    puremp_complex_hurwitz_zeta_regularized_rational,
+    checked_hurwitz_zeta_regularized_rational,
+    PurempRat
+);
+both!(
+    puremp_float_hurwitz_zeta_derivative,
+    puremp_complex_hurwitz_zeta_derivative,
+    checked_hurwitz_zeta_derivative,
+    PurempFloat
+);
+both!(
+    puremp_float_hurwitz_zeta_derivative_rational,
+    puremp_complex_hurwitz_zeta_derivative_rational,
+    checked_hurwitz_zeta_derivative_rational,
+    PurempRat
+);
+both!(
+    puremp_float_hurwitz_zeta_regularized_derivative,
+    puremp_complex_hurwitz_zeta_regularized_derivative,
+    checked_hurwitz_zeta_regularized_derivative,
+    PurempFloat
+);
+both!(
+    puremp_float_hurwitz_zeta_regularized_derivative_rational,
+    puremp_complex_hurwitz_zeta_regularized_derivative_rational,
+    checked_hurwitz_zeta_regularized_derivative_rational,
+    PurempRat
+);
+
+both!(
+    puremp_float_riemann_xi,
+    puremp_complex_riemann_xi,
+    checked_riemann_xi
+);
+evaluate!(
+    puremp_float_riemann_siegel_theta(t: PurempFloat) -> PurempFloat,
+    Float::checked_riemann_siegel_theta
+);
+evaluate!(
+    puremp_float_hardy_z(t: PurempFloat) -> PurempFloat,
+    Float::checked_hardy_z
+);

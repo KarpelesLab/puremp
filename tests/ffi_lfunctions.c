@@ -1,0 +1,196 @@
+/* Character ownership, exact data and rounded special functions.
+ * Numerical references use mpmath at 95 decimal places, rounded to binary64. */
+#include "puremp.h"
+#include <assert.h>
+#include <stddef.h>
+
+static void expect(PurempFloat *x, double reference) {
+    assert(x && puremp_float_to_double(x) == reference);
+    puremp_float_free(x);
+}
+
+static void pair(PurempComplex *z, double x, double y) {
+    assert(z);
+    PurempFloat *real = puremp_complex_real(z);
+    PurempFloat *imag = puremp_complex_imag(z);
+    puremp_complex_free(z);
+    expect(real, x);
+    expect(imag, y);
+}
+
+static void exact(PurempRat *x, const char *fraction) {
+    PurempRat *expected = puremp_rat_from_str(fraction);
+    assert(x && expected && puremp_rat_cmp(x, expected) == 0);
+    puremp_rat_free(expected);
+    puremp_rat_free(x);
+}
+
+static void row(PurempMatrix *m, const char *const entries[4]) {
+    assert(puremp_matrix_rows(m) == 1 && puremp_matrix_cols(m) == 4);
+    for (size_t i = 0; i < 4; ++i)
+        exact(puremp_matrix_get(m, 0, i), entries[i]);
+    puremp_matrix_free(m);
+}
+
+static void characters(const PurempFloat *one, const PurempComplex *s) {
+    size_t exponents[] = { SIZE_MAX, 0, 2, 6, 4 };
+    PurempCharacter *quartic = puremp_character_from_exponents(5, 8, exponents);
+    exponents[2] = 0;
+    assert(!puremp_character_from_exponents(5, 8, exponents));
+    assert(!puremp_character_from_exponents(5, 0, exponents));
+    assert(!puremp_character_from_exponents(5, 8, NULL));
+    assert(!puremp_character_from_exponents(0, 8, exponents));
+    /* Invalid lengths must be rejected before reading from the array. */
+    assert(!puremp_character_from_exponents(65537, 8, exponents));
+    assert(!puremp_character_from_exponents(SIZE_MAX, 8, exponents));
+    assert(!puremp_character_principal(0));
+    assert(!puremp_character_quadratic(INT64_MIN));
+    assert(puremp_character_modulus(quartic) == 5);
+    assert(puremp_character_conductor(quartic) == 5);
+    assert(puremp_character_order(quartic) == 4);
+    assert(puremp_character_parity(quartic) == 1);
+    assert(puremp_character_is_real(quartic) == 0);
+    assert(puremp_character_is_primitive(quartic) == 1);
+    assert(puremp_character_is_principal(quartic) == 0);
+    assert(puremp_character_exponent(quartic, 7) == 1);
+    assert(puremp_character_exponent(quartic, 15) == -1);
+    assert(puremp_character_real_value(quartic, 7) == -2);
+    assert(!puremp_character_l(quartic, one, 53, 0));
+    assert(!puremp_character_l_at_nonpositive(quartic, 0));
+    assert(!puremp_character_l_at_nonpositive_coefficients(quartic, UINT64_MAX));
+    pair(puremp_character_value(quartic, 7, 53, 0), 0, 1);
+    pair(puremp_character_jacobi_sum(quartic, quartic, 53, 0), -1, -2);
+
+    PurempCharacter *square = puremp_character_pow(quartic, 2);
+    PurempCharacter *conjugate = puremp_character_conjugate(quartic);
+    PurempCharacter *product = puremp_character_mul(quartic, conjugate);
+    PurempMatrix *coeffs = puremp_character_l_at_nonpositive_coefficients(quartic, 0);
+    PurempMatrix *counts = puremp_character_jacobi_sum_coefficients(quartic, quartic);
+    puremp_character_free(quartic);
+    row(coeffs, (const char *[]) { "3/10", "1/10", "-3/10", "-1/10" });
+    row(counts, (const char *[]) { "0", "0", "1", "2" });
+    assert(puremp_character_real_value(square, 2) == -1);
+    assert(puremp_character_real_value(square, 5) == 0);
+    assert(puremp_character_exponent(conjugate, 2) == 3);
+    assert(puremp_character_is_principal(product) == 1);
+    assert(puremp_character_conductor(product) == 1);
+    puremp_character_free(square);
+    puremp_character_free(conjugate);
+    puremp_character_free(product);
+
+    PurempCharacter *principal = puremp_character_principal(1);
+    PurempCharacter *beta = puremp_character_quadratic(-4);
+    PurempCharacter *induced = puremp_character_induce(beta, 8);
+    PurempCharacter *primitive = puremp_character_primitive(induced);
+    assert(primitive && puremp_character_modulus(primitive) == 4);
+    assert(puremp_character_is_primitive(induced) == 0);
+    assert(!puremp_character_induce(beta, 6));
+    assert(!puremp_character_jacobi_sum(beta, induced, 53, 0));
+    assert(!puremp_character_jacobi_sum_coefficients(beta, induced));
+    assert(!puremp_character_root_number(induced, 53, 0));
+    assert(!puremp_character_l(principal, one, 53, 0));
+    assert(!puremp_character_l_derivative(principal, one, 53, 0));
+    exact(puremp_character_l_at_nonpositive(beta, 2), "-1/2");
+    pair(puremp_character_gauss_sum(beta, 53, 0), 0, 2);
+    pair(puremp_character_gauss_sum_at(induced, -2, 53, 0), 0, -4);
+    pair(puremp_character_root_number(primitive, 53, 0), 1, 0);
+    expect(puremp_character_l(beta, one, 53, 0), 0.7853981633974483);
+    expect(puremp_character_l_derivative(beta, one, 53, 0), 0.19290131679691244);
+    pair(puremp_character_complex_l(beta, s, 53, 0), 0.8616306241992917, 0.17644915198349997);
+    pair(puremp_character_complex_l_derivative(beta, s, 53, 0), 0.14236225385734774, -0.15031441647989063);
+    assert(!puremp_character_complex_l(beta, NULL, 53, 0));
+    assert(!puremp_character_value(beta, 1, 0, 0));
+    assert(!puremp_character_gauss_sum(beta, 53, 5));
+    assert(!puremp_character_root_number(beta, UINT64_MAX, 0));
+    puremp_character_free(primitive);
+    puremp_character_free(induced);
+    puremp_character_free(beta);
+    puremp_character_free(principal);
+
+    assert(puremp_character_modulus(NULL) == 0);
+    assert(puremp_character_order(NULL) == 0);
+    assert(puremp_character_conductor(NULL) == 0);
+    assert(puremp_character_parity(NULL) == -1);
+    assert(puremp_character_is_real(NULL) == -1);
+    assert(puremp_character_is_principal(NULL) == -1);
+    assert(puremp_character_is_primitive(NULL) == -1);
+    assert(puremp_character_exponent(NULL, 1) == -2);
+    assert(puremp_character_real_value(NULL, 1) == -2);
+    assert(!puremp_character_conjugate(NULL));
+    puremp_character_free(NULL);
+}
+
+static void hurwitz(const PurempFloat *zero, const PurempFloat *one, const PurempComplex *s) {
+    PurempFloat *a = puremp_float_from_double(0.5, 53);
+    PurempRat *q = puremp_rat_from_str("1/3");
+    expect(puremp_float_hurwitz_zeta_rational(zero, q, 53, 0), 1.0/6);
+    expect(puremp_float_hurwitz_zeta_regularized(one, a, 53, 0), 1.9635100260214235);
+    expect(puremp_float_hurwitz_zeta_regularized_rational(one, q, 53, 0), 3.1320337800208065);
+    expect(puremp_float_hurwitz_zeta_derivative(zero, a, 53, 0), -0.34657359027997264);
+    expect(puremp_float_hurwitz_zeta_derivative_rational(zero, q, 53, 0), 0.06648211372309433);
+    expect(puremp_float_hurwitz_zeta_regularized_derivative(one, a, 53, 0), 1.3534596808049415);
+    expect(puremp_float_hurwitz_zeta_regularized_derivative_rational(one, q, 53, 0), 3.25955751591791);
+    pair(puremp_complex_hurwitz_zeta(s, a, 53, 0), 1.4979198760841672, 0.24486553536841638);
+    pair(puremp_complex_hurwitz_zeta_rational(s, q, 53, 0), 1.4973099898094044, 1.6347005514238342);
+    pair(puremp_complex_hurwitz_zeta_regularized(s, a, 53, 0), 1.4979198760841672, 1.2448655353684164);
+    pair(puremp_complex_hurwitz_zeta_regularized_rational(s, q, 53, 0), 1.4973099898094044, 2.634700551423834);
+    pair(puremp_complex_hurwitz_zeta_derivative(s, a, 53, 0), 2.032903714792467, 0.8941023217268512);
+    pair(puremp_complex_hurwitz_zeta_derivative_rational(s, q, 53, 0), 2.460514145573284, 2.9337660026839134);
+    pair(puremp_complex_hurwitz_zeta_regularized_derivative(s, a, 53, 0), 1.0329037147924671, 0.8941023217268512);
+    pair(puremp_complex_hurwitz_zeta_regularized_derivative_rational(s, q, 53, 0), 1.4605141455732842, 2.9337660026839134);
+    assert(!puremp_complex_hurwitz_zeta(s, zero, 53, 0));
+    assert(!puremp_complex_hurwitz_zeta_rational(s, NULL, 53, 0));
+    assert(!puremp_float_hurwitz_zeta_regularized_derivative_rational(one, q, 53, -1));
+    puremp_float_free(a);
+    puremp_rat_free(q);
+}
+
+int main(void) {
+    PurempFloat *zero = puremp_float_from_double(0, 53);
+    PurempFloat *one = puremp_float_from_double(1, 53);
+    PurempFloat *two = puremp_float_from_double(2, 53);
+    PurempComplex *s = puremp_complex_new(one, one);
+    PurempComplex *z1 = puremp_complex_new(one, zero);
+    PurempComplex *z2 = puremp_complex_new(two, zero);
+    characters(one, s);
+    hurwitz(zero, one, s);
+    expect(puremp_float_dirichlet_eta(one, 3, 2), 0.75);
+    expect(puremp_float_dirichlet_eta(one, 3, 3), 0.625);
+    expect(puremp_float_dirichlet_beta(two, 53, 0), 0.915965594177219);
+    expect(puremp_float_zeta_regularized(one, 53, 0), 0.5772156649015329);
+    expect(puremp_float_zeta_derivative(zero, 53, 0), -0.9189385332046728);
+    expect(puremp_float_zeta_regularized_derivative(one, 53, 0), 0.07281584548367673);
+    pair(puremp_complex_dirichlet_eta(s, 53, 0), 0.7265597750624633, 0.15809586390120733);
+    pair(puremp_complex_dirichlet_beta(s, 53, 0), 0.8616306241992917, 0.17644915198349997);
+    pair(puremp_complex_riemann_zeta(s, 53, 0), 0.5821580597520036, -0.9268485643308071);
+    pair(puremp_complex_zeta_derivative(s, 53, 0), 1.073808976115708, -0.010079844187632442);
+    pair(puremp_complex_zeta_regularized(s, 53, 0), 0.5821580597520036, 0.07315143566919292);
+    pair(puremp_complex_zeta_regularized_derivative(s, 53, 0), 0.07380897611570794, -0.010079844187632442);
+    expect(puremp_float_riemann_xi(one, 53, 0), 0.5);
+    pair(puremp_complex_riemann_xi(s, 53, 0), 0.48845380224722557, 0.011301371570289482);
+    expect(puremp_float_riemann_siegel_theta(one, 53, 0), -1.7675479528122904);
+    expect(puremp_float_hardy_z(one, 53, 0), -0.7363054628673177);
+    pair(puremp_complex_digamma(s, 53, 0), 0.09465032062247698, 1.0766740474685812);
+    pair(puremp_complex_polygamma(s, 1, 53, 0), 0.4630000966227638, -0.7942335427593189);
+    pair(puremp_complex_gamma_r(z2, 53, 0), 0.3183098861837907, 0);
+    pair(puremp_complex_gamma_c(z1, 53, 0), 0.3183098861837907, 0);
+    pair(puremp_complex_completed_zeta(z2, 53, 0), 0.5235987755982989, 0);
+    PurempCharacter *beta = puremp_character_quadratic(-4);
+    pair(puremp_character_completed_l(beta, z1, 53, 0), 1, 0);
+    puremp_character_free(beta);
+    assert(!puremp_complex_riemann_zeta(z1, 53, 0));
+    assert(!puremp_complex_completed_zeta(z1, 53, 0));
+    assert(!puremp_complex_gamma_r(NULL, 53, 0));
+    assert(!puremp_complex_dirichlet_beta(s, 0, 0));
+    assert(!puremp_complex_dirichlet_eta(s, 53, 5));
+    assert(!puremp_float_dirichlet_eta(NULL, 53, 0));
+    assert(!puremp_float_dirichlet_beta(one, 0, 0));
+    assert(!puremp_complex_polygamma(s, UINT64_MAX, 53, 0));
+    puremp_complex_free(s);
+    puremp_complex_free(z1);
+    puremp_complex_free(z2);
+    puremp_float_free(zero);
+    puremp_float_free(one);
+    puremp_float_free(two);
+    return 0;
+}

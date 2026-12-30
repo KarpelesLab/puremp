@@ -2,20 +2,11 @@
 use super::*;
 use alloc::vec::Vec;
 
-// SAFETY: Non-null data points to len initialized items, valid for the
-// duration of the call. All likelihood fits require nonempty samples.
-unsafe fn observations<'a, T>(data: *const T, len: usize) -> Option<&'a [T]> {
-    if data.is_null() || len == 0 || len > isize::MAX as usize / size_of::<T>() {
-        return None;
-    }
-    Some(unsafe { core::slice::from_raw_parts(data, len) })
-}
-
-// SAFETY: In addition to the array validity requirements of observations,
+// SAFETY: In addition to the array validity requirements of borrow_nonempty,
 // every non-null element must be a live float handle.
 pub(super) unsafe fn floats(data: *const *const PurempFloat, len: usize) -> Option<Vec<Float>> {
     let mut values = Vec::new();
-    let inputs = unsafe { observations(data, len) }?;
+    let inputs = unsafe { borrow_nonempty(data, len) }?;
     values.try_reserve_exact(len).ok()?;
     for &handle in inputs {
         values.push(unsafe { handle.as_ref() }?.0.clone());
@@ -97,7 +88,7 @@ macro_rules! discrete_fit {
         #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $name(data:*const u64, len:usize, $($arg:$t),*) -> *mut PurempDiscrete {
             catch_pointer(|| {
-                let $xs = unsafe { observations(data, len) }?;
+                let $xs = unsafe { borrow_nonempty(data, len) }?;
                 let law = $fit.ok()?;
                 Some(Box::into_raw(Box::new(PurempDiscrete(Discrete::$law(law)))))
             })
@@ -187,7 +178,7 @@ pub unsafe extern "C" fn puremp_multinomial_fit(
     len: usize,
 ) -> *mut PurempMultinomial {
     catch_pointer(|| {
-        let law = Multinomial::fit_mle(unsafe { observations(data, len) }?).ok()?;
+        let law = Multinomial::fit_mle(unsafe { borrow_nonempty(data, len) }?).ok()?;
         Some(Box::into_raw(Box::new(PurempMultinomial(law))))
     })
 }
@@ -219,7 +210,7 @@ macro_rules! multinomial_eval {
                     return None;
                 }
                 let law = &unsafe { d.as_ref() }?.0;
-                let counts = unsafe { observations(data, len) }?;
+                let counts = unsafe { borrow_nonempty(data, len) }?;
                 let result = law
                     .$method(counts, precision, rounding_from_c(rounding))
                     .ok()?;

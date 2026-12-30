@@ -12,7 +12,7 @@ pub struct PurempComplex(pub(super) C);
 /// A nonempty real interval with outward-rounded bounds.
 pub struct PurempInterval(Interval);
 /// A rectangular matrix of exact rational numbers.
-pub struct PurempMatrix(M);
+pub struct PurempMatrix(pub(super) M);
 
 macro_rules! release {
     ($name:ident, $handle:ident) => {

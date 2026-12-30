@@ -14,6 +14,9 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
   available as `lerp` and `midpoint` in real expressions.
 - [Batch quantiles](docs/stats.md#quantiles) with six rank rules,
   directed rounding, and shared selection for bootstrap interval bounds.
+- [Empirical distributions](docs/stats.md#repeated-queries-and-robust-summaries)
+  with inverse tails, trimmed means, five-number summaries and
+  single-rounding interquartile range and median absolute deviation.
 
 ### Fixed
 

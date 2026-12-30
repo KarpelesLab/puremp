@@ -61,6 +61,48 @@ the same arguments as the `_with` functions and a final rounding mode.
 It controls the value, independently of the rank rule. In sorted order
 −0 precedes +0. Both count toward the same cumulative probability.
 
+## Repeated queries and robust summaries
+
+Use `Empirical::new(&xs)` to sort a copy or `Empirical::from_vec(xs)`
+to sort an owned sample in place. Each observation has mass 1/n.
+Repeated values contribute once per occurrence, including both signs
+of zero. `equal_range` gives the range of matching indices in
+`as_slice()`. Its endpoints count values strictly below and at or
+below the query.
+
+`pmf`, `cdf` and `sf` use binary search. The survival function counts
+values strictly above the query directly, so a tiny tail survives even
+if the CDF rounds to one. The `checked_` versions take a rounding mode.
+
+**The two quantile defaults differ.** The distribution's `quantile` and
+`quantiles` invert its step CDF, selecting observed values. The free sample
+functions use linear interpolation. Use `quantile_with` or `quantiles_with`
+to specify a rule in either interface. The distribution's `isf` takes
+an upper-tail probability directly.
+
+```rust
+use puremp::{Float, RoundingMode::Nearest, stats::Empirical};
+
+let f = |x| Float::from_f64(x, 96, Nearest);
+let data = Empirical::new(&[3., 100., 5., 3., 1., 6.].map(f))?;
+assert_eq!(data.equal_range(&f(3.))?, 1..3);
+assert_eq!(data.cdf(&f(3.), 96)?, f(0.5));
+assert_eq!(data.quantile(&f(0.5), 96)?, f(3.));
+assert_eq!(data.median(96)?, f(4.));
+assert_eq!(data.trimmed_mean(1, 96)?, f(4.25));
+assert_eq!(data.median_absolute_deviation(96)?, f(1.5));
+# Ok::<(), puremp::Error>(())
+```
+
+`five_number_summary` returns the minimum, linearly interpolated
+quartiles, median and maximum in ascending order. For the spread, use
+`interquartile_range` to subtract the quartiles **before** rounding.
+`median_absolute_deviation` computes the unscaled median of the absolute
+distances to the exact sample median. It searches the ordered distances
+on either side of the center in O(log n) steps without sorting a second
+sample. `trimmed_mean(count, bits)` excludes that many observations at
+each end and requires at least one remaining observation.
+
 ## Selecting a distribution
 
 | Constructor | Interpretation |

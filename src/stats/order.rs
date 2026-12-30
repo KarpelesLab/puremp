@@ -3,6 +3,9 @@
 use super::{Error, Float, Int, Nearest, Result, Vec, num, working};
 use crate::RoundingMode;
 use core::cmp::Ordering;
+mod empirical;
+mod robust;
+pub use empirical::Empirical;
 
 /// Rule for choosing a sample quantile. Except for [`Self::InvertedCdf`],
 /// the position is the zero-based index `q (n − 1)` in sorted order.

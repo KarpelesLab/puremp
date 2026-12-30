@@ -21,6 +21,9 @@
 //! [`Binomial`], [`Poisson`], [`Geometric`], [`Hypergeometric`] and
 //! [`NegativeBinomial`] take integer counts. Their `quantile` and `isf`
 //! methods return the least qualifying support point as a u64.
+//! [`Empirical`] sorts observations once for repeated probability queries,
+//! inverse tails and robust summaries. Its quantile inverts the step CDF.
+//! The free [`quantiles`] function defaults to linear interpolation.
 //! [`Categorical`] takes a zero-based index and [`Multinomial`] accepts a vector
 //! of counts. [`Dirichlet`] models the corresponding probability vector.
 //! See [`fit`] for likelihood
@@ -94,8 +97,8 @@ pub use regression::{
 pub use regression::{logistic_regression_parallel, multiple_linear_regression_parallel};
 mod order;
 pub use order::{
-    QuantileMethod, checked_quantile, checked_quantiles, median, quantile, quantile_with,
-    quantiles, quantiles_with,
+    Empirical, QuantileMethod, checked_quantile, checked_quantiles, median, quantile,
+    quantile_with, quantiles, quantiles_with,
 };
 mod sample;
 mod stream;

@@ -421,9 +421,9 @@ pub mod stats;
 #[cfg(feature = "stats")]
 pub use stats::{
     Alternative, Beta, Binomial, Categorical, Cauchy, ChiSquared, ConfidenceInterval, Dirichlet,
-    Exponential, FisherF, Gamma, Geometric, GoodnessOfFit, Hypergeometric, LinearRegression,
-    LogNormal, Logistic, Multinomial, NegativeBinomial, Normal, Pareto, Poisson, QuantileMethod,
-    StreamingCovariance, StreamingStats, StudentT, TestResult, Uniform, Weibull,
+    Empirical, Exponential, FisherF, Gamma, Geometric, GoodnessOfFit, Hypergeometric,
+    LinearRegression, LogNormal, Logistic, Multinomial, NegativeBinomial, Normal, Pareto, Poisson,
+    QuantileMethod, StreamingCovariance, StreamingStats, StudentT, TestResult, Uniform, Weibull,
     anderson_darling_test, binomial_proportion_interval, bootstrap_interval,
     bootstrap_mean_interval, checked_quantile, checked_quantiles, chi_square_test, correlation,
     covariance, exponential_rate_interval, kolmogorov_smirnov_test, linear_regression, mean,

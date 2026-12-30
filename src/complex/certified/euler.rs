@@ -1,7 +1,7 @@
 //! Gamma and zeta via Euler–Maclaurin summation. The absolute value
 //! of a periodic Bernoulli polynomial B_{2m} is bounded by |B_{2m}|
 //! term by term in its cosine series. The same bound works for the
-//! two integral remainders below, independently of the imaginary part.
+//! integral remainders below.
 use super::{
     B, C, Pair, ln,
     power::exp_bounds,
@@ -10,7 +10,7 @@ use super::{
     start,
 };
 use crate::{Error, Float, Result, RoundingMode, float::bernoulli_coefficients};
-use RoundingMode::Nearest;
+use RoundingMode::{Nearest, TowardNegative as Down, TowardPositive as Up};
 
 fn add(x: &Pair, y: &Pair) -> Pair {
     (x.0.add(&y.0), x.1.add(&y.1))
@@ -41,11 +41,28 @@ fn log_gamma_parts(z: &C, w: u64) -> Result<(Pair, i64)> {
     if w > 8192 {
         return Err(Error::ResourceLimit);
     }
-    let n = w.div_ceil(5) + 1;
+    let mut n = w.div_ceil(5) + 1;
     let one = B::integer(1, w);
     let two = B::integer(2, w);
     let half = one.div(&two)?;
-    let (arg, shift, quarters) = gamma_shift::shift(z, n, w)?;
+    // The integral remainder extends analytically to the slit plane.
+    // For T = Re z + |Im z| > 0, |z+t| ≥ (T+t)/√2, even in the
+    // left half-plane. At large heights this avoids the recurrence.
+    let t = z.re.add(&z.im.abs(), w, Down);
+    let diagonal = z.im.abs() >= half.lo && t >= B::integer(2 * n, w).lo;
+    let (arg, shift, quarters) = if diagonal {
+        // Estimate the first sufficient order. Using ζ(2k)<2, 2π>6
+        // and (2k−2)! ≤ k^(2k−2), the error at order k is bounded by
+        // (2/(9 T)) (k²/(18 T²))^(k−1). We still enclose it below.
+        let h = t.floor().unwrap().to_u64().unwrap();
+        n = (2..=n)
+            .find(|&k| (k - 1) * (4 + 2 * u64::from((h / k).ilog2())) >= w)
+            .unwrap_or(n);
+        let arg = C::new(z.re.round(w, Nearest), z.im.round(w, Nearest));
+        (arg, (B::integer(0, w), B::integer(0, w)), 0)
+    } else {
+        gamma_shift::shift(z, n, w)?
+    };
     let mut total = (shift.0.neg(), shift.1.neg());
     let a = B::point(&arg.re);
     let b = B::point(&arg.im);
@@ -56,16 +73,21 @@ fn log_gamma_parts(z: &C, w: u64) -> Result<(Pair, i64)> {
     let reciprocal = inverse(&(a.clone(), b))?;
     let inv_square = mul(&reciprocal, &reciprocal)?;
     let mut power = reciprocal;
-    let mut bound = one.div(&a)?;
-    let aa = a.mul(&a)?;
     for (i, c) in bernoulli_coefficients(n).enumerate() {
         let k = i as u64 + 1;
         let coef = B::at(|m| Ok(Float::from_rational(&c, w, m)))?.div(&B::integer(2 * k - 1, w))?;
         total = add(&total, &scale(&power, &coef)?);
         if k == n {
-            // Integrate |B_{2n}| |Z+t|^{-2n} / (2n) for t>=0,
-            // replacing |Z+t| by Re(Z)+t in the denominator.
-            let error = bound.mul(&coef)?.magnitude();
+            // Integrate |B_{2n}| |Z+t|^(-2n) / (2n) for t≥0.
+            // After extracting |coef| this leaves either Re(Z)^(1−2n)
+            // or 2^n T^(1−2n) for the diagonal estimate.
+            let axis = if diagonal { &t } else { &arg.re };
+            let inv = one.hi.checked_div(axis, w, Up)?;
+            let mut bound = progressions::pow_up(&inv, 2 * n - 1)?;
+            if diagonal {
+                bound = bound.checked_ldexp(n as i64)?;
+            }
+            let error = bound.checked_mul(&coef.magnitude(), w, Up)?;
             // On the vertical segment from A+t to A+t+iB the
             // imaginary part of the power is bounded by
             // 2n |B| (A+t)^(−2n−1). After integration the ratio
@@ -80,7 +102,6 @@ fn log_gamma_parts(z: &C, w: u64) -> Result<(Pair, i64)> {
             return Ok(((total.0.widen(&error), total.1.widen(&imag)), -quarters));
         }
         power = mul(&power, &inv_square)?;
-        bound = bound.div(&aa)?;
     }
     unreachable!()
 }
@@ -121,6 +142,11 @@ fn gamma_work(z: &C, start: u64) -> Result<u64> {
         || z.im.abs() > Float::from_f64(1073741824., 1, Nearest)
     {
         return Err(Error::ResourceLimit);
+    }
+    // Even at Re z = −1024 and w = 8192 the diagonal bound
+    // applies here. Tiny real parts need no shift guard bits.
+    if z.im.abs() >= Float::from_f64(8192., 1, Nearest) {
+        return Ok(start.max(48) + 32);
     }
     guard(z, start)
 }

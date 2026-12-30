@@ -97,6 +97,8 @@ FIXED = (
     ("quadratic", 83, 32, (1 << 32) + 1, -1, 13),
     ("quadratic", 41, 96, 0, -1, 5),
     ("quadratic", 53, 96, 1 << 96, 1, -4),
+    ("high_gamma", 191, 1, 1, 1 << 31, 2433292321),
+    ("high_gamma", 99, 1, -2001, -16384, 31579),
     ("finite", 7, 0, 0, 0),
     ("finite", 127, 0, -256, 0, -(3**256), 0, 1),
     ("finite", 113, 0, 113, 0, 1, 1),
@@ -155,6 +157,18 @@ def generated(seed, index, override=None):
         shift = rng.randint(1, 9)
         real = rng.randint(-16, 16) << shift if kind == 6 else rng.randint(-128, 128)
         return (family, p, shift, real, rng.randint(-1024, 1024), *a)
+    if family == "high_gamma":
+        shift = rng.randint(1, 12)
+        unit = 1 << shift
+        a = rng.choice((unit//2, -1024*unit, rng.randint(-1024*unit, 1024*unit),
+                        rng.randint(1, 1 << (30+shift))))
+        height = rng.randint(6, 30)
+        b = rng.choice((-1, 1)) * rng.randint(1 << (height-1+shift), 1 << (height+shift))
+        # Choose a common scale, keeping the exact dyadic result small
+        # enough for decimal fraction output at all supported heights.
+        with mp.workprec(80):
+            scale = -int(mp.re(mp.loggamma(mp.mpc(a, b)/unit))/mp.log(2))
+        return (family, p, shift, a, b, scale)
     if family == "gamma":
         shift = rng.choice((5, 6, 17, 34, 71, 191, 384, 512))
         unit = 1 << shift
@@ -559,6 +573,12 @@ def reference(row):
     if family == "stieltjes":
         a, b, n = args
         return {"stieltjes": components(mp.stieltjes(n,mp.mpf(a)/b),True)}
+    if family == "high_gamma":
+        value = mp.gamma(s)
+        normalized = mp.mpc(mp.ldexp(value.real, args[0]), mp.ldexp(value.imag, args[0]))
+        return {"scaled_gamma": components(normalized),
+                "log_gamma": components(mp.loggamma(s)),
+                "theta": components(mp.siegeltheta(mp.im(s)), True)}
     if family == "gamma":
         return {"gamma": components(mp.gamma(s)),
                 "log_gamma": components(mp.loggamma(s)),
@@ -733,7 +753,7 @@ def main():
     parser.add_argument("--cases", type=int, default=14)
     parser.add_argument("--jobs", type=int, default=1)
     parser.add_argument("--random-only", action="store_true")
-    parser.add_argument("--family", choices=(*FAMILIES, "stieltjes", "gamma", "poles", "origin", "quadratic", "finite"),
+    parser.add_argument("--family", choices=(*FAMILIES, "stieltjes", "gamma", "poles", "origin", "quadratic", "finite", "high_gamma"),
                         help="restrict random sampling to one analytic family")
     args = parser.parse_args()
     if args.cases < 0 or args.jobs < 1 or args.start < 0:

@@ -124,6 +124,19 @@ fn run(line: &str) -> Result<()> {
                 Ok(real(single))
             });
         }
+        "high_gamma" => {
+            check("scaled_gamma", &|m| {
+                let g = s.checked_gamma(p, m)?;
+                Ok(C::new(
+                    g.re.checked_ldexp(params[0])?,
+                    g.im.checked_ldexp(params[0])?,
+                ))
+            });
+            check("log_gamma", &|m| s.checked_ln_gamma(p, m));
+            check("theta", &|m| {
+                s.im.checked_riemann_siegel_theta(p, m).map(real)
+            });
+        }
         "gamma" => {
             check("gamma", &|m| s.checked_gamma(p, m));
             check("log_gamma", &|m| s.checked_ln_gamma(p, m));

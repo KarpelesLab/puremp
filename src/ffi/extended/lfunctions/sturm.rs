@@ -27,22 +27,16 @@ inspect!(
 );
 
 macro_rules! query {
-    ($name:ident, $method:ident, $out:ty, $error:expr, $doc:literal) => {
+    ($name:ident($($arg:ident: $handle:ident),+ $(,)?) -> $out:ty, $error:expr, $body:expr, $doc:literal) => {
         #[doc=$doc]
         ///
         /// # Safety
         /// Each handle must be null or live and of the indicated type.
         #[unsafe(no_mangle)]
-        pub unsafe extern "C" fn $name(
-            s: *const PurempSturmSequence,
-            lo: *const PurempRat,
-            hi: *const PurempRat,
-        ) -> $out {
+        pub unsafe extern "C" fn $name($($arg: *const $handle),+) -> $out {
             catch_unwind(AssertUnwindSafe(|| {
-                let s = &unsafe { s.as_ref() }?.0;
-                let a = &unsafe { lo.as_ref() }?.0;
-                let b = &unsafe { hi.as_ref() }?.0;
-                Some(<$out>::from(s.$method(a, b)))
+                $(let $arg = &unsafe { $arg.as_ref() }?.0;)+
+                Some($body)
             }))
             .ok()
             .flatten()
@@ -51,17 +45,54 @@ macro_rules! query {
     };
 }
 query!(
-    puremp_sturm_sequence_count_real_roots_in,
-    count_real_roots_in,
-    usize,
+    puremp_sturm_sequence_count_real_roots_in(
+        s: PurempSturmSequence,
+        lo: PurempRat,
+        hi: PurempRat,
+    ) -> usize,
     usize::MAX,
+    s.count_real_roots_in(lo, hi),
     "Distinct roots in (lo, hi], or SIZE_MAX on error."
 );
 query!(
-    puremp_sturm_sequence_has_all_roots_in,
-    has_all_roots_in,
-    c_int,
+    puremp_sturm_sequence_count_real_roots_at_most(s: PurempSturmSequence, x: PurempRat) -> usize,
+    usize::MAX,
+    s.count_real_roots_at_most(x),
+    "Distinct real roots at most x, or SIZE_MAX on error."
+);
+query!(
+    puremp_sturm_sequence_count_real_roots_greater_than(
+        s: PurempSturmSequence,
+        x: PurempRat,
+    ) -> usize,
+    usize::MAX,
+    s.count_real_roots_greater_than(x),
+    "Distinct real roots strictly greater than x, or SIZE_MAX on error."
+);
+query!(
+    puremp_sturm_sequence_tarski_query(
+        s: PurempSturmSequence,
+        q: PurempMatrix,
+        lo: PurempRat,
+        hi: PurempRat,
+    ) -> i32,
+    i32::MIN,
+    {
+        if q.rows() != 1 {
+            return None;
+        }
+        i32::try_from(s.checked_tarski_query(q.as_slice(), lo, hi).ok()?).ok()?
+    },
+    "Sum of signs of Q at distinct roots in (lo, hi], or INT32_MIN on error."
+);
+query!(
+    puremp_sturm_sequence_has_all_roots_in(
+        s: PurempSturmSequence,
+        lo: PurempRat,
+        hi: PurempRat,
+    ) -> c_int,
     -1,
+    c_int::from(s.has_all_roots_in(lo, hi)),
     "One if all roots are real and in [lo, hi], zero otherwise, or −1 on error."
 );
 

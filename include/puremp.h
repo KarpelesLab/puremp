@@ -502,8 +502,15 @@ PurempSturmSequence *puremp_sturm_sequence_new(const PurempMatrix *row);
 void puremp_sturm_sequence_free(PurempSturmSequence *s);
 size_t puremp_sturm_sequence_distinct_degree(const PurempSturmSequence *s);
 size_t puremp_sturm_sequence_real_root_count(const PurempSturmSequence *s);
+/* The two counts partition the distinct real roots into r <= x and r > x. */
+size_t puremp_sturm_sequence_count_real_roots_at_most(const PurempSturmSequence *s, const PurempRat *x);
+size_t puremp_sturm_sequence_count_real_roots_greater_than(const PurempSturmSequence *s, const PurempRat *x);
 /* Count in (lo, hi]. The all-roots predicate uses [lo, hi] and fails for non-real roots. */
 size_t puremp_sturm_sequence_count_real_roots_in(const PurempSturmSequence *s, const PurempRat *lo, const PurempRat *hi);
+/* Sum sign(Q(r)) over distinct real roots r in (lo, hi]. Pass Q as a single
+ * ascending rational row subject to the constructor and combined height
+ * checks in docs/sturm_bindings.md. The error sentinel is INT32_MIN. */
+int32_t puremp_sturm_sequence_tarski_query(const PurempSturmSequence *s, const PurempMatrix *q, const PurempRat *lo, const PurempRat *hi);
 int puremp_sturm_sequence_has_all_roots_in(const PurempSturmSequence *s, const PurempRat *lo, const PurempRat *hi);
 PurempMatrix *puremp_sturm_sequence_squarefree_part(const PurempSturmSequence *s);
 /* One (lo, hi] interval per row, or a single selected row. */

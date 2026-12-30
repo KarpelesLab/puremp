@@ -570,3 +570,30 @@ test('Hecke translates recover exact relations for a general rational cusp form'
     assert.throws(() => new HeckePeriodRelations(3), /domain/);
     assert.throws(() => new HeckePeriodRelations(130), /resource/);
 });
+
+test('recover local factors from traces and transform integral parameters', () => {
+    const sums = integers(2, 5, 13);
+    const factor = EulerFactor.fromPowerSums(sums);
+    sums.free();
+    assert.deepEqual(terms(factor.denominator), ['1', '-5', '6']);
+    assert.deepEqual(terms(factor.baseChange(2).denominator), ['1', '-13', '36']);
+    assert.deepEqual(terms(factor.baseChange(3).denominator), ['1', '-35', '216']);
+    assert.deepEqual(terms(factor.substitutePower(2).denominator), ['1', '0', '-5', '0', '6']);
+    const a = -(10n ** 40n);
+    const scaled = factor.scaleParameters(new Int(String(a)));
+    assert.deepEqual(terms(scaled.denominator), [1n, -5n * a, 6n * a * a].map(String));
+    const recovered = EulerFactor.fromPowerSums(scaled.powerSums(2));
+    assert.deepEqual(terms(recovered.denominator), terms(scaled.denominator));
+    assert.equal(factor.scaleParameters(new Int('0')).degree, 0);
+    assert.equal(EulerFactor.fromPowerSums(integers(0)).degree, 0);
+    assert.deepEqual(terms(factor.denominator), ['1', '-5', '6']);
+    for (const invalid of [[], [3, 5, 13], [2, 0, 1], [1, 0]]) {
+        assert.throws(() => EulerFactor.fromPowerSums(integers(...invalid)), /domain/);
+    }
+    for (const method of ['baseChange', 'substitutePower']) {
+        assert.throws(() => factor[method](0), /domain/);
+        for (const n of [-1, 0.5, 2 ** 32, Infinity, NaN]) {
+            assert.throws(() => factor[method](n), /integer/);
+        }
+    }
+});

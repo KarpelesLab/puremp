@@ -206,6 +206,19 @@ indexed from 0 through N. Other constructors include
 `fromParameters(vector)`, `fromMatrix(matrix)`,
 `hecke(weight, prime, eigenvalue)` and `ramanujan(prime)`.
 
+To recover a factor of degree d from its traces, pass an `IntVector`
+containing d followed by the first d power sums to
+`EulerFactor.fromPowerSums(vector)`. Newton's identities must yield an
+integral denominator of degree d. For instance, [2, 5, 13] corresponds
+to the parameters 2 and 3 and the denominator 1 − 5X + 6X².
+
+For a positive integer f, `baseChange(f)` raises each parameter
+to the fth power and `substitutePower(f)` replaces X by Xᶠ.
+The first models unramified base change. With the example above,
+`baseChange(2)` gives 1 − 13X + 36X² and `substitutePower(2)`
+gives 1 − 5X² + 6X⁴. To replace X by aX, use `scaleParameters(a)`
+with an arbitrary-precision `Int`. All three return a new `EulerFactor`.
+
 ```js
 const { DirichletSeries, EulerFactor, EulerProductPlan, Int, IntVector } =
     require('./pkg/lfunctions/puremp.js');

@@ -27,6 +27,12 @@ impl EulerFactor {
         Ok(Self(Factor::from_parameters(&parameters.0)?))
     }
 
+    /// Recover the degree-d denominator from [d, p₁, ..., p_d] by Newton's identities.
+    #[wasm_bindgen(js_name=fromPowerSums)]
+    pub fn from_power_sums(sums: &IntVector) -> JsResult<Self> {
+        Ok(Self(Factor::from_power_sums(&sums.0)?))
+    }
+
     /// Denominator det(I − XA) for a square integer matrix.
     #[wasm_bindgen(js_name=fromMatrix)]
     pub fn from_matrix(matrix: &IntMatrix) -> JsResult<Self> {
@@ -82,6 +88,24 @@ impl EulerFactor {
     #[wasm_bindgen(js_name=powerSums)]
     pub fn power_sums(&self, through: f64) -> JsResult<IntVector> {
         Ok(IntVector(self.0.power_sums(unsigned(through, "through")?)?))
+    }
+
+    /// Replace each parameter α by α^f for positive residue degree f.
+    #[wasm_bindgen(js_name=baseChange)]
+    pub fn base_change(&self, f: f64) -> JsResult<Self> {
+        Ok(Self(self.0.base_change(unsigned(f, "residue degree")?)?))
+    }
+
+    /// Substitute X^f for X.
+    #[wasm_bindgen(js_name=substitutePower)]
+    pub fn substitute_power(&self, f: f64) -> JsResult<Self> {
+        Ok(Self(self.0.substitute_power(unsigned(f, "power")?)?))
+    }
+
+    /// Multiply all parameters by a, substituting aX for X.
+    #[wasm_bindgen(js_name=scaleParameters)]
+    pub fn scale_parameters(&self, a: &Int) -> JsResult<Self> {
+        Ok(Self(self.0.scale_parameters(&a.0)?))
     }
 
     #[wasm_bindgen(js_name=directSum)]

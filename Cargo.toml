@@ -207,6 +207,10 @@ name = "const_bench"
 required-features = ["std", "float"]
 
 [[example]]
+name = "pi_bench"
+required-features = ["std", "float"]
+
+[[example]]
 name = "bench"
 required-features = ["std", "float", "decimal"]
 

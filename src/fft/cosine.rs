@@ -215,7 +215,7 @@ impl DctPlan {
             return Err(Error::Domain);
         }
         validate_values(input.iter())?;
-        let mut output = vec![Float::zero(self.precision); self.len()];
+        let mut output = Float::zeros(self.len(), self.precision);
         self.apply::<PAR, SINE>(
             Some(input),
             &mut output,

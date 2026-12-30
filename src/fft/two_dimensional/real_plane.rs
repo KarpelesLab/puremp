@@ -141,11 +141,7 @@ impl Fft2Plan {
         if input.rows() != self.rows || input.cols() != self.spectrum_cols() {
             return Err(Error::Domain);
         }
-        let mut output = Matrix::new(
-            self.rows,
-            self.cols,
-            vec![Float::zero(self.precision); self.rows * self.cols],
-        );
+        let mut output = Matrix::zeros_with_precision(self.rows, self.cols, self.precision);
         self.real_inverse::<PAR>(input, &mut output, &mut Fft2Workspace::new())?;
         Ok(output)
     }

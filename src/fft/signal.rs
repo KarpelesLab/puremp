@@ -173,7 +173,7 @@ fn linear<const PAR: bool>(a: &[Float], b: &[Float], p: u64, op: Operation) -> R
     let (size, work) = fft_cost(len, n, short.len());
     if n == 1 || 3 * long.len() as u128 * short.len() as u128 <= work * weight as u128 {
         let auto = matches!(op, Operation::Autocorrelation);
-        let mut output = vec![Float::zero(p); if auto { a.len() } else { len }];
+        let mut output = Float::zeros(if auto { a.len() } else { len }, p);
         if matches!(op, Operation::Convolution) {
             let reversed: Vec<_> = short.iter().rev().cloned().collect();
             direct::<PAR>(long, &reversed, 0, &mut output, p)?;
@@ -194,7 +194,7 @@ fn linear<const PAR: bool>(a: &[Float], b: &[Float], p: u64, op: Operation) -> R
     let correlate = !matches!(op, Operation::Convolution);
     if size < n {
         let filter = plan::Filter::new::<PAR>(short, size, p, w);
-        let mut output = vec![Float::zero(p); len];
+        let mut output = Float::zeros(len, p);
         filter.run::<PAR>(long, &mut output, &mut FftWorkspace::new(), correlate);
         if correlate && a.len() < b.len() {
             // Swapping the input and kernel reverses the lag order.

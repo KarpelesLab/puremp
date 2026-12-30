@@ -165,10 +165,10 @@ impl<'a> Grid<'a> {
     fn smooth(self, ends: Boundary<'_>) -> Result<CubicSpline> {
         let n = self.x.len();
         let w = self.w;
-        let mut lower = vec![Float::zero(w); n - 1];
+        let mut lower = Float::zeros(n - 1, w);
         let mut upper = lower.clone();
         let mut diag = vec![number(2, w); n];
-        let mut rhs = vec![Float::zero(w); n];
+        let mut rhs = Float::zeros(n, w);
         for i in 1..n - 1 {
             (lower[i - 1], upper[i], rhs[i]) = self.interior(i - 1, i);
         }
@@ -338,14 +338,14 @@ impl CubicSpline {
         let w = g.w;
         let r = g.h.len() - 1;
         if r == 0 {
-            return Ok(g.finish(vec![Float::zero(w); 2]));
+            return Ok(g.finish(Float::zeros(2, w)));
         }
         // Remove the last distinct knot from the cycle. For its unknown
         // slope t the remaining system is tridiagonal, T*s = rhs - v*t.
-        let mut lower = vec![Float::zero(w); r - 1];
+        let mut lower = Float::zeros(r - 1, w);
         let mut upper = lower.clone();
         let diag = vec![number(2, w); r];
-        let mut v = vec![Float::zero(w); r];
+        let mut v = Float::zeros(r, w);
         let mut rhs = Vec::with_capacity(r);
         for i in 0..r {
             let (a, b, c) = g.interior(if i == 0 { r } else { i - 1 }, i);

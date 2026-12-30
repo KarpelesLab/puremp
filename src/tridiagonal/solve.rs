@@ -103,7 +103,7 @@ impl TridiagonalLu {
             xs.iter().map(|v| v.checked_round(w, Nearest)).collect()
         };
         let (mut lower, mut diag, mut upper) = (copy(l)?, copy(d)?, copy(u)?);
-        let mut second = vec![Float::zero(w); n.saturating_sub(2)];
+        let mut second = Float::zeros(n.saturating_sub(2), w);
         let mut swaps = vec![false; lower.len()];
         let mut scratch = FloatScratch::new();
         let mut tmp = Float::zero(w);

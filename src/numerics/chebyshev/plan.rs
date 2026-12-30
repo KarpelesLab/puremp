@@ -220,7 +220,7 @@ impl ChebyshevPlan {
         let factor = self.domain.half.ldexp(1).checked_div(&m, w, Nearest)?;
         // Transpose the analysis map and apply it to the exact moments
         // of Tₖ. The endpoint rows of DCT-I have half weight.
-        let mut c = vec![Float::zero(w); n];
+        let mut c = Float::zeros(n, w);
         c[0] = factor.clone();
         for k in (2..n).step_by(2) {
             let den = Float::from_int(&Int::from_u128((k as u128).pow(2) - 1), w, Nearest);

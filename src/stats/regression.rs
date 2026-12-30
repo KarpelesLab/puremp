@@ -148,7 +148,7 @@ fn multiple_linear_regression_impl<const PAR: bool>(
     let d = design.x.cols();
     let y: Vec<_> = centered(response, w)?.collect();
     let qt = qr.q.transpose();
-    let mut beta = vec![Float::zero(w); d];
+    let mut beta = Float::zeros(d, w);
     for i in (1..d).rev() {
         let mut v = Float::checked_dot(
             &qt.as_slice()[i * y.len()..(i + 1) * y.len()],
@@ -403,7 +403,7 @@ impl Likelihood {
         // for every other column, keeping the previous rounding order.
         g.push(Float::checked_sum(&self.score, w, Nearest)?);
         h.set(0, 0, Float::checked_sum(&self.weights, w, Nearest)?);
-        let mut weighted = vec![Float::zero(w); n];
+        let mut weighted = Float::zeros(n, w);
         let mut scratch = FloatScratch::new();
         let mut v = Float::zero(w);
         for i in 1..d {
@@ -475,7 +475,7 @@ fn logistic_regression_impl<const PAR: bool>(
         return Err(Error::Domain);
     }
     let xt = design.x.transpose();
-    let mut beta = vec![Float::zero(w); xt.rows()];
+    let mut beta = Float::zeros(xt.rows(), w);
     let groups = Groups::repeated(&design.x, response);
     let mut state = Likelihood::initial(response, w)?;
     let tolerance = one.checked_ldexp(-(bits as i64) - 8)?;

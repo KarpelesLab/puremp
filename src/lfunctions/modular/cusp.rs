@@ -142,7 +142,7 @@ impl LevelOneCuspForm {
         if self.coordinates.iter().all(Rational::is_zero)
             || (self.root_number() < 0 && lo == hi && 2 * lo == k)
         {
-            return Ok(vec![Float::zero(p); hi - lo + 1]);
+            return Ok(Float::zeros(hi - lo + 1, p));
         }
         let tail = self.tail_bound()?;
         // A central transform is optional. In particular, its cancellations

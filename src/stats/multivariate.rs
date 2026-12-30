@@ -145,7 +145,7 @@ impl MultivariateNormal {
             mean.push(average(&xs, w)?.checked_round(bits, Nearest)?);
             columns.push(centered(&xs, w)?.collect::<Vec<_>>());
         }
-        let mut cov = Matrix::filled(Float::zero(bits), d, d);
+        let mut cov = Matrix::zeros_with_precision(d, d, bits);
         let divisor = num(n, w);
         for i in 0..d {
             for j in 0..=i {

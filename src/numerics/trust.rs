@@ -7,7 +7,7 @@ use super::{
     },
 };
 use crate::{Error, Float, Int, Matrix, Result, RoundingMode::Nearest};
-use alloc::{vec, vec::Vec};
+use alloc::vec::Vec;
 
 fn dot(x: &[Float], y: &[Float], w: u64) -> Result<Float> {
     Float::checked_dot(x, y, w, Nearest)
@@ -47,7 +47,7 @@ fn subproblem(
     w: u64,
 ) -> Result<(Vec<Float>, bool)> {
     let radius2 = radius.checked_mul(radius, w, Nearest)?;
-    let mut step = vec![Float::zero(w); g.len()];
+    let mut step = Float::zeros(g.len(), w);
     let mut r = g.to_vec();
     let mut d: Vec<_> = g.iter().map(Float::neg).collect();
     let mut rr = dot(&r, &r, w)?;

@@ -218,7 +218,7 @@ pub(super) fn integrate(
     slopes.push(derivative(&t, &state)?);
     observe(&t, &state, &slopes[0]);
     evaluations += 1;
-    let mut candidate = vec![Float::zero(w); state.len()];
+    let mut candidate = Float::zeros(state.len(), w);
     while t != b {
         if max_evaluations - evaluations < 6 {
             return Err(E::EvaluationLimit);

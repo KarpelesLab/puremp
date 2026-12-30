@@ -179,7 +179,7 @@ impl DstIPlan {
 
     fn transform<const PAR: bool>(&self, input: &[Float], inverse: bool) -> Result<Vec<Float>> {
         self.check(input)?;
-        let mut output = vec![Float::zero(self.precision); self.len()];
+        let mut output = Float::zeros(self.len(), self.precision);
         self.apply::<PAR>(Some(input), &mut output, &mut self.workspace(), inverse);
         Ok(output)
     }

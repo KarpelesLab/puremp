@@ -183,7 +183,7 @@ impl Calibration<'_> {
             }
             let results = parallel::chunks(batch, grain, |rows| {
                 let mut draws = Draws(&bytes[rows.start * stride..rows.end * stride]);
-                let mut scratch = alloc::vec![Float::zero(1); n];
+                let mut scratch = Float::zeros(n, 1);
                 self.simulate(&mut scratch, rows.len(), &mut draws)
             });
             for result in results {

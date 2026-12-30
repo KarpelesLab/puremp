@@ -628,7 +628,7 @@ impl Residuals {
             a[(i + j.rows()) * n + i] = mu.clone();
         }
         let qr = crate::linalg::qr(&Matrix::new(rows, n, a), w)?;
-        let mut d = alloc::vec![Float::zero(w);n];
+        let mut d = Float::zeros(n, w);
         for i in (0..n).rev() {
             let mut sum = Float::zero(w);
             for (k, r) in self.residual.iter().enumerate() {

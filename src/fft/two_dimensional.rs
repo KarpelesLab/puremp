@@ -507,7 +507,7 @@ impl<T: RealAxis> RealPlane<T> {
         inverse: bool,
     ) -> Result<Matrix<Float>> {
         self.check(input)?;
-        let mut data = Matrix::filled(Float::zero(self.precision), self.rows, self.cols);
+        let mut data = Matrix::zeros_with_precision(self.rows, self.cols, self.precision);
         self.execute::<PAR>(
             Some(input.as_slice()),
             data.as_mut_slice(),

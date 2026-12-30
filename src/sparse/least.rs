@@ -4,7 +4,7 @@ use crate::{
     Error, Float, Int, Result,
     RoundingMode::{self, AwayFromZero, Nearest},
 };
-use alloc::{vec, vec::Vec};
+use alloc::vec::Vec;
 
 type M = SparseMatrix<Float>;
 
@@ -23,7 +23,7 @@ pub struct SparseLeastSquares {
 }
 
 fn apply(a: &M, x: &[Float], transpose: bool, w: u64) -> Result<Vec<Float>> {
-    let mut y = vec![Float::zero(w); if transpose { a.cols() } else { a.rows() }];
+    let mut y = Float::zeros(if transpose { a.cols() } else { a.rows() }, w);
     for (i, j, v) in a.entries() {
         let (i, j) = if transpose { (j, i) } else { (i, j) };
         y[i] = v.checked_fma(&x[j], &y[i], w, Nearest)?;

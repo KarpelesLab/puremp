@@ -79,7 +79,7 @@ impl<'a> System<'a> {
         Ok(Self { a, b, p, w, tol })
     }
     fn apply(&self, x: &[Float]) -> Result<Vec<Float>> {
-        let mut y = vec![Float::zero(self.w); x.len()];
+        let mut y = Float::zeros(x.len(), self.w);
         for (i, j, v) in self.a.entries() {
             y[i] = v.checked_fma(&x[j], &y[i], self.w, Nearest)?;
         }
@@ -192,7 +192,7 @@ fn cg(
         }
         Ok((z, rho))
     };
-    let mut x = vec![Float::zero(w); b.len()];
+    let mut x = Float::zeros(b.len(), w);
     let mut r = b.to_vec();
     if let Some(y) = sys.done(&x, &r, 0)? {
         return Ok(y);
@@ -240,7 +240,7 @@ pub fn bicgstab(
 ) -> Result<IterativeSolution> {
     let sys = System::new(a, b, precision, tolerance)?;
     let w = sys.w;
-    let mut x = vec![Float::zero(w); b.len()];
+    let mut x = Float::zeros(b.len(), w);
     let mut r = b.to_vec();
     if let Some(y) = sys.done(&x, &r, 0)? {
         return Ok(y);
@@ -356,7 +356,7 @@ pub fn gmres_preconditioned(
     }
     let sys = System::new(a, b, precision, tolerance)?;
     let w = sys.w;
-    let mut x = vec![Float::zero(w); b.len()];
+    let mut x = Float::zeros(b.len(), w);
     let mut r = b.to_vec();
     let mut count = 0;
     loop {
@@ -380,7 +380,7 @@ pub fn gmres_preconditioned(
             }
             let mut v = sys.apply(&z)?;
             directions.push(z);
-            let mut column = vec![Float::zero(w); j + 1];
+            let mut column = Float::zeros(j + 1, w);
             for _ in 0..2 {
                 for (q, h) in basis.iter().zip(&mut column) {
                     let coeff = dot(q, &v, w)?;

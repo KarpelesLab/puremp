@@ -249,7 +249,7 @@ fn solve_columns(
     if rhs.as_slice().is_empty() {
         return Ok(Matrix::new(n, rhs.cols(), Vec::new()));
     }
-    let mut out = Matrix::filled(Float::zero(p), n, rhs.cols());
+    let mut out = Matrix::zeros_with_precision(n, rhs.cols(), p);
     let mut column = Vec::with_capacity(n);
     for j in 0..rhs.cols() {
         column.clear();

@@ -13,6 +13,13 @@ Both use the same denominator D. Isolated Fourier numerators and
 rational cusp form coefficients accept any machine-sized nonnegative
 index whose prime divisors are all at most 65,536.
 
+For [certified real coefficients](hecke_embeddings.md), build a plan
+at 1 through 4096 bits. The plan owns the exact table and orders the
+embeddings by increasing exact T₂ eigenvalue, starting at index zero.
+Each coefficient interval gives the two directed roundings. The Sturm
+storage bound admits dimensions through 29. Unresolved rounding after
+4096 extra bits returns an error.
+
 ## Python
 
 ```python
@@ -55,8 +62,9 @@ int main(void) {
     assert(forms);
     PurempMatrix *n3 = puremp_hecke_eigenforms_coefficient_numerator(forms, 3);
     PurempMatrix *den = puremp_hecke_eigenforms_denominator(forms);
+    PurempHeckeEmbeddings *plan = puremp_hecke_eigenforms_real_embeddings(forms, 96);
     puremp_hecke_eigenforms_free(forms);
-    assert(n3 && den);
+    assert(n3 && den && plan);
     assert(puremp_matrix_rows(n3) == 1 && puremp_matrix_cols(n3) == 2);
     PurempInt *linear = puremp_matrix_get_integer(n3, 0, 1);
     PurempInt *expected = puremp_int_from_i64(339480);
@@ -65,6 +73,20 @@ int main(void) {
     puremp_int_free(linear);
     puremp_matrix_free(n3);
     puremp_matrix_free(den);
+    PurempFMatrix *a3 = puremp_hecke_embeddings_conjugates(plan, 3, 0);
+    PurempInterval *range = puremp_hecke_embeddings_coefficient_interval(plan, 1, 3);
+    puremp_hecke_embeddings_free(plan);
+    assert(a3 && range && puremp_fmatrix_cols(a3) == 2);
+    PurempFloat *low = puremp_interval_lower(range);
+    PurempFloat *high = puremp_interval_upper(range);
+    PurempFloat *x = puremp_fmatrix_get(a3, 0, 1);
+    assert(low && high && x);
+    assert(puremp_float_cmp(low, x) <= 0 && puremp_float_cmp(x, high) <= 0);
+    puremp_float_free(low);
+    puremp_float_free(high);
+    puremp_float_free(x);
+    puremp_fmatrix_free(a3);
+    puremp_interval_free(range);
     return 0;
 }
 ```

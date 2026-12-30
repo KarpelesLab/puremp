@@ -850,6 +850,65 @@ static void value(PurempFloat *x, double expected) {
     puremp_float_free(x);
 }
 
+static void hecke_embeddings(void) {
+    PurempModularFormBasis *b = puremp_modular_form_basis_new(24, 2);
+    PurempHeckeEigenforms *f = puremp_modular_form_basis_cusp_eigenforms(b);
+    puremp_modular_form_basis_free(b);
+    assert(!puremp_hecke_eigenforms_real_embeddings(f, 0));
+    assert(!puremp_hecke_eigenforms_real_embeddings(f, 4097));
+    PurempHeckeEmbeddings *p = puremp_hecke_eigenforms_real_embeddings(f, 53);
+    puremp_hecke_eigenforms_free(f);
+    assert(p && puremp_hecke_embeddings_weight(p) == 24);
+    assert(puremp_hecke_embeddings_dimension(p) == 2);
+    assert(puremp_hecke_embeddings_through(p) == 2);
+    assert(puremp_hecke_embeddings_precision(p) == 53);
+    assert(!puremp_hecke_embeddings_eigenvalue(p, 2, 0));
+    assert(!puremp_hecke_embeddings_eigenvalue(p, 0, -1));
+    assert(!puremp_hecke_embeddings_coefficient(p, 0, 1, 5));
+    assert(!puremp_hecke_embeddings_coefficient(p, SIZE_MAX, 0, 0));
+    assert(!puremp_hecke_embeddings_coefficient_interval(p, 2, 1));
+    assert(!puremp_hecke_embeddings_conjugates(p, 3, 5));
+    assert(!puremp_hecke_embeddings_conjugates(p, 65537, 0));
+    PurempFloat *root = puremp_hecke_embeddings_eigenvalue(p, 0, 0);
+    PurempFMatrix *values = puremp_hecke_embeddings_conjugates(p, 3, 0);
+    PurempInterval *range = puremp_hecke_embeddings_coefficient_interval(p, 1, 3);
+    PurempFloat *down = puremp_hecke_embeddings_coefficient(p, 1, 3, 3);
+    PurempFloat *up = puremp_hecke_embeddings_coefficient(p, 1, 3, 2);
+    puremp_hecke_embeddings_free(p);
+    value(root, -4016.351171716245);
+    assert(puremp_fmatrix_rows(values) == 1 && puremp_fmatrix_cols(values) == 2);
+    value(puremp_fmatrix_get(values, 0, 0), 388444.85624237976);
+    value(puremp_fmatrix_get(values, 0, 1), -48964.85624237977);
+    puremp_fmatrix_free(values);
+    PurempFloat *lo = puremp_interval_lower(range), *hi = puremp_interval_upper(range);
+    puremp_interval_free(range);
+    assert(down && up && lo && hi && puremp_float_cmp(lo, hi) < 0);
+    assert(puremp_float_cmp(lo, down) == 0 && puremp_float_cmp(hi, up) == 0);
+    puremp_float_free(lo);
+    puremp_float_free(hi);
+    puremp_float_free(down);
+    puremp_float_free(up);
+
+    b = puremp_modular_form_basis_new(12, 1);
+    f = puremp_modular_form_basis_cusp_eigenforms(b);
+    p = puremp_hecke_eigenforms_real_embeddings(f, 5);
+    puremp_modular_form_basis_free(b);
+    puremp_hecke_eigenforms_free(f);
+    value(puremp_hecke_embeddings_coefficient(p, 0, 3, 0), 256);
+    value(puremp_hecke_embeddings_coefficient(p, 0, 3, 3), 248);
+    puremp_hecke_embeddings_free(p);
+    assert(!puremp_hecke_eigenforms_real_embeddings(NULL, 53));
+    assert(puremp_hecke_embeddings_weight(NULL) == UINT32_MAX);
+    assert(puremp_hecke_embeddings_dimension(NULL) == SIZE_MAX);
+    assert(puremp_hecke_embeddings_through(NULL) == SIZE_MAX);
+    assert(puremp_hecke_embeddings_precision(NULL) == 0);
+    assert(!puremp_hecke_embeddings_eigenvalue(NULL, 0, 0));
+    assert(!puremp_hecke_embeddings_coefficient(NULL, 0, 0, 0));
+    assert(!puremp_hecke_embeddings_coefficient_interval(NULL, 0, 0));
+    assert(!puremp_hecke_embeddings_conjugates(NULL, 1, 0));
+    puremp_hecke_embeddings_free(NULL);
+}
+
 static void log_derivative(void) {
     PurempDirichletSeries *sigma = puremp_dirichlet_series_divisor_sigma(1, 8);
     PurempMatrix *b = puremp_dirichlet_series_log_derivative_coefficients(sigma);
@@ -1185,6 +1244,7 @@ int main(void) {
     basis();
     cusp_hecke();
     hecke_eigenforms();
+    hecke_embeddings();
     cusp_forms();
     periods();
     hecke_periods();

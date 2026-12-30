@@ -1205,6 +1205,25 @@ PurempMatrix *puremp_hecke_eigenforms_coordinate_numerators(const PurempHeckeEig
 PurempMatrix *puremp_hecke_eigenforms_coefficient_numerators(const PurempHeckeEigenforms *f);
 PurempMatrix *puremp_hecke_eigenforms_coefficient_numerator(const PurempHeckeEigenforms *f, size_t n);
 
+/* Certified real embeddings in increasing order of the exact T_2 roots.
+ * Indices start at zero. The plan owns its exact table. Precision ranges
+ * from 1 through 4096 bits. The Sturm storage bound admits d <= 29.
+ * Scalar getters use the same sentinels as above, with zero for precision.
+ * A null pointer signals failure, including unresolved rounding. The
+ * interval encloses the coefficient with tight directed endpoints.
+ * Conjugates returns a 1 x d row for a single Fourier index n. */
+typedef struct PurempHeckeEmbeddings PurempHeckeEmbeddings;
+PurempHeckeEmbeddings *puremp_hecke_eigenforms_real_embeddings(const PurempHeckeEigenforms *f, uint64_t precision);
+void puremp_hecke_embeddings_free(PurempHeckeEmbeddings *p);
+uint32_t puremp_hecke_embeddings_weight(const PurempHeckeEmbeddings *p);
+size_t puremp_hecke_embeddings_dimension(const PurempHeckeEmbeddings *p);
+size_t puremp_hecke_embeddings_through(const PurempHeckeEmbeddings *p);
+uint64_t puremp_hecke_embeddings_precision(const PurempHeckeEmbeddings *p);
+PurempFloat *puremp_hecke_embeddings_eigenvalue(const PurempHeckeEmbeddings *p, size_t index, int rounding);
+PurempFloat *puremp_hecke_embeddings_coefficient(const PurempHeckeEmbeddings *p, size_t index, size_t n, int rounding);
+PurempInterval *puremp_hecke_embeddings_coefficient_interval(const PurempHeckeEmbeddings *p, size_t index, size_t n);
+PurempFMatrix *puremp_hecke_embeddings_conjugates(const PurempHeckeEmbeddings *p, size_t n, int rounding);
+
 /* --- Exact Manin relations and critical period ratios ---
  *
  * Even weights from 2 through 128 are supported. The odd and even

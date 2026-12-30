@@ -2,6 +2,9 @@
 use super::*;
 use crate::{Poly, lfunctions::HeckeEigenforms};
 
+mod embeddings;
+pub use embeddings::*;
+
 operation! {
     /// Cusp form with nth Fourier coefficient Tr(Tₙ).
     fn puremp_modular_form_basis_cusp_trace_form(b: PurempModularFormBasis) -> PurempLevelOneCuspForm {

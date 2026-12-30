@@ -1,0 +1,409 @@
+//! Integer arithmetic functions with a common truncation bound.
+
+use super::{
+    DirichletCharacter, EulerFactor, dirichlet_coefficients,
+    euler::{MAX_LIMBS, MAX_ORDER, charge},
+};
+use crate::{Error, Int, Limits, Result, int_roots::primes_up_to};
+use alloc::{vec, vec::Vec};
+
+/// A prefix of a formal Dirichlet series with integer coefficients.
+///
+/// The entries are `a(1), …, a(N)`. The series is known through N.
+/// Arithmetic discards terms with index greater than N.
+#[doc = include_str!("../../docs/dirichlet_series.md")]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct DirichletSeries {
+    coefficients: Vec<Int>,
+}
+
+fn check_order(n: usize) -> Result<()> {
+    if n > MAX_ORDER {
+        return Err(Error::ResourceLimit);
+    }
+    Ok(())
+}
+
+// Count the new magnitude of every modified coefficient, even during
+// accumulation. A large partial sum may later vanish by cancellation.
+fn accumulate(
+    remaining: &mut usize,
+    target: &mut Int,
+    a: &Int,
+    b: &Int,
+    subtract: bool,
+) -> Result<()> {
+    *remaining += target.limbs().len();
+    if subtract {
+        target.submul(a, b);
+    } else {
+        target.addmul(a, b);
+    }
+    charge(remaining, target)
+}
+
+impl DirichletSeries {
+    /// Takes the coefficients in order from index 1. An empty prefix is valid.
+    pub fn new(coefficients: Vec<Int>) -> Result<Self> {
+        check_order(coefficients.len())?;
+        let mut remaining = MAX_LIMBS;
+        for c in &coefficients {
+            charge(&mut remaining, c)?;
+        }
+        Ok(Self { coefficients })
+    }
+
+    /// The coefficient slice starting with a(1).
+    pub fn coefficients(&self) -> &[Int] {
+        &self.coefficients
+    }
+
+    /// The coefficient a(n). Returns `None` for zero or an unknown index.
+    pub fn coefficient(&self, n: usize) -> Option<&Int> {
+        self.coefficients.get(n.checked_sub(1)?)
+    }
+
+    /// Consumes this series without copying the coefficients.
+    pub fn into_coefficients(self) -> Vec<Int> {
+        self.coefficients
+    }
+
+    /// Inclusive upper bound N on known indices.
+    pub fn through(&self) -> usize {
+        self.coefficients.len()
+    }
+
+    /// Keeps the first `through` entries. Increasing the bound gives [`Error::Domain`].
+    pub fn truncate(&self, through: usize) -> Result<Self> {
+        Ok(Self {
+            coefficients: self
+                .coefficients
+                .get(..through)
+                .ok_or(Error::Domain)?
+                .to_vec(),
+        })
+    }
+
+    /// Unit for Dirichlet convolution, with a(1) = 1 and a(n) = 0 for n > 1.
+    pub fn unit(through: usize) -> Result<Self> {
+        check_order(through)?;
+        let mut coefficients = vec![Int::ZERO; through];
+        if let Some(first) = coefficients.first_mut() {
+            *first = Int::ONE;
+        }
+        Ok(Self { coefficients })
+    }
+
+    /// Riemann zeta coefficients, all equal to one.
+    pub fn zeta(through: usize) -> Result<Self> {
+        check_order(through)?;
+        Ok(Self {
+            coefficients: vec![Int::ONE; through],
+        })
+    }
+
+    /// Values of a real Dirichlet character, with zeros retained at nonunits.
+    pub fn from_character(chi: &DirichletCharacter, through: usize) -> Result<Self> {
+        check_order(through)?;
+        if !chi.is_real() {
+            return Err(Error::Domain);
+        }
+        let coefficients = (1..=through)
+            .map(|n| match chi.exponent(n) {
+                None => Int::ZERO,
+                Some(0) => Int::ONE,
+                _ => -Int::ONE,
+            })
+            .collect();
+        Ok(Self { coefficients })
+    }
+
+    /// Coefficients of `ζ(s) ζ(s−k)`, the divisor sums `σₖ(n) = ∑_{d|n} dᵏ`.
+    /// The exponent k must be at most 512.
+    pub fn divisor_sigma(k: u32, through: usize) -> Result<Self> {
+        if k > 512 {
+            return Err(Error::ResourceLimit);
+        }
+        Self::from_euler_product(through, |p| {
+            let power = Int::from(p).pow(u64::from(k));
+            EulerFactor::new(vec![Int::ONE, -&power - Int::ONE, power])
+        })
+    }
+
+    /// Expands a multiplicative series using one local factor per prime.
+    /// The callback follows the contract of [`dirichlet_coefficients`].
+    pub fn from_euler_product(
+        through: usize,
+        factor: impl FnMut(usize) -> Result<EulerFactor>,
+    ) -> Result<Self> {
+        Ok(Self {
+            coefficients: dirichlet_coefficients(through, factor)?,
+        })
+    }
+
+    fn at_prime(&self, p: usize) -> Result<EulerFactor> {
+        let order = self.through().ilog(p) as usize;
+        let mut local = Vec::with_capacity(order + 1);
+        local.push(Int::ONE);
+        let mut q = 1;
+        for _ in 0..order {
+            q *= p;
+            local.push(self.coefficients[q - 1].clone());
+        }
+        // Recover P modulo X^(order + 1) by inverting the known local series.
+        EulerFactor::new(EulerFactor::new(local)?.coefficients(order)?)
+    }
+
+    /// Denominator determined by a(1), a(p), a(p²), … through the bound.
+    /// Higher powers are unknown. This operation checks only the prime-power
+    /// subsequence. Use [`Self::to_euler_product`] to check multiplicativity.
+    ///
+    /// Returns [`Error::Domain`] unless p is a prime in the table and a(1) = 1.
+    pub fn euler_factor(&self, p: usize) -> Result<EulerFactor> {
+        if p > self.through()
+            || self.coefficients.first() != Some(&Int::ONE)
+            || !Int::from(p).is_prime_bpsw()
+        {
+            return Err(Error::Domain);
+        }
+        self.at_prime(p)
+    }
+
+    /// Recover the local denominators in increasing prime order. Each agrees
+    /// through the largest known power of its prime. Returns [`Error::Domain`]
+    /// for an empty prefix, a(1) ≠ 1 or a failure of multiplicativity.
+    pub fn to_euler_product(&self) -> Result<Vec<(usize, EulerFactor)>> {
+        if self.coefficients.first() != Some(&Int::ONE) {
+            return Err(Error::Domain);
+        }
+        let mut factors = Vec::new();
+        let mut remaining = MAX_LIMBS;
+        let expanded = dirichlet_coefficients(self.through(), |p| {
+            let factor = self.at_prime(p)?;
+            for c in factor.polynomial().coeffs() {
+                charge(&mut remaining, c)?;
+            }
+            factors.push((p, factor.clone()));
+            Ok(factor)
+        })?;
+        if expanded != self.coefficients {
+            return Err(Error::Domain);
+        }
+        Ok(factors)
+    }
+
+    /// Dirichlet convolution `c(n) = ∑_{d|n} a(d) b(n/d)`.
+    /// Unequal bounds give [`Error::Domain`].
+    pub fn convolve(&self, rhs: &Self) -> Result<Self> {
+        let n = self.through();
+        if n != rhs.through() {
+            return Err(Error::Domain);
+        }
+        let mut coefficients = vec![Int::ZERO; n];
+        let mut remaining = MAX_LIMBS;
+        for (i, a) in self.coefficients.iter().enumerate() {
+            if a.is_zero() {
+                continue;
+            }
+            let multiples = coefficients[i..].iter_mut().step_by(i + 1);
+            for (c, b) in multiples.zip(&rhs.coefficients) {
+                if !b.is_zero() {
+                    accumulate(&mut remaining, c, a, b, false)?;
+                }
+            }
+        }
+        Ok(Self { coefficients })
+    }
+
+    fn unit_constant(&self) -> Result<&Int> {
+        let c = self.coefficients.first().ok_or(Error::Domain)?;
+        if c.is_zero() {
+            return Err(Error::DivisionByZero);
+        }
+        if !c.is_one() && !c.is_minus_one() {
+            return Err(Error::Domain);
+        }
+        Ok(c)
+    }
+
+    /// Inverse for convolution, solving a * b = 1 by increasing index.
+    /// Over the integers a(1) must be ±1. Zero gives [`Error::DivisionByZero`]
+    /// and other nonunits or an empty prefix give [`Error::Domain`].
+    pub fn inverse(&self) -> Result<Self> {
+        let c = self.unit_constant()?;
+        let n = self.through();
+        let mut coefficients = vec![Int::ZERO; n];
+        coefficients[0] = c.clone();
+        let mut remaining = MAX_LIMBS - 1;
+        for m in 1..=n / 2 {
+            // b(m) is complete. Subtract a(1) a(d) b(m) from b(md) for d > 1.
+            let (head, tail) = coefficients.split_at_mut(m);
+            let b = &head[m - 1];
+            if b.is_zero() {
+                continue;
+            }
+            let targets = tail[m - 1..].iter_mut().step_by(m);
+            for (x, a) in targets.zip(&self.coefficients[1..]) {
+                if !a.is_zero() {
+                    accumulate(&mut remaining, x, a, b, c.is_one())?;
+                }
+            }
+        }
+        Ok(Self { coefficients })
+    }
+
+    /// Signed convolution power. Exponent zero gives [`Self::unit`] even for
+    /// the zero series. Negative exponents require an invertible first
+    /// coefficient as in [`Self::inverse`].
+    pub fn pow(&self, exponent: i64) -> Result<Self> {
+        let n = self.through();
+        match exponent {
+            0 => return Self::unit(n),
+            1 => return Ok(self.clone()),
+            2 => return self.convolve(self),
+            -1 => return self.inverse(),
+            _ => {}
+        }
+        if exponent < 0 {
+            self.unit_constant()?;
+        }
+        if self.coefficients.first().is_none_or(Int::is_zero) {
+            // Every nonzero product has index at least 2^exponent.
+            if n == 0 || exponent as u64 > u64::from(n.ilog2()) {
+                return Ok(Self {
+                    coefficients: vec![Int::ZERO; n],
+                });
+            }
+            let mut power = self.clone();
+            let mut result = Self::unit(n)?;
+            let mut k = exponent;
+            loop {
+                if k & 1 != 0 {
+                    result = result.convolve(&power)?;
+                }
+                k >>= 1;
+                if k == 0 {
+                    return Ok(result);
+                }
+                power = power.convolve(&power)?;
+            }
+        }
+
+        // Ω counts prime factors with multiplicity. D(a)(n) = Ω(n) a(n)
+        // is a derivation under convolution. For b = a^r solve
+        // a * D(b) = r D(a) * b, even for a very large signed r.
+        let omega = prime_counts(n);
+        let c = &self.coefficients[0];
+        let mut coefficients = vec![Int::ZERO; n];
+        coefficients[0] = Limits::new(0, 1 << 24, 0).pow(c, exponent.unsigned_abs())?;
+        let mut remaining = MAX_LIMBS;
+        charge(&mut remaining, &coefficients[0])?;
+        for m in 1..=n {
+            let (head, tail) = coefficients.split_at_mut(m);
+            let b = &mut head[m - 1];
+            if b.is_zero() {
+                continue;
+            }
+            let count = omega[m];
+            if m > 1 {
+                remaining += b.limbs().len();
+                *b = b.div_exact(&c.mul_u64(u64::from(count)));
+                charge(&mut remaining, b)?;
+            }
+            if m > n / 2 {
+                continue;
+            }
+            let targets = tail[m - 1..].iter_mut().step_by(m);
+            for (d, x) in (2..).zip(targets) {
+                let a = &self.coefficients[d - 1];
+                if !a.is_zero() {
+                    let weight = i128::from(exponent) * i128::from(omega[d]) - i128::from(count);
+                    let scaled = b.mul(&Int::from_i128(weight));
+                    accumulate(&mut remaining, x, a, &scaled, false)?;
+                }
+            }
+        }
+        Ok(Self { coefficients })
+    }
+
+    /// Multiplies each a(n) by χ(n). A nonreal character gives [`Error::Domain`].
+    pub fn twist(&self, chi: &DirichletCharacter) -> Result<Self> {
+        if !chi.is_real() {
+            return Err(Error::Domain);
+        }
+        let coefficients = self
+            .coefficients
+            .iter()
+            .enumerate()
+            .map(|(i, x)| match chi.exponent(i + 1) {
+                None => Int::ZERO,
+                Some(0) => x.clone(),
+                _ => -x,
+            })
+            .collect();
+        Ok(Self { coefficients })
+    }
+
+    /// Sum of a(1), …, a(n). Returns zero for n = 0 and [`Error::Domain`] if
+    /// n is above the truncation bound.
+    pub fn summatory(&self, n: usize) -> Result<Int> {
+        Ok(self
+            .coefficients
+            .get(..n)
+            .ok_or(Error::Domain)?
+            .iter()
+            .sum())
+    }
+
+    /// All prefix sums, with the sum through n at index n−1.
+    pub fn partial_sums(&self) -> Result<Vec<Int>> {
+        let mut values = Vec::with_capacity(self.through());
+        let mut sum = Int::ZERO;
+        let mut remaining = MAX_LIMBS;
+        for x in &self.coefficients {
+            sum += x;
+            charge(&mut remaining, &sum)?;
+            values.push(sum.clone());
+        }
+        Ok(values)
+    }
+
+    /// The exact twisted sum ∑ a(m) χ(m) for 1 ≤ m ≤ n. For a character
+    /// of order r, entry e multiplies exp(2πi e/r). As in
+    /// [`DirichletCharacter::l_at_nonpositive_coefficients`], the result
+    /// retains all r entries even if some roots are linearly dependent.
+    pub fn twisted_summatory(&self, chi: &DirichletCharacter, n: usize) -> Result<Vec<Int>> {
+        let mut sums = vec![Int::ZERO; chi.order()];
+        for (i, x) in self
+            .coefficients
+            .get(..n)
+            .ok_or(Error::Domain)?
+            .iter()
+            .enumerate()
+        {
+            if let Some(e) = chi.exponent(i + 1) {
+                sums[e] += x;
+            }
+        }
+        Ok(sums)
+    }
+}
+
+// Every prime power dividing m contributes one to Ω(m).
+fn prime_counts(n: usize) -> Vec<u8> {
+    let mut counts = vec![0; n + 1];
+    for p in primes_up_to(n as u64) {
+        let p = p as usize;
+        let mut q = p;
+        loop {
+            for x in counts[q..].iter_mut().step_by(q) {
+                *x += 1;
+            }
+            if q > n / p {
+                break;
+            }
+            q *= p;
+        }
+    }
+    counts
+}

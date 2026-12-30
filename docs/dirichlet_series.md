@@ -1,0 +1,105 @@
+
+## Arithmetic with exact Dirichlet coefficients
+
+Use `puremp::lfunctions::DirichletSeries` for a finite table of integers
+a(1), …, a(N). The first vector entry is a(1), and `coefficient(n)`
+looks up the mathematical index n. Indices after N are unknown.
+Choose matching bounds for convolution, using `truncate` to shorten
+either input when needed.
+
+### Multiplication and inversion
+
+Multiplying two Dirichlet series gives the convolution
+`c(n) = ∑_{d|n} a(d) b(n/d)`. For instance, squaring ζ gives the divisor
+count, while inverting ζ gives the Möbius function μ.
+
+```rust
+use puremp::{Int, lfunctions::DirichletSeries};
+
+let zeta = DirichletSeries::zeta(12)?;
+let divisors = zeta.pow(2)?;
+assert_eq!(divisors.coefficient(12), Some(&Int::from(6)));
+assert_eq!(divisors.summatory(12)?, Int::from(35));
+let mu = zeta.inverse()?;
+assert_eq!(mu.coefficient(6), Some(&Int::ONE));
+assert_eq!(mu.coefficient(12), Some(&Int::ZERO));
+assert_eq!(mu.convolve(&divisors)?, zeta);
+
+let sigma = DirichletSeries::divisor_sigma(1, 12)?;
+let identity = mu.convolve(&sigma)?;
+assert_eq!(identity.coefficient(12), Some(&Int::from(12)));
+assert_eq!(identity.partial_sums()?[11], Int::from(78));
+# Ok::<(), puremp::Error>(())
+```
+
+Inversion over the integers requires a(1) = ±1. For nonzero a(1) a
+single recurrence computes any integral power that stays in the ring.
+Let Ω(n) count prime factors with multiplicity and set
+`D(a)(n) = Ω(n) a(n)`. The identity Ω(mn) = Ω(m) + Ω(n) gives the
+product rule under convolution. For b = aʳ this yields
+
+```text
+a(1) Ω(n) b(n) = ∑_{dm=n, d>1} (r Ω(d) − Ω(m)) a(d) b(m),  n > 1.
+```
+
+The recurrence visits O(N log N) divisor pairs, independent of the
+size of the signed exponent. If a(1) vanishes, a positive power r
+has no terms before index 2ʳ.
+
+### Character twists
+
+Twisting by a real character multiplies each coefficient by 0, 1
+or −1. For a character of any order r, `twisted_summatory` returns
+the sum through a chosen index in r parts, one for each phase
+exp(2πi e/r).
+
+```rust
+use puremp::{Int, lfunctions::{DirichletCharacter, DirichletSeries}};
+
+let beta = DirichletCharacter::quadratic(-4)?;
+let a = DirichletSeries::new((1..=6).map(Int::from).collect())?;
+let b = a.twist(&beta)?;
+assert_eq!(b.coefficients(), [1, 0, -3, 0, 5, 0].map(Int::from));
+let parts = a.twisted_summatory(&beta, 6)?;
+assert_eq!(&parts[0] - &parts[1], b.summatory(6)?);
+# Ok::<(), puremp::Error>(())
+```
+
+### Recovering local factors
+
+For a normalized multiplicative series, `to_euler_product` recovers
+the denominator at each prime by inverting the known local coefficients.
+It checks that expanding the recovered factors reproduces the whole
+table. To inspect only the prime powers at one prime, call `euler_factor`.
+
+```rust
+use puremp::{Int, lfunctions::DirichletSeries};
+
+let sigma = DirichletSeries::divisor_sigma(1, 25)?;
+let local = sigma.euler_factor(5)?;
+assert_eq!(local.polynomial().coeffs(), [1, -6, 5].map(Int::from));
+
+let mut factors = sigma.to_euler_product()?.into_iter();
+let rebuilt = DirichletSeries::from_euler_product(25, |p| {
+    let (prime, local) = factors.next().unwrap();
+    assert_eq!(prime, p);
+    Ok(local)
+})?;
+assert_eq!(sigma, rebuilt);
+# Ok::<(), puremp::Error>(())
+```
+
+The denominator at p is determined only through exponent
+⌊logₚ N⌋. For example, the table above includes a(5²) but ends before
+a(7²), so it determines the quadratic term for 5 and only the linear
+term for 7. Reusing a factor beyond its known order requires additional
+information.
+
+### Work limits
+
+The inclusive bound is at most 2²⁰. Integer coefficient tables and
+partial accumulations have a budget of 2²² magnitude limbs of 64 bits
+each. The initial coefficient raised to a power in the Ω recurrence is
+limited to 2²⁴ bits. `divisor_sigma` supports exponents through 512.
+Oversize requests return `Error::ResourceLimit`. The bounds apply to
+individual tables and do not cover a caller's local factor callback.

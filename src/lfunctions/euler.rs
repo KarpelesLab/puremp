@@ -7,11 +7,11 @@ use alloc::{vec, vec::Vec};
 // Check dimensions before allocation, then count actual limbs so that
 // cancellation and small coefficients still permit long expansions.
 const MAX_DEGREE: usize = 4096;
-const MAX_ORDER: usize = 1 << 20;
+pub(super) const MAX_ORDER: usize = 1 << 20;
 const MAX_PRODUCTS: usize = 1 << 24;
-const MAX_LIMBS: usize = 1 << 22;
+pub(super) const MAX_LIMBS: usize = 1 << 22;
 
-fn charge(remaining: &mut usize, x: &Int) -> Result<()> {
+pub(super) fn charge(remaining: &mut usize, x: &Int) -> Result<()> {
     *remaining = remaining
         .checked_sub(x.limbs().len())
         .ok_or(Error::ResourceLimit)?;
@@ -157,6 +157,28 @@ impl EulerFactor {
             c.push(x);
         }
         Self::new(c)
+    }
+
+    /// Substitutes χ(p) X for X in this local denominator. At a prime
+    /// dividing the character modulus the resulting factor is one.
+    /// A nonreal character or an index that fails [`Int::is_prime_bpsw`]
+    /// gives [`Error::Domain`].
+    pub fn twist(&self, chi: &super::DirichletCharacter, p: usize) -> Result<Self> {
+        let value = chi.real_value(p)?;
+        if !Int::from(p).is_prime_bpsw() {
+            return Err(Error::Domain);
+        }
+        match value {
+            0 => Self::new(vec![Int::ONE]),
+            1 => Ok(self.clone()),
+            _ => {
+                let mut c = self.polynomial.coeffs().to_vec();
+                for x in c.iter_mut().skip(1).step_by(2) {
+                    *x = x.neg();
+                }
+                Self::new(c)
+            }
+        }
     }
 
     /// Pairwise products `αᵢ βⱼ` of the two parameter multisets.

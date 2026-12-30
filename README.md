@@ -295,6 +295,11 @@ assert_eq!(beta.checked_l(&s, 128, Nearest)?, Float::checked_catalan(128, Neares
 # Ok::<(), puremp::Error>(())
 ```
 
+Run `cargo run --example lfunctions` to count Gaussian ideals in two ways,
+check a Dedekind zeta enclosure, recover Ramanujan coefficients from
+a local Hecke factor and certify a critical-line zero between Gram points.
+The [example](examples/lfunctions.rs) works with just `std,lfunctions,interval`.
+
 The following guides cover the main calculations.
 
 | Task | Start with |
@@ -302,9 +307,11 @@ The following guides cover the main calculations.
 | Compute exact special values and power sums | [Bernoulli and Euler numbers and polynomials](docs/bernoulli.md) with `rational`. Add `poly` for reusable polynomials. |
 | Change local parameters or recover a denominator from traces | [`EulerFactor`](docs/euler_factors.md) for tensor products, symmetric and exterior powers, and unramified base change |
 | Multiply or invert arithmetic functions | [`DirichletSeries` and `EulerProductPlan`](docs/dirichlet_series.md), including [logarithmic derivatives](docs/log_derivative.md) |
+| Compute large divisor, Möbius and totient sums | [Grouped sums and reusable sieves](docs/dirichlet_series.md) with `MertensPlan` for repeated endpoints |
 | Sum a character or compute its root number | [`DirichletCharacter`](docs/dirichlet_l.md) for exact periods, arbitrary integer endpoints, Gauss and Jacobi sums |
 | Count ideals and compute residues | [`QuadraticZeta`](docs/quadratic_zeta.md) for fundamental discriminants. With `numberfield`, `Order::dedekind_zeta_coefficients` counts ideals by norm in general number fields. |
-| Compute Fourier coefficients | [`QExpansion` and `ModularFormBasis`](docs/modular_forms.md) for Eisenstein series, Δ, j, eta quotients, theta series and Hecke operators |
+| Compute Fourier coefficients | [`QExpansion` and `ModularFormBasis`](docs/modular_forms.md) for Eisenstein series, Δ, j, eta quotients, theta series and Rankin–Cohen brackets |
+| Compute Hecke traces, matrices and local factors | [Cusp spaces](docs/modular_forms.md) with `ModularFormBasis` |
 | Evaluate critical values | [`LevelOneCuspForm`](docs/cusp_l.md) for ordinary and completed values and [exact period relations](docs/periods.md) for level-one cusp forms |
 
 For example, this computes an exact quotient of completed values of

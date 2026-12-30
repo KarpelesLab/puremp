@@ -227,6 +227,10 @@ name = "differential"
 required-features = ["std", "int", "rational", "float", "decimal"]
 
 [[example]]
+name = "lfunctions"
+required-features = ["std", "lfunctions", "interval"]
+
+[[example]]
 name = "numerical_cookbook"
 required-features = ["std", "stats", "numerics", "sparse", "linalg", "roots"]
 

@@ -67,6 +67,10 @@ jobs:
         if: runner.os == 'Linux'
         run: cargo run --example numerical_cookbook --features "${{ env.STABLE_FEATURES }}"
 
+      - name: Test Euler factors, cusp periods and a critical-line zero
+        if: runner.os == 'Linux'
+        run: cargo run --example lfunctions --no-default-features --features std,lfunctions,interval
+
   nightly-simd:
     name: Nightly (all features incl. simd)
     runs-on: ubuntu-latest

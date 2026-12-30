@@ -19,8 +19,9 @@
 //! Floating-point evaluation uses nearest-even arithmetic at the component
 //! precision. Elementary functions propagate [`Error::Overflow`] or
 //! [`Error::ResourceLimit`] if the constant term cannot be represented or
-//! certified within the checked scalar function's budget. Intermediate
-//! exponents in the recurrences must fit in `i64`. For high derivatives,
+//! certified within the checked scalar function's budget. Power and root
+//! recurrences track intermediate scales separately. Other recurrences
+//! require intermediate exponents to fit in `i64`. For high derivatives,
 //! allow extra precision for cancellation.
 
 #![doc = include_str!("../docs/series.md")]
@@ -357,6 +358,31 @@ pub trait TaylorCoefficient: Field {
             .ok_or(Error::Domain)
     }
 
+    /// One step of a power recurrence. Compute
+    /// `(start + sum(w * x * y)) / (scale * self)` in the supplied order.
+    /// Implementations with bounded exponents can carry a wider scale.
+    fn power_coefficient<'a>(
+        &self,
+        start: Self,
+        terms: impl Iterator<Item = (i128, &'a Self, &'a Self)>,
+        scale: i128,
+    ) -> Result<Self>
+    where
+        Self: 'a,
+    {
+        if self.is_zero() || scale == 0 {
+            return Err(Error::DivisionByZero);
+        }
+        let sum = terms.fold(start, |v, (w, x, y)| {
+            v + self.integer_constant(w) * x.clone() * y.clone()
+        });
+        Ok(if sum.is_zero() {
+            sum
+        } else {
+            sum / (self.integer_constant(scale) * self.clone())
+        })
+    }
+
     /// Principal real Lambert W at the expansion point.
     /// The default supports zero.
     fn lambert_w_constant(&self) -> Result<Self> {
@@ -460,6 +486,17 @@ impl TaylorCoefficient for crate::Float {
     }
     fn pow_ratio_constant(&self, p: i32, q: u32) -> Result<Self> {
         power::float_constant(self, p, q)
+    }
+    fn power_coefficient<'a>(
+        &self,
+        start: Self,
+        terms: impl Iterator<Item = (i128, &'a Self, &'a Self)>,
+        scale: i128,
+    ) -> Result<Self>
+    where
+        Self: 'a,
+    {
+        power::float_coefficient(self, start, terms, scale)
     }
     fn exp_constant(&self) -> Result<Self> {
         self.checked_exp(self.precision(), crate::RoundingMode::Nearest)
@@ -568,27 +605,29 @@ impl<T: TaylorCoefficient> Taylor<T> {
                 .count()
                 <= self.order() / 8
         {
-            self.power_recurrence(&mut out, 1, 2);
+            self.power_recurrence(&mut out, 1, 2)?;
+            return Ok(out);
+        }
+        if !T::EXACT {
+            for n in 1..=self.order() {
+                let terms = (1..n).map(|k| (-1, &out.coefficients[k], &out.coefficients[n - k]));
+                out.coefficients[n] =
+                    out.value()
+                        .power_coefficient(self.coefficients[n].clone(), terms, 2)?;
+            }
             return Ok(out);
         }
         let divisor = out.value().clone() + out.value().clone();
         for n in 1..=self.order() {
             let mut v = self.coefficients[n].clone();
-            if T::EXACT {
-                // Off-diagonal terms occur in equal pairs.
-                if n > 2 {
-                    let sum =
-                        convolution(&out.coefficients[1..n.div_ceil(2)], &out.coefficients[..n]);
-                    v = v - (sum.clone() + sum);
-                }
-                if n.is_multiple_of(2) {
-                    let middle = &out.coefficients[n / 2];
-                    v = v - middle.clone() * middle.clone();
-                }
-            } else {
-                for k in 1..n {
-                    v = v - out.coefficients[k].clone() * out.coefficients[n - k].clone();
-                }
+            // Off-diagonal terms occur in equal pairs.
+            if n > 2 {
+                let sum = convolution(&out.coefficients[1..n.div_ceil(2)], &out.coefficients[..n]);
+                v = v - (sum.clone() + sum);
+            }
+            if n.is_multiple_of(2) {
+                let middle = &out.coefficients[n / 2];
+                v = v - middle.clone() * middle.clone();
             }
             out.coefficients[n] = v / divisor.clone();
         }

@@ -119,3 +119,87 @@ fn nonfinite_and_resource_errors() {
         Err(Error::Overflow)
     );
 }
+
+#[cfg(feature = "float")]
+#[test]
+fn wide_scales_cancel_before_rounding_power_coefficients() {
+    use puremp::{Float, RoundingMode::Nearest};
+    let one = Float::from_int(&Int::ONE, 53, Nearest);
+    let huge = Float::from_int_exp(&Int::ONE.mul_2k(52), i64::MAX, 53, Nearest);
+    let top = i128::from(i64::MAX) + 52;
+    for (n, d) in [(1, 3), (2, 3), (2, 4097)] {
+        // q*x0 overflows although both y0 and y1 = n*y0/(q*x0) fit.
+        let y = Taylor::variable(huge.clone(), 1).pow_ratio(n, d).unwrap();
+        let center = huge
+            .checked_pow_ratio(i64::from(n), d, 53, Nearest)
+            .unwrap();
+        let slope = center
+            .mul(&Float::from_int(&Int::from(n), 53, Nearest), 53, Nearest)
+            .div(&Float::from_int(&Int::from(d), 53, Nearest), 53, Nearest)
+            .checked_ldexp(-top)
+            .unwrap();
+        assert_eq!(y.coefficients(), &[center, slope]);
+    }
+    // Every nonzero coefficient of (2^k * x)^(n/d) carries scale 2^(k*n/d).
+    // Products can be far outside the output exponent range in either direction.
+    let x = Taylor::new(vec![
+        one.clone(),
+        one.clone(),
+        one.neg(),
+        one.clone(),
+        one.neg(),
+    ]);
+    for k in [
+        top.div_euclid(6) * 6,
+        (i128::from(i64::MIN) + 58).div_euclid(6) * 6,
+    ] {
+        let input = Taylor::new(x.coefficients().iter().map(|a| a.ldexp(k)).collect());
+        for (n, d) in [(1, 2), (1, 3), (2, 3), (-2, 3)] {
+            let expected = x.pow_ratio(n, d).unwrap();
+            let y = input.pow_ratio(n, d).unwrap();
+            for (a, b) in y.coefficients().iter().zip(expected.coefficients()) {
+                assert_eq!(*a, b.ldexp(k / i128::from(d) * i128::from(n)));
+            }
+        }
+    }
+}
+
+#[cfg(feature = "float")]
+#[test]
+fn exponent_gaps_and_unrepresentable_power_coefficients() {
+    use puremp::{Float, RoundingMode::Nearest};
+    let one = Float::from_int(&Int::ONE, 53, Nearest);
+    let huge = Float::from_int_exp(&Int::ONE.mul_2k(52), i64::MAX, 53, Nearest);
+    let tiny = Float::from_int_exp(&Int::ONE.mul_2k(53), i64::MIN, 53, Nearest);
+    // The square of the slope is too small to represent and cannot
+    // affect the rounding of the quadratic coefficient.
+    let x = Taylor::new(vec![one.clone(), tiny.clone(), huge.clone()]);
+    let y = x.sqrt().unwrap();
+    assert_eq!(y.coefficients(), &[one, tiny.ldexp(-1), huge.ldexp(-1)]);
+    for (a, b) in [(&huge, &tiny), (&tiny, &huge)] {
+        let x = Taylor::new(vec![a.clone(), b.clone()]);
+        assert_eq!(x.pow_ratio(2, 3), Err(Error::Overflow));
+        assert_eq!(x.rootn(2), Err(Error::Overflow));
+    }
+    let z = Float::zero(53);
+    let x = Taylor::new(vec![z.clone(), huge.clone(), z.clone()]);
+    assert_eq!(x.pow_ratio(2, 1), Err(Error::Overflow));
+    let t = Taylor::new(vec![z.clone(), z.clone(), huge, z.clone()]);
+    assert_eq!(t.pow_ratio(2, 1), Ok(t.zero()));
+
+    // A zero center still uses repeated squaring, including the
+    // component precisions of the original truncated products.
+    let mut c = vec![z; 13];
+    for (i, a) in c.iter_mut().enumerate().take(4).skip(1) {
+        *a = Float::from_f64(0.1 * i as f64, 11 * i as u64, Nearest);
+    }
+    let t = Taylor::new(c);
+    for n in [2, 3, 5, 6] {
+        let y = t.pow_ratio(n, 1).unwrap();
+        let reference = t.pow(n as u64);
+        assert_eq!(y, reference);
+        for (a, b) in y.coefficients().iter().zip(reference.coefficients()) {
+            assert_eq!(a.precision(), b.precision());
+        }
+    }
+}

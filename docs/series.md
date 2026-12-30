@@ -79,6 +79,11 @@ denominator of the center must both admit the reduced root. Floating-point
 constants use `checked_rootn` or `checked_pow_ratio` to round the
 real power once. Later coefficients use the differential identity
 *q x y′* = *p x′ y* with roundoff at the working precision.
+Power and square-root recurrences track binary scales separately so an
+intermediate product can exceed the floating-point exponent range when
+the coefficient still fits. An out-of-range coefficient returns
+`Error::Overflow`. At a zero center, positive integer powers use checked
+truncated products in the same order as `pow`.
 When the reduced numerator has magnitude greater than one, the exact
 rational constant power has a limit of 2²⁴ bits each for its numerator
 and denominator. Exceeding the limit returns `Error::ResourceLimit`.

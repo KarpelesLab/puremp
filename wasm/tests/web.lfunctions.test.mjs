@@ -90,6 +90,22 @@ test('web arithmetic sums preserve wide indices and independent integer results'
     assert.equal(scaled.schurFunctor(shape).denominator.get(2).toString(), '64');
 });
 
+test('web exact normalized eigenforms, trace products and smooth Fourier indices', () => {
+    const b = new ModularFormBasis(12, 1);
+    const trace = b.cuspTraceForm();
+    const family = b.cuspEigenforms();
+    const powers = b.cuspHeckePowerTraces(2, 2);
+    assert.equal(powers.get(2).compare(b.cuspHeckeProductTrace(2, 2)), 0);
+    b.free();
+    const row = family.coefficientNumerator(131072);
+    family.free();
+    assert.equal(row.get(0).toString(), trace.coefficient(131072).toString());
+    assert.equal(row.get(0).toString(), '14424036051134190424902598656');
+    trace.free();
+    powers.free();
+    row.free();
+});
+
 test('web Rankin–Cohen brackets, Hecke operators and critical periods', () => {
     const e4 = QExpansion.eisenstein(4, 10);
     const e6 = QExpansion.eisenstein(6, 10);

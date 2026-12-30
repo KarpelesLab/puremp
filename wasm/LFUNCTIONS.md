@@ -548,6 +548,42 @@ local.free();
 b.free();
 ```
 
+### Traces and normalized eigenforms
+
+`basis.cuspTraceForm()` returns the cusp form with coefficients
+Tr(Tₙ). Use `basis.cuspHeckeProductTrace(m, n)` for Tr(Tₘ Tₙ) and
+`basis.cuspHeckePowerTraces(m, through)` for the `IntVector` of
+Tr(Tₘʲ), starting with the dimension at j = 0.
+
+`basis.cuspEigenforms()` recovers all normalized eigenforms in a
+nonempty cusp space. Each root α of `polynomial()` gives one
+eigenform. Its nth coefficient is Nₙ(α) / D(α) where D is the
+derivative of the characteristic polynomial. The `IntVector` rows
+from `coefficientNumerator(n)` and `denominator()` are in ascending
+degree order, padded with zeros to the cusp dimension.
+`coefficientNumerators()` gives the entire Fourier table as an
+`IntMatrix` starting with a zero row. `coordinateNumerators()`
+gives the matrix of numerator rows in cusp basis order.
+
+```js
+const { ModularFormBasis } = require('./pkg/lfunctions/puremp.js');
+const b = new ModularFormBasis(24, 2);
+const forms = b.cuspEigenforms();
+b.free();
+const n3 = forms.coefficientNumerator(3);
+forms.free();
+const linear = n3.get(1);
+console.log(linear.toString()); // 339480
+linear.free();
+n3.free();
+```
+
+Both `coefficientNumerator(n)` and `LevelOneCuspForm.coefficient(n)`
+accept indices beyond the stored order. On wasm32, n must be an
+integer from 0 through 2³²−1 whose prime divisors are at most 65,536.
+See the [exact eigenform guide](../docs/hecke_eigenforms.md) for the
+normalization and the proof of the simple-spectrum check.
+
 ## Critical L-values of level-one cusp forms
 
 `LevelOneCuspForm.discriminant()` gives Ramanujan's Δ. More generally,

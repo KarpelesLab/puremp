@@ -919,6 +919,59 @@ test('Rankin–Cohen brackets, cusp Hecke action and exact local factors', () =>
     assert.equal(empty.cuspEulerFactor(2).degree, 0);
 });
 
+test('trace forms and normalized Hecke eigenforms retain owned polynomial rows', () => {
+    const { HeckeEigenforms } = require('../pkg/lfunctions/puremp.js');
+    const b = new ModularFormBasis(24, 2);
+    const f = b.cuspEigenforms();
+    const trace = b.cuspTraceForm();
+    assert.ok(f instanceof HeckeEigenforms);
+    assert.ok(trace instanceof LevelOneCuspForm);
+    assert.equal(b.cuspHeckeProductTrace(2, 2).toString(), '42103872');
+    assert.deepEqual(terms(b.cuspHeckePowerTraces(2, 2)), ['2', '1080', '42103872']);
+    assert.throws(() => b.cuspHeckeProductTrace(2, 0), /domain/);
+    assert.throws(() => b.cuspHeckePowerTraces(2, 65537), /resource/);
+    b.free();
+    assert.deepEqual([f.weight, f.dimension, f.through], [24, 2, 2]);
+    assert.equal(trace.coefficient(3).toString(), '339480');
+    assert.deepEqual(terms(f.polynomial()), ['-20468736', '-1080', '1']);
+    assert.deepEqual(terms(f.denominator()), ['-1080', '2']);
+    assert.deepEqual(terms(f.coefficientNumerator(0)), ['0', '0']);
+    assert.deepEqual(terms(f.coefficientNumerator(3)), ['-2176311456', '339480']);
+    const coords = f.coordinateNumerators();
+    const table = f.coefficientNumerators();
+    f.free();
+    trace.free();
+    assert.deepEqual([coords.rows, coords.cols], [2, 2]);
+    assert.deepEqual([table.rows, table.cols], [3, 2]);
+    assert.equal(coords.get(1, 0).toString(), '41689152');
+    assert.equal(coords.get(1, 1).toString(), '-312');
+    assert.equal(table.get(0, 1).toString(), '0');
+    assert.equal(table.get(2, 0).toString(), '40937472');
+    coords.free();
+    table.free();
+});
+
+test('isolated Fourier coefficients respect the wasm32 index range', () => {
+    const b = new ModularFormBasis(12, 1);
+    const delta = b.cuspTraceForm();
+    const f = b.cuspEigenforms();
+    const n = 65521 ** 2;
+    assert.equal(delta.coefficient(n).toString(), ramanujanTau(n).toString());
+    assert.deepEqual(terms(f.coefficientNumerator(n)), [ramanujanTau(n).toString()]);
+    assert.equal(delta.coefficient(131072).toString(), '14424036051134190424902598656');
+    for (const x of [-1, 1.5, Infinity, 2 ** 32, NaN]) {
+        assert.throws(() => delta.coefficient(x), /integer/);
+        assert.throws(() => f.coefficientNumerator(x), /integer/);
+    }
+    assert.throws(() => delta.coefficient(65537), /resource/);
+    assert.throws(() => f.coefficientNumerator(65537), /resource/);
+    assert.throws(() => new ModularFormBasis(14, 0).cuspEigenforms(), /domain/);
+    assert.throws(() => new ModularFormBasis(3, 0).cuspTraceForm(), /domain/);
+    delta.free();
+    f.free();
+    b.free();
+});
+
 test('large cusp operators and characteristic polynomial reconstruction on wasm32', () => {
     const small = new ModularFormBasis(24, 2);
     const t = small.cuspHeckeMatrix(8209);

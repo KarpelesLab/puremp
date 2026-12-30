@@ -101,6 +101,29 @@ impl EulerFactor {
         self.expand(through, false)
     }
 
+    pub(super) fn visit_prime_powers(
+        &self,
+        p: usize,
+        through: usize,
+        mut visit: impl FnMut(usize, Int) -> Result<()>,
+    ) -> Result<()> {
+        // Most primes occur only to the first power. Its coefficient
+        // is −P'(0), including zero when P has no linear term.
+        if p > through / p {
+            if let Some(c) = self.polynomial.coeffs().get(1) {
+                visit(p, -c)?;
+            }
+            return Ok(());
+        }
+        let local = self.coefficients(through.ilog(p) as usize)?;
+        let mut q = 1;
+        for value in local.into_iter().skip(1) {
+            q *= p;
+            visit(q, value)?;
+        }
+        Ok(())
+    }
+
     /// Power sums `sⱼ = ∑ᵢ αᵢʲ` through the given exponent, inclusive.
     /// Entry zero is the degree, excluding any zero parameters.
     pub fn power_sums(&self, through: usize) -> Result<Vec<Int>> {
@@ -308,18 +331,15 @@ pub fn dirichlet_coefficients(
     let mut remaining = MAX_LIMBS - 1;
     for p in primes_up_to(through as u64) {
         let p = p as usize;
-        let local = factor(p)?.coefficients(through.ilog(p) as usize)?;
-        let mut q = 1;
-        for value in local.into_iter().skip(1) {
-            q *= p;
+        factor(p)?.visit_prime_powers(p, through, |q, value| {
             if value.is_zero() {
-                continue;
+                return Ok(());
             }
             // Every n > 1 is reached once as m·q with q the full power of
             // its largest prime p. Entries depending on later primes are
             // still zero. Excluding p | m avoids using this same factor twice.
             for m in 2..=through / q {
-                if m.is_multiple_of(p) || out[m - 1].is_zero() {
+                if (m >= p && m.is_multiple_of(p)) || out[m - 1].is_zero() {
                     continue;
                 }
                 let x = out[m - 1].mul(&value);
@@ -328,7 +348,8 @@ pub fn dirichlet_coefficients(
             }
             charge(&mut remaining, &value)?;
             out[q - 1] = value;
-        }
+            Ok(())
+        })?;
     }
     Ok(out)
 }

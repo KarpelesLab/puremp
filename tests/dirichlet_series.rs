@@ -242,3 +242,59 @@ fn twists_include_imprimitive_characters_and_complex_partial_sums() {
     assert_eq!(f.twist(&quartic, 2), Err(Error::Domain));
     assert_eq!(f.twist(&q, 4), Err(Error::Domain));
 }
+
+#[test]
+fn reusable_plan_matches_mixed_prime_factors_and_detects_corruption() {
+    use puremp::lfunctions::EulerProductPlan;
+    assert!(matches!(
+        EulerProductPlan::new(usize::MAX),
+        Err(Error::ResourceLimit)
+    ));
+    for n in [0, 1, 2, 3, 4, 5, 15, 16, 17, 48, 49, 50, 1024, 8193] {
+        let plan = EulerProductPlan::new(n).unwrap();
+        assert_eq!(plan.through(), n);
+        for phase in 0..=3 {
+            let factor = |p| {
+                let c = match (p + phase) % 4 {
+                    0 => vec![1],
+                    1 => vec![1, 0, -1],
+                    2 => vec![1, 2, 5],
+                    _ => vec![1, -3, 0, -1],
+                };
+                EulerFactor::new(ints(&c))
+            };
+            let expected = Series::from_euler_product(n, factor).unwrap();
+            let mut primes = Vec::new();
+            let actual = plan
+                .expand(|p| {
+                    primes.push(p);
+                    factor(p)
+                })
+                .unwrap();
+            assert_eq!(actual, expected);
+            assert_eq!(actual.is_multiplicative(), n > 0);
+            assert!(primes.windows(2).all(|x| x[0] < x[1]));
+            if n >= 6 {
+                let mut bad = actual.into_coefficients();
+                bad[5] += &Int::ONE;
+                assert!(!Series::new(bad).unwrap().is_multiplicative());
+            }
+        }
+    }
+    let plan = EulerProductPlan::new(100).unwrap();
+    let mut seen = Vec::new();
+    let result = plan.expand(|p| {
+        seen.push(p);
+        if p == 5 {
+            Err(Error::NoConvergence)
+        } else {
+            EulerFactor::new(vec![Int::ONE])
+        }
+    });
+    assert_eq!(result, Err(Error::NoConvergence));
+    assert_eq!(seen, [2, 3, 5]);
+    assert_eq!(
+        plan.expand(|_| EulerFactor::new(vec![Int::ONE])).unwrap(),
+        Series::unit(100).unwrap()
+    );
+}

@@ -142,6 +142,9 @@ impl DirichletSeries {
     }
 
     fn at_prime(&self, p: usize) -> Result<EulerFactor> {
+        if p > self.through() / p {
+            return EulerFactor::new(vec![Int::ONE, -&self.coefficients[p - 1]]);
+        }
         let order = self.through().ilog(p) as usize;
         let mut local = Vec::with_capacity(order + 1);
         local.push(Int::ONE);
@@ -169,25 +172,28 @@ impl DirichletSeries {
         self.at_prime(p)
     }
 
+    /// Whether a(1) = 1 and a(mn) = a(m) a(n) for all known coprime pairs.
+    /// Returns false for an empty prefix.
+    pub fn is_multiplicative(&self) -> bool {
+        EulerProductPlan::for_order(self.through()).matches(self)
+    }
+
     /// Recover the local denominators in increasing prime order. Each agrees
     /// through the largest known power of its prime. Returns [`Error::Domain`]
     /// for an empty prefix, a(1) ≠ 1 or a failure of multiplicativity.
     pub fn to_euler_product(&self) -> Result<Vec<(usize, EulerFactor)>> {
-        if self.coefficients.first() != Some(&Int::ONE) {
+        let plan = EulerProductPlan::for_order(self.through());
+        if !plan.matches(self) {
             return Err(Error::Domain);
         }
-        let mut factors = Vec::new();
+        let mut factors = Vec::with_capacity(plan.primes.len());
         let mut remaining = MAX_LIMBS;
-        let expanded = dirichlet_coefficients(self.through(), |p| {
-            let factor = self.at_prime(p)?;
+        for p in plan.primes {
+            let factor = self.at_prime(p as usize)?;
             for c in factor.polynomial().coeffs() {
                 charge(&mut remaining, c)?;
             }
-            factors.push((p, factor.clone()));
-            Ok(factor)
-        })?;
-        if expanded != self.coefficients {
-            return Err(Error::Domain);
+            factors.push((p as usize, factor));
         }
         Ok(factors)
     }
@@ -298,6 +304,7 @@ impl DirichletSeries {
         coefficients[0] = Limits::new(0, 1 << 24, 0).pow(c, exponent.unsigned_abs())?;
         let mut remaining = MAX_LIMBS;
         charge(&mut remaining, &coefficients[0])?;
+        let mut scaled = Vec::with_capacity(n.ilog2() as usize);
         for m in 1..=n {
             let (head, tail) = coefficients.split_at_mut(m);
             let b = &mut head[m - 1];
@@ -305,7 +312,7 @@ impl DirichletSeries {
                 continue;
             }
             let count = omega[m];
-            if m > 1 {
+            if m > 1 && !(count == 1 && c.is_one()) {
                 remaining += b.limbs().len();
                 *b = b.div_exact(&c.mul_u64(u64::from(count)));
                 charge(&mut remaining, b)?;
@@ -313,13 +320,22 @@ impl DirichletSeries {
             if m > n / 2 {
                 continue;
             }
+            // For fixed m, r Ω(d) − Ω(m) takes at most log₂(N/m) values.
+            // Scaling b(m) once per distinct weight saves repeated products.
+            scaled.clear();
+            let mut budget = MAX_LIMBS;
+            for k in 1..=(n / m).ilog2() {
+                let weight = i128::from(exponent) * i128::from(k) - i128::from(count);
+                let value = b.mul(&Int::from_i128(weight));
+                charge(&mut budget, &value)?;
+                scaled.push(value);
+            }
             let targets = tail[m - 1..].iter_mut().step_by(m);
             for (d, x) in (2..).zip(targets) {
                 let a = &self.coefficients[d - 1];
                 if !a.is_zero() {
-                    let weight = i128::from(exponent) * i128::from(omega[d]) - i128::from(count);
-                    let scaled = b.mul(&Int::from_i128(weight));
-                    accumulate(&mut remaining, x, a, &scaled, false)?;
+                    let index = usize::from(omega[d]) - 1;
+                    accumulate(&mut remaining, x, a, &scaled[index], false)?;
                 }
             }
         }
@@ -406,4 +422,90 @@ fn prime_counts(n: usize) -> Vec<u8> {
         }
     }
     counts
+}
+
+/// Reusable factorization of the indices 1 through N for Euler products.
+/// Prepares all splits n = q·m, where q is the full power of n's largest
+/// prime divisor and q and m are coprime. The factors can change from
+/// call to call.
+#[derive(Clone, Debug)]
+pub struct EulerProductPlan {
+    primes: Vec<u64>,
+    splits: Vec<[u32; 2]>,
+}
+
+impl EulerProductPlan {
+    /// Prepare a table through the inclusive bound N, at most 2²⁰.
+    /// The table stores two 32-bit indices per coefficient and the primes.
+    pub fn new(through: usize) -> Result<Self> {
+        check_order(through)?;
+        Ok(Self::for_order(through))
+    }
+
+    fn for_order(through: usize) -> Self {
+        let primes = primes_up_to(through as u64);
+        let mut splits = vec![[0, 0]; through];
+        for &p in &primes {
+            let p = p as usize;
+            let mut q = p;
+            loop {
+                for (i, entry) in splits[q - 1..].iter_mut().step_by(q).enumerate() {
+                    *entry = [q as u32, (i + 1) as u32];
+                }
+                if q > through / p {
+                    break;
+                }
+                q *= p;
+            }
+        }
+        Self { primes, splits }
+    }
+
+    // Testing a(qm) = a(q) a(m) for the stored split is sufficient.
+    // Repeatedly splitting m expresses every value as a product over
+    // maximal prime powers. This gives multiplicativity for all coprime pairs.
+    fn matches(&self, series: &DirichletSeries) -> bool {
+        let c = series.coefficients();
+        c.first() == Some(&Int::ONE)
+            && self
+                .splits
+                .iter()
+                .zip(c)
+                .all(|(&[q, m], x)| m <= 1 || *x == c[q as usize - 1].mul(&c[m as usize - 1]))
+    }
+
+    /// Largest index in the table.
+    pub fn through(&self) -> usize {
+        self.splits.len()
+    }
+
+    /// Expand one local factor per prime in ascending order.
+    pub fn expand(
+        &self,
+        mut factor: impl FnMut(usize) -> Result<EulerFactor>,
+    ) -> Result<DirichletSeries> {
+        let mut coefficients = vec![Int::ZERO; self.through()];
+        if self.through() == 0 {
+            return Ok(DirichletSeries { coefficients });
+        }
+        let mut remaining = MAX_LIMBS - 1;
+        coefficients[0] = Int::ONE;
+        for &p in &self.primes {
+            let p = p as usize;
+            let local = factor(p)?;
+            local.visit_prime_powers(p, self.through(), |q, x| {
+                charge(&mut remaining, &x)?;
+                coefficients[q - 1] = x;
+                Ok(())
+            })?;
+        }
+        for (i, &[q, m]) in self.splits.iter().enumerate() {
+            if m > 1 {
+                let x = coefficients[q as usize - 1].mul(&coefficients[m as usize - 1]);
+                charge(&mut remaining, &x)?;
+                coefficients[i] = x;
+            }
+        }
+        Ok(DirichletSeries { coefficients })
+    }
 }

@@ -69,8 +69,9 @@ assert_eq!(&parts[0] - &parts[1], b.summatory(6)?);
 
 For a normalized multiplicative series, `to_euler_product` recovers
 the denominator at each prime by inverting the known local coefficients.
-It checks that expanding the recovered factors reproduces the whole
-table. To inspect only the prime powers at one prime, call `euler_factor`.
+It verifies multiplicativity by splitting each index into its largest
+prime divisor’s full power and the coprime remaining factor. To inspect
+only the powers of a single prime, call `euler_factor`.
 
 ```rust
 use puremp::{Int, lfunctions::DirichletSeries};
@@ -94,6 +95,41 @@ The denominator at p is determined only through exponent
 a(7²), so it determines the quadratic term for 5 and only the linear
 term for 7. Reusing a factor beyond its known order requires additional
 information.
+
+### Repeated Euler products
+
+`EulerProductPlan` stores the coprime split of each integer through N.
+Reuse the plan when the local factors change but N stays fixed. Each
+expansion computes the prime powers first. A single pass then fills
+the remaining coefficients in order, with one product per composite
+index that is not a prime power.
+
+```rust
+use puremp::{Int, lfunctions::{DirichletSeries, EulerFactor, EulerProductPlan}};
+
+let plan = EulerProductPlan::new(1024)?;
+let zeta = plan.expand(|_| EulerFactor::new(vec![Int::ONE, -Int::ONE]))?;
+let square = plan.expand(|_| EulerFactor::new(vec![Int::ONE, Int::from(-2), Int::ONE]))?;
+assert_eq!(square, zeta.convolve(&zeta)?);
+assert!(square.is_multiplicative());
+assert_eq!(square, DirichletSeries::divisor_sigma(0, 1024)?);
+# Ok::<(), puremp::Error>(())
+```
+
+To measure locally, run the following manual benchmark.
+
+```sh
+cargo test --release --no-default-features --features lfunctions \
+  --test lfunctions_benchmark -- --ignored --nocapture --test-threads 1
+```
+
+The harness checks equality before recording nine alternating pairs.
+It reports the two median times and their ratio. The Euler row compares
+one-shot expansion against a reused plan, excluding plan construction.
+The divisor sum rows compare convolution with a precomputed table of
+powers against direct Euler products. The last arithmetic row compares
+binary exponentiation by convolution with the Ω recurrence. Each table
+has 65,536 entries.
 
 ### Work limits
 

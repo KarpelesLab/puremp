@@ -96,3 +96,31 @@ assert s.tarski_query(q, 0, 2) == -1
 assert s.tarski_query(q, -2, 2) == 0
 assert [s.tarski_query(q, *pair) for pair in s.isolate_real_roots()] == [1, -1]
 ```
+
+## WebAssembly
+
+The Node and browser builds with the `lfunctions` feature accept
+`RationalVector` coefficients and `Rational` endpoints. Each vector
+copies the values you push. A storage limit throws a resource error.
+This example runs from the `wasm` directory after `npm run build:lfunctions`.
+
+```js
+const { Rational, RationalVector, SturmSequence } = require('./pkg/lfunctions/puremp.js');
+function coefficients(...xs) {
+    const v = new RationalVector();
+    for (const x of xs) {
+        const r = new Rational(String(x));
+        v.push(r);
+        r.free();
+    }
+    return v;
+}
+const p = coefficients(-2, 0, 1);
+const s = new SturmSequence(p);
+p.free();
+const q = coefficients(1, -1);
+const a = new Rational('-2'), b = new Rational('2'), zero = new Rational('0');
+console.log(s.countRealRootsAtMost(zero), s.countRealRootsGreaterThan(zero)); // 1 1
+console.log(s.tarskiQuery(q, zero, b), s.tarskiQuery(q, a, b)); // -1 0
+for (const x of [s, q, a, b, zero]) x.free();
+```

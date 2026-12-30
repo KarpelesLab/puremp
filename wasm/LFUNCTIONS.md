@@ -905,6 +905,12 @@ the monic squarefree polynomial as a `RationalVector`, empty for zero.
 - `countRealRootsIn(lo, hi)` counts roots in (lo, hi].
   `hasAllRootsIn(lo, hi)` checks that every root is real and belongs to
   [lo, hi]. Both endpoints are `Rational` handles.
+- `countRealRootsAtMost(x)` and `countRealRootsGreaterThan(x)` split the
+  real roots into r ≤ x and r > x at a `Rational` endpoint.
+- `tarskiQuery(q, lo, hi)` sums sign(Q(r)) over distinct real roots in
+  (lo, hi]. Supply Q as a `RationalVector` in ascending coefficient order.
+  See the [Sturm–Tarski guide](../docs/sturm_bindings.md) for examples
+  and the combined storage limit.
 - `isolateRealRoots()` gives a flat `RationalVector` of consecutive
   (lo, hi] pairs. `isolateRealRoot(i)` returns just one pair.
 - `realRoots(bits, mode?)` gives a `FloatVector` of correctly rounded

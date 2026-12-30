@@ -1387,6 +1387,42 @@ test('large cusp operators and characteristic polynomial reconstruction on wasm3
     assert.equal(polynomial.get(19).compare(b.cuspHeckeTrace(2).neg()), 0);
 });
 
+test('Sturm half-lines and signed queries include only the right endpoint', () => {
+    const p = rationals(1, '-7/2', 2, 2);
+    const s = new SturmSequence(p);
+    p.free();
+    const left = new Rational('-3'), lo = new Rational('-2'), hi = new Rational('1/2');
+    assert.equal(s.countRealRootsAtMost(lo), 1);
+    assert.equal(s.countRealRootsGreaterThan(lo), 1);
+    assert.equal(s.countRealRootsAtMost(hi), 2);
+    assert.equal(s.countRealRootsGreaterThan(hi), 0);
+    const shared = rationals('1/2', -1);
+    const negative = rationals(-2, -1);
+    const constant = rationals(-1);
+    const zero = rationals();
+    assert.equal(s.tarskiQuery(shared, lo, hi), 0);
+    assert.equal(s.tarskiQuery(shared, left, hi), 1);
+    assert.equal(s.tarskiQuery(shared, hi, left), 0);
+    assert.equal(s.tarskiQuery(negative, lo, hi), -1);
+    assert.equal(s.tarskiQuery(constant, left, hi), -2);
+    assert.equal(s.tarskiQuery(zero, left, hi), 0);
+    const tooLong = rationals(...Array(130).fill(0));
+    const tooLarge = rationals(1n << 16384n);
+    assert.throws(() => s.tarskiQuery(tooLong, lo, hi), /resource/);
+    assert.throws(() => s.tarskiQuery(tooLarge, lo, hi), /resource/);
+    for (const x of [s, left, lo, hi, shared, negative, constant, zero, tooLong, tooLarge]) x.free();
+
+    const base = rationals(-1, ...Array(127).fill(0), 1);
+    const highDegree = new SturmSequence(base);
+    base.free();
+    const a = new Rational('0'), b = new Rational('2');
+    const q = rationals(...Array(23).fill(0), 1);
+    assert.equal(highDegree.tarskiQuery(q, a, b), 1);
+    q.push(b);
+    assert.throws(() => highDegree.tarskiQuery(q, a, b), /resource/);
+    for (const x of [highDegree, a, b, q]) x.free();
+});
+
 test('Sturm intervals, distinct roots and directed rounding', () => {
     function chain(...cs) {
         const v = new RationalVector();

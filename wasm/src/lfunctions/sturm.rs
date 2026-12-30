@@ -37,6 +37,30 @@ impl SturmSequence {
         self.0.count_real_roots_in(&lo.0, &hi.0)
     }
 
+    /// Count distinct real roots less than or equal to x.
+    #[wasm_bindgen(js_name = countRealRootsAtMost)]
+    pub fn count_real_roots_at_most(&self, x: &Rational) -> usize {
+        self.0.count_real_roots_at_most(&x.0)
+    }
+
+    /// Count distinct real roots strictly greater than x.
+    #[wasm_bindgen(js_name = countRealRootsGreaterThan)]
+    pub fn count_real_roots_greater_than(&self, x: &Rational) -> usize {
+        self.0.count_real_roots_greater_than(&x.0)
+    }
+
+    /// Sum sign(Q(r)) over the distinct real roots r in (lo, hi].
+    /// Q takes up to 129 ascending coefficients subject to a combined height check.
+    #[wasm_bindgen(js_name = tarskiQuery)]
+    pub fn tarski_query(
+        &self,
+        q: &RationalVector,
+        lo: &Rational,
+        hi: &Rational,
+    ) -> JsResult<isize> {
+        Ok(self.0.checked_tarski_query(&q.0, &lo.0, &hi.0)?)
+    }
+
     /// Test that every root is real and belongs to [lo, hi].
     #[wasm_bindgen(js_name = hasAllRootsIn)]
     pub fn has_all_roots_in(&self, lo: &Rational, hi: &Rational) -> bool {

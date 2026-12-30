@@ -11,6 +11,7 @@ const {
     default: init, Float, Int, Rational, ComplexValue, Interval, DirichletCharacter,
     DirichletSeries, EulerFactor, EulerRatio, EulerProductPlan, QuadraticZeta, QuadraticIdealPlan, MertensPlan,
     QExpansion, ModularFormBasis, HeckePeriodRelations, EisensteinSeries,
+    RationalVector, SturmSequence,
 } = await import('data:text/javascript;base64,' + js.toString('base64'));
 await init({
     module_or_path: new Response(bytes, { headers: { 'Content-Type': 'application/wasm' } })
@@ -199,6 +200,29 @@ test('web weight-two character Eisenstein series at good and bad primes', () => 
     assert.equal(f.eulerFactor(2).degree, 2);
     f.free();
     e2.free();
+});
+
+test('web exact signs on an interval isolating an irrational root', () => {
+    const p = new RationalVector(), q = new RationalVector();
+    const a = new Rational('-2'), b = new Rational('2'), zero = new Rational('0');
+    const one = new Rational('1'), minusOne = new Rational('-1');
+    p.push(a);
+    p.push(zero);
+    p.push(one);
+    q.push(one);
+    q.push(minusOne);
+    const s = new SturmSequence(p);
+    p.free();
+    assert.equal(s.countRealRootsAtMost(zero), 1);
+    assert.equal(s.countRealRootsGreaterThan(zero), 1);
+    assert.equal(s.tarskiQuery(q, zero, b), -1);
+    assert.equal(s.tarskiQuery(q, a, b), 0);
+    const high = new Rational(String(1n << 16379n));
+    const combined = new RationalVector();
+    combined.push(high);
+    combined.push(one);
+    assert.throws(() => s.tarskiQuery(combined, zero, b), /resource/);
+    for (const x of [s, q, a, b, zero, one, minusOne, high, combined]) x.free();
 });
 
 test('web exact normalized eigenforms, trace products and smooth Fourier indices', () => {

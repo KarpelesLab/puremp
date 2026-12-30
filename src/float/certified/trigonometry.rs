@@ -324,16 +324,13 @@ fn component(r: Int, error: Int, w: u64, j: u64, sine: bool) -> (Int, Int) {
         // z ≤ 1/2. Rounding the squared argument down costs ≤ 4
         // units because Σ k·z^(k−1) ≤ 4. The final multiplication
         // by the argument for sine costs one more unit.
-        let (powers, error) = block_powers(z, w);
         if sine {
-            let sinc = factorial_blocks(&powers, w, true, |k| (2 * k) * (2 * k + 1));
+            let (sinc, error) = blocks::Series::Sinc.sum(z, w, true);
             scratch.mul_shr_into(&mut product, &sinc, &term, w);
             (core::mem::take(&mut product), error + 5)
         } else {
-            (
-                factorial_blocks(&powers, w, true, |k| (2 * k - 1) * (2 * k)),
-                error + 4,
-            )
+            let (cos, error) = blocks::Series::Cos.sum(z, w, true);
+            (cos, error + 4)
         }
     } else {
         if !sine {
@@ -631,8 +628,7 @@ fn sinc_series(t: &Int, w: u64) -> (Int, u64) {
     z.shr_assign_bits(w);
     if w >= 1152 && !z.is_zero() {
         // Squaring and truncating costs ≤ 4 units as in component().
-        let (powers, error) = block_powers(z, w);
-        let sum = factorial_blocks(&powers, w, true, |k| (2 * k) * (2 * k + 1));
+        let (sum, error) = blocks::Series::Sinc.sum(z, w, true);
         return (Int::from(sum), error + 4);
     }
     let (sum, k) = trig_series::<false>(

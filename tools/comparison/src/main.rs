@@ -14,6 +14,8 @@ use std::hint::black_box;
 mod allocations;
 mod rational;
 mod reductions;
+#[cfg(test)]
+mod transcendentals;
 
 #[derive(Clone, Copy)]
 struct Run {

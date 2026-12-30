@@ -1,7 +1,7 @@
 //! Inverse circular functions. Reduce to atan of a nonnegative ratio
 //! at most one and retain the final quadrant correction in fixed point.
 use super::*;
-use crate::float::{CERTIFICATION_GUARD, iflt, power_series_rect};
+use crate::float::{CERTIFICATION_GUARD, iflt};
 use RoundingMode::{TowardNegative as Down, TowardPositive as Up};
 
 impl Float {
@@ -382,12 +382,11 @@ pub(super) fn odd_sum(t: &Nat, w: u64, op: Function) -> (Nat, u64) {
     }
     let mut z = t.square().shr(w);
     if w >= 1024 && w / (w - z.bit_len()) >= 24 {
-        // All coefficient ratios are ≤ 1, so the same bounds as in
-        // rectangular() apply. The leading terms decrease at least
-        // as fast as the corresponding powers in block_powers().
-        let (powers, error) = block_powers(z, w);
-        let sum = power_series_rect(w, powers.len() - 1, &powers, alternating, true, num, den);
-        return (sum, error + 4);
+        return if asinh {
+            blocks::asinh(z, w)
+        } else {
+            blocks::odd(z, w, alternating, None)
+        };
     }
     // Strip exact low zeros, which can dominate the length of
     // a short dyadic input at high working precision.

@@ -152,16 +152,6 @@ pub(super) fn reduced(m: &Nat, e: i128, w: u64) -> (Int, Int) {
     (mid, factor.abs().mul_u64(2).add_u64(error))
 }
 
-/// Rectangular splitting of y·Σ z^k/(2k+1) with z = floor(y²·2^w)/2^w.
-/// All products round down. The derivative of the series in z is at
-/// most 1/(1-z)² ≤ 4. The tail after t terms where z^t < 2^-w costs
-/// < 2 units. Each saved power has error < 2 units by geometric summation.
-/// Thus a c-term block costs ≤ 3c units including coefficient divisions.
-/// Each successive Horner block carries h more bits. Since 2^h z^c ≤ 1/2,
-/// the previous error at least halves in the new units. Truncating the
-/// multiplier to the new scale costs < 1 more unit, for ≤ 3 total. The
-/// sum is ≤ 2, so a product adds ≤ 7 units including its own truncation.
-/// Finally multiply by y with one more truncation.
 fn atanh(y: &Nat, w: u64) -> (Nat, u64) {
     if y.is_zero() {
         return (Nat::zero(), 0);
@@ -194,25 +184,7 @@ fn atanh(y: &Nat, w: u64) -> (Nat, u64) {
         }
         return (sum, 3 * k + 3);
     }
-    let mut scratch = ArithmeticScratch::new();
-    let table = super::blocks::Blocks::new(z, w, false, &mut scratch);
-    let c = table.width;
-    let mut acc = table.scratch(2);
-    let mut next = table.scratch(2);
-    let mut term = table.scratch(1);
-    for block in table.indices() {
-        if !acc.is_zero() {
-            table.advance(block, &acc, &mut term, &mut next, &mut scratch);
-            core::mem::swap(&mut acc, &mut next);
-        }
-        for r in 0..c {
-            let k = (block * c + r) as u64;
-            term.assign_div_word_limbs(table.high(block, r), 2 * k + 1);
-            acc.add_assign_limbs(term.as_limbs());
-        }
-    }
-    scratch.mul_shr_into(&mut next, &acc, y, w);
-    (next, 2 * (3 * c as u64 + 7) + 7)
+    super::blocks::odd(z, w, false, Some(y))
 }
 
 #[cfg(test)]

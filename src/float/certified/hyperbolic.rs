@@ -529,12 +529,11 @@ fn small_series(r: Nat, w: u64, both: bool) -> (Nat, Nat, u64) {
     if w >= 1152 && !z.is_zero() {
         // The powers of a² and the block partition are shared.
         // Rounding a² down costs ≤ 4 units since Σ k·z^(k−1) ≤ 4.
-        let (powers, error) = block_powers(z, w);
-        let s = factorial_blocks(&powers, w, false, |k| (2 * k) * (2 * k + 1));
-        let c = if both {
-            factorial_blocks(&powers, w, false, |k| (2 * k - 1) * (2 * k))
+        let (s, c, error) = if both {
+            blocks::pair(z, w, false)
         } else {
-            Nat::zero()
+            let (s, error) = blocks::Series::Sinc.sum(z, w, false);
+            (s, Nat::zero(), error)
         };
         return (s, c, error + 6);
     }

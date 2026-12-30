@@ -127,6 +127,10 @@ lattice rank or BKZ block size.
 
 ## Integers and exact fractions
 
+`Rational` and `Float` parse decimal strings with an optional scientific
+exponent of magnitude at most 65,536. Use a string to preserve the exact
+decimal input before any rounding.
+
 ```pycon
 >>> from puremp import Int, Rational
 >>> n = Int("-7")
@@ -142,6 +146,8 @@ lattice rank or BKZ block size.
 1
 >>> print(Rational("0.1") + Rational(1, 5))
 3/10
+>>> Rational("1.25e-2") == Rational(1, 80)
+True
 >>> print(Rational(0.1))
 3602879701896397/36028797018963968
 >>> r = Rational(14, -21)
@@ -596,6 +602,30 @@ pole raises `ValueError`.
 
 For both `Complex` and `Interval`, precision ranges from 1 through
 2³⁰ − 1 bits. Absolute stored binary exponents must be below 2⁵⁹.
+
+### Certified zeros of Hardy Z
+
+Start from an interval with opposite signs at its endpoints. A successful
+`hardy_z_zero` call proves that at least one zero of ζ(1/2+it) has an
+ordinate t inside the returned enclosure. The tolerance is an absolute
+width. The evaluation budget includes both Z and its derivative.
+
+```pycon
+>>> from puremp import Interval
+>>> result = Interval(14, 15, 128).hardy_z_zero("1e-24")
+>>> result.unique and result.evaluations <= 96
+True
+>>> 0 in result.enclosure.hardy_z()
+True
+>>> 0 in result.enclosure.hardy_z_derivative()
+False
+
+```
+
+`unique` applies only to the **returned enclosure**. The initial interval
+can contain other zeros. A false flag leaves uniqueness unresolved. A
+sign test can miss zeros of even multiplicity. Both interval methods
+require endpoints in [−1024, 1024].
 
 ## Exact rational matrices
 

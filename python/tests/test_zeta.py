@@ -3,7 +3,7 @@
 import unittest
 from unittest.mock import patch
 
-from puremp import Complex, Float, Int, Rational, RoundingMode
+from puremp import CertifiedZero, Complex, Float, Int, Interval, Rational, RoundingMode
 
 
 class ExactValues(unittest.TestCase):
@@ -48,6 +48,31 @@ class ExactValues(unittest.TestCase):
 
 
 class Analytic(unittest.TestCase):
+    def test_hardy_zero(self):
+        bracket = Interval(14, 15, 128)
+        tolerance = Float("1e-25", 128)
+        result = bracket.hardy_z_zero(tolerance)
+        self.assertIsInstance(result, CertifiedZero)
+        self.assertTrue(result.unique)
+        self.assertLessEqual(result.evaluations, 96)
+        root = result.enclosure
+        self.assertIn(root, bracket)
+        self.assertLessEqual(root.upper - root.lower, tolerance)
+        t = Float("14.13472514173469379045725198356247027078425711569924", 160)
+        self.assertIn(t, root)
+        self.assertIn(0, root.hardy_z())
+        self.assertNotIn(0, root.hardy_z_derivative())
+        self.assertIn(t.hardy_z_derivative(), root.hardy_z_derivative())
+        broad = Interval(14, 26, 128).hardy_z_zero(12, budget=2)
+        self.assertFalse(broad.unique)
+        self.assertEqual(broad.evaluations, 2)
+        with self.assertRaises(ValueError):
+            bracket.hardy_z_zero("1e-25", budget=1)
+        with self.assertRaises(ValueError):
+            Interval(0, 1).hardy_z_zero("0.001")
+        with self.assertRaises(OverflowError):
+            bracket.hardy_z_zero(1, budget=-1)
+
     def test_stieltjes(self):
         self.assertEqual(Float.stieltjes(0, 128), Float.euler_gamma(128))
         self.assertEqual(Float.stieltjes(1), -0.07281584548367673)

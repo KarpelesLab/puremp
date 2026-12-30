@@ -15,7 +15,7 @@ import sys as _sys
 
 __all__ = [
     "Int", "Rational", "Float", "Decimal", "Complex", "Interval", "Matrix", "FloatMatrix",
-    "RoundingMode", "Rounding", "RefinedSolution", "parallel_threads", "__version__",
+    "RoundingMode", "Rounding", "RefinedSolution", "CertifiedZero", "parallel_threads", "__version__",
 ]
 
 
@@ -250,7 +250,7 @@ for _api in (_c, _f):
         _name = "hurwitz_zeta" + _suffix
         _api.optional(_name, _api.ptr, _api.ptr, _F, _U64, _CInt)
         _api.optional(_name + "_rational", _api.ptr, _api.ptr, _R, _U64, _CInt)
-for _name in ("riemann_siegel_theta", "hardy_z"):
+for _name in ("riemann_siegel_theta", "hardy_z", "hardy_z_derivative"):
     _f.optional(_name, _F, _F, _U64, _CInt)
 for _name in ("riemann_zeta", "digamma", "gamma_r", "gamma_c", "completed_zeta"):
     _c.optional(_name, _C, _C, _U64, _CInt)
@@ -263,6 +263,9 @@ if hasattr(_c, "free"):
         _c.bind(_name, _C, _C)
 if hasattr(_v, "free"):
     _v.bind("new", _V, _F, _F, _U64)
+    _v.optional("hardy_z", _V, _V)
+    _v.optional("hardy_z_derivative", _V, _V)
+    _v.optional("hardy_z_zero", _V, _V, _F, _Size, _ct.POINTER(_CInt), _ct.POINTER(_Size))
     _v.bind("precision", _U64, _V)
     _v.bind("contains", _CInt, _V, _F)
     for _name in ("lower", "upper"):
@@ -1475,6 +1478,10 @@ class Float(_Number, _ZetaFunctions):
         """Return the real Hardy function Z(t) on the critical line."""
         return self._special("hardy_z", precision, rounding)
 
+    def hardy_z_derivative(self, precision=None, rounding=RoundingMode.NEAREST):
+        """Return the derivative of Hardy Z with respect to t."""
+        return self._special("hardy_z_derivative", precision, rounding)
+
     def digamma(self, precision=None, rounding=RoundingMode.NEAREST):
         return self._math("digamma", (), precision, rounding)
 
@@ -1839,6 +1846,10 @@ def _ordered(lo, hi):
     return Rational(lo) <= Rational(hi)
 
 
+CertifiedZero = _namedtuple("CertifiedZero", "enclosure unique evaluations")
+CertifiedZero.__doc__ = """A root bracket, proof of uniqueness within it and evaluation count."""
+
+
 class Interval(_Pair):
     """Nonempty real interval with outward-rounded Float endpoints."""
 
@@ -1935,6 +1946,27 @@ class Interval(_Pair):
 
     def tan(self):
         return self._own(_v.tan(self), ValueError)
+
+    def hardy_z(self):
+        """Enclose Hardy Z throughout this interval within [-1024, 1024]."""
+        return self._own(_v.require("hardy_z")(self), ValueError)
+
+    def hardy_z_derivative(self):
+        """Enclose the derivative of Hardy Z throughout this interval."""
+        return self._own(_v.require("hardy_z_derivative")(self), ValueError)
+
+    def hardy_z_zero(self, tolerance, budget=96):
+        """Refine a sign-changing interval to a CertifiedZero of Hardy Z.
+
+        The tolerance is an absolute width. The unique flag concerns the
+        returned enclosure only. The budget includes derivative evaluations.
+        """
+        if not isinstance(tolerance, Float):
+            tolerance = Float(tolerance, self.precision, RoundingMode.TOWARD_NEGATIVE)
+        unique, evaluations = _CInt(), _Size()
+        ptr = _v.require("hardy_z_zero")(self, tolerance, _size(budget),
+                                         _ct.byref(unique), _ct.byref(evaluations))
+        return CertifiedZero(self._own(ptr, ValueError), bool(unique.value), evaluations.value)
 
 
 class _MatrixBase(_Handle):

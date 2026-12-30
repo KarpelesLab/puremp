@@ -41,6 +41,19 @@ fn sturm_isolation_and_value() {
 }
 
 #[test]
+fn polynomial_signs_at_rational_and_irrational_values() {
+    let three_halves = Algebraic::from_rational(Rational::new(3.into(), 2.into()));
+    for (x, linear_sign) in [(three_halves, 0), (root_sqrt(2), -1)] {
+        assert_eq!(x.sign_of(&Poly::zero()), 0);
+        assert_eq!(x.sign_of(&poly(&[-3])), -1);
+        assert_eq!(x.sign_of(&poly(&[5])), 1);
+        assert_eq!(x.sign_of(&poly(&[-1, 1])), 1);
+        assert_eq!(x.sign_of(&poly(&[-2, 1])), -1);
+        assert_eq!(x.sign_of(&poly(&[-3, 2])), linear_sign);
+    }
+}
+
+#[test]
 fn field_arithmetic_via_resultants() {
     let r2 = root_sqrt(2);
     let r3 = root_sqrt(3);

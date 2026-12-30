@@ -364,11 +364,11 @@ impl Algebraic {
 
     /// Returns the exact sign of `q(self)`, including zero for a shared root.
     pub fn sign_of(&self, q: &P) -> i32 {
+        if q.coeffs().len() <= 1 {
+            return q.leading().map_or(0, Q::signum);
+        }
         if self.is_rational() {
             return eval_sign(q, &self.lo);
-        }
-        if q.degree().unwrap_or(0) == 0 {
-            return q.coeff(0).signum();
         }
         // In particular, comparing two positive radicals with the
         // same index only needs a comparison of their radicands.

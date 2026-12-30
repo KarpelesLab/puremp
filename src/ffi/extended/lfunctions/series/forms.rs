@@ -2,6 +2,9 @@
 use super::*;
 use crate::lfunctions::{EulerFactor, EulerProductPlan, LevelOneCuspForm, ModularFormBasis};
 
+mod dual;
+pub use dual::*;
+
 /// Integer denominator P of a local Euler factor 1/P(X).
 pub struct PurempEulerFactor(pub(super) EulerFactor);
 /// Reusable table of prime powers for expanding multiple Euler products.

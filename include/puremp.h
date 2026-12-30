@@ -842,6 +842,19 @@ PurempEulerFactor *puremp_euler_factor_from_power_sums(const PurempMatrix *row);
 PurempEulerFactor *puremp_euler_factor_base_change(const PurempEulerFactor *f, size_t power);
 PurempEulerFactor *puremp_euler_factor_substitute_power(const PurempEulerFactor *f, size_t power);
 PurempEulerFactor *puremp_euler_factor_scale_parameters(const PurempEulerFactor *f, const PurempInt *a);
+/* Exact direct summands, rational scaling and duals require integral output.
+ * The adjoint removes one copy of q from the ratios q α_i / α_j. */
+PurempInt *puremp_euler_factor_determinant(const PurempEulerFactor *f);
+PurempEulerFactor *puremp_euler_factor_exact_quotient(const PurempEulerFactor *f, const PurempEulerFactor *g);
+PurempEulerFactor *puremp_euler_factor_scale_parameters_rational(const PurempEulerFactor *f, const PurempRat *a);
+PurempEulerFactor *puremp_euler_factor_scaled_dual(const PurempEulerFactor *f, const PurempInt *q);
+PurempEulerFactor *puremp_euler_factor_scaled_adjoint(const PurempEulerFactor *f, const PurempInt *q);
+/* For positive q, transform P(X) = X^m H(1/X + qX) using one ascending
+ * integer row of up to 513 coefficients for the monic polynomial H. */
+PurempMatrix *puremp_euler_factor_real_weil_polynomial(const PurempEulerFactor *f, const PurempInt *q);
+PurempEulerFactor *puremp_euler_factor_from_real_weil_polynomial(const PurempMatrix *row, const PurempInt *q);
+/* 1 if every parameter has squared absolute value q, 0 if false, -1 on error. */
+int puremp_euler_factor_is_pure(const PurempEulerFactor *f, const PurempInt *q);
 PurempEulerFactor *puremp_euler_factor_direct_sum(const PurempEulerFactor *a, const PurempEulerFactor *b);
 PurempEulerFactor *puremp_euler_factor_tensor(const PurempEulerFactor *a, const PurempEulerFactor *b);
 PurempEulerFactor *puremp_euler_factor_symmetric_power(const PurempEulerFactor *f, size_t k);

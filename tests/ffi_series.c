@@ -357,6 +357,41 @@ static void euler_factors(void) {
         puremp_euler_factor_free(handles[i]);
 }
 
+static void local_duals(void) {
+    PurempEulerFactor *tau = puremp_euler_factor_ramanujan(2);
+    PurempInt *q = puremp_euler_factor_determinant(tau);
+    PurempInt *one = puremp_int_from_i64(1);
+    PurempInt *zero = puremp_int_from_i64(0);
+    integer(puremp_euler_factor_determinant(tau), 2048);
+    assert(puremp_euler_factor_is_pure(tau, q) == 1);
+    assert(puremp_euler_factor_is_pure(tau, one) == 0);
+    assert(puremp_euler_factor_is_pure(tau, zero) == -1);
+    assert(puremp_euler_factor_is_pure(NULL, q) == -1);
+    assert(puremp_euler_factor_is_pure(tau, NULL) == -1);
+    PurempMatrix *trace = puremp_euler_factor_real_weil_polynomial(tau, q);
+    PurempEulerFactor *copy = puremp_euler_factor_from_real_weil_polynomial(trace, q);
+    row(trace, 2, (const char *[]) { "24", "1" });
+    puremp_euler_factor_free(tau);
+    assert(!puremp_euler_factor_scaled_dual(copy, one));
+    assert(!puremp_euler_factor_real_weil_polynomial(copy, one));
+    PurempEulerFactor *dual = puremp_euler_factor_scaled_dual(copy, q);
+    PurempEulerFactor *adj = puremp_euler_factor_scaled_adjoint(copy, q);
+    PurempEulerFactor *end = puremp_euler_factor_tensor(copy, dual);
+    PurempEulerFactor *line = puremp_euler_factor_exact_quotient(end, adj);
+    assert(!puremp_euler_factor_exact_quotient(adj, end));
+    row(puremp_euler_factor_polynomial(line), 2, (const char *[]) { "1", "-2048" });
+    PurempRat *scale = puremp_rat_from_str("1/2048");
+    PurempEulerFactor *unit = puremp_euler_factor_scale_parameters_rational(line, scale);
+    puremp_rat_free(scale);
+    assert(puremp_euler_factor_is_pure(unit, one) == 1);
+    PurempEulerFactor *handles[] = { copy, dual, adj, end, line, unit };
+    for (size_t i = 0; i < sizeof(handles)/sizeof(*handles); ++i)
+        puremp_euler_factor_free(handles[i]);
+    puremp_int_free(one);
+    puremp_int_free(zero);
+    puremp_int_free(q);
+}
+
 static void euler_parameters(void) {
     /* Parameters 2 and 3. */
     PurempMatrix *sums = matrix(1, 3, (const char *[]) { "2", "5", "13" });
@@ -880,6 +915,7 @@ int main(void) {
     finite_sums();
     expansions();
     euler_factors();
+    local_duals();
     euler_parameters();
     euler_products();
     factor_arrays();

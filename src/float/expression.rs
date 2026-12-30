@@ -1,6 +1,6 @@
 //! Bounded real arithmetic expression evaluation without host-language execution.
 
-use super::{Float, Int, Rational, RoundingMode};
+use super::{Float, Rational, RoundingMode};
 use crate::{Error, Result};
 
 impl Float {
@@ -94,42 +94,15 @@ impl<'a> Parser<'a> {
         } else {
             ""
         };
-        let n = Int::from_decimal_parts(false, high.as_bytes(), low.as_bytes())?;
-        let mut exponent = 0i64;
-        if let Some(rest) = self.s.strip_prefix(['e', 'E']) {
-            self.s = rest;
-            let neg = self.s.starts_with('-');
-            if neg || self.s.starts_with('+') {
-                self.s = &self.s[1..];
-            }
-            let digits = self.take(|c| c.is_ascii_digit());
-            if digits.is_empty() {
-                return Err(Error::Parse);
-            }
-            for d in digits.bytes() {
-                exponent = exponent * 10 + i64::from(d - b'0');
-                if exponent > 65536 {
-                    return Err(Error::ResourceLimit);
-                }
-            }
-            if neg {
-                exponent = -exponent;
-            }
-        }
-        if n.is_zero() {
-            return Ok(Float::zero(self.p));
-        }
-        exponent -= low.len() as i64;
-        if exponent >= 0 {
-            Ok(Float::from_int(
-                &n.mul_pow10(exponent as u64),
-                self.p,
-                self.mode,
-            ))
+        let exponent = if let Some(rest) = self.s.strip_prefix(['e', 'E']) {
+            self.s = rest.strip_prefix(['+', '-']).unwrap_or(rest);
+            self.take(|b| b.is_ascii_digit());
+            Some(&rest[..rest.len() - self.s.len()])
         } else {
-            let r = Rational::new(n, Int::pow10(exponent.unsigned_abs()));
-            Ok(Float::from_rational(&r, self.p, self.mode))
-        }
+            None
+        };
+        let r = Rational::decimal_literal(false, high, low, exponent)?;
+        Ok(Float::from_rational(&r, self.p, self.mode))
     }
 
     fn named(&mut self, depth: usize) -> Result<Float> {

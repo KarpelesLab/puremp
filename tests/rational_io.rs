@@ -120,3 +120,59 @@ fn invalid_input() {
         Err(Error::DivisionByZero)
     );
 }
+
+#[test]
+fn signed_scientific_literals_are_exact_and_bounded() {
+    for (literal, expected) in [
+        ("1e-25", "1/10000000000000000000000000"),
+        ("+1.25E+2", "125"),
+        ("-.5000E-02", "-1/200"),
+        ("0.000010000000e4", "1/10"),
+        ("1.e+00", "1"),
+        (".000e-65536", "0"),
+        ("-0e65536", "0"),
+        ("100e-4", "1/100"),
+        ("-1.000e-0001", "-1/10"),
+        (
+            "123456789012345678901234567890.12345678901234567890e19",
+            "1234567890123456789012345678901234567890123456789",
+        ),
+    ] {
+        assert_eq!(literal.parse::<Rational>().unwrap().to_string(), expected);
+    }
+    for invalid in [
+        "e1", "+e2", ".e1", "3e", "3e+", "3e--1", "3e-+1", "3e1.0", "0e_2", "1e2e3", "1e2/3",
+        "1/2e3", "1e 2", "1.2e٣", "1e-0 ", "4..0e2",
+    ] {
+        assert_eq!(invalid.parse::<Rational>(), Err(Error::Parse), "{invalid}");
+    }
+    for large in ["1e65537", "1E-65537", ".5e+9999999999999999999999999999"] {
+        assert_eq!(large.parse::<Rational>(), Err(Error::ResourceLimit));
+    }
+    assert_eq!(Rational::from_str_radix("1e3", 16), Ok(Rational::from(483)));
+    assert_eq!(
+        Rational::from_str_radix("1E3", 10),
+        Ok(Rational::from(1000))
+    );
+    let den = Int::pow10(65536);
+    assert_eq!("1e-65536".parse::<Rational>().unwrap().denominator(), &den);
+    assert_eq!("1e65536".parse::<Rational>().unwrap().numerator(), &den);
+}
+
+#[test]
+fn decimal_mantissas_reduce_to_the_same_canonical_fraction() {
+    for n in [
+        -12345, -1000, -3, -1, 0, 2, 5, 13, 14, 17, 29, 301, 602, 12340,
+    ] {
+        for frac in 0..=6 {
+            let digits = format!("{:07}", i64::abs(n));
+            let (left, right) = digits.split_at(7 - frac);
+            let sign = if n < 0 { "-" } else { "" };
+            for e in -9i32..=9 {
+                let text = format!("{sign}{left}.{right}0000E{e:+}");
+                let expected = Rational::from(n).mul(&Rational::from(10).pow(e - frac as i32));
+                assert_eq!(text.parse::<Rational>(), Ok(expected), "{text}");
+            }
+        }
+    }
+}

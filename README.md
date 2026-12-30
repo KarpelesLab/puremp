@@ -100,6 +100,9 @@ assert_eq!(lower.next_up(), upper);
 | Preserve decimal scale | `Decimal::to_exact_string()` records the coefficient and exponent, including for zero. The `serde` feature uses plain decimal strings for exponents from −1024 through 0 and the compact exponent form otherwise. |
 
 `Rational::from_str_radix` and `write_radix` support bases 2 through 62.
+Base-ten integers and decimals can include a scientific exponent of
+magnitude at most 65,536. For example, `"1.25e-2".parse::<Rational>()`
+gives exactly 1/80. Fractions with a slash use two integer digit strings.
 With `num-traits`, integer conversions via `ToPrimitive` truncate toward zero.
 The inherent `Rational::to_i64` returns `None` for a non-integer.
 

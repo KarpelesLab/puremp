@@ -733,23 +733,86 @@ impl From<i64> for Rational {
 impl FromStr for Rational {
     type Err = Error;
 
-    /// Parses `"3"`, `"-3/4"`, or a decimal like `"1.5"`.
+    /// Parses `"3"`, `"-3/4"`, or an exact decimal like `"1.5e-7"`.
+    /// See [`Rational::from_str_radix`] for the exponent limit.
     fn from_str(s: &str) -> Result<Self> {
         Rational::from_str_radix(s, 10)
     }
 }
 
 impl Rational {
+    /// Construct an exact decimal without joining digit runs or rounding to
+    /// a binary float. Shared with the real expression parser.
+    pub(crate) fn decimal_literal(
+        negative: bool,
+        whole: &str,
+        fraction: &str,
+        exponent: Option<&str>,
+    ) -> Result<Self> {
+        if whole.is_empty() && fraction.is_empty() {
+            return Err(Error::Parse);
+        }
+        let mut scale = 0i64;
+        if let Some(text) = exponent {
+            let digits = text.strip_prefix(['+', '-']).unwrap_or(text);
+            if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+                return Err(Error::Parse);
+            }
+            for d in digits.bytes() {
+                scale = scale * 10 + i64::from(d - b'0');
+                if scale > 65_536 {
+                    return Err(Error::ResourceLimit);
+                }
+            }
+            if text.starts_with('-') {
+                scale = -scale;
+            }
+        }
+        let fraction = fraction.trim_end_matches('0');
+        if whole.is_empty() && fraction.is_empty() {
+            return Ok(Self::ZERO);
+        }
+        let num = Int::from_decimal_parts(negative, whole.as_bytes(), fraction.as_bytes())?;
+        if num.is_zero() {
+            return Ok(Self::ZERO);
+        }
+        let scale = scale
+            .checked_sub(fraction.len() as i64)
+            .ok_or(Error::ResourceLimit)?;
+        if scale == 0 {
+            return Ok(Self::from_integer(num));
+        }
+        if scale > 0 {
+            return Ok(Self::from_integer(num.mul_pow10(scale as u64)));
+        }
+        let den = Int::pow10(scale.unsigned_abs());
+        // The only possible common prime divisors are 2 and 5.
+        let last = fraction
+            .as_bytes()
+            .last()
+            .or_else(|| whole.as_bytes().last());
+        if matches!(last, Some(b'1' | b'3' | b'7' | b'9')) {
+            Ok(Self { num, den })
+        } else {
+            Ok(Self::normalize(num, den))
+        }
+    }
+
     /// Parses an integer, fraction or fixed-point number in `radix` (2–62).
     /// A single leading `+` or `-` is optional. Digits follow
     /// [`Nat::write_radix`]. The denominator must be unsigned and nonzero.
+    /// In base ten a decimal or integer may end with `e` or `E` followed
+    /// by a signed decimal exponent of magnitude at most 65,536. Fractions
+    /// written using `/` still require integer digit strings on both sides.
     ///
     /// Returns [`Error::Parse`] for an invalid radix or malformed input and
-    /// [`Error::DivisionByZero`] for a zero denominator.
+    /// [`Error::DivisionByZero`] for a zero denominator. An exponent outside
+    /// the supported range gives [`Error::ResourceLimit`].
     ///
     /// ```
     /// use puremp::Rational;
     /// let x = Rational::from_str_radix("-a.8", 16).unwrap();
+    /// assert_eq!("1.25e-2".parse::<Rational>().unwrap().to_string(), "1/80");
     /// assert_eq!(x.to_string(), "-21/2");
     /// let mut s = String::new();
     /// x.write_radix(&mut s, 16).unwrap();
@@ -770,6 +833,14 @@ impl Rational {
             return Rational::checked_new(num, Int::from(den)).ok_or(Error::DivisionByZero);
         }
 
+        if radix == 10 {
+            let (mantissa, exponent) = body
+                .split_once(['e', 'E'])
+                .map_or((body, None), |(s, e)| (s, Some(e)));
+            let (high, low) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+            return Self::decimal_literal(sign == Sign::Negative, high, low, exponent);
+        }
+
         if let Some((ip, fp)) = body.split_once('.') {
             if ip.is_empty() && fp.is_empty() {
                 return Err(Error::Parse);
@@ -784,11 +855,7 @@ impl Rational {
             digits.extend_from_slice(ip.as_bytes());
             digits.extend_from_slice(fp.as_bytes());
             let num = signed(&digits)?;
-            let den = if radix == 10 {
-                Int::pow10(fp.len() as u64)
-            } else {
-                Int::from(radix).pow(fp.len() as u64)
-            };
+            let den = Int::from(radix).pow(fp.len() as u64);
             return Ok(Rational::normalize(num, den));
         }
 

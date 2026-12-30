@@ -294,7 +294,7 @@ pub unsafe extern "C" fn puremp_rat_new(
     r.ok().flatten().unwrap_or(ptr::null_mut())
 }
 
-/// Parses a rational from a NUL-terminated C string (`"3"`, `"-3/4"`, `"1.5"`).
+/// Parses a rational from a NUL-terminated C string (`"3"`, `"-3/4"`, `"1.5"`, `"1.5e-7"`).
 /// Returns `NULL` on a null pointer, invalid UTF-8, or a parse error.
 ///
 /// # Safety

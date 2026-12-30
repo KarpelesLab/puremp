@@ -90,7 +90,8 @@ typedef struct PurempRat PurempRat;
 /* Build num/den from two integer handles (reduced). NULL if den is zero. */
 PurempRat *puremp_rat_new(const PurempInt *num, const PurempInt *den);
 
-/* Parse "3", "-3/4", or a decimal like "1.5". NULL on error. */
+/* Parse "3", "-3/4", "1.5" or "1.5e-7". Decimal exponents have
+ * magnitude at most 65536. NULL on error. */
 PurempRat *puremp_rat_from_str(const char *s);
 
 /* Exact binary64 input (NULL for nonfinite), nearest-even output (NaN on NULL). */

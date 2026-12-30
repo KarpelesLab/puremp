@@ -295,6 +295,46 @@ to equal its rounded reference. Their reported errors measure differences
 from these rounded targets. The JSON records any failing directions in
 `mismatched_modes`. The comparisons do not distinguish signs of zero.
 
+### Analytic functions and character sums
+
+The [analytic companion](../tools/analytic_differential.py) uses
+mpmath, Python 3.10 or later and a temporary offline Cargo package.
+Run the default sample or select a larger reproducible workload.
+
+```sh
+python3 tools/analytic_differential.py
+python3 tools/analytic_differential.py --seed 925 --cases 60000 --jobs 10
+```
+
+This checks Riemann and Hurwitz zeta, their pole-subtracted forms
+and first derivatives, gamma, log gamma, digamma, polygamma, xi,
+Riemann–Siegel theta, Hardy Z, Dirichlet eta and beta, L-values,
+L-derivatives and completions. Finite character tests evaluate
+the full period for Gauss and Jacobi sums and root numbers.
+
+Every component uses all five rounding modes. The adapter verifies
+the requested precision and passes exact fractions to Python. The
+reference uses two working precisions with extra bits near poles
+and for small components. Disagreement triggers a third evaluation.
+If the last two still disagree, the program reports
+`uncertain_reference` separately from a Rust `mismatch`. Either
+causes a nonzero exit status. Exact Bernoulli polynomials and
+reduction modulo cyclotomic polynomials resolve special values and
+cancellation in character sums, including exact zeros. The fraction
+comparison does not distinguish signs of zero.
+
+Each random index depends only on the seed and index. To replay
+case 14244 independently of the worker count, run
+
+```sh
+python3 tools/analytic_differential.py --seed 925 --random-only --start 14244 --cases 1
+```
+
+Negative indices identify the fixed regression cases. To run only
+those, pass `--cases 0`. The progress lines count component and
+rounding-mode comparisons. Worker CPU time includes the Rust adapter
+on systems where Python reports child-process CPU time.
+
 ### Solver and matrix tolerances
 
 The Rust adapter returns exact fractions. The driver checks reference

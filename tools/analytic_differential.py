@@ -1,0 +1,492 @@
+#!/usr/bin/env python3
+"""Independent mpmath checks for the complex analytic and character APIs.
+
+The default runs the fixed cases plus one small randomized batch. For a longer
+run, use e.g. --seed 925 --cases 10000 --jobs 8. A reported random case k
+is reproducible with the same seed, --start k --cases 1 --random-only.
+"""
+
+import argparse
+from collections import Counter
+from concurrent.futures import ProcessPoolExecutor
+from fractions import Fraction
+from functools import lru_cache
+import json
+import os
+from math import comb, factorial, gcd, isqrt, lcm
+from pathlib import Path
+import random
+import subprocess
+import tempfile
+import time
+
+from differential import BINARY, TWO, binary
+
+try:
+    import mpmath as mp
+except ImportError as exc:
+    raise SystemExit("Install mpmath in the development environment for this check") from exc
+
+ROOT = Path(__file__).resolve().parents[1]
+FAMILIES = ("zeta", "hurwitz", "psi", "critical", "alternating", "l", "sums")
+# Full periods for primitive characters. Every nonprincipal power used
+# here stays primitive, including all nontrivial powers at prime moduli.
+BASES = {
+    1: (0,),
+    3: (-1, 0, 1),
+    4: (-1, 0, -1, 1),
+    5: (-1, 0, 1, 3, 2),
+    7: (-1, 0, 2, 1, 4, 5, 3),
+    8: (-1, 0, -1, 1, -1, 1, -1, 0),
+    11: (-1, 0, 1, 8, 2, 4, 9, 7, 3, 6, 5),
+    13: (-1, 0, 1, 4, 2, 9, 5, 11, 3, 8, 10, 7, 6),
+}
+
+
+def character(f, multiple=1, power=1, other=2, frequency=1):
+    table = BASES[f]
+    return (f * multiple, max(table) + 1, power, other, frequency, *table)
+
+
+# Family, output precision, binary shift, real numerator, imaginary
+# numerator, then optional offset, derivative order or character data.
+FIXED = (
+    ("zeta", 1, 0, 0, 0),
+    ("zeta", 71, 0, 1, 0),
+    ("zeta", 101, 63, 2**63, 1),
+    ("zeta", 135, 50, 2**50 - 1, 0),
+    ("hurwitz", 87, 0, -8, 0, 1, 2),
+    ("hurwitz", 69, 0, 1, 0, 1, 3),
+    ("hurwitz", 127, 58, 2**58 + 1, -1, 5, 7),
+    ("psi", 101, 94, -(3 << 94), 1, 5),
+    ("psi", 137, 4, 21, -17, 36),
+    ("critical", 113, 3, 4, 113),
+    ("critical", 113, 3, 4, 114),
+    ("critical", 109, 1, 1, 2048),
+    ("alternating", 67, 0, 1, 0),
+    ("alternating", 127, 68, 2**68, -1),
+    ("alternating", 89, 0, -7, 0),
+    ("l", 85, 0, 0, 0, *character(1, 6)),
+    ("l", 113, 0, 0, 0, *character(3, 3)),
+    ("l", 1, 0, 1, 0, *character(4, 2)),
+    ("l", 53, 0, 0, 0, 32, 8, 1, 1, 1,
+     -1, 0, -1, 1, -1, 7, -1, 2, -1, 2, -1, 7, -1, 1, -1, 0,
+     -1, 4, -1, 5, -1, 3, -1, 6, -1, 6, -1, 3, -1, 5, -1, 4),
+    ("psi", 113, 10, 512, -24652, 3),
+    ("psi", 384, 1, -13, 0, 64),
+    ("l", 81, 0, 1, 0, *character(5)),
+    ("l", 115, 2, -13, 3, *character(5, 2)),
+    ("l", 113, 1, 1, 13, *character(8)),
+    ("sums", 3, 0, 0, 0, *character(7, 3, 4, 2, -21)),
+    ("sums", 139, 0, 0, 0, *character(13, 2, 5, 8, -19)),
+)
+
+
+def generated(seed, index):
+    rng = random.Random(f"{seed}/{index}")
+    family = rng.choice(FAMILIES)
+    p = rng.choice((1, 7, 17, 32, 53, 64, 85, 113, 128, 191, 256, 384))
+    shift = rng.randint(1, 12)
+    unit = 1 << shift
+    a, b = rng.randint(-8*unit, 12*unit), rng.randint(-25*unit, 25*unit)
+    choice = rng.randrange(8)
+    if choice == 0:
+        b = 0
+    elif choice == 1:
+        a, b = rng.randint(-9, 8)*unit, 0
+    elif choice == 2:
+        shift = rng.choice((17, 34, 58, 90))
+        unit = 1 << shift
+        a, b = unit + rng.randint(-1, 1), rng.choice((-1, 1))
+    elif choice == 3:
+        a = unit // 2
+    args = ()
+    if family == "critical":
+        a = unit // 2
+        if choice == 0:
+            b = rng.randint(-1024*unit, 1024*unit)
+    elif family == "psi":
+        if b == 0 and a <= 0 and a % unit == 0:
+            b = 1
+        args = (rng.choice((1, 2, 3, 5, 8, 17, 33, 64)),)
+    elif family == "hurwitz":
+        args = (rng.randint(1, 27), rng.randint(1, 29))
+    elif family in ("sums", "l"):
+        f = rng.choice(tuple(BASES))
+        k = rng.randint(1, max(max(BASES[f]), 1))
+        args = character(f, rng.choice((1, 1, 1, 2, 3)), k, rng.randint(0, 24),
+                         rng.choice((0, rng.randint(-100, 100), -(1 << 63))))
+        if family == "sums":
+            a = b = shift = 0
+        elif f == 1 and a == unit and b == 0:
+            b = 1
+    return (family, p, shift, a, b, *args)
+
+
+def divide(poly, monic):
+    """Long division, with coefficients in ascending order."""
+    r = list(poly)
+    q = [0] * (len(r) - len(monic) + 1)
+    terms = [(j, c) for j, c in enumerate(monic) if c]
+    for i in reversed(range(len(q))):
+        q[i] = r[i + len(monic) - 1]
+        if q[i]:
+            for j, c in terms:
+                r[i+j] -= q[i]*c
+    return q, r[:len(monic)-1]
+
+
+@lru_cache(None)
+def cyclotomic(n):
+    poly = [-1] + [0]*(n-1) + [1]
+    for d in range(1, n):
+        if n % d == 0:
+            poly, r = divide(poly, cyclotomic(d))
+            if any(r):
+                raise ArithmeticError("inexact cyclotomic division")
+    return poly
+
+
+def numeric(x):
+    return mp.mpf(x.numerator) / x.denominator if isinstance(x, Fraction) else x
+
+
+def components(z, real=False):
+    if isinstance(z, Fraction):
+        return z, Fraction()
+    return mp.re(z), Fraction() if real else mp.im(z)
+
+
+def roots(terms, order, scale=1):
+    """Direct exponential sum with exact detection of rational coordinates.
+
+    Reduce 2 Re(z) and 2 Im(z) modulo Φ_n over the rationals. This
+    distinguishes true zeros and dyadic boundaries from numerical
+    cancellation, independently of the Rust trace calculations.
+    """
+    n = lcm(order, 4)
+    x, y = [0]*n, [0]*n
+    value = mp.mpc(0)
+    for j, c in terms:
+        j = j*(n//order) % n
+        value += numeric(c)*mp.expjpi(mp.mpf(2*j)/n)
+        x[j] += c
+        x[-j] += c
+        y[(j-n//4) % n] += c
+        y[(-j-n//4) % n] -= c
+    out = []
+    for poly, v in zip((x, y), components(value/mp.sqrt(scale))):
+        _, r = divide(poly, cyclotomic(n))
+        if not any(r):
+            v = Fraction()
+        elif isqrt(scale)**2 == scale:
+            if not any(r[1:]):
+                v = Fraction(r[0], 2*isqrt(scale))
+        else:
+            # Normalization introduces a square root. Reduce the
+            # square and test both numerator and denominator exactly.
+            square = [0]*n
+            for j, a in enumerate(r):
+                if a:
+                    for k, b in enumerate(r):
+                        square[(j+k) % n] += a*b
+            _, squared = divide(square, cyclotomic(n))
+            if not any(squared[1:]):
+                c = Fraction(squared[0], 4*scale)
+                root = Fraction(isqrt(c.numerator), isqrt(c.denominator))
+                if root**2 == c:
+                    v = -root if v < 0 else root
+        out.append(v)
+    return tuple(out)
+
+
+def period(q, order, power, table):
+    return [None if gcd(a, q) != 1 else (table[a % len(table)] * power) % order
+            for a in range(q)]
+
+
+def sums(args):
+    q, order, k, j, frequency, *table = args
+    chi = period(q, order, k, table)
+    other = period(q, order, j, table)
+    e = chi[frequency % q]
+    jacobi = [(a+b, 1) for a, b in zip(chi, (other[(1-i) % q] for i in range(q)))
+              if a is not None and b is not None]
+
+    def gauss(values, u, normalized=False):
+        h = len(values)
+        n = lcm(4, order, h)
+        phase = n//4 if normalized and values[-1] != 0 else 0
+        terms = [(e*(n//order) + a*u*(n//h) - phase, 1)
+                 for a, e in enumerate(values) if e is not None]
+        return roots(terms, n, h if normalized else 1)
+
+    primitive = period(len(table), order, k, table)
+    return {
+        "value": roots([] if e is None else [(e, 1)], order),
+        "gauss": gauss(chi, 1),
+        "frequency": gauss(chi, frequency),
+        "jacobi": roots(jacobi, order),
+        "root": (Fraction(1), Fraction()) if all(not e or 2*e == order for e in primitive)
+                else gauss(primitive, 1, True),
+    }
+
+
+def negative_zeta(m, a):
+    """ζ(−m,a) from an exact Bernoulli polynomial."""
+    return -sum(comb(m+1, k)*Fraction(*mp.bernfrac(k))*a**(m+1-k)
+                for k in range(m+2))/(m+1)
+
+
+def l_reference(s, args):
+    q, order, k, _, _, *table = args
+    chi = period(q, order, k, table)
+    real = all(not e or 2*e == order for e in chi)
+    parity = int(chi[-1] != 0)
+    slopes, values = [], []
+    for j in range(1, q+1):
+        e = chi[j % q]
+        if e is None:
+            continue
+        phase = mp.expjpi(mp.mpf(2*e)/order)
+        if 2*e % order == 0:
+            phase = (-1)**(2*e//order)
+        a = mp.mpf(j)/q
+        if s == 1:
+            v, d = -mp.digamma(a), -mp.stieltjes(1, a)
+        else:
+            v, d = mp.zeta(s, a), mp.zeta(s, a, 1)
+        values.append(v*phase)
+        slopes.append((d-mp.log(q)*v)*phase)
+    value, slope = (mp.fsum(v)/mp.power(q, s) for v in (values, slopes))
+    out = {"l": components(value, real and not mp.im(s)),
+           "l_d": components(slope, real and not mp.im(s))}
+    if mp.im(s) == 0 and mp.re(s) <= 0 and mp.isint(s):
+        n = -int(mp.re(s))
+        terms = [(chi[j % q], q**n*negative_zeta(n, Fraction(j, q)))
+                 for j in range(1, q+1) if chi[j % q] is not None]
+        out["l"] = roots(terms, order)
+        if n == 0:
+            count = sum(1 for t in range(2, q+1)
+                        if q % t == 0 and gcd(t, len(table)) == 1
+                        and all(t % d for d in range(2, isqrt(t)+1))
+                        and (table[t % len(table)]*k) % order == 0)
+            if count + int(len(table) > 1 and parity == 0) >= 2:
+                out["l_d"] = components(Fraction())
+                slope = 0
+    if real and not mp.im(s):
+        out["real_l_d"] = out["l_d"]
+    if q == 1 and s == 0:
+        return out
+    x = (s+parity)/2
+    if not mp.im(x) and mp.re(x) <= 0 and mp.isint(x):
+        n = -int(mp.re(x))
+        result = mp.mpf(2*(-1)**n)/factorial(n)
+        result *= (mp.pi/q)**n*slope
+    else:
+        result = (q/mp.pi)**x*mp.gamma(x)*value
+    exact_real = real and (not mp.im(s) or (mp.re(s) == mp.mpf("0.5") and q == len(table)))
+    out["completed"] = components(result, exact_real)
+    if s == 0 and parity == 1:
+        out["completed"] = roots([(e, q*c) for e, c in terms], order, q)
+    if s == 1 and len(table) == 4:
+        # β(1) = π/4. With these multiples only 3 can remove an
+        # additional Euler factor, multiplying the value by 4/3.
+        out["completed"] = components(Fraction(q, 3 if q % 3 == 0 else 4))
+    return out
+
+
+def xi(s):
+    if s in (0, 1):
+        return components(Fraction(1, 2))
+    if mp.re(s) < mp.mpf("0.5"):
+        s = 1-s
+    z = s*(s-1)*mp.zeta(s)*mp.gamma(s/2)*mp.pi**(-s/2)/2
+    return components(z, not mp.im(s) or mp.re(s) == mp.mpf("0.5"))
+
+
+def reference(row):
+    family, _, shift, x, y, *args = row
+    s = (mp.mpc(x, y) if y else mp.mpf(x))/(1 << shift)
+    if family == "sums":
+        return sums(args)
+    if family == "l":
+        return l_reference(s, args)
+    if family == "critical":
+        t = mp.im(s)
+        return {"theta": components(mp.siegeltheta(t), True),
+                "hardy_z": components(mp.siegelz(t), True), "xi": xi(s)}
+    if family == "psi":
+        return {"psi": components(mp.digamma(s), not y),
+                "polygamma": components(mp.psi(args[0], s), not y),
+                "gamma": components(mp.gamma(s), not y),
+                "log_gamma": components(mp.loggamma(s))}
+    negative = not y and s <= 0 and mp.isint(s)
+    if family == "alternating":
+        if negative:
+            n = -int(s)
+            eta = (1 - 2**(n+1))*negative_zeta(n, Fraction(1))
+            beta = Fraction(int(mp.eulernum(n)), 2)
+        else:
+            eta, beta = mp.altzeta(s), mp.dirichlet(s, [0, 1, 0, -1])
+        return {"eta": components(eta, not y), "beta": components(beta, not y)}
+    offset = Fraction(*args) if args else Fraction(1)
+    a = numeric(offset)
+    out = {"xi": xi(s)} if family == "zeta" else {}
+    if s == 1:
+        regular, slope = -mp.digamma(a), -mp.stieltjes(1, a)
+    else:
+        v, d = mp.zeta(s, a), mp.zeta(s, a, 1)
+        regular, slope = v - 1/(s-1), d + 1/(s-1)**2
+        if negative:
+            v = negative_zeta(-int(s), offset)
+            regular = v + Fraction(1, 1-int(s))
+        out[family] = components(v, not y)
+        out[family+"_d"] = components(d, not y)
+    out["regular"] = components(regular, not y)
+    out["regular_d"] = components(slope, not y)
+    if family == "hurwitz" and offset.denominator.bit_count() == 1:
+        out.update({"float_"+name: value for name, value in out.items()})
+    return out
+
+
+def rounded(row, guard):
+    p = row[1]
+    # Two extra shift lengths account for the double pole of ζ′.
+    extra = 2*row[2]
+    if row[0] == "psi" and row[3] <= 0 and row[3] % (1 << row[2]) == 0:
+        # At a pole either component can be smaller than the dominant
+        # singular term by (order+2) powers of the displacement.
+        extra = (row[5]+2)*row[2]
+    if row[0] == "psi" and row[3] < 0 and not row[4]:
+        # High even orders at negative half-integers can lose the
+        # leading terms of the recurrence in exact cancellation.
+        extra += 6 * row[5]
+    if row[0] == "psi" and 2*row[3] == 1 << row[2]:
+        # The reflection formula can make one component exponentially
+        # small, of order exp(−2π |Im s|), on this line.
+        extra += 10*abs(row[4]) // (1 << row[2])
+    with mp.workprec(p + extra + guard):
+        def exact(x):
+            if isinstance(x, Fraction):
+                return x
+            if not mp.isfinite(x):
+                raise ArithmeticError(f"nonfinite mpmath reference for {row}")
+            mantissa, exponent = mp.frexp(x)
+            return int(mp.ldexp(mantissa, mp.mp.prec)) * TWO**(exponent-mp.mp.prec)
+
+        output = {}
+        for key, value in reference(row).items():
+            parts = tuple(map(exact, value))
+            for i, mode in enumerate(BINARY):
+                for j, x in enumerate(parts):
+                    output[key, i, j] = binary(x, p, mode)
+        return output
+
+
+def compare(case, row, line):
+    fields = line.split()
+    actual = {}
+    while fields:
+        key, *v = fields[:11]
+        fields = fields[11:]
+        if len(v) != 2*len(BINARY) or (key, 0, 0) in actual:
+            raise ValueError(f"malformed or duplicate group {key} for case {case}")
+        for i, x in enumerate(v):
+            actual[key, i//2, i % 2] = x
+    first, second = rounded(row, 80), rounded(row, 160)
+    if actual.keys() != second.keys() or first.keys() != second.keys():
+        raise ValueError(f"unexpected output for case {case}: {line}")
+    if first != second:
+        first, second = second, rounded(row, 320)
+    counts = Counter(cases=1)
+    for key, want in second.items():
+        name, i, j = key
+        got = actual[key]
+        if first[key] != want:
+            label = "uncertain_reference"
+        elif not got[0].isalpha() and Fraction(got) == want:
+            counts["passed"] += 1
+            continue
+        else:
+            label = "mismatch"
+        if not counts[label]:
+            print(f"{label} case={case} request={row} {name} mode={BINARY[i]} "
+                  f"component={j} expected={want} actual={got}", flush=True)
+        counts[label] += 1
+    return counts
+
+
+def cpu_time():
+    t = os.times()
+    return t.user + t.system + t.children_user + t.children_system
+
+
+def batch(args):
+    start = cpu_time()
+    executable, cases = args
+    data = "".join(" ".join(map(str, row))+"\n" for _, row in cases)
+    lines = subprocess.check_output([executable], input=data, text=True).splitlines()
+    counts = Counter()
+    for (case, row), output in zip(cases, lines, strict=True):
+        counts += compare(case, row, output)
+    return counts, cpu_time() - start
+
+
+def compile_adapter(directory):
+    (directory / "Cargo.toml").write_text(f"""
+[package]
+name = "analytic-differential"
+version = "0.0.0"
+edition = "2024"
+
+[[bin]]
+name = "analytic-differential"
+path = {json.dumps(str(ROOT / "tools/analytic_differential.rs"))}
+
+[dependencies.puremp]
+path = {json.dumps(str(ROOT))}
+default-features = false
+features = ["lfunctions"]
+""")
+    subprocess.run(["cargo", "build", "--offline", "--release", "--target-dir", "target"],
+                   cwd=directory, check=True)
+    suffix = ".exe" if os.name == "nt" else ""
+    return directory / "target/release" / ("analytic-differential" + suffix)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--seed", type=int, default=925)
+    parser.add_argument("--start", type=int, default=0)
+    parser.add_argument("--cases", type=int, default=14)
+    parser.add_argument("--jobs", type=int, default=1)
+    parser.add_argument("--random-only", action="store_true")
+    args = parser.parse_args()
+    if args.cases < 0 or args.jobs < 1 or args.start < 0:
+        parser.error("invalid count, start or worker count")
+    cases = [] if args.random_only else list(enumerate(FIXED, -len(FIXED)))
+    cases += [(k, generated(args.seed, k)) for k in range(args.start, args.start+args.cases)]
+    if not cases:
+        parser.error("no requests")
+    print(f"seed={args.seed} start={args.start} cases={len(cases)} jobs={args.jobs} "
+          f"mpmath={mp.__version__}", flush=True)
+    with tempfile.TemporaryDirectory() as tmp:
+        executable = compile_adapter(Path(tmp))
+        counts = Counter()
+        start = time.monotonic()
+        batches = [(executable, cases[j:j+5]) for j in range(0, len(cases), 5)]
+        cpu = 0.0
+        with ProcessPoolExecutor(max_workers=args.jobs) as workers:
+            for i, (group, seconds) in enumerate(workers.map(batch, batches), 1):
+                counts += group
+                cpu += seconds
+                if i % 20 == 0 or i == len(batches):
+                    print(f"elapsed={time.monotonic()-start:.1f}s worker_cpu={cpu:.1f}s "
+                          f"{dict(counts)}", flush=True)
+        if counts["mismatch"] or counts["uncertain_reference"]:
+            raise SystemExit(1)
+
+
+if __name__ == "__main__":
+    main()

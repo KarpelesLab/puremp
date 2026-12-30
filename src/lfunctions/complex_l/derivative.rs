@@ -1,7 +1,7 @@
 //! Differentiate the primitive progression sum and any missing Euler factors.
 use super::{
-    B, C, DirichletCharacter, Error, Float, Nearest, Pair, Progressions, Result, RoundingMode, add,
-    l_sum, mul, phase, real_power, refine, special, work, zero,
+    B, C, DirichletCharacter, Error, Float, Nearest, Pair, Progressions, Result, RoundingMode,
+    Special, add, l_sum, mul, phase, real_power, refine, work, zero,
 };
 use crate::lfunctions::characters::primes;
 use alloc::vec::Vec;
@@ -35,11 +35,12 @@ fn at_zero(
         q /= prime;
     }
     let coefficients = primitive.induce(q)?.l_at_nonpositive_coefficients(0)?;
+    let value = Special::new(&coefficients, 1);
     refine(base, p, mode, |w| {
         if w > 8192 {
             return Err(Error::ResourceLimit);
         }
-        let (x, y) = special(&coefficients, w)?;
+        let (x, y) = value.at(w)?;
         let log = log_prime(prime, w)?;
         Ok((x.mul(&log)?, y.mul(&log)?))
     })

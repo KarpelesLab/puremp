@@ -12,6 +12,8 @@ type C = Complex<Float>;
 type Pair = (B, B);
 
 mod derivative;
+mod projection;
+use projection::Special;
 
 // Called by the real implementation after handling poles and exact values.
 pub(super) fn l_real(chi: &DirichletCharacter, s: &Float, w: u64) -> Result<B> {
@@ -146,43 +148,6 @@ fn remove(
     Ok(value)
 }
 
-// At nonpositive integers the coefficients are rational. Combine roots
-// for orders 1, 2, 3, 4 and 6 exactly first, including zero components
-// and rational components on a directed-rounding boundary.
-fn special(v: &[Rational], w: u64) -> Result<Pair> {
-    let rational = |x: &Rational| B::at(|r| Ok(Float::from_rational(x, w, r)));
-    match v.len() {
-        1 => Ok((rational(&v[0])?, B::integer(0, w))),
-        2 => Ok((rational(&v[0].sub(&v[1]))?, B::integer(0, w))),
-        4 => Ok((rational(&v[0].sub(&v[2]))?, rational(&v[1].sub(&v[3]))?)),
-        3 | 6 => {
-            let (a, b, c) = if v.len() == 6 {
-                // Convert sixth roots to 1, ζ₃ and ζ₃².
-                (v[0].sub(&v[3]), v[2].sub(&v[5]), v[4].sub(&v[1]))
-            } else {
-                (v[0].clone(), v[1].clone(), v[2].clone())
-            };
-            let two = Rational::from(2);
-            let x = a.sub(&b.add(&c).div(&two));
-            let y = b.sub(&c).div(&two);
-            let sqrt3 = B::at(|r| B::integer(3, w).lo.checked_sqrt(w, r))?;
-            Ok((rational(&x)?, rational(&y)?.mul(&sqrt3)?))
-        }
-        _ => {
-            let mut total = zero(w);
-            for (e, x) in v.iter().enumerate() {
-                if !x.is_zero() {
-                    total = add(
-                        &total,
-                        &phase((rational(x)?, B::integer(0, w)), e, v.len(), w)?,
-                    );
-                }
-            }
-            Ok(total)
-        }
-    }
-}
-
 fn nonpositive(
     chi: &DirichletCharacter,
     n: u64,
@@ -195,18 +160,14 @@ fn nonpositive(
         return Ok(C::new(Float::zero(p), Float::zero(p)));
     }
     let v = chi.l_at_nonpositive_coefficients(n)?;
+    // For odd χ the archimedean factor at 0 equals √q exactly.
+    let scale = if complete_at_zero { chi.modulus() } else { 1 };
+    let value = Special::new(&v, scale);
     refine(base, p, mode, |w| {
         if w > 8192 {
             return Err(Error::ResourceLimit);
         }
-        let (x, y) = special(&v, w)?;
-        if complete_at_zero {
-            // For odd χ the archimedean factor at 0 equals √q exactly.
-            let scale = B::at(|r| B::integer(chi.modulus() as u64, w).lo.checked_sqrt(w, r))?;
-            Ok((x.mul(&scale)?, y.mul(&scale)?))
-        } else {
-            Ok((x, y))
-        }
+        value.at(w)
     })
 }
 

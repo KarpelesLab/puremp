@@ -48,7 +48,11 @@ integer base directly. The periodic Bernoulli polynomial bound gives
 an explicit error for the omitted tail. At s = 1 the pole terms cancel
 for nonprincipal characters, so the algorithm sums finite parts.
 At nonpositive integers, exact Bernoulli polynomial coefficients
-precede the evaluation of roots of unity.
+precede the evaluation of roots of unity. Cyclic differences of those
+coefficients test whether a real or imaginary component is rational.
+This resolves exact zeros, midpoints and directed rounding boundaries
+for arbitrary character orders, including the factor √q in the
+completion of an odd character at 0.
 
 For Re(s) < 1/2 the completion uses the functional equation of the
 primitive character at 1−s. Its multiplier is the Gauss sum divided by

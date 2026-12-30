@@ -45,6 +45,15 @@ fn work(s: &C, p: u64) -> Result<u64> {
     Ok(w)
 }
 
+// The exprel expansion of each missing Euler factor converges
+// rapidly here. For p ≤ 65536, |(s−1) ln p|₁ ≤ (ln p)/32 < 1/2.
+fn near_principal_pole(chi: &DirichletCharacter, s: &C, w: u64) -> bool {
+    let radius = Float::from_f64(1. / 64., 1, Nearest);
+    chi.is_principal()
+        && s.im.abs() <= radius
+        && s.re.sub(&Float::from_f64(1., 1, Nearest), w, Nearest).abs() <= radius
+}
+
 fn root(e: usize, order: usize, w: u64) -> Result<Pair> {
     root_of_unity(e as u64, order as u64, w)
 }
@@ -215,6 +224,12 @@ impl DirichletCharacter {
             if s.re == Float::from_int(&n, 16, Nearest) {
                 return nonpositive(self, n.abs().to_u64().unwrap(), false, p, mode, base);
             }
+        }
+        if near_principal_pole(self, s, base) {
+            let primes = super::characters::primes(self.modulus());
+            return refine(base, p, mode, |w| {
+                Progressions::principal(s, &primes, false, w)
+            });
         }
         let primitive = self.primitive();
         refine(base, p, mode, |w| {

@@ -82,6 +82,12 @@ impl DirichletCharacter {
             return Err(Error::Domain);
         }
         let base = work(s, p)?;
+        if super::near_principal_pole(self, s, base) {
+            let factors = primes(self.modulus());
+            return refine(base, p, mode, |w| {
+                Progressions::principal(s, &factors, true, w)
+            });
+        }
         let primitive = self.primitive();
         let omitted: Vec<_> = primes(self.modulus())
             .into_iter()

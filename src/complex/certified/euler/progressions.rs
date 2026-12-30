@@ -8,6 +8,8 @@ use super::{
 use RoundingMode::{TowardNegative as Down, TowardPositive as Up};
 use alloc::{vec, vec::Vec};
 mod derivative;
+#[cfg(feature = "lfunctions")]
+mod principal;
 use derivative::Derivative;
 
 // For a composite j=uv, j^(-s) is the product of u^(-s) and v^(-s).
@@ -396,19 +398,26 @@ impl Progressions {
     // dyadic and the regular part fits inside one ulp, even a very
     // small residual can decide directed rounding.
     pub(super) fn final_hurwitz(&mut self, offset: &B, regular: bool) -> Result<Pair> {
-        use super::super::special::finish;
         let restore = !regular && self.near_pole();
         let result = self.hurwitz(offset, regular || restore)?;
         if !restore {
             return Ok(result);
         }
+        self.restore_pole(result, None, self.correction.derivative.is_some())
+    }
+
+    fn restore_pole(&self, result: Pair, residue: Option<&B>, derivative: bool) -> Result<Pair> {
+        use super::super::special::finish;
         let pole = self.reciprocal.as_ref().ok_or(Error::Domain)?;
-        let lead = if self.correction.derivative.is_some() {
+        let mut lead = if derivative {
             let square = mul(pole, pole)?;
             (square.0.neg(), square.1.neg())
         } else {
             pole.clone()
         };
+        if let Some(residue) = residue {
+            lead = scale(&lead, residue)?;
+        }
         Ok((
             finish(&lead.0, &result.0)?,
             if self.s.1.lo.is_zero() {

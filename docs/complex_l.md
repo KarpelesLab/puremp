@@ -47,6 +47,11 @@ encloses the progression (r + kf)^(−s), k ≥ 0. The algorithm uses the
 integer base directly. The periodic Bernoulli polynomial bound gives
 an explicit error for the omitted tail. At s = 1 the pole terms cancel
 for nonprincipal characters, so the algorithm sums finite parts.
+Near 1, the complex L-value and derivative for a principal character
+keep the pole separate while applying each missing Euler factor.
+This preserves the small imaginary part of L′(1+it) even when the
+real part grows like 1/t².
+
 At nonpositive integers, exact Bernoulli polynomial coefficients
 precede the evaluation of roots of unity. Cyclic differences of those
 coefficients test whether a real or imaginary component is rational.

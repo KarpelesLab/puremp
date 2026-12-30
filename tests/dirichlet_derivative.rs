@@ -154,3 +154,64 @@ fn poles_and_limits() {
         s.checked_zeta_derivative(73, Nearest)
     );
 }
+
+#[test]
+fn principal_pole_and_regular_parts() {
+    // For L(1+z)=R/z+c₀+c₁z+c₂z²+..., calculate c₀ and 2c₂
+    // independently from Stieltjes constants and the first three
+    // derivatives of each Euler factor at 1.
+    let p = 113;
+    let tiny = Float::from_int_exp(&Int::ONE, -12000, 1, Nearest);
+    let s = Complex::new(z(1., 0.).re, tiny);
+    for (q, finite, slope) in [
+        (
+            2,
+            "0.635181422730739085011872105770289499558829735150089426463223622189130674374",
+            "-0.0375314778758854588153688927117067912938269776471249785892640000283348713717",
+        ),
+        (
+            6,
+            "0.606556329931844338573788943333947283813801583070517859597931470399002831786",
+            "-0.121689787422661076858433225861625570770296548953839868203309319108507635213",
+        ),
+        (
+            210,
+            "0.582022131675415693765131151363562373240911057381103209298709655403081878722",
+            "-0.230921047983341661348333151966443047831318547197021256556697995354465333231",
+        ),
+        (
+            65521,
+            "0.577376115906798717502620175715098561541662698309966344765004075173256091465",
+            "-0.00380989742852657482000581853915905899961778811216296054287242719993584931006",
+        ),
+    ] {
+        let chi = Chi::principal(q).unwrap();
+        for m in [Nearest, TowardPositive, TowardNegative] {
+            let f = |s: &str| Float::from_rational(&s.parse::<Rational>().unwrap(), p, m);
+            let value = chi.checked_complex_l(&s, p, m).unwrap();
+            let d = chi.checked_complex_l_derivative(&s, p, m).unwrap();
+            assert_eq!(value.re, f(finite));
+            assert_eq!(d.im.checked_ldexp(12000).unwrap(), f(slope));
+            if q == 2 {
+                let lead = Float::from_int_exp(&Int::ONE, 11999, p, Nearest).neg();
+                let dlead = Float::from_int_exp(&Int::ONE, 23999, p, Nearest);
+                assert_eq!(
+                    value.im,
+                    if m == TowardPositive {
+                        lead.next_up()
+                    } else {
+                        lead
+                    }
+                );
+                assert_eq!(
+                    d.re,
+                    if m == TowardPositive {
+                        dlead.next_up()
+                    } else {
+                        dlead
+                    }
+                );
+            }
+        }
+    }
+}

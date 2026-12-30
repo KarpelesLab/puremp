@@ -1049,6 +1049,32 @@ PurempComplex *puremp_quadratic_zeta_completed_derivative(const PurempQuadraticZ
 PurempComplex *puremp_quadratic_zeta_xi(const PurempQuadraticZeta *z, const PurempComplex *s, uint64_t precision, int rounding);
 PurempComplex *puremp_quadratic_zeta_xi_derivative(const PurempQuadraticZeta *z, const PurempComplex *s, uint64_t precision, int rounding);
 
+/* --- Eisenstein series with two primitive real characters ---
+ *
+ * Weight k is in 1..512 and the parity product must equal (-1)^k.
+ * Positive coefficients are sum_{d|n} first(n/d) second(d) d^(k-1).
+ * The constant is L(1-k,second)/2 for trivial first, L(0,first)/2
+ * for k=1 and trivial second, and zero otherwise. The level is the
+ * product of the conductors. Weight two at level one gives -E2/24.
+ * All returned handles are independently owned. On error weight and
+ * level return zero and is_quasimodular returns -1. */
+typedef struct PurempEisensteinSeries PurempEisensteinSeries;
+PurempEisensteinSeries *puremp_eisenstein_series_new(const PurempCharacter *first, const PurempCharacter *second, uint32_t weight);
+void puremp_eisenstein_series_free(PurempEisensteinSeries *f);
+uint32_t puremp_eisenstein_series_weight(const PurempEisensteinSeries *f);
+uint64_t puremp_eisenstein_series_level(const PurempEisensteinSeries *f);
+int puremp_eisenstein_series_is_quasimodular(const PurempEisensteinSeries *f);
+PurempCharacter *puremp_eisenstein_series_first_character(const PurempEisensteinSeries *f);
+PurempCharacter *puremp_eisenstein_series_second_character(const PurempEisensteinSeries *f);
+PurempRat *puremp_eisenstein_series_constant_term(const PurempEisensteinSeries *f);
+/* n=0 gives the constant. After removing factors <=65536 the remaining
+ * cofactor must be one or prime. The positive table supports through
+ * <=1048576. The full q-expansion supports through <=65536. */
+PurempRat *puremp_eisenstein_series_coefficient(const PurempEisensteinSeries *f, size_t n);
+PurempDirichletSeries *puremp_eisenstein_series_coefficients(const PurempEisensteinSeries *f, size_t through);
+PurempQExpansion *puremp_eisenstein_series_q_expansion(const PurempEisensteinSeries *f, size_t through);
+PurempEulerFactor *puremp_eisenstein_series_euler_factor(const PurempEisensteinSeries *f, size_t p);
+
 /* --- Level-one modular forms ---
  *
  * A basis has fixed weight up to 512 and inclusive upper exponent up to

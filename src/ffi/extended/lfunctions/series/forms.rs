@@ -487,5 +487,7 @@ evaluate!(
 
 mod eigenforms;
 pub use eigenforms::*;
+mod eisenstein;
+pub use eisenstein::*;
 mod periods;
 pub use periods::*;

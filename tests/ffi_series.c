@@ -656,6 +656,60 @@ static void basis(void) {
     puremp_modular_form_basis_free(NULL);
 }
 
+static void eisenstein_series(void) {
+    PurempCharacter *one = puremp_character_principal(1);
+    PurempCharacter *beta = puremp_character_quadratic(-4);
+    assert(!puremp_eisenstein_series_new(one, NULL, 1));
+    assert(!puremp_eisenstein_series_new(NULL, beta, 1));
+    assert(!puremp_eisenstein_series_new(one, beta, 2));
+    assert(!puremp_eisenstein_series_new(one, one, 514));
+    PurempEisensteinSeries *f = puremp_eisenstein_series_new(one, beta, 1);
+    PurempEisensteinSeries *g = puremp_eisenstein_series_new(beta, one, 1);
+    PurempEisensteinSeries *e2 = puremp_eisenstein_series_new(one, one, 2);
+    puremp_character_free(one);
+    puremp_character_free(beta);
+    assert(f && g && e2);
+    assert(puremp_eisenstein_series_level(f) == 4);
+    assert(puremp_eisenstein_series_weight(f) == 1);
+    assert(puremp_eisenstein_series_is_quasimodular(f) == 0);
+    assert(puremp_eisenstein_series_is_quasimodular(e2) == 1);
+    exact(puremp_eisenstein_series_constant_term(f), "1/4");
+    exact(puremp_eisenstein_series_coefficient(g, 0), "1/4");
+    exact(puremp_eisenstein_series_coefficient(e2, 0), "-1/24");
+    exact(puremp_eisenstein_series_coefficient(f, 65537), "2");
+    puremp_eisenstein_series_free(g);
+    puremp_eisenstein_series_free(e2);
+    assert(!puremp_eisenstein_series_coefficients(f, SIZE_MAX));
+    assert(!puremp_eisenstein_series_q_expansion(f, 65537));
+    assert(!puremp_eisenstein_series_euler_factor(f, 4));
+    one = puremp_eisenstein_series_first_character(f);
+    beta = puremp_eisenstein_series_second_character(f);
+    PurempDirichletSeries *a = puremp_eisenstein_series_coefficients(f, 5);
+    PurempQExpansion *q = puremp_eisenstein_series_q_expansion(f, 5);
+    PurempEulerFactor *factor = puremp_eisenstein_series_euler_factor(f, 3);
+    puremp_eisenstein_series_free(f);
+    assert(puremp_character_modulus(one) == 1 && puremp_character_modulus(beta) == 4);
+    puremp_character_free(one);
+    puremp_character_free(beta);
+    row(puremp_dirichlet_series_coefficients(a), 5, (const char *[]) { "1", "1", "0", "1", "2" });
+    exact(puremp_qexpansion_coefficient(q, 5), "2");
+    row(puremp_euler_factor_polynomial(factor), 3, (const char *[]) { "1", "0", "-1" });
+    puremp_dirichlet_series_free(a);
+    puremp_qexpansion_free(q);
+    puremp_euler_factor_free(factor);
+    assert(puremp_eisenstein_series_weight(NULL) == 0);
+    assert(puremp_eisenstein_series_level(NULL) == 0);
+    assert(puremp_eisenstein_series_is_quasimodular(NULL) == -1);
+    assert(!puremp_eisenstein_series_first_character(NULL));
+    assert(!puremp_eisenstein_series_second_character(NULL));
+    assert(!puremp_eisenstein_series_constant_term(NULL));
+    assert(!puremp_eisenstein_series_coefficient(NULL, 0));
+    assert(!puremp_eisenstein_series_coefficients(NULL, 1));
+    assert(!puremp_eisenstein_series_q_expansion(NULL, 1));
+    assert(!puremp_eisenstein_series_euler_factor(NULL, 2));
+    puremp_eisenstein_series_free(NULL);
+}
+
 static void cusp_hecke(void) {
     assert(puremp_modular_form_basis_cusp_dimension(NULL) == SIZE_MAX);
     assert(!puremp_modular_form_basis_cusp_hecke_trace(NULL, 2));
@@ -1057,6 +1111,7 @@ int main(void) {
     euler_products();
     factor_arrays();
     rankin_cohen();
+    eisenstein_series();
     basis();
     cusp_hecke();
     hecke_eigenforms();

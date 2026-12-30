@@ -33,7 +33,9 @@ impl Float {
     /// powers outside the real domain give [`Error::Domain`]. An exponent
     /// outside the output range gives [`Error::Overflow`]. Uses the guard
     /// budget of [`Self::checked_pow`]. Exact root checks are limited to
-    /// 2²⁴ input bits. An unresolved rounding gives [`Error::ResourceLimit`].
+    /// 2²⁴ input bits. For reduced exponents 1/d, [`Self::checked_rootn`]
+    /// can also resolve rounding within its integer root limits. An
+    /// unresolved rounding gives [`Error::ResourceLimit`].
     ///
     /// ```
     /// use puremp::{Float, RoundingMode::Nearest};
@@ -96,13 +98,20 @@ impl Float {
                 }
             }
         }
-        self.power_by_log(
+        let result = self.power_by_log(
             &iflt(n, 64),
             d,
             neg,
             p,
             mode,
             (p + EXTRA_BITS).min(MAX_BITS),
-        )
+        );
+        // A tiny perturbation of a d-th power can put the root closer
+        // to a rounding boundary than the logarithmic budget resolves.
+        // checked_rootn enforces its own limits and has an integer fallback.
+        match result {
+            Err(Error::ResourceLimit) if n == 1 => self.checked_rootn(d, p, mode),
+            _ => result,
+        }
     }
 }

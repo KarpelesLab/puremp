@@ -286,3 +286,27 @@ fn small_dyadic_roots_with_two_guard_bits() {
         }
     }
 }
+
+#[test]
+fn rational_roots_close_to_rounding_boundaries() {
+    // At 65 bits the ulp at 2^65 is two. Perturb the 65th power
+    // of a midpoint or a grid point by just 1/4 (over 4200 bits down).
+    let unit = Int::ONE.mul_2k(65);
+    for (offset, mode, below, above) in [(1, Nearest, 0, 2), (2, TowardNegative, 2, 4)] {
+        let power = (&unit + Int::from(offset)).pow(65).mul_2k(2);
+        for (delta, expected) in [(-1, below), (1, above)] {
+            let radicand = -(&power + Int::from(delta));
+            let x = Float::from_int_exp(&radicand, -2, u64::from(radicand.bit_len()), Nearest);
+            let reference = Float::from_int(&(-&unit - Int::from(expected)), 65, Nearest);
+            assert_eq!(x.checked_rootn(65, 65, mode), Ok(reference.clone()));
+            assert_eq!(x.checked_pow_ratio(2, 130, 65, mode), Ok(reference));
+        }
+    }
+    // Larger degrees can still succeed on the logarithmic path.
+    let two = x(1, 1);
+    assert_eq!(
+        two.checked_rootn(4097, 53, Nearest),
+        Err(Error::ResourceLimit)
+    );
+    assert!(two.checked_pow_ratio(1, 4097, 53, Nearest).is_ok());
+}

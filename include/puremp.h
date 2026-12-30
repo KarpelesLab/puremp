@@ -833,6 +833,12 @@ PurempEulerFactor *puremp_euler_factor_direct_sum(const PurempEulerFactor *a, co
 PurempEulerFactor *puremp_euler_factor_tensor(const PurempEulerFactor *a, const PurempEulerFactor *b);
 PurempEulerFactor *puremp_euler_factor_symmetric_power(const PurempEulerFactor *f, size_t k);
 PurempEulerFactor *puremp_euler_factor_exterior_power(const PurempEulerFactor *f, size_t k);
+/* Borrow count weakly decreasing partition row lengths, allowing trailing
+ * zeros. For the empty partition count is zero and rows may be NULL.
+ * The trace is the Schur polynomial on the parameters. The functor gives
+ * the full factor. Each returns a new handle, or NULL on error. */
+PurempInt *puremp_euler_factor_schur_trace(const PurempEulerFactor *f, const size_t *rows, size_t count);
+PurempEulerFactor *puremp_euler_factor_schur_functor(const PurempEulerFactor *f, const size_t *rows, size_t count);
 PurempEulerFactor *puremp_euler_factor_twist(const PurempEulerFactor *f, const PurempCharacter *c, size_t p);
 PurempEulerFactor *puremp_character_euler_factor(const PurempCharacter *c, size_t p);
 PurempEulerFactor *puremp_dirichlet_series_euler_factor(const PurempDirichletSeries *s, size_t p);

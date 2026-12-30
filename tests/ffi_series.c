@@ -301,7 +301,26 @@ static void euler_factors(void) {
     PurempEulerFactor *tensor = puremp_euler_factor_tensor(f, local);
     PurempEulerFactor *sym = puremp_euler_factor_symmetric_power(f, 2);
     PurempEulerFactor *ext = puremp_euler_factor_exterior_power(f, 2);
+    size_t shape[] = { 2, 1, 0 };
+    PurempEulerFactor *hook = puremp_euler_factor_schur_functor(f, shape, 3);
+    PurempInt *trace = puremp_euler_factor_schur_trace(f, shape, 2);
+    shape[2] = 1;
+    integer(puremp_euler_factor_schur_trace(f, shape, 3), 0);
+    PurempEulerFactor *tall = puremp_euler_factor_schur_functor(f, shape, 3);
+    integer(puremp_euler_factor_schur_trace(f, NULL, 0), 1);
+    PurempEulerFactor *empty = puremp_euler_factor_schur_functor(f, NULL, 0);
+    shape[1] = 3;
+    assert(!puremp_euler_factor_schur_trace(f, shape, 3));
+    assert(!puremp_euler_factor_schur_functor(f, shape, 3));
+    assert(!puremp_euler_factor_schur_trace(NULL, NULL, 0));
+    assert(!puremp_euler_factor_schur_functor(NULL, NULL, 0));
+    assert(!puremp_euler_factor_schur_trace(f, NULL, 1));
+    assert(!puremp_euler_factor_schur_functor(f, NULL, 1));
     puremp_euler_factor_free(f);
+    integer(trace, 30);
+    row(puremp_euler_factor_polynomial(hook), 3, (const char *[]) { "1", "-30", "216" });
+    row(puremp_euler_factor_polynomial(tall), 1, (const char *[]) { "1" });
+    row(puremp_euler_factor_polynomial(empty), 2, (const char *[]) { "1", "-1" });
     row(puremp_euler_factor_polynomial(local), 2, (const char *[]) { "1", "1" });
     row(puremp_euler_factor_polynomial(twist), 3, (const char *[]) { "1", "5", "6" });
     row(puremp_euler_factor_polynomial(sum), 4, (const char *[]) { "1", "-4", "1", "6" });
@@ -317,7 +336,9 @@ static void euler_factors(void) {
     row(puremp_euler_factor_polynomial(tau), 3, (const char *[]) { "1", "24", "2048" });
     assert(puremp_euler_factor_degree(NULL) == SIZE_MAX);
     assert(!puremp_euler_factor_ramanujan(4));
-    PurempEulerFactor *handles[] = { roots, det, local, twist, sum, tensor, sym, ext, hecke, tau, NULL };
+    PurempEulerFactor *handles[] = {
+        roots, det, local, twist, sum, tensor, sym, ext, hook, tall, empty, hecke, tau, NULL
+    };
     for (size_t i = 0; i < sizeof(handles) / sizeof(*handles); ++i)
         puremp_euler_factor_free(handles[i]);
 }

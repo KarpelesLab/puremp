@@ -116,6 +116,31 @@ operation! {
         f.exterior_power(k).ok()
     }
 }
+
+// SAFETY: Non-null rows must be readable for count entries. An empty
+// partition is valid even if the caller passes a null pointer.
+unsafe fn partition<'a>(rows: *const usize, count: usize) -> Option<&'a [usize]> {
+    if count == 0 {
+        Some(&[])
+    } else {
+        unsafe { borrow_nonempty(rows, count) }
+    }
+}
+
+operation! {
+    /// Evaluate a Schur polynomial on the local parameters. The row lengths
+    /// must be null or readable for count entries in weakly decreasing order.
+    fn puremp_euler_factor_schur_trace(f: PurempEulerFactor; rows: *const usize, count: usize) -> PurempInt {
+        f.schur_trace(unsafe { partition(rows, count) }?).ok()
+    }
+}
+operation! {
+    /// Transform the factor by a Schur functor. The row lengths must be
+    /// null or readable for count entries in weakly decreasing order.
+    fn puremp_euler_factor_schur_functor(f: PurempEulerFactor; rows: *const usize, count: usize) -> PurempEulerFactor {
+        f.schur_functor(unsafe { partition(rows, count) }?).ok()
+    }
+}
 operation! {
     /// Twist at a prime by a real character.
     fn puremp_euler_factor_twist(f: PurempEulerFactor, c: PurempCharacter; p: usize) -> PurempEulerFactor {

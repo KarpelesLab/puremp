@@ -185,6 +185,30 @@ class Series(unittest.TestCase):
         self.assertEqual(DirichletSeries.from_euler_product(1, []), DirichletSeries.unit(1))
         self.assertEqual(EulerProductPlan(0).expand([]), DirichletSeries([]))
 
+    def test_mixed_degrees(self):
+        # Include fresh short-lived handles and pass the same factor twice.
+        def factors():
+            yield 2, EulerFactor([1, 0, 2] + [0] * 60 + [1])
+            one = EulerFactor([1, -1])
+            yield 3, one
+            yield 5, one
+            yield 7, EulerFactor([1])
+
+        plan = EulerProductPlan(10)
+        expected = DirichletSeries([1, 0, 1, -2, 1, 0, 0, 0, 1, 0])
+        with patch.object(EulerFactor, "polynomial", side_effect=AssertionError):
+            self.assertEqual(plan.expand(factors()), expected)
+            self.assertEqual(DirichletSeries.from_euler_product(10, factors()), expected)
+        # The earlier matrix-only ABI gives the same answer.
+        with patch.object(EulerProductPlan._api, "expand_factors", None), \
+                patch.object(DirichletSeries._api, "from_factors", None):
+            self.assertEqual(plan.expand(factors()), expected)
+            self.assertEqual(DirichletSeries.from_euler_product(10, factors()), expected)
+        with self.assertRaises(OverflowError):
+            plan.expand([(-1, EulerFactor([1]))])
+        with self.assertRaises(ValueError):
+            plan.expand([(2, EulerFactor([1]))] * 7)
+
     def test_errors(self):
         with self.assertRaises(ValueError):
             DirichletSeries([Rational(2, 3)])

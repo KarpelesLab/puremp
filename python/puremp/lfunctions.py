@@ -284,6 +284,7 @@ for _name in ("unit", "zeta", "ramanujan_tau"):
     _series.optional(_name, _S, _Size)
 _series.optional("from_character", _S, _H, _Size)
 _series.optional("from_euler_product", _S, _M, _Size)
+_series.optional("from_factors", _S, _ct.POINTER(_Size), _ct.POINTER(_E), _Size, _Size)
 _series.optional("divisor_sigma", _S, _U32, _Size)
 _series.optional("through", _Size, _S)
 _series.optional("is_multiplicative", _CInt, _S)
@@ -301,6 +302,7 @@ _series.optional("euler_factor", _E, _S, _Size)
 _plan.optional("new", _P, _Size)
 _plan.optional("through", _Size, _P)
 _plan.optional("expand", _S, _P, _M)
+_plan.optional("expand_factors", _S, _P, _ct.POINTER(_Size), _ct.POINTER(_E), _Size)
 
 
 def _integers(ptr):
@@ -377,14 +379,39 @@ class EulerFactor(_Object):
         return self is other or self.polynomial() == other.polynomial()
 
 
-def _factor_table(factors):
-    # The native matrix format avoids rebuilding handles when repeatedly
-    # expanding a recovered product. For new products accept (prime, factor).
+def _product(factors, bound, plan=None):
+    # A recovered table can stay entirely in Rust. For prime/factor
+    # iterables pass pointers directly, avoiding a padded matrix when
+    # only a few local factors have high degree.
+    if bound > 1 << 20:
+        raise ValueError("Euler product bound exceeds 2**20")
+    if plan is None:
+        direct = getattr(_series, "from_factors", None)
+        prefix, suffix = (), (bound,)
+    else:
+        direct = getattr(_plan, "expand_factors", None)
+        prefix, suffix = (plan,), ()
     if isinstance(factors, Matrix):
-        return factors
-    rows = [(_size(p), *_expect(f, EulerFactor).polynomial()) for p, f in factors]
-    width = max(map(len, rows), default=0)
-    return Matrix(row + (0,) * (width - len(row)) for row in rows)
+        table = factors
+    else:
+        primes, owners = [], []
+        for p, f in factors:
+            if len(primes) >= (bound + 1) // 2:
+                raise ValueError("too many local factors")
+            primes.append(_size(p))
+            owners.append(_expect(f, EulerFactor))
+        if direct is not None:
+            n = len(primes)
+            pointers = (_E * n)(*(f._as_parameter_ for f in owners))
+            pointers._owners = owners
+            return DirichletSeries._own(direct(
+                *prefix, (_Size * n)(*primes), pointers, n, *suffix), ValueError)
+        # Libraries that only expose the matrix ABI need zero padding.
+        rows = [(p, *f.polynomial()) for p, f in zip(primes, owners)]
+        width = max(map(len, rows), default=0)
+        table = Matrix(row + (0,) * (width - len(row)) for row in rows)
+    op = _series.require("from_euler_product") if plan is None else _plan.require("expand")
+    return DirichletSeries._own(op(*prefix, table, *suffix), ValueError)
 
 
 class DirichletSeries(_Object):
@@ -423,8 +450,7 @@ class DirichletSeries(_Object):
     @classmethod
     def from_euler_product(cls, through, factors):
         """Expand ordered (prime, EulerFactor) pairs or a to_euler_product() matrix."""
-        bound = _size(through)
-        return cls._call("from_euler_product", _factor_table(factors), bound)
+        return _product(factors, _size(through))
 
     @property
     def through(self):
@@ -524,7 +550,7 @@ class EulerProductPlan(_Object):
 
     def expand(self, factors):
         """Expand ordered (prime, EulerFactor) pairs or a to_euler_product() matrix."""
-        return self._call("expand", self, _factor_table(factors), result=DirichletSeries)
+        return _product(factors, self.through, self)
 
     def __reduce__(self):
         return type(self), (self.through,)

@@ -123,15 +123,15 @@ pub unsafe extern "C" fn puremp_character_from_exponents(
 }
 
 macro_rules! inspect {
-    ($name:ident($chi:ident $(, $n:ident)?) -> $out:ty, $error:expr, $body:expr, $doc:literal) => {
+    ($name:ident($handle_arg:ident: $handle:ident $(, $n:ident)?) -> $out:ty, $error:expr, $body:expr, $doc:literal) => {
         #[doc=$doc]
         ///
         /// # Safety
-        /// The character handle must be null or live.
+        /// The handle must be null or live and of the indicated type.
         #[unsafe(no_mangle)]
-        pub unsafe extern "C" fn $name($chi: *const PurempCharacter $(, $n:usize)?) -> $out {
+        pub unsafe extern "C" fn $name($handle_arg: *const $handle $(, $n:usize)?) -> $out {
             catch_unwind(AssertUnwindSafe(|| {
-                let $chi = &unsafe { $chi.as_ref() }?.0;
+                let $handle_arg = &unsafe { $handle_arg.as_ref() }?.0;
                 Some($body)
             }))
             .ok()
@@ -141,20 +141,57 @@ macro_rules! inspect {
     };
 }
 
-inspect!(puremp_character_modulus(c) -> usize, 0, c.modulus(), "Modulus, or zero on error.");
-inspect!(puremp_character_order(c) -> usize, 0, c.order(), "Order, or zero on error.");
-inspect!(puremp_character_conductor(c) -> usize, 0, c.conductor(), "Conductor, or zero on error.");
-inspect!(puremp_character_parity(c) -> c_int, -1, c.parity() as c_int, "Zero if even, one if odd, −1 on error.");
-inspect!(puremp_character_is_real(c) -> c_int, -1, c.is_real().into(), "One if real, zero otherwise, −1 on error.");
-inspect!(puremp_character_is_principal(c) -> c_int, -1, c.is_principal().into(), "One if principal, zero otherwise, −1 on error.");
-inspect!(puremp_character_is_primitive(c) -> c_int, -1, c.is_primitive().into(), "One if primitive, zero otherwise, −1 on error.");
 inspect!(
-    puremp_character_exponent(c, n) -> c_int, -2,
+    puremp_character_modulus(c: PurempCharacter) -> usize,
+    0,
+    c.modulus(),
+    "Modulus, or zero on error."
+);
+inspect!(
+    puremp_character_order(c: PurempCharacter) -> usize,
+    0,
+    c.order(),
+    "Order, or zero on error."
+);
+inspect!(
+    puremp_character_conductor(c: PurempCharacter) -> usize,
+    0,
+    c.conductor(),
+    "Conductor, or zero on error."
+);
+inspect!(
+    puremp_character_parity(c: PurempCharacter) -> c_int,
+    -1,
+    c.parity() as c_int,
+    "Zero if even, one if odd, −1 on error."
+);
+inspect!(
+    puremp_character_is_real(c: PurempCharacter) -> c_int,
+    -1,
+    c.is_real().into(),
+    "One if real, zero otherwise, −1 on error."
+);
+inspect!(
+    puremp_character_is_principal(c: PurempCharacter) -> c_int,
+    -1,
+    c.is_principal().into(),
+    "One if principal, zero otherwise, −1 on error."
+);
+inspect!(
+    puremp_character_is_primitive(c: PurempCharacter) -> c_int,
+    -1,
+    c.is_primitive().into(),
+    "One if primitive, zero otherwise, −1 on error."
+);
+inspect!(
+    puremp_character_exponent(c: PurempCharacter, n) -> c_int,
+    -2,
     c.exponent(n).map_or(-1, |e| e as c_int),
     "Reduced root exponent of χ(n), −1 if χ(n) vanishes, −2 on error."
 );
 inspect!(
-    puremp_character_real_value(c, n) -> c_int, -2,
+    puremp_character_real_value(c: PurempCharacter, n) -> c_int,
+    -2,
     c.real_value(n).ok()?,
     "Value of a real character at n, or −2 on error."
 );
@@ -378,3 +415,6 @@ evaluate!(
     puremp_float_hardy_z(t: PurempFloat) -> PurempFloat,
     Float::checked_hardy_z
 );
+
+mod series;
+pub use series::*;

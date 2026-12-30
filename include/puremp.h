@@ -637,6 +637,88 @@ PurempComplex *puremp_complex_hurwitz_zeta_derivative_rational(const PurempCompl
 PurempComplex *puremp_complex_hurwitz_zeta_regularized_derivative(const PurempComplex *s, const PurempFloat *a, uint64_t precision, int rounding);
 PurempComplex *puremp_complex_hurwitz_zeta_regularized_derivative_rational(const PurempComplex *s, const PurempRat *a, uint64_t precision, int rounding);
 
+/* --- Exact Dirichlet series and Laurent expansions ---
+ *
+ * Coefficient vectors are one-row rational matrices. The constructors
+ * copy their inputs. All returned handles are independently owned.
+ * Coefficients outside the stored interval and invalid inputs give NULL.
+ */
+typedef struct PurempDirichletSeries PurempDirichletSeries;
+typedef struct PurempQExpansion PurempQExpansion;
+
+/* A Dirichlet series stores integers a(1) through a(N), with 0 <= N <= 2^20.
+ * The empty series uses a 1 by 0 matrix. A character must be real for
+ * from_character and twist. The exponent in divisor_sigma is at most 512.
+ * A Ramanujan tau prefix has N <= 65536. The individual tau function also
+ * accepts larger indices whose prime divisors are at most 65536. */
+PurempDirichletSeries *puremp_dirichlet_series_new(const PurempMatrix *row);
+PurempDirichletSeries *puremp_dirichlet_series_unit(size_t through);
+PurempDirichletSeries *puremp_dirichlet_series_zeta(size_t through);
+PurempDirichletSeries *puremp_dirichlet_series_from_character(const PurempCharacter *c, size_t through);
+PurempDirichletSeries *puremp_dirichlet_series_divisor_sigma(uint32_t k, size_t through);
+PurempDirichletSeries *puremp_dirichlet_series_ramanujan_tau(size_t through);
+PurempInt *puremp_int_ramanujan_tau(size_t n);
+void puremp_dirichlet_series_free(PurempDirichletSeries *s);
+/* The upper bound returns SIZE_MAX on error. The predicate returns -1 on error. */
+size_t puremp_dirichlet_series_through(const PurempDirichletSeries *s);
+int puremp_dirichlet_series_is_multiplicative(const PurempDirichletSeries *s);
+PurempInt *puremp_dirichlet_series_coefficient(const PurempDirichletSeries *s, size_t n);
+PurempMatrix *puremp_dirichlet_series_coefficients(const PurempDirichletSeries *s);
+PurempDirichletSeries *puremp_dirichlet_series_truncate(const PurempDirichletSeries *s, size_t through);
+/* Convolution requires equal bounds. Inversion and negative powers require
+ * a(1) = 1 or -1. */
+PurempDirichletSeries *puremp_dirichlet_series_convolve(const PurempDirichletSeries *a, const PurempDirichletSeries *b);
+PurempDirichletSeries *puremp_dirichlet_series_inverse(const PurempDirichletSeries *s);
+PurempDirichletSeries *puremp_dirichlet_series_pow(const PurempDirichletSeries *s, int64_t exponent);
+PurempDirichletSeries *puremp_dirichlet_series_twist(const PurempDirichletSeries *s, const PurempCharacter *c);
+/* Summatory values include index n. Partial sums start at n = 1.
+ * A twisted sum accepts any character and returns one coefficient per
+ * character exponent, starting at zero. */
+PurempInt *puremp_dirichlet_series_summatory(const PurempDirichletSeries *s, size_t n);
+PurempMatrix *puremp_dirichlet_series_partial_sums(const PurempDirichletSeries *s);
+PurempMatrix *puremp_dirichlet_series_twisted_summatory(const PurempDirichletSeries *s, const PurempCharacter *c, size_t n);
+
+/* A Laurent expansion in q stores consecutive rational coefficients at
+ * signed exponents from first to the inclusive upper bound, within [-65536, 65536].
+ * Eisenstein weights are positive even integers up to 512. The j-invariant
+ * starts at exponent -1. The j, partition, theta and product constructors
+ * allow degree at most 8192. Theta series allow dimension up to 512. */
+PurempQExpansion *puremp_qexpansion_new(const PurempMatrix *row, int32_t first);
+PurempQExpansion *puremp_qexpansion_eisenstein(uint32_t weight, size_t through);
+PurempQExpansion *puremp_qexpansion_discriminant(size_t through);
+PurempQExpansion *puremp_qexpansion_j_invariant(size_t through);
+PurempQExpansion *puremp_qexpansion_partitions(size_t through);
+PurempQExpansion *puremp_qexpansion_theta_series(uint32_t dimension, size_t through);
+/* Each factor is a row (d,r), where 1 <= d <= 65536 and r is a signed
+ * integer. Use at most 64 rows with sum of absolute powers <= 512.
+ * The empty product accepts a 0 by 0 or 0 by 2 matrix. q_product multiplies
+ * (1-q^(d*m))^r for all positive m. eta_quotient also includes the leading
+ * q^(sum(d*r)/24), whose exponent must be integral. */
+PurempQExpansion *puremp_qexpansion_q_product(const PurempMatrix *pairs, size_t through);
+PurempQExpansion *puremp_qexpansion_eta_quotient(const PurempMatrix *pairs, size_t through);
+void puremp_qexpansion_free(PurempQExpansion *f);
+/* Both exponent accessors give INT32_MIN on error. */
+int32_t puremp_qexpansion_first_exponent(const PurempQExpansion *f);
+int32_t puremp_qexpansion_through(const PurempQExpansion *f);
+PurempRat *puremp_qexpansion_coefficient(const PurempQExpansion *f, int32_t n);
+PurempMatrix *puremp_qexpansion_coefficients(const PurempQExpansion *f);
+PurempQExpansion *puremp_qexpansion_truncate(const PurempQExpansion *f, int32_t through);
+/* Positive-index coefficients must be integral. */
+PurempDirichletSeries *puremp_qexpansion_to_dirichlet_series(const PurempQExpansion *f);
+PurempQExpansion *puremp_qexpansion_add(const PurempQExpansion *a, const PurempQExpansion *b);
+PurempQExpansion *puremp_qexpansion_sub(const PurempQExpansion *a, const PurempQExpansion *b);
+PurempQExpansion *puremp_qexpansion_mul(const PurempQExpansion *a, const PurempQExpansion *b);
+PurempQExpansion *puremp_qexpansion_scale(const PurempQExpansion *f, const PurempRat *scalar);
+/* theta applies q*d/dq. The Serre derivative also subtracts weight*E2*f/12.
+ * Twist requires a real character. U, V and Hecke operators accept m in
+ * 1 through 65536. The Hecke and Serre weights are at most 512. */
+PurempQExpansion *puremp_qexpansion_theta(const PurempQExpansion *f);
+PurempQExpansion *puremp_qexpansion_serre_derivative(const PurempQExpansion *f, uint32_t weight);
+PurempQExpansion *puremp_qexpansion_twist(const PurempQExpansion *f, const PurempCharacter *c);
+PurempQExpansion *puremp_qexpansion_u_operator(const PurempQExpansion *f, size_t m);
+PurempQExpansion *puremp_qexpansion_v_operator(const PurempQExpansion *f, size_t m);
+PurempQExpansion *puremp_qexpansion_hecke(const PurempQExpansion *f, uint32_t weight, size_t m);
+
 /* The bounds must be ordered. They are rounded outward. Infinite endpoints
  * are allowed for unbounded real intervals. Precision is a positive bit count. */
 PurempInterval *puremp_interval_new(const PurempFloat *lo, const PurempFloat *hi, uint64_t precision);

@@ -1,0 +1,189 @@
+/* Exercise exact coefficient vectors, ownership and arithmetic from C. */
+#include "puremp.h"
+#include <assert.h>
+#include <stddef.h>
+
+static PurempMatrix *matrix(size_t rows, size_t cols, const char *const *strings) {
+    PurempRat *values[64];
+    const PurempRat *refs[64];
+    size_t count = rows * cols;
+    assert(count <= 64);
+    for (size_t i = 0; i < count; ++i) {
+        values[i] = puremp_rat_from_str(strings[i]);
+        assert(values[i]);
+        refs[i] = values[i];
+    }
+    PurempMatrix *result = puremp_matrix_new(rows, cols, count ? refs : NULL, count);
+    for (size_t i = 0; i < count; ++i)
+        puremp_rat_free(values[i]);
+    assert(result);
+    return result;
+}
+
+static void exact(PurempRat *x, const char *s) {
+    PurempRat *expected = puremp_rat_from_str(s);
+    assert(x && expected && puremp_rat_cmp(x, expected) == 0);
+    puremp_rat_free(expected);
+    puremp_rat_free(x);
+}
+
+static void integer(PurempInt *x, int64_t i) {
+    PurempInt *expected = puremp_int_from_i64(i);
+    assert(x && expected && puremp_int_cmp(x, expected) == 0);
+    puremp_int_free(expected);
+    puremp_int_free(x);
+}
+
+static void row(PurempMatrix *m, size_t cols, const char *const *values) {
+    assert(puremp_matrix_rows(m) == 1 && puremp_matrix_cols(m) == cols);
+    for (size_t i = 0; i < cols; ++i)
+        exact(puremp_matrix_get(m, 0, i), values[i]);
+    puremp_matrix_free(m);
+}
+
+static void series(void) {
+    PurempMatrix *input = matrix(1, 4, (const char *[]) { "1", "2", "3", "4" });
+    PurempDirichletSeries *n = puremp_dirichlet_series_new(input);
+    puremp_matrix_free(input);
+    assert(puremp_dirichlet_series_through(n) == 4);
+    assert(puremp_dirichlet_series_is_multiplicative(n) == 1);
+    integer(puremp_dirichlet_series_coefficient(n, 1), 1);
+    assert(!puremp_dirichlet_series_coefficient(n, 0));
+    assert(!puremp_dirichlet_series_coefficient(n, 5));
+    assert(!puremp_dirichlet_series_truncate(n, 5));
+    integer(puremp_dirichlet_series_summatory(n, 0), 0);
+    integer(puremp_dirichlet_series_summatory(n, 4), 10);
+    assert(!puremp_dirichlet_series_summatory(n, 5));
+    row(puremp_dirichlet_series_partial_sums(n), 4, (const char *[]) { "1", "3", "6", "10" });
+    PurempDirichletSeries *z = puremp_dirichlet_series_zeta(4);
+    PurempDirichletSeries *sigma = puremp_dirichlet_series_divisor_sigma(1, 4);
+    PurempDirichletSeries *nz = puremp_dirichlet_series_convolve(n, z);
+    PurempDirichletSeries *mu = puremp_dirichlet_series_inverse(z);
+    PurempDirichletSeries *power = puremp_dirichlet_series_pow(z, -1);
+    PurempDirichletSeries *unit = puremp_dirichlet_series_unit(4);
+    PurempDirichletSeries *shorter = puremp_dirichlet_series_truncate(nz, 3);
+    puremp_dirichlet_series_free(z);
+    puremp_dirichlet_series_free(n);
+    row(puremp_dirichlet_series_coefficients(sigma), 4, (const char *[]) { "1", "3", "4", "7" });
+    row(puremp_dirichlet_series_coefficients(nz), 4, (const char *[]) { "1", "3", "4", "7" });
+    row(puremp_dirichlet_series_coefficients(mu), 4, (const char *[]) { "1", "-1", "-1", "0" });
+    row(puremp_dirichlet_series_coefficients(power), 4, (const char *[]) { "1", "-1", "-1", "0" });
+    row(puremp_dirichlet_series_coefficients(unit), 4, (const char *[]) { "1", "0", "0", "0" });
+    assert(puremp_dirichlet_series_through(shorter) == 3);
+    assert(!puremp_dirichlet_series_convolve(unit, shorter));
+
+    PurempCharacter *chi = puremp_character_quadratic(-4);
+    PurempDirichletSeries *beta = puremp_dirichlet_series_from_character(chi, 4);
+    PurempDirichletSeries *twisted = puremp_dirichlet_series_twist(nz, chi);
+    puremp_character_free(chi);
+    row(puremp_dirichlet_series_coefficients(beta), 4, (const char *[]) { "1", "0", "-1", "0" });
+    row(puremp_dirichlet_series_coefficients(twisted), 4, (const char *[]) { "1", "0", "-4", "0" });
+    chi = puremp_character_from_exponents(5, 4, (const size_t[]) { SIZE_MAX, 0, 1, 3, 2 });
+    assert(!puremp_dirichlet_series_twist(nz, chi));
+    row(puremp_dirichlet_series_twisted_summatory(nz, chi, 4), 4, (const char *[]) { "1", "3", "7", "4" });
+    puremp_character_free(chi);
+
+    PurempDirichletSeries *tau = puremp_dirichlet_series_ramanujan_tau(6);
+    integer(puremp_dirichlet_series_coefficient(tau, 6), -6048);
+    integer(puremp_int_ramanujan_tau(6), -6048);
+    assert(!puremp_int_ramanujan_tau(65537));
+    assert(!puremp_dirichlet_series_zeta(SIZE_MAX));
+    assert(puremp_dirichlet_series_through(NULL) == SIZE_MAX);
+    assert(puremp_dirichlet_series_is_multiplicative(NULL) == -1);
+    PurempMatrix *empty = matrix(1, 0, NULL);
+    PurempDirichletSeries *none = puremp_dirichlet_series_new(empty);
+    assert(puremp_dirichlet_series_through(none) == 0);
+    row(puremp_dirichlet_series_coefficients(none), 0, NULL);
+    assert(!puremp_dirichlet_series_inverse(none));
+    assert(!puremp_qexpansion_new(empty, 0));
+    puremp_matrix_free(empty);
+    PurempDirichletSeries *handles[] = { nz, sigma, mu, power, unit, shorter, beta, twisted, tau, none, NULL };
+    for (size_t i = 0; i < sizeof(handles) / sizeof(*handles); ++i)
+        puremp_dirichlet_series_free(handles[i]);
+}
+
+static void expansions(void) {
+    PurempMatrix *input = matrix(1, 3, (const char *[]) { "1", "0", "1/2" });
+    PurempQExpansion *f = puremp_qexpansion_new(input, -1);
+    assert(!puremp_dirichlet_series_new(input));
+    assert(!puremp_qexpansion_new(input, INT32_MIN));
+    puremp_matrix_free(input);
+    assert(puremp_qexpansion_first_exponent(f) == -1 && puremp_qexpansion_through(f) == 1);
+    assert(!puremp_qexpansion_coefficient(f, -2));
+    assert(!puremp_qexpansion_to_dirichlet_series(f));
+    row(puremp_qexpansion_coefficients(f), 3, (const char *[]) { "1", "0", "1/2" });
+    PurempQExpansion *j = puremp_qexpansion_j_invariant(3);
+    PurempQExpansion *head = puremp_qexpansion_truncate(j, -1);
+    PurempQExpansion *theta = puremp_qexpansion_theta(j);
+    assert(puremp_qexpansion_through(head) == -1);
+    exact(puremp_qexpansion_coefficient(j, 0), "744");
+    exact(puremp_qexpansion_coefficient(theta, -1), "-1");
+    PurempCharacter *chi = puremp_character_quadratic(-4);
+    PurempQExpansion *twist = puremp_qexpansion_twist(j, chi);
+    puremp_character_free(chi);
+    exact(puremp_qexpansion_coefficient(twist, -1), "-1");
+    exact(puremp_qexpansion_coefficient(twist, 0), "0");
+
+    PurempQExpansion *e4 = puremp_qexpansion_eisenstein(4, 6);
+    PurempQExpansion *e8 = puremp_qexpansion_mul(e4, e4);
+    PurempQExpansion *sum = puremp_qexpansion_add(e8, e4);
+    PurempQExpansion *difference = puremp_qexpansion_sub(e8, e4);
+    PurempRat *half = puremp_rat_from_str("1/2");
+    PurempQExpansion *scaled = puremp_qexpansion_scale(e4, half);
+    puremp_rat_free(half);
+    exact(puremp_qexpansion_coefficient(e8, 1), "480");
+    exact(puremp_qexpansion_coefficient(sum, 1), "720");
+    exact(puremp_qexpansion_coefficient(difference, 1), "240");
+    exact(puremp_qexpansion_coefficient(scaled, 1), "120");
+    PurempQExpansion *derivative = puremp_qexpansion_serre_derivative(e4, 4);
+    exact(puremp_qexpansion_coefficient(derivative, 0), "-1/3");
+
+    PurempQExpansion *delta = puremp_qexpansion_discriminant(8);
+    PurempQExpansion *u = puremp_qexpansion_u_operator(delta, 2);
+    PurempQExpansion *v = puremp_qexpansion_v_operator(delta, 2);
+    PurempQExpansion *hecke = puremp_qexpansion_hecke(delta, 12, 2);
+    PurempDirichletSeries *tau = puremp_qexpansion_to_dirichlet_series(delta);
+    puremp_qexpansion_free(delta);
+    integer(puremp_dirichlet_series_coefficient(tau, 4), -1472);
+    puremp_dirichlet_series_free(tau);
+    exact(puremp_qexpansion_coefficient(u, 2), "-1472");
+    exact(puremp_qexpansion_coefficient(v, 2), "1");
+    exact(puremp_qexpansion_coefficient(hecke, 2), "576");
+    assert(!puremp_qexpansion_hecke(hecke, 12, 0));
+
+    PurempQExpansion *partitions = puremp_qexpansion_partitions(10);
+    PurempQExpansion *squares = puremp_qexpansion_theta_series(2, 10);
+    exact(puremp_qexpansion_coefficient(partitions, 10), "42");
+    exact(puremp_qexpansion_coefficient(squares, 5), "8");
+    PurempMatrix *pair = matrix(1, 2, (const char *[]) { "1", "-1" });
+    PurempQExpansion *product = puremp_qexpansion_q_product(pair, 10);
+    assert(!puremp_qexpansion_eta_quotient(pair, 10));
+    puremp_matrix_free(pair);
+    exact(puremp_qexpansion_coefficient(product, 10), "42");
+    pair = matrix(1, 2, (const char *[]) { "1", "24" });
+    PurempQExpansion *eta = puremp_qexpansion_eta_quotient(pair, 4);
+    puremp_matrix_free(pair);
+    exact(puremp_qexpansion_coefficient(eta, 2), "-24");
+    pair = matrix(0, 0, NULL);
+    PurempQExpansion *unit = puremp_qexpansion_q_product(pair, 3);
+    puremp_matrix_free(pair);
+    exact(puremp_qexpansion_coefficient(unit, 0), "1");
+    pair = matrix(2, 1, (const char *[]) { "1", "1" });
+    assert(!puremp_qexpansion_eta_quotient(pair, 2));
+    assert(!puremp_dirichlet_series_new(pair));
+    puremp_matrix_free(pair);
+    assert(!puremp_qexpansion_eisenstein(3, 6));
+    assert(!puremp_qexpansion_partitions(SIZE_MAX));
+    assert(puremp_qexpansion_first_exponent(NULL) == INT32_MIN);
+    assert(puremp_qexpansion_through(NULL) == INT32_MIN);
+    PurempQExpansion *handles[] = { f, j, head, theta, twist, e4, e8, sum,
+        difference, scaled, derivative, u, v, hecke, partitions, squares, product, eta, unit, NULL };
+    for (size_t i = 0; i < sizeof(handles) / sizeof(*handles); ++i)
+        puremp_qexpansion_free(handles[i]);
+}
+
+int main(void) {
+    series();
+    expansions();
+    return 0;
+}

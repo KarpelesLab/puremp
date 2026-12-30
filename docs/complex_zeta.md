@@ -22,6 +22,16 @@ u = (1−s) ln(t) at the Euler–Maclaurin endpoint t. At s = 1
 its limit contributes −ln(t). This gives the finite part
 −ψ(a), including Euler's constant at a = 1.
 
+### Digamma and polygamma
+
+For complex z, call `z.checked_digamma(p, mode)` for the logarithmic
+derivative of Γ, or `z.checked_polygamma(n, p, mode)` for its nth
+derivative. Order zero is digamma. For n ≥ 1 the implementation
+evaluates (−1)^(n+1) n! ζ(n+1,z). The positive integral exponent
+allows shifts across the imaginary axis using only rational functions,
+then Euler–Maclaurin summation with a complex offset in the right
+half-plane. Nonpositive integers are poles.
+
 ### Limits
 
 The complex summation supports |Re(s)| ≤ 256, |Im(s)| ≤ 1024
@@ -32,3 +42,7 @@ A floating offset is limited to 8192 bits and a stored exponent
 of magnitude at most 65,536. The scalar Hurwitz zeta path for a
 floating offset retains its own limits. Extreme exponents and
 unresolved rounding decisions can return `Error::ResourceLimit`.
+
+Off-axis polygamma evaluation supports n ≤ 1024, Re(z) ≥ −1024,
+component magnitudes ≤ 2³⁰ and up to 8192 working bits. On the real
+axis the scalar polygamma limits apply.

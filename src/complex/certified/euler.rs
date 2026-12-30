@@ -87,6 +87,16 @@ pub(crate) fn log_gamma(z: &C, w: u64) -> Result<Pair> {
     unreachable!()
 }
 
+fn gamma_work(z: &C, start: u64) -> Result<u64> {
+    if z.re < Float::from_f64(-1024., 1, Nearest)
+        || z.re.abs() > Float::from_f64(1073741824., 1, Nearest)
+        || z.im.abs() > Float::from_f64(1073741824., 1, Nearest)
+    {
+        return Err(Error::ResourceLimit);
+    }
+    guard(z, start)
+}
+
 fn gamma(z: &C, p: u64, mode: RoundingMode, log: bool) -> Result<C> {
     let start = start(z, p)?;
     if z.im.is_zero() && (!log || !z.re.is_sign_negative()) {
@@ -105,19 +115,14 @@ fn gamma(z: &C, p: u64, mode: RoundingMode, log: bool) -> Result<C> {
     {
         return Err(Error::Domain);
     }
-    if z.re < Float::from_f64(-1024., 1, Nearest)
-        || z.re.abs() > Float::from_f64(1073741824., 1, Nearest)
-        || z.im.abs() > Float::from_f64(1073741824., 1, Nearest)
-    {
-        return Err(Error::ResourceLimit);
-    }
-    refine(guard(z, start)?, p, mode, |w| {
+    refine(gamma_work(z, start)?, p, mode, |w| {
         let (a, b) = log_gamma(z, w)?;
         if log { Ok((a, b)) } else { exp_bounds(&a, &b) }
     })
 }
 
 mod hurwitz;
+mod polygamma;
 mod progressions;
 pub(crate) use progressions::Progressions;
 

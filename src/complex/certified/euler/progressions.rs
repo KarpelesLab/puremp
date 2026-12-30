@@ -76,8 +76,8 @@ impl Powers {
     }
 }
 
-// Positive upper bound for a power. The exponent is at most 2n−1.
-fn pow_up(x: &Float, mut k: u64) -> Result<Float> {
+// Upper bound for a nonnegative real raised to a small integer power.
+pub(super) fn pow_up(x: &Float, mut k: u64) -> Result<Float> {
     let w = x.precision();
     let mut v = Float::from_f64(1., w, Nearest);
     let mut b = x.clone();
@@ -104,31 +104,37 @@ struct Correction {
     imag: Option<(Float, Float)>,
 }
 
+pub(super) fn coefficients(s: &Pair, n: u64) -> Result<Vec<Pair>> {
+    let w = s.0.lo.precision();
+    let mut coefficients = Vec::with_capacity(n as usize);
+    let shift = |j| (s.0.add(&B::integer(j, w)), s.1.clone());
+    // r_k=(s)_{2k−1}/(2k−1)!. Each coefficient
+    // c_k=B_{2k} r_k/(2k) is independent of the residue.
+    let mut r = s.clone();
+    for (i, c) in bernoulli_coefficients(n).enumerate() {
+        let j = 2 * (i as u64 + 1);
+        let coef = B::at(|m| Ok(Float::from_rational(&c, w, m)))?;
+        coefficients.push(scale(&r, &coef)?);
+        if j < 2 * n {
+            let mult = mul(&shift(j - 1), &shift(j))?;
+            r = div(mul(&r, &mult)?, &B::integer(j * (j + 1), w))?;
+        }
+    }
+    Ok(coefficients)
+}
+
 impl Correction {
     fn new(s: &Pair, n: u64) -> Result<Self> {
         let w = s.0.lo.precision();
-        let mut coefficients = Vec::with_capacity(n as usize);
-        let shift = |j| (s.0.add(&B::integer(j, w)), s.1.clone());
-        // r_k=(s)_{2k−1}/(2k−1)!. Each coefficient
-        // c_k=B_{2k} r_k/(2k) is independent of the residue.
-        let mut r = s.clone();
-        for (i, c) in bernoulli_coefficients(n).enumerate() {
-            let j = 2 * (i as u64 + 1);
-            let coef = B::at(|m| Ok(Float::from_rational(&c, w, m)))?;
-            coefficients.push(scale(&r, &coef)?);
-            if j < 2 * n {
-                let mult = mul(&shift(j - 1), &shift(j))?;
-                r = div(mul(&r, &mult)?, &B::integer(j * (j + 1), w))?;
-            }
-        }
+        let coefficients = coefficients(s, n)?;
         // For v=t^(-s), z=t/q, integrate the periodic Bernoulli
         // remainder over [z,∞). With |B_{2n}(x)| ≤ |B_{2n}|, its
         // magnitude is bounded by |c_n v| z^(1−2n) times
         // |s+2n−1|/(Re(s)+2n−1). Use the 1-norm throughout.
-        let last = shift(2 * n - 1);
+        let last = s.0.add(&B::integer(2 * n - 1, w));
         let c = coefficients.last().unwrap();
         let b = s.1.magnitude();
-        let fraction = b.checked_div(&last.0.lo, w, Up)?;
+        let fraction = b.checked_div(&last.lo, w, Up)?;
         let ratio = B::integer(1, w).hi.add(&fraction, w, Up);
         let bound = magnitude(c).checked_mul(&ratio, w, Up)?;
         // Near the real axis the imaginary part may be much smaller

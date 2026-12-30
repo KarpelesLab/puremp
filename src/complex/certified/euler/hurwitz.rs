@@ -15,8 +15,8 @@ fn offset(a: &Float) -> Result<Rational> {
     a.to_rational().ok_or(Error::ResourceLimit)
 }
 
-// ζ(1−m,a) = −B_m(a)/m. The only odd coefficient of the Bernoulli
-// polynomial corresponds to B_1. Use Horner steps in a² for the rest.
+// ζ(1−m,a) = −B_m(a)/m. B₁ is the only nonzero Bernoulli number
+// of odd index. Use Horner steps in a² for the remaining terms.
 fn polynomial(m: u64, a: &Rational, regular: bool) -> Result<Rational> {
     let bits = u64::from(a.numerator().bit_len().max(a.denominator().bit_len()));
     if m * bits > 262144 {

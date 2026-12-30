@@ -67,6 +67,10 @@ jobs:
         if: runner.os == 'Linux'
         run: cargo run --example numerical_cookbook --features "${{ env.STABLE_FEATURES }}"
 
+      - name: Check all eight π enclosures against 3,141 decimal places
+        if: runner.os == 'Linux'
+        run: cargo test --example almost_pi --features "${{ env.STABLE_FEATURES }}"
+
       - name: Test Euler factors, cusp periods and a critical-line zero
         if: runner.os == 'Linux'
         run: cargo run --example lfunctions --no-default-features --features std,lfunctions,interval

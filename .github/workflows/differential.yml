@@ -88,6 +88,11 @@ jobs:
         run: |
           cargo rustc --target-dir target --lib --release --features ffi --crate-type cdylib
           python3 -m pip install mpmath==1.4.1
+      - name: Check constants, π digits and closest fractions with mpmath
+        env:
+          PUREMP_LIBRARY: ${{ github.workspace }}/target/release/libpuremp.so
+          PYTHONPATH: python
+        run: python3 tools/pi_differential.py
       - name: Compare exact values and measure errors in all five rounding modes
         env:
           PUREMP_LIBRARY: ${{ github.workspace }}/target/release/libpuremp.so

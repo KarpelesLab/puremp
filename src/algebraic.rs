@@ -1,31 +1,7 @@
-//! General real algebraic numbers.
-//!
-//! An [`Algebraic`] is a real root of an integer/rational polynomial, stored as a
-//! squarefree defining polynomial together with a rational *isolating interval*
-//! that contains exactly one real root of it — the value. This is exact: two
-//! `Algebraic`s compare by their true real value (never by a float
-//! approximation), and the field operations `+ − × ÷` produce a new exact
-//! algebraic number.
-//!
-//! The representation and algorithms are textbook real-algebraic-number
-//! machinery:
-//!
-//! - **Sturm sequences** count and isolate real roots in an interval.
-//! - **Bisection** refines an isolating interval to arbitrary precision.
-//! - Newton identities compute the monic polynomials whose roots are
-//!   the pairwise sums or products of the input roots.
-//! - Sturm–Tarski queries compare overlapping algebraic roots exactly.
-//!
-//! For the special degree-≤2 case, [`Quadratic`](crate::quadratic::Quadratic) is
-//! far cheaper.
-//!
-//! # Performance
-//!
-//! A binary operation on degrees m and n constructs a degree mn
-//! polynomial before removing repeated factors. Power sums need O((mn)²)
-//! arithmetic operations and O(mn) auxiliary integers. Root isolation
-//! then uses a subresultant sequence, which can still be expensive
-//! when the degree or coefficient sizes grow.
+//! Exact real algebraic numbers, represented by a squarefree defining
+//! polynomial and an isolating interval. For elements of a single
+//! quadratic field, see [`Quadratic`](crate::quadratic::Quadratic).
+#![doc = include_str!("../docs/algebraic.md")]
 
 use alloc::vec::Vec;
 use core::cmp::Ordering;

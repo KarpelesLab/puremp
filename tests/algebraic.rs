@@ -303,3 +303,44 @@ fn cached_algebraic_roots_with_widely_scaled_coefficients() {
         assert!(s.algebraic_root(4).is_none());
     }
 }
+
+#[test]
+#[ignore = "release timings for exact algebraic operations"]
+fn algebraic_timings() {
+    use std::{hint::black_box, time::Instant};
+
+    for degree in 2..=8 {
+        let root = |c: i64| {
+            let mut p = vec![Rational::ZERO; degree + 1];
+            p[0] = Rational::from(-c);
+            p[1] = Rational::MINUS_ONE;
+            p[degree] = Rational::ONE;
+            Algebraic::new(Poly::new(p), 1.into(), 3.into())
+        };
+        let a = root(3);
+        let b = root(5);
+        let mut times = [Vec::new(), Vec::new()];
+        for i in 0..9 {
+            for j in [i % 2, 1 - i % 2] {
+                let start = Instant::now();
+                let x = if j == 0 {
+                    black_box(&a).add(&b)
+                } else {
+                    black_box(&a).mul(&b)
+                };
+                times[j].push(start.elapsed());
+                let y = if j == 0 {
+                    a.to_f64() + b.to_f64()
+                } else {
+                    a.to_f64() * b.to_f64()
+                };
+                assert!((x.to_f64() - y).abs() < 2e-15);
+            }
+        }
+        let [sum, product] = times.map(|mut t| {
+            t.sort_unstable();
+            t[4]
+        });
+        println!("degree {degree}, sum {sum:?}, product {product:?}");
+    }
+}

@@ -261,6 +261,27 @@ uses a rounded π. Use `sinpi(1)` for an exact zero. The same bounded
 [expression syntax](src/float/expression.rs) is available through
 `puremp_float_eval` in C and `Float.eval` in Python and WebAssembly.
 
+## Euler factors and Dirichlet L-functions
+
+With the default `lfunctions` feature, you can work with [Euler factors
+and exact Dirichlet coefficients](docs/euler_factors.md), construct
+[Dirichlet characters](docs/dirichlet_l.md) and evaluate [complex
+L-functions, gamma factors and completions](docs/complex_l.md).
+For example, the quadratic character of discriminant −4 gives the
+Dirichlet beta function. Its value at 2 is Catalan's constant.
+
+```rust
+use puremp::{Float, RoundingMode::Nearest, lfunctions::DirichletCharacter};
+
+let beta = DirichletCharacter::quadratic(-4)?;
+let s = Float::from_f64(2.0, 53, Nearest);
+assert_eq!(beta.checked_l(&s, 128, Nearest)?, Float::checked_catalan(128, Nearest)?);
+# Ok::<(), puremp::Error>(())
+```
+
+The `numberfield` feature adds `Order::dedekind_zeta_coefficients`.
+It counts nonzero integral ideals by norm, starting with norm one.
+
 ## Algebra, derivatives and numerical solvers
 
 ```rust
@@ -584,7 +605,7 @@ component order, validation and examples.
 | `fft` | ✔ | [Fourier, sine and cosine transforms](docs/fft.md), convolution and correlation. Add `matrix` for 2D transforms or `poly` for polynomial products (implies `complex` and `float`) |
 | `linalg` | ✔ | LU, Cholesky, QR, SVD, real Schur form, matrix functions and Fréchet derivatives, verified linear solves, least squares and condition numbers. Add `complex` for general eigenpairs and complex factorizations (implies `matrix` and `float`) |
 | `series` | ✔ | [Taylor series, reversion and Padé approximants](docs/series.md) (implies `rational`) |
-| `lfunctions` | ✔ | [Exact Euler factors and Dirichlet coefficients](docs/euler_factors.md), including Dedekind zeta coefficients with `numberfield` |
+| `lfunctions` | ✔ | [Euler factors, characters and L-functions](#euler-factors-and-dirichlet-l-functions) (implies `poly`, `matrix`, `complex` and `float`) |
 | `symbolic` | ✔ | Exact polynomial expressions (implies `multivariate`) |
 | `units` | ✔ | SI dimensions and exact quantities (implies `rational`) |
 | `lattice` | ✔ | Exact LLL, certified floating-point LLL, BKZ transforms and statistics, membership, [bounded search](docs/parallel.md#bounded-search), shortest and closest vectors, [reusable closest-vector plans](docs/parallel.md#closest-vector-queries) and sieving (implies `rational`) |

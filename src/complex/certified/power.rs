@@ -51,7 +51,7 @@ fn power(z: &C, y: &C, w: u64) -> Result<Pair> {
     )
 }
 
-pub(super) fn exp_bounds(real: &B, phase: &B) -> Result<Pair> {
+pub(crate) fn exp_bounds(real: &B, phase: &B) -> Result<Pair> {
     let w = real.lo.precision();
     let amplitude = real.exp()?;
     let (mut s, mut c) = sin_cos(&phase.lo, w)?;

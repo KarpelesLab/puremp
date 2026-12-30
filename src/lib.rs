@@ -93,6 +93,10 @@
     doc = "- [`NumberFieldEmbedding`] verifies generator images and computes relative traces and norms in number field towers (`numberfield`)."
 )]
 #![cfg_attr(
+    feature = "lfunctions",
+    doc = "- [`lfunctions`] expands exact Euler factors and evaluates Dirichlet characters, real and complex L-functions and their completions."
+)]
+#![cfg_attr(
     feature = "primality",
     doc = "- [`primality`] generates and verifies primality certificates (`primality`)."
 )]

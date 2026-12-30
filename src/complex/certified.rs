@@ -13,12 +13,18 @@ use crate::{
     RoundingMode::{self, Nearest, TowardNegative as Down, TowardPositive as Up},
 };
 use inverse::{acos, acosh, asin, asinh, atan, atanh};
+#[cfg(feature = "lfunctions")]
+pub(crate) use {
+    euler::{Progressions, log_gamma},
+    power::exp_bounds,
+    special::mul,
+};
 
 use crate::special::bounds::Bounds as B;
 type C = Complex<Float>;
 type Pair = (B, B);
 
-fn start(z: &C, p: u64) -> Result<u64> {
+pub(crate) fn start(z: &C, p: u64) -> Result<u64> {
     if p == 0 || !z.re.is_finite() || !z.im.is_finite() {
         return Err(Error::Domain);
     }
@@ -36,7 +42,12 @@ fn start(z: &C, p: u64) -> Result<u64> {
     Ok(w + 32)
 }
 
-fn refine(w: u64, p: u64, mode: RoundingMode, compute: impl Fn(u64) -> Result<Pair>) -> Result<C> {
+pub(crate) fn refine(
+    w: u64,
+    p: u64,
+    mode: RoundingMode,
+    compute: impl Fn(u64) -> Result<Pair>,
+) -> Result<C> {
     refine_optional(w, p, mode, |w| compute(w).map(Some))
 }
 

@@ -1,0 +1,255 @@
+//! Check exact character arithmetic and real Dirichlet L-values.
+#![cfg(feature = "lfunctions")]
+
+use puremp::{
+    Error, Float, Int, Rational, RoundingMode, RoundingMode::*,
+    lfunctions::DirichletCharacter as Chi,
+};
+
+const MODES: [RoundingMode; 5] = [
+    Nearest,
+    TowardNegative,
+    TowardPositive,
+    TowardZero,
+    AwayFromZero,
+];
+
+fn f(x: f64) -> Float {
+    Float::from_f64(x, 53, Nearest)
+}
+
+fn quartic() -> Chi {
+    Chi::from_exponents(5, 4, &[None, Some(0), Some(1), Some(3), Some(2)]).unwrap()
+}
+
+#[test]
+fn quartic_character_and_group_law() {
+    let x = quartic();
+    assert_eq!(x.order(), 4);
+    assert_eq!(x.modulus(), 5);
+    assert_eq!(x.parity(), 1);
+    assert!(x.is_primitive());
+    assert_eq!(x.exponent(17), Some(1));
+    assert_eq!(x.exponent(20), None);
+    assert_eq!(x.real_value(1), Err(Error::Domain));
+    let c = x.l_at_nonpositive_coefficients(0).unwrap();
+    assert_eq!(c.len(), 4);
+    assert_eq!(c[0].sub(&c[2]), "3/5".parse().unwrap());
+    assert_eq!(c[1].sub(&c[3]), "1/5".parse().unwrap());
+    let p = Chi::principal(5).unwrap();
+    assert_eq!(x.pow(0), p);
+    assert_eq!(x.pow(2), Chi::quadratic(5).unwrap());
+    assert_eq!(x.pow(3), x.conjugate());
+    assert_eq!(x.pow(u64::MAX), x.conjugate());
+    assert_eq!(x.checked_mul(&x.conjugate()), Ok(p));
+    assert_eq!(
+        Chi::from_exponents(5, 8, &[None, Some(0), Some(2), Some(6), Some(4)]),
+        Ok(x.clone())
+    );
+    let y = Chi::quadratic(-4).unwrap();
+    let xy = x.checked_mul(&y).unwrap();
+    assert_eq!(xy.conductor(), 20);
+    assert_eq!(xy.parity(), 0);
+    assert_eq!(xy.checked_mul(&y), x.induce(20));
+    assert_eq!(x.induce(60).unwrap().primitive(), x);
+    assert_eq!(x.induce(60).unwrap().conductor(), 5);
+}
+
+#[test]
+fn validate_zeroes_roots_and_multiplicativity() {
+    for (q, order, exponents) in [
+        (0, 1, &[][..]),
+        (1, 0, &[Some(0)]),
+        (1, 1, &[None]),
+        (4, 2, &[None, Some(0), None]),
+        (4, 2, &[None, Some(0), Some(1), Some(1)]),
+        (4, 2, &[None, Some(0), None, Some(2)]),
+        (4, 2, &[None, Some(1), None, Some(0)]),
+        (4, 3, &[None, Some(0), None, Some(1)]),
+        (4, usize::MAX, &[None, Some(0), None, Some(1)]),
+        (6, 2, &[None, Some(0), None, None, None, None]),
+        (5, 4, &[None, Some(0), Some(1), Some(2), Some(3)]),
+    ] {
+        assert_eq!(Chi::from_exponents(q, order, exponents), Err(Error::Domain));
+    }
+    assert_eq!(Chi::principal(0), Err(Error::Domain));
+    assert_eq!(Chi::principal(65_537), Err(Error::ResourceLimit));
+    assert_eq!(Chi::principal(4).unwrap().induce(6), Err(Error::Domain));
+    assert_eq!(Chi::quadratic(i64::MIN), Err(Error::ResourceLimit));
+    for d in [-5, -2, 0, 2, 3] {
+        assert_eq!(Chi::quadratic(d), Err(Error::Domain));
+    }
+    let c = Chi::principal(65_536).unwrap();
+    assert_eq!(
+        c.checked_mul(&Chi::principal(3).unwrap()),
+        Err(Error::ResourceLimit)
+    );
+}
+
+#[test]
+fn quadratic_periods_and_primitive_associates() {
+    for (d, f) in [
+        (1, 1),
+        (4, 1),
+        (-3, 3),
+        (-4, 4),
+        (5, 5),
+        (8, 8),
+        (-8, 8),
+        (9, 1),
+        (-12, 3),
+        (12, 12),
+        (20, 5),
+        (-36, 4),
+        (80, 5),
+        (-84, 84),
+        (256, 1),
+    ] {
+        let chi = Chi::quadratic(d).unwrap();
+        assert_eq!(chi.conductor(), f);
+        assert_eq!(chi.is_principal(), f == 1);
+        assert_eq!(chi.is_primitive(), f == chi.modulus());
+        assert_eq!(chi.parity(), usize::from(d < 0));
+        assert!(chi.is_real());
+        assert_eq!(chi.primitive().induce(chi.modulus()), Ok(chi.clone()));
+        let period: Vec<_> = (0..chi.modulus()).map(|n| chi.exponent(n)).collect();
+        assert_eq!(
+            Chi::from_exponents(chi.modulus(), chi.order(), &period),
+            Ok(chi.clone())
+        );
+        for a in 0..=2 * chi.modulus() {
+            assert_eq!(
+                chi.real_value(a).unwrap(),
+                Int::from_i64(d).kronecker(&Int::from_u64(a as u64))
+            );
+        }
+    }
+}
+
+#[test]
+fn generalized_bernoulli_values_and_ties() {
+    for (d, n, value) in [
+        (1, 0, "-1/2"),
+        (1, 1, "-1/12"),
+        (1, 2, "0"),
+        (1, 3, "1/120"),
+        (1, 11, "691/32760"),
+        (4, 0, "0"),
+        (4, 1, "1/12"),
+        (-4, 0, "1/2"),
+        (-4, 1, "0"),
+        (-4, 2, "-1/2"),
+        (-4, 4, "5/2"),
+        (-4, 6, "-61/2"),
+        (-3, 0, "1/3"),
+        (-3, 2, "-2/9"),
+        (-12, 0, "2/3"),
+        (5, 1, "-2/5"),
+        (5, 3, "2"),
+        (5, 5, "-134/5"),
+        (8, 7, "24611"),
+    ] {
+        let chi = Chi::quadratic(d).unwrap();
+        let r = value.parse::<Rational>().unwrap();
+        assert_eq!(chi.l_at_nonpositive(n), Ok(r.clone()), "D={d}, n={n}");
+        for m in MODES {
+            for p in [2, 73] {
+                assert_eq!(
+                    chi.checked_l(&f(-(n as f64)), p, m),
+                    Ok(Float::from_rational(&r, p, m))
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn beta_constants_and_imprimitive_corrections() {
+    let beta = Chi::quadratic(-4).unwrap();
+    let zeta = Chi::principal(1).unwrap();
+    let principal = Chi::principal(12).unwrap();
+    let induced = beta.induce(60).unwrap();
+    for m in MODES {
+        let p = 77;
+        let pi = Float::pi(p, m);
+        assert_eq!(
+            beta.checked_l(&f(1.), p, m),
+            Ok(pi.checked_ldexp(-2).unwrap())
+        );
+        assert_eq!(beta.checked_l(&f(2.), p, m), Ok(Float::catalan(p, m)));
+        assert_eq!(zeta.checked_l(&f(0.5), p, m), f(0.5).checked_zeta(p, m));
+        // L(2,1 mod 12) = ζ(2)(1−1/4)(1−1/9) = π²/9.
+        let nine = f(9.);
+        let pi_hi = Float::pi(220, Nearest);
+        let expected = pi_hi.mul(&pi_hi, 220, Nearest).div(&nine, p, m);
+        assert_eq!(principal.checked_l(&f(2.), p, m), Ok(expected));
+        // L(1,χ₋₄ induced to 60) = π/4 (1+1/3)(1−1/5).
+        let expected = pi_hi.checked_ldexp(2).unwrap().div(&f(15.), p, m);
+        assert_eq!(induced.checked_l(&f(1.), p, m), Ok(expected));
+    }
+}
+
+#[test]
+fn independent_real_values_and_cancellation_near_one() {
+    // mpmath.dirichlet at 100 decimal digits, shortened to 65 digits.
+    let near_one = f(1.).add(
+        &Float::from_int_exp(&Int::ONE, -100, 1, Nearest),
+        101,
+        Nearest,
+    );
+    for (d, s, value) in [
+        (
+            5,
+            f(0.5),
+            "0.23175094750401575588338366176087722642788669640900589796611788734",
+        ),
+        (
+            -3,
+            f(2.25),
+            "0.81278529148957705267625564334771831549416983876314560694398725428",
+        ),
+        (
+            8,
+            f(-1.75),
+            "-0.79903858754011092317343338622325352800685521970477689234276659603",
+        ),
+        (
+            -4,
+            near_one,
+            "0.78539816339744830961566084582002789335667908735230123511152043706",
+        ),
+    ] {
+        let chi = Chi::quadratic(d).unwrap();
+        let r = value.parse::<Rational>().unwrap();
+        for mode in MODES {
+            assert_eq!(
+                chi.checked_l(&s, 99, mode),
+                Ok(Float::from_rational(&r, 99, mode))
+            );
+        }
+    }
+}
+
+#[test]
+fn errors_are_explicit() {
+    let p = Chi::principal(6).unwrap();
+    assert_eq!(p.checked_l(&f(1.), 53, Nearest), Err(Error::Domain));
+    assert_eq!(quartic().checked_l(&f(2.), 53, Nearest), Err(Error::Domain));
+    assert_eq!(quartic().l_at_nonpositive(1), Err(Error::Domain));
+    assert_eq!(p.l_at_nonpositive(u64::MAX), Err(Error::ResourceLimit));
+    for (s, bits, expected) in [
+        (Float::infinity(2), 53, Error::Domain),
+        (Float::nan(2), 53, Error::Domain),
+        (f(0.), 0, Error::Domain),
+        (f(2.), u64::MAX, Error::ResourceLimit),
+        (f(-513.), 53, Error::ResourceLimit),
+        (f(257.), 53, Error::ResourceLimit),
+        (
+            Float::from_int_exp(&Int::ONE, -65537, 1, Nearest),
+            53,
+            Error::ResourceLimit,
+        ),
+    ] {
+        assert_eq!(p.checked_l(&s, bits, Nearest), Err(expected));
+    }
+}

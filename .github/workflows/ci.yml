@@ -137,7 +137,7 @@ jobs:
           cargo test --no-default-features
           cargo test --no-default-features --features int,serde --test integration --test serde --test serde_extended --test serde_values
           cargo test --no-default-features --features wire --test wire
-          cargo test --no-default-features --features lfunctions --test euler_factors
+          cargo test --no-default-features --features lfunctions --test euler_factors --test dirichlet_l --test complex_l
           cargo test --no-default-features --features cli --test cli
           cargo test --no-default-features --features parallel --test parallel --test parallel_combinatorics
           cargo test --no-default-features --features lattice,parallel --test lattice_exact_transform --test parallel_lll --test parallel_bkz --test lattice_bkz_state --test parallel_lattice_batch --test lattice_cvp --test lattice_enumeration

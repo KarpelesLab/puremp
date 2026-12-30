@@ -48,7 +48,7 @@ fft = ["complex", "float"]
 units = ["rational"]
 symbolic = ["multivariate"]
 series = ["rational"]
-lfunctions = ["poly", "matrix", "series", "complex", "float", "ball"]
+lfunctions = ["poly", "matrix", "complex", "float"]
 linalg = ["matrix", "float"]
 
 # --- type layers ---

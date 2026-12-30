@@ -49,7 +49,7 @@
 //! # }
 //! ```
 #[cfg(feature = "float")]
-mod certified;
+pub(crate) mod certified;
 #[cfg(feature = "float")]
 mod division;
 

@@ -1,0 +1,72 @@
+
+## Complex L-values and completed functions
+
+Use `DirichletCharacter::checked_complex_l` when the argument or the
+character takes nonreal values. Each component of the result rounds
+independently to the requested precision.
+
+```rust
+use puremp::{Complex, Float, RoundingMode::Nearest, lfunctions::DirichletCharacter};
+
+let chi = DirichletCharacter::from_exponents(5, 4,
+    &[None, Some(0), Some(1), Some(3), Some(2)])?;
+let s = Complex::new(Float::from_f64(2., 80, Nearest),
+                     Float::from_f64(1.25, 80, Nearest));
+let value = chi.checked_complex_l(&s, 120, Nearest)?;
+assert_eq!(value.conj(), chi.conjugate().checked_complex_l(&s.conj(), 120, Nearest)?);
+# Ok::<(), puremp::Error>(())
+```
+
+The archimedean factors and completions follow these conventions.
+
+| Function | Value |
+|---|---|
+| `checked_gamma_r` | Γℝ(s) = π^(−s/2) Γ(s/2) |
+| `checked_gamma_c` | Γℂ(s) = 2 (2π)^(−s) Γ(s) |
+| `checked_completed_zeta` | Λ(s) = Γℝ(s) ζ(s) |
+| `chi.checked_completed_l` | Λ(s,χ) = q^((s+a)/2) Γℝ(s+a) L(s,χ) |
+
+Here q is the modulus and a is the parity, 0 for even and 1 for odd
+characters. The zeta completion has poles at 0 and 1. At a trivial
+zero, the completed value can be finite even though the gamma factor
+alone has a pole.
+
+```rust
+use puremp::{Complex, Float, RoundingMode::Nearest, lfunctions::checked_completed_zeta};
+
+let z = |x| Complex::new(Float::from_f64(x, 64, Nearest), Float::zero(64));
+let reflected = checked_completed_zeta(&z(-2.), 100, Nearest)?;
+assert_eq!(reflected, checked_completed_zeta(&z(3.), 100, Nearest)?);
+# Ok::<(), puremp::Error>(())
+```
+
+### Evaluation and limits
+
+For each residue r modulo the conductor f, Euler–Maclaurin summation
+encloses the progression (r + kf)^(−s), k ≥ 0. The algorithm uses the
+integer base directly. The periodic Bernoulli polynomial bound gives
+an explicit error for the omitted tail. At s = 1 the pole terms cancel
+for nonprincipal characters, so the algorithm sums finite parts.
+At nonpositive integers, exact Bernoulli polynomial coefficients
+precede the evaluation of roots of unity.
+
+For Re(s) < 1/2 the completion uses the functional equation of the
+primitive character at 1−s. Its multiplier is the Gauss sum divided by
+i^a √f. For induced characters, the computation restores the factors
+1 − χ*(p) p^(−s) for the omitted primes and scales the completion by
+(q/f)^((s+a)/2). A principal character at s = 0 has completed value
+−ln p for a prime power modulus p^k with k ≥ 1, or zero if at least
+two distinct primes divide the modulus.
+
+The complex numerical path supports |Re(s)| ≤ 256 and |Im(s)| ≤ 1024,
+up to 8192 working bits including guard bits, and 2¹⁹ progression
+terms per refinement. Nonpositive integer sums also require
+q (1−s)² ≤ 2²⁵. Real characters at real arguments in
+`checked_complex_l` use the real L-value limits, and modulus one
+uses the existing Riemann zeta implementation.
+
+Nonfinite arguments, poles and zero output precision give
+`Error::Domain`. Extreme exponents, large conductors and inconclusive
+rounding within the budget can give `Error::ResourceLimit`. Each
+successful numerical evaluation encloses the result until both ends
+of each component agree after rounding in the requested mode.

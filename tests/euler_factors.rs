@@ -2,7 +2,7 @@
 #![cfg(feature = "lfunctions")]
 
 use puremp::{
-    Error, Int, Matrix, Rational, Taylor,
+    Error, Int, Matrix,
     lfunctions::{EulerFactor, dirichlet_coefficients},
 };
 
@@ -43,8 +43,11 @@ fn constant_term_and_matrix_conventions() {
     }
 }
 
+#[cfg(feature = "series")]
 #[test]
 fn local_recurrence_agrees_with_rational_series() {
+    use puremp::{Rational, Taylor};
+
     for c in [
         vec![1],
         vec![1, 0, -1],
@@ -65,6 +68,10 @@ fn local_recurrence_agrees_with_rational_series() {
             assert_eq!(expected.coefficients(), actual);
         }
     }
+}
+
+#[test]
+fn power_sums_ignore_zero_parameters() {
     let f = parameters(&[0, -2, 3, 3]);
     for (j, x) in f.power_sums(160).unwrap().iter().enumerate() {
         let expected = Int::from(-2).pow(j as u64) + Int::from(3).pow(j as u64).mul_u64(2);
@@ -208,7 +215,7 @@ fn compact_inputs_cannot_request_unbounded_work() {
 #[cfg(feature = "numberfield")]
 mod fields {
     use super::*;
-    use puremp::{NumberField, Order, Poly};
+    use puremp::{NumberField, Order, Poly, Rational};
 
     fn order(c: &[i64]) -> Order {
         NumberField::new(Poly::new(c.iter().copied().map(Rational::from).collect()))

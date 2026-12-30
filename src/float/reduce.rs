@@ -234,6 +234,46 @@ impl Accumulator {
         Ok((negative, start * 64))
     }
 
+    // Divide an exact reduction by the sample count. Both the sum
+    // and the mean square can have an exponent outside the Float range.
+    fn average(mut self, n: usize, p: u64, mode: RoundingMode, root: bool) -> Result<Float> {
+        if n == 0 {
+            return Err(Error::Domain);
+        }
+        let p = p.max(1);
+        let mut sig = Nat::zero();
+        // A rounding boundary for the numerator has the form n*t,
+        // or n*t² for RMS, where t is a p-bit value or a midpoint.
+        // Retain the count's bits too when compressing a sparse sum.
+        let keep = p
+            .checked_add(u64::from(n.ilog2()) + 1)
+            .ok_or(Error::Overflow)?;
+        let (neg, mut exp) = self.collapse(&mut sig, keep, mode, root)?;
+        if sig.is_zero() {
+            return Ok(Float::zero_signed(neg, p));
+        }
+        if n.is_power_of_two() {
+            exp -= i128::from(n.ilog2());
+        } else {
+            let bits = if root {
+                p.checked_add(1)
+                    .and_then(|v| v.checked_mul(2))
+                    .ok_or(Error::Overflow)?
+            } else {
+                p
+            };
+            let (q, shift) = super::quotient_sig(&sig, 0, &Nat::from(n as u64), 0, bits)?;
+            sig = q;
+            exp += shift;
+        }
+        if root {
+            debug_assert!(!neg);
+            super::arithmetic::sqrt_scaled(&sig, exp, p, mode).map(|v| v.0)
+        } else {
+            Float::round_sig(neg, Cow::Owned(sig), exp, p, mode).map(|v| v.0)
+        }
+    }
+
     fn finish(mut self, p: u64, mode: RoundingMode, root: bool) -> Result<(Float, Ordering)> {
         let p = p.max(1);
         let mut sig = Nat::zero();
@@ -682,6 +722,51 @@ impl Float {
         mode: RoundingMode,
     ) -> (Self, Ordering) {
         Self::dot_ternary(xs, weights, p, mode)
+    }
+
+    /// Arithmetic mean of a nonempty finite sample. Rounds once after
+    /// dividing the exact sum by the length. Empty samples and nonfinite
+    /// inputs give [`Error::Domain`]. The sum itself need not fit in a
+    /// [`Float`]. Signed zeros follow [`Self::checked_sum`].
+    pub fn checked_mean(xs: &[Self], p: u64, mode: RoundingMode) -> Result<Self> {
+        Self::mean_at::<false>(xs, p, mode)
+    }
+
+    pub(crate) fn mean_at<const PAR: bool>(
+        xs: &[Self],
+        p: u64,
+        mode: RoundingMode,
+    ) -> Result<Self> {
+        #[cfg(feature = "parallel")]
+        if PAR {
+            return Self::checked_mean_parallel(xs, p, mode);
+        }
+        Self::accumulate(xs, None, true)?
+            .0
+            .average(xs.len(), p, mode, false)
+    }
+
+    /// Mean of the exact squares of a nonempty finite sample with one
+    /// final rounding. Use [`Self::checked_root_mean_square`] when the
+    /// square root is needed. Errors are as for [`Self::checked_mean`].
+    pub fn checked_mean_square(xs: &[Self], p: u64, mode: RoundingMode) -> Result<Self> {
+        Self::squares(xs)?.average(xs.len(), p, mode, false)
+    }
+
+    /// Root mean square of a nonempty finite sample. Rounds the square
+    /// root of the exact mean of squares directly. The mean square need
+    /// not have a representable exponent. Errors are as for [`Self::checked_mean`].
+    ///
+    /// ```
+    /// use puremp::{Float, RoundingMode::Nearest};
+    /// let x = [1., 7.].map(|v|Float::from_f64(v,64,Nearest));
+    /// assert_eq!(Float::checked_mean(&x,64,Nearest)?.to_f64(),4.);
+    /// assert_eq!(Float::checked_mean_square(&x,64,Nearest)?.to_f64(),25.);
+    /// assert_eq!(Float::checked_root_mean_square(&x,64,Nearest)?.to_f64(),5.);
+    /// # Ok::<(), puremp::Error>(())
+    /// ```
+    pub fn checked_root_mean_square(xs: &[Self], p: u64, mode: RoundingMode) -> Result<Self> {
+        Self::squares(xs)?.average(xs.len(), p, mode, true)
     }
 
     /// Correctly rounded Euclidean norm of a finite vector. The sum of

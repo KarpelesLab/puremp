@@ -32,12 +32,22 @@ impl Float {
         mode: RoundingMode,
         root: bool,
     ) -> Result<Self> {
+        Self::parallel_accumulate(xs, ys, root)?
+            .finish(p, mode, root)
+            .map(|r| r.0)
+    }
+
+    fn parallel_accumulate<T: core::borrow::Borrow<Self> + Sync>(
+        xs: &[T],
+        ys: Option<&[T]>,
+        squares: bool,
+    ) -> Result<Accumulator> {
         if ys.is_some_and(|y| y.len() != xs.len()) {
             return Err(Error::Domain);
         }
         // Short products stay on the stack and require a larger batch
         // to amortize thread creation. Use the first precision as a hint.
-        let grain = if (ys.is_none() && !root)
+        let grain = if (ys.is_none() && !squares)
             || xs.first().is_some_and(|x| x.borrow().precision() <= 128)
         {
             8192
@@ -45,14 +55,14 @@ impl Float {
             2048
         };
         if parallel::workers(xs.len(), grain) == 1 {
-            return if root {
-                Self::finite_norm(xs, p, mode).map(|r| r.0)
+            return if squares {
+                Self::squares(xs)
             } else {
-                Self::reduce(xs, ys, p, mode, true).map(|r| r.0)
+                Self::accumulate(xs, ys, true).map(|r| r.0)
             };
         }
         let parts = parallel::chunks(xs.len(), grain, |range| {
-            if root {
+            if squares {
                 Self::squares(&xs[range])
             } else {
                 Self::accumulate(&xs[range.clone()], ys.map(|y| &y[range]), true).map(|r| r.0)
@@ -62,7 +72,26 @@ impl Float {
         for part in parts {
             acc.merge(part?);
         }
-        acc.finish(p, mode, root).map(|r| r.0)
+        Ok(acc)
+    }
+
+    /// Parallel [`Self::checked_mean`]. Workers merge unrounded sums.
+    pub fn checked_mean_parallel(xs: &[Self], p: u64, mode: RoundingMode) -> Result<Self> {
+        Self::parallel_accumulate(xs, None, false)?.average(xs.len(), p, mode, false)
+    }
+
+    /// Parallel [`Self::checked_mean_square`] with identical rounding.
+    pub fn checked_mean_square_parallel(xs: &[Self], p: u64, mode: RoundingMode) -> Result<Self> {
+        Self::parallel_accumulate(xs, None, true)?.average(xs.len(), p, mode, false)
+    }
+
+    /// Parallel [`Self::checked_root_mean_square`] with identical rounding.
+    pub fn checked_root_mean_square_parallel(
+        xs: &[Self],
+        p: u64,
+        mode: RoundingMode,
+    ) -> Result<Self> {
+        Self::parallel_accumulate(xs, None, true)?.average(xs.len(), p, mode, true)
     }
 
     /// Exact parallel sum with one rounding and the errors of [`Self::checked_sum`].

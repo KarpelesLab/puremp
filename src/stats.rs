@@ -80,8 +80,9 @@ pub use inference::{
 };
 #[cfg(feature = "parallel")]
 pub use moments::{
-    correlation_parallel, covariance_parallel, mean_parallel, sample_covariance_parallel,
-    sample_std_dev_parallel, sample_variance_parallel, std_dev_parallel, variance_parallel,
+    correlation_parallel, covariance_parallel, mean_parallel, mean_square_parallel,
+    root_mean_square_parallel, sample_covariance_parallel, sample_std_dev_parallel,
+    sample_variance_parallel, std_dev_parallel, variance_parallel,
 };
 #[cfg(feature = "linalg")]
 mod multivariate;
@@ -169,7 +170,7 @@ fn sum(values: impl Iterator<Item = Float>, w: u64) -> Float {
 }
 
 fn average(xs: &[Float], w: u64) -> Result<Float> {
-    moments::average_at::<false>(xs, w, w)
+    moments::average_at::<false>(xs, w)
 }
 
 // A mean can be orders of magnitude larger than the deviations. Keep
@@ -180,9 +181,23 @@ fn centered(xs: &[Float], w: u64) -> Result<impl Iterator<Item = Float> + '_> {
     Ok(xs.iter().map(move |x| &(x - &center) - &correction))
 }
 
-/// Arithmetic mean of a nonempty sample.
+/// Arithmetic mean of a nonempty sample with one final rounding.
 pub fn mean(xs: &[Float], precision: u64) -> Result<Float> {
-    moments::average_at::<false>(xs, working(precision, xs)?, precision)
+    working(precision, xs)?;
+    moments::average_at::<false>(xs, precision)
+}
+
+/// Mean square of a nonempty sample, rounding only after division by n.
+pub fn mean_square(xs: &[Float], precision: u64) -> Result<Float> {
+    working(precision, xs)?;
+    Float::checked_mean_square(xs, precision, Nearest)
+}
+
+/// Root mean square (RMS) of a nonempty sample. Includes the mean
+/// component. See [`std_dev`] for the centered version.
+pub fn root_mean_square(xs: &[Float], precision: u64) -> Result<Float> {
+    working(precision, xs)?;
+    Float::checked_root_mean_square(xs, precision, Nearest)
 }
 
 fn second(xs: &[Float], sample: bool, w: u64) -> Result<Float> {

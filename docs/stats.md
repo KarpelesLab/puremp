@@ -9,10 +9,18 @@ cannot recover digits lost while constructing the input.
 Use `mean`, `variance`, `std_dev`, `covariance`, `correlation` and
 `linear_regression` for slices of observations. For sample estimates
 with divisor n−1, use `sample_variance`, `sample_std_dev` or
-`sample_covariance`. All nine functions have [parallel](parallel.md)
-versions with the suffix `_parallel` and the same arguments.
+`sample_covariance`. Use `mean_square` for average power and
+`root_mean_square` for the RMS amplitude, including any DC offset.
+All these functions have [parallel](parallel.md) versions with the
+suffix `_parallel` and the same arguments.
 
-For each column, the implementation counts the bits between the lowest
+The arithmetic mean, mean square and RMS each round once, even for
+widely separated exponents. For a specific rounding direction use
+`Float::checked_mean`, `Float::checked_mean_square` or
+`Float::checked_root_mean_square`. All three require a nonempty
+finite sample. RMS takes the square root before rounding.
+
+For centered moments of each column, the implementation counts the bits between the lowest
 and highest input bit positions and adds the bit length
 of the observation count. For significands wider than 128 bits, it
 excludes trailing zero bits from the span. If each column needs at

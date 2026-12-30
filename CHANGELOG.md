@@ -40,6 +40,8 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
 - [Periodic signal processing](docs/fft.md#periodic-signals) with
   Fourier resampling, Hilbert transforms, analytic signals and
   reusable plans and workspaces.
+- [Mean square and root mean square](docs/stats.md#batch-statistics)
+  with one rounding, directed rounding modes and parallel reduction.
 
 ### Performance
 
@@ -59,6 +61,9 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
 
 ### Fixed
 
+- Means retain contributions across large gaps in sample exponents.
+  Resampling to one point directly computes this correctly rounded
+  mean without setting up a Fourier transform.
 - Dense ODE component events spend their root isolation budget only
   within the current step. Distant roots of a nearly quadratic cubic
   could exhaust the budget before an in-step crossing was found.

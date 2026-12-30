@@ -60,23 +60,14 @@ fn delta(n: &Float, xy: &Float, x: &Float, y: &Float, p: u64) -> Result<Float> {
     n.checked_fma(xy, &x.checked_mul(y, p, Nearest)?.neg(), p, Nearest)
 }
 
-pub(super) fn average_at<const PAR: bool>(xs: &[Float], w: u64, bits: u64) -> Result<Float> {
-    if xs.is_empty() {
-        return Err(Error::Domain);
-    }
-    let p = width(xs).unwrap_or(w).max(w);
-    #[cfg(feature = "parallel")]
-    let sum = if PAR {
-        Float::checked_sum_parallel(xs, p, Nearest)?
+pub(super) fn average_at<const PAR: bool>(xs: &[Float], bits: u64) -> Result<Float> {
+    let mean = Float::mean_at::<PAR>(xs, bits, Nearest)?;
+    // Descriptive statistics report a positive zero for an all-zero column.
+    Ok(if mean.is_zero() {
+        Float::zero(bits)
     } else {
-        Float::checked_sum(xs, p, Nearest)?
-    };
-    #[cfg(not(feature = "parallel"))]
-    let sum = Float::checked_sum(xs, p, Nearest)?;
-    if sum.is_zero() {
-        return Ok(Float::zero(bits));
-    }
-    sum.checked_div(&num(xs.len(), p), bits, Nearest)
+        mean
+    })
 }
 
 // Mean and population standard deviation for normal fits. Keep the
@@ -215,7 +206,22 @@ pub(super) fn correlation_at<const PAR: bool>(
 /// Parallel [`mean`]. Each worker accumulates its terms exactly.
 #[cfg(feature = "parallel")]
 pub fn mean_parallel(xs: &[Float], precision: u64) -> Result<Float> {
-    average_at::<true>(xs, working(precision, xs)?, precision)
+    working(precision, xs)?;
+    average_at::<true>(xs, precision)
+}
+
+/// Parallel [`mean_square`] with identical rounding.
+#[cfg(feature = "parallel")]
+pub fn mean_square_parallel(xs: &[Float], precision: u64) -> Result<Float> {
+    working(precision, xs)?;
+    Float::checked_mean_square_parallel(xs, precision, Nearest)
+}
+
+/// Parallel [`root_mean_square`] with identical rounding.
+#[cfg(feature = "parallel")]
+pub fn root_mean_square_parallel(xs: &[Float], precision: u64) -> Result<Float> {
+    working(precision, xs)?;
+    Float::checked_root_mean_square_parallel(xs, precision, Nearest)
 }
 
 /// Parallel [`variance`]. Small samples and very wide exponent ranges

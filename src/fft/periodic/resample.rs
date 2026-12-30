@@ -68,7 +68,7 @@ impl FourierResampler {
         let max = input_len.max(output_len);
         let w = working_precision(precision, max)?;
         padded_length(max)?;
-        let transforms = if input_len == output_len || input_len <= 1 || output_len == 0 {
+        let transforms = if input_len == output_len || input_len <= 1 || output_len <= 1 {
             None
         } else {
             let integer = |n: usize| Float::from_int(&Int::from(n), w, Nearest);
@@ -159,6 +159,14 @@ impl FourierResampler {
             return Err(Error::Domain);
         }
         validate_values(input.iter())?;
+        // A single output retains only DC. Avoid making an FFT plan
+        // or rounding the sum before dividing by the sample count.
+        if m == 1 {
+            let mean = Float::mean_at::<PAR>(input, p, Nearest)?;
+            output.clear();
+            output.push(mean);
+            return Ok(());
+        }
         output.clear();
         if m == 0 {
             return Ok(());

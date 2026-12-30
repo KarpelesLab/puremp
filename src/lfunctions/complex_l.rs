@@ -11,6 +11,8 @@ use RoundingMode::{Nearest, TowardNegative as Down, TowardPositive as Up};
 type C = Complex<Float>;
 type Pair = (B, B);
 
+mod arch_derivative;
+pub use arch_derivative::{checked_gamma_c_derivative, checked_gamma_r_derivative};
 mod derivative;
 mod finite;
 mod projection;
@@ -270,17 +272,25 @@ fn arch(x: &C, q: usize, complex: bool, w: u64) -> Result<Pair> {
     if w > 8192 {
         return Err(Error::ResourceLimit);
     }
-    let size = B::integer(q as u64, w);
     if !complex && x.im.is_zero() && x.re == Float::from_f64(0.5, 1, Nearest) {
         // Γ(1/2) cancels the square root of π exactly.
+        let size = B::integer(q as u64, w);
         return Ok((B::at(|r| size.lo.checked_sqrt(w, r))?, B::integer(0, w)));
     }
+    scaled_gamma(x, complex, &arch_log(q, complex, w)?, w)
+}
+
+fn arch_log(q: usize, complex: bool, w: u64) -> Result<B> {
+    let size = B::integer(q as u64, w);
     let log_pi = B::at(|r| {
         Float::checked_pi(w, r)?
             .checked_ldexp(i64::from(complex))?
             .checked_ln(w, r)
     })?;
-    let log_scale = B::at(|r| size.lo.checked_ln(w, r))?.sub(&log_pi);
+    Ok(B::at(|r| size.lo.checked_ln(w, r))?.sub(&log_pi))
+}
+
+fn scaled_gamma(x: &C, complex: bool, log_scale: &B, w: u64) -> Result<Pair> {
     let real = log_scale.mul(&B::point(&x.re))?;
     let (re, im) = if x.im.is_zero() {
         let gamma = B::at(|r| x.re.checked_gamma(w, r))?;

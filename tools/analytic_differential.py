@@ -68,6 +68,8 @@ CRITICAL_144 = (
 # numerator, then optional offset, index, derivative order or character data.
 # Prepend new cases to preserve the existing negative indices.
 FIXED = (
+    ("gamma", 1, 384, 1, 1),
+    ("gamma", 128, 512, 1, -1),
     ("finite", 113, 2, 1, 0, 1, 5, *([0]*29), -2),
     ("finite", 83, 1, 1, 0, 0, 3, 0, 0, 0, 0, 0, -2),
     ("finite", 96, 0, 1, 0, 9, 1, 0, -1),
@@ -704,10 +706,14 @@ def reference(row):
                 "log_gamma": components(mp.loggamma(s)),
                 "theta": components(mp.siegeltheta(mp.im(s)), True)}
     if family == "gamma":
+        real = mp.gamma(s/2)*mp.pi**(-s/2)
+        complex_place = 2*mp.gamma(s)*(2*mp.pi)**(-s)
         return {"gamma": components(mp.gamma(s)),
                 "log_gamma": components(mp.loggamma(s)),
-                "gamma_r": components(mp.gamma(s/2)*mp.pi**(-s/2)),
-                "gamma_c": components(2*mp.gamma(s)*(2*mp.pi)**(-s))}
+                "gamma_r": components(real),
+                "gamma_c": components(complex_place),
+                "gamma_r_d": components(real*(mp.digamma(s/2)-mp.log(mp.pi))/2),
+                "gamma_c_d": components(complex_place*(mp.digamma(s)-mp.log(2*mp.pi)))}
     if family == "psi":
         return {"psi": components(mp.digamma(s), not y),
                 "polygamma": components(mp.psi(args[0], s), not y),
@@ -746,6 +752,10 @@ def rounded(row, guard):
     p = row[1]
     # Two extra shift lengths account for the double pole of ζ′.
     extra = 2*row[2]
+    if row[0] == "gamma":
+        # On a diagonal near zero the imaginary component of a
+        # gamma-factor derivative can be a dyadic plus O(|s|).
+        extra += row[2]
     if row[0] == "gram":
         # Allow for cancellation near the stationary point. Tiny
         # heights with small numerators need only a few extra bits.

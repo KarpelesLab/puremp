@@ -188,6 +188,10 @@ pub(crate) use gamma_axis::strict_final;
 mod gamma_shift;
 mod hurwitz;
 mod polygamma;
+#[cfg(feature = "lfunctions")]
+pub(crate) fn digamma_bounds(x: &C, w: u64) -> Result<Pair> {
+    polygamma::series(x, 0, w)
+}
 mod progressions;
 mod riemann;
 pub(crate) use progressions::Progressions;

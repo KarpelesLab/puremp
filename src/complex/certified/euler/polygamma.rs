@@ -151,7 +151,7 @@ pub(super) fn real_digamma_quarter(y: &Float, w: u64) -> Result<B> {
     unreachable!()
 }
 
-fn series(z: &C, d: u64, w: u64) -> Result<Pair> {
+pub(super) fn series(z: &C, d: u64, w: u64) -> Result<Pair> {
     if w > 8192 {
         return Err(Error::ResourceLimit);
     }

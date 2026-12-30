@@ -40,6 +40,20 @@ assert_eq!(reflected, checked_completed_zeta(&z(3.), 100, Nearest)?);
 # Ok::<(), puremp::Error>(())
 ```
 
+### Derivatives of the gamma factors
+
+`checked_gamma_r_derivative` and `checked_gamma_c_derivative` differentiate
+the factors with respect to s. The real factor multiplies Γℝ(s) by
+(ψ(s/2) − ln π)/2, and the complex factor multiplies Γℂ(s) by
+ψ(s) − ln(2π). Here ψ is the digamma function. Each derivative has
+a double pole wherever its gamma factor has a simple pole.
+
+For very small nonzero t at a pole plus it, the real part grows as
+1/t² while the imaginary part is only O(t). The evaluation separates
+the double pole and uses three Taylor coefficients of the analytic
+factor. Cauchy bounds on a circle of radius 1/2 in the gamma argument
+control the discarded terms separately in each component.
+
 ### Evaluation and limits
 
 For each residue r modulo the conductor f, Euler–Maclaurin summation

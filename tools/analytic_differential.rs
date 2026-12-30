@@ -4,7 +4,8 @@ use puremp::{
     Complex, Float, Int, Rational, Result,
     RoundingMode::{self, *},
     lfunctions::{
-        DirichletCharacter, DirichletSeries, QuadraticZeta, checked_gamma_c, checked_gamma_r,
+        DirichletCharacter, DirichletSeries, QuadraticZeta, checked_gamma_c,
+        checked_gamma_c_derivative, checked_gamma_r, checked_gamma_r_derivative,
     },
 };
 use std::io::{self, BufRead};
@@ -148,6 +149,8 @@ fn run(line: &str) -> Result<()> {
             check("log_gamma", &|m| s.checked_ln_gamma(p, m));
             check("gamma_r", &|m| checked_gamma_r(&s, p, m));
             check("gamma_c", &|m| checked_gamma_c(&s, p, m));
+            check("gamma_r_d", &|m| checked_gamma_r_derivative(&s, p, m));
+            check("gamma_c_d", &|m| checked_gamma_c_derivative(&s, p, m));
         }
         "psi" => {
             check("gamma", &|m| s.checked_gamma(p, m));

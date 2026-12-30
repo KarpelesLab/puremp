@@ -259,6 +259,55 @@ N modulo q. The coefficient vector is limited to 2²² 64-bit limbs
 across all entries. Rounded sums allow 1 through 8160 bits and use the
 same certification as Gauss and Jacobi sums.
 
+### Power sums
+
+`power_sum(&n, k)` computes the exact integer ∑ χ(a) aᵏ for a real
+character over 1 ≤ a ≤ N. For any character of order r,
+`power_sum_coefficients(&n, k)` groups the powers by exponent, so
+entry j is the coefficient of exp(2πi j/r). Both methods accept
+nonnegative `Int` endpoints. Setting k = 0 gives `summatory` and
+`summatory_coefficients` with their original limits.
+
+```rust
+use puremp::{Int, lfunctions::DirichletCharacter};
+
+let n = Int::from(12);
+let beta = DirichletCharacter::quadratic(-4)?;
+assert_eq!(beta.power_sum(&n, 2)?, Int::from(-72));
+
+let values = [None, Some(0), Some(1), Some(3), Some(2)];
+let chi = DirichletCharacter::from_exponents(5, 4, &values)?;
+let c = chi.power_sum_coefficients(&n, 2)?;
+assert_eq!(c, [158, 197, 97, 73].map(Int::from));  // 61 + 124i
+# Ok::<(), puremp::Error>(())
+```
+
+Write N = qL + s with 0 ≤ s < q. A residue a contributes
+`T_L(a) = ∑ (a + qt)^k` over 0 ≤ t < L, with one extra term for
+a ≤ s. The implementation constructs both period polynomials from
+the same table of integer power sums. It scans at most one period
+for large N. For low degrees it can sum small powers of the residues
+before multiplying by large coefficients. For a few progressions of
+high degree it uses the Bernoulli polynomial from
+`l_at_nonpositive_coefficients` to telescope each progression instead.
+
+For k > 0 write m = k + 1, b = 1 + bit length of N and w = ⌈mb/64⌉.
+Exceeding these bounds returns `Error::ResourceLimit`.
+
+- k ≤ 512, mb ≤ 2¹⁸ and min(N, q) m² ≤ 2²⁵.
+- The output estimate min(N, r) w is at most 2²² 64-bit limbs.
+- For k ≥ 2, q > 1 and N > max(q, 4m), the work estimate
+  `m w min(q ⌈b/64⌉, m + h)` is at most 2²⁷. Here h = q, or h = 2r
+  when k ≤ 7, 8r ≤ q and m(b−1) > 128.
+
+To compare with explicit summation at N = 65,536 and time the same
+characters at N = 10¹⁰⁰ + 123, run
+
+```sh
+cargo test --release --no-default-features --features lfunctions \
+  --test character_powers power_sum_timings -- --ignored --nocapture
+```
+
 ### Finite sums and root numbers
 
 The additive character uses the positive sign. For a character χ

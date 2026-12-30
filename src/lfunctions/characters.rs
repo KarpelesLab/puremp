@@ -9,6 +9,7 @@ use crate::{
 mod alternating;
 mod bernoulli;
 mod family;
+mod powers;
 mod residue;
 mod sums;
 

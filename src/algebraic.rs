@@ -405,6 +405,80 @@ impl Algebraic {
         a
     }
 
+    /// Evaluates a rational polynomial exactly at this value.
+    /// The degree of the result's defining polynomial cannot exceed
+    /// that of the input algebraic number.
+    ///
+    /// ```
+    /// use puremp::{Algebraic, Poly, Rational as Q};
+    /// let a = Algebraic::from(Q::from(2)).checked_rootn(3)?;
+    /// let q = Poly::new([-2, 0, 1].map(Q::from).to_vec());
+    /// let b = a.eval_polynomial(&q);
+    /// assert_eq!(b.signum(), -1);
+    /// assert_eq!(b.add(&Algebraic::from(Q::from(2))).pow(3), Algebraic::from(Q::from(4)));
+    /// # Ok::<(), puremp::Error>(())
+    /// ```
+    pub fn eval_polynomial(&self, q: &P) -> Self {
+        if let Some(x) = self.as_rational() {
+            return Self::from_rational(q.eval(x));
+        }
+        let q = q.rem(&self.poly);
+        match q.coeffs() {
+            [] => return Self::from_rational(Q::ZERO),
+            [c] => return Self::from_rational(c.clone()),
+            [a, b] => return self.scale(b).shift(a),
+            _ => {}
+        }
+        let images = self
+            .poly
+            .root_images(&q)
+            .expect("nonconstant defining polynomial");
+        let sequence = SturmSequence::new(&images);
+        // Images of real roots can coincide or change order. Nonreal
+        // roots can also have real images. Compare q(self) exactly
+        // against the included upper endpoints of the new intervals.
+        let intervals = sequence.isolate_dyadic();
+        let index =
+            intervals.partition_point(|(_, hi)| self.sign_of(&q.sub(&P::constant(hi.clone()))) > 0);
+        let (lo, hi) = intervals
+            .into_iter()
+            .nth(index)
+            .expect("missing real image");
+        Self {
+            poly: sequence.squarefree_part(),
+            lo,
+            hi,
+        }
+        .normalized(sequence.integer_coefficients())
+    }
+
+    /// Exact nonnegative integer power, with `0^0 = 1`. Squaring
+    /// modulo the defining polynomial keeps the degree bounded.
+    /// Coefficient sizes can still grow with the exponent.
+    pub fn pow(&self, n: u32) -> Self {
+        if n == 0 {
+            return Self::from_rational(Q::ONE);
+        }
+        if n == 1 {
+            return self.clone();
+        }
+        if let Some(x) = self.as_rational() {
+            return Self::from_rational(Q::new(
+                x.numerator().pow(u64::from(n)),
+                x.denominator().pow(u64::from(n)),
+            ));
+        }
+        let x = P::monomial(Q::ONE, 1);
+        let mut power = x.clone();
+        for i in (0..n.ilog2()).rev() {
+            power = power.mul(&power).rem(&self.poly);
+            if n >> i & 1 != 0 {
+                power = power.mul(&x).rem(&self.poly);
+            }
+        }
+        self.eval_polynomial(&power)
+    }
+
     /// Returns `self + rhs`.
     pub fn add(&self, rhs: &Algebraic) -> Algebraic {
         if self.is_rational() {
@@ -432,6 +506,10 @@ impl Algebraic {
         }
         if rhs.is_rational() {
             return self.scale(&rhs.lo);
+        }
+        // A common isolated root needs only the diagonal products.
+        if self.lo == rhs.lo && self.hi == rhs.hi && self.poly == rhs.poly {
+            return self.pow(2);
         }
         let r = self
             .poly
@@ -461,6 +539,9 @@ impl Algebraic {
 
     /// Adds a rational (exact interval shift).
     fn shift(&self, c: &Q) -> Algebraic {
+        if c.is_zero() {
+            return self.clone();
+        }
         if self.is_rational() {
             return Algebraic::from_rational(self.lo.add(c));
         }
@@ -473,6 +554,9 @@ impl Algebraic {
 
     /// Multiplies by a rational (exact interval scale).
     fn scale(&self, c: &Q) -> Self {
+        if c == &Q::ONE {
+            return self.clone();
+        }
         if c.is_zero() || self.is_rational() {
             return Self::from_rational(self.lo.mul(c));
         }

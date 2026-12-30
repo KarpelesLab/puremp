@@ -11,7 +11,9 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
 
 - [Real algebraic numbers and polynomial roots](docs/algebraic.md) now
   support checked construction, indexed selection, exact polynomial
-  signs, real nth roots, composed sums and products and root power sums.
+  signs, real nth roots, composed sums and products, root images and
+  power sums. `Algebraic::pow` and `eval_polynomial` preserve a bound
+  on the degree when evaluating expressions in a single root.
   Reuse a `SturmSequence` for counts or a `RealRootTable` for rounding.
   The [bindings](docs/sturm_bindings.md) include bounded Sturm–Tarski queries.
 - [Rational Euler factors](docs/euler_ratios.md) with signed traces,

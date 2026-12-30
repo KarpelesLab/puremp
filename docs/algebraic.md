@@ -108,6 +108,30 @@ the roots first allows Newton's identities to run over integers.
 For degrees m and n the output has degree mn before repeated factors
 are removed. Large degrees and coefficient sizes can still be costly.
 
+For a polynomial in a **single** algebraic number, use
+`eval_polynomial` or `pow`. Both keep the defining degree at most that
+of the input, even for a large exponent. Coefficients can still grow.
+
+```rust
+use puremp::{Algebraic, Poly, Rational as Q};
+
+let p = Poly::new([-1, -1, 0, 1].map(Q::from).to_vec());
+let x = Algebraic::real_root_of(&p, 0).unwrap();
+// x³ = x + 1, so x⁶ = x² + 2x + 1.
+let q = Poly::new([1, 2, 1].map(Q::from).to_vec());
+assert_eq!(x.pow(6), x.eval_polynomial(&q));
+assert!(x.pow(100).defining_polynomial().degree().unwrap() <= 3);
+```
+
+For all conjugates, `p.root_images(&q)` gives the monic polynomial with
+roots q(x) for each root x of p. Multiplicities add when images coincide.
+The kth power sum of the images is the sum of the values of qᵏ modulo
+p at those roots. This uses only the first degree(p) power sums of p,
+starting at exponent zero. To select one exact real image, the library
+compares q(x) with the upper endpoints of the new isolating intervals
+using polynomial signs. This works even when q changes the order of the
+roots or sends nonreal roots to real values.
+
 `Algebraic::checked_rootn(n)` selects the real nth root, taking the
 nonnegative branch for even n. An odd root of a negative value stays
 negative. For n > 2 the substituted degree is limited to 512 unless

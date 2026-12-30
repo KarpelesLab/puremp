@@ -344,3 +344,70 @@ fn algebraic_timings() {
         println!("degree {degree}, sum {sum:?}, product {product:?}");
     }
 }
+
+#[test]
+fn powers_and_polynomial_images_stay_in_the_original_field() {
+    let zero = Algebraic::from(Rational::ZERO);
+    assert_eq!(zero.pow(0), Algebraic::from(Rational::ONE));
+    let q = Rational::new((-3).into(), 7.into());
+    assert_eq!(
+        Algebraic::from(q.clone()).pow(9).as_rational(),
+        Some(&q.pow(9))
+    );
+    let root = root_sqrt(3);
+    assert_eq!(
+        root.pow(1000).as_rational(),
+        Some(&Rational::from(3).pow(500))
+    );
+    assert_eq!(
+        root.pow(11),
+        root.mul(&Algebraic::from(Rational::from(243)))
+    );
+    assert_eq!(root.eval_polynomial(&Poly::zero()), zero);
+    assert_eq!(
+        root.eval_polynomial(&poly(&[4])),
+        Algebraic::from(Rational::from(4))
+    );
+    assert_eq!(
+        root.eval_polynomial(&poly(&[3, -2])),
+        Algebraic::from(Rational::from(3)).sub(&root.add(&root))
+    );
+    assert_eq!(root.eval_polynomial(&poly(&[-3, 0, 1])), zero);
+
+    // X³ − X − 1 gives a³ = a+1. Iterate this relation independently.
+    let p = poly(&[-1, -1, 0, 1]);
+    let a = Algebraic::real_root_of(&p, 0).unwrap();
+    let mut coeffs = [1, 0, 0];
+    for n in 0..=30 {
+        let value = a.pow(n);
+        assert!(value.defining_polynomial().degree().unwrap() <= 3);
+        assert_eq!(value, a.eval_polynomial(&poly(&coeffs)));
+        let [c, b, d] = coeffs;
+        coeffs = [d, c + d, b];
+    }
+    let mut refined = a.clone();
+    refined.refine();
+    assert_eq!(a.mul(&a), a.mul(&refined));
+    assert_eq!(a.mul(&a.clone()).defining_polynomial().degree(), Some(3));
+    assert_eq!(a.mul(&a).defining_polynomial().degree(), Some(3));
+}
+
+#[test]
+fn polynomial_images_select_by_value_across_all_conjugates() {
+    // Both signs of √2 and √5 square to rational singletons. The
+    // nonreal roots ±i contribute an extra real image, −1.
+    let p = poly(&[-2, 0, 1])
+        .mul(&poly(&[-5, 0, 1]))
+        .mul(&poly(&[1, 0, 1]));
+    let roots = Algebraic::real_roots_of(&p);
+    assert_eq!(roots.len(), 4);
+    for (x, n) in roots.iter().zip([5, 2, 2, 5]) {
+        let a = Algebraic::from(Rational::from(n));
+        assert_eq!(x.pow(2), a);
+        assert_eq!(x.pow(2).as_rational(), a.as_rational());
+        let q = poly(&[-1, 1, -1]);
+        let y = x.eval_polynomial(&q);
+        assert_eq!(y, x.sub(&Algebraic::from(Rational::from(n + 1))));
+        assert_eq!(y.signum(), x.sign_of(&q));
+    }
+}

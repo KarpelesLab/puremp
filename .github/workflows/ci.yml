@@ -208,29 +208,14 @@ jobs:
           test -s declared.txt
           diff -u declared.txt exported.txt
 
-      - name: Compile and run the C smoke test
+      - name: Compile and run all C fixtures
         run: |
-          cc -Wall -Wextra -Werror tests/ffi_smoke.c -I include target/release/libpuremp.a \
-             -lpthread -ldl -lm -o ffi_smoke
-          ./ffi_smoke
-          cc -Wall -Wextra -Werror tests/ffi_special.c -I include target/release/libpuremp.a \
-             -lpthread -ldl -lm -o ffi_special
-          ./ffi_special
-          cc -Wall -Wextra -Werror tests/ffi_lfunctions.c -I include target/release/libpuremp.a \
-             -lpthread -ldl -lm -o ffi_lfunctions
-          ./ffi_lfunctions
-          cc -Wall -Wextra -Werror tests/ffi_series.c -I include target/release/libpuremp.a \
-             -lpthread -ldl -lm -o ffi_series
-          ./ffi_series
-          cc -Wall -Wextra -Werror tests/ffi_matrix_functions.c -I include target/release/libpuremp.a \
-             -lpthread -ldl -lm -o ffi_matrix_functions
-          ./ffi_matrix_functions
-          cc -Wall -Wextra -Werror tests/ffi_solvers.c -I include target/release/libpuremp.a \
-             -lpthread -ldl -lm -o ffi_solvers
-          ./ffi_solvers
-          cc -Wall -Wextra -Werror tests/ffi_stats_fit.c -I include target/release/libpuremp.a \
-             -lpthread -ldl -lm -o ffi_stats_fit
-          ./ffi_stats_fit
+          for source in tests/ffi_*.c; do
+            name=$(basename "$source" .c)
+            cc -std=c11 -Wall -Wextra -Werror "$source" -I include target/release/libpuremp.a \
+               -lpthread -ldl -lm -o "$name"
+            "./$name"
+          done
 
       - uses: actions/setup-python@v6
         with:

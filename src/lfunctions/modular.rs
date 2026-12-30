@@ -10,6 +10,7 @@ use alloc::{vec, vec::Vec};
 mod arithmetic;
 mod basis;
 mod hecke;
+mod products;
 
 pub use basis::ModularFormBasis;
 pub use hecke::ramanujan_tau;

@@ -476,3 +476,136 @@ fn basis_precision_and_inconsistent_data() {
     assert_eq!(basis.hecke_matrix(0), Err(Error::Domain));
     assert_eq!(basis.hecke_matrix(65537), Err(Error::ResourceLimit));
 }
+
+#[test]
+fn q_products_and_partitions() {
+    let n = 200;
+    let p = QExpansion::partitions(n).unwrap();
+    let mut counts = vec![Int::ZERO; n + 1];
+    counts[0] = Int::ONE;
+    for part in 1..=n {
+        for i in part..=n {
+            let prev = counts[i - part].clone();
+            counts[i] += prev;
+        }
+    }
+    assert_eq!(
+        p.to_dirichlet_series().unwrap().coefficients(),
+        &counts[1..]
+    );
+    assert_eq!(p.coefficient(0), Some(&Rational::ONE));
+    assert_eq!(
+        QExpansion::partitions(1000).unwrap().coefficient(1000),
+        Some(&"24061467864032622473692149727991".parse().unwrap())
+    );
+    let euler = QExpansion::q_product(&[(1, 1)], n).unwrap();
+    let identity = QExpansion::q_product(&[], n).unwrap();
+    assert_eq!(p.mul(&euler).unwrap(), identity);
+    assert_eq!(
+        QExpansion::q_product(&[(1, -2), (3, 4), (1, 2), (3, -4)], n).unwrap(),
+        identity
+    );
+    // Distinct parts and odd parts give the same partition counts.
+    let distinct = QExpansion::q_product(&[(2, 1), (1, -1)], n).unwrap();
+    let mut odd = vec![Int::ZERO; n + 1];
+    odd[0] = Int::ONE;
+    for part in (1..=n).step_by(2) {
+        for i in part..=n {
+            let prev = odd[i - part].clone();
+            odd[i] += prev;
+        }
+    }
+    assert_eq!(
+        distinct.to_dirichlet_series().unwrap().coefficients(),
+        &odd[1..]
+    );
+}
+
+#[test]
+fn eta_quotient_includes_the_laurent_shift() {
+    let n = 80;
+    let delta = QExpansion::discriminant(n).unwrap();
+    assert_eq!(QExpansion::eta_quotient(&[(1, 24)], n).unwrap(), delta);
+    let reciprocal = QExpansion::eta_quotient(&[(1, -24)], n).unwrap();
+    assert_eq!(reciprocal.first_exponent(), -1);
+    assert_eq!(
+        reciprocal.truncate(2).unwrap().coefficients(),
+        q(&[1, 24, 324, 3200])
+    );
+    let one = delta.mul(&reciprocal).unwrap();
+    assert_eq!(one.first_exponent(), -1);
+    assert_eq!(one.through(), 79);
+    assert_eq!(one.coefficient(-1), Some(&Rational::ZERO));
+    assert_eq!(
+        &one.coefficients()[1..],
+        QExpansion::q_product(&[], 79).unwrap().coefficients()
+    );
+    let quotient = QExpansion::eta_quotient(&[(1, 24), (2, -24)], n).unwrap();
+    assert_eq!(
+        quotient.truncate(2).unwrap().coefficients(),
+        q(&[1, -24, 276, -2048])
+    );
+    assert_eq!(
+        QExpansion::eta_quotient(&[(2, 24)], 1)
+            .unwrap()
+            .coefficients(),
+        q(&[0, 0])
+    );
+}
+
+#[test]
+fn integer_lattice_theta_series() {
+    let n = 128;
+    let theta = QExpansion::theta_series(1, n).unwrap();
+    assert_eq!(
+        theta,
+        QExpansion::eta_quotient(&[(2, 5), (1, -2), (4, -2)], n).unwrap()
+    );
+    let squares = QExpansion::theta_series(2, n).unwrap();
+    assert_eq!(theta.mul(&theta).unwrap(), squares);
+    let four = QExpansion::theta_series(4, n).unwrap();
+    assert_eq!(squares.mul(&squares).unwrap(), four);
+    assert_eq!(
+        QExpansion::theta_series(0, n).unwrap(),
+        QExpansion::q_product(&[], n).unwrap()
+    );
+    for i in 1..=n {
+        // Jacobi's four-square theorem.
+        let sigma = (1..=i).filter(|d| i % d == 0 && d % 4 != 0).sum::<usize>();
+        assert_eq!(
+            four.coefficient(i as i32),
+            Some(&Rational::from(Int::from(8 * sigma)))
+        );
+    }
+}
+
+#[test]
+fn product_limits_and_fractional_shifts() {
+    assert_eq!(QExpansion::eta_quotient(&[(1, 1)], 8), Err(Error::Domain));
+    assert_eq!(QExpansion::q_product(&[(0, 1)], 8), Err(Error::Domain));
+    assert_eq!(
+        QExpansion::q_product(&[(usize::MAX, 1)], 8),
+        Err(Error::ResourceLimit)
+    );
+    assert_eq!(
+        QExpansion::q_product(&[(1, i32::MIN)], 8),
+        Err(Error::ResourceLimit)
+    );
+    assert_eq!(
+        QExpansion::q_product(&[(1, 1); 65], 8),
+        Err(Error::ResourceLimit)
+    );
+    assert_eq!(
+        QExpansion::q_product(&[(1, 500), (3, -13)], 8),
+        Err(Error::ResourceLimit)
+    );
+    assert_eq!(
+        QExpansion::eta_quotient(&[(1, -24)], 8192),
+        Err(Error::ResourceLimit)
+    );
+    assert_eq!(
+        QExpansion::partitions(usize::MAX),
+        Err(Error::ResourceLimit)
+    );
+    assert_eq!(QExpansion::theta_series(513, 8), Err(Error::ResourceLimit));
+}

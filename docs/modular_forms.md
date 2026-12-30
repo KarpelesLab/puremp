@@ -202,17 +202,60 @@ Computing the matrix requires the basis through at least m(d−1).
 For a nonempty basis, removing the first row and column gives
 the action on cusp forms.
 
-### Computation and limits
+### Products, partitions and theta series
 
-Jacobi's identity gives a sparse series
+Write F(q) = ∏_{n≥1}(1−qⁿ). Each pair (d, r) in `q_product`
+contributes F(qᵈ)ʳ. For example, taking (1, −1) gives the
+generating function for integer partitions. The related
+`eta_quotient` includes the leading factor q^{∑dr/24} coming from
+Dedekind's η(dτ). A fractional leading exponent gives `Error::Domain`.
+These are formal expansions and need no assumption of modularity.
 
-```text
-F(q) = ∏_{m≥1} (1 − qᵐ)³ = ∑_{k≥0} (−1)ᵏ (2k+1) q^{k(k+1)/2}.
+```rust
+use puremp::{Rational, lfunctions::QExpansion};
+
+let p = QExpansion::partitions(100)?;
+assert_eq!(p.coefficient(100), Some(&Rational::from(190569292)));
+let delta = QExpansion::eta_quotient(&[(1, 24)], 100)?;
+assert_eq!(delta, QExpansion::discriminant(100)?);
+# Ok::<(), puremp::Error>(())
 ```
 
-For G = Fʳ, the identity F G′ = r F′ G gives a recurrence using
-only triangular indices. Exponents r = 8 and r = −8 produce Δ/q and
-q/Δ. The j-invariant uses one integer polynomial product and the
+The coefficient of qⁿ in `theta_series(d, N)` counts ordered
+representations of n as a sum of d integer squares. Signs count
+separately. For example, 5 = 1² + 2² has eight representations
+in two dimensions. In one dimension the series also has a
+classical product expression.
+
+```rust
+use puremp::{Rational, lfunctions::QExpansion};
+
+let theta = QExpansion::theta_series(1, 64)?;
+let product = QExpansion::eta_quotient(&[(2, 5), (1, -2), (4, -2)], 64)?;
+assert_eq!(theta, product);
+let squares = QExpansion::theta_series(2, 64)?;
+assert_eq!(squares.coefficient(5), Some(&Rational::from(8)));
+assert_eq!(theta.mul(&theta)?, squares);
+# Ok::<(), puremp::Error>(())
+```
+
+These constructors accept a difference of at most 8192 between
+the first and last stored exponents. A product takes up to 64 pairs
+with positive dilations up to 65,536 and ∑|r| ≤ 512. The maximum
+theta dimension is 512.
+
+### Computation and limits
+
+Jacobi's identity gives a sparse expansion of the cube of F
+
+```text
+F(q)³ = ∏_{m≥1} (1 − qᵐ)³ = ∑_{k≥0} (−1)ᵏ (2k+1) q^{k(k+1)/2}.
+```
+
+For G = Hʳ with H = F³, the identity H G′ = r H′ G gives a recurrence
+using only triangular indices. Exponents r = 8 and r = −8 produce Δ/q
+and q/Δ. The same recurrence applies to the pentagonal expansion of F
+and to the series supported on squares in the theta calculation. The j-invariant uses one integer polynomial product and the
 classical identity 691 E₄³ = 691 E₁₂ + 432000 Δ.
 
 Stored exponents must lie between −65,536 and 65,536. Eisenstein

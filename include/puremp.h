@@ -807,11 +807,17 @@ PurempInterval *puremp_interval_tan(const PurempInterval *a); /* NULL across a p
  * or NULL for zero entries. Dimension and rank queries return SIZE_MAX
  * on a null handle. Coordinates are zero-based. */
 PurempMatrix *puremp_matrix_new(size_t rows, size_t cols, const PurempRat *const *data, size_t count);
+/* Direct integer constructors use the same layout. All inputs are
+ * borrowed for the duration of the call and copied into the matrix. */
+PurempMatrix *puremp_matrix_from_i64(size_t rows, size_t cols, const int64_t *data, size_t count);
+PurempMatrix *puremp_matrix_from_ints(size_t rows, size_t cols, const PurempInt *const *data, size_t count);
 void puremp_matrix_free(PurempMatrix *a);
 size_t puremp_matrix_rows(const PurempMatrix *a);
 size_t puremp_matrix_cols(const PurempMatrix *a);
 size_t puremp_matrix_rank(const PurempMatrix *a);
 PurempRat *puremp_matrix_get(const PurempMatrix *a, size_t row, size_t col);
+/* An owned integer copy, or NULL for a nonintegral value or invalid index. */
+PurempInt *puremp_matrix_get_integer(const PurempMatrix *a, size_t row, size_t col);
 PurempRat *puremp_matrix_determinant(const PurempMatrix *a);
 PurempMatrix *puremp_matrix_inverse(const PurempMatrix *a);
 PurempMatrix *puremp_matrix_transpose(const PurempMatrix *a);

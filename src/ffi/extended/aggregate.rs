@@ -191,6 +191,32 @@ elementary_interval!(
     "Certified tangent enclosure, excluding poles."
 );
 
+// SAFETY: A nonempty, non-null data array is readable for count items.
+// The converter borrows any handles only for this call. Validate dimensions
+// and reserve the complete result before reading the first item.
+unsafe fn copy_matrix<T: Copy>(
+    rows: usize,
+    cols: usize,
+    data: *const T,
+    count: usize,
+    convert: impl Fn(T) -> Option<Rational>,
+) -> *mut PurempMatrix {
+    catch_pointer(|| {
+        if rows.checked_mul(cols)? != count || (data.is_null() && count != 0) {
+            return None;
+        }
+        let mut values = Vec::new();
+        values.try_reserve_exact(count).ok()?;
+        if count != 0 {
+            for &x in unsafe { borrow_nonempty(data, count) }? {
+                values.push(convert(x)?);
+            }
+        }
+        let matrix = M::try_new(rows, cols, values)?;
+        Some(Box::into_raw(Box::new(PurempMatrix(matrix))))
+    })
+}
+
 /// Copies a row-major array of rational handles. Returns null on an invalid
 /// shape, missing element or failed reservation.
 ///
@@ -204,23 +230,41 @@ pub unsafe extern "C" fn puremp_matrix_new(
     data: *const *const PurempRat,
     count: usize,
 ) -> *mut PurempMatrix {
-    catch_pointer(|| {
-        if rows.checked_mul(cols)? != count
-            || (data.is_null() && count != 0)
-            || count > isize::MAX as usize / core::mem::size_of::<*const PurempRat>()
-        {
-            return None;
-        }
-        let mut values = Vec::new();
-        values.try_reserve_exact(count).ok()?;
-        for i in 0..count {
-            let item = unsafe { (*data.add(i)).as_ref() }?;
-            values.push(item.0.clone());
-        }
-        Some(Box::into_raw(Box::new(PurempMatrix(M::try_new(
-            rows, cols, values,
-        )?))))
-    })
+    let convert = |x: *const PurempRat| Some(unsafe { x.as_ref() }?.0.clone());
+    unsafe { copy_matrix(rows, cols, data, count, convert) }
+}
+
+/// Copies a row-major array of signed 64-bit integers directly into a
+/// rational matrix. Returns null on an invalid shape or failed reservation.
+///
+/// # Safety
+/// If count is nonzero, data must be null or point to count initialized
+/// integers readable during this call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn puremp_matrix_from_i64(
+    rows: usize,
+    cols: usize,
+    data: *const i64,
+    count: usize,
+) -> *mut PurempMatrix {
+    unsafe { copy_matrix(rows, cols, data, count, |x| Some(Rational::from(x))) }
+}
+
+/// Copies a row-major array of integer handles into a rational matrix.
+/// Returns null on an invalid shape, missing element or failed reservation.
+///
+/// # Safety
+/// If count is nonzero, data must be null or point to count initialized
+/// pointers. Each must be a live integer handle or null.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn puremp_matrix_from_ints(
+    rows: usize,
+    cols: usize,
+    data: *const *const PurempInt,
+    count: usize,
+) -> *mut PurempMatrix {
+    let convert = |x: *const PurempInt| Some(Rational::from(unsafe { x.as_ref() }?.0.clone()));
+    unsafe { copy_matrix(rows, cols, data, count, convert) }
 }
 
 macro_rules! matrix_size {
@@ -246,6 +290,12 @@ matrix_size!(puremp_matrix_rank, rank, "Exact rank.");
 operation! {
     /// Returns a copy of the entry at zero-based coordinates.
     fn puremp_matrix_get(a:PurempMatrix;row:usize,col:usize) -> PurempRat {a.try_get(row,col).cloned()}
+}
+operation! {
+    /// Return an exact integer copy. A nonintegral entry gives null.
+    fn puremp_matrix_get_integer(a: PurempMatrix; row: usize, col: usize) -> PurempInt {
+        a.try_get(row, col)?.to_integer()
+    }
 }
 operation! {
     /// Transposed matrix.

@@ -41,6 +41,50 @@ static void row(PurempMatrix *m, size_t cols, const char *const *values) {
     puremp_matrix_free(m);
 }
 
+static void integer_matrices(void) {
+    int64_t small[] = { INT64_MIN, -1, 0, INT64_MAX };
+    PurempMatrix *m = puremp_matrix_from_i64(2, 2, small, 4);
+    small[0] = 0;
+    integer(puremp_matrix_get_integer(m, 0, 0), INT64_MIN);
+    integer(puremp_matrix_get_integer(m, 0, 1), -1);
+    integer(puremp_matrix_get_integer(m, 1, 0), 0);
+    integer(puremp_matrix_get_integer(m, 1, 1), INT64_MAX);
+    assert(!puremp_matrix_get_integer(m, 0, 2));
+    assert(!puremp_matrix_get_integer(m, SIZE_MAX, 0));
+    puremp_matrix_free(m);
+    assert(!puremp_matrix_get_integer(NULL, 0, 0));
+    assert(!puremp_matrix_from_i64(1, 4, NULL, 4));
+    assert(!puremp_matrix_from_i64(2, 2, small, 3));
+    assert(!puremp_matrix_from_i64(SIZE_MAX, 2, NULL, 0));
+    row(puremp_matrix_from_i64(1, 0, NULL, 0), 0, NULL);
+    row(puremp_matrix_from_ints(1, 0, NULL, 0), 0, NULL);
+
+    PurempInt *two = puremp_int_from_i64(2);
+    PurempInt *large = puremp_int_pow(two, 4096);
+    const PurempInt *values[] = { two, NULL, large };
+    assert(!puremp_matrix_from_ints(1, 3, values, 3));
+    assert(!puremp_matrix_from_ints(1, 2, NULL, 2));
+    assert(!puremp_matrix_from_ints(2, SIZE_MAX, NULL, 0));
+    values[1] = large;
+    m = puremp_matrix_from_ints(1, 3, values, 3);
+    puremp_int_free(two);
+    puremp_int_free(large);
+    integer(puremp_matrix_get_integer(m, 0, 0), 2);
+    PurempInt *copy = puremp_matrix_get_integer(m, 0, 2);
+    puremp_matrix_free(m);
+    two = puremp_int_from_i64(2);
+    large = puremp_int_pow(two, 4096);
+    assert(puremp_int_cmp(large, copy) == 0);
+    puremp_int_free(copy);
+    puremp_int_free(two);
+    puremp_int_free(large);
+
+    m = matrix(1, 2, (const char *[]) { "-3/2", "6/3" });
+    assert(!puremp_matrix_get_integer(m, 0, 0));
+    integer(puremp_matrix_get_integer(m, 0, 1), 2);
+    puremp_matrix_free(m);
+}
+
 static void series(void) {
     PurempMatrix *input = matrix(1, 4, (const char *[]) { "1", "2", "3", "4" });
     PurempDirichletSeries *n = puremp_dirichlet_series_new(input);
@@ -320,6 +364,7 @@ static void basis(void) {
 }
 
 int main(void) {
+    integer_matrices();
     series();
     expansions();
     euler_factors();

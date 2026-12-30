@@ -68,6 +68,10 @@ CRITICAL_144 = (
 # numerator, then optional offset, index, derivative order or character data.
 # Prepend new cases to preserve the existing negative indices.
 FIXED = (
+    ("finite", 113, 2, 1, 0, 1, 5, *([0]*29), -2),
+    ("finite", 83, 1, 1, 0, 0, 3, 0, 0, 0, 0, 0, -2),
+    ("finite", 96, 0, 1, 0, 9, 1, 0, -1),
+    ("finite", 96, 0, 0, 0, 1, -1, -1, 0, 0, 1),
     *(("critical", 113, 144, 1 << 143, k+j) for k in CRITICAL_144 for j in (0, 1)),
     ("gram", 1, 0, 0, 0, -1),
     ("gram", 113, 224, 0, THETA_MIN_224, 0),
@@ -523,7 +527,8 @@ def finite_reference(row, s):
     active = [(j, a) for j, a in enumerate(coefficients, 1) if a]
     if y:
         value = mp.fsum(a*mp.power(j, -s) for j, a in active)
-        return {"finite": components(value)}
+        slope = mp.fsum(-a*mp.log(j)*mp.power(j, -s) for j, a in active if j > 1)
+        return {"finite": components(value), "finite_d": components(slope)}
     exponent = Fraction(x, 1 << shift)
     k, d = exponent.numerator, exponent.denominator
     if d == 1:
@@ -546,7 +551,31 @@ def finite_reference(row, s):
         value = groups.get(1, Fraction())
         if parts:
             value = numeric(value)+mp.fsum(numeric(a)*mp.power(j, -s) for j, a in parts)
-    return {"finite": components(value, True), "real_finite": components(value, True)}
+    # Group the derivative's exact rational weights by radical and log.
+    # This detects zero instead of rounding a residual from log(p**k).
+    logs = Counter()
+    for j, a in active:
+        factors = []
+        r = m = 1
+        p = 2
+        while j > 1:
+            if p*p > j:
+                p = j
+            e = 0
+            while j % p == 0:
+                e += 1
+                j //= p
+            if e:
+                factors.append((p, e))
+                r *= p**(e % d)
+                m *= p**(e // d)
+            p += 1
+        for p, e in factors:
+            logs[r, p] -= a*e*Fraction(m)**(-k)
+    slope = mp.fsum(numeric(a)*mp.log(p)*mp.power(r, -s)
+                    for (r, p), a in logs.items() if a)
+    return {"finite": components(value, True), "real_finite": components(value, True),
+            "finite_d": components(slope, True), "real_finite_d": components(slope, True)}
 
 
 def quadratic_reference(s, d):

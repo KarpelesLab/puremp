@@ -358,14 +358,15 @@ and Euler–Kronecker constant at 1. The completion and entire function
 use two real gamma factors for both signatures. The sample includes
 trivial zeros, endpoints, the critical line and points close to the pole.
 
-The `--family finite` sample checks finite Dirichlet polynomials
+The `--family finite` sample checks finite Dirichlet polynomials and first derivatives
 with signed integer coefficients, including sparse and empty tables.
 The reference sums the complex terms directly. At integer arguments
 it compares the exact rational with Python fractions as well as
 checking both rounded APIs. The `exact_integer` counter records these
 additional exact comparisons. For real s = k/d, removing dth powers
 from each populated index exposes exact cancellations, including
-irrational summands at d = 2, 4, 8 and 16.
+irrational summands at d = 2, 4, 8 and 16. For derivatives the
+reference also groups the rational weights of each prime logarithm.
 
 Every component uses all five rounding modes. The adapter verifies
 the requested precision and passes exact fractions to Python. The

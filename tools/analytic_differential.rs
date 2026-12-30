@@ -55,8 +55,14 @@ fn run(line: &str) -> Result<()> {
             check("real_finite", &|m| {
                 series.checked_partial_sum(&s.re, p, m).map(real)
             });
+            check("real_finite_d", &|m| {
+                series.checked_partial_sum_derivative(&s.re, p, m).map(real)
+            });
         }
         check("finite", &|m| series.checked_complex_partial_sum(&s, p, m));
+        check("finite_d", &|m| {
+            series.checked_complex_partial_sum_derivative(&s, p, m)
+        });
         println!();
         return Ok(());
     }

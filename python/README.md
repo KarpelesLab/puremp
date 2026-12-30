@@ -370,6 +370,51 @@ These methods accept a bit precision and a `RoundingMode`. Domain
 errors, poles and failures to certify rounding within the native work
 limits raise `ValueError`.
 
+## Dirichlet characters and L-functions
+
+A character holds one exact period. Use `principal(q)` for the principal
+character or `quadratic(D)` for the Kronecker symbol (D/n). For general
+characters give an exponent for each residue starting at zero. An exponent
+e encodes exp(2πi e/order) and `None` encodes zero. The constructor checks
+multiplicativity and reduces the order.
+
+```pycon
+>>> from puremp import DirichletCharacter, Float, Complex
+>>> chi = DirichletCharacter.from_exponents(5, 4, [None, 0, 1, 3, 2])
+>>> chi(2) == 1j and chi(-2) == -1j
+True
+>>> (chi ** 2).real_value(2), (chi * chi.conjugate()).is_principal
+(-1, True)
+>>> chi.jacobi_sum(chi) == -1 - 2j
+True
+>>> beta = DirichletCharacter.quadratic(-4)
+>>> beta.induce(8).conductor, beta.induce(8).primitive() == beta
+(4, True)
+>>> beta.l_at_nonpositive(2)
+Rational('-1/2')
+>>> beta.l(2, precision=128) == Float.catalan(128)
+True
+>>> beta.l(Complex(1, 1)) == Complex(1, 1).dirichlet_beta()
+True
+>>> beta.completed_l(1) == beta.root_number() == 1
+True
+
+```
+
+`l(s)` and `l_derivative(s)` return a `Float` when both the input and
+the character are real. A complex input or nonreal character gives
+a `Complex`. Use `completed_l(s)` for the complex completion. These
+calls default to the input precision or 53 bits for Python numbers.
+Pass a `Float` or `Complex` to control the precision of the input.
+`gauss_sum()`, `gauss_sum_at(k)`, `jacobi_sum(other)` and the primitive
+`root_number()` also accept precision and rounding arguments.
+
+For exact arithmetic, `l_at_nonpositive(n)` returns the rational L(−n,χ)
+of a real character. For any character, `l_at_nonpositive_coefficients(n)`
+and `jacobi_sum_coefficients(other)` return coefficients in ascending
+powers of the corresponding root of unity. The Jacobi sum uses the least
+common multiple of the character orders.
+
 ## Real intervals
 
 ```pycon

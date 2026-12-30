@@ -2299,3 +2299,8 @@ class FloatMatrix(_MatrixBase):
     def std_dev(self, precision=None, *, sample=False):
         operation = _fm.sample_std_dev if sample else _fm.std_dev
         return Float._own(operation(self, self._bits(precision)), ValueError)
+
+
+from .lfunctions import DirichletCharacter
+
+__all__ += ["DirichletCharacter"]

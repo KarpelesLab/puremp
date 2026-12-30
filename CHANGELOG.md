@@ -40,8 +40,8 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
 - [Periodic signal processing](docs/fft.md#periodic-signals) with
   Fourier resampling, Hilbert transforms, analytic signals and
   reusable plans and workspaces.
-- [Fourier transforms in C and Python](python/FFT.md) with reusable
-  plans, owned complex vectors, real and complex signal products,
+- Fourier transforms in [C](tests/ffi_fourier.c), [Python](python/FFT.md)
+  and [WebAssembly](wasm/README.md#fourier-transforms) with reusable plans, owned complex vectors, real and complex signal products,
   sine and cosine transforms, resampling and analytic signals.
 - [Streaming real convolution and correlation](docs/fft.md#streaming-a-signal)
   with bounded history and reproducible results across chunk boundaries.

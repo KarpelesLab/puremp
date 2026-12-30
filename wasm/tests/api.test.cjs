@@ -603,6 +603,56 @@ test('paired sums and complex arithmetic round once per component', () => {
     for (const obj of objects) obj.free();
 });
 
+test('Fourier plan, periodic operations and linear products', () => {
+    const { FftPlan } = require('..');
+    const objects = [];
+    const own = value => { objects.push(value); return value; };
+    const real = (v, i) => own(v.get(i)).toNumber();
+    const bin = (v, i) => {
+        const z = own(v.get(i));
+        return [own(z.real).toNumber(), own(z.imag).toNumber()];
+    };
+    const check = (v, want) => {
+        own(v);
+        assert.equal(v.length, want.length);
+        want.forEach((n, i) => assert.ok(Math.abs(n - real(v, i)) < 1e-25));
+    };
+    const x = own(new FloatVector());
+    const data = [1, 0, -1, 0];
+    for (const v of data) x.push(own(f(v)));
+    const plan = own(new FftPlan(4, 128));
+    assert.equal(plan.length, 4);
+    assert.equal(plan.precision, 128);
+    const half = own(plan.rfft(x));
+    assert.equal(half.length, 3);
+    assert.equal(bin(half, 1)[0], 2);
+    check(plan.irfft(half), data);
+    check(plan.hilbertTransform(x), [0, 1, 0, -1]);
+    const analytic = own(plan.analyticSignal(x));
+    assert.equal(bin(analytic, 1)[1], 1);
+    const full = own(plan.fft(analytic));
+    assert.equal(bin(full, 1)[0], 4);
+    assert.equal(bin(own(plan.ifft(full)), 3)[1], -1);
+    assert.equal(bin(own(analytic.autocorrelate(128)), 0)[0], 4);
+    assert.equal(bin(own(analytic.correlate(analytic, 128)), 3)[0], 4);
+    assert.equal(bin(own(analytic.convolve(analytic, 128)), 1)[1], 2);
+    check(x.resample(2, 128), [1, -1]);
+    check(x.autocorrelate(128), [2, 0, -1, 0]);
+    check(x.correlate(x, 128), [0, -1, 0, 2, 0, -1, 0]);
+    check(x.convolve(x, 128), [1, 0, -2, 0, 1, 0, 0]);
+    for (const [forward, inverse] of [['dct', 'idct'], ['dstI', 'idstI'], ['dstII', 'idstII']]) {
+        check(own(x[forward](128))[inverse](128), data);
+    }
+    for (const n of [-1, 3.5, NaN, 2 ** 21]) {
+        assert.throws(() => new FftPlan(n, 128));
+        assert.throws(() => x.resample(n, 128));
+    }
+    assert.throws(() => plan.fft(half));
+    assert.throws(() => plan.irfft(analytic));
+    assert.throws(() => plan.rfft(own(new FloatVector())));
+    for (const obj of objects) obj.free();
+});
+
 test('averages require data and round once', () => {
     const v = new FloatVector(), a = f(1), b = f(7);
     for (const name of ['mean', 'meanSquare', 'rootMeanSquare']) {

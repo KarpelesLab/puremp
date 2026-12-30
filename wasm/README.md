@@ -347,6 +347,25 @@ total.free();
 values.free();
 ```
 
+### Fourier transforms
+
+Create a `new FftPlan(length, bits)` for repeated transforms. The plan
+accepts a `ComplexVector` for `fft` and `ifft`, or a `FloatVector` for
+`rfft`, `hilbertTransform` and `analyticSignal`. Pass the nonnegative
+frequency bins from `rfft` to `irfft` on a plan with the original signal
+length. Results are independent vectors. Free both the plan and each
+vector when done.
+
+`FloatVector` supports `dct`, `idct`, `dstI`, `idstI`, `dstII` and
+`idstII` with precision in bits. Use `resample(length, bits)` to change
+the grid of one period. Plan and resampling lengths can range from zero
+through 1,048,576, subject to available WebAssembly memory.
+
+Both vector types support linear `convolve(other, bits)`,
+`correlate(other, bits)` and `autocorrelate(bits)`. Transforms use
+guard bits and nearest rounding. See the [transform guide](../docs/fft.md)
+for scaling, signal boundaries and lag order.
+
 ### FloatMatrix
 
 `new FloatMatrix(rows, cols, vector)` copies a `FloatVector` in row-major

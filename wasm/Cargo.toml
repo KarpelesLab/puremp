@@ -16,7 +16,7 @@ crate-type = ["cdylib"]
 lfunctions = ["puremp/lfunctions", "puremp/interval"]
 
 [dependencies]
-puremp = { path = "..", default-features = false, features = ["float", "stats", "linalg", "complex", "numerics", "lattice"] }
+puremp = { path = "..", default-features = false, features = ["float", "fft", "stats", "linalg", "complex", "numerics", "lattice"] }
 wasm-bindgen = "=0.2.121"
 
 [profile.release]

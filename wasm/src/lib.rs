@@ -24,6 +24,7 @@ macro_rules! float_methods {
 
 mod approximation;
 mod complex;
+mod fourier;
 mod lattice;
 #[cfg(feature = "lfunctions")]
 mod lfunctions;
@@ -315,7 +316,7 @@ impl Rational {
 pub struct Float(F);
 
 impl Float {
-    fn wrap(x: F) -> JsResult<Self> {
+    fn validate(x: &F) -> JsResult<()> {
         if !x.is_finite() {
             return Err(puremp::Error::Domain.into());
         }
@@ -326,6 +327,11 @@ impl Float {
         {
             return Err(JsError::new("binary exponent out of range"));
         }
+        Ok(())
+    }
+
+    fn wrap(x: F) -> JsResult<Self> {
+        Self::validate(&x)?;
         Ok(Self(x))
     }
     fn p(&self, precision: Option<f64>) -> JsResult<u64> {

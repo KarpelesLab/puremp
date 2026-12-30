@@ -12,7 +12,7 @@ from . import (
 
 __all__ = [
     "DirichletCharacter", "DirichletSeries", "EulerFactor", "EulerProductPlan",
-    "QExpansion", "ModularFormBasis", "LevelOneCuspForm",
+    "QExpansion", "ModularFormBasis", "LevelOneCuspForm", "ManinRelations", "CriticalPeriods",
 ]
 
 
@@ -837,3 +837,108 @@ class LevelOneCuspForm(_Object):
         """Return completed values at all critical integers, starting at 1."""
         return self._call("completed_critical_values", self,
                           *_rounded(precision, rounding), result=FloatMatrix)[0]
+
+    def critical_periods(self):
+        """Recover exact period ratios of a nonzero rational T_2 eigenform."""
+        return CriticalPeriods(self)
+
+
+_manin = _API("manin_relations", aggregate=True)
+_periods = _API("critical_periods", aggregate=True)
+_MR, _CP = _manin.ptr, _periods.ptr
+_manin.optional("new", _MR, _U32)
+_manin.optional("weight", _U32, _MR)
+for _name in ("odd", "even", "odd_kernel", "even_kernel"):
+    _manin.optional(_name, _M, _MR)
+
+_cusp.optional("critical_periods", _CP, _L)
+_periods.optional("weight", _U32, _CP)
+_periods.optional("t2_eigenvalue", _I, _CP)
+_periods.optional("ratio", _R, _CP, _U32)
+for _name in ("quotient", "scaled_l_quotient"):
+    _periods.optional(_name, _R, _CP, _U32, _U32)
+for _name in ("ratios", "odd_polynomial", "even_polynomial"):
+    _periods.optional(_name, _M, _CP)
+
+
+class ManinRelations(_Object):
+    """Integral equations for completed critical values at a fixed even weight."""
+
+    __slots__ = ()
+    _api = _manin
+
+    def __new__(cls, weight):
+        return cls._call("new", _integer(weight, 32))
+
+    @property
+    def weight(self):
+        return _checked(_manin.weight(self), _U32(-1).value)
+
+    def __reduce__(self):
+        return type(self), (self.weight,)
+
+    def odd(self):
+        """Return the system for critical integers 1, 3, ..., k-1."""
+        return self._call("odd", self, result=Matrix)
+
+    def even(self):
+        """Return the system for critical integers 2, 4, ..., k-2."""
+        return self._call("even", self, result=Matrix)
+
+    def odd_kernel(self):
+        """Basis of the rational nullspace of odd(), one vector per row."""
+        return self._call("odd_kernel", self, result=Matrix)
+
+    def even_kernel(self):
+        """Basis of the rational nullspace of even(), one vector per row."""
+        return self._call("even_kernel", self, result=Matrix)
+
+
+class CriticalPeriods(_Object):
+    """Exact ratios and normalized polynomial parts of a rational T_2 eigenform."""
+
+    __slots__ = ("_form",)
+    _api = _periods
+
+    def __new__(cls, form):
+        result = cls._own(_cusp.require("critical_periods")(
+            _expect(form, LevelOneCuspForm)), ValueError)
+        # Store the defining form for lossless reconstruction on unpickling.
+        object.__setattr__(result, "_form", form)
+        return result
+
+    def __reduce__(self):
+        return type(self), (self._form,)
+
+    @property
+    def weight(self):
+        return _checked(_periods.weight(self), _U32(-1).value)
+
+    @property
+    def t2_eigenvalue(self):
+        return self._call("t2_eigenvalue", self, result=Int)
+
+    def ratios(self):
+        """Return ratio(s) for s = 1, ..., k-1."""
+        return _row(_periods.ratios(self))
+
+    def ratio(self, s):
+        """Divide the completed value by the one at 1 (odd s) or 2 (even s)."""
+        return self._call("ratio", self, _integer(s, 32), result=Rational)
+
+    def quotient(self, s, t):
+        """Return Lambda(f,s) / Lambda(f,t) for same-parity critical integers."""
+        return self._call("quotient", self, _integer(s, 32), _integer(t, 32), result=Rational)
+
+    def scaled_l_quotient(self, s, t):
+        """Return L(f,s) / ((2 pi)**(s-t) L(f,t)) exactly."""
+        return self._call("scaled_l_quotient", self,
+                          _integer(s, 32), _integer(t, 32), result=Rational)
+
+    def even_polynomial(self):
+        """Even part divided by i Lambda(f,1), coefficients in ascending order."""
+        return _row(_periods.even_polynomial(self))
+
+    def odd_polynomial(self):
+        """Odd part divided by Lambda(f,2), coefficients in ascending order."""
+        return _row(_periods.odd_polynomial(self))

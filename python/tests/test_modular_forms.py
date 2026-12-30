@@ -4,7 +4,7 @@ import pickle
 import unittest
 
 from puremp import (
-    DirichletCharacter, DirichletSeries, Float, LevelOneCuspForm, ModularFormBasis,
+    DirichletCharacter, DirichletSeries, Float, LevelOneCuspForm, ManinRelations, ModularFormBasis,
     QExpansion, Rational, RoundingMode,
 )
 
@@ -125,3 +125,35 @@ class ModularForms(unittest.TestCase):
             LevelOneCuspForm.discriminant().completed_critical_values(4097)
         with self.assertRaises(TypeError):
             LevelOneCuspForm.discriminant().critical_values(rounding=3)
+
+
+class Periods(unittest.TestCase):
+    def test_manin(self):
+        system = ManinRelations(12)
+        self.assertEqual(pickle.loads(pickle.dumps(system)).weight, 12)
+        self.assertEqual(system.odd_kernel().shape, (2, 6))
+        self.assertEqual(system.even_kernel().shape, (1, 5))
+        for a, kernel in [(system.odd(), system.odd_kernel()),
+                          (system.even(), system.even_kernel())]:
+            self.assertTrue(all(x == 0 for row in a @ kernel.T for x in row))
+        self.assertEqual(ManinRelations(2).odd_kernel().shape, (0, 1))
+        self.assertEqual(ManinRelations(2).even_kernel().shape, (0, 0))
+
+    def test_exact_periods(self):
+        periods = LevelOneCuspForm.discriminant().critical_periods()
+        self.assertEqual((periods.weight, periods.t2_eigenvalue), (12, -24))
+        self.assertEqual(periods.ratios(), tuple(periods.ratio(k) for k in range(1, 12)))
+        self.assertEqual(periods.ratio(3), Rational(691, 1620))
+        self.assertEqual(periods.quotient(4, 6), Rational(5, 4))
+        self.assertEqual(periods.scaled_l_quotient(4, 6), 25)
+        self.assertEqual(periods.odd_polynomial()[3], Rational(-125, 2))
+        self.assertEqual(periods.even_polynomial()[2], Rational(691, 36))
+        self.assertEqual(pickle.loads(pickle.dumps(periods)).ratios(), periods.ratios())
+        with self.assertRaises(ValueError):
+            periods.quotient(1, 2)
+        with self.assertRaises(ValueError):
+            periods.ratio(0)
+        with self.assertRaises(ValueError):
+            LevelOneCuspForm(12, QExpansion([0, 0])).critical_periods()
+        with self.assertRaises(ValueError):
+            ManinRelations(129)

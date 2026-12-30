@@ -542,6 +542,33 @@ integrals, returning the value at s in slot s−1. All four accept precision
 and rounding arguments. Construct Δ directly with
 `LevelOneCuspForm.discriminant()`.
 
+For a nonzero rational T₂ eigenform with uniquely determined period
+ratios, `critical_periods()` solves exact linear equations. It divides
+each completed value by the one at 1 for odd indices or 2 for even
+indices. `quotient(s,t)` uses any two critical integers of the same
+parity with nonzero denominator. The scaled quotient removes the power
+of 2π from the corresponding quotient of ordinary L-values.
+
+```pycon
+>>> from puremp import ManinRelations
+>>> periods = f.critical_periods()
+>>> periods.t2_eigenvalue, periods.ratio(3)
+(Int('-24'), Rational('691/1620'))
+>>> periods.quotient(4, 6), periods.scaled_l_quotient(4, 6)
+(Rational('5/4'), Rational('25'))
+>>> system = ManinRelations(12)
+>>> system.odd_kernel().shape, system.even_kernel().shape
+((2, 6), (1, 5))
+
+```
+
+The normalized period polynomials `even_polynomial()` and
+`odd_polynomial()` return tuples in ascending powers. The Manin matrices
+`odd()` and `even()` apply to all level-one cusp forms of the given
+weight. Columns follow increasing critical integers of the indicated
+parity. Each kernel has one rational basis vector per row and can
+include solutions beyond those from cusp forms.
+
 ## Real intervals
 
 ```pycon

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare Rust numerical solvers against analytic or high-precision mpmath results."""
+"""Compare Rust numerical solvers and L-functions against analytic and mpmath results."""
 
 import argparse
 from fractions import Fraction
@@ -10,6 +10,8 @@ import random
 import subprocess
 import tempfile
 
+from differential import BINARY, TWO, binary
+
 try:
     import mpmath as mp
 except ImportError as exc:
@@ -17,6 +19,16 @@ except ImportError as exc:
 
 ROOT = Path(__file__).resolve().parents[1]
 GRID = (-3, -2.75, -1, 0, 0.25, 1.5, 2, 2.5, 4)
+# Modulus, real and imaginary numerators, common binary shift. The two
+# near-critical inputs differ from Re(s) = 1/2 by exactly 2^-20.
+L_INPUTS = (
+    (1, (1 << 19) + 1, 113 << 17, 20),
+    (4, 3, 0, 1),
+    (8, 1, 0, 0),
+    (5, 2, 11, 2),
+    (7, (1 << 19) - 1, 9 << 17, 20),
+    (10, -3, -2, 2),
+)
 
 
 def run(requests):
@@ -36,7 +48,7 @@ path = {json.dumps(str(ROOT / "tools/numerics_differential.rs"))}
 [dependencies.puremp]
 path = {json.dumps(str(ROOT))}
 default-features = false
-features = ["linalg", "complex", "numerics", "roots", "sparse", "fft"]
+features = ["linalg", "complex", "numerics", "roots", "sparse", "fft", "lfunctions"]
 """)
         data = "".join(" ".join(map(str, request)) + "\n" for request in requests)
         output = subprocess.check_output(
@@ -311,6 +323,44 @@ def interpolation_reference():
     return results
 
 
+def l_reference(inputs):
+    """Use complete character periods even when the Rust path removes Euler factors."""
+    q, re, im, shift = inputs
+    s = (mp.mpc(re, im) if im else mp.mpf(re)) / (1 << shift)
+    if q == 1:
+        gamma_r = mp.gamma(s / 2) * mp.pi**(-s / 2)
+        return {
+            "gamma_r": gamma_r,
+            "gamma_c": 2 * mp.gamma(s) * (2 * mp.pi)**(-s),
+            "completed_zeta": gamma_r * mp.zeta(s),
+        }
+    w = mp.expjpi(mp.mpf(2) / 3)
+    period = {
+        4: [0, 1, 0, -1],
+        5: [0, 1, mp.j, -mp.j, -1],
+        7: [0, 1, mp.conj(w), w, w, mp.conj(w), 1],
+        8: [0, 1, 0, -1, 0, -1, 0, 1],
+        10: [0, 1, 0, -mp.j, 0, 0, 0, mp.j, 0, -1],
+    }[q]
+    value = mp.dirichlet(s, period)
+    x = (s + int(period[-1] == -1)) / 2
+    return {
+        ("complex_dirichlet_l" if im else "real_dirichlet_l"): value,
+        "completed_l": (q / mp.pi)**x * mp.gamma(x) * value,
+    }
+
+
+def rounded_components(z, bits):
+    """Round each dyadic mpmath component with the independent integer reference."""
+    parts = []
+    for x in (mp.re(z), mp.im(z)):
+        if not mp.isfinite(x):
+            raise ArithmeticError(f"nonfinite L-function reference {z}")
+        mantissa, exponent = mp.frexp(x)
+        parts.append(int(mp.ldexp(mantissa, mp.mp.prec)) * TWO**(exponent - mp.mp.prec))
+    return [binary(x, bits, mode) for mode in BINARY for x in parts]
+
+
 def reference(inputs):
     if not inputs:
         # Exact solution of y' = k(t² - y) at t=1 with y(0)=0.
@@ -344,6 +394,8 @@ def reference(inputs):
             "constrained_least_squares": [i / mp.sqrt(13) for i in (2, 3)],
         }
 
+    if len(inputs) == 4:
+        return l_reference(inputs)
     if len(inputs) != 18:
         return transform_reference(inputs)
 
@@ -426,6 +478,22 @@ def compare(case, request, results):
         if expected.keys() != results.keys():
             raise ValueError(f"case {case} missing or extra results: {expected.keys() ^ results.keys()}")
         for name, target in expected.items():
+            if len(inputs) == 4:
+                rounded = rounded_components(target, bits)
+                if rounded != rounded_components(check[name], bits):
+                    raise ArithmeticError(f"unstable rounded reference for case {case} {name}")
+                actual = results[name]
+                if len(actual) != len(rounded):
+                    raise ValueError(f"invalid result length for case {case} {name}")
+                failed = [mode for i, mode in enumerate(BINARY)
+                          if actual[2*i:2*i+2] != rounded[2*i:2*i+2]]
+                delta = max(abs(x-y) for x, y in zip(actual, rounded)) / max(1, *map(abs, rounded))
+                yield {
+                    "case": case, "name": name, "precision": bits, "required_bits": None,
+                    "scaled_error": mp.nstr(mp.mpf(delta.numerator) / delta.denominator, 12),
+                    "mismatched_modes": failed, "passed": not failed,
+                }
+                continue
             if error(name, check[name], target) > mp.ldexp(1, -bits - 32):
                 raise ArithmeticError(f"unstable reference for case {case} {name}")
             values = [mp.mpf(v.numerator) / v.denominator for v in results[name]]
@@ -477,6 +545,7 @@ def main():
     transforms.extend([1, *(rng.randint(-32, 32) for _ in range(2 * 46))]
                       for _ in range(args.cases))
     requests.extend([p, *sample] for p in args.bits for sample in transforms)
+    requests.extend([p, *sample] for p in args.bits for sample in L_INPUTS)
     print(f"mpmath {mp.__version__}  seed {args.seed}  matrices per precision {args.cases}")
     results = run(requests)
     rows = [row for case, request in enumerate(requests)
@@ -492,8 +561,9 @@ def main():
     for (bits, name), group in sorted(groups.items()):
         worst = max(group, key=lambda r: mp.mpf(r["scaled_error"]))
         mark = "" if all(r["passed"] for r in group) else " FAIL"
+        limit = "exact" if worst["required_bits"] is None else f"2^-{worst['required_bits']}"
         print(f"{bits:4}   {name:31} {worst['scaled_error']:>19}  "
-              f"2^-{worst['required_bits']:<6} {worst['case']:4}{mark}")
+              f"{limit:<9} {worst['case']:4}{mark}")
     failures = sum(not row["passed"] for row in rows)
     print(f"{len(rows)} comparisons, {failures} failures")
     if failures:

@@ -104,3 +104,11 @@ jobs:
           name: special-accuracy-${{ github.sha }}
           path: special-accuracy.md
           if-no-files-found: error
+      - name: Compare numerical solvers and L-functions with mpmath
+        run: python3 tools/numerics_differential.py --json numerical-accuracy.json
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && hashFiles('numerical-accuracy.json') != '' }}
+        with:
+          name: numerical-accuracy-${{ github.sha }}
+          path: numerical-accuracy.json
+          if-no-files-found: error

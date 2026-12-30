@@ -254,13 +254,14 @@ CI publishes the Markdown tables in the job summary and the
 default corpus. Scheduled and manual runs use 24 sampled inputs per
 function at 128 bits and the workflow run ID as seed.
 
-## Numerical solvers and complex matrices
+## Numerical solvers, complex matrices and L-functions
 
-The standalone [numerical driver](../tools/numerics_differential.py)
+The [numerical driver](../tools/numerics_differential.py)
 builds a [Rust adapter](../tools/numerics_differential.rs) in a temporary
 Cargo package with offline resolution. It needs mpmath and a Rust
-toolchain. Run it from the repository root with the default sample and
-an optional JSON report.
+toolchain. The differential workflow runs the default sample and saves
+the JSON report as the `numerical-accuracy-<commit>` artifact. To reproduce
+it locally, run this command from the repository root.
 
 ```sh
 python3 tools/numerics_differential.py --bits 53 113 256 --cases 3 --seed 76081 \
@@ -273,6 +274,28 @@ The JSON includes the inputs, mpmath version, seed, error and limit for
 each comparison. Match a failing case number to the zero-based index in
 `requests`. Run the command with the same seed, precisions and case
 count to reproduce it.
+
+### L-functions and gamma factors
+
+At every requested precision the driver checks Dirichlet L-values,
+completed Dirichlet L-values, completed zeta, Γℝ and Γℂ. It passes a full
+character period to `mpmath.dirichlet` and computes the completion directly
+from the modulus, parity and `mpmath.gamma`. The samples include real
+quadratic characters of moduli 4 and 8, a quartic character modulo 5 and
+its induction to modulus 10, and a cubic character modulo 7. The induced
+case at −¾ − ½i exercises the Rust functional equation and the missing
+Euler factor at 2. The complex samples cover the critical line and real
+parts ½ ± 2⁻²⁰.
+
+The Rust adapter checks the precision of each output component. The
+Python driver rounds each mpmath component at p + 80 and p + 160 working
+bits using the integer-based binary reference. Both runs must agree
+in all five rounding modes. Rows marked `exact` require each Rust fraction
+to equal its rounded reference. Their reported errors measure differences
+from these rounded targets. The JSON records any failing directions in
+`mismatched_modes`. The comparisons do not distinguish signs of zero.
+
+### Solver and matrix tolerances
 
 The Rust adapter returns exact fractions. The driver checks reference
 stability at p + 80 and p + 160 bits. The scaled error is the largest

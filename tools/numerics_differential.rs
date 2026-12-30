@@ -1,13 +1,15 @@
 //! Exact binary outputs for the optional mpmath numerical solver check.
 //! After the precision, zero integers select solvers and 18 select matrices.
+//! Four integers select L-functions at (real + i·imag) / 2^shift by modulus.
 //! Transform requests have odd length after the precision. They start with
 //! 2, rows, cols for complex matrices or 1 for a pair of real data sets.
 use puremp::{
     BarycentricInterpolator, ChebyshevPlan, Complex, CubicSpline, Dirichlet2Plan, FiniteDifference,
     Float, GaussRule, Matrix, Result,
-    RoundingMode::Nearest,
+    RoundingMode::{self, Nearest},
     SparseMatrix, correlate_real, dct, dct2, dst_i, dst_i2, dst_ii, dst_ii2, fft2, idct, idct2,
     idst_i, idst_i2, idst_ii, idst_ii2, ifft2, integrate_piecewise, irfft, irfft2,
+    lfunctions::{DirichletCharacter, checked_completed_zeta, checked_gamma_c, checked_gamma_r},
     linalg::{
         complex_generalized_eigen, complex_generalized_schur, complex_matrix_exp,
         complex_matrix_log, complex_matrix_sqrt, generalized_hermitian_eigen,
@@ -40,6 +42,67 @@ fn emit_complex(case: usize, name: &str, values: &[C]) {
         .flat_map(|z| [z.re.clone(), z.im.clone()])
         .collect();
     emit(case, name, &components);
+}
+
+fn l_functions(case: usize, p: u64, inputs: &[i32]) -> Result<()> {
+    let [q, re, im, shift] = *inputs else {
+        unreachable!()
+    };
+    let part = |x| Float::from_f64(f64::from(x), p, Nearest).checked_ldexp(-i64::from(shift));
+    let s = C::new(part(re)?, part(im)?);
+    let check = |name, eval: &dyn Fn(RoundingMode) -> Result<C>| -> Result<()> {
+        // Match BINARY in tools/differential.py. Fractions retain the values
+        // exactly, so also check the requested precision before conversion.
+        let mut values = Vec::new();
+        for mode in [
+            Nearest,
+            RoundingMode::TowardZero,
+            RoundingMode::TowardPositive,
+            RoundingMode::TowardNegative,
+            RoundingMode::AwayFromZero,
+        ] {
+            let z = eval(mode)?;
+            assert_eq!((z.re.precision(), z.im.precision()), (p, p));
+            values.push(z);
+        }
+        emit_complex(case, name, &values);
+        Ok(())
+    };
+    if q == 1 {
+        check("gamma_r", &|mode| checked_gamma_r(&s, p, mode))?;
+        check("gamma_c", &|mode| checked_gamma_c(&s, p, mode))?;
+        return check("completed_zeta", &|mode| {
+            checked_completed_zeta(&s, p, mode)
+        });
+    }
+    let chi = match q {
+        4 => DirichletCharacter::quadratic(-4)?,
+        8 => DirichletCharacter::quadratic(8)?,
+        5 | 10 => {
+            let quartic = DirichletCharacter::from_exponents(
+                5,
+                4,
+                &[None, Some(0), Some(1), Some(3), Some(2)],
+            )?;
+            if q == 5 { quartic } else { quartic.induce(10)? }
+        }
+        7 => DirichletCharacter::from_exponents(
+            7,
+            3,
+            &[None, Some(0), Some(2), Some(1), Some(1), Some(2), Some(0)],
+        )?,
+        _ => panic!("invalid L-function request"),
+    };
+    if im == 0 {
+        check("real_dirichlet_l", &|mode| {
+            Ok(C::new(chi.checked_l(&s.re, p, mode)?, Float::zero(p)))
+        })?;
+    } else {
+        check("complex_dirichlet_l", &|mode| {
+            chi.checked_complex_l(&s, p, mode)
+        })?;
+    }
+    check("completed_l", &|mode| chi.checked_completed_l(&s, p, mode))
 }
 
 fn transforms(case: usize, p: u64, inputs: &[i32]) -> Result<()> {
@@ -484,6 +547,7 @@ fn main() -> Result<()> {
         let inputs: Vec<i32> = fields.map(|v| v.parse().unwrap()).collect();
         match inputs.len() {
             0 => solvers(case, p)?,
+            4 => l_functions(case, p, &inputs)?,
             18 => matrices(case, p, &inputs)?,
             _ => transforms(case, p, &inputs)?,
         }

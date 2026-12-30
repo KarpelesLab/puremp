@@ -318,3 +318,161 @@ fn large_tau_matches_the_hecke_recurrence() {
         assert_eq!(tau.coefficient(n), Some(&ramanujan_tau(n).unwrap()));
     }
 }
+
+#[test]
+fn serre_derivatives_and_real_twists() {
+    use puremp::lfunctions::DirichletCharacter;
+    let n = 70;
+    let e4 = e(4, n);
+    let e6 = e(6, n);
+    let delta = QExpansion::discriminant(n).unwrap();
+    assert_eq!(
+        e4.serre_derivative(4).unwrap(),
+        e6.scale(&"-1/3".parse().unwrap()).unwrap()
+    );
+    assert_eq!(
+        e6.serre_derivative(6).unwrap(),
+        e(8, n).scale(&"-1/2".parse().unwrap()).unwrap()
+    );
+    assert!(
+        delta
+            .serre_derivative(12)
+            .unwrap()
+            .coefficients()
+            .iter()
+            .all(Rational::is_zero)
+    );
+    assert_eq!(delta.serre_derivative(513), Err(Error::ResourceLimit));
+    let j = QExpansion::j_invariant(n).unwrap();
+    assert_eq!(j.serre_derivative(0).unwrap(), j.theta().unwrap());
+    assert_eq!(
+        j.mul(&delta).unwrap().serre_derivative(12).unwrap(),
+        j.theta().unwrap().mul(&delta).unwrap()
+    );
+    let chi = DirichletCharacter::quadratic(-4).unwrap();
+    let twisted = j.twist(&chi).unwrap();
+    assert_eq!(
+        twisted.truncate(3).unwrap().coefficients(),
+        q(&[-1, 0, 196884, 0, -864299970])
+    );
+    assert_eq!(
+        delta.twist(&chi).unwrap().to_dirichlet_series().unwrap(),
+        delta.to_dirichlet_series().unwrap().twist(&chi).unwrap()
+    );
+    let quartic =
+        DirichletCharacter::from_exponents(5, 4, &[None, Some(0), Some(1), Some(3), Some(2)])
+            .unwrap();
+    assert_eq!(delta.twist(&quartic), Err(Error::Domain));
+}
+
+#[test]
+fn level_one_triangular_bases() {
+    use puremp::lfunctions::ModularFormBasis;
+    let n = 30;
+    for weight in 0..=60 {
+        let dimension = (0..=weight / 6)
+            .filter(|b| (weight - 6 * b) % 4 == 0)
+            .count();
+        let basis = ModularFormBasis::new(weight, n).unwrap();
+        assert_eq!(basis.weight(), weight);
+        assert_eq!(basis.through(), n);
+        assert_eq!(basis.dimension(), dimension);
+        for (j, f) in basis.forms().iter().enumerate() {
+            assert_eq!(f.through(), n as i32);
+            assert!(f.coefficients()[..j].iter().all(Rational::is_zero));
+            assert_eq!(f.coefficient(j as i32), Some(&Rational::ONE));
+        }
+        let coordinates = (0..dimension)
+            .map(|j| Rational::new(Int::from(2 * j + 1), Int::from(j + 2)))
+            .collect::<Vec<_>>();
+        let f = basis.compose(&coordinates).unwrap();
+        assert_eq!(basis.decompose(&f).unwrap(), coordinates);
+        if weight >= 4 && dimension != 0 {
+            let normalized = e(weight, n);
+            let c = basis.decompose(&normalized).unwrap();
+            assert_eq!(c[0], Rational::ONE);
+            assert_eq!(basis.compose(&c).unwrap(), normalized);
+        }
+    }
+    let basis = ModularFormBasis::new(12, n).unwrap();
+    assert_eq!(
+        basis.decompose(&e(12, n)).unwrap(),
+        [Rational::ONE, "-432000/691".parse().unwrap()]
+    );
+    let short_delta = QExpansion::new(1, q(&[1, -24, 252])).unwrap();
+    assert_eq!(basis.decompose(&short_delta).unwrap(), q(&[0, 1]));
+    let zero_pole = QExpansion::new(-1, q(&[0, 0, 1, -24, 252])).unwrap();
+    assert_eq!(basis.decompose(&zero_pole).unwrap(), q(&[0, 1]));
+}
+
+#[test]
+fn hecke_matrices_and_relations() {
+    use puremp::{Matrix, lfunctions::ModularFormBasis};
+    let basis = ModularFormBasis::new(12, 50).unwrap();
+    assert_eq!(
+        basis.hecke_matrix(2).unwrap(),
+        Matrix::new(2, 2, q(&[2049, 0, -1296000, -24]))
+    );
+    let basis = ModularFormBasis::new(36, 80).unwrap();
+    let t2 = basis.hecke_matrix(2).unwrap();
+    let t3 = basis.hecke_matrix(3).unwrap();
+    assert_eq!(t2.mul(&t3), t3.mul(&t2));
+    assert_eq!(t2.mul(&t3), basis.hecke_matrix(6).unwrap());
+    let t4 = basis.hecke_matrix(4).unwrap();
+    let square = t2.mul(&t2);
+    for i in 0..basis.dimension() {
+        for j in 0..basis.dimension() {
+            let correction = if i == j {
+                Rational::from(1i64 << 35)
+            } else {
+                Rational::ZERO
+            };
+            assert_eq!(square.get(i, j), &t4.get(i, j).add(&correction));
+        }
+    }
+    assert_eq!(
+        ModularFormBasis::new(2, 0)
+            .unwrap()
+            .hecke_matrix(2)
+            .unwrap()
+            .rows(),
+        0
+    );
+    assert_eq!(
+        ModularFormBasis::new(0, 0)
+            .unwrap()
+            .hecke_matrix(6)
+            .unwrap()
+            .as_slice(),
+        q(&[2])
+    );
+}
+
+#[test]
+fn basis_precision_and_inconsistent_data() {
+    use puremp::lfunctions::ModularFormBasis;
+    assert_eq!(ModularFormBasis::new(24, 1), Err(Error::Domain));
+    assert_eq!(ModularFormBasis::new(514, 20), Err(Error::ResourceLimit));
+    assert_eq!(
+        ModularFormBasis::new(0, usize::MAX),
+        Err(Error::ResourceLimit)
+    );
+    let basis = ModularFormBasis::new(24, 12).unwrap();
+    assert_eq!(basis.compose(&q(&[1, 2])), Err(Error::Domain));
+    assert_eq!(basis.decompose(&e(24, 1)), Err(Error::Domain));
+    assert_eq!(basis.decompose(&e(24, 13)), Err(Error::Domain));
+    assert_eq!(
+        basis.decompose(&QExpansion::j_invariant(8).unwrap()),
+        Err(Error::Domain)
+    );
+    let mut altered = e(24, 12).coefficients().to_vec();
+    altered[12] = Rational::ZERO;
+    assert_eq!(
+        basis.decompose(&QExpansion::new(0, altered).unwrap()),
+        Err(Error::Domain)
+    );
+    assert!(basis.hecke_matrix(6).is_ok());
+    assert_eq!(basis.hecke_matrix(7), Err(Error::Domain));
+    assert_eq!(basis.hecke_matrix(0), Err(Error::Domain));
+    assert_eq!(basis.hecke_matrix(65537), Err(Error::ResourceLimit));
+}

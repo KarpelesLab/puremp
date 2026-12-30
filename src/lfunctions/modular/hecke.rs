@@ -9,7 +9,7 @@ use crate::{
 };
 use alloc::{vec, vec::Vec};
 
-fn index(m: usize) -> Result<i32> {
+pub(super) fn index(m: usize) -> Result<i32> {
     if m == 0 {
         return Err(Error::Domain);
     }

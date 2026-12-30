@@ -114,3 +114,38 @@ fn clear_denominators(xs: &[Rational]) -> Result<(Vec<Int>, Int)> {
     }
     Ok((scaled, den))
 }
+
+impl QExpansion {
+    /// Serre derivative Dₖ = θ − k E₂/12. For a modular form of weight
+    /// k it has weight k+2. The input window and signed exponents are
+    /// preserved. The weight is limited to 512.
+    pub fn serre_derivative(&self, weight: u32) -> Result<Self> {
+        if weight > super::MAX_WEIGHT {
+            return Err(Error::ResourceLimit);
+        }
+        let theta = self.theta()?;
+        if weight == 0 {
+            return Ok(theta);
+        }
+        let e2 = Self::eisenstein(2, self.coefficients.len() - 1)?;
+        let scalar = Rational::new(Int::from(weight), Int::from(12));
+        theta.sub(&e2.mul(self)?.scale(&scalar)?)
+    }
+
+    /// Multiply a(n) by χ(n), including at zero and negative exponents.
+    /// A nonreal character gives [`Error::Domain`].
+    pub fn twist(&self, chi: &crate::lfunctions::DirichletCharacter) -> Result<Self> {
+        if !chi.is_real() {
+            return Err(Error::Domain);
+        }
+        Self::tabulate(self.first, self.through(), |n| {
+            let a = &self.coefficients[(n - self.first) as usize];
+            let residue = n.rem_euclid(chi.modulus() as i32) as usize;
+            match chi.exponent(residue) {
+                None => Rational::ZERO,
+                Some(0) => a.clone(),
+                _ => -a,
+            }
+        })
+    }
+}

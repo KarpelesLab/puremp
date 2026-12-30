@@ -141,6 +141,67 @@ and uses the Hecke recurrence. This supports any machine-sized index
 whose prime divisors are at most 65,536. Hecke operator indices are
 limited to 1 through 65,536 and weights to 0 through 512.
 
+### Serre derivatives and twists
+
+The Serre derivative is Dₖ f = θf − (k/12) E₂ f. Applied to a
+modular form of weight k it gives a modular form of weight k+2.
+The calculation uses the entire stored range, including negative
+powers, and requires E₂ through the difference of its endpoints.
+At weight zero it simply applies θ.
+
+```rust
+use puremp::lfunctions::QExpansion;
+
+let e4 = QExpansion::eisenstein(4, 30)?;
+let e6 = QExpansion::eisenstein(6, 30)?;
+assert_eq!(e4.serre_derivative(4)?, e6.scale(&"-1/3".parse()?)?);
+# Ok::<(), puremp::Error>(())
+```
+
+For a real Dirichlet character χ, `twist(&chi)` multiplies each
+coefficient a(n) by χ(n), using the residue of n even for negative
+exponents. At exponent zero the coefficient vanishes for characters
+of modulus greater than one.
+
+### Decomposing level-one forms
+
+For weight k, `ModularFormBasis` uses the forms
+
+```text
+fⱼ = E₄ᵃ E₆ᵇ Δʲ,    4a + 6b + 12j = k,    b ∈ {0, 1}.
+```
+
+Indexing starts at j = 0. Each fⱼ has first nonzero term qʲ, so the
+first d coefficients determine the coordinates in a space of dimension
+d. All but the first basis vector are cusp forms. Weight zero gives
+the constant functions. Weight two and odd weights give the zero
+space. The maximum basis weight is 512 and its maximum order is 8192.
+
+```rust
+use puremp::{Rational, lfunctions::{ModularFormBasis, QExpansion}};
+
+let basis = ModularFormBasis::new(12, 50)?;
+let e12 = QExpansion::eisenstein(12, 50)?;
+let coordinates = basis.decompose(&e12)?;
+assert_eq!(coordinates, [Rational::ONE, "-432000/691".parse()?]);
+assert_eq!(basis.compose(&coordinates)?, e12);
+
+let t2 = basis.hecke_matrix(2)?;
+assert_eq!(t2.get(1, 1), &Rational::from(-24));
+# Ok::<(), puremp::Error>(())
+```
+
+A decomposition checks the entire supplied prefix. Its last exponent
+must be nonnegative and at least d−1, and the basis must reach at
+least that exponent. Any nonzero principal part or inconsistent
+coefficient gives `Error::Domain`. Agreement for finitely many
+coefficients alone cannot establish modularity.
+
+Column j of `hecke_matrix(m)` gives the coordinates of Tₘ fⱼ.
+Computing the matrix requires the basis through at least m(d−1).
+For a nonempty basis, removing the first row and column gives
+the action on cusp forms.
+
 ### Computation and limits
 
 Jacobi's identity gives a sparse series

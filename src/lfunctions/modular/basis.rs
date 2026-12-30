@@ -1,0 +1,179 @@
+//! Triangular bases over the rationals for level-one modular forms.
+
+use super::{MAX_LIMBS, MAX_WEIGHT, QExpansion, charge_rational, hecke};
+use crate::{Error, Matrix, Rational, Result};
+use alloc::{vec, vec::Vec};
+
+/// A basis for holomorphic modular forms on SL₂(ℤ) of a fixed weight.
+///
+/// The jth basis vector, indexed from zero, is E₄ᵃ E₆ᵇ Δʲ with
+/// 4a + 6b + 12j = k and b either 0 or 1. Its first nonzero term is qʲ.
+/// All columns except the first span the cusp forms. Odd weights and
+/// weight two give the zero space.
+///
+/// See [`QExpansion`] for examples of decomposition and Hecke matrices.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ModularFormBasis {
+    weight: u32,
+    through: usize,
+    forms: Vec<QExpansion>,
+}
+
+impl ModularFormBasis {
+    /// Compute a basis through qᴺ. The bound N must be at least the
+    /// largest leading exponent, i.e. dimension − 1. The weight is
+    /// limited to 512 and N to 8192. The complete basis shares the
+    /// limb budget of one [`QExpansion`].
+    pub fn new(weight: u32, through: usize) -> Result<Self> {
+        if weight > MAX_WEIGHT || through > 8192 {
+            return Err(Error::ResourceLimit);
+        }
+        if weight == 2 || !weight.is_multiple_of(2) {
+            return Ok(Self {
+                weight,
+                through,
+                forms: Vec::new(),
+            });
+        }
+        // Write k = 12m + r with r in {0, 4, 6, 8, 10, 14}. In these
+        // weights the normalized E_r is the required E₄ᵃ E₆ᵇ.
+        let r = if weight % 12 == 2 { 14 } else { weight % 12 };
+        let m = ((weight - r) / 12) as usize;
+        if through < m {
+            return Err(Error::Domain);
+        }
+        let seed = if r == 0 {
+            let mut c = vec![Rational::ZERO; through + 1];
+            c[0] = Rational::ONE;
+            QExpansion::new(0, c)?
+        } else {
+            QExpansion::eisenstein(r, through)?
+        };
+
+        let mut remaining = MAX_LIMBS;
+        let mut forms = Vec::with_capacity(m + 1);
+        let charge = |remaining: &mut usize, form: &QExpansion| -> Result<()> {
+            for c in form.coefficients() {
+                charge_rational(remaining, c)?;
+            }
+            Ok(())
+        };
+        charge(&mut remaining, &seed)?;
+        forms.push(seed);
+        if m > 0 {
+            // Generate E_r (E₄³)^i once per i. Reverse the rows and
+            // multiply them in place by successive powers of Δ.
+            let e4 = QExpansion::eisenstein(4, through)?;
+            let cube = e4.mul(&e4)?.mul(&e4)?;
+            for i in 0..m {
+                let next = forms[i].mul(&cube)?;
+                charge(&mut remaining, &next)?;
+                forms.push(next);
+            }
+            forms.reverse();
+            let delta = QExpansion::discriminant(through)?;
+            let mut power = delta.clone();
+            for (j, row) in forms.iter_mut().enumerate().skip(1) {
+                if j > 1 {
+                    power = power.mul(&delta)?.truncate(through as i32)?;
+                }
+                for c in row.coefficients() {
+                    remaining += c.numerator().limbs().len() + c.denominator().limbs().len();
+                }
+                *row = row.mul(&power)?;
+                charge(&mut remaining, row)?;
+            }
+        }
+        Ok(Self {
+            weight,
+            through,
+            forms,
+        })
+    }
+
+    /// Weight of this space.
+    pub fn weight(&self) -> u32 {
+        self.weight
+    }
+
+    /// Largest exponent stored in each basis vector, inclusive.
+    pub fn through(&self) -> usize {
+        self.through
+    }
+
+    /// Dimension over the rationals.
+    pub fn dimension(&self) -> usize {
+        self.forms.len()
+    }
+
+    /// The basis forms in order of increasing vanishing at infinity.
+    pub fn forms(&self) -> &[QExpansion] {
+        &self.forms
+    }
+
+    /// Form a linear combination through the basis precision.
+    /// The coordinate count must equal the dimension.
+    pub fn compose(&self, coordinates: &[Rational]) -> Result<QExpansion> {
+        if coordinates.len() != self.dimension() {
+            return Err(Error::Domain);
+        }
+        let mut remaining = MAX_LIMBS;
+        for c in coordinates {
+            charge_rational(&mut remaining, c)?;
+        }
+        QExpansion::tabulate(0, self.through as i32, |n| {
+            let mut x = Rational::ZERO;
+            for (c, f) in coordinates.iter().zip(&self.forms).take(n as usize + 1) {
+                x.addmul(c, &f.coefficients[n as usize]);
+            }
+            x
+        })
+    }
+
+    /// Recover coordinates by triangular elimination. A nonzero principal
+    /// part, insufficient precision, extra coefficients beyond the basis
+    /// bound, or a mismatch at any known exponent gives [`Error::Domain`].
+    /// Agreement of a finite prefix alone does not prove modularity.
+    pub fn decompose(&self, f: &QExpansion) -> Result<Vec<Rational>> {
+        if f.through() < 0
+            || f.through() as usize > self.through
+            || (f.through() as usize + 1) < self.dimension()
+            || f.coefficients
+                .iter()
+                .take((-f.first).max(0) as usize)
+                .any(|x| !x.is_zero())
+        {
+            return Err(Error::Domain);
+        }
+        let mut remaining = MAX_LIMBS;
+        let mut coordinates = Vec::with_capacity(self.dimension());
+        for n in 0..=f.through() {
+            let mut x = f.coefficient(n).cloned().unwrap_or(Rational::ZERO);
+            for (c, form) in coordinates.iter().zip(&self.forms) {
+                x.submul(c, &form.coefficients[n as usize]);
+            }
+            if coordinates.len() < self.dimension() {
+                charge_rational(&mut remaining, &x)?;
+                coordinates.push(x);
+            } else if !x.is_zero() {
+                return Err(Error::Domain);
+            }
+        }
+        Ok(coordinates)
+    }
+
+    /// Matrix of Tₘ, whose jth column gives the image of basis vector j.
+    /// This needs coefficients through m times the largest leading
+    /// exponent. The index is in 1..=65,536.
+    pub fn hecke_matrix(&self, m: usize) -> Result<Matrix<Rational>> {
+        hecke::index(m)?;
+        if self.through / m + 1 < self.dimension() {
+            return Err(Error::Domain);
+        }
+        let mut columns = Vec::with_capacity(self.dimension());
+        for f in &self.forms {
+            columns.push(self.decompose(&f.hecke(self.weight, m)?)?);
+        }
+        Ok(Matrix::from_rows(columns).transpose())
+    }
+}

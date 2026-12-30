@@ -8,8 +8,10 @@ use crate::{Error, Int, Poly, Rational, Result, float::bernoulli_coefficients};
 use alloc::{vec, vec::Vec};
 
 mod arithmetic;
+mod basis;
 mod hecke;
 
+pub use basis::ModularFormBasis;
 pub use hecke::ramanujan_tau;
 
 const MAX_ORDER: usize = 65_536;

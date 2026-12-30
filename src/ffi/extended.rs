@@ -425,6 +425,9 @@ pub use pi::*;
 mod numerical;
 pub use numerical::*;
 
+mod fourier;
+pub use fourier::*;
+
 mod distributions;
 pub use distributions::*;
 

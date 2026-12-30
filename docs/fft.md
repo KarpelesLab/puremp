@@ -4,7 +4,8 @@ The `fft` feature provides arbitrary-length transforms over `Float` and
 `Complex<Float>`. It works with `no_std` and an allocator. For a single
 transform, use a free function. For repeated transforms at the same
 length and precision, a plan saves the cost of generating the roots and
-any Bluestein convolution kernel.
+any Bluestein convolution kernel. For the bindings, see
+[C examples](../tests/ffi_fourier.c) and the [Python guide](../python/FFT.md).
 
 | Input | Forward | Normalized inverse | Plan |
 | --- | --- | --- | --- |

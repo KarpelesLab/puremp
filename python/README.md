@@ -18,7 +18,8 @@ complete Git checkout because the Rust sources live outside `python/`.
 For arbitrary-precision arrays, install the optional NumPy dependency
 with `python3 -m pip install './python[numpy]'`. The
 [NumPy guide](NUMPY.md) shows how to preserve input precision and use
-elementwise functions.
+elementwise functions. The [Fourier guide](FFT.md) covers real and
+complex transforms, periodic resampling and linear filtering.
 
 The loader checks `PUREMP_LIBRARY` first, then the packaged library, then
 the system library search path. Leave the variable unset when using the

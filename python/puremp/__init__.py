@@ -2084,20 +2084,21 @@ class Complex(_Pair, _ZetaFunctions):
         return self._rounded("fma", (multiplier, addend), precision, rounding)
 
     @classmethod
+    def _vector_value(cls, x):
+        if isinstance(x, (int, Int)):
+            return cls(x, precision=max(53, int(x).bit_length()))
+        if isinstance(x, (cls, Float, complex, float)):
+            return cls(x)
+        raise TypeError("expected Complex, Float, integer, native float or complex operands")
+
+    @classmethod
     def _reduce(cls, name, vectors, precision, rounding):
         op = getattr(_c, name, None)
         if op is None:
             raise NotImplementedError(f"Rebuild puremp for Complex.{name}()")
 
-        def as_complex(x):
-            if isinstance(x, (int, Int)):
-                return cls(x, precision=max(53, int(x).bit_length()))
-            if isinstance(x, (cls, Float, complex, float)):
-                return cls(x)
-            raise TypeError("expected Complex, Float, integer, native float or complex operands")
-
         # Keep all converted inputs alive while the C function borrows them.
-        values = [[as_complex(x) for x in vector] for vector in vectors]
+        values = [[cls._vector_value(x) for x in vector] for vector in vectors]
         n = len(values[0])
         if any(len(v) != n for v in values):
             raise ValueError("complex products require equal lengths")

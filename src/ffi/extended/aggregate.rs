@@ -36,7 +36,7 @@ release!(puremp_matrix_free, PurempMatrix);
 
 // Keep headroom for exponents in complex products, squared norms and
 // normalization. Reject values outside the range before the next operation.
-fn within_range(x: &Float) -> bool {
+pub(super) fn within_range(x: &Float) -> bool {
     !x.is_nan()
         && x.precision() < 1 << 30
         && x.exponent().is_none_or(|e| e.unsigned_abs() < 1 << 59)

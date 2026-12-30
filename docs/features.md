@@ -61,7 +61,7 @@ by another layer.
 | `serde` | | Serialization for enabled number types |
 | `parallel` | | [Scoped CPU workers](parallel.md) for arithmetic, constants, matrix products, determinants and solves, lattice reduction and vector searches, transforms, derivatives, quadrature, batch statistics and simulation (implies `std` and `int`) |
 | `parallel-pool` | | [Reusable worker pools](parallel.md#reusing-workers) for repeated parallel operations (implies `parallel`, adds `rayon-core`) |
-| `ffi` | | C and Python bindings for numbers, intervals, matrices, lattice reduction and search, solvers and statistics (includes `lattice`) |
+| `ffi` | | C and Python bindings for numbers, intervals, matrices, lattice reduction and search, solvers, statistics and signal processing (includes `lattice` and `fft`) |
 | `cli` | ✔ | The `puremp` binary (implies `std` and `rational`) |
 | `simd` | | **Nightly only.** `core::simd` for the f64 vector kernels used by the lattice code (`cargo +nightly build --features simd`); stable builds use autovectorized scalar kernels. Because of it, `--all-features` needs nightly — on stable, list the features explicitly |
 

@@ -75,6 +75,14 @@ Values returned from either handle remain usable after release.
 The [order statistics example](../tests/ffi_order.c) covers lifetimes,
 ties and invalid inputs.
 
+For [Fourier transforms](../tests/ffi_fourier.c), construct one
+`PurempFftPlan` per signal length and precision. Real signals use a
+`PurempFMatrix` row or column. Complex signals and spectra use a
+`PurempCVector`. An inverse real transform uses the original length
+stored in the plan. Each result owns its entries and can outlive the
+plan. Call `puremp_fft_plan_free`, `puremp_cvector_free` and
+`puremp_fmatrix_free` on their respective handles.
+
 ## Quick start (Python)
 
 The [Python bindings](../python/README.md) use Python 3.10 or later.
@@ -107,6 +115,8 @@ Both Python matrix types support `from_numpy`
 and `to_numpy`. The default object arrays preserve arbitrary precision.
 The optional [NumPy module](../python/NUMPY.md) provides array conversion
 and elementwise functions, reductions and batched matrix multiplication.
+The [Fourier module](../python/FFT.md) supports real and complex FFTs,
+sine and cosine transforms, periodic signals and linear products.
 The [scalar solvers](../python/NUMERICS.md) work with Python callbacks.
 See [distribution fitting](../python/README.md#fitting-distributions) for Python likelihood estimates.
 

@@ -536,6 +536,8 @@ PurempDecimal *puremp_decimal_div_quantized(const PurempDecimal *a, const Puremp
  * are independently owned. Free each with its corresponding _free call.
  * Inputs remain owned by the caller. Invalid operations return NULL. */
 typedef struct PurempComplex PurempComplex;
+typedef struct PurempCVector PurempCVector;
+typedef struct PurempFftPlan PurempFftPlan;
 typedef struct PurempInterval PurempInterval;
 typedef struct PurempIntervalList PurempIntervalList;
 typedef struct PurempMatrix PurempMatrix;
@@ -594,6 +596,47 @@ PurempComplex *puremp_complex_dot(const PurempComplex *const *xs, const PurempCo
 PurempComplex *puremp_complex_inner_product(const PurempComplex *const *xs, const PurempComplex *const *ys, size_t len, uint64_t precision, int rounding);
 PurempFloat *puremp_complex_norm(const PurempComplex *const *xs, size_t len, uint64_t precision, int rounding);
 PurempFloat *puremp_complex_squared_norm(const PurempComplex *const *xs, size_t len, uint64_t precision, int rounding);
+
+/* --- Fourier transforms and signal processing ---
+ * Real inputs are rows, columns or empty matrices. Real results are
+ * columns. Complex vectors own their entries. Accessors return copies.
+ * Lengths use SIZE_MAX on a null handle, precisions use zero.
+ * Transforms use nearest rounding with guard bits and are approximate.
+ * Bound transform lengths and precision to the available memory. */
+PurempCVector *puremp_cvector_new(const PurempComplex *const *data, size_t len);
+void puremp_cvector_free(PurempCVector *v);
+size_t puremp_cvector_len(const PurempCVector *v);
+uint64_t puremp_cvector_precision(const PurempCVector *v);
+PurempComplex *puremp_cvector_get(const PurempCVector *v, size_t index);
+
+PurempFftPlan *puremp_fft_plan_new(size_t len, uint64_t precision);
+void puremp_fft_plan_free(PurempFftPlan *plan);
+size_t puremp_fft_plan_len(const PurempFftPlan *plan);
+uint64_t puremp_fft_plan_precision(const PurempFftPlan *plan);
+PurempCVector *puremp_fft_plan_fft(const PurempFftPlan *plan, const PurempCVector *x);
+PurempCVector *puremp_fft_plan_ifft(const PurempFftPlan *plan, const PurempCVector *x);
+/* rfft returns floor(n/2) + 1 bins for n > 0. irfft uses the plan's
+ * original signal length and requires real DC and Nyquist bins. */
+PurempCVector *puremp_fft_plan_rfft(const PurempFftPlan *plan, const PurempFMatrix *x);
+PurempFMatrix *puremp_fft_plan_irfft(const PurempFftPlan *plan, const PurempCVector *bins);
+PurempFMatrix *puremp_fft_plan_hilbert_transform(const PurempFftPlan *plan, const PurempFMatrix *x);
+PurempCVector *puremp_fft_plan_analytic_signal(const PurempFftPlan *plan, const PurempFMatrix *x);
+PurempFMatrix *puremp_resample_real(const PurempFMatrix *x, size_t len, uint64_t precision);
+PurempFMatrix *puremp_dct(const PurempFMatrix *x, uint64_t precision);
+PurempFMatrix *puremp_idct(const PurempFMatrix *x, uint64_t precision);
+PurempFMatrix *puremp_dst_i(const PurempFMatrix *x, uint64_t precision);
+PurempFMatrix *puremp_idst_i(const PurempFMatrix *x, uint64_t precision);
+PurempFMatrix *puremp_dst_ii(const PurempFMatrix *x, uint64_t precision);
+PurempFMatrix *puremp_idst_ii(const PurempFMatrix *x, uint64_t precision);
+
+/* Linear products include both edges. Cross-correlation conjugates the
+ * second input and starts at lag 1 - len(y). Autocorrelation starts at 0. */
+PurempCVector *puremp_convolve(const PurempCVector *x, const PurempCVector *y, uint64_t precision);
+PurempCVector *puremp_correlate(const PurempCVector *x, const PurempCVector *y, uint64_t precision);
+PurempCVector *puremp_autocorrelate(const PurempCVector *x, uint64_t precision);
+PurempFMatrix *puremp_convolve_real(const PurempFMatrix *x, const PurempFMatrix *y, uint64_t precision);
+PurempFMatrix *puremp_correlate_real(const PurempFMatrix *x, const PurempFMatrix *y, uint64_t precision);
+PurempFMatrix *puremp_autocorrelate_real(const PurempFMatrix *x, uint64_t precision);
 
 /* --- Exact Bernoulli and Euler values ---
  *

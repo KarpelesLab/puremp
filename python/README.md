@@ -586,7 +586,9 @@ True
 
 Use `partial_sum_at_integer(s)` for the exact rational sum of
 a(n)n^(−s) over the known terms. `partial_sum(s)` returns a rounded
-`Float` or `Complex`. For multiplicative data with a(1) = 1,
+`Float` or `Complex`. Use `partial_sum_derivative(s)` for the finite
+derivative, with an extra factor −ln n on each term.
+For multiplicative data with a(1) = 1,
 `log_derivative_coefficients()` gives the coefficients of −F′/F
 after removing the factor log(p) at every prime power pʲ.
 
@@ -607,11 +609,14 @@ For an infinite series, supply a valid bound |a(n)| ≤ C nᵏ for
 includes the possible tail for Re(s) > k+1. The default growth is
 zero. With C = 0 the result encloses just the finite polynomial.
 Real inputs give an `Interval` and complex inputs a `ComplexInterval`
-with two interval fields, `real` and `imag`.
+with two interval fields, `real` and `imag`. Use `enclose_sum_derivative`
+with the same bound on the original coefficients to enclose the derivative.
 
 ```pycon
 >>> z = DirichletSeries.zeta(100)
 >>> Float(2, 140).riemann_zeta() in z.enclose_sum(2, bound=1, precision=96)
+True
+>>> Float(2, 140).zeta_derivative() in z.enclose_sum_derivative(2, bound=1, precision=96)
 True
 >>> box = z.enclose_sum(2 + 3j, bound=1, precision=96)
 >>> value = Complex(2, 3, 140).riemann_zeta()

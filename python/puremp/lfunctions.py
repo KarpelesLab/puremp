@@ -353,10 +353,11 @@ _series.optional("euler_factor", _E, _S, _Size)
 _series.optional("log_derivative_coefficients", _M, _S)
 _series.optional("from_log_derivative_coefficients", _S, _M)
 _series.optional("partial_sum_at_integer", _R, _S, _I32)
-_series.optional("partial_sum", _F, _S, _F, _U64, _CInt)
-_series.optional("complex_partial_sum", _C, _S, _C, _U64, _CInt)
-_series.optional("enclose_sum", _V, _S, _F, _R, _I32, _U64)
-_series.optional("enclose_complex_sum", _box.ptr, _S, _C, _R, _I32, _U64)
+for _suffix in ("", "_derivative"):
+    _series.optional("partial_sum" + _suffix, _F, _S, _F, _U64, _CInt)
+    _series.optional("complex_partial_sum" + _suffix, _C, _S, _C, _U64, _CInt)
+    _series.optional("enclose_sum" + _suffix, _V, _S, _F, _R, _I32, _U64)
+    _series.optional("enclose_complex_sum" + _suffix, _box.ptr, _S, _C, _R, _I32, _U64)
 _plan.optional("new", _P, _Size)
 _plan.optional("through", _Size, _P)
 _plan.optional("expand", _S, _P, _M)
@@ -656,17 +657,28 @@ class DirichletSeries(_Object):
         """Evaluate just the known terms at a real or complex argument."""
         return self._evaluate("partial_sum", s, precision, rounding)
 
+    def partial_sum_derivative(self, s, precision=None, rounding=RoundingMode.NEAREST):
+        """Differentiate the known terms at a real or complex argument."""
+        return self._evaluate("partial_sum_derivative", s, precision, rounding)
+
     def enclose_sum(self, s, bound, growth=0, precision=None):
         """Enclose the series assuming abs(a(n)) <= bound * n**growth after the prefix.
 
         With positive bound, the real part of s must exceed growth + 1.
         Zero bound encloses just the supplied polynomial.
         """
+        return self._enclose(s, bound, growth, precision, "")
+
+    def enclose_sum_derivative(self, s, bound, growth=0, precision=None):
+        """Enclose the derivative using the same coefficient bound as enclose_sum."""
+        return self._enclose(s, bound, growth, precision, "_derivative")
+
+    def _enclose(self, s, bound, growth, precision, suffix):
         s, precision = _argument(s, precision)
         args = self, s, Rational(bound), _integer(growth, 32, signed=True), _precision(precision)
         if isinstance(s, Complex):
-            return self._call("enclose_complex_sum", *args, result=_Enclosure).intervals()
-        return self._call("enclose_sum", *args, result=Interval)
+            return self._call("enclose_complex_sum" + suffix, *args, result=_Enclosure).intervals()
+        return self._call("enclose_sum" + suffix, *args, result=Interval)
 
     def twisted_summatory(self, character, n):
         """Group a(j) for j <= n by character exponent, omitting nonunits."""

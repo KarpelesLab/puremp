@@ -7,6 +7,20 @@ from puremp import Complex, ComplexInterval, DirichletSeries, Float, Interval, R
 
 
 class SeriesBounds(unittest.TestCase):
+    def test_derivative(self):
+        a = DirichletSeries.zeta(32)
+        interval = a.enclose_sum_derivative(Float(2, 95), 1)
+        self.assertEqual(interval.precision, 95)
+        self.assertIn(Float(2, 110).zeta_derivative(), interval)
+        box = a.enclose_sum_derivative(2+3j, 1, precision=117)
+        expected = Complex(2, 3, 141).zeta_derivative()
+        self.assertIn(expected.real, box.real)
+        self.assertIn(expected.imag, box.imag)
+        with self.assertRaises(ValueError):
+            a.enclose_sum_derivative(2, 1, growth=1)
+        with self.assertRaises(ValueError):
+            a.enclose_sum_derivative(2+3j, -1)
+
     def test_zeta(self):
         a = DirichletSeries.zeta(32)
         interval = a.enclose_sum(Float(2, 95), 1)
@@ -42,6 +56,17 @@ class SeriesBounds(unittest.TestCase):
 
 
 class FiniteSums(unittest.TestCase):
+    def test_finite_derivative(self):
+        a = DirichletSeries.zeta(32)
+        self.assertEqual(a.partial_sum_derivative(2), -0.79967117906459843)
+        self.assertEqual(a.partial_sum_derivative(2+2j), 0.16594855327903368+0.08831194513115888j)
+        for mode in RoundingMode:
+            zero = DirichletSeries([1, 1, 0, -1]).partial_sum_derivative(1, 89, mode)
+            self.assertEqual(zero, 0)
+            slope = a.partial_sum_derivative(Complex(2, 3, 117), rounding=mode)
+            self.assertEqual(slope.precision, 117)
+            self.assertIn(slope.real, a.enclose_sum_derivative(2+3j, 0).real)
+
     def test_log_derivative(self):
         a = DirichletSeries.divisor_sigma(1, 12)
         b = a.log_derivative_coefficients()

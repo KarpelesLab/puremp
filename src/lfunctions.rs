@@ -14,9 +14,11 @@ mod characters;
 mod complex_l;
 mod euler;
 mod modular;
+mod quadratic;
 
 pub use arithmetic::*;
 pub use characters::*;
 pub use complex_l::*;
 pub use euler::*;
 pub use modular::*;
+pub use quadratic::QuadraticZeta;

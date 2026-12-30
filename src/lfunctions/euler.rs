@@ -371,6 +371,10 @@ impl crate::Order {
     /// Numbers of nonzero integral ideals of each norm from 1 through
     /// `through`. Uses the same indexing as [`dirichlet_coefficients`].
     pub fn dedekind_zeta_coefficients(&self, through: usize) -> Result<Vec<Int>> {
+        if self.degree() == 2 {
+            let d = self.discriminant();
+            return super::quadratic::sieve(through, |p| Ok(d.kronecker(&Int::from(p))));
+        }
         dirichlet_coefficients(through, |p| self.zeta_factor_at_prime(&Int::from(p)))
     }
 

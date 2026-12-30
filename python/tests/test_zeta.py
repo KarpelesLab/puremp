@@ -141,6 +141,8 @@ class Analytic(unittest.TestCase):
             self.assertEqual(cls(1).dirichlet_eta(3, RoundingMode.TOWARD_POSITIVE), 0.75)
             self.assertEqual(cls(1).dirichlet_eta(3, RoundingMode.TOWARD_NEGATIVE), 0.625)
             self.assertEqual(cls(2).dirichlet_beta(), 0.915965594177219)
+            self.assertEqual(cls(1).dirichlet_eta_derivative(), 0.15986890374243098)
+            self.assertEqual(cls(1).dirichlet_beta_derivative(), 0.19290131679691244)
             self.assertEqual(cls(1).zeta_regularized(), 0.5772156649015329)
             self.assertEqual(cls(1).zeta_regularized_derivative(), 0.07281584548367673)
             self.assertEqual(cls(0).zeta_derivative(), -0.9189385332046728)
@@ -153,6 +155,8 @@ class Analytic(unittest.TestCase):
 
     def test_complex(self):
         s = Complex(1, 1)
+        self.assertEqual(s.dirichlet_eta_derivative(), 0.1541423273253962 - 0.06822985351613062j)
+        self.assertEqual(s.dirichlet_beta_derivative(), 0.14236225385734774 - 0.15031441647989063j)
         self.assertEqual(s.riemann_zeta(), 0.5821580597520036 - 0.9268485643308071j)
         self.assertEqual(s.hurwitz_zeta(Rational(1, 3)), 1.4973099898094044 + 1.6347005514238342j)
         self.assertEqual(s.zeta_derivative(), 1.073808976115708 - 0.010079844187632442j)

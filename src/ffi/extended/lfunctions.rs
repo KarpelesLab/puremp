@@ -450,9 +450,19 @@ both!(
     checked_dirichlet_eta
 );
 both!(
+    puremp_float_dirichlet_eta_derivative,
+    puremp_complex_dirichlet_eta_derivative,
+    checked_dirichlet_eta_derivative
+);
+both!(
     puremp_float_dirichlet_beta,
     puremp_complex_dirichlet_beta,
     checked_dirichlet_beta
+);
+both!(
+    puremp_float_dirichlet_beta_derivative,
+    puremp_complex_dirichlet_beta_derivative,
+    checked_dirichlet_beta_derivative
 );
 both!(
     puremp_float_zeta_regularized,

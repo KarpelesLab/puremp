@@ -117,9 +117,11 @@ test('periodic values and slopes share work and remove the pole at one', () => {
         equal(a, h.complexRegularized(s, p, mode));
         equal(b, h.complexRegularizedDerivative(s, p, mode));
         assert.equal(a.real.compare(x.dirichletEta(p, mode)), 0);
+        assert.equal(b.real.compare(x.dirichletEtaDerivative(p, mode)), 0);
         assert.equal(a.imag.compare(x.zetaRegularized(p, mode)), 0);
         assert.equal(b.imag.compare(x.zetaRegularizedDerivative(p, mode)), 0);
         assert.equal(g.value(x, p, mode).compare(x.dirichletBeta(p, mode)), 0);
+        assert.equal(g.derivative(x, p, mode).compare(x.dirichletBetaDerivative(p, mode)), 0);
         assert.equal(g.regularized(x, p, mode).compare(x.dirichletBeta(p, mode)), 0);
         assert.equal(g.regularizedDerivative(x, p, mode).compare(g.derivative(x, p, mode)), 0);
     }
@@ -179,6 +181,8 @@ test('regularized values at the pole and exact rational offsets', () => {
         assert.equal(real(s.zetaRegularized()).toFixed(15), '0.577215664901533');
         assert.equal(real(s.zetaRegularizedDerivative()).toFixed(15), '0.072815845483677');
         assert.equal(real(s.dirichletEta()).toFixed(15), '0.693147180559945');
+        assert.equal(real(s.dirichletEtaDerivative(53)).toNumber(), 0.15986890374243098);
+        assert.equal(real(s.dirichletBetaDerivative(53)).toNumber(), 0.19290131679691244);
         const a = new Rational('1/2');
         assert.equal(real(s.hurwitzZetaRegularizedRational(a)).toFixed(15), '1.963510026021423');
         const slope = real(s.hurwitzZetaRegularizedDerivative(f(0.5, 108)));

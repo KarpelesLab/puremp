@@ -179,7 +179,8 @@ floating-point inputs. Rounding defaults to nearest, ties to even.
 The other modes are `up`, `down`, `zero` and `away`.
 
 Both `Float` and `ComplexValue` provide `dirichletEta()`,
-`dirichletBeta()`, `riemannZeta()`, `zetaDerivative()`,
+`dirichletEtaDerivative()`, `dirichletBeta()`, `dirichletBetaDerivative()`,
+`riemannZeta()`, `zetaDerivative()`,
 `zetaRegularized()` and `zetaRegularizedDerivative()`.
 Regularization subtracts 1/(s−1) and includes the finite limit at
 s = 1. For a positive `Float` offset a, use `hurwitzZeta(a)`,

@@ -563,6 +563,12 @@ int main(void) {
     expect(puremp_float_dirichlet_eta(one, 3, 2), 0.75);
     expect(puremp_float_dirichlet_eta(one, 3, 3), 0.625);
     expect(puremp_float_dirichlet_beta(two, 53, 0), 0.915965594177219);
+    expect(puremp_float_dirichlet_eta_derivative(one, 53, 0), 0.15986890374243098);
+    expect(puremp_float_dirichlet_beta_derivative(one, 53, 0), 0.19290131679691244);
+    pair(puremp_complex_dirichlet_eta_derivative(s, 53, 0), 0.1541423273253962, -0.06822985351613062);
+    pair(puremp_complex_dirichlet_beta_derivative(s, 53, 0), 0.14236225385734774, -0.15031441647989063);
+    assert(!puremp_float_dirichlet_eta_derivative(NULL, 53, 0));
+    assert(!puremp_complex_dirichlet_beta_derivative(s, 53, 5));
     expect(puremp_float_zeta_regularized(one, 53, 0), 0.5772156649015329);
     expect(puremp_float_zeta_derivative(zero, 53, 0), -0.9189385332046728);
     expect(puremp_float_zeta_regularized_derivative(one, 53, 0), 0.07281584548367673);

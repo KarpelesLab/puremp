@@ -244,7 +244,8 @@ _r.optional("riemann_zeta_at_nonpositive", _R, _U64)
 for _name in ("bernoulli_polynomial", "euler_polynomial", "hurwitz_zeta_at_nonpositive"):
     _r.optional(_name, _R, _R, _U64)
 for _api in (_c, _f):
-    for _name in ("dirichlet_eta", "dirichlet_beta", "riemann_xi", "riemann_xi_derivative",
+    for _name in ("dirichlet_eta", "dirichlet_eta_derivative", "dirichlet_beta",
+                  "dirichlet_beta_derivative", "riemann_xi", "riemann_xi_derivative",
                   "zeta_regularized", "zeta_derivative", "zeta_regularized_derivative"):
         _api.optional(_name, _api.ptr, _api.ptr, _U64, _CInt)
     for _suffix in ("", "_regularized", "_derivative", "_regularized_derivative"):
@@ -842,9 +843,17 @@ class _ZetaFunctions:
         """Return the alternating zeta function, with value log(2) at 1."""
         return self._special("dirichlet_eta", precision, rounding)
 
+    def dirichlet_eta_derivative(self, precision=None, rounding=RoundingMode.NEAREST):
+        """Return the first derivative of Dirichlet eta, including at one."""
+        return self._special("dirichlet_eta_derivative", precision, rounding)
+
     def dirichlet_beta(self, precision=None, rounding=RoundingMode.NEAREST):
         """Return the L-function of the quadratic character modulo 4."""
         return self._special("dirichlet_beta", precision, rounding)
+
+    def dirichlet_beta_derivative(self, precision=None, rounding=RoundingMode.NEAREST):
+        """Return the first derivative of Dirichlet beta, including at one."""
+        return self._special("dirichlet_beta_derivative", precision, rounding)
 
     def riemann_xi(self, precision=None, rounding=RoundingMode.NEAREST):
         """Return the entire Riemann xi function, with xi(0) = xi(1) = 1/2."""

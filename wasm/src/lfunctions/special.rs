@@ -91,7 +91,9 @@ macro_rules! shared_functions {
         functions! {
             $type,
             dirichlet_eta => dirichletEta: checked_dirichlet_eta;
+            dirichlet_eta_derivative => dirichletEtaDerivative: checked_dirichlet_eta_derivative;
             dirichlet_beta => dirichletBeta: checked_dirichlet_beta;
+            dirichlet_beta_derivative => dirichletBetaDerivative: checked_dirichlet_beta_derivative;
             riemann_xi => riemannXi: checked_riemann_xi;
             riemann_xi_derivative => riemannXiDerivative: checked_riemann_xi_derivative;
             zeta_regularized => zetaRegularized: checked_zeta_regularized;

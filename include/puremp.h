@@ -640,11 +640,16 @@ PurempComplex *puremp_complex_completed_zeta_derivative(const PurempComplex *s, 
 PurempComplex *puremp_complex_digamma(const PurempComplex *s, uint64_t precision, int rounding);
 PurempComplex *puremp_complex_polygamma(const PurempComplex *s, uint64_t n, uint64_t precision, int rounding);
 
-/* Dirichlet eta and beta. At s=1 these give log(2) and pi/4. */
+/* Dirichlet eta and beta. At s=1 these give log(2) and pi/4.
+ * Derivatives are finite at 1 and tend to zero at positive infinity. */
 PurempFloat *puremp_float_dirichlet_eta(const PurempFloat *s, uint64_t precision, int rounding);
+PurempFloat *puremp_float_dirichlet_eta_derivative(const PurempFloat *s, uint64_t precision, int rounding);
 PurempFloat *puremp_float_dirichlet_beta(const PurempFloat *s, uint64_t precision, int rounding);
+PurempFloat *puremp_float_dirichlet_beta_derivative(const PurempFloat *s, uint64_t precision, int rounding);
 PurempComplex *puremp_complex_dirichlet_eta(const PurempComplex *s, uint64_t precision, int rounding);
+PurempComplex *puremp_complex_dirichlet_eta_derivative(const PurempComplex *s, uint64_t precision, int rounding);
 PurempComplex *puremp_complex_dirichlet_beta(const PurempComplex *s, uint64_t precision, int rounding);
+PurempComplex *puremp_complex_dirichlet_beta_derivative(const PurempComplex *s, uint64_t precision, int rounding);
 
 /* Entire Riemann xi equals s*(s-1)/2 times completed zeta, with xi(0)
  * and xi(1) equal to 1/2. Riemann-Siegel theta is continuous from theta(0)=0.

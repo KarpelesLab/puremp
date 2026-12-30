@@ -384,9 +384,10 @@ True
 
 ```
 
-Both types also implement `dirichlet_eta`, `dirichlet_beta`, the entire
-`riemann_xi` and its derivative `riemann_xi_derivative`. The derivative
-vanishes at 1/2. For real ordinates use `riemann_siegel_theta`
+Both types also implement `dirichlet_eta`, `dirichlet_beta` and the entire
+`riemann_xi`. Use `dirichlet_eta_derivative`, `dirichlet_beta_derivative`
+and `riemann_xi_derivative` for the first derivatives. The derivative of
+xi vanishes at 1/2. For real ordinates use `riemann_siegel_theta`
 and `hardy_z`. A `Complex` argument also provides `digamma`,
 `polygamma(order)`, `gamma_r`, `gamma_c` and `completed_zeta`.
 For the first derivatives use `gamma_r_derivative`, `gamma_c_derivative`

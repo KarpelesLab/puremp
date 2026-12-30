@@ -650,6 +650,39 @@ and `compose` accepts a `RationalVector` of coordinates.
 See [classical modular forms](../docs/modular_forms.md) for the
 precision requirements and available identities.
 
+### Eisenstein series with two characters
+
+`new EisensteinSeries(k, first, second)` accepts primitive real
+`DirichletCharacter` objects with parity sum k modulo two. The weight
+is 1 through 512 and `level` is the product of the two conductors.
+The positive coefficients are
+∑_{d|n} first(n/d) second(d) d^(k−1). The constant is L(1−k,second)/2
+when the first character is trivial, L(0,first)/2 when k = 1 and the
+second is trivial, and zero otherwise. At weight two with two trivial
+characters the series is −E₂/24 and `isQuasimodular()` returns true.
+
+Use `coefficient(n)` at any unsigned 32-bit index including zero.
+Use `coefficients(N)` for a `DirichletSeries` through N ≤ 2²⁰ or
+`qExpansion(N)` for a `QExpansion` through N ≤ 65,536. The latter
+includes `constantTerm()`. A nonzero constant requires the other
+conductor times k² to be at most 2²⁵. Both tables have a 2²²-limb
+limit. Use `eulerFactor(p)` at a prime, including primes dividing
+the level.
+
+```js
+const one = DirichletCharacter.principal(1);
+const beta = DirichletCharacter.quadratic(-4);
+const f = new EisensteinSeries(1, one, beta);
+one.free();
+beta.free();
+const c = f.constantTerm();
+const a5 = f.coefficient(5);
+f.free();
+console.log(c.toString(), a5.toString()); // 1/4 2
+c.free();
+a5.free();
+```
+
 ### Cusp Hecke operators and local factors
 
 For d = `basis.cuspDimension`, `cuspHeckeMatrix(m)` returns a d × d

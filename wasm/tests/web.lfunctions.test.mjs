@@ -10,7 +10,7 @@ const {
     CharacterFamily, PeriodicDirichletSeries, PowerFreePlan,
     default: init, Float, Int, Rational, ComplexValue, Interval, DirichletCharacter,
     DirichletSeries, EulerFactor, EulerProductPlan, QuadraticZeta, QuadraticIdealPlan, MertensPlan,
-    QExpansion, ModularFormBasis, HeckePeriodRelations,
+    QExpansion, ModularFormBasis, HeckePeriodRelations, EisensteinSeries,
 } = await import('data:text/javascript;base64,' + js.toString('base64'));
 await init({
     module_or_path: new Response(bytes, { headers: { 'Content-Type': 'application/wasm' } })
@@ -150,6 +150,24 @@ test('web arithmetic sums preserve wide indices and independent integer results'
     const shape = Float64Array.of(2, 1);
     assert.equal(scaled.schurTrace(shape).toString(), '16');
     assert.equal(scaled.schurFunctor(shape).denominator.get(2).toString(), '64');
+});
+
+test('web weight-two character Eisenstein series at good and bad primes', () => {
+    const one = DirichletCharacter.principal(1);
+    const chi = DirichletCharacter.quadratic(5);
+    const f = new EisensteinSeries(2, one, chi);
+    const e2 = new EisensteinSeries(2, one, one);
+    one.free();
+    chi.free();
+    assert.equal(e2.isQuasimodular(), true);
+    assert.equal(e2.constantTerm().toString(), '-1/24');
+    assert.equal(f.isQuasimodular(), false);
+    assert.equal(f.qExpansion(0).coefficient(0).toString(), '-1/5');
+    assert.equal(f.coefficient(2).toString(), '-1');
+    assert.equal(f.eulerFactor(5).degree, 1);
+    assert.equal(f.eulerFactor(2).degree, 2);
+    f.free();
+    e2.free();
 });
 
 test('web exact normalized eigenforms, trace products and smooth Fourier indices', () => {

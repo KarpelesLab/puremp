@@ -17,6 +17,7 @@ use puremp::{
 use wasm_bindgen::prelude::*;
 
 mod eigenforms;
+mod eisenstein;
 mod periods;
 
 fn index(n: f64) -> JsResult<i32> {

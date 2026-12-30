@@ -1166,6 +1166,41 @@ test('Rankin–Cohen brackets, cusp Hecke action and exact local factors', () =>
     assert.equal(empty.cuspEulerFactor(2).degree, 0);
 });
 
+test('weight-one Eisenstein series own their characters and exact coefficients', () => {
+    const { EisensteinSeries } = require('../pkg/lfunctions/puremp.js');
+    const one = Character.principal(1);
+    const beta = Character.quadratic(-4);
+    const f = new EisensteinSeries(1, one, beta);
+    const g = new EisensteinSeries(1, beta, one);
+    assert.throws(() => new EisensteinSeries(2, one, beta), /domain/);
+    assert.throws(() => new EisensteinSeries(1.5, one, beta), /integer/);
+    one.free();
+    beta.free();
+    assert.equal(f.level, 4);
+    assert.equal(f.weight, 1);
+    assert.equal(f.isQuasimodular(), false);
+    assert.equal(f.constantTerm().toString(), '1/4');
+    assert.equal(g.coefficient(0).toString(), '1/4');
+    assert.equal(f.coefficient(65537).toString(), '2');
+    assert.equal(f.coefficient(2 ** 32 - 1).toString(), '0');
+    assert.throws(() => f.coefficient(2 ** 32), /integer/);
+    assert.throws(() => f.eulerFactor(9), /domain/);
+    assert.throws(() => f.qExpansion(65537), /resource/);
+    assert.throws(() => f.coefficients(2 ** 20 + 1), /resource/);
+    const first = f.firstCharacter;
+    const second = f.secondCharacter;
+    const q = f.qExpansion(10);
+    const a = f.coefficients(5);
+    const local = f.eulerFactor(3);
+    f.free();
+    g.free();
+    assert.deepEqual([first.modulus, second.modulus], [1, 4]);
+    assert.equal(q.coefficient(5).toString(), '2');
+    assert.deepEqual(terms(a.coefficients()), ['1', '1', '0', '1', '2']);
+    assert.deepEqual(terms(local.denominator), ['1', '0', '-1']);
+    for (const handle of [first, second, q, a, local]) handle.free();
+});
+
 test('consecutive Hecke traces form an owned Dirichlet series', () => {
     const b = new ModularFormBasis(24, 2);
     const traces = b.cuspHeckeTraces(3);

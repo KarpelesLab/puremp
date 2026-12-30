@@ -53,6 +53,9 @@ handle!(
     "Immutable paired summary."
 );
 
+mod order;
+pub use order::*;
+
 /// Creates a deterministic SplitMix64 stream for simulation.
 #[unsafe(no_mangle)]
 pub extern "C" fn puremp_rng_new(seed: u64) -> *mut PurempSeedRng {

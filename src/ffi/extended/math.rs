@@ -466,6 +466,16 @@ rounded!(puremp_float_hypot, checked_hypot, b);
 rounded!(puremp_float_atan2, checked_atan2, b);
 rounded!(puremp_float_pow, checked_pow, b);
 rounded!(puremp_float_fma, checked_fma, b, c);
+rounded!(puremp_float_lerp, checked_lerp, b, t);
+rounded!(puremp_float_midpoint, checked_midpoint, b);
+rounded!(puremp_float_sqrt_ratio, checked_sqrt_ratio, b);
+operation! {
+    /// Square root rounded directly from an exact rational.
+    fn puremp_float_sqrt_rational(x:PurempRat; precision:u64,rounding:c_int)->PurempFloat {
+        if precision == 0 || precision >= 1<<30 || !(0..=4).contains(&rounding) { return None; }
+        Float::checked_sqrt_rational(x,precision,rounding_from_c(rounding)).ok()
+    }
+}
 
 rounded!(puremp_float_gamma_p_inv, checked_gamma_p_inv, q);
 rounded!(puremp_float_gamma_q_inv, checked_gamma_q_inv, q);

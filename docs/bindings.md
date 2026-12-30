@@ -47,6 +47,19 @@ floats and provides numerical solvers and descriptive statistics.
 Accessors return owned handles that remain valid after the original is freed.
 See the [C examples](../tests/ffi_smoke.c) for cleanup and error handling.
 
+For [quantiles and rank statistics](stats.md#quantiles), pass a
+`PurempFMatrix` as the sample. The functions read its entries in
+row-major order. `puremp_fmatrix_quantiles` takes a probability matrix
+and returns a new matrix of the same shape. Both the rank rule and
+the final rounding mode are explicit.
+
+`puremp_empirical_new` retains a sorted copy for repeated queries.
+`puremp_fmatrix_kendall_counts` retains the five pair counts. Release
+these handles with `puremp_empirical_free` and `puremp_kendall_free`.
+Values returned from either handle remain usable after release.
+The [order statistics example](../tests/ffi_order.c) covers lifetimes,
+ties and invalid inputs.
+
 ## Quick start (Python)
 
 The [Python bindings](../python/README.md) use Python 3.10 or later.

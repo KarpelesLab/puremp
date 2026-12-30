@@ -178,9 +178,20 @@ impl Empirical {
         method: QuantileMethod,
         p: u64,
     ) -> Result<Vec<Float>> {
+        self.checked_quantiles_with(qs, method, p, Nearest)
+    }
+
+    /// Correctly rounded batch of quantiles using the stored order.
+    pub fn checked_quantiles_with(
+        &self,
+        qs: &[Float],
+        method: QuantileMethod,
+        p: u64,
+        mode: RoundingMode,
+    ) -> Result<Vec<Float>> {
         working(p, qs)?;
         qs.iter()
-            .map(|q| Rank::new(self.xs.len(), q, method)?.value(|i| &self.xs[i], p, Nearest))
+            .map(|q| Rank::new(self.xs.len(), q, method)?.value(|i| &self.xs[i], p, mode))
             .collect()
     }
 

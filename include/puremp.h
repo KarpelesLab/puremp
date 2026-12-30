@@ -363,6 +363,12 @@ PurempFloat *puremp_float_hypot(const PurempFloat *a, const PurempFloat *b, uint
 PurempFloat *puremp_float_atan2(const PurempFloat *a, const PurempFloat *b, uint64_t precision, int rounding);
 PurempFloat *puremp_float_pow(const PurempFloat *a, const PurempFloat *b, uint64_t precision, int rounding);
 PurempFloat *puremp_float_fma(const PurempFloat *a, const PurempFloat *b, const PurempFloat *c, uint64_t precision, int rounding);
+/* Finite inputs, one final rounding. lerp permits extrapolation.
+ * sqrt_ratio computes sqrt(a/b) before rounding the ratio. */
+PurempFloat *puremp_float_lerp(const PurempFloat *a, const PurempFloat *b, const PurempFloat *t, uint64_t precision, int rounding);
+PurempFloat *puremp_float_midpoint(const PurempFloat *a, const PurempFloat *b, uint64_t precision, int rounding);
+PurempFloat *puremp_float_sqrt_ratio(const PurempFloat *a, const PurempFloat *b, uint64_t precision, int rounding);
+PurempFloat *puremp_float_sqrt_rational(const PurempRat *x, uint64_t precision, int rounding);
 
 PurempFloat *puremp_float_gamma(const PurempFloat *a, uint64_t precision, int rounding);
 PurempFloat *puremp_float_ln_gamma(const PurempFloat *a, uint64_t precision, int rounding);
@@ -1555,6 +1561,58 @@ PurempFloat *puremp_fmatrix_sample_variance(const PurempFMatrix *a, uint64_t pre
 PurempFloat *puremp_fmatrix_std_dev(const PurempFMatrix *a, uint64_t precision);
 PurempFloat *puremp_fmatrix_sample_std_dev(const PurempFMatrix *a, uint64_t precision);
 PurempFloat *puremp_fmatrix_quantile(const PurempFMatrix *a, const PurempFloat *q, uint64_t precision);
+
+/* Order statistics treat all entries as one row-major sample. Ranks
+ * are one-based. Quantile positions q(n-1) are zero-based with nearest
+ * ties going to the even index. Inverted CDF chooses the first observation
+ * whose cumulative fraction reaches q. Results are independently owned.
+ * Invalid handles, method codes, precision or rounding return NULL. */
+enum PurempQuantileMethod {
+    PUREMP_QUANTILE_LINEAR = 0, PUREMP_QUANTILE_LOWER = 1,
+    PUREMP_QUANTILE_HIGHER = 2, PUREMP_QUANTILE_NEAREST = 3,
+    PUREMP_QUANTILE_MIDPOINT = 4, PUREMP_QUANTILE_INVERTED_CDF = 5
+};
+enum PurempTieMethod {
+    PUREMP_TIES_AVERAGE = 0, PUREMP_TIES_MINIMUM = 1, PUREMP_TIES_MAXIMUM = 2,
+    PUREMP_TIES_DENSE = 3, PUREMP_TIES_ORDINAL = 4
+};
+/* Batch quantiles have the shape of qs. Ranks have the shape of a. */
+PurempFMatrix *puremp_fmatrix_quantiles(const PurempFMatrix *a, const PurempFMatrix *qs, int method, uint64_t precision, int rounding);
+PurempFMatrix *puremp_fmatrix_rank_data(const PurempFMatrix *a, int method, uint64_t precision);
+PurempFloat *puremp_fmatrix_spearman_correlation(const PurempFMatrix *a, const PurempFMatrix *b, uint64_t precision);
+
+/* Equal-length paired samples. The five counts are mutually exclusive.
+ * Each count is an owned integer. Release it with puremp_int_free. */
+typedef struct PurempKendall PurempKendall;
+PurempKendall *puremp_fmatrix_kendall_counts(const PurempFMatrix *a, const PurempFMatrix *b);
+void puremp_kendall_free(PurempKendall *a);
+PurempInt *puremp_kendall_concordant(const PurempKendall *a);
+PurempInt *puremp_kendall_discordant(const PurempKendall *a);
+PurempInt *puremp_kendall_tied_x(const PurempKendall *a);
+PurempInt *puremp_kendall_tied_y(const PurempKendall *a);
+PurempInt *puremp_kendall_tied_both(const PurempKendall *a);
+PurempFloat *puremp_kendall_tau_a(const PurempKendall *a, uint64_t precision);
+PurempFloat *puremp_kendall_tau_b(const PurempKendall *a, uint64_t precision);
+PurempFloat *puremp_kendall_gamma(const PurempKendall *a, uint64_t precision);
+
+/* Immutable sorted copy. Quantile and isf invert the empirical step
+ * probabilities. Median and the five-number summary interpolate linearly.
+ * Values and summaries are columns. Quantiles preserve the shape of qs. */
+typedef struct PurempEmpirical PurempEmpirical;
+PurempEmpirical *puremp_empirical_new(const PurempFMatrix *a);
+void puremp_empirical_free(PurempEmpirical *a);
+PurempFMatrix *puremp_empirical_values(const PurempEmpirical *a);
+PurempFloat *puremp_empirical_cdf(const PurempEmpirical *a, const PurempFloat *x, uint64_t precision, int rounding);
+PurempFloat *puremp_empirical_sf(const PurempEmpirical *a, const PurempFloat *x, uint64_t precision, int rounding);
+PurempFloat *puremp_empirical_pmf(const PurempEmpirical *a, const PurempFloat *x, uint64_t precision, int rounding);
+PurempFloat *puremp_empirical_quantile(const PurempEmpirical *a, const PurempFloat *q, uint64_t precision, int rounding);
+PurempFloat *puremp_empirical_isf(const PurempEmpirical *a, const PurempFloat *q, uint64_t precision, int rounding);
+PurempFMatrix *puremp_empirical_quantiles(const PurempEmpirical *a, const PurempFMatrix *qs, int method, uint64_t precision, int rounding);
+PurempFMatrix *puremp_empirical_five_number_summary(const PurempEmpirical *a, uint64_t precision);
+PurempFloat *puremp_empirical_median(const PurempEmpirical *a, uint64_t precision);
+PurempFloat *puremp_empirical_interquartile_range(const PurempEmpirical *a, uint64_t precision);
+PurempFloat *puremp_empirical_median_absolute_deviation(const PurempEmpirical *a, uint64_t precision);
+PurempFloat *puremp_empirical_trimmed_mean(const PurempEmpirical *a, size_t count, uint64_t precision);
 
 /* Continuous distributions own copies of their finite parameters.
  * Supply a positive standard deviation or positive degrees of freedom.

@@ -148,3 +148,26 @@ fn invalid_inputs_and_budgets() {
         Err(Error::ResourceLimit)
     );
 }
+
+#[test]
+fn signed_euler_numbers_match_polynomials() {
+    let half = Rational::power_of_two(-1);
+    for n in 0..=96 {
+        // Translation at 1/2 exercises the general polynomial at 3/2.
+        let value = r("3/2").euler_polynomial(n).unwrap();
+        let signed = Rational::from(Int::euler_number(n).unwrap());
+        assert_eq!(
+            signed,
+            half.euler_polynomial(n)
+                .unwrap()
+                .mul(&Rational::power_of_two(n as i32))
+        );
+        assert_eq!(
+            signed,
+            Rational::from(2).sub(&value.mul(&Rational::power_of_two(n as i32))),
+            "E_{n}"
+        );
+    }
+    assert_eq!(Int::euler_number(2047), Ok(Int::ZERO));
+    assert_eq!(Int::euler_number(2048), Err(Error::ResourceLimit));
+}

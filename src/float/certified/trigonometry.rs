@@ -1,8 +1,8 @@
 //! Shared argument reduction and certified trigonometric enclosures.
 
-use super::two_over_pi::RECIPROCAL;
 use super::*;
 use crate::float::{CERTIFICATION_GUARD, iflt};
+use crate::two_over_pi::RECIPROCAL;
 
 pub(super) mod difference;
 

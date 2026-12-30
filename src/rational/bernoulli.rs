@@ -1,12 +1,21 @@
-//! Exact Bernoulli numbers from the derivatives of tan at zero.
+//! Exact Bernoulli and Euler numbers and their polynomials.
 
 use super::{Int, Nat, Rational, Vec};
 use crate::{Error, Result};
 
+mod isolated;
+
 // T_k is the derivative of order 2k−1 of tan at 0. Apply the
 // differential operator (1+t²)d/dt repeatedly, where t = tan(x).
-// Update each adjacent pair in one pass with the old row's storage.
 pub(crate) fn tangent_numbers(n: u64) -> Vec<Nat> {
+    derivative_row::<2>(n)
+}
+
+// For tan, row[j] is the coefficient of t^(j−i+1) in the derivative
+// of order i+j after step i (i=0 initializes the leading terms).
+// For sec, take t^(j−i) in the derivative of order i+j divided by
+// sec(x). The two recurrences differ by just one in the multiplier.
+fn derivative_row<const OFFSET: u64>(n: u64) -> Vec<Nat> {
     let mut row = Vec::with_capacity(n as usize);
     if n == 0 {
         return row;
@@ -22,19 +31,20 @@ pub(crate) fn tangent_numbers(n: u64) -> Vec<Nat> {
             let prev = left[j - 1].as_limbs();
             let next = &mut right[0];
             let len = prev.len().max(next.as_limbs().len());
-            // next ← (k+2) next + k prev. For k < row.len(), a
+            // next ← (k+OFFSET) next + k prev. For k < row.len(), a
             // Vec<Nat> fits in the address space only if 2k+2 fits
             // in u64. Hence the carry is at most 2k+1.
             next.write_limbs(len + 1, |limbs| {
                 let mut carry = 0;
                 for (v, &u) in limbs.iter_mut().zip(prev) {
-                    let sum =
-                        (*v as u128) * u128::from(k + 2) + u128::from(u) * u128::from(k) + carry;
+                    let sum = (*v as u128) * u128::from(k + OFFSET)
+                        + u128::from(u) * u128::from(k)
+                        + carry;
                     *v = sum as u64;
                     carry = sum >> 64;
                 }
                 for v in &mut limbs[prev.len()..len] {
-                    let sum = (*v as u128) * u128::from(k + 2) + carry;
+                    let sum = (*v as u128) * u128::from(k + OFFSET) + carry;
                     *v = sum as u64;
                     carry = sum >> 64;
                 }
@@ -164,12 +174,14 @@ impl Rational {
     /// assert_eq!(Rational::bernoulli(12)?.to_string(), "-691/2730");
     /// # Ok::<(), puremp::Error>(())
     /// ```
+    #[doc = include_str!("../../docs/bernoulli.md")]
     pub fn bernoulli(n: u64) -> Result<Self> {
         degree(n, 1)?;
         Ok(match n {
             0 => Self::ONE,
             1 => Self::new(-Int::ONE, Int::from(2)),
             _ if n % 2 == 1 => Self::ZERO,
+            _ if n >= isolated::CROSSOVER => isolated::bernoulli(n),
             _ => {
                 let t = tangent_numbers(n / 2).pop().unwrap();
                 let c = coefficient(n / 2, t);
@@ -196,6 +208,11 @@ impl Rational {
     // Return −B_m(x)/m, with any rational x including zero and negatives.
     fn scaled_bernoulli(&self, m: u64) -> Result<Self> {
         degree(m, self.num.bit_len().max(self.den.bit_len()))?;
+        if self.num.is_one() && self.den.to_u64() == Some(2) {
+            // ζ(1−m,1/2) = (2^(1−m)−1) ζ(1−m).
+            let factor = Self::power_of_two(1 - m as i32).sub(&Self::ONE);
+            return Ok(factor.mul(&Self::riemann_zeta_at_nonpositive(m - 1)?));
+        }
         let p = HurwitzPolynomial::new(m, &self.den);
         Ok(Self::new(
             p.at(&self.num),
@@ -211,6 +228,9 @@ impl Rational {
         if n == 0 {
             return Ok(Self::ONE);
         }
+        if self.is_zero() || (self.is_one() && n > 1) {
+            return Self::bernoulli(n);
+        }
         let c = self.scaled_bernoulli(n)?;
         Ok(Self::new(-c.num.mul_u64(n), c.den))
     }
@@ -224,6 +244,19 @@ impl Rational {
             m,
             self.num.bit_len().max(self.den.bit_len()).saturating_add(1),
         )?;
+        if n == 0 {
+            return Ok(Self::ONE);
+        }
+        if self.num.is_one() && self.den.to_u64() == Some(2) {
+            return Ok(Self::new(Int::euler_number(n)?, Int::ONE.mul_2k(n)));
+        }
+        if self.is_zero() || self.is_one() {
+            // E_n(0) = −E_n(1) = 2 (2^m−1) ζ(1−m) for n>0.
+            let z = Self::riemann_zeta_at_nonpositive(n)?;
+            let factor = Int::ONE.mul_2k(m).sub_u64(1).mul_2k(1);
+            let num = z.num.mul(&factor);
+            return Ok(Self::new(if self.is_zero() { num } else { -num }, z.den));
+        }
         // E_n(x) = 2^m (B_m((x+1)/2) − B_m(x/2)) / m.
         let q = self.den.mul_2k(1);
         let p = HurwitzPolynomial::new(m, &q);
@@ -262,6 +295,10 @@ impl Rational {
         if m % 2 == 1 {
             return Ok(Self::ZERO);
         }
+        if m >= isolated::CROSSOVER {
+            let b = isolated::bernoulli(m);
+            return Ok(Self::new(-b.num, b.den.mul_u64(m)));
+        }
         Ok(coefficient(m / 2, tangent_numbers(m / 2).pop().unwrap()).neg())
     }
 }
@@ -276,8 +313,11 @@ impl Int {
         if n % 2 == 1 {
             return Ok(Self::ZERO);
         }
-        let v = Rational::power_of_two(-1).euler_polynomial(n)?;
-        Ok(v.num.mul_2k(n).div_exact(&v.den))
+        if n >= isolated::CROSSOVER {
+            return Ok(isolated::euler(n));
+        }
+        let v = Self::from(derivative_row::<1>(n / 2 + 1).pop().unwrap());
+        Ok(if n % 4 == 0 { v } else { -v })
     }
 
     /// Sum 1ᵏ + 2ᵏ + … + Nᵏ for N = `self`, without iterating up to N.

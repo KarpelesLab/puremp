@@ -1,0 +1,90 @@
+
+## Exact Bernoulli and Euler numbers
+
+Enable `rational` to compute individual values, all Bernoulli numbers up
+to an index, polynomial values at rational arguments and integer power
+sums. These operations use integer arithmetic throughout, including in
+`no_std` builds with an allocator.
+
+```rust
+use puremp::{Int, Rational};
+
+let b = Rational::bernoulli_numbers(12)?;
+assert_eq!(b[1], "-1/2".parse()?);
+assert_eq!(b[12], "-691/2730".parse()?);
+assert_eq!(Int::euler_number(6)?, Int::from(-61));
+let half: Rational = "1/2".parse()?;
+assert_eq!(half.euler_polynomial(6)?, "-61/64".parse()?);
+assert_eq!(Int::from(10).power_sum(3)?, Int::from(3025));
+# Ok::<(), puremp::Error>(())
+```
+
+Use `bernoulli_numbers(n)` when you need the whole row. Each step
+applies the derivative operator `(1+t²) d/dt` with `t = tan(x)` to
+update the coefficients in place. The odd derivatives at zero give
+the tangent numbers and hence the even Bernoulli numbers. The signed
+Euler numbers satisfy `Eₙ = 2ⁿ Eₙ(1/2)`. Their absolute values at even
+indices are the derivatives of secant at zero.
+
+### Limits
+
+The maximum Bernoulli index or degree is 2048. The maximum Euler index,
+Euler degree, power sum exponent or n in ζ(−n,x) is 2047. The following
+products must be at most 262,144, with `b` the larger bit length of the
+reduced numerator and denominator of x.
+
+| Operation | Product |
+| --- | --- |
+| Bₙ(x) | n × b |
+| Eₙ(x) | (n+1) × (b+1) |
+| ζ(−n,x) | (n+1) × b |
+| Sum of kth powers from 1 to N | (k+1) × bit length of N+1 |
+
+Exceeding a limit gives `Error::ResourceLimit`. A negative N or a
+nonpositive argument x for Hurwitz zeta gives `Error::Domain`.
+
+### Recovering an isolated value
+
+For an even n ≥ 32 the von Staudt–Clausen theorem gives the reduced
+denominator D of Bₙ as the product of the primes p for which p−1
+divides n. Both targets below are integers. Their signs follow from
+n modulo 4.
+
+```text
+D |Bₙ| = 2 n! D (2/π)ⁿ ζ(n) / 2^(2n)
+  |Eₙ| = 2 n! (2/π)^(n+1) β(n+1)
+```
+
+Write either expression as `A (2/π)^s L(s) / 2^h`. The implementation
+retains 24 fractional bits through the Euler product for L and then
+rounds to the nearest integer. The following error estimates are in
+units of 2⁻²⁴.
+
+1. For the power, choose w at least `bit_length(A) − h + 24 + 16`,
+   rounded up to a whole limb. The crate's 65,536-bit reciprocal table
+   differs from 2/π by less than two units at its own precision. Taking
+   its first w bits adds less than one unit at precision w. All factors
+   are in [0,1], so multiplication adds at most the two input errors and
+   one truncation unit. Induction gives less than `(4s−1) / 2^w` absolute
+   error in the power. After scaling by `A 2^(24−h)` and truncating, the
+   integer y differs from the scaled leading term by less than two.
+2. Let q be two raised to the ceiling of `bit_length(y)/s`. Then
+   `q^s > y`. Since `n! ≤ 2^(11n)` and `D ≤ 2^(12(n/2+1))` by counting
+   odd candidates and 2, `bit_length(y) ≤ 17s` and w fits the table.
+   Thus q ≤ 131,072. Omitting primes above q removes only terms indexed
+   by integers at least q. The integral test bounds the resulting error by
+   `(y+2) q^(−s) (1+q/(s−1)) < 13,000`.
+3. For each prime use `y + floor(y/(p^s−1))` when its character is 1,
+   `y − floor(y/(p^s+1))` when it is −1 and leave y unchanged at zero.
+   Each step costs less than one unit, and any subsequent product of
+   factors is bounded by ζ(s) < 2. The total error is below
+   `13,000 + 2(q+2) < 2^23`, less than half a unit in the final integer.
+
+To compare all supported even indices with the derivative recurrences
+and check the reciprocal against an independent arctangent calculation,
+run
+
+```sh
+cargo test --release --no-default-features --features rational --lib all_products_match_derivatives -- --ignored
+cargo test --no-default-features --features float --lib certify_reciprocal
+```

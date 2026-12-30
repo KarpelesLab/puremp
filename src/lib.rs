@@ -494,6 +494,9 @@ mod num_traits_impls;
 
 #[cfg(feature = "rational")]
 pub mod rational;
+#[cfg(feature = "rational")]
+#[path = "float/certified/two_over_pi.rs"]
+mod two_over_pi;
 
 #[cfg(feature = "rational")]
 pub mod inf_rational;

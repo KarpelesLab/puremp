@@ -107,7 +107,6 @@ mod probability;
 mod relative;
 mod shifted;
 mod trigonometry;
-mod two_over_pi;
 mod zeta;
 
 impl Float {

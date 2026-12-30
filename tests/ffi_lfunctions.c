@@ -180,6 +180,39 @@ static void hurwitz(const PurempFloat *zero, const PurempFloat *one, const Purem
     puremp_rat_free(q);
 }
 
+static void stieltjes(void) {
+    PurempFloat *half = puremp_float_from_double(0.5, 53);
+    PurempRat *third = puremp_rat_from_str("1/3");
+    expect(puremp_float_stieltjes(0, 3, 2), 0.625);
+    expect(puremp_float_stieltjes(0, 3, 3), 0.5);
+    expect(puremp_float_stieltjes(1, 53, 0), -0.07281584548367673);
+    expect(puremp_float_generalized_stieltjes(half, 0, 53, 0), 1.9635100260214235);
+    expect(puremp_float_generalized_stieltjes_rational(third, 2, 53, 0), 3.61916390961896362988718);
+    PurempFMatrix *regular = puremp_float_stieltjes_constants(2, 53, 0);
+    PurempFMatrix *shifted = puremp_float_generalized_stieltjes_constants(half, 1, 53, 0);
+    PurempFMatrix *rational = puremp_float_generalized_stieltjes_constants_rational(third, 3, 53, 0);
+    puremp_float_free(half);
+    puremp_rat_free(third);
+    assert(puremp_fmatrix_rows(regular) == 1 && puremp_fmatrix_cols(regular) == 3);
+    assert(puremp_fmatrix_rows(shifted) == 1 && puremp_fmatrix_cols(shifted) == 2);
+    assert(puremp_fmatrix_rows(rational) == 1 && puremp_fmatrix_cols(rational) == 4);
+    expect(puremp_fmatrix_get(regular, 0, 0), 0.5772156649015329);
+    expect(puremp_fmatrix_get(regular, 0, 2), -0.00969036319287231848453);
+    expect(puremp_fmatrix_get(shifted, 0, 1), -1.3534596808049415);
+    expect(puremp_fmatrix_get(rational, 0, 3), -3.98239479947116187618874);
+    puremp_fmatrix_free(regular);
+    puremp_fmatrix_free(shifted);
+    puremp_fmatrix_free(rational);
+    PurempRat *neg = puremp_rat_from_str("-1");
+    assert(!puremp_float_generalized_stieltjes_rational(neg, 0, 53, 0));
+    assert(!puremp_float_generalized_stieltjes_constants_rational(neg, 0, 53, 0));
+    puremp_rat_free(neg);
+    assert(!puremp_float_generalized_stieltjes(NULL, 0, 53, 0));
+    assert(!puremp_float_stieltjes_constants(257, 53, 0));
+    assert(!puremp_float_stieltjes(1, 53, 5));
+    assert(!puremp_float_stieltjes_constants(0, 0, 0));
+}
+
 int main(void) {
     PurempFloat *zero = puremp_float_from_double(0, 53);
     PurempFloat *one = puremp_float_from_double(1, 53);
@@ -188,6 +221,7 @@ int main(void) {
     PurempComplex *z1 = puremp_complex_new(one, zero);
     PurempComplex *z2 = puremp_complex_new(two, zero);
     special_values();
+    stieltjes();
     characters(one, s);
     hurwitz(zero, one, s);
     expect(puremp_float_dirichlet_eta(one, 3, 2), 0.75);

@@ -244,6 +244,64 @@ operation! {
     }
 }
 
+fn checked_mode(precision: u64, code: c_int) -> Option<RoundingMode> {
+    if precision == 0 || precision >= 1 << 30 || !(0..=4).contains(&code) {
+        return None;
+    }
+    Some(rounding_from_c(code))
+}
+
+fn float_row(values: Vec<Float>) -> Option<Matrix<Float>> {
+    if !values.iter().all(Float::is_finite) {
+        return None;
+    }
+    Matrix::try_new(1, values.len(), values)
+}
+
+/// Correctly rounded Stieltjes constant γₙ, or null on error.
+#[unsafe(no_mangle)]
+pub extern "C" fn puremp_float_stieltjes(
+    n: u64,
+    precision: u64,
+    rounding: c_int,
+) -> *mut PurempFloat {
+    catch_pointer(|| {
+        let mode = checked_mode(precision, rounding)?;
+        Float::checked_stieltjes(n, precision, mode)
+            .ok()
+            .map(flt_handle)
+    })
+}
+
+/// One row of Stieltjes constants γ₀ through γₙ, or null on error.
+#[unsafe(no_mangle)]
+pub extern "C" fn puremp_float_stieltjes_constants(
+    n: u64,
+    precision: u64,
+    rounding: c_int,
+) -> *mut PurempFMatrix {
+    catch_pointer(|| {
+        let mode = checked_mode(precision, rounding)?;
+        let row = float_row(Float::checked_stieltjes_constants(n, precision, mode).ok()?)?;
+        Some(Box::into_raw(Box::new(PurempFMatrix(row))))
+    })
+}
+
+operation! {
+    /// Correctly rounded generalized Stieltjes constant γₙ(a) at an exact rational offset.
+    fn puremp_float_generalized_stieltjes_rational(a: PurempRat; n: u64, precision: u64, rounding: c_int) -> PurempFloat {
+        let mode = checked_mode(precision, rounding)?;
+        Float::checked_generalized_stieltjes_rational(n, a, precision, mode).ok()
+    }
+}
+operation! {
+    /// One row of γ₀(a) through γₙ(a) at an exact rational offset.
+    fn puremp_float_generalized_stieltjes_constants_rational(a: PurempRat; n: u64, precision: u64, rounding: c_int) -> PurempFMatrix {
+        let mode = checked_mode(precision, rounding)?;
+        float_row(Float::checked_generalized_stieltjes_constants_rational(n, a, precision, mode).ok()?)
+    }
+}
+
 // Inputs are borrowed handles followed by an optional integer argument.
 // All rounded entry points share the same precision and mode checks.
 macro_rules! evaluate {
@@ -251,23 +309,21 @@ macro_rules! evaluate {
         operation! {
             #[doc=concat!("Correctly rounded evaluation via `", stringify!($method), "`.")]
             fn $name($($arg:$ty),+; $($n:$type,)? precision:u64, rounding:c_int) -> $out {
-                if precision == 0 || precision >= 1 << 30 || !(0..=4).contains(&rounding) {
-                    return None;
-                }
-                let y = $method($($arg,)+ $($n,)? precision, rounding_from_c(rounding)).ok()?;
+                let mode = checked_mode(precision, rounding)?;
+                let y = $method($($arg,)+ $($n,)? precision, mode).ok()?;
                 evaluate!(@output $out, y)
             }
         }
     };
     (@output PurempFloat, $y:ident) => { Some($y) };
-    (@output PurempFMatrix, $y:ident) => {{
-        if !$y.iter().all(Float::is_finite) {
-            return None;
-        }
-        Matrix::try_new(1, $y.len(), $y)
-    }};
+    (@output PurempFMatrix, $y:ident) => { float_row($y) };
     (@output PurempComplex, $y:ident) => { aggregate::complex($y) };
 }
+
+evaluate!(puremp_float_generalized_stieltjes(a: PurempFloat; n: u64) -> PurempFloat,
+    Float::checked_generalized_stieltjes);
+evaluate!(puremp_float_generalized_stieltjes_constants(a: PurempFloat; n: u64) -> PurempFMatrix,
+    Float::checked_generalized_stieltjes_constants);
 
 evaluate!(puremp_character_value(c: PurempCharacter; n: usize) -> PurempComplex,
     DirichletCharacter::checked_value);

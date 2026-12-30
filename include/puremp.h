@@ -638,6 +638,17 @@ PurempComplex *puremp_complex_hurwitz_zeta_derivative_rational(const PurempCompl
 PurempComplex *puremp_complex_hurwitz_zeta_regularized_derivative(const PurempComplex *s, const PurempFloat *a, uint64_t precision, int rounding);
 PurempComplex *puremp_complex_hurwitz_zeta_regularized_derivative_rational(const PurempComplex *s, const PurempRat *a, uint64_t precision, int rounding);
 
+/* Stieltjes constants use zeta(1+z,a) = 1/z + sum gamma_j(a)*(-z)^j/j!.
+ * A missing offset means a = 1. Generalized constants require a positive
+ * finite offset. Orders are 0 through 256. Each batch returns an owned
+ * one-row floating matrix with entries at orders 0 through n inclusive. */
+PurempFloat *puremp_float_stieltjes(uint64_t n, uint64_t precision, int rounding);
+PurempFMatrix *puremp_float_stieltjes_constants(uint64_t n, uint64_t precision, int rounding);
+PurempFloat *puremp_float_generalized_stieltjes(const PurempFloat *a, uint64_t n, uint64_t precision, int rounding);
+PurempFMatrix *puremp_float_generalized_stieltjes_constants(const PurempFloat *a, uint64_t n, uint64_t precision, int rounding);
+PurempFloat *puremp_float_generalized_stieltjes_rational(const PurempRat *a, uint64_t n, uint64_t precision, int rounding);
+PurempFMatrix *puremp_float_generalized_stieltjes_constants_rational(const PurempRat *a, uint64_t n, uint64_t precision, int rounding);
+
 /* --- Exact Dirichlet series and Laurent expansions ---
  *
  * Coefficient vectors are one-row rational matrices. The constructors

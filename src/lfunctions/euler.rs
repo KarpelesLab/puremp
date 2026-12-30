@@ -1,0 +1,355 @@
+//! Exact local factors and finite Dirichlet coefficient tables.
+
+use crate::{Error, Int, Matrix, Poly, Result, RingMatrix, int_roots::primes_up_to};
+use alloc::{vec, vec::Vec};
+
+// A small degree or truncation index can encode an enormous expansion.
+// Check dimensions before allocation, then count actual limbs so that
+// cancellation and small coefficients still permit long expansions.
+const MAX_DEGREE: usize = 4096;
+const MAX_ORDER: usize = 1 << 20;
+const MAX_PRODUCTS: usize = 1 << 24;
+const MAX_LIMBS: usize = 1 << 22;
+
+fn charge(remaining: &mut usize, x: &Int) -> Result<()> {
+    *remaining = remaining
+        .checked_sub(x.limbs().len())
+        .ok_or(Error::ResourceLimit)?;
+    Ok(())
+}
+
+/// An Euler factor `1/P(X)` with integer coefficients and `P(0) = 1`.
+///
+#[doc = include_str!("../../docs/euler_factors.md")]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct EulerFactor {
+    polynomial: Poly<Int>,
+}
+
+impl EulerFactor {
+    /// Builds a factor from the denominator coefficients in ascending order.
+    /// Returns [`Error::Domain`] for an empty input or a constant other than one.
+    /// Trailing zeros are discarded.
+    pub fn new(coefficients: Vec<Int>) -> Result<Self> {
+        if coefficients.first() != Some(&Int::ONE) {
+            return Err(Error::Domain);
+        }
+        let polynomial = Poly::new(coefficients);
+        if polynomial.coeffs().len() > MAX_DEGREE + 1 {
+            return Err(Error::ResourceLimit);
+        }
+        let mut remaining = MAX_LIMBS;
+        for c in polynomial.coeffs() {
+            charge(&mut remaining, c)?;
+        }
+        Ok(Self { polynomial })
+    }
+
+    /// Constructs the denominator `∏ᵢ (1 − αᵢ X)` from integer parameters αᵢ.
+    /// Repeated parameters retain their multiplicities. The empty product is one.
+    pub fn from_parameters(parameters: &[Int]) -> Result<Self> {
+        let nonzero = parameters.iter().filter(|a| !a.is_zero());
+        let degree = nonzero.clone().count();
+        if degree > MAX_DEGREE {
+            return Err(Error::ResourceLimit);
+        }
+        let mut c = Vec::with_capacity(degree + 1);
+        c.push(Int::ONE);
+        for a in nonzero {
+            c.push(Int::ZERO);
+            let mut remaining = MAX_LIMBS - 1;
+            for j in (1..c.len()).rev() {
+                let (left, right) = c.split_at_mut(j);
+                right[0].submul(a, &left[j - 1]);
+                charge(&mut remaining, &right[0])?;
+            }
+        }
+        Self::new(c)
+    }
+
+    /// Constructs the denominator `det(I − XA)` by reversing the characteristic
+    /// polynomial. The empty square matrix gives one. A nonsquare matrix
+    /// returns [`Error::Domain`]. The dimension is limited to 128.
+    pub fn from_matrix(matrix: &Matrix<Int>) -> Result<Self> {
+        if !matrix.is_square() {
+            return Err(Error::Domain);
+        }
+        if matrix.rows() == 0 {
+            return Self::new(vec![Int::ONE]);
+        }
+        if matrix.rows() > 128 {
+            return Err(Error::ResourceLimit);
+        }
+        let mut c = matrix.charpoly();
+        c.reverse();
+        Self::new(c)
+    }
+
+    /// The denominator `P(X)`, including its unit constant term.
+    pub fn polynomial(&self) -> &Poly<Int> {
+        &self.polynomial
+    }
+
+    /// The number of nonzero parameters, counted with multiplicity.
+    pub fn degree(&self) -> usize {
+        self.polynomial.coeffs().len() - 1
+    }
+
+    /// Coefficients of `1/P(X)` from degree zero through `through`, inclusive.
+    /// At a prime p the entry at index j is the coefficient of pʲ.
+    pub fn coefficients(&self, through: usize) -> Result<Vec<Int>> {
+        self.expand(through, false)
+    }
+
+    /// Power sums `sⱼ = ∑ᵢ αᵢʲ` through the given exponent, inclusive.
+    /// Entry zero is the degree, excluding any zero parameters.
+    pub fn power_sums(&self, through: usize) -> Result<Vec<Int>> {
+        self.expand(through, true)
+    }
+
+    // Both series have denominator P. The power sums for j >= 1 have
+    // generating function -XP'(X)/P(X), by logarithmic differentiation.
+    fn expand(&self, through: usize, powers: bool) -> Result<Vec<Int>> {
+        let n = self.degree();
+        if through > MAX_ORDER || through.saturating_mul(n.min(through)) > MAX_PRODUCTS {
+            return Err(Error::ResourceLimit);
+        }
+        let c = self.polynomial.coeffs();
+        let mut out = Vec::with_capacity(through + 1);
+        out.push(if powers { Int::ZERO } else { Int::ONE });
+        let mut remaining = MAX_LIMBS - 1;
+        for j in 1..=through {
+            let mut x = if powers && j <= n {
+                -c[j].mul_u64(j as u64)
+            } else {
+                Int::ZERO
+            };
+            for k in 1..=n.min(j) {
+                x.submul(&c[k], &out[j - k]);
+            }
+            charge(&mut remaining, &x)?;
+            out.push(x);
+        }
+        if powers {
+            out[0] = Int::from(n);
+        }
+        Ok(out)
+    }
+
+    /// Multiplies the two local factors by taking the multiset union of
+    /// their parameters.
+    pub fn direct_sum(&self, rhs: &Self) -> Result<Self> {
+        let degree = self.degree() + rhs.degree();
+        if degree > MAX_DEGREE {
+            return Err(Error::ResourceLimit);
+        }
+        // Finish one coefficient at a time. A single large parameter can
+        // make a packed polynomial product far exceed the limb budget.
+        let (a, b) = (self.polynomial.coeffs(), rhs.polynomial.coeffs());
+        let mut c = Vec::with_capacity(degree + 1);
+        let mut remaining = MAX_LIMBS;
+        for j in 0..=degree {
+            let mut x = Int::ZERO;
+            for i in j.saturating_sub(rhs.degree())..=self.degree().min(j) {
+                x.addmul(&a[i], &b[j - i]);
+            }
+            charge(&mut remaining, &x)?;
+            c.push(x);
+        }
+        Self::new(c)
+    }
+
+    /// Pairwise products `αᵢ βⱼ` of the two parameter multisets.
+    /// For unramified factors this gives the tensor product factor.
+    pub fn tensor(&self, rhs: &Self) -> Result<Self> {
+        let degree = self.degree() * rhs.degree();
+        if degree > MAX_DEGREE {
+            return Err(Error::ResourceLimit);
+        }
+        let mut sums = self.power_sums(degree)?;
+        let other = rhs.power_sums(degree)?;
+        let mut remaining = MAX_LIMBS;
+        for (x, y) in sums.iter_mut().zip(&other) {
+            *x = x.mul(y);
+            charge(&mut remaining, x)?;
+        }
+        Self::new(newton(&sums, degree, 1, false)?)
+    }
+
+    /// Products of k parameters with nondecreasing indices, allowing
+    /// repetition. The zeroth power has denominator `1 − X`.
+    pub fn symmetric_power(&self, k: usize) -> Result<Self> {
+        self.power(k, false)
+    }
+
+    /// Products of k parameters with strictly increasing indices. The
+    /// zeroth power has denominator `1 − X`. For k above the degree the
+    /// factor is one.
+    pub fn exterior_power(&self, k: usize) -> Result<Self> {
+        self.power(k, true)
+    }
+
+    fn power(&self, k: usize, exterior: bool) -> Result<Self> {
+        let n = self.degree();
+        if k == 0 {
+            return Self::new(vec![Int::ONE, -Int::ONE]);
+        }
+        if n == 0 || (exterior && k > n) {
+            return Self::new(vec![Int::ONE]);
+        }
+        if k == 1 {
+            return Ok(self.clone());
+        }
+        if n == 1 {
+            let a = -&self.polynomial.coeffs()[1];
+            let value = crate::Limits::new(0, 1 << 24, 0).pow(&a, k as u64)?;
+            return Self::new(vec![Int::ONE, -value]);
+        }
+        if exterior && k == n {
+            let c = self.polynomial.coeffs()[n].clone();
+            return Self::new(vec![Int::ONE, if n.is_multiple_of(2) { -c } else { c }]);
+        }
+
+        // For n >= 2 the symmetric power has at least k + 1 parameters.
+        if k > MAX_DEGREE {
+            return Err(Error::ResourceLimit);
+        }
+        let top = if exterior { n } else { n + k - 1 };
+        let mut degree = 1;
+        for i in 1..=k.min(top - k) {
+            degree = degree * (top + 1 - i) / i;
+            if degree > MAX_DEGREE {
+                return Err(Error::ResourceLimit);
+            }
+        }
+        if (degree * k).saturating_mul(k) > MAX_PRODUCTS {
+            return Err(Error::ResourceLimit);
+        }
+
+        // The j-th power sum of the transformed parameters equals e_k
+        // or h_k on α₁ʲ,…,αₙʲ. Their i-th power sum is s_{ij}.
+        let sums = self.power_sums(degree * k)?;
+        let mut transformed = Vec::with_capacity(degree + 1);
+        transformed.push(Int::from(degree));
+        let mut remaining = MAX_LIMBS - 1;
+        for j in 1..=degree {
+            let mut x = newton(&sums, k, j, !exterior)?.swap_remove(k);
+            if exterior && !k.is_multiple_of(2) {
+                x = -x;
+            }
+            charge(&mut remaining, &x)?;
+            transformed.push(x);
+        }
+        Self::new(newton(&transformed, degree, 1, false)?)
+    }
+}
+
+// Newton identities for the denominator (−) or its reciprocal (+).
+// Given the power sums of the input parameters, solve
+// j cⱼ = ± Σ_{i=1}^j s_{i·stride} c_{j−i} for the powered parameters.
+// These symmetric polynomials are integral in the input coefficients,
+// so each of the divisions is exact even when the parameters are nonreal.
+fn newton(sums: &[Int], degree: usize, stride: usize, reciprocal: bool) -> Result<Vec<Int>> {
+    let mut out = Vec::with_capacity(degree + 1);
+    out.push(Int::ONE);
+    let mut remaining = MAX_LIMBS - 1;
+    for j in 1..=degree {
+        let mut x = Int::ZERO;
+        for i in 1..=j {
+            x.addmul(&sums[i * stride], &out[j - i]);
+        }
+        x = x.div_exact(&Int::from(j));
+        charge(&mut remaining, &x)?;
+        out.push(if reciprocal { x } else { -x });
+    }
+    Ok(out)
+}
+
+/// Builds the multiplicative Dirichlet coefficients `a(1), …, a(through)`.
+/// Index `n − 1` holds `a(n)`. A bound of zero gives an empty vector.
+///
+/// Calls `factor(p)` once per prime up to the bound, in increasing order,
+/// stopping on the first error. The input convention is `X = p^(−s)`.
+/// The size limits of [`EulerFactor`] apply.
+pub fn dirichlet_coefficients(
+    through: usize,
+    mut factor: impl FnMut(usize) -> Result<EulerFactor>,
+) -> Result<Vec<Int>> {
+    if through > MAX_ORDER {
+        return Err(Error::ResourceLimit);
+    }
+    if through == 0 {
+        return Ok(Vec::new());
+    }
+    let mut out = vec![Int::ZERO; through];
+    out[0] = Int::ONE;
+    let mut remaining = MAX_LIMBS - 1;
+    for p in primes_up_to(through as u64) {
+        let p = p as usize;
+        let local = factor(p)?.coefficients(through.ilog(p) as usize)?;
+        let mut q = 1;
+        for value in local.into_iter().skip(1) {
+            q *= p;
+            if value.is_zero() {
+                continue;
+            }
+            // Every n > 1 is reached once as m·q with q the full power of
+            // its largest prime p. Entries depending on later primes are
+            // still zero. Excluding p | m avoids using this same factor twice.
+            for m in 2..=through / q {
+                if m.is_multiple_of(p) || out[m - 1].is_zero() {
+                    continue;
+                }
+                let x = out[m - 1].mul(&value);
+                charge(&mut remaining, &x)?;
+                out[m * q - 1] = x;
+            }
+            charge(&mut remaining, &value)?;
+            out[q - 1] = value;
+        }
+    }
+    Ok(out)
+}
+
+#[cfg(feature = "numberfield")]
+impl crate::Order {
+    /// Local factor of the Dedekind zeta function at a positive rational prime.
+    /// Returns [`Error::Domain`] if `p` fails [`Int::is_prime_bpsw`].
+    ///
+    /// Each distinct prime ideal of residue degree f contributes one
+    /// denominator `1 − Xᶠ`, independent of its ramification index.
+    pub fn dedekind_zeta_factor(&self, p: &Int) -> Result<EulerFactor> {
+        if !p.is_prime_bpsw() {
+            return Err(Error::Domain);
+        }
+        self.zeta_factor_at_prime(p)
+    }
+
+    /// Numbers of nonzero integral ideals of each norm from 1 through
+    /// `through`. Uses the same indexing as [`dirichlet_coefficients`].
+    pub fn dedekind_zeta_coefficients(&self, through: usize) -> Result<Vec<Int>> {
+        dirichlet_coefficients(through, |p| self.zeta_factor_at_prime(&Int::from(p)))
+    }
+
+    fn zeta_factor_at_prime(&self, p: &Int) -> Result<EulerFactor> {
+        if self.degree() == 2 {
+            // ζ_K(s) = ζ(s) L(s, χ_D) for the field discriminant D.
+            let chi = Int::from(self.discriminant().kronecker(p));
+            return EulerFactor::new(vec![Int::ONE, -&chi - Int::ONE, chi]);
+        }
+        if self.degree() > MAX_DEGREE {
+            return Err(Error::ResourceLimit);
+        }
+        let mut c = vec![Int::ONE];
+        for (prime, _) in self.factor_prime(p) {
+            let f = prime.residue_degree();
+            let n = c.len();
+            c.resize(n + f, Int::ZERO);
+            for j in (0..n).rev() {
+                let (left, right) = c.split_at_mut(j + f);
+                right[0] -= &left[j];
+            }
+        }
+        EulerFactor::new(c)
+    }
+}

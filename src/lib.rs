@@ -364,6 +364,9 @@ pub mod series;
 #[cfg(feature = "series")]
 pub use series::{Pade, Taylor, TaylorCoefficient};
 
+#[cfg(feature = "lfunctions")]
+pub mod lfunctions;
+
 #[cfg(feature = "linalg")]
 pub mod linalg;
 #[cfg(any(feature = "numerics", feature = "linalg"))]

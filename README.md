@@ -584,6 +584,7 @@ component order, validation and examples.
 | `fft` | ✔ | [Fourier, sine and cosine transforms](docs/fft.md), convolution and correlation. Add `matrix` for 2D transforms or `poly` for polynomial products (implies `complex` and `float`) |
 | `linalg` | ✔ | LU, Cholesky, QR, SVD, real Schur form, matrix functions and Fréchet derivatives, verified linear solves, least squares and condition numbers. Add `complex` for general eigenpairs and complex factorizations (implies `matrix` and `float`) |
 | `series` | ✔ | [Taylor series, reversion and Padé approximants](docs/series.md) (implies `rational`) |
+| `lfunctions` | ✔ | [Exact Euler factors and Dirichlet coefficients](docs/euler_factors.md), including Dedekind zeta coefficients with `numberfield` |
 | `symbolic` | ✔ | Exact polynomial expressions (implies `multivariate`) |
 | `units` | ✔ | SI dimensions and exact quantities (implies `rational`) |
 | `lattice` | ✔ | Exact LLL, certified floating-point LLL, BKZ transforms and statistics, membership, [bounded search](docs/parallel.md#bounded-search), shortest and closest vectors, [reusable closest-vector plans](docs/parallel.md#closest-vector-queries) and sieving (implies `rational`) |

@@ -394,3 +394,27 @@ fn modular_brackets() {
         );
     }
 }
+
+#[test]
+#[ignore = "manual paired release timing of cusp matrices"]
+fn modular_cusp_matrices() {
+    use puremp::{Matrix, lfunctions::ModularFormBasis};
+    for (k, n, m) in [(24, 96, 6), (128, 96, 2), (512, 84, 2)] {
+        let basis = ModularFormBasis::new(k, n).unwrap();
+        let d = basis.cusp_dimension();
+        pair(
+            &format!("weight {k} T_{m} on cusp forms"),
+            || {
+                let full = basis.hecke_matrix(m).unwrap();
+                let mut matrix = Matrix::<Int>::zeros(d, d);
+                for i in 0..d {
+                    for j in 0..d {
+                        matrix.set(i, j, full.get(i + 1, j + 1).to_integer().unwrap());
+                    }
+                }
+                matrix
+            },
+            || basis.cusp_hecke_matrix(m).unwrap(),
+        );
+    }
+}

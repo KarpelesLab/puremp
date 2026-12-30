@@ -151,10 +151,29 @@ fn eigenfactor(weight: u32, p: usize, a: Int) -> Result<EulerFactor> {
 /// Uses multiplicativity and Hecke recurrences, so n can exceed the
 /// table bound when all of its prime divisors are at most 65,536.
 /// A larger prime divisor gives [`Error::ResourceLimit`].
-pub fn ramanujan_tau(mut n: usize) -> Result<Int> {
+pub fn ramanujan_tau(n: usize) -> Result<Int> {
     if n < 2 {
         return Ok(Int::from(n));
     }
+    let factors = prime_powers(n)?;
+    let through = factors.last().expect("index greater than one").0;
+    let tau = DirichletSeries::ramanujan_tau(through)?;
+    let mut value = Int::ONE;
+    for (p, e) in factors {
+        let a = &tau.coefficients()[p - 1];
+        value = if e == 1 {
+            value.mul(a)
+        } else {
+            let factor = eigenfactor(12, p, a.clone())?;
+            value.mul(&factor.coefficients(e)?[e])
+        };
+    }
+    Ok(value)
+}
+
+// The input is bounded by the size of usize. Stop after every allowed
+// prime has been tried, even if a larger prime factor remains.
+pub(super) fn prime_powers(mut n: usize) -> Result<Vec<(usize, usize)>> {
     let mut factors = Vec::new();
     for p in 2..=MAX_ORDER {
         if p > n / p {
@@ -173,17 +192,5 @@ pub fn ramanujan_tau(mut n: usize) -> Result<Int> {
     if n > 1 {
         factors.push((n, 1));
     }
-    let through = factors.last().expect("index greater than one").0;
-    let tau = DirichletSeries::ramanujan_tau(through)?;
-    let mut value = Int::ONE;
-    for (p, e) in factors {
-        let a = &tau.coefficients()[p - 1];
-        value = if e == 1 {
-            value.mul(a)
-        } else {
-            let factor = eigenfactor(12, p, a.clone())?;
-            value.mul(&factor.coefficients(e)?[e])
-        };
-    }
-    Ok(value)
+    Ok(factors)
 }

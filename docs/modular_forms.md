@@ -243,6 +243,62 @@ the action on cusp forms. For a form whose constant term vanishes,
 `basis.cusp_form(&f)` recovers a `LevelOneCuspForm` for evaluation
 of ordinary and completed L-values at the critical integers.
 
+### Hecke action on cusp forms
+
+Let d be the cusp dimension. The columns of
+`basis.cusp_hecke_matrix(m)` describe Tₘ on the d integral basis
+vectors f₁,…,f_d. The result is a `Matrix<Int>`. The method can
+generate any extra Fourier coefficients it needs internally, so the
+original basis only needs to reach qᵈ. This also works for d = 0,
+returning a 0 × 0 matrix. The method `form.hecke(m)` applies Tₘ
+to a rational `LevelOneCuspForm` and returns a new form of the same
+weight. Both operations accept 1 ≤ m ≤ 65,536.
+
+At weight 24 the basis of the cusp space is E₄³Δ, Δ². The second
+column of T₂ is (1,384), so T₂Δ² = E₄³Δ + 384Δ². This equality
+holds at every order. The example checks it through q³⁰.
+
+```rust
+use puremp::{Int, Rational, lfunctions::ModularFormBasis};
+
+let b = ModularFormBasis::new(24, 2)?;
+let t2 = b.cusp_hecke_matrix(2)?;
+assert_eq!(t2.as_slice(), [696, 1, 20736000, 384].map(Int::from));
+let square = b.cusp_form(&b.forms()[2])?;
+let image = square.hecke(2)?;
+let longer = ModularFormBasis::new(24, 30)?;
+let expected = longer.compose(&[Rational::ZERO, Rational::ONE, Rational::from(384)])?;
+assert_eq!(image.q_expansion(30)?, expected);
+# Ok::<(), puremp::Error>(())
+```
+
+Write Aᵢⱼ = aᵢ(fⱼ) for 1 ≤ i,j ≤ d. The matrix A is unit lower
+triangular over the integers. When md coefficients are available,
+the Fourier formula gives the first d coefficients of each image.
+A triangular solve then gives all columns of the action at once.
+
+For larger m, the Hecke relations give
+
+```text
+Tᵢ Tⱼ = ∑_{a | gcd(i,j)} a^(k−1) T_{ij/a²}.
+```
+
+Hence we can multiply operators at distinct primes and form each prime
+power by a two-term recurrence. For a large prime p there is a shorter
+way to build the operator. Any Tₘ equals a unique ∑ cᵢ Tᵢ for 1 ≤ i ≤ d.
+In fact, a₁(Tᵢ f) = aᵢ(f), so solving Aᵀc = (aₘ(fⱼ)) makes the first
+coefficient agree for every f. Commuting both sides with each Tₙ then
+gives agreement at every index n. This construction needs coefficients
+only through max(m,d²), and c is integral.
+
+For indices beyond the available basis precision the same c can be
+obtained by a trace pairing. The Gram matrix Gᵢⱼ = Tr(Tᵢ Tⱼ) is
+positive definite because the operators are independent and self-adjoint
+for the Petersson inner product. For a prime p > d the system becomes
+Gc = (Tr(Tᵢₚ)). The trace formula below and fraction-free elimination
+solve it without expanding any basis vector beyond q^(d²). At the
+maximum weight, d = 42 and d² = 1764.
+
 ### Traces on the cusp space
 
 The dimension of Sₖ is `basis.cusp_dimension()`. The trace of Tₘ
@@ -381,4 +437,11 @@ trials and printing the medians. The reference algorithms use
 The convolution comparison computes the entire integer polynomial
 product before retaining the requested coefficients. The bracket
 comparisons evaluate the defining sums using successive rational
-derivatives and the common-denominator algorithm.
+derivatives and the common-denominator algorithm. The cusp matrix
+comparison measures extraction from the full rational action and
+direct integer triangular elimination, using the same basis each time.
+To check large primes and prime powers, run
+
+```sh
+cargo test --release --no-default-features --features lfunctions --test cusp_hecke -- --ignored --nocapture --test-threads 1
+```

@@ -126,3 +126,55 @@ impl TraceFormula {
         sum.div_exact(&Int::from(24))
     }
 }
+
+// Express T_p in the basis T_1,…,T_d using the trace pairing.
+// The caller uses this only for p prime and greater than d. Thus
+// Tr(T_i T_p) = Tr(T_{ip}) for all the required right-hand sides.
+pub(super) fn prime_coordinates(weight: u32, d: usize, p: usize) -> crate::Result<Vec<Int>> {
+    use crate::Error;
+    let mut formula = TraceFormula::new(weight, d * p);
+    let mut traces = vec![None; d * d + 1];
+    let width = d + 1;
+    let mut data = vec![Int::ZERO; d * width];
+    // T_i T_j = ∑_{a | gcd(i,j)} a^(k−1) T_{ij/a²}.
+    for a in 1..=d {
+        let scale = Int::from(a).pow(u64::from(weight - 1));
+        for i in 1..=d / a {
+            for j in i..=d / a {
+                let trace = traces[i * j].get_or_insert_with(|| formula.trace(i * j));
+                data[(i * a - 1) * width + j * a - 1].addmul(&scale, trace);
+            }
+        }
+    }
+    for i in 0..d {
+        for j in 0..i {
+            data[i * width + j] = data[j * width + i].clone();
+        }
+        data[i * width + d] = formula.trace((i + 1) * p);
+    }
+    // The trace Gram matrix is positive definite. Use Bareiss steps
+    // followed by integral back substitution in the augmented matrix.
+    let mut prev = Int::ONE;
+    for i in 0..d {
+        let (pivot, rest) = data[i * width..].split_at_mut(width);
+        if pivot[i].is_zero() {
+            return Err(Error::Domain);
+        }
+        crate::matrix::bareiss_rows(pivot, rest, i, &prev, false);
+        prev = pivot[i].clone();
+    }
+    let mut c = vec![Int::ZERO; d];
+    for i in (0..d).rev() {
+        let row = &data[i * width..(i + 1) * width];
+        let mut x = row[d].clone();
+        for (a, y) in row[i + 1..].iter().zip(&c[i + 1..]) {
+            x.submul(a, y);
+        }
+        let (value, rem) = x.div_rem_trunc(&row[i]);
+        if !rem.is_zero() {
+            return Err(Error::Domain);
+        }
+        c[i] = value;
+    }
+    Ok(c)
+}

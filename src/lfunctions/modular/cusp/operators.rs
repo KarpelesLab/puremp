@@ -1,7 +1,11 @@
 //! Exact Hecke operators on the full level-one cusp space.
-use super::super::hecke::index;
-use super::ModularFormBasis;
-use crate::{Int, Result};
+use super::super::{
+    MAX_LIMBS, charge_rational,
+    hecke::{index, prime_powers},
+};
+use super::{LevelOneCuspForm, ModularFormBasis};
+use crate::{Int, Matrix, Rational, Result};
+use alloc::{vec, vec::Vec};
 
 mod trace;
 use trace::TraceFormula;
@@ -23,4 +27,187 @@ impl ModularFormBasis {
         }
         Ok(TraceFormula::new(self.weight(), m).trace(m))
     }
+
+    /// Integral matrix of Tₘ on the cusp space. Column j gives the
+    /// coefficients of the image of `forms()[j + 1]` in `forms()[1..]`.
+    /// Requires 1 ≤ m ≤ 65,536. Short prefixes are extended internally
+    /// as needed. A zero-dimensional space gives a 0 × 0 matrix.
+    pub fn cusp_hecke_matrix(&self, m: usize) -> Result<Matrix<Int>> {
+        index(m)?;
+        action(self.weight(), self.cusp_dimension(), m, Some(self))
+    }
+
+    // Every basis vector is integral. The seed weights are 0, 4, 6,
+    // 8, 10, 14 and the remaining factors are E₄³ and Δ.
+    fn cusp_entry(&self, i: usize, n: usize) -> &Int {
+        let c = &self.forms()[i + 1].coefficients()[n];
+        debug_assert!(c.denominator().is_one());
+        c.numerator()
+    }
+
+    // The q¹,…,qᵈ coefficients form a unit lower triangular matrix A
+    // on the cusp basis. Solve Aᵀ c = (a_m(f_j)) to get T_m = ∑ c_i T_i.
+    fn fourier_coordinates(&self, m: usize) -> Vec<Int> {
+        let d = self.cusp_dimension();
+        let mut c = vec![Int::ZERO; d];
+        for j in (0..d).rev() {
+            let mut x = self.cusp_entry(j, m).clone();
+            for (i, v) in c.iter().enumerate().skip(j + 1) {
+                x.submul(self.cusp_entry(j, i + 1), v);
+            }
+            c[j] = x;
+        }
+        c
+    }
+
+    // Compute the first d coefficients of the images, then solve the
+    // unit triangular system A M = images for all columns at once.
+    fn combine_hecke<'a>(&self, terms: impl Iterator<Item = (usize, &'a Int)>) -> Matrix<Int> {
+        let d = self.cusp_dimension();
+        let mut images = Matrix::<Int>::zeros(d, d);
+        let data = images.as_mut_slice();
+        for (m, c) in terms {
+            if c.is_zero() {
+                continue;
+            }
+            for a in 1..=d.min(m) {
+                if !m.is_multiple_of(a) {
+                    continue;
+                }
+                let scale = c.mul(&Int::from(a).pow(u64::from(self.weight() - 1)));
+                for i in 1..=d / a {
+                    let row = &mut data[(a * i - 1) * d..a * i * d];
+                    for (j, x) in row.iter_mut().enumerate() {
+                        x.addmul(&scale, self.cusp_entry(j, (m / a) * i));
+                    }
+                }
+            }
+        }
+        for i in 1..d {
+            let (head, tail) = data.split_at_mut(i * d);
+            for (j, row) in head.chunks_exact(d).enumerate() {
+                let a = self.cusp_entry(j, i + 1);
+                for (x, y) in tail.iter_mut().zip(row) {
+                    x.submul(a, y);
+                }
+            }
+        }
+        images
+    }
+
+    // The Fourier formula needs m·d coefficients. Beyond that range
+    // we use only T_1 through T_d, requiring d² coefficients. Large
+    // primes may use the trace pairing to avoid tabulating up to p.
+    fn single_operator(&self, m: usize) -> Result<Matrix<Int>> {
+        let d = self.cusp_dimension();
+        if m * d <= self.through() {
+            return Ok(self.combine_hecke(core::iter::once((m, &Int::ONE))));
+        }
+        let c = if m <= self.through() {
+            self.fourier_coordinates(m)
+        } else {
+            trace::prime_coordinates(self.weight(), d, m)?
+        };
+        Ok(self.combine_hecke((1..).zip(&c)))
+    }
+}
+
+impl LevelOneCuspForm {
+    /// Apply Tₘ and return the resulting cusp form in the same weight.
+    /// Supports 1 ≤ m ≤ 65,536. The resulting form can be expanded at
+    /// any supported precision, independently of m.
+    pub fn hecke(&self, m: usize) -> Result<Self> {
+        index(m)?;
+        if m == 1 || self.coordinates.iter().all(Rational::is_zero) {
+            return Ok(self.clone());
+        }
+        let d = self.coordinates.len() - 1;
+        let matrix = action(self.weight, d, m, None)?;
+        let mut coordinates = vec![Rational::ZERO; d + 1];
+        let mut remaining = MAX_LIMBS - 1;
+        for (x, row) in coordinates[1..]
+            .iter_mut()
+            .zip(matrix.as_slice().chunks_exact(d))
+        {
+            for (a, y) in row.iter().zip(&self.coordinates[1..]) {
+                if !a.is_zero() && !y.is_zero() {
+                    x.addmul(&Rational::from(a.clone()), y);
+                }
+            }
+            charge_rational(&mut remaining, x)?;
+        }
+        Ok(Self {
+            weight: self.weight,
+            coordinates,
+        })
+    }
+}
+
+fn action(
+    weight: u32,
+    d: usize,
+    m: usize,
+    basis: Option<&ModularFormBasis>,
+) -> Result<Matrix<Int>> {
+    if d == 0 || m == 1 {
+        return Ok(Matrix::<Int>::identity(d));
+    }
+    if let Some(b) = basis
+        && b.through() >= (m * d).min(m.max(d * d))
+    {
+        return b.single_operator(m);
+    }
+
+    if d == 1 {
+        return Ok(Matrix::new(
+            1,
+            1,
+            vec![TraceFormula::new(weight, m).trace(m)],
+        ));
+    }
+    let factors = prime_powers(m)?;
+    // Avoid generating a very long high-weight basis for a single
+    // coefficient. A basis already present can be used in full.
+    let p = factors.last().unwrap().0;
+    let available = basis.map_or(0, ModularFormBasis::through);
+    let limit = (80_000 / d).min(8192).max(available);
+    let needed = if p > limit {
+        d * d
+    } else {
+        (p * d).min(p.max(d * d))
+    };
+    let extended;
+    let b = if let Some(b) = basis
+        && b.through() >= needed
+    {
+        b
+    } else {
+        extended = ModularFormBasis::new(weight, needed)?;
+        &extended
+    };
+    let mut result: Option<Matrix<Int>> = None;
+    for (p, e) in factors {
+        let t = b.single_operator(p)?;
+        let term = if e == 1 {
+            t
+        } else {
+            let scale = Int::from(p).pow(u64::from(weight - 1));
+            let mut prev = Matrix::<Int>::identity(d);
+            let mut current = t.clone();
+            for _ in 1..e {
+                let mut next = t.mul(&current);
+                for (x, y) in next.as_mut_slice().iter_mut().zip(prev.as_slice()) {
+                    x.submul(&scale, y);
+                }
+                prev = current;
+                current = next;
+            }
+            current
+        };
+        result = Some(match result {
+            None => term,
+            Some(other) => other.mul(&term),
+        });
+    }
+    Ok(result.unwrap())
 }

@@ -23,20 +23,10 @@ impl HeckePeriodRelations {
     pub fn new(weight: u32) -> Result<Self> {
         let manin = ManinRelations::new(weight)?;
         let basis = ModularFormBasis::new(weight, 2 * (weight / 12) as usize)?;
-        let d = basis.dimension().saturating_sub(1);
-        let mut t2 = Matrix::<Int>::zeros(d, d);
+        let t2 = basis.cusp_hecke_matrix(2)?;
+        let d = t2.rows();
         let mut matrix = Matrix::<Rational>::zeros(weight as usize - 1, d);
         if d > 0 {
-            let full = basis.hecke_matrix(2)?;
-            for j in 0..d {
-                if !full.get(0, j + 1).is_zero() {
-                    return Err(Error::Domain);
-                }
-                for i in 0..d {
-                    let entry = full.get(i + 1, j + 1).to_integer().ok_or(Error::Domain)?;
-                    t2.set(i, j, entry);
-                }
-            }
             let chi = t2.charpoly();
             for (parity, kernel) in [(0, manin.odd_kernel()), (1, manin.even_kernel())] {
                 let c = solve(weight as usize - 2, parity, kernel, &chi)?;

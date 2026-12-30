@@ -8,14 +8,16 @@ Use sf and isf directly for small upper-tail probabilities.
 from ctypes import POINTER as _pointer, c_size_t as _size, sizeof as _sizeof
 from typing import NamedTuple as _NamedTuple
 
-from . import (Float, Int, RoundingMode, _API, _CInt, _F, _I, _Handle, _integer,
+from . import (Float, FloatMatrix, Int, RoundingMode, _fm, _FM, _API, _CInt, _F, _I, _Handle, _integer,
                _U64, _lib, _mode, _precision, _bind)
 
 __all__ = ["Normal", "Uniform", "Exponential", "StudentT", "ChiSquared", "FisherF",
            "Gamma", "Beta", "Weibull", "LogNormal", "Cauchy", "Logistic",
            "Pareto", "Binomial", "Poisson", "NegativeBinomial", "Geometric", "Hypergeometric",
            "Multinomial", "SeedRng", "StreamingStats", "StreamingCovariance",
-           "bootstrap_mean_interval", "ConfidenceInterval", "linear_regression", "LinearRegression"]
+           "bootstrap_mean_interval", "ConfidenceInterval", "linear_regression", "LinearRegression",
+           "quantile", "quantiles", "Empirical", "rank_data", "spearman_correlation",
+           "kendall_counts", "KendallCounts", "kendall_tau_b"]
 
 _rng = _API("rng", aggregate=True)
 _Rng = _rng.ptr
@@ -811,3 +813,222 @@ def bootstrap_mean_interval(observations, confidence, resamples, rng, precision=
         return ConfidenceInterval(Float._own(_confidence.lower(ci)), Float._own(_confidence.upper(ci)))
     finally:
         _confidence.free(ci)
+
+
+# FloatMatrix retains the precision of each input and owns the native copy.
+# A column and a flat Python iterable describe the same sample.
+_empirical = _API("empirical", aggregate=True)
+_kendall = _API("kendall", aggregate=True)
+_E, _K = _empirical.ptr, _kendall.ptr
+if hasattr(_empirical, "free"):
+    _empirical.bind("new", _E, _FM)
+    _empirical.bind("values", _FM, _E)
+    _empirical.bind("five_number_summary", _FM, _E, _U64)
+    _empirical.bind("trimmed_mean", _F, _E, _size, _U64)
+    for _name in ("median", "interquartile_range", "median_absolute_deviation"):
+        _empirical.bind(_name, _F, _E, _U64)
+    for _name in ("pmf", "cdf", "sf", "quantile", "isf"):
+        _empirical.bind(_name, _F, _E, _F, _U64, _CInt)
+    _empirical.bind("quantiles", _FM, _E, _FM, _CInt, _U64, _CInt)
+    _fm.bind("quantiles", _FM, _FM, _FM, _CInt, _U64, _CInt)
+    _fm.bind("rank_data", _FM, _FM, _CInt, _U64)
+    _fm.bind("spearman_correlation", _F, _FM, _FM, _U64)
+    _fm.bind("kendall_counts", _K, _FM, _FM)
+    for _name in ("concordant", "discordant", "tied_x", "tied_y", "tied_both"):
+        _kendall.bind(_name, _I, _K)
+    for _name in ("tau_a", "tau_b", "gamma"):
+        _kendall.bind(_name, _F, _K, _U64)
+
+_quantile_rules = ("linear", "lower", "higher", "nearest", "midpoint", "inverted_cdf")
+_tie_rules = ("average", "minimum", "maximum", "dense", "ordinal")
+
+
+def _sample(values, precision=None):
+    if not hasattr(_empirical, "new"):
+        raise NotImplementedError("Rebuild puremp for order statistics")
+    bits = 53 if precision is None else _precision(precision)
+    if isinstance(values, FloatMatrix):
+        return values
+    return FloatMatrix((_as_float(x, bits),) for x in values)
+
+
+def _flatten(matrix):
+    return tuple(x for row in matrix for x in row)
+
+
+def _quantile_matrix(sample, qs, bits, method, rounding):
+    queries = _sample(qs, bits)
+    rule = _quantile_rules.index(method)
+    api = _empirical if isinstance(sample, Empirical) else _fm
+    result = api.quantiles(sample, queries, rule, bits, _mode(rounding, RoundingMode))
+    return FloatMatrix._own(result, ValueError)
+
+
+def quantiles(observations, probabilities, precision=None, *, method="linear",
+              rounding=RoundingMode.NEAREST):
+    """Sample quantiles in query order. Use inverted_cdf for step quantiles."""
+    data = _sample(observations, precision)
+    return _flatten(_quantile_matrix(data, probabilities, data._bits(precision), method, rounding))
+
+
+def quantile(observations, q, precision=None, *, method="linear", rounding=RoundingMode.NEAREST):
+    """Sample quantile with linear interpolation at q * (n - 1) by default."""
+    return quantiles(observations, (q,), precision, method=method, rounding=rounding)[0]
+
+
+def _rank_matrix(sample, bits, method):
+    if not hasattr(_fm, "rank_data"):
+        raise NotImplementedError("Rebuild puremp for rank data")
+    return FloatMatrix._own(_fm.rank_data(sample, _tie_rules.index(method), bits), ValueError)
+
+
+def rank_data(observations, precision=None, *, method="average"):
+    """One-based ranks with average, minimum, maximum, dense or ordinal ties."""
+    data = _sample(observations, precision)
+    return _flatten(_rank_matrix(data, data._bits(precision), method))
+
+
+def spearman_correlation(xs, ys, precision=None):
+    """Correlation of average ranks. Both columns must vary."""
+    a, b = _sample(xs, precision), _sample(ys, precision)
+    bits = max(a._bits(precision), b._bits(precision))
+    return Float._own(_fm.spearman_correlation(a, b, bits), ValueError)
+
+
+class _OrderHandle(_Handle):
+    __slots__ = ("precision",)
+
+    def _bits(self, precision):
+        return self.precision if precision is None else _precision(precision)
+
+    def __reduce__(self):
+        raise TypeError(f"{type(self).__name__} handles cannot be pickled")
+
+
+class Empirical(_OrderHandle):
+    """Immutable empirical distribution. Each observation has equal mass."""
+
+    __slots__ = ()
+    _api = _empirical
+
+    def __new__(cls, observations, precision=None):
+        sample = _sample(observations, precision)
+        result = cls._own(_empirical.new(sample), ValueError)
+        object.__setattr__(result, "precision", sample._bits(precision))
+        return result
+
+    @property
+    def values(self):
+        """Sorted tuple of observations at their stored precision."""
+        return _flatten(FloatMatrix._own(_empirical.values(self)))
+
+    def _query(self, name, x, precision, rounding):
+        bits = self._bits(precision)
+        value = _as_float(x, bits)
+        return Float._own(getattr(_empirical, name)(self, value, bits,
+                                                   _mode(rounding, RoundingMode)), ValueError)
+
+    def pmf(self, x, precision=None, rounding=RoundingMode.NEAREST):
+        """Fraction of observations equal to x."""
+        return self._query("pmf", x, precision, rounding)
+
+    def cdf(self, x, precision=None, rounding=RoundingMode.NEAREST):
+        """Fraction of observations at or below x."""
+        return self._query("cdf", x, precision, rounding)
+
+    def sf(self, x, precision=None, rounding=RoundingMode.NEAREST):
+        """Fraction of observations strictly above x."""
+        return self._query("sf", x, precision, rounding)
+
+    def isf(self, q, precision=None, rounding=RoundingMode.NEAREST):
+        """Least observation with an upper tail no greater than q."""
+        return self._query("isf", q, precision, rounding)
+
+    def quantile(self, q, precision=None, *, method="inverted_cdf", rounding=RoundingMode.NEAREST):
+        """Inverse step CDF by default. Use method='linear' to interpolate."""
+        if method == "inverted_cdf":
+            return self._query("quantile", q, precision, rounding)
+        return self.quantiles((q,), precision, method=method, rounding=rounding)[0]
+
+    def quantiles(self, probabilities, precision=None, *, method="inverted_cdf",
+                  rounding=RoundingMode.NEAREST):
+        """Quantiles in query order using the stored sample."""
+        return _flatten(_quantile_matrix(self, probabilities, self._bits(precision), method, rounding))
+
+    def five_number_summary(self, precision=None):
+        """Minimum, lower quartile, median, upper quartile and maximum."""
+        result = _empirical.five_number_summary(self, self._bits(precision))
+        return _flatten(FloatMatrix._own(result, ValueError))
+
+    def median(self, precision=None):
+        """Middle value or the average of both central values."""
+        return Float._own(_empirical.median(self, self._bits(precision)), ValueError)
+
+    def interquartile_range(self, precision=None):
+        """Third quartile minus the first with one final rounding."""
+        return Float._own(_empirical.interquartile_range(self, self._bits(precision)), ValueError)
+
+    def median_absolute_deviation(self, precision=None):
+        """Unscaled median distance to the exact median."""
+        op = _empirical.median_absolute_deviation
+        return Float._own(op(self, self._bits(precision)), ValueError)
+
+    def trimmed_mean(self, count, precision=None):
+        """Mean after dropping count observations at each end."""
+        n = _integer(count, 8 * _sizeof(_size))
+        return Float._own(_empirical.trimmed_mean(self, n, self._bits(precision)), ValueError)
+
+
+class KendallCounts(_OrderHandle):
+    """Immutable classification of all unordered pairs in a paired sample."""
+
+    __slots__ = ()
+    _api = _kendall
+
+    def __new__(cls, xs, ys, precision=None):
+        a, b = _sample(xs, precision), _sample(ys, precision)
+        result = cls._own(_fm.kendall_counts(a, b), ValueError)
+        object.__setattr__(result, "precision", max(a._bits(precision), b._bits(precision)))
+        return result
+
+    @property
+    def concordant(self):
+        return int(Int._own(_kendall.concordant(self)))
+
+    @property
+    def discordant(self):
+        return int(Int._own(_kendall.discordant(self)))
+
+    @property
+    def tied_x(self):
+        return int(Int._own(_kendall.tied_x(self)))
+
+    @property
+    def tied_y(self):
+        return int(Int._own(_kendall.tied_y(self)))
+
+    @property
+    def tied_both(self):
+        return int(Int._own(_kendall.tied_both(self)))
+
+    def tau_a(self, precision=None):
+        """Normalize by all pairs."""
+        return Float._own(_kendall.tau_a(self, self._bits(precision)), ValueError)
+
+    def tau_b(self, precision=None):
+        """Kendall's correlation with corrections for ties."""
+        return Float._own(_kendall.tau_b(self, self._bits(precision)), ValueError)
+
+    def gamma(self, precision=None):
+        """Goodman–Kruskal gamma excluding all ties."""
+        return Float._own(_kendall.gamma(self, self._bits(precision)), ValueError)
+
+
+def kendall_counts(xs, ys, precision=None):
+    """Count concordances, discordances and ties once for multiple statistics."""
+    return KendallCounts(xs, ys, precision)
+
+
+def kendall_tau_b(xs, ys, precision=None):
+    """Kendall's tau-b rank correlation in O(n log n) time."""
+    return kendall_counts(xs, ys, precision).tau_b()

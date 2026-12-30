@@ -175,9 +175,9 @@ for _names, _arity, _rounded in (
     ("gamma_p_inv gamma_q_inv elliptic_pi elliptic_f incomplete_elliptic_e jacobi_sn jacobi_cn jacobi_dn", 2, True),
     ("regularized_beta_inv regularized_beta_complement_inv incomplete_elliptic_pi", 3, True),
     ("riemann_zeta digamma airy_ai airy_bi", 1, True),
-    ("hypot pow", 2, True),
+    ("hypot pow midpoint sqrt_ratio", 2, True),
     ("atan2", 2, True),
-    ("fma", 3, True),
+    ("fma lerp", 3, True),
     ("erf_inv erfc_inv", 1, False),
     ("gamma_p gamma_q lower_incomplete_gamma upper_incomplete_gamma", 2, False),
     ("regularized_beta regularized_beta_complement incomplete_beta", 3, False),
@@ -187,6 +187,8 @@ for _names, _arity, _rounded in (
             _f.bind(_name, _F, *([_F] * _arity), _U64, *((_CInt,) if _rounded else ()))
         if not _rounded and hasattr(_lib, "puremp_float_" + _name + "_rounded"):
             _f.bind(_name + "_rounded", _F, *([_F] * _arity), _U64, _CInt)
+
+_f.optional("sqrt_rational", _F, _R, _U64, _CInt)
 
 for _name in ("bessel_j", "bessel_i", "bessel_y", "bessel_k", "struve_h", "struve_l",
               "polygamma", "polylog"):
@@ -1497,6 +1499,26 @@ class Float(_Number, _ZetaFunctions):
     def atan2(self, x, precision=None, rounding=RoundingMode.NEAREST):
         return self._math("atan2", (x,), precision, rounding)
 
+    def lerp(self, other, weight, precision=None, rounding=RoundingMode.NEAREST):
+        """Interpolate or extrapolate toward other with a single rounding."""
+        return self._math("lerp", (other, weight), precision, rounding)
+
+    def midpoint(self, other, precision=None, rounding=RoundingMode.NEAREST):
+        """Average two finite numbers with a single rounding."""
+        return self._math("midpoint", (other,), precision, rounding)
+
+    def sqrt_ratio(self, divisor, precision=None, rounding=RoundingMode.NEAREST):
+        """Square root of the exact quotient self / divisor."""
+        return self._math("sqrt_ratio", (divisor,), precision, rounding)
+
+    @classmethod
+    def sqrt_rational(cls, value, precision=53, rounding=RoundingMode.NEAREST):
+        """Round the square root directly from a Rational or an exact fraction."""
+        if not hasattr(_f, "sqrt_rational"):
+            raise NotImplementedError("Rebuild puremp for Float.sqrt_rational()")
+        return cls._own(_f.sqrt_rational(Rational(value), _precision(precision),
+                                         _mode(rounding, RoundingMode)), ValueError)
+
     def fma(self, multiplier, addend, precision=None, rounding=RoundingMode.NEAREST):
         return self._math("fma", (multiplier, addend), precision, rounding)
 
@@ -2646,6 +2668,20 @@ class FloatMatrix(_MatrixBase):
         if not isinstance(q, Float):
             q = Float(q, bits)
         return Float._own(_fm.quantile(self, q, bits), ValueError)
+
+    def quantiles(self, probabilities, precision=None, *, method="linear",
+                  rounding=RoundingMode.NEAREST):
+        """Return quantiles of all entries, preserving the probability matrix shape.
+
+        A flat iterable of probabilities produces a column.
+        """
+        from .stats import _quantile_matrix
+        return _quantile_matrix(self, probabilities, self._bits(precision), method, rounding)
+
+    def rank_data(self, precision=None, *, method="average"):
+        """Rank all entries in row-major order, retaining the matrix shape."""
+        from .stats import _rank_matrix
+        return _rank_matrix(self, self._bits(precision), method)
 
     def variance(self, precision=None, *, sample=False):
         operation = _fm.sample_variance if sample else _fm.variance

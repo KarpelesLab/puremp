@@ -1327,6 +1327,55 @@ binary16/32/64 and object arrays. Use `np.asarray(a)` or `a.to_numpy()` to
 retain the original values in an object array. `a.to_numpy(dtype=np.float64)`
 converts each entry and can lose precision. Conversion always makes a copy.
 
+## Quantiles, ranks and empirical distributions
+
+`Float.lerp`, `Float.midpoint` and `Float.sqrt_ratio` each round once.
+`Float.sqrt_rational("9/4", 96)` takes a square root directly from
+an exact fraction.
+
+For several quantiles, pass an iterable of probabilities. The default
+`method="linear"` interpolates at q(n−1). Other choices are `lower`,
+`higher`, `nearest` (ties to an even index), `midpoint` and
+`inverted_cdf`. Pass `rounding=RoundingMode.TOWARD_POSITIVE`, for example,
+to change the final rounding. `FloatMatrix.quantiles` preserves the
+shape of a probability matrix. A flat iterable gives a column.
+
+```pycon
+>>> from puremp.stats import quantiles, Empirical
+>>> data = [1, 5, 1, 9]
+>>> [float(x) for x in quantiles(data, [0.5, 0.75], 96)]
+[3.0, 6.0]
+>>> sample = Empirical(data, 96)
+>>> float(sample.quantile(0.5)), float(sample.median())
+(1.0, 3.0)
+>>> float(sample.pmf(1)), float(sample.sf(5))
+(0.5, 0.25)
+>>> float(sample.interquartile_range()), float(sample.median_absolute_deviation())
+(5.0, 2.0)
+
+```
+
+`Empirical` sorts once. Its quantiles default to `inverted_cdf`, so
+they return observations. Its median and five-number summary always
+interpolate. Use `sample.trimmed_mean(k)` to exclude k values at each end.
+
+`rank_data` accepts tie methods `average`, `minimum`, `maximum`, `dense`
+and `ordinal`. `spearman_correlation` uses average ranks. To classify
+all unordered pairs once, use `kendall_counts` and then select `tau_a`,
+`tau_b` or `gamma`. `kendall_tau_b` also works directly on two samples.
+
+```pycon
+>>> from puremp.stats import rank_data, kendall_counts
+>>> [float(x) for x in rank_data([4, 2, 4])]
+[2.5, 1.0, 2.5]
+>>> counts = kendall_counts([1, 2, 3, 4], [1, 1, 3, 2])
+>>> counts.concordant, counts.discordant, counts.tied_y
+(4, 1, 1)
+>>> float(counts.tau_a())
+0.5
+
+```
+
 ## Probability distributions
 
 `puremp.stats` provides `Normal(mean=0, std_dev=1)`, `StudentT(df)`,

@@ -1,6 +1,7 @@
 //! Additional constants in the fixed-point scale of the certified evaluator.
 use super::*;
 use crate::float::scaled_floor;
+use alloc::vec;
 
 impl Float {
     constant_methods!(
@@ -155,6 +156,13 @@ impl Float {
         log_glaisher,
         "Returns the Glaisher–Kinkelin constant A, correctly rounded."
     );
+    exponential_constant!(
+        khinchin,
+        checked_khinchin,
+        checked_khinchin_with_limit,
+        log_khinchin,
+        "Returns Khinchin’s continued fraction constant K, correctly rounded."
+    );
 }
 
 // For a block of power-of-two length return the exact product of
@@ -225,4 +233,94 @@ fn log_glaisher(w: u64) -> Result<(Int, Int)> {
     }
     // m−1 truncations and one unit for the rounded remainder bound.
     Ok((mid, radius.add_u64(m)))
+}
+
+// Add (x ± r)(y ± s)/d in units of 1/S. Each of the two
+// divisions by S·d is truncated once, costing less than a unit.
+fn add_product(sum: &mut (Int, Int), (x, r): &(Int, Int), (y, s): &(Int, Int), d: u64, w: u64) {
+    let scale = |z: Int| z.div_2k_trunc(w).div_trunc(&Int::from_u64(d));
+    sum.0 += &scale(x.mul(y));
+    let error = x.abs().mul(s).add(&y.abs().add(s).mul(r));
+    sum.1 += &scale(error).add_u64(2);
+}
+
+// First m−1 terms of log K · log 2 after summation by parts.
+// Factor small integers to evaluate logarithms only at primes.
+fn khinchin_prefix(m: usize, w: u64) -> Result<(Int, Int)> {
+    let mut logs = vec![(Int::ZERO, Int::ZERO); m + 2];
+    logs[2] = ln2_bounds::<false>(w)?;
+    let mut prev = logs[2].clone();
+    let mut sum = (Int::ZERO, Int::ZERO);
+    for i in 3..=m + 1 {
+        logs[i] = if let Some(j) = (2..=i.isqrt()).find(|j| i.is_multiple_of(*j)) {
+            (logs[j].0.add(&logs[i / j].0), logs[j].1.add(&logs[i / j].1))
+        } else {
+            logarithm(&iflt(i as i64, 32), w)?
+        };
+        let next = (logs[i].0.sub(&logs[i - 1].0), logs[i].1.add(&logs[i - 1].1));
+        add_product(&mut sum, &prev, &next, 1, w);
+        prev = next;
+    }
+    Ok(sum)
+}
+
+fn log_khinchin(w: u64) -> Result<(Int, Int)> {
+    let k = u64::from(w.ilog2() / 2);
+    let m = 1usize << k;
+    let mut sum = khinchin_prefix(m, w)?;
+    // −ln(1−x) ln(1+x) = Σ H_alt(2n−1) x^(2n)/n.
+    // Sum over x=1/j for j>m. Since H_alt ≤ 1 and
+    // Σ_{j>m} j^(−2n) ≤ m^(1−2n)/(2n−1), the tail past t
+    // is ≤ m^(−2t−1)/(1−1/m²) < 1/S.
+    let terms = w.div_ceil(2 * k);
+    sum.1.add_assign_u64(1);
+    let unit = Nat::one().shl(w);
+    let mut powers = vec![unit.clone(); m - 1];
+    let mut harmonic = Int::ZERO;
+    let mut factorial = Int::ONE;
+    let (pi, r) = pi_bounds::<false>(w)?;
+    let pi2 = pi.square().div_2k_trunc(w);
+    let mut pi_power = Int::from(unit.clone());
+    // The error in ln(π) is ≤ r/S since both arguments exceed 1.
+    // Flooring π² and each power costs ≤ 1/S in its log. Thus the
+    // log error through the n-th power is ≤ 2n(r+1)/S ≤ 1/2.
+    let step = r.add_u64(1).mul_u64(2);
+    if u64::from(step.mul_u64(terms).bit_len()) >= w {
+        return Err(Error::ResourceLimit);
+    }
+    for (n, tangent) in (1..=terms).zip(tangent_numbers(terms)) {
+        pi_power = pi_power.mul(&pi2).div_2k_trunc(w);
+        if n > 1 {
+            factorial.mul_assign_u64((2 * n - 1) * (2 * n - 2));
+            harmonic -= &Int::from(unit.divmod_small(2 * n - 2).0);
+        }
+        harmonic += &Int::from(unit.divmod_small(2 * n - 1).0);
+
+        // ζ(2n) = π^(2n) T_n / [2 (2n−1)! (4^n−1)]. The relative
+        // error is ≤ twice the log error, and ζ(2n) ≤ 2.
+        let den = factorial.mul_2k(2 * n).sub(&factorial).mul_2k(1);
+        let mut tail = pi_power.mul(&Int::from(tangent)).div_trunc(&den);
+        tail -= &Int::from(unit.clone());
+        // Repeated division with floor gives exactly floor(S/j^(2n)).
+        // Charge one unit for each j>1 and one for the ζ division.
+        for (j, power) in (2u64..).zip(&mut powers) {
+            *power = power.divmod_small(j * j).0;
+            tail -= &Int::from(power.clone());
+        }
+        let radius = step.mul_u64(4 * n).add_u64(m as u64);
+        add_product(
+            &mut sum,
+            &(harmonic.clone(), Int::from_u64(2 * n - 1)),
+            &(tail, radius),
+            n,
+            w,
+        );
+    }
+
+    // Divide by ln 2 ≥ 1/2. Before truncation the quotient is
+    // bounded in magnitude by (|q|+1)/S.
+    let (l, r) = ln2_bounds::<false>(w)?;
+    let q = sum.0.mul_2k(w).div_trunc(&l);
+    let error = q.abs().add_u64(1).mul(&r).mul_u64(2).div_2k_trunc(w);
+    Ok((q, sum.1.mul_u64(2).add(&error).add_u64(2)))
 }

@@ -1,9 +1,6 @@
 //! Local Euler factors, multiplicative tables and level-one forms.
 use super::*;
-use crate::lfunctions::{
-    CriticalPeriods, EulerFactor, EulerProductPlan, LevelOneCuspForm, ManinRelations,
-    ModularFormBasis,
-};
+use crate::lfunctions::{EulerFactor, EulerProductPlan, LevelOneCuspForm, ModularFormBasis};
 
 /// Integer denominator P of a local Euler factor 1/P(X).
 pub struct PurempEulerFactor(pub(super) EulerFactor);
@@ -370,112 +367,5 @@ evaluate!(
     LevelOneCuspForm::checked_completed_critical_values
 );
 
-/// Integral equations on the even and odd completed critical values.
-pub struct PurempManinRelations(ManinRelations);
-/// Exact critical ratios of a rational level-one T₂ eigenform.
-pub struct PurempCriticalPeriods(CriticalPeriods);
-aggregate::release!(puremp_manin_relations_free, PurempManinRelations);
-aggregate::release!(puremp_critical_periods_free, PurempCriticalPeriods);
-
-fn equations(m: &Matrix<Int>) -> Option<RatMatrix> {
-    let data = m.as_slice().iter().cloned().map(Rational::from).collect();
-    Matrix::try_new(m.rows(), m.cols(), data)
-}
-
-// The kernel of a full-column-rank system still has a known ambient
-// dimension. Keep that column count even when there are no basis vectors.
-fn kernel(rows: Vec<Vec<Rational>>, cols: usize) -> Option<RatMatrix> {
-    Matrix::try_new(rows.len(), cols, rows.into_iter().flatten().collect())
-}
-
-constructor!(
-    puremp_manin_relations_new(weight: u32) -> PurempManinRelations,
-    ManinRelations::new
-);
-inspect!(
-    puremp_manin_relations_weight(a: PurempManinRelations) -> u32,
-    u32::MAX,
-    a.weight(),
-    "Weight, or UINT32_MAX on error."
-);
-operation! {
-    /// Equations on the odd critical integers.
-    fn puremp_manin_relations_odd(a: PurempManinRelations) -> PurempMatrix {
-        equations(a.odd())
-    }
-}
-operation! {
-    /// Equations on the even critical integers.
-    fn puremp_manin_relations_even(a: PurempManinRelations) -> PurempMatrix {
-        equations(a.even())
-    }
-}
-operation! {
-    /// One row per basis vector of the kernel for odd critical integers.
-    fn puremp_manin_relations_odd_kernel(a: PurempManinRelations) -> PurempMatrix {
-        kernel(a.odd_kernel(), a.odd().cols())
-    }
-}
-operation! {
-    /// One row per basis vector of the kernel for even critical integers.
-    fn puremp_manin_relations_even_kernel(a: PurempManinRelations) -> PurempMatrix {
-        kernel(a.even_kernel(), a.even().cols())
-    }
-}
-
-operation! {
-    /// Exact period ratios of a nonzero rational T₂ eigenform.
-    fn puremp_level_one_cusp_form_critical_periods(f: PurempLevelOneCuspForm) -> PurempCriticalPeriods {
-        f.critical_periods().ok()
-    }
-}
-inspect!(
-    puremp_critical_periods_weight(a: PurempCriticalPeriods) -> u32,
-    u32::MAX,
-    a.weight(),
-    "Weight, or UINT32_MAX on error."
-);
-operation! {
-    /// Eigenvalue of T₂.
-    fn puremp_critical_periods_t2_eigenvalue(a: PurempCriticalPeriods) -> PurempInt {
-        Some(a.t2_eigenvalue().clone())
-    }
-}
-operation! {
-    /// Ratios of completed values to their parity reference, starting with s = 1.
-    fn puremp_critical_periods_ratios(a: PurempCriticalPeriods) -> PurempMatrix {
-        Matrix::try_new(1, a.ratios().len(), a.ratios().to_vec())
-    }
-}
-operation! {
-    /// Λ(f,s) divided by Λ(f,1) for odd s or Λ(f,2) for even s.
-    fn puremp_critical_periods_ratio(a: PurempCriticalPeriods; s: u32) -> PurempRat {
-        a.ratio(s).cloned()
-    }
-}
-operation! {
-    /// Λ(f,s) divided by Λ(f,t) for critical integers of the same parity.
-    fn puremp_critical_periods_quotient(a: PurempCriticalPeriods; s: u32, t: u32) -> PurempRat {
-        a.quotient(s, t).ok()
-    }
-}
-operation! {
-    /// L(f,s) divided by (2π)^(s−t) L(f,t) for critical integers of the same parity.
-    fn puremp_critical_periods_scaled_l_quotient(a: PurempCriticalPeriods; s: u32, t: u32) -> PurempRat {
-        a.scaled_l_quotient(s, t).ok()
-    }
-}
-operation! {
-    /// Normalized even period polynomial in increasing power order.
-    fn puremp_critical_periods_even_polynomial(a: PurempCriticalPeriods) -> PurempMatrix {
-        let poly = a.even_polynomial();
-        Matrix::try_new(1, poly.coeffs().len(), poly.coeffs().to_vec())
-    }
-}
-operation! {
-    /// Normalized odd period polynomial in increasing power order.
-    fn puremp_critical_periods_odd_polynomial(a: PurempCriticalPeriods) -> PurempMatrix {
-        let poly = a.odd_polynomial();
-        Matrix::try_new(1, poly.coeffs().len(), poly.coeffs().to_vec())
-    }
-}
+mod periods;
+pub use periods::*;

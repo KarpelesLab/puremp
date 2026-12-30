@@ -875,7 +875,7 @@ PurempFMatrix *puremp_level_one_cusp_form_completed_critical_values(const Puremp
  * systems have integral entries and one column per critical integer of
  * the indicated parity, in increasing order. Each kernel is a rational
  * matrix with one basis vector per row and the same number of columns as
- * its system. Both weight accessors return UINT32_MAX on error.
+ * its system. The weight accessors return UINT32_MAX on error.
  */
 typedef struct PurempManinRelations PurempManinRelations;
 typedef struct PurempCriticalPeriods PurempCriticalPeriods;
@@ -906,6 +906,24 @@ PurempRat *puremp_critical_periods_scaled_l_quotient(const PurempCriticalPeriods
  * Trailing zero coefficients are omitted. */
 PurempMatrix *puremp_critical_periods_even_polynomial(const PurempCriticalPeriods *a);
 PurempMatrix *puremp_critical_periods_odd_polynomial(const PurempCriticalPeriods *a);
+
+/* Hecke translates apply to any rational cusp form of even weight
+ * 2 <= k <= 128. For cusp dimension d, the matrix has k-1 rows and d
+ * columns. Row s-1 gives the coefficients of g in ascending powers
+ * of T_2 applied to f. Then Lambda(f,s) equals Lambda(g,1) at odd s
+ * and Lambda(g,2) at even s. The T_2 matrix is d by d. All returned
+ * objects are independently owned. Weight gives UINT32_MAX on error
+ * and dimension gives SIZE_MAX. */
+typedef struct PurempHeckePeriodRelations PurempHeckePeriodRelations;
+PurempHeckePeriodRelations *puremp_hecke_period_relations_new(uint32_t weight);
+void puremp_hecke_period_relations_free(PurempHeckePeriodRelations *h);
+uint32_t puremp_hecke_period_relations_weight(const PurempHeckePeriodRelations *h);
+size_t puremp_hecke_period_relations_dimension(const PurempHeckePeriodRelations *h);
+PurempMatrix *puremp_hecke_period_relations_t2_matrix(const PurempHeckePeriodRelations *h);
+PurempMatrix *puremp_hecke_period_relations_matrix(const PurempHeckePeriodRelations *h);
+PurempMatrix *puremp_hecke_period_relations_coefficients(const PurempHeckePeriodRelations *h, uint32_t s);
+PurempLevelOneCuspForm *puremp_hecke_period_relations_reference_form(const PurempHeckePeriodRelations *h,
+    const PurempLevelOneCuspForm *f, uint32_t s);
 
 /* The bounds must be ordered. They are rounded outward. Infinite endpoints
  * are allowed for unbounded real intervals. Precision is a positive bit count. */

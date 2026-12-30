@@ -510,6 +510,54 @@ static void periods(void) {
     puremp_manin_relations_free(NULL);
 }
 
+static void hecke_periods(void) {
+    assert(!puremp_hecke_period_relations_new(11));
+    assert(!puremp_hecke_period_relations_new(130));
+    assert(puremp_hecke_period_relations_weight(NULL) == UINT32_MAX);
+    assert(puremp_hecke_period_relations_dimension(NULL) == SIZE_MAX);
+    puremp_hecke_period_relations_free(NULL);
+    PurempHeckePeriodRelations *h = puremp_hecke_period_relations_new(4);
+    assert(puremp_hecke_period_relations_dimension(h) == 0);
+    PurempMatrix *m = puremp_hecke_period_relations_matrix(h);
+    assert(puremp_matrix_rows(m) == 3 && puremp_matrix_cols(m) == 0);
+    puremp_matrix_free(m);
+    row(puremp_hecke_period_relations_coefficients(h, 1), 0, NULL);
+    puremp_hecke_period_relations_free(h);
+
+    h = puremp_hecke_period_relations_new(24);
+    assert(puremp_hecke_period_relations_weight(h) == 24);
+    assert(puremp_hecke_period_relations_dimension(h) == 2);
+    assert(!puremp_hecke_period_relations_coefficients(h, 0));
+    assert(!puremp_hecke_period_relations_coefficients(h, 24));
+    m = puremp_hecke_period_relations_matrix(h);
+    PurempMatrix *t2 = puremp_hecke_period_relations_t2_matrix(h);
+    PurempMatrix *c = puremp_hecke_period_relations_coefficients(h, 12);
+    PurempLevelOneCuspForm *delta = puremp_level_one_cusp_form_discriminant();
+    assert(!puremp_hecke_period_relations_reference_form(h, delta, 1));
+    puremp_level_one_cusp_form_free(delta);
+    /* Delta squared is the last triangular basis vector. */
+    PurempModularFormBasis *b = puremp_modular_form_basis_new(24, 2);
+    PurempQExpansion *q = puremp_modular_form_basis_form(b, 2);
+    PurempLevelOneCuspForm *f = puremp_modular_form_basis_cusp_form(b, q);
+    puremp_modular_form_basis_free(b);
+    puremp_qexpansion_free(q);
+    assert(!puremp_level_one_cusp_form_critical_periods(f));
+    assert(!puremp_hecke_period_relations_reference_form(h, f, UINT32_MAX));
+    PurempLevelOneCuspForm *g = puremp_hecke_period_relations_reference_form(h, f, 12);
+    puremp_level_one_cusp_form_free(f);
+    puremp_hecke_period_relations_free(h);
+    assert(puremp_matrix_rows(t2) == 2 && puremp_matrix_cols(t2) == 2);
+    exact(puremp_matrix_get(t2, 0, 1), "1");
+    puremp_matrix_free(t2);
+    assert(puremp_matrix_rows(m) == 23 && puremp_matrix_cols(m) == 2);
+    exact(puremp_matrix_get(m, 11, 1), "847/60279552000");
+    puremp_matrix_free(m);
+    row(c, 2, (const char *[]) { "371437/2511648000", "847/60279552000" });
+    /* Direct Mellin integral in tests/critical_periods.rs. */
+    value(puremp_level_one_cusp_form_completed_l(g, 2, 53, 0), 0.00000198287685263726463812475);
+    puremp_level_one_cusp_form_free(g);
+}
+
 int main(void) {
     integer_matrices();
     series();
@@ -520,5 +568,6 @@ int main(void) {
     basis();
     cusp_forms();
     periods();
+    hecke_periods();
     return 0;
 }

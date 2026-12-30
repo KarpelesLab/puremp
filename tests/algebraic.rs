@@ -111,3 +111,88 @@ fn interval_flip_skips_spurious_excluded_root() {
     let d = Algebraic::from_int(Int::ONE).div(&b);
     assert!((d.to_f64() - r.to_f64()).abs() < 1e-15);
 }
+
+#[test]
+fn rational_detection_is_independent_of_the_leading_coefficient() {
+    let d = Int::ONE.mul_2k(999).sub(&Int::ONE);
+    for x in [
+        Rational::new(Int::from(3), d.clone()),
+        Rational::new(Int::from(-5), d),
+        Rational::from(7).sub(&Rational::power_of_two(-1100)),
+    ] {
+        let linear = Poly::new(vec![x.neg(), Rational::ONE]);
+        for factor in [
+            poly(&[1]),
+            poly(&[12, 1]),
+            poly(&[1, 0, 1]),
+            poly(&[2, 0, 3, 0, 1]),
+        ] {
+            let p = linear.mul(&factor);
+            let root = Algebraic::new(p.neg(), Rational::from(-10), Rational::from(10));
+            assert_eq!(root.as_rational(), Some(&x));
+            assert_eq!(root.defining_polynomial(), &linear);
+        }
+    }
+}
+
+#[test]
+fn checked_selection_and_singletons() {
+    let p = poly(&[0, -2, 0, 1]);
+    let p = p.mul(&p);
+    let roots = Algebraic::real_roots_of(&p);
+    for (k, r) in roots.iter().enumerate() {
+        assert_eq!(Algebraic::real_root_of(&p, k).as_ref(), Some(r));
+        let (lo, hi) = r.interval();
+        assert_eq!(
+            &Algebraic::checked_new(p.clone(), lo.clone(), hi.clone()).unwrap(),
+            r
+        );
+    }
+    assert_eq!(Algebraic::real_root_of(&p, 3), None);
+    for (a, b) in [(2, -1), (-2, 2), (1, 1), (2, 3)] {
+        assert_eq!(
+            Algebraic::checked_new(p.clone(), a.into(), b.into()),
+            Err(puremp::Error::Domain)
+        );
+    }
+    for q in [poly(&[]), poly(&[3])] {
+        assert_eq!(
+            Algebraic::checked_new(q, 0.into(), 0.into()),
+            Err(puremp::Error::Domain)
+        );
+    }
+}
+
+#[test]
+fn order_and_polynomial_signs_beyond_4096_bisections() {
+    let eps = Rational::power_of_two(-4100);
+    let root = |c: Rational| {
+        Algebraic::new(
+            Poly::new(vec![c.neg(), Rational::ZERO, Rational::ONE]),
+            Rational::ONE,
+            Rational::from(2),
+        )
+    };
+    let a = root(Rational::ONE.add(&eps));
+    let b = root(Rational::ONE.add(&eps).add(&eps));
+    let one = Algebraic::from(Rational::ONE);
+    assert_eq!(one.cmp(&one), core::cmp::Ordering::Equal);
+    assert!(one < a && a < b && b > one);
+    assert_eq!(a.sign_of(b.defining_polynomial()), -1);
+    assert_eq!(b.sign_of(a.defining_polynomial()), 1);
+    assert_eq!(a.sign_of(&poly(&[-1, 1])), 1);
+    assert!(b.neg() < a.neg());
+
+    // Both roots have a common factor with x(x²−2). One selects
+    // the very same root, the other selects a different root.
+    let x = Algebraic::new(poly(&[0, -2, 0, 1]), 0.into(), 2.into());
+    let y = Algebraic::new(poly(&[-2, 0, 1]).mul(&poly(&[3, 1])), 0.into(), 4.into());
+    assert_eq!(x, y);
+    assert_eq!(y.sign_of(x.defining_polynomial()), 0);
+    let z = Algebraic::new(
+        poly(&[-2, 0, 1]).mul(&poly(&[-3, 0, 1])),
+        Rational::new(3.into(), 2.into()),
+        2.into(),
+    );
+    assert!(x < z && z > y);
+}

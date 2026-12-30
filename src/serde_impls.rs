@@ -190,19 +190,8 @@ impl<'de> Deserialize<'de> for crate::algebraic::Algebraic {
         use crate::poly::Poly;
         use crate::rational::Rational;
         let (poly, lo, hi) = <(Poly<Rational>, Rational, Rational)>::deserialize(d)?;
-        // Algebraic::new assumes its input isolates a unique root. Exact
-        // rational values use the special singleton representation [r,r].
-        if poly.degree().unwrap_or(0) == 0
-            || lo > hi
-            || if lo == hi {
-                !poly.eval(&lo).is_zero()
-            } else {
-                poly.count_real_roots_in(&lo, &hi) != 1
-            }
-        {
-            return Err(D::Error::custom("invalid algebraic root interval"));
-        }
-        Ok(crate::algebraic::Algebraic::new(poly, lo, hi))
+        crate::algebraic::Algebraic::checked_new(poly, lo, hi)
+            .map_err(|_| D::Error::custom("invalid algebraic root interval"))
     }
 }
 

@@ -41,7 +41,7 @@ use core::fmt;
 
 use crate::int::Int;
 use crate::matrix::Matrix;
-use crate::poly::Poly;
+use crate::poly::{Poly, SturmSequence, rational_to_primitive_int, sturm};
 use crate::rational::Rational;
 
 type Q = Rational;
@@ -170,7 +170,7 @@ impl Algebraic {
     /// Returns every distinct real root of `poly` as an exact algebraic number,
     /// in increasing order.
     pub fn real_roots_of(poly: &Poly<Rational>) -> Vec<Algebraic> {
-        let sequence = crate::SturmSequence::new(poly);
+        let sequence = SturmSequence::new(poly);
         let sf = sequence.squarefree_part();
         sequence
             .isolate_real_roots()
@@ -184,6 +184,24 @@ impl Algebraic {
                 .normalized()
             })
             .collect()
+    }
+
+    /// Selects the distinct real root at zero-based `index` in increasing
+    /// order, or returns `None` if the index is out of range.
+    pub fn real_root_of(poly: &P, index: usize) -> Option<Self> {
+        Self::from_sequence(&SturmSequence::new(poly), index)
+    }
+
+    fn from_sequence(sequence: &SturmSequence, index: usize) -> Option<Self> {
+        let (lo, hi) = sequence.isolate_real_root(index)?;
+        Some(
+            Self {
+                poly: sequence.squarefree_part(),
+                lo,
+                hi,
+            }
+            .normalized(),
+        )
     }
 
     /// Recovers the exact real algebraic number that a floating-point value
@@ -239,71 +257,98 @@ impl Algebraic {
         best.map(|(root, _)| root)
     }
 
-    /// Builds the unique real root of `poly` lying in `(lo, hi]`. The caller must
-    /// guarantee there is exactly one. `poly` is reduced to its squarefree part.
-    pub fn new(poly: P, lo: Q, hi: Q) -> Algebraic {
-        let poly = squarefree(&poly);
-        Algebraic { poly, lo, hi }.normalized()
+    /// Builds the unique real root of `poly` in `(lo, hi]`. The caller
+    /// must guarantee there is exactly one. A singleton `[r,r]` is also
+    /// accepted if `r` is a root. Panics on an invalid interval.
+    pub fn new(poly: P, lo: Q, hi: Q) -> Self {
+        Self::checked_new(poly, lo, hi).expect("Algebraic::new: expected one isolated root")
     }
 
-    /// Collapses to an exact rational representation when the root is rational.
-    ///
-    /// The interval is half-open `(lo, hi]`, so only `hi` can *be* the value; a
-    /// root of the polynomial sitting at the excluded `lo` is a different root.
-    fn normalized(self) -> Algebraic {
-        if self.lo == self.hi {
-            return self;
+    /// Like [`Self::new`], returning [`crate::Error::Domain`] for a
+    /// constant polynomial or an interval that fails to isolate a root.
+    /// Multiple occurrences of the same root count once.
+    pub fn checked_new(poly: P, lo: Q, hi: Q) -> crate::Result<Self> {
+        if lo > hi || poly.degree().unwrap_or(0) == 0 {
+            return Err(crate::Error::Domain);
         }
-        if eval_sign(&self.poly, &self.hi) == 0 {
-            let r = self.hi.clone();
-            return Algebraic::from_rational(r);
+        if lo == hi {
+            return if poly.eval(&lo).is_zero() {
+                Ok(Self::from_rational(lo))
+            } else {
+                Err(crate::Error::Domain)
+            };
         }
-        self.collapse_if_rational()
+        let s = SturmSequence::new(&poly);
+        if s.count_real_roots_in(&lo, &hi) != 1 {
+            return Err(crate::Error::Domain);
+        }
+        Ok(Self {
+            poly: s.squarefree_part(),
+            lo,
+            hi,
+        }
+        .normalized())
     }
 
-    /// Detects a rational value even when the isolating interval hasn't landed on
-    /// it (e.g. `√2·√2` sits as the root `2` of `x²−4`). By the rational-root
-    /// theorem a root `p/q` of the cleared integer polynomial has `q` dividing its
-    /// leading coefficient `L`; refining the interval below `1/(2|L|)` leaves at
-    /// most one candidate numerator per divisor `q` of `|L|`, which we test.
-    fn collapse_if_rational(self) -> Algebraic {
+    // The polynomial is squarefree and monic, and its unique root in
+    // (lo, hi] must be stored as a singleton exactly when rational.
+    fn normalized(self) -> Self {
         if self.lo == self.hi {
-            return self;
+            return Self::from_rational(self.lo);
         }
-        let deg = match self.poly.degree() {
-            Some(d) if d >= 1 => d,
-            _ => return self,
-        };
-        // Cleared integer leading coefficient L = lead·lcm(denominators).
-        let mut lcm = Int::ONE;
-        for i in 0..=deg {
-            let d = self.poly.coeff(i).denominator().clone();
-            let g = lcm.gcd(&d);
-            lcm = lcm.div_trunc(&g).mul(&d);
+        let p = rational_to_primitive_int(&self.poly);
+        if let [a, b] = p.as_slice() {
+            return Self::from_rational(Q::new(a.neg(), b.clone()));
         }
-        let lead = &self.poly.coeff(deg);
-        let l_int = lead.numerator().mul(&lcm).div_trunc(lead.denominator());
-        let l_abs = l_int.abs();
-        // Bound the divisor search (keeps this cheap; value is correct regardless).
-        if l_abs > Int::from_i64(1 << 20) {
-            return self;
-        }
-        // Refine a clone so (hi − lo)·|L| < 1/2: ≤ one integer p in (lo·q, hi·q].
-        let width = Rational::new(Int::ONE, l_abs.mul(&Int::from_i64(2)));
-        let mut a = self.clone();
-        a.refine_below(&width);
-        if a.lo == a.hi {
-            return Algebraic::from_rational(a.hi);
-        }
-        for q in l_abs.divisors() {
-            let qr = Rational::from_integer(q.clone());
-            let p = Rational::mul(&a.hi, &qr).floor(); // ⌊hi·q⌋
-            let cand = Rational::new(p, q);
-            if cand > a.lo && cand <= a.hi && eval_sign(&self.poly, &cand) == 0 {
-                return Algebraic::from_rational(cand);
+        if let [a, b, c] = p.as_slice() {
+            let disc = b.mul(b).sub(&a.mul(c).mul_u64(4));
+            if let Some(d) = disc.sqrt_exact() {
+                let den = c.mul_u64(2);
+                let x = Q::new(d.sub(b), den.clone());
+                return Self::from_rational(if self.lo < x && x <= self.hi {
+                    x
+                } else {
+                    Q::new(d.neg().sub(b), den)
+                });
             }
+            return self;
+        }
+        if sturm::sign_at(&p, &self.hi) == 0 {
+            return Self::from_rational(self.hi);
+        }
+        // By the rational root theorem, any rational root x has L*x
+        // integral for the cleared leading coefficient L. There is
+        // only one possible candidate once an upper bound y satisfies
+        // L*(y-x) < 1. No divisors of L need to be found.
+        let lead = p.last().unwrap().abs();
+        let scale = Q::from_integer(lead.clone());
+        let y = if self.hi.sub(&self.lo).mul(&scale) <= Q::ONE {
+            &self.hi
+        } else {
+            // If |a_i| < 2^h, Cauchy's bound gives |L*x| < 2^(h+1).
+            // Upward rounding at h+2 significant bits therefore suffices,
+            // including for negative roots.
+            let bits = u64::from(p.iter().map(Int::bit_len).max().unwrap()) + 2;
+            &sturm::round_root(
+                &p,
+                &self.lo,
+                &self.hi,
+                bits,
+                crate::RoundingMode::TowardPositive,
+            )
+            .to_rational()
+            .expect("finite algebraic root")
+        };
+        let x = Q::new(y.mul(&scale).floor(), lead);
+        if self.lo < x && x <= self.hi && sturm::sign_at(&p, &x) == 0 {
+            return Self::from_rational(x);
         }
         self
+    }
+
+    /// Returns the exact rational value, if one exists.
+    pub fn as_rational(&self) -> Option<&Rational> {
+        self.is_rational().then_some(&self.lo)
     }
 
     /// Returns the defining (squarefree) polynomial.
@@ -312,7 +357,7 @@ impl Algebraic {
         &self.poly
     }
 
-    /// Returns the current isolating interval `(lo, hi)`.
+    /// Returns the isolating interval `(lo, hi]` or a rational singleton `[r,r]`.
     #[inline]
     pub fn interval(&self) -> (&Rational, &Rational) {
         (&self.lo, &self.hi)
@@ -347,37 +392,52 @@ impl Algebraic {
         }
     }
 
-    /// Refines until the interval width is below `width`.
+    /// Refines until the interval width is at most `width`.
+    /// Panics if `width` is not positive.
     pub fn refine_below(&mut self, width: &Rational) {
-        while self.lo != self.hi && self.hi.sub(&self.lo) > *width {
+        assert!(
+            width.is_positive(),
+            "Algebraic::refine_below: nonpositive width"
+        );
+        while self.hi.sub(&self.lo) > *width {
             self.refine();
         }
     }
 
-    /// Returns `-1`, `0`, or `1` according to the sign of the value.
-    pub fn signum(&self) -> i32 {
-        // The value is exactly zero iff 0 is a root of the polynomial and lies in
-        // the half-open isolating interval `(lo, hi]` — this holds even when the
-        // value 0 arrives with a higher-degree polynomial that did not collapse
-        // (e.g. `a + (-a)`). Otherwise the value is bounded away from 0, so
-        // refinement terminates on one side.
-        let zero = Rational::ZERO;
-        if eval_sign(&self.poly, &zero) == 0 && self.lo < zero && zero <= self.hi {
+    /// Compares with a rational exactly, using at most two polynomial signs.
+    pub fn cmp_rational(&self, x: &Rational) -> Ordering {
+        if self.is_rational() {
+            return self.lo.cmp(x);
+        }
+        if *x <= self.lo {
+            return Ordering::Greater;
+        }
+        if *x >= self.hi {
+            return Ordering::Less;
+        }
+        let p = rational_to_primitive_int(&self.poly);
+        match sturm::sign_at(&p, x) {
+            0 => Ordering::Equal,
+            s if s == sturm::sign_at(&p, &self.hi) => Ordering::Less,
+            _ => Ordering::Greater,
+        }
+    }
+
+    /// Returns the exact sign of `q(self)`, including zero for a shared root.
+    pub fn sign_of(&self, q: &P) -> i32 {
+        if self.is_rational() {
+            return eval_sign(q, &self.lo);
+        }
+        if self.poly == *q {
             return 0;
         }
-        let mut a = self.clone();
-        loop {
-            if a.is_rational() {
-                return a.lo.signum();
-            }
-            if a.lo.is_positive() {
-                return 1;
-            }
-            if a.hi.is_negative() {
-                return -1;
-            }
-            a.refine();
-        }
+        let p = rational_to_primitive_int(&self.poly);
+        sturm::tarski_query(&p, q, &self.lo, &self.hi) as i32
+    }
+
+    /// Returns `-1`, `0`, or `1` according to the sign of the value.
+    pub fn signum(&self) -> i32 {
+        self.cmp_rational(&Q::ZERO) as i32
     }
 
     /// Rounds the value to a [`Float`](crate::float::Float).
@@ -650,38 +710,25 @@ impl PartialOrd for Algebraic {
 
 impl Ord for Algebraic {
     fn cmp(&self, other: &Self) -> Ordering {
-        let mut a = self.clone();
-        let mut b = other.clone();
-        // Shared squarefree gcd chain, for detecting equality of the two roots.
-        let g = squarefree(&a.poly.subresultant_gcd(&b.poly));
-        let has_common = g.degree().unwrap_or(0) >= 1;
-        let g_chain = has_common.then(|| sturm_chain(&g));
-        for _ in 0..4096 {
-            if a.hi < b.lo {
-                return Ordering::Less;
-            }
-            if b.hi < a.lo {
-                return Ordering::Greater;
-            }
-            if let Some(chain) = &g_chain {
-                let ov_lo = if a.lo > b.lo {
-                    a.lo.clone()
-                } else {
-                    b.lo.clone()
-                };
-                let ov_hi = if a.hi < b.hi {
-                    a.hi.clone()
-                } else {
-                    b.hi.clone()
-                };
-                if ov_lo < ov_hi && count_roots(chain, &ov_lo, &ov_hi) >= 1 {
-                    return Ordering::Equal;
-                }
-            }
-            a.refine();
-            b.refine();
+        if let Some(x) = other.as_rational() {
+            return self.cmp_rational(x);
         }
-        Ordering::Equal
+        if let Some(x) = self.as_rational() {
+            return other.cmp_rational(x).reverse();
+        }
+        if self.hi <= other.lo || self.cmp_rational(&other.lo) != Ordering::Greater {
+            return Ordering::Less;
+        }
+        if self.lo >= other.hi || self.cmp_rational(&other.hi) != Ordering::Less {
+            return Ordering::Greater;
+        }
+        // Now both values are in the second isolating interval. Its
+        // squarefree polynomial changes sign exactly once there.
+        match self.sign_of(&other.poly) {
+            0 => Ordering::Equal,
+            s if s == eval_sign(&other.poly, &other.hi) => Ordering::Greater,
+            _ => Ordering::Less,
+        }
     }
 }
 

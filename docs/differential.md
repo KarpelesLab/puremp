@@ -316,10 +316,13 @@ This checks Riemann and Hurwitz zeta, their pole-subtracted forms
 and first derivatives, gamma, log gamma, digamma, polygamma, xi,
 Riemann–Siegel theta and its derivative, Gram points, Hardy Z and
 its derivative, Dirichlet eta and beta, L-values, L-derivatives and
-completions. The fixed cases include a generalized Stieltjes
-constant. Use `--family stieltjes` to sample more offsets and orders
-through 256, checking scalar and batched evaluation against one
-another and against `mpmath.stieltjes`.
+completions. Fixed cases include pairs of dyadics spaced 2⁻¹⁴⁴
+apart on opposite sides of g₀, the 127th zeta zero ordinate and
+a zero of Z′ near −282.81408. These exercise cancellation in
+theta, Z, Z′ and xi. The fixed cases also include a generalized
+Stieltjes constant. Use `--family stieltjes` to sample more offsets
+and orders through 256, checking scalar and batched evaluation
+against one another and against `mpmath.stieltjes`.
 Use `--family gamma` to stress gamma, log gamma and both archimedean
 factors near the real axis, with heights down to 2⁻⁵¹².
 The `--family high_gamma` sample checks gamma, log gamma and

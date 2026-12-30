@@ -54,10 +54,21 @@ GRAM_LAST = 3_068_616_521
 THETA_MIN_224 = 169573642804167605903082474073666848457697030963209431594450223927720
 
 
+# Floors of 2^144 times g_0, Im zetazero(127), and the root of Z'
+# near -282.81408, respectively. Each pair of neighbors exercises
+# cancellation in one of theta, Hardy Z and its first derivative.
+CRITICAL_144 = (
+    397970168265717799398607505110209713961979871,
+    6299182551849136959859394389560400681584993702,
+    -6306964815039776442809889871406355116973653087,
+)
+
+
 # Family, output precision, binary shift, real numerator, imaginary
 # numerator, then optional offset, index, derivative order or character data.
 # Prepend new cases to preserve the existing negative indices.
 FIXED = (
+    *(("critical", 113, 144, 1 << 143, k+j) for k in CRITICAL_144 for j in (0, 1)),
     ("gram", 1, 0, 0, 0, -1),
     ("gram", 113, 224, 0, THETA_MIN_224, 0),
     ("gram", 161, 224, 0, -THETA_MIN_224-1, 667),

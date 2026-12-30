@@ -1,5 +1,5 @@
 //! Proof of sign changes and uniqueness against mpmath 1.4.1
-//! zetazero ordinates computed at 110 decimal digits.
+//! siegelz values and zetazero ordinates computed at 110 decimal digits.
 #![cfg(all(feature = "complex", feature = "interval"))]
 use puremp::{Error, Float, Interval, Rational, RoundingMode::Nearest};
 
@@ -34,6 +34,12 @@ fn simple_zeros_have_certified_unique_brackets() {
             50.,
             "49.77383247767230218191678467856372405772317829967666210078195575043351161151573927873",
         ),
+        // Zero 668 is the last one below the height limit.
+        (
+            1022.,
+            1024.,
+            "1022.88527091171634782599966343135907002758877971739685584072852907866544189546350388676755",
+        ),
     ] {
         let start = bracket(x, y);
         let root = start.hardy_z_zero(&tol, 96).unwrap();
@@ -56,6 +62,50 @@ fn simple_zeros_have_certified_unique_brackets() {
                 .unwrap()
                 .is_sign_negative()
         );
+    }
+}
+
+#[test]
+fn two_zeros_between_gram_points_with_matching_signs() {
+    use puremp::RoundingMode::{TowardNegative, TowardPositive};
+
+    // Gram's law first fails at g₁₂₆. Round both points inward so the
+    // resulting brackets lie inside the exact Gram interval.
+    let left = Float::checked_gram_point(126, 128, TowardPositive).unwrap();
+    let right = Float::checked_gram_point(127, 128, TowardNegative).unwrap();
+    let split = f(283.);
+    let tol = f(1.).checked_ldexp(-100).unwrap();
+    for t in [&left, &right] {
+        assert!(t.checked_hardy_z(64, TowardPositive).unwrap() < f(0.));
+    }
+    let z =
+        "0.33872956729249089962386858546859443763964332825538729977239017086309631379112191002326";
+    assert_eq!(
+        split.checked_hardy_z(128, TowardNegative).unwrap(),
+        Float::from_rational(&z.parse().unwrap(), 128, TowardNegative)
+    );
+    let both = Interval::new(left.clone(), right.clone(), 128);
+    assert!(matches!(both.hardy_z_zero(&tol, 96), Err(Error::Domain)));
+
+    // mpmath.im(mpmath.zetazero(n)) for n = 127 and 128.
+    for (lo, hi, reference) in [
+        (
+            left,
+            split.clone(),
+            "282.465114765052096233027201186501024205506836280345817359336214315410691532684354530633521",
+        ),
+        (
+            split,
+            right,
+            "283.21118573323386742049383794332893829845568487895863394524552244723946053379205026630305",
+        ),
+    ] {
+        let bracket = Interval::new(lo, hi, 128);
+        let root = bracket.hardy_z_zero(&tol, 96).unwrap();
+        assert!(root.unique);
+        assert!(root.enclosure.width() <= tol);
+        let ordinate = Float::from_rational(&reference.parse::<Rational>().unwrap(), 240, Nearest);
+        assert!(root.enclosure.contains(&ordinate));
     }
 }
 

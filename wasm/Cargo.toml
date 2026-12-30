@@ -13,7 +13,7 @@ description = "WebAssembly bindings to puremp for JavaScript"
 crate-type = ["cdylib"]
 
 [features]
-lfunctions = ["puremp/lfunctions"]
+lfunctions = ["puremp/lfunctions", "puremp/interval"]
 
 [dependencies]
 puremp = { path = "..", default-features = false, features = ["float", "stats", "linalg", "complex", "numerics", "lattice"] }

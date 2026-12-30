@@ -1,6 +1,9 @@
 //! Exact Dirichlet characters and certified evaluations.
 use super::{RationalVector, signed, unsigned};
-use crate::{Float, JsResult, Rational, bits, bounded, matrix::ComplexValue, rounding};
+use crate::{
+    Float, Int, JsResult, Rational, bits, bounded, lattice::IntVector, matrix::ComplexValue,
+    rounding,
+};
 use puremp::lfunctions::DirichletCharacter as Character;
 use wasm_bindgen::prelude::*;
 
@@ -133,6 +136,31 @@ impl DirichletCharacter {
         Ok(RationalVector(self.0.l_at_nonpositive_coefficients(
             unsigned(n, "index")? as u64,
         )?))
+    }
+
+    /// Exact sum through the supplied arbitrary-precision endpoint for a real character.
+    pub fn summatory(&self, end: &Int) -> JsResult<Int> {
+        Ok(Int(self.0.summatory(&end.0)?))
+    }
+
+    /// Counts of powers of exp(2πi/order), including all complete periods.
+    #[wasm_bindgen(js_name=summatoryCoefficients)]
+    pub fn summatory_coefficients(&self, end: &Int) -> JsResult<IntVector> {
+        Ok(IntVector(self.0.summatory_coefficients(&end.0)?))
+    }
+
+    /// Sum through the supplied endpoint, rounded in each component.
+    #[wasm_bindgen(js_name=complexSummatory)]
+    pub fn complex_summatory(
+        &self,
+        end: &Int,
+        precision: f64,
+        mode: Option<String>,
+    ) -> JsResult<ComplexValue> {
+        ComplexValue::wrap(
+            self.0
+                .checked_summatory(&end.0, bits(precision)?, rounding(mode)?)?,
+        )
     }
 
     #[wasm_bindgen(js_name=gaussSum)]

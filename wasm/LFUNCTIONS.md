@@ -66,6 +66,12 @@ chi.free();
   `conjugate()`, `mul(other)` and `pow(n)` to construct related characters.
 - `realValue(n)` returns −1, 0 or 1 for a real character.
   `value(n, bits, mode?)` returns a `ComplexValue` for any character.
+- Use a nonnegative `Int` endpoint N for sums from 1 through N.
+  For real characters, `summatory(N)` returns an exact `Int`.
+  For all characters, `summatoryCoefficients(N)` returns an `IntVector`
+  counting each power of exp(2πi/order), including complete periods.
+  The method `complexSummatory(N, bits, mode?)` returns a rounded
+  `ComplexValue`.
 - `lAtNonpositive(n)` returns the exact rational L(−n, χ) for a real
   character. For any character, `lAtNonpositiveCoefficients(n)` returns
   a `RationalVector` in ascending powers of exp(2πi/order). Use
@@ -99,9 +105,10 @@ of these four names to pass an exact rational offset.
 
 Both numeric types also provide the entire Riemann `riemannXi()`,
 including its values at zero and one. For a real argument t,
-`riemannSiegelTheta()` returns the continuous phase and `hardyZ()`
-returns the real Hardy Z function. See [complex zeta](../docs/complex_zeta.md)
-for the conventions.
+`riemannSiegelTheta()` returns the continuous phase, `hardyZ()` gives
+the real Hardy Z function and `hardyZDerivative()` gives its derivative
+with respect to t. See [complex zeta](../docs/complex_zeta.md) for the
+conventions.
 
 Complex arguments also support `gamma()`, `lnGamma()`, `digamma()`,
 `polygamma(n)`, `gammaR()`, `gammaC()` and `completedZeta()`.
@@ -109,6 +116,43 @@ See the Rust guides for [Dirichlet characters](../docs/dirichlet_l.md)
 and [complex evaluations](../docs/complex_l.md) for the normalization
 and work bounds. Invalid inputs, poles and exceeded limits throw
 JavaScript errors.
+
+### Critical-line zeros
+
+Use `new Interval(lower, upper)` with two ordered `Float` endpoints.
+The interval retains their values and uses the greater precision.
+For an exact rational x, `Interval.fromRational(x, bits)` rounds
+outward on both sides. Read the endpoints with `lower` and `upper`.
+Use `contains(x)`, `containsZero()`, `width()` and `midpoint()` to
+inspect the result. The method `uniqueRounding(bits, mode?)` returns
+a `Float` if both endpoints round identically, otherwise `undefined`.
+
+On an interval within [−1024, 1024] with up to 8160 bits of precision,
+`hardyZ()` and `hardyZDerivative()` enclose the full range of values.
+With opposite signs of Z at the endpoints, `hardyZZero(tolerance, budget)`
+certifies a zero of ζ(1/2 + it). Its `CertifiedZero` result gives an
+`enclosure` of absolute width at most the positive `Float` tolerance.
+The `unique` flag certifies uniqueness in that final enclosure.
+The `evaluations` count includes calls to both Z and its derivative.
+
+```js
+const { Float, Interval } = require('./pkg/lfunctions/puremp.js');
+const lo = new Float('14', 128);
+const hi = new Float('15', 128);
+const tolerance = new Float('1e-22', 128);
+const start = new Interval(lo, hi);
+const result = start.hardyZZero(tolerance, 96);
+const range = result.enclosure;
+const t = range.uniqueRounding(53);
+console.log(result.unique, t.toNumber()); // true 14.134725141734695
+t.free();
+range.free();
+result.free();
+start.free();
+tolerance.free();
+hi.free();
+lo.free();
+```
 
 ### Stieltjes constants
 
@@ -206,6 +250,31 @@ prefix with `isMultiplicative()` before treating the local
 `eulerFactor(p)` values as an Euler product.
 See [Euler factors](../docs/euler_factors.md) and
 [Dirichlet series](../docs/dirichlet_series.md) for limits and identities.
+
+## Quadratic Dedekind zeta functions
+
+Call `new QuadraticZeta(D)` with a fundamental discriminant D other
+than 1 and |D| ≤ 65,536. For example, use −4 for ℚ(i) and 8 for
+ℚ(√2). The `discriminant` and `character` getters give D and its
+primitive quadratic character. The method `eulerFactor(p)` returns
+the local `EulerFactor` at a prime p.
+
+The `coefficients(N)` method returns a `DirichletSeries` counting
+ideals at each norm through N ≤ 2²⁰. For one exact total, use
+`summatory(N)` with a JavaScript integer through 2⁴⁸, returning an
+`Int`. For 0 ≤ n ≤ 512, `zetaAtNonpositive(n)` returns ζ_K(−n)
+as an exact `Rational`.
+
+```js
+const { QuadraticZeta } = require('./pkg/lfunctions/puremp.js');
+const field = new QuadraticZeta(-4);
+const count = field.summatory(10);
+const value = field.zetaAtNonpositive(0);
+console.log(count.toString(), value.toString()); // 9 -1/4
+value.free();
+count.free();
+field.free();
+```
 
 ## Exact modular forms
 

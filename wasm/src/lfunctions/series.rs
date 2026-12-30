@@ -12,7 +12,7 @@ use wasm_bindgen::{convert::TryFromJsValue, prelude::*};
 
 /// A local Euler factor 1/P(X) with P(0) = 1.
 #[wasm_bindgen]
-pub struct EulerFactor(Factor);
+pub struct EulerFactor(pub(super) Factor);
 
 #[wasm_bindgen]
 impl EulerFactor {

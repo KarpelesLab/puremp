@@ -149,4 +149,5 @@ functions! {
     Float,
     riemann_siegel_theta => riemannSiegelTheta: checked_riemann_siegel_theta;
     hardy_z => hardyZ: checked_hardy_z;
+    hardy_z_derivative => hardyZDerivative: checked_hardy_z_derivative;
 }

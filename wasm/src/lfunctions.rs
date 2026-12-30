@@ -4,7 +4,9 @@ use wasm_bindgen::prelude::*;
 
 mod bernoulli;
 mod characters;
+mod interval;
 mod modular;
+mod quadratic;
 mod series;
 mod special;
 mod stieltjes;

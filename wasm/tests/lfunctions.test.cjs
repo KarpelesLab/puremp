@@ -1,7 +1,8 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 const {
-    Float, Rational, RationalVector, ComplexValue, DirichletCharacter: Character,
+    Float, Interval, CertifiedZero, Rational, RationalVector, ComplexValue,
+    DirichletCharacter: Character, QuadraticZeta,
     Int, IntVector, IntMatrix, EulerFactor, EulerProductPlan, DirichletSeries,
     QExpansion, ModularFormBasis, LevelOneCuspForm, ManinRelations, ramanujanTau,
 } = require('../pkg/lfunctions/puremp.js');
@@ -381,4 +382,108 @@ test('Stieltjes constants at standard, floating and exact offsets', () => {
         assert.throws(() => Float.stieltjes(n, 40), /order/);
         assert.throws(() => offset.generalizedStieltjesConstants(n), /order/);
     }
+});
+
+test('character sums use arbitrary-precision endpoints and retain all period counts', () => {
+    const n = 10n ** 40n + 2n;
+    const periods = n / 5n;
+    const end = new Int(String(n));
+    const chi = quartic();
+    assert.deepEqual(terms(chi.summatoryCoefficients(end)),
+        [periods + 1n, periods + 1n, periods, periods].map(String));
+    assert.deepEqual(components(chi.complexSummatory(end, 80)), [1, 1]);
+    assert.equal(Character.principal(5).summatory(end).toString(), String(4n * periods + 2n));
+    assert.equal(Character.quadratic(-4).summatory(end).toString(), '1');
+    assert.deepEqual(terms(chi.summatoryCoefficients(new Int('0'))), ['0', '0', '0', '0']);
+    for (const mode of ['nearest', 'down', 'up', 'zero', 'away']) {
+        const sum = Character.principal(1).complexSummatory(end, 50, mode);
+        assert.equal(sum.real.compare(new Float(String(n), 50, mode)), 0);
+        assert.equal(sum.imag.toNumber(), 0);
+    }
+    assert.throws(() => chi.summatory(end), /domain/);
+    const negative = new Int('-1');
+    assert.throws(() => Character.principal(1).summatory(negative), /domain/);
+    assert.throws(() => chi.summatoryCoefficients(negative), /domain/);
+    assert.throws(() => chi.complexSummatory(negative, 80), /domain/);
+    assert.throws(() => chi.complexSummatory(end, 0), /precision/);
+});
+
+test('Hardy Z derivatives, interval bounds and certified critical-line zeros', () => {
+    const derivative = '0.791887100004178159443849074885161821706059417417913100795404131636669';
+    for (const mode of ['nearest', 'down', 'up', 'zero', 'away']) {
+        assert.equal(f(14.125).hardyZDerivative(87, mode).compare(new Float(derivative, 87, mode)), 0);
+    }
+    assert.equal(f('-0').hardyZDerivative().toString(), '-0');
+    const left = f(14, 96);
+    const right = f(15, 128);
+    const bracket = new Interval(left, right);
+    left.free();
+    right.free();
+    assert.equal(bracket.precision, 128);
+    assert.equal(bracket.midpoint().toNumber(), 14.5);
+    assert.equal(bracket.uniqueRounding(53), undefined);
+    const tolerance = f('1e-22');
+    const result = bracket.hardyZZero(tolerance, 96);
+    assert.ok(result instanceof CertifiedZero);
+    assert.equal(result.unique, true);
+    assert.ok(result.evaluations > 2 && result.evaluations <= 96);
+    const root = result.enclosure;
+    result.free();
+    bracket.free();
+    const ordinate = '14.134725141734693790457251983562470270784257115699243175685567460149963';
+    assert.ok(root.contains(f(ordinate, 210)));
+    assert.ok(root.width().compare(tolerance) <= 0);
+    assert.equal(root.uniqueRounding(53).compare(f(ordinate, 53)), 0);
+    const zRange = root.hardyZ();
+    const slope = root.hardyZDerivative();
+    assert.equal(zRange.containsZero(), true);
+    assert.equal(slope.containsZero(), false);
+    for (const t of [root.lower, root.midpoint(), root.upper]) {
+        assert.ok(zRange.contains(t.hardyZ(150)));
+        assert.ok(slope.contains(t.hardyZDerivative(150)));
+    }
+    const broad = new Interval(f(14), f(26)).hardyZZero(f(12), 2);
+    assert.equal(broad.unique, false);
+    assert.equal(broad.evaluations, 2);
+});
+
+test('interval endpoints round outwards and invalid brackets fail', () => {
+    const third = Interval.fromRational(new Rational('1/3'), 72);
+    assert.ok(third.contains(f('1/3', 140)));
+    assert.ok(third.lower.compare(third.upper) < 0);
+    assert.equal(third.uniqueRounding(40, 'up').compare(new Float('1/3', 40, 'up')), 0);
+    assert.throws(() => new Interval(f(15), f(14)), /domain/);
+    assert.throws(() => new Interval(f(13), f(14)).hardyZZero(f('1e-8'), 96), /domain/);
+    const bracket = new Interval(f(14), f(15));
+    assert.throws(() => bracket.hardyZZero(f(0), 96), /domain/);
+    assert.throws(() => bracket.hardyZZero(f('1e-8'), 2.5), /integer/);
+    assert.throws(() => bracket.hardyZZero(f('1e-8'), 2), /resource/);
+    assert.throws(() => new Interval(f(1024), f(1025)).hardyZDerivative(), /resource/);
+});
+
+test('quadratic zeta coefficients, splitting, ideal counts and special values', () => {
+    const k = new QuadraticZeta(-4);
+    assert.equal(k.discriminant, -4);
+    assert.deepEqual(terms(k.eulerFactor(2).denominator), ['1', '-1']);
+    assert.deepEqual(terms(k.eulerFactor(3).denominator), ['1', '0', '-1']);
+    assert.deepEqual(terms(k.eulerFactor(5).denominator), ['1', '-2', '1']);
+    const series = k.coefficients(50);
+    const chi = k.character;
+    const zeta = DirichletSeries.zeta(50);
+    assert.deepEqual(terms(series.coefficients()), terms(zeta.convolve(zeta.twist(chi)).coefficients()));
+    assert.equal(k.summatory(0).toString(), '0');
+    assert.equal(k.summatory(50).toString(), series.summatory(50).toString());
+    // Count lattice points with x > 0 and y ≥ 0 in the Gaussian disk.
+    assert.equal(k.summatory(10000000007).toString(), '7853981374');
+    assert.equal(k.zetaAtNonpositive(0).toString(), '-1/4');
+    assert.equal(new QuadraticZeta(5).zetaAtNonpositive(1).toString(), '1/30');
+    for (const d of [1, 2, 4, -12]) assert.throws(() => new QuadraticZeta(d), /domain/);
+    assert.throws(() => k.eulerFactor(9), /domain/);
+    assert.throws(() => k.coefficients(2 ** 20 + 1), /resource/);
+    for (const n of [-1, 2.1, 2 ** 48 + 1, NaN, Infinity]) {
+        assert.throws(() => k.summatory(n), /integer/);
+    }
+    k.free();
+    assert.equal(chi.conductor, 4);
+    assert.equal(series.coefficient(5).toString(), '2');
 });

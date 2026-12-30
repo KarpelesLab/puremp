@@ -1,6 +1,6 @@
 //! Bailey–Borwein–Plouffe hexadecimal digit extraction.
 
-use crate::{Error, Float, Int, Result};
+use crate::{Error, Float, Int, Nat, Result};
 use alloc::{format, string::String};
 
 impl Float {
@@ -32,7 +32,7 @@ impl Float {
             return Ok(format!("{x:0width$x}", width = count as usize));
         }
         let digits = 4 * u64::from(count);
-        let mut extra = 64;
+        let mut extra = 128;
         loop {
             if let Some(block) = wide_block(offset, digits, extra) {
                 let word = block.to_ascii_radix(16);
@@ -53,21 +53,22 @@ impl Float {
 // Their absolute weights sum to 8.
 const TERMS: [(u64, i64); 4] = [(1, 4), (4, -2), (5, -1), (6, -1)];
 
-// With the offset bound above, d < 2^30. Every product fits in u64.
-fn residue(mut exponent: u64, d: u64) -> u64 {
-    if d == 1 {
-        return 0;
-    }
-    let mut base = 16;
-    let mut x = 1;
-    while exponent != 0 {
-        if exponent & 1 != 0 {
-            x = x * base % d;
+// Compute all four remainders of 16^exponent together, scanning from
+// the high bit. Each step appends one bit by squaring and optionally
+// multiplying by 16. Since r < d < 2^30, even 16r² fits in u64.
+fn residues(k: u64, exponent: u64) -> [(u64, u64); 4] {
+    let mut terms = TERMS.map(|(j, _)| (1u64, 8 * k + j));
+    for bit in (0..64 - exponent.leading_zeros()).rev() {
+        let shift = 4 * ((exponent >> bit) & 1);
+        for (r, d) in &mut terms {
+            *r = ((*r * *r) << shift) % *d;
         }
-        exponent >>= 1;
-        base = base * base % d;
     }
-    x
+    // Modulo one, even 16^0 has residue zero.
+    if k == 0 {
+        terms[0].0 = 0;
+    }
+    terms
 }
 
 // floor(2^128 r/d) in two 64-bit pieces for 0 ≤ r < d.
@@ -89,13 +90,14 @@ fn radius(offset: u64, bits: u64) -> u64 {
 // The error interval is shorter than one output bin even at 24 digits,
 // so equal high bits exclude both ordinary boundaries and wraparound.
 fn short_block(offset: u64, digits: u32) -> Option<u128> {
-    let mut sum = 0u128;
-    for (j, coefficient) in TERMS {
-        let mut part = 0u128;
-        for k in 0..=offset {
-            let d = 8 * k + j;
-            part = part.wrapping_add(fraction(residue(offset - k, d), d));
+    let mut parts = [0u128; 4];
+    for k in 0..=offset {
+        for (part, (r, d)) in parts.iter_mut().zip(residues(k, offset - k)) {
+            *part = part.wrapping_add(fraction(r, d));
         }
+    }
+    let mut sum = 0u128;
+    for (mut part, (j, coefficient)) in parts.into_iter().zip(TERMS) {
         for i in 1..=32 {
             let d = 8 * (offset + i) + j;
             part = part.wrapping_add((1u128 << (128 - 4 * i)) / u128::from(d));
@@ -109,24 +111,62 @@ fn short_block(offset: u64, digits: u32) -> Option<u128> {
 }
 
 fn wide_block(offset: u64, digits: u64, extra: u64) -> Option<Int> {
-    let bits = digits + extra;
+    // Keep a whole number of words. At least 68 guard bits remain
+    // on the first try. Each scaled numerator is a single high word
+    // followed by zeros, and we can reuse both division buffers.
+    let bits = digits / 64 * 64 + extra;
+    let words = (bits / 64) as usize;
+    let mut numerator = alloc::vec![0; words + 1];
+    let mut quotient = Nat::zero();
+    let mut parts = core::array::from_fn::<_, 4, _>(|_| Nat::zero());
+    for k in 0..=offset {
+        for (part, (r, d)) in parts.iter_mut().zip(residues(k, offset - k)) {
+            if r != 0 {
+                numerator[words] = r;
+                quotient.assign_div_word_limbs(&numerator, d);
+                part.add_assign_limbs(quotient.as_limbs());
+            }
+        }
+    }
     let mut sum = Int::ZERO;
-    for (j, coefficient) in TERMS {
-        let mut part = Int::ZERO;
-        for k in 0..=offset {
-            let d = 8 * k + j;
-            let r = residue(offset - k, d);
-            part += Int::from(r).mul_2k(bits).div_trunc(&Int::from(d));
-        }
+    for (mut part, (j, coefficient)) in parts.into_iter().zip(TERMS) {
+        let mut power = Nat::one().shl(bits);
         for i in 1..=bits / 4 {
-            let d = 8 * (offset + i) + j;
-            part += Int::ONE.mul_2k(bits - 4 * i).div_trunc(&Int::from(d));
+            power.shr_assign_bits(4);
+            quotient.assign_div_word(&power, 8 * (offset + i) + j);
+            part.add_assign_limbs(quotient.as_limbs());
         }
-        sum.addmul(&part, &Int::from(coefficient));
+        sum.addmul(&Int::from(part), &Int::from(coefficient));
     }
     let error = Int::from(radius(offset, bits));
-    let unit = Int::ONE.mul_2k(extra);
+    let unit = Int::ONE.mul_2k(bits - digits);
     let lo = sum.sub(&error).div_floor(&unit);
     let hi = sum.add(&error).div_floor(&unit);
     (lo == hi).then(|| lo.mod_2k(digits))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn grouped_terms_at_extreme_offsets() {
+        for k in [0, 1, 3141, (1 << 26) - 1, 1 << 26] {
+            for e in [0, 1, 3, 7, 1 << 20, (1 << 26) - k] {
+                for (r, d) in residues(k, e) {
+                    let mut power = 16;
+                    let mut expected = 1 % d;
+                    let mut exp = e;
+                    while exp > 0 {
+                        if exp & 1 != 0 {
+                            expected = expected * power % d;
+                        }
+                        power = power * power % d;
+                        exp >>= 1;
+                    }
+                    assert_eq!(r, expected);
+                }
+            }
+        }
+    }
 }

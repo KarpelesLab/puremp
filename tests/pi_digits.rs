@@ -54,7 +54,7 @@ fn bbp_matches_full_hexadecimal_expansion() {
     // Include zero-prefixed blocks, near-carries and the change from
     // a wrapping fixed-point accumulator to the wider implementation.
     for k in 0..256 {
-        for n in [1, 8, 24, 25, 32] {
+        for n in [1, 8, 24, 25, 31, 32, 33] {
             assert_eq!(
                 Float::pi_hex_block(k as u64, n as u32).unwrap(),
                 &prefix[k..k + n]

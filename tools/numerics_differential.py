@@ -533,7 +533,7 @@ def main():
     samples = [[]] + [[rng.randint(-4, 4) for _ in range(18)] for _ in range(args.cases)]
     requests = [[p, *sample] for p in args.bits for sample in samples]
     # Append new samples after the existing corpus to keep its seed and case IDs.
-    # The two prime axes require Bluestein on different passes. The real
+    # The two prime axes use odd radices on different passes. The real
     # transform packs 210 samples into an odd length of 3 * 5 * 7.
     transforms = []
     for _ in range(args.cases):
@@ -541,9 +541,12 @@ def main():
             data = [rng.randint(-32, 32) for _ in range(2 * rows * cols)]
             transforms.append([2, rows, cols, *data])
         transforms.append([1, *(rng.randint(-32, 32) for _ in range(2 * 210))])
-    # An even length that uses a prime-size Bluestein kernel after packing.
+    # An even length that uses a radix-23 stage after packing.
     transforms.extend([1, *(rng.randint(-32, 32) for _ in range(2 * 46))]
                       for _ in range(args.cases))
+    # Exercise every new odd radix and keep a non-smooth length for Bluestein.
+    for n in (22, 26, 34, 38, 58, 62, 74):
+        transforms.append([1, *(rng.randint(-32, 32) for _ in range(2*n))])
     requests.extend([p, *sample] for p in args.bits for sample in transforms)
     requests.extend([p, *sample] for p in args.bits for sample in L_INPUTS)
     print(f"mpmath {mp.__version__}  seed {args.seed}  matrices per precision {args.cases}")

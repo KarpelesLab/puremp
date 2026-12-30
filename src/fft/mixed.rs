@@ -1,4 +1,4 @@
-//! Cooley–Tukey stages for lengths whose prime factors are 2, 3, 5 and 7.
+//! Cooley–Tukey stages for transforms with small prime factors.
 use super::*;
 use core::mem::swap;
 
@@ -15,7 +15,7 @@ impl Mixed {
         let odd = n >> n.trailing_zeros();
         let mut remaining = odd;
         let mut radices = Vec::new();
-        for r in [3, 5, 7] {
+        for r in [3, 5, 7, 11, 13, 17, 19, 23, 29, 31] {
             while remaining.is_multiple_of(r) {
                 radices.push(r);
                 remaining /= r;
@@ -106,9 +106,16 @@ impl Mixed {
         }
         for &r in &self.radices {
             match r {
-                3 => self.stage::<3, PAR>(data, m),
-                5 => self.stage::<5, PAR>(data, m),
-                7 => self.stage::<7, PAR>(data, m),
+                3 => self.stage::<3, 3, PAR>(data, m),
+                5 => self.stage::<5, 3, PAR>(data, m),
+                7 => self.stage::<7, 3, PAR>(data, m),
+                11 => self.stage::<11, 5, PAR>(data, m),
+                13 => self.stage::<13, 6, PAR>(data, m),
+                17 => self.stage::<17, 8, PAR>(data, m),
+                19 => self.stage::<19, 9, PAR>(data, m),
+                23 => self.stage::<23, 11, PAR>(data, m),
+                29 => self.stage::<29, 14, PAR>(data, m),
+                31 => self.stage::<31, 15, PAR>(data, m),
                 _ => unreachable!(),
             }
             m *= r;
@@ -118,10 +125,10 @@ impl Mixed {
     // Each group combines R contiguous transforms of size m. For a
     // late stage with few groups, different frequency ranges of each
     // group can still be processed independently.
-    fn stage<const R: usize, const PAR: bool>(&self, data: &mut [C], m: usize) {
+    fn stage<const R: usize, const PAIRS: usize, const PAR: bool>(&self, data: &mut [C], m: usize) {
         let width = m * R;
         let groups = |part: &mut [C]| {
-            let mut op = Odd::new(&self.phases);
+            let mut op = Odd::<PAIRS>::new(&self.phases);
             for group in part.chunks_exact_mut(width) {
                 let mut rows = group.chunks_exact_mut(m);
                 let mut rows: [_; R] = core::array::from_fn(|_| rows.next().unwrap());
@@ -154,7 +161,7 @@ impl Mixed {
                 }
                 crate::parallel::for_each_chunk_mut(&mut tasks, 1, |_, task| {
                     let (start, rows) = &mut task[0];
-                    Odd::new(&self.phases).apply(rows, m, *start);
+                    Odd::<PAIRS>::new(&self.phases).apply(rows, m, *start);
                 });
                 return;
             }
@@ -165,16 +172,16 @@ impl Mixed {
 
 // For each pair x[j], x[R-j] use the sum with cosine and the
 // difference with i sine. This produces frequencies h and R-h
-// together. At most three such pairs are needed for R <= 7.
-struct Odd<'a> {
+// together. Each stage keeps its pair buffers for the whole group.
+struct Odd<'a, const PAIRS: usize> {
     phases: &'a [C],
     op: Butterfly,
-    sums: [C; 3],
-    diffs: [C; 3],
+    sums: [C; PAIRS],
+    diffs: [C; PAIRS],
     zero: C,
 }
 
-impl<'a> Odd<'a> {
+impl<'a, const PAIRS: usize> Odd<'a, PAIRS> {
     fn new(phases: &'a [C]) -> Self {
         let w = phases[0].re.precision();
         Self {

@@ -62,8 +62,8 @@ fn signals() {
     let f = |x: i32| Float::from_f64(f64::from(x), p, Nearest);
     let samples = |n, m: i32| (0..n).map(|j| f(j % m - m / 2)).collect::<Vec<_>>();
     let (a, b) = (samples(2048, 23), samples(2048, 31));
-    // Lengths 514 and 1022 include prime factors above seven.
-    for n in [2048, 1536, 514] {
+    // 286 packs 11 × 13 values. 514 and 1022 have prime factors above 31.
+    for n in [2048, 1536, 514, 286, 1922] {
         let input = &a[..n];
         let run = || rfft(black_box(input), p).unwrap();
         let bins = run();

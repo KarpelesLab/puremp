@@ -14,7 +14,7 @@
 //! or integer polynomials. Integers use exact modular transforms.
 //! [`fft`] uses the negative sign in the exponent. [`ifft`] uses the
 //! positive sign and divides by the length. Both return frequencies or
-//! samples in natural order. The transform uses radices 2, 3, 5 and 7 for
+//! samples in natural order. The transform uses prime radices through 31 for
 //! lengths factored entirely into these primes, and Bluestein's chirp
 //! convolution for other lengths. All paths take
 //! `O(n log n)` complex operations and `O(n)` storage.

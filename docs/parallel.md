@@ -123,7 +123,7 @@ Use `map_indices(len, min_per_worker, f)` to set a minimum amount of work
 per worker, or `for_each_chunk_mut(slice, size, f)` for disjoint writes.
 
 For repeated transforms of the same length, reuse a plan. At lengths with
-a prime factor above seven, `FftPlan::new_parallel` can also parallelize
+a prime factor above 31, `FftPlan::new_parallel` can also parallelize
 the transform of the Bluestein kernel during setup. Either kind of plan
 supports both serial and parallel calls. For matrices, `Fft2Plan`, `DstI2Plan`
 and `Dct2Plan` distribute independent rows or columns among workers for

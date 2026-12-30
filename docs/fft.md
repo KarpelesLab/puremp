@@ -20,15 +20,17 @@ any Bluestein convolution kernel.
 | Midpoint grid in a sine basis with `matrix` | `dst_ii2` | `idst_ii2` | `Dct2Plan` |
 
 Each one-dimensional transform takes O(*n* log *n*) arithmetic operations
-and O(*n*) space. Empty inputs produce empty outputs. A length made up of factors
-2, 3, 5 and 7 uses those radices directly. For example, a 1,536-point
+and O(*n*) space. Empty inputs produce empty outputs. A length with prime factors
+up to 31 uses those radices directly. For example, a 1,536-point
 FFT uses three 512-point transforms and one radix-three stage. The
 complex workspace has 1,536 entries. Powers of two need no complex
-workspace.
+workspace. A 143-point FFT combines 11-point and 13-point
+transforms with 143 complex entries of workspace. Each odd radix
+combines paired sums and differences to compute two frequencies at once.
 
 At even lengths the real FFT and both type-II transforms pack adjacent
 samples into a half-length transform. For lengths with prime factors
-above seven, Bluestein's algorithm transforms each sequence of length
+above 31, Bluestein's algorithm transforms each sequence of length
 *m* by a convolution padded to the next power of two at least 2*m* − 1.
 An odd-length transform uses one such sequence. An even-length complex
 transform uses two half-length sequences with the same kernel. A

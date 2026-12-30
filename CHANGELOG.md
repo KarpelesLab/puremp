@@ -32,6 +32,9 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
 - Exact dot products and norms skip zero padding in wide inputs
   when the remaining factors fit in one or two words. Batch moments
   account for significant bits when selecting the exact algorithm.
+- [Fourier plans](docs/fft.md) use direct prime stages through 31
+  for complex, packed real, sine and cosine transforms. A 143-point
+  transform needs 143 complex scratch entries, down from 512.
 
 ### Fixed
 

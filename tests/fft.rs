@@ -29,7 +29,8 @@ fn close(z: &C, target: &C) {
 #[test]
 fn forward_matches_direct_dft() {
     for n in [
-        1, 2, 3, 4, 5, 6, 7, 8, 9, 12, 13, 16, 21, 22, 25, 27, 35, 42, 44, 49, 60, 105,
+        1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13, 16, 17, 19, 21, 22, 23, 25, 27, 29, 31, 35, 37, 42,
+        44, 49, 60, 105, 121, 143,
     ] {
         let x = signal(n);
         let y = fft(&x, P).unwrap();
@@ -57,7 +58,7 @@ fn forward_matches_direct_dft() {
 #[test]
 fn inverse_normalization() {
     for n in [
-        1, 2, 4, 7, 16, 21, 32, 67, 128, 384, 514, 625, 729, 1000, 1536,
+        1, 2, 4, 7, 16, 21, 32, 67, 128, 289, 361, 384, 514, 529, 625, 729, 841, 961, 1000, 1536,
     ] {
         let x = signal(n);
         let y = ifft(&fft(&x, P).unwrap(), P).unwrap();
@@ -174,8 +175,12 @@ fn workspace_size_tracks_the_selected_algorithm() {
         (75, 75),
         (210, 210),
         (2400, 2400),
-        (11, 32),
-        (22, 64),
+        (11, 11),
+        (22, 22),
+        (31, 31),
+        (37, 128),
+        (74, 256),
+        (143, 143),
         (257, 1024),
     ] {
         let plan = FftPlan::new(n, 93).unwrap();

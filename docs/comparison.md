@@ -194,6 +194,17 @@ directed MPFR roundings and raises both endpoints to the integer
 numerator. It requires agreement at the requested precision. The
 denominators include 65,537 and 2³²−1.
 
+For a separate check of exact polynomial isolation and rounding, use
+the optional `root-checks` feature. The test compares every real root
+of `x^k ± c` with MPFR for exact dyadic c and degrees 2 through 16
+at selected orders. Inputs include repeated factors and additional
+nonreal roots. Each comparison checks the full value and precision.
+
+```sh
+PUREMP_START=0 PUREMP_CASES=1000 cargo test --release --locked \
+    --features root-checks transcendentals::algebraic_stress -- --ignored --nocapture
+```
+
 ## Variable precision for elementary functions
 
 The fixed-point series for small reduced arguments run in blocks. Higher

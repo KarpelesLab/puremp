@@ -12,6 +12,7 @@ publish = false
 default = ["system"]
 system = ["gmp-mpfr-sys/use-system-libs"]
 allocations = []
+root-checks = ["puremp/poly"]
 cpu-time = ["dep:libc"]
 
 [dependencies]

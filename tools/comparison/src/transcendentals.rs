@@ -363,3 +363,79 @@ fn ratios_stress() {
         }
     }
 }
+
+#[cfg(feature = "root-checks")]
+fn check_algebraic(case: u64) -> usize {
+    use puremp::{Poly, Rational};
+    let (bits, input, _) = parameters(case);
+    let bits = bits.min(512);
+    let input = input.min(384);
+    let degree = [2, 3, 4, 5, 7, 8, 9, 16][case as usize % 8];
+    let (a, z, _) = operand(input, case);
+    let shift = ((case.wrapping_mul(0xd134_2543_de82_ef95) >> 32) % 2049) as i32 - 1024;
+    let x = RFloat::with_val(input, z) << shift;
+    let c = Rational::from_integer(a).mul(&Rational::power_of_two(shift));
+    let negative = degree % 2 == 1 && case & 8 != 0;
+    let mut f = Poly::monomial(Rational::ONE, degree as usize).add(&Poly::constant(if negative {
+        c
+    } else {
+        c.neg()
+    }));
+    if case.is_multiple_of(13) {
+        f = f.mul(&f);
+    }
+    if case % 7 == 1 {
+        f = f.mul(&Poly::new(vec![
+            Rational::ONE,
+            Rational::ZERO,
+            Rational::ONE,
+        ]));
+    }
+    let (mode, round) = rounding(case);
+    let roots = f.real_roots(bits.into(), mode);
+    let reference = |r| as_float(RFloat::with_val_round(bits, x.root_ref(degree), r).0);
+    let mut expected = Vec::new();
+    if negative || degree % 2 == 0 {
+        let opposite = match round {
+            Round::Down => Round::Up,
+            Round::Up => Round::Down,
+            r => r,
+        };
+        expected.push(reference(opposite).neg());
+    }
+    if !negative {
+        expected.push(reference(round));
+    }
+    assert_eq!(
+        roots, expected,
+        "root case {case}, bits={bits}, shift={shift}, degree={degree}, mode={mode:?}"
+    );
+    assert!(roots.iter().all(|x| x.precision() == u64::from(bits)));
+    roots.len()
+}
+
+#[cfg(feature = "root-checks")]
+#[test]
+fn algebraic_transitions() {
+    for case in 0..80 {
+        check_algebraic(case);
+    }
+}
+
+#[cfg(feature = "root-checks")]
+#[test]
+#[ignore = "long MPFR comparison for polynomial roots, see docs/comparison.md"]
+fn algebraic_stress() {
+    let variable =
+        |name, default| std::env::var(name).map_or(default, |v| v.parse::<u64>().unwrap());
+    let start = variable("PUREMP_START", 0);
+    let cases = variable("PUREMP_CASES", 1000);
+    let mut count = 0;
+    for i in 0..cases {
+        let case = start.checked_add(i).unwrap();
+        count += check_algebraic(case);
+        if (i + 1) % 1000 == 0 || i + 1 == cases {
+            eprintln!("through case {case}, {count} comparisons");
+        }
+    }
+}

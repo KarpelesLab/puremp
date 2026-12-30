@@ -94,9 +94,24 @@ impl TraceFormula {
     }
 
     pub(super) fn trace(&mut self, n: usize) -> Int {
-        let classes = self.classes.row(n);
-        small_trace(self.weight, n, classes).unwrap_or_else(|| full_trace(self.weight, n, classes))
+        trace(self.weight, n, self.classes.row(n))
     }
+}
+
+// One class-number sieve supplies all rows 12 H(4n−t²). Each row
+// has O(√n) entries. The caller checks the inclusive bound N ≤ 65,536.
+pub(super) fn prefix(weight: u32, through: usize) -> impl Iterator<Item = Int> {
+    let h = hurwitz::sieve(through);
+    let mut row = Vec::with_capacity((4 * through).isqrt() + 1);
+    (1..=through).map(move |n| {
+        row.clear();
+        row.extend((0..=(4 * n).isqrt()).map(|t| h[4 * n - t * t]));
+        trace(weight, n, &row)
+    })
+}
+
+fn trace(weight: u32, n: usize, classes: &[i64]) -> Int {
+    small_trace(weight, n, classes).unwrap_or_else(|| full_trace(weight, n, classes))
 }
 
 fn full_trace(weight: u32, n: usize, classes: &[i64]) -> Int {

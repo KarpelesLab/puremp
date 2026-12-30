@@ -1,7 +1,37 @@
-//! Compute every 12 H(4n−t²) for one index by enumerating reduced
-//! forms [a,b,c] together with t, sharing the congruence work across n.
+//! Integral Hurwitz class numbers 12 H(D), by reduced forms [a,b,c].
 use alloc::{vec, vec::Vec};
 
+// For a dense table, keep all discriminants through D=4N. For a fixed
+// 0 ≤ b ≤ a, the values D=4ac−b² start at 4a²−b² and increase by 4a.
+// The first term has c=a and hence just one sign of b, with weight
+// 1/2 for b=0 and 1/3 for b=a. Later terms have both signs in 0<b<a.
+pub(super) fn sieve(through: usize) -> Vec<i64> {
+    let mut h = vec![0; 4 * through + 1];
+    h[0] = -1;
+    for a in 1..=(4 * through / 3).isqrt() {
+        for b in 0..=a {
+            let d = 4 * a * a - b * b;
+            if d > 4 * through {
+                continue;
+            }
+            h[d] += if b == 0 {
+                6
+            } else if b == a {
+                4
+            } else {
+                12
+            };
+            let weight = if b == 0 || b == a { 12 } else { 24 };
+            for x in h[d..].iter_mut().step_by(4 * a).skip(1) {
+                *x += weight;
+            }
+        }
+    }
+    h
+}
+
+// For isolated or widely spaced indices enumerate [a,b,c] together
+// with t, sharing the congruence work across n.
 pub(super) struct ClassNumbers {
     units: Vec<Vec<(u16, u16)>>,
     values: Vec<i64>,
@@ -133,6 +163,8 @@ mod tests {
     fn every_discriminant_agrees_with_signed_reduced_forms() {
         let mut table = ClassNumbers::new(1024);
         let h: Vec<_> = (0..=4096).map(direct).collect();
+        assert_eq!(sieve(0), [-1]);
+        assert_eq!(sieve(1024), h);
         for n in (1..=1024).rev() {
             let row = table.row(n);
             assert_eq!(row.len(), (4 * n).isqrt() + 1);

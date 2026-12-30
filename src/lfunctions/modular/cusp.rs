@@ -91,6 +91,9 @@ impl LevelOneCuspForm {
                 f.scale(c)
             };
         }
+        if let Some(expansion) = self.trace_expansion(through)? {
+            return Ok(expansion);
+        }
         let order = through.max(self.coordinates.len().saturating_sub(1));
         let basis = ModularFormBasis::new(self.weight, order)?;
         let expansion = basis.compose(&self.coordinates)?;

@@ -398,15 +398,33 @@ until the last exact division.
 
 ### Trace forms and moments
 
-For many consecutive traces, use `basis.cusp_trace_form()?` and expand
-the result once. This construction requires positive even weight.
-In dimension d it computes only the first d traces by the formula above.
+For consecutive traces, `basis.cusp_hecke_traces(N)` gives the integral
+Dirichlet series with coefficients Tr(T₁), …, Tr(T_N). It accepts
+0 ≤ N ≤ 65,536 and uses at most 2²² limbs for the coefficients.
+The series is zero on an empty cusp space. Its first coefficient is d,
+so for d > 1 the series is a sum of d normalized eigenform series.
+
+A basis already known through qᴺ supplies the coefficients directly
+from the trace form's coordinates. Otherwise, the method chooses
+between expanding the form and using a shared class number table.
+To build this table, fix 0 ≤ b ≤ a and let c run from a upward.
+The discriminants D = 4ac−b² begin at 4a²−b² and increase by 4a.
+Accumulate the reduced form weights above through D = 4N, then read
+12H(4n−t²) from this table in each trace sum. This takes O(N√N)
+terms and O(N) storage. At weight 12 the Jacobi recurrence directly
+gives the trace series of Δ.
+
+Use `basis.cusp_trace_form()?` for the form itself. This construction
+requires positive even weight. In dimension d it computes only the
+first d traces by the formula above.
 Each normalized simultaneous eigenform has coefficient a(n) equal to
 its Tₙ eigenvalue. Their sum, counting conjugates, therefore has
 coefficient Tr(Tₙ) at every n ≥ 1. Its first d coefficients determine
 the entire form by triangular elimination. The resulting
 [`LevelOneCuspForm`](crate::lfunctions::LevelOneCuspForm) also supports
-Hecke translation and critical L-values.
+Hecke translation and critical L-values. Its `q_expansion` method
+can use the same class number table after checking all coordinates
+against the trace form.
 
 The coefficient of qⁿ after applying Tₘ to the trace form is
 Tr(Tₘ Tₙ). For a single such coefficient use
@@ -425,8 +443,11 @@ Tr(Tₚ²) = Tr(T_{p²}) + d p^(k−1).
 use puremp::{Int, Rational, lfunctions::ModularFormBasis};
 
 let b = ModularFormBasis::new(24, 2)?;
+let traces = b.cusp_hecke_traces(100)?;
+assert_eq!(traces.coefficient(2), Some(&Int::from(1080)));
 let f = b.cusp_trace_form()?;
 let q = f.q_expansion(100)?;
+assert_eq!(traces, q.to_dirichlet_series()?);
 assert_eq!(q.coefficient(1), Some(&Rational::from(2)));
 assert_eq!(q.coefficient(100), Some(&Rational::from(b.cusp_hecke_trace(100)?)));
 let t = b.cusp_hecke_power_traces(2, 4)?;

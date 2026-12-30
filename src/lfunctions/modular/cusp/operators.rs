@@ -4,7 +4,10 @@ use super::super::{
     hecke::{index, prime_powers},
 };
 use super::{LevelOneCuspForm, ModularFormBasis};
-use crate::{Int, Matrix, Rational, Result, lfunctions::EulerFactor};
+use crate::{
+    Int, Matrix, Rational, Result,
+    lfunctions::{DirichletSeries, EulerFactor},
+};
 use alloc::{vec, vec::Vec};
 
 mod coefficients;
@@ -18,6 +21,20 @@ use trace::TraceFormula;
 // Positive cusp dimension and 1 ≤ n ≤ 65,536 are checked by the caller.
 pub(in crate::lfunctions::modular) fn trace_at(weight: u32, n: usize) -> Int {
     TraceFormula::new(weight, n).trace(n)
+}
+
+// The direct formula visits O(N√N) terms. For long tables in small
+// spaces it is cheaper to expand d basis vectors. The crossover is
+// empirical and the basis construction itself is limited to N ≤ 8192.
+fn prefer_sieve(d: usize, through: usize) -> bool {
+    through > 8192 || through <= (8 * d).pow(2)
+}
+
+fn trace_expansion(weight: u32, through: usize) -> Result<QExpansion> {
+    let mut a = Vec::with_capacity(through + 1);
+    a.push(Rational::ZERO);
+    a.extend(trace::prefix(weight, through).map(Rational::from));
+    QExpansion::new(0, a)
 }
 
 impl ModularFormBasis {
@@ -38,6 +55,49 @@ impl ModularFormBasis {
         Ok(trace_at(self.weight(), m))
     }
 
+    /// Traces of T₁ through T_N on the cusp space as an integral
+    /// Dirichlet series, for 0 ≤ N ≤ 65,536. The basis may be shorter.
+    /// Empty cusp spaces give a zero series. The table may contain
+    /// at most 2²² integer limbs in total.
+    pub fn cusp_hecke_traces(&self, through: usize) -> Result<DirichletSeries> {
+        check_order(through)?;
+        let d = self.cusp_dimension();
+        if d == 0 {
+            return DirichletSeries::new(vec![Int::ZERO; through]);
+        }
+        if d < through && through <= self.through() {
+            // The triangular basis and trace coefficients are integral,
+            // so all coordinates are integral too. Only combine the
+            // requested columns, even if the basis is much longer.
+            let form = self.cusp_trace_form()?;
+            let mut values = Vec::with_capacity(through);
+            for n in 1..=through {
+                let mut x = Int::ZERO;
+                for (i, c) in form.coordinates[1..].iter().take(n).enumerate() {
+                    debug_assert!(c.denominator().is_one());
+                    x.addmul(c.numerator(), self.cusp_entry(i, n));
+                }
+                values.push(x);
+            }
+            return DirichletSeries::new(values);
+        }
+        if self.weight() == 12 {
+            return DirichletSeries::ramanujan_tau(through);
+        }
+        if d == 1 && through > 64 {
+            // The trace form is E_{k−12} Δ. A single product needs
+            // no full basis and supports the entire requested range.
+            return super::super::basis::element(self.weight(), 1, through)?.to_dirichlet_series();
+        }
+        if !prefer_sieve(d, through) {
+            return self
+                .cusp_trace_form()?
+                .q_expansion(through)?
+                .to_dirichlet_series();
+        }
+        DirichletSeries::new(trace::prefix(self.weight(), through).collect())
+    }
+
     /// The cusp form whose coefficient at qⁿ is the trace of Tₙ for
     /// every n ≥ 1. It is the sum of all normalized cusp eigenforms,
     /// with every conjugate counted. Requires a positive even weight.
@@ -46,11 +106,7 @@ impl ModularFormBasis {
         // These d coefficients determine a unique cusp form because
         // the cusp basis starts with q, q², …, qᵈ. The simultaneous
         // eigenbasis gives the stated identity at every later index.
-        let mut formula = TraceFormula::new(self.weight(), d);
-        let mut a = Vec::with_capacity(d + 1);
-        a.push(Rational::ZERO);
-        a.extend((1..=d).map(|n| Rational::from(formula.trace(n))));
-        self.cusp_form(&QExpansion::new(0, a)?)
+        self.cusp_form(&trace_expansion(self.weight(), d)?)
     }
 
     /// Trace of Tₘ Tₙ on the cusp space. The two indices independently
@@ -199,6 +255,21 @@ impl ModularFormBasis {
 }
 
 impl LevelOneCuspForm {
+    // Recognize a trace form by all its coordinates. A leading
+    // coefficient other than d rules it out without building a basis.
+    pub(super) fn trace_expansion(&self, through: usize) -> Result<Option<QExpansion>> {
+        let d = self.coordinates.len().saturating_sub(1);
+        if d > 1
+            && through >= 2 * d
+            && prefer_sieve(d, through)
+            && self.coordinates[1] == Rational::from(d as i64)
+            && *self == ModularFormBasis::new(self.weight, d)?.cusp_trace_form()?
+        {
+            return trace_expansion(self.weight, through).map(Some);
+        }
+        Ok(None)
+    }
+
     /// Apply Tₘ and return the resulting cusp form in the same weight.
     /// Supports 1 ≤ m ≤ 65,536. The resulting form can be expanded at
     /// any supported precision, independently of m.

@@ -261,7 +261,8 @@ To express it in X = p^(−s), use `substitute_power(f)` to replace its
 variable by Xᶠ. For example, the pair of operations above gives
 (1−α₁²X²)(1−α₂²X²).
 
-Each factor of two in f uses P(X)P(−X) = E(X²)² − X²O(X²)², with
+The table method removes each factor of two in f using
+P(X)P(−X) = E(X²)² − X²O(X²)², with
 P(X) = E(X²) + XO(X²). For the remaining odd part g the algorithm
 selects every g-th power sum. In degree two the new denominator is
 obtained directly from the single trace s_f and the original determinant
@@ -271,6 +272,36 @@ fits 2²⁴ bits. The table method remains available for wider values.
 For the table and squaring method in degrees d ≥ 2, df ≤ 2²⁰ applies,
 along with the ordinary expansion limits on the selected trace table.
 Substitution requires df ≤ 4,096.
+
+For degrees 3 through 128, a large odd part of f or an index beyond
+the table limit selects a polynomial calculation. Set Q(T) = TᵈP(1/T)
+and compute Y = Tᶠ modulo Q by binary powering. If the remainder of
+Yʲ is ∑ bᵢTⁱ then s_{fj} = ∑ bᵢ sᵢ. This follows by substitution at
+each root of Q and counts repeated roots with their multiplicities.
+Newton's identities recover the first d−1 coefficients. The new
+determinant is the old determinant raised to f.
+
+To compute the traces in blocks of size b = ⌊√(d−1)⌋, store the
+remainders of Y through Yᵇ. In block q, replace each sᵢ in the dot
+products by the trace of Y^(qb) Tⁱ. To advance to the next block,
+extend those weights by the recurrence Q(T) = 0 and take their
+shifted dot products with the remainder of Yᵇ. This takes
+O(d²(log f + √d)) integer operations without a table of length df.
+
+This method accepts any positive `usize` exponent when sizes permit.
+The input coefficients, powered determinant, reduced coefficients,
+traces and weights each have a magnitude limit of w = ⌊2²⁰/d⌋ bits.
+Leading terms removed during polynomial division allow 2w+8 bits.
+If a bound fails, the table method is still tried within its index limit.
+
+At f = 4,093 a local release build took 0.21 ms for a degree-four
+factor and 5.12 ms for (1−X)⁶⁴. The table method took 13.98 ms and
+171.53 ms respectively. The benchmark checks exact equality and prints
+medians of nine alternating pairs for each input.
+
+```sh
+cargo test --release --no-default-features --features lfunctions --lib base_change_timings -- --ignored --nocapture
+```
 
 ### A finite coefficient table
 

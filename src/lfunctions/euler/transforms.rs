@@ -139,6 +139,22 @@ impl EulerFactor {
                 result => return result,
             }
         }
+        // Short odd parts favor the existing product and series path.
+        // For long ones, a block projection avoids the full trace table.
+        let odd = f >> f.trailing_zeros();
+        if d <= 128 && (odd >= 4 * d || f > MAX_ORDER / d) {
+            match self.residue_power(f) {
+                // The table path can handle wider intermediates for
+                // short series at the original index limit.
+                Err(Error::ResourceLimit) if f <= MAX_ORDER / d => {}
+                result => return result,
+            }
+        }
+        self.base_change_table(f)
+    }
+
+    pub(super) fn base_change_table(&self, f: usize) -> Result<Self> {
+        let d = self.degree();
         if f > MAX_ORDER / d {
             return Err(Error::ResourceLimit);
         }
@@ -149,7 +165,7 @@ impl EulerFactor {
             f /= 2;
         }
         if f == 1 {
-            return Ok(square.unwrap());
+            return Ok(square.unwrap_or_else(|| self.clone()));
         }
         let sums = square.as_ref().unwrap_or(self).power_sums(d * f)?;
         Self::new(newton(&sums, d, f, false)?)

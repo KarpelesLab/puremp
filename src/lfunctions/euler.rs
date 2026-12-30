@@ -11,6 +11,7 @@ use alloc::{vec, vec::Vec};
 mod exterior_tests;
 mod isolated;
 mod quadratic;
+mod residue;
 mod schur;
 mod transforms;
 

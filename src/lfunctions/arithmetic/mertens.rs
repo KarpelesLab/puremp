@@ -63,12 +63,7 @@ impl MertensPlan {
         } else {
             0
         };
-        let factors = (2..=limit)
-            .map(|j| {
-                let mu = prefix[j as usize] - prefix[j as usize - 1];
-                (u64::MAX / j + 1, i64::from(mu))
-            })
-            .collect();
+        let factors = factors(&prefix, limit);
         Ok(Self {
             through,
             prefix,
@@ -138,22 +133,9 @@ impl MertensPlan {
                 let q = x / j as u64;
                 value -= large[i * j] + i64::from(small[j] - small[j - 1]) * q as i64;
             }
-            // For j ≤ 2^16, x ≤ 2^40, rounding 2^64/j up perturbs
-            // x/j by less than 2^(-24) < 1/j. It cannot reach the next
-            // integer, so the high word gives the exact floor.
             let stop = r.min(self.factors.len() + 1).max(split);
             if split < stop {
-                let term = |(inv, mu): (u64, i64)| {
-                    let q = ((u128::from(x) * u128::from(inv)) >> 64) as usize;
-                    i64::from(small[q]) + mu * q as i64
-                };
-                let (chunks, tail) = self.factors[split - 1..stop - 1].as_chunks::<4>();
-                for &[a, b, c, d] in chunks {
-                    value -= term(a) + term(b) + term(c) + term(d);
-                }
-                for &pair in tail {
-                    value -= term(pair);
-                }
+                value -= small_terms(x, small, &self.factors[split - 1..stop - 1]);
             }
             for j in stop + 1..=r {
                 let q = x / j as u64;
@@ -183,39 +165,77 @@ impl Quotients<'_> {
     }
 }
 
-// Store the signed product of the small prime factors and clear
-// multiples of prime squares. The product divides its index, so it
-// fits in i32. A nonzero product with magnitude below the index
-// misses exactly one prime above √B, which flips the sign.
-fn prefix(b: usize) -> Vec<i32> {
-    const BLOCK: usize = 1 << 15;
+pub(super) fn factors(prefix: &[i32], limit: u64) -> Vec<(u64, i64)> {
+    (2..=limit)
+        .map(|j| {
+            let mu = prefix[j as usize] - prefix[j as usize - 1];
+            (u64::MAX / j + 1, i64::from(mu))
+        })
+        .collect()
+}
+
+// For j ≤ 2^16, x ≤ 2^40 the high word of x ceil(2^64/j)
+// equals floor(x/j). Rounding up perturbs x/j by less than
+// 2^(-24) < 1/j, too little to reach the next integer.
+#[inline(never)]
+pub(super) fn small_terms(x: u64, small: &[i32], factors: &[(u64, i64)]) -> i64 {
+    let mut value = 0;
+    let term = |(inv, mu): (u64, i64)| {
+        let q = ((u128::from(x) * u128::from(inv)) >> 64) as usize;
+        i64::from(small[q]) + mu * q as i64
+    };
+    let (chunks, tail) = factors.as_chunks::<8>();
+    for &[a, b, c, d, e, f, g, h] in chunks {
+        value += term(a) + term(b) + term(c) + term(d) + term(e) + term(f) + term(g) + term(h);
+    }
+    for &pair in tail {
+        value += term(pair);
+    }
+    value
+}
+
+pub(super) const BLOCK: usize = 1 << 15;
+
+pub(super) fn prefix(b: usize) -> Vec<i32> {
     let mut v = vec![1i32; b + 1];
     v[0] = 0;
     let primes = primes_up_to(b.isqrt() as u64);
     let mut sum = 0;
-    // Sieve each block while it fits in cache. The block starts at
-    // offset+1, so its first multiple of p is at p−1−(offset mod p).
+    // Sieve each block while it fits in cache.
     for (index, block) in v[1..].chunks_mut(BLOCK).enumerate() {
         let offset = index * BLOCK;
-        for &p in &primes {
-            let p = p as usize;
-            let first = |step: usize| step - 1 - offset % step;
-            for x in block.iter_mut().skip(first(p)).step_by(p) {
-                *x *= -(p as i32);
-            }
-            for x in block.iter_mut().skip(first(p * p)).step_by(p * p) {
-                *x = 0;
-            }
-        }
-        for (i, x) in block.iter_mut().enumerate() {
-            let sign = x.signum();
-            sum += if x.unsigned_abs() == (offset + i + 1) as u32 {
-                sign
-            } else {
-                -sign
-            };
+        sieve_block(block, offset, &primes);
+        for x in block {
+            sum += *x;
             *x = sum;
         }
     }
     v
+}
+
+// Start with ones for indices offset+1 through offset+block.len().
+// The first multiple of p is at p−1−(offset mod p).
+// Store the signed product of the small prime factors and clear
+// multiples of prime squares. The product divides its index, so it
+// fits in i32. A nonzero product with magnitude below the index
+// misses exactly one prime above √B, which flips the sign.
+pub(super) fn sieve_block(block: &mut [i32], offset: usize, primes: &[u64]) {
+    for &p in primes {
+        let p = p as usize;
+        let first = |step: usize| step - 1 - offset % step;
+        for x in block.iter_mut().skip(first(p)).step_by(p) {
+            *x *= -(p as i32);
+        }
+        for x in block.iter_mut().skip(first(p * p)).step_by(p * p) {
+            *x = 0;
+        }
+    }
+    for (i, x) in block.iter_mut().enumerate() {
+        let sign = x.signum();
+        *x = if x.unsigned_abs() == (offset + i + 1) as u32 {
+            sign
+        } else {
+            -sign
+        };
+    }
 }

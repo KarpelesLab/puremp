@@ -252,3 +252,42 @@ fn clustered_roots_and_a_nearby_stationary_point() {
         }
     }
 }
+
+#[test]
+fn tarski_queries_at_shared_and_repeated_endpoints() {
+    let roots = (-3..=3)
+        .map(|i| Q::new(Int::from(i), Int::from(3)))
+        .collect::<Vec<_>>();
+    let linear = |v: &Q| Poly::new(vec![v.neg(), Q::ONE]);
+    let mut p = polynomial(&[1, 0, 1]);
+    for root in &roots {
+        p = p.mul(&linear(root));
+    }
+    let s = SturmSequence::new(&p.mul(&p).neg());
+    let mut queries = vec![
+        p,
+        polynomial(&[]),
+        polynomial(&[-1]),
+        polynomial(&[1]),
+        polynomial(&[2, -1, 0, -2, 3, 2, -4, 1, 0, 4, 2, -1]),
+    ];
+    for (k, root) in roots.iter().enumerate() {
+        assert_eq!(s.count_real_roots_at_most(root), k + 1);
+        assert_eq!(s.count_real_roots_greater_than(root), roots.len() - k - 1);
+        let l = linear(root);
+        queries.push(l.neg());
+        queries.push(l.mul(&l).mul(&linear(&roots[0])));
+    }
+    for q in queries {
+        for lo in &roots {
+            for hi in &roots {
+                let expected = roots
+                    .iter()
+                    .filter(|&x| lo < x && x <= hi)
+                    .map(|x| q.eval(x).signum() as isize)
+                    .sum::<isize>();
+                assert_eq!(s.tarski_query(&q, lo, hi), expected, "{q} ({lo}, {hi}]");
+            }
+        }
+    }
+}

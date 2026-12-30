@@ -116,6 +116,35 @@ impl SturmSequence {
         self.variations(lo) - self.variations(hi)
     }
 
+    /// Number of distinct real roots less than or equal to `x`.
+    pub fn count_real_roots_at_most(&self, x: &Rational) -> usize {
+        self.left - self.variations(x)
+    }
+
+    /// Number of distinct real roots strictly greater than `x`.
+    pub fn count_real_roots_greater_than(&self, x: &Rational) -> usize {
+        self.variations(x) - self.right
+    }
+
+    /// Sum of the signs of `q` at the distinct roots in `(lo, hi]`.
+    /// Each positive value contributes +1, each negative value −1 and
+    /// each shared root zero. An empty or reversed interval gives zero.
+    ///
+    /// This is the Sturm–Tarski query. It works even if the two
+    /// polynomials have common roots at either endpoint.
+    ///
+    /// ```
+    /// use puremp::{Poly, Rational as Q, SturmSequence};
+    /// let p = Poly::new(vec![Q::from(-2), Q::ZERO, Q::ONE]);
+    /// let q = Poly::new(vec![Q::MINUS_ONE, Q::ONE]);
+    /// let s = SturmSequence::new(&p);
+    /// assert_eq!(s.tarski_query(&q, &Q::ZERO, &Q::from(2)), 1);
+    /// assert_eq!(s.tarski_query(&q, &Q::from(-2), &Q::from(2)), 0);
+    /// ```
+    pub fn tarski_query(&self, q: &Poly<Rational>, lo: &Rational, hi: &Rational) -> isize {
+        tarski_query(&self.chain[0], q, lo, hi)
+    }
+
     /// True if every complex root is real and belongs to the **closed**
     /// interval `[lo, hi]`. Returns false for a reversed interval or the
     /// zero polynomial. A nonzero constant has no roots and passes.
@@ -216,6 +245,44 @@ impl SturmSequence {
     }
 }
 
+// The Cauchy index of (P′Q mod P)/P counts the signs of Q at the
+// simple real roots of P. Use positive multiples throughout so the
+// subresultant sequence has exactly the signed-remainder variations.
+pub(crate) fn tarski_query(p: &[Int], q: &Poly<Rational>, lo: &Rational, hi: &Rational) -> isize {
+    if p.len() <= 1 || q.is_zero() || lo >= hi {
+        return 0;
+    }
+    let mut p = Poly::new(p.to_vec());
+    if p.coeffs().last().unwrap().is_negative() {
+        p = p.neg();
+    }
+    let q = Poly::new(rational_to_primitive_int(q));
+    let product = p.derivative().mul(&q);
+    let r = super::ip_prem(product.coeffs(), p.coeffs());
+    if r.is_empty() {
+        return 0;
+    }
+    let chain = ip_sturm_chain(p.into_coeffs(), ip_primitive(&r));
+    let variations = |x: &Rational| {
+        // Both endpoint values must be right limits: a negative
+        // weight at a root contributes a variation on its right.
+        // At a shared root the entire sequence may vanish.
+        let root = sign_at(&chain[0], x) == 0;
+        changes(chain.iter().map(|c| {
+            let mut s = sign_at(c, x);
+            if root && s == 0 {
+                let mut h = Poly::new(c.clone());
+                while s == 0 {
+                    h = h.derivative();
+                    s = sign_at(h.coeffs(), x);
+                }
+            }
+            s
+        })) as isize
+    };
+    variations(lo) - variations(hi)
+}
+
 fn changes(signs: impl Iterator<Item = i32>) -> usize {
     let mut previous = 0;
     let mut count = 0;
@@ -274,7 +341,7 @@ fn scaled_horner(p: &[Int], n: &Int, e: i64, extra: u64) -> (Int, Int) {
 
 // Homogeneous Horner evaluation. Multiplying by the positive denominator
 // to the degree of p avoids rational reductions and preserves the sign.
-fn sign_at(p: &[Int], x: &Rational) -> i32 {
+pub(crate) fn sign_at(p: &[Int], x: &Rational) -> i32 {
     let Some((leading, rest)) = p.split_last() else {
         return 0;
     };
@@ -413,7 +480,7 @@ fn predict(p: &[Int], prefix: &Int, mut e: i64, remaining: u64) -> Option<Int> {
 // relative accuracy, or decide ties. Search the exponent first, then
 // test exactly the grid points that can be rounding boundaries.
 #[cfg(feature = "float")]
-pub(super) fn round_root(
+pub(crate) fn round_root(
     p: &[Int],
     lo: &Rational,
     hi: &Rational,

@@ -963,7 +963,7 @@ impl Poly<Rational> {
 use crate::rational::Rational;
 
 #[cfg(feature = "rational")]
-mod sturm;
+pub(crate) mod sturm;
 #[cfg(feature = "rational")]
 pub use sturm::SturmSequence;
 
@@ -1096,7 +1096,7 @@ fn ip_prem(a: &[crate::int::Int], b: &[crate::int::Int]) -> alloc::vec::Vec<crat
 /// Clears denominators of a `Poly<Rational>` and returns the *primitive* integer
 /// polynomial that is a positive rational multiple of it (empty for zero).
 #[cfg(feature = "rational")]
-fn rational_to_primitive_int(p: &Poly<Rational>) -> alloc::vec::Vec<crate::int::Int> {
+pub(crate) fn rational_to_primitive_int(p: &Poly<Rational>) -> alloc::vec::Vec<crate::int::Int> {
     use crate::int::Int;
     if p.is_zero() {
         return alloc::vec::Vec::new();

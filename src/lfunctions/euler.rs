@@ -7,6 +7,7 @@ use alloc::{vec, vec::Vec};
 // A small degree or truncation index can encode an enormous expansion.
 // Check dimensions before allocation, then count actual limbs so that
 // cancellation and small coefficients still permit long expansions.
+mod schur;
 mod transforms;
 
 const MAX_DEGREE: usize = 4096;

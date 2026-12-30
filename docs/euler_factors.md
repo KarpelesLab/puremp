@@ -59,6 +59,67 @@ representation formulas at unramified primes. At ramified primes the
 denominator alone can lose information about inertia. Supply the
 appropriate local factors separately there.
 
+### Schur functors
+
+Use `schur_trace(&partition)` for a Schur polynomial in the local
+parameters, or `schur_functor(&partition)` for the entire local factor
+of the corresponding polynomial representation of GLₙ. A partition
+lists weakly decreasing nonnegative row lengths. Trailing zeros are
+ignored. A row of length k gives the symmetric power and a column of
+height k gives the exterior power. The empty partition has trace 1
+and denominator 1−X. More than n nonempty rows give trace 0 and
+denominator 1.
+
+For example, tensoring the defining representation with its symmetric
+square splits into the symmetric cube and the representation of
+shape (2, 1). For three parameters the latter has dimension eight.
+
+```rust
+use puremp::{Int, lfunctions::EulerFactor};
+
+let f = EulerFactor::new([1, -2, 3, -5].map(Int::from).to_vec())?;
+let hook = f.schur_functor(&[2, 1])?;
+assert_eq!(hook.degree(), 8);
+assert_eq!(f.schur_trace(&[2, 1])?, Int::ONE); // e₁e₂ − e₃ = 2·3 − 5
+assert_eq!(f.tensor(&f.symmetric_power(2)?)?,
+           f.symmetric_power(3)?.direct_sum(&hook)?);
+# Ok::<(), puremp::Error>(())
+```
+
+To compute the jth trace, apply the Schur polynomial to α₁ʲ,…,αₙʲ.
+The Jacobi–Trudi identity gives either determinant
+
+```text
+s_λ = det(h_{λᵢ−i+j}) = det(e_{λ'ᵢ−i+j}).
+```
+
+Here λ' is the transposed diagram. The complete homogeneous polynomials
+h are coefficients of the local expansion. The elementary symmetric
+polynomials e are signed coefficients of the denominator. Both sequences
+start at 1 and are zero at negative indices. The implementation chooses
+the smaller determinant. For j > 1, Newton identities use every jth
+power sum to supply these coefficients.
+
+Each column of height n first contributes a factor of the determinant
+α₁⋯αₙ. The remaining degree D follows from the Weyl dimension formula
+
+```text
+D = ∏_{1≤i<j≤n} (λᵢ − λⱼ + j − i)/(j − i).
+```
+
+The product through each successive rank is integral and nondecreasing,
+so the calculation can stop at the first rank exceeding the degree
+limit. The first D traces determine the new denominator. A single
+`schur_trace` skips this dimension calculation and can still succeed
+when the full factor would be too large.
+
+For determinants of side b and maximum symmetric index a, b ≤ 128 and
+both D a² and D b³ must be at most 2²⁴. A single trace uses D = 1 in
+these checks. The matrix budget multiplies b² by the sum over rows of
+one plus the largest entry length in 64-bit limbs. The result must
+fit 2²² limbs. The determinant power has a 2²⁴-bit limit. Single rows
+and columns use the existing power or coefficient methods.
+
 ### Reconstructing local factors and changing residue degree
 
 Given the degree d and the traces s₁ through s_d of the powers of a

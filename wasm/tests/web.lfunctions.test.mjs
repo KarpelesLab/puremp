@@ -1,0 +1,93 @@
+// Load the browser-targeted module with its own WebAssembly memory. Supply
+// the application/wasm response a browser would receive from the server.
+import { readFile } from 'node:fs/promises';
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+const js = await readFile(new URL('../pkg/web/lfunctions/puremp.js', import.meta.url));
+const bytes = await readFile(new URL('../pkg/web/lfunctions/puremp_bg.wasm', import.meta.url));
+const {
+    default: init, Float, Int, Rational, ComplexValue, Interval, DirichletCharacter,
+    DirichletSeries, EulerFactor, EulerProductPlan, QuadraticZeta, MertensPlan,
+    QExpansion, ModularFormBasis, HeckePeriodRelations,
+} = await import('data:text/javascript;base64,' + js.toString('base64'));
+await init({
+    module_or_path: new Response(bytes, { headers: { 'Content-Type': 'application/wasm' } })
+});
+
+const f = x => new Float(String(x), 96);
+
+test('web special functions, Gram points and certified critical-line zeros', () => {
+    assert.equal(f(-8).powRatio(-4n, 6).toNumber(), 0.25);
+    const beta = DirichletCharacter.quadratic(-4);
+    const value = beta.l(f(1));
+    beta.free();
+    assert.equal(value.toFixed(16), '0.7853981633974483');
+    const g = Float.gramPoint(0, 96);
+    assert.equal(g.toFixed(12), '17.845599540411');
+    assert.equal(g.riemannSiegelThetaDerivative().compare(f(0)), 1);
+    assert.throws(() => Float.gramPoint(-2, 96), /domain/);
+    const bracket = new Interval(f(14), f(15));
+    const root = bracket.hardyZZero(f('1e-20'), 96);
+    bracket.free();
+    assert.equal(root.unique, true);
+    const enclosure = root.enclosure;
+    root.free();
+    assert.equal(enclosure.hardyZ().containsZero(), true);
+    assert.equal(enclosure.hardyZDerivative().containsZero(), false);
+});
+
+test('web Euler-product callback, finite sums and coefficient bounds', () => {
+    const zeta = DirichletSeries.zeta(3);
+    const local = zeta.eulerFactor(2);
+    const plan = new EulerProductPlan(100);
+    const seen = [];
+    const longer = plan.expand(p => {
+        seen.push(p);
+        return local;
+    });
+    assert.equal(seen.length, 25);
+    assert.equal(seen.at(-1), 97);
+    assert.throws(() => plan.expand(() => { throw new Error('bad factor'); }), /bad factor/);
+    local.free();
+    plan.free();
+    const result = longer.encloseSum(f(12), new Rational('1')).uniqueRounding(53);
+    assert.equal(result.toNumber(), 1.000246086553308);
+    const b = zeta.logDerivativeCoefficients();
+    zeta.free();
+    const rebuilt = DirichletSeries.fromLogDerivativeCoefficients(b);
+    b.free();
+    assert.equal(rebuilt.partialSumAtInteger(1).toString(), '11/6');
+    assert.equal(rebuilt.partialSum(f(1), 53).toNumber(), 11 / 6);
+    const c = rebuilt.complexPartialSum(new ComplexValue(f(1.25), f(0.75)), 53);
+    assert.equal(c.imag.toNumber(), -0.39472765177748624);
+});
+
+test('web arithmetic sums preserve wide indices and independent integer results', () => {
+    assert.equal(DirichletSeries.divisorCountSummatory(1e12).toString(), '27785452449086');
+    const plan = new MertensPlan(1e6);
+    const pair = plan.mertensAndTotient(plan.through);
+    plan.free();
+    assert.equal(pair.get(0).toString(), '212');
+    assert.equal(pair.get(1).toString(), '303963552392');
+    const field = new QuadraticZeta(-4);
+    assert.equal(field.summatory(10000000007).toString(), '7853981374');
+    assert.equal(field.xi(new ComplexValue(f(1), f(0))).real.toNumber(), 0.25);
+    const traces = field.eulerFactor(5).powerSums(2);
+    assert.equal(EulerFactor.fromPowerSums(traces).scaleParameters(new Int('2')).degree, 2);
+});
+
+test('web Rankin–Cohen brackets, Hecke operators and critical periods', () => {
+    const e4 = QExpansion.eisenstein(4, 10);
+    const e6 = QExpansion.eisenstein(6, 10);
+    assert.equal(e4.rankinCohen(e6, 4, 6, 1).coefficient(1).toString(), '-3456');
+    const b = new ModularFormBasis(24, 2);
+    const square = b.cuspForm(b.form(2));
+    assert.equal(square.hecke(2).qExpansion(2).coefficient(2).toString(), '1080');
+    assert.equal(b.cuspHeckeMatrix(2).get(1, 0).toString(), '20736000');
+    assert.equal(b.cuspHeckeTrace(2).toString(), '1080');
+    assert.equal(b.cuspHeckePolynomial(2).get(0).toString(), '-20468736');
+    assert.equal(b.cuspEulerFactor(2).degree, 4);
+    const table = new HeckePeriodRelations(24);
+    assert.equal(table.coefficients(12).get(1).toString(), '847/60279552000');
+});

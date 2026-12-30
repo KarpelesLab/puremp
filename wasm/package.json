@@ -12,6 +12,7 @@
     "build:web:lfunctions": "npm run build:rust -- --features lfunctions && wasm-bindgen --target web --out-dir pkg/web/lfunctions --out-name puremp target/wasm32-unknown-unknown/release/puremp_wasm.wasm",
     "test:lfunctions": "node tests/lfunctions.test.cjs",
     "test": "node tests/api.test.cjs && node tests/stats.test.cjs",
+    "test:web:lfunctions": "node tests/web.lfunctions.test.mjs",
     "test:web": "node tests/web.test.mjs"
   }
 }

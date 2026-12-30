@@ -12,7 +12,10 @@ npm run test:lfunctions
 The CommonJS module and TypeScript declarations are under
 `pkg/lfunctions/`. For a browser ES module, run
 `npm run build:web:lfunctions` and serve `pkg/web/lfunctions/`
-as in the [browser instructions](README.md#browser).
+as in the [browser instructions](README.md#browser). To exercise
+the generated browser module locally, run `npm run test:web:lfunctions`
+after building it. The tests run in Node and pass the WebAssembly
+bytes in an `application/wasm` response.
 
 Import all handles in an expression from the same package. The base
 and optional builds have independent WebAssembly memories. Each object

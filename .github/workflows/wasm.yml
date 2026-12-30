@@ -56,3 +56,4 @@ jobs:
           npm run build:lfunctions
           npm run test:lfunctions
           npm run build:web:lfunctions
+          npm run test:web:lfunctions

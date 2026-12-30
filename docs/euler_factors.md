@@ -1,6 +1,10 @@
 ## Euler factors and Dirichlet coefficients
 
 Use the `lfunctions` feature. At a rational prime `p`, write `X = p^(-s)`.
+For a local function with a nonconstant numerator see
+[rational Euler factors](euler_ratios.md). Use `f.direct_sum_power(k)`
+for k copies of a denominator, including the empty sum when k = 0.
+
 For a denominator `P(X) = 1 + c₁X + ⋯ + c_d Xᵈ`, the local factor expands as
 
 ```text

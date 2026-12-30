@@ -65,7 +65,7 @@ impl EulerFactor {
         self.decimate(numerator, index)
     }
 
-    fn decimate(&self, mut numerator: Vec<Int>, mut index: u64) -> Result<Int> {
+    pub(super) fn decimate(&self, mut numerator: Vec<Int>, mut index: u64) -> Result<Int> {
         let d = self.degree();
         let mut squared = None;
         loop {

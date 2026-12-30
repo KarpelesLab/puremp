@@ -12,6 +12,8 @@ mod dual;
 mod exterior_tests;
 mod isolated;
 mod quadratic;
+mod ratio;
+pub use ratio::EulerRatio;
 mod residue;
 mod schur;
 mod tensor;
@@ -181,29 +183,6 @@ impl EulerFactor {
         self.expand(through, false)
     }
 
-    pub(super) fn visit_prime_powers(
-        &self,
-        p: usize,
-        through: usize,
-        mut visit: impl FnMut(usize, Int) -> Result<()>,
-    ) -> Result<()> {
-        // Most primes occur only to the first power. Its coefficient
-        // is −P'(0), including zero when P has no linear term.
-        if p > through / p {
-            if let Some(c) = self.polynomial.coeffs().get(1) {
-                visit(p, -c)?;
-            }
-            return Ok(());
-        }
-        let local = self.coefficients(through.ilog(p) as usize)?;
-        let mut q = 1;
-        for value in local.into_iter().skip(1) {
-            q *= p;
-            visit(q, value)?;
-        }
-        Ok(())
-    }
-
     /// Power sums `sⱼ = ∑ᵢ αᵢʲ` through the given exponent, inclusive.
     /// Entry zero is the degree, excluding any zero parameters.
     pub fn power_sums(&self, through: usize) -> Result<Vec<Int>> {
@@ -213,6 +192,10 @@ impl EulerFactor {
     // Both series have denominator P. The power sums for j >= 1 have
     // generating function -XP'(X)/P(X), by logarithmic differentiation.
     fn expand(&self, through: usize, powers: bool) -> Result<Vec<Int>> {
+        self.expand_with(through, powers, &[])
+    }
+
+    fn expand_with(&self, through: usize, powers: bool, numerator: &[Int]) -> Result<Vec<Int>> {
         let n = self.degree();
         if through > MAX_ORDER || through.saturating_mul(n.min(through)) > MAX_PRODUCTS {
             return Err(Error::ResourceLimit);
@@ -233,7 +216,7 @@ impl EulerFactor {
             let mut x = if powers && j <= n {
                 -c[j].mul_u64(j as u64)
             } else {
-                Int::ZERO
+                numerator.get(j).cloned().unwrap_or_default()
             };
             if let Some(indices) = &support {
                 for &k in indices {
@@ -415,6 +398,47 @@ fn newton(sums: &[Int], degree: usize, stride: usize, reciprocal: bool) -> Resul
     Ok(out)
 }
 
+// Both public product APIs share their prime-power loop. A missing
+// numerator represents one without allocating a unit at each prime.
+pub(super) trait LocalExpansion {
+    fn parts(&self) -> (&EulerFactor, &[Int]);
+
+    fn visit_prime_powers(
+        &self,
+        p: usize,
+        through: usize,
+        mut visit: impl FnMut(usize, Int) -> Result<()>,
+    ) -> Result<()> {
+        let (denominator, numerator) = self.parts();
+        // Most primes occur only to the first power. For A/P the
+        // coefficient at the prime itself is A'(0) − P'(0).
+        if p > through / p {
+            let a = numerator.get(1);
+            let b = denominator.polynomial.coeffs().get(1);
+            match (a, b) {
+                (Some(x), Some(y)) => visit(p, x.sub(y))?,
+                (None, Some(y)) => visit(p, -y)?,
+                (Some(x), None) => visit(p, x.clone())?,
+                (None, None) => {}
+            }
+            return Ok(());
+        }
+        let local = denominator.expand_with(through.ilog(p) as usize, false, numerator)?;
+        let mut q = 1;
+        for value in local.into_iter().skip(1) {
+            q *= p;
+            visit(q, value)?;
+        }
+        Ok(())
+    }
+}
+
+impl LocalExpansion for EulerFactor {
+    fn parts(&self) -> (&EulerFactor, &[Int]) {
+        (self, &[])
+    }
+}
+
 /// Builds the multiplicative Dirichlet coefficients `a(1), …, a(through)`.
 /// Index `n − 1` holds `a(n)`. A bound of zero gives an empty vector.
 ///
@@ -423,7 +447,14 @@ fn newton(sums: &[Int], degree: usize, stride: usize, reciprocal: bool) -> Resul
 /// The size limits of [`EulerFactor`] apply.
 pub fn dirichlet_coefficients(
     through: usize,
-    mut factor: impl FnMut(usize) -> Result<EulerFactor>,
+    factor: impl FnMut(usize) -> Result<EulerFactor>,
+) -> Result<Vec<Int>> {
+    multiplicative_table(through, factor)
+}
+
+pub(super) fn multiplicative_table<F: LocalExpansion>(
+    through: usize,
+    mut factor: impl FnMut(usize) -> Result<F>,
 ) -> Result<Vec<Int>> {
     if through > MAX_ORDER {
         return Err(Error::ResourceLimit);

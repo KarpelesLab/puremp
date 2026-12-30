@@ -1,8 +1,8 @@
 //! Integer arithmetic functions with a common truncation bound.
 
 use super::{
-    DirichletCharacter, EulerFactor, dirichlet_coefficients,
-    euler::{MAX_LIMBS, MAX_ORDER, charge},
+    DirichletCharacter, EulerFactor, EulerRatio, dirichlet_coefficients,
+    euler::{LocalExpansion, MAX_LIMBS, MAX_ORDER, charge, multiplicative_table},
 };
 use crate::{Error, Int, Limits, Result, int_roots::primes_up_to};
 use alloc::{vec, vec::Vec};
@@ -146,6 +146,17 @@ impl DirichletSeries {
     ) -> Result<Self> {
         Ok(Self {
             coefficients: dirichlet_coefficients(through, factor)?,
+        })
+    }
+
+    /// Expand a multiplicative series with rational local factors A(X)/P(X).
+    /// Calls the callback once per prime through the inclusive bound, in order.
+    pub fn from_euler_ratios(
+        through: usize,
+        factor: impl FnMut(usize) -> Result<EulerRatio>,
+    ) -> Result<Self> {
+        Ok(Self {
+            coefficients: multiplicative_table(through, factor)?,
         })
     }
 
@@ -490,7 +501,22 @@ impl EulerProductPlan {
     /// Expand one local factor per prime in ascending order.
     pub fn expand(
         &self,
-        mut factor: impl FnMut(usize) -> Result<EulerFactor>,
+        factor: impl FnMut(usize) -> Result<EulerFactor>,
+    ) -> Result<DirichletSeries> {
+        self.expand_local(factor)
+    }
+
+    /// Expand one rational local factor per prime in ascending order.
+    pub fn expand_ratios(
+        &self,
+        factor: impl FnMut(usize) -> Result<EulerRatio>,
+    ) -> Result<DirichletSeries> {
+        self.expand_local(factor)
+    }
+
+    fn expand_local<F: LocalExpansion>(
+        &self,
+        mut factor: impl FnMut(usize) -> Result<F>,
     ) -> Result<DirichletSeries> {
         let mut coefficients = vec![Int::ZERO; self.through()];
         if self.through() == 0 {

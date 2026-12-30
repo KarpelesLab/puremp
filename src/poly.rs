@@ -1189,7 +1189,7 @@ fn ip_sturm_chain(
 /// integer polynomial (Cohen, Algorithm 3.3.1). The result is the integer GCD up
 /// to sign; callers normalize as needed.
 #[cfg(feature = "rational")]
-fn ip_subresultant_gcd(
+pub(crate) fn ip_subresultant_gcd(
     a: &[crate::int::Int],
     b: &[crate::int::Int],
 ) -> alloc::vec::Vec<crate::int::Int> {

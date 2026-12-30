@@ -1,20 +1,36 @@
 //! Differentiate the primitive progression sum and any missing Euler factors.
 use super::{
     B, C, DirichletCharacter, Error, Float, Nearest, Pair, Progressions, Result, RoundingMode,
-    Special, add, l_sum, mul, omitted_factor, phase, refine, work, zero,
+    Special, add, mul, omitted_factor, refine, root, work, zero,
 };
 use crate::lfunctions::characters::primes;
 use alloc::vec::Vec;
 
-pub(super) fn primitive_slope(chi: &DirichletCharacter, s: &C, w: u64) -> Result<Pair> {
+// The value and slope use the same Euler–Maclaurin plan. In the
+// nonreal case each character phase is also evaluated only once.
+pub(super) fn primitive_pair(chi: &DirichletCharacter, s: &C, w: u64) -> Result<(Pair, Pair)> {
     let mut plan = Progressions::derivative(s, chi.modulus() as u64, w)?;
-    let mut total = zero(w);
+    let (mut value, mut slope) = (zero(w), zero(w));
     for a in 1..=chi.modulus() {
         if let Some(e) = chi.exponent(a) {
-            total = add(&total, &phase(plan.sum(a as u64)?, e, chi.order(), w)?);
+            let (v, d) = plan.sum_with_derivative(a as u64)?;
+            let (v, d) = if e == 0 {
+                (v, d)
+            } else if 2 * e == chi.order() {
+                ((v.0.neg(), v.1.neg()), (d.0.neg(), d.1.neg()))
+            } else {
+                let phase = root(e, chi.order(), w)?;
+                (mul(&v, &phase)?, mul(&d, &phase)?)
+            };
+            value = add(&value, &v);
+            slope = add(&slope, &d);
         }
     }
-    Ok(total)
+    Ok((value, slope))
+}
+
+pub(super) fn primitive_slope(chi: &DirichletCharacter, s: &C, w: u64) -> Result<Pair> {
+    Ok(primitive_pair(chi, s, w)?.1)
 }
 
 fn log_prime(prime: usize, w: u64) -> Result<B> {
@@ -103,16 +119,13 @@ impl DirichletCharacter {
             }
         }
         refine(base, p, mode, |w| {
-            let mut slope = primitive_slope(&primitive, s, w)?;
-            if !omitted.is_empty() {
-                let mut value = l_sum(&primitive, s, w)?;
-                for &(prime, e) in &omitted {
-                    let (factor, t) = omitted_factor(s, prime, e, primitive.order(), w)?;
-                    let log = log_prime(prime, w)?;
-                    let d = (t.0.mul(&log)?, t.1.mul(&log)?);
-                    slope = add(&mul(&slope, &factor)?, &mul(&value, &d)?);
-                    value = mul(&value, &factor)?;
-                }
+            let (mut value, mut slope) = primitive_pair(&primitive, s, w)?;
+            for &(prime, e) in &omitted {
+                let (factor, t) = omitted_factor(s, prime, e, primitive.order(), w)?;
+                let log = log_prime(prime, w)?;
+                let d = (t.0.mul(&log)?, t.1.mul(&log)?);
+                slope = add(&mul(&slope, &factor)?, &mul(&value, &d)?);
+                value = mul(&value, &factor)?;
             }
             if s.im.is_zero() && self.is_real() {
                 slope.1 = B::point(&s.im.round(w, Nearest));

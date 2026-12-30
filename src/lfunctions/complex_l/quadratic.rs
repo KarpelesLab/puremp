@@ -1,7 +1,8 @@
 //! Certified arithmetic for ζ_K(s) = ζ(s) L(s,χ_D).
 use super::{
     B, C, Error, Float, Nearest, Progressions, Result, RoundingMode, Up, add, arch,
-    derivative::primitive_slope, half_shift, l_sum, mul, real_power, refine, shift_work, work,
+    derivative::{primitive_pair, primitive_slope},
+    half_shift, l_sum, mul, real_power, refine, shift_work, work,
 };
 use crate::{lfunctions::QuadraticZeta, special::bounds::certify};
 
@@ -109,15 +110,14 @@ impl QuadraticZeta {
             if let Some(value) = vertical::ordinary(self, s, derivative, w)? {
                 return Ok(value);
             }
-            let zeta = Progressions::new(s, 1, w)?.sum(1)?;
             let chi = self.character();
-            let l = l_sum(chi, s, w)?;
             let mut result = if derivative {
-                let dz = Progressions::derivative(s, 1, w)?.sum(1)?;
-                let dl = primitive_slope(chi, s, w)?;
+                let (zeta, dz) = Progressions::derivative(s, 1, w)?.sum_with_derivative(1)?;
+                let (l, dl) = primitive_pair(chi, s, w)?;
                 add(&mul(&dz, &l)?, &mul(&zeta, &dl)?)
             } else {
-                mul(&zeta, &l)?
+                let zeta = Progressions::new(s, 1, w)?.sum(1)?;
+                mul(&zeta, &l_sum(chi, s, w)?)?
             };
             if s.im.is_zero() {
                 result.1 = B::point(&s.im.round(w, Nearest));

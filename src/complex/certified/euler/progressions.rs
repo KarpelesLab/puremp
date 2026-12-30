@@ -63,6 +63,18 @@ impl Powers {
         Ok(l)
     }
 
+    // For primes above the cache limit, use one logarithm for
+    // both the power and its derivative.
+    fn at_with_log(&mut self, j: usize, s: &Pair) -> Result<(Pair, B)> {
+        let log = self.log(j, s.0.lo.precision())?;
+        let value = if j >= self.logs.len() && self.divisor[j] == 0 && !s.1.lo.is_zero() {
+            exp_bounds(&s.0.mul(&log)?.neg(), &s.1.mul(&log)?.neg())?
+        } else {
+            self.at(j, s)?
+        };
+        Ok((value, log))
+    }
+
     fn at(&mut self, j: usize, s: &Pair) -> Result<Pair> {
         if let Some(Some(v)) = self.values.get(j) {
             return Ok(v.clone());
@@ -121,6 +133,19 @@ pub(super) fn pow_up(x: &Float, mut k: u64) -> Result<Float> {
 fn magnitude(x: &Pair) -> Float {
     x.0.magnitude()
         .add(&x.1.magnitude(), x.0.lo.precision(), Up)
+}
+
+// Compute the value alongside the derivative. The two share the
+// expensive powers, integral and Bernoulli correction polynomial.
+struct Sum {
+    value: Pair,
+    slope: Option<Pair>,
+}
+
+impl Sum {
+    fn requested(self) -> Pair {
+        self.slope.unwrap_or(self.value)
+    }
 }
 
 struct Correction {
@@ -215,33 +240,36 @@ impl Correction {
         Ok(h)
     }
 
-    fn evaluate(&self, v: &Pair, x: &B, t: &B, log: &B, real: bool) -> Result<Pair> {
+    fn evaluate(&self, v: &Pair, x: &B, t: &B, log: &B, real: bool) -> Result<Sum> {
         let w = x.lo.precision();
         let n = self.coefficients.len() as u64;
         let square = x.mul(x)?;
         // v x (c_1 + c_2 x² + ... + c_n x^(2n−2)), where x=q/t.
-        let mut h = Self::polynomial(&self.coefficients, &square, real)?;
-        if let Some(d) = &self.derivative {
-            let slope = Self::polynomial(&d.coefficients, &square, real)?;
-            h = sub(&slope, &scale(&h, log)?);
-        }
-        let term = if real {
-            (v.0.mul(&h.0.mul(x)?)?, B::integer(0, w))
-        } else {
-            mul(v, &scale(&h, x)?)?
+        let h = Self::polynomial(&self.coefficients, &square, real)?;
+        let evaluate = |h: &Pair| {
+            if real {
+                Ok((v.0.mul(&h.0.mul(x)?)?, B::integer(0, w)))
+            } else {
+                mul(v, &scale(h, x)?)
+            }
         };
+        let term = evaluate(&h)?;
         let radius = pow_up(&x.hi, 2 * n - 1)?.checked_mul(&magnitude(v), w, Up)?;
-        if let Some(d) = &self.derivative {
+        let slope = if let Some(d) = &self.derivative {
+            let dh = Self::polynomial(&d.coefficients, &square, real)?;
+            let slope = evaluate(&sub(&dh, &scale(&h, log)?))?;
             let (a, b) = d.bounds(self, log, w)?;
-            return Ok((
-                term.0.widen(&a.checked_mul(&radius, w, Up)?),
+            Some((
+                slope.0.widen(&a.checked_mul(&radius, w, Up)?),
                 if real {
                     B::integer(0, w)
                 } else {
-                    term.1.widen(&b.checked_mul(&radius, w, Up)?)
+                    slope.1.widen(&b.checked_mul(&radius, w, Up)?)
                 },
-            ));
-        }
+            ))
+        } else {
+            None
+        };
         let err = self.bound.checked_mul(&radius, w, Up)?;
         let imag = if real {
             B::integer(0, w)
@@ -254,16 +282,26 @@ impl Correction {
         } else {
             term.1.widen(&err)
         };
-        Ok((term.0.widen(&err), imag))
+        Ok(Sum {
+            value: (term.0.widen(&err), imag),
+            slope,
+        })
     }
 }
 
 fn ln_positive(x: &B) -> Result<B> {
     let w = x.lo.precision();
-    Ok(B {
-        lo: x.lo.checked_ln(w, Down)?,
-        hi: x.hi.checked_ln(w, Up)?,
-    })
+    let lo = x.lo.checked_ln(w, Down)?;
+    // For integer bases, one downward rounding and its successor
+    // enclose the logarithm. Keep ln(1) exactly zero.
+    let hi = if x.lo != x.hi {
+        x.hi.checked_ln(w, Up)?
+    } else if lo.is_zero() {
+        lo.clone()
+    } else {
+        lo.next_up()
+    };
+    Ok(B { lo, hi })
 }
 
 // (exp(u)−1)/u near zero. For |u| ≤ 1/2 all successive terms
@@ -400,7 +438,20 @@ impl Progressions {
     // Its contribution vanishes since Σ χ(a) = 0 over a full period.
     #[cfg(feature = "lfunctions")]
     pub(crate) fn sum(&mut self, residue: u64) -> Result<Pair> {
-        self.integer_sum(residue, self.q > 1 && self.near_pole())
+        Ok(self
+            .integer_sum(residue, self.q > 1 && self.near_pole())?
+            .requested())
+    }
+
+    #[cfg(feature = "lfunctions")]
+    pub(crate) fn sum_with_derivative(&mut self, residue: u64) -> Result<(Pair, Pair)> {
+        self.pair(residue, self.q > 1 && self.near_pole())
+    }
+
+    #[cfg(feature = "lfunctions")]
+    fn pair(&mut self, residue: u64, regular: bool) -> Result<(Pair, Pair)> {
+        let Sum { value, slope } = self.integer_sum(residue, regular)?;
+        Ok((value, slope.expect("a derivative plan")))
     }
 
     // Restore the pole only at final rounding. If it is an exact
@@ -437,20 +488,30 @@ impl Progressions {
         ))
     }
 
-    fn integer_sum(&mut self, residue: u64, regular: bool) -> Result<Pair> {
+    fn initial(&self) -> Sum {
+        let w = self.s.0.lo.precision();
+        let zero = || (B::integer(0, w), B::integer(0, w));
+        Sum {
+            value: zero(),
+            slope: self.correction.derivative.as_ref().map(|_| zero()),
+        }
+    }
+
+    fn integer_sum(&mut self, residue: u64, regular: bool) -> Result<Sum> {
         let (m, q) = (self.m, self.q);
         let w = self.s.0.lo.precision();
         debug_assert!((1..=q).contains(&residue));
-        let mut sum = (B::integer(0, w), B::integer(0, w));
+        let mut sum = self.initial();
         for k in 0..m - 1 {
             let t = (residue + k * q) as usize;
-            let term = self.powers.at(t, &self.s)?;
-            sum = if self.correction.derivative.is_some() {
-                let log = self.powers.log(t, w)?;
-                sub(&sum, &scale(&term, &log)?)
+            let term = if let Some(d) = &mut sum.slope {
+                let (v, log) = self.powers.at_with_log(t, &self.s)?;
+                *d = sub(d, &scale(&v, &log)?);
+                v
             } else {
-                add(&sum, &term)
+                self.powers.at(t, &self.s)?
             };
+            sum.value = add(&sum.value, &term);
         }
         let t = residue + (m - 1) * q;
         let v = self.powers.at(t as usize, &self.s)?;
@@ -462,33 +523,34 @@ impl Progressions {
         debug_assert_eq!(self.q, 1);
         let one = B::integer(1, w);
         if offset.lo == one.lo && offset.hi == one.hi {
-            return self.integer_sum(1, regular);
+            return Ok(self.integer_sum(1, regular)?.requested());
         }
-        let mut sum = (B::integer(0, w), B::integer(0, w));
-        let at = |x: &B, derivative: bool| -> Result<Pair> {
-            let l = ln_positive(x)?;
-            let real = self.s.0.mul(&l)?.neg();
-            let value = if self.s.1.lo.is_zero() {
-                (real.exp()?, B::integer(0, w))
+        let mut sum = self.initial();
+        let at = |l: &B| -> Result<Pair> {
+            let real = self.s.0.mul(l)?.neg();
+            if self.s.1.lo.is_zero() {
+                Ok((real.exp()?, B::integer(0, w)))
             } else {
-                exp_bounds(&real, &self.s.1.mul(&l)?.neg())?
-            };
-            if derivative {
-                scale(&value, &l.neg())
-            } else {
-                Ok(value)
+                exp_bounds(&real, &self.s.1.mul(l)?.neg())
             }
         };
         for k in 0..self.m - 1 {
             let t = offset.add(&B::integer(k, w));
-            sum = add(&sum, &at(&t, self.correction.derivative.is_some())?);
+            let log = ln_positive(&t)?;
+            let v = at(&log)?;
+            if let Some(d) = &mut sum.slope {
+                *d = sub(d, &scale(&v, &log)?);
+            }
+            sum.value = add(&sum.value, &v);
         }
         let t = offset.add(&B::integer(self.m - 1, w));
-        self.finish(sum, at(&t, false)?, t, regular)
+        Ok(self
+            .finish(sum, at(&ln_positive(&t)?)?, t, regular)?
+            .requested())
     }
 
     // t^(1−s)/(q(s−1)), optionally subtracting 1/(q(s−1)).
-    fn integral(&self, v: &Pair, t: &B, q: &B, log: &B, regular: bool) -> Result<Pair> {
+    fn integral(&self, v: &Pair, t: &B, q: &B, log: &B, regular: bool) -> Result<Sum> {
         let w = t.lo.precision();
         let one = B::integer(1, w);
         let zero = B::integer(0, w);
@@ -496,11 +558,15 @@ impl Progressions {
             let u = scale(&(one.sub(&self.s.0), self.s.1.neg()), log)?;
             if magnitude(&u) <= Float::from_f64(0.5, 1, Nearest) {
                 // −ln(t) exprel((1−s) ln t)/q is analytic at s=1.
-                return if self.correction.derivative.is_some() {
-                    scale(&exprel(&u, true)?, &log.mul(log)?.div(q)?)
+                let slope = if self.correction.derivative.is_some() {
+                    Some(scale(&exprel(&u, true)?, &log.mul(log)?.div(q)?)?)
                 } else {
-                    scale(&exprel(&u, false)?, &log.neg().div(q)?)
+                    None
                 };
+                return Ok(Sum {
+                    value: scale(&exprel(&u, false)?, &log.neg().div(q)?)?,
+                    slope,
+                });
             }
         }
         let reciprocal = self.reciprocal.as_ref().ok_or(Error::Domain)?;
@@ -514,21 +580,21 @@ impl Progressions {
         } else {
             mul(&(r, v.1.mul(&z)?), reciprocal)?
         };
-        if self.correction.derivative.is_some() {
+        let slope = if self.correction.derivative.is_some() {
             // For either integral I, (s−1)I = v z − constant.
             let a = add(&value, &scale(v, &z.mul(log)?)?);
-            mul(&(a.0.neg(), a.1.neg()), reciprocal)
+            Some(mul(&(a.0.neg(), a.1.neg()), reciprocal)?)
         } else {
-            Ok(value)
-        }
+            None
+        };
+        Ok(Sum { value, slope })
     }
 
-    fn finish(&self, sum: Pair, v: Pair, t: B, regular: bool) -> Result<Pair> {
+    fn finish(&self, sum: Sum, v: Pair, t: B, regular: bool) -> Result<Sum> {
         let w = t.lo.precision();
         let real = self.s.1.lo.is_zero();
         let size = B::integer(self.q, w);
-        let derivative = self.correction.derivative.is_some();
-        let log = if regular || derivative {
+        let log = if regular || sum.slope.is_some() {
             ln_positive(&t)?
         } else {
             B::integer(0, w)
@@ -537,13 +603,24 @@ impl Progressions {
         let corr = self
             .correction
             .evaluate(&v, &size.div(&t)?, &t, &log, real)?;
-        let endpoint = if derivative {
-            scale(&v, &log.neg())?
-        } else {
-            v
+        let combine = |sum: Pair, endpoint: Pair, integral: Pair, corr: Pair| -> Result<Pair> {
+            let total = add(&add(&sum, &div(endpoint, &B::integer(2, w))?), &integral);
+            let (x, y) = add(&total, &corr);
+            Ok((x, if real { B::integer(0, w) } else { y }))
         };
-        let total = add(&add(&sum, &div(endpoint, &B::integer(2, w))?), &integral);
-        let (x, y) = add(&total, &corr);
-        Ok((x, if real { B::integer(0, w) } else { y }))
+        let slope = if let Some(d) = sum.slope {
+            Some(combine(
+                d,
+                scale(&v, &log.neg())?,
+                integral.slope.unwrap(),
+                corr.slope.unwrap(),
+            )?)
+        } else {
+            None
+        };
+        Ok(Sum {
+            value: combine(sum.value, v, integral.value, corr.value)?,
+            slope,
+        })
     }
 }

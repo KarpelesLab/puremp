@@ -93,9 +93,17 @@ fn increasing(x: &B, f: impl Fn(&Float, RoundingMode) -> Result<Float>) -> Resul
 }
 
 fn sin_cos(x: &Float, w: u64) -> Result<Pair> {
-    let (sl, cl) = x.checked_sin_cos(w, Down)?;
-    let (sh, ch) = x.checked_sin_cos(w, Up)?;
-    Ok((B { lo: sl, hi: sh }, B { lo: cl, hi: ch }))
+    let (s, c) = x.checked_sin_cos(w, Down)?;
+    if x.is_zero() {
+        return Ok((B::point(&s), B::point(&c)));
+    }
+    // At one argument the successor of the downward rounding
+    // is an upper bound. This saves a second argument reduction.
+    let enclose = |lo: Float| B {
+        hi: lo.next_up(),
+        lo,
+    };
+    Ok((enclose(s), enclose(c)))
 }
 
 fn exp(z: &C, w: u64) -> Result<Pair> {

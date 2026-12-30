@@ -15,15 +15,13 @@ impl Progressions {
     // Euler factor F(s) = f₀ + δ b(s) gives residue R f₀ and regular
     // part A F + R b. Differentiate this analytic part directly.
     pub(crate) fn principal(s: &C, primes: &[usize], derivative: bool, w: u64) -> Result<Pair> {
-        let mut plan = Self::new(s, 1, w)?;
+        let mut plan = Self::build(s, 1, w, derivative)?;
         let one = B::integer(1, w);
         let delta = (plan.s.0.sub(&one), plan.s.1.clone());
-        let mut value = plan.hurwitz(&one, true)?;
-        let mut slope = if derivative {
-            Some(Self::derivative(s, 1, w)?.hurwitz(&one, true)?)
-        } else {
-            None
-        };
+        let super::Sum {
+            mut value,
+            mut slope,
+        } = plan.integer_sum(1, true)?;
         let mut residue = one.clone();
         for &prime in primes {
             // b(s) = (ln p / p) exprel(−δ ln p).

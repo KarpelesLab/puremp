@@ -265,6 +265,36 @@ in *N* samples, one block suffices. Changing the block size can change
 roundoff. The `_parallel` methods use the same arithmetic as the serial
 plan, with one scratch block per active worker.
 
+### Streaming a signal
+
+Call `plan.convolution_stream()` or `plan.correlation_stream()` and pass
+successive chunks to `stream.push(chunk, &mut out)`. Each call **appends**
+samples. You can drain `out` between calls. End the signal with
+`stream.finish(&mut out)` to include the filter tail and reset the stream.
+Call `reset()` to discard the signal instead. Several streams can share
+one plan.
+
+```rust
+use puremp::{Float, RealConvolutionPlan, RoundingMode::Nearest};
+
+let f = |x| Float::from_f64(x, 96, Nearest);
+let plan = RealConvolutionPlan::new(&[1., -1.].map(f), 96)?;
+let mut filter = plan.convolution_stream();
+let mut out = Vec::new();
+filter.push(&[2., 5.].map(f), &mut out)?;
+filter.push(&[4.].map(f), &mut out)?;
+filter.finish(&mut out)?;
+assert_eq!(out, [2., 3., -1., -4.].map(f));
+# Ok::<(), puremp::Error>(())
+```
+
+A direct plan emits one output per input immediately. The FFT path keeps
+up to *m* − 1 previous samples and at most one pending block. It can
+defer the first full block until another sample arrives to preserve the
+short-signal alignment. `pending_len()` counts inputs waiting for a block.
+Any chunking, including a mix of serial and parallel calls, gives the
+same output as the whole-signal plan.
+
 ## Cosine coefficients
 
 The type-II discrete cosine transform uses the unscaled sum

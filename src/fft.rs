@@ -864,8 +864,8 @@ use signal::complex_product as convolution;
 #[cfg(feature = "poly")]
 use signal::real_product;
 pub use signal::{
-    RealConvolutionPlan, autocorrelate, autocorrelate_real, convolve_real, correlate,
-    correlate_real,
+    RealConvolutionPlan, RealFilterStream, autocorrelate, autocorrelate_real, convolve_real,
+    correlate, correlate_real,
 };
 #[cfg(feature = "parallel")]
 pub use signal::{

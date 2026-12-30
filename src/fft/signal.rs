@@ -8,7 +8,7 @@ pub use complex::{autocorrelate, correlate};
 pub use complex::{autocorrelate_parallel, correlate_parallel};
 
 mod plan;
-pub use plan::RealConvolutionPlan;
+pub use plan::{RealConvolutionPlan, RealFilterStream};
 
 #[derive(Clone, Copy)]
 enum Operation {

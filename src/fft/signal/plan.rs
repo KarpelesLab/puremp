@@ -1,6 +1,26 @@
 //! Repeated filtering with one kernel and variable signal lengths.
 use super::*;
 
+mod stream;
+pub use stream::RealFilterStream;
+
+// Two adjacent parts of a signal. A stream supplies a short prefix of
+// saved samples, then a borrowed input chunk. The first output sample
+// can be anywhere from the start through the end of the prefix.
+#[derive(Clone, Copy)]
+struct Samples<'a> {
+    saved: &'a [Float],
+    chunk: &'a [Float],
+    first: usize,
+}
+
+impl<'a> Samples<'a> {
+    fn starting_at(self, start: usize) -> impl Iterator<Item = &'a Float> {
+        let i = start.min(self.saved.len());
+        self.saved[i..].iter().chain(&self.chunk[start - i..])
+    }
+}
+
 /// Linear convolution and cross-correlation with a fixed real kernel.
 ///
 /// The plan owns its kernel and accepts signals of any length. For short
@@ -11,7 +31,9 @@ use super::*;
 /// Each call processes one complete signal, including both edges. Output
 /// lengths and lag order follow [`convolve_real`] and [`correlate_real`].
 /// FFT roundoff can vary with block size. Serial and parallel execution
-/// of the same plan have identical rounding.
+/// of the same plan have identical rounding. To process successive
+/// chunks of one signal, use [`Self::convolution_stream`] or
+/// [`Self::correlation_stream`].
 ///
 /// ```
 /// use puremp::{Float, RoundingMode::Nearest, fft::RealConvolutionPlan};
@@ -294,6 +316,25 @@ impl Filter {
         work: &mut FftWorkspace,
         correlate: bool,
     ) {
+        self.run_samples::<PAR>(
+            Samples {
+                saved: &[],
+                chunk: input,
+                first: 0,
+            },
+            output,
+            work,
+            correlate,
+        );
+    }
+
+    fn run_samples<const PAR: bool>(
+        &self,
+        input: Samples<'_>,
+        output: &mut [Float],
+        work: &mut FftWorkspace,
+        correlate: bool,
+    ) {
         let size = self.spectrum.len();
         #[cfg(feature = "parallel")]
         if PAR && output.len() > 2 * size {
@@ -326,7 +367,7 @@ impl Filter {
 
     fn blocks<const PAR: bool>(
         &self,
-        input: &[Float],
+        input: Samples<'_>,
         offset: usize,
         output: &mut [Float],
         x: &mut [C],
@@ -335,7 +376,9 @@ impl Filter {
         // If the full product fits, no sample can wrap. Shift only
         // correlations to bring the negative lags to the front.
         let n = 2 * x.len();
-        let single = input.len() + self.overlap <= n;
+        // Once any samples have been emitted, keep the block grid
+        // fixed even if the remaining suffix fits into a single FFT.
+        let single = input.first == 0 && input.saved.len() + input.chunk.len() <= n - self.overlap;
         let step = if single { n } else { n - self.overlap };
         let overlap = if single && !correlate {
             0
@@ -346,11 +389,11 @@ impl Filter {
         for (i, out) in output.chunks_mut(step).enumerate() {
             // To produce output t, start the window at t - (m - 1),
             // extending the signal with zeros at both ends.
-            let t = offset + i * step;
+            let t = input.first + offset + i * step;
             let start = t.saturating_sub(overlap);
             let pad = overlap.saturating_sub(t);
             let samples = core::iter::repeat_n(Float::zero(w), pad)
-                .chain(input[start..].iter().map(|x| x.round(w, Nearest)))
+                .chain(input.starting_at(start).map(|x| x.round(w, Nearest)))
                 .chain(core::iter::repeat(Float::zero(w)));
             for (dest, sample) in x
                 .iter_mut()

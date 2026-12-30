@@ -338,9 +338,9 @@ pub use fft::{
 #[cfg(feature = "fft")]
 pub use fft::{
     DctPlan, DstIPlan, FftPlan, FftWorkspace, FourierResampler, RealConvolutionPlan,
-    SignalWorkspace, analytic_signal, autocorrelate, autocorrelate_real, convolve, convolve_real,
-    correlate, correlate_real, dct, dst_i, dst_ii, fft, hilbert_transform, idct, idst_i, idst_ii,
-    ifft, irfft, resample_real, rfft,
+    RealFilterStream, SignalWorkspace, analytic_signal, autocorrelate, autocorrelate_real,
+    convolve, convolve_real, correlate, correlate_real, dct, dst_i, dst_ii, fft, hilbert_transform,
+    idct, idst_i, idst_ii, ifft, irfft, resample_real, rfft,
 };
 #[cfg(all(feature = "fft", feature = "parallel"))]
 pub use fft::{

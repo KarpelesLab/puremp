@@ -15,7 +15,7 @@ __all__ = [
     "CharacterFamily", "PowerFreePlan", "SturmSequence",
     "DirichletCharacter", "DirichletSeries", "EulerFactor", "EulerProductPlan", "MertensPlan",
     "PeriodicDirichletSeries", "QuadraticIdealPlan", "QuadraticZeta",
-    "QExpansion", "ModularFormBasis", "LevelOneCuspForm", "ManinRelations", "CriticalPeriods",
+    "EisensteinSeries", "QExpansion", "ModularFormBasis", "LevelOneCuspForm", "ManinRelations", "CriticalPeriods",
     "HeckeEigenforms", "HeckePeriodRelations", "ComplexInterval",
 ]
 
@@ -1314,6 +1314,88 @@ for _name in ("dimension", "through"):
 for _name in ("polynomial", "denominator", "coordinate_numerators", "coefficient_numerators"):
     _eigen.optional(_name, _M, _HE)
 _eigen.optional("coefficient_numerator", _M, _HE, _Size)
+
+
+_eisenstein = _API("eisenstein_series", aggregate=True)
+_ES = _eisenstein.ptr
+_eisenstein.optional("new", _ES, _H, _H, _U32)
+_eisenstein.optional("weight", _U32, _ES)
+_eisenstein.optional("level", _U64, _ES)
+_eisenstein.optional("is_quasimodular", _CInt, _ES)
+_eisenstein.optional("first_character", _H, _ES)
+_eisenstein.optional("second_character", _H, _ES)
+_eisenstein.optional("constant_term", _R, _ES)
+_eisenstein.optional("coefficient", _R, _ES, _Size)
+_eisenstein.optional("coefficients", _S, _ES, _Size)
+_eisenstein.optional("q_expansion", _Q, _ES, _Size)
+_eisenstein.optional("euler_factor", _E, _ES, _Size)
+
+
+class EisensteinSeries(_Object):
+    """Eisenstein series E_k(first, second) normalized by a(1) = 1.
+
+    The characters must be primitive and real with parity sum equal to
+    k modulo two. Weights 1 through 512 are supported. At level one
+    weight two gives the quasimodular series -E2/24.
+    """
+
+    __slots__ = ()
+    _api = _eisenstein
+
+    def __new__(cls, weight, first, second):
+        return cls._call("new", _expect(first, DirichletCharacter),
+                         _expect(second, DirichletCharacter), _integer(weight, 32))
+
+    def __reduce__(self):
+        return type(self), (self.weight, self.first_character, self.second_character)
+
+    def __eq__(self, other):
+        if not isinstance(other, EisensteinSeries):
+            return NotImplemented
+        return (self.weight == other.weight and self.first_character == other.first_character
+                and self.second_character == other.second_character)
+
+    @property
+    def weight(self):
+        return _checked(_eisenstein.require("weight")(self), 0)
+
+    @property
+    def level(self):
+        return _checked(_eisenstein.require("level")(self), 0)
+
+    @property
+    def is_quasimodular(self):
+        return bool(_checked(_eisenstein.require("is_quasimodular")(self), -1))
+
+    @property
+    def first_character(self):
+        """Character evaluated at n/d in the divisor sum."""
+        return self._call("first_character", self, result=DirichletCharacter)
+
+    @property
+    def second_character(self):
+        """Character evaluated at d in the divisor sum."""
+        return self._call("second_character", self, result=DirichletCharacter)
+
+    def constant_term(self):
+        """Exact rational constant at infinity, symmetric in weight one."""
+        return self._call("constant_term", self, result=Rational)
+
+    def coefficient(self, n):
+        """One rational coefficient, including the constant at index zero."""
+        return self._call("coefficient", self, _size(n), result=Rational)
+
+    def coefficients(self, through):
+        """DirichletSeries of positive-index coefficients through N <= 2**20."""
+        return self._call("coefficients", self, _size(through), result=DirichletSeries)
+
+    def q_expansion(self, through):
+        """QExpansion including the constant term through N <= 65536."""
+        return self._call("q_expansion", self, _size(through), result=QExpansion)
+
+    def euler_factor(self, p):
+        """Exact local factor at a prime, including primes dividing the level."""
+        return self._call("euler_factor", self, _size(p), result=EulerFactor)
 
 
 class QExpansion(_Object):

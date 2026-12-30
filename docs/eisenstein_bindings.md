@@ -43,3 +43,23 @@ int main(void) {
     return 0;
 }
 ```
+
+## Python
+
+Here the identity 4E₁(1,χ₋₄) = θ² counts ordered pairs of integers
+whose squares add to n. At n = 5 the eight solutions consist of all
+signs and both orders of 1 and 2.
+
+```python
+from puremp import DirichletCharacter, EisensteinSeries, QExpansion, Rational
+
+one = DirichletCharacter.principal(1)
+beta = DirichletCharacter.quadratic(-4)
+f = EisensteinSeries(1, one, beta)
+assert f.level == 4
+assert f.constant_term() == Rational(1, 4)
+assert f.coefficient(5) == 2
+assert f.q_expansion(100).scale(4) == QExpansion.theta_series(2, 100)
+assert tuple(f.coefficients(5)) == (1, 1, 0, 1, 2)
+assert f.euler_factor(3).polynomial() == (1, 0, -1)
+```

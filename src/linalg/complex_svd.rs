@@ -23,8 +23,26 @@ fn column_norm(a: &M, j: usize, w: u64, root: bool) -> Result<Float> {
     C::norm_iter((0..a.rows()).map(|i| a.get(i, j)), w, Nearest, root)
 }
 
-fn magnitude(z: &C, w: u64) -> Result<Float> {
-    z.re.checked_hypot(&z.im, w, Nearest)
+// Return the magnitude only if the pair needs a rotation. At the same
+// precision the exponents have a common offset of 1-w. Factoring it
+// out, |z| lies in [2^e, 2^(e+2)] and eps sqrt(aa bb) lies in
+// [2^t, 2^(t+2)]. Rounding preserves these power-of-two bounds.
+// Evaluate the full comparison only where the intervals overlap.
+fn rotation_magnitude(z: &C, aa: &Float, bb: &Float, eps: &Float) -> Result<Option<Float>> {
+    let w = eps.precision();
+    // A nonzero inner product implies two nonzero squared lengths.
+    let e = i128::from(z.re.exponent().max(z.im.exponent()).unwrap());
+    let t = (i128::from(aa.exponent().unwrap()) + i128::from(bb.exponent().unwrap())).div_euclid(2)
+        + 24
+        - i128::from(w);
+    if e + 2 <= t {
+        return Ok(None);
+    }
+    let mag = z.re.checked_hypot(&z.im, w, Nearest)?;
+    if e <= t + 2 && mag <= eps * &(aa * bb).sqrt(w, Nearest) {
+        return Ok(None);
+    }
+    Ok(Some(mag))
 }
 
 // Rotate x and y·conj(phase), whose inner product is positive real.
@@ -109,6 +127,115 @@ fn complete(u: &mut M, j: usize, w: u64) -> Result<()> {
     Ok(())
 }
 
+// Round and conjugate in one pass, keeping a tall working matrix even
+// for wide input. Empty matrices are handled before reaching this point.
+fn tall(a: &M, w: u64) -> Result<M> {
+    if a.rows() >= a.cols() {
+        return rounded(a, w);
+    }
+    let mut data = Vec::with_capacity(a.as_slice().len());
+    for j in 0..a.cols() {
+        for x in a.as_slice()[j..].iter().step_by(a.cols()) {
+            let mut z = round(x, w)?;
+            z.im.neg_assign();
+            data.push(z);
+        }
+    }
+    Ok(M::new(a.cols(), a.rows(), data))
+}
+
+fn sweep(
+    b: &mut M,
+    mut v: Option<&mut M>,
+    precision: u64,
+    w: u64,
+    max_sweeps: usize,
+) -> Result<Vec<(usize, Float)>> {
+    let (m, n) = (b.rows(), b.cols());
+    let eps = tolerance(w);
+    // Late sweeps skip many pairs. An unchanged column retains its
+    // exact sum of squares rounded at the common working precision.
+    let mut energy = alloc::vec![None; n];
+    // Disjoint column supports imply orthogonality. This also avoids a
+    // cubic sweep on diagonal, permutation and all-zero input.
+    let disjoint = b.as_slice().chunks_exact(n).all(|row| {
+        row.iter()
+            .filter(|z| !z.re.is_zero() || !z.im.is_zero())
+            .nth(1)
+            .is_none()
+    });
+    for sweep in 0..=max_sweeps {
+        if disjoint {
+            break;
+        }
+        let mut changed = false;
+        for i in 0..n {
+            for j in i + 1..n {
+                let z =
+                    C::dot_pairs::<true>((0..m).map(|r| (b.get(r, i), b.get(r, j))), w, Nearest)?;
+                if z.re.is_zero() && z.im.is_zero() {
+                    continue;
+                }
+                for k in [i, j] {
+                    if energy[k].is_none() {
+                        energy[k] = Some(column_norm(b, k, w, false)?);
+                    }
+                }
+                let aa = energy[i].as_ref().unwrap();
+                let bb = energy[j].as_ref().unwrap();
+                let Some(mag) = rotation_magnitude(&z, aa, bb, &eps)? else {
+                    continue;
+                };
+                if sweep == max_sweeps {
+                    return Err(Error::NoConvergence);
+                }
+                let rot = Rotation::new(aa, bb, &mag);
+                let phase = divide(&z, &mag, w)?;
+                rotate(b, i, j, &rot, &phase, Some(precision))?;
+                if let Some(v) = v.as_deref_mut() {
+                    rotate(v, i, j, &rot, &phase, None)?;
+                }
+                energy[i] = None;
+                energy[j] = None;
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    let mut order = Vec::with_capacity(n);
+    for j in 0..n {
+        order.push((j, column_norm(b, j, w, true)?));
+    }
+    order.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap());
+    Ok(order)
+}
+
+/// Singular values of a complex matrix, sorted from largest to smallest.
+/// Follows the same sweeps and rounding as [`complex_svd`] while skipping
+/// the right rotations and the construction of singular vectors. An empty
+/// dimension gives an empty list. See [`complex_svd`] for convergence limits.
+///
+/// ```
+/// use puremp::{Complex, Float, Matrix, RoundingMode::Nearest, linalg::complex_singular_values};
+/// let f = |x| Float::from_f64(x, 96, Nearest);
+/// let a = Matrix::new(1, 2, vec![Complex::new(f(3.), f(0.)), Complex::new(f(0.), f(4.))]);
+/// assert_eq!(complex_singular_values(&a, 96, 0)?, [f(5.)]);
+/// # Ok::<(), puremp::Error>(())
+/// ```
+pub fn complex_singular_values(a: &M, precision: u64, max_sweeps: usize) -> Result<Vec<Float>> {
+    let w = work(a.as_slice().iter(), a.rows().max(a.cols()), precision)?;
+    if a.as_slice().is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut b = tall(a, w)?;
+    sweep(&mut b, None, precision, w, max_sweeps)?
+        .into_iter()
+        .map(|(_, s)| s.checked_round(precision, Nearest))
+        .collect()
+}
+
 /// Computes a thin complex SVD by one-sided unitary Jacobi rotations.
 /// Uses the conjugate transpose for a wide input. Each sweep takes
 /// `O(m n min(m,n))` operations. A final check of the relative column
@@ -128,58 +255,10 @@ pub fn complex_svd(a: &M, precision: u64, max_sweeps: usize) -> Result<ComplexSv
         });
     }
     let wide = a.rows() < a.cols();
-    let mut b = if wide {
-        rounded(&a.adjoint(), w)?
-    } else {
-        rounded(a, w)?
-    };
+    let mut b = tall(a, w)?;
     let (m, n) = (b.rows(), b.cols());
     let mut v = M::identity_like(&real(one(w)), n);
-    let eps = tolerance(w);
-    // Late sweeps skip many pairs. An unchanged column retains its
-    // exact sum of squares rounded at the common working precision.
-    let mut energy = alloc::vec![None; n];
-    for sweep in 0..=max_sweeps {
-        let mut changed = false;
-        for i in 0..n {
-            for j in i + 1..n {
-                let z =
-                    C::dot_pairs::<true>((0..m).map(|r| (b.get(r, i), b.get(r, j))), w, Nearest)?;
-                let mag = magnitude(&z, w)?;
-                if mag.is_zero() {
-                    continue;
-                }
-                for k in [i, j] {
-                    if energy[k].is_none() {
-                        energy[k] = Some(column_norm(&b, k, w, false)?);
-                    }
-                }
-                let aa = energy[i].as_ref().unwrap();
-                let bb = energy[j].as_ref().unwrap();
-                if mag <= &eps * &(aa * bb).sqrt(w, Nearest) {
-                    continue;
-                }
-                if sweep == max_sweeps {
-                    return Err(Error::NoConvergence);
-                }
-                let rot = Rotation::new(aa, bb, &mag);
-                let phase = divide(&z, &mag, w)?;
-                rotate(&mut b, i, j, &rot, &phase, Some(precision))?;
-                rotate(&mut v, i, j, &rot, &phase, None)?;
-                energy[i] = None;
-                energy[j] = None;
-                changed = true;
-            }
-        }
-        if !changed {
-            break;
-        }
-    }
-    let mut order = Vec::with_capacity(n);
-    for j in 0..n {
-        order.push((j, column_norm(&b, j, w, true)?));
-    }
-    order.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap());
+    let order = sweep(&mut b, Some(&mut v), precision, w, max_sweeps)?;
     let mut u = M::filled(zero(w), m, n);
     let mut vh = Vec::with_capacity(n * n);
     let mut singular_values = Vec::with_capacity(n);

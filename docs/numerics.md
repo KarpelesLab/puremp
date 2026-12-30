@@ -26,7 +26,7 @@ or Jacobians inside a callback.
 | Hermitian eigensystem | `hermitian_eigen`, `generalized_hermitian_eigen` | `linalg,complex` |
 | General A x = λ B x with invertible B | `generalized_eigen`, `complex_generalized_eigen` | `linalg,complex` |
 | Generalized Schur form, including singular B | `generalized_schur`, `complex_generalized_schur` | `linalg,complex` |
-| Complex singular values and vectors | `complex_svd` | `linalg,complex` |
+| Complex singular values, with optional vectors | `complex_singular_values`, `complex_svd` | `linalg,complex` |
 | Complex spectrum, Schur form or right eigenvectors | `complex_eigenvalues`, `complex_schur`, `complex_eigen` | `linalg,complex` |
 | Sparse matrix and vector products | `SparseMatrix::checked_mul`, `checked_mul_vec` | `sparse,float` |
 | Large-magnitude eigenpairs of a sparse symmetric matrix | `sparse::lanczos` | `sparse,linalg` |
@@ -133,7 +133,11 @@ a conjugate pair have opposite signs.
 Write V* for the conjugate transpose of V. A thin complex SVD of an
 m × n matrix A returns `u`, `singular_values` and `vh` with
 A ≈ U diag(σ) V*. The `vh` field already contains V*. Singular values
-appear in descending order. Compare reconstructed matrices and subspaces
+appear in descending order. If you only need the values, use
+`complex_singular_values` to skip the rotations of V and the construction
+of U. Both methods use the same Jacobi convergence test.
+
+Compare reconstructed matrices and subspaces
 when testing two factorizations. Phases and bases of repeated singular
 values can differ between equally accurate answers.
 

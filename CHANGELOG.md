@@ -35,6 +35,8 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
 - [Conjugate transpose and complex matrix products](docs/numerics.md#complex-matrix-products),
   including direct row and column products for Gram matrices and parallel
   variants with identical rounding.
+- [Complex singular values](docs/numerics.md#complex-factorizations)
+  without computing singular vectors via `complex_singular_values`.
 - [Complex cross-correlation and autocorrelation](docs/fft.md#complex-signals)
   with serial and parallel execution.
 - [Periodic signal processing](docs/fft.md#periodic-signals) with
@@ -58,6 +60,9 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
 
 ### Performance
 
+- Complex SVD skips Jacobi sweeps for columns with disjoint support.
+  Exponent bounds avoid square roots when a pair is far from the
+  convergence threshold. Wide matrices round and conjugate in one pass.
 - Complex Gram matrices reuse one inner product per pair of rows or
   columns, with independent rounding for the two entries.
 - FFT butterflies share operand alignment between the sum and

@@ -1,6 +1,10 @@
 //! Singular triplets, rank deficiency and independent tiny columns.
 #![cfg(all(feature = "linalg", feature = "complex"))]
-use puremp::{Complex, Error, Float, Int, Matrix, RoundingMode::Nearest, linalg::complex_svd};
+use puremp::{
+    Complex, Error, Float, Int, Matrix,
+    RoundingMode::Nearest,
+    linalg::{complex_singular_values, complex_svd},
+};
 type M = Matrix<Complex<Float>>;
 fn f(x: f64) -> Float {
     Float::from_f64(x, 128, Nearest)
@@ -17,6 +21,10 @@ fn adj(a: &M) -> M {
 }
 fn check(a: &M) {
     let d = complex_svd(a, 128, 32).unwrap();
+    assert_eq!(
+        complex_singular_values(a, 128, 32).unwrap(),
+        d.singular_values
+    );
     let k = a.rows().min(a.cols());
     let id = Matrix::identity_like(&z(1., 0.), k);
     let mut s = id.clone();
@@ -69,4 +77,76 @@ fn complex_phase_with_known_singular_values() {
     let d = complex_svd(&a, 128, 1).unwrap();
     assert_eq!(d.singular_values, [f(10.), f(5.)]);
     check(&a);
+}
+
+#[test]
+fn values_only_convergence_and_domain() {
+    let mut a = M::filled(z(2., -1.), 5, 4);
+    assert_eq!(
+        complex_singular_values(&a, 80, 0),
+        Err(Error::NoConvergence)
+    );
+    assert_eq!(complex_singular_values(&a, 0, 8), Err(Error::Domain));
+    assert_eq!(
+        complex_singular_values(&a, 1 << 30, 8),
+        Err(Error::ResourceLimit)
+    );
+    a.as_mut_slice()[0].re = Float::nan(80);
+    assert_eq!(complex_singular_values(&a, 80, 8), Err(Error::Domain));
+    for (rows, cols) in [(0, usize::MAX), (usize::MAX, 0)] {
+        assert!(
+            complex_singular_values(&M::new(rows, cols, vec![]), 80, 0)
+                .unwrap()
+                .is_empty()
+        );
+    }
+}
+
+#[test]
+fn disjoint_supports_have_exact_singular_values_with_no_sweeps() {
+    let mut a = M::filled(z(0., 0.), 7, 4);
+    a.set(0, 2, z(0., 3.));
+    a.set(1, 2, z(-4., 0.));
+    a.set(4, 0, z(-8., 6.));
+    a.set(2, 3, z(0., -2.));
+    for b in [&a, &a.adjoint()] {
+        let values = complex_singular_values(b, 53, 0).unwrap();
+        assert_eq!(values, [f(10.), f(5.), f(2.), f(0.)]);
+        assert!(values.iter().all(|s| s.precision() == 53));
+        assert_eq!(values, complex_svd(b, 53, 0).unwrap().singular_values);
+        check(b);
+    }
+}
+
+#[test]
+fn zero_sweep_budget_checks_the_relative_boundary() {
+    // For two rows the working precision is p + 34. A second column
+    // [r, 1] has relative inner product |r| / hypot(r, 1) with [1, 0].
+    for p in [32, 53, 127, 192] {
+        let power = |e| Float::from_int_exp(&Int::ONE, e, p, Nearest);
+        for (x, y) in [(0, 0), (-501, 500), (421, -122), (1001, 1003)] {
+            for offset in [-20, -3, -1, 0, 1, 3, 20] {
+                for both in [false, true] {
+                    let r = power(y - p as i64 - 10 + offset);
+                    let zero = Float::zero(p);
+                    let a = M::new(
+                        2,
+                        2,
+                        vec![
+                            Complex::new(power(x), zero.clone()),
+                            Complex::new(r.clone(), if both { r } else { zero.clone() }),
+                            Complex::new(zero.clone(), zero.clone()),
+                            Complex::new(zero, power(y)),
+                        ],
+                    );
+                    let result = complex_singular_values(&a, p, 0);
+                    if offset > 0 || (offset == 0 && both) {
+                        assert_eq!(result, Err(Error::NoConvergence));
+                    } else {
+                        assert_eq!(result.unwrap(), [power(x.max(y)), power(x.min(y))]);
+                    }
+                }
+            }
+        }
+    }
 }

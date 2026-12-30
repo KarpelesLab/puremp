@@ -544,7 +544,7 @@ pub use calculus::{
 #[cfg(feature = "complex")]
 mod complex_svd;
 #[cfg(feature = "complex")]
-pub use complex_svd::{ComplexSvd, complex_svd};
+pub use complex_svd::{ComplexSvd, complex_singular_values, complex_svd};
 
 #[cfg(feature = "complex")]
 mod complex_schur;

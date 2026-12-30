@@ -127,6 +127,24 @@ pub(crate) fn call(name: &str, args: &[Rational], places: Option<u32>) -> Result
             return exact_l(name, args, n).map_err(|e| format!("{name}: {e}"));
         }
         #[cfg(feature = "lfunctions")]
+        "delta_period_ratio" | "delta_scaled_l_ratio" => {
+            arity(name, args, 2)?;
+            let index = |i| {
+                u32::try_from(unsigned(&int(i)?, name)?)
+                    .map_err(|_| format!("{name}: critical index too large"))
+            };
+            let (s, t) = (index(0)?, index(1)?);
+            let periods = puremp::lfunctions::LevelOneCuspForm::discriminant()
+                .critical_periods()
+                .map_err(|e| format!("{name}: {e}"))?;
+            return if name == "delta_period_ratio" {
+                periods.quotient(s, t)
+            } else {
+                periods.scaled_l_quotient(s, t)
+            }
+            .map_err(|e| format!("{name}: {e}"));
+        }
+        #[cfg(feature = "lfunctions")]
         "ramanujan_tau"
         | "partitions"
         | "j_coefficient"
@@ -393,6 +411,11 @@ fn approximate(
         "asin" | "acos" | "asinpi" | "acospi" if args[0].abs() > Rational::ONE => {
             return Err(format!("{name}: {}", puremp::Error::Domain));
         }
+        "generalized_stieltjes" => {
+            let n = unsigned(&as_int(&args[0], name)?, name)?;
+            Float::checked_generalized_stieltjes_rational(n, &args[1], p, Nearest)
+                .map_err(|e| format!("{name}: {e}"))?
+        }
         #[cfg(feature = "complex")]
         "hurwitz_zeta" => arg(0)
             .checked_hurwitz_zeta_rational(&args[1], p, Nearest)
@@ -495,6 +518,10 @@ pub(crate) fn list(prefix: &str) {
         "dirichlet_beta(s)",
         #[cfg(feature = "lfunctions")]
         "ramanujan_tau(n)",
+        #[cfg(feature = "lfunctions")]
+        "delta_period_ratio(s, t)",
+        #[cfg(feature = "lfunctions")]
+        "delta_scaled_l_ratio(s, t)",
         #[cfg(feature = "lfunctions")]
         "eisenstein_coefficient(weight, n)",
         #[cfg(feature = "lfunctions")]

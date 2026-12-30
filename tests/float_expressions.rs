@@ -218,6 +218,8 @@ fn checked_special_functions_and_integer_parameters() {
         ("regularized_beta(1,1,1/2)", "1/2"),
         ("hypergeometric_2f1(-1,2,2,1/4)", "3/4"),
         ("hurwitz_zeta(2,1)", "zeta(2)"),
+        ("stieltjes(0)", "euler_gamma"),
+        ("generalized_stieltjes(1,1)", "stieltjes(1)"),
         ("polygamma(1,1)", "zeta(2)"),
         ("jacobi_sn(0,1/2)", "0"),
     ] {
@@ -225,6 +227,7 @@ fn checked_special_functions_and_integer_parameters() {
     }
     assert_eq!(eval("legendre(-1,1)"), Err(Error::Domain));
     assert_eq!(eval("polylog(1.5,0)"), Err(Error::Domain));
+    assert_eq!(eval("stieltjes(1/2)"), Err(Error::Domain));
     assert_eq!(eval("polygamma(2^1000000,1)"), Err(Error::ResourceLimit));
     assert_eq!(eval("hypergeometric_2f1(1,1,2)"), Err(Error::Parse));
     assert_eq!(eval("gamma_p(1,2,3)"), Err(Error::Parse));
@@ -237,6 +240,13 @@ fn analytic_expressions() {
     assert_eq!(eval("dirichlet_eta(1)"), eval("ln2"));
     assert_eq!(eval("dirichlet_beta(1)"), eval("quadratic_l(-4,1)"));
     assert_eq!(eval("riemann_xi(0)"), eval("1/2"));
+    assert!(eval("hardy_z_derivative(0)").is_zero());
+    let delta = puremp::lfunctions::LevelOneCuspForm::discriminant();
+    assert_eq!(
+        eval("delta_l(6)"),
+        delta.checked_l(6, 100, TowardPositive).unwrap()
+    );
+    assert_eq!(eval("delta_completed_l(4)"), eval("delta_completed_l(8)"));
     assert_eq!(eval("zeta_regularized(1)"), eval("euler_gamma"));
     assert_eq!(
         eval("hurwitz_zeta_derivative(0,1)"),

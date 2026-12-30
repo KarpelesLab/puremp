@@ -129,6 +129,8 @@ The default `lfunctions` feature also provides these operations.
 |---|---|
 | `quadratic_l(d, s)` | Dirichlet L-value of the Kronecker character for discriminant d, exact for nonpositive integral s |
 | `ramanujan_tau(n)` | nth Fourier coefficient of Δ. The existing `tau(n)` counts divisors. |
+| `delta_period_ratio(s, t)` | Exact quotient Λ(Δ,s)/Λ(Δ,t) of completed critical values |
+| `delta_scaled_l_ratio(s, t)` | Exact L(Δ,s)/((2π)^(s−t) L(Δ,t)) |
 | `eisenstein_coefficient(weight, n)` | Coefficient of qⁿ in the normalized Eisenstein series |
 | `j_coefficient(n)` | Coefficient of qⁿ in the modular j-invariant, starting at n = −1 |
 | `partitions(n)` | Number of unrestricted integer partitions |
@@ -166,13 +168,14 @@ the following real functions, among others.
 | Probability transforms | `sigmoid`, `softplus`, `log_sigmoid`, `logit` |
 | Gamma and derivatives | `gamma(x)`, `ln_gamma(x)`, `digamma(x)`, `polygamma(n, x)` |
 | Zeta and polylogarithms | `zeta(s)`, `hurwitz_zeta(s, a)`, `polylog(n, x)` |
+| Stieltjes constants | `stieltjes(n)`, `generalized_stieltjes(n, a)` with order 0 through 256 and a positive rational shift |
 | Gaussian integrals | `erf`, `erfc`, `erfcx`, `erfi`, `erf_inv`, `erfc_inv`, `dawson` |
 | Bessel functions | `bessel_j(n, x)`, `bessel_y(n, x)`, `bessel_i(n, x)`, `bessel_k(n, x)` and their `spherical_` variants |
 | Classical polynomials | `legendre(n, x)`, `hermite(n, x)`, `laguerre(n, x)`, `chebyshev_t(n, x)`, `chebyshev_u(n, x)` |
 | Hypergeometric functions | `hypergeometric_0f1(b, x)`, `hypergeometric_1f1(a, b, x)`, `hypergeometric_2f1(a, b, c, x)` |
 
 With `complex` enabled, the real calculator also accepts
-`riemann_xi(s)`, `riemann_siegel_theta(t)`, `hardy_z(t)` and
+`riemann_xi(s)`, `riemann_siegel_theta(t)`, `hardy_z(t)`, `hardy_z_derivative(t)` and
 the `_derivative`, `_regularized` and `_regularized_derivative`
 variants of both `zeta` and `hurwitz_zeta`. Regularization subtracts
 1/(s−1) before evaluation, giving a finite value at s = 1.
@@ -180,6 +183,9 @@ Derivatives are taken in s. These Hurwitz functions preserve the exact
 rational shift. See the [analytic conventions](complex_zeta.md).
 With `lfunctions`, `dirichlet_eta`, `dirichlet_beta`, `quadratic_l` and
 `quadratic_l_derivative` accept real s within the library's work limits.
+Use `delta_l(n)` and `delta_completed_l(n)` for critical integers 1 through
+11. The two exact ratio functions require indices of the same parity.
+See [critical L-values](cusp_l.md) and [period ratios](periods.md).
 
 Use `si(x)` to integrate sin(t)/t from zero to x or `shi(x)` for sinh(t)/t.
 The cosine integrals `ci(x)` and `chi(x)` require x > 0. The even integral

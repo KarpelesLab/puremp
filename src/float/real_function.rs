@@ -198,6 +198,8 @@ functions! { |p, m|
     lower_incomplete_gamma(a, x) => a.checked_lower_incomplete_gamma(x, p, m);
     upper_incomplete_gamma(a, x) => a.checked_upper_incomplete_gamma(x, p, m);
     hurwitz_zeta(s, a) => s.checked_hurwitz_zeta(a, p, m);
+    stieltjes(n) => Float::checked_stieltjes(integer(n)?, p, m);
+    generalized_stieltjes(n, a) => a.checked_generalized_stieltjes(integer(n)?, p, m);
     fma(x, y, z) => x.checked_fma(y, z, p, m);
     rootn(x, n) => x.checked_rootn(integer(n)?, p, m);
     elliptic_f(phi, parameter) => parameter.checked_elliptic_f(phi, p, m);
@@ -247,6 +249,8 @@ functions! { |p, m|
     #[cfg(feature = "complex")]
     hardy_z(t) => t.checked_hardy_z(p, m);
     #[cfg(feature = "complex")]
+    hardy_z_derivative(t) => t.checked_hardy_z_derivative(p, m);
+    #[cfg(feature = "complex")]
     hurwitz_zeta_derivative(s, a) => s.checked_hurwitz_zeta_derivative(a, p, m);
     #[cfg(feature = "complex")]
     hurwitz_zeta_regularized(s, a) => s.checked_hurwitz_zeta_regularized(a, p, m);
@@ -260,4 +264,8 @@ functions! { |p, m|
     quadratic_l(d, s) => crate::lfunctions::DirichletCharacter::quadratic(integer(d)?)?.checked_l(s, p, m);
     #[cfg(feature = "lfunctions")]
     quadratic_l_derivative(d, s) => crate::lfunctions::DirichletCharacter::quadratic(integer(d)?)?.checked_l_derivative(s, p, m);
+    #[cfg(feature = "lfunctions")]
+    delta_l(n) => crate::lfunctions::LevelOneCuspForm::discriminant().checked_l(integer(n)?, p, m);
+    #[cfg(feature = "lfunctions")]
+    delta_completed_l(n) => crate::lfunctions::LevelOneCuspForm::discriminant().checked_completed_l(integer(n)?, p, m);
 }

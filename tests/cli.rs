@@ -318,6 +318,13 @@ fn exact_special_values_and_function_discovery() {
 #[cfg(feature = "float")]
 #[test]
 fn special_function_arguments_and_constants() {
+    assert_eq!(
+        run(
+            &["--approx", "10"],
+            "stieltjes(1)\ngeneralized_stieltjes(2,1/3)\n"
+        ),
+        "-0.0728158455\n3.6191639096\n"
+    );
     let input = "polygamma(1,1)\npolylog(2,1/2)\nbessel_j(1,0)\nhypergeometric_2f1(1,1,2,1/2)\neuler_gamma()\n";
     assert_eq!(
         run(&["--approx", "10"], input),
@@ -328,6 +335,7 @@ fn special_function_arguments_and_constants() {
         "polylog(1/2,1)",
         "legendre(-1,0)",
         "hypergeometric_2f1(1,2,3)",
+        "generalized_stieltjes(1+1/10**80,1/3)",
     ] {
         assert!(
             run(&["--approx", "8"], &format!("{bad}\n")).starts_with("error: "),
@@ -339,6 +347,18 @@ fn special_function_arguments_and_constants() {
 #[cfg(feature = "lfunctions")]
 #[test]
 fn modular_coefficients_and_l_values() {
+    let critical = "delta_period_ratio(3,1)\ndelta_scaled_l_ratio(4,6)\n:approx 10\ndelta_l(6)\ndelta_completed_l(6)\nhardy_z_derivative(0)\n";
+    assert_eq!(
+        run(&[], critical),
+        "691/1620\n25\n0.7921228386\n0.0015448794\n0.0000000000\n"
+    );
+    for bad in [
+        "delta_period_ratio(2,1)",
+        "delta_scaled_l_ratio(4/3,6)",
+        "delta_period_ratio(13,3)",
+    ] {
+        assert!(run(&[], &format!("{bad}\n")).starts_with("error: "));
+    }
     let input = "quadratic_l(-4,0)\nramanujan_tau(4)\nj_coefficient(-1)\nj_coefficient(1)\nsums_of_squares(2,5)\npartitions(100)\neisenstein_coefficient(4,2)\n:approx 10\ndirichlet_eta(1)\ndirichlet_beta(1)\nquadratic_l(-4,1)\nriemann_xi(0)\nriemann_siegel_theta(0)\nhardy_z(0)\nzeta_regularized(1)\nzeta_derivative(0)\nhurwitz_zeta(2,1/3)\n";
     assert_eq!(
         run(&[], input),

@@ -48,6 +48,28 @@ isolation. Run them with `cargo run --example numerical_cookbook`.
 For more examples, see the guides to [special functions](docs/special.md),
 [probability and fitting](docs/stats.md) and [numerical solvers](docs/numerics.md).
 
+### Almost π
+
+How long does 355/113 stay the closest fraction to π as you raise
+the denominator limit? Try the [π guide](docs/pi.md) or ask the calculator.
+
+```console
+$ puremp -e 'best_pi(314)'
+355/113
+$ puremp -e 'best_pi(16603)'
+355/113
+$ puremp -e 'best_pi(16604)'
+52163/16604
+$ puremp --pi-hex-block 47 12
+0082efa98ec4
+```
+
+Run `cargo run --release --example almost_pi` to see
+[eight methods certify the same 3,141 decimal places](docs/almost_pi.md).
+For a single expansion use `Float::pi_digits(3141)?`. To compare
+Chudnovsky and Machin through one million places, see the
+[π benchmark](docs/pi_algorithms.md#reproducing-the-timings).
+
 ### Updating existing numerical code
 
 The following changes let you control the final rounding or retain small
@@ -173,7 +195,8 @@ refine an enclosure until both bounds round to the same value.
 | Airy and integer-order Bessel functions | `airy_ai`, `airy_bi`, `bessel_j`, `bessel_y`, `bessel_i`, `bessel_k` |
 | Spherical Bessel functions | `spherical_bessel_j`, `spherical_bessel_y`, `spherical_bessel_i`, `spherical_bessel_k` |
 | Struve functions | `struve_h`, `struve_l` |
-| Constants | `pi`, `e`, `ln2`, `euler_gamma`, `catalan` |
+| Constants | [`pi`](docs/pi.md), `e`, `ln2`, `euler_gamma`, `catalan` |
+| [Additional constants](docs/more_constants.md) | `tau`, `sqrt_pi`, `inv_pi`, `golden_ratio`, `apery`, `glaisher`, `khinchin` |
 | Circular functions and inverses | `sin`, `cos`, `sin_cos`, `tan`, `asin`, `acos`, `atan`, `atan2` |
 | Cardinal sines | `sinc` for sin(x)/x, `sincpi` for sin(πx)/(πx) |
 | Angles in multiples of π | `sinpi`, `cospi`, `sin_cospi`, `tanpi`, `asinpi`, `acospi`, `atanpi`, `atan2pi` |

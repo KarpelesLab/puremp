@@ -9,6 +9,18 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
 
 ### Added
 
+- [Almost π](docs/pi.md) includes certified decimal and hexadecimal
+  digits, hexadecimal blocks at arbitrary supported offsets via BBP,
+  and closest fractions of named constants with signed rational error
+  bounds. Use these from Rust, C, Python, WebAssembly or the
+  [calculator](docs/cli.md). The [eight-method example](docs/almost_pi.md)
+  certifies 3,141 places independently with each method.
+- [Seven correctly rounded constants](docs/more_constants.md) including
+  τ, √π, 1/π, the golden ratio and the constants of Apéry,
+  Glaisher–Kinkelin and Khinchin.
+- [Exact verification of Machin identities](docs/machin.md) including
+  whole turns. `identify::machin_like` now verifies its result before
+  returning it.
 - [Real algebraic numbers and polynomial roots](docs/algebraic.md) now
   support checked construction, indexed selection, exact polynomial
   signs, real nth roots, composed sums and products, root images and
@@ -92,6 +104,13 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
 
 ### Changed
 
+- Use [Chudnovsky binary splitting](docs/pi_algorithms.md) above the
+  embedded π table. Both Chudnovsky and Machin are available directly
+  with serial and parallel evaluation. The `pi_bench` example compares
+  them through one million decimal places.
+- Stop `Rational::approximate` when the next continued fraction
+  denominator exceeds the limit. Compare the two candidates using
+  the Euclidean remainders.
 - Use integer power sums in place of dense companion matrix operations
   for algebraic sums and products. Predict dyadic root enclosures with
   Newton steps and verify the boundaries by exact polynomial signs.

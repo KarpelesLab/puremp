@@ -84,6 +84,7 @@ The second column lists additional features when building with
 | --- | --- | --- |
 | Large integers | None | `Nat` and `Int` methods `mul_parallel`, `factorize_parallel`, plus `Int::factorial_parallel` and `Int::binomial_parallel` |
 | Certified constants | `float` | `Float::pi_parallel`, `ln2_parallel`, `e_parallel`, `catalan_parallel`, `euler_gamma_parallel` and their checked variants |
+| [π series and digits](pi_algorithms.md) | `float` | `Float::checked_pi_chudnovsky_parallel`, `checked_pi_machin_parallel`, `pi_digits_parallel` |
 | Float reductions | `float` | `sum_parallel`, `dot_parallel`, `weighted_sum_parallel`, `norm_parallel`, `logsumexp_parallel` and their `checked_` variants |
 | Dense matrices | `matrix` | `Matrix::mul_parallel`, `Matrix<Int>::determinant_parallel` and, with `float`, `checked_mul_parallel` |
 | Dense factorizations | `linalg` | `lu_parallel`, `cholesky_parallel`, `qr_parallel`, `pivoted_qr_parallel`, `inverse_parallel`, `svd_parallel`, `singular_values_parallel`, `symmetric_eigen_parallel`. Add `complex` for `eigen_parallel` |

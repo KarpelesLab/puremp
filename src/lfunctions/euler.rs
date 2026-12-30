@@ -7,6 +7,8 @@ use alloc::{vec, vec::Vec};
 // A small degree or truncation index can encode an enormous expansion.
 // Check dimensions before allocation, then count actual limbs so that
 // cancellation and small coefficients still permit long expansions.
+mod transforms;
+
 const MAX_DEGREE: usize = 4096;
 pub(super) const MAX_ORDER: usize = 1 << 20;
 const MAX_PRODUCTS: usize = 1 << 24;
@@ -218,26 +220,7 @@ impl EulerFactor {
         if degree > MAX_DEGREE {
             return Err(Error::ResourceLimit);
         }
-        let (a, b) = (self.polynomial.coeffs(), rhs.polynomial.coeffs());
-        if a.len().min(b.len()) >= KRONECKER_THRESHOLD {
-            let slot = packed::slot_bits(a, b);
-            if u64::from(slot) * (degree + 1) as u64 <= 64 * MAX_LIMBS as u64 {
-                return Self::new(packed::prefix(a, b, slot, degree + 1));
-            }
-        }
-        // Finish one coefficient at a time for short inputs or when a
-        // single large parameter would exhaust the packing budget.
-        let mut c = Vec::with_capacity(degree + 1);
-        let mut remaining = MAX_LIMBS;
-        for j in 0..=degree {
-            let mut x = Int::ZERO;
-            for i in j.saturating_sub(rhs.degree())..=self.degree().min(j) {
-                x.addmul(&a[i], &b[j - i]);
-            }
-            charge(&mut remaining, &x)?;
-            c.push(x);
-        }
-        Self::new(c)
+        Self::new(product(self.polynomial.coeffs(), rhs.polynomial.coeffs())?)
     }
 
     /// Substitutes χ(p) X for X in this local denominator. At a prime
@@ -268,6 +251,12 @@ impl EulerFactor {
         let degree = self.degree() * rhs.degree();
         if degree > MAX_DEGREE {
             return Err(Error::ResourceLimit);
+        }
+        if self.degree() == 1 {
+            return rhs.scale_parameters(&-&self.polynomial.coeffs()[1]);
+        }
+        if rhs.degree() == 1 {
+            return self.scale_parameters(&-&rhs.polynomial.coeffs()[1]);
         }
         let mut sums = self.power_sums(degree)?;
         let other = rhs.power_sums(degree)?;
@@ -347,6 +336,31 @@ impl EulerFactor {
     }
 }
 
+// Both slices are nonempty. Preserve trailing zeros for the
+// even/odd splitting used in local base change.
+fn product(a: &[Int], b: &[Int]) -> Result<Vec<Int>> {
+    let degree = a.len() + b.len() - 2;
+    if a.len().min(b.len()) >= KRONECKER_THRESHOLD {
+        let slot = packed::slot_bits(a, b);
+        if u64::from(slot) * (degree + 1) as u64 <= 64 * MAX_LIMBS as u64 {
+            return Ok(packed::prefix(a, b, slot, degree + 1));
+        }
+    }
+    // Finish one coefficient at a time for short inputs or when a
+    // single large parameter would exhaust the packing budget.
+    let mut c = Vec::with_capacity(degree + 1);
+    let mut remaining = MAX_LIMBS;
+    for j in 0..=degree {
+        let mut x = Int::ZERO;
+        for i in j.saturating_sub(b.len() - 1)..=(a.len() - 1).min(j) {
+            x.addmul(&a[i], &b[j - i]);
+        }
+        charge(&mut remaining, &x)?;
+        c.push(x);
+    }
+    Ok(c)
+}
+
 // Newton identities for the denominator (−) or its reciprocal (+).
 // Given the power sums of the input parameters, solve
 // j cⱼ = ± Σ_{i=1}^j s_{i·stride} c_{j−i} for the powered parameters.
@@ -361,9 +375,13 @@ fn newton(sums: &[Int], degree: usize, stride: usize, reciprocal: bool) -> Resul
         for i in 1..=j {
             x.addmul(&sums[i * stride], &out[j - i]);
         }
-        x = x.div_exact(&Int::from(j));
-        charge(&mut remaining, &x)?;
-        out.push(if reciprocal { x } else { -x });
+        // Externally supplied traces need not give integral coefficients.
+        let (q, r) = x.div_rem_trunc(&Int::from(j));
+        if !r.is_zero() {
+            return Err(Error::Domain);
+        }
+        charge(&mut remaining, &q)?;
+        out.push(if reciprocal { q } else { -q });
     }
     Ok(out)
 }

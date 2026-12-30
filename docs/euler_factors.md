@@ -36,6 +36,8 @@ in the first example.
 | `tensor` | All products αᵢβⱼ |
 | `symmetric_power(k)` | Products of k parameters with repeated indices allowed, ignoring order |
 | `exterior_power(k)` | Products of k parameters with distinct indices, ignoring order |
+| `scale_parameters(&a)` | Multiply every parameter by the integer a |
+| `base_change(f)` | Raise each parameter to the positive power f |
 
 For example, the tensor square decomposes into the symmetric square
 and the exterior square. This example checks the identity for the
@@ -56,6 +58,39 @@ These operations transform the given multisets. Use them as local
 representation formulas at unramified primes. At ramified primes the
 denominator alone can lose information about inertia. Supply the
 appropriate local factors separately there.
+
+### Reconstructing local factors and changing residue degree
+
+Given the degree d and the traces s₁ through s_d of the powers of a
+matrix, `EulerFactor::from_power_sums` reconstructs the denominator
+by Newton's identities. Include the degree as the first entry. Each
+division must be exact and the resulting denominator must have degree d.
+If the matrix has zero eigenvalues, use the number of nonzero eigenvalues
+with multiplicity for d.
+
+```rust
+use puremp::{Int, lfunctions::EulerFactor};
+
+let f = EulerFactor::from_power_sums(&[2, 3, -1].map(Int::from))?;
+assert_eq!(f.polynomial().coeffs(), [1, -3, 5].map(Int::from));
+let above = f.base_change(2)?;
+assert_eq!(above.polynomial().coeffs(), [1, 1, 25].map(Int::from));
+let local = above.substitute_power(2)?;
+assert_eq!(local.polynomial().coeffs(), [1, 0, 1, 0, 25].map(Int::from));
+# Ok::<(), puremp::Error>(())
+```
+
+At an unramified place of residue degree f, Frobenius acts by its f-th
+power. `base_change(f)` computes the factor in the variable (pᶠ)^(−s).
+To express it in X = p^(−s), use `substitute_power(f)` to replace its
+variable by Xᶠ. For example, the pair of operations above gives
+(1−α₁²X²)(1−α₂²X²).
+
+Each factor of two in f uses P(X)P(−X) = E(X²)² − X²O(X²)², with
+P(X) = E(X²) + XO(X²). For the remaining odd part g the algorithm
+selects every g-th power sum. If d ≥ 2 the bound df ≤ 2²⁰ applies,
+along with the ordinary expansion limits on the selected trace table.
+Substitution requires df ≤ 4,096.
 
 ### A finite coefficient table
 

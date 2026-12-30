@@ -351,3 +351,71 @@ fn parameter_timings() {
         );
     }
 }
+
+#[test]
+fn trace_reconstruction_and_base_change() {
+    for f in [
+        parameters(&[]),
+        parameters(&[-5]),
+        parameters(&[1, 1, -1, -3]),
+        factor(&[1, 0, 1]),
+        factor(&[1, -2, 5, 1, 0, 3]),
+        factor(&[1, 0, 0, -4]),
+    ] {
+        let traces = f.power_sums(f.degree()).unwrap();
+        assert_eq!(EulerFactor::from_power_sums(&traces), Ok(f.clone()));
+        let all = f.power_sums(256).unwrap();
+        for d in 1..=16 {
+            let base = f.base_change(d).unwrap();
+            let expected: Vec<_> = all.iter().step_by(d).take(17).cloned().collect();
+            assert_eq!(base.power_sums(16).unwrap(), expected);
+            let local = f.substitute_power(d).unwrap();
+            let h = f.coefficients(16).unwrap();
+            for (i, a) in local.coefficients(16 * d).unwrap().iter().enumerate() {
+                assert_eq!(a, if i % d == 0 { &h[i / d] } else { &Int::ZERO });
+            }
+        }
+        for k in [-7, -2, 0, 1, 8] {
+            let g = f.scale_parameters(&Int::from(k)).unwrap();
+            let h = f.coefficients(12).unwrap();
+            for (i, x) in g.coefficients(12).unwrap().iter().enumerate() {
+                assert_eq!(x, &h[i].mul(&Int::from(k).pow(i as u64)));
+            }
+        }
+    }
+    let v = vec![Int::from(-2); 81];
+    let f = EulerFactor::from_parameters(&v).unwrap();
+    assert_eq!(
+        f.base_change(4),
+        EulerFactor::from_parameters(&vec![Int::from(16); 81])
+    );
+    assert_eq!(parameters(&[1, -1]).base_change(2), Ok(parameters(&[1, 1])));
+    assert_eq!(factor(&[1, 0, 1]).base_change(2), Ok(parameters(&[-1, -1])));
+    let wide = Int::ONE.mul_2k(500);
+    let g = parameters(&[3, -5]).scale_parameters(&wide).unwrap();
+    assert_eq!(
+        g,
+        EulerFactor::from_parameters(&[wide.mul_u64(3), -wide.mul_u64(5)]).unwrap()
+    );
+}
+
+#[test]
+fn local_transform_domains() {
+    for row in [&[][..], &[1], &[1, 0], &[2, 1, 0], &[3, 0, 0, 1], &[0, 1]] {
+        assert_eq!(EulerFactor::from_power_sums(&ints(row)), Err(Error::Domain));
+    }
+    assert_eq!(
+        EulerFactor::from_power_sums(&vec![Int::ZERO; 4098]),
+        Err(Error::ResourceLimit)
+    );
+    let f = factor(&[1, 0, -1]);
+    assert_eq!(f.base_change(0), Err(Error::Domain));
+    assert_eq!(f.substitute_power(0), Err(Error::Domain));
+    assert_eq!(f.base_change(usize::MAX), Err(Error::ResourceLimit));
+    assert_eq!(f.substitute_power(usize::MAX), Err(Error::ResourceLimit));
+    assert_eq!(f.substitute_power(2048).unwrap().degree(), 4096);
+    assert_eq!(
+        parameters(&[]).substitute_power(usize::MAX),
+        Ok(parameters(&[]))
+    );
+}

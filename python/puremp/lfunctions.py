@@ -96,6 +96,8 @@ _ch.optional("l_at_nonpositive_coefficients", _M, _H, _U64)
 _ch.optional("jacobi_sum_coefficients", _M, _H, _H)
 _ch.optional("summatory", _I, _H, _I)
 _ch.optional("summatory_coefficients", _M, _H, _I)
+_ch.optional("power_sum", _I, _H, _I, _U64)
+_ch.optional("power_sum_coefficients", _M, _H, _I, _U64)
 _ch.optional("complex_summatory", _C, _H, _I, _U64, _CInt)
 _ch.optional("value", _C, _H, _Size, _U64, _CInt)
 for _name in ("l", "l_derivative"):
@@ -201,6 +203,14 @@ class DirichletCharacter(_Object):
     def summatory_coefficients(self, end):
         """Count each root of unity from 1 through end, in exponent order."""
         return _integers(_ch.require("summatory_coefficients")(self, Int(end)))
+
+    def power_sum(self, end, k):
+        """Sum chi(n) * n**k for a real character over 1 through end, with 0 <= k <= 512."""
+        return self._call("power_sum", self, Int(end), _integer(k, 64), result=Int)
+
+    def power_sum_coefficients(self, end, k):
+        """Sum n**k over 1 through end grouped by root exponent, with 0 <= k <= 512."""
+        return _integers(_ch.require("power_sum_coefficients")(self, Int(end), _integer(k, 64)))
 
     def complex_summatory(self, end, precision=53, rounding=RoundingMode.NEAREST):
         """Return the rounded Complex sum from 1 through end for any character."""

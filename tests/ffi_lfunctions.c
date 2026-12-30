@@ -104,6 +104,21 @@ static void characters(const PurempFloat *one, const PurempComplex *s) {
     PurempInt *end = puremp_int_from_str("5000000000000000000000000000002");
     PurempInt *negative = puremp_int_from_i64(-1);
     PurempMatrix *prefix = puremp_character_summatory_coefficients(quartic, end);
+    PurempInt *twelve = puremp_int_from_i64(12);
+    PurempMatrix *powers = puremp_character_power_sum_coefficients(quartic, twelve, 2);
+    integer(puremp_character_power_sum(square, twelve, 2), -15);
+    integer(puremp_character_power_sum(square, end, 0), 0);
+    integer(puremp_character_power_sum(square, end, 1), -1);
+    assert(!puremp_character_power_sum(quartic, end, 2));
+    assert(!puremp_character_power_sum(square, negative, 3));
+    assert(!puremp_character_power_sum(square, end, UINT64_MAX));
+    assert(!puremp_character_power_sum(square, NULL, 1));
+    assert(!puremp_character_power_sum(NULL, end, 1));
+    assert(!puremp_character_power_sum_coefficients(quartic, negative, 1));
+    assert(!puremp_character_power_sum_coefficients(quartic, end, 513));
+    assert(!puremp_character_power_sum_coefficients(NULL, end, 0));
+    assert(!puremp_character_power_sum_coefficients(quartic, NULL, 2));
+    puremp_int_free(twelve);
     pair(puremp_character_complex_summatory(quartic, end, 53, 0), 1, 1);
     integer(puremp_character_summatory(square, end), 0);
     assert(!puremp_character_summatory(quartic, end));
@@ -115,6 +130,7 @@ static void characters(const PurempFloat *one, const PurempComplex *s) {
     puremp_int_free(end);
     puremp_int_free(negative);
     puremp_character_free(quartic);
+    row(powers, (const char *[]) { "158", "197", "97", "73" });
     row(prefix, (const char *[]) {
         "1000000000000000000000000000001", "1000000000000000000000000000001",
         "1000000000000000000000000000000", "1000000000000000000000000000000"

@@ -67,6 +67,31 @@ class Characters(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.quartic.summatory(1)
 
+    def test_weighted_sums(self):
+        self.assertEqual(self.beta.power_sum(12, 2), -72)
+        values = self.quartic.power_sum_coefficients(Int(12), 2)
+        self.assertEqual(values, (158, 197, 97, 73))
+        self.assertTrue(all(isinstance(x, Int) for x in values))
+        n = 10**100
+        self.assertEqual(self.beta.power_sum(n, 2), -(n*n // 2))
+        self.assertEqual(self.beta.power_sum(n, 0), self.beta.summatory(n))
+        self.assertEqual(self.quartic.power_sum_coefficients(n+2, 0),
+                         self.quartic.summatory_coefficients(n+2))
+        with self.assertRaises(ValueError):
+            self.quartic.power_sum(12, 2)
+        for f in (self.beta.power_sum, self.quartic.power_sum_coefficients):
+            for end, k in ((-1, 1), (2, 513)):
+                with self.assertRaises(ValueError):
+                    f(end, k)
+            for k in (-1, 1 << 64):
+                with self.assertRaises(OverflowError):
+                    f(1, k)
+            with self.assertRaises(TypeError):
+                f(1, 1.5)
+            with patch.object(DirichletCharacter._api, f.__name__, None):
+                with self.assertRaises(NotImplementedError):
+                    f(1, 0)
+
     def test_analytic(self):
         self.assertIsInstance(self.beta.l(1), Float)
         self.assertEqual(self.beta.l(1), 0.7853981633974483)

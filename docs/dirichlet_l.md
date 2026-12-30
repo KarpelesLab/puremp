@@ -282,6 +282,19 @@ assert_eq!(c, [158, 197, 97, 73].map(Int::from));  // 61 + 124i
 # Ok::<(), puremp::Error>(())
 ```
 
+Python accepts an integer endpoint and returns an `Int` or a tuple of
+`Int` values in the same order.
+
+```python
+from puremp import DirichletCharacter
+
+beta = DirichletCharacter.quadratic(-4)
+n = 10**100
+assert beta.power_sum(n, 2) == -(n*n // 2)
+chi = DirichletCharacter.from_exponents(5, 4, [None, 0, 1, 3, 2])
+assert chi.power_sum_coefficients(12, 2) == (158, 197, 97, 73)
+```
+
 Write N = qL + s with 0 ≤ s < q. A residue a contributes
 `T_L(a) = ∑ (a + qt)^k` over 0 ≤ t < L, with one extra term for
 a ≤ s. The implementation constructs both period polynomials from
@@ -442,6 +455,7 @@ PurempComplex *quartic_l(const PurempComplex *s) {
 ```
 
 For an exact result, `puremp_character_l_at_nonpositive_coefficients`,
+`puremp_character_power_sum_coefficients`,
 `puremp_character_summatory_coefficients` and
 `puremp_character_jacobi_sum_coefficients` return a one-row
 `PurempMatrix`. Read a coefficient with `puremp_matrix_get(m, 0, j)`,

@@ -240,6 +240,18 @@ operation! {
     }
 }
 operation! {
+    /// Exact sum of χ(n) nᵏ for a real character over 1 through end.
+    fn puremp_character_power_sum(c: PurempCharacter, end: PurempInt; k: u64) -> PurempInt {
+        c.power_sum(end, k).ok()
+    }
+}
+operation! {
+    /// One row of sums of nᵏ grouped by the exponent of χ(n).
+    fn puremp_character_power_sum_coefficients(c: PurempCharacter, end: PurempInt; k: u64) -> PurempMatrix {
+        integer_row(c.power_sum_coefficients(end, k).ok()?.into_iter())
+    }
+}
+operation! {
     /// Exact L(−n,χ) for a real character.
     fn puremp_character_l_at_nonpositive(c: PurempCharacter; n: u64) -> PurempRat {
         c.l_at_nonpositive(n).ok()

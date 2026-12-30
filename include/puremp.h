@@ -592,6 +592,12 @@ PurempCharacter *puremp_character_mul(const PurempCharacter *a, const PurempChar
 PurempInt *puremp_character_summatory(const PurempCharacter *c, const PurempInt *end);
 PurempMatrix *puremp_character_summatory_coefficients(const PurempCharacter *c, const PurempInt *end);
 
+/* Weight each summand above by n^k for k <= 512. The scalar requires
+ * a real character. The row contains one integer per root in the same
+ * exponent order. Domain and resource errors return NULL. */
+PurempInt *puremp_character_power_sum(const PurempCharacter *c, const PurempInt *end, uint64_t k);
+PurempMatrix *puremp_character_power_sum_coefficients(const PurempCharacter *c, const PurempInt *end, uint64_t k);
+
 /* Exact L(-n,chi) for a real character, with n <= 512. */
 PurempRat *puremp_character_l_at_nonpositive(const PurempCharacter *c, uint64_t n);
 /* Each coefficient vector is an owned one-row rational matrix, indexed by

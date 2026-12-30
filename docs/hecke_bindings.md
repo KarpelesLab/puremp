@@ -16,8 +16,8 @@ index whose prime divisors are all at most 65,536.
 For [certified real coefficients](hecke_embeddings.md), build a plan
 at 1 through 4096 bits. The plan owns the exact table and orders the
 embeddings by increasing exact T₂ eigenvalue, starting at index zero.
-Each coefficient interval gives the two directed roundings. The Sturm
-storage bound admits dimensions through 29. Unresolved rounding after
+Each coefficient interval gives the two directed roundings. All 250
+nonempty spaces through weight 512 fit the root table. Unresolved rounding after
 4096 extra bits returns an error.
 
 ## Python

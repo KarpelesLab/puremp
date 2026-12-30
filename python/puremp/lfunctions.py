@@ -1920,7 +1920,7 @@ class HeckeEmbeddings(_Object):
 
     The plan owns a copy of the exact table. Embedding indices start at
     zero. Fourier indices past the table require prime divisors <= 65536.
-    The Sturm storage bound admits dimensions through 29. Unresolved
+    The root table supports dimensions through 42. Unresolved
     rounding after 4096 extra bits raises ValueError.
     """
 

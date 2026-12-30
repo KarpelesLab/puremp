@@ -1,7 +1,7 @@
 //! Certified real embeddings of the simultaneous level-one eigenforms.
 use super::HeckeEigenforms;
 use crate::{
-    Error, Float, Int, Poly, Result, RoundingMode, SturmSequence, special::bounds::Bounds,
+    Error, Float, Int, Poly, RealRootTable, Result, RoundingMode, special::bounds::Bounds,
 };
 use RoundingMode::{TowardNegative as Down, TowardPositive as Up};
 use alloc::{borrow::Cow, vec::Vec};
@@ -15,7 +15,7 @@ const GUARDS: [u64; 4] = [96, 256, 1024, 4096];
 #[derive(Clone)]
 pub struct HeckeEmbeddings {
     forms: HeckeEigenforms,
-    sequence: SturmSequence,
+    sequence: RealRootTable,
     shift: u64,
     precision: u64,
     roots: Vec<Root>,
@@ -40,8 +40,7 @@ struct Root {
 
 impl HeckeEigenforms {
     /// Certify all real embeddings at a common precision of 1 through 4096
-    /// bits. The plan owns its exact coefficient table. The Sturm chain
-    /// size test is described on [`HeckeEmbeddings`].
+    /// bits. The plan verifies all real roots and owns the exact coefficient table.
     pub fn real_embeddings(&self, precision: u64) -> Result<HeckeEmbeddings> {
         if precision == 0 {
             return Err(Error::Domain);
@@ -61,9 +60,10 @@ impl HeckeEigenforms {
             .map(|(j, c)| u64::from(c.bit_len()) + j as u64 * shift)
             .max()
             .unwrap();
-        // Same subresultant storage estimate as the checked rational
-        // constructor. The input is integral and d ≤ 42 already.
-        if height > 16_384 || (d as u64).pow(3) * (height + 16) > 1 << 27 {
+        // Store at most (d+1)(d+2)/2 derivative coefficients. Each
+        // differentiation adds at most six bits since d ≤ 42.
+        let count = (d + 1) * (d + 2) / 2;
+        if height > 16_384 || count as u64 * (height + 6 * d as u64) > 1 << 27 {
             return Err(Error::ResourceLimit);
         }
         let scaled = Poly::new(
@@ -73,10 +73,7 @@ impl HeckeEigenforms {
                 .map(|(j, c)| c.mul_2k(j as u64 * shift))
                 .collect(),
         );
-        let sequence = SturmSequence::from_integer(&scaled);
-        if sequence.real_root_count() != d {
-            return Err(Error::Domain);
-        }
+        let sequence = RealRootTable::from_real_rooted_integer(&scaled, 4096)?;
         for extra in GUARDS {
             let w = precision + extra;
             let mut roots = Vec::with_capacity(d);
@@ -246,7 +243,7 @@ impl HeckeEmbeddings {
         if let Some(x) = attempt(root)? {
             return Ok(x);
         }
-        // Refine only this root, reusing the exact Sturm chain.
+        // Refine only this root, reusing its exact isolating interval.
         for extra in GUARDS {
             let w = self.precision + extra;
             if w <= root.value.lo.precision() {

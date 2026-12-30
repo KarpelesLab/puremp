@@ -152,10 +152,9 @@ fn precision_and_domain_checks() {
         plan.checked_eigenvalue(0, Nearest).unwrap(),
         quadratic(&Int::from(540), &Int::from(-12), 4096, Nearest)
     );
-    assert!(matches!(
-        family(360, 30).real_embeddings(32),
-        Err(Error::ResourceLimit)
-    ));
+    let large = family(360, 30).real_embeddings(32).unwrap();
+    assert_eq!(large.dimension(), 30);
+    assert_eq!(large.checked_conjugates(2, Nearest).unwrap().len(), 30);
 }
 
 #[cfg(feature = "interval")]
@@ -186,10 +185,10 @@ fn coefficient_intervals_have_tight_directed_endpoints() {
 }
 
 #[test]
-#[ignore = "release timing of the Sturm chain, cached embedding queries and the largest admitted space"]
+#[ignore = "release timing of real-root certification and cached embedding queries"]
 fn embedding_benchmark() {
     use std::time::Instant;
-    for k in [12, 24, 48, 96, 120, 192, 240, 362] {
+    for k in [12, 24, 48, 96, 120, 192, 240, 362, 480, 512] {
         let b = ModularFormBasis::new(k, 64).unwrap();
         let f = b.cusp_eigenforms().unwrap();
         let start = Instant::now();
@@ -206,4 +205,29 @@ fn embedding_benchmark() {
         );
         check_trace(&plan, 47, &b.cusp_hecke_trace(47).unwrap());
     }
+}
+
+#[test]
+#[ignore = "certify every nonempty level-one space and compare with exact Hecke traces"]
+fn all_weights_and_exact_traces() {
+    let mut spaces = 0;
+    let mut coefficients = 0;
+    for k in (12..=512).step_by(2) {
+        let basis = ModularFormBasis::new(k, (k / 12) as usize).unwrap();
+        if basis.cusp_dimension() == 0 {
+            continue;
+        }
+        let f = basis.cusp_eigenforms().unwrap();
+        let plan = f.real_embeddings(96).unwrap();
+        assert_eq!(plan.dimension(), basis.cusp_dimension());
+        let roots = plan.checked_conjugates(2, Nearest).unwrap();
+        assert!(roots.windows(2).all(|w| w[0] < w[1]));
+        for n in [1, 2, 3, 4, 5, 7, 13, 17, 24, 30] {
+            check_trace(&plan, n, &basis.cusp_hecke_trace(n).unwrap());
+            coefficients += plan.dimension();
+        }
+        spaces += 1;
+    }
+    assert_eq!(spaces, 250);
+    println!("{spaces} spaces, {coefficients} coefficients");
 }

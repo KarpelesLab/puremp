@@ -802,8 +802,8 @@ values.free();
 range.free();
 ```
 
-Precision ranges from 1 through 4096 bits. The Sturm storage bound
-admits dimensions through 29. The same Fourier index limits apply as
+Precision ranges from 1 through 4096 bits. The root table supports
+dimensions through 42. The same Fourier index limits apply as
 for the exact table. A rounding that cannot be resolved with 4096
 extra bits raises a resource error. See the
 [certification details](../docs/hecke_embeddings.md).

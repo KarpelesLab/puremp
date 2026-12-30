@@ -1226,7 +1226,7 @@ PurempMatrix *puremp_hecke_eigenforms_coefficient_numerator(const PurempHeckeEig
 
 /* Certified real embeddings in increasing order of the exact T_2 roots.
  * Indices start at zero. The plan owns its exact table. Precision ranges
- * from 1 through 4096 bits. The Sturm storage bound admits d <= 29.
+ * from 1 through 4096 bits. All nonempty spaces through weight 512 fit.
  * Scalar getters use the same sentinels as above, with zero for precision.
  * A null pointer signals failure, including unresolved rounding. The
  * interval encloses the coefficient with tight directed endpoints.

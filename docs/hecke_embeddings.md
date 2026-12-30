@@ -35,9 +35,19 @@ roundings as a closed interval.
 ## Certification and limits
 
 Set s = k/2 + 1 and change variables to X = 2ˢ Y before constructing
-the [`SturmSequence`]. Deligne's bound puts every Y root inside (−1,1).
-This change of scale shortens the initial root search. The plan checks
-that the number of distinct real roots is exactly d. The downward
+[`RealRootTable`]. Deligne's bound puts every Y root inside (−1,1).
+The signs of successive derivatives at t give the signs of the
+coefficients of χ(2ˢ(t+X)). For a polynomial with only real roots,
+Descartes' rule of signs counts roots greater than t exactly.
+Bisection uses these counts to propose d disjoint half-open intervals.
+
+The certificate checks each interval independently. A root at the
+included upper endpoint suffices. Otherwise the signs just to the
+right of the lower endpoint and at the upper endpoint must differ.
+These d distinct witnesses exhaust the degree. The table then
+discards the derivatives and keeps just the polynomial and intervals.
+
+The downward
 rounding of a root and its immediate successor enclose that root.
 The plan caches enclosures of α and 1/χ′(α) after verifying that the
 enclosure of χ′(α) excludes zero.
@@ -50,9 +60,18 @@ resolves exact midpoint ties. This includes all coefficients of Δ.
 
 Output precision ranges from 1 through 4096 bits. For h the largest
 coefficient bit length of χ(2ˢ Y), require h ≤ 16,384 and
-d³(h+16) ≤ 2²⁷ before allocating the Sturm chain. Among the supported
-weights this admits dimensions through 29. The exact tables remain
-available for larger spaces. Attempts use 96, 256, 1024 and 4096
-extra bits. Exceeding a storage bound or failing to certify a rounding
-within this budget gives `Error::ResourceLimit`. Zero precision or an
-embedding index outside the plan gives `Error::Domain`.
+(d+1)(d+2)(h+6d)/2 ≤ 2²⁷. The derivative table has at most
+(d+1)(d+2)/2 entries, and each derivative adds at most six bits per
+coefficient for d ≤ 42. All 250 nonempty spaces through weight 512
+fit this bound. The table allows 4096 interval splits. Rounding uses
+96, 256, 1024 and 4096 extra bits on successive attempts. An exhausted
+budget gives `Error::ResourceLimit`. Zero precision or an embedding
+index outside the plan gives `Error::Domain`.
+
+To check the eigenvalue ordering and verify that sums of directed
+enclosures contain exact traces across the full weight range, run
+
+```sh
+cargo test --release --no-default-features --features lfunctions \
+  --test hecke_embeddings all_weights_and_exact_traces -- --ignored --nocapture
+```

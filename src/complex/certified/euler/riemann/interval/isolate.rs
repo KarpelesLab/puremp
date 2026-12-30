@@ -1,5 +1,5 @@
 //! Cover an interval with certified zero-free or strictly monotone pieces.
-use super::{B, Down, Error, Float, Interval, Result, Up, bounds, validate};
+use super::{Down, Error, Float, Interval, Result, bounds, threshold, validate};
 use alloc::{vec, vec::Vec};
 
 struct Sample {
@@ -37,11 +37,7 @@ impl Sample {
 // contribute at least 2 min(A,B) u(1−u), giving a zero exclusion test.
 fn resolved(t: &Interval, a: &Sample, b: &Sample, crossing: bool) -> Result<bool> {
     let w = (t.precision() + 32).max(48);
-    let h = t.upper().sub(t.lower(), w, Up);
-    let limit = h
-        .checked_mul(&h, w, Up)?
-        .checked_mul(&B::integer(bounds(t)[2], w).hi, w, Up)?
-        .checked_ldexp(-1)?;
+    let limit = threshold(t, bounds(t)[2], w)?;
     let (x, y) = (a.magnitude_lower(), b.magnitude_lower());
     let mut lower = x.add(&y, w, Down);
     if !crossing {
@@ -111,7 +107,16 @@ impl Interval {
         }
         let mut remaining = budget;
         let mut roots = Vec::new();
-        let mut left = Sample::new(self.lower().clone(), p, &mut remaining)?;
+        // Z is even. For a symmetric interval a single search proves
+        // both halves. No crossing piece can touch 0 since Z′(0)=0
+        // and the proof requires a strict derivative sign throughout.
+        let reflect = self.lower().neg() == *self.upper();
+        let start = if reflect {
+            Float::zero(p)
+        } else {
+            self.lower().clone()
+        };
+        let mut left = Sample::new(start, p, &mut remaining)?;
         if self.lower() == self.upper() {
             return Ok(roots);
         }
@@ -136,6 +141,13 @@ impl Interval {
                 roots.push(refine(&t, &left, &right, tolerance, &mut remaining)?);
             }
             left = right;
+        }
+        if reflect {
+            debug_assert!(roots.first().is_none_or(|r| r.lower() > &Float::zero(p)));
+            let mut all = Vec::with_capacity(2 * roots.len());
+            all.extend(roots.iter().rev().map(Self::neg));
+            all.extend(roots);
+            return Ok(all);
         }
         Ok(roots)
     }

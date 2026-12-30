@@ -23,6 +23,34 @@ fn validate(t: &Interval) -> Result<u64> {
     Ok(p)
 }
 
+// If |Z″| ≤ M and the interval has width h, then Z′ differs from
+// the chord slope by at most M h/2. The corresponding endpoint
+// difference threshold M h²/2 also bounds four times the error of
+// linear interpolation.
+fn threshold(t: &Interval, m: u64, w: u64) -> Result<Float> {
+    let h = t.upper().sub(t.lower(), w, Up);
+    h.checked_mul(&h, w, Up)?
+        .checked_mul(&B::integer(m, w).hi, w, Up)?
+        .checked_ldexp(-1)
+}
+
+fn chord(t: &Interval, limit: &Float, w: u64) -> Result<B> {
+    let mut a = critical_bounds(t.lower(), Critical::Hardy, w)?;
+    let mut b = critical_bounds(t.upper(), Critical::Hardy, w)?;
+    if a.lo > b.lo {
+        core::mem::swap(&mut a, &mut b);
+    }
+    if b.lo.sub(&a.hi, w, Down) > *limit {
+        // Strictly monotone. Both extrema occur at the endpoints.
+        return Ok(B { lo: a.lo, hi: b.hi });
+    }
+    let hull = B {
+        lo: a.lo,
+        hi: if a.hi > b.hi { a.hi } else { b.hi },
+    };
+    Ok(hull.widen(&limit.checked_ldexp(-2)?))
+}
+
 fn range(t: &Interval, derivative: bool) -> Result<Interval> {
     let p = validate(t)?;
     let w = (p + 32).max(48);
@@ -44,7 +72,23 @@ fn range(t: &Interval, derivative: bool) -> Result<Interval> {
         } else {
             Critical::Hardy
         };
-        let value = critical_bounds(&mid, kind, w)?.widen(&error);
+        let mut value = critical_bounds(&mid, kind, w)?.widen(&error);
+        if !derivative
+            && !radius.is_zero()
+            && let limit = threshold(t, dd, w)?
+            && limit <= error
+        {
+            // On short intervals the interpolation error is quadratic
+            // in the width. Keep the better bound at each end.
+            let linear = chord(t, &limit, w)?;
+            if linear.lo > value.lo {
+                value.lo = linear.lo;
+            }
+            if linear.hi < value.hi {
+                value.hi = linear.hi;
+            }
+            debug_assert!(value.lo <= value.hi);
+        }
         let lo = if value.lo < max.neg() {
             max.neg()
         } else {
@@ -58,9 +102,10 @@ fn range(t: &Interval, derivative: bool) -> Result<Interval> {
 
 impl Interval {
     /// Outward enclosure of Hardy Z over a finite interval in [−1024,1024].
-    /// The midpoint evaluation is widened by a bound on |Z′|. Wide
-    /// intervals can give conservative enclosures. Requires `interval`
-    /// and `complex` with at most 8160 bits of input precision.
+    /// Uses a bound on |Z′| around the midpoint and, on short intervals,
+    /// linear interpolation with a bound on |Z″|. Wide intervals may
+    /// give conservative enclosures. Requires `interval` and `complex`
+    /// with at most 8160 bits of input precision.
     pub fn checked_hardy_z(&self) -> Result<Self> {
         range(self, false)
     }

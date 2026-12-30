@@ -120,14 +120,25 @@ fn two_zeros_between_gram_points_with_matching_signs() {
 fn all_zeros_across_the_origin_and_empty_intervals() {
     let t = bracket(-26., 26.);
     // Even a tolerance larger than the interval must keep all roots separate.
-    let roots = t.hardy_z_zeros(&f(128.), 192).unwrap();
+    let roots = t.hardy_z_zeros(&f(128.), 64).unwrap();
     assert_eq!(roots.len(), 6);
     assert!(roots.windows(2).all(|r| r[0].upper() < r[1].lower()));
+    assert!(roots.iter().all(|r| !r.contains_zero()));
+    for (neg, pos) in roots.iter().zip(roots.iter().rev()) {
+        assert_eq!(neg.lower(), &pos.upper().neg());
+        assert_eq!(neg.upper(), &pos.lower().neg());
+    }
     for (r, height) in roots.iter().zip([-25., -21., -14., 14., 21., 25.]) {
         assert!(r.lower() > &f(height - 1.) && r.upper() < &f(height + 1.));
     }
 
     let tol = f(1e-20);
+    let negative = bracket(-26., -14.).hardy_z_zeros(&tol, 96).unwrap();
+    assert_eq!(negative.len(), 3);
+    for (r, coarse) in negative.iter().zip(&roots) {
+        assert!(r.intersect(coarse).is_some() && r.width() <= tol);
+    }
+
     let lo = Float::checked_gram_point(125, 96, Nearest).unwrap();
     let hi = Float::checked_gram_point(126, 96, Nearest).unwrap();
     let empty = Interval::new(lo, hi, 96);
@@ -195,6 +206,50 @@ fn outward_ranges() {
             assert!(d.contains(&x.checked_hardy_z_derivative(170, Nearest).unwrap()));
         }
     }
+}
+
+#[test]
+fn short_ranges_resolve_the_sign_and_cover_interior_extrema() {
+    use puremp::RoundingMode::{TowardNegative, TowardPositive};
+
+    let t = bracket(282.47, 282.48);
+    let z = t.checked_hardy_z().unwrap();
+    assert!(z.lower() > &f(0.));
+    assert_eq!(
+        z.lower(),
+        &t.lower().checked_hardy_z(128, TowardNegative).unwrap()
+    );
+    assert_eq!(
+        z.upper(),
+        &t.upper().checked_hardy_z(128, TowardPositive).unwrap()
+    );
+    let reflected = t.neg().checked_hardy_z().unwrap();
+    assert_eq!(z.lower(), reflected.lower());
+    assert_eq!(z.upper(), reflected.upper());
+
+    // A local maximum occurs inside, so the endpoint hull alone misses it.
+    let t = bracket(282.813, 282.815);
+    let ymax = f(282.8140835157086).checked_hardy_z(160, Nearest).unwrap();
+    for endpoint in [t.lower(), t.upper()] {
+        assert!(endpoint.checked_hardy_z(160, TowardPositive).unwrap() < ymax);
+    }
+    let z = t.checked_hardy_z().unwrap();
+    assert!(z.contains(&ymax));
+    assert!(z.width() < f(0.00011));
+}
+
+#[test]
+#[ignore = "release check over the full supported height range"]
+fn all_supported_ordinates() {
+    let f = |x| Float::from_f64(x, 96, Nearest);
+    let t = Interval::new(f(-1024.), f(1024.), 96);
+    let tol = f(1.).checked_ldexp(-72).unwrap();
+    let roots = t.hardy_z_zeros(&tol, 50_000).unwrap();
+    assert_eq!(roots.len(), 1336);
+    assert!(roots.windows(2).all(|r| r[0].upper() < r[1].lower()));
+    assert!(roots.iter().all(|r| r.width() <= tol && !r.contains_zero()));
+    assert!(roots[668].lower() > &f(14.) && roots[668].upper() < &f(15.));
+    assert!(roots[1335].lower() > &f(1022.) && roots[1335].upper() < &f(1023.));
 }
 
 #[test]

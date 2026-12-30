@@ -220,15 +220,49 @@ returned interval contains exactly one zero. The initial interval
 can contain others. A sign test alone can miss even numbers of
 zeros, including zeros of even multiplicity.
 
-The interval evaluations of Z and Z′ use a midpoint estimate with
-bounds on the first and second derivatives throughout the interval.
-On the full height range these are |Z′| ≤ 69 and |Z″| ≤ 175.
-Narrower bands use the local bounds verified by `verify_bounds`.
+### Isolating all zeros
 
 Use `interval.hardy_z_zeros(&tolerance, budget)` to certify all
-zeros, even when the endpoints have the same sign. The result is
-an ordered list of disjoint intervals. Each encloses one simple
-zero, each has width at most `tolerance`, and the rest of the
-input interval is zero-free. One budget covers all evaluations of
-Z and Z′. An unresolved sign, multiple zero or exhausted budget can
-prevent certification, in which case the method returns an error.
+zeros even when the endpoints have the same sign. At the first
+failure of Gram's law, Z is negative at both g₁₂₆ and g₁₂₇. Searching
+between them finds the two zeros near 282.46511 and 283.21119.
+Searching between g₁₂₅ and g₁₂₆ certifies that interval is zero-free.
+
+Each returned interval contains exactly one simple zero, its width
+is at most `tolerance`, and the intervals are disjoint and ordered.
+The rest of the input interval is zero-free. A single budget counts
+evaluations of Z and Z′ for both subdivision and interval Newton
+refinement. The search reuses endpoint values and reflects the
+positive half of a symmetric input by evenness. An unresolved sign,
+a multiple zero or an exhausted budget can prevent certification.
+On failure the method returns an error without a partial list.
+
+For width h and a bound M on |Z″|, the chord slope differs from Z′
+at any point by at most Mh/2. With opposite endpoint signs and
+endpoint magnitudes A and B, A+B > Mh²/2 proves strict monotonicity
+and hence exactly one simple zero. With matching signs,
+A+B+2 min(A,B) > Mh²/2 excludes all zeros. Indeed, at fraction u
+of the width the interpolation error is at most Mh²u(1−u)/2,
+while the chord magnitude is at least (A+B+2 min(A,B))u(1−u).
+The search bisects any piece that fails its test.
+
+The interval evaluations of Z and Z′ widen a midpoint enclosure
+with derivative bounds. On short intervals the Z range also uses
+the chord with interpolation error at most Mh²/8. When strict
+monotonicity is certified, just the two endpoint enclosures suffice.
+
+The `verify_bounds` test checks bounds on each dyadic height band
+using directed arithmetic. On the full range |Z′| ≤ 69 and |Z″| ≤ 175.
+For k = 0, 1, 2 the magnitude of the kth derivative of Z is bounded
+by |(D+a)ᵏ ζ(1/2+it)| with D denoting differentiation in s and
+a = θ′(t) held fixed. The extra term i θ″ Z for k = 2 has zero
+real part. The test applies this operator to Euler–Maclaurin through
+the B₄ term, bounding θ′ by its values at the band endpoints and
+integrating the remainder with up to two powers of the logarithm.
+
+To reproduce the full search over [−1024, 1024] at 96 bits with
+absolute tolerance 2⁻⁷², run
+
+```sh
+cargo test --release --no-default-features --features complex,interval --test hardy_zero all_supported_ordinates -- --ignored
+```

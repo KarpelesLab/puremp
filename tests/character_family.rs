@@ -2,8 +2,8 @@
 #![cfg(feature = "lfunctions")]
 
 use puremp::{
-    Error,
-    lfunctions::{CharacterFamily as Family, DirichletCharacter as Chi},
+    Error, Int,
+    lfunctions::{CharacterFamily as Family, DirichletCharacter as Chi, DirichletSeries as Series},
 };
 
 // Complete families for divisors of 8·9·5·7. All orders divide 12.
@@ -176,5 +176,152 @@ fn induced_units_and_limits() {
     }
     for f in [0, 5, 13, usize::MAX] {
         assert_eq!(Family::of_conductor(12, f), Err(Error::Domain));
+    }
+}
+
+// Form each twist separately, multiply by its complex conjugate,
+// and reduce the sum exactly in the twelfth cyclotomic field.
+fn explicit_moments(list: &[&Chi], a: &Series, n: usize) -> [Int; 2] {
+    let mut sums: [[Int; 12]; 2] = Default::default();
+    for chi in list {
+        let row = a.twisted_summatory(chi, n).unwrap();
+        let r = row.len();
+        for (i, x) in row.iter().enumerate() {
+            for (j, y) in row.iter().enumerate() {
+                sums[chi.parity()][(i + r - j) % r * (12 / r)].addmul(x, y);
+            }
+        }
+    }
+    sums.map(|mut row| {
+        for j in (4..12).rev() {
+            let (lower, last) = row.split_at_mut(j);
+            lower[j - 2] += &last[0];
+            lower[j - 4] -= &last[0];
+        }
+        assert!(row[1..4].iter().all(Int::is_zero));
+        row[0].clone()
+    })
+}
+
+#[test]
+fn exact_twisted_moments() {
+    let a = Series::new(
+        (1..=149)
+            .map(|n| {
+                let x = Int::from((n * 11 + 3) % 19 - 9);
+                if n % 17 == 0 { x.mul_2k(375) } else { x }
+            })
+            .collect(),
+    )
+    .unwrap();
+    for q in [
+        1, 2, 3, 4, 5, 6, 7, 8, 9, 12, 15, 18, 20, 21, 24, 35, 40, 45, 56, 72,
+    ] {
+        let list = characters(q);
+        for family in families(q) {
+            let f = family.conductor();
+            let subset: Vec<_> = list
+                .iter()
+                .filter(|chi| f.is_none_or(|v| chi.conductor() == v))
+                .collect();
+            for n in [0, 1, q - 1, q, q + 1, 2 * q + 5] {
+                let want = explicit_moments(&subset, &a, n);
+                let got = family.twisted_second_moment_by_parity(&a, n).unwrap();
+                assert_eq!(got, want, "q={q}, f={f:?}, n={n}");
+                assert_eq!(
+                    family.twisted_second_moment(&a, n),
+                    Ok(want[0].add(&want[1]))
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn whole_period_and_maximum_modulus() {
+    // A complete period of any nonprincipal character sums to zero.
+    let zeta = Series::zeta(65536).unwrap();
+    for q in [1, 2, 3, 4, 32768, 45045, 60060, 65521, 65535, 65536] {
+        let all = Family::all(q).unwrap();
+        let phi = Int::from(all.count());
+        assert_eq!(
+            all.twisted_second_moment_by_parity(&zeta, q),
+            Ok([phi.square(), Int::ZERO])
+        );
+        let principal = Family::of_conductor(q, 1).unwrap();
+        assert_eq!(principal.twisted_second_moment(&zeta, q), Ok(phi.square()));
+        if q > 1 {
+            let p = Family::primitive(q).unwrap();
+            assert_eq!(p.twisted_second_moment(&zeta, q), Ok(Int::ZERO));
+            // At a prime q, the primitive part is everything except
+            // the principal character. Splitting in half separates
+            // each class from its negative.
+            if q == 65521 {
+                let n = q / 2;
+                assert_eq!(
+                    p.twisted_second_moment_by_parity(&zeta, n),
+                    Ok([Int::ZERO, Int::from(n * n)])
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn moments_validate_prefix_and_charge_squares() {
+    let huge = Int::ONE.mul_2k(64 * 6000);
+    let a = Series::new(vec![huge.clone(), -huge]).unwrap();
+    let empty = Family::primitive(2).unwrap();
+    let all = Family::all(1).unwrap();
+    assert_eq!(empty.twisted_second_moment(&a, 3), Err(Error::Domain));
+    assert_eq!(
+        all.twisted_second_moment_by_parity(&a, usize::MAX),
+        Err(Error::Domain)
+    );
+    assert_eq!(empty.twisted_second_moment(&a, 1), Ok(Int::ZERO));
+    assert_eq!(all.twisted_second_moment(&a, 0), Ok(Int::ZERO));
+    assert_eq!(all.twisted_second_moment(&a, 1), Err(Error::ResourceLimit));
+    assert_eq!(all.twisted_second_moment(&a, 2), Ok(Int::ZERO));
+}
+
+#[test]
+#[ignore = "compare explicit twists and grouped character moments"]
+fn moment_timings() {
+    use std::{
+        hint::black_box,
+        time::{Duration, Instant},
+    };
+    fn median(f: impl Fn() -> [Int; 2]) -> Duration {
+        let mut samples = [(); 7].map(|_| {
+            let start = Instant::now();
+            black_box(f());
+            start.elapsed()
+        });
+        samples.sort_unstable();
+        samples[3]
+    }
+    let n = 65536;
+    let a = Series::new(
+        (0..n)
+            .map(|i| Int::from((i * 7 % 41) as i32 - 20))
+            .collect(),
+    )
+    .unwrap();
+    for q in [35, 72, 360] {
+        let list = characters(q);
+        let family = Family::primitive(q).unwrap();
+        let subset: Vec<_> = list.iter().filter(|chi| chi.is_primitive()).collect();
+        let direct = || explicit_moments(&subset, &a, black_box(n));
+        let grouped = || {
+            family
+                .twisted_second_moment_by_parity(&a, black_box(n))
+                .unwrap()
+        };
+        assert_eq!(direct(), grouped());
+        println!(
+            "q={q} N={n} explicit {:?}, grouped {:?}",
+            median(direct),
+            median(grouped)
+        );
     }
 }

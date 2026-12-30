@@ -4,10 +4,12 @@ use super::{check_modulus, gcd, primes};
 use crate::{Error, Result};
 use alloc::{vec, vec::Vec};
 
+mod moment;
+
 /// All Dirichlet characters modulo q, or those with a given conductor.
 ///
 /// A family stores at most 64 signed divisor weights. It can evaluate
-/// orthogonality sums without enumerating the
+/// orthogonality sums and second moments without enumerating the
 /// individual characters. See [`DirichletCharacter`](super::DirichletCharacter)
 /// for the convention on inducing characters to a larger modulus.
 ///

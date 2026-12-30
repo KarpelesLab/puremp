@@ -163,6 +163,55 @@ At most six distinct primes divide f, so the family stores at most
 64 pairs of divisors and signed weights. The even and odd sums are
 (K(a,b) ± K(a,−b))/2.
 
+### Exact second moments of twists
+
+For a `DirichletSeries` with integer coefficients a(m), the unnormalized
+second moment of a family is ∑χ |∑_{m≤n} a(m) χ(m)|². For example,
+the three primitive characters modulo 5 yield 1+i, 0 and 1−i when
+a(1) = a(2) = 1. The two nonzero sums come from odd characters.
+
+```rust
+use puremp::{Int, lfunctions::{CharacterFamily, DirichletSeries}};
+
+let family = CharacterFamily::primitive(5)?;
+let a = DirichletSeries::zeta(2)?;
+assert_eq!(family.twisted_second_moment(&a, 2)?, Int::from(4));
+assert_eq!(family.twisted_second_moment_by_parity(&a, 2)?,
+           [Int::ZERO, Int::from(4)]);
+# Ok::<(), puremp::Error>(())
+```
+
+First discard indices that are nonunits modulo q. Group the remaining
+coefficients by residue modulo f, with f = q for an unrestricted family.
+For each divisor d in the orthogonality formula, sum these groups into
+classes Aᵣ modulo d. If d > 2, each unit r pairs with a distinct −r.
+The even and odd contributions per pair are
+
+```text
+weight(d) (Aᵣ ± A₋ᵣ)² / 2.
+```
+
+For d = 1 or 2 the sole unit class contributes only to the even part,
+with its full weight. An empty family or an empty prefix gives zero.
+A prefix beyond the series bound gives `Error::Domain`.
+
+There are at most 64 divisor weights. The two residue tables each
+have at most q entries and at most the total limb count of the input.
+Accumulations allow 2²⁵ units of work in 64-bit limbs. Addition costs
+the larger operand length, and multiplication costs the product of
+the lengths. A fused addition uses the sum of the factor lengths as an
+upper bound on the product length. Exceeding the work limit gives
+`Error::ResourceLimit`.
+
+For 65,536 coefficients and primitive characters modulo 360,
+the two moments took 140 µs together in a local release build.
+Computing each twist and its squared absolute value separately
+took 4.26 ms. To repeat the comparison, run
+
+```sh
+cargo test --release --no-default-features --features lfunctions --test character_family moment_timings -- --ignored --nocapture
+```
+
 ### Partial sums
 
 For a nonnegative `Int` endpoint N, the sum is χ(1) + ⋯ + χ(N).

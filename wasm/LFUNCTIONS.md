@@ -110,6 +110,33 @@ and [complex evaluations](../docs/complex_l.md) for the normalization
 and work bounds. Invalid inputs, poles and exceeded limits throw
 JavaScript errors.
 
+### Stieltjes constants
+
+The coefficients use the expansion
+ζ(1+z, a) = 1/z + ∑ γⱼ(a) (−z)ʲ/j!. For the usual constants at
+a = 1, use `Float.stieltjes(n, bits, mode?)` or
+`Float.stieltjesConstants(n, bits, mode?)`. The plural methods
+return a `FloatVector` from order zero through n inclusive.
+
+At a positive `Float` offset a, call
+`a.generalizedStieltjes(n, bits?, mode?)` or
+`a.generalizedStieltjesConstants(n, bits?, mode?)`.
+With a positive `Rational` offset, use
+`Float.generalizedStieltjesRational(n, a, bits, mode?)` or
+`Float.generalizedStieltjesConstantsRational(n, a, bits, mode?)`.
+The largest supported order is 256.
+
+```js
+const { Float, Rational } = require('./pkg/lfunctions/puremp.js');
+const a = new Rational('1/3');
+const values = Float.generalizedStieltjesConstantsRational(4, a, 128);
+const second = values.get(2);
+console.log(second.toFixed(16)); // 3.6191639096189636
+second.free();
+values.free();
+a.free();
+```
+
 ## Exact special values
 
 `Rational.bernoulli(n)` uses B₁ = −1/2. The vector from

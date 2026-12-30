@@ -352,3 +352,33 @@ test('critical periods, Manin equations and rational kernels', () => {
     const basis = new ModularFormBasis(24, 2);
     assert.throws(() => basis.cuspForm(basis.form(2)).criticalPeriods(), /domain/);
 });
+
+test('Stieltjes constants at standard, floating and exact offsets', () => {
+    const third = new Rational('1/3');
+    const offset = f(0.75, 87);
+    const expected = '3.619163909618963629887182216185941703294083351426919807';
+    for (const mode of ['nearest', 'down', 'up', 'zero', 'away']) {
+        const regular = Float.stieltjesConstants(4, 80, mode);
+        assert.equal(regular.length, 5);
+        assert.equal(regular.get(0).compare(Float.eulerGamma(80, mode)), 0);
+        assert.equal(regular.get(1).compare(Float.stieltjes(1, 80, mode)), 0);
+        assert.equal(regular.get(1).toFixed(15), '-0.072815845483677');
+
+        const rational = Float.generalizedStieltjesConstantsRational(3, third, 80, mode);
+        assert.equal(rational.length, 4);
+        const value = Float.generalizedStieltjesRational(2, third, 80, mode);
+        assert.equal(rational.get(2).compare(value), 0);
+        assert.equal(value.compare(new Float(expected, 80, mode)), 0);
+
+        const floating = offset.generalizedStieltjesConstants(3, 80, mode);
+        assert.equal(floating.get(2).compare(offset.generalizedStieltjes(2, 80, mode)), 0);
+    }
+    assert.equal(offset.generalizedStieltjes(1).precision, 87);
+    assert.equal(offset.generalizedStieltjesConstants(1).get(0).compare(offset.digamma().neg()), 0);
+    assert.throws(() => f(0).generalizedStieltjes(0), /domain/);
+    assert.throws(() => Float.generalizedStieltjesRational(1, new Rational('-1/2'), 40), /domain/);
+    for (const n of [-1, 257, 0.125, Infinity, NaN]) {
+        assert.throws(() => Float.stieltjes(n, 40), /order/);
+        assert.throws(() => offset.generalizedStieltjesConstants(n), /order/);
+    }
+});

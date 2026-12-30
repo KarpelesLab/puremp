@@ -1,5 +1,9 @@
 //! Exact local factors and finite Dirichlet coefficient tables.
-use super::{characters::DirichletCharacter, signed, unsigned};
+use super::{
+    characters::DirichletCharacter,
+    interval::{ComplexInterval, Interval},
+    signed, unsigned,
+};
 use crate::{
     Float, Int, JsResult, Rational, bounded,
     lattice::{IntMatrix, IntVector},
@@ -11,6 +15,15 @@ use puremp::{
     lfunctions::{DirichletSeries as Series, EulerFactor as Factor, EulerProductPlan as Plan},
 };
 use wasm_bindgen::{convert::TryFromJsValue, prelude::*};
+
+fn signed_index(x: f64, name: &str) -> JsResult<i32> {
+    if x.fract() != 0.0 || !(f64::from(i32::MIN)..=f64::from(i32::MAX)).contains(&x) {
+        return Err(JsError::new(&format!(
+            "{name} must be a signed 32-bit integer"
+        )));
+    }
+    Ok(x as i32)
+}
 
 /// A local Euler factor 1/P(X) with P(0) = 1.
 #[wasm_bindgen]
@@ -258,10 +271,45 @@ impl DirichletSeries {
     /// Exact finite sum of a(n) n^(−s) at a signed 32-bit integer s.
     #[wasm_bindgen(js_name=partialSumAtInteger)]
     pub fn partial_sum_at_integer(&self, s: f64) -> JsResult<Rational> {
-        if s.fract() != 0.0 || !(f64::from(i32::MIN)..=f64::from(i32::MAX)).contains(&s) {
-            return Err(JsError::new("s must be a signed 32-bit integer"));
-        }
-        Ok(Rational(self.0.partial_sum_at_integer(s as i32)?))
+        Ok(Rational(
+            self.0.partial_sum_at_integer(signed_index(s, "s")?)?,
+        ))
+    }
+
+    /// Assumes |a(n)| ≤ bound · n^growth at all omitted indices.
+    #[wasm_bindgen(js_name=encloseSum)]
+    pub fn enclose_sum(
+        &self,
+        s: &Float,
+        bound: &Rational,
+        growth: Option<f64>,
+        precision: Option<f64>,
+    ) -> JsResult<Interval> {
+        let k = signed_index(growth.unwrap_or(0.), "growth")?;
+        Ok(Interval(self.0.enclose_sum(
+            &s.0,
+            &bound.0,
+            k,
+            s.p(precision)?,
+        )?))
+    }
+
+    /// Assumes |a(n)| ≤ bound · n^growth at all omitted indices.
+    #[wasm_bindgen(js_name=encloseComplexSum)]
+    pub fn enclose_complex_sum(
+        &self,
+        s: &ComplexValue,
+        bound: &Rational,
+        growth: Option<f64>,
+        precision: Option<f64>,
+    ) -> JsResult<ComplexInterval> {
+        let k = signed_index(growth.unwrap_or(0.), "growth")?;
+        Ok(ComplexInterval(self.0.enclose_complex_sum(
+            &s.0,
+            &bound.0,
+            k,
+            s.p(precision)?,
+        )?))
     }
 
     #[wasm_bindgen(js_name=partialSums)]

@@ -641,3 +641,28 @@ test('recover local factors from traces and transform integral parameters', () =
         }
     }
 });
+
+test('infinite series with explicit bounds for all omitted coefficients', () => {
+    const a = DirichletSeries.zeta(32);
+    const bound = new Rational('1');
+    const x = f(2);
+    const s = z(2, 3);
+    const real = a.encloseSum(x, bound);
+    assert.equal(real.precision, 96);
+    assert.ok(real.contains(x.riemannZeta(115)));
+    const box = a.encloseComplexSum(s, bound, 0, 107);
+    const re = box.real, im = box.imag;
+    box.free();
+    assert.equal(re.precision, 107);
+    assert.equal(im.precision, 107);
+    const expected = s.riemannZeta(145);
+    assert.ok(re.contains(expected.real));
+    assert.ok(im.contains(expected.imag));
+    assert.throws(() => a.encloseSum(x, bound, 1), /domain/);
+    assert.throws(() => a.encloseComplexSum(s, new Rational('-1')), /domain/);
+    assert.throws(() => a.encloseSum(x, bound, 0.5), /integer/);
+    assert.throws(() => a.encloseComplexSum(s, bound, 2 ** 31), /integer/);
+    assert.throws(() => a.encloseSum(x, bound, 0, 0), /precision/);
+    const finite = DirichletSeries.zeta(4).encloseSum(f(-2), new Rational('0'));
+    assert.ok(finite.contains(f(30)));
+});

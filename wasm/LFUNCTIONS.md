@@ -293,6 +293,31 @@ b.free();
 zeta.free();
 ```
 
+### Infinite series with a coefficient bound
+
+Supply a rational C and integer k such that |a(n)| ≤ C nᵏ at
+**every omitted index**. `encloseSum(s, C, k, precision)` returns a
+real `Interval`. `encloseComplexSum(s, C, k, precision)` returns a
+`ComplexInterval` with independently owned `real` and `imag` intervals.
+The default k is zero and precision defaults to that of s. For C > 0
+the real part of s must exceed k + 1. Use C = 0 to enclose only the
+known terms.
+
+```js
+const { DirichletSeries, Float, Rational } = require('./pkg/lfunctions/puremp.js');
+const zeta = DirichletSeries.zeta(100);
+const s = new Float('12', 110);
+const bound = new Rational('1');
+const interval = zeta.encloseSum(s, bound);
+const result = interval.uniqueRounding(53);
+console.log(result.toNumber()); // 1.000246086553308
+result.free();
+interval.free();
+bound.free();
+s.free();
+zeta.free();
+```
+
 ## Quadratic Dedekind zeta functions
 
 Call `new QuadraticZeta(D)` with a fundamental discriminant D other

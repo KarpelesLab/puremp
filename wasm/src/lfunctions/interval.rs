@@ -6,7 +6,7 @@ use wasm_bindgen::prelude::*;
 
 /// Closed interval with finite endpoints. Each getter returns an independent copy.
 #[wasm_bindgen]
-pub struct Interval(Bounds);
+pub struct Interval(pub(super) Bounds);
 
 #[wasm_bindgen]
 impl Interval {
@@ -108,5 +108,22 @@ impl CertifiedZero {
     #[wasm_bindgen(getter)]
     pub fn evaluations(&self) -> usize {
         self.0.evaluations
+    }
+}
+
+/// A rectangular enclosure. The real and imaginary getters return owned copies.
+#[wasm_bindgen]
+pub struct ComplexInterval(pub(super) puremp::Complex<Bounds>);
+
+#[wasm_bindgen]
+impl ComplexInterval {
+    #[wasm_bindgen(getter)]
+    pub fn real(&self) -> Interval {
+        Interval(self.0.re.clone())
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn imag(&self) -> Interval {
+        Interval(self.0.im.clone())
     }
 }

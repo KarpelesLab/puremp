@@ -14,7 +14,7 @@ from . import (
 __all__ = [
     "CharacterFamily", "PowerFreePlan",
     "DirichletCharacter", "DirichletSeries", "EulerFactor", "EulerProductPlan", "MertensPlan",
-    "QuadraticZeta",
+    "PeriodicDirichletSeries", "QuadraticZeta",
     "QExpansion", "ModularFormBasis", "LevelOneCuspForm", "ManinRelations", "CriticalPeriods",
     "HeckeEigenforms", "HeckePeriodRelations", "ComplexInterval",
 ]
@@ -101,7 +101,8 @@ _ch.optional("value", _C, _H, _Size, _U64, _CInt)
 for _name in ("l", "l_derivative"):
     _ch.optional(_name, _F, _H, _F, _U64, _CInt)
     _ch.optional("complex_" + _name, _C, _H, _C, _U64, _CInt)
-_ch.optional("completed_l", _C, _H, _C, _U64, _CInt)
+for _name in ("completed_l", "completed_l_derivative"):
+    _ch.optional(_name, _C, _H, _C, _U64, _CInt)
 for _name in ("gauss_sum", "root_number"):
     _ch.optional(_name, _C, _H, _U64, _CInt)
 _ch.optional("gauss_sum_at", _C, _H, _I64, _U64, _CInt)
@@ -263,6 +264,10 @@ class DirichletCharacter(_Object):
         """Return completed L(s,chi) as a Complex value."""
         return self._evaluate("completed_l", s, precision, rounding, completed=True)
 
+    def completed_l_derivative(self, s, precision=None, rounding=RoundingMode.NEAREST):
+        """Return the derivative of the completed L-function with respect to s."""
+        return self._evaluate("completed_l_derivative", s, precision, rounding, completed=True)
+
     def gauss_sum(self, precision=53, rounding=RoundingMode.NEAREST):
         return self._call("gauss_sum", self, *_rounded(precision, rounding), result=Complex)
 
@@ -282,6 +287,143 @@ class DirichletCharacter(_Object):
     def euler_factor(self, p):
         """Return the local factor of a real character at the prime p."""
         return self._call("euler_factor", self, _size(p), result=EulerFactor)
+
+
+_periodic = _API("periodic_dirichlet_series", aggregate=True)
+_PD = _periodic.ptr
+_periodic.optional("new", _PD, _M)
+_periodic.optional("from_character", _PD, _H)
+_periodic.optional("period", _Size, _PD)
+_periodic.optional("is_real", _CInt, _PD)
+_periodic.optional("coefficient", _M, _PD, _Size)
+_periodic.optional("coefficients", _M, _PD)
+_periodic.optional("residue", _M, _PD)
+_periodic.optional("value_at_nonpositive", _M, _PD, _U64)
+for _name in ("value", "derivative", "regularized", "regularized_derivative"):
+    _periodic.optional(_name, _F, _PD, _F, _U64, _CInt)
+    _periodic.optional("complex_" + _name, _C, _PD, _C, _U64, _CInt)
+for _name in ("complex_value_and_derivative", "complex_regularized_and_derivative"):
+    _periodic.optional(_name, _FM, _PD, _C, _U64, _CInt)
+
+
+class PeriodicDirichletSeries(_Object):
+    """Continue the Dirichlet series of a periodic sequence a(1), ..., a(q).
+
+    Supply 1 through 65536 rational entries or (real, imag) pairs.
+    Exact results are Rational for real periods and pairs of Rational
+    otherwise. Iteration yields one shortest period starting at index 1.
+    """
+
+    __slots__ = ()
+    _api = _periodic
+
+    def __new__(cls, coefficients):
+        if isinstance(coefficients, (str, bytes)):
+            raise TypeError("expected a sequence of coefficients")
+        entries = tuple(_islice(coefficients, 65537))
+        if not 1 <= len(entries) <= 65536:
+            raise ValueError("expected 1 through 65536 coefficients")
+        re, im = [], []
+        for entry in entries:
+            if isinstance(entry, complex):
+                x, y = entry.real, entry.imag
+            elif isinstance(entry, (tuple, list)):
+                x, y = entry
+            else:
+                x, y = entry, 0
+            re.append(x)
+            im.append(y)
+        return cls._call("new", Matrix([re, im]))
+
+    @classmethod
+    def from_character(cls, character):
+        """Construct the series of a real or quartic character."""
+        return cls._call("from_character", _expect(character, DirichletCharacter))
+
+    @property
+    def period(self):
+        """Least positive period of the sequence."""
+        return _checked(_periodic.require("period")(self), 0)
+
+    @property
+    def is_real(self):
+        return bool(_checked(_periodic.require("is_real")(self), -1))
+
+    def _exact(self, name, *args):
+        column = self._call(name, self, *args, result=Matrix)
+        return column[0, 0] if self.is_real else (column[0, 0], column[1, 0])
+
+    def coefficient(self, n):
+        """Return a(n) for any positive integer n."""
+        n = _index(n)
+        if n < 1:
+            raise IndexError("expected a positive coefficient index")
+        return self._exact("coefficient", 1 + (n - 1) % self.period)
+
+    __getitem__ = coefficient
+
+    def coefficients(self):
+        """Return a(1) through a(q) for the shortest period q."""
+        m = self._call("coefficients", self, result=Matrix)
+        return m[0] if self.is_real else tuple(zip(m[0], m[1]))
+
+    def __len__(self):
+        return self.period
+
+    def __iter__(self):
+        return iter(self.coefficients())
+
+    def __reduce__(self):
+        return type(self), (self.coefficients(),)
+
+    def __eq__(self, other):
+        if not isinstance(other, PeriodicDirichletSeries):
+            return NotImplemented
+        return self is other or (
+            len(self) == len(other) and self.coefficients() == other.coefficients()
+        )
+
+    @property
+    def residue(self):
+        """The residue at s=1 is the exact mean of one period."""
+        return self._exact("residue")
+
+    def value_at_nonpositive(self, n):
+        """Return the exact continuation at s=-n for 0 <= n <= 512."""
+        return self._exact("value_at_nonpositive", _integer(n, 64))
+
+    def value(self, s, precision=None, rounding=RoundingMode.NEAREST):
+        """Evaluate F(s), returning a Float for a real period and real s."""
+        return self._evaluate("value", s, precision, rounding, real=self.is_real)
+
+    __call__ = value
+
+    def derivative(self, s, precision=None, rounding=RoundingMode.NEAREST):
+        """Evaluate the derivative of F with respect to s."""
+        return self._evaluate("derivative", s, precision, rounding, real=self.is_real)
+
+    def regularized(self, s, precision=None, rounding=RoundingMode.NEAREST):
+        """Evaluate G(s) = F(s) - residue/(s-1), including the finite part at 1."""
+        return self._evaluate("regularized", s, precision, rounding, real=self.is_real)
+
+    def regularized_derivative(self, s, precision=None, rounding=RoundingMode.NEAREST):
+        """Evaluate the derivative of G, including at s=1."""
+        return self._evaluate("regularized_derivative", s, precision, rounding, real=self.is_real)
+
+    def _pair(self, name, s, precision, rounding):
+        s, precision = _argument(s, precision)
+        m = self._call(name, self, Complex(s), *_rounded(precision, rounding), result=FloatMatrix)
+        if isinstance(s, Float) and self.is_real:
+            return m[0]
+        return Complex(m[0, 0], m[1, 0]), Complex(m[0, 1], m[1, 1])
+
+    def value_and_derivative(self, s, precision=None, rounding=RoundingMode.NEAREST):
+        """Return the value and derivative in a single evaluation."""
+        return self._pair("complex_value_and_derivative", s, precision, rounding)
+
+    def regularized_and_derivative(self, s, precision=None, rounding=RoundingMode.NEAREST):
+        """Return the regularized value and its derivative together."""
+        return self._pair("complex_regularized_and_derivative", s, precision, rounding)
 
 
 _I32 = _ct.c_int32

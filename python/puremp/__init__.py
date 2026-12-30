@@ -256,7 +256,8 @@ _f.optional("gram_point", _F, _I64, _U64, _CInt)
 for _name in ("riemann_siegel_theta", "riemann_siegel_theta_derivative",
               "hardy_z", "hardy_z_derivative"):
     _f.optional(_name, _F, _F, _U64, _CInt)
-for _name in ("riemann_zeta", "digamma", "gamma_r", "gamma_c", "completed_zeta"):
+for _name in ("riemann_zeta", "digamma", "gamma_r", "gamma_c", "completed_zeta",
+              "gamma_r_derivative", "gamma_c_derivative", "completed_zeta_derivative"):
     _c.optional(_name, _C, _C, _U64, _CInt)
 _c.optional("polygamma", _C, _C, _U64, _U64, _CInt)
 if hasattr(_c, "free"):
@@ -1854,13 +1855,25 @@ class Complex(_Pair, _ZetaFunctions):
         """Return pi**(-s/2) Gamma(s/2)."""
         return self._special("gamma_r", precision, rounding)
 
+    def gamma_r_derivative(self, precision=None, rounding=RoundingMode.NEAREST):
+        """Return the first derivative of Gamma_R(s)."""
+        return self._special("gamma_r_derivative", precision, rounding)
+
     def gamma_c(self, precision=None, rounding=RoundingMode.NEAREST):
         """Return 2 (2 pi)**(-s) Gamma(s)."""
         return self._special("gamma_c", precision, rounding)
 
+    def gamma_c_derivative(self, precision=None, rounding=RoundingMode.NEAREST):
+        """Return the first derivative of Gamma_C(s)."""
+        return self._special("gamma_c_derivative", precision, rounding)
+
     def completed_zeta(self, precision=None, rounding=RoundingMode.NEAREST):
         """Return Gamma_R(s) zeta(s), with poles at s=0 and s=1."""
         return self._special("completed_zeta", precision, rounding)
+
+    def completed_zeta_derivative(self, precision=None, rounding=RoundingMode.NEAREST):
+        """Return the first derivative of Gamma_R(s) zeta(s)."""
+        return self._special("completed_zeta_derivative", precision, rounding)
 
 
 def _ordered(lo, hi):
@@ -2494,7 +2507,7 @@ from .lfunctions import (
     CharacterFamily, PowerFreePlan,
     DirichletCharacter, DirichletSeries, EulerFactor, EulerProductPlan, MertensPlan, QuadraticZeta,
     ComplexInterval, CriticalPeriods, HeckeEigenforms, HeckePeriodRelations,
-    LevelOneCuspForm, ManinRelations, ModularFormBasis, QExpansion,
+    LevelOneCuspForm, ManinRelations, ModularFormBasis, PeriodicDirichletSeries, QExpansion,
 )
 
 __all__ += lfunctions.__all__

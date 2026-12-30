@@ -388,6 +388,9 @@ Both types also implement `dirichlet_eta`, `dirichlet_beta` and the
 entire `riemann_xi`. For real ordinates use `riemann_siegel_theta`
 and `hardy_z`. A `Complex` argument also provides `digamma`,
 `polygamma(order)`, `gamma_r`, `gamma_c` and `completed_zeta`.
+For the first derivatives use `gamma_r_derivative`, `gamma_c_derivative`
+and `completed_zeta_derivative`. The completed derivative stays finite
+at the negative even integers where zeta has trivial zeros.
 These methods accept a bit precision and a `RoundingMode`. Domain
 errors, poles and failures to certify rounding within the native work
 limits raise `ValueError`.
@@ -439,8 +442,9 @@ True
 
 `l(s)` and `l_derivative(s)` return a `Float` when both the input and
 the character are real. A complex input or nonreal character gives
-a `Complex`. Use `completed_l(s)` for the complex completion. These
-calls default to the input precision or 53 bits for Python numbers.
+a `Complex`. Use `completed_l(s)` for the complex completion and
+`completed_l_derivative(s)` for its derivative. These calls default
+to the input precision or 53 bits for Python numbers.
 Pass a `Float` or `Complex` to control the precision of the input.
 `gauss_sum()`, `gauss_sum_at(k)`, `jacobi_sum(other)` and the primitive
 `root_number()` also accept precision and rounding arguments.
@@ -463,6 +467,49 @@ True
 >>> chi.summatory_coefficients(7) == (2, 2, 1, 1)
 True
 >>> chi.complex_summatory(5 * 2**4096 + 2, precision=120) == 1 + 1j
+True
+
+```
+
+## Periodic Dirichlet series
+
+`PeriodicDirichletSeries` takes one period a(1), …, a(q) of an infinite
+Dirichlet series F(s), with 1 ≤ q ≤ 65536. Each coefficient may be a
+rational number, a pair of rational real and imaginary parts or a Python
+`complex`. Binary floats are converted to their exact binary fractions.
+You can also pass a real or quartic character to `from_character`.
+
+```pycon
+>>> from puremp import PeriodicDirichletSeries
+>>> eta = PeriodicDirichletSeries([1, -1, 1, -1])
+>>> eta.period, eta[10**100], eta.residue
+(2, Rational('-1'), Rational('0'))
+>>> eta.value_at_nonpositive(0)
+Rational('1/2')
+>>> v, d = eta.value_and_derivative(1, 96)
+>>> v == Float(1, 96).dirichlet_eta() and d == eta.derivative(1, 96)
+True
+
+```
+
+`coefficients()` returns one shortest period. Indexing accepts any
+positive integer. Exact results are `Rational` for real periods and
+pairs of `Rational` otherwise. `value_at_nonpositive(n)` computes F(−n)
+for 0 ≤ n ≤ 512 within the [work limits](../docs/periodic_dirichlet.md).
+
+`value(s)` and `derivative(s)` return a `Float` for real inputs and real
+periods, or a `Complex` otherwise. `value_and_derivative(s)` computes
+both with shared work. The residue R at s = 1 equals the mean of the
+coefficients. Use `regularized(s)`, `regularized_derivative(s)` and
+`regularized_and_derivative(s)` for F(s) − R/(s−1) and its derivative,
+including the finite parts at the pole.
+
+```pycon
+>>> g = PeriodicDirichletSeries([(1, 1), (-1, 1)])  # eta(s) + i zeta(s)
+>>> g.residue
+(Rational('0'), Rational('1'))
+>>> value, slope = g.regularized_and_derivative(1, 96)
+>>> value.imag == Float.euler_gamma(96) and slope.imag == -Float.stieltjes(1, 96)
 True
 
 ```

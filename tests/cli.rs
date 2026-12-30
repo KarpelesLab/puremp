@@ -273,3 +273,75 @@ fn real_integrals() {
         assert!(run(&["--approx", "6"], &format!("{bad}\n")).starts_with("error: "));
     }
 }
+
+#[test]
+fn exact_special_values_and_function_discovery() {
+    let input = "bernoulli(12)\neuler_number(6)\nbernoulli_polynomial(2,1/3)\neuler_polynomial(2,1/2)\npower_sum(100,3)\ngamma(7)\ndirichlet_beta(-2)\ndirichlet_eta(-1)\nhurwitz_zeta(-1,1/3)\nzeta(0)\nzeta(-5)\n";
+    assert_eq!(
+        run(&[], input),
+        "-691/2730\n-61\n-1/18\n-1/4\n25502500\n720\n-1/2\n1/4\n1/36\n-1/2\n-1/252\n"
+    );
+    assert_eq!(
+        run(&[], ":functions bern\n"),
+        "bernoulli(n)\nbernoulli_polynomial(n, x)\n"
+    );
+    let functions = run(&["--functions"], "");
+    let names: Vec<_> = functions
+        .lines()
+        .map(|x| x.split_once('(').unwrap().0)
+        .collect();
+    assert!(names.windows(2).all(|p| p[0] < p[1]));
+    assert!(functions.contains("power_sum(end, k)"));
+    assert_eq!(
+        functions.contains("polygamma(n, x)"),
+        cfg!(feature = "float")
+    );
+    assert_eq!(
+        functions.contains("quadratic_l(d, s)"),
+        cfg!(feature = "lfunctions")
+    );
+    for bad in [
+        "euler_number(-1)",
+        "power_sum(-1,2)",
+        "hurwitz_zeta(-1,0)",
+        "bernoulli(2049)",
+        "zeta()",
+        "dirichlet_eta(-18446744073709551615)",
+    ] {
+        assert!(
+            run(&[], &format!("{bad}\n")).starts_with("error: "),
+            "accepted {bad}"
+        );
+    }
+}
+
+#[cfg(feature = "float")]
+#[test]
+fn special_function_arguments_and_constants() {
+    let input = "polygamma(1,1)\npolylog(2,1/2)\nbessel_j(1,0)\nhypergeometric_2f1(1,1,2,1/2)\neuler_gamma()\n";
+    assert_eq!(
+        run(&["--approx", "10"], input),
+        "1.6449340668\n0.5822405265\n0.0000000000\n1.3862943611\n0.5772156649\n"
+    );
+    for bad in [
+        "polygamma(1+1/10**80,1)",
+        "polylog(1/2,1)",
+        "legendre(-1,0)",
+        "hypergeometric_2f1(1,2,3)",
+    ] {
+        assert!(
+            run(&["--approx", "8"], &format!("{bad}\n")).starts_with("error: "),
+            "accepted {bad}"
+        );
+    }
+}
+
+#[cfg(feature = "lfunctions")]
+#[test]
+fn modular_coefficients_and_l_values() {
+    let input = "quadratic_l(-4,0)\nramanujan_tau(4)\nj_coefficient(-1)\nj_coefficient(1)\nsums_of_squares(2,5)\npartitions(100)\neisenstein_coefficient(4,2)\n:approx 10\ndirichlet_eta(1)\ndirichlet_beta(1)\nquadratic_l(-4,1)\nriemann_xi(0)\nriemann_siegel_theta(0)\nhardy_z(0)\nzeta_regularized(1)\nzeta_derivative(0)\nhurwitz_zeta(2,1/3)\n";
+    assert_eq!(
+        run(&[], input),
+        "1/2\n-1472\n1\n196884\n8\n190569292\n2160\n0.6931471806\n0.7853981634\n0.7853981634\n0.5000000000\n0.0000000000\n-1.4603545088\n0.5772156649\n-0.9189385332\n10.0955971254\n"
+    );
+}

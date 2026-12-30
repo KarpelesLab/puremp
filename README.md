@@ -260,6 +260,10 @@ constant and operation at the given precision. For example, `sin(pi)`
 uses a rounded π. Use `sinpi(1)` for an exact zero. The same bounded
 [expression syntax](src/float/expression.rs) is available through
 `puremp_float_eval` in C and `Float.eval` in Python and WebAssembly.
+Use `RealFunction::get("polygamma")` to look up a function once and
+evaluate it on existing floats. `RealFunction::ALL` lists available
+names and parameter order. The [calculator](docs/cli.md) shows the
+corresponding signatures with `puremp --functions`.
 
 ## Euler factors and Dirichlet L-functions
 

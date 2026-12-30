@@ -38,6 +38,10 @@ fn run() -> Result<(), String> {
     let mut eval = None;
     while let Some(arg) = args.next() {
         match arg.as_str() {
+            "--functions" => {
+                functions::list("");
+                return Ok(());
+            }
             "--help" | "-h" => {
                 print_help();
                 return Ok(());
@@ -151,6 +155,7 @@ impl Session {
         match name {
             "quit" | "exit" | "q" if arg.is_empty() => return Ok(true),
             "help" | "h" if arg.is_empty() => print_help(),
+            "functions" => functions::list(arg),
             "vars" if arg.is_empty() => {
                 if self.env.is_empty() {
                     println!("(no variables bound)");
@@ -202,6 +207,8 @@ impl Session {
 fn print_help() {
     println!("puremp [--base RADIX] [-e EXPR]");
     println!("  -e, --eval EXPR       evaluate once and exit");
+    println!("  --functions           list all function signatures");
+    println!("  :functions [prefix]   list matching functions in the calculator");
     println!("  -h, --help            show this help");
     println!("  -V, --version         show the version");
     println!("  Read expressions and assignments from stdin when -e is omitted.");
@@ -211,6 +218,14 @@ fn print_help() {
     println!("                        min max approx cf sqrt");
     println!("  Integer               gcd lcm isqrt iroot fact binom fib lucas");
     println!("  Number theory         isprime nextprime prevprime phi mu tau sigma lambda");
+    println!("  Exact sums            power_sum bernoulli euler_number");
+    println!("                        bernoulli_polynomial euler_polynomial");
+    println!("  Special values        gamma zeta hurwitz_zeta dirichlet_eta dirichlet_beta");
+    #[cfg(feature = "lfunctions")]
+    {
+        println!("  Modular forms         ramanujan_tau j_coefficient eisenstein_coefficient");
+        println!("                        partitions sums_of_squares quadratic_l");
+    }
     println!("  Modular               mod modinv modpow sqrtmod crt order primitive_root");
     println!("                        jacobi kronecker");
     #[cfg(feature = "float")]

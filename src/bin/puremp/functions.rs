@@ -77,6 +77,69 @@ pub(crate) fn call(name: &str, args: &[Rational], places: Option<u32>) -> Result
             }
             return Ok(Rational::from_continued_fraction(&terms));
         }
+        "bernoulli" | "euler_number" => {
+            arity(name, args, 1)?;
+            let n = unsigned(&int(0)?, name)?;
+            if name == "bernoulli" {
+                return Rational::bernoulli(n).map_err(|e| format!("{name}: {e}"));
+            }
+            Int::euler_number(n).map_err(|e| format!("{name}: {e}"))?
+        }
+        "bernoulli_polynomial" | "euler_polynomial" => {
+            arity(name, args, 2)?;
+            let n = unsigned(&int(0)?, name)?;
+            return if name == "bernoulli_polynomial" {
+                args[1].bernoulli_polynomial(n)
+            } else {
+                args[1].euler_polynomial(n)
+            }
+            .map_err(|e| format!("{name}: {e}"));
+        }
+        "power_sum" => {
+            arity(name, args, 2)?;
+            int(0)?
+                .power_sum(unsigned(&int(1)?, name)?)
+                .map_err(|e| format!("{name}: {e}"))?
+        }
+        "gamma" if matches!(args,[x] if x.is_integer() && x.is_positive()) => {
+            let n = int(0)?.sub_u64(1);
+            let k = unsigned(&n, name)?;
+            bounded(k, u64::from(n.bit_len()))?;
+            Int::factorial(k)
+        }
+        "zeta" | "hurwitz_zeta" | "dirichlet_eta" | "dirichlet_beta" | "quadratic_l"
+            if name != "quadratic_l" || cfg!(feature = "lfunctions") =>
+        {
+            arity(
+                name,
+                args,
+                if matches!(name, "hurwitz_zeta" | "quadratic_l") {
+                    2
+                } else {
+                    1
+                },
+            )?;
+            let s = &args[usize::from(name == "quadratic_l")];
+            if !s.is_integer() || s.is_positive() {
+                return floating(name, args, places);
+            }
+            let n = unsigned(&s.numerator().abs(), name)?;
+            return exact_l(name, args, n).map_err(|e| format!("{name}: {e}"));
+        }
+        #[cfg(feature = "lfunctions")]
+        "ramanujan_tau"
+        | "partitions"
+        | "j_coefficient"
+        | "eisenstein_coefficient"
+        | "sums_of_squares" => {
+            let count = if matches!(name, "eisenstein_coefficient" | "sums_of_squares") {
+                2
+            } else {
+                1
+            };
+            arity(name, args, count)?;
+            return modular(name, args).map_err(|e| format!("{name}: {e}"));
+        }
         "sqrt" => {
             arity(name, args, 1)?;
             let x = &args[0];
@@ -197,40 +260,98 @@ pub(crate) fn call(name: &str, args: &[Rational], places: Option<u32>) -> Result
     Ok(Rational::from_integer(integer))
 }
 
-fn floating(name: &str, args: &[Rational], places: Option<u32>) -> Result<Rational, String> {
-    let nargs = match name {
-        "pi" | "e" | "ln2" => 0,
-        "sqrt" | "exp" | "exp2" | "exp10" | "expm1" | "exp2m1" | "exp10m1" | "exprel" | "ln"
-        | "log2" | "log10" | "log1p" | "log2p1" | "log10p1" | "log1pmx" | "sin" | "cos" | "tan"
-        | "sinpi" | "cospi" | "sinc" | "sincpi" | "cosm1" | "cospi_m1" | "asin" | "acos"
-        | "atan" | "sinh" | "cosh" | "tanh" | "asinh" | "acosh" | "atanh" | "coshm1" | "sinhc"
-        | "tanhc" | "asinhc" | "sigmoid" | "softplus" | "log_sigmoid" | "logit" | "si" | "ci"
-        | "cin" | "shi" | "chi" | "ei" | "e1" | "fresnel_c" | "fresnel_s" => 1,
-        "atan2" | "hypot" => 2,
-        _ => return Err(format!("unknown function `{name}`")),
+// The calculator still has the exact rational arguments here. In
+// particular a Hurwitz shift of 1/3 has not been rounded to a dyadic.
+fn exact_l(name: &str, args: &[Rational], n: u64) -> puremp::Result<Rational> {
+    match name {
+        "zeta" => Rational::riemann_zeta_at_nonpositive(n),
+        "hurwitz_zeta" => args[1].hurwitz_zeta_at_nonpositive(n),
+        "dirichlet_eta" => {
+            let z = Rational::riemann_zeta_at_nonpositive(n)?;
+            Ok(z.mul(&Rational::from(Int::ONE.sub(&Int::ONE.mul_2k(n + 1)))))
+        }
+        "dirichlet_beta" => Ok(Rational::new(Int::euler_number(n)?, Int::from(2))),
+        #[cfg(feature = "lfunctions")]
+        "quadratic_l" => {
+            let d = args[0]
+                .to_integer()
+                .and_then(|v| v.to_i64())
+                .ok_or(puremp::Error::Domain)?;
+            puremp::lfunctions::DirichletCharacter::quadratic(d)?.l_at_nonpositive(n)
+        }
+        _ => Err(puremp::Error::Domain),
+    }
+}
+
+#[cfg(feature = "lfunctions")]
+fn modular(name: &str, args: &[Rational]) -> puremp::Result<Rational> {
+    use puremp::{
+        Error,
+        lfunctions::{QExpansion, ramanujan_tau},
     };
-    arity(name, args, nargs)?;
+    let index = |x: &Rational| x.to_integer().and_then(|v| v.to_i64()).ok_or(Error::Domain);
+    let k = index(args.last().unwrap())?;
+    let n = if name == "j_coefficient" && k == -1 {
+        0
+    } else {
+        usize::try_from(k).map_err(|_| Error::Domain)?
+    };
+    if name == "ramanujan_tau" {
+        return Ok(Rational::from(ramanujan_tau(n)?));
+    }
+    let weight = || u32::try_from(index(&args[0])?).map_err(|_| Error::Domain);
+    let f = match name {
+        "j_coefficient" => QExpansion::j_invariant(n)?,
+        "partitions" => QExpansion::partitions(n)?,
+        "sums_of_squares" => QExpansion::theta_series(weight()?, n)?,
+        _ => QExpansion::eisenstein(weight()?, n)?,
+    };
+    f.coefficient(i32::try_from(k).map_err(|_| Error::ResourceLimit)?)
+        .cloned()
+        .ok_or(Error::Domain)
+}
+
+fn floating(name: &str, args: &[Rational], places: Option<u32>) -> Result<Rational, String> {
     #[cfg(not(feature = "float"))]
     {
+        let nargs = match name {
+            "pi" | "e" | "ln2" | "catalan" | "euler_gamma" => 0,
+            "sqrt" | "exp" | "exp2" | "exp10" | "expm1" | "exp2m1" | "exp10m1" | "exprel"
+            | "ln" | "log2" | "log10" | "log1p" | "log2p1" | "log10p1" | "log1pmx" | "sin"
+            | "cos" | "tan" | "sinpi" | "cospi" | "sinc" | "sincpi" | "cosm1" | "cospi_m1"
+            | "asin" | "acos" | "atan" | "sinh" | "cosh" | "tanh" | "asinh" | "acosh" | "atanh"
+            | "coshm1" | "sinhc" | "tanhc" | "asinhc" | "sigmoid" | "softplus" | "log_sigmoid"
+            | "logit" | "si" | "ci" | "cin" | "shi" | "chi" | "ei" | "e1" | "fresnel_c"
+            | "fresnel_s" => 1,
+            "atan2" | "hypot" | "hurwitz_zeta" | "polygamma" | "polylog" => 2,
+            "gamma" | "zeta" | "dirichlet_beta" | "dirichlet_eta" | "digamma" => 1,
+            _ => return Err(format!("unknown function `{name}`")),
+        };
+        arity(name, args, nargs)?;
         let _ = places;
         Err(format!("{name} requires the float feature"))
     }
     #[cfg(feature = "float")]
     {
+        let function =
+            puremp::RealFunction::get(name).ok_or_else(|| format!("unknown function `{name}`"))?;
+        arity(name, args, function.parameters().len())?;
         let digits =
             places.ok_or_else(|| format!("{name} requires approximate mode (use :approx)"))?;
-        approximate(name, args, 4 * u64::from(digits) + 48)
+        approximate(function, args, 4 * u64::from(digits) + 48)
     }
 }
 
 #[cfg(feature = "float")]
-fn approximate(name: &str, args: &[Rational], p: u64) -> Result<Rational, String> {
+fn approximate(
+    function: puremp::RealFunction,
+    args: &[Rational],
+    p: u64,
+) -> Result<Rational, String> {
     use puremp::{Float, RoundingMode::Nearest};
+    let name = function.name();
     let arg = |i: usize| Float::from_rational(&args[i], p, Nearest);
     let value = match name {
-        "pi" => Float::pi(p, Nearest),
-        "e" => Float::e(p, Nearest),
-        "ln2" => Float::ln2(p, Nearest),
         // Preserve the distance to a domain boundary before rounding.
         "acosh" if args[0] < Rational::from(2) => {
             // acosh(1+d) = 2 asinh(√(d/2)).
@@ -269,64 +390,42 @@ fn approximate(name: &str, args: &[Rational], p: u64) -> Result<Rational, String
             };
             result.map_err(|e| format!("{name}: {e}"))?
         }
+        "asin" | "acos" | "asinpi" | "acospi" if args[0].abs() > Rational::ONE => {
+            return Err(format!("{name}: {}", puremp::Error::Domain));
+        }
+        #[cfg(feature = "complex")]
+        "hurwitz_zeta" => arg(0)
+            .checked_hurwitz_zeta_rational(&args[1], p, Nearest)
+            .map_err(|e| format!("{name}: {e}"))?,
+        #[cfg(feature = "complex")]
+        "hurwitz_zeta_regularized" => arg(0)
+            .checked_hurwitz_zeta_regularized_rational(&args[1], p, Nearest)
+            .map_err(|e| format!("{name}: {e}"))?,
+        #[cfg(feature = "complex")]
+        "hurwitz_zeta_derivative" => arg(0)
+            .checked_hurwitz_zeta_derivative_rational(&args[1], p, Nearest)
+            .map_err(|e| format!("{name}: {e}"))?,
+        #[cfg(feature = "complex")]
+        "hurwitz_zeta_regularized_derivative" => arg(0)
+            .checked_hurwitz_zeta_regularized_derivative_rational(&args[1], p, Nearest)
+            .map_err(|e| format!("{name}: {e}"))?,
         _ => {
-            let x = arg(0);
-            let result = match name {
-                "asin" | "acos" if args[0].abs() > Rational::ONE => Err(puremp::Error::Domain),
-                "sqrt" => x.checked_sqrt(p, Nearest),
-                "exp" => x.checked_exp(p, Nearest),
-                "exp2" => x.checked_exp2(p, Nearest),
-                "exp10" => x.checked_exp10(p, Nearest),
-                "expm1" => x.checked_expm1(p, Nearest),
-                "exp2m1" => x.checked_exp2m1(p, Nearest),
-                "exp10m1" => x.checked_exp10m1(p, Nearest),
-                "exprel" => x.checked_exprel(p, Nearest),
-                "ln" => x.checked_ln(p, Nearest),
-                "log2" => x.checked_log2(p, Nearest),
-                "log10" => x.checked_log10(p, Nearest),
-                "log1p" => x.checked_log1p(p, Nearest),
-                "log2p1" => x.checked_log2p1(p, Nearest),
-                "log10p1" => x.checked_log10p1(p, Nearest),
-                "log1pmx" => x.checked_log1pmx(p, Nearest),
-                "sigmoid" => x.checked_sigmoid(p, Nearest),
-                "softplus" => x.checked_softplus(p, Nearest),
-                "log_sigmoid" => x.checked_log_sigmoid(p, Nearest),
-                "sinh" => x.checked_sinh(p, Nearest),
-                "cosh" => x.checked_cosh(p, Nearest),
-                "tanh" => x.checked_tanh(p, Nearest),
-                "asinh" => x.checked_asinh(p, Nearest),
-                "acosh" => x.checked_acosh(p, Nearest),
-                "atanh" => x.checked_atanh(p, Nearest),
-                "si" => x.checked_si(p, Nearest),
-                "ci" => x.checked_ci(p, Nearest),
-                "cin" => x.checked_cin(p, Nearest),
-                "shi" => x.checked_shi(p, Nearest),
-                "chi" => x.checked_chi(p, Nearest),
-                "ei" => x.checked_ei(p, Nearest),
-                "e1" => x.checked_e1(p, Nearest),
-                "fresnel_c" => x.checked_fresnel_c(p, Nearest),
-                "fresnel_s" => x.checked_fresnel_s(p, Nearest),
-                "coshm1" => x.checked_coshm1(p, Nearest),
-                "sinhc" => x.checked_sinhc(p, Nearest),
-                "tanhc" => x.checked_tanhc(p, Nearest),
-                "asinhc" => x.checked_asinhc(p, Nearest),
-                "sin" => x.checked_sin(p, Nearest),
-                "cos" => x.checked_cos(p, Nearest),
-                "cosm1" => x.checked_cosm1(p, Nearest),
-                "tan" => x.checked_tan(p, Nearest),
-                "sinpi" => x.checked_sinpi(p, Nearest),
-                "cospi" => x.checked_cospi(p, Nearest),
-                "cospi_m1" => x.checked_cospi_m1(p, Nearest),
-                "sinc" => x.checked_sinc(p, Nearest),
-                "sincpi" => x.checked_sincpi(p, Nearest),
-                "asin" => x.checked_asin(p, Nearest),
-                "acos" => x.checked_acos(p, Nearest),
-                "atan" => x.checked_atan(p, Nearest),
-                "atan2" => x.checked_atan2(&arg(1), p, Nearest),
-                "hypot" => x.checked_hypot(&arg(1), p, Nearest),
-                _ => unreachable!(),
-            };
-            result.map_err(|e| format!("{name}: {e}"))?
+            let mut values = Vec::with_capacity(args.len());
+            for (arg, &parameter) in args.iter().zip(function.parameters()) {
+                let v = if matches!(parameter, "n" | "d") {
+                    let n = as_int(arg, name)?;
+                    if n.bit_len() > 64 {
+                        return Err(format!("{name}: integer parameter too large"));
+                    }
+                    Float::from_int(&n, p.max(64), Nearest)
+                } else {
+                    Float::from_rational(arg, p, Nearest)
+                };
+                values.push(v);
+            }
+            function
+                .evaluate(&values, p, Nearest)
+                .map_err(|e| format!("{name}: {e}"))?
         }
     };
     if value
@@ -338,4 +437,85 @@ fn approximate(name: &str, args: &[Rational], p: u64) -> Result<Rational, String
     value
         .to_rational()
         .ok_or_else(|| format!("{name} returned a nonfinite result"))
+}
+
+/// Show the signatures compiled into this calculator, optionally by prefix.
+pub(crate) fn list(prefix: &str) {
+    let mut functions = std::collections::BTreeMap::new();
+    let exact = [
+        "abs(x)",
+        "sign(x)",
+        "floor(x)",
+        "ceil(x)",
+        "trunc(x)",
+        "round(x)",
+        "frac(x)",
+        "recip(x)",
+        "num(x)",
+        "den(x)",
+        "min(x, ...)",
+        "max(x, ...)",
+        "approx(x, max_den)",
+        "cf(a, ...)",
+        "sqrt(x)",
+        "isqrt(n)",
+        "fact(n)",
+        "fib(n)",
+        "lucas(n)",
+        "isprime(n)",
+        "nextprime(n)",
+        "prevprime(n)",
+        "phi(n)",
+        "mu(n)",
+        "tau(n)",
+        "lambda(n)",
+        "primitive_root(n)",
+        "gcd(a, b)",
+        "lcm(a, b)",
+        "binom(n, k)",
+        "iroot(x, n)",
+        "sigma(n, k)",
+        "jacobi(a, n)",
+        "kronecker(a, n)",
+        "mod(a, n)",
+        "modinv(a, n)",
+        "sqrtmod(a, p)",
+        "order(a, n)",
+        "modpow(a, k, n)",
+        "crt(a, n, ...)",
+        "bernoulli(n)",
+        "euler_number(n)",
+        "bernoulli_polynomial(n, x)",
+        "euler_polynomial(n, x)",
+        "power_sum(end, k)",
+        "gamma(x)",
+        "zeta(s)",
+        "hurwitz_zeta(s, a)",
+        "dirichlet_eta(s)",
+        "dirichlet_beta(s)",
+        #[cfg(feature = "lfunctions")]
+        "ramanujan_tau(n)",
+        #[cfg(feature = "lfunctions")]
+        "eisenstein_coefficient(weight, n)",
+        #[cfg(feature = "lfunctions")]
+        "j_coefficient(n)",
+        #[cfg(feature = "lfunctions")]
+        "partitions(n)",
+        #[cfg(feature = "lfunctions")]
+        "sums_of_squares(dimension, n)",
+    ];
+    for sig in exact {
+        functions.insert(sig.split_once('(').unwrap().0, sig.to_owned());
+    }
+    #[cfg(feature = "float")]
+    for f in puremp::RealFunction::ALL {
+        functions
+            .entry(f.name())
+            .or_insert_with(|| format!("{}({})", f.name(), f.parameters().join(", ")));
+    }
+    for (name, sig) in functions {
+        if name.starts_with(prefix) {
+            println!("{sig}");
+        }
+    }
 }

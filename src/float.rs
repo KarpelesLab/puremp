@@ -56,6 +56,8 @@ mod certified;
 pub(crate) use crate::rational::bernoulli::bernoulli_coefficients;
 mod expression;
 mod more;
+mod real_function;
+pub use real_function::RealFunction;
 mod reduce;
 mod scaling;
 mod scratch;

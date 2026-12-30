@@ -55,6 +55,11 @@ puremp> x
 | `:exact` | Restore exact evaluation and the saved integer output radix. |
 | `:help`, `:quit` | Show help or leave the session. |
 
+Run `puremp --functions` to print the signatures in your build. Within a
+session, `:functions` lists all signatures and `:functions hurwitz` shows
+only those beginning with `hurwitz`. Calculator constants take empty
+parentheses, as in `pi()`. Rust's `Float::eval` uses bare constant names.
+
 ## Exact arithmetic
 
 Decimal and scientific literals such as `1.25`, `.125` and `2e-7` denote
@@ -98,14 +103,58 @@ considerable time.
 | `order(a,m)`, `primitive_root(m)` | Multiplicative order or least primitive root, if defined. |
 | `jacobi(a,n)`, `kronecker(a,n)` | Jacobi symbol for positive odd `n`, or the Kronecker extension. |
 
+## Exact sums and special values
+
+The calculator keeps integer and rational arguments exact in both
+modes. The following functions can run without the `float` feature.
+
+| Function | Exact value |
+|---|---|
+| `bernoulli(n)`, `bernoulli_polynomial(n, x)` | Bₙ and Bₙ(x), with B₁ = −1/2 |
+| `euler_number(n)`, `euler_polynomial(n, x)` | Signed Euler numbers 1, 0, −1, 0, 5, … and Euler polynomials |
+| `power_sum(end, k)` | Sum of the kth powers from 1 through a nonnegative integer endpoint |
+| `gamma(x)` | (x−1)! for positive integers |
+| `zeta(s)`, `hurwitz_zeta(s, a)` | Riemann and Hurwitz zeta for nonpositive integers s and positive rational a |
+| `dirichlet_eta(s)`, `dirichlet_beta(s)` | Alternating zeta and Dirichlet beta for nonpositive integers s |
+
+Bernoulli numbers and polynomials support degrees through 2,048. Euler
+values, zeta values and power sums need one additional degree. The
+product of the working degree and the larger input component bit length
+is limited to 262,144. The Euler polynomial bound includes one extra
+bit and the power sum bound uses the endpoint plus one.
+
+The default `lfunctions` feature also provides these operations.
+
+| Function | Result |
+|---|---|
+| `quadratic_l(d, s)` | Dirichlet L-value of the Kronecker character for discriminant d, exact for nonpositive integral s |
+| `ramanujan_tau(n)` | nth Fourier coefficient of Δ. The existing `tau(n)` counts divisors. |
+| `eisenstein_coefficient(weight, n)` | Coefficient of qⁿ in the normalized Eisenstein series |
+| `j_coefficient(n)` | Coefficient of qⁿ in the modular j-invariant, starting at n = −1 |
+| `partitions(n)` | Number of unrestricted integer partitions |
+| `sums_of_squares(dimension, n)` | Ordered signed representations of n as a sum of squares |
+
+See the [modular form guide](modular_forms.md) for conventions and limits.
+
+```console
+$ puremp -e 'power_sum(100, 3)'
+25502500
+$ puremp -e 'hurwitz_zeta(-1, 1/3)'
+1/36
+$ puremp -e 'j_coefficient(1)'
+196884
+$ puremp --approx 10 -e 'quadratic_l(-4, 1)'
+0.7853981634
+```
+
 ## Approximate results
 
 With the `float` feature, `--approx places` or `:approx [places]` enables
-the following real functions.
+the following real functions, among others.
 
 | Group | Functions |
 | --- | --- |
-| Constants and lengths | `pi()`, `e()`, `ln2()`, `sqrt(x)`, `hypot(x,y)` |
+| Constants and lengths | `pi()`, `e()`, `ln2()`, `euler_gamma()`, `catalan()`, `sqrt(x)`, `hypot(x,y)` |
 | Exponentials | `exp`, `exp2`, `exp10`, `expm1`, `exp2m1`, `exp10m1`, `exprel` |
 | Logarithms | `ln`, `log2`, `log10`, `log1p`, `log2p1`, `log10p1`, `log1pmx` |
 | Radians | `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2(y,x)`, `sinc`, `cosm1` |
@@ -115,6 +164,22 @@ the following real functions.
 | Sine and cosine integrals | `si`, `ci`, `cin`, `shi`, `chi` |
 | Exponential and Fresnel integrals | `ei`, `e1`, `fresnel_c`, `fresnel_s` |
 | Probability transforms | `sigmoid`, `softplus`, `log_sigmoid`, `logit` |
+| Gamma and derivatives | `gamma(x)`, `ln_gamma(x)`, `digamma(x)`, `polygamma(n, x)` |
+| Zeta and polylogarithms | `zeta(s)`, `hurwitz_zeta(s, a)`, `polylog(n, x)` |
+| Gaussian integrals | `erf`, `erfc`, `erfcx`, `erfi`, `erf_inv`, `erfc_inv`, `dawson` |
+| Bessel functions | `bessel_j(n, x)`, `bessel_y(n, x)`, `bessel_i(n, x)`, `bessel_k(n, x)` and their `spherical_` variants |
+| Classical polynomials | `legendre(n, x)`, `hermite(n, x)`, `laguerre(n, x)`, `chebyshev_t(n, x)`, `chebyshev_u(n, x)` |
+| Hypergeometric functions | `hypergeometric_0f1(b, x)`, `hypergeometric_1f1(a, b, x)`, `hypergeometric_2f1(a, b, c, x)` |
+
+With `complex` enabled, the real calculator also accepts
+`riemann_xi(s)`, `riemann_siegel_theta(t)`, `hardy_z(t)` and
+the `_derivative`, `_regularized` and `_regularized_derivative`
+variants of both `zeta` and `hurwitz_zeta`. Regularization subtracts
+1/(s−1) before evaluation, giving a finite value at s = 1.
+Derivatives are taken in s. These Hurwitz functions preserve the exact
+rational shift. See the [analytic conventions](complex_zeta.md).
+With `lfunctions`, `dirichlet_eta`, `dirichlet_beta`, `quadratic_l` and
+`quadratic_l_derivative` accept real s within the library's work limits.
 
 Use `si(x)` to integrate sin(t)/t from zero to x or `shi(x)` for sinh(t)/t.
 The cosine integrals `ci(x)` and `chi(x)` require x > 0. The even integral

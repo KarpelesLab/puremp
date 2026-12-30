@@ -695,7 +695,7 @@ pub use numberfield_units::UnitGroup;
 #[cfg(feature = "float")]
 pub use fixed_float::FixedFloat;
 #[cfg(feature = "float")]
-pub use float::{Float, FloatScratch, RoundingMode};
+pub use float::{Float, FloatScratch, RealFunction, RoundingMode};
 
 #[cfg(feature = "ball")]
 pub use ball::Ball;

@@ -14,20 +14,13 @@ impl Float {
     /// right-associative `^`. Exponentiation binds more tightly than unary
     /// signs, so `-2^2` is −4. Multiplication always requires `*`.
     ///
-    /// - Constants are `pi`, `e`, `ln2`, `euler_gamma` and `catalan`.
-    /// - Unary functions are `abs`, `sqrt`, `cbrt`, `recip_sqrt`, `exp`, `exp2`, `exp10`,
-    ///   `expm1`, `exp2m1`, `exp10m1`, `exprel`, `ln`, `log2`, `log10`, `log1p`, `log2p1`,
-    ///   `log10p1`, `log1pmx`, `sin`, `cos`, `tan`, `sinpi`, `cospi`, `sinc`, `sincpi`,
-    ///   `cosm1`, `cospi_m1`, `asin`, `acos`, `atan`,
-    ///   `sinh`, `cosh`, `tanh`, `asinh`, `acosh`, `atanh`,
-    ///   `coshm1`, `sinhc`, `tanhc`, `asinhc`, `erf`, `erfc`, `gamma`,
-    ///   `si`, `ci`, `cin`, `shi`, `chi`, `ei`, `e1`, `fresnel_c`, `fresnel_s`,
-    ///   `ln_gamma`, `zeta`, `tanpi`, `asinpi`, `acospi`, `atanpi`, `erfcx`, `log1mexp`,
-    ///   `sigmoid`, `softplus`, `log_sigmoid` and `logit`.
-    ///   Circular functions use radians except for names
-    ///   ending in `pi` and `cospi_m1`, which use half turns.
-    /// - Also accepts `agm(x,y)`, `atan2(y,x)`, `atan2pi(y,x)`, `logaddexp(x,y)`,
-    ///   `fmod(x,y)`, `remainder(x,y)`, `hypot(x,y)`, `pow(x,y)` and `fma(x,y,z)`.
+    /// Constants are `pi`, `e`, `ln2`, `euler_gamma` and `catalan`. Write
+    /// their names without parentheses. See [`crate::RealFunction::ALL`]
+    /// for the available functions and their parameter order. For example,
+    /// `atan2(y, x)`, `polygamma(n, x)`, `hurwitz_zeta(s, a)` and
+    /// `hypergeometric_2f1(a, b, c, x)`. Circular functions use radians
+    /// except for names ending in `pi` and `cospi_m1`, which use half turns.
+    /// Integer orders and discriminants must be integral after evaluation.
     ///
     /// Malformed expressions and unknown names yield [`Error::Parse`].
     /// Zero precision yields [`Error::Domain`]. Errors from checked arithmetic
@@ -141,115 +134,40 @@ impl<'a> Parser<'a> {
 
     fn named(&mut self, depth: usize) -> Result<Float> {
         let name = self.take(|c| c.is_ascii_alphanumeric() || c == b'_');
-        let (p, m) = (self.p, self.mode);
-        match name {
-            "pi" => return Float::checked_pi(p, m),
-            "e" => return Float::checked_e(p, m),
-            "ln2" => return Float::checked_ln2(p, m),
-            "euler_gamma" => return Float::checked_euler_gamma(p, m),
-            "catalan" => return Float::checked_catalan(p, m),
-            _ => {}
+        let f = super::RealFunction::get(name).ok_or(Error::Parse)?;
+        let n = f.parameters().len();
+        if n == 0 {
+            return f.evaluate(&[], self.p, self.mode);
         }
         self.require(b'(')?;
+        let (p, m) = (self.p, self.mode);
         let x = self.expr(0, depth + 1)?;
-        if matches!(
-            name,
-            "agm"
-                | "remainder"
-                | "fmod"
-                | "logaddexp"
-                | "atan2pi"
-                | "atan2"
-                | "hypot"
-                | "pow"
-                | "fma"
-        ) {
+        let mut next = || {
             self.require(b',')?;
-            let y = self.expr(0, depth + 1)?;
-            if name == "fma" {
-                self.require(b',')?;
-                let z = self.expr(0, depth + 1)?;
+            self.expr(0, depth + 1)
+        };
+        // Every supported arity fits on the stack. Check the closing
+        // parenthesis before dispatching a potentially expensive call.
+        match n {
+            1 => {
                 self.require(b')')?;
-                return x.checked_fma(&y, &z, p, m);
+                f.evaluate(&[x], p, m)
             }
-            self.require(b')')?;
-            return match name {
-                "atan2pi" => x.checked_atan2pi(&y, p, m),
-                "logaddexp" => x.checked_logaddexp(&y, p, m),
-                "fmod" => x.checked_fmod(&y, p, m),
-                "remainder" => x.checked_remainder(&y, p, m),
-                "agm" => x.checked_agm(&y, p, m),
-                "atan2" => x.checked_atan2(&y, p, m),
-                "hypot" => x.checked_hypot(&y, p, m),
-                _ => x.checked_pow(&y, p, m),
-            };
-        }
-        self.require(b')')?;
-        match name {
-            "abs" => Ok(x.abs()),
-            "cbrt" => x.checked_cbrt(p, m),
-            "recip_sqrt" => x.checked_recip_sqrt(p, m),
-            "exp10" => x.checked_exp10(p, m),
-            "log10" => x.checked_log10(p, m),
-            "sqrt" => x.checked_sqrt(p, m),
-            "exp" => x.checked_exp(p, m),
-            "exp2" => x.checked_exp2(p, m),
-            "expm1" => x.checked_expm1(p, m),
-            "exp2m1" => x.checked_exp2m1(p, m),
-            "exp10m1" => x.checked_exp10m1(p, m),
-            "exprel" => x.checked_exprel(p, m),
-            "ln" => x.checked_ln(p, m),
-            "log2" => x.checked_log2(p, m),
-            "log1p" => x.checked_log1p(p, m),
-            "log2p1" => x.checked_log2p1(p, m),
-            "log10p1" => x.checked_log10p1(p, m),
-            "log1pmx" => x.checked_log1pmx(p, m),
-            "sigmoid" => x.checked_sigmoid(p, m),
-            "softplus" => x.checked_softplus(p, m),
-            "log_sigmoid" => x.checked_log_sigmoid(p, m),
-            "logit" => x.checked_logit(p, m),
-            "sin" => x.checked_sin(p, m),
-            "cos" => x.checked_cos(p, m),
-            "cosm1" => x.checked_cosm1(p, m),
-            "tan" => x.checked_tan(p, m),
-            "tanpi" => x.checked_tanpi(p, m),
-            "asinpi" => x.checked_asinpi(p, m),
-            "acospi" => x.checked_acospi(p, m),
-            "atanpi" => x.checked_atanpi(p, m),
-            "erfcx" => x.checked_erfcx(p, m),
-            "log1mexp" => x.checked_log1mexp(p, m),
-            "sinpi" => x.checked_sinpi(p, m),
-            "sinc" => x.checked_sinc(p, m),
-            "sincpi" => x.checked_sincpi(p, m),
-            "cospi" => x.checked_cospi(p, m),
-            "cospi_m1" => x.checked_cospi_m1(p, m),
-            "asin" => x.checked_asin(p, m),
-            "acos" => x.checked_acos(p, m),
-            "atan" => x.checked_atan(p, m),
-            "si" => x.checked_si(p, m),
-            "ci" => x.checked_ci(p, m),
-            "cin" => x.checked_cin(p, m),
-            "shi" => x.checked_shi(p, m),
-            "chi" => x.checked_chi(p, m),
-            "ei" => x.checked_ei(p, m),
-            "e1" => x.checked_e1(p, m),
-            "fresnel_c" => x.checked_fresnel_c(p, m),
-            "fresnel_s" => x.checked_fresnel_s(p, m),
-            "coshm1" => x.checked_coshm1(p, m),
-            "sinhc" => x.checked_sinhc(p, m),
-            "tanhc" => x.checked_tanhc(p, m),
-            "asinhc" => x.checked_asinhc(p, m),
-            "sinh" => x.checked_sinh(p, m),
-            "cosh" => x.checked_cosh(p, m),
-            "tanh" => x.checked_tanh(p, m),
-            "asinh" => x.checked_asinh(p, m),
-            "acosh" => x.checked_acosh(p, m),
-            "atanh" => x.checked_atanh(p, m),
-            "erf" => x.checked_erf(p, m),
-            "erfc" => x.checked_erfc(p, m),
-            "gamma" => x.checked_gamma(p, m),
-            "ln_gamma" => x.checked_ln_gamma(p, m),
-            "zeta" => x.checked_riemann_zeta(p, m),
+            2 => {
+                let y = next()?;
+                self.require(b')')?;
+                f.evaluate(&[x, y], p, m)
+            }
+            3 => {
+                let args = [x, next()?, next()?];
+                self.require(b')')?;
+                f.evaluate(&args, p, m)
+            }
+            4 => {
+                let args = [x, next()?, next()?, next()?];
+                self.require(b')')?;
+                f.evaluate(&args, p, m)
+            }
             _ => Err(Error::Parse),
         }
     }

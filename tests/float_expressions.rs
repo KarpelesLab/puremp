@@ -158,3 +158,92 @@ fn small_differences_respect_the_expression_rounding_mode() {
         assert_eq!(eval("cospi_m1(2^-20000)"), x.cospi_m1(53, mode));
     }
 }
+
+#[test]
+fn real_function_catalog_and_arity() {
+    use puremp::RealFunction;
+    let mut names = std::collections::BTreeSet::new();
+    for &f in RealFunction::ALL {
+        assert!(names.insert(f.name()), "duplicate {}", f.name());
+        assert!(f.parameters().len() <= 4);
+        assert_eq!(
+            RealFunction::get(f.name()).unwrap().parameters(),
+            f.parameters()
+        );
+        let wrong = vec![Float::zero(1); f.parameters().len() + 1];
+        assert_eq!(f.evaluate(&wrong, 64, Nearest), Err(Error::Parse));
+    }
+    assert!(RealFunction::get("unknown").is_none());
+    assert_eq!(
+        RealFunction::get("hardy_z").is_some(),
+        cfg!(feature = "complex")
+    );
+    assert_eq!(
+        RealFunction::get("quadratic_l").is_some(),
+        cfg!(feature = "lfunctions")
+    );
+    let f = RealFunction::get("polygamma").unwrap();
+    assert_eq!(f.parameters(), &["n", "x"]);
+    let n = Float::from_f64(1., 2, Nearest);
+    let x = Float::from_f64(1.5, 100, Nearest).next_up();
+    for mode in [
+        Nearest,
+        TowardNegative,
+        TowardPositive,
+        TowardZero,
+        AwayFromZero,
+    ] {
+        assert_eq!(
+            f.evaluate(&[n.clone(), x.clone()], 57, mode),
+            x.checked_polygamma(1, 57, mode)
+        );
+    }
+    let pi = RealFunction::get("pi").unwrap();
+    assert_eq!(pi.evaluate(&[], 0, Nearest), Err(Error::Domain));
+    assert_eq!(
+        pi.evaluate(&[], 80, Nearest),
+        Float::checked_pi(80, Nearest)
+    );
+}
+
+#[test]
+fn checked_special_functions_and_integer_parameters() {
+    let eval = |s| Float::eval(s, 90, Nearest);
+    for (s, f) in [
+        ("rootn(125,3)", "5"),
+        ("chebyshev_t(4,0)", "1"),
+        ("bessel_j(1,0)", "0"),
+        ("spherical_bessel_j(0,0)", "1"),
+        ("gamma_p(2,0)", "0"),
+        ("regularized_beta(1,1,1/2)", "1/2"),
+        ("hypergeometric_2f1(-1,2,2,1/4)", "3/4"),
+        ("hurwitz_zeta(2,1)", "zeta(2)"),
+        ("polygamma(1,1)", "zeta(2)"),
+        ("jacobi_sn(0,1/2)", "0"),
+    ] {
+        assert_eq!(eval(s).unwrap(), eval(f).unwrap(), "{s}");
+    }
+    assert_eq!(eval("legendre(-1,1)"), Err(Error::Domain));
+    assert_eq!(eval("polylog(1.5,0)"), Err(Error::Domain));
+    assert_eq!(eval("polygamma(2^1000000,1)"), Err(Error::ResourceLimit));
+    assert_eq!(eval("hypergeometric_2f1(1,1,2)"), Err(Error::Parse));
+    assert_eq!(eval("gamma_p(1,2,3)"), Err(Error::Parse));
+}
+
+#[cfg(feature = "lfunctions")]
+#[test]
+fn analytic_expressions() {
+    let eval = |s| Float::eval(s, 100, TowardPositive).unwrap();
+    assert_eq!(eval("dirichlet_eta(1)"), eval("ln2"));
+    assert_eq!(eval("dirichlet_beta(1)"), eval("quadratic_l(-4,1)"));
+    assert_eq!(eval("riemann_xi(0)"), eval("1/2"));
+    assert_eq!(eval("zeta_regularized(1)"), eval("euler_gamma"));
+    assert_eq!(
+        eval("hurwitz_zeta_derivative(0,1)"),
+        eval("zeta_derivative(0)")
+    );
+    assert_eq!(
+        eval("quadratic_l_derivative(1,2)"),
+        eval("zeta_derivative(2)")
+    );
+}

@@ -1141,12 +1141,13 @@ impl Int {
 
     /// If `|self|` is a power of two `2^k`, returns `Some(k)`; otherwise `None`.
     pub fn is_power_of_two(&self) -> Option<u32> {
-        let m = self.magnitude();
-        if m.is_zero() {
-            return None;
+        match &self.0 {
+            Repr::Small { mag, .. } => mag.is_power_of_two().then_some(mag.trailing_zeros()),
+            Repr::Large { mag, .. } => {
+                let tz = mag.trailing_zeros();
+                (mag.bit_len() == tz + 1).then_some(tz as u32)
+            }
         }
-        let tz = m.trailing_zeros();
-        (m.bit_len() == tz + 1).then_some(tz as u32)
     }
 
     /// Returns `⌈log2 |self|⌉` (the exponent of the smallest power of two that is

@@ -245,6 +245,15 @@ fn sign_at(p: &[Int], x: &Rational) -> i32 {
             acc *= n;
             acc += c;
         }
+    } else if let Some(shift) = d.is_power_of_two() {
+        let mut bits = 0;
+        for c in rest.iter().rev() {
+            acc *= n;
+            bits += u64::from(shift);
+            if !c.is_zero() {
+                acc += c.mul_2k(bits);
+            }
+        }
     } else {
         let mut scale = Int::ONE;
         for c in rest.iter().rev() {
@@ -284,6 +293,62 @@ impl SturmSequence {
             .map(|(lo, hi)| round_root(&self.chain[0], &lo, &hi, precision, mode))
             .collect()
     }
+}
+
+// Starting at the midpoint of a short prefix, use dyadic Newton
+// steps to predict the signed grid index. This can fail for a flat
+// derivative or a cluster. Only the exact sign checks below can
+// accept the prediction.
+#[cfg(feature = "float")]
+fn predict(p: &[Int], prefix: &Int, mut e: i64, remaining: u64) -> Option<Int> {
+    let sign = prefix.signum();
+    let mut n = prefix.mul_u64(2).add(&Int::from(sign));
+    e -= 1;
+    // Finish with three guard bits so ordinary truncations leave us
+    // at most one grid point away, even for near ties.
+    let mut left = remaining + 2;
+    let mut step = 6;
+    let (leading, rest) = p.split_last()?;
+    while left != 0 {
+        let k = step.min(left);
+        let up = e.max(0) as u64;
+        let down = (-e).max(0) as u64;
+        let x = n.mul_2k(up);
+        let mut v = leading.clone();
+        let mut derivative = Int::ZERO;
+        let mut bits = 0;
+        // Homogeneous Horner at x / D, D = 2^down. At degree d,
+        // v = D^d P(x/D) and derivative = D^(d-1) P'(x/D).
+        for c in rest.iter().rev() {
+            derivative *= &x;
+            derivative += &v;
+            v *= &x;
+            bits += down;
+            if !c.is_zero() {
+                v += c.mul_2k(bits);
+            }
+        }
+        if derivative.is_zero() {
+            return None;
+        }
+        // Change the grid spacing from 2^e to 2^(e-k). In these
+        // units the Newton correction is v * 2^(k-up) / derivative.
+        let correction = v
+            .mul_2k(k.saturating_sub(up))
+            .div_rem_trunc(&derivative.mul_2k(up.saturating_sub(k)))
+            .0;
+        let next = n.mul_2k(k).sub(&correction);
+        // Allow convergence to a power of two from the other side.
+        let expected = u64::from(prefix.bit_len()) + 1 + (remaining + 2 - left) + k;
+        if next.signum() != sign || u64::from(next.bit_len()).abs_diff(expected) > 1 {
+            return None;
+        }
+        n = next;
+        e -= k as i64;
+        left -= k;
+        step *= 2;
+    }
+    Some(n.div_2k_trunc(3))
 }
 
 // The squarefree polynomial p has one root x in (lo, hi]. A fixed
@@ -355,7 +420,31 @@ pub(super) fn round_root(
     // been tested, rounding is constant on the open interval.
     let mut m = sign.clone();
     let steps = precision.max(1) - 1 + u64::from(mode == crate::RoundingMode::Nearest);
-    for _ in 0..steps {
+    let mut retry = 8;
+    for i in 0..steps {
+        let attempt = i == retry && steps - i >= 40;
+        if attempt {
+            retry *= 4;
+        }
+        if attempt && let Some(n) = predict(p, &m, e, steps - i) {
+            let grid = e - (steps - i) as i64;
+            let a = Rational::from_binary(n.clone(), grid);
+            let first = compare_abs(&a);
+            let neighbor = match first {
+                Equal => return finish(&a),
+                Greater => n.add(&sign),
+                Less => n.sub(&sign),
+            };
+            let b = Rational::from_binary(neighbor.clone(), grid);
+            let second = compare_abs(&b);
+            if second == Equal {
+                return finish(&b);
+            }
+            if first != second {
+                return Float::from_int_exp(&n.add(&neighbor), grid - 1, precision, mode);
+            }
+            // A missed prediction leaves the known prefix untouched.
+        }
         e -= 1;
         m = m.mul_u64(2);
         let trial = m.add(&sign);

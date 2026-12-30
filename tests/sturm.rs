@@ -198,3 +198,57 @@ fn checked_coefficients_bound_storage_before_copying() {
         too_large
     );
 }
+
+#[cfg(feature = "float")]
+#[test]
+fn verify_dense_roots_at_the_two_rounding_boundaries() {
+    use puremp::RoundingMode::*;
+    // Exactly one positive root. This very different rational Horner
+    // evaluation also checks the sign of the midpoint near the root.
+    for degree in [5, 15, 31] {
+        let p = Poly::new(
+            (0..=degree)
+                .map(|i| Q::from(7 * i * i + 13 * i - 82))
+                .collect(),
+        );
+        let s = SturmSequence::new(&p);
+        let root = |prec, mode| s.real_root(s.real_root_count() - 1, prec, mode).unwrap();
+        for bits in [48, 49, 64, 129, 511, 1024] {
+            let down = root(bits, TowardNegative);
+            let up = root(bits, TowardPositive);
+            assert_eq!(down.next_up(), up);
+            let a = down.to_rational().unwrap();
+            let b = up.to_rational().unwrap();
+            let mid = a.add(&b).mul(&Q::power_of_two(-1));
+            assert!(p.eval(&a) < Q::ZERO && p.eval(&b) > Q::ZERO);
+            let sign = p.eval(&mid);
+            assert_ne!(sign, Q::ZERO);
+            assert_eq!(root(bits, Nearest), if sign < Q::ZERO { up } else { down });
+        }
+    }
+}
+
+#[cfg(feature = "float")]
+#[test]
+fn clustered_roots_and_a_nearby_stationary_point() {
+    use puremp::{Float, RoundingMode::*};
+    let a = Q::from(1).add(&Q::power_of_two(-9));
+    for gap in [41, 133, 511] {
+        let b = Q::power_of_two(-gap);
+        let p = Poly::new(vec![a.mul(&a).sub(&b.mul(&b)), a.mul(&Q::from(-2)), Q::ONE]);
+        for mode in [
+            Nearest,
+            TowardZero,
+            TowardPositive,
+            TowardNegative,
+            AwayFromZero,
+        ] {
+            for bits in [53, 128, 1024] {
+                assert_eq!(
+                    p.real_roots(bits, mode),
+                    [a.sub(&b), a.add(&b)].map(|x| Float::from_rational(&x, bits, mode))
+                );
+            }
+        }
+    }
+}

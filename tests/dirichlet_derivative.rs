@@ -1,0 +1,156 @@
+//! mpmath 1.4.1 references at 120 digits via the full-period Hurwitz
+//! formula. At 1 the finite parts use digamma and Stieltjes constants.
+#![cfg(feature = "lfunctions")]
+use puremp::{
+    Complex, Error, Float, Int, Rational, RoundingMode::*, lfunctions::DirichletCharacter as Chi,
+};
+fn z(x: f64, y: f64) -> Complex<Float> {
+    Complex::new(
+        Float::from_f64(x, 62, Nearest),
+        Float::from_f64(y, 62, Nearest),
+    )
+}
+fn quartic() -> Chi {
+    Chi::from_exponents(5, 4, &[None, Some(0), Some(1), Some(3), Some(2)]).unwrap()
+}
+
+#[test]
+fn primitive_and_induced() {
+    for (chi, s, re, im) in [
+        (
+            quartic(),
+            z(1., 0.),
+            "0.15455633174545896654216402988318223319631324458044547300163728974820141631788998",
+            "-0.044165112009574090456600976895440363441452510557633301323198673727737607692241468",
+        ),
+        (
+            quartic(),
+            z(-1., 0.),
+            "0.7936696457597476931793895324467674424332039157876464830151194456575793935790975",
+            "0.33826618316955068675222471350596970465394480648737696889998252424410673662880561",
+        ),
+        (
+            quartic(),
+            z(0.5, 3.),
+            "-0.82421213361769856285753479514970988819330872033755558716879061349015382486931717",
+            "-0.37073487895615719957310202572183247007519221901465117940878586760816479131028466",
+        ),
+        (
+            quartic().induce(10).unwrap(),
+            z(-0.5, 0.75),
+            "-0.3928389673804505174117538346726730623800622165021474762046867715285642857015123",
+            "-0.42782484122916450927068103484764783650357139362858343438552263691255385676598006",
+        ),
+        (
+            quartic().induce(55).unwrap(),
+            z(0., 0.),
+            "1.438737163679022326437166146779077579893024112362450305131140625478344174347942",
+            "0.47957905455967410881238871559302585996434137078748343504371354182611472478264734",
+        ),
+        (
+            Chi::principal(6).unwrap(),
+            z(2., 1.25),
+            "0.10370527538619707837256583501582900158095166322459944950070461613288454876756313",
+            "0.043845725107841260085388022366494660480655189274187033837707579530156779079434584",
+        ),
+    ] {
+        for (p, m) in [
+            (23, TowardZero),
+            (63, TowardNegative),
+            (91, TowardPositive),
+            (121, AwayFromZero),
+            (159, Nearest),
+        ] {
+            let f = |x: &str| Float::from_rational(&x.parse::<Rational>().unwrap(), p, m);
+            assert_eq!(
+                chi.checked_complex_l_derivative(&s, p, m),
+                Ok(Complex::new(f(re), f(im)))
+            );
+        }
+    }
+}
+
+#[test]
+fn real_derivatives() {
+    let beta = Chi::quadratic(-4).unwrap();
+    for (chi, x, expected) in [
+        (
+            beta.clone(),
+            1.,
+            "0.19290131679691242936318976402803278524509686762000752717134922744360570359277877",
+        ),
+        (
+            beta.induce(12).unwrap(),
+            1.,
+            "-0.030414268872716982635232029947463423435886679092131034588565413778914677242967033",
+        ),
+        (
+            Chi::quadratic(5).unwrap(),
+            0.,
+            "0.48121182505960344749775891342436842313518433438566051966101816884016386760822177",
+        ),
+        (
+            Chi::principal(4).unwrap(),
+            0.,
+            "-0.346573590279972654708616060729088284037750067180127627060340004746696810984847",
+        ),
+        (Chi::principal(6).unwrap(), 0., "0"),
+        (Chi::quadratic(5).unwrap().induce(55).unwrap(), 0., "0"),
+    ] {
+        let p = 109;
+        for m in [
+            Nearest,
+            TowardZero,
+            AwayFromZero,
+            TowardNegative,
+            TowardPositive,
+        ] {
+            let v = Float::from_rational(&expected.parse::<Rational>().unwrap(), p, m);
+            let s = z(x, 0.);
+            assert_eq!(chi.checked_l_derivative(&s.re, p, m), Ok(v.clone()));
+            assert_eq!(
+                chi.checked_complex_l_derivative(&s, p, m),
+                Ok(Complex::new(v, Float::zero(p)))
+            );
+        }
+    }
+    let s = Complex::new(
+        z(1., 0.).re,
+        Float::from_int_exp(&Int::ONE, -12000, 53, Nearest),
+    );
+    assert_eq!(
+        beta.checked_complex_l_derivative(&s, 83, Nearest)
+            .unwrap()
+            .re,
+        beta.checked_l_derivative(&s.re, 83, Nearest).unwrap()
+    );
+}
+
+#[test]
+fn poles_and_limits() {
+    let one = z(1., 0.);
+    let principal = Chi::principal(3).unwrap();
+    assert_eq!(
+        principal.checked_complex_l_derivative(&one, 71, Nearest),
+        Err(Error::Domain)
+    );
+    assert_eq!(
+        quartic().checked_l_derivative(&one.re, 71, Nearest),
+        Err(Error::Domain)
+    );
+    assert_eq!(
+        quartic().checked_complex_l_derivative(&one, 0, Nearest),
+        Err(Error::Domain)
+    );
+    assert_eq!(
+        quartic().checked_complex_l_derivative(&z(1., 1025.), 71, Nearest),
+        Err(Error::ResourceLimit)
+    );
+    let s = z(0.5, 3.);
+    assert_eq!(
+        Chi::principal(1)
+            .unwrap()
+            .checked_complex_l_derivative(&s, 73, Nearest),
+        s.checked_zeta_derivative(73, Nearest)
+    );
+}

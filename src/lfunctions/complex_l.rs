@@ -11,6 +11,8 @@ use RoundingMode::{Nearest, TowardNegative as Down, TowardPositive as Up};
 type C = Complex<Float>;
 type Pair = (B, B);
 
+mod derivative;
+
 // Called by the real implementation after handling poles and exact values.
 pub(super) fn l_real(chi: &DirichletCharacter, s: &Float, w: u64) -> Result<B> {
     let mut plan = Progressions::new(&C::new(s.clone(), Float::zero(1)), chi.modulus() as u64, w)?;

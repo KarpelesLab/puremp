@@ -81,6 +81,14 @@ impl Complex<Float> {
     /// Empty sums give two positive zeros. Each component uses the zero
     /// sign conventions of [`Float::checked_sum`].
     pub fn checked_sum(xs: &[Self], p: u64, mode: RoundingMode) -> Result<Self> {
+        Self::sum_iter(xs.iter(), p, mode)
+    }
+
+    pub(crate) fn sum_iter<'a>(
+        xs: impl Iterator<Item = &'a Self>,
+        p: u64,
+        mode: RoundingMode,
+    ) -> Result<Self> {
         let mut parts = Components::default();
         for x in xs {
             parts.add(x)?;

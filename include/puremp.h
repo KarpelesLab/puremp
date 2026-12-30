@@ -373,6 +373,9 @@ PurempFloat *puremp_float_fma(const PurempFloat *a, const PurempFloat *b, const 
 /* Finite inputs, one final rounding. lerp permits extrapolation.
  * sqrt_ratio computes sqrt(a/b) before rounding the ratio. */
 PurempFloat *puremp_float_lerp(const PurempFloat *a, const PurempFloat *b, const PurempFloat *t, uint64_t precision, int rounding);
+/* Return the sum and write the difference on success. Both are owned.
+ * On error return NULL and leave *difference unchanged. */
+PurempFloat *puremp_float_add_sub(const PurempFloat *a, const PurempFloat *b, uint64_t precision, int rounding, PurempFloat **difference);
 PurempFloat *puremp_float_midpoint(const PurempFloat *a, const PurempFloat *b, uint64_t precision, int rounding);
 PurempFloat *puremp_float_sqrt_ratio(const PurempFloat *a, const PurempFloat *b, uint64_t precision, int rounding);
 PurempFloat *puremp_float_sqrt_rational(const PurempRat *x, uint64_t precision, int rounding);
@@ -578,6 +581,19 @@ PurempComplex *puremp_complex_add(const PurempComplex *a, const PurempComplex *b
 PurempComplex *puremp_complex_sub(const PurempComplex *a, const PurempComplex *b);
 PurempComplex *puremp_complex_mul(const PurempComplex *a, const PurempComplex *b);
 PurempComplex *puremp_complex_div(const PurempComplex *a, const PurempComplex *b);
+/* Larger of the component precisions, or zero for a null handle. */
+uint64_t puremp_complex_precision(const PurempComplex *a);
+/* Each exact component rounds once at the specified precision.
+ * Arrays contain len borrowed handles. A null array is valid at len = 0.
+ * The dot product is bilinear. The inner product conjugates xs. */
+PurempComplex *puremp_complex_mul_rounded(const PurempComplex *a, const PurempComplex *b, uint64_t precision, int rounding);
+PurempComplex *puremp_complex_div_rounded(const PurempComplex *a, const PurempComplex *b, uint64_t precision, int rounding);
+PurempComplex *puremp_complex_fma(const PurempComplex *a, const PurempComplex *b, const PurempComplex *c, uint64_t precision, int rounding);
+PurempComplex *puremp_complex_sum(const PurempComplex *const *xs, size_t len, uint64_t precision, int rounding);
+PurempComplex *puremp_complex_dot(const PurempComplex *const *xs, const PurempComplex *const *ys, size_t len, uint64_t precision, int rounding);
+PurempComplex *puremp_complex_inner_product(const PurempComplex *const *xs, const PurempComplex *const *ys, size_t len, uint64_t precision, int rounding);
+PurempFloat *puremp_complex_norm(const PurempComplex *const *xs, size_t len, uint64_t precision, int rounding);
+PurempFloat *puremp_complex_squared_norm(const PurempComplex *const *xs, size_t len, uint64_t precision, int rounding);
 
 /* --- Exact Bernoulli and Euler values ---
  *

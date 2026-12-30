@@ -47,6 +47,16 @@ floats and provides numerical solvers and descriptive statistics.
 Accessors return owned handles that remain valid after the original is freed.
 See the [C examples](../tests/ffi_smoke.c) for cleanup and error handling.
 
+For a sum and difference together, `puremp_float_add_sub` returns the
+sum and writes the second handle on success. Release both results.
+
+For a [complex product or quotient](../tests/ffi_complex.c) with explicit
+precision and rounding, use `puremp_complex_mul_rounded` or
+`puremp_complex_div_rounded`. Each component rounds once, including
+in `puremp_complex_fma`. The vector functions borrow arrays of handles.
+`puremp_complex_dot` multiplies the inputs as supplied.
+`puremp_complex_inner_product` conjugates its first input.
+
 Use `puremp_float_mean`, `puremp_float_mean_square` or
 `puremp_float_root_mean_square` on a nonempty array of finite handles.
 Each accepts an explicit rounding mode and rounds once. The `_parallel`

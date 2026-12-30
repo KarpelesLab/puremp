@@ -272,13 +272,6 @@ operation! {
     }
 }
 
-fn checked_mode(precision: u64, code: c_int) -> Option<RoundingMode> {
-    if precision == 0 || precision >= 1 << 30 || !(0..=4).contains(&code) {
-        return None;
-    }
-    Some(rounding_from_c(code))
-}
-
 fn float_row(values: Vec<Float>) -> Option<Matrix<Float>> {
     if !values.iter().all(Float::is_finite) {
         return None;

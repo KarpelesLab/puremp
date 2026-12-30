@@ -157,35 +157,42 @@ pub unsafe extern "C" fn puremp_float_frexp(
 }
 
 macro_rules! rounded_pair {
-    ($name:ident, $method:ident, $description:literal) => {
+    ($name:ident, $method:ident, $description:literal $(, $other:ident)*) => {
         #[doc=$description]
         ///
         /// # Safety
-        /// A non-null input must be a live float. The output must be null or a
-        /// writable location for a new handle, disjoint from the input.
+        /// Non-null inputs must be live floats. The output must be null or a
+        /// writable location for a new handle, disjoint from the inputs.
         #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $name(
             a: *const PurempFloat,
+            $($other: *const PurempFloat,)*
             p: u64,
             rounding: c_int,
-            cosine: *mut *mut PurempFloat,
+            second: *mut *mut PurempFloat,
         ) -> *mut PurempFloat {
             catch_pointer(|| {
-                if cosine.is_null() || p == 0 || p >= 1 << 30 || !(0..=4).contains(&rounding) {
+                if second.is_null() {
                     return None;
                 }
                 let (s, c) = unsafe { a.as_ref() }?
                     .0
-                    .$method(p, rounding_from_c(rounding))
+                    .$method($(&unsafe { $other.as_ref() }?.0,)* p, checked_mode(p, rounding)?)
                     .ok()?;
                 let result = flt_handle(s);
-                unsafe { cosine.write(flt_handle(c)) };
+                unsafe { second.write(flt_handle(c)) };
                 Some(result)
             })
         }
     };
 }
 
+rounded_pair!(
+    puremp_float_add_sub,
+    checked_add_sub,
+    "Return the sum and write the owned difference on success.",
+    b
+);
 rounded_pair!(
     puremp_float_sin_cospi,
     checked_sin_cospi,
@@ -262,18 +269,7 @@ unsafe fn float_refs<'a>(
     ptr: *const *const PurempFloat,
     len: usize,
 ) -> Option<alloc::vec::Vec<&'a Float>> {
-    let mut refs = alloc::vec::Vec::new();
-    if len != 0 {
-        if ptr.is_null() || len > isize::MAX as usize / size_of::<*const PurempFloat>() {
-            return None;
-        }
-        refs.try_reserve_exact(len).ok()?;
-        // SAFETY: The caller guarantees array validity and handle lifetimes.
-        for &handle in unsafe { core::slice::from_raw_parts(ptr, len) } {
-            refs.push(&unsafe { handle.as_ref() }?.0);
-        }
-    }
-    Some(refs)
+    unsafe { handle_refs(ptr, len, |x| &x.0) }
 }
 
 // Safety: each non-null array holds len readable pointers, each null or a

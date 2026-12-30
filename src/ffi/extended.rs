@@ -5,6 +5,13 @@ use crate::{Decimal, Rounding};
 /// Opaque handle for an exact decimal coefficient and scale.
 pub struct PurempDecimal(Decimal);
 
+fn checked_mode(precision: u64, code: c_int) -> Option<RoundingMode> {
+    if precision == 0 || precision >= 1 << 30 || !(0..=4).contains(&code) {
+        return None;
+    }
+    Some(rounding_from_c(code))
+}
+
 fn decimal_rounding(code: c_int) -> Option<Rounding> {
     Some(match code {
         0 => Rounding::HalfEven,
@@ -25,6 +32,27 @@ unsafe fn borrow_nonempty<'a, T>(data: *const T, len: usize) -> Option<&'a [T]> 
         return None;
     }
     Some(unsafe { core::slice::from_raw_parts(data, len) })
+}
+
+// Safety: the non-null array holds len readable pointers. Each entry
+// must be null or a live handle for the duration of the borrow.
+unsafe fn handle_refs<'a, H: 'a, T>(
+    ptr: *const *const H,
+    len: usize,
+    value: fn(&H) -> &T,
+) -> Option<alloc::vec::Vec<&'a T>> {
+    let mut refs = alloc::vec::Vec::new();
+    if len != 0 {
+        if ptr.is_null() || len > isize::MAX as usize / size_of::<*const H>() {
+            return None;
+        }
+        refs.try_reserve_exact(len).ok()?;
+        // SAFETY: The caller guarantees array validity and handle lifetimes.
+        for &handle in unsafe { core::slice::from_raw_parts(ptr, len) } {
+            refs.push(value(unsafe { handle.as_ref() }?));
+        }
+    }
+    Some(refs)
 }
 
 // Each entry point validates nulls before borrowing the handles. The closure
@@ -378,6 +406,9 @@ operation! {
 
 mod aggregate;
 pub use aggregate::*;
+
+mod complex_arithmetic;
+pub use complex_arithmetic::*;
 
 mod lfunctions;
 pub use lfunctions::*;

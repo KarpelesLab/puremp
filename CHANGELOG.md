@@ -42,6 +42,8 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
   reusable plans and workspaces.
 - [Streaming real convolution and correlation](docs/fft.md#streaming-a-signal)
   with bounded history and reproducible results across chunk boundaries.
+- [C bindings](docs/bindings.md) for paired sums and differences,
+  rounded complex arithmetic, dot products, inner products and norms.
 - [Paired sums and differences](docs/performance.md) via
   `Float::checked_add_sub` and `FloatScratch::add_sub_into`.
 - [Mean square and root mean square](docs/stats.md#batch-statistics)

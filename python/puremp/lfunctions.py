@@ -15,7 +15,7 @@ __all__ = [
     "DirichletCharacter", "DirichletSeries", "EulerFactor", "EulerProductPlan", "MertensPlan",
     "QuadraticZeta",
     "QExpansion", "ModularFormBasis", "LevelOneCuspForm", "ManinRelations", "CriticalPeriods",
-    "HeckePeriodRelations", "ComplexInterval",
+    "HeckeEigenforms", "HeckePeriodRelations", "ComplexInterval",
 ]
 
 
@@ -866,6 +866,8 @@ _q = _API("qexpansion", aggregate=True)
 _basis = _API("modular_form_basis", aggregate=True)
 _cusp = _API("level_one_cusp_form", aggregate=True)
 _Q, _B, _L = _q.ptr, _basis.ptr, _cusp.ptr
+_eigen = _API("hecke_eigenforms", aggregate=True)
+_HE = _eigen.ptr
 _q.optional("new", _Q, _M, _I32)
 for _name in ("eisenstein", "theta_series"):
     _q.optional(_name, _Q, _U32, _Size)
@@ -902,6 +904,10 @@ _basis.optional("cusp_form", _L, _B, _Q)
 _basis.optional("cusp_dimension", _Size, _B)
 _basis.optional("cusp_hecke_matrix", _M, _B, _Size)
 _basis.optional("cusp_hecke_trace", _I, _B, _Size)
+_basis.optional("cusp_trace_form", _L, _B)
+_basis.optional("cusp_hecke_product_trace", _I, _B, _Size, _Size)
+_basis.optional("cusp_hecke_power_traces", _M, _B, _Size, _Size)
+_basis.optional("cusp_eigenforms", _HE, _B)
 _basis.optional("cusp_hecke_polynomial", _M, _B, _Size)
 _basis.optional("cusp_euler_factor", _E, _B, _Size)
 
@@ -909,11 +915,19 @@ _cusp.optional("discriminant", _L)
 _cusp.optional("weight", _U32, _L)
 _cusp.optional("root_number", _CInt, _L)
 _cusp.optional("q_expansion", _Q, _L, _Size)
+_cusp.optional("coefficient", _R, _L, _Size)
 _cusp.optional("hecke", _L, _L, _Size)
 for _name in ("l", "completed_l"):
     _cusp.optional(_name, _F, _L, _U32, _U64, _CInt)
 for _name in ("critical_values", "completed_critical_values"):
     _cusp.optional(_name, _FM, _L, _U64, _CInt)
+
+_eigen.optional("weight", _U32, _HE)
+for _name in ("dimension", "through"):
+    _eigen.optional(_name, _Size, _HE)
+for _name in ("polynomial", "denominator", "coordinate_numerators", "coefficient_numerators"):
+    _eigen.optional(_name, _M, _HE)
+_eigen.optional("coefficient_numerator", _M, _HE, _Size)
 
 
 class QExpansion(_Object):
@@ -1111,6 +1125,22 @@ class ModularFormBasis(_Object):
         """Trace of T_m on the cusp space, independent of stored Fourier precision."""
         return self._call("cusp_hecke_trace", self, _size(m), result=Int)
 
+    def cusp_trace_form(self):
+        """Cusp form whose nth Fourier coefficient is the trace of T_n."""
+        return self._call("cusp_trace_form", self, result=LevelOneCuspForm)
+
+    def cusp_hecke_product_trace(self, m, n):
+        """Trace of T_m T_n for independent indices 1 through 65536."""
+        return self._call("cusp_hecke_product_trace", self, _size(m), _size(n), result=Int)
+
+    def cusp_hecke_power_traces(self, m, through):
+        """Traces of T_m**j for j from zero through the requested exponent."""
+        return _integers(_basis.require("cusp_hecke_power_traces")(self, _size(m), _size(through)))
+
+    def cusp_eigenforms(self):
+        """All normalized eigenforms in a nonzero cusp space, including conjugates."""
+        return self._call("cusp_eigenforms", self, result=HeckeEigenforms)
+
     def cusp_hecke_matrix(self, m):
         """Integral action of T_m on cusp forms, with basis images in columns."""
         return self._call("cusp_hecke_matrix", self, _size(m), result=Matrix)
@@ -1162,6 +1192,10 @@ class LevelOneCuspForm(_Object):
         """Generate an exact q-expansion, even beyond the original prefix."""
         return self._call("q_expansion", self, _size(through), result=QExpansion)
 
+    def coefficient(self, n):
+        """One exact Fourier coefficient, for n with prime divisors at most 65536."""
+        return self._call("coefficient", self, _size(n), result=Rational)
+
     def l(self, s, precision=53, rounding=RoundingMode.NEAREST):
         """Return L(f,s) at a critical integer 1 <= s < k."""
         return self._call("l", self, _integer(s, 32), *_rounded(precision, rounding), result=Float)
@@ -1183,6 +1217,61 @@ class LevelOneCuspForm(_Object):
     def critical_periods(self):
         """Recover exact period ratios of a nonzero rational T_2 eigenform."""
         return CriticalPeriods(self)
+
+
+class HeckeEigenforms(_Object):
+    """Normalized eigenforms of a level-one cusp space.
+
+    For a root a of the T_2 characteristic polynomial, the nth Fourier
+    coefficient is N_n(a) / D(a). Get these polynomials in ascending
+    degree order via coefficient_numerator(n) and denominator().
+    """
+
+    __slots__ = ()
+    _api = _eigen
+
+    def __new__(cls, weight, through):
+        return ModularFormBasis(weight, through).cusp_eigenforms()
+
+    def __reduce__(self):
+        return type(self), (self.weight, self.through)
+
+    @property
+    def weight(self):
+        return _checked(_eigen.require("weight")(self), _U32(-1).value)
+
+    @property
+    def dimension(self):
+        """Number of normalized eigenforms, counting conjugates."""
+        return _checked(_eigen.require("dimension")(self), _MAX_SIZE)
+
+    @property
+    def through(self):
+        """Last precomputed Fourier exponent."""
+        return _checked(_eigen.require("through")(self), _MAX_SIZE)
+
+    def polynomial(self):
+        """Monic characteristic polynomial of T_2 in ascending order."""
+        return _integers(_eigen.require("polynomial")(self))
+
+    def denominator(self):
+        """Common denominator D, the derivative of polynomial()."""
+        return _integers(_eigen.require("denominator")(self))
+
+    def coordinate_numerators(self):
+        """Integer matrix with a numerator row for each cusp basis vector."""
+        return self._call("coordinate_numerators", self, result=Matrix)
+
+    def coefficient_numerators(self):
+        """Integer matrix with one row N_n for each n from zero through the table."""
+        return self._call("coefficient_numerators", self, result=Matrix)
+
+    def coefficient_numerator(self, n):
+        """N_n as a tuple of dimension entries, including any trailing zeros.
+
+        Also accepts indices beyond the table if every prime divisor is at most 65536.
+        """
+        return _integers(_eigen.require("coefficient_numerator")(self, _size(n)))
 
 
 _manin = _API("manin_relations", aggregate=True)

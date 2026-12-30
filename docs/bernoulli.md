@@ -26,6 +26,36 @@ the tangent numbers and hence the even Bernoulli numbers. The signed
 Euler numbers satisfy `Eₙ = 2ⁿ Eₙ(1/2)`. Their absolute values at even
 indices are the derivatives of secant at zero.
 
+### Reusing a polynomial
+
+With both `rational` and `poly`, construct a `Poly<Rational>` once to
+inspect coefficients, differentiate, or evaluate at several arguments.
+The coefficients are in ascending powers of X. Both families satisfy
+`Pₙ′ = n Pₙ₋₁`.
+
+```rust
+# #[cfg(feature = "poly")]
+# {
+use puremp::{Poly, Rational};
+
+let b = Poly::<Rational>::bernoulli(3)?;
+let e = Poly::<Rational>::euler(3)?;
+assert_eq!(b.coeff(1), "1/2".parse()?);
+assert_eq!(e.coeff(0), "1/4".parse()?);
+for x in ["-2/3", "0", "5/4"] {
+    let x: Rational = x.parse()?;
+    assert_eq!(b.eval(&x), x.bernoulli_polynomial(3)?);
+    assert_eq!(e.eval(&x), x.euler_polynomial(3)?);
+}
+# }
+# Ok::<(), puremp::Error>(())
+```
+
+The coefficient of `X^(n−k)` is `binomial(n,k) Pₖ(0)`. Construction
+uses one row of tangent numbers. For Bernoulli polynomials, odd k above
+one give zero. For Euler polynomials, positive even k give zero and
+`E₂ⱼ₋₁(0) = (−1)^j Tⱼ / 2^(2j−1)` for tangent number Tⱼ.
+
 ### Limits
 
 The maximum Bernoulli index or degree is 2048. The maximum Euler index,
@@ -64,7 +94,7 @@ units of 2⁻²⁴.
    rounded up to a whole limb. The crate's 65,536-bit reciprocal table
    differs from 2/π by less than two units at its own precision. Taking
    its first w bits adds less than one unit at precision w. All factors
-   are in [0,1], so multiplication adds at most the two input errors and
+   are in `[0,1]`, so multiplication adds at most the two input errors and
    one truncation unit. Induction gives less than `(4s−1) / 2^w` absolute
    error in the power. After scaling by `A 2^(24−h)` and truncating, the
    integer y differs from the scaled leading term by less than two.

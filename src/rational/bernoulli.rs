@@ -4,6 +4,8 @@ use super::{Int, Nat, Rational, Vec};
 use crate::{Error, Result};
 
 mod isolated;
+#[cfg(feature = "poly")]
+mod polynomials;
 
 // T_k is the derivative of order 2k−1 of tan at 0. Apply the
 // differential operator (1+t²)d/dt repeatedly, where t = tan(x).
@@ -78,6 +80,27 @@ fn degree(m: u64, bits: u32) -> Result<()> {
     Ok(())
 }
 
+// binomial(n,k) q^k for the odd k, advancing the weight by two steps
+// with a single exact division by (k+1)(k+2).
+fn odd_weights(n: u64, q: &Int) -> impl Iterator<Item = (u64, Int)> {
+    let mut weight = q.mul_u64(n);
+    let square = q.square();
+    let word = square.to_u64().filter(|&s| s <= u64::MAX / (n + 1).pow(2));
+    (1..=n).step_by(2).map(move |k| {
+        let next = if k + 2 <= n {
+            let factor = (n - k) * (n - k - 1);
+            let product = match word {
+                Some(s) => weight.mul_u64(factor * s),
+                None => weight.mul(&square).mul_u64(factor),
+            };
+            product.div_exact(&Int::from_u64((k + 1) * (k + 2)))
+        } else {
+            Int::ZERO
+        };
+        (k, core::mem::replace(&mut weight, next))
+    })
+}
+
 // Clear a single denominator d in −q^(m−1) B_m(a/q)/m. The powers
 // of a are m, m−1, m−2, m−4, ... because all odd B_j after B_1 vanish.
 // A character sum evaluates this same polynomial over many residues.
@@ -101,21 +124,9 @@ impl HurwitzPolynomial {
         c.push(d.div_2k_trunc(1));
 
         // Multiply B_k/k by binomial(m−1,k−1) q^(k−1).
-        let mut weight = q.mul_u64(m - 1);
-        let square = q.square();
-        let word = square.to_u64().filter(|&s| s <= u64::MAX / (m * m));
-        for (k, b) in (2..=m).step_by(2).zip(bernoulli) {
+        for ((_, weight), b) in odd_weights(m - 1, q).zip(bernoulli) {
             let scale = d.div_exact(b.denominator());
             c.push(-weight.mul(b.numerator()).mul(&scale));
-            if k + 2 <= m {
-                let factor = (m - k) * (m - k - 1);
-                if let Some(s) = word {
-                    weight.mul_assign_u64(factor * s);
-                } else {
-                    weight = weight.mul(&square).mul_u64(factor);
-                }
-                weight = weight.div_exact(&Int::from_u64(k * (k + 1)));
-            }
         }
         Self {
             denominator: d,
@@ -248,7 +259,7 @@ impl Rational {
             return Ok(Self::ONE);
         }
         if self.num.is_one() && self.den.to_u64() == Some(2) {
-            return Ok(Self::new(Int::euler_number(n)?, Int::ONE.mul_2k(n)));
+            return Ok(Self::from_binary(Int::euler_number(n)?, -(n as i64)));
         }
         if self.is_zero() || self.is_one() {
             // E_n(0) = −E_n(1) = 2 (2^m−1) ζ(1−m) for n>0.

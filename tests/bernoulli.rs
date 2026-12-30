@@ -171,3 +171,53 @@ fn signed_euler_numbers_match_polynomials() {
     assert_eq!(Int::euler_number(2047), Ok(Int::ZERO));
     assert_eq!(Int::euler_number(2048), Err(Error::ResourceLimit));
 }
+
+#[cfg(feature = "poly")]
+#[test]
+fn exact_polynomial_coefficients_and_derivatives() {
+    use puremp::Poly;
+
+    let points = [r("-5/3"), r("0"), r("1/2"), r("1"), r("13/7")];
+    let mut previous = [Poly::zero(), Poly::zero()];
+    for n in 0..=48 {
+        let b = Poly::<Rational>::bernoulli(n).unwrap();
+        let e = Poly::<Rational>::euler(n).unwrap();
+        for (p, prev) in [&b, &e].into_iter().zip(&previous) {
+            assert_eq!(p.degree(), Some(n as usize));
+            assert_eq!(p.coeff(n as usize), Rational::ONE);
+            assert_eq!(
+                p.derivative(),
+                prev.scalar_mul(&Rational::from(Int::from(n)))
+            );
+        }
+        assert_eq!(b.coeff(0), Rational::bernoulli(n).unwrap());
+        for x in &points {
+            assert_eq!(b.eval(x), x.bernoulli_polynomial(n).unwrap());
+            assert_eq!(e.eval(x), x.euler_polynomial(n).unwrap());
+        }
+        previous = [b, e];
+    }
+    for n in [2049, u64::MAX] {
+        assert_eq!(Poly::<Rational>::bernoulli(n), Err(Error::ResourceLimit));
+    }
+    for n in [2048, u64::MAX] {
+        assert_eq!(Poly::<Rational>::euler(n), Err(Error::ResourceLimit));
+    }
+}
+
+#[cfg(feature = "poly")]
+#[test]
+#[ignore = "large exact polynomial limits, run in release mode"]
+fn polynomial_degree_limits() {
+    use puremp::Poly;
+    let b = Poly::<Rational>::bernoulli(2048).unwrap();
+    let e = Poly::<Rational>::euler(2047).unwrap();
+    assert_eq!(b.degree(), Some(2048));
+    assert_eq!(e.degree(), Some(2047));
+    assert_eq!(b.coeff(0), Rational::bernoulli(2048).unwrap());
+    assert_eq!(e.coeff(0), Rational::ZERO.euler_polynomial(2047).unwrap());
+    for p in [r("1/3"), r("-2")] {
+        assert_eq!(b.eval(&p), p.bernoulli_polynomial(2048).unwrap());
+        assert_eq!(e.eval(&p), p.euler_polynomial(2047).unwrap());
+    }
+}

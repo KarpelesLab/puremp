@@ -118,8 +118,10 @@ For tiny nonzero heights t at it and 1+it, generalized Stieltjes
 constants give the first four coefficients of z ζ_K(1+z). They
 determine the derivative near the pole without cancellation of the
 two product-rule terms. Reflection gives the expansion at zero.
-Cauchy bounds on |z| = 1/2 control the omitted terms separately in
-each component, including corrections of order t² to exact limits.
+For a real quadratic field the zero of ζ_K at 0 reduces the
+coefficients needed there to L(1,χ) and L′(1,χ). Cauchy bounds
+on |z| = 1/2 control the omitted terms separately in each component,
+including corrections of order t² to exact limits.
 
 Numerical arguments require |Re(s)| ≤ 256 and |Im(s)| ≤ 1024. The
 working budget allows 8192 bits including guard bits and 2¹⁹ progression

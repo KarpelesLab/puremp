@@ -1,7 +1,9 @@
 //! Taylor coefficients at 1 for arguments it and 1+it with tiny t.
 //! Keep quadratic corrections separate from dyadic limits through
 //! final rounding. Differentiate the regular part analytically.
-use super::{B, C, Error, Float, Nearest, QuadraticZeta, Result, Up, one};
+use super::{
+    B, C, Error, Float, Nearest, QuadraticZeta, Result, Up, on_axis, one, primitive_slope,
+};
 use crate::{Int, Rational, complex::certified::finish};
 
 type Pair = (B, B);
@@ -90,28 +92,23 @@ struct Completion {
     beta: B,
 }
 
+fn log_twopi(w: u64) -> Result<B> {
+    B::at(|r| Float::checked_pi(w, r)?.checked_ldexp(1)?.checked_ln(w, r))
+}
+
 fn completion(field: &QuadraticZeta, w: u64) -> Result<Completion> {
     let chi = field.character();
-    let odd = chi.parity() == 1;
+    debug_assert_eq!(chi.parity(), 1);
     let Expansion { h, gamma, log_q } = expand(field, w)?;
     let q = B::integer(chi.modulus() as u64, w);
     let two = B::integer(2, w);
     let pi = B::at(|r| Float::checked_pi(w, r))?;
-    let log = B::at(|r| {
-        Float::checked_pi(w, r)?
-            .checked_ldexp(if odd { 1 } else { 2 })?
-            .checked_ln(w, r)
-    })?;
-    let root = B::at(|r| q.lo.checked_sqrt(w, r))?;
-    let scale = if odd { root.div(&pi)? } else { root };
+    let log = log_twopi(w)?;
+    let scale = B::at(|r| q.lo.checked_sqrt(w, r))?.div(&pi)?;
     let alpha = log_q.div(&two)?.sub(&gamma).sub(&log);
-    let beta = pi.mul(&pi)?.div(&B::integer(if odd { 6 } else { 4 }, w))?;
-    let v0 = if odd {
-        let exact = chi.l_at_nonpositive(0)?;
-        B::at(|r| Ok(Float::from_rational(&exact, w, r)))?
-    } else {
-        scale.mul(&h[0])?
-    };
+    let beta = pi.mul(&pi)?.div(&B::integer(6, w))?;
+    let exact = chi.l_at_nonpositive(0)?;
+    let v0 = B::at(|r| Ok(Float::from_rational(&exact, w, r)))?;
     let slope = scale.mul(&h[1])?;
     let v1 = slope.add(&v0.mul(&alpha)?);
     let v2 = scale
@@ -176,9 +173,25 @@ pub(super) fn ordinary(
         let im = h[3].mul(&two)?.widen(&e).mul(&t)?;
         return Ok(Some((re, im)));
     }
-    // ζ_K(s) = −V(−s)/(s A(s)) by reflection. For D<0,
-    // s A(s) = 2 A(1+s)/A(1). For D>0, s² A(s) has constant
-    // term 4 and logarithmic derivative α + ln 4 at 0.
+    // By reflection ζ_K(s) = −V(−s)/(s A(s)). For D>0 the extra
+    // zero means only the first derivative of L is needed. Expanding
+    // s² A(s) at 0 gives c₁=−√q L(1)/4 and
+    // c₂=√q (L′(1) + L(1)(ln q − γ − 2 ln(2π)))/4.
+    let chi = field.character();
+    if chi.parity() == 0 {
+        let q = B::integer(chi.modulus() as u64, w);
+        let scale = B::at(|r| q.lo.checked_sqrt(w, r)?.checked_ldexp(-2))?;
+        let log = log_twopi(w)?;
+        let factor = B::at(|r| q.lo.checked_ln(w, r))?
+            .sub(&B::at(|r| Float::checked_euler_gamma(w, r))?)
+            .sub(&log.add(&log));
+        let residue = field.residue(w)?;
+        let slope = primitive_slope(chi, &on_axis(&one()), w)?.0;
+        let c1 = scale.mul(&residue)?.neg();
+        let c2 = scale.mul(&slope.add(&residue.mul(&factor)?))?;
+        return analytic(&t, B::integer(0, w), c1, c2, w).map(Some);
+    }
+    // For D<0 use s A(s) = 2 A(1+s)/A(1).
     let Completion {
         v0,
         v1,
@@ -186,29 +199,24 @@ pub(super) fn ordinary(
         alpha,
         beta,
     } = completion(field, w)?;
-    let (c0, c1, c2) = if field.character().parity() == 1 {
-        let c0 = v0.neg().div(&two)?;
-        let c1 = v1.add(&v0.mul(&alpha)?).div(&two)?;
-        let c2 = v2
-            .add(&v1.mul(&alpha)?)
-            .add(&v0.mul(&alpha.mul(&alpha)?.sub(&beta))?.div(&two)?)
-            .neg()
-            .div(&two)?;
-        (c0, c1, c2)
-    } else {
-        let four = B::integer(4, w);
-        let slope = alpha.add(&B::at(|r| Float::checked_ln2(w, r)?.checked_ldexp(1))?);
-        (
-            B::integer(0, w),
-            v0.neg().div(&four)?,
-            v1.add(&v0.mul(&slope)?).div(&four)?,
-        )
-    };
+    let c0 = v0.neg().div(&two)?;
+    let c1 = v1.add(&v0.mul(&alpha)?).div(&two)?;
+    let c2 = v2
+        .add(&v1.mul(&alpha)?)
+        .add(&v0.mul(&alpha.mul(&alpha)?.sub(&beta))?.div(&two)?)
+        .neg()
+        .div(&two)?;
     analytic(&t, c0, c1, c2, w).map(Some)
 }
 
 pub(super) fn completed(field: &QuadraticZeta, s: &C, xi: bool, w: u64) -> Result<Option<Pair>> {
-    if !(s.re.is_zero() || s.re == one()) || !tiny(field, &s.im, w)? {
+    // Only imaginary quadratic fields have rational completed
+    // residues. For real fields the direct product stays well scaled
+    // and avoids an unnecessary cubic expansion at every residue.
+    if field.character().parity() == 0
+        || !(s.re.is_zero() || s.re == one())
+        || !tiny(field, &s.im, w)?
+    {
         return Ok(None);
     }
     let Completion { v0, v1, v2, .. } = completion(field, w)?;

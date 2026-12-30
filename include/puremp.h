@@ -485,6 +485,7 @@ PurempDecimal *puremp_decimal_div_quantized(const PurempDecimal *a, const Puremp
 typedef struct PurempComplex PurempComplex;
 typedef struct PurempInterval PurempInterval;
 typedef struct PurempMatrix PurempMatrix;
+typedef struct PurempFMatrix PurempFMatrix;
 
 /* Complex and interval components use less than 2^30 bits and normalized
  * binary exponents with magnitude below 2^59. Complex components must be
@@ -784,6 +785,28 @@ PurempQExpansion *puremp_modular_form_basis_compose(const PurempModularFormBasis
 PurempMatrix *puremp_modular_form_basis_decompose(const PurempModularFormBasis *b, const PurempQExpansion *f);
 PurempMatrix *puremp_modular_form_basis_hecke_matrix(const PurempModularFormBasis *b, size_t m);
 
+/* --- Critical L-values of level-one cusp forms ---
+ *
+ * discriminant constructs Ramanujan's weight-12 Delta. The basis constructor
+ * requires a positive even weight k and zero constant term. It returns the
+ * cusp form in that basis matching the supplied prefix. Weight gives
+ * UINT32_MAX on error. The root number is (-1)^(k/2), or zero on error.
+ */
+typedef struct PurempLevelOneCuspForm PurempLevelOneCuspForm;
+PurempLevelOneCuspForm *puremp_level_one_cusp_form_discriminant(void);
+PurempLevelOneCuspForm *puremp_modular_form_basis_cusp_form(const PurempModularFormBasis *b, const PurempQExpansion *f);
+void puremp_level_one_cusp_form_free(PurempLevelOneCuspForm *f);
+uint32_t puremp_level_one_cusp_form_weight(const PurempLevelOneCuspForm *f);
+int puremp_level_one_cusp_form_root_number(const PurempLevelOneCuspForm *f);
+PurempQExpansion *puremp_level_one_cusp_form_q_expansion(const PurempLevelOneCuspForm *f, size_t through);
+/* Critical integers satisfy 1 <= s < k. Completion multiplies L(f,s) by
+ * Gamma(s)/(2*pi)^s. Each batch is an owned one-row floating matrix with
+ * the value at s in column s-1. Precision is 1 through 4096 bits. */
+PurempFloat *puremp_level_one_cusp_form_l(const PurempLevelOneCuspForm *f, uint32_t s, uint64_t precision, int rounding);
+PurempFloat *puremp_level_one_cusp_form_completed_l(const PurempLevelOneCuspForm *f, uint32_t s, uint64_t precision, int rounding);
+PurempFMatrix *puremp_level_one_cusp_form_critical_values(const PurempLevelOneCuspForm *f, uint64_t precision, int rounding);
+PurempFMatrix *puremp_level_one_cusp_form_completed_critical_values(const PurempLevelOneCuspForm *f, uint64_t precision, int rounding);
+
 /* The bounds must be ordered. They are rounded outward. Infinite endpoints
  * are allowed for unbounded real intervals. Precision is a positive bit count. */
 PurempInterval *puremp_interval_new(const PurempFloat *lo, const PurempFloat *hi, uint64_t precision);
@@ -877,7 +900,6 @@ PurempIMatrix *puremp_cvp_plan_closest_vectors(const PurempCvpPlan *plan, const 
  * coordinates, count, null errors and ownership follow PurempMatrix.
  * Square solves take a single column. Least squares accepts multiple columns.
  * Statistics use all entries. Precision is in bits. Sweeps limit the SVD. */
-typedef struct PurempFMatrix PurempFMatrix;
 PurempFMatrix *puremp_fmatrix_clone(const PurempFMatrix *a);
 
 /* Synchronous vector ODE solver. The initial state and derivatives are

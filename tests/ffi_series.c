@@ -363,6 +363,54 @@ static void basis(void) {
     puremp_modular_form_basis_free(NULL);
 }
 
+static void value(PurempFloat *x, double expected) {
+    assert(x && puremp_float_to_double(x) == expected);
+    puremp_float_free(x);
+}
+
+static void cusp_forms(void) {
+    PurempLevelOneCuspForm *delta = puremp_level_one_cusp_form_discriminant();
+    assert(puremp_level_one_cusp_form_weight(delta) == 12);
+    assert(puremp_level_one_cusp_form_root_number(delta) == 1);
+    PurempQExpansion *q = puremp_level_one_cusp_form_q_expansion(delta, 5);
+    exact(puremp_qexpansion_coefficient(q, 5), "4830");
+    puremp_qexpansion_free(q);
+    assert(!puremp_level_one_cusp_form_q_expansion(delta, 8193));
+    assert(!puremp_level_one_cusp_form_l(delta, 0, 53, 0));
+    assert(!puremp_level_one_cusp_form_l(delta, 12, 53, 0));
+    assert(!puremp_level_one_cusp_form_completed_l(delta, 6, 0, 0));
+    assert(!puremp_level_one_cusp_form_critical_values(delta, 4097, 0));
+    assert(!puremp_level_one_cusp_form_completed_critical_values(delta, 53, 5));
+    /* Independent Mellin integration references from tests/cusp_l.rs. */
+    value(puremp_level_one_cusp_form_l(delta, 6, 53, 0), 0.79212283864603056935594);
+    value(puremp_level_one_cusp_form_completed_l(delta, 1, 53, 0), 0.00595896498957823785384);
+    PurempFMatrix *ordinary = puremp_level_one_cusp_form_critical_values(delta, 53, 0);
+    PurempFMatrix *completed = puremp_level_one_cusp_form_completed_critical_values(delta, 53, 0);
+    puremp_level_one_cusp_form_free(delta);
+    assert(puremp_fmatrix_rows(ordinary) == 1 && puremp_fmatrix_cols(ordinary) == 11);
+    assert(puremp_fmatrix_rows(completed) == 1 && puremp_fmatrix_cols(completed) == 11);
+    assert(puremp_fmatrix_precision(ordinary) == 53);
+    value(puremp_fmatrix_get(ordinary, 0, 5), 0.79212283864603056935594);
+    value(puremp_fmatrix_get(completed, 0, 10), 0.00595896498957823785384);
+    puremp_fmatrix_free(ordinary);
+    puremp_fmatrix_free(completed);
+
+    PurempModularFormBasis *b = puremp_modular_form_basis_new(18, 3);
+    q = puremp_modular_form_basis_form(b, 0);
+    assert(!puremp_modular_form_basis_cusp_form(b, q));
+    puremp_qexpansion_free(q);
+    q = puremp_modular_form_basis_form(b, 1);
+    PurempLevelOneCuspForm *form = puremp_modular_form_basis_cusp_form(b, q);
+    puremp_qexpansion_free(q);
+    puremp_modular_form_basis_free(b);
+    assert(puremp_level_one_cusp_form_root_number(form) == -1);
+    value(puremp_level_one_cusp_form_l(form, 9, 53, 2), 0);
+    puremp_level_one_cusp_form_free(form);
+    assert(puremp_level_one_cusp_form_root_number(NULL) == 0);
+    assert(puremp_level_one_cusp_form_weight(NULL) == UINT32_MAX);
+    puremp_level_one_cusp_form_free(NULL);
+}
+
 int main(void) {
     integer_matrices();
     series();
@@ -370,5 +418,6 @@ int main(void) {
     euler_factors();
     euler_products();
     basis();
+    cusp_forms();
     return 0;
 }

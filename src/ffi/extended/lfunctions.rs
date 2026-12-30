@@ -247,7 +247,7 @@ operation! {
 // Inputs are borrowed handles followed by an optional integer argument.
 // All rounded entry points share the same precision and mode checks.
 macro_rules! evaluate {
-    ($name:ident($($arg:ident : $ty:ident),+ $(; $n:ident : $type:ty)?) -> $out:ident, $method:path) => {
+    ($name:ident($($arg:ident : $ty:ident),+ $(; $n:ident : $type:ty)? $(,)?) -> $out:ident, $method:path) => {
         operation! {
             #[doc=concat!("Correctly rounded evaluation via `", stringify!($method), "`.")]
             fn $name($($arg:$ty),+; $($n:$type,)? precision:u64, rounding:c_int) -> $out {
@@ -260,6 +260,12 @@ macro_rules! evaluate {
         }
     };
     (@output PurempFloat, $y:ident) => { Some($y) };
+    (@output PurempFMatrix, $y:ident) => {{
+        if !$y.iter().all(Float::is_finite) {
+            return None;
+        }
+        Matrix::try_new(1, $y.len(), $y)
+    }};
     (@output PurempComplex, $y:ident) => { aggregate::complex($y) };
 }
 

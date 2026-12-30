@@ -1,6 +1,6 @@
 //! Local Euler factors, multiplicative tables and level-one forms.
 use super::*;
-use crate::lfunctions::{EulerFactor, EulerProductPlan, ModularFormBasis};
+use crate::lfunctions::{EulerFactor, EulerProductPlan, LevelOneCuspForm, ModularFormBasis};
 
 /// Integer denominator P of a local Euler factor 1/P(X).
 pub struct PurempEulerFactor(EulerFactor);
@@ -232,3 +232,54 @@ operation! {
         b.hecke_matrix(m).ok()
     }
 }
+
+/// A rational linear combination of cusp forms of a fixed even weight.
+pub struct PurempLevelOneCuspForm(LevelOneCuspForm);
+aggregate::release!(puremp_level_one_cusp_form_free, PurempLevelOneCuspForm);
+
+/// Ramanujan's weight-12 discriminant Δ, or null on error.
+#[unsafe(no_mangle)]
+pub extern "C" fn puremp_level_one_cusp_form_discriminant() -> *mut PurempLevelOneCuspForm {
+    catch_pointer(|| {
+        let form = LevelOneCuspForm::discriminant();
+        Some(Box::into_raw(Box::new(PurempLevelOneCuspForm(form))))
+    })
+}
+operation! {
+    /// Recover the cusp form in the given space matching the supplied prefix.
+    fn puremp_modular_form_basis_cusp_form(b: PurempModularFormBasis, f: PurempQExpansion) -> PurempLevelOneCuspForm {
+        b.cusp_form(f).ok()
+    }
+}
+inspect!(
+    puremp_level_one_cusp_form_weight(f: PurempLevelOneCuspForm) -> u32,
+    u32::MAX,
+    f.weight(),
+    "Weight, or UINT32_MAX on error."
+);
+inspect!(
+    puremp_level_one_cusp_form_root_number(f: PurempLevelOneCuspForm) -> c_int,
+    0,
+    f.root_number(),
+    "Sign of the functional equation, or zero on error."
+);
+operation! {
+    /// Exact Fourier expansion through the requested exponent.
+    fn puremp_level_one_cusp_form_q_expansion(f: PurempLevelOneCuspForm; through: usize) -> PurempQExpansion {
+        f.q_expansion(through).ok()
+    }
+}
+evaluate!(puremp_level_one_cusp_form_l(f: PurempLevelOneCuspForm; s: u32) -> PurempFloat,
+    LevelOneCuspForm::checked_l);
+evaluate!(puremp_level_one_cusp_form_completed_l(f: PurempLevelOneCuspForm; s: u32) -> PurempFloat,
+    LevelOneCuspForm::checked_completed_l);
+evaluate!(
+    puremp_level_one_cusp_form_critical_values(f: PurempLevelOneCuspForm) -> PurempFMatrix,
+    LevelOneCuspForm::checked_critical_values
+);
+evaluate!(
+    puremp_level_one_cusp_form_completed_critical_values(
+        f: PurempLevelOneCuspForm,
+    ) -> PurempFMatrix,
+    LevelOneCuspForm::checked_completed_critical_values
+);

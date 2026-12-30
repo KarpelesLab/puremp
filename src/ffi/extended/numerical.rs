@@ -6,7 +6,7 @@ use alloc::vec::Vec;
 type M = Matrix<Float>;
 
 /// Row-major dense matrix of finite binary floats.
-pub struct PurempFMatrix(M);
+pub struct PurempFMatrix(pub(super) M);
 
 /// Copies a rectangular array of finite float handles.
 ///

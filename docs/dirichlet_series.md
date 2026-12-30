@@ -283,6 +283,16 @@ For derivatives, each step adds −ln p to the logarithmic weight of
 the parent. Near zero, a [Taylor expansion in logarithmic moments](finite_rounding.md)
 can resolve much smaller components.
 
+For a sparse table the evaluator keeps just the paths from nonzero
+coefficients to the root. Dividing an index by its smallest prime
+factor gives its parent. For example, the term at 30 follows the
+path 1 → 5 → 15 → 30 even if the coefficients at 5 and 15 vanish.
+If M is the last nonzero index, this method applies when M ≥ 256
+and at most min(M/64, 4096) indices above 1 have nonzero coefficients.
+It needs a sieve only through √M. Sorting the retained primes
+preserves the order of operations and the directed bounds for both
+the value and the derivative.
+
 For real s = k/d in lowest terms, groups of indices r mᵈ with the
 same d-th-power-free part r have a common factor r^(−s). The remaining
 weights m^(−k) are rational. When the numerical bounds disagree, the
@@ -304,6 +314,18 @@ timing pairs, run
 
 ```sh
 cargo test --release --no-default-features --features std,lfunctions --lib dirichlet_polynomial_timings -- --ignored --nocapture
+```
+
+With eight active terms through 1,048,576 at the same argument
+and precision, the sparse tree reduced the median time for the
+value from 72.1 ms to 1.9 ms and for the derivative from 264.9 ms
+to 2.5 ms in a local run. The following test compares both
+endpoints of each component and times five alternating pairs.
+It exercises the underlying trees directly, including for a tiny
+argument where the rounded methods normally use the Taylor expansion.
+
+```sh
+cargo test --release --no-default-features --features std,lfunctions --lib sparse_dirichlet_timings -- --ignored --nocapture
 ```
 
 ### Enclosing an infinite series

@@ -121,6 +121,48 @@ fn tiny_displacement_at_a_double_zero() -> Result<()> {
 }
 
 #[test]
+fn sparse_change_of_argument() -> Result<()> {
+    // F(s) = (1−256^(-s))² = G(8s) with G(s) = (1−2^(-s))².
+    // Scaling G′(8s) by eight commutes with every rounding mode.
+    let g = DirichletSeries::new([1, -2, 0, 1].map(Int::from).to_vec())?;
+    let mut a = vec![Int::ZERO; 65536];
+    a[0] = Int::ONE;
+    a[255] = Int::from(-2);
+    a[65535] = Int::ONE;
+    let f = DirichletSeries::new(a)?;
+    let tiny = Float::from_int_exp(&Int::ONE, -6000, 1, Nearest);
+    for s in [
+        point(0.375, -0.),
+        point(0.5, 3.),
+        point(0., 0.),
+        Complex::new(Float::zero(1), tiny),
+    ] {
+        let u = Complex::new(s.re.ldexp(3), s.im.ldexp(3));
+        for m in MODES {
+            let actual = f.checked_complex_partial_sum(&s, 113, m)?;
+            assert_eq!(actual, g.checked_complex_partial_sum(&u, 113, m)?);
+            let slope = f.checked_complex_partial_sum_derivative(&s, 113, m)?;
+            let d = g.checked_complex_partial_sum_derivative(&u, 113, m)?;
+            assert_eq!(slope, Complex::new(d.re.ldexp(3), d.im.ldexp(3)));
+            if s.im.is_zero() {
+                assert_eq!(actual.im.is_sign_negative(), s.im.is_sign_negative());
+                assert_eq!(slope.im.is_sign_negative(), s.im.is_sign_negative());
+            }
+        }
+        #[cfg(feature = "interval")]
+        {
+            let b = f.enclose_complex_sum(&s, &Rational::ZERO, 0, 96)?;
+            let d = f.enclose_complex_sum_derivative(&s, &Rational::ZERO, 0, 96)?;
+            let v = g.checked_complex_partial_sum(&u, 191, Nearest)?;
+            let w = g.checked_complex_partial_sum_derivative(&u, 191, Nearest)?;
+            assert!(b.re.contains(&v.re) && b.im.contains(&v.im));
+            assert!(d.re.contains(&w.re.ldexp(3)) && d.im.contains(&w.im.ldexp(3)));
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn precision_and_height_limits() -> Result<()> {
     let a = DirichletSeries::zeta(3)?;
     assert_eq!(

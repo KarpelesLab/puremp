@@ -12,6 +12,8 @@ mod derivative;
 #[cfg(feature = "interval")]
 mod enclosure;
 mod tiny;
+mod tree;
+use tree::Tree;
 
 // Combine fractions of comparable size. A linear sum repeatedly runs
 // gcd on the entire accumulated denominator.
@@ -64,7 +66,7 @@ impl DirichletSeries {
 
 struct Evaluation<'a> {
     a: &'a [Int],
-    primes: Vec<u64>,
+    tree: Tree,
     small: Vec<Pair>,
     logs: Vec<B>,
     exponent: C,
@@ -98,11 +100,14 @@ impl Evaluation<'_> {
             return Ok(zero(w));
         };
         let a = &a[..=last];
-        let primes = primes_up_to(a.len() as u64);
+        Self::with_tree::<DERIVATIVE>(a, s, w, Tree::new(a))
+    }
+
+    fn with_tree<const DERIVATIVE: bool>(a: &[Int], s: &C, w: u64, tree: Tree) -> Result<Pair> {
         let exponent = C::new(s.re.neg(), s.im.neg());
         let mut small = Vec::new();
         let mut logs = Vec::new();
-        for &p in &primes {
+        for &p in &tree.primes {
             if p * p > a.len() as u64 {
                 break;
             }
@@ -111,10 +116,10 @@ impl Evaluation<'_> {
             }
             small.push(weight(p as usize, &exponent, logs.last(), w)?);
         }
-        let len = primes.len();
+        let len = tree.primes.len();
         let plan = Evaluation {
             a,
-            primes,
+            tree,
             small,
             logs,
             exponent,
@@ -156,13 +161,17 @@ impl Evaluation<'_> {
             }
             Some((v, B::integer(0, w)))
         };
-        for (i, &prime) in self.primes[..limit].iter().enumerate() {
+        for (i, &prime) in self.tree.primes[..limit].iter().enumerate() {
             let p = prime as usize;
             if p > self.a.len() / m {
                 break;
             }
             let j = m * p;
-            if j > self.a.len() / 2 && self.a[j - 1].is_zero() {
+            if j > self.a.len() / 2 {
+                if self.a[j - 1].is_zero() {
+                    continue;
+                }
+            } else if !self.tree.includes(j) {
                 continue;
             }
             let large_log;

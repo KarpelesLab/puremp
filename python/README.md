@@ -643,6 +643,8 @@ by a pole can reduce the number of known coefficients.
 >>> delta = QExpansion.discriminant(24)
 >>> e4 * e4 * e4 - e6 * e6 == 1728 * delta
 True
+>>> e4.rankin_cohen(e6, 4, 6, 1) == -3456 * delta
+True
 >>> delta.hecke(12, 2) == -24 * delta.truncate(12)
 True
 >>> QExpansion.eta_quotient([(1, 24)], 24) == delta
@@ -651,6 +653,12 @@ True
 (Rational('204226'), Rational('48'))
 
 ```
+
+The cusp-space methods `cusp_hecke_matrix(m)`, `cusp_hecke_trace(m)`
+and `cusp_hecke_polynomial(m)` work independently of the stored Fourier
+precision. The polynomial is in ascending coefficient order.
+At a prime p, `cusp_euler_factor(p)` includes every normalized cusp
+eigenform in the space, including conjugates.
 
 Other operations include `q_product`, `theta` for q d/dq,
 `serre_derivative`, `twist`, `u_operator`, `v_operator` and
@@ -665,6 +673,15 @@ that an unknown series is modular.
 >>> basis.dimension, basis.decompose(delta), basis.hecke_matrix(2)[1, 1]
 (2, (Rational('0'), Rational('1')), Rational('-24'))
 >>> f = basis.cusp_form(delta)
+>>> f.hecke(2).q_expansion(24) == -24 * delta
+True
+>>> basis.cusp_euler_factor(2).polynomial() == (1, 24, 2048)
+True
+>>> b24 = ModularFormBasis(24, 2)
+>>> b24.cusp_dimension, b24.cusp_hecke_trace(2) == 1080
+(2, True)
+>>> b24.cusp_hecke_polynomial(2) == (-20468736, -1080, 1)
+True
 >>> f.q_expansion(48) == QExpansion.discriminant(48)
 True
 >>> f.l(6) == 0.7921228386460306

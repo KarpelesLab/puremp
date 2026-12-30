@@ -189,3 +189,36 @@ class HeckePeriods(unittest.TestCase):
             empty.reference_form(1, 2)
         with self.assertRaises(ValueError):
             empty.reference_form(LevelOneCuspForm.discriminant(), 2)
+
+
+class CuspOperators(unittest.TestCase):
+    def test_rankin_cohen(self):
+        e4 = QExpansion.eisenstein(4, 10)
+        e6 = QExpansion.eisenstein(6, 10)
+        delta = QExpansion.discriminant(10)
+        self.assertEqual(e4.rankin_cohen(e6, 4, 6, 1), -3456 * delta)
+        self.assertEqual(e4.rankin_cohen(e4, 4, 4, 2), 4800 * delta)
+        with self.assertRaises(TypeError):
+            e4.rankin_cohen(1, 4, 6, 1)
+        with self.assertRaises(ValueError):
+            e4.rankin_cohen(e6, 4, 6, 513)
+
+    def test_cusp_operators(self):
+        delta = LevelOneCuspForm.discriminant()
+        b = ModularFormBasis(12, 1)
+        self.assertEqual(b.cusp_dimension, 1)
+        for m in [1, 2, 3, 6, 17]:
+            a = b.cusp_hecke_trace(m)
+            self.assertEqual(b.cusp_hecke_matrix(m)[0, 0], a)
+            self.assertEqual(b.cusp_hecke_polynomial(m), (-a, 1))
+            self.assertEqual(delta.hecke(m).q_expansion(6), delta.q_expansion(6) * a)
+        self.assertEqual(b.cusp_euler_factor(2).polynomial(), (1, 24, 2048))
+        b = ModularFormBasis(24, 2)
+        self.assertEqual(b.cusp_dimension, 2)
+        self.assertEqual(b.cusp_hecke_polynomial(2), (-20468736, -1080, 1))
+        self.assertEqual(b.cusp_euler_factor(2).degree, 4)
+        self.assertEqual(b.cusp_euler_factor(2).power_sums(1)[1], b.cusp_hecke_trace(2))
+        with self.assertRaises(ValueError):
+            b.cusp_euler_factor(4)
+        with self.assertRaises(ValueError):
+            delta.hecke(0)

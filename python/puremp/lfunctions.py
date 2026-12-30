@@ -828,6 +828,7 @@ _q.optional("to_dirichlet_series", _S, _Q)
 for _name in ("add", "sub", "mul"):
     _q.optional(_name, _Q, _Q, _Q)
 _q.optional("scale", _Q, _Q, _R)
+_q.optional("rankin_cohen", _Q, _Q, _Q, _U32, _U32, _U32)
 _q.optional("theta", _Q, _Q)
 _q.optional("serre_derivative", _Q, _Q, _U32)
 _q.optional("twist", _Q, _Q, _H)
@@ -844,11 +845,17 @@ _basis.optional("compose", _Q, _B, _M)
 _basis.optional("decompose", _M, _B, _Q)
 _basis.optional("hecke_matrix", _M, _B, _Size)
 _basis.optional("cusp_form", _L, _B, _Q)
+_basis.optional("cusp_dimension", _Size, _B)
+_basis.optional("cusp_hecke_matrix", _M, _B, _Size)
+_basis.optional("cusp_hecke_trace", _I, _B, _Size)
+_basis.optional("cusp_hecke_polynomial", _M, _B, _Size)
+_basis.optional("cusp_euler_factor", _E, _B, _Size)
 
 _cusp.optional("discriminant", _L)
 _cusp.optional("weight", _U32, _L)
 _cusp.optional("root_number", _CInt, _L)
 _cusp.optional("q_expansion", _Q, _L, _Size)
+_cusp.optional("hecke", _L, _L, _Size)
 for _name in ("l", "completed_l"):
     _cusp.optional(_name, _F, _L, _U32, _U64, _CInt)
 for _name in ("critical_values", "completed_critical_values"):
@@ -972,6 +979,11 @@ class QExpansion(_Object):
     def scale(self, scalar):
         return self._call("scale", self, Rational(scalar))
 
+    def rankin_cohen(self, other, weight, rhs_weight, order):
+        """Return the Rankin-Cohen bracket of the given weights and order."""
+        return self._call("rankin_cohen", self, _expect(other, QExpansion),
+                          _integer(weight, 32), _integer(rhs_weight, 32), _integer(order, 32))
+
     def theta(self):
         """Apply q d/dq."""
         return self._call("theta", self)
@@ -1036,6 +1048,27 @@ class ModularFormBasis(_Object):
         """Matrix of T_m with basis images in columns."""
         return self._call("hecke_matrix", self, _size(m), result=Matrix)
 
+    @property
+    def cusp_dimension(self):
+        """Dimension of the subspace with zero constant coefficient."""
+        return _checked(_basis.require("cusp_dimension")(self), _MAX_SIZE)
+
+    def cusp_hecke_trace(self, m):
+        """Trace of T_m on the cusp space, independent of stored Fourier precision."""
+        return self._call("cusp_hecke_trace", self, _size(m), result=Int)
+
+    def cusp_hecke_matrix(self, m):
+        """Integral action of T_m on cusp forms, with basis images in columns."""
+        return self._call("cusp_hecke_matrix", self, _size(m), result=Matrix)
+
+    def cusp_hecke_polynomial(self, m):
+        """Coefficients of det(X I - T_m) on cusp forms, constant term first."""
+        return _integers(_basis.require("cusp_hecke_polynomial")(self, _size(m)))
+
+    def cusp_euler_factor(self, p):
+        """Product of the local factors of all normalized cusp eigenforms at p."""
+        return self._call("cusp_euler_factor", self, _size(p), result=EulerFactor)
+
     def cusp_form(self, expansion):
         """Recover the basis combination with the supplied prefix and zero constant."""
         return self._call("cusp_form", self, _expect(expansion, QExpansion), result=LevelOneCuspForm)
@@ -1066,6 +1099,10 @@ class LevelOneCuspForm(_Object):
 
     def __reduce__(self):
         return type(self), (self.weight, self.q_expansion(self.weight // 12))
+
+    def hecke(self, m):
+        """Apply T_m to this form, retaining its exact coordinates."""
+        return self._call("hecke", self, _size(m))
 
     def q_expansion(self, through):
         """Generate an exact q-expansion, even beyond the original prefix."""

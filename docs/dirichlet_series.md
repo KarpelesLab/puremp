@@ -106,6 +106,23 @@ assert_eq!(a.root(2), Err(Error::Domain));
 # Ok::<(), Error>(())
 ```
 
+In Python the same operations return a new `DirichletSeries` and
+raise `ValueError` on nonintegral output.
+
+```python
+from puremp import DirichletSeries
+
+d = DirichletSeries.divisor_sigma(0, 100)
+zeta = DirichletSeries.zeta(100)
+assert d.root(2) == zeta
+assert d.pow_ratio(-3, 2) == zeta**-3
+```
+
+The C functions `puremp_dirichlet_series_root` and
+`puremp_dirichlet_series_pow_ratio` borrow the input and return
+an owned series or `NULL` on error. Release a successful result
+with `puremp_dirichlet_series_free`.
+
 The product rule for D from the power recurrence gives
 `q a ∗ D(b) = p D(a) ∗ b`. At n > 1 solve
 

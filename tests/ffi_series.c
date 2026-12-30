@@ -146,6 +146,45 @@ static void series(void) {
         puremp_dirichlet_series_free(handles[i]);
 }
 
+static void convolution_roots(void) {
+    PurempDirichletSeries *a = puremp_dirichlet_series_divisor_sigma(0, 6);
+    PurempDirichletSeries *z = puremp_dirichlet_series_root(a, 2);
+    PurempDirichletSeries *mu = puremp_dirichlet_series_pow_ratio(a, -1, 2);
+    puremp_dirichlet_series_free(a);
+    row(puremp_dirichlet_series_coefficients(z), 6, (const char *[]) { "1", "1", "1", "1", "1", "1" });
+    row(puremp_dirichlet_series_coefficients(mu), 6, (const char *[]) { "1", "-1", "-1", "0", "-1", "1" });
+    assert(!puremp_dirichlet_series_root(z, 2));
+    assert(!puremp_dirichlet_series_root(z, 0));
+    assert(!puremp_dirichlet_series_pow_ratio(z, 1, 0));
+    assert(!puremp_dirichlet_series_pow_ratio(z, -3, 2));
+    assert(!puremp_dirichlet_series_root(NULL, 1));
+    assert(!puremp_dirichlet_series_pow_ratio(NULL, 1, 1));
+    PurempDirichletSeries *reduced = puremp_dirichlet_series_pow_ratio(z, INT64_MIN, UINT64_C(1) << 63);
+    puremp_dirichlet_series_free(z);
+    puremp_dirichlet_series_free(mu);
+    integer(puremp_dirichlet_series_coefficient(reduced, 2), -1);
+    puremp_dirichlet_series_free(reduced);
+
+    PurempMatrix *m = matrix(1, 2, (const char *[]) { "1", "18446744073709551615" });
+    a = puremp_dirichlet_series_new(m);
+    puremp_matrix_free(m);
+    z = puremp_dirichlet_series_root(a, UINT64_MAX);
+    puremp_dirichlet_series_free(a);
+    integer(puremp_dirichlet_series_coefficient(z, 2), 1);
+    puremp_dirichlet_series_free(z);
+
+    m = matrix(1, 4, (const char *[]) { "1", "2", "0", "0" });
+    a = puremp_dirichlet_series_new(m);
+    puremp_matrix_free(m);
+    assert(!puremp_dirichlet_series_root(a, 2));
+    PurempDirichletSeries *first = puremp_dirichlet_series_truncate(a, 3);
+    puremp_dirichlet_series_free(a);
+    z = puremp_dirichlet_series_root(first, 2);
+    puremp_dirichlet_series_free(first);
+    row(puremp_dirichlet_series_coefficients(z), 3, (const char *[]) { "1", "1", "0" });
+    puremp_dirichlet_series_free(z);
+}
+
 static void power_free(void) {
     integer(puremp_dirichlet_series_squarefree_count(1000000000000), 607927102274);
     integer(puremp_dirichlet_series_power_free_count(3, 100), 85);
@@ -1229,6 +1268,7 @@ int main(void) {
     integer_matrices();
     series();
     summatory();
+    convolution_roots();
     power_free();
     character_families();
     log_derivative();

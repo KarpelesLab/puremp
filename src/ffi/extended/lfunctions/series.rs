@@ -139,6 +139,18 @@ operation! {
     }
 }
 operation! {
+    /// Exact normalized convolution root through the known bound.
+    fn puremp_dirichlet_series_root(s: PurempDirichletSeries; degree: u64) -> PurempDirichletSeries {
+        s.root(degree).ok()
+    }
+}
+operation! {
+    /// Normalized rational convolution power with integral coefficients.
+    fn puremp_dirichlet_series_pow_ratio(s: PurempDirichletSeries; numerator: i64, denominator: u64) -> PurempDirichletSeries {
+        s.pow_ratio(numerator, denominator).ok()
+    }
+}
+operation! {
     /// Coefficientwise twist by a real character.
     fn puremp_dirichlet_series_twist(s: PurempDirichletSeries, c: PurempCharacter) -> PurempDirichletSeries {
         s.twist(c).ok()

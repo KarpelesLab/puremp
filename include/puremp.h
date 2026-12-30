@@ -781,6 +781,11 @@ PurempDirichletSeries *puremp_dirichlet_series_truncate(const PurempDirichletSer
 PurempDirichletSeries *puremp_dirichlet_series_convolve(const PurempDirichletSeries *a, const PurempDirichletSeries *b);
 PurempDirichletSeries *puremp_dirichlet_series_inverse(const PurempDirichletSeries *s);
 PurempDirichletSeries *puremp_dirichlet_series_pow(const PurempDirichletSeries *s, int64_t exponent);
+/* Exact convolution roots and rational powers through the input bound.
+ * Require a(1) = 1 and positive degree or denominator. The result also
+ * has b(1) = 1. Nonintegral coefficients and other errors return NULL. */
+PurempDirichletSeries *puremp_dirichlet_series_root(const PurempDirichletSeries *s, uint64_t degree);
+PurempDirichletSeries *puremp_dirichlet_series_pow_ratio(const PurempDirichletSeries *s, int64_t numerator, uint64_t denominator);
 PurempDirichletSeries *puremp_dirichlet_series_twist(const PurempDirichletSeries *s, const PurempCharacter *c);
 /* Summatory values include index n. Partial sums start at n = 1.
  * A twisted sum accepts any character and returns one coefficient per

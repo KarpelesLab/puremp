@@ -508,6 +508,8 @@ _series.optional("twisted_summatory", _M, _S, _H, _Size)
 _series.optional("truncate", _S, _S, _Size)
 _series.optional("convolve", _S, _S, _S)
 _series.optional("inverse", _S, _S)
+_series.optional("root", _S, _S, _U64)
+_series.optional("pow_ratio", _S, _S, _I64, _U64)
 _series.optional("pow", _S, _S, _I64)
 _series.optional("twist", _S, _S, _H)
 _series.optional("euler_factor", _E, _S, _Size)
@@ -960,6 +962,22 @@ class DirichletSeries(_Object):
     def inverse(self):
         """Inverse under Dirichlet convolution, requiring a(1) = 1 or -1."""
         return self._call("inverse", self)
+
+    def root(self, degree):
+        """Exact convolution root through this prefix, requiring a(1) = 1.
+
+        Raise ValueError for a zero degree or a nonintegral coefficient.
+        """
+        return self._call("root", self, _integer(degree, 64))
+
+    def pow_ratio(self, numerator, denominator):
+        """Exact normalized convolution power through the known bound.
+
+        Require a(1) = 1 and a positive denominator. A nonintegral
+        coefficient raises ValueError.
+        """
+        return self._call("pow_ratio", self, _integer(numerator, 64, signed=True),
+                          _integer(denominator, 64))
 
     def __pow__(self, exponent, modulo=None):
         if modulo is not None:

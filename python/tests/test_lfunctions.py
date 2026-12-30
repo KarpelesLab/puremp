@@ -314,6 +314,40 @@ class Series(unittest.TestCase):
         quartic = DirichletCharacter.from_exponents(5, 4, [None, 0, 1, 3, 2])
         self.assertEqual(a.twisted_summatory(quartic, 7), (2, 2, 1, 1))
 
+    def test_exact_convolution_roots(self):
+        zeta = DirichletSeries.zeta(128)
+        square = DirichletSeries.divisor_sigma(0, 128)
+        self.assertEqual(square.root(2), zeta)
+        self.assertEqual(square.pow_ratio(-3, 2), zeta**-3)
+        self.assertEqual(zeta.pow_ratio(-(1 << 63), 1 << 63), zeta.inverse())
+        self.assertEqual(zeta.pow_ratio(0, (1 << 64) - 1), DirichletSeries.unit(128))
+        maximum = (1 << 64) - 1
+        self.assertEqual(DirichletSeries([1, maximum]).root(maximum), DirichletSeries.zeta(2))
+        a = DirichletSeries([1, 2, 0, 0])
+        self.assertEqual(a.truncate(3).root(2).coefficients(), (1, 1, 0))
+        for invalid in (a, zeta, DirichletSeries([]), DirichletSeries([-1])):
+            with self.assertRaises(ValueError):
+                invalid.root(2)
+            with self.assertRaises(ValueError):
+                invalid.pow_ratio(3, 2)
+        with self.assertRaises(ValueError):
+            zeta.root(0)
+        with self.assertRaises(ValueError):
+            zeta.pow_ratio(1, 0)
+        with self.assertRaises(TypeError):
+            zeta.root(1.5)
+        for bad in (-1, 1 << 64):
+            with self.assertRaises(OverflowError):
+                zeta.root(bad)
+            with self.assertRaises(OverflowError):
+                zeta.pow_ratio(1, bad)
+        with self.assertRaises(OverflowError):
+            zeta.pow_ratio(1 << 63, 3)
+        for method, args in ((square.root, (2,)), (square.pow_ratio, (-1, 2))):
+            with patch.object(DirichletSeries._api, method.__name__, None):
+                with self.assertRaises(NotImplementedError):
+                    method(*args)
+
     def test_products(self):
         chi = DirichletCharacter.quadratic(-4)
         factors = [(p, chi.euler_factor(p)) for p in (2, 3, 5, 7)]

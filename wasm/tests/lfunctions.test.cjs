@@ -3,7 +3,7 @@ const test = require('node:test');
 const {
     Float, Rational, RationalVector, ComplexValue, DirichletCharacter: Character,
     Int, IntVector, IntMatrix, EulerFactor, EulerProductPlan, DirichletSeries,
-    QExpansion, ModularFormBasis, ramanujanTau,
+    QExpansion, ModularFormBasis, LevelOneCuspForm, ramanujanTau,
 } = require('../pkg/lfunctions/puremp.js');
 
 const f = (x, p = 96) => new Float(String(x), p);
@@ -287,4 +287,28 @@ test('exact Bernoulli and Euler polynomials, power sums and zeta', () => {
     assert.throws(() => new Rational('0').hurwitzZetaAtNonpositive(1), /domain/);
     assert.throws(() => Rational.bernoulli(0.5), /integer/);
     assert.throws(() => Int.eulerNumber(-1), /integer/);
+});
+
+test('critical L-values share the exact cusp-form model', () => {
+    const delta = LevelOneCuspForm.discriminant();
+    assert.equal(delta.weight, 12);
+    assert.equal(delta.rootNumber(), 1);
+    const values = delta.criticalValues(100, 'up');
+    assert.equal(values.length, 11);
+    assert.equal(values.get(5).compare(delta.l(6, 100, 'up')), 0);
+    assert.equal(values.get(5).toFixed(16), '0.7921228386460306');
+    const full = delta.completedCriticalValues(80);
+    assert.equal(full.get(0).compare(delta.completedL(11, 80)), 0);
+    const basis = new ModularFormBasis(18, 10);
+    const form = basis.cuspForm(basis.form(1));
+    basis.free();
+    assert.equal(form.rootNumber(), -1);
+    assert.equal(form.qExpansion(50).coefficient(2).toString(), '-528');
+    assert.equal(form.l(9, 120).toNumber(), 0);
+    assert.equal(form.completedL(8, 71).compare(form.completedL(10, 71).neg()), 0);
+    assert.throws(() => new ModularFormBasis(12, 10).cuspForm(QExpansion.eisenstein(12, 10)), /domain/);
+    assert.throws(() => delta.l(0, 80), /critical integer/);
+    assert.throws(() => delta.completedL(12, 80), /critical integer/);
+    assert.throws(() => delta.completedL(0.5, 80), /critical integer/);
+    assert.throws(() => delta.criticalValues(0), /precision/);
 });

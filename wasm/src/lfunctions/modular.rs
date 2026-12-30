@@ -2,7 +2,7 @@
 use super::{
     RationalVector, characters::DirichletCharacter, series::DirichletSeries, signed, unsigned,
 };
-use crate::{Int, JsResult, Q, Rational, bounded};
+use crate::{Float, FloatVector, Int, JsResult, Q, Rational, bits, bounded, rounding};
 use puremp::{
     Matrix,
     lfunctions::{self, ModularFormBasis as Basis, QExpansion as Expansion},
@@ -242,5 +242,81 @@ impl RationalMatrix {
             .cloned()
             .map(Rational)
             .ok_or_else(|| JsError::new("index out of bounds"))
+    }
+}
+
+#[wasm_bindgen]
+impl ModularFormBasis {
+    /// Recover the exact cusp form matching every coefficient of the prefix.
+    #[wasm_bindgen(js_name=cuspForm)]
+    pub fn cusp_form(&self, f: &QExpansion) -> JsResult<LevelOneCuspForm> {
+        Ok(LevelOneCuspForm(self.0.cusp_form(&f.0)?))
+    }
+}
+
+/// A rational level-one cusp form with critical integers 1 through weight−1.
+#[wasm_bindgen]
+pub struct LevelOneCuspForm(lfunctions::LevelOneCuspForm);
+
+#[wasm_bindgen]
+impl LevelOneCuspForm {
+    pub fn discriminant() -> Self {
+        Self(lfunctions::LevelOneCuspForm::discriminant())
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn weight(&self) -> u32 {
+        self.0.weight()
+    }
+
+    #[wasm_bindgen(js_name=rootNumber)]
+    pub fn root_number(&self) -> i32 {
+        self.0.root_number()
+    }
+
+    #[wasm_bindgen(js_name=qExpansion)]
+    pub fn q_expansion(&self, through: f64) -> JsResult<QExpansion> {
+        Ok(QExpansion(
+            self.0.q_expansion(unsigned(through, "through")?)?,
+        ))
+    }
+
+    pub fn l(&self, s: f64, precision: f64, mode: Option<String>) -> JsResult<Float> {
+        Float::wrap(self.0.checked_l(
+            bounded(s, 1, self.weight() - 1, "critical integer")?,
+            bits(precision)?,
+            rounding(mode)?,
+        )?)
+    }
+
+    #[wasm_bindgen(js_name=completedL)]
+    pub fn completed_l(&self, s: f64, precision: f64, mode: Option<String>) -> JsResult<Float> {
+        Float::wrap(self.0.checked_completed_l(
+            bounded(s, 1, self.weight() - 1, "critical integer")?,
+            bits(precision)?,
+            rounding(mode)?,
+        )?)
+    }
+
+    /// All L-values, starting with L(f,1) at index zero.
+    #[wasm_bindgen(js_name=criticalValues)]
+    pub fn critical_values(&self, precision: f64, mode: Option<String>) -> JsResult<FloatVector> {
+        Ok(FloatVector(self.0.checked_critical_values(
+            bits(precision)?,
+            rounding(mode)?,
+        )?))
+    }
+
+    /// All completed values, starting with Λ(f,1) at index zero.
+    #[wasm_bindgen(js_name=completedCriticalValues)]
+    pub fn completed_critical_values(
+        &self,
+        precision: f64,
+        mode: Option<String>,
+    ) -> JsResult<FloatVector> {
+        Ok(FloatVector(self.0.checked_completed_critical_values(
+            bits(precision)?,
+            rounding(mode)?,
+        )?))
     }
 }

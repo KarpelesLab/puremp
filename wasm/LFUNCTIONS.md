@@ -223,3 +223,32 @@ indices start at zero. `decompose` checks every supplied coefficient,
 and `compose` accepts a `RationalVector` of coordinates.
 See [classical modular forms](../docs/modular_forms.md) for the
 precision requirements and available identities.
+
+## Critical L-values of level-one cusp forms
+
+`LevelOneCuspForm.discriminant()` gives Ramanujan's Δ. More generally,
+`basis.cuspForm(expansion)` reconstructs a rational linear combination
+of level-one cusp forms. The basis checks every supplied coefficient
+and requires a zero constant term. The recovered form determines any
+additional coefficients needed for the integral. A matching prefix
+alone cannot prove modularity of an unknown series.
+
+```js
+const { LevelOneCuspForm } = require('./pkg/lfunctions/puremp.js');
+const delta = LevelOneCuspForm.discriminant();
+const values = delta.criticalValues(128);
+const central = values.get(5); // L(Δ,6)
+console.log(central.toFixed(16)); // 0.7921228386460306
+central.free();
+values.free();
+delta.free();
+```
+
+For 1 ≤ s < weight, use `l(s, bits, mode?)` or
+`completedL(s, bits, mode?)`. The methods
+`criticalValues(bits, mode?)` and `completedCriticalValues(bits, mode?)`
+return a `FloatVector` with the value for s at index s−1. Use
+`rootNumber()` for the functional sign and `qExpansion(N)` to
+regenerate the Fourier coefficients. See the
+[critical-value guide](../docs/cusp_l.md) for the normalization,
+error proof and work limits.

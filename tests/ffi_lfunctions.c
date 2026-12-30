@@ -230,6 +230,27 @@ static void stieltjes(void) {
     assert(!puremp_float_stieltjes_constants(0, 0, 0));
 }
 
+static void gram_points(void) {
+    PurempFloat *negative = puremp_float_from_double(-1, 53);
+    PurempFloat *large = puremp_float_from_double(1073741825, 53);
+    expect(puremp_float_riemann_siegel_theta_derivative(negative, 53, 0), -1.0125730965517337);
+    assert(!puremp_float_riemann_siegel_theta_derivative(large, 53, 0));
+    assert(!puremp_float_riemann_siegel_theta_derivative(NULL, 53, 0));
+    assert(!puremp_float_riemann_siegel_theta_derivative(negative, 53, 5));
+    puremp_float_free(negative);
+    puremp_float_free(large);
+    expect(puremp_float_gram_point(-1, 53, 0), 9.666908056130191);
+    expect(puremp_float_gram_point(0, 53, 0), 17.84559954041086);
+    expect(puremp_float_gram_point(3068616521, 53, 0), 1073741823.8854477);
+    expect(puremp_float_gram_point(0, 3, 2), 20);
+    expect(puremp_float_gram_point(0, 3, 3), 16);
+    assert(!puremp_float_gram_point(-2, 53, 0));
+    assert(!puremp_float_gram_point(3068616522, 53, 0));
+    assert(!puremp_float_gram_point(0, 0, 0));
+    assert(!puremp_float_gram_point(0, 8161, 0));
+    assert(!puremp_float_gram_point(0, 53, -1));
+}
+
 static void hardy(void) {
     PurempFloat *a = puremp_float_from_double(14.125, 96);
     PurempFloat *b = puremp_float_from_double(15, 96);
@@ -394,6 +415,7 @@ int main(void) {
     PurempComplex *z2 = puremp_complex_new(two, zero);
     special_values();
     stieltjes();
+    gram_points();
     hardy();
     characters(one, s);
     quadratic_ideals();

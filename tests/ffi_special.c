@@ -1,6 +1,7 @@
 /* C ABI checks for directed special functions and integral order arguments. */
 #include "puremp.h"
 #include <assert.h>
+#include <math.h>
 #include <stddef.h>
 
 static void expect(PurempFloat *value, double reference) {
@@ -9,7 +10,54 @@ static void expect(PurempFloat *value, double reference) {
     puremp_float_free(value);
 }
 
+static void bounds(PurempInterval *value, double lo, double hi) {
+    assert(value && puremp_interval_precision(value) == 80);
+    expect(puremp_interval_lower(value), lo);
+    expect(puremp_interval_upper(value), hi);
+    puremp_interval_free(value);
+}
+
+static void powers(void) {
+    PurempFloat *a = puremp_float_from_double(-8, 80);
+    PurempFloat *zero = puremp_float_from_double(0, 80);
+    PurempFloat *one = puremp_float_from_double(1, 80);
+    PurempFloat *two = puremp_float_from_double(2, 80);
+    PurempFloat *inf = puremp_float_from_double(INFINITY, 80);
+    PurempInterval *x = puremp_interval_new(a, one, 80);
+    expect(puremp_float_powi(a, -1, 80, 0), -0.125);
+    expect(puremp_float_powi(one, INT64_MIN, 80, 0), 1);
+    expect(puremp_float_powi(zero, 0, 80, 0), 1);
+    expect(puremp_float_pow_ratio(a, -4, 6, 80, 0), 0.25);
+    expect(puremp_float_pow_ratio(a, 2, 6, 80, 0), -2);
+    expect(puremp_float_pow_ratio(two, 1, 2, 3, 2), 1.5);
+    expect(puremp_float_pow_ratio(two, 1, 2, 3, 3), 1.25);
+    assert(!puremp_float_powi(NULL, 0, 80, 0));
+    assert(!puremp_float_powi(zero, -1, 80, 0));
+    assert(!puremp_float_powi(a, 1, 80, 5));
+    assert(!puremp_float_pow_ratio(a, 1, 2, 80, 0));
+    assert(!puremp_float_pow_ratio(a, 0, 0, 80, 0));
+    assert(!puremp_float_pow_ratio(inf, 1, 2, 80, 0));
+    assert(!puremp_float_pow_ratio(two, 1, 2, 0, 0));
+    assert(!puremp_float_pow_ratio(NULL, 1, 2, 80, 0));
+    puremp_float_free(a);
+    puremp_float_free(zero);
+    puremp_float_free(one);
+    puremp_float_free(two);
+    puremp_float_free(inf);
+    assert(!puremp_interval_powi(x, -1));
+    assert(!puremp_interval_pow_ratio(x, -1, 3));
+    assert(!puremp_interval_pow_ratio(x, 1, 2));
+    assert(!puremp_interval_pow_ratio(x, 0, 0));
+    assert(!puremp_interval_pow_ratio(NULL, 1, 3));
+    bounds(puremp_interval_powi(x, 2), 0, 64);
+    bounds(puremp_interval_pow_ratio(x, 2, 3), 0, 4);
+    PurempInterval *root = puremp_interval_pow_ratio(x, 2, 6);
+    puremp_interval_free(x);
+    bounds(root, -2, 1);
+}
+
 int main(void) {
+    powers();
     expect(puremp_float_eval("sqrt(4) + sinpi(0.5)", 80, 0), 3.0);
     expect(puremp_float_eval("1 + 0.125 - 1", 3, 2), 0.25);
     assert(!puremp_float_eval(NULL, 80, 0));

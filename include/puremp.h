@@ -221,6 +221,10 @@ PurempFloat *puremp_float_checked_mul(const PurempFloat *a, const PurempFloat *b
 PurempFloat *puremp_float_checked_div(const PurempFloat *a, const PurempFloat *b, uint64_t precision, int rounding);
 PurempFloat *puremp_float_agm(const PurempFloat *a, const PurempFloat *b, uint64_t precision, int rounding);
 PurempFloat *puremp_float_rootn(const PurempFloat *a, uint32_t n, uint64_t precision, int rounding);
+/* Exact exponents n and n/d. Require d > 0 and an odd reduced denominator
+ * for negative bases. Zero to power zero is one. Negative powers exclude zero. */
+PurempFloat *puremp_float_powi(const PurempFloat *a, int64_t n, uint64_t precision, int rounding);
+PurempFloat *puremp_float_pow_ratio(const PurempFloat *a, int64_t n, uint32_t d, uint64_t precision, int rounding);
 
 /* Checked scalar functions. Angles ending in pi are in half turns.
  * x is the evaluation point for hypergeometric functions and polynomials.
@@ -618,6 +622,10 @@ PurempComplex *puremp_complex_dirichlet_beta(const PurempComplex *s, uint64_t pr
 PurempFloat *puremp_float_riemann_xi(const PurempFloat *s, uint64_t precision, int rounding);
 PurempComplex *puremp_complex_riemann_xi(const PurempComplex *s, uint64_t precision, int rounding);
 PurempFloat *puremp_float_riemann_siegel_theta(const PurempFloat *t, uint64_t precision, int rounding);
+/* The derivative is even and requires |t| <= 2^30. Gram points solve
+ * theta(t) = n*pi on [9, 2^30], for -1 <= n <= 3068616521 and 1 to 8160 bits. */
+PurempFloat *puremp_float_riemann_siegel_theta_derivative(const PurempFloat *t, uint64_t precision, int rounding);
+PurempFloat *puremp_float_gram_point(int64_t n, uint64_t precision, int rounding);
 PurempFloat *puremp_float_hardy_z(const PurempFloat *t, uint64_t precision, int rounding);
 PurempFloat *puremp_float_hardy_z_derivative(const PurempFloat *t, uint64_t precision, int rounding);
 
@@ -973,6 +981,10 @@ PurempInterval *puremp_interval_sub(const PurempInterval *a, const PurempInterva
 PurempInterval *puremp_interval_mul(const PurempInterval *a, const PurempInterval *b);
 PurempInterval *puremp_interval_div(const PurempInterval *a, const PurempInterval *b); /* NULL if b contains 0 */
 PurempInterval *puremp_interval_sqrt(const PurempInterval *a); /* Nonnegative part only */
+/* Outward-rounded powers on finite intervals. The scalar power domain
+ * must hold over the whole interval, including both endpoints. */
+PurempInterval *puremp_interval_powi(const PurempInterval *a, int64_t n);
+PurempInterval *puremp_interval_pow_ratio(const PurempInterval *a, int64_t n, uint32_t d);
 PurempInterval *puremp_interval_exp(const PurempInterval *a);
 PurempInterval *puremp_interval_ln(const PurempInterval *a); /* Requires a strictly positive lower bound */
 PurempInterval *puremp_interval_sin(const PurempInterval *a);

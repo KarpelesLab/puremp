@@ -157,6 +157,18 @@ operation! {
     /// Square root of the nonnegative part of an interval.
     fn puremp_interval_sqrt(a:PurempInterval) -> PurempInterval {interval(a.sqrt())}
 }
+operation! {
+    /// Outward-rounded integer power of a finite interval.
+    fn puremp_interval_powi(a: PurempInterval; n: i64) -> PurempInterval {
+        interval(a.checked_powi(n).ok()?)
+    }
+}
+operation! {
+    /// Outward-rounded real power with exact exponent n/d.
+    fn puremp_interval_pow_ratio(a: PurempInterval; n: i64, d: u32) -> PurempInterval {
+        interval(a.checked_pow_ratio(n, d).ok()?)
+    }
+}
 macro_rules! elementary_interval {
     ($name:ident,$op:ident,$doc:literal) => {
         operation! {

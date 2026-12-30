@@ -494,6 +494,26 @@ evaluate!(
     Float::checked_riemann_siegel_theta
 );
 evaluate!(
+    puremp_float_riemann_siegel_theta_derivative(t: PurempFloat) -> PurempFloat,
+    Float::checked_riemann_siegel_theta_derivative
+);
+
+/// Correctly rounded Gram point on the increasing branch of Riemann–Siegel theta.
+#[unsafe(no_mangle)]
+pub extern "C" fn puremp_float_gram_point(
+    n: i64,
+    precision: u64,
+    rounding: c_int,
+) -> *mut PurempFloat {
+    catch_pointer(|| {
+        let mode = checked_mode(precision, rounding)?;
+        Float::checked_gram_point(n, precision, mode)
+            .ok()
+            .map(flt_handle)
+    })
+}
+
+evaluate!(
     puremp_float_hardy_z(t: PurempFloat) -> PurempFloat,
     Float::checked_hardy_z
 );

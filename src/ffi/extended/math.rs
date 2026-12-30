@@ -25,12 +25,12 @@ macro_rules! nearest {
 }
 
 macro_rules! ordered {
-    ($name:ident, $method:ident, $order:ty) => {
+    ($name:ident, $method:ident, $order:ty $(, $arg:ident:$ty:ty)*) => {
         operation! {
             #[doc=concat!("Finite-input version of [`Float::", stringify!($method), "`].")]
-            fn $name(a: PurempFloat; order:$order, precision:u64, rounding:c_int) -> PurempFloat {
+            fn $name(a: PurempFloat; order:$order, $($arg:$ty,)* precision:u64, rounding:c_int) -> PurempFloat {
                 if precision == 0 || precision >= 1<<30 || !(0..=4).contains(&rounding) { return None; }
-                a.$method(order, precision, rounding_from_c(rounding)).ok()
+                a.$method(order, $($arg,)* precision, rounding_from_c(rounding)).ok()
             }
         }
     };
@@ -53,6 +53,8 @@ rounded!(puremp_float_checked_mul, checked_mul, b);
 rounded!(puremp_float_checked_div, checked_div, b);
 rounded!(puremp_float_agm, checked_agm, b);
 ordered!(puremp_float_rootn, checked_rootn, u32);
+ordered!(puremp_float_powi, checked_powi, i64);
+ordered!(puremp_float_pow_ratio, checked_pow_ratio, i64, d: u32);
 
 rounded!(puremp_float_log1mexp, checked_log1mexp);
 rounded!(puremp_float_erfcx, checked_erfcx);

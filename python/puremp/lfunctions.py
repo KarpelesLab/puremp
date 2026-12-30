@@ -67,6 +67,9 @@ _ch.optional("mul", _H, _H, _H)
 _ch.optional("l_at_nonpositive", _R, _H, _U64)
 _ch.optional("l_at_nonpositive_coefficients", _M, _H, _U64)
 _ch.optional("jacobi_sum_coefficients", _M, _H, _H)
+_ch.optional("summatory", _I, _H, _I)
+_ch.optional("summatory_coefficients", _M, _H, _I)
+_ch.optional("complex_summatory", _C, _H, _I, _U64, _CInt)
 _ch.optional("value", _C, _H, _Size, _U64, _CInt)
 for _name in ("l", "l_derivative"):
     _ch.optional(_name, _F, _H, _F, _U64, _CInt)
@@ -162,6 +165,19 @@ class DirichletCharacter(_Object):
                           *_rounded(precision, rounding), result=Complex)
 
     __call__ = value
+
+    def summatory(self, end):
+        """Return the exact sum of a real character from 1 through end."""
+        return self._call("summatory", self, Int(end), result=Int)
+
+    def summatory_coefficients(self, end):
+        """Count each root of unity from 1 through end, in exponent order."""
+        return _integers(_ch.require("summatory_coefficients")(self, Int(end)))
+
+    def complex_summatory(self, end, precision=53, rounding=RoundingMode.NEAREST):
+        """Return the rounded Complex sum from 1 through end for any character."""
+        return self._call("complex_summatory", self, Int(end),
+                          *_rounded(precision, rounding), result=Complex)
 
     def __reduce__(self):
         q = self.modulus

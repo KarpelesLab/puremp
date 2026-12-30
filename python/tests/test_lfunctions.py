@@ -47,6 +47,26 @@ class Characters(unittest.TestCase):
         self.assertEqual(DirichletCharacter.quadratic(-3).induce(9).completed_l(
             0, 137, RoundingMode.AWAY_FROM_ZERO), 1)
 
+    def test_prefix_sums(self):
+        self.assertEqual(self.beta.summatory(0), 0)
+        self.assertEqual(self.quartic.summatory_coefficients(0), (0,) * 4)
+        block = 1 << 4111
+        end = Int(block * 5 + 2)
+        self.assertEqual(self.quartic.summatory_coefficients(end),
+                         (block + 1, block + 1, block, block))
+        units = DirichletCharacter.principal(12)
+        self.assertEqual(units.summatory(block * 12 + 10), block * 4 + 3)
+        for m in RoundingMode:
+            self.assertEqual(self.quartic.complex_summatory(end, 71, m), 1 + 1j)
+            x = units.complex_summatory(block * 12 + 10, 71, m)
+            self.assertEqual(x.precision, 71)
+            self.assertEqual(x, Float(block * 4 + 3, 71, m))
+        for f in (self.beta.summatory, self.beta.summatory_coefficients, self.beta.complex_summatory):
+            with self.assertRaises(ValueError):
+                f(-1)
+        with self.assertRaises(ValueError):
+            self.quartic.summatory(1)
+
     def test_analytic(self):
         self.assertIsInstance(self.beta.l(1), Float)
         self.assertEqual(self.beta.l(1), 0.7853981633974483)

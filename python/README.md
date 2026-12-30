@@ -435,6 +435,22 @@ and `jacobi_sum_coefficients(other)` return coefficients in ascending
 powers of the corresponding root of unity. The Jacobi sum uses the least
 common multiple of the character orders.
 
+Character sums accept arbitrary nonnegative integer endpoints. For
+real characters `summatory(N)` returns the exact sum over 1 through N.
+For any character `summatory_coefficients(N)` counts occurrences of
+each root of unity in exponent order. Use `complex_summatory(N)` for
+the rounded sum. Complete periods cancel for nonprincipal characters.
+
+```pycon
+>>> beta.summatory(10**100 + 1) == 1
+True
+>>> chi.summatory_coefficients(7) == (2, 2, 1, 1)
+True
+>>> chi.complex_summatory(5 * 2**4096 + 2, precision=120) == 1 + 1j
+True
+
+```
+
 ## Euler factors and Dirichlet series
 
 `EulerFactor([1, c1, ...])` represents the reciprocal of the polynomial

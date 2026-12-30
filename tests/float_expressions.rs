@@ -281,6 +281,16 @@ fn analytic_expressions() {
         eval("quadratic_l_derivative(1,2)"),
         eval("zeta_derivative(2)")
     );
+    assert_eq!(
+        eval("quadratic_l_log_derivative(1,2)"),
+        eval("zeta_log_derivative(2)")
+    );
+    let beta = puremp::lfunctions::DirichletCharacter::quadratic(-4).unwrap();
+    assert_eq!(
+        eval("quadratic_l_log_derivative(-4,2)"),
+        beta.checked_l_log_derivative(&eval("2"), 100, TowardPositive)
+            .unwrap()
+    );
 }
 
 #[cfg(feature = "lfunctions")]

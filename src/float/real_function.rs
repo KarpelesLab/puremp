@@ -251,6 +251,8 @@ functions! { |p, m|
     #[cfg(feature = "complex")]
     zeta_derivative(s) => s.checked_zeta_derivative(p, m);
     #[cfg(feature = "complex")]
+    zeta_log_derivative(s) => s.checked_zeta_log_derivative(p, m);
+    #[cfg(feature = "complex")]
     zeta_regularized_derivative(s) => s.checked_zeta_regularized_derivative(p, m);
     #[cfg(feature = "complex")]
     riemann_xi(s) => s.checked_riemann_xi(p, m);
@@ -300,6 +302,8 @@ functions! { |p, m|
     quadratic_l(d, s) => crate::lfunctions::DirichletCharacter::quadratic(integer(d)?)?.checked_l(s, p, m);
     #[cfg(feature = "lfunctions")]
     quadratic_l_derivative(d, s) => crate::lfunctions::DirichletCharacter::quadratic(integer(d)?)?.checked_l_derivative(s, p, m);
+    #[cfg(feature = "lfunctions")]
+    quadratic_l_log_derivative(d, s) => crate::lfunctions::DirichletCharacter::quadratic(integer(d)?)?.checked_l_log_derivative(s, p, m);
     #[cfg(feature = "lfunctions")]
     quadratic_zeta(d, s) => QuadraticZeta::new(integer(d)?)?.checked_zeta(s, p, m);
     #[cfg(feature = "lfunctions")]

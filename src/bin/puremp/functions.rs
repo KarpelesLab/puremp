@@ -28,6 +28,16 @@ fn bounded(count: u64, bits: u64) -> Result<(), String> {
     }
 }
 
+#[cfg(all(feature = "poly", feature = "float"))]
+fn root_precision(name: &str, places: Option<u32>) -> Result<u64, String> {
+    let digits = places.ok_or_else(|| format!("{name} requires approximate mode (use :approx)"))?;
+    let precision = 4 * u64::from(digits) + 48;
+    if precision > 4096 {
+        return Err(format!("{name} supports up to 1012 decimal places"));
+    }
+    Ok(precision)
+}
+
 pub(crate) fn call(name: &str, args: &[Rational], places: Option<u32>) -> Result<Rational, String> {
     let int = |i: usize| as_int(&args[i], name);
     let integer = match name {
@@ -78,8 +88,16 @@ pub(crate) fn call(name: &str, args: &[Rational], places: Option<u32>) -> Result
             return Ok(Rational::from_continued_fraction(&terms));
         }
         #[cfg(feature = "poly")]
-        "real_root_count" | "count_real_roots_in" | "has_all_roots_in" => {
-            let first = if name == "real_root_count" { 0 } else { 2 };
+        "real_root_count"
+        | "count_real_roots_in"
+        | "has_all_roots_in"
+        | "count_real_roots_at_most"
+        | "count_real_roots_greater_than" => {
+            let first = match name {
+                "real_root_count" => 0,
+                "count_real_roots_at_most" | "count_real_roots_greater_than" => 1,
+                _ => 2,
+            };
             if args.len() <= first {
                 return Err(format!("{name} needs at least one polynomial coefficient"));
             }
@@ -87,9 +105,42 @@ pub(crate) fn call(name: &str, args: &[Rational], places: Option<u32>) -> Result
                 .map_err(|e| format!("{name}: {e}"))?;
             match name {
                 "real_root_count" => Int::from(s.real_root_count()),
+                "count_real_roots_at_most" => Int::from(s.count_real_roots_at_most(&args[0])),
+                "count_real_roots_greater_than" => {
+                    Int::from(s.count_real_roots_greater_than(&args[0]))
+                }
                 "count_real_roots_in" => Int::from(s.count_real_roots_in(&args[0], &args[1])),
                 _ => Int::from(i64::from(s.has_all_roots_in(&args[0], &args[1]))),
             }
+        }
+        #[cfg(feature = "poly")]
+        "tarski_query" | "real_root_sign" => {
+            let first = if name == "tarski_query" { 3 } else { 2 };
+            if args.len() < first + 2 {
+                return Err(format!("{name} needs two polynomials"));
+            }
+            let len = unsigned(&int(first - 1)?, name)?;
+            if len == 0 || len >= (args.len() - first) as u64 {
+                return Err("invalid first polynomial length".into());
+            }
+            let (p, q) = args[first..].split_at(len as usize);
+            let s = puremp::SturmSequence::checked_from_coefficients(p)
+                .map_err(|e| format!("{name}: {e}"))?;
+            let interval;
+            let (lo, hi) = if name == "tarski_query" {
+                (&args[0], &args[1])
+            } else {
+                let index = usize::try_from(unsigned(&int(0)?, name)?)
+                    .map_err(|_| "real root index out of range")?;
+                interval = s
+                    .isolate_real_root(index)
+                    .ok_or("real root index out of range")?;
+                (&interval.0, &interval.1)
+            };
+            Int::from(
+                s.checked_tarski_query(q, lo, hi)
+                    .map_err(|e| format!("{name}: {e}"))? as i64,
+            )
         }
         #[cfg(all(feature = "poly", feature = "float"))]
         "real_root" => {
@@ -98,18 +149,24 @@ pub(crate) fn call(name: &str, args: &[Rational], places: Option<u32>) -> Result
             };
             let i = unsigned(&as_int(index, name)?, name)?;
             let i = usize::try_from(i).map_err(|_| "real root index out of range")?;
-            let digits = places.ok_or("real_root requires approximate mode (use :approx)")?;
-            let precision = 4 * u64::from(digits) + 48;
-            if precision > 4096 {
-                return Err("real_root supports up to 1012 decimal places".into());
-            }
+            let precision = root_precision(name, places)?;
             let sequence = puremp::SturmSequence::checked_from_coefficients(&args[1..])
                 .map_err(|e| format!("{name}: {e}"))?;
-            return sequence
-                .real_root(i, precision, puremp::RoundingMode::Nearest)
-                .ok_or("real root index out of range")?
-                .to_rational()
-                .ok_or_else(|| "nonfinite root".into());
+            let root = |p| {
+                sequence
+                    .real_root(i, p, puremp::RoundingMode::Nearest)
+                    .ok_or("real root index out of range")
+            };
+            let mut value = root(precision)?;
+            // Decimal places count from the radix point. Keep enough
+            // leading bits for a large integer part within the work cap.
+            if let Some(e) = value.exponent() {
+                let integer_bits = (e + precision as i64).max(0) as u64;
+                if integer_bits > 16 && precision < 4096 {
+                    value = root((precision + integer_bits).min(4096))?;
+                }
+            }
+            return value.to_rational().ok_or_else(|| "nonfinite root".into());
         }
         #[cfg(feature = "lfunctions")]
         "character_count"
@@ -157,6 +214,30 @@ pub(crate) fn call(name: &str, args: &[Rational], places: Option<u32>) -> Result
                 _ => f.power_sum(unsigned(&int(0)?, name)?),
             }
             .map_err(|e| format!("{name}: {e}"))?
+        }
+        #[cfg(feature = "lfunctions")]
+        "cusp_eigenvalue" | "cusp_eigenform_coefficient" => {
+            let eigenvalue = name == "cusp_eigenvalue";
+            arity(name, args, if eigenvalue { 2 } else { 3 })?;
+            let k = u32::try_from(unsigned(&int(0)?, name)?).map_err(|_| "weight out of range")?;
+            let index = usize::try_from(unsigned(&int(1)?, name)?)
+                .map_err(|_| "embedding index out of range")?;
+            let n = if eigenvalue {
+                2
+            } else {
+                usize::try_from(unsigned(&int(2)?, name)?).map_err(|_| "index out of range")?
+            };
+            let precision = root_precision(name, places)?;
+            // Deligne gives |a_n| ≤ d(n) n^((k−1)/2), with d(n) ≤ n.
+            let integer_bits = u64::from(n.max(1).ilog2() + 1) * u64::from(k / 2 + 1);
+            let value = puremp::lfunctions::ModularFormBasis::new(k, (k / 12) as usize)
+                .and_then(|b| b.cusp_eigenforms())
+                .and_then(|forms| forms.real_embeddings((precision + integer_bits).min(4096)))
+                .and_then(|plan| plan.checked_coefficient(index, n, puremp::RoundingMode::Nearest))
+                .map_err(|e| format!("{name}: {e}"))?;
+            return value
+                .to_rational()
+                .ok_or_else(|| "nonfinite coefficient".into());
         }
         #[cfg(feature = "lfunctions")]
         "cusp_hecke_product_trace" | "cusp_hecke_power_trace" => {
@@ -726,6 +807,14 @@ pub(crate) fn list(prefix: &str) {
         #[cfg(feature = "poly")]
         "count_real_roots_in(lo, hi, c0, ...)",
         #[cfg(feature = "poly")]
+        "count_real_roots_at_most(x, c0, ...)",
+        #[cfg(feature = "poly")]
+        "count_real_roots_greater_than(x, c0, ...)",
+        #[cfg(feature = "poly")]
+        "tarski_query(lo, hi, len_p, p0, ..., q0, ...)",
+        #[cfg(feature = "poly")]
+        "real_root_sign(index, len_p, p0, ..., q0, ...)",
+        #[cfg(feature = "poly")]
         "has_all_roots_in(lo, hi, c0, ...)",
         #[cfg(all(feature = "poly", feature = "float"))]
         "real_root(index, c0, ...)",
@@ -747,6 +836,10 @@ pub(crate) fn list(prefix: &str) {
         "cusp_hecke_product_trace(weight, m, n)",
         #[cfg(feature = "lfunctions")]
         "cusp_hecke_power_trace(weight, m, j)",
+        #[cfg(feature = "lfunctions")]
+        "cusp_eigenvalue(weight, index)",
+        #[cfg(feature = "lfunctions")]
+        "cusp_eigenform_coefficient(weight, index, n)",
         #[cfg(feature = "lfunctions")]
         "squarefree_count(n)",
         #[cfg(feature = "lfunctions")]

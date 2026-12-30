@@ -549,3 +549,47 @@ fn character_eisenstein_coefficients_and_alternating_slopes() {
         assert!(run(&[], &format!("{bad}\n")).starts_with("error: "));
     }
 }
+
+#[cfg(feature = "poly")]
+#[test]
+fn half_lines_and_polynomial_signs() {
+    let input = "count_real_roots_at_most(1,0,-1,1)\ncount_real_roots_greater_than(1,0,-1,1)\nreal_root_sign(1,3,-2,0,1,-7/5,1)\nreal_root_sign(0,3,-2,0,1,-7/5,1)\ntarski_query(-2,2,3,-2,0,1,-7/5,1)\nreal_root_sign(1,3,-2,0,1,-2,0,1)\n";
+    assert_eq!(run(&[], input), "2\n0\n1\n-1\n0\n0\n");
+    for bad in [
+        "real_root_sign(2,3,-2,0,1,0)",
+        "real_root_sign(0,0,1,1)",
+        "tarski_query(0,2,3,-2,0,1)",
+        "tarski_query(0,2,1)",
+        "count_real_roots_at_most(5)",
+    ] {
+        assert!(run(&[], &format!("{bad}\n")).starts_with("error: "));
+    }
+}
+
+#[cfg(all(feature = "poly", feature = "float"))]
+#[test]
+fn root_with_large_integer_part() {
+    assert_eq!(
+        run(&["--approx", "3"], "real_root(0,-(2**120+1/8),1)\n"),
+        "1329227995784915872903807060280344576.125\n"
+    );
+}
+
+#[cfg(feature = "lfunctions")]
+#[test]
+fn hecke_embeddings_and_logarithmic_derivatives() {
+    let input = ":approx 10\ncusp_eigenvalue(24,0)\ncusp_eigenform_coefficient(24,1,2)\ncusp_eigenform_coefficient(24,0,3)\ncusp_eigenform_coefficient(24,1,3)\nzeta_log_derivative(2)\nquadratic_l_log_derivative(-4,2)\n";
+    assert_eq!(
+        run(&[], input),
+        "-4016.3511717162\n5096.3511717162\n388444.8562423798\n-48964.8562423798\n-0.5699609931\n0.0890652844\n"
+    );
+    for bad in [
+        "cusp_eigenvalue(24,2)",
+        "cusp_eigenvalue(10,0)",
+        "cusp_eigenform_coefficient(12,0,-1)",
+        "zeta_log_derivative(1)",
+        "quadratic_l_log_derivative(-4,-1)",
+    ] {
+        assert!(run(&["--approx", "10"], &format!("{bad}\n")).starts_with("error: "));
+    }
+}

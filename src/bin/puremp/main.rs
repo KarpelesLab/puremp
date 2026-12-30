@@ -217,7 +217,11 @@ fn print_help() {
     println!("  Rational              abs sign floor ceil trunc round frac recip num den");
     println!("                        min max approx cf sqrt");
     #[cfg(feature = "poly")]
-    println!("  Polynomials           real_root_count count_real_roots_in has_all_roots_in");
+    {
+        println!("  Polynomials           real_root_count count_real_roots_in has_all_roots_in");
+        println!("                        count_real_roots_at_most count_real_roots_greater_than");
+        println!("                        tarski_query real_root_sign");
+    }
     #[cfg(all(feature = "poly", feature = "float"))]
     println!("                        real_root (approximate mode)");
     println!("  Integer               gcd lcm isqrt iroot fact binom fib lucas");
@@ -236,6 +240,7 @@ fn print_help() {
         println!("  Euler factors         euler_coefficient euler_power_sum euler_is_pure");
         println!("  Modular forms         ramanujan_tau j_coefficient eisenstein_coefficient");
         println!("                        partitions sums_of_squares cusp_hecke_trace");
+        println!("                        cusp_eigenvalue cusp_eigenform_coefficient");
     }
     println!("  Modular               mod modinv modpow sqrtmod crt order primitive_root");
     println!("                        jacobi kronecker");

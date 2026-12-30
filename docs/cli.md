@@ -126,6 +126,8 @@ bit and the power sum bound uses the endpoint plus one.
 With `poly`, pass polynomial coefficients in ascending degree order.
 `real_root_count(c0, ...)` counts distinct real roots.
 `count_real_roots_in(lo, hi, c0, ...)` counts roots in (lo, hi].
+Use `count_real_roots_at_most(x, c0, ...)` for roots ≤ x and
+`count_real_roots_greater_than(x, c0, ...)` for roots > x.
 `has_all_roots_in(lo, hi, c0, ...)` returns 1 if every complex root
 is real and in [lo, hi], and 0 otherwise. The zero polynomial has
 count zero and fails the all-roots test. In approximate mode with
@@ -134,9 +136,22 @@ zero-based index in ascending order. The limit is 1,012 decimal
 places and 129 coefficients subject to the height budget of
 `SturmSequence::checked_from_coefficients`.
 
+To determine signs exactly, supply the number of coefficients of P
+before the coefficients of P and Q. The number includes the constant.
+`tarski_query(lo, hi, len_p, p0, ..., q0, ...)` sums sign(Q(r)) at
+the distinct roots r of P in (lo, hi]. To select one root in ascending
+order, use `real_root_sign(index, len_p, p0, ..., q0, ...)`. Both
+queries apply the [combined height limit](sturm_bindings.md).
+Here the positive root of X² − 2 exceeds 7/5, while the two signs
+cancel across the full interval.
+
 ```text
 $ puremp -e 'count_real_roots_in(-2,1/2,1,-7/2,2,2)'
 1
+$ puremp -e 'real_root_sign(1,3,-2,0,1,-7/5,1)'
+1
+$ puremp -e 'tarski_query(-2,2,3,-2,0,1,-7/5,1)'
+0
 $ puremp --approx 12 -e 'real_root(1,-2,0,1)'
 1.414213562373
 ```
@@ -163,6 +178,8 @@ The default `lfunctions` feature also provides these operations.
 | `periodic_l_residue(a1, ...)` | Exact mean of the period |
 | `cusp_hecke_product_trace(weight, m, n)` | Trace of Tₘ Tₙ on level-one cusp forms |
 | `cusp_hecke_power_trace(weight, m, j)` | Trace of Tₘʲ, including the dimension at j = 0 |
+| `cusp_eigenvalue(weight, index)` | T₂ eigenvalue in approximate mode, ordered from index 0 |
+| `cusp_eigenform_coefficient(weight, index, n)` | Coefficient of qⁿ for the same [real embedding](hecke_embeddings.md) in approximate mode |
 | `mertens(n)` | Sum of the Möbius function for 1 ≤ j ≤ n |
 | `euler_phi_summatory(n)` | Sum of Euler’s totient for 1 ≤ j ≤ n |
 | `cusp_hecke_trace(weight, m)` | Exact trace of Tₘ on level-one cusp forms of the specified weight |
@@ -245,6 +262,10 @@ Use `gamma_r(s)` and `gamma_c(s)` for the archimedean factors Γℝ and Γℂ.
 `completed_zeta(s)` includes the real gamma factor.
 `quadratic_completed_l(d, s)` retains the extra Euler factors of an induced character.
 Each has a `_derivative` variant, for example `completed_zeta_derivative(s)`.
+Use `zeta_log_derivative(s)` for ζ′(s)/ζ(s) and
+`quadratic_l_log_derivative(d, s)` for L′(s,χ_d)/L(s,χ_d).
+Poles and known zeros give a domain error. These quotients have
+the opposite sign from the [prime-power series](log_derivative.md).
 These names are also available to Rust's `Float::eval` and other
 bindings of the real expression evaluator.
 

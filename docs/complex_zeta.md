@@ -7,7 +7,7 @@ Euler–Maclaurin term encloses the offset before taking logarithms.
 For example, the denominator 3 in 1/3 is retained at every refinement.
 
 For a term t^(−s) on the critical line the amplitude is 1/√t. Only
-the phase needs ln(t). The bounds for a positive base in [a,b] use
+the phase needs ln(t). The bounds for a positive base in `[a,b]` use
 ln(b) − ln(a) ≤ (b−a)/a. For general s, if the width d of the real
 exponent is below 1, the inequality exp(d) ≤ 1/(1−d) gives an upper
 bound from a single exponential evaluation. The two components still

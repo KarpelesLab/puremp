@@ -38,12 +38,21 @@ assert forms.coefficient_numerators().shape == (3, 2)
 assert forms.coordinate_numerators()[1] == (41689152, -312)
 assert forms.coefficient_numerator(3) == (-2176311456, 339480)
 assert HeckeEigenforms(12, 1).coefficient_numerator(6) == (-6048,)
+
+plan = forms.real_embeddings(96)
+assert plan.eigenvalue(0) < plan.eigenvalue(1)
+x, y = plan.conjugates(3)
+assert x > y and x == plan.coefficient(0, 3)
+assert y in plan.coefficient_interval(1, 3)
+assert 339480 in sum(plan.coefficient_interval(i, 3) for i in range(2))
 ```
 
 For weight 24 the formula gives the two conjugate values of
 a₃ = 195660 − 48α. A one-dimensional space such as weight 12
 has D = 1. Use `b.cusp_hecke_traces(N)` for a `DirichletSeries`
 of the first N traces, where 0 ≤ N ≤ 65,536.
+The plan's `eigenvalue`, `coefficient` and `conjugates` methods accept
+an optional `rounding` argument, defaulting to `RoundingMode.NEAREST`.
 
 ## C
 

@@ -2528,7 +2528,7 @@ from . import lfunctions
 from .lfunctions import (
     CharacterFamily, PowerFreePlan, QuadraticIdealPlan, SturmSequence,
     DirichletCharacter, DirichletSeries, EulerFactor, EulerRatio, EulerProductPlan, MertensPlan, QuadraticZeta,
-    ComplexInterval, CriticalPeriods, EisensteinSeries, HeckeEigenforms, HeckePeriodRelations,
+    ComplexInterval, CriticalPeriods, EisensteinSeries, HeckeEigenforms, HeckeEmbeddings, HeckePeriodRelations,
     LevelOneCuspForm, ManinRelations, ModularFormBasis, PeriodicDirichletSeries, QExpansion,
 )
 

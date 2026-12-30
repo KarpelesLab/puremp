@@ -16,7 +16,7 @@ __all__ = [
     "DirichletCharacter", "DirichletSeries", "EulerFactor", "EulerRatio", "EulerProductPlan", "MertensPlan",
     "PeriodicDirichletSeries", "QuadraticIdealPlan", "QuadraticZeta",
     "EisensteinSeries", "QExpansion", "ModularFormBasis", "LevelOneCuspForm", "ManinRelations", "CriticalPeriods",
-    "HeckeEigenforms", "HeckePeriodRelations", "ComplexInterval",
+    "HeckeEigenforms", "HeckeEmbeddings", "HeckePeriodRelations", "ComplexInterval",
 ]
 
 
@@ -1385,6 +1385,8 @@ _cusp = _API("level_one_cusp_form", aggregate=True)
 _Q, _B, _L = _q.ptr, _basis.ptr, _cusp.ptr
 _eigen = _API("hecke_eigenforms", aggregate=True)
 _HE = _eigen.ptr
+_embeddings = _API("hecke_embeddings", aggregate=True)
+_HEM = _embeddings.ptr
 _q.optional("new", _Q, _M, _I32)
 for _name in ("eisenstein", "theta_series"):
     _q.optional(_name, _Q, _U32, _Size)
@@ -1446,6 +1448,15 @@ for _name in ("dimension", "through"):
 for _name in ("polynomial", "denominator", "coordinate_numerators", "coefficient_numerators"):
     _eigen.optional(_name, _M, _HE)
 _eigen.optional("coefficient_numerator", _M, _HE, _Size)
+_eigen.optional("real_embeddings", _HEM, _HE, _U64)
+_embeddings.optional("weight", _U32, _HEM)
+for _name in ("dimension", "through"):
+    _embeddings.optional(_name, _Size, _HEM)
+_embeddings.optional("precision", _U64, _HEM)
+_embeddings.optional("eigenvalue", _F, _HEM, _Size, _CInt)
+_embeddings.optional("coefficient", _F, _HEM, _Size, _Size, _CInt)
+_embeddings.optional("coefficient_interval", _V, _HEM, _Size, _Size)
+_embeddings.optional("conjugates", _FM, _HEM, _Size, _CInt)
 
 
 _eisenstein = _API("eisenstein_series", aggregate=True)
@@ -1876,6 +1887,69 @@ class HeckeEigenforms(_Object):
         Also accepts indices beyond the table if every prime divisor is at most 65536.
         """
         return _integers(_eigen.require("coefficient_numerator")(self, _size(n)))
+
+    def real_embeddings(self, precision=53):
+        """Cache all T_2 roots for certified real coefficients at 1 through 4096 bits."""
+        return self._call("real_embeddings", self, _precision(precision), result=HeckeEmbeddings)
+
+
+class HeckeEmbeddings(_Object):
+    """Real embeddings in increasing order of the exact T_2 eigenvalues.
+
+    The plan owns a copy of the exact table. Embedding indices start at
+    zero. Fourier indices past the table require prime divisors <= 65536.
+    The Sturm storage bound admits dimensions through 29. Unresolved
+    rounding after 4096 extra bits raises ValueError.
+    """
+
+    __slots__ = ()
+    _api = _embeddings
+
+    def __new__(cls, forms, precision=53):
+        return _expect(forms, HeckeEigenforms).real_embeddings(precision)
+
+    @staticmethod
+    def _restore(weight, through, precision):
+        return HeckeEigenforms(weight, through).real_embeddings(precision)
+
+    def __reduce__(self):
+        return self._restore, (self.weight, self.through, self.precision)
+
+    @property
+    def weight(self):
+        return _checked(_embeddings.require("weight")(self), _U32(-1).value)
+
+    @property
+    def dimension(self):
+        return _checked(_embeddings.require("dimension")(self), _MAX_SIZE)
+
+    @property
+    def through(self):
+        """Last Fourier exponent in the precomputed table."""
+        return _checked(_embeddings.require("through")(self), _MAX_SIZE)
+
+    @property
+    def precision(self):
+        """Output precision in bits."""
+        return _checked(_embeddings.require("precision")(self), 0)
+
+    def eigenvalue(self, index, rounding=RoundingMode.NEAREST):
+        """Correctly rounded T_2 eigenvalue for this embedding."""
+        return self._call("eigenvalue", self, _size(index), _mode(rounding, RoundingMode), result=Float)
+
+    def coefficient(self, index, n, rounding=RoundingMode.NEAREST):
+        """Correctly rounded coefficient of q**n for this embedding."""
+        return self._call("coefficient", self, _size(index), _size(n),
+                          _mode(rounding, RoundingMode), result=Float)
+
+    def coefficient_interval(self, index, n):
+        """Tight outward interval at the plan precision."""
+        return self._call("coefficient_interval", self, _size(index), _size(n), result=Interval)
+
+    def conjugates(self, n, rounding=RoundingMode.NEAREST):
+        """Coefficients of q**n for all embeddings in increasing T_2 order."""
+        return self._call("conjugates", self, _size(n), _mode(rounding, RoundingMode),
+                          result=FloatMatrix)[0]
 
 
 _manin = _API("manin_relations", aggregate=True)

@@ -367,8 +367,9 @@ Tr(Tₘ | Sₖ) = −½ ∑_{t²≤4m} P_{k−2}(t,m) H(4m−t²)
 
 The polynomial Pⱼ(t,m) is the coefficient of zʲ in
 1/(1−tz+mz²). It is also the coefficient of X in X^(j+1)
-modulo X²−tX+m, computed by binary powering. This includes
-the case t² = 4m without dividing by a root difference.
+modulo X²−tX+m. Binary doubling evaluates consecutive coefficients
+of X, beginning in 128-bit arithmetic and switching to larger integers
+as needed. This includes t² = 4m without dividing by a root difference.
 
 For m ≤ 65,536 and (k−1)m^(k/2−1) ≤ 2⁹² the entire trace sum
 fits in signed 128-bit arithmetic. Both roots have magnitude √m,

@@ -5,24 +5,46 @@ use alloc::{vec, vec::Vec};
 mod hurwitz;
 mod lifting;
 
-// Coefficient of X in X^(k−1) mod X²−tX+n. Equivalently the coefficient
-// of z^(k−2) in 1/(1−tz+nz²). Binary powering also covers repeated roots.
+// Let U_j be the coefficient of X in X^j mod X²−tX+n. Then
+// U_0=0, U_1=1, U_{j+1}=t U_j−n U_{j−1} and P_{k−2}=U_{k−1}.
+// Binary doubling uses consecutive terms a=U_j, b=U_{j+1}:
+// U_{2j}=a(2b−ta), U_{2j+1}=b²−na², U_{2j+2}=b(tb−2na).
 fn gegenbauer(k: u32, t: usize, n: usize) -> Int {
-    let (t, n) = (t as u64, n as u64);
     let e = k - 1;
-    let (mut a, mut b) = (Int::ONE, Int::ZERO);
-    for bit in (0..e.ilog2()).rev() {
-        // (aX + b)² = (t a² + 2ab)X + b² − n a².
-        let square = a.square();
-        let linear = square.mul_u64(t) + a.mul(&b).mul_u64(2);
-        let constant = b.square() - square.mul_u64(n);
+    // Evaluate the longest safe leading exponent in native arithmetic.
+    // For a new exponent r with r·bit_length(n) ≤ 208, |U_j| ≤
+    // j n^((j−1)/2) bounds the products by 4(r+1)² n^(r/2) < 2^122.
+    let bits = usize::BITS - n.leading_zeros();
+    let mut shift = 0;
+    while (e >> shift) * bits > 208 {
+        shift += 1;
+    }
+    let (x, y) = (t as i128, n as i128);
+    let (mut a, mut b) = (1i128, x);
+    for bit in (shift..e.ilog2()).rev() {
+        let odd = b * b - y * a * a;
         (a, b) = if e & (1 << bit) == 0 {
-            (linear, constant)
+            (a * (2 * b - x * a), odd)
         } else {
-            (linear.mul_u64(t) + constant, -linear.mul_u64(n))
+            (odd, b * (x * b - 2 * y * a))
         };
     }
-    a
+    let mut a = Int::from(a);
+    if shift == 0 {
+        return a;
+    }
+    let mut b = Int::from(b);
+    let (t, n) = (t as u64, n as u64);
+    for bit in (1..shift).rev() {
+        let odd = b.square() - a.square().mul_u64(n);
+        (a, b) = if e & (1 << bit) == 0 {
+            (a.mul(&(b.mul_u64(2) - a.mul_u64(t))), odd)
+        } else {
+            (odd, b.mul(&(b.mul_u64(t) - a.mul_u64(2 * n))))
+        };
+    }
+    // e is odd because cusp weights are even.
+    b.square() - a.square().mul_u64(n)
 }
 
 // For t² ≤ 4n both roots have modulus √n. The complete homogeneous
@@ -158,6 +180,23 @@ pub(super) fn prime_coordinates(weight: u32, d: usize, p: usize) -> crate::Resul
 mod tests {
     use super::*;
     use crate::lfunctions::ModularFormBasis;
+
+    #[test]
+    fn doubling_matches_the_linear_recurrence_across_native_cutovers() {
+        for n in [1usize, 2, 3, 15, 16, 255, 1024, 65_521, 65_536, 42 * 65_521] {
+            let last = (4 * n).isqrt();
+            for t in [0, 1, last / 2, last - 1, last] {
+                let (mut prev, mut curr) = (Int::ZERO, Int::ONE);
+                for i in 2..=512 {
+                    let next = curr.mul_u64(t as u64) - prev.mul_u64(n as u64);
+                    if i >= 4 && i % 2 == 0 {
+                        assert_eq!(gegenbauer(i, t, n), curr, "k={i}, n={n}, t={t}");
+                    }
+                    (prev, curr) = (curr, next);
+                }
+            }
+        }
+    }
 
     #[test]
     fn bounded_native_traces_match_binary_powering() {

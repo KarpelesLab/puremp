@@ -73,6 +73,20 @@ fn cmp(a: &Entry, b: &Entry) -> Ordering {
     a.key.cmp(&b.key).then_with(|| compare(a.value, b.value))
 }
 
+// Sorted samples include constant columns. Testing the direction first
+// makes a random sample reject this path after a few comparisons.
+fn ordered<'a>(xs: &'a [Float]) -> Option<impl Fn(usize) -> &'a Float> {
+    let reverse = compare(&xs[0], xs.last().unwrap()).is_gt();
+    xs.is_sorted_by(|a, b| {
+        if reverse {
+            compare(a, b).is_ge()
+        } else {
+            compare(a, b).is_le()
+        }
+    })
+    .then_some(move |i| &xs[if reverse { xs.len() - 1 - i } else { i }])
+}
+
 enum Weight {
     Exact,
     Half,
@@ -182,6 +196,9 @@ impl Rank {
                 xs.iter().max_by(|a, b| compare(a, b))
             };
             return x.unwrap().checked_round(p, mode);
+        }
+        if let Some(at) = ordered(xs) {
+            return self.value(at, p, mode);
         }
         let mut refs: Vec<_> = xs.iter().map(Entry::new).collect();
         if matches!(self.weight, Weight::Exact) {
@@ -309,6 +326,12 @@ pub fn checked_quantiles(
     }
     if let [rank] = requests.as_slice() {
         return Ok(alloc::vec![rank.select(xs, precision, mode)?]);
+    }
+    if let Some(at) = ordered(xs) {
+        return requests
+            .iter()
+            .map(|r| r.value(&at, precision, mode))
+            .collect();
     }
     let mut ranks = Vec::with_capacity(requests.len());
     for r in &requests {

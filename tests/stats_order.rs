@@ -125,3 +125,14 @@ fn prefix_collisions_preserve_the_full_order() {
     xs.sort_by(|a, b| a.partial_cmp(b).unwrap());
     assert_eq!(got, xs);
 }
+
+#[test]
+fn sorted_reversed_and_constant_columns() {
+    let qs = [f(1), f(3).ldexp(-2), f(1).ldexp(-1), f(1).ldexp(-2), f(0)];
+    for step in [0, 1, -1] {
+        let xs: Vec<_> = (-128..=128).map(|i| f(i * step)).collect();
+        let expected = [128, 64, 0, -64, -128].map(|v| f(v * step.abs()));
+        assert_eq!(quantiles(&xs, &qs, 80).unwrap(), expected);
+        assert_eq!(median(&xs, 80).unwrap(), f(0));
+    }
+}

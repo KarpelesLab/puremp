@@ -43,23 +43,8 @@ pub(crate) fn log_gamma(z: &C, w: u64) -> Result<Pair> {
     let one = B::integer(1, w);
     let two = B::integer(2, w);
     let half = one.div(&two)?;
-    let zero = B::integer(0, w);
-    let mut total = (zero.clone(), zero.clone());
-    let mut arg = C::new(z.re.round(w, Nearest), z.im.round(w, Nearest));
-    // Shift to Re(Z) >= n, subtracting principal logarithms. This
-    // continues log-gamma without reducing its imaginary part mod 2π.
-    let goal = B::integer(n, w);
-    while arg.re < goal.lo {
-        if arg.re.is_zero() && arg.im.is_zero() {
-            return Err(Error::Domain);
-        }
-        total = sub(&total, &ln(&arg, w)?);
-        let (v, exact) = arg.re.add_ternary(&one.lo, w, Nearest);
-        if !exact.is_eq() {
-            return Err(Error::ResourceLimit);
-        }
-        arg.re = v;
-    }
+    let (arg, shift) = gamma_shift::shift(z, n, w)?;
+    let mut total = (shift.0.neg(), shift.1.neg());
     let a = B::point(&arg.re);
     let b = B::point(&arg.im);
     let lead = mul(&(a.sub(&half), b.clone()), &ln(&arg, w)?)?;
@@ -132,6 +117,7 @@ fn gamma(z: &C, p: u64, mode: RoundingMode, log: bool) -> Result<C> {
     })
 }
 
+mod gamma_shift;
 mod hurwitz;
 mod polygamma;
 mod progressions;

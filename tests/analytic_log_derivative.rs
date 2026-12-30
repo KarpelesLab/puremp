@@ -354,3 +354,59 @@ fn logarithmic_derivative_timings() {
         );
     }
 }
+
+#[cfg(feature = "lfunctions")]
+#[test]
+fn sign_and_prime_power_weights_agree_with_the_formal_series() {
+    use puremp::lfunctions::DirichletSeries;
+
+    // At s=32 the absolute tail beyond N=128 is bounded by
+    // ∑_{n>N} ln(n) n^(-32) < ∫_N^∞ x^(-31) dx < 2^(-210).
+    // Enclose the independent prime sum using directed arithmetic.
+    let w = 256;
+    let tail = Float::from_int_exp(&Int::ONE, -210, w, Nearest);
+    let s = f(32.);
+    for c in [
+        Chi::principal(1).unwrap(),
+        Chi::quadratic(-4).unwrap(),
+        Chi::quadratic(5).unwrap(),
+        Chi::principal(30).unwrap(),
+    ] {
+        let series = DirichletSeries::from_euler_product(128, |p| c.euler_factor(p)).unwrap();
+        let b = series.log_derivative_coefficients().unwrap();
+        let (mut lo, mut hi) = (tail.neg(), tail.clone());
+        for (j, coefficient) in b.iter().enumerate() {
+            if coefficient.is_zero() {
+                continue;
+            }
+            let n = j + 1;
+            let p = (2..=n).find(|&p| n.is_multiple_of(p)).unwrap();
+            let prime = Float::from_int(&Int::from(p), w, Nearest);
+            let den = Float::from_int(&Int::from(n).pow(32), w, Nearest);
+            let term = |m| {
+                prime
+                    .checked_ln(w, m)
+                    .unwrap()
+                    .checked_div(&den, w, m)
+                    .unwrap()
+            };
+            let a = term(TowardNegative);
+            let d = term(TowardPositive);
+            // b gives the coefficients of −L′/L before multiplying
+            // by ln p, including when n is a higher power of p.
+            if coefficient == &Int::ONE {
+                lo = lo.sub(&d, w, TowardNegative);
+                hi = hi.sub(&a, w, TowardPositive);
+            } else {
+                assert_eq!(*coefficient, -Int::ONE);
+                lo = lo.add(&a, w, TowardNegative);
+                hi = hi.add(&d, w, TowardPositive);
+            }
+        }
+        for (_, m) in MODES {
+            let expected = lo.round(96, m);
+            assert_eq!(expected, hi.round(96, m));
+            assert_eq!(c.checked_l_log_derivative(&s, 96, m), Ok(expected));
+        }
+    }
+}

@@ -4,6 +4,8 @@ use crate::{ArithmeticScratch, Error, Nat, Result};
 use alloc::{borrow::Cow, vec::Vec};
 use core::{cmp::Ordering, mem};
 
+mod add_sub;
+
 /// Reusable storage for finite floating-point arithmetic. The output's
 /// precision determines the rounding precision. Successful operations
 /// return the ordering of the rounded result relative to the exact answer.

@@ -21,6 +21,11 @@ For repeated binary floating-point calculations, retain a `FloatScratch`
 and an output `Float`. The methods `add_into`, `sub_into`, `mul_into`,
 `square_into`, `fma_into`, `div_into`, `sqrt_into` and `hypot_into` round
 to the output precision and leave the destination unchanged on error.
+When both `a + b` and `a - b` are needed, `a.checked_add_sub(&b, bits, mode)`
+can share the operand alignment. To reuse storage, call
+`scratch.add_sub_into(&mut sum, &mut diff, &a, &b, mode)`. Each output
+keeps its own precision. Both remain unchanged if either result fails.
+
 The vector methods `sum_into`, `dot_into` and `norm_into` round only the
 final result. They return its ordering relative to the exact answer.
 See the [dot product example](cookbook.md#preserve-a-small-dot-product).

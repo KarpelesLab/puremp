@@ -510,9 +510,19 @@ static void aligned(gmp_randstate_t rng) {
                 mpfr_neg(a, a, MPFR_RNDN);
                 mpfr_neg(b, b, MPFR_RNDN);
             }
+            /* Vary the relative signs and alignment for both outputs
+             * of the paired sum and difference. */
+            if (j >= 8) {
+                static const long gaps[] = {0, 1, 2, 31, 62, 63, 64, 65};
+                mpfr_mul_2si(b, b, gaps[j % 8] * (j < 16 ? -1 : 1), MPFR_RNDN);
+                if (j < 24) mpfr_neg(b, b, MPFR_RNDN);
+            }
             for (int i = 0; i < 5; ++i) {
                 mpfr_add(r, a, b, modes[i]);
                 printf("add %d ", i);
+                exact(a); putchar(' '); exact(b); putchar(' '); exact(r); putchar('\n');
+                mpfr_sub(r, a, b, modes[i]);
+                printf("sub %d ", i);
                 exact(a); putchar(' '); exact(b); putchar(' '); exact(r); putchar('\n');
                 mpfr_mul(r, a, b, modes[i]);
                 printf("mul %d ", i);

@@ -42,12 +42,16 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
   reusable plans and workspaces.
 - [Streaming real convolution and correlation](docs/fft.md#streaming-a-signal)
   with bounded history and reproducible results across chunk boundaries.
+- [Paired sums and differences](docs/performance.md) via
+  `Float::checked_add_sub` and `FloatScratch::add_sub_into`.
 - [Mean square and root mean square](docs/stats.md#batch-statistics)
   with one rounding, directed rounding modes and parallel reduction.
   Also available in C, Python, NumPy and WebAssembly.
 
 ### Performance
 
+- FFT butterflies share operand alignment between the sum and
+  difference for nearby exponents.
 - Binary floating-point products at equal precisions from 65 through
   512 bits now use fixed-size buffers. Rounding a carry into the
   exponent reuses the significand storage.

@@ -38,6 +38,7 @@ fn compare_with_mpfr() {
         let second = matches!(
             op,
             "add"
+                | "sub"
                 | "mul"
                 | "div"
                 | "fma"
@@ -121,9 +122,16 @@ fn compare_with_mpfr() {
                     Some(x.checked_remainder(&y, p, mode)),
                 )
             }
-            "add" => {
+            "add" | "sub" => {
                 let y = second.unwrap();
-                (x.add(&y, p, mode), Some(x.checked_add(&y, p, mode)))
+                let (sum, diff) = x.checked_add_sub(&y, p, mode).unwrap();
+                let component = if op == "add" { sum } else { diff };
+                assert_eq!(component.to_exact_string(), expected, "paired {line}");
+                if op == "add" {
+                    (x.add(&y, p, mode), Some(x.checked_add(&y, p, mode)))
+                } else {
+                    (x.sub(&y, p, mode), Some(x.checked_sub(&y, p, mode)))
+                }
             }
             "mul" => {
                 let y = second.unwrap();

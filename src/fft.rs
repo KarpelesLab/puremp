@@ -291,16 +291,10 @@ impl Butterfly {
             temp, sum, scratch, ..
         } = self;
         scratch
-            .add_into(&mut sum.re, &a.re, &b.re, Nearest)
+            .add_sub_into(&mut sum.re, &mut temp.re, &a.re, &b.re, Nearest)
             .unwrap();
         scratch
-            .add_into(&mut sum.im, &a.im, &b.im, Nearest)
-            .unwrap();
-        scratch
-            .sub_into(&mut temp.re, &a.re, &b.re, Nearest)
-            .unwrap();
-        scratch
-            .sub_into(&mut temp.im, &a.im, &b.im, Nearest)
+            .add_sub_into(&mut sum.im, &mut temp.im, &a.im, &b.im, Nearest)
             .unwrap();
         core::mem::swap(b, temp);
         core::mem::swap(a, sum);

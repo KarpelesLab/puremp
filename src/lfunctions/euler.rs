@@ -1,5 +1,6 @@
 //! Exact local factors and finite Dirichlet coefficient tables.
 
+use crate::poly::{KRONECKER_THRESHOLD, packed};
 use crate::{Error, Int, Matrix, Poly, Result, RingMatrix, int_roots::primes_up_to};
 use alloc::{vec, vec::Vec};
 
@@ -48,14 +49,48 @@ impl EulerFactor {
     /// Constructs the denominator `∏ᵢ (1 − αᵢ X)` from integer parameters αᵢ.
     /// Repeated parameters retain their multiplicities. The empty product is one.
     pub fn from_parameters(parameters: &[Int]) -> Result<Self> {
-        let nonzero = parameters.iter().filter(|a| !a.is_zero());
+        let mut nonzero = parameters.iter().filter(|a| !a.is_zero());
         let degree = nonzero.clone().count();
         if degree > MAX_DEGREE {
             return Err(Error::ResourceLimit);
         }
+        if degree >= KRONECKER_THRESHOLD {
+            let mut it = nonzero.clone();
+            let first = it.next().unwrap();
+            if it.all(|x| x == first) {
+                // (1−aX)^degree. The binomial ratio divides exactly
+                // before we multiply by another possibly large a.
+                let mut c = Vec::with_capacity(degree + 1);
+                let mut remaining = MAX_LIMBS - 1;
+                c.push(Int::ONE);
+                for j in 1..=degree {
+                    let next = c[j - 1]
+                        .mul_u64((degree + 1 - j) as u64)
+                        .div_exact(&Int::from(j));
+                    let next = -next.mul(first);
+                    charge(&mut remaining, &next)?;
+                    c.push(next);
+                }
+                return Self::new(c);
+            }
+        }
+        Self::parameter_product(&mut nonzero, degree)
+    }
+
+    // Build large products as a balanced tree. Count nonzero entries
+    // first so padding by zero parameters preserves the same splits.
+    fn parameter_product<'a>(
+        nonzero: &mut impl Iterator<Item = &'a Int>,
+        degree: usize,
+    ) -> Result<Self> {
+        if degree >= 2 * KRONECKER_THRESHOLD {
+            let a = Self::parameter_product(nonzero, degree / 2)?;
+            let b = Self::parameter_product(nonzero, degree - degree / 2)?;
+            return a.direct_sum(&b);
+        }
         let mut c = Vec::with_capacity(degree + 1);
         c.push(Int::ONE);
-        for a in nonzero {
+        for a in nonzero.take(degree) {
             c.push(Int::ZERO);
             let mut remaining = MAX_LIMBS - 1;
             for j in (1..c.len()).rev() {
@@ -138,6 +173,14 @@ impl EulerFactor {
             return Err(Error::ResourceLimit);
         }
         let c = self.polynomial.coeffs();
+        // For a sparse denominator use only its nonconstant support.
+        // Retain the original product bound on all requests.
+        let support = if n.min(through) >= KRONECKER_THRESHOLD {
+            let v: Vec<_> = (1..=n.min(through)).filter(|&i| !c[i].is_zero()).collect();
+            (2 * v.len() <= n.min(through)).then_some(v)
+        } else {
+            None
+        };
         let mut out = Vec::with_capacity(through + 1);
         out.push(if powers { Int::ZERO } else { Int::ONE });
         let mut remaining = MAX_LIMBS - 1;
@@ -147,8 +190,17 @@ impl EulerFactor {
             } else {
                 Int::ZERO
             };
-            for k in 1..=n.min(j) {
-                x.submul(&c[k], &out[j - k]);
+            if let Some(indices) = &support {
+                for &k in indices {
+                    if k > j {
+                        break;
+                    }
+                    x.submul(&c[k], &out[j - k]);
+                }
+            } else {
+                for k in 1..=n.min(j) {
+                    x.submul(&c[k], &out[j - k]);
+                }
             }
             charge(&mut remaining, &x)?;
             out.push(x);
@@ -166,9 +218,15 @@ impl EulerFactor {
         if degree > MAX_DEGREE {
             return Err(Error::ResourceLimit);
         }
-        // Finish one coefficient at a time. A single large parameter can
-        // make a packed polynomial product far exceed the limb budget.
         let (a, b) = (self.polynomial.coeffs(), rhs.polynomial.coeffs());
+        if a.len().min(b.len()) >= KRONECKER_THRESHOLD {
+            let slot = packed::slot_bits(a, b);
+            if u64::from(slot) * (degree + 1) as u64 <= 64 * MAX_LIMBS as u64 {
+                return Self::new(packed::prefix(a, b, slot, degree + 1));
+            }
+        }
+        // Finish one coefficient at a time for short inputs or when a
+        // single large parameter would exhaust the packing budget.
         let mut c = Vec::with_capacity(degree + 1);
         let mut remaining = MAX_LIMBS;
         for j in 0..=degree {

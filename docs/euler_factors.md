@@ -114,3 +114,19 @@ fit `D × k² ≤ 2²⁴` when using Newton's identities. Symmetric powers of
 degree-one factors use integer exponentiation with a 2²⁴-bit limit.
 These limits apply to individual operations. They do not bound the work
 of the supplied callback or the memory used by all temporary values.
+
+### Expanding many parameters
+
+`from_parameters` combines large collections in a balanced product tree,
+using packed polynomial multiplication within the limb budget. For a
+single repeated parameter a it builds (1−aX)ᵈ by the binomial recurrence.
+Large sparse denominators use only their nonzero terms during expansion.
+
+For 2,048 parameters cycling from −5 through 5, a local release build
+took 24.2 ms for the tree and 87.3 ms for sequential multiplication by
+linear factors. The benchmark checks equality before timing and reports
+the median of nine alternating pairs. To run it locally, use
+
+```sh
+cargo test --release --no-default-features --features lfunctions --test euler_factors -- parameter_timings --ignored --nocapture
+```

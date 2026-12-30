@@ -272,3 +272,82 @@ mod fields {
         }
     }
 }
+
+fn linear_product(params: &[Int]) -> EulerFactor {
+    let mut coefficients = vec![Int::ONE];
+    for a in params.iter().filter(|x| !x.is_zero()) {
+        coefficients.push(Int::ZERO);
+        for j in (1..coefficients.len()).rev() {
+            let (left, right) = coefficients.split_at_mut(j);
+            right[0].submul(a, &left[j - 1]);
+        }
+    }
+    EulerFactor::new(coefficients).unwrap()
+}
+
+#[test]
+fn large_products_preserve_signed_multiplicities() {
+    for a in [-2, 1, 11] {
+        let v = vec![Int::from(a); 513];
+        assert_eq!(EulerFactor::from_parameters(&v), Ok(linear_product(&v)));
+    }
+    for n in [0, 62, 63, 64, 65, 127, 128, 129, 257, 511] {
+        let mut params: Vec<_> = (0..n).map(|i| Int::from((i % 12) - 6)).collect();
+        let expected = linear_product(&params);
+        assert_eq!(EulerFactor::from_parameters(&params), Ok(expected.clone()));
+        params.reverse();
+        params.resize(params.len() + 4097, Int::ZERO);
+        assert_eq!(EulerFactor::from_parameters(&params), Ok(expected));
+    }
+}
+
+#[test]
+fn sparse_long_denominators() {
+    let mut c = vec![Int::ZERO; 1025];
+    c[0] = Int::ONE;
+    c[1024] = Int::from(3);
+    let f = EulerFactor::new(c).unwrap();
+    let h = f.coefficients(4096).unwrap();
+    let s = f.power_sums(4096).unwrap();
+    for i in 0..=4096 {
+        let v = if i % 1024 == 0 {
+            Int::from(-3).pow(i as u64 / 1024)
+        } else {
+            Int::ZERO
+        };
+        assert_eq!(h[i], v);
+        assert_eq!(s[i], v.mul_u64(1024));
+    }
+}
+
+#[test]
+#[ignore = "paired release timings for parameter products"]
+fn parameter_timings() {
+    use std::{hint::black_box, time::Instant};
+    for n in [64, 256, 1024, 2048] {
+        let params: Vec<_> = (0..n).map(|i| Int::from((i % 11) - 5)).collect();
+        let product = |fast| {
+            if fast {
+                EulerFactor::from_parameters(black_box(&params)).unwrap()
+            } else {
+                linear_product(black_box(&params))
+            }
+        };
+        assert_eq!(product(false), product(true));
+        let mut pairs = [Vec::with_capacity(9), Vec::with_capacity(9)];
+        for i in 0..9 {
+            for j in [i % 2, 1 - i % 2] {
+                let start = Instant::now();
+                black_box(product(j == 1));
+                pairs[j].push(start.elapsed().as_secs_f64() * 1000.);
+            }
+        }
+        for row in &mut pairs {
+            row.sort_by(f64::total_cmp);
+        }
+        eprintln!(
+            "n={n} linear {:.3} ms, balanced {:.3} ms",
+            pairs[0][4], pairs[1][4]
+        );
+    }
+}

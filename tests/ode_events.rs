@@ -167,3 +167,27 @@ fn three_hits_in_one_cubic() {
         assert!((Float::from_rational(&r.midpoint, 112, Nearest) - f(t)).abs() < f(1e-23));
     }
 }
+
+#[test]
+#[cfg(feature = "roots")]
+fn nearly_quadratic_step_does_not_spend_budget_on_distant_cubic_root() {
+    use puremp::Rational as R;
+    let p = 768;
+    let num = |v| Float::from_f64(v, p, Nearest);
+    let tol = num(1.).checked_ldexp(8 - p as i64).unwrap();
+    let path = ode_dopri5_dense(
+        |t, _| vec![t + t],
+        &num(0.),
+        &num(2.),
+        &[num(0.)],
+        p,
+        &tol,
+        7,
+    )
+    .unwrap();
+    let roots = path.component_roots(0, &num(2.), p + 12, 784).unwrap();
+    assert_eq!(roots.len(), 1);
+    assert!(roots[0].error <= R::power_of_two(-780));
+    let time = Float::from_rational(&roots[0].midpoint, p, Nearest);
+    assert!((&time * &time - num(2.)).abs() < tol);
+}

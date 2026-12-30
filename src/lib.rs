@@ -413,7 +413,8 @@ pub mod roots;
 #[cfg(feature = "roots")]
 pub use roots::{
     CertifiedComplexRoot, CertifiedRoot, complex_roots, isolate_complex_roots, isolate_float_roots,
-    isolate_gaussian_roots, isolate_real_roots, polynomial_roots,
+    isolate_float_roots_in, isolate_gaussian_roots, isolate_real_roots, isolate_real_roots_in,
+    polynomial_roots,
 };
 
 #[cfg(feature = "stats")]

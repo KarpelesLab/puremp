@@ -95,6 +95,14 @@ The error is at most `2^(-bits)`. A successful jump to a finer dyadic grid
 charges the number of ordinary splits it replaces. If an intermediate
 midpoint is the exact root, the charge stops there.
 
+Use `isolate_real_roots_in(&p, &lo, &hi, bits, max_bisections)`
+to search a closed rational interval. Roots at either endpoint are
+included with zero error. The budget applies only inside the interval.
+For example, on [1, 2] the positive root of X² − 2 needs 79 splits
+for an error of at most 2⁻⁸⁰. The negative root costs no splits.
+`isolate_float_roots_in` takes the same bounds and treats each finite
+binary coefficient as exact.
+
 ## Arithmetic and degree growth
 
 `Poly::root_power_sums` gives the sums of powers of all complex roots,

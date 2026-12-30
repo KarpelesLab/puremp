@@ -246,3 +246,68 @@ fn certified_bisection_grid_and_exact_budget() {
     assert_eq!(roots[0].upper, R::ZERO);
     assert_eq!(isolate_real_roots(&f, 80, 97), Err(Error::ResourceLimit));
 }
+
+#[test]
+fn bounded_roots_keep_endpoint_multiplicities_and_disjoint_interiors() {
+    use puremp::{Rational as R, isolate_real_roots_in};
+    let third = R::ONE / R::from(3);
+    let a = Poly::new(vec![third.neg(), R::ONE]);
+    let b = Poly::new(vec![R::from(-2), R::ZERO, R::ONE]);
+    let c = Poly::new(vec![R::from(-2), R::ONE]);
+    let p = a.mul(&a).mul(&b).mul(&c).mul(&c).mul(&c);
+    let hi = R::from(2);
+    let roots = isolate_real_roots_in(&p, &third, &hi, 90, 128).unwrap();
+    assert_eq!(
+        roots.iter().map(|r| r.multiplicity).collect::<Vec<_>>(),
+        [2, 1, 3]
+    );
+    assert_eq!(roots[0].midpoint, third);
+    assert_eq!(roots[2].midpoint, hi);
+    assert!(roots[0].error.is_zero() && roots[2].error.is_zero());
+    assert!(roots.windows(2).all(|r| r[0].upper < r[1].lower));
+    let r = &roots[1];
+    assert!(r.error <= R::power_of_two(-90));
+    assert!(b.eval(&r.lower).is_negative() && b.eval(&r.upper).is_positive());
+    assert_eq!(
+        isolate_real_roots_in(&p, &third, &third, 32, 0).unwrap(),
+        roots[..1]
+    );
+    assert!(
+        isolate_real_roots_in(&p, &R::ONE, &R::ONE, 32, 0)
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        isolate_real_roots_in(&p, &hi, &third, 32, 0),
+        Err(Error::Domain)
+    );
+    assert!(
+        isolate_real_roots_in(&a, &R::ONE, &hi, 32, 0)
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        isolate_real_roots_in(&a, &third, &hi, 32, 0).unwrap()[0].midpoint,
+        third
+    );
+}
+
+#[test]
+fn bounded_budget_starts_at_the_requested_width() {
+    use puremp::{Rational as R, isolate_float_roots_in};
+    let q = poly(&[-2, 0, 1]);
+    for (lo, hi, splits) in [(1, 2, 159), (0, 2, 160), (-2, -1, 159), (1, 4, 161)] {
+        let (lo, hi) = (R::from(lo), R::from(hi));
+        let run = |budget| isolate_float_roots_in(&q, &lo, &hi, 160, budget);
+        assert_eq!(run(splits - 1), Err(Error::ResourceLimit));
+        let r = run(splits).unwrap();
+        assert_eq!(r.len(), 1);
+        assert!(r[0].lower >= lo && r[0].upper <= hi);
+        assert!(r[0].error <= R::power_of_two(-160));
+    }
+    assert!(
+        isolate_float_roots_in(&q, &R::ZERO, &R::ONE, 100, 0)
+            .unwrap()
+            .is_empty()
+    );
+}

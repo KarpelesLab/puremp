@@ -355,7 +355,10 @@ pub fn complex_roots(
 }
 
 mod certified;
-pub use certified::{CertifiedRoot, isolate_float_roots, isolate_real_roots};
+pub use certified::{
+    CertifiedRoot, isolate_float_roots, isolate_float_roots_in, isolate_real_roots,
+    isolate_real_roots_in,
+};
 
 mod disks;
 pub use disks::{CertifiedComplexRoot, isolate_complex_roots, isolate_gaussian_roots};

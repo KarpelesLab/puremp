@@ -26,6 +26,9 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
   and [WebAssembly](wasm/STATS.md#quantiles-and-ranks) interfaces for
   interpolation, square roots of ratios, batch quantiles, empirical
   distributions and rank statistics.
+- [Certified polynomial roots in a closed interval](docs/algebraic.md)
+  via `isolate_real_roots_in` and `isolate_float_roots_in`, including
+  exact endpoint roots and multiplicities.
 
 ### Performance
 
@@ -40,6 +43,9 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
 
 ### Fixed
 
+- Dense ODE component events spend their root isolation budget only
+  within the current step. Distant roots of a nearly quadratic cubic
+  could exhaust the budget before an in-step crossing was found.
 - Sample and uniform quantiles preserve tiny terms that decide rounding
   at a tie. Uniform inverse survival uses the same exact interpolation.
   Finite interval midpoints avoid overflow in the intermediate sum.

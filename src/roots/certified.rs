@@ -122,7 +122,40 @@ pub fn isolate_real_roots(
     bits: u64,
     max_bisections: usize,
 ) -> Result<Vec<CertifiedRoot>> {
-    if poly.is_zero() || bits == 0 {
+    isolate(poly, None, bits, max_bisections)
+}
+
+/// Isolates the distinct roots of a rational polynomial in the closed
+/// interval `[lo, hi]`. Precision, multiplicity and budget rules are as
+/// for [`isolate_real_roots`]. Bisections start at the supplied endpoints.
+/// A root at either endpoint has an exact singleton enclosure. Equal
+/// endpoints are allowed, reversed endpoints give [`Error::Domain`].
+///
+/// ```
+/// use puremp::{Poly, Rational as R, isolate_real_roots_in};
+/// let f = Poly::new([-2, 0, 1].map(R::from).to_vec());
+/// let roots = isolate_real_roots_in(&f, &R::ONE, &R::from(2), 80, 79)?;
+/// assert_eq!(roots.len(), 1);
+/// assert!(roots[0].error <= R::power_of_two(-80));
+/// # Ok::<(), puremp::Error>(())
+/// ```
+pub fn isolate_real_roots_in(
+    poly: &P,
+    lo: &Rational,
+    hi: &Rational,
+    bits: u64,
+    max_bisections: usize,
+) -> Result<Vec<CertifiedRoot>> {
+    isolate(poly, Some((lo, hi)), bits, max_bisections)
+}
+
+fn isolate(
+    poly: &P,
+    interval: Option<(&Rational, &Rational)>,
+    bits: u64,
+    max_bisections: usize,
+) -> Result<Vec<CertifiedRoot>> {
+    if poly.is_zero() || bits == 0 || interval.is_some_and(|(lo, hi)| lo > hi) {
         return Err(Error::Domain);
     }
     if bits >= 1 << 30 {
@@ -136,29 +169,65 @@ pub fn isolate_real_roots(
     let parts = decompose(poly, &sf);
     if sf.degree() == Some(1) {
         let root = sf.coeffs()[0].neg();
+        if interval.is_some_and(|(lo, hi)| root < *lo || root > *hi) {
+            return Ok(Vec::new());
+        }
         return Ok(vec![enclosure(root.clone(), root, &parts)?]);
     }
-    let exp = bound_exponent(&sf)?;
-    let target = bits + exp as u64;
-    let bound = Rational::power_of_two(exp);
-    let inner_exp = chain.dyadic_bound_exponent().max(1).min(i64::from(exp)) as i32;
-    let mut stack = vec![(bound.neg(), bound, chain.real_root_count(), 0, 0u64)];
     let mut out: Vec<CertifiedRoot> = Vec::new();
+    let (initial, target, grid, outer) = if let Some((lo, hi)) = interval {
+        // Sturm counts describe (lo, hi]. Include the left endpoint once.
+        if chain.sign_at(lo) == 0 {
+            out.push(enclosure(lo.clone(), lo.clone(), &parts)?);
+        }
+        let left = chain.count_real_roots_greater_than(lo);
+        let right = chain.count_real_roots_greater_than(hi);
+        if left == right {
+            return Ok(out);
+        }
+        // A cell of width d after k splits has radius d * 2^(-1-k).
+        // Newton jumps require adjacent points on a binary grid. Ordinary
+        // bisection also works for arbitrary rational starting intervals.
+        let width = hi - lo;
+        let e = i64::from(width.numerator().bit_len()) - i64::from(width.denominator().bit_len());
+        if e.unsigned_abs() >= 1 << 30 {
+            return Err(Error::ResourceLimit);
+        }
+        let unit = Rational::power_of_two(e as i32);
+        let target = (bits as i64 + e + i64::from(width > unit) - 1).max(0) as u64;
+        let grid = (width == unit && (lo / &unit).is_integer()).then_some(e);
+        (
+            (lo.clone(), hi.clone(), left, right, 0u64),
+            target,
+            grid,
+            None,
+        )
+    } else {
+        let exp = bound_exponent(&sf)?;
+        let bound = Rational::power_of_two(exp);
+        let inner_exp = chain.dyadic_bound_exponent().max(1).min(i64::from(exp)) as i32;
+        (
+            (bound.neg(), bound, chain.real_root_count(), 0, 0),
+            bits + exp as u64,
+            Some(i64::from(exp) + 1),
+            (inner_exp < exp).then_some((inner_exp, (exp - inner_exp) as usize)),
+        )
+    };
+    let mut stack = vec![initial];
     let mut remaining = max_bisections;
     while let Some((mut lo, mut hi, left, right, mut depth)) = stack.pop() {
         // The difference of the two right-hand counts includes
         // a root exactly at the split only in the left subinterval.
         let count = left.checked_sub(right).ok_or(Error::NoConvergence)?;
-        if depth == 1
+        if let Some((inner_exp, skipped)) = outer
+            && depth == 1
             && count != 0
-            && inner_exp < exp
             && !(count == 1 && hi.is_zero() && chain.sign_at(&hi) == 0)
         {
             // Just after splitting at zero, skip the empty outer
             // halves certified by the stricter Fujiwara bound. Every
             // skipped split is still charged. A singleton root at
             // zero was already found and needs no such splits.
-            let skipped = (exp - inner_exp) as usize;
             remaining = remaining.checked_sub(skipped).ok_or(Error::ResourceLimit)?;
             depth += skipped as u64;
             if hi.is_zero() {
@@ -188,8 +257,11 @@ pub fn isolate_real_roots(
             let mut retry = depth;
             while depth < target || out.last().is_some_and(|r| r.upper >= lo) {
                 let steps = target.saturating_sub(depth).min(remaining as u64);
-                if depth >= retry && steps >= 40 {
-                    let e = i64::from(exp) + 1 - depth as i64;
+                if let Some(width_exp) = grid
+                    && depth >= retry
+                    && steps >= 40
+                {
+                    let e = width_exp - depth as i64;
                     if let Some((a, b, used)) = chain.refine_grid(&lo, &hi, sign, e, steps) {
                         remaining -= used as usize;
                         depth += used;
@@ -233,6 +305,22 @@ pub fn isolate_float_roots(
     bits: u64,
     max_bisections: usize,
 ) -> Result<Vec<CertifiedRoot>> {
+    isolate_real_roots(&rational_poly(poly)?, bits, max_bisections)
+}
+
+/// As [`isolate_real_roots_in`], interpreting finite binary floating-point
+/// coefficients exactly. The limits of [`isolate_float_roots`] apply.
+pub fn isolate_float_roots_in(
+    poly: &Poly<Float>,
+    lo: &Rational,
+    hi: &Rational,
+    bits: u64,
+    max_bisections: usize,
+) -> Result<Vec<CertifiedRoot>> {
+    isolate_real_roots_in(&rational_poly(poly)?, lo, hi, bits, max_bisections)
+}
+
+fn rational_poly(poly: &Poly<Float>) -> Result<P> {
     let coeffs = poly
         .coeffs()
         .iter()
@@ -243,5 +331,5 @@ pub fn isolate_float_roots(
             x.to_rational().ok_or(Error::Domain)
         })
         .collect::<Result<Vec<_>>>()?;
-    isolate_real_roots(&Poly::new(coeffs), bits, max_bisections)
+    Ok(Poly::new(coeffs))
 }

@@ -348,7 +348,7 @@ impl OdeTrajectory {
         bits: u64,
         max_bisections: usize,
     ) -> crate::Result<Vec<crate::CertifiedRoot>> {
-        use crate::{CertifiedRoot, Error, Poly, Rational as R, isolate_real_roots};
+        use crate::{CertifiedRoot, Error, Poly, Rational as R, isolate_real_roots_in};
         let rat = |x: &Float| {
             if x.exponent().is_some_and(|e| e.unsigned_abs() > 1 << 20) {
                 return Err(Error::ResourceLimit);
@@ -419,13 +419,11 @@ impl OdeTrajectory {
             let depth = bits
                 .checked_add(u64::from(extra))
                 .ok_or(Error::ResourceLimit)?;
-            for r in isolate_real_roots(&poly, depth, max_bisections)? {
-                // The unit endpoints lie on the dyadic subdivision grid.
-                // Exact endpoint roots are singletons. Drop a repeated
-                // starting node when the previous step already recorded it.
-                if (r.upper <= R::ZERO && (k > 0 || r.lower < R::ZERO))
-                    || (r.lower >= R::ONE && r.upper > R::ONE)
-                {
+            // Only s in [0,1] belongs to this step. A tiny leading
+            // coefficient can put an irrelevant root arbitrarily far away.
+            for r in isolate_real_roots_in(&poly, &R::ZERO, &R::ONE, depth, max_bisections)? {
+                // Shared nodes were reported at the end of the preceding step.
+                if k > 0 && r.upper.is_zero() {
                     continue;
                 }
                 let center = &start + &(&span * &r.midpoint);

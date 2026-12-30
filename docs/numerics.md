@@ -632,7 +632,8 @@ With `roots`, `component_roots(index, &level, bits, max_bisections)`
 isolates every polynomial root of the selected component minus the level,
 including repeated roots. The rational brackets apply to the cubic built
 from the stored binary data. They exclude integration and interpolation
-error. Each step gets its own bisection budget. A whole step at the
+error. Each step gets its own bisection budget. The search is confined
+to that step's normalized time interval [0, 1]. A whole step at the
 requested level gives `Error::Domain` because its roots are not isolated.
 
 ## Stiff integration

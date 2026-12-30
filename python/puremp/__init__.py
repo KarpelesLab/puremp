@@ -271,6 +271,12 @@ if hasattr(_v, "free"):
         _v.bind(_name, _V, _V)
 if hasattr(_m, "free"):
     _m.bind("new", _M, _Size, _Size, _ct.POINTER(_R), _Size)
+    if hasattr(_lib, "puremp_matrix_from_i64"):
+        _m.bind("from_i64", _M, _Size, _Size, _ct.POINTER(_I64), _Size)
+    if hasattr(_lib, "puremp_matrix_from_ints"):
+        _m.bind("from_ints", _M, _Size, _Size, _ct.POINTER(_I), _Size)
+    if hasattr(_lib, "puremp_matrix_get_integer"):
+        _m.bind("get_integer", _I, _M, _Size, _Size)
     _m.bind("get", _R, _M, _Size, _Size)
     _m.bind("determinant", _R, _M)
     for _name in ("rows", "cols", "rank"):
@@ -2026,7 +2032,65 @@ class Matrix(_MatrixBase):
         cls._require_api()
         if isinstance(rows, cls):
             return rows
-        return cls._build(rows, Rational)
+        if isinstance(rows, (str, bytes)) or not hasattr(_m, "from_i64"):
+            return cls._build(rows, Rational)
+
+        # Retain each row once so a generator can switch to the general
+        # rational builder without dropping any entries. ctypes silently
+        # wraps out-of-range integers, so check every value before packing.
+        pending = iter(rows)
+        saved = []
+        small = True
+        for row in pending:
+            if isinstance(row, (str, bytes)):
+                raise TypeError("expected a sequence of entries in each row")
+            row = tuple(row)
+            if saved and len(row) != len(saved[0]):
+                raise ValueError("matrix rows must have the same length")
+            for x in row:
+                if type(x) is int:
+                    if not -(1 << 63) <= x < (1 << 63):
+                        small = False
+                elif isinstance(x, Int):
+                    small = False
+                else:
+                    from itertools import chain
+                    return cls._build(chain(saved, (row,), pending), Rational)
+            saved.append(row)
+
+        nrows = len(saved)
+        ncols = len(saved[0]) if saved else 0
+        count = nrows * ncols
+        entries = (x for row in saved for x in row)
+        if small:
+            data = (_I64 * count)(*entries)
+            return cls._own(_m.from_i64(nrows, ncols, data, count), ValueError)
+        if not hasattr(_m, "from_ints"):
+            return cls._build(saved, Rational)
+        owners = [Int(x) for x in entries]
+        data = (_I * count)(*(x._as_parameter_ for x in owners))
+        data._owners = owners
+        return cls._own(_m.from_ints(nrows, ncols, data, count), ValueError)
+
+    def integer(self, row, col):
+        """Copy an integral entry as an Int. Raise ValueError for a fraction."""
+        if not hasattr(_m, "get_integer"):
+            # Older libraries print an integer without a denominator.
+            return Int(str(self[row, col]))
+        # The native getter checks both dimensions. Only fetch the shape
+        # to normalize negative indices or distinguish an index error.
+        i, j = _op.index(row), _op.index(col)
+        if i < 0 or j < 0:
+            i = self._index(i, self.rows)
+            j = self._index(j, self.cols)
+        if max(i, j) > _Size(-1).value:
+            raise IndexError("matrix index out of range")
+        result = _m.get_integer(self, i, j)
+        if not result:
+            if i >= self.rows or j >= self.cols:
+                raise IndexError("matrix index out of range")
+            raise ValueError("matrix entry is not integral")
+        return Int._own(result)
 
     def _binary(self, operation, other):
         if not isinstance(other, Matrix):

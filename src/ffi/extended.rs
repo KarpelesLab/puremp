@@ -388,6 +388,9 @@ pub use lattice::*;
 mod math;
 pub use math::*;
 
+mod pi;
+pub use pi::*;
+
 mod numerical;
 pub use numerical::*;
 

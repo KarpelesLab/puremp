@@ -173,6 +173,29 @@ void puremp_estimate_free(PurempEstimate *e);
 /* Pi rounded to `precision` bits. */
 PurempFloat *puremp_float_pi(uint64_t precision, int rounding);
 
+/* Truncated, certified prefixes include the leading 3. Supports 0..2^24
+ * fractional places. Release the returned string with puremp_string_free. */
+char *puremp_float_pi_digits(uint32_t places);
+char *puremp_float_pi_hex_digits(uint32_t places);
+/* Zero-based fractional hexadecimal digits. Nonempty requests support
+ * offsets through 2^26 and up to 4096 digits. Returns an owned string. */
+char *puremp_float_pi_hex_block(uint64_t offset, uint32_t count);
+
+/* Closest fraction with positive denominator at most max_denominator
+ * (1..4096 bits). Use a constant name accepted by puremp_float_eval.
+ * Each optional, distinct output receives an owned rational bound on
+ * constant minus fraction. On error returns NULL and leaves outputs
+ * unchanged. Release all returned handles with puremp_rat_free. */
+PurempRat *puremp_best_pi(const PurempInt *max_denominator);
+PurempRat *puremp_best_rational(const char *name, const PurempInt *max_denominator,
+    PurempRat **error_lower, PurempRat **error_upper);
+
+/* Exactly test a[0]*pi/4 + sum(a[i+1]*atan(1/n[i])) == 0. Supply
+ * count <= 4096 denominators >= 2 and count+1 coefficients.
+ * Returns 1 for true, 0 for false, -1 for invalid input or resource limits. */
+int puremp_verify_machin(const int64_t *denominators, size_t count,
+    const int64_t *coefficients, size_t num_coefficients);
+
 /* Release a float handle. NULL is ignored. */
 void puremp_float_free(PurempFloat *h);
 
@@ -348,6 +371,15 @@ PurempFloat *puremp_float_e(uint64_t precision, int rounding);
 PurempFloat *puremp_float_ln2(uint64_t precision, int rounding);
 PurempFloat *puremp_float_euler_gamma(uint64_t precision, int rounding);
 PurempFloat *puremp_float_catalan(uint64_t precision, int rounding);
+PurempFloat *puremp_float_pi_machin(uint64_t precision, int rounding);
+PurempFloat *puremp_float_pi_chudnovsky(uint64_t precision, int rounding);
+PurempFloat *puremp_float_tau(uint64_t precision, int rounding);
+PurempFloat *puremp_float_sqrt_pi(uint64_t precision, int rounding);
+PurempFloat *puremp_float_inv_pi(uint64_t precision, int rounding);
+PurempFloat *puremp_float_golden_ratio(uint64_t precision, int rounding);
+PurempFloat *puremp_float_apery(uint64_t precision, int rounding);
+PurempFloat *puremp_float_glaisher(uint64_t precision, int rounding);
+PurempFloat *puremp_float_khinchin(uint64_t precision, int rounding);
 
 /* Positive shapes and probability q in [0,1]. Inverses solve for x.
  * P_inv(a,1) and Q_inv(a,0) return +infinity. Invalid inputs return NULL. */

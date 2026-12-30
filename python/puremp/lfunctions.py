@@ -1,19 +1,20 @@
 """Exact Dirichlet data and certified L-functions."""
 
 import ctypes as _ct
+from collections import namedtuple as _namedtuple
 from itertools import islice as _islice
 from operator import index as _index
 
 from . import (
-    Complex, Float, FloatMatrix, Int, Matrix, Rational, RoundingMode,
-    _API, _C, _CInt, _F, _FM, _Handle, _I, _I64, _M, _R, _Size, _U32, _U64,
+    Complex, Float, FloatMatrix, Int, Interval, Matrix, Rational, RoundingMode,
+    _API, _C, _CInt, _F, _FM, _Handle, _I, _I64, _M, _R, _Size, _U32, _U64, _V,
     _integer, _mode, _precision, _size,
 )
 
 __all__ = [
     "DirichletCharacter", "DirichletSeries", "EulerFactor", "EulerProductPlan", "QuadraticZeta",
     "QExpansion", "ModularFormBasis", "LevelOneCuspForm", "ManinRelations", "CriticalPeriods",
-    "HeckePeriodRelations",
+    "HeckePeriodRelations", "ComplexInterval",
 ]
 
 
@@ -37,6 +38,18 @@ def _checked(value, error):
     return value
 
 
+def _argument(s, precision):
+    if precision is None:
+        precision = s.precision if isinstance(s, (Float, Complex)) else 53
+    if isinstance(s, complex):
+        s = Complex(s)
+    if not isinstance(s, Complex):
+        s = Float._coerce(s)
+        if s is NotImplemented:
+            raise TypeError("expected a real or complex number")
+    return s, precision
+
+
 class _Object(_Handle):
     """Immutable aggregate with optional bindings on earlier libraries."""
 
@@ -48,15 +61,8 @@ class _Object(_Handle):
         return (result or cls)._own(ptr, error)
 
     def _evaluate(self, name, s, precision, rounding, *, real=True, completed=False):
-        if precision is None:
-            precision = s.precision if isinstance(s, (Float, Complex)) else 53
+        s, precision = _argument(s, precision)
         args = _rounded(precision, rounding)
-        if isinstance(s, complex):
-            s = Complex(s)
-        if not isinstance(s, Complex):
-            s = Float._coerce(s)
-            if s is NotImplemented:
-                raise TypeError("expected a real or complex number")
         if completed:
             result, s = Complex, Complex(s)
         elif isinstance(s, Complex) or not real:
@@ -276,6 +282,25 @@ class DirichletCharacter(_Object):
         return self._call("euler_factor", self, _size(p), result=EulerFactor)
 
 
+_I32 = _ct.c_int32
+_box = _API("complex_interval", aggregate=True)
+_box.optional("real", _V, _box.ptr)
+_box.optional("imag", _V, _box.ptr)
+
+
+ComplexInterval = _namedtuple("ComplexInterval", ["real", "imag"])
+ComplexInterval.__doc__ = "Rectangular enclosure with independent real and imaginary intervals."
+
+
+class _Enclosure(_Object):
+    __slots__ = ()
+    _api = _box
+
+    def intervals(self):
+        return ComplexInterval(self._call("real", self, result=Interval),
+                               self._call("imag", self, result=Interval))
+
+
 _factor = _API("euler_factor", aggregate=True)
 _series = _API("dirichlet_series", aggregate=True)
 _plan = _API("euler_product_plan", aggregate=True)
@@ -317,6 +342,13 @@ _series.optional("inverse", _S, _S)
 _series.optional("pow", _S, _S, _I64)
 _series.optional("twist", _S, _S, _H)
 _series.optional("euler_factor", _E, _S, _Size)
+_series.optional("log_derivative_coefficients", _M, _S)
+_series.optional("from_log_derivative_coefficients", _S, _M)
+_series.optional("partial_sum_at_integer", _R, _S, _I32)
+_series.optional("partial_sum", _F, _S, _F, _U64, _CInt)
+_series.optional("complex_partial_sum", _C, _S, _C, _U64, _CInt)
+_series.optional("enclose_sum", _V, _S, _F, _R, _I32, _U64)
+_series.optional("enclose_complex_sum", _box.ptr, _S, _C, _R, _I32, _U64)
 _plan.optional("new", _P, _Size)
 _plan.optional("through", _Size, _P)
 _plan.optional("expand", _S, _P, _M)
@@ -556,6 +588,36 @@ class DirichletSeries(_Object):
     def partial_sums(self):
         return _integers(_series.partial_sums(self))
 
+    @classmethod
+    def from_log_derivative_coefficients(cls, coefficients):
+        """Recover a multiplicative series from the integral traces of -F'/F."""
+        return cls._call("from_log_derivative_coefficients", Matrix([coefficients]))
+
+    def log_derivative_coefficients(self):
+        """Return the coefficients of -F'/F with log(p) removed at each prime power."""
+        return _integers(_series.require("log_derivative_coefficients")(self))
+
+    def partial_sum_at_integer(self, s):
+        """Return the exact Rational sum of a(n) n**(-s) over all known indices."""
+        return self._call("partial_sum_at_integer", self,
+                          _integer(s, 32, signed=True), result=Rational)
+
+    def partial_sum(self, s, precision=None, rounding=RoundingMode.NEAREST):
+        """Evaluate just the known terms at a real or complex argument."""
+        return self._evaluate("partial_sum", s, precision, rounding)
+
+    def enclose_sum(self, s, bound, growth=0, precision=None):
+        """Enclose the series assuming abs(a(n)) <= bound * n**growth after the prefix.
+
+        With positive bound, the real part of s must exceed growth + 1.
+        Zero bound encloses just the supplied polynomial.
+        """
+        s, precision = _argument(s, precision)
+        args = self, s, Rational(bound), _integer(growth, 32, signed=True), _precision(precision)
+        if isinstance(s, Complex):
+            return self._call("enclose_complex_sum", *args, result=_Enclosure).intervals()
+        return self._call("enclose_sum", *args, result=Interval)
+
     def twisted_summatory(self, character, n):
         """Group a(j) for j <= n by character exponent, omitting nonunits."""
         return _integers(_series.twisted_summatory(
@@ -684,7 +746,6 @@ _q = _API("qexpansion", aggregate=True)
 _basis = _API("modular_form_basis", aggregate=True)
 _cusp = _API("level_one_cusp_form", aggregate=True)
 _Q, _B, _L = _q.ptr, _basis.ptr, _cusp.ptr
-_I32 = _ct.c_int32
 _q.optional("new", _Q, _M, _I32)
 for _name in ("eisenstein", "theta_series"):
     _q.optional(_name, _Q, _U32, _Size)

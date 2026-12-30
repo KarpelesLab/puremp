@@ -518,6 +518,44 @@ True
 
 ```
 
+### Finite sums and error bounds
+
+Use `partial_sum_at_integer(s)` for the exact rational sum of
+a(n)n^(−s) over the known terms. `partial_sum(s)` returns a rounded
+`Float` or `Complex`. For multiplicative data with a(1) = 1,
+`log_derivative_coefficients()` gives the coefficients of −F′/F
+after removing the factor log(p) at every prime power pʲ.
+
+```pycon
+>>> z = DirichletSeries.zeta(4)
+>>> z.partial_sum_at_integer(1)
+Rational('25/12')
+>>> z.partial_sum(0.5, precision=100).precision
+100
+>>> traces = z.log_derivative_coefficients()
+>>> DirichletSeries.from_log_derivative_coefficients(traces) == z
+True
+
+```
+
+For an infinite series, supply a valid bound |a(n)| ≤ C nᵏ for
+**every omitted term**. Then `enclose_sum(s, bound=C, growth=k)`
+includes the possible tail for Re(s) > k+1. The default growth is
+zero. With C = 0 the result encloses just the finite polynomial.
+Real inputs give an `Interval` and complex inputs a `ComplexInterval`
+with two interval fields, `real` and `imag`.
+
+```pycon
+>>> z = DirichletSeries.zeta(100)
+>>> Float(2, 140).riemann_zeta() in z.enclose_sum(2, bound=1, precision=96)
+True
+>>> box = z.enclose_sum(2 + 3j, bound=1, precision=96)
+>>> value = Complex(2, 3, 140).riemann_zeta()
+>>> value.real in box.real and value.imag in box.imag
+True
+
+```
+
 ## Quadratic fields
 
 Pass the fundamental discriminant D with |D| ≤ 65,536 to

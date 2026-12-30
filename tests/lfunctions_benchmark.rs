@@ -138,3 +138,62 @@ fn modular_limits() {
     );
     println!("j through 8192 in {:?}", started.elapsed());
 }
+
+#[test]
+#[ignore = "manual release-mode timing"]
+fn cusp_critical_values() {
+    use puremp::{
+        RoundingMode::Nearest,
+        lfunctions::{LevelOneCuspForm, ModularFormBasis},
+    };
+    let basis = ModularFormBasis::new(24, 2).unwrap();
+    let square = basis.cusp_form(&basis.forms()[2]).unwrap();
+    for (form, p) in [
+        (LevelOneCuspForm::discriminant(), 128),
+        (LevelOneCuspForm::discriminant(), 512),
+        (square, 128),
+    ] {
+        let k = form.weight();
+        pair(
+            &format!("weight {k}, {p} bits, all L values"),
+            || {
+                (1..k)
+                    .map(|s| form.checked_l(s, p, Nearest).unwrap())
+                    .collect::<Vec<_>>()
+            },
+            || form.checked_critical_values(p, Nearest).unwrap(),
+        );
+    }
+}
+
+#[test]
+#[ignore = "manual check of high weights and precisions"]
+fn cusp_limits() {
+    use puremp::{
+        RoundingMode::Nearest,
+        lfunctions::{LevelOneCuspForm, ModularFormBasis},
+    };
+    let delta = LevelOneCuspForm::discriminant();
+    let start = Instant::now();
+    let full = delta
+        .checked_completed_critical_values(4096, Nearest)
+        .unwrap();
+    assert_eq!(full[0], full[10]);
+    assert_eq!(full[5].precision(), 4096);
+    println!(
+        "all completed Δ values at 4096 bits in {:?}",
+        start.elapsed()
+    );
+
+    let basis = ModularFormBasis::new(512, 42).unwrap();
+    let form = basis.cusp_form(&basis.forms()[42]).unwrap();
+    let start = Instant::now();
+    let full = form.checked_completed_critical_values(80, Nearest).unwrap();
+    assert_eq!(full.len(), 511);
+    assert_eq!(full[0], full[510]);
+    assert!(full[255] > puremp::Float::zero(80));
+    println!(
+        "all completed weight-512 values at 80 bits in {:?}",
+        start.elapsed()
+    );
+}

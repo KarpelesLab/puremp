@@ -200,7 +200,9 @@ coefficients alone cannot establish modularity.
 Column j of `hecke_matrix(m)` gives the coordinates of Tₘ fⱼ.
 Computing the matrix requires the basis through at least m(d−1).
 For a nonempty basis, removing the first row and column gives
-the action on cusp forms.
+the action on cusp forms. For a form whose constant term vanishes,
+`basis.cusp_form(&f)` recovers a `LevelOneCuspForm` for evaluation
+of ordinary and completed L-values at the critical integers.
 
 ### Products, partitions and theta series
 

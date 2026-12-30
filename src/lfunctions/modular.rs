@@ -9,10 +9,12 @@ use alloc::{vec, vec::Vec};
 
 mod arithmetic;
 mod basis;
+mod cusp;
 mod hecke;
 mod products;
 
 pub use basis::ModularFormBasis;
+pub use cusp::LevelOneCuspForm;
 pub use hecke::ramanujan_tau;
 
 const MAX_ORDER: usize = 65_536;

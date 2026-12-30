@@ -92,6 +92,55 @@ assert_eq!(delta.theta()?, e2.mul(&delta)?);
 # Ok::<(), puremp::Error>(())
 ```
 
+### Hecke operators
+
+For a level-one form of weight k the normalization is
+
+```text
+[qⁿ] Tₘ f = ∑_{d|gcd(m,n)} d^(k−1) a(mn/d²).
+```
+
+This includes the constant coefficient and any negative exponents.
+The same formula works formally on an arbitrary expansion. Given
+coefficients through qᴺ with N ≥ 0, the result is known through
+q^⌊N/m⌋. For Δ the eigenvalue of Tₘ is τ(m), even at composite m.
+
+```rust
+use puremp::{Rational, lfunctions::{EulerFactor, QExpansion, ramanujan_tau}};
+
+let delta = QExpansion::discriminant(100)?;
+let t6 = delta.hecke(12, 6)?;
+let eigenvalue = Rational::from(ramanujan_tau(6)?);
+assert_eq!(t6, delta.truncate(16)?.scale(&eigenvalue)?);
+
+let local = EulerFactor::ramanujan(2)?;
+assert_eq!(local.coefficients(3)?[3], ramanujan_tau(8)?);
+# Ok::<(), puremp::Error>(())
+```
+
+At a prime p, `u_operator(p)` retains the coefficients at multiples
+of p and divides their exponents by p. The method `v_operator(p)`
+substitutes qᵖ for q. They give Tₚ = Uₚ + p^(k−1) Vₚ.
+For a normalized eigenform with integral coefficients the denominator
+of the local factor is `1 − a(p) X + p^(k−1) X²`.
+
+```rust
+use puremp::lfunctions::{DirichletSeries, EulerFactor};
+
+let tau = DirichletSeries::ramanujan_tau(256)?;
+let from_primes = DirichletSeries::from_euler_product(256, |p| {
+    EulerFactor::hecke(12, p, tau.coefficient(p).unwrap().clone())
+})?;
+assert_eq!(from_primes, tau);
+# Ok::<(), puremp::Error>(())
+```
+
+For isolated large indices, `ramanujan_tau(n)` splits n into prime
+powers, computes the table only as far as its largest prime divisor
+and uses the Hecke recurrence. This supports any machine-sized index
+whose prime divisors are at most 65,536. Hecke operator indices are
+limited to 1 through 65,536 and weights to 0 through 512.
+
 ### Computation and limits
 
 Jacobi's identity gives a sparse series
@@ -111,3 +160,15 @@ table allows 2²² magnitude limbs of 64 bits, counting both parts of
 a rational. A product clears denominators up to 4096 limbs per input
 and allows up to 2²⁶ bits for the packed coefficient slots. Exceeding
 any bound gives `Error::ResourceLimit`.
+
+### Reproducing the timings
+
+Run the paired release benchmark and the maximum-order checks with
+
+```sh
+cargo test --release --no-default-features --features lfunctions --test lfunctions_benchmark -- modular --ignored --nocapture --test-threads 1
+```
+
+Each pair compares all coefficients before timing nine alternating
+trials and printing the medians. The reference algorithms use
+θΔ = E₂Δ for τ and direct series division of E₄³ by Δ for j.

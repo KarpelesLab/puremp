@@ -199,3 +199,112 @@ fn invalid_weights_ranges_and_size_limits() {
     let x = QExpansion::new(0, xs).unwrap();
     assert_eq!(x.mul(&x), Err(Error::ResourceLimit));
 }
+
+#[test]
+fn hecke_eigenforms_at_primes_and_composites() {
+    let n = 255;
+    let delta = QExpansion::discriminant(n).unwrap();
+    let e12 = e(12, n);
+    let sigma = DirichletSeries::divisor_sigma(11, n).unwrap();
+    for m in [1, 2, 3, 4, 6, 8, 9, 12, 25, 64, 127, 255] {
+        let end = (n / m) as i32;
+        assert_eq!(
+            delta.hecke(12, m).unwrap(),
+            delta
+                .truncate(end)
+                .unwrap()
+                .scale(delta.coefficient(m as i32).unwrap())
+                .unwrap()
+        );
+        let eigenvalue = Rational::from(sigma.coefficient(m).unwrap().clone());
+        assert_eq!(
+            e12.hecke(12, m).unwrap(),
+            e12.truncate(end).unwrap().scale(&eigenvalue).unwrap()
+        );
+    }
+}
+
+#[test]
+fn hecke_algebra_and_laurent_coefficients() {
+    let j = QExpansion::j_invariant(100).unwrap();
+    let t2 = j.hecke(0, 2).unwrap();
+    assert_eq!(t2.coefficient(-2), Some(&"1/2".parse().unwrap()));
+    assert_eq!(t2.coefficient(-1), Some(&Rational::ZERO));
+    assert_eq!(t2.coefficient(0), Some(&Rational::from(1116)));
+    assert_eq!(t2.coefficient(1), j.coefficient(2));
+    assert_eq!(
+        j.u_operator(2)
+            .unwrap()
+            .add(
+                &j.v_operator(2)
+                    .unwrap()
+                    .scale(&"1/2".parse().unwrap())
+                    .unwrap()
+            )
+            .unwrap(),
+        t2
+    );
+    for f in [j, e(4, 90), QExpansion::new(-4, q(&[1, 0, -2])).unwrap()] {
+        assert_eq!(f.hecke(0, 1).unwrap(), f);
+        for p in [2, 3, 5] {
+            assert_eq!(f.v_operator(p).unwrap().u_operator(p).unwrap(), f);
+            // T_p² = T_{p²} + p^{k−1} T_1 on arbitrary Laurent polynomials.
+            let twice = f.hecke(4, p).unwrap().hecke(4, p).unwrap();
+            let p2 = f.hecke(4, p * p).unwrap();
+            let correction = f.scale(&Rational::from(Int::from(p).pow(3))).unwrap();
+            assert_eq!(twice, p2.add(&correction).unwrap());
+        }
+        assert_eq!(
+            f.hecke(4, 6).unwrap(),
+            f.hecke(4, 3).unwrap().hecke(4, 2).unwrap()
+        );
+    }
+    let missing = QExpansion::new(1, q(&[2, 3])).unwrap();
+    assert_eq!(missing.u_operator(3).unwrap().coefficients(), q(&[0]));
+    assert_eq!(missing.hecke(4, 3).unwrap().coefficients(), q(&[0]));
+}
+
+#[test]
+fn scalar_tau_and_local_hecke_polynomials() {
+    use puremp::lfunctions::{EulerFactor, ramanujan_tau};
+    let n = 1024;
+    let tau = DirichletSeries::ramanujan_tau(n).unwrap();
+    let rebuilt = DirichletSeries::from_euler_product(n, |p| {
+        EulerFactor::hecke(12, p, tau.coefficient(p).unwrap().clone())
+    })
+    .unwrap();
+    assert_eq!(rebuilt, tau);
+    let f = EulerFactor::ramanujan(2).unwrap();
+    assert_eq!(f.polynomial().coeffs(), [1, 24, 2048].map(Int::from));
+    assert_eq!(ramanujan_tau(0).unwrap(), Int::ZERO);
+    for i in 1..=128 {
+        assert_eq!(tau.coefficient(i), Some(&ramanujan_tau(i).unwrap()));
+    }
+    let sigma = DirichletSeries::divisor_sigma(11, n).unwrap();
+    for (a, b) in tau.coefficients().iter().zip(sigma.coefficients()) {
+        assert!((a - b).rem_euclid(&Int::from(691)).is_zero());
+    }
+    for j in 1..=(usize::BITS - 2) {
+        let a = ramanujan_tau(1usize << (j - 1)).unwrap();
+        let b = ramanujan_tau(1usize << j).unwrap();
+        let c = ramanujan_tau(1usize << (j + 1)).unwrap();
+        assert_eq!(c, -b.mul_u64(24) - a.mul_u64(2048));
+    }
+}
+
+#[test]
+fn hecke_bounds_and_invalid_indices() {
+    use puremp::lfunctions::{EulerFactor, ramanujan_tau};
+    let f = QExpansion::j_invariant(3).unwrap();
+    assert_eq!(f.hecke(4, 0), Err(Error::Domain));
+    assert_eq!(f.hecke(u32::MAX, 1), Err(Error::ResourceLimit));
+    assert_eq!(f.v_operator(usize::MAX), Err(Error::ResourceLimit));
+    assert_eq!(f.u_operator(0), Err(Error::Domain));
+    assert_eq!(f.v_operator(65536), Err(Error::ResourceLimit));
+    let pole = QExpansion::new(-65536, q(&[1])).unwrap();
+    assert_eq!(pole.hecke(0, 65536), Err(Error::ResourceLimit));
+    assert_eq!(EulerFactor::hecke(0, 2, Int::ZERO), Err(Error::Domain));
+    assert_eq!(EulerFactor::hecke(12, 6, Int::ONE), Err(Error::Domain));
+    assert_eq!(EulerFactor::ramanujan(1), Err(Error::Domain));
+    assert_eq!(ramanujan_tau(65537), Err(Error::ResourceLimit));
+}

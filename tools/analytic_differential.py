@@ -68,6 +68,9 @@ CRITICAL_144 = (
 # numerator, then optional offset, index, derivative order or character data.
 # Prepend new cases to preserve the existing negative indices.
 FIXED = (
+    ("hurwitz", 103, 1, 1, -128, 7, 6),
+    ("hurwitz", 107, 2, 1, 4095, 8, 1),
+    ("hurwitz", 139, 0, 1, -1024, 37, 5),
     ("quadratic", 101, 0, 0, 0, 5),
     ("alternating", 117, 0, 1, 0),
     ("alternating", 107, 0, 70, 0),
@@ -284,6 +287,16 @@ def generated(seed, index, override=None):
         shift = rng.randint(1, 9)
         real = rng.randint(-16, 16) << shift if kind == 6 else rng.randint(-128, 128)
         return (family, p, shift, real, rng.randint(-1024, 1024), *a)
+    if family == "high_hurwitz":
+        # Sample both sides of the transition to integer progressions.
+        shift = rng.randint(1, 10)
+        unit = 1 << shift
+        a = rng.choice((unit//2, 0, unit, rng.randint(-28*unit, 12*unit)))
+        b = rng.choice((-1, 1))*rng.choice((
+            64*unit-1, 64*unit, 1024*unit, rng.randint(64*unit, 1024*unit)))
+        q = rng.randint(1, 7)
+        r = rng.choice((1, 8*q-1, 8*q+1, rng.randint(1, 8*q)))
+        return ("hurwitz", p, shift, a, b, r, q)
     if family == "heights":
         shift = rng.randint(1, 10)
         unit = 1 << shift
@@ -1077,7 +1090,7 @@ def main():
     parser.add_argument("--jobs", type=int, default=1)
     parser.add_argument("--random-only", action="store_true")
     families = (*FAMILIES, "periodic", "stieltjes", "gamma", "poles", "origin", "quadratic",
-                "finite", "sparse", "high_gamma", "heights", "gram")
+                "finite", "sparse", "high_gamma", "heights", "high_hurwitz", "gram")
     parser.add_argument("--family", choices=families,
                         help="restrict random sampling to one analytic family")
     args = parser.parse_args()

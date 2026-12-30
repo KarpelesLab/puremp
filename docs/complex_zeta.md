@@ -3,8 +3,11 @@
 
 With the `complex` and `float` features, both `Float` and
 `Complex<Float>` support exact positive rational shifts. Each
-Euler–Maclaurin term encloses the offset before taking logarithms.
-For example, the denominator 3 in 1/3 is retained at every refinement.
+Euler–Maclaurin evaluation retains the exact offset through refinement.
+For |Im(s)| ≥ 64 and a shift r/q ≤ 8 with q ≤ 6, integer bases
+r+kq let a sieve reuse powers of divisors. If F is the sum over
+this progression, then ζ(s,r/q) = q^s F(s) and
+ζ′(s,r/q) = q^s (F′(s) + ln(q) F(s)).
 
 For a term t^(−s) on the critical line the amplitude is 1/√t. Only
 the phase needs ln(t). The bounds for a positive base in `[a,b]` use
@@ -28,6 +31,14 @@ the integral term is evaluated using (exp(u) − 1)/u, with
 u = (1−s) ln(t) at the Euler–Maclaurin endpoint t. At s = 1
 its limit contributes −ln(t). This gives the finite part
 −ψ(a), including Euler's constant at a = 1.
+
+To compare the integer progression with direct summation at
+s = 1/2 + 1024i, run the paired benchmark. It checks that both
+methods round to the same values before timing.
+
+```sh
+cargo test --release --no-default-features --features float,complex --lib hurwitz_progression_timings -- --ignored --nocapture
+```
 
 ### First derivatives
 

@@ -577,10 +577,47 @@ impl Progressions {
         }
     }
 
+    // For a small denominator and a high ordinate, pull q^s out of
+    // the Hurwitz sum to reuse cached powers of the integer bases.
+    // d/ds (q^s F) = q^s (F' + ln(q) F). Here |s−1| ≥ 64, so the
+    // regularized version can subtract its pole at the end.
+    pub(super) fn fraction(
+        s: &C,
+        r: u64,
+        q: u64,
+        w: u64,
+        derivative: bool,
+        regular: bool,
+    ) -> Result<Pair> {
+        let mut plan = Self::classes(s, q, 1, w, derivative)?;
+        let sum = plan.integer_sum(r, false)?;
+        let mut result = if q == 1 {
+            sum.requested()
+        } else {
+            let v = if let Some(d) = sum.slope {
+                add(&d, &scale(&sum.value, &plan.powers.log(q as usize, w)?)?)
+            } else {
+                sum.value
+            };
+            let factor = inverse(&plan.powers.at(q as usize, &plan.s)?)?;
+            mul(&factor, &v)?
+        };
+        if regular {
+            let pole = plan.reciprocal.as_ref().ok_or(Error::Domain)?;
+            result = if derivative {
+                add(&result, &mul(pole, pole)?)
+            } else {
+                sub(&result, pole)
+            };
+        }
+        Ok(result)
+    }
+
     fn integer_sum(&mut self, residue: u64, regular: bool) -> Result<Sum> {
         let (m, q) = (self.m, self.q);
         let w = self.s.0.lo.precision();
-        debug_assert!((1..=q).contains(&residue));
+        // An improper Hurwitz shift can start beyond the first period.
+        debug_assert!(residue > 0);
         let mut sum = self.initial();
         for k in 0..m - 1 {
             let t = (residue + k * q) as usize;

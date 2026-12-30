@@ -338,6 +338,9 @@ Use `--family heights` to test Riemann and Hurwitz zeta, Dirichlet L
 and their first derivatives, completions, gamma factors and Hardy Z
 at 64 ≤ |Im(s)| ≤ 1024. The sample includes both signs of the
 endpoint and dyadics approaching it from inside the supported range.
+Use `--family high_hurwitz` to sample rational shifts on both sides
+of the switch to integer progressions, including improper fractions,
+denominators through 7 and heights just below 64.
 Use `--family poles` to test principal characters near 0 and 1.
 The `--family origin` sample probes the Taylor terms of zeta near 0,
 including arguments where |Re(s)| is as small as Im(s)².

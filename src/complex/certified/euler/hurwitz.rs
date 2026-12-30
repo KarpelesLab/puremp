@@ -118,6 +118,17 @@ fn evaluate(
         if !derivative && *a == Rational::ONE {
             return riemann(s, regular, w);
         }
+        // At high ordinates a small denominator saves more direct
+        // powers than the cost of scaling the integer progression.
+        // Limit the shift to keep all but at most seven terms in
+        // the factor sieve, which extends through m*q.
+        if *a != Rational::ONE
+            && s.im.abs() >= Float::from_f64(64., 1, Nearest)
+            && let (Some(r), Some(q @ 1..=6)) = (a.numerator().to_u64(), a.denominator().to_u64())
+            && r <= 8 * q
+        {
+            return Progressions::fraction(s, r, q, w, derivative, regular);
+        }
         let mut plan = if derivative {
             Progressions::derivative(s, 1, w)?
         } else {
@@ -294,3 +305,57 @@ derivative!(
     true,
     "Derivative of ζ(s,a) − 1/(s−1) in s for exact rational a > 0, including s=1."
 );
+
+#[cfg(test)]
+#[test]
+#[ignore = "paired timings for high-ordinate Hurwitz zeta"]
+fn hurwitz_progression_timings() {
+    use std::{hint::black_box, time::Instant};
+    let s = C::new(
+        Float::from_f64(0.5, 53, Nearest),
+        Float::from_f64(1024., 53, Nearest),
+    );
+    let p = 96;
+    std::println!("offset derivative direct (µs) progression (µs) speedup");
+    for (r, q) in [(8, 1), (1, 2), (1, 3), (4, 5), (7, 6)] {
+        let a = Rational::new(Int::from(r), Int::from(q));
+        for derivative in [false, true] {
+            let run = |sieve| {
+                if sieve {
+                    evaluate(&s, &a, false, derivative, p, Nearest).unwrap()
+                } else {
+                    refine(start(&s, p).unwrap(), p, Nearest, |w| {
+                        let mut plan = if derivative {
+                            Progressions::derivative(&s, 1, w)?
+                        } else {
+                            Progressions::new(&s, 1, w)?
+                        };
+                        let x = B::at(|m| Ok(Float::from_rational(&a, w, m)))?;
+                        plan.final_hurwitz(&x, false)
+                    })
+                    .unwrap()
+                }
+            };
+            assert_eq!(run(false), run(true));
+            let mut times = [
+                std::vec::Vec::with_capacity(9),
+                std::vec::Vec::with_capacity(9),
+            ];
+            for i in 0..9 {
+                for k in [i % 2, 1 - i % 2] {
+                    let start = Instant::now();
+                    black_box(run(k == 1));
+                    times[k].push(start.elapsed().as_micros());
+                }
+            }
+            let [a, b] = times.map(|mut t| {
+                t.sort_unstable();
+                t[4] as f64
+            });
+            std::println!(
+                "  {r}/{q}  {derivative:>9} {a:>11.0} {b:>16.0} {:>6.2}x",
+                a / b
+            );
+        }
+    }
+}

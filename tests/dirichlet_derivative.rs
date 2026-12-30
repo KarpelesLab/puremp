@@ -215,3 +215,76 @@ fn principal_pole_and_regular_parts() {
         }
     }
 }
+
+#[test]
+fn tiny_missing_euler_factors() {
+    // At t=0, L_q(s) = c₀ s^r + c₁ s^(r+1) + ... with r distinct
+    // prime divisors of q. The completion has a zero of order r−1.
+    let p = 109;
+    let s = Complex::new(
+        Float::zero(1),
+        Float::from_int_exp(&Int::ONE, -12000, 1, Nearest),
+    );
+    for (q, r, c0, c1, a0, a1) in [
+        (
+            2,
+            1,
+            "-0.3465735902799726547086160607290882840377500671801276270603400047466968",
+            "-0.5168463999191602389318360170167455432490204036182755718367485769299751",
+            "-0.6931471805599453094172321214581765680755001343602552541206800094933936",
+            "-0.6771384550070454653869133450176197438661858675373189939347683789219793",
+        ),
+        (
+            6,
+            2,
+            "-0.3807500052094044932145613584182519428211508116761814389254822144344973",
+            "-0.3586654889883124549367032021158618513492400339547597936352607084713728",
+            "-0.7615000104188089864291227168365038856423016233523628778509644288689946",
+            "-0.7439126278004780390553519730087551944851708336332305363567052538098587",
+        ),
+        (
+            30,
+            3,
+            "-0.6127934935434968102133053587657458910777860974490311631171788039098662",
+            "-0.0841232953585829767488614459106642699944721922662288238373282565295840",
+            "-1.2255869870869936204266107175314917821555721948980623262343576078197324",
+            "-1.1972811867205672781775229002529625012356243733860579747644852926467628",
+        ),
+    ] {
+        let chi = Chi::principal(q).unwrap();
+        for m in [Nearest, TowardNegative, TowardPositive] {
+            let expected = |n: i64, v: &str, w: &str, derivative: bool| {
+                let term = |coef: &str, k: i64| {
+                    let mut x = coef.parse::<Rational>().unwrap();
+                    if derivative {
+                        x = x.mul(&Rational::from(k + 1));
+                    }
+                    if k % 4 >= 2 {
+                        x = x.neg();
+                    }
+                    Float::from_rational(&x, p, m)
+                        .checked_ldexp(-12000 * k)
+                        .unwrap()
+                };
+                let (a, b) = (term(v, n), term(w, n + 1));
+                if n % 2 == 0 {
+                    Complex::new(a, b)
+                } else {
+                    Complex::new(b, a)
+                }
+            };
+            assert_eq!(
+                chi.checked_complex_l(&s, p, m),
+                Ok(expected(r, c0, c1, false))
+            );
+            assert_eq!(
+                chi.checked_complex_l_derivative(&s, p, m),
+                Ok(expected(r - 1, c0, c1, true))
+            );
+            assert_eq!(
+                chi.checked_completed_l(&s, p, m),
+                Ok(expected(r - 1, a0, a1, false))
+            );
+        }
+    }
+}

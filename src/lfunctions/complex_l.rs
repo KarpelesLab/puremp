@@ -137,6 +137,22 @@ fn real_power(b: usize, z: &C, w: u64) -> Result<Pair> {
     exp_bounds(&t.mul(&B::point(&z.re))?, &t.mul(&B::point(&z.im))?)
 }
 
+// Return the factor 1−t and the power t = χ*(p) p^(−s). Near a
+// zero evaluate the small factor first, preserving both components.
+fn omitted_factor(s: &C, prime: usize, e: usize, order: usize, w: u64) -> Result<(Pair, Pair)> {
+    let radius = Float::from_f64(1. / 64., 1, Nearest);
+    let complement = |t: &Pair| (B::integer(1, w).sub(&t.0), t.1.neg());
+    if e == 0 && s.re.abs() <= radius && s.im.abs() <= radius {
+        let factor = Progressions::vanishing_factor(s, prime, w)?;
+        let t = complement(&factor);
+        Ok((factor, t))
+    } else {
+        let v = real_power(prime, &C::new(s.re.neg(), s.im.neg()), w)?;
+        let t = phase(v, e, order, w)?;
+        Ok((complement(&t), t))
+    }
+}
+
 // Euler factors at primes removed by induction to a larger modulus.
 fn remove(
     mut value: Pair,
@@ -148,9 +164,8 @@ fn remove(
     if primitive.modulus() != modulus {
         for prime in super::characters::primes(modulus) {
             if let Some(e) = primitive.exponent(prime) {
-                let v = real_power(prime, &C::new(s.re.neg(), s.im.neg()), w)?;
-                let t = phase(v, e, primitive.order(), w)?;
-                value = mul(&value, &(B::integer(1, w).sub(&t.0), t.1.neg()))?;
+                let (factor, _) = omitted_factor(s, prime, e, primitive.order(), w)?;
+                value = mul(&value, &factor)?;
             }
         }
     }
@@ -306,6 +321,40 @@ fn final_arch(s: &C, complex: bool, w: u64) -> Result<Pair> {
     Ok(value)
 }
 
+// At a principal pole put V(z) = z Λ_q(1+z). Its constant term
+// R = φ(q)/√q is dyadic only for square q. For those q and 0 < |t|
+// ≤ 2^−32, |Im Λ_q(1+it)| < R/|t| as shown below.
+fn completed_pole(q: usize, s: &C, imag: &mut B, w: u64) -> Result<()> {
+    let root = q.isqrt();
+    if root * root != q
+        || s.im.is_zero()
+        || s.im.abs() > Float::from_f64(1., 1, Nearest).checked_ldexp(-32)?
+        || !(s.re == Float::from_f64(1., 1, Nearest) || (q == 1 && s.re.is_zero()))
+    {
+        return Ok(());
+    }
+    // V(z) = R · 2ξ(1+z) · exp(g(z)), with g(0) = 0 and
+    // g'(0) = λ = (ln q)/2 − 1 + Σ ln p/(p−1),
+    // g''(0) = μ = 1 − Σ p (ln p/(p−1))².
+    // For r ≥ 1 distinct primes in square q, λ ≥ 2r ln 2 − 1
+    // > 4r/3 − 1, and μ > 1−r by 2 sinh((ln p)/2) > ln p.
+    // Thus λ²+μ > 1/9. Since ξ'(1), ξ''(1) are positive,
+    // [z²]V > R/18 ≥ 1/18. For q=1 use λ=−1, μ=1 and
+    // ξ'(1) = (2+γ−ln(4π))/4 < 1/4. Reflection covers s=it.
+    //
+    // On |z|=1/2 use |ξ(1+z)| ≤ 1 from the theta integral,
+    // |1+z| ≥ 1/2, q^(3/4) ≤ 2¹² and at most six Euler factors
+    // of magnitude ≤ 2. The Cauchy bounds |[z^n]V| ≤ 2^(20+n)
+    // give a tail after z² below 2²⁴ |t|³. Hence 0 < Re V(it) < R.
+    let mut phi = q;
+    for p in super::characters::primes(q) {
+        phi -= phi / p;
+    }
+    let bound = B::integer((phi / root) as u64, w).div(&B::point(&s.im.abs()))?;
+    strict_final(imag, &bound);
+    Ok(())
+}
+
 /// Componentwise correctly rounded Γℝ(s) = π^(−s/2) Γ(s/2).
 /// Poles at zero and the negative even integers give [`Error::Domain`].
 /// See the [module documentation](crate::lfunctions) for work limits.
@@ -423,6 +472,9 @@ impl DirichletCharacter {
                 mul(&arch(&x, q, false, w)?, &l)?
             };
             value = remove(value, &primitive, q, s, w)?;
+            if self.is_principal() {
+                completed_pole(q, s, &mut value.1, w)?;
+            }
             // For a primitive real character the functional equation
             // identifies the two conjugate values on Re(s)=1/2.
             if self.is_real() && (s.im.is_zero() || (q == primitive.modulus() && s.re == half)) {

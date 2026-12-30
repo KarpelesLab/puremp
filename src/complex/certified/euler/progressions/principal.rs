@@ -2,6 +2,15 @@
 use super::{B, C, Pair, Progressions, Result, add, exprel, ln_positive, mul, scale};
 
 impl Progressions {
+    // For a prime with χ*(p) = 1 write 1−p^(−s) as u exprel(−u)
+    // with u = s ln p. This preserves both the simple zero and its
+    // small real component at purely imaginary arguments.
+    pub(crate) fn vanishing_factor(s: &C, prime: usize, w: u64) -> Result<Pair> {
+        let log = ln_positive(&B::integer(prime as u64, w))?;
+        let u = (log.mul(&B::point(&s.re))?, log.mul(&B::point(&s.im))?);
+        mul(&u, &exprel(&(u.0.neg(), u.1.neg()), false)?)
+    }
+
     // Write L(s) = R/δ + A(s) with δ = s−1. Multiplication by an
     // Euler factor F(s) = f₀ + δ b(s) gives residue R f₀ and regular
     // part A F + R b. Differentiate this analytic part directly.

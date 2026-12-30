@@ -368,3 +368,63 @@ fn archimedean_factors_at_tiny_height() {
         );
     }
 }
+
+#[test]
+fn principal_completed_poles() {
+    let p = 123;
+    let t = z(0., 1.).im.checked_ldexp(-12000).unwrap();
+    let s = C::new(Float::from_f64(1., p, Nearest), t);
+    for (q, residue, finite) in [
+        (
+            1,
+            1.,
+            "-0.97690429103387896618568975209350470837806787284794924047460792778702864352",
+        ),
+        (
+            4,
+            1.,
+            "0.40939007008601165264877449082284842777293239587256126776675209119975860042",
+        ),
+        (
+            9,
+            2.,
+            "1.34202828393657114181435620658056769718633592777234987425486714533842559261",
+        ),
+        (
+            36,
+            2.,
+            "4.11461700617635237948328469241327396948833646521337089073758718331200008049",
+        ),
+        (
+            900,
+            8.,
+            "32.55284714904641326394073210191497227320935940353866078207682764798979019903",
+        ),
+    ] {
+        let chi = DirichletCharacter::principal(q).unwrap();
+        for m in [Nearest, TowardPositive, TowardNegative] {
+            let value = chi.checked_completed_l(&s, p, m).unwrap();
+            let lead = Float::from_f64(-residue, p, Nearest)
+                .checked_ldexp(12000)
+                .unwrap();
+            assert_eq!(
+                value.re,
+                Float::from_rational(&finite.parse::<Rational>().unwrap(), p, m)
+            );
+            assert_eq!(
+                value.im,
+                if m == TowardPositive {
+                    lead.next_up()
+                } else {
+                    lead
+                }
+            );
+            if q == 1 {
+                assert_eq!(
+                    checked_completed_zeta(&C::new(Float::zero(1), s.im.neg()), p, m),
+                    Ok(value)
+                );
+            }
+        }
+    }
+}

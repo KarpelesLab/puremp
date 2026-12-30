@@ -1,7 +1,7 @@
 //! Differentiate the primitive progression sum and any missing Euler factors.
 use super::{
     B, C, DirichletCharacter, Error, Float, Nearest, Pair, Progressions, Result, RoundingMode,
-    Special, add, l_sum, mul, phase, real_power, refine, work, zero,
+    Special, add, l_sum, mul, omitted_factor, phase, refine, work, zero,
 };
 use crate::lfunctions::characters::primes;
 use alloc::vec::Vec;
@@ -106,10 +106,8 @@ impl DirichletCharacter {
             let mut slope = primitive_slope(&primitive, s, w)?;
             if !omitted.is_empty() {
                 let mut value = l_sum(&primitive, s, w)?;
-                let neg_s = C::new(s.re.neg(), s.im.neg());
                 for &(prime, e) in &omitted {
-                    let t = phase(real_power(prime, &neg_s, w)?, e, primitive.order(), w)?;
-                    let factor = (B::integer(1, w).sub(&t.0), t.1.neg());
+                    let (factor, t) = omitted_factor(s, prime, e, primitive.order(), w)?;
                     let log = log_prime(prime, w)?;
                     let d = (t.0.mul(&log)?, t.1.mul(&log)?);
                     slope = add(&mul(&slope, &factor)?, &mul(&value, &d)?);

@@ -65,7 +65,10 @@ i^a √f. For induced characters, the computation restores the factors
 1 − χ*(p) p^(−s) for the omitted primes and scales the completion by
 (q/f)^((s+a)/2). A principal character at s = 0 has completed value
 −ln p for a prime power modulus p^k with k ≥ 1, or zero if at least
-two distinct primes divide the modulus.
+two distinct primes divide the modulus. Near 0 the algorithm writes
+each vanishing factor as `u exprel(−u)` with u = s ln p. This keeps
+the small real component on the imaginary axis and the correct order
+of vanishing when several primes divide q.
 
 The complex numerical path supports |Re(s)| ≤ 256 and |Im(s)| ≤ 1024,
 up to 8192 working bits including guard bits, and 2¹⁹ progression

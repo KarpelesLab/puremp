@@ -8,7 +8,7 @@ use crate::{
     Error, Float, FloatScratch, Matrix, Result,
     RoundingMode::{Nearest, TowardNegative},
 };
-use alloc::{vec, vec::Vec};
+use alloc::vec::Vec;
 
 // Round down to the widest stored nonzero precision. No stored value
 // can lie strictly between this number and the exact cutoff. A zero
@@ -134,7 +134,7 @@ impl<'a> Solve<'a> {
             return Ok(out);
         }
         // r <= m and the input has m * count elements.
-        let mut reduced = vec![Float::zero(self.w); r * count];
+        let mut reduced = Float::zeros(r * count, self.w);
         update_blocks::<PAR>(
             &mut reduced,
             r,
@@ -191,12 +191,12 @@ impl<'a> Solve<'a> {
             self.f.u.cols(),
             self.scales.len(),
         );
-        let mut out = Matrix::filled(Float::zero(self.p), n, m);
+        let mut out = Matrix::zeros_with_precision(n, m, self.p);
         if r == 0 {
             return Ok(out);
         }
         let mut work = FloatScratch::new();
-        let mut scaled = vec![Float::zero(self.w); r];
+        let mut scaled = Float::zeros(r, self.w);
         for (i, row) in out.as_mut_slice().chunks_exact_mut(m).enumerate() {
             for (j, x) in scaled.iter_mut().enumerate() {
                 work.mul_into(x, &self.scales[j], self.f.vt.get(j, i), Nearest)?;

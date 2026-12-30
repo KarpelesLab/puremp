@@ -440,3 +440,21 @@ These thresholds apply to the selected test problems. See the
 [numerical guide](numerics.md#independent-accuracy-checks) for solver
 diagnostics and the [fuzzing guide](../fuzz/README.md) for complementary
 checks of exact identities, probability counts and matrix derivatives.
+
+## Checking the optimized C interface under Valgrind
+
+On Linux with a C compiler and Valgrind installed, run these commands
+from the repository root. They build the shared library in release mode
+and check every C fixture, including the matrix functions and smoke tests.
+
+```sh
+tools/check_ffi_memory.sh
+tools/check_ffi_memory.sh --no-default-features
+```
+
+The checks use Memcheck with origin tracking and fail on definite
+or indirect leaks. Optimization matters for floating-point workspaces.
+In a repeated clone of a Rust enum, LLVM can move the normal number's
+significand length test ahead of the variant check. A zero has no
+significand. `Float::zeros` and `Matrix::zeros_with_precision` construct
+positive zeros directly, which avoids testing inactive storage.

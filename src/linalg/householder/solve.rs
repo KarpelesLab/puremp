@@ -2,7 +2,7 @@
 
 use super::{PivotedQr, ReflectorWork, RowCost, pivoted_qr, update_blocks, validate};
 use crate::{Error, Float, Matrix, Result, RoundingMode::Nearest};
-use alloc::{vec, vec::Vec};
+use alloc::vec::Vec;
 use core::mem::swap;
 
 /// Minimize `‖A x − b‖₂` by column-pivoted QR. Requires at least as many
@@ -65,7 +65,7 @@ impl PivotedQr {
         let w = self.packed.work;
         let mut scratch = ReflectorWork::new(w);
         let mut column: Vec<_> = b.iter().map(|x| x.round(w, Nearest)).collect();
-        let mut x = vec![Float::zero(self.precision()); self.cols()];
+        let mut x = Float::zeros(self.cols(), self.precision());
         self.solve_column(&mut column, &mut x, &mut scratch)?;
         if let Some(out) = norm {
             scratch
@@ -146,7 +146,7 @@ impl PivotedQr {
         }
         // Full column rank implies n <= m. The input and the packed
         // factors already contain m*s and m*n entries respectively.
-        let mut columns = vec![Float::zero(self.precision()); n * s];
+        let mut columns = Float::zeros(n * s, self.precision());
         let w = self.packed.work;
         update_blocks::<PAR>(
             &mut columns,
@@ -155,7 +155,7 @@ impl PivotedQr {
             768,
             |start, block| {
                 let mut scratch = ReflectorWork::new(w);
-                let mut column = vec![Float::zero(w); m];
+                let mut column = Float::zeros(m, w);
                 for (j, out) in (start..).zip(block.chunks_exact_mut(n)) {
                     // A single-term sum re-rounds into the existing
                     // significand, reusing storage across right-hand sides.

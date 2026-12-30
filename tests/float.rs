@@ -484,3 +484,20 @@ fn display_decimal_and_scientific() {
     assert_eq!(format!("{:e}", Float::zero(53)), "0e0");
     assert_eq!(format!("{:e}", f(-42.0)), "-4.2e1");
 }
+
+#[test]
+fn zero_vector_preserves_precision_sign_and_independence() {
+    assert!(Float::zeros(0, 64).is_empty());
+    for p in [0, 1, 53, 96, 1024] {
+        let mut v = Float::zeros(257, p);
+        assert_eq!(v.len(), 257);
+        assert!(
+            v.iter()
+                .all(|x| x.is_zero() && !x.is_sign_negative() && x.precision() == p.max(1))
+        );
+        v[1] = Float::neg_zero(31);
+        assert!(!v[0].is_sign_negative());
+        assert!(v[1].is_sign_negative());
+        assert!(!v[2].is_sign_negative());
+    }
+}

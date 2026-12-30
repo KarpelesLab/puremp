@@ -2,7 +2,7 @@
 
 use super::{Qr, RowCost, one, relative_cutoff, update_blocks, validate, working_precision};
 use crate::{Error, Float, FloatScratch, Matrix, Result, RoundingMode::Nearest};
-use alloc::{vec, vec::Vec};
+use alloc::vec::Vec;
 use core::mem::swap;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -230,7 +230,7 @@ impl Packed {
         if k == 0 {
             return Ok(Matrix::new(m, k, Vec::new()));
         }
-        let mut columns = vec![Float::zero(w); m * k];
+        let mut columns = Float::zeros(m * k, w);
         update_blocks::<PAR>(
             &mut columns,
             m,

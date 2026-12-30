@@ -380,7 +380,7 @@ fn svd_impl<const PAR: bool>(a: &Matrix<Float>, precision: u64, limit: usize) ->
 
     // The vectors are already columns of U and rows of Vᵀ in sorted
     // order. For a wide input exchange their roles before scattering.
-    let mut u = Matrix::filled(Float::zero(precision), a.rows(), n);
+    let mut u = Matrix::zeros_with_precision(a.rows(), n, precision);
     let mut vt = Vec::with_capacity(n * a.cols());
     for (j, c) in columns.into_iter().enumerate() {
         let (left, right) = if a.rows() < a.cols() {

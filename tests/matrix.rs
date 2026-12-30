@@ -111,3 +111,30 @@ fn fraction_free_inverse_solve_with_pivots() {
     assert!(mr(2, 2, &[1, 2, 2, 4]).inverse().is_none());
     assert!(mr(2, 2, &[0, 0, 1, 2]).inverse().is_none());
 }
+
+#[cfg(feature = "float")]
+#[test]
+fn floating_zero_and_identity_workspaces() {
+    use puremp::Float;
+    for p in [0, 1, 96, 4096] {
+        let zero = Matrix::zeros_with_precision(3, 7, p);
+        assert_eq!(zero, Matrix::zeros_like(&Float::neg_infinity(p), 3, 7));
+        assert!(
+            zero.as_slice()
+                .iter()
+                .all(|x| x.is_zero() && !x.is_sign_negative() && x.precision() == p.max(1))
+        );
+        let eye = Matrix::identity_like(&Float::neg_zero(p), 3);
+        for (i, x) in eye.as_slice().iter().enumerate() {
+            assert_eq!(x.precision(), p.max(1));
+            assert!(!x.is_sign_negative());
+            assert_eq!(x.to_f64(), if i % 4 == 0 { 1.0 } else { 0.0 });
+        }
+    }
+    assert!(
+        Matrix::zeros_with_precision(usize::MAX, 0, 3)
+            .as_slice()
+            .is_empty()
+    );
+    assert!(std::panic::catch_unwind(|| Matrix::zeros_with_precision(usize::MAX, 2, 53)).is_err());
+}

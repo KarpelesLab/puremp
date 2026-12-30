@@ -152,6 +152,15 @@ mod packed;
 
 #[cfg(feature = "float")]
 impl Matrix<crate::Float> {
+    /// Builds a matrix of positive zeros at the given precision.
+    /// Panics if the dimensions overflow.
+    pub fn zeros_with_precision(rows: usize, cols: usize, precision: u64) -> Self {
+        let len = rows
+            .checked_mul(cols)
+            .expect("Matrix::zeros_with_precision: dimensions overflow");
+        Self::new(rows, cols, crate::Float::zeros(len, precision))
+    }
+
     fn check_arithmetic(&self, rhs: &Self, precision: u64) -> crate::Result<()> {
         if precision == 0 || self.data.iter().chain(&rhs.data).any(|x| !x.is_finite()) {
             return Err(crate::Error::Domain);
@@ -416,7 +425,12 @@ impl<T: Ring> Matrix<T> {
     /// component rings whose zero depends on a runtime context (`ModInt`,
     /// `GfElement`).
     pub fn zeros_like(sample: &T, rows: usize, cols: usize) -> Matrix<T> {
-        Matrix::filled(sample.zero(), rows, cols)
+        let len = rows
+            .checked_mul(cols)
+            .expect("Matrix::zeros_like: dimensions overflow");
+        let mut data = Vec::with_capacity(len);
+        data.resize_with(len, || sample.zero());
+        Self { rows, cols, data }
     }
 
     /// Builds the `n × n` identity, taking the ring's zero/one from `sample`.
@@ -568,12 +582,7 @@ impl<T: Ring> Matrix<T> {
             .first()
             .or_else(|| rhs.data.first())
             .expect("Matrix::mul: cannot infer the ring's zero from empty operands");
-        let data = alloc::vec![sample.zero(); out_len];
-        let mut out = Matrix {
-            rows: self.rows,
-            cols: rhs.cols,
-            data,
-        };
+        let mut out = Self::zeros_like(sample, self.rows, rhs.cols);
         self.multiply_range(rhs, 0, &mut out.data);
         out
     }

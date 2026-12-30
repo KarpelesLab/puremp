@@ -191,7 +191,7 @@ pub(super) fn embed(a: &M, precision: u64) -> Result<Matrix<Float>> {
     if len > isize::MAX as usize / core::mem::size_of::<Float>() {
         return Err(Error::ResourceLimit);
     }
-    let mut b = Matrix::filled(Float::zero(precision), 2 * n, 2 * n);
+    let mut b = Matrix::zeros_with_precision(2 * n, 2 * n, precision);
     for i in 0..n {
         for j in 0..n {
             let z = a.get(i, j);

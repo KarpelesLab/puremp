@@ -55,7 +55,7 @@ fn residual(a: &M, b: &[Float], x: &[Float], w: u64, m: RoundingMode) -> Result<
 fn margin(a: &M, y: &M, w: u64) -> Result<Float> {
     let n = a.rows();
     let unit = one(w);
-    let mut sums = alloc::vec![Float::zero(w); n];
+    let mut sums = Float::zeros(n, w);
     let mut scratch = FloatScratch::new();
     let mut col = Vec::with_capacity(n);
     let mut term = Float::zero(w);
@@ -196,8 +196,8 @@ pub fn solve_refined(
     }
     let factor = lu(a, w)?;
     let n = b.len();
-    let mut y = M::filled(Float::zero(w), n, n);
-    let mut col = alloc::vec![Float::zero(w); n];
+    let mut y = M::zeros_with_precision(n, n, w);
+    let mut col = Float::zeros(n, w);
     for j in 0..n {
         col[j] = one(w);
         for (i, v) in factor.solve(&col, w)?.into_iter().enumerate() {

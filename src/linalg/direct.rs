@@ -174,7 +174,7 @@ impl Exact {
     fn lu(self, p: u64) -> Result<Lu> {
         let n = self.packed.rows();
         let mut l = Matrix::identity_like(&one(p), n);
-        let mut u = Matrix::filled(Float::zero(p), n, n);
+        let mut u = Matrix::zeros_with_precision(n, n, p);
         for i in 0..n {
             for j in 0..n {
                 let target = if i > j { &mut l } else { &mut u };
@@ -190,7 +190,7 @@ impl Exact {
 
     fn cholesky(self, p: u64, w: u64) -> Result<Cholesky> {
         let n = self.packed.rows();
-        let mut l = Matrix::filled(Float::zero(p), n, n);
+        let mut l = Matrix::zeros_with_precision(n, n, p);
         for j in 0..n {
             let diag = self.entry(j, j, w)?.checked_sqrt(w, Nearest)?;
             l.set(j, j, diag.round(p, Nearest));
@@ -627,7 +627,7 @@ macro_rules! matrix_solve {
                 if rhs.as_slice().is_empty() {
                     return Ok(Matrix::new(n, m, Vec::new()));
                 }
-                let mut out = Matrix::filled(Float::zero(precision), n, m);
+                let mut out = Matrix::zeros_with_precision(n, m, precision);
                 let mut column = Vec::with_capacity(n);
                 for j in 0..m {
                     column.clear();

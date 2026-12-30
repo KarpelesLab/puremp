@@ -167,7 +167,7 @@ pub(super) fn compute(
         q: if vectors {
             Matrix::identity_like(&one(w), n)
         } else {
-            Matrix::filled(Float::zero(w), 0, n)
+            Matrix::zeros_with_precision(0, n, w)
         },
         t: rounded(a, w),
     };

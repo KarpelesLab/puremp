@@ -13,12 +13,12 @@ fn doubled(n: usize, p: u64) -> Result<M> {
     if m.checked_mul(m).ok_or(Error::ResourceLimit)? > isize::MAX as usize / size_of::<Float>() {
         return Err(Error::ResourceLimit);
     }
-    Ok(Matrix::filled(Float::zero(p), m, m))
+    Ok(Matrix::zeros_with_precision(m, m, p))
 }
 
 fn upper_block(a: &M, col: usize, p: u64) -> Result<M> {
     let n = a.rows() / 2;
-    let mut out = Matrix::filled(Float::zero(p), n, n);
+    let mut out = Matrix::zeros_with_precision(n, n, p);
     for i in 0..n {
         for j in 0..n {
             out.set(i, j, a.get(i, col + j).checked_round(p, Nearest)?);
@@ -31,7 +31,7 @@ fn pair(a: &M, p: u64, hyperbolic: bool) -> Result<(M, M)> {
     let w = work(a, p)?;
     let n = a.rows();
     if diagonal(a) {
-        let mut s = Matrix::filled(Float::zero(p), n, n);
+        let mut s = Matrix::zeros_with_precision(n, n, p);
         let mut c = s.clone();
         for i in 0..n {
             let x = a.get(i, i);
@@ -106,7 +106,7 @@ pub fn matrix_cosh(a: &M, precision: u64) -> Result<M> {
 fn tangent(a: &M, p: u64, hyperbolic: bool) -> Result<M> {
     let w = work(a, p)?;
     if diagonal(a) {
-        let mut y = Matrix::filled(Float::zero(p), a.rows(), a.rows());
+        let mut y = Matrix::zeros_with_precision(a.rows(), a.rows(), p);
         for i in 0..a.rows() {
             let x = a.get(i, i);
             let t = if hyperbolic {

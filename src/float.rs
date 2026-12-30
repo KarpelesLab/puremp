@@ -263,6 +263,17 @@ impl Float {
         }
     }
 
+    /// Builds a vector of `len` positive zeros at the given precision.
+    /// As with [`Self::zero`], precision zero means one bit.
+    pub fn zeros(len: usize, precision: u64) -> alloc::vec::Vec<Self> {
+        // Construct the zero variant directly. In a loop cloning an
+        // arbitrary Float, LLVM can test the inactive significand length
+        // before the discriminant, which triggers Memcheck on zeros.
+        let mut values = alloc::vec::Vec::with_capacity(len);
+        values.resize_with(len, || Self::zero(precision));
+        values
+    }
+
     /// Returns negative zero.
     pub fn neg_zero(precision: u64) -> Float {
         Float {

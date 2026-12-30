@@ -28,7 +28,7 @@ fn row_norm(a: &M, w: u64) -> Float {
 
 fn product(a: &M, b: &M, w: u64) -> Result<M> {
     debug_assert_eq!(a.cols(), b.rows());
-    let mut out = Matrix::filled(Float::zero(w), a.rows(), b.cols());
+    let mut out = Matrix::zeros_with_precision(a.rows(), b.cols(), w);
     for i in 0..a.rows() {
         for k in 0..a.cols() {
             let x = a.get(i, k);
@@ -77,7 +77,7 @@ pub fn matrix_exp(a: &M, precision: u64) -> Result<M> {
     let p = work(a, precision)?;
     let n = a.rows();
     if diagonal(a) {
-        let mut out = Matrix::filled(Float::zero(precision), n, n);
+        let mut out = Matrix::zeros_with_precision(n, n, precision);
         for i in 0..n {
             out.set(i, i, a.get(i, i).checked_exp(precision, Nearest)?);
         }
@@ -127,7 +127,7 @@ pub(super) fn blocks(t: &M) -> Vec<(usize, usize)> {
 // root has diagonal midpoint α, where α² = (sqrt(det T) + trace(T)/2) / 2.
 fn schur_root(t: &M, w: u64) -> Result<M> {
     let n = t.rows();
-    let mut r = Matrix::filled(Float::zero(w), n, n);
+    let mut r = Matrix::zeros_with_precision(n, n, w);
     let blocks = blocks(t);
     for &(i, width) in &blocks {
         if width == 1 {
@@ -182,7 +182,7 @@ fn schur_root(t: &M, w: u64) -> Result<M> {
 
 pub(super) fn solve(a: &M, b: &M, w: u64) -> Result<M> {
     let f = lu(a, w)?;
-    let mut out = Matrix::filled(Float::zero(w), a.rows(), b.cols());
+    let mut out = Matrix::zeros_with_precision(a.rows(), b.cols(), w);
     for j in 0..b.cols() {
         let col = (0..b.rows())
             .map(|i| b.get(i, j).clone())
@@ -222,7 +222,7 @@ pub fn matrix_log(a: &M, precision: u64, max_steps: usize) -> Result<M> {
     let w = work(a, precision)?;
     let n = a.rows();
     if diagonal(a) {
-        let mut result = Matrix::filled(Float::zero(precision), n, n);
+        let mut result = Matrix::zeros_with_precision(n, n, precision);
         for i in 0..n {
             result.set(i, i, a.get(i, i).checked_ln(precision, Nearest)?);
         }
@@ -309,7 +309,7 @@ fn solve_block(
     w: u64,
 ) -> Result<Vec<Float>> {
     let size = rows * cols;
-    let mut coeff = Matrix::filled(Float::zero(w), size, size);
+    let mut coeff = Matrix::zeros_with_precision(size, size, w);
     for i in 0..rows {
         for j in 0..cols {
             let ix = i * cols + j;
@@ -370,7 +370,7 @@ pub fn solve_sylvester(a: &M, b: &M, c: &M, precision: u64, max_steps: usize) ->
     let l = schur(a, w, max_steps)?;
     let r = schur(b, w, max_steps)?;
     let d = product(&product(&l.q.transpose(), c, w)?, &r.q, w)?;
-    let mut y = Matrix::filled(Float::zero(w), c.rows(), c.cols());
+    let mut y = Matrix::zeros_with_precision(c.rows(), c.cols(), w);
     let left = blocks(&l.t);
     for col in blocks(&r.t) {
         for &row in left.iter().rev() {
@@ -399,7 +399,7 @@ pub fn solve_sylvester(a: &M, b: &M, c: &M, precision: u64, max_steps: usize) ->
 pub fn matrix_sqrt(a: &M, precision: u64, max_steps: usize) -> Result<M> {
     let w = work(a, precision)?;
     if diagonal(a) {
-        let mut r = Matrix::filled(Float::zero(precision), a.rows(), a.rows());
+        let mut r = Matrix::zeros_with_precision(a.rows(), a.rows(), precision);
         for i in 0..a.rows() {
             r.set(i, i, a.get(i, i).checked_sqrt(precision, Nearest)?);
         }
@@ -488,7 +488,7 @@ pub fn matrix_pow(a: &M, exponent: &Float, precision: u64, max_steps: usize) -> 
     }
     let w = work(a, precision.max(exponent.precision()))?;
     if diagonal(a) {
-        let mut out = Matrix::filled(Float::zero(precision), a.rows(), a.rows());
+        let mut out = Matrix::zeros_with_precision(a.rows(), a.rows(), precision);
         for i in 0..a.rows() {
             let d = a.get(i, i);
             if d.is_zero() && exponent.is_sign_negative() {

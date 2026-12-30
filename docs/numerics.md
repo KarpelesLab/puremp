@@ -26,6 +26,7 @@ or Jacobians inside a callback.
 | Hermitian eigensystem | `hermitian_eigen`, `generalized_hermitian_eigen` | `linalg,complex` |
 | General A x = λ B x with invertible B | `generalized_eigen`, `complex_generalized_eigen` | `linalg,complex` |
 | Generalized Schur form, including singular B | `generalized_schur`, `complex_generalized_schur` | `linalg,complex` |
+| [Complex least squares](#complex-least-squares), ridge fits, numerical rank and pseudoinverse | `complex_least_squares`, `complex_ridge_least_squares`, `ComplexSvd::solve`, `complex_pseudoinverse` | `linalg,complex` |
 | Complex singular values, with optional vectors | `complex_singular_values`, `complex_svd` | `linalg,complex` |
 | Complex spectrum, Schur form or right eigenvectors | `complex_eigenvalues`, `complex_schur`, `complex_eigen` | `linalg,complex` |
 | Sparse matrix and vector products | `SparseMatrix::checked_mul`, `checked_mul_vec` | `sparse,float` |
@@ -137,9 +138,9 @@ appear in descending order. If you only need the values, use
 `complex_singular_values` to skip the rotations of V and the construction
 of U. Both methods use the same Jacobi convergence test.
 
-Compare reconstructed matrices and subspaces
-when testing two factorizations. Phases and bases of repeated singular
-values can differ between equally accurate answers.
+Compare reconstructed matrices and subspaces when testing two
+factorizations. Phases and bases of repeated singular values can
+differ between equally accurate answers.
 
 For a square complex matrix, use `complex_eigenvalues` to skip forming a
 basis. Use `complex_schur` for a unitary basis Q and upper triangular T
@@ -149,6 +150,44 @@ and checks the residuals at working precision. It can return
 `Error::NoConvergence` on a defective matrix even when the Schur form is
 available. A small residual alone cannot ensure a well-conditioned
 eigenvalue or eigenvector.
+
+## Complex least squares
+
+Use `complex_least_squares` to minimize ‖Ax − b‖₂. If several solutions
+fit equally well, it returns the one with the smallest norm at the
+chosen numerical rank. For example, the observation x₁ + i x₂ = 6 + 6i
+is split between two coefficients. A ridge penalty shrinks both.
+
+```rust
+use puremp::{Complex, Float, Matrix, RoundingMode::Nearest, complex_svd};
+let f = |x| Float::from_f64(x, 144, Nearest);
+let z = |a, b| Complex::new(f(a), f(b));
+let a = Matrix::new(1, 2, vec![z(1., 0.), z(0., 1.)]);
+let b = [z(6., 6.)];
+let fit = complex_svd(&a, 144, 32)?;
+assert_eq!(fit.solve(&b, 96)?, [z(3., 3.), z(3., -3.)]);
+assert_eq!(fit.solve_ridge(&b, 96, &f(2.))?, [z(1., 1.), z(1., -1.)]);
+# Ok::<(), puremp::Error>(())
+```
+
+For multiple observations, put each right-hand side in a column of B.
+Use `complex_least_squares_matrix` or reuse the factors with
+`fit.solve_matrix(&b, p)`. The solver projects with Uᴴ, scales by the
+reciprocals of the retained singular values and multiplies by V.
+Compute reusable factors at higher precision than the requested output
+when cancellation or a large condition number is a concern.
+
+- `fit.rank(p)` counts singular values strictly above 2⁻ᵖ σₘₐₓ.
+  Methods ending in `_with_rcond` replace 2⁻ᵖ with a cutoff in [0, 1].
+  A zero cutoff keeps every computed positive singular value.
+- `complex_condition_number` computes σₘₐₓ / σₘᵢₙ without singular vectors.
+  It returns positive infinity for deficient numerical rank and
+  `Error::Domain` for an empty matrix.
+- `complex_pseudoinverse` returns the n × m Moore–Penrose inverse for the
+  retained directions. For a fit, calling `solve` saves this allocation.
+- `complex_ridge_least_squares` minimizes ‖Ax − b‖₂² + λ² ‖x‖₂². A
+  positive λ gives each positive singular value the weight σ/(σ² + λ²).
+  At λ = 0 the solver uses the default rank cutoff.
 
 ## Hermitian and generalized eigenproblems
 
@@ -781,6 +820,7 @@ callback fails, other calls in the same batch may still complete.
 |---|---|
 | Dense factorizations and inversion | `lu_parallel`, `cholesky_parallel`, `qr_parallel`, `inverse_parallel` |
 | Spectral computations on real matrices | `svd_parallel`, `singular_values_parallel`, `symmetric_eigen_parallel`, and with `complex`, `eigen_parallel` |
+| Right-hand sides sharing real or complex SVD factors | `solve_matrix_parallel`, `solve_matrix_with_rcond_parallel`, `solve_matrix_ridge_parallel` |
 | Sparse product rows | `SparseMatrix::checked_mul_parallel`, `checked_mul_vec_parallel` |
 | Sparse products within each Lanczos step | `sparse::lanczos_parallel` |
 | Right-hand sides sharing one dense or sparse LU or Cholesky factorization | `solve_matrix_parallel` |

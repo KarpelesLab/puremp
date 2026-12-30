@@ -456,6 +456,12 @@ def reference(inputs):
     for i in range(m):
         system[i+1, i], system[i, i+1] = y[i], y[m-1-i]
     rhs = mp.matrix([mp.mpf(v) / 8 for v in inputs[9:]])
+    # The diagonal shift keeps these small designs well conditioned.
+    # Check the complex SVD fits independently by solving normal equations.
+    design, data = a[:, :2], a[:, 2]
+    normal, projected = design.H * design, design.H * data
+    wide_inverse = design * normal**-1
+    values = list(mp.svd(a, compute_uv=False))
     return {
         "tridiagonal_solve": list(mp.lu_solve(system, rhs)),
         "tridiagonal_transpose": list(mp.lu_solve(system.T, rhs)),
@@ -473,7 +479,13 @@ def reference(inputs):
         "complex_gram": flatten(a.H * a),
         "complex_qr_product": flatten(a),
         "complex_qr_orthogonality": flatten(mp.eye(3)),
-        "svd_complex": list(mp.svd(a, compute_uv=False)),
+        "svd_complex": values,
+        "values_complex": values,
+        "condition_complex": [values[0] / values[-1]],
+        "complex_row_gram": flatten(a * a.H),
+        "complex_fit": list(mp.lu_solve(normal, projected)),
+        "complex_ridge": list(mp.lu_solve(normal + mp.eye(2) / 4, projected)),
+        "complex_pinv": [wide_inverse[i, j] for i in range(3) for j in range(2)],
         "complex_cholesky_solve": list(mp.lu_solve(b, a[0, :].T)),
         "complex_matrix_exp": flatten(mp.expm(a)),
         "complex_matrix_sqrt": flatten(mp.sqrtm(a)),

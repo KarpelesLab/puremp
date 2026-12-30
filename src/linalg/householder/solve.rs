@@ -148,7 +148,7 @@ impl PivotedQr {
         // factors already contain m*s and m*n entries respectively.
         let mut columns = Float::zeros(n * s, self.precision());
         let w = self.packed.work;
-        update_blocks::<PAR>(
+        update_blocks::<PAR, _>(
             &mut columns,
             n,
             RowCost::Uniform(m * n),

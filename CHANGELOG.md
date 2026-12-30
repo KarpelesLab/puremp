@@ -37,6 +37,10 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
   variants with identical rounding.
 - [Complex singular values](docs/numerics.md#complex-factorizations)
   without computing singular vectors via `complex_singular_values`.
+- [Complex least squares](docs/numerics.md#complex-least-squares),
+  ridge fits, numerical rank, condition numbers and pseudoinverses.
+  Reuse a `ComplexSvd` for multiple right-hand sides, including
+  parallel solves with identical rounding.
 - [Complex cross-correlation and autocorrelation](docs/fft.md#complex-signals)
   with serial and parallel execution.
 - [Periodic signal processing](docs/fft.md#periodic-signals) with

@@ -12,10 +12,11 @@ use puremp::{
     idst_i, idst_i2, idst_ii, idst_ii2, ifft2, integrate_piecewise, irfft, irfft2,
     lfunctions::{DirichletCharacter, checked_completed_zeta, checked_gamma_c, checked_gamma_r},
     linalg::{
-        complex_cholesky, complex_generalized_eigen, complex_generalized_schur, complex_matrix_exp,
-        complex_matrix_log, complex_matrix_sqrt, complex_qr, complex_svd,
-        generalized_hermitian_eigen, generalized_symmetric_eigen, hermitian_eigen, pivoted_qr,
-        tridiagonal_eigenvalues,
+        complex_cholesky, complex_condition_number, complex_generalized_eigen,
+        complex_generalized_schur, complex_least_squares, complex_matrix_exp, complex_matrix_log,
+        complex_matrix_sqrt, complex_pseudoinverse, complex_qr, complex_ridge_least_squares,
+        complex_singular_values, complex_svd, generalized_hermitian_eigen,
+        generalized_symmetric_eigen, hermitian_eigen, pivoted_qr, tridiagonal_eigenvalues,
     },
     numerics::{
         Constraint, automatic_jacobian, brent_root, constrained_least_squares,
@@ -343,6 +344,38 @@ fn matrices(case: usize, p: u64, inputs: &[i32]) -> Result<()> {
         qr.q.checked_adjoint_mul(&qr.q, p, Nearest)?.as_slice(),
     );
     emit(case, "svd_complex", &svd.singular_values);
+    emit(
+        case,
+        "values_complex",
+        &complex_singular_values(&a, p, 128)?,
+    );
+    emit(
+        case,
+        "condition_complex",
+        &[complex_condition_number(&a, p, 128)?],
+    );
+    emit_complex(
+        case,
+        "complex_row_gram",
+        a.checked_mul_adjoint(&a, p, Nearest)?.as_slice(),
+    );
+    let design = Matrix::from_fn(3, 2, |i, j| a.get(i, j).clone());
+    let data = (0..3).map(|i| a.get(i, 2).clone()).collect::<Vec<_>>();
+    emit_complex(
+        case,
+        "complex_fit",
+        &complex_least_squares(&design, &data, p, 128)?,
+    );
+    emit_complex(
+        case,
+        "complex_ridge",
+        &complex_ridge_least_squares(&design, &data, p, 128, &f(0.5))?,
+    );
+    emit_complex(
+        case,
+        "complex_pinv",
+        complex_pseudoinverse(&design.adjoint(), p, 128)?.as_slice(),
+    );
     emit_complex(
         case,
         "complex_cholesky_solve",

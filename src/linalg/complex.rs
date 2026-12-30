@@ -26,7 +26,14 @@ pub(super) fn work<'a>(values: impl Iterator<Item = &'a C>, n: usize, p: u64) ->
     if p == 0 {
         return Err(Error::Domain);
     }
-    let mut w = p;
+    super::guarded_precision(n, p.max(validate_inputs(values)?))
+}
+
+// Return the widest input precision while checking the domain. An
+// exact projection can validate its RHS without raising the working
+// precision of every other column.
+pub(super) fn validate_inputs<'a>(values: impl Iterator<Item = &'a C>) -> Result<u64> {
+    let mut w = 0;
     for x in values.flat_map(|z| [&z.re, &z.im]) {
         if !x.is_finite() {
             return Err(Error::Domain);
@@ -35,12 +42,6 @@ pub(super) fn work<'a>(values: impl Iterator<Item = &'a C>, n: usize, p: u64) ->
             return Err(Error::Overflow);
         }
         w = w.max(x.precision());
-    }
-    w = w
-        .checked_add(32 + u64::from(usize::BITS - n.leading_zeros()))
-        .ok_or(Error::Overflow)?;
-    if w >= 1 << 30 {
-        return Err(Error::ResourceLimit);
     }
     Ok(w)
 }

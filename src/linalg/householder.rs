@@ -195,7 +195,7 @@ impl Packed {
             diagonal.push(alpha);
             reflections.push(kind);
             if kind != Reflection::Identity {
-                update_blocks::<PAR>(tail, m, RowCost::Uniform(m - col), 768, |_, block| {
+                update_blocks::<PAR, _>(tail, m, RowCost::Uniform(m - col), 768, |_, block| {
                     let mut scratch = ReflectorWork::new(w);
                     for column in block.chunks_exact_mut(m) {
                         scratch.apply(&mut column[col..], v, kind)?;
@@ -231,7 +231,7 @@ impl Packed {
             return Ok(Matrix::new(m, k, Vec::new()));
         }
         let mut columns = Float::zeros(m * k, w);
-        update_blocks::<PAR>(
+        update_blocks::<PAR, _>(
             &mut columns,
             m,
             RowCost::Increasing(m * k),

@@ -13,6 +13,8 @@
 //! * With `complex`, `eigen` returns complex right eigenvectors of a real matrix.
 //!   For complex input use `complex_qr`, `complex_cholesky`, `complex_svd`,
 //!   `complex_schur`, `complex_eigenvalues` and `complex_eigen`.
+//!   Use `complex_singular_values` for the spectrum alone and
+//!   `complex_least_squares` or `ComplexSvd::solve` for fitting complex data.
 //!   `complex_matrix_exp`, `complex_matrix_log` and `complex_matrix_sqrt`
 //!   evaluate functions of complex square matrices.
 //! * [`matrix_exp`], [`matrix_log`], [`matrix_sqrt`], [`matrix_pow`] and
@@ -194,12 +196,12 @@ enum RowCost {
 
 // Divide contiguous rows (or transposed columns) between workers.
 // Keep errors in row order. One small trailing block runs locally.
-fn update_blocks<const PAR: bool>(
-    data: &mut [Float],
+fn update_blocks<const PAR: bool, T: Send>(
+    data: &mut [T],
     width: usize,
     cost: RowCost,
     grain: usize,
-    run: impl Fn(usize, &mut [Float]) -> Result<()> + Sync,
+    run: impl Fn(usize, &mut [T]) -> Result<()> + Sync,
 ) -> Result<()> {
     if data.is_empty() {
         return Ok(());
@@ -331,7 +333,7 @@ fn apply_rotations<const PAR: bool>(
 ) -> Result<()> {
     let n = vectors.cols();
     let w = rotations[0].2.cos.precision();
-    update_blocks::<PAR>(
+    update_blocks::<PAR, _>(
         vectors.as_mut_slice(),
         n,
         RowCost::Uniform(rotations.len()),
@@ -545,6 +547,13 @@ pub use calculus::{
 mod complex_svd;
 #[cfg(feature = "complex")]
 pub use complex_svd::{ComplexSvd, complex_singular_values, complex_svd};
+#[cfg(feature = "complex")]
+pub use svd_solve::complex::{
+    complex_condition_number, complex_condition_number_with_rcond, complex_least_squares,
+    complex_least_squares_matrix, complex_least_squares_with_rcond, complex_pseudoinverse,
+    complex_pseudoinverse_with_rcond, complex_ridge_least_squares,
+    complex_ridge_least_squares_matrix,
+};
 
 #[cfg(feature = "complex")]
 mod complex_schur;

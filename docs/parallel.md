@@ -87,12 +87,13 @@ The second column lists additional features when building with
 | [π series and digits](pi_algorithms.md) | `float` | `Float::checked_pi_chudnovsky_parallel`, `checked_pi_machin_parallel`, `pi_digits_parallel` |
 | Float reductions | `float` | `sum_parallel`, `dot_parallel`, `weighted_sum_parallel`, `norm_parallel`, `logsumexp_parallel` and their `checked_` variants |
 | Dense matrices | `matrix` | `Matrix::mul_parallel`, `Matrix<Int>::determinant_parallel` and, with `float`, `checked_mul_parallel` |
+| [Complex products](numerics.md#complex-matrix-products) | `matrix,complex,float` | `checked_complex_mul_parallel`, `checked_adjoint_mul_parallel`, `checked_mul_adjoint_parallel` |
 | Dense factorizations | `linalg` | `lu_parallel`, `cholesky_parallel`, `qr_parallel`, `pivoted_qr_parallel`, `inverse_parallel`, `svd_parallel`, `singular_values_parallel`, `symmetric_eigen_parallel`. Add `complex` for `eigen_parallel` |
 | Sparse matrices | `sparse,float` | `checked_mul_parallel`, `checked_mul_vec_parallel` and, with `linalg`, `lanczos_parallel` |
 | Multiple right-hand sides | `linalg` or `sparse,float` | `solve_matrix_parallel` on dense or sparse LU and Cholesky factors, and on dense `PivotedQr` factors |
 | Tridiagonal solves | `linalg` | `TridiagonalLu::solve_matrix_parallel` and `solve_transpose_matrix_parallel` |
 | Sampled data | `numerics` | `CubicSpline::eval_many_parallel`, `BarycentricInterpolator::eval_many_parallel` and `FiniteDifference::differentiate_parallel` |
-| [Batched SVD fits](svd.md#repeated-fits) | `linalg` | `Svd::solve_matrix_parallel`, `solve_matrix_with_rcond_parallel`, `solve_matrix_ridge_parallel` |
+| [Batched SVD fits](svd.md#repeated-fits) | `linalg` | `solve_matrix_parallel`, `solve_matrix_with_rcond_parallel`, `solve_matrix_ridge_parallel` on `Svd` and, with `complex`, `ComplexSvd` |
 | [Sine transforms](fft.md#sine-coefficients-on-an-interior-grid) | `fft` | `dst_i_parallel`, `idst_i_parallel`, `dst_ii_parallel`, `idst_ii_parallel` and methods on `DstIPlan` and `DctPlan` |
 | Two-dimensional sine transforms | `fft,matrix` | `dst_i2_parallel`, `idst_i2_parallel`, `dst_ii2_parallel`, `idst_ii2_parallel` and methods on `DstI2Plan` and `Dct2Plan` |
 | [Grid solves](numerics.md#rectangular-grids) | `numerics,fft,matrix` | `Dirichlet2Plan::solve_parallel`, `solve_in_place_parallel`, `solve_shifted_parallel`, `heat_parallel` |

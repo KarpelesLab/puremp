@@ -339,26 +339,32 @@ fn lu_impl<const PAR: bool>(a: &Matrix<Float>, precision: u64) -> Result<Lu> {
         }
         let (head, tail) = u.as_mut_slice().split_at_mut((k + 1) * n);
         let pivot_row = &head[k * n..];
-        super::update_blocks::<PAR>(tail, n, super::RowCost::Uniform(n - k), 1024, |_, block| {
-            let mut scratch = FloatScratch::new();
-            let mut next = Float::zero(w);
-            for row in block.chunks_exact_mut(n) {
-                if row[k].is_zero() {
-                    continue;
+        super::update_blocks::<PAR, _>(
+            tail,
+            n,
+            super::RowCost::Uniform(n - k),
+            1024,
+            |_, block| {
+                let mut scratch = FloatScratch::new();
+                let mut next = Float::zero(w);
+                for row in block.chunks_exact_mut(n) {
+                    if row[k].is_zero() {
+                        continue;
+                    }
+                    let mut factor = -row[k].checked_div(&pivot_row[k], w, Nearest)?;
+                    update_row(
+                        &mut row[k + 1..],
+                        &pivot_row[k + 1..],
+                        &factor,
+                        &mut scratch,
+                        &mut next,
+                    )?;
+                    factor.neg_assign();
+                    row[k] = factor;
                 }
-                let mut factor = -row[k].checked_div(&pivot_row[k], w, Nearest)?;
-                update_row(
-                    &mut row[k + 1..],
-                    &pivot_row[k + 1..],
-                    &factor,
-                    &mut scratch,
-                    &mut next,
-                )?;
-                factor.neg_assign();
-                row[k] = factor;
-            }
-            Ok(())
-        })?;
+                Ok(())
+            },
+        )?;
     }
     let mut l = Matrix::identity_like(&one(precision), n);
     for (i, row) in u.as_mut_slice().chunks_mut(n.max(1)).enumerate() {
@@ -415,7 +421,7 @@ fn cholesky_impl<const PAR: bool>(a: &Matrix<Float>, precision: u64) -> Result<C
         for row in tail.chunks_exact_mut(n) {
             column.push(core::mem::replace(&mut row[k], Float::zero(precision)));
         }
-        super::update_blocks::<PAR>(
+        super::update_blocks::<PAR, _>(
             tail,
             n,
             super::RowCost::Increasing((n - k).div_ceil(2)),

@@ -478,6 +478,9 @@ spectra, it chooses the permutation with the smallest maximum difference.
 | Chebyshev interpolation, derivative and integrals | Ordinary polynomial coefficients from a Vandermonde solve on interior and endpoint grids | 2^(4−p) |
 | Fejér I and Clenshaw–Curtis quadrature | Transposed Vandermonde system with analytic polynomial moments | 2^(4−p) |
 | Trust-region minimization and constrained least squares | Quartic minimum at ∛2 and projection of (2, 3) onto the unit disk | 2^(10−p) |
+| Complex row and column Gram matrices | Products AAᴴ and AᴴA in mpmath | 2^(4−p) |
+| Complex singular values and spectral condition number | mpmath SVD and ratio of largest to smallest singular value | 2^(4−p) |
+| Complex least squares, ridge fit and wide pseudoinverse | High-precision normal equations on well-conditioned 3×2 designs and their adjoints | 2^(4−p) |
 | Complex 3×3 matrix exponential, square root and logarithm | mpmath matrix functions | 2^(4−p) |
 | Hermitian and generalized eigenvalues, including QZ | mpmath Hermitian eigensolver and ordinary eigenvalues of B⁻¹A | 2^(4−p) |
 | Sparse iterative refinement | Dense LU solution | 2^(4−p) |

@@ -10,6 +10,9 @@ use crate::{
 };
 use alloc::vec::Vec;
 
+#[cfg(feature = "complex")]
+pub(super) mod complex;
+
 // Round down to the widest stored nonzero precision. No stored value
 // can lie strictly between this number and the exact cutoff. A zero
 // needs no significand and can carry an arbitrarily large precision.
@@ -135,7 +138,7 @@ impl<'a> Solve<'a> {
         }
         // r <= m and the input has m * count elements.
         let mut reduced = Float::zeros(r * count, self.w);
-        update_blocks::<PAR>(
+        update_blocks::<PAR, _>(
             &mut reduced,
             r,
             RowCost::Uniform(m * r),
@@ -163,7 +166,7 @@ impl<'a> Solve<'a> {
                 Ok(())
             },
         )?;
-        update_blocks::<PAR>(
+        update_blocks::<PAR, _>(
             &mut out,
             count,
             RowCost::Uniform(r * count),
@@ -395,22 +398,26 @@ fn condition(a: &Matrix<Float>, p: u64, limit: usize, rcond: Option<&Float>) -> 
     ratio(&singular_values(a, w, limit)?, p, rcond)
 }
 
+// The stored shape, ordering and sign rules apply to both real and complex factors.
+fn spectrum<'a, T>(u: &Matrix<T>, values: &'a [Float], vt: &Matrix<T>) -> Result<&'a [Float]> {
+    let k = values.len();
+    if u.cols() != k || vt.rows() != k || u.rows().min(vt.cols()) != k {
+        return Err(Error::Domain);
+    }
+    validate(values)?;
+    if values.windows(2).any(|s| s[0] < s[1])
+        || values
+            .last()
+            .is_some_and(|s| s.is_sign_negative() && !s.is_zero())
+    {
+        return Err(Error::Domain);
+    }
+    Ok(values)
+}
+
 impl Svd {
     fn spectrum(&self) -> Result<&[Float]> {
-        let k = self.singular_values.len();
-        if self.u.cols() != k || self.vt.rows() != k || self.u.rows().min(self.vt.cols()) != k {
-            return Err(Error::Domain);
-        }
-        let values = &self.singular_values;
-        validate(values)?;
-        if values.windows(2).any(|s| s[0] < s[1])
-            || values
-                .last()
-                .is_some_and(|s| s.is_sign_negative() && !s.is_zero())
-        {
-            return Err(Error::Domain);
-        }
-        Ok(values)
+        spectrum(&self.u, &self.singular_values, &self.vt)
     }
 
     fn work(&self, p: u64) -> Result<u64> {

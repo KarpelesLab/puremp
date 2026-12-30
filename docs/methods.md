@@ -67,6 +67,7 @@ weighted sum of output gradients in one backward pass.
 | Decompose a real matrix | `qr`, `svd`, `symmetric_eigen` | QR and SVD return thin factors. Jacobi methods take a sweep limit and can return `Error::NoConvergence`. |
 | [Estimate rank or fit a dense model](qr.md) | `pivoted_qr`, `qr_least_squares` | Reuse the factor for full-column-rank fits. Use `least_squares` for a minimum-norm solution when the matrix is rank deficient or underdetermined. |
 | Analyze a nonsymmetric real matrix | `schur`, `eigenvalues`, `eigen` | With `complex`, use `eigen` for right eigenvectors or `eigenvalues` for the spectrum alone. |
+| [Fit a complex model](numerics.md#complex-least-squares) | `complex_least_squares`, `complex_ridge_least_squares`, `ComplexSvd::solve_matrix` | Reuse the factors for multiple right-hand sides, rank estimates and pseudoinverses. |
 | Factor a complex matrix | `complex_qr`, `complex_cholesky`, `complex_svd`, `complex_schur`, `complex_eigen` | Enable `complex` and `linalg`. Cholesky requires a Hermitian positive definite matrix. |
 | Solve A x = λ B x | `generalized_symmetric_eigen`, `generalized_hermitian_eigen`, `generalized_eigen`, `complex_generalized_eigen` | The structured solvers require positive definite B. The general solvers require invertible B. For Hermitian A alone, use `hermitian_eigen`. |
 | Compute a complex matrix function | `complex_matrix_exp`, `complex_matrix_log`, `complex_matrix_sqrt` | The logarithm and square root use the principal branch. Accuracy can degrade near the branch cut. |

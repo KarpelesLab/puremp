@@ -78,7 +78,7 @@ class _API:
         # Distinct opaque pointer types catch handle mixups before entering C.
         ptr = self.ptr = type("_" + name + "_ptr", (_Raw,), {})
         # Libraries predating the aggregate handles can still serve scalars.
-        if aggregate and not hasattr(_lib, "puremp_" + name + "_new"):
+        if aggregate and not hasattr(_lib, "puremp_" + name + "_free"):
             return
         self.bind("free", None, ptr)
         if aggregate:
@@ -94,6 +94,16 @@ class _API:
 
     def bind(self, name, result, *args):
         setattr(self, name, _bind(self.name + "_" + name, result, *args))
+
+    def optional(self, name, result, *args):
+        if hasattr(_lib, f"puremp_{self.name}_{name}"):
+            self.bind(name, result, *args)
+
+    def require(self, name):
+        operation = getattr(self, name, None)
+        if operation is None:
+            raise NotImplementedError(f"Rebuild the puremp library to enable {self.name}_{name}")
+        return operation
 
 
 _i, _r = _API("int"), _API("rat")
@@ -159,7 +169,7 @@ for _names, _arity, _rounded in (
     ("gamma_p_inv gamma_q_inv elliptic_pi elliptic_f incomplete_elliptic_e jacobi_sn jacobi_cn jacobi_dn", 2, True),
     ("regularized_beta_inv regularized_beta_complement_inv incomplete_elliptic_pi", 3, True),
     ("riemann_zeta digamma airy_ai airy_bi", 1, True),
-    ("hypot pow hurwitz_zeta", 2, True),
+    ("hypot pow", 2, True),
     ("atan2", 2, True),
     ("fma", 3, True),
     ("erf_inv erfc_inv", 1, False),
@@ -224,6 +234,27 @@ for _name, _arity in (("sum", 1), ("dot", 2), ("norm", 1), ("logsumexp", 1), ("w
 
 _c, _v, _m = (_API(name, aggregate=True) for name in ("complex", "interval", "matrix"))
 _C, _V, _M = _c.ptr, _v.ptr, _m.ptr
+_i.optional("euler_number", _I, _U64)
+_i.optional("power_sum", _I, _I, _U64)
+_i.optional("ramanujan_tau", _I, _Size)
+_r.optional("bernoulli", _R, _U64)
+_r.optional("bernoulli_numbers", _M, _U64)
+_r.optional("riemann_zeta_at_nonpositive", _R, _U64)
+for _name in ("bernoulli_polynomial", "euler_polynomial", "hurwitz_zeta_at_nonpositive"):
+    _r.optional(_name, _R, _R, _U64)
+for _api in (_c, _f):
+    for _name in ("dirichlet_eta", "dirichlet_beta", "riemann_xi", "zeta_regularized",
+                  "zeta_derivative", "zeta_regularized_derivative"):
+        _api.optional(_name, _api.ptr, _api.ptr, _U64, _CInt)
+    for _suffix in ("", "_regularized", "_derivative", "_regularized_derivative"):
+        _name = "hurwitz_zeta" + _suffix
+        _api.optional(_name, _api.ptr, _api.ptr, _F, _U64, _CInt)
+        _api.optional(_name + "_rational", _api.ptr, _api.ptr, _R, _U64, _CInt)
+for _name in ("riemann_siegel_theta", "hardy_z"):
+    _f.optional(_name, _F, _F, _U64, _CInt)
+for _name in ("riemann_zeta", "digamma", "gamma_r", "gamma_c", "completed_zeta"):
+    _c.optional(_name, _C, _C, _U64, _CInt)
+_c.optional("polygamma", _C, _C, _U64, _U64, _CInt)
 if hasattr(_c, "free"):
     _c.bind("new", _C, _F, _F)
     for _name in ("real", "imag", "abs"):
@@ -346,6 +377,10 @@ def _mode(value, enum):
     if not isinstance(value, enum):
         raise TypeError(f"expected a {enum.__name__} member")
     return int(value)
+
+
+def _size(value):
+    return _integer(value, 8 * _ct.sizeof(_Size))
 
 
 def _int_text(value):
@@ -576,6 +611,20 @@ class Int(_Number):
     def isqrt(self):
         return self._own(_i.isqrt(self), ValueError)
 
+    @classmethod
+    def euler_number(cls, n):
+        """Return the signed Euler number E_n, with E_2 = -1."""
+        return cls._own(_i.require("euler_number")(_integer(n, 64)), ValueError)
+
+    @classmethod
+    def ramanujan_tau(cls, n):
+        """Return the q^n coefficient of the modular discriminant for n >= 0."""
+        return cls._own(_i.require("ramanujan_tau")(_size(n)), ValueError)
+
+    def power_sum(self, k):
+        """Return 1**k + ... + self**k for nonnegative integers self and k."""
+        return self._own(_i.require("power_sum")(self, _integer(k, 64)), ValueError)
+
 
 class Rational(_Number):
     """Exact fraction built from integers, a numeric string or a finite float."""
@@ -617,6 +666,35 @@ class Rational(_Number):
     def as_integer_ratio(self):
         """Return the reduced numerator and denominator as Python integers."""
         return int(self.numerator), int(self.denominator)
+
+    @classmethod
+    def bernoulli(cls, n):
+        """Return B_n in the convention B_1 = -1/2."""
+        return cls._own(_r.require("bernoulli")(_integer(n, 64)), ValueError)
+
+    @classmethod
+    def bernoulli_numbers(cls, n):
+        """Return the tuple (B_0, ..., B_n) in one evaluation."""
+        ptr = _r.require("bernoulli_numbers")(_integer(n, 64))
+        return Matrix._own(ptr, ValueError)[0]
+
+    def bernoulli_polynomial(self, n):
+        """Evaluate B_n(self) exactly."""
+        return self._own(_r.require("bernoulli_polynomial")(self, _integer(n, 64)), ValueError)
+
+    def euler_polynomial(self, n):
+        """Evaluate E_n(self) exactly."""
+        return self._own(_r.require("euler_polynomial")(self, _integer(n, 64)), ValueError)
+
+    @classmethod
+    def riemann_zeta_at_nonpositive(cls, n):
+        """Return the exact Riemann zeta value at -n."""
+        return cls._own(_r.require("riemann_zeta_at_nonpositive")(_integer(n, 64)), ValueError)
+
+    def hurwitz_zeta_at_nonpositive(self, n):
+        """Return zeta(-n, self) for a positive rational shift."""
+        op = _r.require("hurwitz_zeta_at_nonpositive")
+        return self._own(op(self, _integer(n, 64)), ValueError)
 
     def square(self):
         """Return the exact square."""
@@ -676,7 +754,70 @@ def _binary_exponent(exact):
     return int(exact.partition("p")[2].partition("@")[0])
 
 
-class Float(_Number):
+class _ZetaFunctions:
+    """Certified special functions shared by real and complex inputs."""
+
+    __slots__ = ()
+
+    def _special(self, name, precision, rounding, *args):
+        op = self._api.require(name)
+        bits = self.precision if precision is None else _precision(precision)
+        return self._own(op(self, *args, bits, _mode(rounding, RoundingMode)), ValueError)
+
+    def _hurwitz(self, name, a, precision, rounding):
+        if isinstance(a, Rational):
+            return self._special(name + "_rational", precision, rounding, a)
+        if precision is None and isinstance(a, Float):
+            precision = max(self.precision, a.precision)
+        shift = Float._coerce(a)
+        if shift is NotImplemented:
+            raise TypeError("expected a real shift")
+        return self._special(name, precision, rounding, shift)
+
+    def riemann_zeta(self, precision=None, rounding=RoundingMode.NEAREST):
+        return self._special("riemann_zeta", precision, rounding)
+
+    def zeta_derivative(self, precision=None, rounding=RoundingMode.NEAREST):
+        return self._special("zeta_derivative", precision, rounding)
+
+    def zeta_regularized(self, precision=None, rounding=RoundingMode.NEAREST):
+        """Return zeta(s) - 1/(s-1), including the finite limit at s=1."""
+        return self._special("zeta_regularized", precision, rounding)
+
+    def zeta_regularized_derivative(self, precision=None, rounding=RoundingMode.NEAREST):
+        """Differentiate zeta(s) - 1/(s-1), including at s=1."""
+        return self._special("zeta_regularized_derivative", precision, rounding)
+
+    def hurwitz_zeta(self, a, precision=None, rounding=RoundingMode.NEAREST):
+        """Evaluate zeta(s,a). A Rational shift stays exact."""
+        return self._hurwitz("hurwitz_zeta", a, precision, rounding)
+
+    def hurwitz_zeta_derivative(self, a, precision=None, rounding=RoundingMode.NEAREST):
+        """Differentiate zeta(s,a) with respect to s."""
+        return self._hurwitz("hurwitz_zeta_derivative", a, precision, rounding)
+
+    def hurwitz_zeta_regularized(self, a, precision=None, rounding=RoundingMode.NEAREST):
+        """Return zeta(s,a) - 1/(s-1), with value -digamma(a) at s=1."""
+        return self._hurwitz("hurwitz_zeta_regularized", a, precision, rounding)
+
+    def hurwitz_zeta_regularized_derivative(self, a, precision=None, rounding=RoundingMode.NEAREST):
+        """Differentiate zeta(s,a) - 1/(s-1) with respect to s."""
+        return self._hurwitz("hurwitz_zeta_regularized_derivative", a, precision, rounding)
+
+    def dirichlet_eta(self, precision=None, rounding=RoundingMode.NEAREST):
+        """Return the alternating zeta function, with value log(2) at 1."""
+        return self._special("dirichlet_eta", precision, rounding)
+
+    def dirichlet_beta(self, precision=None, rounding=RoundingMode.NEAREST):
+        """Return the L-function of the quadratic character modulo 4."""
+        return self._special("dirichlet_beta", precision, rounding)
+
+    def riemann_xi(self, precision=None, rounding=RoundingMode.NEAREST):
+        """Return the entire Riemann xi function, with xi(0) = xi(1) = 1/2."""
+        return self._special("riemann_xi", precision, rounding)
+
+
+class Float(_Number, _ZetaFunctions):
     """Binary float with explicit precision in bits. Defaults to 53 bits."""
 
     __slots__ = ()
@@ -1316,8 +1457,13 @@ class Float(_Number):
         """Return Jacobi dn(u | m) with m = self in [0, 1]."""
         return self._math("jacobi_dn", (u,), precision, rounding)
 
-    def riemann_zeta(self, precision=None, rounding=RoundingMode.NEAREST):
-        return self._math("riemann_zeta", (), precision, rounding)
+    def riemann_siegel_theta(self, precision=None, rounding=RoundingMode.NEAREST):
+        """Return the continuous Riemann-Siegel phase theta(t) with theta(0)=0."""
+        return self._special("riemann_siegel_theta", precision, rounding)
+
+    def hardy_z(self, precision=None, rounding=RoundingMode.NEAREST):
+        """Return the real Hardy function Z(t) on the critical line."""
+        return self._special("hardy_z", precision, rounding)
 
     def digamma(self, precision=None, rounding=RoundingMode.NEAREST):
         return self._math("digamma", (), precision, rounding)
@@ -1327,9 +1473,6 @@ class Float(_Number):
 
     def airy_bi(self, precision=None, rounding=RoundingMode.NEAREST):
         return self._math("airy_bi", (), precision, rounding)
-
-    def hurwitz_zeta(self, a, precision=None, rounding=RoundingMode.NEAREST):
-        return self._math("hurwitz_zeta", (a,), precision, rounding)
 
     def _ordered(self, name, order, precision, rounding):
         operation = getattr(_f, name, None)
@@ -1546,7 +1689,7 @@ class _Pair(_Arithmetic):
         return self._own(self._api.sqrt(self), ValueError)
 
 
-class Complex(_Pair):
+class Complex(_Pair, _ZetaFunctions):
     """Finite complex number with two binary Float components."""
 
     __slots__ = ()
@@ -1624,6 +1767,24 @@ class Complex(_Pair):
 
     def conjugate(self):
         return self._own(_c.conj(self))
+
+    def digamma(self, precision=None, rounding=RoundingMode.NEAREST):
+        return self._special("digamma", precision, rounding)
+
+    def polygamma(self, order, precision=None, rounding=RoundingMode.NEAREST):
+        return self._special("polygamma", precision, rounding, _integer(order, 64))
+
+    def gamma_r(self, precision=None, rounding=RoundingMode.NEAREST):
+        """Return pi**(-s/2) Gamma(s/2)."""
+        return self._special("gamma_r", precision, rounding)
+
+    def gamma_c(self, precision=None, rounding=RoundingMode.NEAREST):
+        """Return 2 (2 pi)**(-s) Gamma(s)."""
+        return self._special("gamma_c", precision, rounding)
+
+    def completed_zeta(self, precision=None, rounding=RoundingMode.NEAREST):
+        """Return Gamma_R(s) zeta(s), with poles at s=0 and s=1."""
+        return self._special("completed_zeta", precision, rounding)
 
 
 def _ordered(lo, hi):

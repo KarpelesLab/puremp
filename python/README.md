@@ -319,6 +319,57 @@ bits. Arithmetic uses `+`, `-`, `*` and `/`. The principal square root
 respects a negative imaginary zero on the negative real axis.
 `complex(z)` converts both components to Python binary64 floats.
 
+## Exact special values and zeta functions
+
+`Rational.bernoulli_numbers(n)` returns all values from B₀ through Bₙ with
+B₁ = −1/2. For one index use `Rational.bernoulli(n)` or the signed
+`Int.euler_number(n)`. The polynomial methods evaluate at the receiver.
+The nonpositive zeta methods take a nonnegative index n and evaluate at −n.
+
+```pycon
+>>> from puremp import Int, Rational, Float, Complex, RoundingMode
+>>> Rational.bernoulli_numbers(3)
+(Rational('1'), Rational('-1/2'), Rational('1/6'), Rational('0'))
+>>> a = Rational(1, 3)
+>>> a.bernoulli_polynomial(2), a.euler_polynomial(2)
+(Rational('-1/18'), Rational('-2/9'))
+>>> a.hurwitz_zeta_at_nonpositive(1), Rational.riemann_zeta_at_nonpositive(3)
+(Rational('1/36'), Rational('1/120'))
+>>> Int(10).power_sum(3), Int.ramanujan_tau(6)
+(Int('3025'), Int('-6048'))
+
+```
+
+`Float` and `Complex` provide `riemann_zeta`, `zeta_derivative`,
+`zeta_regularized` and `zeta_regularized_derivative`. Regularization
+subtracts 1/(s−1) before evaluation or differentiation and includes s=1.
+The matching `hurwitz_zeta` family takes a positive real shift. Passing a
+`Rational` keeps that shift exact. Derivatives are with respect to s.
+
+```pycon
+>>> p = 128
+>>> Float(-1, 8).hurwitz_zeta(a, p) == Float(Rational(1, 36), p)
+True
+>>> Float(1).zeta_regularized() == Float.euler_gamma()
+True
+>>> s = Complex(1, 1, precision=p)
+>>> s.riemann_xi() == (1-s).riemann_xi()
+True
+>>> Float(1).dirichlet_eta(3, RoundingMode.TOWARD_POSITIVE) == 0.75
+True
+>>> Float(14).hardy_z() < 0 < Float(15).hardy_z()
+True
+
+```
+
+Both types also implement `dirichlet_eta`, `dirichlet_beta` and the
+entire `riemann_xi`. For real ordinates use `riemann_siegel_theta`
+and `hardy_z`. A `Complex` argument also provides `digamma`,
+`polygamma(order)`, `gamma_r`, `gamma_c` and `completed_zeta`.
+These methods accept a bit precision and a `RoundingMode`. Domain
+errors, poles and failures to certify rounding within the native work
+limits raise `ValueError`.
+
 ## Real intervals
 
 ```pycon

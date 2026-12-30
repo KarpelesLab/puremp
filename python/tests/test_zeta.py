@@ -1,0 +1,113 @@
+"""Exact special values and the real and complex analytic families."""
+
+import unittest
+from unittest.mock import patch
+
+from puremp import Complex, Float, Int, Rational, RoundingMode
+
+
+class ExactValues(unittest.TestCase):
+    def test_numbers(self):
+        self.assertEqual(Rational.bernoulli(12), Rational(-691, 2730))
+        self.assertEqual(Rational.bernoulli_numbers(3), (1, Rational(-1, 2), Rational(1, 6), 0))
+        self.assertEqual(Int.euler_number(10), -50521)
+        self.assertEqual(Int.euler_number(11), 0)
+        self.assertEqual(Int.ramanujan_tau(6), -6048)
+        self.assertEqual(Int(0).power_sum(0), 0)
+        n = Int(10**123 + 7)
+        self.assertEqual(n.power_sum(3), (n * (n + 1) // 2)**2)
+        for k in range(16):
+            self.assertEqual(Int(42).power_sum(k), sum(i**k for i in range(1, 43)))
+
+    def test_polynomials(self):
+        x = Rational(1, 3)
+        self.assertEqual(x.bernoulli_polynomial(2), Rational(-1, 18))
+        self.assertEqual(x.hurwitz_zeta_at_nonpositive(1), Rational(1, 36))
+        self.assertEqual(Rational.riemann_zeta_at_nonpositive(3), Rational(1, 120))
+        for k in range(1, 17):
+            self.assertEqual((x + 1).bernoulli_polynomial(k) - x.bernoulli_polynomial(k),
+                             k * x**(k - 1))
+            self.assertEqual((x + 1).euler_polynomial(k) + x.euler_polynomial(k), 2 * x**k)
+            self.assertEqual(Rational(1).hurwitz_zeta_at_nonpositive(k),
+                             Rational.riemann_zeta_at_nonpositive(k))
+
+    def test_errors(self):
+        with self.assertRaises(OverflowError):
+            Int.euler_number(-1)
+        with self.assertRaises(OverflowError):
+            Int.ramanujan_tau(1 << 80)
+        with self.assertRaises(ValueError):
+            Rational.bernoulli_numbers(2049)
+        with self.assertRaises(ValueError):
+            Int(-2).power_sum(3)
+        with self.assertRaises(ValueError):
+            Rational(-1).hurwitz_zeta_at_nonpositive(1)
+        with patch.object(Int._api, "euler_number", None):
+            with self.assertRaises(NotImplementedError):
+                Int.euler_number(2)
+
+
+class Analytic(unittest.TestCase):
+    def test_exact_shifts(self):
+        third = Rational(1, 3)
+        for cls in (Float, Complex):
+            for mode in RoundingMode:
+                x = cls(-1, precision=7)
+                self.assertEqual(x.hurwitz_zeta(third, 123, mode), Float(Rational(1, 36), 123, mode))
+                self.assertEqual(x.hurwitz_zeta(Float(1, 72)).precision, 72)
+                self.assertEqual(x.hurwitz_zeta(1, 90, mode), x.riemann_zeta(90, mode))
+            x = cls(1)
+            self.assertEqual(x.hurwitz_zeta_regularized(third), 3.1320337800208065)
+            self.assertEqual(x.hurwitz_zeta_regularized_derivative(third), 3.25955751591791)
+            self.assertEqual(x.hurwitz_zeta_regularized(0.5), 1.9635100260214235)
+            self.assertEqual(x.hurwitz_zeta_regularized_derivative(0.5), 1.3534596808049415)
+            self.assertEqual(cls(0).hurwitz_zeta_derivative(third), 0.06648211372309433)
+            self.assertEqual(cls(0).hurwitz_zeta_derivative(0.5), -0.34657359027997264)
+
+    def test_real_axis(self):
+        for cls in (Float, Complex):
+            self.assertEqual(cls(1).dirichlet_eta(3, RoundingMode.TOWARD_POSITIVE), 0.75)
+            self.assertEqual(cls(1).dirichlet_eta(3, RoundingMode.TOWARD_NEGATIVE), 0.625)
+            self.assertEqual(cls(2).dirichlet_beta(), 0.915965594177219)
+            self.assertEqual(cls(1).zeta_regularized(), 0.5772156649015329)
+            self.assertEqual(cls(1).zeta_regularized_derivative(), 0.07281584548367673)
+            self.assertEqual(cls(0).zeta_derivative(), -0.9189385332046728)
+            self.assertEqual(cls(0).riemann_xi(), 0.5)
+            self.assertEqual(cls(1).riemann_xi(), 0.5)
+        self.assertEqual(Float(1).riemann_siegel_theta(), -1.7675479528122904)
+        self.assertEqual(Float(1).hardy_z(), -0.7363054628673177)
+        self.assertLess(Float(14).hardy_z(), 0)
+        self.assertGreater(Float(15).hardy_z(), 0)
+
+    def test_complex(self):
+        s = Complex(1, 1)
+        self.assertEqual(s.riemann_zeta(), 0.5821580597520036 - 0.9268485643308071j)
+        self.assertEqual(s.hurwitz_zeta(Rational(1, 3)), 1.4973099898094044 + 1.6347005514238342j)
+        self.assertEqual(s.zeta_derivative(), 1.073808976115708 - 0.010079844187632442j)
+        self.assertEqual(s.riemann_xi(131), (1 - s).riemann_xi(131))
+        self.assertEqual(s.digamma(), 0.09465032062247698 + 1.0766740474685812j)
+        self.assertEqual(s.polygamma(0), s.digamma())
+        self.assertEqual(s.polygamma(1), 0.4630000966227638 - 0.7942335427593189j)
+        self.assertTrue(Complex(0.5, 512).polygamma(1, 128).real > 0)
+        self.assertEqual(Complex(2).gamma_r(120), Complex(1).gamma_c(120))
+        self.assertEqual(Complex(2).completed_zeta(), 0.5235987755982989)
+
+    def test_errors(self):
+        with self.assertRaises(ValueError):
+            Complex(1).riemann_zeta()
+        with self.assertRaises(ValueError):
+            Complex(1).completed_zeta()
+        with self.assertRaises(TypeError):
+            Float(2).hurwitz_zeta(1j)
+        with self.assertRaises(OverflowError):
+            Complex(2).polygamma(-1)
+        with self.assertRaises(TypeError):
+            Complex(2).hurwitz_zeta(1, rounding=2)
+        with self.assertRaises(ValueError):
+            Float(1).riemann_xi(precision=0)
+        with self.assertRaises(ValueError):
+            Float(2).hurwitz_zeta(Rational(0))
+        with patch.object(Float._api, "hurwitz_zeta_rational", None):
+            self.assertEqual(Float(2).hurwitz_zeta(1), Float(2).riemann_zeta())
+            with self.assertRaises(NotImplementedError):
+                Float(2).hurwitz_zeta(Rational(1, 3))

@@ -508,6 +508,42 @@ True
 
 ```
 
+## Quadratic fields
+
+Pass the fundamental discriminant D with |D| ≤ 65,536 to
+`QuadraticZeta`. The field ℚ(i) has D = −4. Its Dedekind zeta is the
+product of the Riemann zeta function and Dirichlet beta.
+
+```pycon
+>>> from puremp import QuadraticZeta, Float, Rational
+>>> k = QuadraticZeta(-4)
+>>> k.character == DirichletCharacter.quadratic(-4)
+True
+>>> k.coefficients(10).coefficient(5) == 2
+True
+>>> k.summatory(10) == 9
+True
+>>> k.zeta_at_nonpositive(0) == Rational(-1, 4)
+True
+>>> k.residue(100) == Float.pi(100) / 4
+True
+>>> QuadraticZeta(5).completed_zeta(-2) == QuadraticZeta(5).completed_zeta(3)
+True
+
+```
+
+`coefficients(N)` returns a `DirichletSeries` counting ideals of each
+positive norm through N ≤ 2²⁰. `summatory(N)` counts the ideals directly
+for N ≤ 2⁴⁸. `euler_factor(p)` gives the local factor at a prime.
+
+`zeta(s)` and `zeta_derivative(s)` return a `Float` for real arguments
+and a `Complex` for complex arguments. At the pole s = 1 use `residue()`,
+`finite_part()` and `euler_kronecker()` to get the leading coefficient,
+constant term and their ratio (constant term divided by residue).
+`completed_zeta(s)` includes the archimedean factors and has poles at
+0 and 1. `xi(s)` multiplies the completion by s(s−1)/2 and evaluates
+the limits at both poles. Both methods return a `Complex`.
+
 ## Modular forms and critical L-values
 
 Index a `QExpansion` by its actual exponent. The known range runs from

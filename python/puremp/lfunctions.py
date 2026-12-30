@@ -11,7 +11,7 @@ from . import (
 )
 
 __all__ = [
-    "DirichletCharacter", "DirichletSeries", "EulerFactor", "EulerProductPlan",
+    "DirichletCharacter", "DirichletSeries", "EulerFactor", "EulerProductPlan", "QuadraticZeta",
     "QExpansion", "ModularFormBasis", "LevelOneCuspForm", "ManinRelations", "CriticalPeriods",
 ]
 
@@ -45,6 +45,24 @@ class _Object(_Handle):
     def _call(cls, name, *args, result=None, error=ValueError):
         ptr = cls._api.require(name)(*args)
         return (result or cls)._own(ptr, error)
+
+    def _evaluate(self, name, s, precision, rounding, *, real=True, completed=False):
+        if precision is None:
+            precision = s.precision if isinstance(s, (Float, Complex)) else 53
+        args = _rounded(precision, rounding)
+        if isinstance(s, complex):
+            s = Complex(s)
+        if not isinstance(s, Complex):
+            s = Float._coerce(s)
+            if s is NotImplemented:
+                raise TypeError("expected a real or complex number")
+        if completed:
+            result, s = Complex, Complex(s)
+        elif isinstance(s, Complex) or not real:
+            result, s, name = Complex, Complex(s), "complex_" + name
+        else:
+            result = Float
+        return self._call(name, self, s, *args, result=result)
 
 
 _ch = _API("character", aggregate=True)
@@ -224,35 +242,17 @@ class DirichletCharacter(_Object):
         """Return coefficients in the common order for characters of equal modulus."""
         return _row(_ch.require("jacobi_sum_coefficients")(self, _expect(other, DirichletCharacter)))
 
-    def _evaluate(self, name, s, precision, rounding):
-        if precision is None:
-            precision = s.precision if isinstance(s, (Float, Complex)) else 53
-        args = _rounded(precision, rounding)
-        if isinstance(s, complex):
-            s = Complex(s)
-        if not isinstance(s, Complex):
-            s = Float._coerce(s)
-            if s is NotImplemented:
-                raise TypeError("expected a real or complex number")
-        if name == "completed_l":
-            result, s = Complex, Complex(s)
-        elif isinstance(s, Complex) or not self.is_real:
-            result, s, name = Complex, Complex(s), "complex_" + name
-        else:
-            result = Float
-        return self._call(name, self, s, *args, result=result)
-
     def l(self, s, precision=None, rounding=RoundingMode.NEAREST):
         """Return L(s,chi), as a Float when both arguments are real."""
-        return self._evaluate("l", s, precision, rounding)
+        return self._evaluate("l", s, precision, rounding, real=self.is_real)
 
     def l_derivative(self, s, precision=None, rounding=RoundingMode.NEAREST):
         """Return the derivative with respect to s."""
-        return self._evaluate("l_derivative", s, precision, rounding)
+        return self._evaluate("l_derivative", s, precision, rounding, real=self.is_real)
 
     def completed_l(self, s, precision=None, rounding=RoundingMode.NEAREST):
         """Return completed L(s,chi) as a Complex value."""
-        return self._evaluate("completed_l", s, precision, rounding)
+        return self._evaluate("completed_l", s, precision, rounding, completed=True)
 
     def gauss_sum(self, precision=53, rounding=RoundingMode.NEAREST):
         return self._call("gauss_sum", self, *_rounded(precision, rounding), result=Complex)
@@ -570,6 +570,95 @@ class EulerProductPlan(_Object):
 
     def __reduce__(self):
         return type(self), (self.through,)
+
+
+_k = _API("quadratic_zeta", aggregate=True)
+_K = _k.ptr
+_k.optional("new", _K, _I64)
+_k.optional("discriminant", _I64, _K)
+_k.optional("character", _H, _K)
+_k.optional("euler_factor", _E, _K, _Size)
+_k.optional("coefficients", _S, _K, _Size)
+_k.optional("summatory", _I, _K, _U64)
+_k.optional("at_nonpositive", _R, _K, _U64)
+for _name in ("residue", "finite_part", "euler_kronecker"):
+    _k.optional(_name, _F, _K, _U64, _CInt)
+for _name in ("value", "derivative"):
+    _k.optional(_name, _F, _K, _F, _U64, _CInt)
+    _k.optional("complex_" + _name, _C, _K, _C, _U64, _CInt)
+for _name in ("completed", "xi"):
+    _k.optional(_name, _C, _K, _C, _U64, _CInt)
+
+
+class QuadraticZeta(_Object):
+    """Dedekind zeta function of a quadratic field with fundamental discriminant D."""
+
+    __slots__ = ()
+    _api = _k
+
+    def __new__(cls, discriminant):
+        return cls._call("new", _integer(discriminant, 64, signed=True))
+
+    def __reduce__(self):
+        return type(self), (self.discriminant,)
+
+    def __eq__(self, other):
+        if not isinstance(other, QuadraticZeta):
+            return NotImplemented
+        return self.discriminant == other.discriminant
+
+    @property
+    def discriminant(self):
+        return _checked(_k.discriminant(self), 0)
+
+    @property
+    def character(self):
+        """The primitive Kronecker character (D/n)."""
+        return self._call("character", self, result=DirichletCharacter)
+
+    def euler_factor(self, p):
+        """Return the local Euler factor at a prime."""
+        return self._call("euler_factor", self, _size(p), result=EulerFactor)
+
+    def coefficients(self, through):
+        """Return a DirichletSeries counting ideals of each positive norm."""
+        return self._call("coefficients", self, _size(through), result=DirichletSeries)
+
+    def summatory(self, through):
+        """Count nonzero integral ideals of norm at most through, up to 2**48."""
+        return self._call("summatory", self, _integer(through, 64), result=Int)
+
+    def zeta_at_nonpositive(self, n):
+        """Return exact zeta_K(-n) as a Rational."""
+        return self._call("at_nonpositive", self, _integer(n, 64), result=Rational)
+
+    def residue(self, precision=53, rounding=RoundingMode.NEAREST):
+        """Return the residue at s=1."""
+        return self._call("residue", self, *_rounded(precision, rounding), result=Float)
+
+    def finite_part(self, precision=53, rounding=RoundingMode.NEAREST):
+        """Return the constant term of the Laurent expansion at s=1."""
+        return self._call("finite_part", self, *_rounded(precision, rounding), result=Float)
+
+    def euler_kronecker(self, precision=53, rounding=RoundingMode.NEAREST):
+        """Return the finite part divided by the residue, rounded once."""
+        return self._call("euler_kronecker", self, *_rounded(precision, rounding), result=Float)
+
+    def zeta(self, s, precision=None, rounding=RoundingMode.NEAREST):
+        """Return zeta_K(s), with a pole at s=1."""
+        return self._evaluate("value", s, precision, rounding)
+
+    def zeta_derivative(self, s, precision=None, rounding=RoundingMode.NEAREST):
+        """Return the derivative of zeta_K with respect to s."""
+        return self._evaluate("derivative", s, precision, rounding)
+
+    def completed_zeta(self, s, precision=None, rounding=RoundingMode.NEAREST):
+        """Return the completed zeta function as a Complex, with poles at 0 and 1."""
+        return self._evaluate("completed", s, precision, rounding, completed=True)
+
+    def xi(self, s, precision=None, rounding=RoundingMode.NEAREST):
+        """Return s*(s-1)/2 times the completion, including limits at 0 and 1."""
+        return self._evaluate("xi", s, precision, rounding, completed=True)
 
 
 _q = _API("qexpansion", aggregate=True)

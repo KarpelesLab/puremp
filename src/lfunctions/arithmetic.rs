@@ -7,6 +7,8 @@ use super::{
 use crate::{Error, Int, Limits, Result, int_roots::primes_up_to};
 use alloc::{vec, vec::Vec};
 
+mod log_derivative;
+
 /// A prefix of a formal Dirichlet series with integer coefficients.
 ///
 /// The entries are `a(1), …, a(N)`. The series is known through N.
@@ -499,13 +501,20 @@ impl EulerProductPlan {
                 Ok(())
             })?;
         }
+        self.fill_mixed(&mut coefficients, &mut remaining)?;
+        Ok(DirichletSeries { coefficients })
+    }
+
+    // Given every prime power, recover the other coefficients in increasing
+    // order. Both q and m in a nontrivial split are smaller than the index.
+    fn fill_mixed(&self, coefficients: &mut [Int], remaining: &mut usize) -> Result<()> {
         for (i, &[q, m]) in self.splits.iter().enumerate() {
             if m > 1 {
                 let x = coefficients[q as usize - 1].mul(&coefficients[m as usize - 1]);
-                charge(&mut remaining, &x)?;
+                charge(remaining, &x)?;
                 coefficients[i] = x;
             }
         }
-        Ok(DirichletSeries { coefficients })
+        Ok(())
     }
 }

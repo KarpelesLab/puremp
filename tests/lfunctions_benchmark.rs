@@ -297,3 +297,66 @@ fn modular_convolution() {
         );
     }
 }
+
+// Direct convolution identities for logarithmic derivatives, with Ω(n)
+// tabulated in advance for the reference paths.
+#[test]
+#[ignore = "manual paired release timings"]
+fn log_derivative() {
+    let n = 65_536;
+    let f = DirichletSeries::divisor_sigma(1, n).unwrap();
+    let b = f.log_derivative_coefficients().unwrap();
+    let mut omega = vec![0u64; n + 1];
+    for p in 2..=n {
+        if omega[p] == 0 {
+            for m in (p..=n).step_by(p) {
+                let mut d = m;
+                while d % p == 0 {
+                    d /= p;
+                    omega[m] += 1;
+                }
+            }
+        }
+    }
+    pair(
+        "log derivative of sigma_1",
+        || {
+            let df = f
+                .coefficients()
+                .iter()
+                .zip(&omega[1..])
+                .map(|(a, &k)| a.mul_u64(k))
+                .collect();
+            DirichletSeries::new(df)
+                .unwrap()
+                .convolve(&f.inverse().unwrap())
+                .unwrap()
+                .into_coefficients()
+        },
+        || f.log_derivative_coefficients().unwrap(),
+    );
+    pair(
+        "recover sigma_1",
+        || {
+            // At each m solve Ω(m)a(m) = (a*b)(m), then scatter.
+            let mut a = vec![Int::ZERO; n];
+            a[0] = Int::ONE;
+            for m in 1..=n {
+                let (head, tail) = a.split_at_mut(m);
+                let x = &mut head[m - 1];
+                if omega[m] > 1 {
+                    *x = x.div_exact(&Int::from(omega[m]));
+                }
+                if m <= n / 2 {
+                    for (y, k) in tail[m - 1..].iter_mut().step_by(m).zip(&b[1..]) {
+                        if !k.is_zero() {
+                            y.addmul(x, k);
+                        }
+                    }
+                }
+            }
+            DirichletSeries::new(a).unwrap()
+        },
+        || DirichletSeries::from_log_derivative_coefficients(&b).unwrap(),
+    );
+}

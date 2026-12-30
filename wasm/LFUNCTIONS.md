@@ -698,6 +698,7 @@ limit. Use `eulerFactor(p)` at a prime, including primes dividing
 the level.
 
 ```js
+const { DirichletCharacter, EisensteinSeries } = require('./pkg/lfunctions/puremp.js');
 const one = DirichletCharacter.principal(1);
 const beta = DirichletCharacter.quadratic(-4);
 const f = new EisensteinSeries(1, one, beta);

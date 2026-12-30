@@ -196,3 +196,67 @@ fn order_and_polynomial_signs_beyond_4096_bisections() {
     );
     assert!(x < z && z > y);
 }
+
+#[test]
+fn radicals_of_close_roots_and_negative_numbers() {
+    let p = poly(&[-2, 0, 1]);
+    let q = Poly::new(vec![
+        Rational::from(-2).sub(&Rational::power_of_two(-80)),
+        Rational::ZERO,
+        Rational::ONE,
+    ]);
+    let x = p.mul(&q).mul(&poly(&[0, 1]));
+    let a = Algebraic::real_root_of(&x, 3).unwrap();
+    assert_eq!(a, root_sqrt(2));
+    let f = a.sqrt();
+    assert_eq!(
+        f,
+        Algebraic::new(poly(&[-2, 0, 0, 0, 1]), 1.into(), 2.into())
+    );
+    let b = Algebraic::real_root_of(&x, 4).unwrap();
+    assert!(f < b.sqrt());
+
+    let minus = a.neg();
+    let r = minus.checked_rootn(3).unwrap();
+    assert_eq!(
+        r,
+        Algebraic::new(poly(&[-2, 0, 0, 0, 0, 0, 1]), (-2).into(), (-1).into())
+    );
+    assert_eq!(minus.checked_rootn(4), Err(puremp::Error::Domain));
+    assert_eq!(a.checked_rootn(0), Err(puremp::Error::Domain));
+    assert_eq!(a.checked_rootn(1), Ok(a.clone()));
+    assert_eq!(a.checked_rootn(u32::MAX), Err(puremp::Error::ResourceLimit));
+    let q = Algebraic::from(Rational::new((-27).into(), 125.into()));
+    assert_eq!(
+        q.checked_rootn(3).unwrap().as_rational(),
+        Some(&Rational::new((-3).into(), 5.into()))
+    );
+    let c = Algebraic::from(Rational::from(-2))
+        .checked_rootn(3)
+        .unwrap();
+    assert!(c < Algebraic::from(Rational::MINUS_ONE));
+    assert_eq!(c.mul(&c).mul(&c).as_rational(), Some(&Rational::from(-2)));
+}
+
+#[test]
+fn adaptive_refinement_and_cancelling_results() {
+    let mut x = root_sqrt(2);
+    let width = Rational::power_of_two(-4200);
+    x.refine_below(&width);
+    let (a, b) = x.interval();
+    assert!(a < b && b.sub(a) <= width);
+    assert!(a.mul(a) < Rational::from(2) && b.mul(b) > Rational::from(2));
+    let tiny = Algebraic::from(width.clone());
+    let y = root_sqrt(3).mul(&tiny);
+    let z = root_sqrt(2).add(&y);
+    assert!(x < z);
+    // The other sum √2 − 2⁻⁴²⁰⁰√3 is within 2⁻⁴¹⁹⁸.
+    assert!(x.add(&tiny) < z);
+    assert!(x.add(&tiny).add(&tiny) > z);
+}
+
+#[test]
+#[should_panic(expected = "nonpositive width")]
+fn reject_impossible_width() {
+    root_sqrt(2).refine_below(&Rational::ZERO);
+}

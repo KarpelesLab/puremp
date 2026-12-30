@@ -55,23 +55,9 @@ fn q_i64(v: i64) -> Q {
 // Polynomial helpers (over ℚ)
 // ===========================================================================
 
-// Real-root isolation primitives are shared with the public `Poly<Rational>`
-// API in `crate::poly`.
-use crate::poly::sturm_count as count_roots;
-
-/// Returns the squarefree part `p / gcd(p, p′)` (monic).
-fn squarefree(p: &P) -> P {
-    p.squarefree_part()
-}
-
 /// Sign of `p(x)` as `-1`, `0`, or `1`.
 fn eval_sign(p: &P, x: &Q) -> i32 {
     p.eval(x).signum()
-}
-
-/// The Sturm chain of a squarefree polynomial.
-fn sturm_chain(p: &P) -> Vec<P> {
-    p.sturm_chain()
 }
 
 // ===========================================================================
@@ -371,24 +357,29 @@ impl Algebraic {
 
     /// Halves the isolating interval, keeping the half with the root.
     pub fn refine(&mut self) {
-        if self.lo == self.hi {
+        if self.is_rational() {
             return;
         }
-        let mid = self.lo.add(&self.hi).div(&q_i64(2));
-        let sm = eval_sign(&self.poly, &mid);
-        if sm == 0 {
-            // Inside a proper isolating interval only the (rational) value itself
-            // can be a root, so a rational midpoint hit is exactly the value.
-            self.lo = mid.clone();
-            self.hi = mid;
-            return;
-        }
-        // Anchor on `hi`: hi is never a spurious root (unlike lo, which may be an
-        // excluded root of the shared polynomial).
-        if sm == eval_sign(&self.poly, &self.hi) {
+        let mid = self.lo.add(&self.hi).mul(&Q::power_of_two(-1));
+        if self.cmp_rational(&mid) == Ordering::Less {
             self.hi = mid;
         } else {
             self.lo = mid;
+        }
+    }
+
+    // An irrational value lies strictly between a downward rounding
+    // and its successor. Intersect with the previous isolating interval
+    // to keep this root separate even when several round identically.
+    fn narrow(&mut self, bits: u64) {
+        let lo = self.to_float(bits, crate::RoundingMode::TowardNegative);
+        let hi = lo.next_up().to_rational().unwrap();
+        let lo = lo.to_rational().unwrap();
+        if lo > self.lo {
+            self.lo = lo;
+        }
+        if hi < self.hi {
+            self.hi = hi;
         }
     }
 
@@ -399,8 +390,10 @@ impl Algebraic {
             width.is_positive(),
             "Algebraic::refine_below: nonpositive width"
         );
+        let mut bits = 16;
         while self.hi.sub(&self.lo) > *width {
-            self.refine();
+            self.narrow(bits);
+            bits *= 2;
         }
     }
 
@@ -461,30 +454,26 @@ impl Algebraic {
 
     /// Returns `-self`.
     pub fn neg(&self) -> Algebraic {
-        // Root of p(−x); interval negates and flips, so the excluded lower end
-        // must first be moved off any spurious root.
-        let a = self.lo_off_root();
-        if a.is_rational() {
-            return Algebraic::from_rational(a.lo.neg());
+        if self.is_rational() {
+            return Self::from_rational(self.lo.neg());
         }
-        Algebraic {
-            poly: squarefree(&compose_neg(&a.poly)),
+        let a = self.reversible_interval();
+        Self {
+            poly: compose_neg(&a.poly).monic(),
             lo: a.hi.neg(),
             hi: a.lo.neg(),
         }
-        .normalized()
     }
 
-    /// `self` refined until its lower end is no root of the defining
-    /// polynomial. The end is excluded from `(lo, hi]`, so it may hold a
-    /// spurious root of a non-minimal polynomial, which an operation flipping
-    /// the interval (negation, negative scaling, reciprocal) would otherwise
-    /// turn into the included end. Refinement anchors on `hi`, so the value is
-    /// kept; the result may collapse to a rational.
-    fn lo_off_root(&self) -> Algebraic {
+    // A reversal turns the excluded lower end into the included
+    // upper end. Move it off any spurious root first. Also ensure
+    // a fixed nonzero sign so this works for reciprocals.
+    fn reversible_interval(&self) -> Self {
         let mut a = self.clone();
-        while a.lo != a.hi && eval_sign(&a.poly, &a.lo) == 0 {
-            a.refine();
+        let mut bits = 8;
+        while a.lo.is_zero() || a.lo.signum() != a.hi.signum() || eval_sign(&a.poly, &a.lo) == 0 {
+            a.narrow(bits);
+            bits *= 2;
         }
         a
     }
@@ -520,24 +509,16 @@ impl Algebraic {
 
     /// Returns `1/self`. Panics if `self` is zero.
     pub fn recip(&self) -> Algebraic {
-        assert!(self.signum() != 0, "Algebraic::recip: reciprocal of zero");
         if self.is_rational() {
-            return Algebraic::from_rational(self.lo.recip());
+            assert!(!self.lo.is_zero(), "Algebraic::recip: reciprocal of zero");
+            return Self::from_rational(self.lo.recip());
         }
-        // Root of the reversed polynomial xⁿ p(1/x); interval is [1/hi, 1/lo]
-        // (for a fixed-sign interval, which signum() has guaranteed).
-        let mut a = self.lo_off_root();
-        while !a.is_rational()
-            && (a.lo.signum() != a.hi.signum() || a.lo.is_zero() || a.hi.is_zero())
-        {
-            a.refine();
+        let a = self.reversible_interval();
+        Self {
+            poly: reverse_poly(&a.poly).monic(),
+            lo: a.hi.recip(),
+            hi: a.lo.recip(),
         }
-        if a.is_rational() {
-            return Algebraic::from_rational(a.lo.recip());
-        }
-        let rev = reverse_poly(&a.poly);
-        let (nlo, nhi) = (a.hi.recip(), a.lo.recip());
-        Algebraic::new(rev, nlo, nhi)
     }
 
     /// Returns `self / rhs`. Panics if `rhs` is zero.
@@ -550,43 +531,29 @@ impl Algebraic {
         if self.is_rational() {
             return Algebraic::from_rational(self.lo.add(c));
         }
-        Algebraic {
-            poly: squarefree(&compose_shift(&self.poly, c)),
+        Self {
+            poly: compose_shift(&self.poly, c),
             lo: self.lo.add(c),
             hi: self.hi.add(c),
         }
-        .normalized()
     }
 
     /// Multiplies by a rational (exact interval scale).
-    fn scale(&self, c: &Q) -> Algebraic {
-        if c.is_zero() {
-            return Algebraic::from_rational(Rational::ZERO);
+    fn scale(&self, c: &Q) -> Self {
+        if c.is_zero() || self.is_rational() {
+            return Self::from_rational(self.lo.mul(c));
         }
-        if self.is_rational() {
-            return Algebraic::from_rational(self.lo.mul(c));
-        }
-        if c.is_positive() {
-            return Algebraic {
-                poly: squarefree(&compose_scale(&self.poly, c)),
-                lo: self.lo.mul(c),
-                hi: self.hi.mul(c),
-            }
-            .normalized();
-        }
-        // A negative factor flips the interval: move the excluded lower end off
-        // any spurious root first.
-        let a = self.lo_off_root();
-        if a.is_rational() {
-            return Algebraic::from_rational(a.lo.mul(c));
-        }
-        let (lo, hi) = (a.hi.mul(c), a.lo.mul(c));
-        Algebraic {
-            poly: squarefree(&compose_scale(&a.poly, c)),
+        let (lo, hi) = if c.is_positive() {
+            (self.lo.mul(c), self.hi.mul(c))
+        } else {
+            let a = self.reversible_interval();
+            (a.hi.mul(c), a.lo.mul(c))
+        };
+        Self {
+            poly: compose_scale(&self.poly, c),
             lo,
             hi,
         }
-        .normalized()
     }
 
     /// Isolates the unique root of `poly` in the interval given by `interval_fn`
@@ -597,19 +564,27 @@ impl Algebraic {
         poly: &P,
         interval_fn: impl Fn(&Algebraic, &Algebraic) -> (Q, Q),
     ) -> Algebraic {
-        let sf = squarefree(poly);
-        let chain = sturm_chain(&sf);
+        let sequence = SturmSequence::new(poly);
         let mut a = self.clone();
         let mut b = rhs.clone();
-        for _ in 0..4096 {
+        let mut bits = 8;
+        loop {
+            // Both operands are irrational, hence strictly inside
+            // their intervals. Distinct resultant roots are separated
+            // by a positive distance, so refinement must terminate.
             let (lo, hi) = interval_fn(&a, &b);
-            if lo < hi && count_roots(&chain, &lo, &hi) == 1 {
-                return Algebraic::new(sf, lo, hi);
+            if sequence.count_real_roots_in(&lo, &hi) == 1 {
+                return Self {
+                    poly: sequence.squarefree_part(),
+                    lo,
+                    hi,
+                }
+                .normalized();
             }
-            a.refine();
-            b.refine();
+            a.narrow(bits);
+            b.narrow(bits);
+            bits *= 2;
         }
-        panic!("Algebraic::combine: failed to isolate the result root");
     }
 }
 
@@ -653,18 +628,11 @@ fn compose_shift(p: &P, c: &Q) -> P {
 
 /// `p(x / c)` cleared of denominators (root scales by `c`).
 fn compose_scale(p: &P, c: &Q) -> P {
-    // Root α of p ↦ cα is a root of p(x/c). Substitute and keep it polynomial:
-    // coefficient i becomes cᵢ / cⁱ; multiply through by c^deg to stay integral
-    // in spirit (rationals are fine either way).
-    let n = p.degree().unwrap_or(0);
-    let mut out = Vec::with_capacity(n + 1);
-    let mut cpow = Rational::ONE; // c^0
-    let cn = pow_q(c, n);
-    for i in 0..=n {
-        // term i: p_i * c^(n-i)
-        let factor = cn.div(&cpow); // c^(n-i)
-        out.push(p.coeff(i).mul(&factor));
-        cpow = cpow.mul(c);
+    let mut out = p.coeffs().to_vec();
+    let mut factor = Q::ONE;
+    for x in out.iter_mut().rev() {
+        *x = x.mul(&factor);
+        factor = factor.mul(c);
     }
     Poly::new(out)
 }
@@ -674,14 +642,6 @@ fn reverse_poly(p: &P) -> P {
     let mut c = p.coeffs().to_vec();
     c.reverse();
     Poly::new(c)
-}
-
-fn pow_q(c: &Q, n: usize) -> Q {
-    let mut acc = Rational::ONE;
-    for _ in 0..n {
-        acc = acc.mul(c);
-    }
-    acc
 }
 
 /// Kronecker sum `A ⊗ Iₙ + Iₘ ⊗ B`.
@@ -801,82 +761,69 @@ impl core::ops::Neg for Algebraic {
 }
 
 impl Algebraic {
-    /// Returns `√self` (the non-negative root). Panics if `self` is negative.
-    pub fn sqrt(&self) -> Algebraic {
-        assert!(self.signum() >= 0, "Algebraic::sqrt: negative radicand");
-        if self.signum() == 0 {
-            return Algebraic::from_rational(Rational::ZERO);
+    /// Returns the nonnegative square root. Panics on negative inputs.
+    pub fn sqrt(&self) -> Self {
+        self.checked_rootn(2)
+            .expect("Algebraic::sqrt: negative radicand")
+    }
+
+    /// Exact real nth root. Even indices select the nonnegative root.
+    /// A zero index or even root of a negative gives [`crate::Error::Domain`].
+    /// For n > 2 the substituted degree is limited to 512 unless the
+    /// input is a perfect rational nth power.
+    pub fn checked_rootn(&self, n: u32) -> crate::Result<Self> {
+        if n == 0 || (n.is_multiple_of(2) && self.signum() < 0) {
+            return Err(crate::Error::Domain);
         }
-        // Exact rational root (perfect square p/q): return it directly. This also
-        // dodges the isolation loop's blind spot where the bracket lands its
-        // excluded lower endpoint exactly on a rational root.
-        if self.is_rational()
-            && let (Some(sn), Some(sd)) = (
-                self.lo.numerator().sqrt_exact(),
-                self.lo.denominator().sqrt_exact(),
+        if n == 1 {
+            return Ok(self.clone());
+        }
+        if let Some(x) = self.as_rational()
+            && let (Some(a), Some(b)) = (
+                x.numerator().nth_root_exact(n),
+                x.denominator().nth_root_exact(n),
             )
         {
-            return Algebraic::from_rational(Rational::new(sn, sd));
+            return Ok(Self::from_rational(Q::new(a, b)));
         }
-        // √α is a root of p(x²); isolate it near the float square root.
-        let sub = compose_square(&self.poly);
-        let sf = squarefree(&sub);
-        let chain = sturm_chain(&sf);
-        let mut a = self.clone();
-        for _ in 0..4096 {
-            // Rational bracket of √[lo, hi] with lo, hi ≥ 0.
-            let lo = rational_sqrt_floor(&a.lo);
-            let hi = rational_sqrt_ceil(&a.hi);
-            if lo < hi && count_roots(&chain, &lo, &hi) == 1 {
-                return Algebraic::new(sf, lo, hi);
-            }
-            a.refine();
+        let k = usize::try_from(n).map_err(|_| crate::Error::ResourceLimit)?;
+        let degree = self
+            .poly
+            .degree()
+            .unwrap()
+            .checked_mul(k)
+            .ok_or(crate::Error::ResourceLimit)?;
+        if k > 2 && degree > 512 {
+            return Err(crate::Error::ResourceLimit);
         }
-        panic!("Algebraic::sqrt: failed to isolate the root");
-    }
-}
-
-/// `p(x²)`.
-fn compose_square(p: &P) -> P {
-    let n = p.degree().unwrap_or(0);
-    let mut out = alloc::vec![Rational::ZERO; 2 * n + 1];
-    for i in 0..=n {
-        out[2 * i] = p.coeff(i);
-    }
-    Poly::new(out)
-}
-
-/// A rational `≤ √q` (for `q ≥ 0`), within `2⁻³²`.
-fn rational_sqrt_floor(q: &Q) -> Q {
-    let (lo, _) = rational_sqrt_bracket(q);
-    lo
-}
-/// A rational `≥ √q` (for `q ≥ 0`), within `2⁻³²`.
-fn rational_sqrt_ceil(q: &Q) -> Q {
-    let (_, hi) = rational_sqrt_bracket(q);
-    hi
-}
-
-/// Brackets `√q` between two nearby rationals by bisection.
-fn rational_sqrt_bracket(q: &Q) -> (Q, Q) {
-    if q.signum() <= 0 {
-        return (Rational::ZERO, Rational::ZERO);
-    }
-    let mut lo = Rational::ZERO;
-    // Upper bound: max(1, q).
-    let mut hi = if *q > Rational::ONE {
-        q.clone()
-    } else {
-        Rational::ONE
-    };
-    let eps = Rational::new(Int::ONE, Int::ONE.mul_2k(32));
-    while hi.sub(&lo) > eps {
-        let mid = lo.add(&hi).div(&q_i64(2));
-        if mid.mul(&mid) <= *q {
-            lo = mid;
-        } else {
-            hi = mid;
+        let mut coefficients = alloc::vec![Q::ZERO; degree + 1];
+        for (a, c) in coefficients.iter_mut().step_by(k).zip(self.poly.coeffs()) {
+            *a = c.clone();
         }
+        let p = Poly::new(coefficients);
+        if let Some(x) = self.as_rational() {
+            // A nonzero rational that isn't a perfect power has one
+            // irrational root of its own sign.
+            let (lo, hi) = if x.is_positive() {
+                (Q::ZERO, x.clone().max(Q::ONE))
+            } else {
+                (x.clone().min(Q::MINUS_ONE), Q::ZERO)
+            };
+            return Ok(Self { poly: p, lo, hi });
+        }
+        // For an odd index, or on the positive half-line for an
+        // even index, t ↦ t^n preserves order. Thus the number of
+        // distinct roots above this one is unchanged. This also
+        // handles spurious zero factors and arbitrarily close roots.
+        let above = SturmSequence::new(&self.poly).count_real_roots_greater_than(&self.hi);
+        let sequence = SturmSequence::new(&p);
+        let index = sequence.real_root_count() - 1 - above;
+        let (lo, hi) = sequence.isolate_real_root(index).unwrap();
+        // A rational nth root would give a rational input.
+        Ok(Self {
+            poly: sequence.squarefree_part(),
+            lo,
+            hi,
+        })
     }
-    (lo, hi)
 }

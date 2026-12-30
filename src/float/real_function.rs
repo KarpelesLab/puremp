@@ -39,8 +39,9 @@ impl RealFunction {
     }
 
     /// Names of the positional arguments, empty for a constant.
-    /// Parameters named `n` (integer order) or `d` (discriminant) must
-    /// be integers. The elliptic parameter is the squared modulus.
+    /// Parameters named `n` (order, index or numerator) or `d`
+    /// (discriminant or denominator) must be integers.
+    /// The elliptic parameter is the squared modulus.
     pub const fn parameters(self) -> &'static [&'static str] {
         self.parameters
     }
@@ -193,6 +194,8 @@ functions! { |p, m|
     hypot(x, y) => x.checked_hypot(y, p, m);
     logaddexp(x, y) => x.checked_logaddexp(y, p, m);
     pow(x, y) => x.checked_pow(y, p, m);
+    powi(x, n) => x.checked_powi(integer(n)?, p, m);
+    pow_ratio(x, n, d) => x.checked_pow_ratio(integer(n)?, integer(d)?, p, m);
     gamma_p(a, x) => a.checked_gamma_p(x, p, m);
     gamma_q(a, x) => a.checked_gamma_q(x, p, m);
     gamma_p_inv(a, x) => a.checked_gamma_p_inv(x, p, m);
@@ -248,6 +251,10 @@ functions! { |p, m|
     riemann_xi(s) => s.checked_riemann_xi(p, m);
     #[cfg(feature = "complex")]
     riemann_siegel_theta(t) => t.checked_riemann_siegel_theta(p, m);
+    #[cfg(feature = "complex")]
+    riemann_siegel_theta_derivative(t) => t.checked_riemann_siegel_theta_derivative(p, m);
+    #[cfg(feature = "complex")]
+    gram_point(n) => Float::checked_gram_point(integer(n)?, p, m);
     #[cfg(feature = "complex")]
     hardy_z(t) => t.checked_hardy_z(p, m);
     #[cfg(feature = "complex")]

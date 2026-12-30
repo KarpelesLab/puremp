@@ -265,7 +265,20 @@ impl Interval {
     /// Integer powers on finite intervals. A negative power requires
     /// an interval excluding zero. Power zero returns the singleton one.
     pub fn checked_powi(&self, n: i64) -> Result<Self> {
+        self.checked_pow_ratio(n, 1)
+    }
+
+    /// Outward-rounded real power with a rational exponent. The
+    /// denominator must be nonzero. An even reduced denominator
+    /// requires a nonnegative interval. A negative exponent on an
+    /// interval containing zero gives [`Error::DivisionByZero`].
+    /// See [`Float::checked_pow_ratio`] for the rounding budget.
+    pub fn checked_pow_ratio(&self, n: i64, d: u32) -> Result<Self> {
         let p = self.finite_precision()?;
+        let (n, d) = Float::reduced_power(n, d)?;
+        if d.is_multiple_of(2) && self.lo.is_sign_negative() && !self.lo.is_zero() {
+            return Err(Error::Domain);
+        }
         if n == 0 {
             return Ok(Self::point(Float::from_int(&Int::ONE, p, DOWN)));
         }
@@ -280,10 +293,9 @@ impl Interval {
         if n < 0 {
             core::mem::swap(&mut a, &mut b);
         }
-        let exponent = Float::from_int(&Int::from(n), 64, DOWN);
         Ok(Self::new(
-            a.checked_pow(&exponent, p, DOWN)?,
-            b.checked_pow(&exponent, p, UP)?,
+            a.checked_pow_ratio(n, d, p, DOWN)?,
+            b.checked_pow_ratio(n, d, p, UP)?,
             p,
         ))
     }

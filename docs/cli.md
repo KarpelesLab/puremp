@@ -164,6 +164,7 @@ the following real functions, among others.
 | Group | Functions |
 | --- | --- |
 | Constants and lengths | `pi()`, `e()`, `ln2()`, `euler_gamma()`, `catalan()`, `sqrt(x)`, `hypot(x,y)` |
+| Powers and roots | `pow(x,y)`, `powi(x,n)`, `pow_ratio(x,n,d)`, `rootn(x,n)`, `cbrt(x)` |
 | Exponentials | `exp`, `exp2`, `exp10`, `expm1`, `exp2m1`, `exp10m1`, `exprel` |
 | Logarithms | `ln`, `log2`, `log10`, `log1p`, `log2p1`, `log10p1`, `log1pmx` |
 | Radians | `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2(y,x)`, `sinc`, `cosm1` |
@@ -181,8 +182,13 @@ the following real functions, among others.
 | Classical polynomials | `legendre(n, x)`, `hermite(n, x)`, `laguerre(n, x)`, `chebyshev_t(n, x)`, `chebyshev_u(n, x)` |
 | Hypergeometric functions | `hypergeometric_0f1(b, x)`, `hypergeometric_1f1(a, b, x)`, `hypergeometric_2f1(a, b, c, x)` |
 
+Use `pow_ratio(x,n,d)` for the real branch of a rational power. A
+negative x requires an odd denominator after reducing n/d. For example,
+`pow_ratio(-8,4,6)` returns 4 because 4/6 reduces to 2/3.
+
 With `complex` enabled, the real calculator also accepts
-`riemann_xi(s)`, `riemann_siegel_theta(t)`, `hardy_z(t)`, `hardy_z_derivative(t)` and
+`riemann_xi(s)`, `riemann_siegel_theta(t)`, `riemann_siegel_theta_derivative(t)`,
+`gram_point(n)`, `hardy_z(t)`, `hardy_z_derivative(t)` and
 the `_derivative`, `_regularized` and `_regularized_derivative`
 variants of both `zeta` and `hurwitz_zeta`. Regularization subtracts
 1/(s−1) before evaluation, giving a finite value at s = 1.

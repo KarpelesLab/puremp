@@ -278,3 +278,88 @@ fn roots_stress() {
         }
     }
 }
+
+// Bound x^(n/d) with two MPFR roots and two integer powers. MPFR
+// rounds both endpoints to the requested mode independently.
+fn check_ratio(case: u64) {
+    let (p, input, scale) = parameters(case);
+    let bits = p.min(4096);
+    let input = input.min(8192);
+    let (mantissa, z, _) = operand(input, case);
+    let shift = scale + 1 - input as i32;
+    let a = Float::from_int_exp(&mantissa, i64::from(shift), input.into(), Nearest);
+    let x = RFloat::with_val(input, z) << shift;
+    let denominators = [
+        2,
+        3,
+        4,
+        5,
+        7,
+        9,
+        11,
+        16,
+        17,
+        31,
+        127,
+        256,
+        1023,
+        4096,
+        65537,
+        u32::MAX,
+    ];
+    let d = denominators[(case / 2 % denominators.len() as u64) as usize];
+    let numerators = [
+        -1024i32, -129, -64, -31, -9, -8, -3, -2, -1, 1, 2, 3, 7, 12, 17, 29, 333,
+    ];
+    let n = numerators[(case / 32 % numerators.len() as u64) as usize];
+    let (a, x) = if d % 2 == 1 && case % 2 == 1 {
+        (a.neg(), -x)
+    } else {
+        (a, x)
+    };
+    let (mode, round) = rounding(case);
+    // Reduce first to resolve exact boundaries such as n=d=2.
+    // The tested operation receives the original unreduced pair.
+    let g = num_integer::Integer::gcd(&n.unsigned_abs(), &d);
+    let bound = |direction| {
+        let root = RFloat::with_val_round(bits + 96, x.root_ref(d / g), direction).0;
+        RFloat::with_val_round(bits, (&root).pow(n / g as i32), round).0
+    };
+    let expected = bound(Round::Down);
+    assert_eq!(
+        expected,
+        bound(Round::Up),
+        "ambiguous reference at case={case}"
+    );
+    let target = as_float(expected);
+    let got = a.checked_pow_ratio(n.into(), d, bits.into(), mode);
+    assert!(
+        got.as_ref()
+            .is_ok_and(|v| v.precision() == u64::from(bits) && v == &target),
+        "ratio power, case={case}, input={input}, bits={bits}, n={n}, d={d}, mode={mode:?}, error={:?}",
+        got.err()
+    );
+}
+
+#[test]
+fn ratio_transitions() {
+    for case in (0..2720).step_by(13) {
+        check_ratio(case);
+    }
+}
+
+#[test]
+#[ignore = "long MPFR rational power differential run, see docs/comparison.md"]
+fn ratios_stress() {
+    let variable =
+        |name, default| std::env::var(name).map_or(default, |v| v.parse::<u64>().unwrap());
+    let start = variable("PUREMP_START", 0);
+    let cases = variable("PUREMP_CASES", 1000);
+    for i in 0..cases {
+        let case = start.checked_add(i).unwrap();
+        check_ratio(case);
+        if (i + 1) % 1000 == 0 || i + 1 == cases {
+            eprintln!("through case {case}, {} comparisons", i + 1);
+        }
+    }
+}

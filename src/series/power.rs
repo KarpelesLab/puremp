@@ -24,35 +24,11 @@ pub(super) fn rational_constant(x: &Rational, p: i32, q: u32) -> Result<Rational
 
 #[cfg(feature = "float")]
 pub(super) fn float_constant(x: &crate::Float, p: i32, q: u32) -> Result<crate::Float> {
-    use crate::{
-        Float,
-        RoundingMode::{Nearest, TowardNegative, TowardPositive},
-    };
-    let prec = x.precision();
+    use crate::RoundingMode::Nearest;
     if p == 1 {
-        return x.checked_rootn(q, prec, Nearest);
-    }
-    let exponent = Float::from_int(&Int::from(p), 32, Nearest);
-    if q == 1 {
-        return x.checked_pow(&exponent, prec, Nearest);
-    }
-
-    // On the chosen nonzero real branch, raising to an integer power is
-    // monotone. The two endpoint powers need only agree after rounding.
-    // A dyadic result at a rounding boundary has a dyadic q-th root
-    // because p/q is reduced, so exact ties terminate as well.
-    let mut guard = 40;
-    loop {
-        let lo = x.checked_rootn(q, prec + guard, TowardNegative)?;
-        let hi = x.checked_rootn(q, prec + guard, TowardPositive)?;
-        let a = lo.checked_pow(&exponent, prec, Nearest)?;
-        if lo == hi || a == hi.checked_pow(&exponent, prec, Nearest)? {
-            return Ok(a);
-        }
-        if guard == 4096 {
-            return Err(Error::ResourceLimit);
-        }
-        guard = (guard * 2).min(4096);
+        x.checked_rootn(q, x.precision(), Nearest)
+    } else {
+        x.checked_pow_ratio(i64::from(p), q, x.precision(), Nearest)
     }
 }
 

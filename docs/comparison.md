@@ -188,6 +188,12 @@ root against GMP and a rounded real root against MPFR. The degrees
 range from 2 to 4096. The output precision for the real root is
 capped so the scaled integer argument fits in 131,072 bits.
 
+Use `transcendentals::ratios_stress` for real powers with exact rational
+exponents. The check reduces the exponent, brackets its root with
+directed MPFR roundings and raises both endpoints to the integer
+numerator. It requires agreement at the requested precision. The
+denominators include 65,537 and 2³²−1.
+
 ## Variable precision for elementary functions
 
 The fixed-point series for small reduced arguments run in blocks. Higher

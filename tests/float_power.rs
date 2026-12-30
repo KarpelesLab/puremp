@@ -186,3 +186,89 @@ fn bounded_products_and_logarithmic_fallback() {
         }
     }
 }
+
+#[test]
+fn exact_rational_exponents_reduce_before_domain_checks() {
+    for mode in MODES {
+        for p in [1, 3, 53, 128, 257] {
+            for (n, d, base) in [
+                (5, 3, x(-7, -2)),
+                (4, 5, x(-13, 1)),
+                (-3, 7, x(-17, 2)),
+                (-2, 3, x(9, -2)),
+                (3, 2, x(5, 4)),
+            ] {
+                let source = base.checked_powi(d, 256, Nearest).unwrap();
+                let exact = base.to_rational().unwrap().pow(n);
+                let expected = Float::from_rational(&exact, p, mode);
+                for multiple in [1, 2, 117] {
+                    assert_eq!(
+                        source.checked_pow_ratio(
+                            i64::from(n) * multiple,
+                            (d * multiple) as u32,
+                            p,
+                            mode
+                        ),
+                        Ok(expected.clone())
+                    );
+                }
+            }
+            for d in [2, 3, 5, 17, 32, 115, 257, 4096] {
+                let base = x(if d % 2 == 0 { 7 } else { -7 }, -1);
+                assert_eq!(
+                    base.checked_pow_ratio(1, d, p, mode),
+                    base.checked_rootn(d, p, mode)
+                );
+            }
+            assert_eq!(
+                x(-1, 0).checked_pow_ratio(i64::MIN, 1 << 31, p, mode),
+                Ok(x(1, 0))
+            );
+            assert_eq!(
+                x(1, 0).checked_pow_ratio(i64::MAX, u32::MAX, p, mode),
+                Ok(x(1, 0))
+            );
+            assert_eq!(x(-1, 3).checked_pow_ratio(-4, 6, p, mode), Ok(x(1, -2)));
+            assert_eq!(
+                x(-1, 3).checked_pow_ratio(-3, 6, p, mode),
+                Err(Error::Domain)
+            );
+            assert_eq!(x(2, 0).checked_pow_ratio(0, 0, p, mode), Err(Error::Domain));
+            let z = Float::neg_zero(8);
+            assert!(
+                z.checked_pow_ratio(3, 5, p, mode)
+                    .unwrap()
+                    .is_sign_negative()
+            );
+            assert!(
+                !z.checked_pow_ratio(2, 3, p, mode)
+                    .unwrap()
+                    .is_sign_negative()
+            );
+            assert_eq!(z.checked_pow_ratio(-3, 5, p, mode), Err(Error::Domain));
+            assert_eq!(z.checked_pow_ratio(0, 1, p, mode), Ok(x(1, 0)));
+        }
+    }
+}
+
+#[test]
+fn rational_powers_at_extreme_scales() {
+    assert_eq!(
+        x(1, i64::MIN).checked_pow_ratio(-3, 2, 16, Nearest),
+        Err(Error::Overflow)
+    );
+    assert_eq!(
+        x(-1, 3).checked_pow_ratio(i64::MIN, 3, 1, Nearest),
+        Ok(x(1, i64::MIN))
+    );
+    assert_eq!(x(-1, 0).powi(i64::MAX, 53, Nearest), x(-1, 0));
+    let up = x(1, 0).add(&x(1, -8192), 8193, Nearest);
+    assert_eq!(
+        up.checked_pow_ratio(1, u32::MAX, 53, TowardPositive),
+        Ok(x(1, 0).round(53, Nearest).next_up())
+    );
+    assert_eq!(
+        up.checked_pow_ratio(-1, u32::MAX, 53, TowardNegative),
+        Ok(x(1, 0).round(53, Nearest).next_down())
+    );
+}

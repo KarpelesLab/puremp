@@ -253,3 +253,27 @@ fn even_hyperbolic_ranges_follow_magnitude() {
         assert!(matches!(g(&unbounded), Err(Error::Domain)));
     }
 }
+
+#[test]
+fn fractional_powers_use_the_reduced_parities() {
+    let x = iv(-8., 27.);
+    for (interval, n, d, lo, hi) in [
+        (&x, 4, 6, 0., 9.),
+        (&x, 1, 3, -2., 3.),
+        (&iv(-8., -1.), -1, 3, -1., -0.5),
+        (&iv(-8., -1.), -2, 3, 0.25, 1.),
+        (&iv(4., 9.), 3, 2, 8., 27.),
+    ] {
+        let result = interval.checked_pow_ratio(n, d).unwrap();
+        assert_eq!(result.lower(), &f(lo));
+        assert_eq!(result.upper(), &f(hi));
+    }
+    assert!(matches!(x.checked_pow_ratio(1, 2), Err(Error::Domain)));
+    assert!(matches!(x.checked_pow_ratio(1, 0), Err(Error::Domain)));
+    assert!(matches!(
+        x.checked_pow_ratio(-1, 3),
+        Err(Error::DivisionByZero)
+    ));
+    let z = iv(2., 2.).checked_pow_ratio(-2, 3).unwrap();
+    assert_eq!(z.lower().next_up(), *z.upper());
+}

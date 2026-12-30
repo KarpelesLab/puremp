@@ -211,6 +211,8 @@ fn checked_special_functions_and_integer_parameters() {
     let eval = |s| Float::eval(s, 90, Nearest);
     for (s, f) in [
         ("rootn(125,3)", "5"),
+        ("powi(-2,-3)", "-1/8"),
+        ("pow_ratio(-8,4,6)", "4"),
         ("chebyshev_t(4,0)", "1"),
         ("bessel_j(1,0)", "0"),
         ("spherical_bessel_j(0,0)", "1"),
@@ -271,4 +273,21 @@ fn quadratic_zeta_expressions() {
     assert_eq!(eval("quadratic_zeta(-4,1)"), Err(Error::Domain));
     assert_eq!(eval("quadratic_zeta(5/2,-1)"), Err(Error::Domain));
     assert_eq!(eval("quadratic_xi(1,0)"), Err(Error::Domain));
+}
+
+#[cfg(feature = "complex")]
+#[test]
+fn gram_point_and_theta_expression() {
+    assert_eq!(
+        Float::eval("gram_point(-1)", 80, Nearest),
+        Float::checked_gram_point(-1, 80, Nearest)
+    );
+    assert_eq!(
+        Float::eval("riemann_siegel_theta_derivative(0)", 80, Nearest),
+        Float::zero(80).checked_riemann_siegel_theta_derivative(80, Nearest)
+    );
+    assert_eq!(
+        Float::eval("gram_point(1/2)", 80, Nearest),
+        Err(Error::Domain)
+    );
 }

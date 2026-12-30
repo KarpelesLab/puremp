@@ -76,8 +76,8 @@ At zero only nonnegative integer powers are supported. A nonintegral
 power there can require fractional powers of the offset or additional
 input coefficients. For exact rational expansions, the numerator and
 denominator of the center must both admit the reduced root. Floating-point
-constants use directed root bounds and checked integer powers to avoid
-rounding the root twice. Later coefficients use the differential identity
+constants use `checked_rootn` or `checked_pow_ratio` to round the
+real power once. Later coefficients use the differential identity
 *q x y′* = *p x′ y* with roundoff at the working precision.
 When the reduced numerator has magnitude greater than one, the exact
 rational constant power has a limit of 2²⁴ bits each for its numerator

@@ -3,6 +3,8 @@
 use super::*;
 use crate::float::{CERTIFICATION_GUARD, iflt, is_integral, strip_pow2};
 
+mod ratio;
+
 impl Float {
     /// Returns `self^y`, correctly rounded, including negative bases for
     /// integral exponents. A zero exponent returns one, including 0⁰.
@@ -110,9 +112,34 @@ impl Float {
         if let Some(result) = algebraic(self, y, neg, p, mode, limit)? {
             return Ok(result);
         }
+        self.power_by_log(y, 1, neg, p, mode, limit)
+    }
+
+    // Compute the magnitude from log(|x|) times the exact ratio y/d.
+    // The caller must handle |x| = 1 and all zeros before entering.
+    pub(in crate::float) fn power_by_log(
+        &self,
+        y: &Float,
+        d: u32,
+        neg: bool,
+        p: u64,
+        mode: RoundingMode,
+        limit: u64,
+    ) -> Result<Float> {
         let x = self.abs();
         refine(p, limit, |w| {
-            let (l, r, scale) = power_log(&x, y, w)?;
+            // power_log allows one unit of truncation at w+1 bits
+            // in its multiplier. For a rational exponent use that
+            // allowance to divide the numerator toward zero.
+            let quotient;
+            let multiplier = if d == 1 {
+                y
+            } else {
+                quotient =
+                    y.checked_div(&iflt(i64::from(d), 32), w + 1, RoundingMode::TowardZero)?;
+                &quotient
+            };
+            let (l, r, scale) = power_log(&x, multiplier, w)?;
             let h = i128::from(l.abs().add(&r).bit_len()) + scale;
             // |exp(t)-1| < 2|t|. Preserve the sign of the correction
             // for directed modes even if the exponent is extremely tiny.

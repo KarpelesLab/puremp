@@ -151,7 +151,7 @@ refine an enclosure until both bounds round to the same value.
 | Family | Methods with a `checked_` prefix |
 |---|---|
 | Roots and arithmetic–geometric mean | `sqrt`, `cbrt`, `rootn`, `recip_sqrt`, `agm` |
-| Exponentials, powers and logarithms | `exp`, `expm1`, `exp2`, `exp10`, `pow`, `ln`, `log1p`, `log2`, `log10` |
+| Exponentials, powers and logarithms | `exp`, `expm1`, `exp2`, `exp10`, `pow`, `powi`, `pow_ratio`, `ln`, `log1p`, `log2`, `log10` |
 | Shifted functions in bases 2 and 10 | `exp2m1`, `exp10m1`, `log2p1`, `log10p1` |
 | Exponential ratio and logarithmic remainder | `exprel` for (exp(x) − 1)/x, `log1pmx` for ln(1 + x) − x |
 | Cosine minus one | `cosm1` for cos(x) − 1, `cospi_m1` for cos(πx) − 1 |
@@ -224,8 +224,10 @@ assert!(matches!(range.checked_tan(), Err(Error::Domain))); // π/2 lies inside
 ```
 
 For an interval that straddles zero, `checked_square` keeps the lower
-bound at zero. Use `checked_powi` for integer powers and `checked_fma`
-to enclose a product plus a sum with a single rounding at each corner.
+bound at zero. Use `checked_powi` for integer powers and `checked_pow_ratio`
+for exact rational exponents. Both `Float` and `Interval` accept negative
+bases for odd reduced denominators. Use `checked_fma` to enclose a product
+plus a sum with a single rounding at each corner.
 Outward rounding is also available for `log1p`, `expm1`, the hyperbolic
 functions and their inverses, `erf`, `erfc`, `erfcx` and the four logistic
 functions. A `checked_logit` interval must lie strictly between zero and one.

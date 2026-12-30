@@ -5,7 +5,7 @@ const {
     SturmSequence,
     Float, Interval, CertifiedZero, Rational, RationalVector, ComplexValue,
     DirichletCharacter: Character, QuadraticZeta, QuadraticIdealPlan,
-    Int, IntVector, IntMatrix, EulerFactor, EulerProductPlan, DirichletSeries, MertensPlan,
+    Int, IntVector, IntMatrix, EulerFactor, EulerRatio, EulerProductPlan, DirichletSeries, MertensPlan,
     QExpansion, ModularFormBasis, LevelOneCuspForm, ManinRelations, HeckePeriodRelations, ramanujanTau,
 } = require('../pkg/lfunctions/puremp.js');
 
@@ -1327,4 +1327,43 @@ test('Sturm intervals, distinct roots and directed rounding', () => {
     assert.throws(() => chain(...Array(130).fill(1)), /limit/);
     assert.equal(chain().realRoots(65).length, 0);
     assert.equal(chain(1, 0, 1).hasAllRootsIn(lo, hi), false);
+});
+
+test('rational local factors reconstruct exactly and accept full-width indices', () => {
+    const z = new EulerFactor(integers(1,-1));
+    const series = z.quotient(z.substitutePower(2)).reduced();
+    assert.deepEqual(terms(series.numerator), ['1','1']);
+    assert.deepEqual(terms(series.denominator), ['1']);
+    assert.deepEqual(terms(series.coefficients(3)), ['1','1','0','0']);
+    assert.deepEqual(terms(series.powerSums(3)), ['-1','1','-1','1']);
+    const r = new EulerRatio(integers(1,1), integers(1,-1));
+    const a = EulerRatio.fromCoefficients(r.coefficients(9),1,1);
+    const b = EulerRatio.fromPowerSums(r.powerSums(9),1,1);
+    assert.equal(a.coefficient((1n << 64n)-1n).toString(), '2');
+    assert.equal(b.powerSum((1n << 64n)-1n).toString(), '2');
+    assert.equal(a.tensor(b).powerSum(5).toString(), '4');
+    assert.equal(a.mul(b).div(b).reduced().coefficient(6).toString(), '2');
+    assert.equal(a.baseChange(2).reduced().coefficient(6).toString(), '0');
+    assert.equal(series.reciprocal().toEulerFactor().coefficient(3).toString(), '-1');
+    assert.equal(r.scaleParameters(new Int('-3')).coefficient(3).toString(), '-54');
+    assert.throws(() => EulerRatio.fromCoefficients(integers(1,2,5),1,1), /domain/);
+    assert.throws(() => r.powerSum(Number.MAX_SAFE_INTEGER+1));
+    assert.throws(() => r.substitutePower(0.5), /integer/);
+    assert.throws(() => series.toEulerFactor(), /domain/);
+});
+
+test('ratio providers copy results, propagate exceptions and validate types', () => {
+    const r = new EulerRatio(integers(1,1),integers(1));
+    const plan = new EulerProductPlan(10);
+    const seen = [];
+    const a = plan.expandRatios(p => { seen.push(p); return r; });
+    assert.deepEqual(seen,[2,3,5,7]);
+    const b = DirichletSeries.fromEulerRatios(10,() => r);
+    const boom = new Error('only this error');
+    assert.throws(() => plan.expandRatios(() => { throw boom; }), x => x === boom);
+    assert.throws(() => plan.expandRatios(() => EulerFactor.ramanujan(2)), /EulerRatio/);
+    r.free();
+    plan.free();
+    assert.deepEqual(terms(a.coefficients()), terms(b.coefficients()));
+    assert.equal(a.summatory(10).toString(), '7');
 });

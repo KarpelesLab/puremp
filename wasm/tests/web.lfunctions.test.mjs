@@ -9,7 +9,7 @@ const bytes = await readFile(new URL('../pkg/web/lfunctions/puremp_bg.wasm', imp
 const {
     CharacterFamily, PeriodicDirichletSeries, PowerFreePlan,
     default: init, Float, Int, Rational, ComplexValue, Interval, DirichletCharacter,
-    DirichletSeries, EulerFactor, EulerProductPlan, QuadraticZeta, QuadraticIdealPlan, MertensPlan,
+    DirichletSeries, EulerFactor, EulerRatio, EulerProductPlan, QuadraticZeta, QuadraticIdealPlan, MertensPlan,
     QExpansion, ModularFormBasis, HeckePeriodRelations, EisensteinSeries,
 } = await import('data:text/javascript;base64,' + js.toString('base64'));
 await init({
@@ -202,4 +202,15 @@ test('web Rankin–Cohen brackets, Hecke operators and critical periods', () => 
     assert.equal(b.cuspEulerFactor(2).degree, 4);
     const table = new HeckePeriodRelations(24);
     assert.equal(table.coefficients(12).get(1).toString(), '847/60279552000');
+});
+
+test('web rational Euler products use owned coefficient rows', () => {
+    const z = DirichletSeries.zeta(10).eulerFactor(2);
+    const r = z.quotient(z.substitutePower(2)).reduced();
+    assert.ok(r instanceof EulerRatio);
+    const table = DirichletSeries.fromEulerRatios(10, () => r);
+    r.free();
+    z.free();
+    assert.equal(table.summatory(10).toString(), '7');
+    table.free();
 });

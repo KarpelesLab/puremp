@@ -851,3 +851,25 @@ the monic squarefree polynomial as a `RationalVector`, empty for zero.
 
 The `EulerFactor` method `directSumPower(copies)` repeats a local factor
 in a direct sum. Zero copies give the unit denominator.
+
+## Rational local factors
+
+`new EulerRatio(numerator, denominator)` copies two `IntVector` handles
+containing ascending coefficients starting with one. `EulerFactor.quotient(g)`
+divides one Euler factor by another. `reduced()` cancels their common
+polynomial factors. The `numerator` and `denominator` getters each return
+an independent integer vector.
+
+Use `coefficients(through)` and `powerSums(through)` for inclusive rows.
+The isolated queries `coefficient(index)` and `powerSum(index)` also take
+`bigint` indices up to 2⁶⁴−1. To recover a ratio with numerator degree
+at most m and denominator degree at most n, call
+`EulerRatio.fromCoefficients(row, m, n)` or
+`EulerRatio.fromPowerSums(row, m, n)`. The former starts with one,
+the latter with the signed rank. See the [guide](../docs/euler_ratios.md)
+for limits and examples.
+
+`DirichletSeries.fromEulerRatios(through, provider)` and
+`plan.expandRatios(provider)` call the provider once per prime.
+The callback can return the same `EulerRatio` handle each time.
+The caller retains ownership of that handle.

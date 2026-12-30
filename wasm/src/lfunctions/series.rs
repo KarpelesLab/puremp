@@ -16,6 +16,8 @@ use puremp::{
 };
 use wasm_bindgen::{convert::TryFromJsValue, prelude::*};
 
+mod ratio;
+
 fn signed_index(x: f64, name: &str) -> JsResult<i32> {
     if x.fract() != 0.0 || !(f64::from(i32::MIN)..=f64::from(i32::MAX)).contains(&x) {
         return Err(JsError::new(&format!(
@@ -468,18 +470,29 @@ fn expand(
     provider: &FactorProvider,
     run: impl FnOnce(&mut dyn FnMut(usize) -> puremp::Result<Factor>) -> puremp::Result<Series>,
 ) -> Result<DirichletSeries, JsValue> {
+    with_provider(
+        |p| provider.invoke(&JsValue::UNDEFINED, p),
+        |x| {
+            EulerFactor::try_from_js_value(x)
+                .map(|factor| factor.0)
+                .map_err(|_| JsError::new("expected an EulerFactor from the callback").into())
+        },
+        run,
+    )
+}
+
+fn with_provider<T>(
+    invoke: impl Fn(usize) -> Result<ProviderResult, JsValue>,
+    convert: impl Fn(JsValue) -> Result<T, JsValue>,
+    run: impl FnOnce(&mut dyn FnMut(usize) -> puremp::Result<T>) -> puremp::Result<Series>,
+) -> Result<DirichletSeries, JsValue> {
     let mut error = None;
     let result = run(&mut |p| {
         // Conversion consumes the JS wrapper. Take a copy so a callback
         // can return a shared constant for every prime.
-        provider
-            .invoke(&JsValue::UNDEFINED, p)
+        invoke(p)
             .and_then(|x| x.copy_factor())
-            .and_then(|x| {
-                EulerFactor::try_from_js_value(x)
-                    .map(|factor| factor.0)
-                    .map_err(|_| JsError::new("expected an EulerFactor from the callback").into())
-            })
+            .and_then(&convert)
             .map_err(|e| {
                 error = Some(e);
                 puremp::Error::Domain

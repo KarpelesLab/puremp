@@ -19,6 +19,7 @@ use crate::nat::Nat;
 
 pub(crate) mod bernoulli;
 mod scratch;
+mod word;
 pub use scratch::RationalScratch;
 
 /// An arbitrary-precision rational number kept in lowest terms.
@@ -253,15 +254,52 @@ impl Rational {
         }
     }
 
-    /// Returns `true` when both numerator and denominator are small enough that
-    /// the extra cross-reduction gcds cost more than the single gcd over the full
-    /// product would. Used to gate the `mul`/`div` cross-cancellation, whose win
-    /// only materialises once the operands are sizeable (`add`/`sub` cross-reduce
-    /// unconditionally, as they win even for tiny fractions).
+    // After the inline path, use a single gcd for small products. Larger
+    // operands still benefit from cross-cancelling before multiplying.
     #[inline]
     fn is_small(&self) -> bool {
-        const SMALL_BITS: u32 = 128;
-        self.num.bit_len() <= SMALL_BITS && self.den.bit_len() <= SMALL_BITS
+        self.num.limbs().len() <= 2 && self.den.limbs().len() <= 2
+    }
+
+    // Identify a denominator 2^k (k > 0) without cloning its magnitude.
+    fn binary_scale(&self) -> Option<u64> {
+        if self.den.is_odd() {
+            return None;
+        }
+        let (&hi, rest) = self.den.limbs().split_last()?;
+        (hi.is_power_of_two() && rest.iter().all(|&x| x == 0))
+            .then(|| rest.len() as u64 * 64 + u64::from(hi.trailing_zeros()))
+    }
+
+    // Keep shifts by a small power of two allocation-free when n and the
+    // product fit inline.
+    fn scale_up(n: &Int, k: u64) -> Int {
+        if k < 64 {
+            n.mul_u64(1 << k)
+        } else {
+            n.mul_2k(k)
+        }
+    }
+
+    // A sum over a common nontrivial power of two has an even numerator.
+    // Both inputs are reduced, so at least one bit cancels.
+    fn reduce_binary_sum(num: &Int, den: &Int, scale: u64) -> Self {
+        let zeros = match num.limbs() {
+            [word] => u64::from(word.trailing_zeros()),
+            _ => num.magnitude_ref().trailing_zeros(),
+        };
+        let k = zeros.min(scale);
+        let reduce = |x: &Int| {
+            if k < 64 {
+                x.div_exact(&Int::from_u64(1 << k))
+            } else {
+                x.div_2k_trunc(k)
+            }
+        };
+        Self {
+            num: reduce(num),
+            den: reduce(den),
+        }
     }
 
     /// Returns `self + rhs`.
@@ -290,28 +328,68 @@ impl Rational {
         if rhs.num.is_zero() {
             return self.clone();
         }
+        let combine = |x: &Int, y: &Int| if subtract { x.sub(y) } else { x.add(y) };
+        if self.is_integer() && rhs.is_integer() {
+            return Self::from_integer(combine(&self.num, &rhs.num));
+        }
+        if let Some(sum) = self.sum_words(rhs, subtract) {
+            return sum;
+        }
         if self.den == rhs.den {
-            let num = if subtract {
-                self.num.sub(&rhs.num)
-            } else {
-                self.num.add(&rhs.num)
-            };
+            let num = combine(&self.num, &rhs.num);
+            if num.is_zero() {
+                return Self::ZERO;
+            }
+            if let Some(k) = self.binary_scale() {
+                return Self::reduce_binary_sum(&num, &self.den, k);
+            }
             return Self::normalize(num, self.den.clone());
         }
+        // Adding an integer preserves coprimality with the other denominator.
+        if self.is_integer() {
+            return Self {
+                num: combine(&self.num.mul(&rhs.den), &rhs.num),
+                den: rhs.den.clone(),
+            };
+        }
+        if rhs.is_integer() {
+            return Self {
+                num: combine(&self.num, &rhs.num.mul(&self.den)),
+                den: self.den.clone(),
+            };
+        }
+        // Distinct dyadic denominators leave one odd and one even term at
+        // the larger scale. Their sum is already reduced.
+        if let Some(b) = self.binary_scale()
+            && let Some(d) = rhs.binary_scale()
+        {
+            return if b > d {
+                Self {
+                    num: combine(&self.num, &Self::scale_up(&rhs.num, b - d)),
+                    den: self.den.clone(),
+                }
+            } else {
+                Self {
+                    num: combine(&Self::scale_up(&self.num, d - b), &rhs.num),
+                    den: rhs.den.clone(),
+                }
+            };
+        }
         let g1 = self.den.gcd(&rhs.den); // gcd(b, d) > 0
-        let d_over = Self::div_by_gcd(&rhs.den, &g1); // d / g1
-        let b_over = Self::div_by_gcd(&self.den, &g1); // b / g1
+        if g1.is_one() {
+            // A sum with coprime denominators is already reduced.
+            return Self {
+                num: combine(&self.num.mul(&rhs.den), &rhs.num.mul(&self.den)),
+                den: self.den.mul(&rhs.den),
+            };
+        }
+        let d_over = rhs.den.div_exact(&g1);
+        let b_over = self.den.div_exact(&g1);
         let ad = self.num.mul(&d_over);
         let cb = rhs.num.mul(&b_over);
-        let t = if subtract { ad.sub(&cb) } else { ad.add(&cb) };
-        if t.is_zero() {
-            return Rational::ZERO;
-        }
+        let t = combine(&ad, &cb);
+        // Unequal reduced denominators rule out exact cancellation.
         let den = self.den.mul(&d_over); // b · (d/g1) = lcm(b, d) > 0
-        if g1.is_one() {
-            // Coprime denominators ⇒ `t` is already coprime with `den`.
-            return Rational { num: t, den };
-        }
         let g2 = t.gcd(&g1); // the only remaining common factor divides g1
         if g2.is_one() {
             return Rational { num: t, den };
@@ -322,6 +400,27 @@ impl Rational {
         }
     }
 
+    // An integer that can scale a fraction using only a one-word gcd.
+    fn is_word_integer(&self) -> bool {
+        self.is_integer() && self.num.limbs().len() == 1
+    }
+
+    // Reduce n · (a/b). Only the integer n can cancel factors of b.
+    // Return both components so division can also use the reciprocal.
+    fn scale_ratio(n: &Int, a: &Int, b: &Int) -> (Int, Int) {
+        if n.is_one() || n.is_minus_one() {
+            return (if n.is_negative() { a.neg() } else { a.clone() }, b.clone());
+        }
+        let g = match (n.limbs(), b.limbs()) {
+            ([x], [y]) => Int::from_u64(word::gcd(*x, *y)),
+            _ => n.gcd(b),
+        };
+        (
+            a.mul(&Self::div_by_gcd(n, &g)),
+            Self::div_by_gcd(b, &g).into_owned(),
+        )
+    }
+
     /// Returns `self · rhs`.
     pub fn mul(&self, rhs: &Rational) -> Rational {
         if self.num.is_zero() || rhs.num.is_zero() {
@@ -329,6 +428,40 @@ impl Rational {
         }
         if core::ptr::eq(self, rhs) {
             return self.square();
+        }
+        // Both numerators are coprime with a common denominator.
+        if self.den == rhs.den {
+            return Self {
+                num: self.num.mul(&rhs.num),
+                den: self.den.mul(&self.den),
+            };
+        }
+        if let Some(product) = self.product_words(rhs, false) {
+            return product;
+        }
+        if self.is_word_integer() {
+            let (num, den) = Self::scale_ratio(&self.num, &rhs.num, &rhs.den);
+            return Self { num, den };
+        }
+        if rhs.is_word_integer() {
+            let (num, den) = Self::scale_ratio(&rhs.num, &self.num, &self.den);
+            return Self { num, den };
+        }
+        // Two nonintegral dyadics multiply without cancellation.
+        if let Some(b) = self.binary_scale()
+            && let Some(d) = rhs.binary_scale()
+        {
+            // Shift the wider denominator, avoiding a temporary Nat for
+            // a single-word operand.
+            let den = if b < d {
+                Self::scale_up(&rhs.den, b)
+            } else {
+                Self::scale_up(&self.den, d)
+            };
+            return Self {
+                num: self.num.mul(&rhs.num),
+                den,
+            };
         }
         if self.is_small() && rhs.is_small() {
             return Rational::normalize(self.num.mul(&rhs.num), self.den.mul(&rhs.den));
@@ -348,6 +481,44 @@ impl Rational {
         assert!(!rhs.is_zero(), "Rational::div: division by zero");
         if self.num.is_zero() {
             return Rational::ZERO;
+        }
+        if let Some(quotient) = self.product_words(rhs, true) {
+            return quotient;
+        }
+        if self.den == rhs.den {
+            if self.num.limbs() == rhs.num.limbs() {
+                return if self.is_negative() == rhs.is_negative() {
+                    Self::ONE
+                } else {
+                    Self::MINUS_ONE
+                };
+            }
+            let g = self.num.gcd(&rhs.num);
+            return Self::coprime(
+                Self::div_by_gcd(&self.num, &g).into_owned(),
+                Self::div_by_gcd(&rhs.num, &g).into_owned(),
+            );
+        }
+        if self.is_word_integer() {
+            let (num, den) = Self::scale_ratio(&self.num, &rhs.den, &rhs.num);
+            return Self::coprime(num, den);
+        }
+        if rhs.is_word_integer() {
+            let (den, num) = Self::scale_ratio(&rhs.num, &self.den, &self.num);
+            return Self::coprime(num, den);
+        }
+        if let Some(b) = self.binary_scale()
+            && let Some(d) = rhs.binary_scale()
+        {
+            // Only the two odd numerators can have common factors.
+            let g = self.num.gcd(&rhs.num);
+            let a = Self::div_by_gcd(&self.num, &g);
+            let c = Self::div_by_gcd(&rhs.num, &g);
+            return if b > d {
+                Self::coprime(a.into_owned(), Self::scale_up(&c, b - d))
+            } else {
+                Self::coprime(Self::scale_up(&a, d - b), c.into_owned())
+            };
         }
         if self.is_small() && rhs.is_small() {
             return Rational::normalize(self.num.mul(&rhs.den), self.den.mul(&rhs.num));

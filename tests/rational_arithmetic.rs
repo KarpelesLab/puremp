@@ -50,8 +50,63 @@ fn shared_and_coprime_denominators() {
         Rational::from(-3),
         Rational::ZERO,
     ];
-    for x in &values {
-        for y in &values {
+    check_pairs(&values);
+}
+
+#[test]
+fn single_word_denominators_retain_high_bits_and_cancel_exactly() {
+    let m = Int::from_u64(u64::MAX);
+    let x = Rational::new(m.clone(), m.sub_u64(1));
+    let y = x.recip();
+    // Both cross-products fit in u128 but their sum needs one more bit.
+    assert_eq!(x.add(&y).numerator().bit_len(), 129);
+    assert_eq!(x.mul(&y), Rational::ONE);
+    let z = Rational::new(m.sub_u64(2), m.clone());
+    // The numerator before reduction is 2m − 3, with gcd(2m − 3, m) = 3.
+    assert_eq!(y.add(&z).denominator(), &m.div_exact(&Int::from(3)));
+    check_pairs(&[
+        x.clone(),
+        x.neg(),
+        y,
+        z,
+        Rational::new(m.clone(), Int::ONE.mul_2k(63)),
+        Rational::new(m.sub_u64(1), Int::from(15)),
+        Rational::new(m.sub_u64(2), Int::from(21)),
+        Rational::new(Int::from(-65520), Int::from(691)),
+        // Two-limb coefficients can either fit or overflow after scaling.
+        Rational::new(Int::MINUS_ONE.mul_2k(100), Int::from(691)),
+        Rational::new(Int::from_u128(u128::MAX), Int::from(2)),
+        Rational::from(m),
+        Rational::MINUS_ONE,
+        Rational::ZERO,
+    ]);
+}
+
+#[test]
+fn powers_of_two_across_limb_boundaries() {
+    for scale in [63, 64, 65, 127, 128, 257] {
+        let d = Int::ONE.mul_2k(scale);
+        let x = Rational::new(d.add_u64(1), d.clone());
+        let y = Rational::new(d.sub_u64(1), d.clone());
+        assert_eq!(x.add(&y), Rational::from(2));
+        check_pairs(&[
+            x.clone(),
+            x.neg(),
+            y,
+            Rational::new(Int::from(-3), Int::from(8)),
+            Rational::new(Int::from(9), d.mul_2k(1)),
+            // A high power-of-two limb is insufficient if low limbs are set.
+            Rational::new(Int::ONE, d.add_u64(2)),
+            Rational::MINUS_ONE,
+            Rational::from(-6),
+            Rational::from(d),
+        ]);
+    }
+}
+
+fn check_pairs(values: &[Rational]) {
+    for x in values {
+        for y in values {
             let (a, b, c, d) = (
                 x.numerator(),
                 x.denominator(),

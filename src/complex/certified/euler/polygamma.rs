@@ -54,6 +54,49 @@ fn remainder(z: &C, r: u64, last: &B, w: u64) -> Result<(Float, Float)> {
     Ok((base.checked_mul(&c, w, Up)?, imag.checked_mul(&c, w, Up)?))
 }
 
+// At z=1/2+it the reflection formula gives an exponentially small
+// component for d≥1. Differentiating Im ψ(1/2+it)=π tanh(πt)/2 in t
+// selects Re ψ^(d) for odd d and Im ψ^(d) for even d. For t>0 this
+// component is (−1)^floor((d−1)/2) π (2π)^d Σ (−1)^(k−1) k^d u^k,
+// u = exp(−2π t), k≥1. Keeping u outside the sum avoids cancellation
+// with the much larger algebraic terms in the ordinary expansion.
+fn reflected(t: &Float, d: u64, w: u64) -> Result<B> {
+    let pi = B::at(|m| Float::checked_pi(w, m))?;
+    let twice_pi = pi.add(&pi);
+    let u = twice_pi.mul(&B::point(&t.abs()))?.neg().exp()?;
+    let one = B::integer(1, w);
+    let threshold = one.lo.checked_ldexp(-(w as i64))?;
+    let mut sum = one;
+    let mut factor = u.clone();
+    // The caller ensures 8 |t| ≥ d+8, so the ratio of consecutive
+    // magnitudes is at most 2^d u < 2^−8. The alternating error is
+    // bounded by the first omitted term.
+    for k in 2..=w.div_ceil(8) + 1 {
+        let c = Int::from_u64(k).pow(d);
+        let term = factor.mul(&B::at(|m| Ok(Float::from_int(&c, w, m)))?)?;
+        if term.hi <= threshold {
+            let scale = B::at(|m| {
+                let base = if m == Down {
+                    &twice_pi.lo
+                } else {
+                    &twice_pi.hi
+                };
+                base.checked_pow(&B::integer(d, w).lo, w, m)
+            })?;
+            let value = pi.mul(&scale)?.mul(&u)?.mul(&sum.widen(&term.hi))?;
+            let negative = ((d - 1) / 2 % 2 == 1) != (d % 2 == 0 && t.is_sign_negative());
+            return Ok(if negative { value.neg() } else { value });
+        }
+        sum = if k % 2 == 0 {
+            sum.sub(&term)
+        } else {
+            sum.add(&term)
+        };
+        factor = factor.mul(&u)?;
+    }
+    Err(Error::ResourceLimit)
+}
+
 fn series(z: &C, d: u64, w: u64) -> Result<Pair> {
     if w > 8192 {
         return Err(Error::ResourceLimit);
@@ -98,7 +141,19 @@ fn series(z: &C, d: u64, w: u64) -> Result<Pair> {
     let fact = Int::factorial(d);
     let k = B::at(|r| Ok(Float::from_int(&fact, w, r)))?;
     let signed = if d % 2 == 0 { k.neg() } else { k };
-    scale(&(total.0.widen(&x), total.1.widen(&y)), &signed)
+    let mut value = scale(&(total.0.widen(&x), total.1.widen(&y)), &signed)?;
+    if d > 0
+        && z.re == Float::from_f64(0.5, 1, Nearest)
+        && z.im.abs().checked_ldexp(3)? >= B::integer((d + 8).max(64), w).lo
+    {
+        let small = reflected(&end.im, d, w)?;
+        if d % 2 == 0 {
+            value.1 = small;
+        } else {
+            value.0 = small;
+        }
+    }
+    Ok(value)
 }
 
 impl C {

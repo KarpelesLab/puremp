@@ -118,3 +118,58 @@ fn errors() {
         Err(Error::Domain)
     );
 }
+
+#[test]
+fn small_component_on_the_half_line() {
+    // mpmath at 10|t|+400 bits through height 64. At the two
+    // larger heights use π² sech²(πt)/2 and π³ sech²(πt) tanh(πt).
+    for (n, t, e, significand) in [
+        (
+            1,
+            512.,
+            -4636,
+            "0.56105224593712193574934564460898594953228033833087375899845650394888673290106259",
+        ),
+        (
+            2,
+            -1024.,
+            -9275,
+            "-0.80157972692328668947016145434859745604266400322575211014702392408072326058587232",
+        ),
+        (
+            7,
+            64.,
+            -559,
+            "-0.52481137022111332308429294006701094708511465869789900537362332332099238777233021",
+        ),
+        (
+            9,
+            14.125,
+            -102,
+            "0.69533845714241856170872256467767308023184285805348330913523522641951712540217426",
+        ),
+        (
+            4,
+            12.,
+            -96,
+            "-0.69777665850307176948728673397639823853211449059310335976814197458735838949867644",
+        ),
+    ] {
+        let r = significand.parse::<Rational>().unwrap();
+        for m in [
+            Nearest,
+            TowardNegative,
+            TowardPositive,
+            TowardZero,
+            AwayFromZero,
+        ] {
+            let p = 131;
+            let a = z(0.5, t).checked_polygamma(n, p, m).unwrap();
+            let component = if n % 2 == 0 { a.im } else { a.re };
+            assert_eq!(
+                component.checked_ldexp(-e).unwrap(),
+                Float::from_rational(&r, p, m)
+            );
+        }
+    }
+}

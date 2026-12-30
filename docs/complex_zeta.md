@@ -55,6 +55,12 @@ allows shifts across the imaginary axis using only rational functions,
 then Euler–Maclaurin summation with a complex offset in the right
 half-plane. Nonpositive integers are poles.
 
+On Re(z) = 1/2, one component of a positive-order polygamma can
+be exponentially small. Differentiating the digamma reflection
+identity gives that component from derivatives of tanh. At large
+heights the code evaluates their alternating series in
+exp(−2π |Im(z)|) and bounds the error by the first omitted term.
+
 ### Limits
 
 The complex summation supports |Re(s)| ≤ 256, |Im(s)| ≤ 1024

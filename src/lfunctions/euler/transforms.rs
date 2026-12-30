@@ -38,25 +38,56 @@ impl EulerFactor {
         }
         let mut c = Vec::with_capacity(self.degree() + 1);
         c.push(Int::ONE);
-        let mut remaining = MAX_LIMBS - 1;
-        let mut power = Int::ONE;
-        let mut previous = 0;
-        for (j, x) in self.polynomial.coeffs().iter().enumerate().skip(1) {
-            if x.is_zero() {
-                c.push(Int::ZERO);
-                continue;
-            }
-            let limits = Limits::new(0, remaining as u64 * 64, 0);
-            let gap = j - previous;
-            power = if gap == 1 {
-                limits.mul(&power, a)?
-            } else {
-                limits.mul(&power, &limits.pow(a, gap as u64)?)?
+        append_scaled(&mut c, self.polynomial.coeffs()[1..].iter(), a)?;
+        Self::new(c)
+    }
+
+    // An m-subset with product β has complementary product Δ/β for
+    // Δ = det. Each parameter occurs a = C(n−1,m−1) times in the
+    // smaller exterior power, so its last coefficient is (−1)^D Δ^a.
+    // Reversing that denominator and normalizing the constant gives
+    // c_j = (−1)^D b_{D−j} Δ^{j−a}.
+    pub(super) fn complementary_exterior_power(&self, m: usize) -> Result<Self> {
+        let n = self.degree();
+        let smaller;
+        let source = if m == 1 {
+            self
+        } else {
+            smaller = match self.power(m, true) {
+                Ok(g) => g,
+                // The smaller intermediate has its own limb budget.
+                // Preserve the direct method if only that budget fails.
+                Err(Error::ResourceLimit) => return self.power(n - m, true),
+                Err(err) => return Err(err),
             };
-            previous = j;
-            let y = limits.mul(x, &power)?;
-            charge(&mut remaining, &y)?;
-            c.push(y);
+            &smaller
+        };
+        let b = source.polynomial.coeffs();
+        let d = source.degree();
+        let a = d * m / n;
+        let leading = &self.polynomial.coeffs()[n];
+        let det = if n.is_multiple_of(2) {
+            leading.clone()
+        } else {
+            -leading
+        };
+        let mut c = Vec::with_capacity(d + 1);
+        c.resize(a + 1, Int::ZERO);
+        c[0] = Int::ONE;
+        c[a] = b[d - a].clone();
+        // Negative exponents divide exactly because the complementary
+        // products give an integral symmetric polynomial. The divisors
+        // are bounded by |b_D|. For m = 1 this loop is empty.
+        let mut divisor = Int::ONE;
+        for j in (1..a).rev() {
+            divisor *= &det;
+            c[j] = b[d - j].div_exact(&divisor);
+        }
+        append_scaled(&mut c, b[..d - a].iter().rev(), &det)?;
+        if d % 2 == 1 {
+            for x in &mut c[1..] {
+                *x = -core::mem::take(x);
+            }
         }
         Self::new(c)
     }
@@ -121,4 +152,44 @@ impl EulerFactor {
         }
         Self::new(out)
     }
+}
+
+// Append x₁a, x₂a², … for a nonzero scale and a nonzero final x.
+fn append_scaled<'a>(
+    c: &mut Vec<Int>,
+    tail: impl ExactSizeIterator<Item = &'a Int>,
+    a: &Int,
+) -> Result<()> {
+    let mut remaining = MAX_LIMBS;
+    for x in c.iter() {
+        charge(&mut remaining, x)?;
+    }
+    // The final coefficient is nonzero. Reject oversized powers
+    // before multiplying through a potentially long dense prefix.
+    if a.limbs().len() > remaining
+        || u64::from(a.bit_len() - 1) * tail.len() as u64 >= remaining as u64 * 64
+    {
+        return Err(Error::ResourceLimit);
+    }
+    let mut power = Int::ONE;
+    let mut previous = 0;
+    for (i, x) in tail.enumerate() {
+        if x.is_zero() {
+            c.push(Int::ZERO);
+            continue;
+        }
+        let limits = Limits::new(0, remaining as u64 * 64, 0);
+        let j = i + 1;
+        let gap = j - previous;
+        power = if gap == 1 {
+            limits.mul(&power, a)?
+        } else {
+            limits.mul(&power, &limits.pow(a, gap as u64)?)?
+        };
+        previous = j;
+        let y = limits.mul(x, &power)?;
+        charge(&mut remaining, &y)?;
+        c.push(y);
+    }
+    Ok(())
 }

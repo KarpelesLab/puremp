@@ -7,6 +7,8 @@ use alloc::{vec, vec::Vec};
 // A small degree or truncation index can encode an enormous expansion.
 // Check dimensions before allocation, then count actual limbs so that
 // cancellation and small coefficients still permit long expansions.
+#[cfg(test)]
+mod exterior_tests;
 mod quadratic;
 mod schur;
 mod transforms;
@@ -284,7 +286,12 @@ impl EulerFactor {
     /// zeroth power has denominator `1 − X`. For k above the degree the
     /// factor is one.
     pub fn exterior_power(&self, k: usize) -> Result<Self> {
-        self.power(k, true)
+        let n = self.degree();
+        if k < n && k > n / 2 {
+            self.complementary_exterior_power(n - k)
+        } else {
+            self.power(k, true)
+        }
     }
 
     fn power(&self, k: usize, exterior: bool) -> Result<Self> {

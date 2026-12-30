@@ -150,6 +150,45 @@ one plus the largest entry length in 64-bit limbs. The result must
 fit 2²² limbs. The determinant power has a 2²⁴-bit limit. Single rows
 and columns use the existing power or coefficient methods.
 
+### Complementary exterior powers
+
+For n/2 < k < n, `exterior_power(k)` uses the smaller index m = n − k.
+Write Δ = α₁⋯αₙ. Each m-subset with product β has complementary product
+Δ/β. If b₀ through b_D are the denominator coefficients of the mth
+exterior power, then D = binom(n, m) and each parameter occurs in
+a = binom(n − 1, m − 1) subsets. Thus b_D = (−1)ᴰ Δᵃ. Reversing this
+denominator and normalizing its constant term gives the coefficients
+of the kth exterior power.
+
+```text
+cⱼ = (−1)ᴰ b_{D−j} Δ^{j−a}.
+```
+
+For j < a the divisions are exact because the result is a symmetric
+polynomial over the integers. For k = n − 1 the input already supplies
+the bⱼ and a = 1. The algorithm sets c₀ = 1 and needs only multiplication
+for the remaining coefficients. For larger m the Newton work bound
+applies at index m. The output degree and limb limits still apply.
+
+```rust
+use puremp::{Int, lfunctions::EulerFactor};
+
+let f = EulerFactor::from_parameters(&[2, -3, 5, 7].map(Int::from))?;
+let g = EulerFactor::from_parameters(&[-30, -42, 70, -105].map(Int::from))?;
+assert_eq!(f.exterior_power(3)?, g);
+# Ok::<(), puremp::Error>(())
+```
+
+On a local release build, the 47th exterior power in degree 48 took
+6.4 μs, compared with 6.43 ms for the direct Newton calculation. The
+18th power in degree 20 took 0.69 ms and 7.34 ms respectively. The
+benchmark checks equality and times nine alternating pairs for each
+input, reporting medians.
+
+```sh
+cargo test --release --no-default-features --features lfunctions --lib exterior_timings -- --ignored --nocapture
+```
+
 ### Reconstructing local factors and changing residue degree
 
 Given the degree d and the traces s₁ through s_d of the powers of a

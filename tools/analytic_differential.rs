@@ -3,7 +3,7 @@
 use puremp::{
     Complex, Float, Int, Rational, Result,
     RoundingMode::{self, *},
-    lfunctions::DirichletCharacter,
+    lfunctions::{DirichletCharacter, checked_gamma_c, checked_gamma_r},
 };
 use std::io::{self, BufRead};
 
@@ -16,7 +16,8 @@ fn run(line: &str) -> Result<()> {
     let shift: i64 = fields.next().unwrap().parse().unwrap();
     let mut next = || {
         let n = fields.next().unwrap().parse::<Int>().unwrap();
-        Float::from_int_exp(&n, -shift, u64::from(n.bit_len()).max(1), Nearest)
+        let bits = u64::from(n.bit_len() - n.trailing_zeros()).max(1);
+        Float::from_int_exp(&n, -shift, bits, Nearest)
     };
     let s = C::new(next(), next());
     let params: Vec<i64> = fields.map(|x| x.parse().unwrap()).collect();
@@ -104,6 +105,12 @@ fn run(line: &str) -> Result<()> {
                 }
                 Ok(real(single))
             });
+        }
+        "gamma" => {
+            check("gamma", &|m| s.checked_gamma(p, m));
+            check("log_gamma", &|m| s.checked_ln_gamma(p, m));
+            check("gamma_r", &|m| checked_gamma_r(&s, p, m));
+            check("gamma_c", &|m| checked_gamma_c(&s, p, m));
         }
         "psi" => {
             check("gamma", &|m| s.checked_gamma(p, m));

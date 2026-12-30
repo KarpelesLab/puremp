@@ -80,6 +80,10 @@ FIXED = (
     ("l", 113, 1, 1, 13, *character(8)),
     ("sums", 3, 0, 0, 0, *character(7, 3, 4, 2, -21)),
     ("sums", 139, 0, 0, 0, *character(13, 2, 5, 8, -19)),
+    ("gamma", 103, 384, 0, 1),
+    ("gamma", 111, 384, 1 << 384, -1),
+    ("gamma", 95, 384, -(2 << 384), -1),
+    ("l", 115, 99, 1 << 99, 1, *character(1, 6)),
 )
 
 
@@ -89,6 +93,18 @@ def generated(seed, index, override=None):
     if override:
         family = override
     p = rng.choice((1, 7, 17, 32, 53, 64, 85, 113, 128, 191, 256, 384))
+    if family == "gamma":
+        shift = rng.choice((5, 6, 17, 34, 71, 191, 384, 512))
+        unit = 1 << shift
+        x = rng.choice((-2, -1, 0, 1, 2, rng.randint(-128, 128))) * unit
+        x += rng.choice((0, 0, 0, unit//2, -1, 1))
+        return (family, p, shift, x, rng.choice((-3, -1, 1, 3)))
+    if family == "poles":
+        shift = rng.choice((6, 17, 34, 58, 90, 128))
+        unit = 1 << shift
+        x = rng.choice((0, unit, unit, unit-1, unit+1))
+        q = rng.choice((1, 2, 3, 4, 6, 8, 9, 10, 12))
+        return ("l", p, shift, x, rng.choice((-1, 1)), *character(1, q))
     if family == "stieltjes":
         a, b = rng.choice(((1, 1), (1, 3), (1, 4), (3, 2), (5, 7), (9, 4),
                            (rng.randint(1, 13), rng.randint(1, 13))))
@@ -329,6 +345,11 @@ def reference(row):
     if family == "stieltjes":
         a, b, n = args
         return {"stieltjes": components(mp.stieltjes(n,mp.mpf(a)/b),True)}
+    if family == "gamma":
+        return {"gamma": components(mp.gamma(s)),
+                "log_gamma": components(mp.loggamma(s)),
+                "gamma_r": components(mp.gamma(s/2)*mp.pi**(-s/2)),
+                "gamma_c": components(2*mp.gamma(s)*(2*mp.pi)**(-s))}
     if family == "psi":
         return {"psi": components(mp.digamma(s), not y),
                 "polygamma": components(mp.psi(args[0], s), not y),
@@ -367,6 +388,10 @@ def rounded(row, guard):
     p = row[1]
     # Two extra shift lengths account for the double pole of ζ′.
     extra = 2*row[2]
+    if row[0] == "l" and row[5] != 1:
+        # At 1+it, L′ can have imaginary part O(t) and real part
+        # O(t⁻²). At it, two missing Euler factors can give O(t³).
+        extra += row[2]
     if row[0] == "stieltjes":
         extra += 64 + row[7]
     if row[0] == "psi" and row[3] <= 0 and row[3] % (1 << row[2]) == 0:
@@ -477,7 +502,7 @@ def main():
     parser.add_argument("--cases", type=int, default=14)
     parser.add_argument("--jobs", type=int, default=1)
     parser.add_argument("--random-only", action="store_true")
-    parser.add_argument("--family", choices=(*FAMILIES,"stieltjes"),
+    parser.add_argument("--family", choices=(*FAMILIES, "stieltjes", "gamma", "poles"),
                         help="restrict random sampling to one analytic family")
     args = parser.parse_args()
     if args.cases < 0 or args.jobs < 1 or args.start < 0:

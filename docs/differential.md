@@ -314,6 +314,9 @@ beta, L-values, L-derivatives and completions. The fixed cases include
 a generalized Stieltjes constant. Use `--family stieltjes` to sample
 more offsets and orders through 128, checking scalar and batched
 evaluation against one another and against `mpmath.stieltjes`.
+Use `--family gamma` to stress gamma, log gamma and both archimedean
+factors near the real axis, with heights down to 2⁻⁵¹².
+Use `--family poles` to test principal characters near 0 and 1.
 Finite character tests evaluate
 the full period for Gauss and Jacobi sums and root numbers.
 

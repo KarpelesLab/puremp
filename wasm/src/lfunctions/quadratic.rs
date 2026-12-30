@@ -4,7 +4,7 @@ use super::{
     series::{DirichletSeries, EulerFactor},
     signed, unsigned,
 };
-use crate::{Int, JsResult, Rational};
+use crate::{Float, Int, JsResult, Rational, bits, matrix::ComplexValue, rounding};
 use puremp::lfunctions::QuadraticZeta as Zeta;
 use wasm_bindgen::prelude::*;
 
@@ -61,4 +61,40 @@ impl QuadraticZeta {
             self.0.zeta_at_nonpositive(unsigned(n, "index")? as u64)?,
         ))
     }
+}
+
+#[wasm_bindgen]
+impl QuadraticZeta {
+    /// Residue at s = 1.
+    pub fn residue(&self, precision: f64, mode: Option<String>) -> JsResult<Float> {
+        Float::wrap(self.0.checked_residue(bits(precision)?, rounding(mode)?)?)
+    }
+
+    /// Constant term of the Laurent expansion at s = 1.
+    #[wasm_bindgen(js_name=finitePart)]
+    pub fn finite_part(&self, precision: f64, mode: Option<String>) -> JsResult<Float> {
+        Float::wrap(
+            self.0
+                .checked_finite_part(bits(precision)?, rounding(mode)?)?,
+        )
+    }
+
+    /// Euler–Kronecker constant, the finite part divided by the residue.
+    #[wasm_bindgen(js_name=eulerKronecker)]
+    pub fn euler_kronecker(&self, precision: f64, mode: Option<String>) -> JsResult<Float> {
+        Float::wrap(
+            self.0
+                .checked_euler_kronecker(bits(precision)?, rounding(mode)?)?,
+        )
+    }
+}
+
+analytic_methods! {
+    QuadraticZeta,
+    zeta => zeta: checked_zeta, Float;
+    zeta_derivative => zetaDerivative: checked_zeta_derivative, Float;
+    complex_zeta => complexZeta: checked_complex_zeta, ComplexValue;
+    complex_zeta_derivative => complexZetaDerivative: checked_complex_zeta_derivative, ComplexValue;
+    completed_zeta => completedZeta: checked_completed_zeta, ComplexValue;
+    xi => xi: checked_xi, ComplexValue;
 }

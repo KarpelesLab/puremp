@@ -487,3 +487,50 @@ test('quadratic zeta coefficients, splitting, ideal counts and special values', 
     assert.equal(chi.conductor, 4);
     assert.equal(series.coefficient(5).toString(), '2');
 });
+
+test('quadratic Laurent coefficients and zeta derivatives in all rounding modes', () => {
+    // Independent reference values from tests/quadratic_analytic.rs.
+    const k = new QuadraticZeta(-4);
+    const s = z(1.25, 0.75);
+    const p = 87;
+    for (const mode of ['nearest', 'down', 'up', 'zero', 'away']) {
+        const expected = x => new Float(x, p, mode);
+        const checks = [
+            [k.residue(p, mode), '0.785398163397448309615660845819875721049292349843776455243736'],
+            [k.finitePart(p, mode), '0.646245439894813304266473396845792790022012912963157729330386'],
+            [k.eulerKronecker(p, mode), '0.822825249678847032995328716261464949475693118894850218393815'],
+            [k.zeta(f(2), p, mode), '1.506703009922985030886565048182071395985447701813431030994746'],
+            [k.zetaDerivative(f(2), p, mode), '-0.724567011797487292071472570901387669989144139335232307971600'],
+            [k.complexZeta(s, p, mode).real, '0.991777130739338810722115154229647920691180849314412054850092'],
+            [k.complexZetaDerivative(s, p, mode).imag, '0.728123471423804132973260087130816210140694964898686413353654'],
+            [k.completedZeta(s, p, mode).real, '-0.044331265169963332125638391547828004714129278523055950838233'],
+            [k.xi(s, p, mode).imag, '0.027685409389311993591133403101467931186269188159226844365922'],
+        ];
+        for (const [value, reference] of checks) {
+            assert.equal(value.precision, p);
+            assert.equal(value.compare(expected(reference)), 0);
+        }
+    }
+    assert.equal(k.zeta(f(0, 105)).precision, 105);
+    assert.equal(k.zeta(f(0)).toNumber(), -0.25);
+    assert.equal(k.complexZeta(new ComplexValue(f(2, 73), f(0, 89))).real.precision, 89);
+    assert.throws(() => k.residue(0), /precision/);
+    assert.throws(() => k.eulerKronecker(88, 'bad'), /rounding/);
+});
+
+test('quadratic reflection, trivial zeros and poles', () => {
+    const k = new QuadraticZeta(5);
+    for (const name of ['xi', 'completedZeta']) {
+        const left = k[name](z(-0.25, -0.75));
+        const right = k[name](z(1.25, 0.75));
+        assert.equal(left.real.compare(right.real), 0);
+        assert.equal(left.imag.compare(right.imag), 0);
+    }
+    assert.equal(k.zetaDerivative(f(-2)).toNumber(), 0);
+    assert.equal(k.xi(z(0.5, 5)).imag.toNumber(), 0);
+    assert.equal(k.xi(z(0, 0)).real.compare(k.xi(z(1, 0)).real), 0);
+    assert.throws(() => k.zeta(f(1)), /domain/);
+    assert.throws(() => k.complexZetaDerivative(z(1, 0)), /domain/);
+    assert.throws(() => k.completedZeta(z(0, 0)), /domain/);
+    assert.throws(() => k.completedZeta(z(1, 0)), /domain/);
+});

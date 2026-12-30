@@ -276,6 +276,19 @@ count.free();
 field.free();
 ```
 
+At a real `Float` argument s, use `zeta(s)` and `zetaDerivative(s)`.
+With a `ComplexValue`, use `complexZeta(s)`, `complexZetaDerivative(s)`,
+`completedZeta(s)` or `xi(s)`. Each takes optional precision and rounding
+mode. The ordinary ζ_K has a pole at 1. The completion Λ_K has poles at
+0 and 1. The entire function ξ_K(s) = s(s−1)Λ_K(s)/2 includes both
+limiting values. Both Λ_K and ξ_K are invariant under s ↦ 1−s.
+
+For the expansion ζ_K(1+h) = R/h + C + O(h), `residue(bits, mode?)`
+returns R, `finitePart(bits, mode?)` returns C, and
+`eulerKronecker(bits, mode?)` returns C/R. All three return `Float`
+objects. See [quadratic zeta](../docs/quadratic_zeta.md) for
+normalizations and limits.
+
 ## Exact modular forms
 
 `QExpansion` stores rational coefficients with signed exponents

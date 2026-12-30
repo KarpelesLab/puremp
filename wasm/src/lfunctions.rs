@@ -2,6 +2,20 @@
 use super::{JsResult, Q, Rational, bounded};
 use wasm_bindgen::prelude::*;
 
+macro_rules! analytic_methods {
+    ($owner:ident, $($name:ident => $js:ident: $method:ident, $value:ident;)*) => {
+        #[wasm_bindgen]
+        impl $owner {
+            $(
+                #[wasm_bindgen(js_name=$js)]
+                pub fn $name(&self, s: &$value, precision: Option<f64>, mode: Option<String>) -> JsResult<$value> {
+                    $value::wrap(self.0.$method(&s.0, s.p(precision)?, rounding(mode)?)?)
+                }
+            )*
+        }
+    }
+}
+
 mod bernoulli;
 mod characters;
 mod interval;

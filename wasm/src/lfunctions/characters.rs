@@ -218,21 +218,8 @@ impl DirichletCharacter {
     }
 }
 
-macro_rules! l_methods {
-    ($($name:ident => $js:ident: $method:ident, $value:ident;)*) => {
-        #[wasm_bindgen]
-        impl DirichletCharacter {
-            $(
-                #[wasm_bindgen(js_name=$js)]
-                pub fn $name(&self, s: &$value, precision: Option<f64>, mode: Option<String>) -> JsResult<$value> {
-                    $value::wrap(self.0.$method(&s.0, s.p(precision)?, rounding(mode)?)?)
-                }
-            )*
-        }
-    }
-}
-
-l_methods! {
+analytic_methods! {
+    DirichletCharacter,
     l => l: checked_l, Float;
     l_derivative => lDerivative: checked_l_derivative, Float;
     complex_l => complexL: checked_complex_l, ComplexValue;

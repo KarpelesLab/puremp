@@ -147,6 +147,7 @@ The default `lfunctions` feature also provides these operations.
 |---|---|
 | `quadratic_l(d, s)` | Dirichlet L-value of the Kronecker character for discriminant d, exact for nonpositive integral s |
 | `quadratic_character_sum(d, n)` | Sum of (d/j) for 1 ≤ j ≤ n, including arbitrary-size endpoints |
+| `quadratic_power_sum(d, n, k)` | Sum of jᵏ (d/j) for 1 ≤ j ≤ n and 0 ≤ k ≤ 512, subject to the [work limits](dirichlet_l.md) |
 | `quadratic_ideal_count(d, n)` | Number of nonzero integral ideals of norm at most n ≤ 2⁴⁸ |
 | `quadratic_zeta(d, s)` | Dedekind zeta for fundamental discriminant d, exact for nonpositive integral s |
 | `divisor_count_summatory(n)` | Number of pairs of positive integers with product at most n |

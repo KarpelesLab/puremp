@@ -242,6 +242,16 @@ pub(crate) fn call(name: &str, args: &[Rational], places: Option<u32>) -> Result
             .map_err(|e| format!("{name}: {e}"))?
         }
         #[cfg(feature = "lfunctions")]
+        "quadratic_power_sum" => {
+            arity(name, args, 3)?;
+            let d = int(0)?.to_i64().ok_or("discriminant must fit i64")?;
+            let end = int(1)?;
+            let k = unsigned(&int(2)?, name)?;
+            puremp::lfunctions::DirichletCharacter::quadratic(d)
+                .and_then(|chi| chi.power_sum(&end, k))
+                .map_err(|e| format!("{name}: {e}"))?
+        }
+        #[cfg(feature = "lfunctions")]
         "quadratic_character_sum" | "quadratic_ideal_count" => {
             arity(name, args, 2)?;
             let d = int(0)?.to_i64().ok_or("discriminant must fit i64")?;
@@ -760,6 +770,8 @@ pub(crate) fn list(prefix: &str) {
         "cusp_hecke_trace(weight, m)",
         #[cfg(feature = "lfunctions")]
         "quadratic_character_sum(d, n)",
+        #[cfg(feature = "lfunctions")]
+        "quadratic_power_sum(d, n, k)",
         #[cfg(feature = "lfunctions")]
         "quadratic_ideal_count(d, n)",
         #[cfg(feature = "lfunctions")]

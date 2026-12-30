@@ -521,3 +521,16 @@ fn periodic_series() {
     }
     assert!(run(&["--approx", "10"], "periodic_l(1,1)\n").starts_with("error: "));
 }
+
+#[cfg(feature = "lfunctions")]
+#[test]
+fn character_weighted_sums() {
+    let input = "quadratic_power_sum(-4,10,2)\nquadratic_power_sum(5,10,0)\nquadratic_power_sum(-4,4*10**100,1)+2*10**100\n";
+    assert_eq!(run(&[], input), "49\n0\n0\n");
+    for bad in [
+        "quadratic_power_sum(-4,10,513)",
+        "quadratic_power_sum(5,-1,1)",
+    ] {
+        assert!(run(&[], &format!("{bad}\n")).starts_with("error: "));
+    }
+}

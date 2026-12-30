@@ -97,6 +97,9 @@ FIXED = (
     ("quadratic", 83, 32, (1 << 32) + 1, -1, 13),
     ("quadratic", 41, 96, 0, -1, 5),
     ("quadratic", 53, 96, 1 << 96, 1, -4),
+    ("l", 101, 1, 1, 2048, *character(5, 1, 2)),
+    ("zeta", 113, 2, -81, -4096),
+    ("hurwitz", 83, 1, 1, -2048, 1, 3),
     ("high_gamma", 191, 1, 1, 1 << 31, 2433292321),
     ("high_gamma", 99, 1, -2001, -16384, 31579),
     ("finite", 7, 0, 0, 0),
@@ -157,6 +160,24 @@ def generated(seed, index, override=None):
         shift = rng.randint(1, 9)
         real = rng.randint(-16, 16) << shift if kind == 6 else rng.randint(-128, 128)
         return (family, p, shift, real, rng.randint(-1024, 1024), *a)
+    if family == "heights":
+        shift = rng.randint(1, 10)
+        unit = 1 << shift
+        a = rng.choice((unit//2, unit//2, 0, unit, rng.randint(-28*unit, 12*unit)))
+        b = rng.choice((-1, 1))*rng.choice((
+            1024*unit, 1024*unit-1, rng.randint(64*unit, 1024*unit),
+            rng.randint(256*unit, 1024*unit)))
+        family = rng.choice(("gamma", "critical", "zeta", "hurwitz", "l", "l"))
+        args = ()
+        if family == "critical":
+            a = unit//2
+        elif family == "l":
+            f = rng.choice(tuple(BASES))
+            k = rng.randint(1, max(max(BASES[f]), 1))
+            args = character(f, rng.choice((1, 1, 1, 2)), k)
+        elif family == "hurwitz":
+            args = rng.choice(((1, 2), (1, 3), (4, 5), (9, 7), (37, 11)))
+        return (family, p, shift, a, b, *args)
     if family == "high_gamma":
         shift = rng.randint(1, 12)
         unit = 1 << shift
@@ -753,7 +774,9 @@ def main():
     parser.add_argument("--cases", type=int, default=14)
     parser.add_argument("--jobs", type=int, default=1)
     parser.add_argument("--random-only", action="store_true")
-    parser.add_argument("--family", choices=(*FAMILIES, "stieltjes", "gamma", "poles", "origin", "quadratic", "finite", "high_gamma"),
+    families = (*FAMILIES, "stieltjes", "gamma", "poles", "origin", "quadratic",
+                "finite", "high_gamma", "heights")
+    parser.add_argument("--family", choices=families,
                         help="restrict random sampling to one analytic family")
     args = parser.parse_args()
     if args.cases < 0 or args.jobs < 1 or args.start < 0:

@@ -308,6 +308,7 @@ python3 tools/analytic_differential.py --seed 925 --family stieltjes --cases 512
 python3 tools/analytic_differential.py --seed 731208 --family quadratic --cases 256 --jobs 6
 python3 tools/analytic_differential.py --seed 103127 --family finite --cases 1536 --jobs 8
 python3 tools/analytic_differential.py --seed 103128 --family high_gamma --cases 3500 --jobs 8
+python3 tools/analytic_differential.py --seed 103129 --family heights --cases 1024 --jobs 10
 ```
 
 This checks Riemann and Hurwitz zeta, their pole-subtracted forms
@@ -323,6 +324,10 @@ The `--family high_gamma` sample checks gamma, log gamma and
 Riemann–Siegel theta through |Im(s)| = 2³⁰. Scaling both gamma
 values by the same exact power of two keeps their printed
 fractions small even when the binary exponent exceeds 2³¹ in magnitude.
+Use `--family heights` to test Riemann and Hurwitz zeta, Dirichlet L
+and their first derivatives, completions, gamma factors and Hardy Z
+at 64 ≤ |Im(s)| ≤ 1024. The sample includes both signs of the
+endpoint and dyadics approaching it from inside the supported range.
 Use `--family poles` to test principal characters near 0 and 1.
 The `--family origin` sample probes the Taylor terms of zeta near 0,
 including arguments where |Re(s)| is as small as Im(s)².

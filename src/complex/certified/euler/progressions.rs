@@ -349,11 +349,20 @@ impl Progressions {
             0
         };
         let height = b.lo.abs().ceil().unwrap().to_u64().unwrap();
-        // For moderate s and m≈n the last term decays roughly as
-        // (π e)^(-2n). The rigorous remainder and endpoint agreement
-        // decide whether this choice suffices for each rounding request.
-        let n = w.div_ceil(6) + 4 + extra.div_ceil(2);
-        let m = w.div_ceil(6) + 8 + extra + height;
+        // At low heights the last correction with m≈n decays roughly
+        // as (π e)^(-2n). At height h≫n it decays as (h/(2πm))^(2n).
+        // Use a shorter sum at large h and share more corrections
+        // across the residue classes. The rational estimate for n/w
+        // interpolates from about 1/4 at h=w/2 to 4/5 as h/w grows.
+        // The integral remainder still decides when to refine.
+        let (n, m) = if height >= w.div_ceil(2) {
+            let n = (w * (4 * height + 2 * w)).div_ceil(5 * height + 14 * w);
+            (n, (height + w).div_ceil(4))
+        } else {
+            (w.div_ceil(6), w.div_ceil(6) + height)
+        };
+        let n = n + 4 + extra.div_ceil(2);
+        let m = m + 8 + extra;
         if q > (1 << 19) / m {
             return Err(Error::ResourceLimit);
         }

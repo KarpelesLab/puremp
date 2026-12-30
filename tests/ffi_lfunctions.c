@@ -315,6 +315,38 @@ static void quadratic_ideals(void) {
     puremp_quadratic_zeta_free(k);
 }
 
+/* For D=-4, zeta_K(s) = zeta(s) beta(s). Numerical references
+ * from 105 decimal digits, with digamma and Stieltjes sums at the
+ * pole and the complex argument s=1+i. */
+static void quadratic_values(const PurempFloat *one, const PurempFloat *two,
+                             const PurempComplex *z1, const PurempComplex *s) {
+    PurempQuadraticZeta *k = puremp_quadratic_zeta_new(-4);
+    expect(puremp_quadratic_zeta_residue(k, 53, 0), 0.7853981633974483);
+    expect(puremp_quadratic_zeta_finite_part(k, 53, 0), 0.6462454398948133);
+    expect(puremp_quadratic_zeta_euler_kronecker(k, 53, 0), 0.8228252496788471);
+    expect(puremp_quadratic_zeta_value(k, two, 53, 0), 1.506703009922985);
+    expect(puremp_quadratic_zeta_derivative(k, two, 53, 0), -0.7245670117974873);
+    pair(puremp_quadratic_zeta_complex_value(k, s, 53, 0), 0.6651468556000628, -0.6958798110589699);
+    pair(puremp_quadratic_zeta_complex_derivative(k, s, 53, 0), 0.8705639106953195, -0.03866741886460269);
+    pair(puremp_quadratic_zeta_completed(k, s, 53, 0), -0.20186307164751566, -0.24782220132437438);
+    pair(puremp_quadratic_zeta_xi(k, s, 53, 0), 0.22484263648594502, 0.022979564838429372);
+    pair(puremp_quadratic_zeta_xi(k, z1, 53, 0), 0.25, 0);
+    assert(!puremp_quadratic_zeta_residue(NULL, 53, 0));
+    assert(!puremp_quadratic_zeta_finite_part(k, 0, 0));
+    assert(!puremp_quadratic_zeta_euler_kronecker(k, 53, 5));
+    assert(!puremp_quadratic_zeta_value(k, one, 53, 0));
+    assert(!puremp_quadratic_zeta_derivative(k, one, 53, 0));
+    assert(!puremp_quadratic_zeta_complex_value(k, z1, 53, 0));
+    assert(!puremp_quadratic_zeta_complex_derivative(k, z1, 53, 0));
+    assert(!puremp_quadratic_zeta_completed(k, z1, 53, 0));
+    assert(!puremp_quadratic_zeta_xi(k, NULL, 53, 0));
+    puremp_quadratic_zeta_free(k);
+    k = puremp_quadratic_zeta_new(5);
+    expect(puremp_quadratic_zeta_residue(k, 53, 0), 0.43040894096400406);
+    expect(puremp_quadratic_zeta_euler_kronecker(k, 53, 0), 1.4048951416170377);
+    puremp_quadratic_zeta_free(k);
+}
+
 int main(void) {
     PurempFloat *zero = puremp_float_from_double(0, 53);
     PurempFloat *one = puremp_float_from_double(1, 53);
@@ -327,6 +359,7 @@ int main(void) {
     hardy();
     characters(one, s);
     quadratic_ideals();
+    quadratic_values(one, two, z1, s);
     hurwitz(zero, one, s);
     expect(puremp_float_dirichlet_eta(one, 3, 2), 0.75);
     expect(puremp_float_dirichlet_eta(one, 3, 3), 0.625);

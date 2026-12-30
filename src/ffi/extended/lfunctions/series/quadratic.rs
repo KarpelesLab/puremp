@@ -47,3 +47,43 @@ operation! {
         z.zeta_at_nonpositive(n).ok()
     }
 }
+
+evaluate!(
+    puremp_quadratic_zeta_residue(z: PurempQuadraticZeta) -> PurempFloat,
+    QuadraticZeta::checked_residue
+);
+evaluate!(
+    puremp_quadratic_zeta_finite_part(z: PurempQuadraticZeta) -> PurempFloat,
+    QuadraticZeta::checked_finite_part
+);
+evaluate!(
+    puremp_quadratic_zeta_euler_kronecker(z: PurempQuadraticZeta) -> PurempFloat,
+    QuadraticZeta::checked_euler_kronecker
+);
+evaluate!(
+    puremp_quadratic_zeta_value(z: PurempQuadraticZeta, s: PurempFloat) -> PurempFloat,
+    QuadraticZeta::checked_zeta
+);
+evaluate!(
+    puremp_quadratic_zeta_derivative(z: PurempQuadraticZeta, s: PurempFloat) -> PurempFloat,
+    QuadraticZeta::checked_zeta_derivative
+);
+evaluate!(
+    puremp_quadratic_zeta_complex_value(z: PurempQuadraticZeta, s: PurempComplex) -> PurempComplex,
+    QuadraticZeta::checked_complex_zeta
+);
+evaluate!(
+    puremp_quadratic_zeta_complex_derivative(
+        z: PurempQuadraticZeta,
+        s: PurempComplex,
+    ) -> PurempComplex,
+    QuadraticZeta::checked_complex_zeta_derivative
+);
+evaluate!(
+    puremp_quadratic_zeta_completed(z: PurempQuadraticZeta, s: PurempComplex) -> PurempComplex,
+    QuadraticZeta::checked_completed_zeta
+);
+evaluate!(
+    puremp_quadratic_zeta_xi(z: PurempQuadraticZeta, s: PurempComplex) -> PurempComplex,
+    QuadraticZeta::checked_xi
+);

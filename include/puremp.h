@@ -813,6 +813,21 @@ PurempDirichletSeries *puremp_quadratic_zeta_coefficients(const PurempQuadraticZ
 PurempInt *puremp_quadratic_zeta_summatory(const PurempQuadraticZeta *z, uint64_t through);
 PurempRat *puremp_quadratic_zeta_at_nonpositive(const PurempQuadraticZeta *z, uint64_t n);
 
+/* At s=1, zeta_K(s) = residue/(s-1) + finite_part + O(s-1).
+ * The Euler-Kronecker constant equals finite_part / residue.
+ * The completion multiplies zeta_K(s) by |D|^(s/2) and Gamma_R(s)^2
+ * for D > 0 or Gamma_C(s) for D < 0. Its poles are at 0 and 1.
+ * Xi multiplies the completion by s*(s-1)/2 and is entire. */
+PurempFloat *puremp_quadratic_zeta_residue(const PurempQuadraticZeta *z, uint64_t precision, int rounding);
+PurempFloat *puremp_quadratic_zeta_finite_part(const PurempQuadraticZeta *z, uint64_t precision, int rounding);
+PurempFloat *puremp_quadratic_zeta_euler_kronecker(const PurempQuadraticZeta *z, uint64_t precision, int rounding);
+PurempFloat *puremp_quadratic_zeta_value(const PurempQuadraticZeta *z, const PurempFloat *s, uint64_t precision, int rounding);
+PurempFloat *puremp_quadratic_zeta_derivative(const PurempQuadraticZeta *z, const PurempFloat *s, uint64_t precision, int rounding);
+PurempComplex *puremp_quadratic_zeta_complex_value(const PurempQuadraticZeta *z, const PurempComplex *s, uint64_t precision, int rounding);
+PurempComplex *puremp_quadratic_zeta_complex_derivative(const PurempQuadraticZeta *z, const PurempComplex *s, uint64_t precision, int rounding);
+PurempComplex *puremp_quadratic_zeta_completed(const PurempQuadraticZeta *z, const PurempComplex *s, uint64_t precision, int rounding);
+PurempComplex *puremp_quadratic_zeta_xi(const PurempQuadraticZeta *z, const PurempComplex *s, uint64_t precision, int rounding);
+
 /* --- Level-one modular forms ---
  *
  * A basis has fixed weight up to 512 and inclusive upper exponent up to

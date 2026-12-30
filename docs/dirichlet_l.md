@@ -24,6 +24,39 @@ assert_eq!(chi.checked_l(&two, 128, Nearest)?, Float::checked_catalan(128, Neare
 # Ok::<(), puremp::Error>(())
 ```
 
+### Dirichlet eta and beta
+
+Both `Float` and `Complex<Float>` provide `checked_dirichlet_eta(p, mode)`
+and `checked_dirichlet_beta(p, mode)`. For Re(s) > 0 the series are
+
+```text
+η(s) = 1 − 2⁻ˢ + 3⁻ˢ − 4⁻ˢ + …
+β(s) = 1 − 3⁻ˢ + 5⁻ˢ − 7⁻ˢ + …
+```
+
+Both continue to entire functions. Near 1, η uses a cancellation-safe
+evaluation of (1 − 2^(1−s)) ζ(s), with the limit ln 2 at 1. For real
+s > 0, β integrates a Chebyshev approximation of 1/(1+t) using the
+moments (2k+1)⁻ˢ. At degree n−1 the uniform error is at most 1/Tₙ(3).
+For nonreal and negative arguments β uses the character of discriminant −4.
+
+```rust
+use puremp::{Complex, Float, RoundingMode::Nearest};
+
+let one = Float::from_f64(1., 53, Nearest);
+assert_eq!(one.checked_dirichlet_eta(80, Nearest)?, Float::checked_ln2(80, Nearest)?);
+let s = Complex::new(one.neg(), Float::zero(53));
+assert!(s.checked_dirichlet_beta(80, Nearest)?.re.is_zero());
+# Ok::<(), puremp::Error>(())
+```
+
+Real positive infinity gives 1. Complex inputs must have finite components.
+On the real axis the sign of the imaginary zero is preserved. Real inputs
+extend down to −256 and negative integers through −512. Off the real axis,
+|Re(s)| ≤ 256 and |Im(s)| ≤ 1024. Computations allow at most 8192 working
+bits, including 32 guard bits for numerical evaluation. Larger inputs,
+extreme exponents and unresolved rounding can return `Error::ResourceLimit`.
+
 ### Combining local factors
 
 For a real character, `euler_factor(p)` returns the factor with

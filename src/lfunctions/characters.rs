@@ -6,6 +6,7 @@ use crate::{
     special::bounds::{Bounds, certify},
 };
 
+mod alternating;
 mod bernoulli;
 mod sums;
 

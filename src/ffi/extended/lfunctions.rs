@@ -376,6 +376,17 @@ evaluate!(
     DirichletCharacter::checked_complex_l_derivative
 );
 evaluate!(
+    puremp_character_l_log_derivative(c: PurempCharacter, s: PurempFloat) -> PurempFloat,
+    DirichletCharacter::checked_l_log_derivative
+);
+evaluate!(
+    puremp_character_complex_l_log_derivative(
+        c: PurempCharacter,
+        s: PurempComplex,
+    ) -> PurempComplex,
+    DirichletCharacter::checked_complex_l_log_derivative
+);
+evaluate!(
     puremp_character_completed_l(c: PurempCharacter, s: PurempComplex) -> PurempComplex,
     DirichletCharacter::checked_completed_l
 );
@@ -473,6 +484,11 @@ both!(
     puremp_float_zeta_derivative,
     puremp_complex_zeta_derivative,
     checked_zeta_derivative
+);
+both!(
+    puremp_float_zeta_log_derivative,
+    puremp_complex_zeta_log_derivative,
+    checked_zeta_log_derivative
 );
 both!(
     puremp_float_zeta_regularized_derivative,

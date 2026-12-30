@@ -363,7 +363,9 @@ The nonpositive zeta methods take a nonnegative index n and evaluate at −n.
 ```
 
 `Float` and `Complex` provide `riemann_zeta`, `zeta_derivative`,
-`zeta_regularized` and `zeta_regularized_derivative`. Regularization
+`zeta_log_derivative`, `zeta_regularized` and
+`zeta_regularized_derivative`. The logarithmic derivative returns
+ζ′(s)/ζ(s), raising `ValueError` at zeros and poles. Regularization
 subtracts 1/(s−1) before evaluation or differentiation and includes s=1.
 The matching `hurwitz_zeta` family takes a positive real shift. Passing a
 `Rational` keeps that shift exact. Derivatives are with respect to s.
@@ -439,11 +441,19 @@ True
 True
 >>> beta.completed_l(1) == beta.root_number() == 1
 True
+>>> beta.l_log_derivative(1) == 0.24560958477731418
+True
+>>> DirichletCharacter.principal(1).l_log_derivative(s) == s.zeta_log_derivative()
+True
 
 ```
 
-`l(s)` and `l_derivative(s)` return a `Float` when both the input and
-the character are real. A complex input or nonreal character gives
+`l(s)`, `l_derivative(s)` and `l_log_derivative(s)` return a `Float`
+when both the input and the character are real.
+`l_log_derivative(s)` evaluates L′(s,χ)/L(s,χ). This sign is the
+opposite of the weighted prime-power series encoded by
+`DirichletSeries.log_derivative_coefficients()`.
+A complex input or nonreal character gives
 a `Complex`. Use `completed_l(s)` for the complex completion and
 `completed_l_derivative(s)` for its derivative. These calls default
 to the input precision or 53 bits for Python numbers.

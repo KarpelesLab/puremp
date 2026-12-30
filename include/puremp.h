@@ -617,6 +617,9 @@ PurempComplex *puremp_character_complex_l(const PurempCharacter *c, const Puremp
 /* The first derivative is taken with respect to s. */
 PurempFloat *puremp_character_l_derivative(const PurempCharacter *c, const PurempFloat *s, uint64_t precision, int rounding);
 PurempComplex *puremp_character_complex_l_derivative(const PurempCharacter *c, const PurempComplex *s, uint64_t precision, int rounding);
+/* L'(s,chi)/L(s,chi). Poles and zeros return NULL. */
+PurempFloat *puremp_character_l_log_derivative(const PurempCharacter *c, const PurempFloat *s, uint64_t precision, int rounding);
+PurempComplex *puremp_character_complex_l_log_derivative(const PurempCharacter *c, const PurempComplex *s, uint64_t precision, int rounding);
 /* The completion multiplies L(s,chi) by (q/pi)^((s+a)/2) Gamma((s+a)/2)
  * using modulus q and parity a. */
 PurempComplex *puremp_character_completed_l(const PurempCharacter *c, const PurempComplex *s, uint64_t precision, int rounding);
@@ -674,6 +677,8 @@ PurempComplex *puremp_complex_riemann_zeta(const PurempComplex *s, uint64_t prec
 PurempComplex *puremp_complex_hurwitz_zeta(const PurempComplex *s, const PurempFloat *a, uint64_t precision, int rounding);
 PurempFloat *puremp_float_zeta_regularized(const PurempFloat *s, uint64_t precision, int rounding);
 PurempFloat *puremp_float_zeta_derivative(const PurempFloat *s, uint64_t precision, int rounding);
+/* zeta'(s)/zeta(s). Poles and zeros return NULL. */
+PurempFloat *puremp_float_zeta_log_derivative(const PurempFloat *s, uint64_t precision, int rounding);
 PurempFloat *puremp_float_zeta_regularized_derivative(const PurempFloat *s, uint64_t precision, int rounding);
 PurempFloat *puremp_float_hurwitz_zeta_rational(const PurempFloat *s, const PurempRat *a, uint64_t precision, int rounding);
 PurempFloat *puremp_float_hurwitz_zeta_regularized(const PurempFloat *s, const PurempFloat *a, uint64_t precision, int rounding);
@@ -684,6 +689,8 @@ PurempFloat *puremp_float_hurwitz_zeta_regularized_derivative(const PurempFloat 
 PurempFloat *puremp_float_hurwitz_zeta_regularized_derivative_rational(const PurempFloat *s, const PurempRat *a, uint64_t precision, int rounding);
 PurempComplex *puremp_complex_zeta_regularized(const PurempComplex *s, uint64_t precision, int rounding);
 PurempComplex *puremp_complex_zeta_derivative(const PurempComplex *s, uint64_t precision, int rounding);
+/* zeta'(s)/zeta(s). Poles and zeros return NULL. */
+PurempComplex *puremp_complex_zeta_log_derivative(const PurempComplex *s, uint64_t precision, int rounding);
 PurempComplex *puremp_complex_zeta_regularized_derivative(const PurempComplex *s, uint64_t precision, int rounding);
 PurempComplex *puremp_complex_hurwitz_zeta_rational(const PurempComplex *s, const PurempRat *a, uint64_t precision, int rounding);
 PurempComplex *puremp_complex_hurwitz_zeta_regularized(const PurempComplex *s, const PurempFloat *a, uint64_t precision, int rounding);

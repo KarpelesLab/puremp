@@ -246,7 +246,8 @@ for _name in ("bernoulli_polynomial", "euler_polynomial", "hurwitz_zeta_at_nonpo
 for _api in (_c, _f):
     for _name in ("dirichlet_eta", "dirichlet_eta_derivative", "dirichlet_beta",
                   "dirichlet_beta_derivative", "riemann_xi", "riemann_xi_derivative",
-                  "zeta_regularized", "zeta_derivative", "zeta_regularized_derivative"):
+                  "zeta_regularized", "zeta_derivative", "zeta_log_derivative",
+                  "zeta_regularized_derivative"):
         _api.optional(_name, _api.ptr, _api.ptr, _U64, _CInt)
     for _suffix in ("", "_regularized", "_derivative", "_regularized_derivative"):
         _name = "hurwitz_zeta" + _suffix
@@ -814,6 +815,10 @@ class _ZetaFunctions:
 
     def zeta_derivative(self, precision=None, rounding=RoundingMode.NEAREST):
         return self._special("zeta_derivative", precision, rounding)
+
+    def zeta_log_derivative(self, precision=None, rounding=RoundingMode.NEAREST):
+        """Return the correctly rounded logarithmic derivative zeta'(s)/zeta(s)."""
+        return self._special("zeta_log_derivative", precision, rounding)
 
     def zeta_regularized(self, precision=None, rounding=RoundingMode.NEAREST):
         """Return zeta(s) - 1/(s-1), including the finite limit at s=1."""

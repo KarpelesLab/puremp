@@ -100,7 +100,7 @@ _ch.optional("power_sum", _I, _H, _I, _U64)
 _ch.optional("power_sum_coefficients", _M, _H, _I, _U64)
 _ch.optional("complex_summatory", _C, _H, _I, _U64, _CInt)
 _ch.optional("value", _C, _H, _Size, _U64, _CInt)
-for _name in ("l", "l_derivative"):
+for _name in ("l", "l_derivative", "l_log_derivative"):
     _ch.optional(_name, _F, _H, _F, _U64, _CInt)
     _ch.optional("complex_" + _name, _C, _H, _C, _U64, _CInt)
 for _name in ("completed_l", "completed_l_derivative"):
@@ -269,6 +269,10 @@ class DirichletCharacter(_Object):
     def l_derivative(self, s, precision=None, rounding=RoundingMode.NEAREST):
         """Return the derivative with respect to s."""
         return self._evaluate("l_derivative", s, precision, rounding, real=self.is_real)
+
+    def l_log_derivative(self, s, precision=None, rounding=RoundingMode.NEAREST):
+        """Return L'(s,chi)/L(s,chi), including all missing Euler factors."""
+        return self._evaluate("l_log_derivative", s, precision, rounding, real=self.is_real)
 
     def completed_l(self, s, precision=None, rounding=RoundingMode.NEAREST):
         """Return completed L(s,chi) as a Complex value."""

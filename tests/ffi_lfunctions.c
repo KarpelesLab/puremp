@@ -91,6 +91,7 @@ static void characters(const PurempFloat *one, const PurempComplex *s) {
     assert(puremp_character_exponent(quartic, 15) == -1);
     assert(puremp_character_real_value(quartic, 7) == -2);
     assert(!puremp_character_l(quartic, one, 53, 0));
+    assert(!puremp_character_l_log_derivative(quartic, one, 53, 0));
     assert(!puremp_character_l_at_nonpositive(quartic, 0));
     assert(!puremp_character_l_at_nonpositive_coefficients(quartic, UINT64_MAX));
     pair(puremp_character_value(quartic, 7, 53, 0), 0, 1);
@@ -158,6 +159,13 @@ static void characters(const PurempFloat *one, const PurempComplex *s) {
     assert(!puremp_character_root_number(induced, 53, 0));
     assert(!puremp_character_l(principal, one, 53, 0));
     assert(!puremp_character_l_derivative(principal, one, 53, 0));
+    assert(!puremp_character_l_log_derivative(principal, one, 53, 0));
+    expect(puremp_character_l_log_derivative(beta, one, 53, 0), 0.24560958477731418);
+    pair(puremp_character_complex_l_log_derivative(beta, s, 53, 0),
+         0.12428655664552543, -0.19990546896242087);
+    assert(!puremp_character_complex_l_log_derivative(NULL, s, 53, 0));
+    assert(!puremp_character_complex_l_log_derivative(beta, NULL, 53, 0));
+    assert(!puremp_character_l_log_derivative(beta, one, 53, 5));
     exact(puremp_character_l_at_nonpositive(beta, 2), "-1/2");
     pair(puremp_character_gauss_sum(beta, 53, 0), 0, 2);
     pair(puremp_character_gauss_sum_at(induced, -2, 53, 0), 0, -4);
@@ -572,6 +580,12 @@ int main(void) {
     expect(puremp_float_zeta_regularized(one, 53, 0), 0.5772156649015329);
     expect(puremp_float_zeta_derivative(zero, 53, 0), -0.9189385332046728);
     expect(puremp_float_zeta_regularized_derivative(one, 53, 0), 0.07281584548367673);
+    expect(puremp_float_zeta_log_derivative(two, 53, 0), -0.5699609930945329);
+    pair(puremp_complex_zeta_log_derivative(s, 53, 0), 0.5296262111410033, 0.8258984672396207);
+    assert(!puremp_float_zeta_log_derivative(one, 53, 0));
+    assert(!puremp_complex_zeta_log_derivative(z1, 53, 0));
+    assert(!puremp_complex_zeta_log_derivative(NULL, 53, 0));
+    assert(!puremp_float_zeta_log_derivative(two, 0, 0));
     pair(puremp_complex_dirichlet_eta(s, 53, 0), 0.7265597750624633, 0.15809586390120733);
     pair(puremp_complex_dirichlet_beta(s, 53, 0), 0.8616306241992917, 0.17644915198349997);
     pair(puremp_complex_riemann_zeta(s, 53, 0), 0.5821580597520036, -0.9268485643308071);

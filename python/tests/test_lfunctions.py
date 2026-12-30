@@ -92,6 +92,31 @@ class Characters(unittest.TestCase):
                 with self.assertRaises(NotImplementedError):
                     f(1, 0)
 
+    def test_logarithmic_derivatives(self):
+        zeta = DirichletCharacter.principal(1)
+        self.assertEqual(Float(2).zeta_log_derivative(), -0.5699609930945329)
+        self.assertEqual(self.beta.l_log_derivative(1), 0.24560958477731418)
+        self.assertEqual(self.beta.l_log_derivative(1+1j),
+                         0.12428655664552543 - 0.19990546896242087j)
+        self.assertIsInstance(self.quartic.l_log_derivative(1), Complex)
+        self.assertEqual(self.quartic.l_log_derivative(Float(1, 107)).precision, 107)
+        for m in RoundingMode:
+            for s in (Float(-1, 109), Complex(1, 1, precision=109)):
+                self.assertEqual(zeta.l_log_derivative(s, rounding=m),
+                                 s.zeta_log_derivative(rounding=m))
+            v = self.quartic.l_log_derivative(1, 83, m)
+            self.assertEqual(v.real, Float("0.157864535448183506549084854444665610278086", 83, m))
+            self.assertEqual(v.imag, Float("-0.0883361325666501676595593328317427171537988", 83, m))
+        for s in (Float(1), Complex(-2, 0)):
+            with self.assertRaises(ValueError):
+                s.zeta_log_derivative()
+            with self.assertRaises(ValueError):
+                zeta.l_log_derivative(s)
+        with self.assertRaises(ValueError):
+            DirichletCharacter.principal(30).l_log_derivative(0)
+        with self.assertRaises(ValueError):
+            self.beta.l_log_derivative(-1)
+
     def test_analytic(self):
         self.assertIsInstance(self.beta.l(1), Float)
         self.assertEqual(self.beta.l(1), 0.7853981633974483)

@@ -16,6 +16,15 @@ on:
         description: "Release tag to upload to (e.g. v0.0.3)"
         required: true
         type: string
+      macos_only:
+        description: "Retry only the universal macOS archive on an Intel runner"
+        type: boolean
+        default: false
+
+# A manual retry must wait for any running upload to the same release.
+concurrency:
+  group: release-binaries-${{ github.event.release.tag_name || inputs.tag }}
+  cancel-in-progress: false
 
 permissions:
   # gh release upload needs to attach assets.
@@ -29,6 +38,7 @@ env:
 
 jobs:
   build:
+    if: ${{ !inputs.macos_only }}
     name: build ${{ matrix.target }}
     runs-on: ${{ matrix.os }}
     strategy:
@@ -128,7 +138,8 @@ jobs:
 
   build-macos-universal:
     name: build macos universal
-    runs-on: macos-latest
+    # Either host builds both slices. Allow retries during ARM queue outages.
+    runs-on: ${{ inputs.macos_only && 'macos-15-intel' || 'macos-latest' }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -180,6 +191,7 @@ jobs:
         run: gh release upload "${TAG}" "${{ steps.pack.outputs.asset }}" --clobber
 
   wheels:
+    if: ${{ !inputs.macos_only }}
     uses: ./.github/workflows/wheels.yml
     permissions:
       contents: read

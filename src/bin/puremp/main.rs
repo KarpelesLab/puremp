@@ -36,6 +36,7 @@ fn run() -> Result<(), String> {
     };
     let mut args = std::env::args().skip(1);
     let mut eval = None;
+    let mut digits = None;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--functions" => {
@@ -62,8 +63,25 @@ fn run() -> Result<(), String> {
                 }
                 eval = Some(args.next().ok_or("--eval needs an expression")?);
             }
+            "--pi-digits" | "--pi-hex" | "--pi-hex-block" => {
+                if digits.is_some() {
+                    return Err("supply only one pi digit command".into());
+                }
+                let count = if arg == "--pi-hex-block" { 2 } else { 1 };
+                digits = Some((arg, args.by_ref().take(count).collect::<Vec<_>>()));
+            }
             _ => return Err(format!("unknown option `{arg}` (try --help)")),
         }
+    }
+    if let Some((option, values)) = digits {
+        if eval.is_some() {
+            return Err("choose either --eval or a pi digit command".into());
+        }
+        println!(
+            "{}",
+            pi_digits(&option[2..], values.iter().map(String::as_str))?
+        );
+        return Ok(());
     }
     if let Some(text) = eval {
         let value = expression(&text, &session.env, session.places)?;
@@ -123,6 +141,38 @@ fn places(text: &str) -> Result<u32, String> {
     }
 }
 
+// Digit strings have a fixed radix and width, independent of the
+// session's rational formatting and approximate precision.
+fn pi_digits<'a>(name: &str, args: impl Iterator<Item = &'a str>) -> Result<String, String> {
+    #[cfg(not(feature = "float"))]
+    {
+        let _ = args;
+        Err(format!("{name} requires the float feature"))
+    }
+    #[cfg(feature = "float")]
+    {
+        use puremp::Float;
+        let count = |s: &str| {
+            s.parse::<u32>()
+                .map_err(|_| format!("{name} expects a nonnegative digit count fitting u32"))
+        };
+        let mut args = args;
+        match (name, args.next(), args.next(), args.next()) {
+            ("pi-digits", Some(n), None, None) => Float::pi_digits(count(n)?),
+            ("pi-hex", Some(n), None, None) => Float::pi_hex_digits(count(n)?),
+            ("pi-hex-block", Some(offset), Some(n), None) => {
+                let offset = offset
+                    .parse::<u64>()
+                    .map_err(|_| "pi-hex-block expects a nonnegative offset fitting u64")?;
+                Float::pi_hex_block(offset, count(n)?)
+            }
+            ("pi-hex-block", ..) => return Err("pi-hex-block needs OFFSET COUNT".into()),
+            _ => return Err(format!("{name} needs one digit count")),
+        }
+        .map_err(|e| format!("{name}: {e}"))
+    }
+}
+
 impl Session {
     fn format(&self, value: &Rational) -> String {
         if let Some(places) = self.places {
@@ -166,6 +216,9 @@ impl Session {
             }
             "clear" if arg.is_empty() => self.env.clear(),
             "base" => self.base = radix(arg)?,
+            "pi-digits" | "pi-hex" | "pi-hex-block" => {
+                println!("{}", pi_digits(name, arg.split_whitespace())?);
+            }
             "approx" => self.places = Some(places(if arg.is_empty() { "20" } else { arg })?),
             "exact" if arg.is_empty() => self.places = None,
             "cf" => {
@@ -246,9 +299,24 @@ fn print_help() {
     println!("                        jacobi kronecker");
     #[cfg(feature = "float")]
     {
+        println!("  --pi-digits N         truncate pi after N decimal places");
+        println!("  --pi-hex N            truncate pi after N hexadecimal places");
+        println!("  --pi-hex-block OFFSET COUNT");
+        println!(
+            "                        print COUNT hex digits from fractional offset OFFSET (zero-based)"
+        );
+        println!("  :pi-digits N, :pi-hex N, :pi-hex-block OFFSET COUNT");
+        println!("                        same digit commands in the calculator");
+        println!("  Exact constants       best_pi(max_den), best_<constant>(max_den)");
+        println!("                        verify_machin(a0, n1, a1, ...)");
         println!("  --approx PLACES       enable decimal output and real functions");
         println!("  :approx [places]      enable approximate mode (default 20 decimal places)");
-        println!("  Real functions        pi() e() ln2() sqrt hypot exp exp2 exp10");
+        println!(
+            "  Real constants        pi() tau() sqrt_pi() inv_pi() pi_machin() pi_chudnovsky()"
+        );
+        println!("                        e() ln2() euler_gamma() catalan() golden_ratio()");
+        println!("                        apery() glaisher() khinchin()");
+        println!("  Real functions        sqrt hypot exp exp2 exp10");
         println!("                        pow powi pow_ratio rootn expm1 exp2m1 exp10m1 exprel");
         println!("                        ln log2 log10 log1p log2p1 log10p1 log1pmx");
         println!("                        sin cos tan asin acos atan atan2 sinc cosm1 (radians)");

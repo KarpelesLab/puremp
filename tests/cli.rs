@@ -138,6 +138,135 @@ fn one_shot_options_and_exit_status() {
 
 #[cfg(feature = "float")]
 #[test]
+fn pi_digits_preserve_width_and_bypass_session_formatting() {
+    let examples = [
+        (&["--pi-digits", "0"][..], "3"),
+        (&["--pi-digits", "6"], "3.141592"),
+        (&["--pi-digits", "32"], "3.14159265358979323846264338327950"),
+        (&["--pi-hex", "0"], "3"),
+        (&["--pi-hex", "13"], "3.243f6a8885a30"),
+        (&["--pi-hex-block", "0", "8"], "243f6a88"),
+        (&["--pi-hex-block", "47", "12"], "0082efa98ec4"),
+        (&["--pi-hex-block", "314", "12"], "5a59b59c30d5"),
+        (&["--pi-hex-block", "18446744073709551615", "0"], ""),
+    ];
+    for (args, expected) in examples {
+        assert_eq!(run(args, ""), format!("{expected}\n"));
+        let line = format!(":{}\n", args.join(" ").trim_start_matches("--"));
+        assert_eq!(run(&["--approx", "1"], &line), format!("{expected}\n"));
+    }
+    let digits = run(&["--pi-digits", "3141"], "");
+    assert_eq!(digits.len(), 3144);
+    assert!(digits.ends_with("47734549202605414665925201497442\n"));
+    let session = ":base 16\n:pi-digits 5\n255\n:approx 3\n:pi-hex-block 12 7\n1/3\n:exact\n255\n";
+    assert_eq!(run(&[], session), "3.14159\nff\n08d3131\n0.333\nff\n");
+    let help = run(&["--help"], "");
+    for name in [
+        "--pi-digits",
+        "--pi-hex ",
+        "--pi-hex-block",
+        ":pi-digits",
+        ":pi-hex ",
+        ":pi-hex-block",
+        "verify_machin",
+        "best_pi",
+    ] {
+        assert!(help.contains(name), "{name}");
+    }
+}
+
+#[cfg(feature = "float")]
+#[test]
+fn invalid_pi_requests_fail_without_partial_output() {
+    for args in [
+        &["--pi-digits"][..],
+        &["--pi-digits", "-1"],
+        &["--pi-digits", "16777217"],
+        &["--pi-digits", "8", "9"],
+        &["--pi-hex", "2.5"],
+        &["--pi-hex", "4294967296"],
+        &["--pi-hex-block", "12"],
+        &["--pi-hex-block", "1", "2", "3"],
+        &["--pi-hex-block", "-1", "4"],
+        &["--pi-hex-block", "18446744073709551616", "0"],
+        &["--pi-hex-block", "67108865", "1"],
+        &["--pi-hex-block", "0", "4097"],
+        &["--pi-hex", "1", "--pi-digits", "1"],
+        &["-e", "1", "--pi-digits", "1"],
+        &["--pi-hex", "2", "-e", "1"],
+    ] {
+        let out = cli(args, "");
+        assert!(!out.status.success(), "{args:?}");
+        assert!(out.stdout.is_empty(), "{args:?}");
+        assert!(out.stderr.starts_with(b"error: "), "{args:?}");
+    }
+    for cmd in [
+        ":pi-digits",
+        ":pi-digits 0 1",
+        ":pi-hex bad",
+        ":pi-hex-block 0",
+        ":pi-hex-block 1 2 3",
+        ":pi-hex-block 0 -1",
+    ] {
+        let out = run(&[], &format!("x = 7\n{cmd}\nx\n"));
+        assert!(
+            out.starts_with("error: ") && out.ends_with("\n7\n"),
+            "{out}"
+        );
+    }
+}
+
+#[cfg(feature = "float")]
+#[test]
+fn named_constant_fractions_and_exact_machin_checks() {
+    let input = "best_pi(7)\nbest_pi(112)\nbest_pi(113)\nbest_pi_machin(314)\n\
+                 best_tau(314)\nbest_golden_ratio(314)\nbest_e(314)\nbest_apery(314)\n\
+                 tau(12)\n:approx 6\ntau()\ntau(12)\nx=best_pi(113)\n:exact\nx\n";
+    assert_eq!(
+        run(&[], input),
+        "22/7\n333/106\n355/113\n355/113\n710/113\n377/233\n685/252\n351/292\n6\n6.283185\n6.000000\n355/113\n"
+    );
+    let input = "verify_machin(1,5,-4,239,1)\nverify_machin(9,5,-4,239,1)\n\
+                 verify_machin(0,2,1,3,-1,7,-1)\nverify_machin(0)\nverify_machin(8)\n";
+    assert_eq!(run(&[], input), "1\n0\n1\n1\n0\n");
+    let names = run(&[], ":functions best_\n");
+    for f in puremp::RealFunction::ALL {
+        let signature = format!("best_{}(max_den)", f.name());
+        assert_eq!(
+            names.lines().any(|s| s == signature),
+            f.parameters().is_empty(),
+            "{signature}"
+        );
+    }
+    assert_eq!(
+        run(&[], ":functions verify_machin\n"),
+        "verify_machin(a0, n1, a1, ...)\n"
+    );
+    for expr in [
+        "best_pi()",
+        "best_pi(0)",
+        "best_pi(1/2)",
+        "best_pi(2**4096)",
+        "best_cos(10)",
+        "best_nonexistent(1)",
+        "verify_machin()",
+        "verify_machin(1,2)",
+        "verify_machin(1,1,1)",
+        "verify_machin(1,-2,1)",
+        "verify_machin(1,2**63,1)",
+        "verify_machin(1/2,3,1)",
+        "verify_machin(1,5/2,1)",
+        "verify_machin(1,2,1/2)",
+        "verify_machin(1,2,2**80)",
+    ] {
+        let out = cli(&["-e", expr], "");
+        assert!(!out.status.success() && out.stdout.is_empty(), "{expr}");
+        assert!(out.stderr.starts_with(b"error: "), "{expr}");
+    }
+}
+
+#[cfg(feature = "float")]
+#[test]
 fn approximate_mode_is_opt_in_and_reversible() {
     let input = "x=1/3\nsin(0)\n:approx 12\nx\nsqrt(2)\nsin(pi()/6)\ntan(pi()/4)\nln(e())\nhypot(3,4)\natan2(1,1)\n:exact\nx\n";
     assert_eq!(
@@ -219,6 +348,30 @@ fn exact_only_build_has_clear_diagnostic() {
         "error: cospi_m1 requires the float feature\n"
     );
     assert!(run(&[], ":approx\npi()\n1/2\n").ends_with("requires the float feature\n1/2\n"));
+    let help = run(&["--help"], "");
+    let functions = run(&["--functions"], "");
+    for option in ["--pi-digits", "--pi-hex", "--pi-hex-block"] {
+        assert!(!help.contains(option));
+        let out = cli(&[option, "1"], "");
+        assert!(!out.status.success() && out.stdout.is_empty());
+        assert!(
+            String::from_utf8(out.stderr)
+                .unwrap()
+                .contains("requires the float feature")
+        );
+    }
+    for name in ["best_pi", "verify_machin"] {
+        assert!(!functions.contains(name));
+        assert!(!help.contains(name));
+    }
+    let input =
+        ":pi-digits 2\n:pi-hex 3\n:pi-hex-block 0 5\nbest_pi(7)\nverify_machin(1,2,-1,3,-1)\n";
+    assert_eq!(
+        run(&[], input)
+            .matches("requires the float feature")
+            .count(),
+        5
+    );
 }
 
 #[cfg(feature = "float")]

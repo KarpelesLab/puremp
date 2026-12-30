@@ -28,6 +28,30 @@ fn bounded(count: u64, bits: u64) -> Result<(), String> {
     }
 }
 
+#[cfg(feature = "float")]
+fn verify_machin(args: &[Rational]) -> Result<Int, String> {
+    if args.len().is_multiple_of(2) {
+        return Err("verify_machin needs a0 followed by denominator, coefficient pairs".into());
+    }
+    if args.len() / 2 > 4096 {
+        return Err("verify_machin accepts at most 4096 denominators".into());
+    }
+    let mut denominators = Vec::with_capacity(args.len() / 2);
+    let mut coefficients = Vec::with_capacity(args.len() / 2 + 1);
+    coefficients.push(as_int(&args[0], "verify_machin")?);
+    for [n, a] in args[1..].as_chunks::<2>().0 {
+        let n = as_int(n, "verify_machin")?
+            .to_i64()
+            .filter(|&n| n >= 2)
+            .ok_or("verify_machin denominators must be in 2..=9223372036854775807")?;
+        denominators.push(n);
+        coefficients.push(as_int(a, "verify_machin")?);
+    }
+    let valid = puremp::pi::verify_machin(&denominators, &coefficients)
+        .map_err(|e| format!("verify_machin: {e}"))?;
+    Ok(Int::from(i64::from(valid)))
+}
+
 #[cfg(all(feature = "poly", feature = "float"))]
 fn root_precision(name: &str, places: Option<u32>) -> Result<u64, String> {
     let digits = places.ok_or_else(|| format!("{name} requires approximate mode (use :approx)"))?;
@@ -40,6 +64,22 @@ fn root_precision(name: &str, places: Option<u32>) -> Result<u64, String> {
 
 pub(crate) fn call(name: &str, args: &[Rational], places: Option<u32>) -> Result<Rational, String> {
     let int = |i: usize| as_int(&args[i], name);
+    #[cfg(feature = "float")]
+    if let Some(constant) = name.strip_prefix("best_") {
+        arity(name, args, 1)?;
+        let den = int(0)?;
+        if !den.is_positive() {
+            return Err("denominator bound must be positive".into());
+        }
+        return puremp::RationalApproximation::for_constant(constant, &den)
+            .map(|approximation| approximation.value)
+            .map_err(|e| match e {
+                puremp::Error::Parse | puremp::Error::Domain => {
+                    format!("unknown constant `{constant}`")
+                }
+                _ => format!("{name}: {e}"),
+            });
+    }
     let integer = match name {
         "abs" | "sign" | "floor" | "ceil" | "trunc" | "round" | "frac" | "recip" | "num"
         | "den" => {
@@ -77,6 +117,14 @@ pub(crate) fn call(name: &str, args: &[Rational], places: Option<u32>) -> Result
             }
             return Ok(args[0].approximate(&den));
         }
+        #[cfg(feature = "float")]
+        "verify_machin" => verify_machin(args)?,
+        #[cfg(not(feature = "float"))]
+        _ if name == "verify_machin" || name.starts_with("best_") => {
+            return Err(format!("{name} requires the float feature"));
+        }
+        // The real constant τ and the integer divisor count share a name.
+        "tau" if args.is_empty() => return floating(name, args, places),
         "cf" => {
             if args.is_empty() {
                 return Err("cf needs at least one term".into());
@@ -624,7 +672,10 @@ fn floating(name: &str, args: &[Rational], places: Option<u32>) -> Result<Ration
     #[cfg(not(feature = "float"))]
     {
         let nargs = match name {
-            "pi" | "e" | "ln2" | "catalan" | "euler_gamma" => 0,
+            "pi" | "e" | "ln2" | "catalan" | "euler_gamma" | "pi_machin" | "pi_chudnovsky"
+            | "tau" | "sqrt_pi" | "inv_pi" | "golden_ratio" | "apery" | "glaisher" | "khinchin" => {
+                0
+            }
             "sqrt" | "exp" | "exp2" | "exp10" | "expm1" | "exp2m1" | "exp10m1" | "exprel"
             | "ln" | "log2" | "log10" | "log1p" | "log2p1" | "log10p1" | "log1pmx" | "sin"
             | "cos" | "tan" | "sinpi" | "cospi" | "sinc" | "sincpi" | "cosm1" | "cospi_m1"
@@ -786,7 +837,12 @@ pub(crate) fn list(prefix: &str) {
         "prevprime(n)",
         "phi(n)",
         "mu(n)",
+        #[cfg(not(feature = "float"))]
         "tau(n)",
+        #[cfg(feature = "float")]
+        "tau([n])",
+        #[cfg(feature = "float")]
+        "verify_machin(a0, n1, a1, ...)",
         "lambda(n)",
         "primitive_root(n)",
         "gcd(a, b)",
@@ -898,12 +954,16 @@ pub(crate) fn list(prefix: &str) {
         "sums_of_squares(dimension, n)",
     ];
     for sig in exact {
-        functions.insert(sig.split_once('(').unwrap().0, sig.to_owned());
+        functions.insert(sig.split_once('(').unwrap().0.to_owned(), sig.to_owned());
     }
     #[cfg(feature = "float")]
     for f in puremp::RealFunction::ALL {
+        if f.parameters().is_empty() {
+            let name = format!("best_{}", f.name());
+            functions.insert(name.clone(), format!("{name}(max_den)"));
+        }
         functions
-            .entry(f.name())
+            .entry(f.name().to_owned())
             .or_insert_with(|| format!("{}({})", f.name(), f.parameters().join(", ")));
     }
     for (name, sig) in functions {

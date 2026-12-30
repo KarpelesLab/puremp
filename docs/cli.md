@@ -23,7 +23,7 @@ intact. `--eval` or `-e` accepts a single expression. An invalid expression or
 option writes an error to standard error and exits unsuccessfully. Use
 `--help` for the available functions and `--version` for the library version.
 
-Without `-e`, the calculator reads one line at a time from standard input.
+With no one-shot command, the calculator reads one line at a time from standard input.
 Prompts appear only on a terminal. Assignments are silent. A failed line
 prints an error on standard output, retains the previous bindings and
 continues reading.
@@ -51,6 +51,8 @@ puremp> x
 | `:base n` | Set the exact integer output radix from 2 through 62, as with `--base n`. |
 | `:factor expression` | Display the prime factorization of a nonzero integer in decimal. |
 | `:cf expression` | Display the simple continued fraction in decimal. |
+| `:pi-digits N`, `:pi-hex N` | Print π truncated to N fractional decimal or hexadecimal digits. |
+| `:pi-hex-block OFFSET COUNT` | Print COUNT hexadecimal digits from fractional offset OFFSET, starting at zero. |
 | `:approx [places]` | Enable real functions and fixed decimal output, defaulting to 20 places. |
 | `:exact` | Restore exact evaluation and the saved integer output radix. |
 | `:help`, `:quit` | Show help or leave the session. |
@@ -59,6 +61,69 @@ Run `puremp --functions` to print the signatures in your build. Within a
 session, `:functions` lists all signatures and `:functions hurwitz` shows
 only those beginning with `hurwitz`. Calculator constants take empty
 parentheses, as in `pi()`. Rust's `Float::eval` uses bare constant names.
+
+## Certified digits of π
+
+With the `float` feature, these commands print one line and exit.
+Each digit is certified, including the last. Prefixes include the
+integer part and exactly the requested number of fractional digits.
+The hexadecimal block command prints only the requested digits,
+preserving leading zeros. Offsets start at the first digit after
+the hexadecimal point.
+
+```console
+$ puremp --pi-digits 6
+3.141592
+$ puremp --pi-hex 13
+3.243f6a8885a30
+$ puremp --pi-hex-block 47 12
+0082efa98ec4
+$ puremp --approx 6 -e 'pi()'
+3.141593
+```
+
+The digit commands truncate. Approximate mode rounds the displayed
+value of `pi()`. Use `:pi-digits`, `:pi-hex` and `:pi-hex-block` with
+the same arguments inside a session. The current base and decimal
+precision have no effect on digit commands and remain unchanged.
+
+Supply nonnegative decimal integers. Prefix lengths range from zero
+through 16,777,216. A zero-length prefix gives `3`. For a nonempty block,
+the offset is at most 67,108,864 and the length at most 4096. A zero
+count gives an empty line for any unsigned 64-bit offset. The time
+to extract a block grows with its offset, so
+`--pi-hex` is faster for a long prefix.
+
+## Certified constant fractions and Machin identities
+
+The `float` feature provides the following exact functions in both
+calculator modes. Use `:exact` to see reduced fractions. Each named
+constant has a `best_<constant>(max_den)` function that returns a
+closest fraction under a positive denominator bound. The result is
+independent of display precision. Bounds may have up to 4096 bits.
+The calculator reports an error if the working budget runs out
+before certification. Type `:functions best_` to list the names.
+
+```console
+$ puremp -e 'best_pi(7)'
+22/7
+$ puremp -e 'best_pi(314)'
+355/113
+$ puremp -e 'best_golden_ratio(314)'
+377/233
+$ puremp -e 'verify_machin(1, 5, -4, 239, 1)'
+1
+$ puremp -e 'verify_machin(9, 5, -4, 239, 1)'
+0
+```
+
+`verify_machin(a0, n1, a1, ..., nk, ak)` returns 1 exactly when
+a₀ π/4 + Σ aᵢ atan(1/nᵢ) = 0, and 0 for a false identity. Adding
+eight to a₀ adds a full turn, as in the last two examples. Supply
+integer coefficients and up to 4096 denominators in [2, 2⁶³−1].
+A zero a₀ allows a relation among arctangents alone. Invalid inputs
+and excessive work give errors. The [verification guide](machin.md)
+explains the exact winding check and product size limit.
 
 ## Exact arithmetic
 
@@ -223,7 +288,9 @@ the following real functions, among others.
 
 | Group | Functions |
 | --- | --- |
-| Constants and lengths | `pi()`, `e()`, `ln2()`, `euler_gamma()`, `catalan()`, `sqrt(x)`, `hypot(x,y)` |
+| π and related constants | `pi()`, `pi_machin()`, `pi_chudnovsky()`, `tau()` (2π), `sqrt_pi()`, `inv_pi()` |
+| Other constants | `e()`, `ln2()`, `euler_gamma()`, `catalan()`, `golden_ratio()`, `apery()`, `glaisher()`, `khinchin()` |
+| Roots and lengths | `sqrt(x)`, `hypot(x,y)` |
 | Powers and roots | `pow(x,y)`, `powi(x,n)`, `pow_ratio(x,n,d)`, `rootn(x,n)`, `cbrt(x)` |
 | Exponentials | `exp`, `exp2`, `exp10`, `expm1`, `exp2m1`, `exp10m1`, `exprel` |
 | Logarithms | `ln`, `log2`, `log10`, `log1p`, `log2p1`, `log10p1`, `log1pmx` |
@@ -241,6 +308,9 @@ the following real functions, among others.
 | Bessel functions | `bessel_j(n, x)`, `bessel_y(n, x)`, `bessel_i(n, x)`, `bessel_k(n, x)` and their `spherical_` variants |
 | Classical polynomials | `legendre(n, x)`, `hermite(n, x)`, `laguerre(n, x)`, `chebyshev_t(n, x)`, `chebyshev_u(n, x)` |
 | Hypergeometric functions | `hypergeometric_0f1(b, x)`, `hypergeometric_1f1(a, b, x)`, `hypergeometric_2f1(a, b, c, x)` |
+
+With one integer argument, `tau(n)` counts positive divisors in either mode.
+With no arguments, `tau()` gives the real constant 2π.
 
 Use `pow_ratio(x,n,d)` for the real branch of a rational power. A
 negative x requires an odd denominator after reducing n/d. For example,

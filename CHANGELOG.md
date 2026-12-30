@@ -29,6 +29,9 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
 - [Certified polynomial roots in a closed interval](docs/algebraic.md)
   via `isolate_real_roots_in` and `isolate_float_roots_in`, including
   exact endpoint roots and multiplicities.
+- [Complex arithmetic](docs/functions.md#complex-arithmetic-and-vector-norms)
+  with single-rounding multiplication, fused multiply-add, vector sums,
+  dot products, Hermitian inner products and Euclidean norms.
 
 ### Performance
 

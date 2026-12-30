@@ -14,6 +14,10 @@
 //! but not for `Int`.
 
 //!
+//! With `float`, `checked_mul`, `checked_div` and `checked_fma` round
+//! each component once. The same applies to vector sums, dot products
+//! and Hermitian inner products. The latter conjugate the first vector.
+//!
 //! With `float`, checked elementary functions on `Complex<Float>` use
 //! certified enclosures. Components are rounded independently in the
 //! requested direction. Signed zeros select the side of a branch cut.

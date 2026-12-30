@@ -37,6 +37,28 @@ refine an enclosure until both bounds round to the same value.
 | Hyperbolic functions and inverses | `sinh`, `cosh`, `sinh_cosh`, `tanh`, `asinh`, `acosh`, `atanh` |
 | [Hyperbolic differences and ratios](special.md#hyperbolic-differences-and-ratios) | `coshm1` for cosh(x) − 1, `sinhc`, `tanhc`, `asinhc` for the corresponding functions divided by x, with value one at zero |
 
+## Complex arithmetic and vector norms
+
+With `float` and `complex`, `Complex<Float>` supports multiplication,
+division and fused multiply-add at an explicit precision. Use
+`z.checked_mul(&w, p, mode)`, `z.checked_div(&w, p, mode)` or
+`z.checked_fma(&w, &b, p, mode)`. Each component rounds once, even
+when a large product cancels with another term.
+
+| Vector operation | Exact expression before rounding |
+| --- | --- |
+| `Complex::checked_sum` | Σ xⱼ |
+| `Complex::checked_dot` | Σ xⱼ yⱼ |
+| `Complex::checked_inner_product` | Σ conj(xⱼ) yⱼ |
+| `Complex::checked_squared_norm` | Σ (Re(xⱼ)² + Im(xⱼ)²) |
+| `Complex::checked_norm` | Square root of the exact sum of squares |
+
+Use the inner product for orthogonal projections. For a vector with
+one entry 3 + 4i, its dot product with itself is −7 + 24i, its inner
+product with itself is 25 and its norm is 5. Both product routines
+require equal lengths. All inputs must be finite. An empty sum gives
+positive zero in each component.
+
 ## Square roots of ratios
 
 Use `x.checked_sqrt_ratio(&y, p, mode)` to round √(x/y) directly.

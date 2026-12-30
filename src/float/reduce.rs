@@ -246,6 +246,8 @@ impl Accumulator {
     }
 }
 
+#[cfg(feature = "complex")]
+mod complex;
 #[cfg(feature = "parallel")]
 mod parallel;
 

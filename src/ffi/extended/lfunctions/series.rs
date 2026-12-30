@@ -305,3 +305,6 @@ operation! {
         f.hecke(weight, m).ok()
     }
 }
+
+mod forms;
+pub use forms::*;

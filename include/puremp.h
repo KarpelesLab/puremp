@@ -719,6 +719,62 @@ PurempQExpansion *puremp_qexpansion_u_operator(const PurempQExpansion *f, size_t
 PurempQExpansion *puremp_qexpansion_v_operator(const PurempQExpansion *f, size_t m);
 PurempQExpansion *puremp_qexpansion_hecke(const PurempQExpansion *f, uint32_t weight, size_t m);
 
+/* --- Local Euler factors ---
+ *
+ * A factor is 1/P(X) with integral coefficients and P(0) = 1.
+ * Polynomial rows start at degree zero and include the constant term.
+ * The degree limit is 4096. The matrix constructor uses P(X) = det(I-XA)
+ * for an integral square matrix of size at most 128. The Hecke constructor
+ * uses P(X) = 1 - eigenvalue*X + p^(weight-1)*X^2 at a prime p.
+ */
+typedef struct PurempEulerFactor PurempEulerFactor;
+PurempEulerFactor *puremp_euler_factor_new(const PurempMatrix *row);
+PurempEulerFactor *puremp_euler_factor_from_parameters(const PurempMatrix *row);
+PurempEulerFactor *puremp_euler_factor_from_matrix(const PurempMatrix *a);
+PurempEulerFactor *puremp_euler_factor_hecke(const PurempInt *eigenvalue, uint32_t weight, size_t p);
+PurempEulerFactor *puremp_euler_factor_ramanujan(size_t p);
+void puremp_euler_factor_free(PurempEulerFactor *f);
+/* Degree gives SIZE_MAX on error. Coefficients expand 1/P(X) starting at
+ * degree zero. Power sums of the parameters start with the degree. */
+size_t puremp_euler_factor_degree(const PurempEulerFactor *f);
+PurempMatrix *puremp_euler_factor_polynomial(const PurempEulerFactor *f);
+PurempMatrix *puremp_euler_factor_coefficients(const PurempEulerFactor *f, size_t through);
+PurempMatrix *puremp_euler_factor_power_sums(const PurempEulerFactor *f, size_t through);
+PurempEulerFactor *puremp_euler_factor_direct_sum(const PurempEulerFactor *a, const PurempEulerFactor *b);
+PurempEulerFactor *puremp_euler_factor_tensor(const PurempEulerFactor *a, const PurempEulerFactor *b);
+PurempEulerFactor *puremp_euler_factor_symmetric_power(const PurempEulerFactor *f, size_t k);
+PurempEulerFactor *puremp_euler_factor_exterior_power(const PurempEulerFactor *f, size_t k);
+PurempEulerFactor *puremp_euler_factor_twist(const PurempEulerFactor *f, const PurempCharacter *c, size_t p);
+PurempEulerFactor *puremp_character_euler_factor(const PurempCharacter *c, size_t p);
+PurempEulerFactor *puremp_dirichlet_series_euler_factor(const PurempDirichletSeries *s, size_t p);
+
+/* Use one integral row [p, 1, c1, ..., cd] per prime p through the bound
+ * in ascending order. Each row gives P(X) = 1 + c1*X + ... + cd*X^d.
+ * Pad smaller denominators on the right with zeros. When there are no
+ * primes use a 0 by 0 matrix. Recovery requires a multiplicative prefix
+ * and determines each denominator only through the known prime powers. */
+PurempDirichletSeries *puremp_dirichlet_series_from_euler_product(const PurempMatrix *table, size_t through);
+PurempMatrix *puremp_dirichlet_series_to_euler_product(const PurempDirichletSeries *s);
+
+/* --- Level-one modular forms ---
+ *
+ * A basis has fixed weight up to 512 and inclusive upper exponent up to
+ * 8192. Forms are indexed starting at zero. Coordinates use one rational
+ * row with as many entries as the dimension. Decomposition checks the
+ * supplied coefficients. Hecke matrices record basis images in columns.
+ */
+typedef struct PurempModularFormBasis PurempModularFormBasis;
+PurempModularFormBasis *puremp_modular_form_basis_new(uint32_t weight, size_t through);
+void puremp_modular_form_basis_free(PurempModularFormBasis *b);
+/* Weight gives UINT32_MAX on error. Dimension and through give SIZE_MAX. */
+uint32_t puremp_modular_form_basis_weight(const PurempModularFormBasis *b);
+size_t puremp_modular_form_basis_dimension(const PurempModularFormBasis *b);
+size_t puremp_modular_form_basis_through(const PurempModularFormBasis *b);
+PurempQExpansion *puremp_modular_form_basis_form(const PurempModularFormBasis *b, size_t index);
+PurempQExpansion *puremp_modular_form_basis_compose(const PurempModularFormBasis *b, const PurempMatrix *row);
+PurempMatrix *puremp_modular_form_basis_decompose(const PurempModularFormBasis *b, const PurempQExpansion *f);
+PurempMatrix *puremp_modular_form_basis_hecke_matrix(const PurempModularFormBasis *b, size_t m);
+
 /* The bounds must be ordered. They are rounded outward. Infinite endpoints
  * are allowed for unbounded real intervals. Precision is a positive bit count. */
 PurempInterval *puremp_interval_new(const PurempFloat *lo, const PurempFloat *hi, uint64_t precision);

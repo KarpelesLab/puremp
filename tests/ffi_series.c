@@ -182,8 +182,132 @@ static void expansions(void) {
         puremp_qexpansion_free(handles[i]);
 }
 
+static void euler_factors(void) {
+    PurempMatrix *denominator = matrix(1, 3, (const char *[]) { "1", "-5", "6" });
+    PurempMatrix *parameters = matrix(1, 2, (const char *[]) { "2", "3" });
+    PurempMatrix *diagonal = matrix(2, 2, (const char *[]) { "2", "0", "0", "3" });
+    PurempEulerFactor *f = puremp_euler_factor_new(denominator);
+    PurempEulerFactor *roots = puremp_euler_factor_from_parameters(parameters);
+    PurempEulerFactor *det = puremp_euler_factor_from_matrix(diagonal);
+    assert(!puremp_euler_factor_from_matrix(denominator));
+    assert(!puremp_euler_factor_new(parameters));
+    assert(!puremp_euler_factor_from_parameters(diagonal));
+    puremp_matrix_free(denominator);
+    puremp_matrix_free(parameters);
+    puremp_matrix_free(diagonal);
+    assert(puremp_euler_factor_degree(f) == 2);
+    row(puremp_euler_factor_polynomial(roots), 3, (const char *[]) { "1", "-5", "6" });
+    row(puremp_euler_factor_polynomial(det), 3, (const char *[]) { "1", "-5", "6" });
+    row(puremp_euler_factor_coefficients(f, 3), 4, (const char *[]) { "1", "5", "19", "65" });
+    row(puremp_euler_factor_power_sums(f, 3), 4, (const char *[]) { "2", "5", "13", "35" });
+    assert(!puremp_euler_factor_coefficients(f, SIZE_MAX));
+
+    PurempCharacter *chi = puremp_character_quadratic(-4);
+    PurempEulerFactor *local = puremp_character_euler_factor(chi, 3);
+    PurempEulerFactor *twist = puremp_euler_factor_twist(f, chi, 3);
+    assert(!puremp_character_euler_factor(chi, 4));
+    puremp_character_free(chi);
+    PurempEulerFactor *sum = puremp_euler_factor_direct_sum(f, local);
+    PurempEulerFactor *tensor = puremp_euler_factor_tensor(f, local);
+    PurempEulerFactor *sym = puremp_euler_factor_symmetric_power(f, 2);
+    PurempEulerFactor *ext = puremp_euler_factor_exterior_power(f, 2);
+    puremp_euler_factor_free(f);
+    row(puremp_euler_factor_polynomial(local), 2, (const char *[]) { "1", "1" });
+    row(puremp_euler_factor_polynomial(twist), 3, (const char *[]) { "1", "5", "6" });
+    row(puremp_euler_factor_polynomial(sum), 4, (const char *[]) { "1", "-4", "1", "6" });
+    row(puremp_euler_factor_polynomial(tensor), 3, (const char *[]) { "1", "5", "6" });
+    row(puremp_euler_factor_polynomial(sym), 4, (const char *[]) { "1", "-19", "114", "-216" });
+    row(puremp_euler_factor_polynomial(ext), 2, (const char *[]) { "1", "-6" });
+
+    PurempInt *eigenvalue = puremp_int_from_i64(-24);
+    PurempEulerFactor *hecke = puremp_euler_factor_hecke(eigenvalue, 12, 2);
+    puremp_int_free(eigenvalue);
+    PurempEulerFactor *tau = puremp_euler_factor_ramanujan(2);
+    row(puremp_euler_factor_polynomial(hecke), 3, (const char *[]) { "1", "24", "2048" });
+    row(puremp_euler_factor_polynomial(tau), 3, (const char *[]) { "1", "24", "2048" });
+    assert(puremp_euler_factor_degree(NULL) == SIZE_MAX);
+    assert(!puremp_euler_factor_ramanujan(4));
+    PurempEulerFactor *handles[] = { roots, det, local, twist, sum, tensor, sym, ext, hecke, tau, NULL };
+    for (size_t i = 0; i < sizeof(handles) / sizeof(*handles); ++i)
+        puremp_euler_factor_free(handles[i]);
+}
+
+static void euler_products(void) {
+    PurempDirichletSeries *sigma = puremp_dirichlet_series_divisor_sigma(1, 6);
+    PurempMatrix *table = puremp_dirichlet_series_to_euler_product(sigma);
+    PurempEulerFactor *p2 = puremp_dirichlet_series_euler_factor(sigma, 2);
+    puremp_dirichlet_series_free(sigma);
+    row(puremp_euler_factor_polynomial(p2), 3, (const char *[]) { "1", "-3", "2" });
+    puremp_euler_factor_free(p2);
+    assert(puremp_matrix_rows(table) == 3 && puremp_matrix_cols(table) == 4);
+    exact(puremp_matrix_get(table, 0, 0), "2");
+    exact(puremp_matrix_get(table, 0, 3), "2");
+    exact(puremp_matrix_get(table, 1, 0), "3");
+    exact(puremp_matrix_get(table, 1, 3), "0");
+    exact(puremp_matrix_get(table, 2, 0), "5");
+    PurempDirichletSeries *copy = puremp_dirichlet_series_from_euler_product(table, 6);
+    assert(!puremp_dirichlet_series_from_euler_product(table, 4));
+    assert(!puremp_dirichlet_series_from_euler_product(table, 7));
+    puremp_matrix_free(table);
+    row(puremp_dirichlet_series_coefficients(copy), 6, (const char *[]) { "1", "3", "4", "7", "6", "12" });
+    puremp_dirichlet_series_free(copy);
+    table = matrix(1, 3, (const char *[]) { "3", "1", "-1" });
+    assert(!puremp_dirichlet_series_from_euler_product(table, 2));
+    puremp_matrix_free(table);
+    table = matrix(1, 3, (const char *[]) { "2", "1", "1/2" });
+    assert(!puremp_dirichlet_series_from_euler_product(table, 2));
+    puremp_matrix_free(table);
+    table = matrix(0, 0, NULL);
+    copy = puremp_dirichlet_series_from_euler_product(table, 1);
+    puremp_matrix_free(table);
+    integer(puremp_dirichlet_series_coefficient(copy, 1), 1);
+    table = puremp_dirichlet_series_to_euler_product(copy);
+    assert(puremp_matrix_rows(table) == 0 && puremp_matrix_cols(table) == 0);
+    puremp_matrix_free(table);
+    puremp_dirichlet_series_free(copy);
+}
+
+static void basis(void) {
+    PurempModularFormBasis *b = puremp_modular_form_basis_new(12, 8);
+    assert(puremp_modular_form_basis_weight(b) == 12);
+    assert(puremp_modular_form_basis_through(b) == 8);
+    assert(puremp_modular_form_basis_dimension(b) == 2);
+    assert(!puremp_modular_form_basis_form(b, 2));
+    PurempQExpansion *delta = puremp_modular_form_basis_form(b, 1);
+    PurempMatrix *coordinates = matrix(1, 2, (const char *[]) { "1/2", "-3/2" });
+    PurempQExpansion *f = puremp_modular_form_basis_compose(b, coordinates);
+    puremp_matrix_free(coordinates);
+    coordinates = puremp_modular_form_basis_decompose(b, f);
+    PurempMatrix *hecke = puremp_modular_form_basis_hecke_matrix(b, 2);
+    assert(!puremp_modular_form_basis_hecke_matrix(b, 9));
+    puremp_modular_form_basis_free(b);
+    exact(puremp_qexpansion_coefficient(delta, 2), "-24");
+    exact(puremp_qexpansion_coefficient(f, 1), "717/2");
+    row(coordinates, 2, (const char *[]) { "1/2", "-3/2" });
+    exact(puremp_matrix_get(hecke, 0, 0), "2049");
+    exact(puremp_matrix_get(hecke, 1, 0), "-1296000");
+    exact(puremp_matrix_get(hecke, 1, 1), "-24");
+    puremp_matrix_free(hecke);
+    puremp_qexpansion_free(delta);
+    puremp_qexpansion_free(f);
+    b = puremp_modular_form_basis_new(2, 0);
+    assert(puremp_modular_form_basis_dimension(b) == 0);
+    hecke = puremp_modular_form_basis_hecke_matrix(b, 2);
+    assert(puremp_matrix_rows(hecke) == 0 && puremp_matrix_cols(hecke) == 0);
+    puremp_matrix_free(hecke);
+    puremp_modular_form_basis_free(b);
+    assert(!puremp_modular_form_basis_new(12, 0));
+    assert(puremp_modular_form_basis_dimension(NULL) == SIZE_MAX);
+    assert(puremp_modular_form_basis_weight(NULL) == UINT32_MAX);
+    assert(puremp_modular_form_basis_through(NULL) == SIZE_MAX);
+    puremp_modular_form_basis_free(NULL);
+}
+
 int main(void) {
     series();
     expansions();
+    euler_factors();
+    euler_products();
+    basis();
     return 0;
 }

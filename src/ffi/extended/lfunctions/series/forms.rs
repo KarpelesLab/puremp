@@ -1,0 +1,207 @@
+//! Local Euler factors, multiplicative tables and level-one forms.
+use super::*;
+use crate::lfunctions::{EulerFactor, ModularFormBasis};
+
+/// Integer denominator P of a local Euler factor 1/P(X).
+pub struct PurempEulerFactor(EulerFactor);
+/// Level-one modular forms of a fixed weight through a fixed exponent.
+pub struct PurempModularFormBasis(ModularFormBasis);
+aggregate::release!(puremp_euler_factor_free, PurempEulerFactor);
+aggregate::release!(puremp_modular_form_basis_free, PurempModularFormBasis);
+
+operation! {
+    /// Copies one row of ascending integer denominator coefficients.
+    fn puremp_euler_factor_new(row: PurempMatrix) -> PurempEulerFactor {
+        EulerFactor::new(integers(entries(row, 4097)?)?).ok()
+    }
+}
+operation! {
+    /// Product of linear factors from one row of integer parameters.
+    fn puremp_euler_factor_from_parameters(row: PurempMatrix) -> PurempEulerFactor {
+        EulerFactor::from_parameters(&integers(entries(row, 4096)?)?).ok()
+    }
+}
+operation! {
+    /// Denominator det(I−XA) for an integral square matrix of order at most 128.
+    fn puremp_euler_factor_from_matrix(a: PurempMatrix) -> PurempEulerFactor {
+        if !a.is_square() || a.rows() > 128 {
+            return None;
+        }
+        let m = Matrix::try_new(a.rows(), a.cols(), integers(a.as_slice())?)?;
+        EulerFactor::from_matrix(&m).ok()
+    }
+}
+operation! {
+    /// Local denominator of a level-one eigenform at p with given integral eigenvalue.
+    fn puremp_euler_factor_hecke(eigenvalue: PurempInt; weight: u32, p: usize) -> PurempEulerFactor {
+        EulerFactor::hecke(weight, p, eigenvalue.clone()).ok()
+    }
+}
+constructor!(
+    puremp_euler_factor_ramanujan(p: usize) -> PurempEulerFactor,
+    EulerFactor::ramanujan
+);
+inspect!(
+    puremp_euler_factor_degree(f: PurempEulerFactor) -> usize,
+    usize::MAX,
+    f.degree(),
+    "Denominator degree, or SIZE_MAX on error."
+);
+operation! {
+    /// One row containing the coefficients of P(X), starting at degree zero.
+    fn puremp_euler_factor_polynomial(f: PurempEulerFactor) -> PurempMatrix {
+        integer_row(f.polynomial().coeffs().iter().cloned())
+    }
+}
+operation! {
+    /// One row of coefficients of 1/P(X) through the requested degree.
+    fn puremp_euler_factor_coefficients(f: PurempEulerFactor; through: usize) -> PurempMatrix {
+        integer_row(f.coefficients(through).ok()?.into_iter())
+    }
+}
+operation! {
+    /// One row of parameter power sums, with the degree at index zero.
+    fn puremp_euler_factor_power_sums(f: PurempEulerFactor; through: usize) -> PurempMatrix {
+        integer_row(f.power_sums(through).ok()?.into_iter())
+    }
+}
+operation! {
+    /// Product of local denominators.
+    fn puremp_euler_factor_direct_sum(a: PurempEulerFactor, b: PurempEulerFactor) -> PurempEulerFactor {
+        a.direct_sum(b).ok()
+    }
+}
+operation! {
+    /// Tensor product of the local parameters.
+    fn puremp_euler_factor_tensor(a: PurempEulerFactor, b: PurempEulerFactor) -> PurempEulerFactor {
+        a.tensor(b).ok()
+    }
+}
+operation! {
+    /// Symmetric power of the local parameters.
+    fn puremp_euler_factor_symmetric_power(f: PurempEulerFactor; k: usize) -> PurempEulerFactor {
+        f.symmetric_power(k).ok()
+    }
+}
+operation! {
+    /// Exterior power of the local parameters.
+    fn puremp_euler_factor_exterior_power(f: PurempEulerFactor; k: usize) -> PurempEulerFactor {
+        f.exterior_power(k).ok()
+    }
+}
+operation! {
+    /// Twist at a prime by a real character.
+    fn puremp_euler_factor_twist(f: PurempEulerFactor, c: PurempCharacter; p: usize) -> PurempEulerFactor {
+        f.twist(c, p).ok()
+    }
+}
+operation! {
+    /// Local Euler factor of a real character at a prime.
+    fn puremp_character_euler_factor(c: PurempCharacter; p: usize) -> PurempEulerFactor {
+        c.euler_factor(p).ok()
+    }
+}
+operation! {
+    /// Local factor recovered from the known prime powers of p.
+    fn puremp_dirichlet_series_euler_factor(s: PurempDirichletSeries; p: usize) -> PurempEulerFactor {
+        s.euler_factor(p).ok()
+    }
+}
+
+// A table uses a row [p, 1, c1, ..., cd] for each prime, padding smaller
+// degrees on the right with zeros. Check the prime column as we consume
+// rows. This rejects missing factors as well as misplaced or extra rows.
+fn expand(table: &RatMatrix, through: usize) -> Option<DirichletSeries> {
+    if table.rows() == 0 {
+        return if table.cols() == 0 && through < 2 {
+            DirichletSeries::unit(through).ok()
+        } else {
+            None
+        };
+    }
+    if !(2..=4098).contains(&table.cols()) {
+        return None;
+    }
+    let mut rows = table.as_slice().chunks_exact(table.cols());
+    let series = DirichletSeries::from_euler_product(through, |p| {
+        let row = rows.next().ok_or(crate::Error::Domain)?;
+        if row[0].to_i64() != Some(p as i64) {
+            return Err(crate::Error::Domain);
+        }
+        EulerFactor::new(integers(&row[1..]).ok_or(crate::Error::Domain)?)
+    })
+    .ok()?;
+    rows.next().is_none().then_some(series)
+}
+
+operation! {
+    /// Expands one local factor per prime through the inclusive bound.
+    fn puremp_dirichlet_series_from_euler_product(table: PurempMatrix; through: usize) -> PurempDirichletSeries {
+        expand(table, through)
+    }
+}
+operation! {
+    /// Recover the known Euler product from a multiplicative prefix.
+    fn puremp_dirichlet_series_to_euler_product(s: PurempDirichletSeries) -> PurempMatrix {
+        let factors = s.to_euler_product().ok()?;
+        let rows = factors.len();
+        let cols = factors.iter().map(|(_, f)| f.degree() + 2).max().unwrap_or(0);
+        let mut data = Vec::new();
+        data.try_reserve_exact(rows.checked_mul(cols)?).ok()?;
+        for (p, f) in factors {
+            let end = data.len() + cols;
+            data.push(Rational::from(Int::from(p)));
+            data.extend(f.polynomial().coeffs().iter().cloned().map(Rational::from));
+            data.resize(end, Rational::ZERO);
+        }
+        Matrix::try_new(rows, cols, data)
+    }
+}
+
+constructor!(
+    puremp_modular_form_basis_new(weight: u32, through: usize) -> PurempModularFormBasis,
+    ModularFormBasis::new
+);
+inspect!(
+    puremp_modular_form_basis_weight(b: PurempModularFormBasis) -> u32,
+    u32::MAX,
+    b.weight(),
+    "Weight, or UINT32_MAX on error."
+);
+inspect!(
+    puremp_modular_form_basis_dimension(b: PurempModularFormBasis) -> usize,
+    usize::MAX,
+    b.dimension(),
+    "Dimension over the rationals, or SIZE_MAX on error."
+);
+inspect!(
+    puremp_modular_form_basis_through(b: PurempModularFormBasis) -> usize,
+    usize::MAX,
+    b.through(),
+    "Inclusive upper exponent, or SIZE_MAX on error."
+);
+operation! {
+    /// Copies one basis form by zero-based index.
+    fn puremp_modular_form_basis_form(b: PurempModularFormBasis; index: usize) -> PurempQExpansion {
+        b.forms().get(index).cloned()
+    }
+}
+operation! {
+    /// Form with coordinates supplied as one rational row in basis order.
+    fn puremp_modular_form_basis_compose(b: PurempModularFormBasis, row: PurempMatrix) -> PurempQExpansion {
+        b.compose(entries(row, b.dimension())?).ok()
+    }
+}
+operation! {
+    /// One row of coordinates of the supplied prefix in this basis.
+    fn puremp_modular_form_basis_decompose(b: PurempModularFormBasis, f: PurempQExpansion) -> PurempMatrix {
+        let d = b.decompose(f).ok()?;
+        Matrix::try_new(1, d.len(), d)
+    }
+}
+operation! {
+    /// Matrix of the Hecke operator with basis images in columns.
+    fn puremp_modular_form_basis_hecke_matrix(b: PurempModularFormBasis; m: usize) -> PurempMatrix {
+        b.hecke_matrix(m).ok()
+    }
+}

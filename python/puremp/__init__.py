@@ -2527,7 +2527,7 @@ class FloatMatrix(_MatrixBase):
 from . import lfunctions
 from .lfunctions import (
     CharacterFamily, PowerFreePlan, QuadraticIdealPlan, SturmSequence,
-    DirichletCharacter, DirichletSeries, EulerFactor, EulerProductPlan, MertensPlan, QuadraticZeta,
+    DirichletCharacter, DirichletSeries, EulerFactor, EulerRatio, EulerProductPlan, MertensPlan, QuadraticZeta,
     ComplexInterval, CriticalPeriods, EisensteinSeries, HeckeEigenforms, HeckePeriodRelations,
     LevelOneCuspForm, ManinRelations, ModularFormBasis, PeriodicDirichletSeries, QExpansion,
 )

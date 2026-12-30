@@ -1452,3 +1452,30 @@ bits in each of the five modes.
 
 `EulerFactor.direct_sum_power(n)` raises the local denominator to
 the nonnegative integer power n, including the unit when n is zero.
+
+### Rational Euler factors
+
+`EulerRatio(A, B)` represents A(X)/B(X) for two integer polynomials with
+constant term one. Use ascending coefficient lists. The
+[local ratio guide](../docs/euler_ratios.md) covers signed traces,
+arithmetic and reconstruction from a finite prefix.
+
+```pycon
+>>> from puremp import EulerFactor, EulerRatio, EulerProductPlan
+>>> z = EulerFactor([1, -1])
+>>> r = z.quotient(z.substitute_power(2)).reduced()
+>>> r == EulerRatio([1, 1], [1])
+True
+>>> EulerRatio.from_coefficients([1, 1, 0, 0, 0], 1, 1) == r
+True
+>>> EulerRatio.from_power_sums(r.power_sums(4), 1, 1) == r
+True
+>>> plan = EulerProductPlan(10)
+>>> squarefree = plan.expand_ratios((p, r) for p in [2, 3, 5, 7])
+>>> int(squarefree.summatory(10))
+7
+
+```
+
+`DirichletSeries.from_euler_ratios(through, pairs)` accepts the same ordered
+pairs for a one-time expansion. Each prime through the bound appears once.

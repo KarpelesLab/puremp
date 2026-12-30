@@ -13,7 +13,7 @@ from . import (
 
 __all__ = [
     "CharacterFamily", "PowerFreePlan", "SturmSequence",
-    "DirichletCharacter", "DirichletSeries", "EulerFactor", "EulerProductPlan", "MertensPlan",
+    "DirichletCharacter", "DirichletSeries", "EulerFactor", "EulerRatio", "EulerProductPlan", "MertensPlan",
     "PeriodicDirichletSeries", "QuadraticIdealPlan", "QuadraticZeta",
     "EisensteinSeries", "QExpansion", "ModularFormBasis", "LevelOneCuspForm", "ManinRelations", "CriticalPeriods",
     "HeckeEigenforms", "HeckePeriodRelations", "ComplexInterval",
@@ -617,6 +617,10 @@ class EulerFactor(_Object):
         """Multiply parameters by a rational, requiring integral coefficients."""
         return self._call("scale_parameters_rational", self, Rational(scale))
 
+    def quotient(self, divisor):
+        """Return the ratio of the two local functions, keeping common factors."""
+        return self._call("quotient", self, _expect(divisor, EulerFactor), result=EulerRatio)
+
     def exact_quotient(self, summand):
         """Remove a direct summand, raising ValueError on a nonzero remainder."""
         return self._call("exact_quotient", self, _expect(summand, EulerFactor))
@@ -674,19 +678,137 @@ class EulerFactor(_Object):
         return self is other or self.polynomial() == other.polynomial()
 
 
-def _product(factors, bound, plan=None):
+_ratio = _API("euler_ratio", aggregate=True)
+_ER = _ratio.ptr
+_factor.optional("quotient", _ER, _E, _E)
+_ratio.optional("new", _ER, _M, _M)
+for _name in ("numerator", "denominator"):
+    _ratio.optional(_name, _M, _ER)
+for _name in ("from_coefficients", "from_power_sums"):
+    _ratio.optional(_name, _ER, _M, _Size, _Size)
+for _name in ("coefficients", "power_sums"):
+    _ratio.optional(_name, _M, _ER, _Size)
+for _name in ("coefficient", "power_sum"):
+    _ratio.optional(_name, _I, _ER, _U64)
+for _name in ("reduced", "reciprocal"):
+    _ratio.optional(_name, _ER, _ER)
+for _name in ("mul", "div", "tensor"):
+    _ratio.optional(_name, _ER, _ER, _ER)
+for _name in ("base_change", "substitute_power"):
+    _ratio.optional(_name, _ER, _ER, _Size)
+_ratio.optional("scale_parameters", _ER, _ER, _I)
+_ratio.optional("to_euler_factor", _E, _ER)
+_series.optional("from_ratios", _S, _ct.POINTER(_Size), _ct.POINTER(_ER), _Size, _Size)
+_plan.optional("expand_ratios", _S, _P, _ct.POINTER(_Size), _ct.POINTER(_ER), _Size)
+
+
+class EulerRatio(_Object):
+    """Rational local function A(X)/B(X), with both polynomials starting at 1.
+
+    Equality compares the stored polynomials. Use reduced() to cancel
+    common factors before comparing two rational functions.
+    """
+
+    __slots__ = ()
+    _api = _ratio
+
+    @staticmethod
+    def _input(values, limit):
+        values = tuple(_islice(values, limit + 1))
+        if len(values) > limit:
+            raise ValueError("too many local coefficients")
+        return Matrix([values])
+
+    def __new__(cls, numerator, denominator):
+        return cls._call("new", cls._input(numerator, 4097), cls._input(denominator, 4097))
+
+    @classmethod
+    def from_coefficients(cls, coefficients, m, n):
+        """Recover A/B with degree bounds m and n, checking all extra terms."""
+        return cls._call("from_coefficients", cls._input(coefficients, (1 << 20) + 1),
+                         _size(m), _size(n))
+
+    @classmethod
+    def from_power_sums(cls, sums, m, n):
+        """Recover A/B from signed power sums starting with deg B minus deg A."""
+        return cls._call("from_power_sums", cls._input(sums, (1 << 20) + 1), _size(m), _size(n))
+
+    def numerator(self):
+        return _integers(_ratio.require("numerator")(self))
+
+    def denominator(self):
+        return _integers(_ratio.require("denominator")(self))
+
+    def coefficient(self, index):
+        """Single coefficient of A/B at a nonnegative index."""
+        return self._call("coefficient", self, _integer(index, 64), result=Int)
+
+    def coefficients(self, through):
+        return _integers(_ratio.require("coefficients")(self, _size(through)))
+
+    def power_sum(self, index):
+        return self._call("power_sum", self, _integer(index, 64), result=Int)
+
+    def power_sums(self, through):
+        return _integers(_ratio.require("power_sums")(self, _size(through)))
+
+    def reduced(self):
+        """Cancel the polynomial GCD."""
+        return self._call("reduced", self)
+
+    def to_euler_factor(self):
+        """Return the factor 1/(B/A) if B is divisible by A."""
+        return self._call("to_euler_factor", self, result=EulerFactor)
+
+    def reciprocal(self):
+        return self._call("reciprocal", self)
+
+    def __mul__(self, other):
+        if not isinstance(other, EulerRatio):
+            return NotImplemented
+        return self._call("mul", self, other)
+
+    def __truediv__(self, other):
+        if not isinstance(other, EulerRatio):
+            return NotImplemented
+        return self._call("div", self, other)
+
+    def tensor(self, other):
+        """Take the tensor product, multiplying signed traces pointwise."""
+        return self._call("tensor", self, _expect(other, EulerRatio))
+
+    def base_change(self, f):
+        return self._call("base_change", self, _size(f))
+
+    def substitute_power(self, f):
+        return self._call("substitute_power", self, _size(f))
+
+    def scale_parameters(self, a):
+        return self._call("scale_parameters", self, Int(a))
+
+    def __reduce__(self):
+        return type(self), (self.numerator(), self.denominator())
+
+    def __eq__(self, other):
+        if not isinstance(other, EulerRatio):
+            return NotImplemented
+        return self is other or (self.numerator() == other.numerator()
+                                 and self.denominator() == other.denominator())
+
+
+def _product(factors, bound, plan=None, *, ratios=False):
     # A recovered table can stay entirely in Rust. For prime/factor
     # iterables pass pointers directly, avoiding a padded matrix when
     # only a few local factors have high degree.
     if bound > 1 << 20:
         raise ValueError("Euler product bound exceeds 2**20")
     if plan is None:
-        direct = getattr(_series, "from_factors", None)
+        direct = _series.require("from_ratios") if ratios else getattr(_series, "from_factors", None)
         prefix, suffix = (), (bound,)
     else:
-        direct = getattr(_plan, "expand_factors", None)
+        direct = _plan.require("expand_ratios") if ratios else getattr(_plan, "expand_factors", None)
         prefix, suffix = (plan,), ()
-    if isinstance(factors, Matrix):
+    if isinstance(factors, Matrix) and not ratios:
         table = factors
     else:
         primes, owners = [], []
@@ -694,10 +816,11 @@ def _product(factors, bound, plan=None):
             if len(primes) >= (bound + 1) // 2:
                 raise ValueError("too many local factors")
             primes.append(_size(p))
-            owners.append(_expect(f, EulerFactor))
+            owners.append(_expect(f, EulerRatio if ratios else EulerFactor))
         if direct is not None:
             n = len(primes)
-            pointers = (_E * n)(*(f._as_parameter_ for f in owners))
+            pointer_type = _ER if ratios else _E
+            pointers = (pointer_type * n)(*(f._as_parameter_ for f in owners))
             pointers._owners = owners
             return DirichletSeries._own(direct(
                 *prefix, (_Size * n)(*primes), pointers, n, *suffix), ValueError)
@@ -778,6 +901,11 @@ class DirichletSeries(_Object):
     def from_euler_product(cls, through, factors):
         """Expand ordered (prime, EulerFactor) pairs or a to_euler_product() matrix."""
         return _product(factors, _size(through))
+
+    @classmethod
+    def from_euler_ratios(cls, through, ratios):
+        """Expand ordered (prime, EulerRatio) pairs."""
+        return _product(ratios, _size(through), ratios=True)
 
     @property
     def through(self):
@@ -919,6 +1047,10 @@ class EulerProductPlan(_Object):
     def expand(self, factors):
         """Expand ordered (prime, EulerFactor) pairs or a to_euler_product() matrix."""
         return _product(factors, self.through, self)
+
+    def expand_ratios(self, ratios):
+        """Expand ordered (prime, EulerRatio) pairs using this plan."""
+        return _product(ratios, self.through, self, ratios=True)
 
     def __reduce__(self):
         return type(self), (self.through,)

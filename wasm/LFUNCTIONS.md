@@ -252,3 +252,31 @@ return a `FloatVector` with the value for s at index s−1. Use
 regenerate the Fourier coefficients. See the
 [critical-value guide](../docs/cusp_l.md) for the normalization,
 error proof and work limits.
+
+### Exact ratios and period polynomials
+
+For a nonzero rational T₂ eigenform, `criticalPeriods()` verifies
+the eigenrelation and solves the augmented Manin equations over
+the rationals. The resulting `CriticalPeriods` object provides
+`t2Eigenvalue`, `ratio(s)`, `ratios()`, `quotient(s, t)` and
+`scaledLQuotient(s, t)`. The normalized polynomials from
+`evenPolynomial()` and `oddPolynomial()` are rational vectors
+in ascending degree.
+
+```js
+const { LevelOneCuspForm } = require('./pkg/lfunctions/puremp.js');
+const delta = LevelOneCuspForm.discriminant();
+const periods = delta.criticalPeriods();
+const ratio = periods.quotient(3, 1);
+console.log(ratio.toString()); // 691/1620
+ratio.free();
+periods.free();
+delta.free();
+```
+
+The more general `new ManinRelations(k)` accepts even weights from
+2 through 128. Its `odd()` and `even()` matrices give integer
+relations on completed critical values in ascending order of s
+within each parity. The `oddKernel()` and `evenKernel()` methods
+return exact rational matrices with one basis vector per row.
+See the [period guide](../docs/periods.md) for conventions and proofs.

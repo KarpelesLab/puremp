@@ -9,6 +9,8 @@ use puremp::{
 };
 use wasm_bindgen::prelude::*;
 
+mod periods;
+
 fn index(n: f64) -> JsResult<i32> {
     Ok(signed(n, i32::MAX as u32, "absolute q exponent")? as i32)
 }

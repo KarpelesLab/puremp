@@ -3,7 +3,7 @@ const test = require('node:test');
 const {
     Float, Rational, RationalVector, ComplexValue, DirichletCharacter: Character,
     Int, IntVector, IntMatrix, EulerFactor, EulerProductPlan, DirichletSeries,
-    QExpansion, ModularFormBasis, LevelOneCuspForm, ramanujanTau,
+    QExpansion, ModularFormBasis, LevelOneCuspForm, ManinRelations, ramanujanTau,
 } = require('../pkg/lfunctions/puremp.js');
 
 const f = (x, p = 96) => new Float(String(x), p);
@@ -311,4 +311,44 @@ test('critical L-values share the exact cusp-form model', () => {
     assert.throws(() => delta.completedL(12, 80), /critical integer/);
     assert.throws(() => delta.completedL(0.5, 80), /critical integer/);
     assert.throws(() => delta.criticalValues(0), /precision/);
+});
+
+test('critical periods, Manin equations and rational kernels', () => {
+    const delta = LevelOneCuspForm.discriminant();
+    const p = delta.criticalPeriods();
+    delta.free();
+    assert.equal(p.weight, 12);
+    assert.equal(p.t2Eigenvalue.toString(), '-24');
+    assert.equal(p.ratios().length, 11);
+    assert.equal(p.ratio(3).toString(), '691/1620');
+    assert.equal(p.ratio(12), undefined);
+    assert.equal(p.quotient(3, 5).toString(), '14/9');
+    assert.equal(p.scaledLQuotient(6, 4).toString(), '1/25');
+    assert.equal(p.evenPolynomial().get(8).toString(), '-691/36');
+    assert.equal(p.oddPolynomial().get(7).toString(), '-125/2');
+    assert.throws(() => p.quotient(2, 3), /domain/);
+    assert.throws(() => p.ratio(2.2), /integer/);
+
+    const equations = new ManinRelations(12);
+    assert.equal(equations.weight, 12);
+    for (const [a, b, d] of [
+        [equations.odd(), equations.oddKernel(), 2],
+        [equations.even(), equations.evenKernel(), 1],
+    ]) {
+        assert.equal(a.cols, b.cols);
+        assert.equal(b.rows, d);
+        for (let i = 0; i < a.rows; i++) {
+            let sum = new Rational('0');
+            for (let j = 0; j < a.cols; j++) {
+                sum = sum.add(a.get(i, j).toRational().mul(b.get(0, j)));
+            }
+            assert.equal(sum.toString(), '0');
+        }
+    }
+    assert.equal(new ManinRelations(2).evenKernel().cols, 0);
+    assert.equal(new ManinRelations(4).evenKernel().rows, 0);
+    assert.equal(new ManinRelations(4).evenKernel().cols, 1);
+    assert.throws(() => new ManinRelations(3), /domain/);
+    const basis = new ModularFormBasis(24, 2);
+    assert.throws(() => basis.cuspForm(basis.form(2)).criticalPeriods(), /domain/);
 });

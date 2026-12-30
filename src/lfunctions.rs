@@ -25,4 +25,4 @@ pub use characters::*;
 pub use complex_l::*;
 pub use euler::*;
 pub use modular::*;
-pub use quadratic::QuadraticZeta;
+pub use quadratic::{QuadraticIdealPlan, QuadraticZeta};

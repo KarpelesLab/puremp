@@ -267,6 +267,20 @@ impl DirichletCharacter {
         })
     }
 
+    // Prefix sums of a real nonprincipal character over at most one
+    // period. Each sign occurs φ(q)/2 ≤ 32767 times. For n = q the
+    // last entry remains zero since a complete period sums to zero.
+    pub(super) fn quadratic_prefix(&self, n: usize) -> Vec<i16> {
+        debug_assert!(self.order == 2 && n <= self.modulus());
+        let mut sums = vec![0; n + 1];
+        let mut total = 0;
+        for (dest, &value) in sums[1..].iter_mut().zip(&self.exponents[1..]) {
+            total += i16::from(value == Phase::ONE) - i16::from(value == Phase(1));
+            *dest = total;
+        }
+        sums
+    }
+
     /// The exact local factor `1 / (1 − χ(p) X)` for a real character.
     /// A prime dividing the modulus gives the constant factor one.
     /// Nonreal characters and indices that fail [`Int::is_prime_bpsw`]

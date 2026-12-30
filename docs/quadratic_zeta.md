@@ -50,7 +50,7 @@ assert_eq!(k.coefficient_from_prime_powers(&[(3, 9)])?, Int::ZERO);
 # Ok::<(), puremp::Error>(())
 ```
 
-For a total count through N ≤ 2⁴⁸, set r = ⌊√N⌋ and S(x) = ∑_{d≤x} χ(d).
+For a total count through N, set r = ⌊√N⌋ and S(x) = ∑_{d≤x} χ(d).
 Summing χ(d) over md ≤ N gives
 
 ```text
@@ -58,15 +58,52 @@ A(N) = ∑_{j=1}^r (χ(j) ⌊N/j⌋ + S(⌊N/j⌋)) − r S(r).
 ```
 
 The last term removes the double-counted square. Complete character
-periods sum to zero, so S needs only |D| entries even for very large N.
+periods sum to zero, so S needs at most one period and S(0).
 
 A local release build at D = −163 and N = 65,536 took a median of
-17.94 ms to expand individually checked Euler factors, 0.90 ms for the
-sieve and 3.9 µs to compute only the total. These are nine interleaved
+16.13 ms to expand individually checked Euler factors, 0.61 ms for the
+sieve and 1.85 µs to compute only the total. These are nine interleaved
 measurements on one machine. To verify equal results and rerun them, use
 
 ```sh
 cargo test --release --no-default-features --features lfunctions --test quadratic_zeta -- --ignored --nocapture
+```
+
+### Reusing character sums for ideal counts
+
+The one-shot method `QuadraticZeta::summatory(n)` accepts n ≤ 2⁴⁸.
+For repeated queries or larger endpoints, build a `QuadraticIdealPlan`
+through N ≤ 2⁵⁶. A larger bound gives `Error::ResourceLimit`, and
+a query above the plan's bound gives `Error::Domain`. The plan owns
+its table, so it can outlive the field object.
+
+```rust
+use puremp::{Int, lfunctions::{QuadraticIdealPlan, QuadraticZeta}};
+
+let field = QuadraticZeta::new(-4)?;
+let plan = QuadraticIdealPlan::new(&field, 1 << 56)?;
+assert_eq!(plan.discriminant(), -4);
+assert_eq!(plan.summatory(10_000_000_007)?, Int::from(7_853_981_374u64));
+# Ok::<(), puremp::Error>(())
+```
+
+Write q = |D|. The plan stores S from 0 through min(q, N).
+Since each sign occurs φ(q)/2 ≤ 32,767 times per period, a signed
+16-bit entry suffices. Each query uses at most 2²⁸ quotient pairs
+and constant extra space. Iterating in blocks of q recovers χ(j)
+from successive prefix sums. To look up S(h) for h = ⌊n/j⌋, use a
+precomputed reciprocal to reduce h modulo q. Choose t with
+2ᵗ < q ≤ 2ᵗ⁺¹. Replacing 1/q by ceil(2^(64+t)/q) / 2^(64+t)
+increases h/q by less than 2^(−8−t), which is below 1/q. The floor
+is therefore exact.
+
+In a local release build at D = 65,521 and n = 65,536 a one-shot
+count took 32.4 µs and a query with a prepared plan took 0.56 µs.
+At n = 10¹² these times were 1.64 ms and 1.61 ms. To compare both
+paths with grouping equal quotients, run
+
+```sh
+cargo test --release --no-default-features --features lfunctions --test quadratic_ideal_plan ideal_plan_timings -- --ignored --nocapture
 ```
 
 ### Values and the pole at one

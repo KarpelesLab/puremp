@@ -4,6 +4,9 @@ use super::{DirichletCharacter, DirichletSeries, EulerFactor, euler::MAX_ORDER};
 use crate::{Error, Int, Rational, Result};
 use alloc::{vec, vec::Vec};
 
+mod ideals;
+pub use ideals::QuadraticIdealPlan;
+
 /// Arithmetic and special values of the Dedekind zeta function of a
 /// quadratic field, specified by its fundamental discriminant.
 #[doc = include_str!("../../docs/quadratic_zeta.md")]
@@ -94,8 +97,9 @@ impl QuadraticZeta {
 
     /// Total number of nonzero integral ideals of norm at most N ≤ 2⁴⁸.
     ///
-    /// Dirichlet's hyperbola method uses O(√N + |D|) work and O(|D|)
-    /// space. The bound limits the number of quotient pairs to 2²⁴.
+    /// Uses at most 2²⁴ hyperbola pairs and a prefix through
+    /// min(N, |D|). For repeated or larger queries through 2⁵⁶
+    /// use [`QuadraticIdealPlan`].
     pub fn summatory(&self, through: u64) -> Result<Int> {
         if through > 1 << 48 {
             return Err(Error::ResourceLimit);
@@ -103,24 +107,15 @@ impl QuadraticZeta {
         if through == 0 {
             return Ok(Int::ZERO);
         }
-        let q = self.chi.modulus();
-        // A complete period sums to zero. S(x) = Σ_{d≤x} χ_D(d)
-        // is determined by the remainder of x modulo q.
-        let mut sums = Vec::with_capacity(q);
-        sums.push(0i32);
-        for j in 1..q {
-            sums.push(sums[j - 1] + self.chi.real_value(j)?);
+        if through < 16 {
+            // Tiny endpoints need no allocation or period table.
+            let mut sum = through as i32;
+            for d in 2..=through {
+                sum += self.chi.real_value(d as usize)? * (through / d) as i32;
+            }
+            return Ok(Int::from(sum));
         }
-        let r = through.isqrt();
-        let s = |x: u64| i128::from(sums[(x % q as u64) as usize]);
-        // Sum χ(d) over md ≤ N, splitting at m,d ≤ r and
-        // subtracting the rectangle counted by both halves.
-        let mut total = -i128::from(r) * s(r);
-        for j in 1..=r {
-            let h = through / j;
-            total += s(h) + i128::from(self.chi.real_value(j as usize)?) * i128::from(h);
-        }
-        Ok(Int::from_i128(total))
+        QuadraticIdealPlan::new(self, through)?.summatory(through)
     }
 
     /// Exact ζ_K(−n) = ζ(−n)L(−n,χ_D), for 0 ≤ n ≤ 512.

@@ -108,9 +108,19 @@ impl SturmSequence {
         changes(self.chain.iter().map(|p| sign_at(p, x)))
     }
 
+    // Preserve the exact initial bound and hence every endpoint
+    // returned by Poly::isolate_real_roots before chain caching.
+    fn bound(&self) -> Rational {
+        let (leading, rest) = self.chain[0].split_last().unwrap();
+        let largest = rest.iter().map(Int::abs).max().unwrap();
+        let d = leading.abs();
+        Rational::new(largest.add(&d), d)
+    }
+
     /// A power of two strictly above the Cauchy root bound
     /// `1 + max |a_i / a_d|`. Every bisection point will be dyadic.
-    fn bound(&self) -> Rational {
+    #[cfg(feature = "float")]
+    fn dyadic_bound(&self) -> Rational {
         let p = &self.chain[0];
         let leading = p.last().unwrap().bit_len();
         let largest = p.iter().map(Int::bit_len).max().unwrap();
@@ -124,7 +134,10 @@ impl SturmSequence {
         if index >= self.real_root_count() {
             return None;
         }
-        let mut hi = self.bound();
+        Some(self.isolate_index_from(index, self.bound()))
+    }
+
+    fn isolate_index_from(&self, index: usize, mut hi: Rational) -> (Rational, Rational) {
         let mut lo = hi.neg();
         let (mut left, mut right) = (self.left, self.right);
         let half = Rational::power_of_two(-1);
@@ -140,7 +153,7 @@ impl SturmSequence {
                 left = center;
             }
         }
-        Some((lo, hi))
+        (lo, hi)
     }
 
     /// Disjoint half-open intervals `(lo, hi]`, one per distinct real root
@@ -150,7 +163,11 @@ impl SturmSequence {
         if n == 0 {
             return Vec::new();
         }
-        let b = self.bound();
+        self.isolate_from(self.bound())
+    }
+
+    fn isolate_from(&self, b: Rational) -> Vec<(Rational, Rational)> {
+        let n = self.real_root_count();
         let mut stack = vec![(b.neg(), b, self.left, self.right)];
         let mut out = Vec::with_capacity(n);
         let half = Rational::power_of_two(-1);
@@ -222,14 +239,20 @@ impl SturmSequence {
         precision: u64,
         mode: crate::RoundingMode,
     ) -> Option<crate::Float> {
-        let (lo, hi) = self.isolate_real_root(index)?;
+        if index >= self.real_root_count() {
+            return None;
+        }
+        let (lo, hi) = self.isolate_index_from(index, self.dyadic_bound());
         Some(round_root(&self.chain[0], &lo, &hi, precision, mode))
     }
 
     /// Rounds every distinct real root in ascending order. Roots that
     /// round to the same float still have separate entries.
     pub fn real_roots(&self, precision: u64, mode: crate::RoundingMode) -> Vec<crate::Float> {
-        self.isolate_real_roots()
+        if self.real_root_count() == 0 {
+            return Vec::new();
+        }
+        self.isolate_from(self.dyadic_bound())
             .into_iter()
             .map(|(lo, hi)| round_root(&self.chain[0], &lo, &hi, precision, mode))
             .collect()

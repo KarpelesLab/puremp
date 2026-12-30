@@ -216,11 +216,13 @@ fn isolation_intervals_identical_to_reference() {
     // isolate_real_roots is driven purely by sturm_count; verify the *intervals*
     // match those recomputed from the naive chain via the same bisection logic.
     let cases: Vec<P> = vec![
-        poly(&[-6, 11, -6, 1]),       // (x-1)(x-2)(x-3)
-        poly(&[1, 0, -10, 0, 1]),     // √2+√3 minimal poly
-        poly(&[0, -1, 0, 1]),         // x^3 - x
-        poly(&[-2, 0, 1]),            // x^2 - 2
-        poly(&[24, -50, 35, -10, 1]), // (x-1)(x-2)(x-3)(x-4)
+        poly(&[2, 9, -6]).mul(&poly(&[2, 9, -6])), // repeated, non-monic
+        poly(&[5, -11, -2]).scalar_mul(&qd(-2, 7)), // non-integral
+        poly(&[-6, 11, -6, 1]),                    // (x-1)(x-2)(x-3)
+        poly(&[1, 0, -10, 0, 1]),                  // √2+√3 minimal poly
+        poly(&[0, -1, 0, 1]),                      // x^3 - x
+        poly(&[-2, 0, 1]),                         // x^2 - 2
+        poly(&[24, -50, 35, -10, 1]),              // (x-1)(x-2)(x-3)(x-4)
     ];
     for p in &cases {
         let got = p.isolate_real_roots();

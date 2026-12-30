@@ -339,6 +339,57 @@ Forms proportional to x²+y² or x²+xy+y² count with weights 1/2
 and 1/3. Multiplication by 24 keeps the full trace sum integral
 until the last exact division.
 
+### Characteristic polynomials and local factors
+
+The coefficient order in `basis.cusp_hecke_polynomial(m)` is ascending.
+At a prime p, the local factor for the full cusp space is the product
+over a simultaneous eigenbasis, with all conjugates included. Write
+χ(Y) = det(YI−Tₚ), Q = p^(k−1) and d = dim Sₖ. The denominator is
+
+```text
+P(X) = det(I − X Tₚ + Q X² I) = X^d χ(X⁻¹ + QX).
+```
+
+In particular a normalized eigenform with Tₚ eigenvalue a contributes
+1−aX+QX² to P. Both χ and P are defined over the integers even if
+the individual eigenvalues are irrational. The denominator has degree
+2d and its leading coefficient is Qᵈ. The method `cusp_euler_factor(p)`
+computes through degree d by Horner evaluation and recovers the other
+terms from P_{d+j} = Qʲ P_{d−j}. The zero space has χ = P = 1.
+
+```rust
+use puremp::{Int, lfunctions::ModularFormBasis};
+
+let b = ModularFormBasis::new(24, 2)?;
+let chi = b.cusp_hecke_polynomial(2)?;
+assert_eq!(chi.coeffs(), [-20468736, -1080, 1].map(Int::from));
+let local = b.cusp_euler_factor(2)?;
+assert_eq!(local.degree(), 4);
+assert_eq!(local.power_sums(1)?[1], b.cusp_hecke_trace(2)?);
+# Ok::<(), puremp::Error>(())
+```
+
+Small spaces use the division-free characteristic polynomial algorithm
+for integer matrices. Larger spaces use similarity reduction to upper
+Hessenberg form modulo distinct word-sized primes, then expand leading
+principal determinants along the last column. Chinese remaindering
+stops separately for each coefficient once the combined modulus is
+larger than twice its magnitude bound.
+
+To see why the bound holds, equip cusp forms with
+‖f‖ = sup y^(k/2) |f(x+iy)|. This quantity is finite by modularity
+and decay at infinity. The summands of Tₘ are
+
+```text
+m^(k−1) d^(−k) f((az + b)/d),    ad = m,    0 ≤ b < d.
+```
+
+Each has norm at most m^(k/2−1) ‖f‖ since the imaginary part of the
+argument is ay/d. There are σ₁(m) ≤ m² summands, so every eigenvalue
+has magnitude at most m^(k/2+1). The coefficient of degree dim Sₖ − j
+is an elementary symmetric function of these eigenvalues up to sign.
+Its magnitude is bounded by 2^(dim Sₖ) m^((k/2+1)j).
+
 ### Products, partitions and theta series
 
 Write F(q) = ∏_{n≥1}(1−qⁿ). Each pair (d, r) in `q_product`
@@ -440,6 +491,8 @@ comparisons evaluate the defining sums using successive rational
 derivatives and the common-denominator algorithm. The cusp matrix
 comparison measures extraction from the full rational action and
 direct integer triangular elimination, using the same basis each time.
+The polynomial comparison measures the division-free ring method
+and the modular method on the same T₂ operator.
 To check large primes and prime powers, run
 
 ```sh

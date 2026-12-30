@@ -418,3 +418,17 @@ fn modular_cusp_matrices() {
         );
     }
 }
+
+#[test]
+#[ignore = "manual paired release timing of Hecke characteristic polynomials"]
+fn modular_cusp_polynomials() {
+    use puremp::{RingMatrix, lfunctions::ModularFormBasis};
+    for k in [256, 512] {
+        let basis = ModularFormBasis::new(k, 2 * (k as usize / 12)).unwrap();
+        pair(
+            &format!("weight {k} T_2 polynomial"),
+            || basis.cusp_hecke_matrix(2).unwrap().charpoly(),
+            || basis.cusp_hecke_polynomial(2).unwrap().coeffs().to_vec(),
+        );
+    }
+}

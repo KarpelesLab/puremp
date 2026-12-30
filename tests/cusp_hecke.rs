@@ -179,3 +179,105 @@ fn cusp_matrix_limits() {
         assert_eq!(t2.mul(&a), a.mul(&t2));
     }
 }
+
+#[test]
+fn characteristic_polynomials_and_euler_denominators() {
+    use puremp::lfunctions::EulerFactor;
+    let b = ModularFormBasis::new(24, 2).unwrap();
+    assert_eq!(
+        b.cusp_hecke_polynomial(2).unwrap().coeffs(),
+        [-20_468_736, -1080, 1].map(Int::from)
+    );
+    assert_eq!(
+        b.cusp_euler_factor(2).unwrap().polynomial().coeffs(),
+        [1i64, -1080, -3691520, -9059696640, 70368744177664].map(Int::from)
+    );
+    let delta = ModularFormBasis::new(12, 1).unwrap();
+    for p in [2, 3, 11, 97, 257] {
+        assert_eq!(delta.cusp_euler_factor(p), EulerFactor::ramanujan(p));
+    }
+    for k in [0, 2, 10, 14, 511] {
+        let empty = ModularFormBasis::new(k, 0).unwrap();
+        assert_eq!(empty.cusp_hecke_polynomial(6).unwrap().coeffs(), [Int::ONE]);
+        assert_eq!(
+            empty.cusp_euler_factor(37).unwrap().polynomial().coeffs(),
+            [Int::ONE]
+        );
+        assert_eq!(empty.cusp_euler_factor(4), Err(Error::Domain));
+    }
+    for n in [0, 1, 4, 9, 121, 65536] {
+        assert_eq!(b.cusp_euler_factor(n), Err(Error::Domain));
+    }
+    assert_eq!(b.cusp_hecke_polynomial(0), Err(Error::Domain));
+    assert_eq!(b.cusp_euler_factor(usize::MAX), Err(Error::ResourceLimit));
+    assert_eq!(b.cusp_hecke_polynomial(65537), Err(Error::ResourceLimit));
+}
+
+#[test]
+fn local_factors_match_block_matrix_and_prime_power_traces() {
+    use puremp::{Matrix, lfunctions::EulerFactor};
+    for k in [12, 24, 36, 48, 98] {
+        let b = ModularFormBasis::new(k, 64).unwrap();
+        let d = b.cusp_dimension();
+        for p in [2, 3, 7] {
+            let t = b.cusp_hecke_matrix(p).unwrap();
+            let q = Int::from(p).pow(u64::from(k - 1));
+            let local = b.cusp_euler_factor(p).unwrap();
+            let mut block = Matrix::<Int>::zeros(2 * d, 2 * d);
+            for i in 0..d {
+                for j in 0..d {
+                    block.set(i, j, t.get(i, j).clone());
+                }
+                block.set(i, i + d, -&q);
+                block.set(i + d, i, Int::ONE);
+            }
+            assert_eq!(EulerFactor::from_matrix(&block).unwrap(), local);
+            let sums = local.power_sums(4).unwrap();
+            assert_eq!(sums[0], Int::from(2 * d));
+            assert_eq!(sums[1], b.cusp_hecke_trace(p).unwrap());
+            for (j, s) in sums.iter().enumerate().skip(2) {
+                let n = p.pow(j as u32);
+                let u = b.cusp_hecke_trace(n).unwrap();
+                let v = b.cusp_hecke_trace(n / (p * p)).unwrap();
+                assert_eq!(*s, u - &q * v);
+            }
+        }
+    }
+}
+
+#[test]
+fn characteristic_polynomial_matches_ring_algorithm() {
+    use puremp::RingMatrix;
+    for (k, m) in [(24, 1), (120, 6), (240, 1), (240, 2), (252, 3)] {
+        let b = ModularFormBasis::new(k, 64).unwrap();
+        let a = b.cusp_hecke_matrix(m).unwrap();
+        assert_eq!(b.cusp_hecke_polynomial(m).unwrap().coeffs(), a.charpoly());
+    }
+}
+
+#[test]
+#[ignore = "manual check against the integer ring algorithm at maximum index"]
+fn cusp_polynomial_limits() {
+    use puremp::RingMatrix;
+    use std::time::Instant;
+    let b = ModularFormBasis::new(512, 84).unwrap();
+    let start = Instant::now();
+    let polynomial = b.cusp_hecke_polynomial(65536).unwrap();
+    println!("weight 512 T_65536 polynomial in {:?}", start.elapsed());
+    let start = Instant::now();
+    let reference = b.cusp_hecke_matrix(65536).unwrap().charpoly();
+    println!(
+        "weight 512 T_65536 via ring algorithm in {:?}",
+        start.elapsed()
+    );
+    assert_eq!(polynomial.coeffs(), reference);
+    let p = 65_521;
+    let local = b.cusp_euler_factor(p).unwrap();
+    assert_eq!(local.degree(), 84);
+    let c = local.polynomial().coeffs();
+    assert_eq!(c[1], -b.cusp_hecke_trace(p).unwrap());
+    assert_eq!(c[84], Int::from(p).pow(511 * 42));
+    for j in 1..=42 {
+        assert_eq!(c[42 + j], &c[42 - j] * Int::from(p).pow(511 * j as u64));
+    }
+}

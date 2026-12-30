@@ -7,6 +7,7 @@ use super::{LevelOneCuspForm, ModularFormBasis};
 use crate::{Int, Matrix, Rational, Result};
 use alloc::{vec, vec::Vec};
 
+mod polynomial;
 mod trace;
 use trace::TraceFormula;
 

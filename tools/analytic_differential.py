@@ -68,6 +68,10 @@ CRITICAL_144 = (
 # numerator, then optional offset, index, derivative order or character data.
 # Prepend new cases to preserve the existing negative indices.
 FIXED = (
+    ("quadratic", 103, 160, 0, 1, -4),
+    ("quadratic", 103, 160, 1, 1, -4),
+    ("quadratic", 103, 160, 1 << 160, 1, 5),
+    ("quadratic", 109, 1, 1, 0, 8),
     ("zeta", 117, 180, 1, 3),
     ("zeta", 111, 201, 1 << 201, -1),
     ("zeta", 113, 201, 1 << 200, 1),
@@ -718,11 +722,11 @@ def quadratic_reference(s, d):
         return mp.fsum(c*mp.zeta(t, a, derivative=order) for a, c in offsets)/mp.power(q, t)
 
     out = {}
-    if s == 1 or (s == 0 and d > 0):
+    if s in (0, 1):
         residue = -mp.fsum(c*mp.digamma(a) for a, c in offsets)/q
-    if s == 1:
         slope = -mp.fsum(c*mp.stieltjes(1, a) for a, c in offsets)/q
         finite_part = slope + (mp.euler-mp.log(q))*residue
+    if s == 1:
         out["residue"] = components(residue, True)
         out["finite_part"] = components(finite_part, True)
         out["euler_kronecker"] = components(finite_part/residue, True)
@@ -742,21 +746,40 @@ def quadratic_reference(s, d):
         if real:
             out["real_quadratic"] = out["quadratic"]
             out["real_quadratic_d"] = out["quadratic_d"]
+    a = int(d < 0)
+
+    def arch_log_derivative(t):
+        return (mp.log(q)+mp.digamma(t/2)+mp.digamma((t+a)/2))/2-mp.log(mp.pi)
+
     if s in (0, 1):
         out["xi"] = components(special(0)/2 if d < 0 else mp.sqrt(q)*residue/2)
+        scale = mp.sqrt(q)/(mp.pi if d < 0 else 1)
+        slope = scale*(finite_part+residue*(1+arch_log_derivative(mp.mpf(1))))/2
+        out["xi_d"] = components(slope if s else -slope, True)
         return out
 
     # Use the two real gamma factors for both signatures, including
     # their half-step separation in the imaginary quadratic case.
     t = 1-s if negative else s
     if negative:
-        value = mp.zeta(t)*hurwitz(t)
-    a = int(d < 0)
+        z, ell = mp.zeta(t), hurwitz(t)
+        value = z*ell
+        slope = mp.zeta(t, derivative=1)*ell+z*(hurwitz(t, 1)-mp.log(q)*ell)
     gamma = mp.gamma(t/2)*mp.gamma((t+a)/2)/mp.pi**(t+mp.mpf(a)/2)
-    completed = mp.power(q, t/2)*gamma*value
-    exact_real = real or mp.re(s) == mp.mpf("0.5")
-    out["completed"] = components(completed, exact_real)
-    out["xi"] = components(s*(s-1)*completed/2, exact_real)
+    scale = mp.power(q, t/2)*gamma
+    completed = scale*value
+    d_completed = scale*(slope+value*arch_log_derivative(t))
+    if negative:
+        d_completed = -d_completed
+    d_xi = ((2*s-1)*completed+s*(s-1)*d_completed)/2
+    line = mp.re(s) == mp.mpf("0.5")
+    if line:
+        d_completed = mp.mpc(0, mp.im(d_completed))
+        d_xi = mp.mpc(0, mp.im(d_xi))
+    out["completed"] = components(completed, real or line)
+    out["completed_d"] = components(d_completed, real)
+    out["xi"] = components(s*(s-1)*completed/2, real or line)
+    out["xi_d"] = components(d_xi, real)
     return out
 
 

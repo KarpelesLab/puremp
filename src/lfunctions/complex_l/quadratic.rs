@@ -6,6 +6,7 @@ use super::{
 };
 use crate::{lfunctions::QuadraticZeta, special::bounds::certify};
 
+mod derivative;
 mod vertical;
 
 fn one() -> Float {

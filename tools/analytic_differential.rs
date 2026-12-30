@@ -229,9 +229,13 @@ fn run(line: &str) -> Result<()> {
                 }
                 if !s.re.is_zero() || !s.im.is_zero() {
                     check("completed", &|m| field.checked_completed_zeta(&s, p, m));
+                    check("completed_d", &|m| {
+                        field.checked_completed_zeta_derivative(&s, p, m)
+                    });
                 }
             }
             check("xi", &|m| field.checked_xi(&s, p, m));
+            check("xi_d", &|m| field.checked_xi_derivative(&s, p, m));
         }
         "sums" | "l" => {
             let [q, order, k, j, n, table @ ..] = params.as_slice() else {

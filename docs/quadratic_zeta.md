@@ -172,12 +172,19 @@ let z = |x| Complex::new(Float::from_f64(x, 64, Nearest), Float::zero(64));
 let at_three = k.checked_completed_zeta(&z(3.), 100, Nearest)?;
 assert_eq!(k.checked_completed_zeta(&z(-2.), 100, Nearest)?, at_three);
 assert_eq!(k.checked_xi(&z(0.), 100, Nearest)?, k.checked_xi(&z(1.), 100, Nearest)?);
+let d = |x| k.checked_completed_zeta_derivative(&z(x), 100, Nearest);
+assert_eq!(d(-2.)?, d(3.)?.neg());
+let slope = |x| k.checked_xi_derivative(&z(x), 100, Nearest);
+assert_eq!(slope(0.)?, slope(1.)?.neg());
 # Ok::<(), puremp::Error>(())
 ```
 
 The entire function ξ_K(s) = s(s−1)Λ_K(s)/2 has the same value at 0
 and 1, namely √q R/2 for D > 0 or L(0,χ)/2 for D < 0. Both Λ_K and
 ξ_K are real on the real axis and on the critical line.
+Their derivatives are purely imaginary on the critical line and
+vanish at s = 1/2. `checked_completed_zeta_derivative` has
+double poles at 0 and 1. `checked_xi_derivative` is entire.
 
 For tiny nonzero heights t at it and 1+it, generalized Stieltjes
 constants give the first four coefficients of z ζ_K(1+z). They
@@ -188,10 +195,37 @@ coefficients needed there to L(1,χ) and L′(1,χ). Cauchy bounds
 on |z| = 1/2 control the omitted terms separately in each component,
 including corrections of order t² to exact limits.
 
+Write V(z) = z Λ_K(1+z) = v₀ + v₁z + v₂z² + v₃z³ + … .
+Then Λ′_K(1+z) = −v₀/z² + v₂ + 2v₃z + O(z²), and
+ξ′_K(1) = (v₀+v₁)/2. On a diagonal where |Re z| = |Im z|, the
+leading double pole is purely imaginary. Keeping its components
+separate from the regular terms preserves the smaller real part.
+Away from the pole each progression shares its powers and logarithms
+between the value and derivative.
+
+The release comparison below uses s = 1.25 + 3.25i and 96 output bits.
+The separate calls apply the product rule to Λ(s) Λ(s,χ)/q^(a/2)
+or ξ(s) Λ(s,χ)/q^(a/2), with parity a. They use 32 extra bits
+and agree with both certified components before timing. These are
+median milliseconds from nine interleaved trials on one machine.
+
+| D | Λ′ separate | Λ′ direct | ξ′ separate | ξ′ direct |
+|---:|---:|---:|---:|---:|
+| −4 | 2.737 | 1.034 | 1.928 | 0.751 |
+| 5 | 2.273 | 0.887 | 2.286 | 0.891 |
+| −23 | 5.771 | 2.477 | 5.748 | 2.431 |
+| 29 | 6.851 | 2.950 | 6.874 | 2.959 |
+
+Run these comparisons, plus higher precision and larger heights, with
+
+```sh
+cargo test --release --no-default-features --features lfunctions --test quadratic_derivative_benchmark -- --ignored --nocapture
+```
+
 Numerical arguments require |Re(s)| ≤ 256 and |Im(s)| ≤ 1024. The
 working budget allows 8192 bits including guard bits and 2¹⁹ progression
 terms per refinement. The finite residue formulas avoid the progression
 limit. Exact generalized Bernoulli sums require q(n+1)² ≤ 2²⁵.
 Poles give `Error::Domain` at s = 1 for ζ_K and its derivative and
-at 0 and 1 for Λ_K. If the bounds cannot establish the requested
+at 0 and 1 for Λ_K and its derivative. If the bounds cannot establish the requested
 rounding within the budget, the call returns `Error::ResourceLimit`.

@@ -88,6 +88,7 @@ struct Completion {
     v0: B,
     v1: B,
     v2: B,
+    v3: B,
     alpha: B,
     beta: B,
 }
@@ -98,27 +99,60 @@ fn log_twopi(w: u64) -> Result<B> {
 
 fn completion(field: &QuadraticZeta, w: u64) -> Result<Completion> {
     let chi = field.character();
-    debug_assert_eq!(chi.parity(), 1);
+    let odd = chi.parity() == 1;
     let Expansion { h, gamma, log_q } = expand(field, w)?;
     let q = B::integer(chi.modulus() as u64, w);
     let two = B::integer(2, w);
     let pi = B::at(|r| Float::checked_pi(w, r))?;
-    let log = log_twopi(w)?;
-    let scale = B::at(|r| q.lo.checked_sqrt(w, r))?.div(&pi)?;
+    // For imaginary fields A(s) = q^(s/2) Γℂ(s). The functional
+    // equation gives v₀ exactly as L(0,χ). For real fields A(s)
+    // = q^(s/2) Γℝ(s)² and v₀ = √q L(1,χ).
+    let root = B::at(|r| q.lo.checked_sqrt(w, r))?;
+    let (scale, v0) = if odd {
+        let exact = chi.l_at_nonpositive(0)?;
+        (
+            root.div(&pi)?,
+            B::at(|r| Ok(Float::from_rational(&exact, w, r)))?,
+        )
+    } else {
+        let v = root.mul(&h[0])?;
+        (root, v)
+    };
+    // First three derivatives of log A at 1.
+    let log = B::at(|r| {
+        Float::checked_pi(w, r)?
+            .checked_ldexp(if odd { 1 } else { 2 })?
+            .checked_ln(w, r)
+    })?;
     let alpha = log_q.div(&two)?.sub(&gamma).sub(&log);
-    let beta = pi.mul(&pi)?.div(&B::integer(6, w))?;
-    let exact = chi.l_at_nonpositive(0)?;
-    let v0 = B::at(|r| Ok(Float::from_rational(&exact, w, r)))?;
+    let beta = pi.mul(&pi)?.div(&B::integer(if odd { 6 } else { 4 }, w))?;
+    let three = B::integer(3, w);
+    let zeta3 = B::at(|r| three.lo.checked_zeta(w, r))?;
+    let third = if odd {
+        zeta3.mul(&two)?.neg()
+    } else {
+        zeta3.mul(&B::integer(7, w))?.div(&two)?.neg()
+    };
+    let square = alpha.mul(&alpha)?;
+    let quadratic = square.add(&beta).div(&two)?;
+    let cubic = alpha
+        .mul(&square.add(&three.mul(&beta)?))?
+        .add(&third)
+        .div(&B::integer(6, w))?;
     let slope = scale.mul(&h[1])?;
+    let next = scale.mul(&h[2])?;
     let v1 = slope.add(&v0.mul(&alpha)?);
-    let v2 = scale
-        .mul(&h[2])?
-        .add(&slope.mul(&alpha)?)
-        .add(&v0.mul(&alpha.mul(&alpha)?.add(&beta))?.div(&two)?);
+    let v2 = next.add(&slope.mul(&alpha)?).add(&v0.mul(&quadratic)?);
+    let v3 = scale
+        .mul(&h[3])?
+        .add(&next.mul(&alpha)?)
+        .add(&slope.mul(&quadratic)?)
+        .add(&v0.mul(&cubic)?);
     Ok(Completion {
         v0,
         v1,
         v2,
+        v3,
         alpha,
         beta,
     })
@@ -198,6 +232,7 @@ pub(super) fn ordinary(
         v2,
         alpha,
         beta,
+        ..
     } = completion(field, w)?;
     let c0 = v0.neg().div(&two)?;
     let c1 = v1.add(&v0.mul(&alpha)?).div(&two)?;
@@ -242,4 +277,44 @@ pub(super) fn completed(field: &QuadraticZeta, s: &C, xi: bool, w: u64) -> Resul
         pole.neg()
     };
     Ok(Some((v1.widen(&e), finish(&lead, &v2.widen(&e).mul(&t)?)?)))
+}
+
+// At t=1+z keep the double pole −v₀/z² separate. The residual
+// derivative v₂+2v₃z+… can decide directed rounding even when the
+// leading part lies exactly on a rounding boundary.
+pub(super) fn slope(field: &QuadraticZeta, z: &C, xi: bool, w: u64) -> Result<Option<Pair>> {
+    let radius = z.re.abs().add(&z.im.abs(), w, Up);
+    if !tiny(field, &radius, w)? {
+        return Ok(None);
+    }
+    let Completion { v0, v1, v2, v3, .. } = completion(field, w)?;
+    let two = B::integer(2, w);
+    if !xi {
+        if z.re.is_zero() {
+            // On the imaginary axis the terms of opposite parity
+            // disappear, improving the relative tail to O(|z|²).
+            let t = B::point(&z.im.round(w, Nearest));
+            let e = error(&t, w)?;
+            let lead = v0.div(&t.mul(&t)?)?;
+            let re = finish(&lead, &v2.widen(&e))?;
+            let im = v3.mul(&two)?.widen(&e).mul(&t)?;
+            return Ok(Some((re, im)));
+        }
+        let error = one().checked_ldexp(51)?;
+        return super::super::arch_derivative::pole_slope(z, &v0, &v2, &v3.mul(&two)?, &error)
+            .map(Some);
+    }
+    // ξ_K(1+z) = (1+z)V(z)/2. For |z|₁ = r ≤ 1/4, Cauchy
+    // bounds the derivative tail after the linear term by 2^51 r².
+    // In the imaginary component use |Im z^j| ≤ j r^(j−1) |Im z|.
+    let constant = v0.add(&v1).div(&two)?;
+    let linear = v1.add(&v2);
+    let e = radius.checked_ldexp(51)?;
+    let x = B::point(&z.re.round(w, Nearest));
+    let y = B::point(&z.im.round(w, Nearest));
+    let re = constant
+        .add(&linear.mul(&x)?)
+        .widen(&e.checked_mul(&radius, w, Up)?);
+    let im = linear.widen(&e).mul(&y)?;
+    Ok(Some((re, im)))
 }

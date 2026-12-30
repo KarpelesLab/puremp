@@ -6959,7 +6959,7 @@ impl Nat {
     }
 
     /// Returns the floor of the `k`th root, `⌊self^(1/k)⌋`, for `k >= 1`.
-    /// For `k > 2`, uses integer Newton steps with an exact final check.
+    /// For large roots, uses integer Newton steps with an exact stopping test.
     pub fn nth_root_floor(&self, k: u32) -> Nat {
         assert!(k >= 1, "nth_root_floor: k must be >= 1");
         if k == 1 || self.is_zero() || self.is_one() {
@@ -6968,33 +6968,71 @@ impl Nat {
         if k == 2 {
             return self.isqrt();
         }
-        // Newton's method for the integer kth root, converging quadratically from
-        // an overestimate: x ← ⌊((k−1)·x + ⌊N/x^(k−1)⌋) / k⌋, which decreases
-        // monotonically toward ⌊N^(1/k)⌋. Start above the root at 2^⌈bits/k⌉, then
-        // fix any ±1 slop from the integer divisions with an exact adjustment.
-        let km1 = Nat::from_u64((k - 1) as u64);
-        let kk = Nat::from_u64(k as u64);
-        let mut x = Nat::one().shl(self.bit_len().div_ceil(k as u64));
-        loop {
-            let div = self.div_rem(&x.pow(u64::from(k - 1))).expect("x >= 1").0;
-            let next = x.mul(&km1).add(&div).div_rem(&kk).expect("k >= 1").0;
-            if next.cmp_ref(&x) != Ordering::Less {
-                break;
+        let degree = u64::from(k);
+        let bits = self.bit_len();
+        if degree >= bits {
+            return Nat::one();
+        }
+        if (bits - 1).is_multiple_of(degree) && self.trailing_zeros() == bits - 1 {
+            return Nat::one().shl((bits - 1) / degree);
+        }
+
+        let width = bits.div_ceil(degree);
+        // For even degrees, successive square roots shrink the
+        // radicand rapidly. Flooring each intermediate root is exact:
+        // t^(2j) ≤ N iff t^j ≤ floor(sqrt(N)).
+        if k.is_multiple_of(2) && width > 3 {
+            return self.isqrt().nth_root_floor(k / 2);
+        }
+        // The leading root bits are themselves an integer root:
+        // floor(N^(1/k)) >> s = floor((N >> ks)^(1/k)).
+        // Start the full-width iteration with roughly half the bits
+        // already correct. Adding one before rescaling rounds up.
+        let mut x = if width > 96 {
+            let s = width / 2;
+            self.shr(s * degree).nth_root_floor(k).add_u64(1).shl(s)
+        } else if k >= 8 {
+            // Starting up to a factor of two high can cost O(k) Newton
+            // steps. Find log2(k) leading bits by binary search instead.
+            let keep = width.min(u64::from(k.ilog2()) + 2);
+            let s = width - keep;
+            let high = self.shr(s * degree);
+            let mut lo = 1u64 << (keep - 1);
+            let mut hi = lo * 2;
+            while hi - lo > 1 {
+                let mid = (lo + hi) / 2;
+                if Nat::from_u64(mid).pow(degree) <= high {
+                    lo = mid;
+                } else {
+                    hi = mid;
+                }
             }
-            x = next;
-        }
-        // Exact adjustment: land on the largest x with x^k ≤ N.
-        while x.pow(u64::from(k)).cmp_ref(self) == Ordering::Greater {
-            x = x.checked_sub(&Nat::one()).expect("root is positive");
-        }
-        loop {
-            let up = x.add(&Nat::one());
-            if up.pow(u64::from(k)).cmp_ref(self) == Ordering::Greater {
-                break;
+            if s == 0 {
+                return Nat::from_u64(lo);
             }
-            x = up;
+            Nat::from_u64(hi).shl(s)
+        } else {
+            Nat::one().shl(width)
+        };
+
+        // The real Newton update ((k-1)x + N/x^(k-1))/k is at least
+        // the real root by AM-GM. Flooring preserves the lower bound
+        // floor(N^(1/k)). The update strictly decreases x until
+        // floor(N/x^(k-1)) >= x, equivalently x^k <= N.
+        let km1 = Nat::from_u64(degree - 1);
+        let kk = Nat::from_u64(degree);
+        loop {
+            let power = if k == 3 {
+                x.square()
+            } else {
+                x.pow(degree - 1)
+            };
+            let div = self.div_rem(&power).expect("x >= 1").0;
+            if div >= x {
+                return x;
+            }
+            x = x.mul(&km1).add(&div).div_rem(&kk).expect("k >= 1").0;
         }
-        x
     }
 
     /// Writes the magnitude in the given `radix` (2–62) to `out`.
@@ -8383,6 +8421,42 @@ impl core::ops::MulAssign<&Nat> for Nat {
 mod tests {
     use super::*;
     use core::str::FromStr;
+
+    #[test]
+    fn nth_root_large_degree_and_prefix_boundaries() {
+        let a = Nat::one().shl(300).add_u64(1);
+        for k in [301, 302, 32_768, u32::MAX] {
+            assert_eq!(a.nth_root_floor(k), Nat::one());
+        }
+        for (k, width) in [
+            (3, 96),
+            (3, 97),
+            (4, 256),
+            (7, 511),
+            (8, 4),
+            (9, 3),
+            (11, 130),
+            (16, 127),
+            (17, 193),
+            (101, 5),
+            (113, 97),
+            (257, 33),
+            (1024, 5),
+            (2047, 2),
+            (4096, 11),
+        ] {
+            let hi = Nat::one().shl(width);
+            for x in [hi.shr(1), hi.checked_sub_u64(1).unwrap()] {
+                let power = x.pow(u64::from(k));
+                assert_eq!(power.nth_root_floor(k), x);
+                assert_eq!(power.add_u64(1).nth_root_floor(k), x);
+                assert_eq!(
+                    power.checked_sub_u64(1).unwrap().nth_root_floor(k),
+                    x.checked_sub_u64(1).unwrap()
+                );
+            }
+        }
+    }
 
     #[test]
     fn nth_root_floor_newton_is_exact() {

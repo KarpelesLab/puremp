@@ -4,6 +4,16 @@ use super::{Float, Int, Nearest, RFloat, Sign, operand};
 use puremp::RoundingMode::*;
 use rug::{float::Round, integer::Order, ops::Pow};
 
+fn rounding(case: u64) -> (puremp::RoundingMode, Round) {
+    [
+        (Nearest, Round::Nearest),
+        (TowardNegative, Round::Down),
+        (TowardPositive, Round::Up),
+        (TowardZero, Round::Zero),
+        (AwayFromZero, Round::AwayZero),
+    ][(case % 5) as usize]
+}
+
 fn as_float(expected: RFloat) -> Float {
     let bits = expected.prec();
     let (sig, exponent) = expected.to_integer_exp().unwrap();
@@ -22,13 +32,7 @@ fn check(case: u64, bits: u32, input: u32, scale: i32) -> usize {
     let a = Float::from_int_exp(&n, i64::from(shift), input.into(), Nearest);
     let x = RFloat::with_val(input, z) << shift;
     let (a, x) = if case & 1 == 0 { (a, x) } else { (a.neg(), -x) };
-    let (mode, round) = [
-        (Nearest, Round::Nearest),
-        (TowardNegative, Round::Down),
-        (TowardPositive, Round::Up),
-        (TowardZero, Round::Zero),
-        (AwayFromZero, Round::AwayZero),
-    ][(case % 5) as usize];
+    let (mode, round) = rounding(case);
 
     let verify = |name: &str, got: puremp::Result<Float>, expected: RFloat| {
         let target = as_float(expected);
@@ -159,13 +163,7 @@ fn check_powers(case: u64, bits: u32, input: u32, scale: i32) {
     let shift = scale + 1 - input as i32;
     let a = Float::from_int_exp(&n, i64::from(shift), input.into(), Nearest);
     let x = RFloat::with_val(input, z) << shift;
-    let (mode, round) = [
-        (Nearest, Round::Nearest),
-        (TowardNegative, Round::Down),
-        (TowardPositive, Round::Up),
-        (TowardZero, Round::Zero),
-        (AwayFromZero, Round::AwayZero),
-    ][(case % 5) as usize];
+    let (mode, round) = rounding(case);
 
     let verify = |base: &Float, exponent: Float, expected: RFloat| {
         let got = base.checked_pow(&exponent, bits.into(), mode);
@@ -219,6 +217,64 @@ fn powers_stress() {
         check_powers(case, bits, input, scale);
         if (i + 1) % 1000 == 0 || i + 1 == cases {
             eprintln!("through case {case}, {} comparisons", 3 * (i + 1));
+        }
+    }
+}
+
+fn check_roots(case: u64) {
+    let (bits, input, scale) = parameters(case);
+    let degrees = [
+        2, 3, 4, 5, 7, 8, 9, 11, 16, 31, 64, 101, 127, 256, 513, 1024, 4095, 4096,
+    ];
+    let k = degrees[(case / 2 % degrees.len() as u64) as usize];
+    let (n, z, _) = operand(input, case);
+    let expected = rug::Integer::from(z.root_ref(k));
+    assert_eq!(
+        n.magnitude().nth_root_floor(k).as_limbs(),
+        expected.to_digits::<u64>(Order::Lsf),
+        "integer root, case={case}, input={input}, k={k}"
+    );
+
+    // Keep the scaled integer radicand below 2^17 bits.
+    let bits = bits.min((1 << 17) / k - 2);
+    let shift = scale + 1 - input as i32;
+    let a = Float::from_int_exp(&n, i64::from(shift), input.into(), Nearest);
+    let x = RFloat::with_val(input, z) << shift;
+    let (a, x) = if k % 2 == 1 && case % 2 == 1 {
+        (a.neg(), -x)
+    } else {
+        (a, x)
+    };
+    let (mode, round) = rounding(case);
+    let got = a.checked_rootn(k, bits.into(), mode);
+    let expected = as_float(RFloat::with_val_round(bits, x.root_ref(k), round).0);
+    assert!(
+        got.as_ref()
+            .is_ok_and(|v| v.precision() == u64::from(bits) && v == &expected),
+        "floating root, case={case}, input={input}, bits={bits}, k={k}, mode={mode:?}, error={:?}",
+        got.err()
+    );
+}
+
+#[test]
+fn root_transitions() {
+    for case in 0..180 {
+        check_roots(case);
+    }
+}
+
+#[test]
+#[ignore = "long GMP and MPFR root differential run, see docs/comparison.md"]
+fn roots_stress() {
+    let variable =
+        |name, default| std::env::var(name).map_or(default, |v| v.parse::<u64>().unwrap());
+    let start = variable("PUREMP_START", 0);
+    let cases = variable("PUREMP_CASES", 1000);
+    for i in 0..cases {
+        let case = start.checked_add(i).unwrap();
+        check_roots(case);
+        if (i + 1) % 1000 == 0 || i + 1 == cases {
+            eprintln!("through case {case}, {} comparisons", 2 * (i + 1));
         }
     }
 }

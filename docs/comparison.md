@@ -182,6 +182,12 @@ PUREMP_START=0 PUREMP_CASES=1000 cargo test --release --locked \
     transcendentals::powers_stress -- --ignored --nocapture
 ```
 
+For the root checks, replace `transcendentals::powers_stress` with
+`transcendentals::roots_stress`. Each case checks an integer floor
+root against GMP and a rounded real root against MPFR. The degrees
+range from 2 to 4096. The output precision for the real root is
+capped so the scaled integer argument fits in 131,072 bits.
+
 ## Variable precision for elementary functions
 
 The fixed-point series for small reduced arguments run in blocks. Higher

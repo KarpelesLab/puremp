@@ -415,6 +415,63 @@ and `jacobi_sum_coefficients(other)` return coefficients in ascending
 powers of the corresponding root of unity. The Jacobi sum uses the least
 common multiple of the character orders.
 
+## Euler factors and Dirichlet series
+
+`EulerFactor([1, c1, ...])` represents the reciprocal of the polynomial
+1 + c1 X + … . You can also build one from integer parameters, a square
+matrix, a Hecke eigenvalue or a real character. Use `direct_sum`,
+`tensor`, `symmetric_power`, `exterior_power` and `twist` to combine them.
+
+```pycon
+>>> from puremp import DirichletSeries, EulerFactor, EulerProductPlan
+>>> f = EulerFactor.from_parameters([2, 3])
+>>> f.polynomial(), f.coefficients(2)
+((Int('1'), Int('-5'), Int('6')), (Int('1'), Int('5'), Int('19')))
+>>> f == EulerFactor.from_matrix([[2, -17], [0, 3]])
+True
+>>> f.tensor(f) == f.symmetric_power(2).direct_sum(f.exterior_power(2))
+True
+
+```
+
+A `DirichletSeries` stores integer coefficients a(1) through a(N).
+Indexing uses these **one-based** indices. Iteration yields the same
+coefficients in order. Multiplication is Dirichlet convolution and the
+two bounds must match. Inversion and negative powers require a(1) = ±1.
+
+```pycon
+>>> zeta = DirichletSeries.zeta(10)
+>>> zeta ** 2 == DirichletSeries.divisor_sigma(0, 10)
+True
+>>> zeta * (zeta ** -1) == DirichletSeries.unit(10)
+True
+>>> a = zeta * zeta.twist(beta)
+>>> [int(x) for x in a]
+[1, 1, 0, 1, 2, 0, 0, 1, 1, 2]
+>>> a[5], a.summatory(10)
+(Int('2'), Int('9'))
+
+```
+
+An Euler product accepts ordered (prime, factor) pairs, one per prime
+through N. For repeated expansions at one bound, reuse an
+`EulerProductPlan`. A multiplicative series can also export the known
+part of its product to a `Matrix` with rows [p, 1, c1, …] padded on the
+right with zeros. Only prime powers through N determine the recovered
+coefficients. `coefficient_matrix()` copies the series into one row.
+
+```pycon
+>>> plan = EulerProductPlan(10)
+>>> tau = plan.expand((p, EulerFactor.ramanujan(p)) for p in [2, 3, 5, 7])
+>>> tau == DirichletSeries.ramanujan_tau(10)
+True
+>>> tau[6], tau.is_multiplicative
+(Int('-6048'), True)
+>>> plan.expand(a.to_euler_product()) == a
+True
+
+```
+
 ## Real intervals
 
 ```pycon

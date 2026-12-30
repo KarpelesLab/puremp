@@ -6,11 +6,11 @@ from operator import index as _index
 
 from . import (
     Complex, Float, Int, Matrix, Rational, RoundingMode,
-    _API, _C, _CInt, _F, _Handle, _I64, _M, _R, _Size, _U64,
+    _API, _C, _CInt, _F, _Handle, _I, _I64, _M, _R, _Size, _U32, _U64,
     _integer, _mode, _precision, _size,
 )
 
-__all__ = ["DirichletCharacter"]
+__all__ = ["DirichletCharacter", "DirichletSeries", "EulerFactor", "EulerProductPlan"]
 
 
 def _rounded(precision, rounding):
@@ -250,3 +250,278 @@ class DirichletCharacter(_Object):
     def root_number(self, precision=53, rounding=RoundingMode.NEAREST):
         """Return the root number of a primitive character."""
         return self._call("root_number", self, *_rounded(precision, rounding), result=Complex)
+
+    def euler_factor(self, p):
+        """Return the local factor of a real character at the prime p."""
+        return self._call("euler_factor", self, _size(p), result=EulerFactor)
+
+
+_factor = _API("euler_factor", aggregate=True)
+_series = _API("dirichlet_series", aggregate=True)
+_plan = _API("euler_product_plan", aggregate=True)
+_E, _S, _P = _factor.ptr, _series.ptr, _plan.ptr
+
+_ch.optional("euler_factor", _E, _H, _Size)
+for _name in ("new", "from_parameters", "from_matrix"):
+    _factor.optional(_name, _E, _M)
+_factor.optional("hecke", _E, _I, _U32, _Size)
+_factor.optional("ramanujan", _E, _Size)
+_factor.optional("degree", _Size, _E)
+_factor.optional("polynomial", _M, _E)
+for _name in ("coefficients", "power_sums"):
+    _factor.optional(_name, _M, _E, _Size)
+for _name in ("direct_sum", "tensor"):
+    _factor.optional(_name, _E, _E, _E)
+for _name in ("symmetric_power", "exterior_power"):
+    _factor.optional(_name, _E, _E, _Size)
+_factor.optional("twist", _E, _E, _H, _Size)
+
+_series.optional("new", _S, _M)
+for _name in ("unit", "zeta", "ramanujan_tau"):
+    _series.optional(_name, _S, _Size)
+_series.optional("from_character", _S, _H, _Size)
+_series.optional("from_euler_product", _S, _M, _Size)
+_series.optional("divisor_sigma", _S, _U32, _Size)
+_series.optional("through", _Size, _S)
+_series.optional("is_multiplicative", _CInt, _S)
+for _name in ("coefficient", "summatory"):
+    _series.optional(_name, _I, _S, _Size)
+for _name in ("coefficients", "partial_sums", "to_euler_product"):
+    _series.optional(_name, _M, _S)
+_series.optional("twisted_summatory", _M, _S, _H, _Size)
+_series.optional("truncate", _S, _S, _Size)
+_series.optional("convolve", _S, _S, _S)
+_series.optional("inverse", _S, _S)
+_series.optional("pow", _S, _S, _I64)
+_series.optional("twist", _S, _S, _H)
+_series.optional("euler_factor", _E, _S, _Size)
+_plan.optional("new", _P, _Size)
+_plan.optional("through", _Size, _P)
+_plan.optional("expand", _S, _P, _M)
+
+
+def _integers(ptr):
+    row = Matrix._own(ptr, ValueError)
+    return tuple(row.integer(0, j) for j in range(row.cols))
+
+
+class EulerFactor(_Object):
+    """A local Euler factor 1/P(X). Supply P in ascending order starting with 1."""
+
+    __slots__ = ()
+    _api = _factor
+
+    def __new__(cls, polynomial):
+        return cls._call("new", Matrix([polynomial]))
+
+    @classmethod
+    def from_parameters(cls, parameters):
+        """Use P(X) = product of (1 - a X) for each integer parameter a."""
+        return cls._call("from_parameters", Matrix([parameters]))
+
+    @classmethod
+    def from_matrix(cls, matrix):
+        """Use P(X) = det(I - X A) for an integral square matrix A."""
+        return cls._call("from_matrix", Matrix(matrix))
+
+    @classmethod
+    def hecke(cls, weight, p, eigenvalue):
+        """Use P(X) = 1 - eigenvalue X + p**(weight-1) X**2."""
+        return cls._call("hecke", Int(eigenvalue), _integer(weight, 32), _size(p))
+
+    @classmethod
+    def ramanujan(cls, p):
+        """Return the Euler factor of the modular discriminant at p."""
+        return cls._call("ramanujan", _size(p))
+
+    @property
+    def degree(self):
+        return _checked(_factor.degree(self), _MAX_SIZE)
+
+    def polynomial(self):
+        """Return all coefficients of the denominator, starting at degree 0."""
+        return _integers(_factor.polynomial(self))
+
+    def coefficients(self, through):
+        """Expand the reciprocal from its constant term through X**through."""
+        return _integers(_factor.coefficients(self, _size(through)))
+
+    def power_sums(self, through):
+        """Return the parameter power sums, with the degree at index 0."""
+        return _integers(_factor.power_sums(self, _size(through)))
+
+    def direct_sum(self, other):
+        return self._call("direct_sum", self, _expect(other, EulerFactor))
+
+    def tensor(self, other):
+        return self._call("tensor", self, _expect(other, EulerFactor))
+
+    def symmetric_power(self, k):
+        return self._call("symmetric_power", self, _size(k))
+
+    def exterior_power(self, k):
+        return self._call("exterior_power", self, _size(k))
+
+    def twist(self, character, p):
+        return self._call("twist", self, _expect(character, DirichletCharacter), _size(p))
+
+    def __reduce__(self):
+        return type(self), (self.polynomial(),)
+
+    def __eq__(self, other):
+        if not isinstance(other, EulerFactor):
+            return NotImplemented
+        return self is other or self.polynomial() == other.polynomial()
+
+
+def _factor_table(factors):
+    # The native matrix format avoids rebuilding handles when repeatedly
+    # expanding a recovered product. For new products accept (prime, factor).
+    if isinstance(factors, Matrix):
+        return factors
+    rows = [(_size(p), *_expect(f, EulerFactor).polynomial()) for p, f in factors]
+    width = max(map(len, rows), default=0)
+    return Matrix(row + (0,) * (width - len(row)) for row in rows)
+
+
+class DirichletSeries(_Object):
+    """A finite exact prefix a(1), ..., a(N) of a Dirichlet series.
+
+    Indices are one-based. Multiplication is Dirichlet convolution.
+    """
+
+    __slots__ = ()
+    _api = _series
+
+    def __new__(cls, coefficients):
+        return cls._call("new", Matrix([coefficients]))
+
+    @classmethod
+    def unit(cls, through):
+        return cls._call("unit", _size(through))
+
+    @classmethod
+    def zeta(cls, through):
+        return cls._call("zeta", _size(through))
+
+    @classmethod
+    def ramanujan_tau(cls, through):
+        return cls._call("ramanujan_tau", _size(through))
+
+    @classmethod
+    def divisor_sigma(cls, k, through):
+        """Return the sums of kth powers of divisors at 1 through N."""
+        return cls._call("divisor_sigma", _integer(k, 32), _size(through))
+
+    @classmethod
+    def from_character(cls, character, through):
+        return cls._call("from_character", _expect(character, DirichletCharacter), _size(through))
+
+    @classmethod
+    def from_euler_product(cls, through, factors):
+        """Expand ordered (prime, EulerFactor) pairs or a to_euler_product() matrix."""
+        bound = _size(through)
+        return cls._call("from_euler_product", _factor_table(factors), bound)
+
+    @property
+    def through(self):
+        return _checked(_series.through(self), _MAX_SIZE)
+
+    @property
+    def is_multiplicative(self):
+        return bool(_checked(_series.is_multiplicative(self), -1))
+
+    def coefficient(self, n):
+        """Return a(n) for 1 <= n <= N."""
+        n = _index(n)
+        if not 1 <= n <= _MAX_SIZE:
+            raise IndexError("coefficient index out of range")
+        return Int._own(_series.coefficient(self, n), IndexError)
+
+    __getitem__ = coefficient
+
+    def __len__(self):
+        return self.through
+
+    def __iter__(self):
+        for n in range(1, self.through + 1):
+            yield Int._own(_series.coefficient(self, n))
+
+    def coefficients(self):
+        return tuple(self)
+
+    def coefficient_matrix(self):
+        """Copy all coefficients directly to a one-row Matrix."""
+        return self._call("coefficients", self, result=Matrix)
+
+    def __reduce__(self):
+        return type(self), (self.coefficients(),)
+
+    def __eq__(self, other):
+        if not isinstance(other, DirichletSeries):
+            return NotImplemented
+        return self is other or (len(self) == len(other) and all(a == b for a, b in zip(self, other)))
+
+    def truncate(self, through):
+        return self._call("truncate", self, _size(through))
+
+    def convolve(self, other):
+        return self._call("convolve", self, _expect(other, DirichletSeries))
+
+    def __mul__(self, other):
+        if not isinstance(other, DirichletSeries):
+            return NotImplemented
+        return self.convolve(other)
+
+    def inverse(self):
+        """Inverse under Dirichlet convolution, requiring a(1) = 1 or -1."""
+        return self._call("inverse", self)
+
+    def __pow__(self, exponent, modulo=None):
+        if modulo is not None:
+            return NotImplemented
+        return self._call("pow", self, _integer(exponent, 64, signed=True))
+
+    def twist(self, character):
+        return self._call("twist", self, _expect(character, DirichletCharacter))
+
+    def summatory(self, n):
+        """Sum a(1) through a(n), inclusive."""
+        return self._call("summatory", self, _size(n), result=Int)
+
+    def partial_sums(self):
+        return _integers(_series.partial_sums(self))
+
+    def twisted_summatory(self, character, n):
+        """Group a(j) for j <= n by character exponent, omitting nonunits."""
+        return _integers(_series.twisted_summatory(
+            self, _expect(character, DirichletCharacter), _size(n)))
+
+    def euler_factor(self, p):
+        """Recover the local denominator through the known powers of p."""
+        return self._call("euler_factor", self, _size(p), result=EulerFactor)
+
+    def to_euler_product(self):
+        """Return a matrix with one padded row [p, 1, c1, ...] per prime."""
+        return self._call("to_euler_product", self, result=Matrix)
+
+
+class EulerProductPlan(_Object):
+    """Precompute the index splits for repeated products through the same bound."""
+
+    __slots__ = ()
+    _api = _plan
+
+    def __new__(cls, through):
+        return cls._call("new", _size(through))
+
+    @property
+    def through(self):
+        return _checked(_plan.through(self), _MAX_SIZE)
+
+    def expand(self, factors):
+        """Expand ordered (prime, EulerFactor) pairs or a to_euler_product() matrix."""
+        return self._call("expand", self, _factor_table(factors), result=DirichletSeries)
+
+    def __reduce__(self):
+        return type(self), (self.through,)

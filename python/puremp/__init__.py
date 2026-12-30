@@ -2365,6 +2365,7 @@ class FloatMatrix(_MatrixBase):
         return Float._own(operation(self, self._bits(precision)), ValueError)
 
 
-from .lfunctions import DirichletCharacter
+from . import lfunctions
+from .lfunctions import DirichletCharacter, DirichletSeries, EulerFactor, EulerProductPlan
 
-__all__ += ["DirichletCharacter"]
+__all__ += lfunctions.__all__

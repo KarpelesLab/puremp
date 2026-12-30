@@ -6,7 +6,8 @@ import pickle
 import unittest
 from unittest.mock import patch
 
-from puremp import Complex, DirichletCharacter, Float, Rational, RoundingMode
+from puremp import (Complex, DirichletCharacter, DirichletSeries, EulerFactor,
+                    EulerProductPlan, Float, Int, Matrix, Rational, RoundingMode)
 
 
 class Characters(unittest.TestCase):
@@ -99,3 +100,108 @@ class Characters(unittest.TestCase):
         with patch.object(DirichletCharacter._api, "principal", None):
             with self.assertRaises(NotImplementedError):
                 DirichletCharacter.principal(5)
+
+
+class Factors(unittest.TestCase):
+    def test_parameters(self):
+        f = EulerFactor([1, -5, 6])
+        self.assertEqual(f.degree, 2)
+        self.assertEqual(f, EulerFactor.from_parameters([2, 3]))
+        self.assertEqual(f, EulerFactor.from_matrix([[2, -17], [0, 3]]))
+        self.assertEqual(f.polynomial(), (1, -5, 6))
+        self.assertEqual(f.coefficients(4), (1, 5, 19, 65, 211))
+        self.assertEqual(f.power_sums(3), (2, 5, 13, 35))
+        self.assertEqual(f.symmetric_power(2), EulerFactor.from_parameters([4, 6, 9]))
+        self.assertEqual(f.exterior_power(2), EulerFactor([1, -6]))
+        self.assertEqual(f.tensor(f), f.symmetric_power(2).direct_sum(f.exterior_power(2)))
+        self.assertEqual(pickle.loads(pickle.dumps(f)), f)
+
+    def test_twist(self):
+        f = EulerFactor.ramanujan(3)
+        self.assertEqual(f, EulerFactor.hecke(12, 3, 252))
+        self.assertEqual(f.coefficients(2), (1, 252, Int.ramanujan_tau(9)))
+        chi = DirichletCharacter.quadratic(-4)
+        self.assertEqual(f.twist(chi, 3).polynomial(), (1, 252, 3**11))
+        self.assertEqual(chi.euler_factor(2), EulerFactor([1]))
+        self.assertEqual(chi.euler_factor(3), EulerFactor([1, 1]))
+
+    def test_errors(self):
+        with self.assertRaises(ValueError):
+            EulerFactor([0])
+        with self.assertRaises(ValueError):
+            EulerFactor.from_matrix([[1, 2]])
+        with self.assertRaises(ValueError):
+            EulerFactor.ramanujan(6)
+        with self.assertRaises(OverflowError):
+            EulerFactor([1]).coefficients(-1)
+        with self.assertRaises(TypeError):
+            EulerFactor([1]).tensor([1])
+
+
+class Series(unittest.TestCase):
+    def test_prefix(self):
+        for entries in [(), (1,), (-1, 2, -3, 4), (1 << 891, -(1 << 130), 14)]:
+            a = DirichletSeries(iter(entries))
+            self.assertEqual(a.coefficients(), entries)
+            self.assertEqual(len(a), len(entries))
+            self.assertEqual(a.coefficient_matrix(), Matrix([entries]))
+            self.assertEqual(pickle.loads(pickle.dumps(a)), a)
+            self.assertEqual(a.partial_sums(), tuple(sum(entries[:j + 1]) for j in range(len(a))))
+            for n, x in enumerate(entries, 1):
+                self.assertIsInstance(a[n], Int)
+                self.assertEqual(a[n], x)
+                self.assertEqual(a.summatory(n), sum(entries[:n]))
+            for n in (0, -1, 2**127, len(entries) + 1):
+                with self.assertRaises(IndexError):
+                    a[n]
+
+    def test_convolution(self):
+        a = DirichletSeries.zeta(48)
+        self.assertTrue(a.is_multiplicative)
+        self.assertEqual(a * a, DirichletSeries.divisor_sigma(0, 48))
+        self.assertEqual(a.inverse() * a, DirichletSeries.unit(48))
+        self.assertEqual(a**-3, a.inverse()**3)
+        self.assertEqual(a.truncate(4).coefficients(), (1, 1, 1, 1))
+        chi = DirichletCharacter.quadratic(-4)
+        self.assertEqual(a.twist(chi), DirichletSeries.from_character(chi, 48))
+        self.assertEqual((a * a.twist(chi)).truncate(10).coefficients(),
+                         (1, 1, 0, 1, 2, 0, 0, 1, 1, 2))
+        quartic = DirichletCharacter.from_exponents(5, 4, [None, 0, 1, 3, 2])
+        self.assertEqual(a.twisted_summatory(quartic, 7), (2, 2, 1, 1))
+
+    def test_products(self):
+        chi = DirichletCharacter.quadratic(-4)
+        factors = [(p, chi.euler_factor(p)) for p in (2, 3, 5, 7)]
+        plan = EulerProductPlan(10)
+        self.assertEqual(plan.through, 10)
+        self.assertEqual(plan.expand(iter(factors)), DirichletSeries.from_character(chi, 10))
+        self.assertEqual(DirichletSeries.from_euler_product(10, factors), plan.expand(factors))
+        tau = DirichletSeries.ramanujan_tau(10)
+        self.assertEqual(tau.euler_factor(3), EulerFactor.ramanujan(3))
+        table = tau.to_euler_product()
+        self.assertEqual(table.shape, (4, 4))
+        self.assertEqual(pickle.loads(pickle.dumps(plan)).expand(table), tau)
+        self.assertEqual(DirichletSeries.from_euler_product(10, table), tau)
+        self.assertEqual(DirichletSeries.from_euler_product(1, []), DirichletSeries.unit(1))
+        self.assertEqual(EulerProductPlan(0).expand([]), DirichletSeries([]))
+
+    def test_errors(self):
+        with self.assertRaises(ValueError):
+            DirichletSeries([Rational(2, 3)])
+        with self.assertRaises(ValueError):
+            DirichletSeries([2]).inverse()
+        with self.assertRaises(ValueError):
+            DirichletSeries([1]) * DirichletSeries.zeta(3)
+        with self.assertRaises(ValueError):
+            DirichletSeries([1, 1, 1, 1, 1, 12]).to_euler_product()
+        for factors in ([], [(2, EulerFactor([1]))], [(3, EulerFactor([1])), (2, EulerFactor([1]))]):
+            with self.assertRaises(ValueError):
+                EulerProductPlan(4).expand(factors)
+        with self.assertRaises(OverflowError):
+            DirichletSeries.divisor_sigma(1 << 32, 2)
+        with self.assertRaises(OverflowError):
+            DirichletSeries.zeta(2) ** -(1 << 64)
+        with self.assertRaises(TypeError):
+            DirichletSeries.from_character(42, 3)
+        with self.assertRaises(TypeError):
+            DirichletSeries.from_euler_product(2, [(2, 1)])

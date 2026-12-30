@@ -13,7 +13,7 @@ type Pair = (B, B);
 
 // Called by the real implementation after handling poles and exact values.
 pub(super) fn l_real(chi: &DirichletCharacter, s: &Float, w: u64) -> Result<B> {
-    let plan = Progressions::new(&C::new(s.clone(), Float::zero(1)), chi.modulus() as u64, w)?;
+    let mut plan = Progressions::new(&C::new(s.clone(), Float::zero(1)), chi.modulus() as u64, w)?;
     let mut sum = B::integer(0, w);
     for a in 1..=chi.modulus() {
         sum = match chi.real_value(a)? {
@@ -94,7 +94,7 @@ fn l_sum(chi: &DirichletCharacter, s: &C, w: u64) -> Result<Pair> {
     if s.im.is_zero() && chi.is_real() {
         return Ok((l_real(chi, &s.re, w)?, B::integer(0, w)));
     }
-    let plan = Progressions::new(s, chi.modulus() as u64, w)?;
+    let mut plan = Progressions::new(s, chi.modulus() as u64, w)?;
     let mut total = zero(w);
     for a in 1..=chi.modulus() {
         if let Some(e) = chi.exponent(a) {

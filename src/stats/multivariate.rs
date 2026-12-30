@@ -157,7 +157,7 @@ impl MultivariateNormal {
         }
         // A singular sample may appear positive definite after rounding
         // its covariance. Check the centered design before that rounding.
-        let centered = Matrix::new(d, n, columns.into_iter().flatten().collect()).transpose();
+        let centered = Matrix::new(d, n, columns.into_iter().flatten().collect()).into_transpose();
         rank_qr::<false>(&centered, w)?;
         Self::new(mean, cov)
     }

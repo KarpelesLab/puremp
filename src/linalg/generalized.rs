@@ -46,7 +46,7 @@ pub fn generalized_symmetric_eigen(
     let l = cholesky(b, w)?.l;
     let mut reduced = rounded(a, w);
     substitute(&l, &mut reduced, false, w)?;
-    let mut reduced = reduced.transpose();
+    reduced.transpose_in_place();
     substitute(&l, &mut reduced, false, w)?;
     // Use one computed triangle so roundoff cannot break symmetry.
     for i in 0..n {

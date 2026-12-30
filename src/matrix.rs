@@ -61,6 +61,24 @@ impl<T> Matrix<T> {
         (rows.checked_mul(cols)? == data.len()).then_some(Matrix { rows, cols, data })
     }
 
+    /// Builds a matrix from a function of the row and column indices.
+    /// Calls `f` once per entry, in row-major order. Panics on size overflow
+    /// before calling `f`.
+    pub fn from_fn(rows: usize, cols: usize, mut f: impl FnMut(usize, usize) -> T) -> Self {
+        let len = rows
+            .checked_mul(cols)
+            .expect("Matrix::from_fn: dimensions overflow");
+        let mut data = Vec::with_capacity(len);
+        if len != 0 {
+            for i in 0..rows {
+                for j in 0..cols {
+                    data.push(f(i, j));
+                }
+            }
+        }
+        Self { rows, cols, data }
+    }
+
     /// Builds a matrix from a list of rows. Panics if the rows differ in length.
     pub fn from_rows(rows: Vec<Vec<T>>) -> Matrix<T> {
         let r = rows.len();
@@ -138,6 +156,61 @@ impl<T> Matrix<T> {
     #[inline]
     pub fn as_slice(&self) -> &[T] {
         &self.data
+    }
+
+    /// Takes the row-major entries, reusing the existing storage.
+    pub fn into_vec(self) -> Vec<T> {
+        self.data
+    }
+
+    /// Transposes without cloning entries or reallocating their buffer.
+    /// Square matrices and vectors need no additional storage.
+    /// Other rectangles use one bit per entry to follow permutation cycles.
+    pub fn transpose_in_place(&mut self) {
+        let (rows, cols) = (self.rows, self.cols);
+        if rows > 1 && cols > 1 && core::mem::size_of::<T>() != 0 {
+            if rows == cols {
+                // Keep a short span of rows hot while scanning the
+                // corresponding columns, especially at power-of-two strides.
+                let block = if cols > 64 { 8 } else { cols };
+                for first in (0..cols).step_by(block) {
+                    let end = (first + block).min(cols);
+                    for i in first + 1..rows {
+                        let (above, rest) = self.data.split_at_mut(i * cols);
+                        let upper = above[first * cols..].chunks_exact_mut(cols);
+                        for (row, entry) in upper.zip(&mut rest[first..end]) {
+                            core::mem::swap(&mut row[i], entry);
+                        }
+                    }
+                }
+            } else {
+                // Every source k moves to (k % cols, k / cols) in the
+                // transposed layout. Hold the displaced value at start.
+                let mut seen = alloc::vec![0u8; self.data.len().div_ceil(8)];
+                for start in 1..self.data.len() - 1 {
+                    if seen[start / 8] & (1 << (start % 8)) != 0 {
+                        continue;
+                    }
+                    let mut k = start;
+                    loop {
+                        seen[k / 8] |= 1 << (k % 8);
+                        k = (k % cols) * rows + k / cols;
+                        if k == start {
+                            break;
+                        }
+                        self.data.swap(start, k);
+                    }
+                }
+            }
+        }
+        core::mem::swap(&mut self.rows, &mut self.cols);
+    }
+
+    /// Transposes an owned matrix in its original buffer.
+    /// See [`Self::transpose_in_place`] for space usage.
+    pub fn into_transpose(mut self) -> Self {
+        self.transpose_in_place();
+        self
     }
 
     /// Mutable entries in row-major order. The matrix keeps its shape.
@@ -392,22 +465,20 @@ impl<T: Clone> Matrix<T> {
         }
     }
 
-    /// Returns the transpose.
+    /// Returns the transpose, cloning each entry once.
+    /// Use [`Self::into_transpose`] to move entries instead.
     pub fn transpose(&self) -> Matrix<T> {
-        if self.data.is_empty() {
-            return Matrix::new(self.cols, self.rows, Vec::new());
+        if self.rows <= 1 || self.cols <= 1 {
+            return Self::new(self.cols, self.rows, self.data.clone());
         }
-        let mut data = self.data.clone();
-        for i in 0..self.rows {
-            for j in 0..self.cols {
-                data[j * self.rows + i] = self.data[i * self.cols + j].clone();
-            }
+        // A sequential clone and blocked swaps avoid a long strided
+        // read of the elements and (for bignums) their heap allocations.
+        if self.is_square() && (self.rows > 64 || !core::mem::needs_drop::<T>()) {
+            return self.clone().into_transpose();
         }
-        Matrix {
-            rows: self.cols,
-            cols: self.rows,
-            data,
-        }
+        Self::from_fn(self.cols, self.rows, |i, j| {
+            self.data[j * self.cols + i].clone()
+        })
     }
 }
 

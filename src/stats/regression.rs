@@ -147,7 +147,7 @@ fn multiple_linear_regression_impl<const PAR: bool>(
     let (design, qr, w) = Design::new::<PAR>(predictors, response, bits)?;
     let d = design.x.cols();
     let y: Vec<_> = centered(response, w)?.collect();
-    let qt = qr.q.transpose();
+    let qt = qr.q.into_transpose();
     let mut beta = Float::zeros(d, w);
     for i in (1..d).rev() {
         let mut v = Float::checked_dot(

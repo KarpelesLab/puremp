@@ -99,9 +99,28 @@ impl PeriodicDirichletSeries {
                 .active
                 .iter()
                 .all(|&a| self.coefficients[a - 1].re.is_zero());
+        let mut known = [[None, None], [None, None]];
         for extra in [0, 64, 256, 1024, 4096] {
             if value.is_some() && slope.is_some() {
                 break;
+            }
+            // Try exact divisor inversion only if the ordinary
+            // enclosure failed to decide a component at an integer.
+            if extra == 64 && s.im.is_zero() {
+                let k = s.re.trunc().unwrap();
+                if s.re == Float::from_int(&k, 10, Nearest) {
+                    known = self.exact_zeros(k.to_i64().unwrap(), regular, p, mode);
+                    for (row, target) in known.iter().zip([&mut value, &mut slope]) {
+                        if target.is_none()
+                            && let [Some(re), Some(im)] = row
+                        {
+                            *target = Some(C::new(re.clone(), im.clone()));
+                        }
+                    }
+                    if value.is_some() && slope.is_some() {
+                        break;
+                    }
+                }
             }
             let w = base + extra;
             let mut plan =
@@ -138,6 +157,13 @@ impl PeriodicDirichletSeries {
                 }
                 if imaginary {
                     sum.0 = B::integer(0, w);
+                }
+                let row = &known[usize::from(derivative)];
+                if let Some(x) = &row[0] {
+                    sum.0 = B::point(x);
+                }
+                if let Some(y) = &row[1] {
+                    sum.1 = B::point(y);
                 }
                 rounded(sum, p, mode)
             };

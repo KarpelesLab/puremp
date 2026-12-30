@@ -70,6 +70,19 @@ is restored once using exact rational arithmetic on both components.
 This resolves cancellations even on diagonals where one component
 of the pole vanishes.
 
+At an integer argument an exact zero can defeat interval refinement.
+If the coefficients depend only on gcd(n,q), divisor inversion gives
+F(s) = ζ(s) P(s) with P(s) = ∑ b(d) d^(−s) over divisors d of q.
+The implementation tests each coordinate separately when ordinary
+rounding is inconclusive. For P′(s) it collects the rational coefficient
+of each ln p. At s=1 the pole of ζ removes one order of vanishing, so
+a zero derivative also requires the quadratic logarithm terms to cancel.
+The test uses up to 65,536 input bits across the divisor coefficients
+of each coordinate.
+
+For example, the period `[1, −7, 1, 9]` gives
+F(s) = (1 − 4·2^(−s))² ζ(s), so both F(2) and F′(2) are exactly zero.
+
 A nonfinite argument, zero precision or an ordinary evaluation at a
 pole gives `Error::Domain`. Numerical continuation supports |Re(s)| ≤ 256,
 |Im(s)| ≤ 1024, up to 8192 working bits and at most 2¹⁹ terms per

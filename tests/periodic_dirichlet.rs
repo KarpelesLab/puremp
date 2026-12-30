@@ -315,3 +315,42 @@ fn sparse_periods_and_work_limits() {
         Err(Error::ResourceLimit)
     );
 }
+
+#[test]
+fn divisor_polynomial_zeros() {
+    // The Dirichlet polynomials multiplying ζ are respectively
+    // 4−2^(-s), (1−2^(-s))², (1−2·2^(-s))³, (1−4·2^(-s))².
+    let p = 67;
+    for (coefficients, x) in [
+        (&[4, 3][..], -2.),
+        (&[1, -1, 1, 0], 0.),
+        (&[1, -5, 1, 7, 1, -5, 1, -1], 1.),
+        (&[1, -7, 1, 9], 2.),
+    ] {
+        let row = period(coefficients);
+        let s = z(x, 0.);
+        for mode in [Nearest, TowardPositive, TowardNegative] {
+            let zero = z(0., 0.);
+            assert_eq!(
+                row.checked_complex_value_and_derivative(&s, p, mode),
+                Ok((zero.clone(), zero))
+            );
+        }
+    }
+    let row = period(&[1, -7, 1, 9]);
+    assert_eq!(
+        row.checked_complex_regularized_and_derivative(&z(2., 0.), p, Nearest),
+        Ok((z(-1., 0.), z(1., 0.)))
+    );
+    // The imaginary coordinate has a zero, the real one is ordinary ζ.
+    let row = Periodic::from_complex(vec![
+        Q::new(Rational::ONE, Rational::ONE),
+        Q::new(Rational::ONE, Rational::from(-3)),
+    ])
+    .unwrap();
+    let s = z(2., 0.);
+    assert_eq!(
+        row.checked_complex_value(&s, p, Nearest),
+        s.checked_zeta(p, Nearest)
+    );
+}

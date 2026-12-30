@@ -7,6 +7,7 @@ use crate::{
 use alloc::vec::Vec;
 
 mod evaluate;
+mod zeros;
 
 type Q = Complex<Rational>;
 

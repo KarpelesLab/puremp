@@ -27,6 +27,11 @@ on:
         required: true
         default: 'HEAD^'
 
+# Keep manually requested comparisons independent of newer commits.
+concurrency:
+  group: benchmarks-${{ github.ref }}-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.event_name }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 

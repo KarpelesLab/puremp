@@ -291,6 +291,8 @@ fn euler_series<const PAR: bool>(w: u64) -> Result<(Int, Int)> {
     Ok((ratio.sub(&ln), radius.add_u64(8 + 2 * u64::from(m.ilog2()))))
 }
 
+mod more;
+
 #[cfg(test)]
 mod tests {
     use super::*;

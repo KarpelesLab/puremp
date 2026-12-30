@@ -782,6 +782,11 @@ PurempQExpansion *puremp_qexpansion_u_operator(const PurempQExpansion *f, size_t
 PurempQExpansion *puremp_qexpansion_v_operator(const PurempQExpansion *f, size_t m);
 PurempQExpansion *puremp_qexpansion_hecke(const PurempQExpansion *f, uint32_t weight, size_t m);
 
+/* Formal Rankin-Cohen bracket. Weights and order are at most 512.
+ * Order zero gives a*b. Order one gives weight*a*theta(b) - rhs_weight*theta(a)*b. */
+PurempQExpansion *puremp_qexpansion_rankin_cohen(const PurempQExpansion *a, const PurempQExpansion *b,
+    uint32_t weight, uint32_t rhs_weight, uint32_t order);
+
 /* Infinite series with an explicit tail bound. The caller must guarantee
  * |a(n)| <= bound * n^growth at every omitted index. A positive bound
  * requires Re(s) > growth + 1. Zero encloses just the supplied terms.
@@ -910,7 +915,19 @@ PurempQExpansion *puremp_modular_form_basis_compose(const PurempModularFormBasis
 PurempMatrix *puremp_modular_form_basis_decompose(const PurempModularFormBasis *b, const PurempQExpansion *f);
 PurempMatrix *puremp_modular_form_basis_hecke_matrix(const PurempModularFormBasis *b, size_t m);
 
-/* --- Critical L-values of level-one cusp forms ---
+/* The cusp basis omits the constant-term vector. Its dimension gives
+ * SIZE_MAX on error. Cusp Hecke operators accept 1 <= m <= 65536 at any
+ * basis precision. The matrix has integral entries. The characteristic
+ * polynomial det(XI - T_m) is one row in ascending degree order.
+ * For prime p <= 65536, the local denominator is det(I - T_p X + p^(k-1) X^2 I).
+ * A zero-dimensional space gives a 0 by 0 matrix and both polynomials are one. */
+size_t puremp_modular_form_basis_cusp_dimension(const PurempModularFormBasis *b);
+PurempInt *puremp_modular_form_basis_cusp_hecke_trace(const PurempModularFormBasis *b, size_t m);
+PurempMatrix *puremp_modular_form_basis_cusp_hecke_matrix(const PurempModularFormBasis *b, size_t m);
+PurempMatrix *puremp_modular_form_basis_cusp_hecke_polynomial(const PurempModularFormBasis *b, size_t m);
+PurempEulerFactor *puremp_modular_form_basis_cusp_euler_factor(const PurempModularFormBasis *b, size_t p);
+
+/* --- Level-one cusp forms and critical L-values ---
  *
  * discriminant constructs Ramanujan's weight-12 Delta. The basis constructor
  * requires a positive even weight k and zero constant term. It returns the
@@ -924,6 +941,8 @@ void puremp_level_one_cusp_form_free(PurempLevelOneCuspForm *f);
 uint32_t puremp_level_one_cusp_form_weight(const PurempLevelOneCuspForm *f);
 int puremp_level_one_cusp_form_root_number(const PurempLevelOneCuspForm *f);
 PurempQExpansion *puremp_level_one_cusp_form_q_expansion(const PurempLevelOneCuspForm *f, size_t through);
+/* T_m f for 1 <= m <= 65536. The result can be expanded independently. */
+PurempLevelOneCuspForm *puremp_level_one_cusp_form_hecke(const PurempLevelOneCuspForm *f, size_t m);
 /* Critical integers satisfy 1 <= s < k. Completion multiplies L(f,s) by
  * Gamma(s)/(2*pi)^s. Each batch is an owned one-row floating matrix with
  * the value at s in column s-1. Precision is 1 through 4096 bits. */

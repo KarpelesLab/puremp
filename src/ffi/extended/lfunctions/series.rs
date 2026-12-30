@@ -308,6 +308,13 @@ operation! {
     }
 }
 operation! {
+    /// Formal Rankin–Cohen bracket at the specified weights and order.
+    fn puremp_qexpansion_rankin_cohen(a: PurempQExpansion, b: PurempQExpansion;
+        weight: u32, rhs_weight: u32, order: u32) -> PurempQExpansion {
+        a.rankin_cohen(b, weight, rhs_weight, order).ok()
+    }
+}
+operation! {
     /// Twist Laurent coefficients by a real character.
     fn puremp_qexpansion_twist(f: PurempQExpansion, c: PurempCharacter) -> PurempQExpansion {
         f.twist(c).ok()

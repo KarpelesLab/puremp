@@ -9,11 +9,6 @@ pub struct PurempCriticalPeriods(CriticalPeriods);
 aggregate::release!(puremp_manin_relations_free, PurempManinRelations);
 aggregate::release!(puremp_critical_periods_free, PurempCriticalPeriods);
 
-fn integer_matrix(m: &Matrix<Int>) -> Option<RatMatrix> {
-    let data = m.as_slice().iter().cloned().map(Rational::from).collect();
-    Matrix::try_new(m.rows(), m.cols(), data)
-}
-
 // The kernel of a full-column-rank system still has a known ambient
 // dimension. Keep that column count even when there are no basis vectors.
 fn kernel(rows: Vec<Vec<Rational>>, cols: usize) -> Option<RatMatrix> {

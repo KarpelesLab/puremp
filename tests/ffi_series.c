@@ -454,6 +454,24 @@ static void factor_arrays(void) {
     puremp_dirichlet_series_free(b);
 }
 
+static void rankin_cohen(void) {
+    PurempQExpansion *a = puremp_qexpansion_eisenstein(4, 2);
+    PurempQExpansion *b = puremp_qexpansion_eisenstein(6, 2);
+    PurempQExpansion *product = puremp_qexpansion_rankin_cohen(a, b, 4, 6, 0);
+    PurempQExpansion *bracket = puremp_qexpansion_rankin_cohen(a, b, 4, 6, 1);
+    assert(!puremp_qexpansion_rankin_cohen(NULL, b, 4, 6, 1));
+    assert(!puremp_qexpansion_rankin_cohen(a, NULL, 4, 6, 1));
+    assert(!puremp_qexpansion_rankin_cohen(a, b, 4, 6, 513));
+    assert(!puremp_qexpansion_rankin_cohen(a, b, 513, 6, 0));
+    puremp_qexpansion_free(a);
+    puremp_qexpansion_free(b);
+    exact(puremp_qexpansion_coefficient(product, 1), "-264");
+    puremp_qexpansion_free(product);
+    /* [E4,E6]_1 = -3456 Delta. */
+    row(puremp_qexpansion_coefficients(bracket), 3, (const char *[]) { "0", "-3456", "82944" });
+    puremp_qexpansion_free(bracket);
+}
+
 static void basis(void) {
     PurempModularFormBasis *b = puremp_modular_form_basis_new(12, 8);
     assert(puremp_modular_form_basis_weight(b) == 12);
@@ -488,6 +506,60 @@ static void basis(void) {
     assert(puremp_modular_form_basis_weight(NULL) == UINT32_MAX);
     assert(puremp_modular_form_basis_through(NULL) == SIZE_MAX);
     puremp_modular_form_basis_free(NULL);
+}
+
+static void cusp_hecke(void) {
+    assert(puremp_modular_form_basis_cusp_dimension(NULL) == SIZE_MAX);
+    assert(!puremp_modular_form_basis_cusp_hecke_trace(NULL, 2));
+    assert(!puremp_modular_form_basis_cusp_hecke_matrix(NULL, 2));
+    assert(!puremp_modular_form_basis_cusp_hecke_polynomial(NULL, 2));
+    assert(!puremp_modular_form_basis_cusp_euler_factor(NULL, 2));
+    PurempModularFormBasis *b = puremp_modular_form_basis_new(24, 2);
+    assert(puremp_modular_form_basis_cusp_dimension(b) == 2);
+    assert(!puremp_modular_form_basis_cusp_hecke_trace(b, 0));
+    assert(!puremp_modular_form_basis_cusp_hecke_matrix(b, SIZE_MAX));
+    assert(!puremp_modular_form_basis_cusp_hecke_polynomial(b, 65537));
+    assert(!puremp_modular_form_basis_cusp_euler_factor(b, 4));
+    PurempInt *trace = puremp_modular_form_basis_cusp_hecke_trace(b, 2);
+    PurempMatrix *m = puremp_modular_form_basis_cusp_hecke_matrix(b, 2);
+    PurempMatrix *chi = puremp_modular_form_basis_cusp_hecke_polynomial(b, 2);
+    PurempEulerFactor *factor = puremp_modular_form_basis_cusp_euler_factor(b, 2);
+    puremp_modular_form_basis_free(b);
+    integer(trace, 1080);
+    assert(puremp_matrix_rows(m) == 2 && puremp_matrix_cols(m) == 2);
+    integer(puremp_matrix_get_integer(m, 0, 0), 696);
+    integer(puremp_matrix_get_integer(m, 0, 1), 1);
+    integer(puremp_matrix_get_integer(m, 1, 0), 20736000);
+    integer(puremp_matrix_get_integer(m, 1, 1), 384);
+    puremp_matrix_free(m);
+    row(chi, 3, (const char *[]) { "-20468736", "-1080", "1" });
+    row(puremp_euler_factor_polynomial(factor), 5,
+        (const char *[]) { "1", "-1080", "-3691520", "-9059696640", "70368744177664" });
+    puremp_euler_factor_free(factor);
+
+    b = puremp_modular_form_basis_new(14, 0);
+    assert(puremp_modular_form_basis_cusp_dimension(b) == 0);
+    integer(puremp_modular_form_basis_cusp_hecke_trace(b, 65536), 0);
+    m = puremp_modular_form_basis_cusp_hecke_matrix(b, 2);
+    assert(m && puremp_matrix_rows(m) == 0 && puremp_matrix_cols(m) == 0);
+    puremp_matrix_free(m);
+    row(puremp_modular_form_basis_cusp_hecke_polynomial(b, 2), 1, (const char *[]) { "1" });
+    factor = puremp_modular_form_basis_cusp_euler_factor(b, 2);
+    assert(puremp_euler_factor_degree(factor) == 0);
+    puremp_euler_factor_free(factor);
+    puremp_modular_form_basis_free(b);
+
+    PurempLevelOneCuspForm *delta = puremp_level_one_cusp_form_discriminant();
+    assert(!puremp_level_one_cusp_form_hecke(NULL, 2));
+    assert(!puremp_level_one_cusp_form_hecke(delta, 0));
+    PurempLevelOneCuspForm *image = puremp_level_one_cusp_form_hecke(delta, 2);
+    puremp_level_one_cusp_form_free(delta);
+    assert(puremp_level_one_cusp_form_weight(image) == 12);
+    PurempQExpansion *q = puremp_level_one_cusp_form_q_expansion(image, 2);
+    puremp_level_one_cusp_form_free(image);
+    exact(puremp_qexpansion_coefficient(q, 1), "-24");
+    exact(puremp_qexpansion_coefficient(q, 2), "576");
+    puremp_qexpansion_free(q);
 }
 
 static void value(PurempFloat *x, double expected) {
@@ -705,7 +777,9 @@ int main(void) {
     euler_parameters();
     euler_products();
     factor_arrays();
+    rankin_cohen();
     basis();
+    cusp_hecke();
     cusp_forms();
     periods();
     hecke_periods();

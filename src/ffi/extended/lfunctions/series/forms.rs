@@ -340,6 +340,42 @@ operation! {
     }
 }
 
+fn integer_matrix(m: &Matrix<Int>) -> Option<RatMatrix> {
+    let data = m.as_slice().iter().cloned().map(Rational::from).collect();
+    Matrix::try_new(m.rows(), m.cols(), data)
+}
+
+inspect!(
+    puremp_modular_form_basis_cusp_dimension(b: PurempModularFormBasis) -> usize,
+    usize::MAX,
+    b.cusp_dimension(),
+    "Dimension of the cusp space, or SIZE_MAX on error."
+);
+operation! {
+    /// Trace of the Hecke operator on the cusp space.
+    fn puremp_modular_form_basis_cusp_hecke_trace(b: PurempModularFormBasis; m: usize) -> PurempInt {
+        b.cusp_hecke_trace(m).ok()
+    }
+}
+operation! {
+    /// Integral matrix with the images of the cusp basis vectors in columns.
+    fn puremp_modular_form_basis_cusp_hecke_matrix(b: PurempModularFormBasis; m: usize) -> PurempMatrix {
+        integer_matrix(&b.cusp_hecke_matrix(m).ok()?)
+    }
+}
+operation! {
+    /// One row of coefficients of det(XI−Tₘ) on the cusp space, in ascending order.
+    fn puremp_modular_form_basis_cusp_hecke_polynomial(b: PurempModularFormBasis; m: usize) -> PurempMatrix {
+        integer_row(b.cusp_hecke_polynomial(m).ok()?.coeffs().iter().cloned())
+    }
+}
+operation! {
+    /// Product of local Euler factors over all cusp eigenforms at p.
+    fn puremp_modular_form_basis_cusp_euler_factor(b: PurempModularFormBasis; p: usize) -> PurempEulerFactor {
+        b.cusp_euler_factor(p).ok()
+    }
+}
+
 /// A rational linear combination of cusp forms of a fixed even weight.
 pub struct PurempLevelOneCuspForm(LevelOneCuspForm);
 aggregate::release!(puremp_level_one_cusp_form_free, PurempLevelOneCuspForm);
@@ -370,6 +406,12 @@ inspect!(
     f.root_number(),
     "Sign of the functional equation, or zero on error."
 );
+operation! {
+    /// Apply the Hecke operator Tₘ to a level-one cusp form.
+    fn puremp_level_one_cusp_form_hecke(f: PurempLevelOneCuspForm; m: usize) -> PurempLevelOneCuspForm {
+        f.hecke(m).ok()
+    }
+}
 operation! {
     /// Exact Fourier expansion through the requested exponent.
     fn puremp_level_one_cusp_form_q_expansion(f: PurempLevelOneCuspForm; through: usize) -> PurempQExpansion {

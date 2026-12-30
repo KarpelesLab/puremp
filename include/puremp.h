@@ -1013,6 +1013,15 @@ PurempInt *puremp_quadratic_zeta_coefficient_from_prime_powers(const PurempQuadr
 PurempInt *puremp_quadratic_zeta_summatory(const PurempQuadraticZeta *z, uint64_t through);
 PurempRat *puremp_quadratic_zeta_at_nonpositive(const PurempQuadraticZeta *z, uint64_t n);
 
+/* A plan owns its character sums independently of z, and accepts
+ * n <= through <= 2^56. Larger endpoints give NULL. */
+typedef struct PurempQuadraticIdealPlan PurempQuadraticIdealPlan;
+PurempQuadraticIdealPlan *puremp_quadratic_ideal_plan_new(const PurempQuadraticZeta *z, uint64_t through);
+void puremp_quadratic_ideal_plan_free(PurempQuadraticIdealPlan *plan);
+int64_t puremp_quadratic_ideal_plan_discriminant(const PurempQuadraticIdealPlan *plan); /* 0 on error */
+uint64_t puremp_quadratic_ideal_plan_through(const PurempQuadraticIdealPlan *plan); /* UINT64_MAX on error */
+PurempInt *puremp_quadratic_ideal_plan_summatory(const PurempQuadraticIdealPlan *plan, uint64_t n);
+
 /* At s=1, zeta_K(s) = residue/(s-1) + finite_part + O(s-1).
  * The Euler-Kronecker constant equals finite_part / residue.
  * The completion multiplies zeta_K(s) by |D|^(s/2) and Gamma_R(s)^2

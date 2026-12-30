@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import patch
 
 from puremp import (Complex, DirichletCharacter, DirichletSeries, EulerFactor,
-                    Float, Int, QuadraticZeta, Rational, RoundingMode)
+                    Float, Int, QuadraticIdealPlan, QuadraticZeta, Rational, RoundingMode)
 
 
 class QuadraticFields(unittest.TestCase):
@@ -25,6 +25,39 @@ class QuadraticFields(unittest.TestCase):
             zeta = DirichletSeries.zeta(100)
             self.assertEqual(a, zeta * zeta.twist(k.character))
             self.assertEqual(a.summatory(100), k.summatory(100))
+
+    def test_shared_ideal_counts(self):
+        field = QuadraticZeta(-4)
+        plan = QuadraticIdealPlan(field, 1 << 56)
+        del field
+        self.assertEqual(plan.discriminant, -4)
+        self.assertEqual(plan.through, 1 << 56)
+        self.assertEqual(plan.summatory(0), 0)
+        self.assertEqual(plan.summatory(10), 9)
+        self.assertEqual(pickle.loads(pickle.dumps(plan)).summatory(10**10 + 7), 7_853_981_374)
+        count = plan.summatory((1 << 48) + 1)
+        del plan
+        self.assertIsInstance(count, Int)
+        self.assertEqual(count, 221_069_929_749_819)
+
+    def test_ideal_plan_limits(self):
+        field = QuadraticZeta(5)
+        with self.assertRaises(TypeError):
+            QuadraticIdealPlan(5, 100)
+        with self.assertRaises(ValueError):
+            QuadraticIdealPlan(field, (1 << 56) + 1)
+        plan = QuadraticIdealPlan(field, 0)
+        with self.assertRaises(ValueError):
+            plan.summatory(1)
+        for f in [plan.summatory, lambda n: QuadraticIdealPlan(field, n)]:
+            with self.assertRaises(TypeError):
+                f(1.25)
+            for n in [-1, 1 << 64]:
+                with self.assertRaises(OverflowError):
+                    f(n)
+        with patch.object(QuadraticIdealPlan._api, "new", None):
+            with self.assertRaises(NotImplementedError):
+                QuadraticIdealPlan(field, 100)
 
     def test_factored_ideal_norms(self):
         k = QuadraticZeta(-4)

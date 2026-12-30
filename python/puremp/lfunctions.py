@@ -14,7 +14,7 @@ from . import (
 __all__ = [
     "CharacterFamily", "PowerFreePlan", "SturmSequence",
     "DirichletCharacter", "DirichletSeries", "EulerFactor", "EulerProductPlan", "MertensPlan",
-    "PeriodicDirichletSeries", "QuadraticZeta",
+    "PeriodicDirichletSeries", "QuadraticIdealPlan", "QuadraticZeta",
     "QExpansion", "ModularFormBasis", "LevelOneCuspForm", "ManinRelations", "CriticalPeriods",
     "HeckeEigenforms", "HeckePeriodRelations", "ComplexInterval",
 ]
@@ -1194,6 +1194,39 @@ class QuadraticZeta(_Object):
     def xi(self, s, precision=None, rounding=RoundingMode.NEAREST):
         """Return s*(s-1)/2 times the completion, including limits at 0 and 1."""
         return self._evaluate("xi", s, precision, rounding, completed=True)
+
+
+_ideal_plan = _API("quadratic_ideal_plan", aggregate=True)
+_QIP = _ideal_plan.ptr
+_ideal_plan.optional("new", _QIP, _K, _U64)
+_ideal_plan.optional("through", _U64, _QIP)
+_ideal_plan.optional("discriminant", _I64, _QIP)
+_ideal_plan.optional("summatory", _I, _QIP, _U64)
+
+
+class QuadraticIdealPlan(_Object):
+    """Reuse character sums to count quadratic ideals through a bound <= 2**56."""
+
+    __slots__ = ()
+    _api = _ideal_plan
+
+    def __new__(cls, field, through):
+        return cls._call("new", _expect(field, QuadraticZeta), _integer(through, 64))
+
+    @property
+    def through(self):
+        return _checked(_ideal_plan.require("through")(self), _U64(-1).value)
+
+    @property
+    def discriminant(self):
+        return _checked(_ideal_plan.require("discriminant")(self), 0)
+
+    def summatory(self, n):
+        """Count nonzero integral ideals of norm at most n."""
+        return self._call("summatory", self, _integer(n, 64), result=Int)
+
+    def __reduce__(self):
+        return type(self), (QuadraticZeta(self.discriminant), self.through)
 
 
 _q = _API("qexpansion", aggregate=True)

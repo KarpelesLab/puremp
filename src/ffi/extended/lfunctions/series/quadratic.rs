@@ -1,6 +1,6 @@
 //! Dedekind zeta functions of quadratic fields.
 use super::*;
-use crate::lfunctions::QuadraticZeta;
+use crate::lfunctions::{QuadraticIdealPlan, QuadraticZeta};
 
 /// A quadratic field specified by its fundamental discriminant.
 pub struct PurempQuadraticZeta(QuadraticZeta);
@@ -76,6 +76,34 @@ operation! {
     /// Exact Dedekind zeta at −n.
     fn puremp_quadratic_zeta_at_nonpositive(z: PurempQuadraticZeta; n: u64) -> PurempRat {
         z.zeta_at_nonpositive(n).ok()
+    }
+}
+
+/// Shared character sums for quadratic ideal counts.
+pub struct PurempQuadraticIdealPlan(QuadraticIdealPlan);
+aggregate::release!(puremp_quadratic_ideal_plan_free, PurempQuadraticIdealPlan);
+operation! {
+    /// Prepare independently owned prefixes through the inclusive bound.
+    fn puremp_quadratic_ideal_plan_new(z: PurempQuadraticZeta; through: u64) -> PurempQuadraticIdealPlan {
+        QuadraticIdealPlan::new(z, through).ok()
+    }
+}
+inspect!(
+    puremp_quadratic_ideal_plan_discriminant(p: PurempQuadraticIdealPlan) -> i64,
+    0,
+    p.discriminant(),
+    "Signed field discriminant, or zero on error."
+);
+inspect!(
+    puremp_quadratic_ideal_plan_through(p: PurempQuadraticIdealPlan) -> u64,
+    u64::MAX,
+    p.through(),
+    "Largest supported endpoint, or UINT64_MAX on error."
+);
+operation! {
+    /// Count nonzero integral ideals of norm at most n.
+    fn puremp_quadratic_ideal_plan_summatory(p: PurempQuadraticIdealPlan; n: u64) -> PurempInt {
+        p.summatory(n).ok()
     }
 }
 

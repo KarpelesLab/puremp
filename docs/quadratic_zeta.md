@@ -87,6 +87,15 @@ assert_eq!(plan.summatory(10_000_000_007)?, Int::from(7_853_981_374u64));
 # Ok::<(), puremp::Error>(())
 ```
 
+The Python plan uses the same inclusive endpoints.
+
+```python
+from puremp import QuadraticIdealPlan, QuadraticZeta
+
+plan = QuadraticIdealPlan(QuadraticZeta(-4), 1 << 56)
+assert plan.summatory((1 << 48) + 1) == 221_069_929_749_819
+```
+
 Write q = |D|. The plan stores S from 0 through min(q, N).
 Since each sign occurs φ(q)/2 ≤ 32,767 times per period, a signed
 16-bit entry suffices. Each query uses at most 2²⁸ quotient pairs

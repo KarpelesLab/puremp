@@ -170,10 +170,19 @@ impl Algebraic {
     /// Returns every distinct real root of `poly` as an exact algebraic number,
     /// in increasing order.
     pub fn real_roots_of(poly: &Poly<Rational>) -> Vec<Algebraic> {
-        let sf = squarefree(poly);
-        poly.isolate_real_roots()
+        let sequence = crate::SturmSequence::new(poly);
+        let sf = sequence.squarefree_part();
+        sequence
+            .isolate_real_roots()
             .into_iter()
-            .map(|(lo, hi)| Algebraic::new(sf.clone(), lo, hi))
+            .map(|(lo, hi)| {
+                Algebraic {
+                    poly: sf.clone(),
+                    lo,
+                    hi,
+                }
+                .normalized()
+            })
             .collect()
     }
 

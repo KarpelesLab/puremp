@@ -147,3 +147,36 @@ fn exact_midpoints_and_invisible_perturbations() {
         }
     }
 }
+
+#[test]
+fn ordered_selection_skips_unrelated_intervals() {
+    let mut p = polynomial(&[-2, 0, 1]);
+    for i in -8..=8 {
+        let x = polynomial(&[-i, 1]);
+        p = p.mul(&x);
+        if i % 2 == 0 {
+            p = p.mul(&x);
+        }
+    }
+    let s = SturmSequence::new(&p.neg());
+    assert_eq!(s.squarefree_part(), p.squarefree_part());
+    let intervals = s.isolate_real_roots();
+    assert_eq!(intervals.len(), 19);
+    for (i, x) in intervals.into_iter().enumerate() {
+        assert_eq!(s.isolate_real_root(i), Some(x));
+    }
+    assert_eq!(s.isolate_real_root(19), None);
+    assert_eq!(s.isolate_real_root(usize::MAX), None);
+    assert_eq!(
+        SturmSequence::new(&Poly::zero()).squarefree_part(),
+        Poly::zero()
+    );
+    #[cfg(feature = "float")]
+    {
+        use puremp::RoundingMode::TowardPositive;
+        for (i, x) in s.real_roots(61, TowardPositive).into_iter().enumerate() {
+            assert_eq!(s.real_root(i, 61, TowardPositive), Some(x));
+        }
+        assert_eq!(s.real_root(19, 61, TowardPositive), None);
+    }
+}

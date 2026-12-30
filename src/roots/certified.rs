@@ -1,6 +1,6 @@
 //! Real root isolation by exact Sturm counts and dyadic bisection.
 
-use crate::{Error, Float, Poly, Rational, Result, poly::sturm_variations};
+use crate::{Error, Float, Poly, Rational, Result, SturmSequence};
 use alloc::{vec, vec::Vec};
 
 type P = Poly<Rational>;
@@ -25,12 +25,11 @@ pub struct CertifiedRoot {
 
 // Yun's algorithm separates the squarefree factors by multiplicity.
 // Their product is the monic polynomial with the same distinct roots.
-fn decompose(f: &P) -> (P, Vec<(usize, P)>) {
-    let mut g = f.subresultant_gcd(&f.derivative());
-    let sf = f.div_rem(&g).0.monic();
-    if g.degree() == Some(0) {
-        return (sf.clone(), vec![(1, sf)]);
+fn decompose(f: &P, sf: &P) -> Vec<(usize, P)> {
+    if f.degree() == sf.degree() {
+        return vec![(1, sf.clone())];
     }
+    let mut g = f.div_rem(sf).0.monic();
     let mut a = sf.clone();
     let mut parts = Vec::new();
     let mut m = 1;
@@ -44,7 +43,7 @@ fn decompose(f: &P) -> (P, Vec<(usize, P)>) {
         a = b;
         m += 1;
     }
-    (sf, parts)
+    parts
 }
 
 // The polynomial is monic. Pick a power of two > 1 + max |a_i|
@@ -125,7 +124,9 @@ pub fn isolate_real_roots(
     if poly.degree() == Some(0) {
         return Ok(Vec::new());
     }
-    let (sf, parts) = decompose(poly);
+    let chain = SturmSequence::new(poly);
+    let sf = chain.squarefree_part();
+    let parts = decompose(poly, &sf);
     if sf.degree() == Some(1) {
         let root = sf.coeffs()[0].neg();
         return Ok(vec![enclosure(root.clone(), root, &parts)?]);
@@ -133,9 +134,8 @@ pub fn isolate_real_roots(
     let exp = bound_exponent(&sf)?;
     let target = bits + exp as u64;
     let bound = Rational::power_of_two(exp);
-    let chain = sf.sturm_chain();
-    let left = sturm_variations(&chain, &bound.neg());
-    let right = sturm_variations(&chain, &bound);
+    let left = chain.variations(&bound.neg());
+    let right = chain.variations(&bound);
     let mut stack = vec![(bound.neg(), bound, left, right, 0u64)];
     let mut out: Vec<CertifiedRoot> = Vec::new();
     let mut remaining = max_bisections;
@@ -147,7 +147,7 @@ pub fn isolate_real_roots(
             1 => {}
             _ => {
                 let mid = bisect(&lo, &hi, &mut remaining)?;
-                let center = sturm_variations(&chain, &mid);
+                let center = chain.variations(&mid);
                 stack.push((mid.clone(), hi, center, right, depth + 1));
                 stack.push((lo, mid, left, center, depth + 1));
                 continue;
@@ -156,13 +156,13 @@ pub fn isolate_real_roots(
         // Within a singleton interval the simple root changes sign. Use
         // only one polynomial per step. Also move off any shared lower
         // endpoint before treating this interval as closed.
-        let sign = sf.eval(&hi).signum();
+        let sign = chain.sign_at(&hi);
         if sign == 0 {
             lo = hi.clone();
         } else {
             while depth < target || out.last().is_some_and(|r| r.upper >= lo) {
                 let mid = bisect(&lo, &hi, &mut remaining)?;
-                let s = sf.eval(&mid).signum();
+                let s = chain.sign_at(&mid);
                 if s == 0 {
                     lo = mid.clone();
                     hi = mid;

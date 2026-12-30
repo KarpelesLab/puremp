@@ -65,6 +65,12 @@ impl SturmSequence {
         Self { chain, left, right }
     }
 
+    /// The monic squarefree part of the input, or zero for a zero input.
+    /// Recovers it from the sequence without another polynomial GCD.
+    pub fn squarefree_part(&self) -> Poly<Rational> {
+        int_poly_to_rational(&self.chain[0]).monic()
+    }
+
     /// Number of distinct complex roots, including the real ones.
     pub fn distinct_degree(&self) -> usize {
         self.chain[0].len().saturating_sub(1)
@@ -109,6 +115,32 @@ impl SturmSequence {
         let leading = p.last().unwrap().bit_len();
         let largest = p.iter().map(Int::bit_len).max().unwrap();
         Rational::from_integer(Int::ONE.mul_2k(u64::from(largest - leading) + 2))
+    }
+
+    /// A half-open interval `(lo, hi]` isolating the distinct real root
+    /// at zero-based index `index` in increasing order. Returns `None`
+    /// for an out-of-range index. Follows only the requested branch.
+    pub fn isolate_real_root(&self, index: usize) -> Option<(Rational, Rational)> {
+        if index >= self.real_root_count() {
+            return None;
+        }
+        let mut hi = self.bound();
+        let mut lo = hi.neg();
+        let (mut left, mut right) = (self.left, self.right);
+        let half = Rational::power_of_two(-1);
+        while left - right > 1 {
+            let mid = lo.add(&hi).mul(&half);
+            let center = self.variations(&mid);
+            // left_at_infinity - center counts all roots ≤ mid.
+            if index < self.left - center {
+                hi = mid;
+                right = center;
+            } else {
+                lo = mid;
+                left = center;
+            }
+        }
+        Some((lo, hi))
     }
 
     /// Disjoint half-open intervals `(lo, hi]`, one per distinct real root
@@ -182,6 +214,18 @@ fn sign_at(p: &[Int], x: &Rational) -> i32 {
 
 #[cfg(feature = "float")]
 impl SturmSequence {
+    /// Correctly rounds just the distinct real root at zero-based
+    /// `index` in increasing order, or returns `None` outside that range.
+    pub fn real_root(
+        &self,
+        index: usize,
+        precision: u64,
+        mode: crate::RoundingMode,
+    ) -> Option<crate::Float> {
+        let (lo, hi) = self.isolate_real_root(index)?;
+        Some(round_root(&self.chain[0], &lo, &hi, precision, mode))
+    }
+
     /// Rounds every distinct real root in ascending order. Roots that
     /// round to the same float still have separate entries.
     pub fn real_roots(&self, precision: u64, mode: crate::RoundingMode) -> Vec<crate::Float> {

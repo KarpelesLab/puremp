@@ -97,7 +97,12 @@ fn single_trace_can_bypass_the_degree_limit() -> Result<()> {
         assert_eq!(f.schur_functor(bad), Err(Error::Domain));
         assert_eq!(f.schur_trace(bad), Err(Error::Domain));
     }
-    for huge in [&[usize::MAX][..], &[usize::MAX, 1], &[4096, 4096]] {
+    assert_eq!(f.schur_functor(&[usize::MAX]), Err(Error::ResourceLimit));
+    assert_eq!(
+        f.schur_trace(&[usize::MAX])?,
+        f.coefficient(usize::MAX as u64)?
+    );
+    for huge in [&[usize::MAX, 1][..], &[4096, 4096]] {
         assert_eq!(f.schur_functor(huge), Err(Error::ResourceLimit));
         assert_eq!(f.schur_trace(huge), Err(Error::ResourceLimit));
     }

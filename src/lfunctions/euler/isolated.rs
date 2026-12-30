@@ -59,6 +59,9 @@ impl EulerFactor {
         if d == 1 {
             return Limits::new(0, 1 << 24, 0).pow(&-&c[1], index);
         }
+        if d == 2 {
+            return quadratic(&c[1], &c[2], index, powers);
+        }
 
         // Include the trace at zero. Then (d P − X P')/P is proper.
         let numerator = if powers {
@@ -75,30 +78,20 @@ impl EulerFactor {
 
     fn decimate(&self, mut numerator: Vec<Int>, mut index: u64) -> Result<Int> {
         let d = self.degree();
-        let bits = (1u32 << 25) / (d as u32 + 1);
         let mut squared = None;
         loop {
             let f = squared.as_ref().unwrap_or(self);
             let c = f.polynomial().coeffs();
-            let height = c.iter().map(Int::bit_len).max().unwrap();
-            if height > bits || numerator.iter().any(|x| x.bit_len() > bits) {
-                return Err(Error::ResourceLimit);
-            }
+            check_height(
+                d as u32,
+                numerator.iter().map(Int::bit_len).max().unwrap(),
+                c.iter().map(Int::bit_len).max().unwrap(),
+                index,
+            )?;
             if index == 1 {
                 let mut x = numerator.get(1).cloned().unwrap_or_default();
                 x.submul(&numerator[0], &c[1]);
                 return Ok(x);
-            }
-            // M = ∏ max(1,|αᵢ|) satisfies |cᵢ| ≤ 2^d M, and Jensen's
-            // formula gives M ≤ ∑ |cᵢ|. Squaring the parameters squares
-            // M. Reject inevitable height overflow before large products.
-            let lower = height.saturating_sub(d as u32 + 1);
-            if lower
-                > (bits + (d as u32 + 1).ilog2() + 1)
-                    .checked_shr(index.ilog2())
-                    .unwrap_or(0)
-            {
-                return Err(Error::ResourceLimit);
             }
 
             // Multiply numerator and denominator by P(−X). The new
@@ -119,5 +112,49 @@ impl EulerFactor {
             squared = Some(f.square_parameters()?);
             index >>= 1;
         }
+    }
+}
+
+// M = ∏ max(1,|αᵢ|) satisfies |cᵢ| ≤ 2^d M, and Jensen's formula
+// gives M ≤ ∑ |cᵢ|. Each of the remaining floor(log₂(index)) steps
+// squares M. Reject inevitable height overflow before large products.
+fn check_height(d: u32, numerator: u32, height: u32, index: u64) -> Result<()> {
+    let bits = (1u32 << 25) / (d + 1);
+    let lower = height.saturating_sub(d + 1);
+    let upper = u64::from(bits + (d + 1).ilog2() + 1) >> index.ilog2();
+    if height.max(numerator) > bits || u64::from(lower) > upper {
+        return Err(Error::ResourceLimit);
+    }
+    Ok(())
+}
+
+// Decimate (a+bX)/(1+cX+dX²) in registers, without polynomial buffers.
+fn quadratic(c: &Int, d: &Int, mut index: u64, powers: bool) -> Result<Int> {
+    let (mut a, mut b) = if powers {
+        (Int::from(2), c.clone())
+    } else {
+        (Int::ONE, Int::ZERO)
+    };
+    let (mut c, mut d) = (c.clone(), d.clone());
+    loop {
+        check_height(
+            2,
+            a.bit_len().max(b.bit_len()),
+            c.bit_len().max(d.bit_len()),
+            index,
+        )?;
+        if index == 1 {
+            b.submul(&a, &c);
+            return Ok(b);
+        }
+        if index.is_multiple_of(2) {
+            b = a.mul(&d) - b.mul(&c);
+        } else {
+            a = b.sub(&a.mul(&c));
+            b *= &d;
+        }
+        c = d.mul_u64(2) - c.square();
+        d = d.square();
+        index >>= 1;
     }
 }

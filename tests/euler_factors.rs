@@ -411,7 +411,12 @@ fn local_transform_domains() {
     let f = factor(&[1, 0, -1]);
     assert_eq!(f.base_change(0), Err(Error::Domain));
     assert_eq!(f.substitute_power(0), Err(Error::Domain));
-    assert_eq!(f.base_change(usize::MAX), Err(Error::ResourceLimit));
+    // Every odd power preserves both 1 and -1.
+    assert_eq!(f.base_change(usize::MAX), Ok(f.clone()));
+    assert_eq!(
+        factor(&[1, -5, 6]).base_change(usize::MAX),
+        Err(Error::ResourceLimit)
+    );
     assert_eq!(f.substitute_power(usize::MAX), Err(Error::ResourceLimit));
     assert_eq!(f.substitute_power(2048).unwrap().degree(), 4096);
     assert_eq!(

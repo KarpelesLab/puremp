@@ -45,6 +45,31 @@ fn fibonacci_and_lucas() -> Result<()> {
 }
 
 #[test]
+fn quadratic_base_change_and_schur_rows() -> Result<()> {
+    let f = factor(&[1, -2, 1]);
+    assert_eq!(f.base_change(usize::MAX)?, f);
+    assert_eq!(f.schur_trace(&[usize::MAX])?, Int::from(usize::MAX) + 1);
+    for a in -3..=3 {
+        for b in [-2, -1, 1, 2, 5] {
+            let f = factor(&[1, a, b]);
+            let sums = f.power_sums(1023)?;
+            let coeffs = f.coefficients(1023)?;
+            for j in [25, 26, 127, 256, 789, 1023] {
+                assert_eq!(f.coefficient(j as u64)?, coeffs[j]);
+                assert_eq!(f.schur_trace(&[j])?, coeffs[j]);
+                assert_eq!(f.power_sum(j as u64)?, sums[j]);
+                let g = f.base_change(j)?;
+                assert_eq!(
+                    g.polynomial().coeffs(),
+                    &[Int::ONE, -&sums[j], Int::from(b).pow(j as u64)]
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn sparse_and_dilated() -> Result<()> {
     let f = factor(&[1, -2, 1]).substitute_power(101)?;
     let j = u64::MAX / 101;

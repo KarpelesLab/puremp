@@ -22,7 +22,12 @@ impl EulerFactor {
             let c = &self.polynomial().coeffs()[k];
             if k.is_multiple_of(2) { c.clone() } else { -c }
         } else if parts.len() == 1 {
-            self.coefficients(parts[0])?.swap_remove(parts[0])
+            let k = parts[0];
+            match self.coefficient(k as u64) {
+                // Preserve the table path for very wide intermediates.
+                Err(Error::ResourceLimit) => self.coefficients(k)?.swap_remove(k),
+                result => result?,
+            }
         } else {
             let plan = JacobiTrudi::new(&parts, self.degree(), 1)?;
             if plan.dual {

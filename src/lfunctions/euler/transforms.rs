@@ -123,6 +123,22 @@ impl EulerFactor {
         if d == 1 {
             return self.symmetric_power(f);
         }
+        if d == 2 {
+            // Two values determine the answer even at odd residue
+            // degrees. The new determinant is the f-th power of the old.
+            let det = &self.polynomial.coeffs()[2];
+            let direct = || {
+                let power = Limits::new(0, 1 << 24, 0).pow(det, f as u64)?;
+                let trace = self.power_sum(f as u64)?;
+                Self::new(vec![Int::ONE, -trace, power])
+            };
+            match direct() {
+                // Keep the original table and squaring algorithms as a
+                // fallback for coefficients wider than the scalar limits.
+                Err(Error::ResourceLimit) if f <= MAX_ORDER / d => {}
+                result => return result,
+            }
+        }
         if f > MAX_ORDER / d {
             return Err(Error::ResourceLimit);
         }

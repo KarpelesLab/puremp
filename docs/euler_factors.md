@@ -263,7 +263,12 @@ variable by Xᶠ. For example, the pair of operations above gives
 
 Each factor of two in f uses P(X)P(−X) = E(X²)² − X²O(X²)², with
 P(X) = E(X²) + XO(X²). For the remaining odd part g the algorithm
-selects every g-th power sum. If d ≥ 2 the bound df ≤ 2²⁰ applies,
+selects every g-th power sum. In degree two the new denominator is
+obtained directly from the single trace s_f and the original determinant
+raised to f. This supports the full `usize` range of residue degrees
+when the trace fits the single-term limits and the determinant power
+fits 2²⁴ bits. The table method remains available for wider values.
+For the table and squaring method in degrees d ≥ 2, df ≤ 2²⁰ applies,
 along with the ordinary expansion limits on the selected trace table.
 Substitution requires df ≤ 4,096.
 

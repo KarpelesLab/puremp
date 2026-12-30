@@ -595,6 +595,7 @@ PurempComplex *puremp_character_complex_l_derivative(const PurempCharacter *c, c
 /* The completion multiplies L(s,chi) by (q/pi)^((s+a)/2) Gamma((s+a)/2)
  * using modulus q and parity a. */
 PurempComplex *puremp_character_completed_l(const PurempCharacter *c, const PurempComplex *s, uint64_t precision, int rounding);
+PurempComplex *puremp_character_completed_l_derivative(const PurempCharacter *c, const PurempComplex *s, uint64_t precision, int rounding);
 
 /* The Gauss sum uses exp(2*pi*i*k*n/q), with k = 1 by default.
  * Root numbers require primitive characters. Jacobi sums require equal moduli. */
@@ -606,8 +607,11 @@ PurempComplex *puremp_character_jacobi_sum(const PurempCharacter *a, const Purem
 /* Gamma_R(s) = pi^(-s/2) Gamma(s/2), Gamma_C(s) = 2 (2*pi)^(-s) Gamma(s).
  * Completed zeta is Gamma_R(s) zeta(s), with poles at zero and one. */
 PurempComplex *puremp_complex_gamma_r(const PurempComplex *s, uint64_t precision, int rounding);
+PurempComplex *puremp_complex_gamma_r_derivative(const PurempComplex *s, uint64_t precision, int rounding);
 PurempComplex *puremp_complex_gamma_c(const PurempComplex *s, uint64_t precision, int rounding);
+PurempComplex *puremp_complex_gamma_c_derivative(const PurempComplex *s, uint64_t precision, int rounding);
 PurempComplex *puremp_complex_completed_zeta(const PurempComplex *s, uint64_t precision, int rounding);
+PurempComplex *puremp_complex_completed_zeta_derivative(const PurempComplex *s, uint64_t precision, int rounding);
 PurempComplex *puremp_complex_digamma(const PurempComplex *s, uint64_t precision, int rounding);
 PurempComplex *puremp_complex_polygamma(const PurempComplex *s, uint64_t n, uint64_t precision, int rounding);
 
@@ -666,6 +670,44 @@ PurempFloat *puremp_float_generalized_stieltjes(const PurempFloat *a, uint64_t n
 PurempFMatrix *puremp_float_generalized_stieltjes_constants(const PurempFloat *a, uint64_t n, uint64_t precision, int rounding);
 PurempFloat *puremp_float_generalized_stieltjes_rational(const PurempRat *a, uint64_t n, uint64_t precision, int rounding);
 PurempFMatrix *puremp_float_generalized_stieltjes_constants_rational(const PurempRat *a, uint64_t n, uint64_t precision, int rounding);
+
+/* --- Periodic Dirichlet series F(s) = sum a(n) n^(-s) ---
+ *
+ * Supply a(1) through a(q) in a 1 by q rational matrix for real data,
+ * or two rows of real and imaginary parts, with 1 <= q <= 65536.
+ * The constructor copies the input and reduces to the least period.
+ * A character must be real or quartic. The period accessor returns
+ * zero on error and the real predicate returns -1 on error.
+ */
+typedef struct PurempPeriodicDirichletSeries PurempPeriodicDirichletSeries;
+PurempPeriodicDirichletSeries *puremp_periodic_dirichlet_series_new(const PurempMatrix *m);
+PurempPeriodicDirichletSeries *puremp_periodic_dirichlet_series_from_character(const PurempCharacter *c);
+void puremp_periodic_dirichlet_series_free(PurempPeriodicDirichletSeries *f);
+size_t puremp_periodic_dirichlet_series_period(const PurempPeriodicDirichletSeries *f);
+int puremp_periodic_dirichlet_series_is_real(const PurempPeriodicDirichletSeries *f);
+
+/* Each exact complex result occupies one column, real part first.
+ * coefficients returns the shortest period. coefficient requires n >= 1.
+ * residue returns the mean R. value_at_nonpositive gives F(-n), n <= 512. */
+PurempMatrix *puremp_periodic_dirichlet_series_coefficient(const PurempPeriodicDirichletSeries *f, size_t n);
+PurempMatrix *puremp_periodic_dirichlet_series_coefficients(const PurempPeriodicDirichletSeries *f);
+PurempMatrix *puremp_periodic_dirichlet_series_residue(const PurempPeriodicDirichletSeries *f);
+PurempMatrix *puremp_periodic_dirichlet_series_value_at_nonpositive(const PurempPeriodicDirichletSeries *f, uint64_t n);
+
+/* The real entry points require all coefficients to be real. Regularized
+ * methods evaluate F(s) - R/(s-1) or its derivative, including at s=1.
+ * Paired methods return a 2 by 2 matrix. Column 0 holds the value and
+ * column 1 the derivative, each with the real part first. */
+PurempFloat *puremp_periodic_dirichlet_series_value(const PurempPeriodicDirichletSeries *f, const PurempFloat *s, uint64_t precision, int rounding);
+PurempFloat *puremp_periodic_dirichlet_series_derivative(const PurempPeriodicDirichletSeries *f, const PurempFloat *s, uint64_t precision, int rounding);
+PurempFloat *puremp_periodic_dirichlet_series_regularized(const PurempPeriodicDirichletSeries *f, const PurempFloat *s, uint64_t precision, int rounding);
+PurempFloat *puremp_periodic_dirichlet_series_regularized_derivative(const PurempPeriodicDirichletSeries *f, const PurempFloat *s, uint64_t precision, int rounding);
+PurempComplex *puremp_periodic_dirichlet_series_complex_value(const PurempPeriodicDirichletSeries *f, const PurempComplex *s, uint64_t precision, int rounding);
+PurempComplex *puremp_periodic_dirichlet_series_complex_derivative(const PurempPeriodicDirichletSeries *f, const PurempComplex *s, uint64_t precision, int rounding);
+PurempComplex *puremp_periodic_dirichlet_series_complex_regularized(const PurempPeriodicDirichletSeries *f, const PurempComplex *s, uint64_t precision, int rounding);
+PurempComplex *puremp_periodic_dirichlet_series_complex_regularized_derivative(const PurempPeriodicDirichletSeries *f, const PurempComplex *s, uint64_t precision, int rounding);
+PurempFMatrix *puremp_periodic_dirichlet_series_complex_value_and_derivative(const PurempPeriodicDirichletSeries *f, const PurempComplex *s, uint64_t precision, int rounding);
+PurempFMatrix *puremp_periodic_dirichlet_series_complex_regularized_and_derivative(const PurempPeriodicDirichletSeries *f, const PurempComplex *s, uint64_t precision, int rounding);
 
 /* --- Exact Dirichlet series and Laurent expansions ---
  *

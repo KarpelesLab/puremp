@@ -368,6 +368,10 @@ evaluate!(
     DirichletCharacter::checked_completed_l
 );
 evaluate!(
+    puremp_character_completed_l_derivative(c: PurempCharacter, s: PurempComplex) -> PurempComplex,
+    DirichletCharacter::checked_completed_l_derivative
+);
+evaluate!(
     puremp_character_gauss_sum(c: PurempCharacter) -> PurempComplex,
     DirichletCharacter::checked_gauss_sum
 );
@@ -387,12 +391,24 @@ evaluate!(
     checked_gamma_r
 );
 evaluate!(
+    puremp_complex_gamma_r_derivative(s: PurempComplex) -> PurempComplex,
+    crate::lfunctions::checked_gamma_r_derivative
+);
+evaluate!(
     puremp_complex_gamma_c(s: PurempComplex) -> PurempComplex,
     checked_gamma_c
 );
 evaluate!(
+    puremp_complex_gamma_c_derivative(s: PurempComplex) -> PurempComplex,
+    crate::lfunctions::checked_gamma_c_derivative
+);
+evaluate!(
     puremp_complex_completed_zeta(s: PurempComplex) -> PurempComplex,
     checked_completed_zeta
+);
+evaluate!(
+    puremp_complex_completed_zeta_derivative(s: PurempComplex) -> PurempComplex,
+    crate::lfunctions::checked_completed_zeta_derivative
 );
 evaluate!(
     puremp_complex_digamma(s: PurempComplex) -> PurempComplex,
@@ -523,5 +539,7 @@ evaluate!(
     Float::checked_hardy_z_derivative
 );
 
+mod periodic;
+pub use periodic::*;
 mod series;
 pub use series::*;

@@ -128,6 +128,9 @@ The default `lfunctions` feature also provides these operations.
 | Function | Result |
 |---|---|
 | `quadratic_l(d, s)` | Dirichlet L-value of the Kronecker character for discriminant d, exact for nonpositive integral s |
+| `quadratic_character_sum(d, n)` | Sum of (d/j) for 1 ≤ j ≤ n, including arbitrary-size endpoints |
+| `quadratic_ideal_count(d, n)` | Number of nonzero integral ideals of norm at most n ≤ 2⁴⁸ |
+| `quadratic_zeta(d, s)` | Dedekind zeta for fundamental discriminant d, exact for nonpositive integral s |
 | `ramanujan_tau(n)` | nth Fourier coefficient of Δ. The existing `tau(n)` counts divisors. |
 | `delta_period_ratio(s, t)` | Exact quotient Λ(Δ,s)/Λ(Δ,t) of completed critical values |
 | `delta_scaled_l_ratio(s, t)` | Exact L(Δ,s)/((2π)^(s−t) L(Δ,t)) |
@@ -145,6 +148,10 @@ $ puremp -e 'hurwitz_zeta(-1, 1/3)'
 1/36
 $ puremp -e 'j_coefficient(1)'
 196884
+$ puremp -e 'quadratic_zeta(5, -1)'
+1/30
+$ puremp -e 'quadratic_ideal_count(-4, 10)'
+9
 $ puremp --approx 10 -e 'quadratic_l(-4, 1)'
 0.7853981634
 ```
@@ -186,6 +193,14 @@ With `lfunctions`, `dirichlet_eta`, `dirichlet_beta`, `quadratic_l` and
 Use `delta_l(n)` and `delta_completed_l(n)` for critical integers 1 through
 11. The two exact ratio functions require indices of the same parity.
 See [critical L-values](cusp_l.md) and [period ratios](periods.md).
+
+For a [quadratic field](quadratic_zeta.md) with fundamental discriminant
+d, use `quadratic_zeta(d, s)`, `quadratic_zeta_derivative(d, s)`,
+`quadratic_completed_zeta(d, s)` and `quadratic_xi(d, s)` at real s.
+The first two Laurent coefficients at s = 1 are
+`quadratic_zeta_residue(d)` and `quadratic_zeta_finite_part(d)`.
+`quadratic_euler_kronecker(d)` returns the finite part divided by the
+residue.
 
 Use `si(x)` to integrate sin(t)/t from zero to x or `shi(x)` for sinh(t)/t.
 The cosine integrals `ci(x)` and `chi(x)` require x > 0. The even integral

@@ -1,6 +1,8 @@
 //! Shared named operations for real expressions and the calculator.
 
 use super::{Float, RoundingMode, is_integral};
+#[cfg(feature = "lfunctions")]
+use crate::lfunctions::QuadraticZeta;
 use crate::{Error, Result};
 
 type Evaluator = fn(&[Float], u64, RoundingMode) -> Result<Float>;
@@ -264,6 +266,20 @@ functions! { |p, m|
     quadratic_l(d, s) => crate::lfunctions::DirichletCharacter::quadratic(integer(d)?)?.checked_l(s, p, m);
     #[cfg(feature = "lfunctions")]
     quadratic_l_derivative(d, s) => crate::lfunctions::DirichletCharacter::quadratic(integer(d)?)?.checked_l_derivative(s, p, m);
+    #[cfg(feature = "lfunctions")]
+    quadratic_zeta(d, s) => QuadraticZeta::new(integer(d)?)?.checked_zeta(s, p, m);
+    #[cfg(feature = "lfunctions")]
+    quadratic_zeta_derivative(d, s) => QuadraticZeta::new(integer(d)?)?.checked_zeta_derivative(s, p, m);
+    #[cfg(feature = "lfunctions")]
+    quadratic_zeta_residue(d) => QuadraticZeta::new(integer(d)?)?.checked_residue(p, m);
+    #[cfg(feature = "lfunctions")]
+    quadratic_zeta_finite_part(d) => QuadraticZeta::new(integer(d)?)?.checked_finite_part(p, m);
+    #[cfg(feature = "lfunctions")]
+    quadratic_euler_kronecker(d) => QuadraticZeta::new(integer(d)?)?.checked_euler_kronecker(p, m);
+    #[cfg(feature = "lfunctions")]
+    quadratic_completed_zeta(d, s) => Ok(QuadraticZeta::new(integer(d)?)?.checked_completed_zeta(&crate::Complex::new(s.clone(), Float::zero(1)), p, m)?.re);
+    #[cfg(feature = "lfunctions")]
+    quadratic_xi(d, s) => Ok(QuadraticZeta::new(integer(d)?)?.checked_xi(&crate::Complex::new(s.clone(), Float::zero(1)), p, m)?.re);
     #[cfg(feature = "lfunctions")]
     delta_l(n) => crate::lfunctions::LevelOneCuspForm::discriminant().checked_l(integer(n)?, p, m);
     #[cfg(feature = "lfunctions")]

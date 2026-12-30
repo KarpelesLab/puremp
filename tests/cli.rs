@@ -365,3 +365,25 @@ fn modular_coefficients_and_l_values() {
         "1/2\n-1472\n1\n196884\n8\n190569292\n2160\n0.6931471806\n0.7853981634\n0.7853981634\n0.5000000000\n0.0000000000\n-1.4603545088\n0.5772156649\n-0.9189385332\n10.0955971254\n"
     );
 }
+
+#[cfg(feature = "lfunctions")]
+#[test]
+fn quadratic_fields() {
+    let exact = "quadratic_character_sum(-4,4*2**1000+1)\nquadratic_ideal_count(-4,10)\nquadratic_zeta(-4,0)\nquadratic_zeta(5,-1)\n";
+    assert_eq!(run(&[], exact), "1\n9\n-1/4\n1/30\n");
+    let input = ":approx 10\nquadratic_zeta(-4,2)\nquadratic_zeta_derivative(-4,2)\nquadratic_zeta_residue(-4)\nquadratic_zeta_finite_part(-4)\nquadratic_euler_kronecker(-4)\nquadratic_completed_zeta(-4,2)\nquadratic_xi(-4,1)\n";
+    assert_eq!(
+        run(&[], input),
+        "1.5067030099\n-0.7245670118\n0.7853981634\n0.6462454399\n0.8228252497\n0.3053218647\n0.2500000000\n"
+    );
+    for bad in [
+        "quadratic_character_sum(-4,-1)",
+        "quadratic_ideal_count(-4,2**49)",
+        "quadratic_zeta(-12,0)",
+        "quadratic_zeta(1,0)",
+        "quadratic_zeta(5,-1/2)",
+        "quadratic_zeta(-4)",
+    ] {
+        assert!(run(&[], &format!("{bad}\n")).starts_with("error: "));
+    }
+}

@@ -107,19 +107,35 @@ pub(crate) fn call(name: &str, args: &[Rational], places: Option<u32>) -> Result
             bounded(k, u64::from(n.bit_len()))?;
             Int::factorial(k)
         }
+        #[cfg(feature = "lfunctions")]
+        "quadratic_character_sum" | "quadratic_ideal_count" => {
+            arity(name, args, 2)?;
+            let d = int(0)?.to_i64().ok_or("discriminant must fit i64")?;
+            let end = int(1)?;
+            if name == "quadratic_character_sum" {
+                puremp::lfunctions::DirichletCharacter::quadratic(d)
+                    .and_then(|chi| chi.summatory(&end))
+            } else {
+                let n = unsigned(&end, name)?;
+                puremp::lfunctions::QuadraticZeta::new(d).and_then(|k| k.summatory(n))
+            }
+            .map_err(|e| format!("{name}: {e}"))?
+        }
         "zeta" | "hurwitz_zeta" | "dirichlet_eta" | "dirichlet_beta" | "quadratic_l"
-            if name != "quadratic_l" || cfg!(feature = "lfunctions") =>
+        | "quadratic_zeta"
+            if !name.starts_with("quadratic_") || cfg!(feature = "lfunctions") =>
         {
+            let quadratic = name.starts_with("quadratic_");
             arity(
                 name,
                 args,
-                if matches!(name, "hurwitz_zeta" | "quadratic_l") {
+                if quadratic || name == "hurwitz_zeta" {
                     2
                 } else {
                     1
                 },
             )?;
-            let s = &args[usize::from(name == "quadratic_l")];
+            let s = &args[usize::from(quadratic)];
             if !s.is_integer() || s.is_positive() {
                 return floating(name, args, places);
             }
@@ -290,12 +306,16 @@ fn exact_l(name: &str, args: &[Rational], n: u64) -> puremp::Result<Rational> {
         }
         "dirichlet_beta" => Ok(Rational::new(Int::euler_number(n)?, Int::from(2))),
         #[cfg(feature = "lfunctions")]
-        "quadratic_l" => {
+        "quadratic_l" | "quadratic_zeta" => {
             let d = args[0]
                 .to_integer()
                 .and_then(|v| v.to_i64())
                 .ok_or(puremp::Error::Domain)?;
-            puremp::lfunctions::DirichletCharacter::quadratic(d)?.l_at_nonpositive(n)
+            if name == "quadratic_l" {
+                puremp::lfunctions::DirichletCharacter::quadratic(d)?.l_at_nonpositive(n)
+            } else {
+                puremp::lfunctions::QuadraticZeta::new(d)?.zeta_at_nonpositive(n)
+            }
         }
         _ => Err(puremp::Error::Domain),
     }
@@ -516,6 +536,10 @@ pub(crate) fn list(prefix: &str) {
         "hurwitz_zeta(s, a)",
         "dirichlet_eta(s)",
         "dirichlet_beta(s)",
+        #[cfg(feature = "lfunctions")]
+        "quadratic_character_sum(d, n)",
+        #[cfg(feature = "lfunctions")]
+        "quadratic_ideal_count(d, n)",
         #[cfg(feature = "lfunctions")]
         "ramanujan_tau(n)",
         #[cfg(feature = "lfunctions")]

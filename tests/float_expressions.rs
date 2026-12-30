@@ -257,3 +257,18 @@ fn analytic_expressions() {
         eval("zeta_derivative(2)")
     );
 }
+
+#[cfg(feature = "lfunctions")]
+#[test]
+fn quadratic_zeta_expressions() {
+    let eval = |s| Float::eval(s, 100, TowardPositive);
+    assert_eq!(eval("quadratic_zeta(5,-1)"), eval("1/30"));
+    assert_eq!(eval("quadratic_zeta_derivative(5,-2)"), eval("0"));
+    assert_eq!(eval("quadratic_zeta_residue(-4)"), eval("pi/4"));
+    assert_eq!(eval("quadratic_xi(-4,0)"), eval("1/4"));
+    let v = eval("quadratic_completed_zeta(5,-2)").unwrap();
+    assert_eq!(eval("quadratic_completed_zeta(5,3)"), Ok(v));
+    assert_eq!(eval("quadratic_zeta(-4,1)"), Err(Error::Domain));
+    assert_eq!(eval("quadratic_zeta(5/2,-1)"), Err(Error::Domain));
+    assert_eq!(eval("quadratic_xi(1,0)"), Err(Error::Domain));
+}

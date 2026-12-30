@@ -2543,8 +2543,6 @@ fn atan_recip_scaled<const PAR: bool>(q: u64, n: u64) -> Nat {
     scaled_floor(&num.magnitude_ref().mul(&Nat::from_u64(q)), &p.mul(&o), n)
 }
 
-/// π via Machin's formula, `16·atan(1/5) − 4·atan(1/239)`, at precision `w`,
-/// evaluated in scaled integer arithmetic.
 /// Rounds a precomputed constant `sig / 2^CONST_BITS` to `w` bits, using only the
 /// top (significant) limbs. `sig` is little-endian, so its high limbs are last.
 fn from_const(sig: &[u64], w: u64) -> Float {
@@ -2799,9 +2797,14 @@ fn gamma_bsplit_at(w: u64) -> Float {
         .round(w, NEAR)
 }
 
+// Internal approximation for special functions. Keep the Machin
+// fallback for requests outside the certified work budget.
 fn pi_at(w: u64) -> Float {
-    if w + 16 <= crate::float_consts::CONST_BITS {
+    if w <= crate::float_consts::CONST_BITS - 16 {
         return from_const(&crate::float_consts::PI_SIG, w);
+    }
+    if let Ok(value) = Float::checked_pi_chudnovsky(w, NEAR) {
+        return value;
     }
     let n = w + 32; // guard bits over the series' truncation error
     let a1 = atan_recip_scaled::<false>(5, n);
@@ -4043,10 +4046,8 @@ mod agm_tests {
         AwayFromZero,
     ];
 
-    // π via the Machin binary-split series (the production `pi_at` body without
-    // the embedded-constant shortcut) — kept here only to benchmark against and
-    // differentially validate the AGM π below, which is *not* wired into
-    // production because the series matches or beats it at every precision.
+    // Force the Machin binary-split series for independent comparisons
+    // and benchmarks against the AGM iteration below.
     fn pi_series_at(w: u64) -> Float {
         let n = w + 32;
         let a1 = super::atan_recip_scaled::<false>(5, n);
@@ -4101,6 +4102,14 @@ mod agm_tests {
 
     fn same(a: &Float, b: &Float) -> bool {
         a.to_exact_string() == b.to_exact_string()
+    }
+
+    #[test]
+    fn internal_pi_matches_machin_across_table_boundary() {
+        let last = crate::float_consts::CONST_BITS - 16;
+        for w in [last, last + 1] {
+            assert_eq!(pi_at(w), Float::checked_pi_machin(w, NEAR).unwrap());
+        }
     }
 
     #[test]

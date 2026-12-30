@@ -178,7 +178,7 @@ accepts two Int values and normalizes the sign. `numerator` and
 `new Float(text, bits, mode?)` rounds from the same exact input syntax as Rational.
 `Float.fromNumber(value, bits, mode?)` starts from a finite JavaScript number, so
 any previously lost digits stay lost. `precision` is measured in binary
-bits. `Float.pi(bits)`, `Float.e(bits)`, `Float.ln2(bits)`, `Float.eulerGamma(bits)` and `Float.catalan(bits)` compute constants.
+bits. See [Constants and π digits](#constants-and-π-digits) for named values.
 
 Arithmetic and mathematical functions take optional precision and rounding
 arguments after their operands. Precision defaults to the largest operand
@@ -250,6 +250,60 @@ arguments are Floats. The Jacobi methods support `0 ≤ m ≤ 1`.
 `toString()` returns decimal text for round trips at the same precision.
 `toFixed(places)` formats as for Rational. `toRational()` returns the exact
 stored dyadic fraction. `toNumber(mode?)` can round, underflow or overflow.
+
+### Constants and π digits
+
+Static `Float` methods take a precision in bits and an optional rounding
+mode. Use `Float.pi(bits, mode?)` for automatic selection. The explicit
+`Float.piMachin` and `Float.piChudnovsky` methods evaluate independent
+[series](../docs/pi_algorithms.md) without a table lookup. Other methods
+include `tau`, `sqrtPi`, `invPi`, `goldenRatio`, `apery` (ζ(3)), `glaisher`,
+`khinchin`, `e`, `ln2`, `eulerGamma` and `catalan`. Glaisher and Khinchin
+have a working precision limit of 32,768 bits.
+
+Use `Float.piDigits(places)` for decimal digits or `Float.piHexDigits(places)`
+for lowercase hexadecimal digits. Both methods return a string truncated
+after exactly the requested number of fractional places, from 0 through
+1,000,000. At zero places they return `"3"`. For a block of hexadecimal
+fractional digits, `Float.piHexBlock(offset, count)` starts at zero,
+preserves leading zeros and omits the decimal point. Nonempty blocks
+allow offsets through 2²⁶ and counts through 4096. The running time grows
+with the offset. Use a Web Worker for long computations.
+
+`verifyMachin(denominators, coefficients)` checks the exact equation
+a₀ π/4 + Σ aᵢ atan(1/nᵢ) = 0, including the number of full turns.
+Pass arrays of safe integer numbers or signed 64-bit BigInts. Each
+denominator must be at least 2, and there must be one more coefficient
+than denominators. See [Machin identities](../docs/machin.md) for work limits.
+
+```js
+const { Float, verifyMachin, bestPi, bestRational } = require('.');
+console.log(Float.piDigits(6)); // 3.141592
+console.log(Float.piHexBlock(12, 6)); // 08d313
+console.log(verifyMachin([5, 239n], [1, -4, 1])); // true
+console.log(verifyMachin([5, 239n], [9, -4, 1])); // false
+const pi = bestPi(113n);
+console.log(pi.toString()); // 355/113
+pi.free();
+const a = bestRational('golden_ratio', 314);
+const value = a.value, lo = a.errorLower, hi = a.errorUpper;
+a.free();
+console.log(value.toString()); // 377/233
+console.log(lo.toFixed(10), hi.toFixed(10));
+for (const v of [value, lo, hi]) v.free();
+```
+
+`bestPi(maxDenominator)` returns a closest `Rational` to π under a
+positive denominator bound. `bestRational(name, maxDenominator)` returns
+a `RationalApproximation`. Its properties `value`, `errorLower` and
+`errorUpper` each return an independent `Rational`. The bounds enclose
+**constant minus value**, so a negative upper bound means the fraction
+is too large. Pass a safe integer number, BigInt or `Int` for the bound,
+up to 4096 bits. The input `Int` remains usable.
+
+Names follow `Float.eval` spelling, including `pi`, `pi_machin`,
+`pi_chudnovsky`, `tau`, `sqrt_pi`, `inv_pi`, `golden_ratio`, `apery`,
+`glaisher`, `khinchin`, `e`, `ln2`, `euler_gamma` and `catalan`.
 
 ### FloatVector
 

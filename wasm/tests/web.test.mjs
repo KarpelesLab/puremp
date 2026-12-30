@@ -8,7 +8,7 @@ test('web module initializes from a Wasm response and evaluates expressions', as
     const module = await readFile(new URL('../pkg/web/puremp.js', import.meta.url));
     const bytes = await readFile(new URL('../pkg/web/puremp_bg.wasm', import.meta.url));
     const { default: init, Float, FloatVector, FloatMatrix, Distribution, Int, Rational, integrate,
-        IntVector, IntMatrix, CvpPlan } =
+        IntVector, IntMatrix, CvpPlan, verifyMachin, bestPi, bestRational } =
         await import('data:text/javascript;base64,' + module.toString('base64'));
     await init({
         module_or_path: new Response(bytes, { headers: { 'Content-Type': 'application/wasm' } })
@@ -35,6 +35,21 @@ test('web module initializes from a Wasm response and evaluates expressions', as
     assert.equal(squared.toString(), '9/4');
     squared.free();
     assert.equal(Float.pi(128).toFixed(16), '3.1415926535897932');
+    assert.equal(Float.piDigits(6), '3.141592');
+    assert.equal(Float.piHexBlock(12, 6), '08d313');
+    assert.equal(Float.piHexDigits(18).slice(-6), '08d313');
+    assert.equal(Float.piMachin(97).compare(Float.piChudnovsky(97)), 0);
+    assert.equal(Float.tau(97).compare(Float.pi(97).ldexp(1)), 0);
+    assert.equal(verifyMachin([5, 239n], [1n, -4, 1]), true);
+    assert.equal(bestPi(113n).toString(), '355/113');
+    const limit = new Int('314');
+    const closest = bestRational('golden_ratio', limit);
+    limit.free();
+    const value = closest.value, lower = closest.errorLower, upper = closest.errorUpper;
+    closest.free();
+    assert.equal(value.toString(), '377/233');
+    assert.equal(lower.compare(upper), -1);
+    for (const v of [value, lower, upper]) v.free();
     const base = new Float('-8', 72);
     assert.equal(base.powRatio(-4n, 6).toNumber(), 0.25);
     assert.equal(base.powi(-2).toNumber(), 1 / 64);

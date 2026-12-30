@@ -22,11 +22,13 @@ macro_rules! float_methods {
     }
 }
 
+mod approximation;
 mod lattice;
 #[cfg(feature = "lfunctions")]
 mod lfunctions;
 mod matrix;
 mod numerics;
+mod pi;
 mod special;
 
 type JsResult<T> = Result<T, JsError>;
@@ -66,14 +68,17 @@ fn radix(n: f64) -> JsResult<u32> {
 }
 // Numbers cannot distinguish all consecutive integers past 2^53−1.
 // The checked BigInt conversion also rejects truncation to a low word.
-fn signed_exponent(x: JsValue) -> JsResult<i64> {
+fn signed_integer(x: JsValue, name: &str) -> JsResult<i64> {
     match x.as_f64() {
         Some(n) if n.fract() == 0.0 && n.abs() <= 9_007_199_254_740_991.0 => Ok(n as i64),
-        Some(_) => Err(JsError::new("exponent must be a safe integer")),
-        None => {
-            i64::try_from(x).map_err(|_| JsError::new("expected a signed 64-bit BigInt exponent"))
-        }
+        Some(_) => Err(JsError::new(&format!("{name} must be a safe integer"))),
+        None => i64::try_from(x)
+            .map_err(|_| JsError::new(&format!("expected a signed 64-bit BigInt {name}"))),
     }
+}
+
+fn signed_exponent(x: JsValue) -> JsResult<i64> {
+    signed_integer(x, "exponent")
 }
 
 fn power(exp: f64, width: u32) -> JsResult<i32> {
@@ -518,6 +523,15 @@ macro_rules! constants {
 
 constants! {
     pi => pi: checked_pi;
+    pi_chudnovsky => piChudnovsky: checked_pi_chudnovsky;
+    pi_machin => piMachin: checked_pi_machin;
+    tau => tau: checked_tau;
+    sqrt_pi => sqrtPi: checked_sqrt_pi;
+    inv_pi => invPi: checked_inv_pi;
+    golden_ratio => goldenRatio: checked_golden_ratio;
+    apery => apery: checked_apery;
+    glaisher => glaisher: checked_glaisher;
+    khinchin => khinchin: checked_khinchin;
     e => e: checked_e;
     euler_gamma => eulerGamma: checked_euler_gamma;
     catalan => catalan: checked_catalan;

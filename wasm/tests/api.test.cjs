@@ -891,3 +891,120 @@ test('integer lattice dimensions, indices and zero lattices', () => {
     assert.equal(plan.babaiNearestPlane(data).get(2).toString(), '0');
     assert.equal(basis.babaiNearestPlane(data).get(2).toString(), '0');
 });
+
+test('explicit pi series and certified constants in every rounding mode', () => {
+    const constants = {
+        tau: '6.283185307179586476925286766559',
+        sqrtPi: '1.772453850905516027298167483341',
+        invPi: '0.318309886183790671537767526745',
+        goldenRatio: '1.618033988749894848204586834365',
+        apery: '1.202056903159594285399738161511',
+        glaisher: '1.282427129100622636875342568869',
+        khinchin: '2.685452001065306445309714835481',
+    };
+    for (const mode of ['nearest', 'down', 'up', 'zero', 'away']) {
+        for (const [name, decimal] of Object.entries(constants)) {
+            const x = Float[name](73, mode);
+            const expected = new Float(decimal, 73, mode);
+            assert.equal(x.precision, 73);
+            assert.equal(x.compare(expected), 0, name);
+            x.free();
+            expected.free();
+        }
+        const pi = Float.pi(160, mode);
+        for (const compute of [Float.piChudnovsky, Float.piMachin]) {
+            const x = compute(160, mode);
+            assert.equal(x.compare(pi), 0);
+            x.free();
+        }
+        pi.free();
+    }
+    for (const name of [...Object.keys(constants), 'piChudnovsky', 'piMachin']) {
+        assert.throws(() => Float[name](0), /precision/);
+        assert.throws(() => Float[name](64, 'unknown'), /rounding/);
+    }
+    for (const compute of [Float.glaisher, Float.khinchin]) {
+        assert.throws(() => compute(32769), /resource limit/);
+    }
+});
+
+test('pi strings truncate the last digit and preserve zero-prefixed BBP blocks', () => {
+    assert.equal(Float.piDigits(0), '3');
+    assert.equal(Float.piHexDigits(0), '3');
+    assert.equal(Float.piDigits(6), '3.141592');
+    assert.equal(Float.piDigits(10000).slice(-32), '56959688159205600101655256375678');
+    const hex = Float.piHexDigits(2000);
+    assert.equal(hex.slice(0, 26), '3.243f6a8885a308d313198a2e');
+    for (const [start, count] of [[0, 0], [12, 12], [32, 24], [128, 25], [1500, 256]]) {
+        assert.equal(Float.piHexBlock(start, count), hex.slice(start + 2, start + 2 + count));
+    }
+    for (const x of [-1, 0.5, NaN, Infinity, 2 ** 32]) {
+        for (const compute of [Float.piDigits, Float.piHexDigits]) {
+            assert.throws(() => compute(x), /integer/);
+        }
+        assert.throws(() => Float.piHexBlock(x, 1), /offset/);
+        assert.throws(() => Float.piHexBlock(0, x), /count/);
+    }
+    assert.throws(() => Float.piDigits(1000001), /places/);
+    assert.throws(() => Float.piHexDigits(1000001), /places/);
+    assert.throws(() => Float.piHexBlock(2 ** 26 + 1, 1), /resource limit/);
+    assert.throws(() => Float.piHexBlock(0, 4097), /resource limit/);
+});
+
+test('Machin identities require exact winding and checked integer lists', () => {
+    const { verifyMachin } = require('..');
+    assert.equal(verifyMachin([5, 239], [1, -4, 1]), true);
+    assert.equal(verifyMachin([5n, 239], [9, -4n, 1]), false);
+    assert.equal(verifyMachin([2, 3], [0, 8, 8]), false);
+    assert.equal(verifyMachin([2, 3], [-8, 8, 8]), true);
+    assert.equal(verifyMachin([], [0]), true);
+    const n = 3000000000n;
+    assert.equal(verifyMachin([n, n + 1n, n * n + n + 1n], [0, 1, -1, -1]), true);
+    assert.equal(verifyMachin([n, n + 1n, n * n + n + 2n], [0, 1, -1, -1]), false);
+    for (const x of [2 ** 53, Infinity, NaN, '5', false, 2.25, 1n << 63n, -(1n << 63n) - 1n]) {
+        assert.throws(() => verifyMachin([x], [0, 1]), /integer|BigInt/);
+        assert.throws(() => verifyMachin([5], [0, x]), /integer|BigInt/);
+    }
+    assert.throws(() => verifyMachin([5], [1]), /domain/);
+    assert.throws(() => verifyMachin([1], [0, 1]), /domain/);
+    assert.throws(() => verifyMachin([], [(1n << 20n) + 1n]), /resource limit/);
+});
+
+test('closest fractions own signed error bounds and preserve large denominator inputs', () => {
+    const { bestPi, bestRational } = require('..');
+    assert.equal(bestPi(7).toString(), '22/7');
+    assert.equal(bestPi(112n).toString(), '333/106');
+    const limit = z(113);
+    const value = bestPi(limit);
+    assert.equal(limit.toString(), '113');
+    assert.equal(value.toString(), '355/113');
+    value.free();
+    const result = bestRational('pi', limit);
+    limit.free();
+    const x = result.value, lower = result.errorLower, upper = result.errorUpper;
+    result.free();
+    assert.equal(x.toString(), '355/113');
+    assert.equal(lower.compare(upper), -1);
+    assert.equal(upper.compare(q(0)), -1);
+    assert.equal(x.add(lower).compare(Float.pi(180, 'down').toRational()), -1);
+    assert.equal(x.add(upper).compare(Float.pi(180, 'up').toRational()), 1);
+    for (const v of [x, lower, upper]) v.free();
+
+    const large = (1n << 100n) + 1n;
+    const expected = '3295067114621516485591085556500/1048852438223126443433921604719';
+    assert.equal(bestPi(large).toString(), expected);
+    assert.equal(bestRational('pi_machin', z(large)).value.toString(), expected);
+    for (const [name, value] of [['pi_chudnovsky', '355/113'], ['golden_ratio', '377/233'],
+        ['khinchin', '572/213'], ['glaisher', '168/131'], ['tau', '710/113'], ['apery', '351/292']]) {
+        const r = bestRational(name, 314);
+        const fraction = r.value;
+        r.free();
+        assert.equal(fraction.toString(), value);
+        fraction.free();
+    }
+    for (const n of [0, -1, 0n, -1n, z(-1), 0.25, NaN, 2 ** 53, '17', false, null, 1n << 4096n]) {
+        assert.throws(() => bestPi(n), e => e instanceof Error && !(e instanceof WebAssembly.RuntimeError));
+    }
+    assert.throws(() => bestRational('unknown', 10));
+    assert.throws(() => bestRational('sin', 10), /domain/);
+});

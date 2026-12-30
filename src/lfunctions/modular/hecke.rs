@@ -207,9 +207,9 @@ pub fn ramanujan_tau(n: usize) -> Result<Int> {
     Ok(value)
 }
 
-// The input is bounded by the size of usize. Stop after every allowed
-// prime has been tried, even if a larger prime factor remains.
-pub(super) fn prime_powers(mut n: usize) -> Result<Vec<(usize, usize)>> {
+// Split off powers of small primes. The remaining cofactor may be
+// composite if all its prime factors are larger than MAX_ORDER.
+pub(super) fn split_prime_powers(mut n: usize) -> (Vec<(usize, usize)>, usize) {
     let mut factors = Vec::new();
     for p in 2..=MAX_ORDER {
         if p > n / p {
@@ -224,6 +224,11 @@ pub(super) fn prime_powers(mut n: usize) -> Result<Vec<(usize, usize)>> {
             factors.push((p, e));
         }
     }
+    (factors, n)
+}
+
+pub(super) fn prime_powers(n: usize) -> Result<Vec<(usize, usize)>> {
+    let (mut factors, n) = split_prime_powers(n);
     check_order(n)?;
     if n > 1 {
         factors.push((n, 1));

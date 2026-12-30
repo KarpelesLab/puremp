@@ -14,6 +14,7 @@ use alloc::{vec, vec::Vec};
 mod arithmetic;
 mod basis;
 mod cusp;
+mod eisenstein;
 mod hecke;
 mod products;
 
@@ -21,6 +22,7 @@ pub use basis::ModularFormBasis;
 pub use cusp::{
     CriticalPeriods, HeckeEigenforms, HeckePeriodRelations, LevelOneCuspForm, ManinRelations,
 };
+pub use eisenstein::EisensteinSeries;
 pub use hecke::ramanujan_tau;
 
 const MAX_ORDER: usize = 65_536;

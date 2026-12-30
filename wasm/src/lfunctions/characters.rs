@@ -227,4 +227,5 @@ analytic_methods! {
     complex_l => complexL: checked_complex_l, ComplexValue;
     complex_l_derivative => complexLDerivative: checked_complex_l_derivative, ComplexValue;
     completed_l => completedL: checked_completed_l, ComplexValue;
+    completed_l_derivative => completedLDerivative: checked_completed_l_derivative, ComplexValue;
 }

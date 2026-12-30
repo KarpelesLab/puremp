@@ -20,6 +20,7 @@ mod bernoulli;
 mod characters;
 mod interval;
 mod modular;
+mod periodic;
 mod quadratic;
 mod series;
 mod special;

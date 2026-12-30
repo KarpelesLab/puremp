@@ -7,7 +7,7 @@ import { test } from 'node:test';
 const js = await readFile(new URL('../pkg/web/lfunctions/puremp.js', import.meta.url));
 const bytes = await readFile(new URL('../pkg/web/lfunctions/puremp_bg.wasm', import.meta.url));
 const {
-    CharacterFamily, PowerFreePlan,
+    CharacterFamily, PeriodicDirichletSeries, PowerFreePlan,
     default: init, Float, Int, Rational, ComplexValue, Interval, DirichletCharacter,
     DirichletSeries, EulerFactor, EulerProductPlan, QuadraticZeta, MertensPlan,
     QExpansion, ModularFormBasis, HeckePeriodRelations,
@@ -41,6 +41,21 @@ test('web special functions, Gram points and certified critical-line zeros', () 
     range.free();
     assert.deepEqual(roots.map(r => r.midpoint().toFixed(6)), ['14.134725', '21.022040', '25.010858']);
     for (const r of roots) r.free();
+});
+
+test('web periodic series and completed slopes own their results', () => {
+    const chi = DirichletCharacter.quadratic(-4);
+    const h = PeriodicDirichletSeries.fromCharacter(chi);
+    const one = new ComplexValue(f(1), f(0));
+    const [a, b] = h.complexValueAndDerivative(one);
+    const v = h.valueAtNonpositive(0);
+    h.free();
+    assert.equal(v.get(0).toString(), '1/2');
+    assert.equal(a.real.toFixed(16), '0.7853981633974483');
+    assert.equal(b.real.compare(chi.lDerivative(f(1))), 0);
+    assert.equal(one.gammaRDerivative().real.toNumber(), -1.5541199559354117);
+    assert.equal(chi.completedLDerivative(one).imag.toNumber(), 0);
+    for (const x of [chi, one, a, b, v]) x.free();
 });
 
 test('web Euler-product callback, finite sums and coefficient bounds', () => {

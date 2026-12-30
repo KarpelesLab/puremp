@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 const {
-    CharacterFamily, PowerFreePlan,
+    CharacterFamily, PeriodicDirichletSeries, PowerFreePlan,
     Float, Interval, CertifiedZero, Rational, RationalVector, ComplexValue,
     DirichletCharacter: Character, QuadraticZeta,
     Int, IntVector, IntMatrix, EulerFactor, EulerProductPlan, DirichletSeries, MertensPlan,
@@ -58,6 +58,102 @@ test('real and complex L values and derivatives in all rounding modes', () => {
         assert.deepEqual(components(beta.completedL(one, p, mode)), [1, 0]);
     }
     assert.equal(chi.completedL(z(2, 1.25)).imag.toFixed(16), '0.8004551013416213');
+});
+
+function rationals(...entries) {
+    const v = new RationalVector();
+    for (const entry of entries) {
+        const q = new Rational(String(entry));
+        v.push(q);
+        q.free();
+    }
+    return v;
+}
+
+test('periodic Dirichlet series copy exact rational and quartic data', () => {
+    const v = rationals('1/3', '-1/3', '1/3', '-1/3');
+    const h = new PeriodicDirichletSeries(v);
+    v.free();
+    assert.equal(h.period, 2);
+    assert.equal(h.isReal(), true);
+    assert.deepEqual(terms(h.coefficient((1n << 64n) - 1n)), ['1/3', '0']);
+    assert.deepEqual(terms(h.coefficient(2 ** 32)), ['-1/3', '0']);
+    assert.deepEqual(terms(h.residue), ['0', '0']);
+    assert.deepEqual(terms(h.valueAtNonpositive(0)), ['1/6', '0']);
+    const rows = h.coefficients();
+    h.free();
+    assert.deepEqual(rows.map(terms), [['1/3', '-1/3'], ['0', '0']]);
+    const copy = PeriodicDirichletSeries.fromComplex(...rows);
+    for (const row of rows) row.free();
+    assert.deepEqual(terms(copy.coefficient(4)), ['-1/3', '0']);
+    const c = quartic();
+    const g = PeriodicDirichletSeries.fromCharacter(c);
+    c.free();
+    assert.equal(g.period, 5);
+    assert.deepEqual(terms(g.valueAtNonpositive(0)), ['3/5', '1/5']);
+    assert.deepEqual(terms(g.coefficient(7)), ['0', '1']);
+});
+
+test('periodic values and slopes share work and remove the pole at one', () => {
+    const h = PeriodicDirichletSeries.fromComplex(rationals(1, -1), rationals(1, 1));
+    assert.equal(h.isReal(), false);
+    assert.deepEqual(terms(h.residue), ['0', '1']);
+    const g = PeriodicDirichletSeries.fromCharacter(Character.quadratic(-4));
+    const s = z(1, 0);
+    const t = z(2, 1.25);
+    const x = f(1);
+    for (const mode of ['nearest', 'down', 'up', 'zero', 'away']) {
+        const p = 76;
+        const equal = (a, b) => {
+            assert.equal(a.real.compare(b.real), 0);
+            assert.equal(a.imag.compare(b.imag), 0);
+            assert.equal(a.real.precision, p);
+        };
+        const [v, d] = h.complexValueAndDerivative(t, p, mode);
+        equal(v, h.complexValue(t, p, mode));
+        equal(d, h.complexDerivative(t, p, mode));
+        const [a, b] = h.complexRegularizedAndDerivative(s, p, mode);
+        equal(a, h.complexRegularized(s, p, mode));
+        equal(b, h.complexRegularizedDerivative(s, p, mode));
+        assert.equal(a.real.compare(x.dirichletEta(p, mode)), 0);
+        assert.equal(a.imag.compare(x.zetaRegularized(p, mode)), 0);
+        assert.equal(b.imag.compare(x.zetaRegularizedDerivative(p, mode)), 0);
+        assert.equal(g.value(x, p, mode).compare(x.dirichletBeta(p, mode)), 0);
+        assert.equal(g.regularized(x, p, mode).compare(x.dirichletBeta(p, mode)), 0);
+        assert.equal(g.regularizedDerivative(x, p, mode).compare(g.derivative(x, p, mode)), 0);
+    }
+    const [a, b] = h.complexRegularizedAndDerivative(s);
+    h.free();
+    assert.equal(a.real.precision, 96);
+    assert.deepEqual(components(a), [0.6931471805599453, 0.5772156649015329]);
+    a.free();
+    assert.deepEqual(components(b), [0.15986890374243098, 0.07281584548367673]);
+    b.free();
+});
+
+test('periodic series validate indices, poles and coefficient types', () => {
+    assert.throws(() => new PeriodicDirichletSeries(rationals()), /domain/);
+    assert.throws(() => PeriodicDirichletSeries.fromComplex(rationals(2), rationals()), /equal/);
+    const q = PeriodicDirichletSeries.fromCharacter(quartic());
+    for (const n of [0, -1, 1.5, 2 ** 53, -1n, 1n << 64n]) assert.throws(() => q.coefficient(n));
+    assert.throws(() => q.valueAtNonpositive(513), /order/);
+    assert.throws(() => q.value(f(1)), /domain/);
+    const h = new PeriodicDirichletSeries(rationals(1));
+    assert.throws(() => h.value(f(1)), /domain/);
+    assert.throws(() => h.complexValueAndDerivative(z(1, 0)), /domain/);
+    assert.throws(() => h.complexRegularizedAndDerivative(z(1, 0), 0), /precision/);
+    assert.throws(() => h.derivative(f(2), 48, 'bad'), /rounding/);
+});
+
+test('archimedean and completed derivatives include removable zeros', () => {
+    const one = z(1, 0);
+    const t = z(-2, 0);
+    assert.deepEqual(components(one.gammaRDerivative()), [-1.5541199559354117, 0]);
+    assert.deepEqual(components(one.gammaCDerivative()), [-0.7687478924268658, 0]);
+    assert.deepEqual(components(t.completedZetaDerivative()), [0.13754328717772893, 0]);
+    assert.deepEqual(components(Character.principal(1).completedLDerivative(t)), [0.13754328717772893, 0]);
+    assert.throws(() => t.gammaRDerivative(), /domain/);
+    assert.throws(() => one.completedZetaDerivative(), /domain/);
 });
 
 test('complex components own their values and preserve default precision', () => {

@@ -27,33 +27,6 @@ impl ComplexValue {
         Self(Complex::new(real.0.clone(), imag.0.clone()))
     }
 
-    #[wasm_bindgen(js_name=gammaR)]
-    pub fn gamma_r(&self, precision: Option<f64>, mode: Option<String>) -> JsResult<Self> {
-        Self::wrap(lfunctions::checked_gamma_r(
-            &self.0,
-            self.p(precision)?,
-            rounding(mode)?,
-        )?)
-    }
-
-    #[wasm_bindgen(js_name=gammaC)]
-    pub fn gamma_c(&self, precision: Option<f64>, mode: Option<String>) -> JsResult<Self> {
-        Self::wrap(lfunctions::checked_gamma_c(
-            &self.0,
-            self.p(precision)?,
-            rounding(mode)?,
-        )?)
-    }
-
-    #[wasm_bindgen(js_name=completedZeta)]
-    pub fn completed_zeta(&self, precision: Option<f64>, mode: Option<String>) -> JsResult<Self> {
-        Self::wrap(lfunctions::checked_completed_zeta(
-            &self.0,
-            self.p(precision)?,
-            rounding(mode)?,
-        )?)
-    }
-
     pub fn polygamma(
         &self,
         n: f64,
@@ -66,6 +39,29 @@ impl ComplexValue {
                 .checked_polygamma(n.into(), self.p(precision)?, rounding(mode)?)?,
         )
     }
+}
+
+macro_rules! archimedean {
+    ($($name:ident => $js:ident: $method:ident;)*) => {
+        #[wasm_bindgen]
+        impl ComplexValue {
+            $(
+                #[wasm_bindgen(js_name=$js)]
+                pub fn $name(&self, precision: Option<f64>, mode: Option<String>) -> JsResult<Self> {
+                    Self::wrap(lfunctions::$method(&self.0, self.p(precision)?, rounding(mode)?)?)
+                }
+            )*
+        }
+    }
+}
+
+archimedean! {
+    gamma_r => gammaR: checked_gamma_r;
+    gamma_r_derivative => gammaRDerivative: checked_gamma_r_derivative;
+    gamma_c => gammaC: checked_gamma_c;
+    gamma_c_derivative => gammaCDerivative: checked_gamma_c_derivative;
+    completed_zeta => completedZeta: checked_completed_zeta;
+    completed_zeta_derivative => completedZetaDerivative: checked_completed_zeta_derivative;
 }
 
 macro_rules! functions {

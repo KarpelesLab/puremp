@@ -85,8 +85,8 @@ chi.free();
   character. `jacobiSumCoefficients(other)` returns exact counts in
   a `Uint32Array` indexed by powers of a common root of unity.
 - `l(s)` and `lDerivative(s)` take a `Float` and require a real
-  character. `complexL(s)`, `complexLDerivative(s)` and
-  `completedL(s)` take and return `ComplexValue` objects.
+  character. `complexL(s)`, `complexLDerivative(s)`, `completedL(s)`
+  and `completedLDerivative(s)` take and return `ComplexValue` objects.
 
 ### Character families
 
@@ -118,6 +118,50 @@ pair.free();
 even.free();
 odd.free();
 ```
+
+## Periodic Dirichlet series
+
+Supply `new PeriodicDirichletSeries(row)` a `RationalVector` with a(1)
+through a(q), for 1 ≤ q ≤ 65536. Use `fromComplex(real, imag)` with
+matching vectors for complex rational coefficients. The static method
+`fromCharacter(chi)` accepts real and quartic characters.
+
+```js
+const { PeriodicDirichletSeries, Float, ComplexValue, Rational, RationalVector }
+    = require('./pkg/lfunctions/puremp.js');
+const row = new RationalVector();
+for (const text of ['1', '-1']) {
+    const a = new Rational(text);
+    row.push(a);
+    a.free();
+}
+const eta = new PeriodicDirichletSeries(row);
+row.free();
+const x = new Float('1', 96);
+const y = new Float('0', 96);
+const s = new ComplexValue(x, y);
+const [v, d] = eta.complexValueAndDerivative(s);
+const re = v.real;
+console.log(re.toFixed(16)); // 0.6931471805599453
+for (const a of [x, y, s, eta, v, d, re]) a.free();
+```
+
+- `period` is the least positive period. Use `isReal()` to check for real
+  coefficients. `coefficients()` returns an array of two `RationalVector`
+  handles, one for the real parts and one for the imaginary parts.
+- `coefficient(n)`, `residue` and `valueAtNonpositive(n)` return a single
+  `RationalVector` holding the real and imaginary parts of a(n), the
+  mean R and F(−n), respectively. A coefficient index must be a positive
+  safe integer or an unsigned 64-bit BigInt. The order n in F(−n) is an
+  integer from 0 through 512 within the [work limits](../docs/periodic_dirichlet.md).
+- `value(s)`, `derivative(s)`, `regularized(s)` and
+  `regularizedDerivative(s)` take and return `Float` for real periods.
+  Regularization evaluates F(s) − R/(s−1), including its finite part at 1.
+  Use `complexValue(s)`, `complexDerivative(s)`, `complexRegularized(s)`
+  and `complexRegularizedDerivative(s)` with `ComplexValue` for any period.
+- `complexValueAndDerivative(s)` and `complexRegularizedAndDerivative(s)`
+  evaluate both results together. Each returns an array of two independent
+  `ComplexValue` handles, value first.
 
 ## Complex arguments and special functions
 
@@ -158,6 +202,8 @@ g.free();
 
 Complex arguments also support `gamma()`, `lnGamma()`, `digamma()`,
 `polygamma(n)`, `gammaR()`, `gammaC()` and `completedZeta()`.
+Use `gammaRDerivative()`, `gammaCDerivative()` and
+`completedZetaDerivative()` for the last three derivatives.
 See the Rust guides for [Dirichlet characters](../docs/dirichlet_l.md)
 and [complex evaluations](../docs/complex_l.md) for the normalization
 and work bounds. Invalid inputs, poles and exceeded limits throw

@@ -315,6 +315,31 @@ with centered digits t. Add ℓⁱt to c at step i, then replace r by
 systems use fraction-free elimination, also used as a fallback if
 the first four primes fail or the lift exceeds 256 digits.
 
+### Isolated Fourier coefficients
+
+Use `form.coefficient(n)` on a rational cusp form to obtain just the
+coefficient at qⁿ, including zero at n = 0. It accepts any `usize`
+whose prime divisors are all at most 65,536. A larger prime divisor
+or a rational output exceeding 2²² integer limbs gives
+`Error::ResourceLimit`. The same index range applies to
+`HeckeEigenforms::coefficient_numerator`.
+
+For n ≥ 1 the identity aₙ(f) = a₁(Tₙ f) reduces the calculation
+to one row. If a prime divides n exactly once, start with the row
+for the largest such prime. For a large p the trace pairing gives
+Tₚ = ∑ cᵢ Tᵢ, so aₚ(f) = ∑ cᵢ aᵢ(f) requires only d coefficients.
+Apply the remaining prime powers by row-vector multiplication using
+T_{p^{j+1}} = Tₚ T_{pʲ} − p^(k−1) T_{p^{j−1}}.
+
+```rust
+use puremp::{Rational, lfunctions::{LevelOneCuspForm, ramanujan_tau}};
+
+let f = LevelOneCuspForm::discriminant();
+let n = 9 * 65_536;
+assert_eq!(f.coefficient(n)?, Rational::from(ramanujan_tau(n)?));
+# Ok::<(), puremp::Error>(())
+```
+
 ### Traces on the cusp space
 
 The dimension of Sₖ is `basis.cusp_dimension()`. The trace of Tₘ
@@ -575,4 +600,11 @@ pointwise traces through the same order.
 
 ```sh
 cargo test --release --no-default-features --features lfunctions --test cusp_traces -- --ignored --nocapture
+```
+
+To compare an isolated prime coefficient with the first coefficient
+of the full translated form, run
+
+```sh
+cargo test --release --no-default-features --features lfunctions --test cusp_coefficients -- --ignored --nocapture
 ```

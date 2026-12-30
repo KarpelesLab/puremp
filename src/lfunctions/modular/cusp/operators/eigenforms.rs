@@ -1,5 +1,7 @@
 //! Exact simultaneous normalized eigenforms via the level-one trace form.
-use super::{MAX_LIMBS, ModularFormBasis, action, index, polynomial::characteristic, word};
+use super::{
+    MAX_LIMBS, ModularFormBasis, coefficients::coefficient_row, polynomial::characteristic, word,
+};
 use crate::{Error, Int, Matrix, ModInt, Poly, Result, lfunctions::euler::charge};
 use alloc::{vec, vec::Vec};
 
@@ -101,16 +103,15 @@ impl HeckeEigenforms {
         &self.coordinates
     }
 
-    /// Integral numerator Nₙ for 0 ≤ n ≤ 65,536. Beyond the stored table
-    /// this uses the first row of Tₙ, since a₁(Tₙ f) = aₙ(f).
+    /// Integral numerator Nₙ, including indices beyond the stored table.
+    /// Any machine-sized n whose prime divisors are at most 65,536 is
+    /// supported. A larger prime divisor gives [`Error::ResourceLimit`].
     pub fn coefficient_numerator(&self, n: usize) -> Result<Poly<Int>> {
         if let Some(p) = self.numerators.get(n) {
             return Ok(p.clone());
         }
-        index(n)?;
-        let d = self.dimension();
-        let t = action(self.weight, d, n, None)?;
-        Ok(project(t.as_slice()[..d].iter(), &self.coordinates))
+        let row = coefficient_row(self.weight, self.dimension(), n)?;
+        Ok(project(row.iter(), &self.coordinates))
     }
 }
 

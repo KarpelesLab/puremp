@@ -71,7 +71,9 @@ Taking Fourier coefficients of V gives the Nₙ.
 The precomputed table includes q⁰ through the basis order. For an
 isolated index beyond that order, `coefficient_numerator(n)` applies
 the first row of Tₙ to V since a₁(Tₙ f) = aₙ(f). This supports
-0 ≤ n ≤ 65,536. An empty cusp space gives `Error::Domain`.
+any `usize` whose prime divisors are at most 65,536. A larger prime
+divisor gives `Error::ResourceLimit`.
+An empty cusp space gives `Error::Domain`.
 The characteristic polynomial, coordinate matrix and Fourier table
 share a limit of 2²² integer limbs. Exceeding it or failing to
 certify a simple spectrum within four word primes gives

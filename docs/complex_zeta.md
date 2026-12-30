@@ -68,6 +68,35 @@ resolve the side of the dyadic limits −1/2 for ζ and 1/2 for its
 pole-subtracted form. Both terms matter when the real part of s is
 of the same order as the square of its imaginary part.
 
+### Logarithmic derivative
+
+`checked_zeta_log_derivative` returns ζ′(s)/ζ(s) on both `Float` and
+`Complex<Float>`. The evaluator encloses the value and first derivative
+in one Euler–Maclaurin computation. Division uses the complex conjugate
+and a bound on the squared modulus. If that bound includes zero the
+calculation retries at higher precision. The final rounding applies
+to the quotient.
+
+```rust
+use puremp::{Complex, Error, Float, RoundingMode::Nearest};
+
+let two = Float::from_f64(2., 64, Nearest);
+let d = two.checked_zeta_log_derivative(100, Nearest)?;
+assert_eq!(d.to_f64(), -0.5699609930945329);
+let s = Complex::new(two.neg(), Float::zero(64));
+assert_eq!(s.checked_zeta_log_derivative(100, Nearest), Err(Error::Domain));
+# Ok::<(), puremp::Error>(())
+```
+
+The pole at 1 and the zeros at negative even integers give
+`Error::Domain`. Near 1, put δ = s−1 and A(s) = ζ(s) − 1/δ.
+Then ζ′(s)/ζ(s) = −1/δ + (A + δ A′)/(1 + δ A). At a trivial
+zero −2k reflection and the digamma recurrence separate the pole
+1/(s+2k). In both cases the analytic part can determine directed
+rounding even if it is much smaller than a working ulp of the pole.
+The complex summation limits below also apply on the real axis.
+An unresolved divisor or rounding gives `Error::ResourceLimit`.
+
 ### Stieltjes constants
 
 With `float` alone, use `Float::checked_stieltjes(n, p, mode)` for γₙ.

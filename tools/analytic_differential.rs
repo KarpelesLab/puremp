@@ -1,7 +1,7 @@
 //! Batch adapter for analytic_differential.py. Each row has one precision,
 //! an exact dyadic argument and a short family-specific integer payload.
 use puremp::{
-    Complex, Float, Int, Rational, Result,
+    Complex, Error, Float, Int, Rational, Result,
     RoundingMode::{self, *},
     lfunctions::{
         DirichletCharacter, DirichletSeries, PeriodicDirichletSeries, QuadraticZeta,
@@ -93,6 +93,23 @@ fn run(line: &str) -> Result<()> {
             if !one {
                 check("zeta", &|m| s.checked_zeta(p, m));
                 check("zeta_d", &|m| s.checked_zeta_derivative(p, m));
+            }
+            if one
+                || (s.im.is_zero()
+                    && s.re.is_sign_negative()
+                    && s.checked_zeta(1, Nearest)?.re.is_zero())
+            {
+                assert_eq!(
+                    s.checked_zeta_log_derivative(p, Nearest),
+                    Err(Error::Domain)
+                );
+            } else {
+                check("zeta_log_d", &|m| s.checked_zeta_log_derivative(p, m));
+                if s.im.is_zero() {
+                    check("real_zeta_log_d", &|m| {
+                        s.re.checked_zeta_log_derivative(p, m).map(real)
+                    });
+                }
             }
             check("regular", &|m| s.checked_zeta_regularized(p, m));
             check("regular_d", &|m| {
@@ -262,6 +279,27 @@ fn run(line: &str) -> Result<()> {
                     check("real_l_d", &|m| {
                         chi.checked_l_derivative(&s.re, p, m).map(real)
                     });
+                }
+                let zero = if s.im.is_zero() && (s.re.is_zero() || s.re.is_sign_negative()) {
+                    let value = chi.checked_complex_l(&s, 1, Nearest)?;
+                    value.re.is_zero() && value.im.is_zero()
+                } else {
+                    false
+                };
+                if zero {
+                    assert_eq!(
+                        chi.checked_complex_l_log_derivative(&s, p, Nearest),
+                        Err(Error::Domain)
+                    );
+                } else {
+                    check("l_log_d", &|m| {
+                        chi.checked_complex_l_log_derivative(&s, p, m)
+                    });
+                    if chi.is_real() && s.im.is_zero() {
+                        check("real_l_log_d", &|m| {
+                            chi.checked_l_log_derivative(&s.re, p, m).map(real)
+                        });
+                    }
                 }
                 if !(chi.modulus() == 1 && s.re.is_zero() && s.im.is_zero()) {
                     check("completed", &|m| chi.checked_completed_l(&s, p, m));

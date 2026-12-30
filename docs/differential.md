@@ -341,6 +341,11 @@ endpoint and dyadics approaching it from inside the supported range.
 Use `--family high_hurwitz` to sample rational shifts on both sides
 of the switch to integer progressions, including improper fractions,
 denominators through 7 and heights just below 64.
+The zeta and character checks also compare the logarithmic derivatives
+ζ′/ζ and L′/L against independent high-precision quotients. Exact
+Bernoulli sums identify zeros to exclude from division.
+Use `--family log_derivatives` to concentrate on dyadic neighbors
+of poles, primitive trivial zeros and zeros from missing Euler factors.
 Use `--family poles` to test principal characters near 0 and 1.
 The `--family origin` sample probes the Taylor terms of zeta near 0,
 including arguments where |Re(s)| is as small as Im(s)².

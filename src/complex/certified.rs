@@ -15,7 +15,7 @@ use crate::{
 use inverse::{acos, acosh, asin, asinh, atan, atanh};
 #[cfg(feature = "lfunctions")]
 pub(crate) use {
-    euler::{Progressions, digamma_bounds, exp_gamma, strict_final},
+    euler::{LogDerivative, Progressions, digamma_bounds, exp_gamma, strict_final},
     power::exp_bounds,
     special::{finish, mul},
 };
@@ -66,7 +66,7 @@ pub(crate) fn rounded(x: Pair, p: u64, mode: RoundingMode) -> Result<Option<C>> 
     })
 }
 
-fn refine_optional(
+pub(crate) fn refine_optional(
     w: u64,
     p: u64,
     mode: RoundingMode,

@@ -68,6 +68,11 @@ CRITICAL_144 = (
 # numerator, then optional offset, index, derivative order or character data.
 # Prepend new cases to preserve the existing negative indices.
 FIXED = (
+    ("zeta", 103, 144, 1 << 143, CRITICAL_144[1]),
+    ("zeta", 109, 116, -2 << 116, 1),
+    ("l", 89, 76, -1 << 76, -1, *character(5)),
+    ("l", 103, 85, 1, 1, *character(5, 1, 2)),
+    ("l", 91, 70, 0, 1, *character(1, 30)),
     ("hurwitz", 103, 1, 1, -128, 7, 6),
     ("hurwitz", 107, 2, 1, 4095, 8, 1),
     ("hurwitz", 139, 0, 1, -1024, 37, 5),
@@ -339,6 +344,18 @@ def generated(seed, index, override=None):
         x = rng.choice((0, 1, -1, 2, -2, t, -t))
         y = rng.choice((-3, -1, 1, 3)) * t
         return ("zeta", p, 2*shift, x, y)
+    if family == "log_derivatives":
+        shift = rng.choice((6, 17, 34, 58, 90, 128))
+        unit = 1 << shift
+        x = rng.choice((0, 0, 1, 1, -1, -2, -3, -4, -5, -8))*unit
+        x += rng.choice((-1, 0, 0, 1))
+        y = rng.choice((-3, -1, 1, 3))
+        f = rng.choice((1, 1, 3, 4, 5, 7, 8))
+        if f == 1 and rng.randrange(2):
+            return ("zeta", p, shift, x, y)
+        multiple = rng.choice((1, 2, 3, 6, 30) if f == 1 else (1, 1, 2, 3))
+        k = rng.randint(1, max(max(BASES[f]), 1))
+        return ("l", p, shift, x, y, *character(f, multiple, k))
     if family == "poles":
         shift = rng.choice((6, 17, 34, 58, 90, 128))
         unit = 1 << shift
@@ -609,6 +626,10 @@ def l_reference(s, args):
                 slope = 0
     if real and not mp.im(s):
         out["real_l_d"] = out["l_d"]
+    if any(out["l"]):
+        out["l_log_d"] = components(slope/value, real and not mp.im(s))
+        if real and not mp.im(s):
+            out["real_l_log_d"] = out["l_log_d"]
     if q == 1 and s == 0:
         return out
     if pole:
@@ -917,6 +938,10 @@ def reference(row):
             regular = v + Fraction(1, 1-int(s))
         out[family] = components(v, not y)
         out[family+"_d"] = components(d, not y)
+        if family == "zeta" and v:
+            out["zeta_log_d"] = components(d/numeric(v), not y)
+            if not y:
+                out["real_zeta_log_d"] = out["zeta_log_d"]
     out["regular"] = components(regular, not y)
     out["regular_d"] = components(slope, not y)
     if family == "hurwitz" and offset.denominator.bit_count() == 1:
@@ -954,7 +979,9 @@ def rounded(row, guard):
         # Λ′ on a diagonal at 1 can have imaginary part exactly
         # dyadic to relative order |s−1|³. At it, two missing Euler
         # factors can give a higher-order zero after differentiation.
-        extra += 2*row[2]
+        # Dividing at a triple zero can consume three shift lengths
+        # before resolving either correction to the logarithmic pole.
+        extra += (4 if row[5] == 30 else 2)*row[2]
     if row[0] == "stieltjes":
         extra += 64 + row[7]
     if row[0] == "psi" and row[3] <= 0 and row[3] % (1 << row[2]) == 0:
@@ -1090,7 +1117,7 @@ def main():
     parser.add_argument("--jobs", type=int, default=1)
     parser.add_argument("--random-only", action="store_true")
     families = (*FAMILIES, "periodic", "stieltjes", "gamma", "poles", "origin", "quadratic",
-                "finite", "sparse", "high_gamma", "heights", "high_hurwitz", "gram")
+                "finite", "sparse", "high_gamma", "heights", "high_hurwitz", "log_derivatives", "gram")
     parser.add_argument("--family", choices=families,
                         help="restrict random sampling to one analytic family")
     args = parser.parse_args()

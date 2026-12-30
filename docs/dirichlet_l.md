@@ -70,6 +70,53 @@ precision w satisfying w+16 ≤ 8s. Off the real axis, |Re(s)| ≤ 256 and
 32 guard bits for numerical evaluation. Larger inputs, extreme exponents
 and unresolved rounding can return `Error::ResourceLimit`.
 
+### Logarithmic derivatives of L-functions
+
+Use `checked_complex_l_log_derivative` for L′(s,χ)/L(s,χ).
+For a real character and real argument, `checked_l_log_derivative`
+returns a single `Float`. Modulus one gives ζ′(s)/ζ(s).
+
+```rust
+use puremp::{Complex, Float, RoundingMode::Nearest, lfunctions::DirichletCharacter};
+
+let chi = DirichletCharacter::quadratic(5)?;
+let one = Float::from_f64(1., 64, Nearest);
+let d = chi.checked_l_log_derivative(&one, 100, Nearest)?;
+assert_eq!(d.to_f64(), 0.8276794767155049);
+let s = Complex::new(one, Float::zero(64));
+assert_eq!(chi.checked_complex_l_log_derivative(&s, 100, Nearest)?.re, d);
+# Ok::<(), puremp::Error>(())
+```
+
+These methods use the sign F′/F. For Re(s) > 1 the prime-power
+series for L′/L is −∑ₚ ∑ⱼ χ(p)ʲ log(p) p^(−js), with j ≥ 1.
+The exact `DirichletSeries::log_derivative_coefficients` convention
+stores the coefficients of **−F′/F** with the log(p) weights removed.
+Negate the weighted sum to compare it with these analytic methods.
+
+The primitive value and derivative share their progression sums.
+For each missing Euler factor 1−t, where t = χ*(p) p^(−s), induction
+adds t log(p)/(1−t). Each vanishing factor contributes 1/s near
+zero. A primitive trivial zero adds another simple pole by reflection.
+For instance the principal character modulo 30 has a zero of order
+three at 0 and its logarithmic derivative has residue three there.
+
+Poles and known zeros give `Error::Domain`. This includes 1 for
+principal characters, trivial zeros and zeros introduced by induction
+at 0. If an enclosure cannot separate the denominator from zero, or
+cannot decide the final rounding within the complex work limits,
+the result is `Error::ResourceLimit`.
+
+To compare one shared evaluation with separate value and derivative
+calls at 32 extra bits, run
+
+```sh
+cargo test --release --no-default-features --features lfunctions --test analytic_log_derivative -- --ignored --nocapture
+```
+
+The benchmark checks equality on its inputs before timing. Only the
+shared call certifies the final rounding of the quotient.
+
 ### Combining local factors
 
 For a real character, `euler_factor(p)` returns the factor with

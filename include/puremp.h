@@ -756,6 +756,15 @@ PurempEulerFactor *puremp_dirichlet_series_euler_factor(const PurempDirichletSer
 PurempDirichletSeries *puremp_dirichlet_series_from_euler_product(const PurempMatrix *table, size_t through);
 PurempMatrix *puremp_dirichlet_series_to_euler_product(const PurempDirichletSeries *s);
 
+/* A plan stores prime powers and index splits for repeated expansions
+ * at one bound. It accepts the same table format. The upper index accessor
+ * returns SIZE_MAX on error. */
+typedef struct PurempEulerProductPlan PurempEulerProductPlan;
+PurempEulerProductPlan *puremp_euler_product_plan_new(size_t through);
+void puremp_euler_product_plan_free(PurempEulerProductPlan *plan);
+size_t puremp_euler_product_plan_through(const PurempEulerProductPlan *plan);
+PurempDirichletSeries *puremp_euler_product_plan_expand(const PurempEulerProductPlan *plan, const PurempMatrix *table);
+
 /* --- Level-one modular forms ---
  *
  * A basis has fixed weight up to 512 and inclusive upper exponent up to

@@ -245,6 +245,22 @@ static void euler_products(void) {
     exact(puremp_matrix_get(table, 1, 0), "3");
     exact(puremp_matrix_get(table, 1, 3), "0");
     exact(puremp_matrix_get(table, 2, 0), "5");
+    PurempEulerProductPlan *plan = puremp_euler_product_plan_new(6);
+    assert(puremp_euler_product_plan_through(plan) == 6);
+    PurempDirichletSeries *planned = puremp_euler_product_plan_expand(plan, table);
+    integer(puremp_dirichlet_series_coefficient(planned, 6), 12);
+    puremp_dirichlet_series_free(planned);
+    PurempMatrix *zeta = matrix(3, 3, (const char *[]) {
+        "2", "1", "-1", "3", "1", "-1", "5", "1", "-1" });
+    planned = puremp_euler_product_plan_expand(plan, zeta);
+    puremp_matrix_free(zeta);
+    assert(!puremp_euler_product_plan_expand(plan, NULL));
+    puremp_euler_product_plan_free(plan);
+    row(puremp_dirichlet_series_coefficients(planned), 6, (const char *[]) { "1", "1", "1", "1", "1", "1" });
+    puremp_dirichlet_series_free(planned);
+    assert(!puremp_euler_product_plan_new(SIZE_MAX));
+    assert(puremp_euler_product_plan_through(NULL) == SIZE_MAX);
+    puremp_euler_product_plan_free(NULL);
     PurempDirichletSeries *copy = puremp_dirichlet_series_from_euler_product(table, 6);
     assert(!puremp_dirichlet_series_from_euler_product(table, 4));
     assert(!puremp_dirichlet_series_from_euler_product(table, 7));

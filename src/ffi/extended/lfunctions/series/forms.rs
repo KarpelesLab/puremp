@@ -1,12 +1,15 @@
 //! Local Euler factors, multiplicative tables and level-one forms.
 use super::*;
-use crate::lfunctions::{EulerFactor, ModularFormBasis};
+use crate::lfunctions::{EulerFactor, EulerProductPlan, ModularFormBasis};
 
 /// Integer denominator P of a local Euler factor 1/P(X).
 pub struct PurempEulerFactor(EulerFactor);
+/// Reusable table of prime powers for expanding multiple Euler products.
+pub struct PurempEulerProductPlan(EulerProductPlan);
 /// Level-one modular forms of a fixed weight through a fixed exponent.
 pub struct PurempModularFormBasis(ModularFormBasis);
 aggregate::release!(puremp_euler_factor_free, PurempEulerFactor);
+aggregate::release!(puremp_euler_product_plan_free, PurempEulerProductPlan);
 aggregate::release!(puremp_modular_form_basis_free, PurempModularFormBasis);
 
 operation! {
@@ -111,7 +114,11 @@ operation! {
 // A table uses a row [p, 1, c1, ..., cd] for each prime, padding smaller
 // degrees on the right with zeros. Check the prime column as we consume
 // rows. This rejects missing factors as well as misplaced or extra rows.
-fn expand(table: &RatMatrix, through: usize) -> Option<DirichletSeries> {
+fn expand(
+    table: &RatMatrix,
+    through: usize,
+    plan: Option<&EulerProductPlan>,
+) -> Option<DirichletSeries> {
     if table.rows() == 0 {
         return if table.cols() == 0 && through < 2 {
             DirichletSeries::unit(through).ok()
@@ -123,21 +130,41 @@ fn expand(table: &RatMatrix, through: usize) -> Option<DirichletSeries> {
         return None;
     }
     let mut rows = table.as_slice().chunks_exact(table.cols());
-    let series = DirichletSeries::from_euler_product(through, |p| {
+    let local = |p: usize| {
         let row = rows.next().ok_or(crate::Error::Domain)?;
         if row[0].to_i64() != Some(p as i64) {
             return Err(crate::Error::Domain);
         }
         EulerFactor::new(integers(&row[1..]).ok_or(crate::Error::Domain)?)
-    })
+    };
+    let series = match plan {
+        Some(plan) => plan.expand(local),
+        None => DirichletSeries::from_euler_product(through, local),
+    }
     .ok()?;
     rows.next().is_none().then_some(series)
 }
 
+constructor!(
+    puremp_euler_product_plan_new(through: usize) -> PurempEulerProductPlan,
+    EulerProductPlan::new
+);
+inspect!(
+    puremp_euler_product_plan_through(plan: PurempEulerProductPlan) -> usize,
+    usize::MAX,
+    plan.through(),
+    "Inclusive upper index, or SIZE_MAX on error."
+);
+operation! {
+    /// Expand a prime-indexed table using the precomputed plan.
+    fn puremp_euler_product_plan_expand(plan: PurempEulerProductPlan, table: PurempMatrix) -> PurempDirichletSeries {
+        expand(table, plan.through(), Some(plan))
+    }
+}
 operation! {
     /// Expands one local factor per prime through the inclusive bound.
     fn puremp_dirichlet_series_from_euler_product(table: PurempMatrix; through: usize) -> PurempDirichletSeries {
-        expand(table, through)
+        expand(table, through, None)
     }
 }
 operation! {

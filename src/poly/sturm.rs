@@ -228,6 +228,50 @@ fn changes(signs: impl Iterator<Item = i32>) -> usize {
     count
 }
 
+// For short evaluations exact homogeneous Horner is cheaper. Limit
+// the degree here too so that exponent * degree fits in an i64.
+fn use_scaled(p: &[Int], n: &Int) -> bool {
+    (8..=1 << 26).contains(&p.len()) && n.bit_len() >= 128
+}
+
+// Evaluate a power-of-two multiple of P(n 2^e), optionally with the
+// derivative in the normalized variable z = n/2^b, b = bit_length(n).
+// Keep only b + extra + 64 significant bits of the largest coefficient of
+// P(2^(e+b) z). Since |z| < 1, each coefficient truncation and each
+// product truncation contributes less than one unit to the final
+// absolute error. Thus |error| < 2 * p.len() for the value. The
+// derivative is used only for prediction and needs no error bound.
+fn scaled_horner(p: &[Int], n: &Int, e: i64, extra: u64) -> (Int, Int) {
+    let b = i64::from(n.bit_len());
+    let exp = e + b;
+    let top = p
+        .iter()
+        .enumerate()
+        .filter(|(_, c)| !c.is_zero())
+        .map(|(i, c)| i64::from(c.bit_len()) + i as i64 * exp)
+        .max()
+        .unwrap_or(0);
+    let mut scale = b + extra as i64 + 64 - top + (p.len() as i64 - 1) * exp;
+    let mut v = Int::ZERO;
+    let mut derivative = Int::ZERO;
+    for c in p.iter().rev() {
+        if extra != 0 {
+            derivative = derivative.mul(n).div_2k_trunc(b as u64);
+            derivative += &v;
+        }
+        v = v.mul(n).div_2k_trunc(b as u64);
+        if !c.is_zero() {
+            if scale >= 0 {
+                v += c.mul_2k(scale as u64);
+            } else if -scale < i64::from(c.bit_len()) {
+                v += c.div_2k_trunc((-scale) as u64);
+            }
+        }
+        scale -= exp;
+    }
+    (v, derivative)
+}
+
 // Homogeneous Horner evaluation. Multiplying by the positive denominator
 // to the degree of p avoids rational reductions and preserves the sign.
 fn sign_at(p: &[Int], x: &Rational) -> i32 {
@@ -246,6 +290,13 @@ fn sign_at(p: &[Int], x: &Rational) -> i32 {
             acc += c;
         }
     } else if let Some(shift) = d.is_power_of_two() {
+        if use_scaled(p, n) {
+            let (v, _) = scaled_horner(p, n, -i64::from(shift), 0);
+            // If the bound cannot decide the sign, evaluate exactly.
+            if v.bit_len() >= p.len().ilog2() + 3 {
+                return v.signum();
+            }
+        }
         let mut bits = 0;
         for c in rest.iter().rev() {
             acc *= n;
@@ -311,32 +362,38 @@ fn predict(p: &[Int], prefix: &Int, mut e: i64, remaining: u64) -> Option<Int> {
     let (leading, rest) = p.split_last()?;
     while left != 0 {
         let k = step.min(left);
-        let up = e.max(0) as u64;
-        let down = (-e).max(0) as u64;
-        let x = n.mul_2k(up);
-        let mut v = leading.clone();
-        let mut derivative = Int::ZERO;
-        let mut bits = 0;
-        // Homogeneous Horner at x / D, D = 2^down. At degree d,
-        // v = D^d P(x/D) and derivative = D^(d-1) P'(x/D).
-        for c in rest.iter().rev() {
-            derivative *= &x;
-            derivative += &v;
-            v *= &x;
-            bits += down;
-            if !c.is_zero() {
-                v += c.mul_2k(bits);
+        let correction = if use_scaled(p, &n) {
+            let (v, derivative) = scaled_horner(p, &n, e, k);
+            // One unit in the normalized variable is 2^(b+k) new
+            // grid steps. This correction is only an estimate.
+            v.mul_2k(u64::from(n.bit_len()) + k).div_rem(&derivative)?.0
+        } else {
+            let up = e.max(0) as u64;
+            let down = (-e).max(0) as u64;
+            let x = n.mul_2k(up);
+            let mut v = leading.clone();
+            let mut derivative = Int::ZERO;
+            let mut bits = 0;
+            // Homogeneous Horner at x / D, D = 2^down. At degree d,
+            // v = D^d P(x/D) and derivative = D^(d-1) P'(x/D).
+            for c in rest.iter().rev() {
+                derivative *= &x;
+                derivative += &v;
+                v *= &x;
+                bits += down;
+                if !c.is_zero() {
+                    v += c.mul_2k(bits);
+                }
             }
-        }
-        if derivative.is_zero() {
-            return None;
-        }
-        // Change the grid spacing from 2^e to 2^(e-k). In these
-        // units the Newton correction is v * 2^(k-up) / derivative.
-        let correction = v
-            .mul_2k(k.saturating_sub(up))
-            .div_rem_trunc(&derivative.mul_2k(up.saturating_sub(k)))
-            .0;
+            if derivative.is_zero() {
+                return None;
+            }
+            // Change the grid spacing from 2^e to 2^(e-k). In these
+            // units the Newton correction is v * 2^(k-up) / derivative.
+            v.mul_2k(k.saturating_sub(up))
+                .div_rem_trunc(&derivative.mul_2k(up.saturating_sub(k)))
+                .0
+        };
         let next = n.mul_2k(k).sub(&correction);
         // Allow convergence to a power of two from the other side.
         let expected = u64::from(prefix.bit_len()) + 1 + (remaining + 2 - left) + k;
@@ -456,4 +513,32 @@ pub(super) fn round_root(
         }
     }
     Float::from_int_exp(&m.mul_u64(2).add(&sign), e - 1, precision, mode)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dyadic_signs_match_full_horner_including_cancellation() {
+        // P(x) = (l*x - h) * (1 + x^2 + ... + x^16) + delta.
+        // At h/l the sign must be that of delta even if every
+        // retained bit of the larger terms has cancelled.
+        for bits in [128, 191, 256, 513, 1024] {
+            let h = Int::ONE.mul_2k(bits).sub(&Int::from(3));
+            for h in [h.clone(), h.neg()] {
+                for d in [bits - 40, bits, bits + 40] {
+                    let l = Int::ONE.mul_2k(d);
+                    let x = Rational::new(h.clone(), l.clone());
+                    let mut p = (0..9)
+                        .flat_map(|_| [h.neg(), l.clone()])
+                        .collect::<Vec<_>>();
+                    for delta in [-1, 0, 1] {
+                        p[0] = h.neg().add(&Int::from(delta));
+                        assert_eq!(sign_at(&p, &x), delta);
+                    }
+                }
+            }
+        }
+    }
 }

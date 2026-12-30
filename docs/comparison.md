@@ -200,6 +200,11 @@ of `x^k ± c` with MPFR for exact dyadic c and degrees 2 through 16
 at selected orders. Inputs include repeated factors and additional
 nonreal roots. Each comparison checks the full value and precision.
 
+Use `algebraic_dense_stress` for precisions through 4096 bits and
+additional dense factors of the form `1 + Q(x)^2`. These factors
+are strictly positive on the real axis, so the reference roots
+stay the same even when intermediate terms nearly cancel.
+
 ```sh
 PUREMP_START=0 PUREMP_CASES=1000 cargo test --release --locked \
     --features root-checks transcendentals::algebraic_stress -- --ignored --nocapture

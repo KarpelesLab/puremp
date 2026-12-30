@@ -365,10 +365,10 @@ fn ratios_stress() {
 }
 
 #[cfg(feature = "root-checks")]
-fn check_algebraic(case: u64) -> usize {
+fn check_algebraic(case: u64, dense: bool) -> usize {
     use puremp::{Poly, Rational};
     let (bits, input, _) = parameters(case);
-    let bits = bits.min(512);
+    let bits = bits.min(if dense { 4096 } else { 512 });
     let input = input.min(384);
     let degree = [2, 3, 4, 5, 7, 8, 9, 16][case as usize % 8];
     let (a, z, _) = operand(input, case);
@@ -390,6 +390,20 @@ fn check_algebraic(case: u64) -> usize {
             Rational::ZERO,
             Rational::ONE,
         ]));
+    }
+    if dense {
+        // Q^2 + 1 is positive on the entire real axis, so even a
+        // nontrivial dense factor preserves the MPFR reference roots.
+        let mut state = case.wrapping_add(1);
+        let q = Poly::new(
+            (0..=4 + case as usize % 6)
+                .map(|_| {
+                    state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+                    Rational::from((state >> 48) as i64 - 32768)
+                })
+                .collect(),
+        );
+        f = f.mul(&q.mul(&q).add(&Poly::constant(Rational::ONE)));
     }
     let (mode, round) = rounding(case);
     let roots = f.real_roots(bits.into(), mode);
@@ -418,7 +432,10 @@ fn check_algebraic(case: u64) -> usize {
 #[test]
 fn algebraic_transitions() {
     for case in 0..80 {
-        check_algebraic(case);
+        check_algebraic(case, false);
+        if case < 12 {
+            check_algebraic(case, true);
+        }
     }
 }
 
@@ -426,6 +443,18 @@ fn algebraic_transitions() {
 #[test]
 #[ignore = "long MPFR comparison for polynomial roots, see docs/comparison.md"]
 fn algebraic_stress() {
+    algebraic_cases(false);
+}
+
+#[cfg(feature = "root-checks")]
+#[test]
+#[ignore = "dense high-precision root checks against MPFR, see docs/comparison.md"]
+fn algebraic_dense_stress() {
+    algebraic_cases(true);
+}
+
+#[cfg(feature = "root-checks")]
+fn algebraic_cases(dense: bool) {
     let variable =
         |name, default| std::env::var(name).map_or(default, |v| v.parse::<u64>().unwrap());
     let start = variable("PUREMP_START", 0);
@@ -433,7 +462,7 @@ fn algebraic_stress() {
     let mut count = 0;
     for i in 0..cases {
         let case = start.checked_add(i).unwrap();
-        count += check_algebraic(case);
+        count += check_algebraic(case, dense);
         if (i + 1) % 1000 == 0 || i + 1 == cases {
             eprintln!("through case {case}, {count} comparisons");
         }

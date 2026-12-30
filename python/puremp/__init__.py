@@ -296,6 +296,10 @@ _qr, _svd, _eigen, _refined = (
 )
 _fm = _API("fmatrix", aggregate=True)
 _FM = _fm.ptr
+for _name, _out in (("stieltjes", _F), ("stieltjes_constants", _FM)):
+    _f.optional(_name, _out, _U64, _U64, _CInt)
+    _f.optional("generalized_" + _name, _out, _F, _U64, _U64, _CInt)
+    _f.optional("generalized_" + _name + "_rational", _out, _R, _U64, _U64, _CInt)
 if hasattr(_fm, "free"):
     _fm.bind("new", _FM, _Size, _Size, _ct.POINTER(_F), _Size)
     _fm.bind("get", _F, _FM, _Size, _Size)
@@ -1548,6 +1552,31 @@ class Float(_Number, _ZetaFunctions):
     @classmethod
     def catalan(cls, precision=53, rounding=RoundingMode.NEAREST):
         return cls._constant("catalan", precision, rounding)
+
+    @staticmethod
+    def _stieltjes(name, n, precision, rounding, a):
+        if precision is None:
+            precision = a.precision if isinstance(a, Float) else 53
+        args = (_integer(n, 64), _precision(precision), _mode(rounding, RoundingMode))
+        if a is None:
+            return _f.require(name)(*args)
+        if isinstance(a, Rational):
+            return _f.require("generalized_" + name + "_rational")(a, *args)
+        shift = Float._coerce(a)
+        if shift is NotImplemented:
+            raise TypeError("expected a real shift")
+        return _f.require("generalized_" + name)(shift, *args)
+
+    @classmethod
+    def stieltjes(cls, n, precision=None, rounding=RoundingMode.NEAREST, *, a=None):
+        """Return gamma_n(a), with a=1 by default and 0 <= n <= 256."""
+        return cls._own(cls._stieltjes("stieltjes", n, precision, rounding, a), ValueError)
+
+    @classmethod
+    def stieltjes_constants(cls, n, precision=None, rounding=RoundingMode.NEAREST, *, a=None):
+        """Return gamma_0(a) through gamma_n(a) in a single expansion."""
+        ptr = cls._stieltjes("stieltjes_constants", n, precision, rounding, a)
+        return FloatMatrix._own(ptr, ValueError)[0]
 
     def erf_inv(self, precision=None, rounding=None):
         name = "erf_inv" if rounding is None else "erf_inv_rounded"

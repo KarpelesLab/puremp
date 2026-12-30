@@ -370,6 +370,20 @@ These methods accept a bit precision and a `RoundingMode`. Domain
 errors, poles and failures to certify rounding within the native work
 limits raise `ValueError`.
 
+`Float.stieltjes(n)` returns γₙ for 0 ≤ n ≤ 256. Use
+`Float.stieltjes_constants(n)` for the whole tuple from γ₀ through γₙ.
+Pass a positive shift as `a=` for generalized constants. A `Rational`
+shift stays exact. The convention is ζ(1+z,a) = 1/z + ∑ γⱼ(a) (−z)ʲ/j!.
+
+```pycon
+>>> Float.stieltjes(0, 96) == Float.euler_gamma(96)
+True
+>>> g0, g1 = Float.stieltjes_constants(1, 128, a=a)
+>>> -g1 == Float(1, 128).hurwitz_zeta_regularized_derivative(a)
+True
+
+```
+
 ## Dirichlet characters and L-functions
 
 A character holds one exact period. Use `principal(q)` for the principal

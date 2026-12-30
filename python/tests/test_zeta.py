@@ -48,6 +48,30 @@ class ExactValues(unittest.TestCase):
 
 
 class Analytic(unittest.TestCase):
+    def test_stieltjes(self):
+        self.assertEqual(Float.stieltjes(0, 128), Float.euler_gamma(128))
+        self.assertEqual(Float.stieltjes(1), -0.07281584548367673)
+        for shift in (None, Float(0.5, 100), Rational(1, 3)):
+            for mode in RoundingMode:
+                values = Float.stieltjes_constants(4, 87, mode, a=shift)
+                self.assertEqual(len(values), 5)
+                self.assertTrue(all(v.precision == 87 for v in values))
+                self.assertEqual(values, tuple(Float.stieltjes(j, 87, mode, a=shift)
+                                               for j in range(5)))
+        third = Rational(1, 3)
+        g0, g1 = Float.stieltjes_constants(1, 145, a=third)
+        self.assertEqual(g0, Float(1, 145).hurwitz_zeta_regularized(third))
+        self.assertEqual(-g1, Float(1, 145).hurwitz_zeta_regularized_derivative(third))
+        self.assertEqual(Float.stieltjes(3, a=Float(1, 127)).precision, 127)
+        with self.assertRaises(ValueError):
+            Float.stieltjes_constants(257)
+        with self.assertRaises(ValueError):
+            Float.stieltjes(0, a=Rational(-1))
+        with self.assertRaises(TypeError):
+            Float.stieltjes(3, a=1j)
+        with self.assertRaises(OverflowError):
+            Float.stieltjes(-1)
+
     def test_exact_shifts(self):
         third = Rational(1, 3)
         for cls in (Float, Complex):

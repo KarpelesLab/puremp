@@ -96,6 +96,7 @@ macro_rules! shared_functions {
             $type,
             dirichlet_eta => dirichletEta: checked_dirichlet_eta;
             dirichlet_beta => dirichletBeta: checked_dirichlet_beta;
+            riemann_xi => riemannXi: checked_riemann_xi;
             zeta_regularized => zetaRegularized: checked_zeta_regularized;
             zeta_derivative => zetaDerivative: checked_zeta_derivative;
             zeta_regularized_derivative => zetaRegularizedDerivative: checked_zeta_regularized_derivative;
@@ -142,4 +143,10 @@ hurwitz_functions! {
     hurwitz_zeta_derivative => hurwitzZetaDerivative: checked_hurwitz_zeta_derivative;
     hurwitz_zeta_regularized => hurwitzZetaRegularized: checked_hurwitz_zeta_regularized;
     hurwitz_zeta_regularized_derivative => hurwitzZetaRegularizedDerivative: checked_hurwitz_zeta_regularized_derivative;
+}
+
+functions! {
+    Float,
+    riemann_siegel_theta => riemannSiegelTheta: checked_riemann_siegel_theta;
+    hardy_z => hardyZ: checked_hardy_z;
 }

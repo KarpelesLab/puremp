@@ -2,6 +2,7 @@
 use super::{JsResult, Q, Rational, bounded};
 use wasm_bindgen::prelude::*;
 
+mod bernoulli;
 mod characters;
 mod modular;
 mod series;

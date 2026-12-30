@@ -97,12 +97,33 @@ s = 1. For a positive `Float` offset a, use `hurwitzZeta(a)`,
 `hurwitzZetaRegularizedDerivative(a)`. Append `Rational` to any
 of these four names to pass an exact rational offset.
 
+Both numeric types also provide the entire Riemann `riemannXi()`,
+including its values at zero and one. For a real argument t,
+`riemannSiegelTheta()` returns the continuous phase and `hardyZ()`
+returns the real Hardy Z function. See [complex zeta](../docs/complex_zeta.md)
+for the conventions.
+
 Complex arguments also support `gamma()`, `lnGamma()`, `digamma()`,
 `polygamma(n)`, `gammaR()`, `gammaC()` and `completedZeta()`.
 See the Rust guides for [Dirichlet characters](../docs/dirichlet_l.md)
 and [complex evaluations](../docs/complex_l.md) for the normalization
 and work bounds. Invalid inputs, poles and exceeded limits throw
 JavaScript errors.
+
+## Exact special values
+
+`Rational.bernoulli(n)` uses B₁ = −1/2. The vector from
+`Rational.bernoulliNumbers(n)` runs from B₀ through Bₙ.
+At a rational x, use `x.bernoulliPolynomial(n)` and
+`x.eulerPolynomial(n)`. The signed integer Euler numbers start
+with 1, 0, −1, 0, 5 and are available as `Int.eulerNumber(n)`.
+For a nonnegative `Int` N, `N.powerSum(k)` sums kth powers
+from 1 through N without iterating over that range.
+
+For exact ζ(−n), call `Rational.riemannZetaAtNonpositive(n)`.
+For exact ζ(−n, a), use `a.hurwitzZetaAtNonpositive(n)` with a
+positive rational offset a. For example, at n = 1 and a = 1/3
+the result is 1/36.
 
 ## Local factors and exact Dirichlet series
 

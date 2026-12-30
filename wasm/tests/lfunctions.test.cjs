@@ -256,3 +256,35 @@ test('exact series reject invalid bounds and fractional parameters', () => {
     assert.throws(() => new ModularFormBasis(24, 1), /domain/);
     assert.throws(() => ramanujanTau(NaN), /integer/);
 });
+
+test('Riemann xi, continuous theta and Hardy Z', () => {
+    assert.equal(f(1).riemannXi().toNumber(), 0.5);
+    assert.equal(f(0).riemannXi().toNumber(), 0.5);
+    const xi = z(-2.25, 1.5).riemannXi();
+    const reflected = z(3.25, -1.5).riemannXi();
+    assert.equal(xi.real.compare(reflected.real), 0);
+    assert.equal(xi.imag.compare(reflected.imag), 0);
+    assert.equal(xi.real.toFixed(15), '0.552419667077927');
+    assert.equal(xi.imag.toFixed(15), '-0.105665468713040');
+    assert.equal(f(64).riemannSiegelTheta().toFixed(15), '41.879818986181328');
+    assert.equal(f(14.125).hardyZ().toFixed(15), '-0.007707415454068');
+    assert.equal(f(-14.25).hardyZ().toFixed(15), '0.092265103240165');
+});
+
+test('exact Bernoulli and Euler polynomials, power sums and zeta', () => {
+    assert.equal(Rational.bernoulli(12).toString(), '-691/2730');
+    assert.deepEqual(terms(Rational.bernoulliNumbers(4)), ['1', '-1/2', '1/6', '0', '-1/30']);
+    const x = new Rational('1/3');
+    assert.equal(x.bernoulliPolynomial(2).toString(), '-1/18');
+    assert.equal(x.eulerPolynomial(2).toString(), '-2/9');
+    assert.equal(x.hurwitzZetaAtNonpositive(1).toString(), '1/36');
+    assert.equal(Rational.riemannZetaAtNonpositive(3).toString(), '1/120');
+    assert.equal(Int.eulerNumber(8).toString(), '1385');
+    const n = 10n ** 40n;
+    const sum = new Int(String(n)).powerSum(3);
+    assert.equal(sum.toString(), String((n * (n + 1n) / 2n) ** 2n));
+    assert.throws(() => new Int('-1').powerSum(1), /domain/);
+    assert.throws(() => new Rational('0').hurwitzZetaAtNonpositive(1), /domain/);
+    assert.throws(() => Rational.bernoulli(0.5), /integer/);
+    assert.throws(() => Int.eulerNumber(-1), /integer/);
+});

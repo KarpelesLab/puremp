@@ -97,6 +97,60 @@ fn reflected(t: &Float, d: u64, w: u64) -> Result<B> {
     Err(Error::ResourceLimit)
 }
 
+// Re ψ(1/4+iy) for the theta derivative. Only real parts of
+// the shift terms and even reciprocal powers are needed.
+pub(super) fn real_digamma_quarter(y: &Float, w: u64) -> Result<B> {
+    if w > 8192 {
+        return Err(Error::ResourceLimit);
+    }
+    let mut n = w.div_ceil(6) + 4;
+    let shifts = if y.abs() >= B::integer(2 * n, w).lo {
+        // Use the vertical estimate in remainder() without a shift.
+        // |B_{2k}|/(2k) ≤ 4 (2k−1)!/6^(2k) and (2k−1)! ≤ k^(2k−1)
+        // give error ≤ 8 (k²/(18 y²))^k. The actual bound below
+        // certifies the result independently of this estimate.
+        let h = y.abs().floor().unwrap().to_u64().unwrap();
+        n = (2..=n)
+            .find(|&k| k * (4 + 2 * u64::from((h / k).ilog2())) >= w + 3)
+            .unwrap_or(n);
+        0
+    } else {
+        n + 8
+    };
+    let b = B::point(y);
+    let yy = b.mul(&b)?;
+    let term = |k| -> Result<_> {
+        let x = B::point(&B::integer(4 * k + 1, w).lo.checked_ldexp(-2)?);
+        let norm = x.mul(&x)?.add(&yy);
+        Ok((x, norm))
+    };
+    let mut shift = B::integer(0, w);
+    for k in 0..shifts {
+        let (x, norm) = term(k)?;
+        shift = shift.add(&x.div(&norm)?);
+    }
+    let (x, norm) = term(shifts)?;
+    let log_norm = B {
+        lo: norm.lo.checked_ln(w, Down)?,
+        hi: norm.hi.checked_ln(w, Up)?,
+    };
+    let inv = div((x.clone(), b.neg()), &norm)?;
+    let mut value = log_norm.sub(&inv.0).div(&B::integer(2, w))?.sub(&shift);
+    let square = mul(&inv, &inv)?;
+    let mut power = square.clone();
+    for (i, c) in super::bernoulli_coefficients(n).enumerate() {
+        let coef = B::at(|m| Ok(Float::from_rational(&c, w, m)))?;
+        value = value.sub(&coef.mul(&power.0)?);
+        if i as u64 + 1 == n {
+            let end = C::new(x.lo, b.lo);
+            let error = remainder(&end, 2 * n, &coef, w)?.0;
+            return Ok(value.widen(&error));
+        }
+        power = mul(&power, &square)?;
+    }
+    unreachable!()
+}
+
 fn series(z: &C, d: u64, w: u64) -> Result<Pair> {
     if w > 8192 {
         return Err(Error::ResourceLimit);

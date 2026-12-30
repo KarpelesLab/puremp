@@ -130,7 +130,29 @@ assert!(z(14.25)? > Float::zero(100));
 ```
 
 Xi uses the complex zeta work limits. Hardy Z supports |t| ≤ 1024.
-Theta alone supports |t| ≤ 2³⁰. Both use up to 8192 working bits.
+Theta and its derivative support |t| ≤ 2³⁰. All use at most
+8192 working bits.
+
+### Riemann–Siegel theta derivative
+
+Use `t.checked_riemann_siegel_theta_derivative(p, mode)` for
+θ′(t) = (Re ψ(1/4 + it/2) − ln π)/2. This derivative is even,
+with θ′(0) ≈ −2.68609. It crosses zero near 6.28984.
+
+The digamma recurrence sums only the real part of each reciprocal.
+At large heights the Euler–Maclaurin expansion can start without any
+shifts. For z = 1/4 + it/2 and u ≥ 0, the inequality
+|z+u| ≥ (|z|+u)/√2 bounds the integrated remainder even when the
+real part of z is small. With k corrections this gives the error
+bound 2^(k+1) |B₂ₖ| / (2k |z|^(2k)) for ψ(z).
+
+Subtraction of ln π uses the full enclosure. This matters near the
+stationary point, where the two values nearly agree. The initial
+working precision is `max(48, max(t.precision(), p) + 32)` bits.
+If the endpoints round differently, the code
+retries with 64, 256, 1024 or 4096 extra bits over that initial
+precision. Reaching the work limit or exhausting these retries
+without agreement gives `Error::ResourceLimit`.
 
 ### Certified zeros on the critical line
 

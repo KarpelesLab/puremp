@@ -28,14 +28,26 @@ fn theta(t: &Float, w: u64) -> Result<B> {
     Ok(phase.sub(&log_pi(w)?.mul(&B::point(&x.im))?))
 }
 
+// θ′(t) = (Re ψ(1/4+it/2) − ln π)/2. Keep the whole
+// enclosure through subtraction, including at the stationary point.
+fn theta_derivative(t: &Float, w: u64) -> Result<B> {
+    let y = t.round(w, Nearest).checked_ldexp(-1)?;
+    let psi = super::polygamma::real_digamma_quarter(&y, w)?;
+    psi.sub(&log_pi(w)?).div(&B::integer(2, w))
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum Critical {
     Theta,
+    ThetaDerivative,
     Hardy,
     Derivative,
 }
 
 fn critical_bounds(t: &Float, request: Critical, w: u64) -> Result<B> {
+    if request == Critical::ThetaDerivative {
+        return theta_derivative(t, w);
+    }
     let angle = theta(t, w)?;
     if request == Critical::Theta {
         return Ok(angle);
@@ -57,7 +69,7 @@ fn critical_bounds(t: &Float, request: Critical, w: u64) -> Result<B> {
 fn critical(t: &Float, p: u64, mode: RoundingMode, request: Critical) -> Result<Float> {
     let s = C::new(half(1), t.clone());
     let base = start(&s, p)?.max(48);
-    let limit = if request == Critical::Theta {
+    let limit = if matches!(request, Critical::Theta | Critical::ThetaDerivative) {
         1073741824.
     } else {
         1024.
@@ -68,7 +80,7 @@ fn critical(t: &Float, p: u64, mode: RoundingMode, request: Critical) -> Result<
     {
         return Err(Error::ResourceLimit);
     }
-    if t.is_zero() {
+    if t.is_zero() && request != Critical::ThetaDerivative {
         return if request == Critical::Hardy {
             s.re.checked_riemann_zeta(p, mode)
         } else {
@@ -215,6 +227,18 @@ impl Float {
     /// unresolved rounding give [`Error::ResourceLimit`].
     pub fn checked_riemann_siegel_theta(&self, p: u64, mode: RoundingMode) -> Result<Self> {
         critical(self, p, mode, Critical::Theta)
+    }
+
+    /// Correctly rounded first derivative of Riemann–Siegel theta
+    /// with respect to real height t. The derivative equals
+    /// (Re ψ(1/4 + it/2) − ln π)/2 and is even.
+    /// The limits of [`Self::checked_riemann_siegel_theta`] apply.
+    pub fn checked_riemann_siegel_theta_derivative(
+        &self,
+        p: u64,
+        mode: RoundingMode,
+    ) -> Result<Self> {
+        critical(self, p, mode, Critical::ThetaDerivative)
     }
 
     /// Correctly rounded Hardy Z(t) = exp(i θ(t)) ζ(1/2 + it).

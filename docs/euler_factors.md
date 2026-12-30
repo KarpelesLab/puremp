@@ -59,6 +59,36 @@ representation formulas at unramified primes. At ramified primes the
 denominator alone can lose information about inertia. Supply the
 appropriate local factors separately there.
 
+### Symmetric powers in degree two
+
+For parameters α and β, write D = αβ and let hⱼ be the coefficient of
+Xʲ in the original local expansion. The kth symmetric power has d = k+1
+parameters αᵏ, αᵏ⁻¹β, …, βᵏ in geometric progression. The finite
+q-binomial theorem gives the following recurrence for the coefficients
+cⱼ of its denominator, starting with c₀ = 1.
+
+```text
+cⱼ h_{j−1} = −c_{j−1} D^{j−1} h_{d−j}
+c_{d−j} = (−1)^d D^{k(d−2j)/2} cⱼ
+```
+
+The second identity follows by pairing each parameter with Dᵏ divided
+by that parameter. Only the first half needs the recurrence. If r is
+the first index with h_{r−1} = 0 then β/α has order r and
+αʳ = βʳ = −D h_{r−2}. Every complete cycle gives the same factor
+1 − (αʳ)ᵏ Xʳ. The residual degree is less than r, so the ordinary
+binomial coefficients of the complete cycles give cⱼ at every multiple
+of r. This avoids all divisions by zero.
+
+The degree limit now allows k up to 4,095 when the coefficients fit.
+For the factor 1/(1 + 24X + 2048X²) of Δ at 2, the 32nd symmetric
+power took 22 μs locally, compared with 3.65 ms using Newton identities.
+To check equality and measure the median of nine alternating pairs, run
+
+```sh
+cargo test --release --no-default-features --features std,lfunctions --lib measure_quadratic_symmetric -- --ignored --nocapture
+```
+
 ### Schur functors
 
 Use `schur_trace(&partition)` for a Schur polynomial in the local
@@ -208,6 +238,8 @@ limbs of 64 bits each. A local expansion of order m and degree d requires
 `m × min(m, d) ≤ 2²⁴`. A power of index k and resulting degree D must also
 fit `D × k² ≤ 2²⁴` when using Newton's identities. Symmetric powers of
 degree-one factors use integer exponentiation with a 2²⁴-bit limit.
+Degree-two symmetric powers use a linear number of coefficient steps
+and share the degree and limb limits.
 These limits apply to individual operations. They do not bound the work
 of the supplied callback or the memory used by all temporary values.
 

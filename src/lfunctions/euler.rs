@@ -7,6 +7,7 @@ use alloc::{vec, vec::Vec};
 // A small degree or truncation index can encode an enormous expansion.
 // Check dimensions before allocation, then count actual limbs so that
 // cancellation and small coefficients still permit long expansions.
+mod quadratic;
 mod schur;
 mod transforms;
 
@@ -272,7 +273,11 @@ impl EulerFactor {
     /// Products of k parameters with nondecreasing indices, allowing
     /// repetition. The zeroth power has denominator `1 − X`.
     pub fn symmetric_power(&self, k: usize) -> Result<Self> {
-        self.power(k, false)
+        if self.degree() == 2 && k >= 2 {
+            self.quadratic_symmetric(k)
+        } else {
+            self.power(k, false)
+        }
     }
 
     /// Products of k parameters with strictly increasing indices. The

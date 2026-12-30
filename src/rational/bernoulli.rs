@@ -160,7 +160,7 @@ impl HurwitzPolynomial {
         v
     }
 
-    fn at(&self, a: &Int) -> Int {
+    pub(crate) fn at(&self, a: &Int) -> Int {
         if let Some(x) = a.to_u64().and_then(|v| u32::try_from(v).ok()) {
             return self.at_word(x);
         }

@@ -50,6 +50,50 @@ The recurrence visits O(N log N) divisor pairs, independent of the
 size of the signed exponent. If a(1) vanishes, a positive power r
 has no terms before index 2ʳ.
 
+### Summing divisor functions at large endpoints
+
+Use the associated functions on `DirichletSeries` when only the total
+is needed. The endpoint is inclusive and zero gives the empty sum.
+
+```rust
+use puremp::{Int, lfunctions::DirichletSeries as D};
+
+assert_eq!(D::divisor_count_summatory(12)?, Int::from(35));
+assert_eq!(D::divisor_sigma_summatory(1, 12)?, Int::from(127));
+assert_eq!(D::divisor_sigma_summatory(2, 1_000_000_000_000)?,
+           "400685634387260677698918846901198264".parse()?);
+# Ok::<(), puremp::Error>(())
+```
+
+For `r = floor(√N)`, every pair dm ≤ N has d ≤ r or m ≤ r. Summing
+dᵏ over those two regions and removing the overlap gives
+
+```text
+∑_{n≤N} σₖ(n) = ∑_{j≤r} [jᵏ (qⱼ − r) + Sₖ(qⱼ)]
+qⱼ = floor(N/j),    Sₖ(x) = 1ᵏ + ⋯ + xᵏ.
+```
+
+For k = 0 the result reduces to twice the sum of the quotients minus r².
+Small powers use integer closed forms where they fit. For larger terms
+the algorithm builds one Faulhaber polynomial, shares its coefficients
+across all quotients and divides by the common denominator once. Very
+short ranges can instead sum `dᵏ floor(N/d)` directly.
+
+The divisor count and sum of divisors allow N ≤ 2⁴⁸, at most 2²⁴
+quotients. Higher powers require N ≤ 2⁴⁰, k ≤ 512 and
+`r (k+1)² ≤ 2²⁸`. This bounds both the number of polynomial terms and
+the growth of their integer operands. Exceeding any limit gives
+`Error::ResourceLimit`.
+
+In one local release run, summing σ₁ through 65,536 took 2.17 ms
+by constructing a coefficient table and 0.66 µs by the hyperbola
+method. Through 10¹² the same direct method took 1.94 ms. To compare
+the results and time both methods locally, run
+
+```sh
+cargo test --release --no-default-features --features lfunctions --test summatory divisor_timings -- --ignored --nocapture
+```
+
 ### Character twists
 
 Twisting by a real character multiplies each coefficient by 0, 1

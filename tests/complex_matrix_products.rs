@@ -52,6 +52,92 @@ fn rectangular_rational_reference() {
     assert_eq!(gram, gram.adjoint());
 }
 
+fn assert_identical(a: &M, b: &M) {
+    assert_eq!(a, b);
+    for (u, v) in a.as_slice().iter().zip(b.as_slice()) {
+        for (x, y) in [(&u.re, &v.re), (&u.im, &v.im)] {
+            assert_eq!(x.is_sign_negative(), y.is_sign_negative());
+            assert_eq!(x.precision(), y.precision());
+        }
+    }
+}
+
+#[test]
+fn gram_rounds_both_halves_and_preserves_zero_signs() {
+    let power = |e| Float::from_int_exp(&Int::ONE, e, 80, Nearest);
+    let positive = Float::zero(80);
+    let negative = Float::neg_zero(80);
+    let zeros = Matrix::from_fn(2, 4, |i, j| {
+        let z = |neg| {
+            if neg {
+                negative.clone()
+            } else {
+                positive.clone()
+            }
+        };
+        C::new(z((i ^ j) & 1 != 0), z(j & 2 != 0))
+    });
+    let sparse = Matrix::from_rows(vec![
+        vec![
+            C::new(power(0), power(-30000)),
+            C::new(power(-30000), power(0)),
+        ],
+        vec![
+            C::new(power(0), power(30000)),
+            C::new(power(30000), power(0)),
+        ],
+        vec![
+            C::new(positive.clone(), positive),
+            C::new(negative.clone(), negative),
+        ],
+    ]);
+    for a in [sample(8, 5), sample(3, 0), sample(0, 3), zeros, sparse] {
+        let adj = a.adjoint();
+        for mode in [
+            Nearest,
+            TowardZero,
+            TowardNegative,
+            TowardPositive,
+            AwayFromZero,
+        ] {
+            for p in [1, 3, 53, 129] {
+                assert_identical(
+                    &a.checked_adjoint_mul(&a, p, mode).unwrap(),
+                    &adj.checked_complex_mul(&a, p, mode).unwrap(),
+                );
+                assert_identical(
+                    &a.checked_mul_adjoint(&a, p, mode).unwrap(),
+                    &a.checked_complex_mul(&adj, p, mode).unwrap(),
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn right_adjoint_uses_conjugate_of_second_row() {
+    let (a, b) = (sample(4, 7), sample(9, 7));
+    let product = a.checked_mul_adjoint(&b, 3, TowardPositive).unwrap();
+    assert_eq!((product.rows(), product.cols()), (4, 9));
+    assert_identical(
+        &product,
+        &a.checked_complex_mul(&b.adjoint(), 3, TowardPositive)
+            .unwrap(),
+    );
+    assert_eq!(
+        a.checked_mul_adjoint(&b.adjoint(), 64, Nearest),
+        Err(Error::Domain)
+    );
+    let tall = sample(usize::MAX, 0);
+    assert_eq!(
+        tall.checked_mul_adjoint(&tall, 64, Nearest),
+        Err(Error::Overflow)
+    );
+    let mut bad = b;
+    bad.as_mut_slice()[0].re = Float::nan(53);
+    assert_eq!(a.checked_mul_adjoint(&bad, 64, Nearest), Err(Error::Domain));
+}
+
 #[test]
 fn dimensions_precision_and_special_values() {
     let empty = sample(3, 0);
@@ -92,8 +178,25 @@ fn parallel_matches_full_serial_sum() {
     let (a, b) = (sample(49, 36), sample(49, 27));
     let adj = a.adjoint();
     let serial = a.checked_adjoint_mul(&b, 73, TowardPositive).unwrap();
+    let rows = a.checked_complex_mul(&adj, 73, TowardNegative).unwrap();
+    let columns = adj.checked_complex_mul(&a, 73, Nearest).unwrap();
+    let right = b.adjoint();
     for n in [1, 2, 5] {
         with_threads(n, || {
+            assert_identical(
+                &a.checked_mul_adjoint_parallel(&a, 73, TowardNegative)
+                    .unwrap(),
+                &rows,
+            );
+            assert_identical(
+                &a.checked_adjoint_mul_parallel(&a, 73, Nearest).unwrap(),
+                &columns,
+            );
+            assert_identical(
+                &adj.checked_mul_adjoint_parallel(&right, 73, TowardPositive)
+                    .unwrap(),
+                &serial,
+            );
             assert_eq!(
                 a.checked_adjoint_mul_parallel(&b, 73, TowardPositive)
                     .unwrap(),

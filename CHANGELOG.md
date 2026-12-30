@@ -33,7 +33,7 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
   with single-rounding multiplication, fused multiply-add, vector sums,
   dot products, Hermitian inner products and Euclidean norms.
 - [Conjugate transpose and complex matrix products](docs/numerics.md#complex-matrix-products),
-  including direct column inner products for Gram matrices and parallel
+  including direct row and column products for Gram matrices and parallel
   variants with identical rounding.
 - [Complex cross-correlation and autocorrelation](docs/fft.md#complex-signals)
   with serial and parallel execution.
@@ -41,7 +41,8 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
   Fourier resampling, Hilbert transforms, analytic signals and
   reusable plans and workspaces.
 - Fourier transforms in [C](tests/ffi_fourier.c), [Python](python/FFT.md)
-  and [WebAssembly](wasm/README.md#fourier-transforms) with reusable plans, owned complex vectors, real and complex signal products,
+  and [WebAssembly](wasm/README.md#fourier-transforms) with reusable
+  plans, owned complex vectors, real and complex signal products,
   sine and cosine transforms, resampling and analytic signals.
 - [Streaming real convolution and correlation](docs/fft.md#streaming-a-signal)
   with bounded history and reproducible results across chunk boundaries.
@@ -57,6 +58,8 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
 
 ### Performance
 
+- Complex Gram matrices reuse one inner product per pair of rows or
+  columns, with independent rounding for the two entries.
 - FFT butterflies share operand alignment between the sum and
   difference for nearby exponents.
 - Binary floating-point products at equal precisions from 65 through

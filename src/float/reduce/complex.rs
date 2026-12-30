@@ -144,6 +144,37 @@ impl Complex<Float> {
         parts.finish(p, mode)
     }
 
+    // Compute both orders of one Hermitian inner product. Directed
+    // rounding of an imaginary part need not commute with negation.
+    #[cfg(feature = "matrix")]
+    pub(crate) fn inner_pair<'a>(
+        pairs: impl Iterator<Item = (&'a Self, &'a Self)>,
+        p: u64,
+        mode: RoundingMode,
+    ) -> Result<(Self, Self)> {
+        use alloc::borrow::Cow;
+        let mut parts = Components::default();
+        for (x, y) in pairs {
+            parts.multiply::<true, false>(x, y)?;
+        }
+        let re = parts.re.finish(p, mode, false)?.0;
+        let mut im = parts.im;
+        // A zero from exact cancellation has the same sign in both
+        // orders. Only a sum of like-signed zeros changes its sign.
+        let uniform_zero =
+            im.dense.is_empty() && im.bins.is_empty() && (im.positive_zero ^ im.negative_zero);
+        let mut sig = crate::Nat::zero();
+        let (negative, exp) = im.collapse(&mut sig, p, mode, false)?;
+        let reverse = if sig.is_zero() && !uniform_zero {
+            negative
+        } else {
+            !negative
+        };
+        let a = Float::round_sig(negative, Cow::Borrowed(&sig), exp, p, mode)?.0;
+        let b = Float::round_sig(reverse, Cow::Owned(sig), exp, p, mode)?.0;
+        Ok((Self::new(re.clone(), a), Self::new(re, b)))
+    }
+
     // Forward and backward substitution both need rhs - Σ a[k] x[k].
     // Negate terms at deposit time so no column or negated copy is needed.
     #[cfg(feature = "linalg")]

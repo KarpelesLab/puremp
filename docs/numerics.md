@@ -19,7 +19,7 @@ or Jacobians inside a callback.
 | Sine, cosine or tangent of a real matrix | `linalg::matrix_sin_cos`, `matrix_tan` | `linalg` |
 | Hyperbolic functions of a real matrix | `matrix_sinh_cosh`, `matrix_tanh` | `linalg` |
 | Directional change in a matrix function | `matrix_frechet`, `matrix_exp_frechet`, `matrix_log_frechet`, `matrix_sqrt_frechet` | `linalg` |
-| [Complex matrix and Gram products](#complex-matrix-products) | `adjoint`, `checked_complex_mul`, `checked_adjoint_mul` | `matrix,complex,float` |
+| [Complex matrix and Gram products](#complex-matrix-products) | `adjoint`, `checked_complex_mul`, `checked_adjoint_mul`, `checked_mul_adjoint` | `matrix,complex,float` |
 | Complex matrix exponential, logarithm or square root | `complex_matrix_exp`, `complex_matrix_log`, `complex_matrix_sqrt` | `linalg,complex` |
 | Real symmetric A, positive definite B in A x = λ B x | `generalized_symmetric_eigen` | `linalg` |
 | Real symmetric tridiagonal matrix | `tridiagonal_eigenvalues`, `tridiagonal_eigen` | `linalg` |
@@ -108,16 +108,25 @@ fn main() -> puremp::Result<()> {
 
 ## Complex matrix products
 
-Use `a.adjoint()` to form a conjugate transpose. For matrices of
-`Complex<Float>`, use `a.checked_complex_mul(&b, p, mode)` for AB or
-`a.checked_adjoint_mul(&b, p, mode)` for A*B. The latter computes
-inner products between columns without allocating the transpose.
-Both methods round each output component once and have parallel
-versions with a `_parallel` suffix.
+Use `a.adjoint()` to form a conjugate transpose Aᴴ. For matrices of
+`Complex<Float>`, the following products work directly on rows and
+columns without allocating a transpose.
 
-For a Hermitian Gram matrix, use `a.checked_adjoint_mul(&a, p, Nearest)`.
-Rounding toward positive or negative infinity can break the symmetry
-because the imaginary parts of a conjugate pair have opposite signs.
+| Product | Method | Required dimensions |
+| --- | --- | --- |
+| AB | `a.checked_complex_mul(&b, p, mode)` | Columns of A equal rows of B |
+| AᴴB | `a.checked_adjoint_mul(&b, p, mode)` | Equal row counts |
+| ABᴴ | `a.checked_mul_adjoint(&b, p, mode)` | Equal column counts |
+
+Each method rounds each output component once. Append `_parallel` for
+the parallel version with identical rounding.
+
+For a Gram matrix, pass the same matrix twice. Use
+`a.checked_adjoint_mul(&a, p, Nearest)` for columns or
+`a.checked_mul_adjoint(&a, p, Nearest)` for rows. The two halves share
+one exact inner product per pair. Rounding toward positive or negative
+infinity can break Hermitian symmetry because the imaginary parts of
+a conjugate pair have opposite signs.
 
 ## Complex factorizations
 

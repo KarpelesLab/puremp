@@ -4,7 +4,9 @@ use super::{ModularFormBasis, QExpansion};
 use crate::{Error, Float, Rational, Result, RoundingMode, special::bounds::Bounds as B};
 use alloc::{vec, vec::Vec};
 
+mod central;
 mod periods;
+use central::Central;
 
 pub use periods::{CriticalPeriods, HeckePeriodRelations, ManinRelations};
 
@@ -142,18 +144,18 @@ impl LevelOneCuspForm {
             return Ok(vec![Float::zero(p); hi - lo + 1]);
         }
         let tail = self.tail_bound()?;
+        // A central transform is optional. In particular, its cancellations
+        // must never prevent the direct method from certifying a value.
+        if let Some(plan) = Central::for_evaluation(self.weight, s, p)
+            && let Ok(rows) = self.enclose(lo, hi, completed, p + 48, &tail, Some(&plan))
+            && let Some(result) = rounded(rows, p, mode)
+        {
+            return Ok(result);
+        }
         for extra in [0, 64, 256, 1024, 4096] {
             let w = (p + 48 + extra).min(MAX_WORK);
-            let rows = self.enclose(lo, hi, completed, w, &tail)?;
-            let rounded: Option<Vec<_>> = rows
-                .into_iter()
-                .map(|v| {
-                    let a = v.lo.round(p, mode);
-                    let b = v.hi.round(p, mode);
-                    (a == b && a.is_sign_negative() == b.is_sign_negative()).then_some(a)
-                })
-                .collect();
-            if let Some(result) = rounded {
+            let rows = self.enclose(lo, hi, completed, w, &tail, None)?;
+            if let Some(result) = rounded(rows, p, mode) {
                 return Ok(result);
             }
         }
@@ -197,9 +199,10 @@ impl LevelOneCuspForm {
         completed: bool,
         w: u64,
         tail: &Tail,
+        plan: Option<&Central>,
     ) -> Result<Vec<B>> {
         let k = self.weight as usize;
-        let max_order = hi.max(k - lo);
+        let max_order = plan.map_or(hi.max(k - lo), |c| k - c.first);
         // The first omitted n satisfies 6n ≥ k, and the omitted
         // completed sum is ≤ 2^(scale − w − k).
         let first_omitted = ((tail.majorant - tail.scale) as u64 + 1 + w + k as u64).div_ceil(6);
@@ -212,6 +215,20 @@ impl LevelOneCuspForm {
         let radius = B::integer(1, w)
             .lo
             .checked_ldexp(tail.majorant + 1 - 6 * first_omitted as i64)?;
+        let pair = |j: usize| {
+            if self.root_number() > 0 {
+                moments[j].add(&moments[k - j])
+            } else {
+                moments[j].sub(&moments[k - j])
+            }
+            .widen(&radius)
+        };
+        let central = plan.map(|c| {
+            (
+                c,
+                (c.first..c.first + c.count).map(pair).collect::<Vec<_>>(),
+            )
+        });
         let mut values = Vec::with_capacity(hi - lo + 1);
         let mut scale = two_pi.clone();
         for j in 1..=hi {
@@ -219,12 +236,11 @@ impl LevelOneCuspForm {
                 if self.root_number() < 0 && 2 * j == k {
                     values.push(B::integer(0, w));
                 } else {
-                    let value = if self.root_number() > 0 {
-                        moments[j].add(&moments[k - j])
+                    let value = if let Some((c, v)) = &central {
+                        c.restore(v, j, w)?
                     } else {
-                        moments[j].sub(&moments[k - j])
-                    }
-                    .widen(&radius);
+                        pair(j)
+                    };
                     values.push(if completed { value } else { value.mul(&scale)? });
                 }
             }
@@ -234,6 +250,16 @@ impl LevelOneCuspForm {
         }
         Ok(values)
     }
+}
+
+fn rounded(rows: Vec<B>, p: u64, mode: RoundingMode) -> Option<Vec<Float>> {
+    rows.into_iter()
+        .map(|v| {
+            let a = v.lo.round(p, mode);
+            let b = v.hi.round(p, mode);
+            (a == b && a.is_sign_negative() == b.is_sign_negative()).then_some(a)
+        })
+        .collect()
 }
 
 // The largest coordinate has magnitude below 2^scale. The absolute

@@ -115,6 +115,45 @@ A result is returned only when both endpoints round to the same
 value with the same sign. The zero form and the forced central
 zero for ε = −1 are handled exactly.
 
+### Computing high-precision batches from central periods
+
+For the smaller weights, exact Hecke relations can shorten the
+incomplete gamma recurrence. If d is the dimension of the cusp space,
+select the 2d consecutive critical indices ending at k/2 for positive
+sign or k/2−1 for negative sign. This excludes the forced central zero
+and supplies d indices of each parity. For example, in weight 24 the
+indices are 9 through 12. The recurrence needs only orders through
+15 to evaluate both halves of these integrals, compared with 23 for
+the full batch.
+
+For either parity let C be the corresponding rows of the
+`HeckePeriodRelations` matrix. The vector of completed values has
+the form v = Cx, with x the periods of the T₂ translates. Let M
+consist of the selected rows of C. When M is invertible, the selected
+values u satisfy u = Mx and hence v = C M⁻¹ u. The code computes
+C M⁻¹ exactly over the rationals. It first applies the Fourier tail
+bound to every component of u. Each rational multiplier is then
+rounded in both directions and the interval products and sums
+propagate those bounds to v. Ordinary L-values also use the usual
+directed scale factors.
+
+The implementation tries this method for batches starting at 256
+bits through weight 22, 512 bits through weight 34 and 1024 bits
+through weight 42. A single value needs twice the corresponding
+precision and min(s,k−s) ≤ k/6. For other requests, a singular
+matrix or any inconclusive rounding, it uses direct integration.
+A large cancellation in a rational linear combination can make the
+direct fallback important.
+
+To compare both methods, including exact table construction, run
+
+```sh
+cargo test --release --no-default-features --features std,lfunctions --lib -- measure_central_periods --ignored --nocapture
+```
+
+The test checks equality before reporting medians from nine
+alternating trials.
+
 ### Limits and verification
 
 Invalid indices and zero precision give `Error::Domain`.

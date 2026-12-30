@@ -71,6 +71,21 @@ fn complementary_limits_and_sparse_inputs() -> Result<()> {
         Err(Error::ResourceLimit)
     );
 
+    // Here each coefficient on its own fits. The collection exceeds
+    // the limb limit only in the dense case, for both scaling paths.
+    let scale = Int::ONE.mul_2k(33);
+    let mut c = vec![Int::ONE; n + 1];
+    c[n] = scale.clone();
+    let dense = EulerFactor::new(c.clone())?;
+    assert_eq!(dense.exterior_power(n - 1), Err(Error::ResourceLimit));
+    assert_eq!(dense.scale_parameters(&scale), Err(Error::ResourceLimit));
+    c[1..n].fill(Int::ZERO);
+    let sparse = EulerFactor::new(c.clone())?;
+    c[n] = Int::ONE.mul_2k(33 * (n - 1) as u64);
+    assert_eq!(sparse.exterior_power(n - 1)?, EulerFactor::new(c.clone())?);
+    c[n] = Int::ONE.mul_2k(33 * (n + 1) as u64);
+    assert_eq!(sparse.scale_parameters(&scale)?, EulerFactor::new(c)?);
+
     // Every 91st root of unity occurs in exactly 45 pair products and
     // in their inverses. The degree is 4095 but the old work bound fails.
     let mut c = vec![Int::ZERO; 92];

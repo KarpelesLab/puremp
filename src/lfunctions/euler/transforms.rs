@@ -157,19 +157,30 @@ impl EulerFactor {
 // Append x₁a, x₂a², … for a nonzero scale and a nonzero final x.
 fn append_scaled<'a>(
     c: &mut Vec<Int>,
-    tail: impl ExactSizeIterator<Item = &'a Int>,
+    tail: impl Iterator<Item = &'a Int> + Clone,
     a: &Int,
 ) -> Result<()> {
     let mut remaining = MAX_LIMBS;
     for x in c.iter() {
         charge(&mut remaining, x)?;
     }
-    // The final coefficient is nonzero. Reject oversized powers
-    // before multiplying through a potentially long dense prefix.
-    if a.limbs().len() > remaining
-        || u64::from(a.bit_len() - 1) * tail.len() as u64 >= remaining as u64 * 64
-    {
+    // The nonzero last coefficient needs at least as many limbs as a.
+    if a.limbs().len() > remaining {
         return Err(Error::ResourceLimit);
+    }
+    // Every nonzero xⱼ gains at least j floor(log₂|a|) bits. Bound
+    // all coefficients together before forming any large powers.
+    let bits = u64::from(a.bit_len() - 1);
+    if bits != 0 {
+        let needed: u64 = tail
+            .clone()
+            .enumerate()
+            .filter(|(_, x)| !x.is_zero())
+            .map(|(i, x)| (u64::from(x.bit_len()) + bits * (i + 1) as u64).div_ceil(64))
+            .sum();
+        if needed > remaining as u64 {
+            return Err(Error::ResourceLimit);
+        }
     }
     let mut power = Int::ONE;
     let mut previous = 0;

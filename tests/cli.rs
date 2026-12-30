@@ -424,3 +424,20 @@ fn signed_and_rational_expression_powers() {
         "9.6669080561\n"
     );
 }
+
+#[cfg(feature = "lfunctions")]
+#[test]
+fn completed_functions_and_slopes() {
+    let input = ":approx 10\nriemann_xi_derivative(1/2)\ngamma_r(1)\ngamma_c(1)\ncompleted_zeta(2)\nquadratic_completed_l(-4,1)\nquadratic_completed_l_derivative(-4,1/2)\n";
+    assert_eq!(
+        run(&[], input),
+        "0.0000000000\n1.0000000000\n0.3183098862\n0.5235987756\n1.0000000000\n0.0000000000\n"
+    );
+    for bad in [
+        "gamma_c_derivative(-1)",
+        "gamma_r(0)",
+        "completed_zeta_derivative(1)",
+    ] {
+        assert!(run(&["--approx", "10"], &format!("{bad}\n")).starts_with("error: "));
+    }
+}

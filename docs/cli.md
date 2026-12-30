@@ -193,7 +193,8 @@ negative x requires an odd denominator after reducing n/d. For example,
 `pow_ratio(-8,4,6)` returns 4 because 4/6 reduces to 2/3.
 
 With `complex` enabled, the real calculator also accepts
-`riemann_xi(s)`, `riemann_siegel_theta(t)`, `riemann_siegel_theta_derivative(t)`,
+`riemann_xi(s)`, `riemann_xi_derivative(s)`, `riemann_siegel_theta(t)`,
+`riemann_siegel_theta_derivative(t)`,
 `gram_point(n)`, `hardy_z(t)`, `hardy_z_derivative(t)` and
 the `_derivative`, `_regularized` and `_regularized_derivative`
 variants of both `zeta` and `hurwitz_zeta`. Regularization subtracts
@@ -202,6 +203,14 @@ Derivatives are taken in s. These Hurwitz functions preserve the exact
 rational shift. See the [analytic conventions](complex_zeta.md).
 With `lfunctions`, `dirichlet_eta`, `dirichlet_beta`, `quadratic_l` and
 `quadratic_l_derivative` accept real s within the library's work limits.
+
+Use `gamma_r(s)` and `gamma_c(s)` for the archimedean factors Γℝ and Γℂ.
+`completed_zeta(s)` includes the real gamma factor.
+`quadratic_completed_l(d, s)` retains the extra Euler factors of an induced character.
+Each has a `_derivative` variant, for example `completed_zeta_derivative(s)`.
+These names are also available to Rust's `Float::eval` and other
+bindings of the real expression evaluator.
+
 Use `delta_l(n)` and `delta_completed_l(n)` for critical integers 1 through
 11. The two exact ratio functions require indices of the same parity.
 See [critical L-values](cusp_l.md) and [period ratios](periods.md).

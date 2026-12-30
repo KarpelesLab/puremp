@@ -242,6 +242,29 @@ fn analytic_expressions() {
     assert_eq!(eval("dirichlet_eta(1)"), eval("ln2"));
     assert_eq!(eval("dirichlet_beta(1)"), eval("quadratic_l(-4,1)"));
     assert_eq!(eval("riemann_xi(0)"), eval("1/2"));
+    assert!(eval("riemann_xi_derivative(1/2)").is_zero());
+    assert_eq!(
+        eval("riemann_xi_derivative(0)"),
+        Float::eval(
+            "-riemann_xi_derivative(1)",
+            100,
+            puremp::RoundingMode::TowardNegative
+        )
+        .unwrap()
+    );
+    assert_eq!(eval("gamma_r(1)"), eval("1"));
+    assert_eq!(eval("gamma_c(1)"), eval("gamma_r(2)"));
+    assert!(eval("gamma_r_derivative(1)") < eval("0"));
+    assert!(eval("gamma_c_derivative(1)") < eval("0"));
+    assert_eq!(
+        eval("completed_zeta(2)"),
+        eval("quadratic_completed_l(1,2)")
+    );
+    assert_eq!(
+        eval("completed_zeta_derivative(2)"),
+        eval("quadratic_completed_l_derivative(1,2)")
+    );
+    assert!(eval("quadratic_completed_l_derivative(-4,1/2)").is_zero());
     assert!(eval("hardy_z_derivative(0)").is_zero());
     let delta = puremp::lfunctions::LevelOneCuspForm::discriminant();
     assert_eq!(

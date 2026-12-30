@@ -82,6 +82,11 @@ fn integer<T: TryFrom<i64>>(x: &Float) -> Result<T> {
     })
 }
 
+#[cfg(feature = "lfunctions")]
+fn real_axis(s: &Float) -> crate::Complex<Float> {
+    crate::Complex::new(s.clone(), Float::zero(1))
+}
+
 macro_rules! functions {
     (|$p:ident, $m:ident| $( $(#[$attr:meta])* $name:ident ( $( $arg:ident ),* ) => $value:expr; )*) => {
         impl RealFunction {
@@ -250,6 +255,8 @@ functions! { |p, m|
     #[cfg(feature = "complex")]
     riemann_xi(s) => s.checked_riemann_xi(p, m);
     #[cfg(feature = "complex")]
+    riemann_xi_derivative(s) => s.checked_riemann_xi_derivative(p, m);
+    #[cfg(feature = "complex")]
     riemann_siegel_theta(t) => t.checked_riemann_siegel_theta(p, m);
     #[cfg(feature = "complex")]
     riemann_siegel_theta_derivative(t) => t.checked_riemann_siegel_theta_derivative(p, m);
@@ -270,6 +277,22 @@ functions! { |p, m|
     #[cfg(feature = "lfunctions")]
     dirichlet_beta(s) => s.checked_dirichlet_beta(p, m);
     #[cfg(feature = "lfunctions")]
+    gamma_r(s) => Ok(crate::lfunctions::checked_gamma_r(&real_axis(s), p, m)?.re);
+    #[cfg(feature = "lfunctions")]
+    gamma_r_derivative(s) => Ok(crate::lfunctions::checked_gamma_r_derivative(&real_axis(s), p, m)?.re);
+    #[cfg(feature = "lfunctions")]
+    gamma_c(s) => Ok(crate::lfunctions::checked_gamma_c(&real_axis(s), p, m)?.re);
+    #[cfg(feature = "lfunctions")]
+    gamma_c_derivative(s) => Ok(crate::lfunctions::checked_gamma_c_derivative(&real_axis(s), p, m)?.re);
+    #[cfg(feature = "lfunctions")]
+    completed_zeta(s) => Ok(crate::lfunctions::checked_completed_zeta(&real_axis(s), p, m)?.re);
+    #[cfg(feature = "lfunctions")]
+    completed_zeta_derivative(s) => Ok(crate::lfunctions::checked_completed_zeta_derivative(&real_axis(s), p, m)?.re);
+    #[cfg(feature = "lfunctions")]
+    quadratic_completed_l(d, s) => Ok(crate::lfunctions::DirichletCharacter::quadratic(integer(d)?)?.checked_completed_l(&real_axis(s), p, m)?.re);
+    #[cfg(feature = "lfunctions")]
+    quadratic_completed_l_derivative(d, s) => Ok(crate::lfunctions::DirichletCharacter::quadratic(integer(d)?)?.checked_completed_l_derivative(&real_axis(s), p, m)?.re);
+    #[cfg(feature = "lfunctions")]
     quadratic_l(d, s) => crate::lfunctions::DirichletCharacter::quadratic(integer(d)?)?.checked_l(s, p, m);
     #[cfg(feature = "lfunctions")]
     quadratic_l_derivative(d, s) => crate::lfunctions::DirichletCharacter::quadratic(integer(d)?)?.checked_l_derivative(s, p, m);
@@ -284,9 +307,9 @@ functions! { |p, m|
     #[cfg(feature = "lfunctions")]
     quadratic_euler_kronecker(d) => QuadraticZeta::new(integer(d)?)?.checked_euler_kronecker(p, m);
     #[cfg(feature = "lfunctions")]
-    quadratic_completed_zeta(d, s) => Ok(QuadraticZeta::new(integer(d)?)?.checked_completed_zeta(&crate::Complex::new(s.clone(), Float::zero(1)), p, m)?.re);
+    quadratic_completed_zeta(d, s) => Ok(QuadraticZeta::new(integer(d)?)?.checked_completed_zeta(&real_axis(s), p, m)?.re);
     #[cfg(feature = "lfunctions")]
-    quadratic_xi(d, s) => Ok(QuadraticZeta::new(integer(d)?)?.checked_xi(&crate::Complex::new(s.clone(), Float::zero(1)), p, m)?.re);
+    quadratic_xi(d, s) => Ok(QuadraticZeta::new(integer(d)?)?.checked_xi(&real_axis(s), p, m)?.re);
     #[cfg(feature = "lfunctions")]
     delta_l(n) => crate::lfunctions::LevelOneCuspForm::discriminant().checked_l(integer(n)?, p, m);
     #[cfg(feature = "lfunctions")]

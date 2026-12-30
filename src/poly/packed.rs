@@ -2,16 +2,32 @@
 use crate::{Int, Sign};
 use alloc::{vec, vec::Vec};
 
-// The caller bounds the full packed product at 2²⁶ bits and chooses
-// k so each input and output coefficient has magnitude below 2^(k−2).
-pub(super) fn prefix(a: &[Int], b: &[Int], k: usize, len: usize) -> Vec<Int> {
+// Every output coefficient sums at most min(n,m) products, so its
+// magnitude is strictly below 2^(k−2). Reserve two bits for signed
+// digit extraction and a possible borrow from the preceding slot.
+pub(crate) fn slot_bits(a: &[Int], b: &[Int]) -> u32 {
+    let bits = |xs: &[Int]| xs.iter().map(Int::bit_len).max().unwrap_or(0);
+    let count = a.len().min(b.len()).next_power_of_two().ilog2();
+    bits(a)
+        .checked_add(bits(b))
+        .and_then(|width| width.checked_add(count + 2))
+        .expect("Kronecker slot width exceeds u32")
+}
+
+// Both inputs are nonempty. Use the width from slot_bits so callers
+// with a resource budget can check the packed size before allocating.
+pub(crate) fn prefix(a: &[Int], b: &[Int], k: u32, len: usize) -> Vec<Int> {
+    let k = k as usize;
+    let full = a.len() + b.len() - 1;
+    k.checked_mul(full)
+        .expect("Kronecker product too large to index");
     let x = pack(a, k);
     let z = if a == b {
         x.square()
     } else {
         x.mul(&pack(b, k))
     };
-    let mut result = unpack(&z, k, len.min(a.len() + b.len() - 1));
+    let mut result = unpack(&z, k, len.min(full));
     result.resize(len, Int::ZERO);
     result
 }
@@ -91,10 +107,11 @@ fn unpack(z: &Int, k: usize, len: usize) -> Vec<Int> {
         }
         carry = negative;
         digit[top] &= mask;
-        let magnitude = if digit[1..].iter().all(|&word| word == 0) {
-            Int::from_u64(digit[0])
-        } else {
-            Int::from_limbs(Sign::Positive, &digit)
+        // One unusually large input can widen every slot. Copy only
+        // the significant limbs and keep single-word results inline.
+        let magnitude = match digit.iter().rposition(|&word| word != 0) {
+            None | Some(0) => Int::from_u64(digit[0]),
+            Some(last) => Int::from_limbs(Sign::Positive, &digit[..=last]),
         };
         out.push(if negative != z.is_negative() {
             -magnitude

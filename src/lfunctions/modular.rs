@@ -4,14 +4,17 @@ use super::{
     DirichletSeries,
     euler::{MAX_LIMBS, charge},
 };
-use crate::{Error, Int, Poly, Rational, Result, float::bernoulli_coefficients};
+use crate::{
+    Error, Int, Poly, Rational, Result,
+    float::bernoulli_coefficients,
+    poly::{KRONECKER_THRESHOLD, packed},
+};
 use alloc::{vec, vec::Vec};
 
 mod arithmetic;
 mod basis;
 mod cusp;
 mod hecke;
-mod packed;
 mod products;
 
 pub use basis::ModularFormBasis;
@@ -272,13 +275,12 @@ fn product(a: Vec<Int>, b: Vec<Int>, len: usize) -> Result<Vec<Int>> {
         return Ok(vec![Int::ZERO; len]);
     }
     let (n, m) = (a.coeffs().len(), b.coeffs().len());
-    let bits = |x: &Poly<Int>| x.coeffs().iter().map(Int::bit_len).max().unwrap_or(0);
-    let slot = bits(&a) + bits(&b) + n.min(m).next_power_of_two().ilog2() + 2;
+    let slot = packed::slot_bits(a.coeffs(), b.coeffs());
     if u64::from(slot) * (n + m - 1) as u64 > MAX_PACKED_BITS {
         return Err(Error::ResourceLimit);
     }
-    if n.min(m) >= 32 {
-        return Ok(packed::prefix(a.coeffs(), b.coeffs(), slot as usize, len));
+    if n.min(m) >= KRONECKER_THRESHOLD {
+        return Ok(packed::prefix(a.coeffs(), b.coeffs(), slot, len));
     }
     let result = a.mul(&b);
     let mut out = result.coeffs()[..len.min(result.coeffs().len())].to_vec();

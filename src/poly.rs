@@ -26,7 +26,7 @@ const POLY_KARATSUBA_THRESHOLD: usize = 24;
 /// `Poly<Rational>::mul` route through Kronecker substitution (pack → one big
 /// integer multiply → unpack). Below it, the generic Karatsuba path wins.
 #[cfg(feature = "int")]
-const KRONECKER_THRESHOLD: usize = 32;
+pub(crate) const KRONECKER_THRESHOLD: usize = 32;
 
 /// Smaller-operand coefficient count at or above which `Poly<ModInt>::mul`
 /// routes through Kronecker substitution over `GF(p)` (pack residues → one fast
@@ -706,11 +706,12 @@ impl<T: Ring> core::ops::Neg for &Poly<T> {
 // digits. This turns polynomial multiplication into a single `O(M(d·k))` integer
 // multiply (Kronecker substitution; folklore).
 //
-// Signed coefficients are handled by a fixed **bias**: add `B = 2^{k−1}` to every
-// slot before unpacking, making each stored digit `c_l + B ∈ (0, 2ᵏ)` — strictly
-// positive and non-overlapping — so the product can be split with pure unsigned
-// base-`2ᵏ` digit extraction and each coefficient recovered as `digit − B`.
+// Signed products track borrows between adjacent digits in `packed`.
+// Field residues use unsigned digits with independent pack/unpack helpers.
 // ===========================================================================
+
+#[cfg(feature = "int")]
+pub(crate) mod packed;
 
 #[cfg(feature = "int")]
 use crate::int::Int;
@@ -759,32 +760,7 @@ pub(crate) fn kronecker_unpack(n: &Int, k: u32, num: usize) -> Vec<Int> {
 /// schoolbook convolution.
 #[cfg(feature = "int")]
 fn kronecker_convolve(a: &[Int], b: &[Int]) -> Vec<Int> {
-    // Slot width `k`: room for the largest coefficient product magnitude plus a
-    // count factor plus a sign/bias bit. With `|a_i| < 2^{ba}`, `|b_j| < 2^{bb}`
-    // and ≤ `min_len` products per output coefficient, `|c_l| < 2^{ba+bb+clog}`,
-    // so `k = ba + bb + clog + 2` guarantees `|c_l| < 2^{k-1} = B`.
-    let ba = a.iter().map(|c| c.bit_len()).max().unwrap_or(0);
-    let bb = b.iter().map(|c| c.bit_len()).max().unwrap_or(0);
-    let min_len = a.len().min(b.len());
-    let clog = if min_len <= 1 {
-        0
-    } else {
-        (min_len - 1).ilog2() + 1
-    };
-    let k = ba + bb + clog + 2;
-    let num = a.len() + b.len() - 1;
-
-    let prod = kronecker_pack(a, k).mul(&kronecker_pack(b, k));
-    // Bias by `B` per slot: `D = B · (1 + 2ᵏ + … + 2^{k(num−1)})`, so `prod + D`
-    // has every digit in `(0, 2ᵏ)` and is non-negative.
-    let repunit = kronecker_pack(&alloc::vec![Int::ONE; num], k);
-    let bias = repunit.mul_2k(u64::from(k - 1)); // ·B
-    let shifted = prod.add(&bias);
-    let b_off = Int::ONE.mul_2k(u64::from(k - 1)); // = B
-    kronecker_unpack(&shifted, k, num)
-        .into_iter()
-        .map(|d| d.sub(&b_off))
-        .collect()
+    packed::prefix(a, b, packed::slot_bits(a, b), a.len() + b.len() - 1)
 }
 
 /// Kronecker multiply hook for `Poly<Int>` (see [`Ring::poly_mul`]). Returns
@@ -1650,6 +1626,58 @@ mod fast_tests {
             let b = rand_poly_rat(&mut rng, nb, 40);
             assert_eq!(a.mul_schoolbook(&b), a.mul_kronecker(&b), "na={na} nb={nb}");
         }
+    }
+
+    #[test]
+    fn kronecker_mixed_lengths_and_widths() {
+        let mut rng = Lcg::new(29);
+        let mut operand = |n, width| {
+            let mut v: Vec<_> = (0..n).map(|_| Int::from(rng.range(61) - 30)).collect();
+            v[n / 2] = Int::ONE.mul_2k(width) - Int::ONE;
+            v[n - 1] = -Int::ONE;
+            Poly::new(v)
+        };
+        for (n, m, bits) in [(1, 101, 65), (31, 32, 63), (32, 513, 4095), (64, 65, 257)] {
+            let a = operand(n, bits);
+            let b = operand(m, 127);
+            let expected = a.mul_schoolbook(&b);
+            assert_eq!(a.mul_kronecker(&b), expected);
+            assert_eq!(b.mul(&a), expected);
+            assert_eq!(a.mul_kronecker(&a), a.mul_schoolbook(&a));
+        }
+    }
+
+    #[test]
+    fn kronecker_long_borrow_and_omitted_high_digit() {
+        // (x^n − 1)(x^n + 1) = x^(2n) − 1. All unsigned digits
+        // below 2n are maximal, and the final digit must be recovered
+        // from the incoming carry alone.
+        for n in [31, 32, 63, 64, 127] {
+            let x = Poly::monomial(Int::ONE, n);
+            let one = Poly::constant(Int::ONE);
+            let a = x.sub(&one);
+            let b = x.add(&one);
+            assert_eq!(a.mul_kronecker(&b), a.mul_schoolbook(&b));
+            assert_eq!(a.mul_kronecker(&-&b), a.mul_schoolbook(&-&b));
+        }
+    }
+
+    #[test]
+    fn kronecker_mixed_rational_denominators() {
+        let series = |n, denominator: i32| {
+            let mut v: Vec<_> = (0..n)
+                .map(|i| {
+                    let x = Int::from(i % 11 - 5).mul_2k((i % 7 * 17) as u64);
+                    Rational::new(x, Int::from([1, 3, 35, denominator][i as usize % 4]))
+                })
+                .collect();
+            v.push(Rational::MINUS_ONE);
+            Poly::new(v)
+        };
+        let a = series(31, 97);
+        let b = series(129, 101);
+        assert_eq!(a.mul(&b), a.mul_schoolbook(&b));
+        assert_eq!(a.mul_kronecker(&a), a.mul_schoolbook(&a));
     }
 
     #[test]

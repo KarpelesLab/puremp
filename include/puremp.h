@@ -884,6 +884,11 @@ int64_t puremp_quadratic_zeta_discriminant(const PurempQuadraticZeta *z);
 PurempCharacter *puremp_quadratic_zeta_character(const PurempQuadraticZeta *z);
 PurempEulerFactor *puremp_quadratic_zeta_euler_factor(const PurempQuadraticZeta *z, size_t p);
 PurempDirichletSeries *puremp_quadratic_zeta_coefficients(const PurempQuadraticZeta *z, size_t through);
+/* Count ideals of one norm from count <= 2^20 borrowed prime/exponent
+ * pairs. Primes must be strictly increasing and exponents positive.
+ * For norm one, count is zero and both arrays may be NULL. */
+PurempInt *puremp_quadratic_zeta_coefficient_from_prime_powers(const PurempQuadraticZeta *z,
+    const uint64_t *primes, const uint64_t *exponents, size_t count);
 PurempInt *puremp_quadratic_zeta_summatory(const PurempQuadraticZeta *z, uint64_t through);
 PurempRat *puremp_quadratic_zeta_at_nonpositive(const PurempQuadraticZeta *z, uint64_t n);
 

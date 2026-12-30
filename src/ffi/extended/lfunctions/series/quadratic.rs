@@ -35,6 +35,37 @@ operation! {
         z.coefficients(through).ok()
     }
 }
+/// Number of integral ideals of one norm given its prime powers.
+/// Returns an independently owned integer or null on error.
+///
+/// # Safety
+/// A non-null zeta handle must be live. Each non-null array must
+/// contain count readable u64 entries for the duration of this call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn puremp_quadratic_zeta_coefficient_from_prime_powers(
+    z: *const PurempQuadraticZeta,
+    primes: *const u64,
+    exponents: *const u64,
+    count: usize,
+) -> *mut PurempInt {
+    catch_pointer(|| {
+        if count > 1 << 20 {
+            return None;
+        }
+        let z = &unsafe { z.as_ref() }?.0;
+        let mut factors = Vec::new();
+        if count != 0 {
+            let primes = unsafe { borrow_nonempty(primes, count) }?;
+            let exponents = unsafe { borrow_nonempty(exponents, count) }?;
+            factors.try_reserve_exact(count).ok()?;
+            factors.extend(primes.iter().copied().zip(exponents.iter().copied()));
+        }
+        z.coefficient_from_prime_powers(&factors)
+            .ok()
+            .map(to_handle)
+    })
+}
+
 operation! {
     /// Number of nonzero integral ideals of norm at most the given bound.
     fn puremp_quadratic_zeta_summatory(z: PurempQuadraticZeta; through: u64) -> PurempInt {

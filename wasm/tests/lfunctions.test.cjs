@@ -532,6 +532,25 @@ test('quadratic zeta coefficients, splitting, ideal counts and special values', 
     assert.equal(series.coefficient(5).toString(), '2');
 });
 
+test('single ideal counts from unsigned 64-bit prime powers', () => {
+    const k = new QuadraticZeta(-4);
+    const count = (...pairs) => k.coefficientFromPrimePowers(BigUint64Array.of(...pairs));
+    assert.equal(count().toString(), '1');
+    assert.equal(count(3n, 7n).toString(), '0');
+    assert.equal(count(2n, 9n, 3n, 2n, 5n, 4n).toString(), '5');
+    assert.throws(() => count(5n), /pairs/);
+    assert.throws(() => count(5n, 0n), /domain/);
+    assert.throws(() => count(3n, 1n, 9n, 2n), /domain/);
+    assert.throws(() => count(5n, 1n, 5n, 2n), /domain/);
+    assert.throws(() => count(5n, 1n, 3n, 2n), /domain/);
+    assert.throws(() => k.coefficientFromPrimePowers(new BigUint64Array(2 ** 21 + 2)), /pairs/);
+    const p = 18446744073709551557n;
+    const a = count(p, (1n << 64n) - 1n);
+    k.free();
+    assert.equal(a.toString(), '18446744073709551616');
+    assert.equal(new QuadraticZeta(-7).coefficientFromPrimePowers(BigUint64Array.of(p, 1n)).toString(), '0');
+});
+
 test('quadratic Laurent coefficients and zeta derivatives in all rounding modes', () => {
     // Independent reference values from tests/quadratic_analytic.rs.
     const k = new QuadraticZeta(-4);

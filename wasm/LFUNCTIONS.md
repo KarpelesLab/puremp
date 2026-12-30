@@ -412,6 +412,10 @@ as an exact `Rational`.
 ```js
 const { QuadraticZeta } = require('./pkg/lfunctions/puremp.js');
 const field = new QuadraticZeta(-4);
+const powers = BigUint64Array.of(2n, 7n, 3n, 2n, 5n, 9n);
+const ideals = field.coefficientFromPrimePowers(powers);
+console.log(ideals.toString()); // 10 ideals of norm 2^7 * 3^2 * 5^9
+ideals.free();
 const count = field.summatory(10);
 const value = field.zetaAtNonpositive(0);
 console.log(count.toString(), value.toString()); // 9 -1/4
@@ -419,6 +423,12 @@ value.free();
 count.free();
 field.free();
 ```
+
+For one norm, `coefficientFromPrimePowers(powers)` takes a read-only
+`BigUint64Array` of alternating primes and exponents, up to 2²⁰ pairs.
+Primes must be strictly increasing and exponents positive. Each entry
+uses the full unsigned 64-bit range. The empty array represents norm one.
+The result is an independent `Int`.
 
 At a real `Float` argument s, use `zeta(s)` and `zetaDerivative(s)`.
 With a `ComplexValue`, use `complexZeta(s)`, `complexZetaDerivative(s)`,

@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import patch
 
 from puremp import (Complex, DirichletCharacter, DirichletSeries, EulerFactor,
-                    Float, QuadraticZeta, Rational, RoundingMode)
+                    Float, Int, QuadraticZeta, Rational, RoundingMode)
 
 
 class QuadraticFields(unittest.TestCase):
@@ -25,6 +25,29 @@ class QuadraticFields(unittest.TestCase):
             zeta = DirichletSeries.zeta(100)
             self.assertEqual(a, zeta * zeta.twist(k.character))
             self.assertEqual(a.summatory(100), k.summatory(100))
+
+    def test_factored_ideal_norms(self):
+        k = QuadraticZeta(-4)
+        count = k.coefficient_from_prime_powers
+        self.assertEqual(count([]), 1)
+        self.assertEqual(count([(3, 11)]), 0)
+        self.assertEqual(count(iter([(2, 7), (3, 2), (5, 9)])), 10)
+        largest = 18446744073709551557
+        result = count([(largest, (1 << 64) - 1)])
+        self.assertIsInstance(result, Int)
+        self.assertEqual(result, 1 << 64)
+        self.assertEqual(QuadraticZeta(-7).coefficient_from_prime_powers([(largest, 1)]), 0)
+        for pairs in ([(2, 0)], [(5, 1), (5, 2)], [(5, 1), (3, 2)], [(3, 1), (9, 1)], [(2,)]):
+            with self.assertRaises(ValueError):
+                count(pairs)
+        for pair in ((2, -1), (-2, 1), (5, 1 << 64), (1 << 64, 2)):
+            with self.assertRaises(OverflowError):
+                count([pair])
+        with self.assertRaises(TypeError):
+            count([(5, 1.5)])
+        with patch.object(QuadraticZeta._api, "coefficient_from_prime_powers", None):
+            with self.assertRaises(NotImplementedError):
+                count([(5, 1)])
 
     def test_special_values(self):
         k = QuadraticZeta(-4)

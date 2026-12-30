@@ -741,6 +741,7 @@ _k.optional("discriminant", _I64, _K)
 _k.optional("character", _H, _K)
 _k.optional("euler_factor", _E, _K, _Size)
 _k.optional("coefficients", _S, _K, _Size)
+_k.optional("coefficient_from_prime_powers", _I, _K, _ct.POINTER(_U64), _ct.POINTER(_U64), _Size)
 _k.optional("summatory", _I, _K, _U64)
 _k.optional("at_nonpositive", _R, _K, _U64)
 for _name in ("residue", "finite_part", "euler_kronecker"):
@@ -785,6 +786,22 @@ class QuadraticZeta(_Object):
     def coefficients(self, through):
         """Return a DirichletSeries counting ideals of each positive norm."""
         return self._call("coefficients", self, _size(through), result=DirichletSeries)
+
+    def coefficient_from_prime_powers(self, factors):
+        """Count ideals of a norm given by up to 2**20 (prime, exponent) pairs.
+
+        Primes must be strictly increasing and exponents positive. Both
+        entries are unsigned 64-bit integers. The empty iterable gives one.
+        """
+        primes, exponents = [], []
+        for p, e in factors:
+            if len(primes) >= 1 << 20:
+                raise ValueError("expected at most 2**20 prime powers")
+            primes.append(_integer(p, 64))
+            exponents.append(_integer(e, 64))
+        n = len(primes)
+        return self._call("coefficient_from_prime_powers", self, (_U64 * n)(*primes),
+                          (_U64 * n)(*exponents), n, result=Int)
 
     def summatory(self, through):
         """Count nonzero integral ideals of norm at most through, up to 2**48."""

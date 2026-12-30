@@ -302,6 +302,34 @@ static void hardy(void) {
     puremp_float_free(zero);
 }
 
+static void factored_ideal_norms(void) {
+    PurempQuadraticZeta *k = puremp_quadratic_zeta_new(-4);
+    uint64_t primes[] = { 2, 3, 5 };
+    uint64_t powers[] = { 7, 2, 9 };
+    integer(puremp_quadratic_zeta_coefficient_from_prime_powers(k, NULL, NULL, 0), 1);
+    integer(puremp_quadratic_zeta_coefficient_from_prime_powers(k, primes, powers, 3), 10);
+    assert(!puremp_quadratic_zeta_coefficient_from_prime_powers(NULL, primes, powers, 3));
+    assert(!puremp_quadratic_zeta_coefficient_from_prime_powers(k, NULL, powers, 3));
+    assert(!puremp_quadratic_zeta_coefficient_from_prime_powers(k, primes, NULL, 3));
+    assert(!puremp_quadratic_zeta_coefficient_from_prime_powers(k, primes, powers, SIZE_MAX));
+    powers[1] = 1;
+    integer(puremp_quadratic_zeta_coefficient_from_prime_powers(k, primes, powers, 3), 0);
+    primes[2] = 9;
+    assert(!puremp_quadratic_zeta_coefficient_from_prime_powers(k, primes, powers, 3));
+    primes[2] = 3;
+    assert(!puremp_quadratic_zeta_coefficient_from_prime_powers(k, primes, powers, 3));
+    powers[1] = 0;
+    assert(!puremp_quadratic_zeta_coefficient_from_prime_powers(k, primes, powers, 2));
+    primes[0] = UINT64_C(18446744073709551557);
+    powers[0] = UINT64_MAX;
+    PurempInt *count = puremp_quadratic_zeta_coefficient_from_prime_powers(k, primes, powers, 1);
+    puremp_quadratic_zeta_free(k);
+    PurempInt *expected = puremp_int_from_str("18446744073709551616");
+    assert(count && expected && puremp_int_cmp(count, expected) == 0);
+    puremp_int_free(count);
+    puremp_int_free(expected);
+}
+
 static void quadratic_ideals(void) {
     assert(!puremp_quadratic_zeta_new(1));
     assert(!puremp_quadratic_zeta_new(-12));
@@ -418,6 +446,7 @@ int main(void) {
     gram_points();
     hardy();
     characters(one, s);
+    factored_ideal_norms();
     quadratic_ideals();
     quadratic_values(one, two, z1, s);
     hurwitz(zero, one, s);

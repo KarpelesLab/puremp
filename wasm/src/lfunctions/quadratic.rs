@@ -47,6 +47,18 @@ impl QuadraticZeta {
         ))
     }
 
+    /// Count ideals of one norm given as up to 2^20 consecutive
+    /// (prime, exponent) pairs in a BigUint64Array.
+    #[wasm_bindgen(js_name=coefficientFromPrimePowers)]
+    pub fn coefficient_from_prime_powers(&self, factors: &[u64]) -> JsResult<Int> {
+        let (pairs, tail) = factors.as_chunks::<2>();
+        if !tail.is_empty() || pairs.len() > 1 << 20 {
+            return Err(JsError::new("expected up to 2^20 prime and exponent pairs"));
+        }
+        let factors: Vec<_> = pairs.iter().map(|&[p, e]| (p, e)).collect();
+        Ok(Int(self.0.coefficient_from_prime_powers(&factors)?))
+    }
+
     /// Total count through N ≤ 2^48. All such integers are exact JS numbers.
     pub fn summatory(&self, through: f64) -> JsResult<Int> {
         Ok(Int(self.0.summatory(endpoint(through)?)?))

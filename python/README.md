@@ -623,6 +623,8 @@ product of the Riemann zeta function and Dirichlet beta.
 True
 >>> k.coefficients(10).coefficient(5) == 2
 True
+>>> k.coefficient_from_prime_powers([(2, 7), (3, 2), (5, 2**64 - 1)]) == 2**64
+True
 >>> k.summatory(10) == 9
 True
 >>> k.zeta_at_nonpositive(0) == Rational(-1, 4)
@@ -637,6 +639,11 @@ True
 `coefficients(N)` returns a `DirichletSeries` counting ideals of each
 positive norm through N ≤ 2²⁰. `summatory(N)` counts the ideals directly
 for N ≤ 2⁴⁸. `euler_factor(p)` gives the local factor at a prime.
+
+For one norm, `coefficient_from_prime_powers(factors)` accepts an iterable
+of up to 2²⁰ pairs `(prime, exponent)` of unsigned 64-bit integers. Supply
+strictly increasing primes and positive exponents. The empty iterable
+represents norm one. The result is an exact `Int`.
 
 `zeta(s)` and `zeta_derivative(s)` return a `Float` for real arguments
 and a `Complex` for complex arguments. At the pole s = 1 use `residue()`,

@@ -71,6 +71,8 @@ test('web arithmetic sums preserve wide indices and independent integer results'
     assert.equal(pair.get(0).toString(), '212');
     assert.equal(pair.get(1).toString(), '303963552392');
     const field = new QuadraticZeta(-4);
+    const powers = BigUint64Array.of(2n, 7n, 5n, (1n << 64n) - 1n);
+    assert.equal(field.coefficientFromPrimePowers(powers).toString(), '18446744073709551616');
     assert.equal(field.summatory(10000000007).toString(), '7853981374');
     assert.equal(field.xi(new ComplexValue(f(1), f(0))).real.toNumber(), 0.25);
     const traces = field.eulerFactor(5).powerSums(2);

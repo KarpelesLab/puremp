@@ -70,14 +70,18 @@ fn enclosure(lower: Rational, upper: Rational, parts: &[(usize, P)]) -> Result<C
     let midpoint = lower.add(&upper).mul(&half);
     let error = upper.sub(&lower).mul(&half);
     // Exactly one squarefree factor changes sign or vanishes at an endpoint.
-    let multiplicity = parts
-        .iter()
-        .find(|(_, p)| {
-            let sign = p.eval(&lower).signum();
-            sign == 0 || sign != p.eval(&upper).signum()
-        })
-        .ok_or(Error::NoConvergence)?
-        .0;
+    let multiplicity = if let [(m, _)] = parts {
+        *m
+    } else {
+        parts
+            .iter()
+            .find(|(_, p)| {
+                let sign = p.eval(&lower).signum();
+                sign == 0 || sign != p.eval(&upper).signum()
+            })
+            .ok_or(Error::NoConvergence)?
+            .0
+    };
     Ok(CertifiedRoot {
         lower,
         upper,
@@ -94,6 +98,9 @@ fn enclosure(lower: Rational, upper: Rational, parts: &[(usize, P)]) -> Result<C
 ///
 /// The initial Sturm counts and all bisections use exact rational arithmetic.
 /// Each split consumes one unit of the shared `max_bisections` budget.
+/// A Newton prediction can skip directly to a finer dyadic cell
+/// after verifying its endpoint signs. This charges the same number
+/// of splits as ordinary bisection, including exact midpoint hits.
 /// The budget bounds the number of splits, excluding polynomial GCDs and
 /// evaluations. No partial results are returned when the budget is exhausted.
 ///
@@ -134,20 +141,38 @@ pub fn isolate_real_roots(
     let exp = bound_exponent(&sf)?;
     let target = bits + exp as u64;
     let bound = Rational::power_of_two(exp);
-    let left = chain.variations(&bound.neg());
-    let right = chain.variations(&bound);
-    let mut stack = vec![(bound.neg(), bound, left, right, 0u64)];
+    let inner_exp = chain.dyadic_bound_exponent().max(1).min(i64::from(exp)) as i32;
+    let mut stack = vec![(bound.neg(), bound, chain.real_root_count(), 0, 0u64)];
     let mut out: Vec<CertifiedRoot> = Vec::new();
     let mut remaining = max_bisections;
     while let Some((mut lo, mut hi, left, right, mut depth)) = stack.pop() {
-        // Sturm variations count roots in (lo,hi], including any root
-        // exactly at the split once, in the left subinterval.
-        match left.checked_sub(right).ok_or(Error::NoConvergence)? {
+        // The difference of the two right-hand counts includes
+        // a root exactly at the split only in the left subinterval.
+        let count = left.checked_sub(right).ok_or(Error::NoConvergence)?;
+        if depth == 1
+            && count != 0
+            && inner_exp < exp
+            && !(count == 1 && hi.is_zero() && chain.sign_at(&hi) == 0)
+        {
+            // Just after splitting at zero, skip the empty outer
+            // halves certified by the stricter Fujiwara bound. Every
+            // skipped split is still charged. A singleton root at
+            // zero was already found and needs no such splits.
+            let skipped = (exp - inner_exp) as usize;
+            remaining = remaining.checked_sub(skipped).ok_or(Error::ResourceLimit)?;
+            depth += skipped as u64;
+            if hi.is_zero() {
+                lo = Rational::power_of_two(inner_exp).neg();
+            } else {
+                hi = Rational::power_of_two(inner_exp);
+            }
+        }
+        match count {
             0 => continue,
             1 => {}
             _ => {
                 let mid = bisect(&lo, &hi, &mut remaining)?;
-                let center = chain.variations(&mid);
+                let center = chain.count_real_roots_greater_than(&mid);
                 stack.push((mid.clone(), hi, center, right, depth + 1));
                 stack.push((lo, mid, left, center, depth + 1));
                 continue;
@@ -160,7 +185,23 @@ pub fn isolate_real_roots(
         if sign == 0 {
             lo = hi.clone();
         } else {
+            let mut retry = depth;
             while depth < target || out.last().is_some_and(|r| r.upper >= lo) {
+                let steps = target.saturating_sub(depth).min(remaining as u64);
+                if depth >= retry && steps >= 40 {
+                    let e = i64::from(exp) + 1 - depth as i64;
+                    if let Some((a, b, used)) = chain.refine_grid(&lo, &hi, sign, e, steps) {
+                        remaining -= used as usize;
+                        depth += used;
+                        lo = a;
+                        hi = b;
+                        if lo == hi {
+                            break;
+                        }
+                        continue;
+                    }
+                    retry = depth + 8;
+                }
                 let mid = bisect(&lo, &hi, &mut remaining)?;
                 let s = chain.sign_at(&mid);
                 if s == 0 {

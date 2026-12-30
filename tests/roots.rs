@@ -212,3 +212,37 @@ fn certified_close_roots_have_disjoint_closed_bounds() {
         Err(Error::ResourceLimit)
     );
 }
+
+#[test]
+fn certified_bisection_grid_and_exact_budget() {
+    use puremp::{Rational as R, roots::isolate_real_roots};
+    // The initial bracket [-4,4] has width 8. A root with odd
+    // numerator and denominator 2^137 first occurs at depth 140.
+    let circle = Poly::new(vec![R::ONE, R::ZERO, R::ONE]);
+    for sign in [-1, 1] {
+        let x = R::ONE.add(&R::power_of_two(-137)).mul(&R::from(sign));
+        let p = circle.mul(&Poly::new(vec![x.neg(), R::ONE]));
+        assert_eq!(isolate_real_roots(&p, 1024, 139), Err(Error::ResourceLimit));
+        let rows = isolate_real_roots(&p, 1024, 140).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].lower, x);
+        assert_eq!(rows[0].upper, x);
+        assert_eq!(rows[0].error, R::ZERO);
+    }
+    // Each root of x²−2 needs depth 259, sharing the first split.
+    let p = Poly::new(vec![R::from(-2), R::ZERO, R::ONE]);
+    assert_eq!(isolate_real_roots(&p, 256, 516), Err(Error::ResourceLimit));
+    let rows = isolate_real_roots(&p, 256, 517).unwrap();
+    for row in rows {
+        assert_eq!(row.error, R::power_of_two(-256));
+        assert!(row.lower.mul(&R::power_of_two(255)).is_integer());
+        assert_ne!(p.eval(&row.lower).signum(), p.eval(&row.upper).signum());
+    }
+    // The tighter outer bound must not charge any extra bisections
+    // on the negative half when its only root is exactly zero.
+    let f = Poly::new(vec![R::ZERO, R::from(-65536), R::ZERO, R::ZERO, R::ONE]);
+    let roots = isolate_real_roots(&f, 80, 98).unwrap();
+    assert_eq!(roots[0].lower, R::ZERO);
+    assert_eq!(roots[0].upper, R::ZERO);
+    assert_eq!(isolate_real_roots(&f, 80, 97), Err(Error::ResourceLimit));
+}

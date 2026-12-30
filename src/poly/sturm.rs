@@ -220,7 +220,7 @@ impl SturmSequence {
     // the geometric series. This Fujiwara bound keeps large
     // low-degree coefficients from dominating the initial width.
     #[cfg(feature = "float")]
-    fn dyadic_bound(&self) -> Rational {
+    pub(crate) fn dyadic_bound_exponent(&self) -> i64 {
         let (leading, rest) = self.chain[0].split_last().unwrap();
         let e = rest
             .iter()
@@ -233,7 +233,12 @@ impl SturmSequence {
             })
             .max()
             .unwrap_or(0);
-        Rational::from_binary(Int::ONE, e + 1)
+        e + 1
+    }
+
+    #[cfg(feature = "float")]
+    fn dyadic_bound(&self) -> Rational {
+        Rational::from_binary(Int::ONE, self.dyadic_bound_exponent())
     }
 
     #[cfg(feature = "algebraic")]
@@ -539,6 +544,74 @@ fn predict(p: &[Int], prefix: &Int, mut e: i64, remaining: u64) -> Option<Int> {
         step *= 2;
     }
     Some(n.div_2k_trunc(3))
+}
+
+#[cfg(feature = "roots")]
+impl SturmSequence {
+    // Try to jump several steps of the certified solver's *absolute*
+    // bisection grid. The endpoints of the current cell are consecutive
+    // multiples of 2^e. The same prediction as for relative rounding
+    // works once we know a short, nonzero significand prefix.
+    pub(crate) fn refine_grid(
+        &self,
+        lo: &Rational,
+        hi: &Rational,
+        upper: i32,
+        e: i64,
+        steps: u64,
+    ) -> Option<(Rational, Rational, u64)> {
+        let endpoint = if lo.is_positive() {
+            lo
+        } else if hi.is_negative() {
+            hi
+        } else {
+            return None;
+        };
+        let shift = -e - i64::from(endpoint.denominator().trailing_zeros());
+        let prefix = endpoint.numerator().mul_2k(u64::try_from(shift).ok()?);
+        if prefix.bit_len() < 9 {
+            return None;
+        }
+        // Grow progressively, so an easy dyadic root at shallow
+        // depth does not trigger a huge allocation for a large target.
+        let steps = steps.min(512.max(4 * u64::from(prefix.bit_len())));
+        let n = predict(&self.chain[0], &prefix, e, steps)?;
+        let grid = e - steps as i64;
+        let at = |m: &Int| {
+            let x = Rational::from_binary(m.clone(), grid);
+            if x < *lo || x > *hi {
+                return None;
+            }
+            // lo can itself be a different, excluded root.
+            let sign = if x == *lo { -upper } else { self.sign_at(&x) };
+            Some((x, sign))
+        };
+        // If the grid hits a dyadic root, its index has one trailing
+        // zero for each unnecessary bisection. It is strictly inside
+        // the old cell, so this count is less than steps.
+        let hit = |m: &Int, x: Rational| (x.clone(), x, steps - u64::from(m.trailing_zeros()));
+        let (x, a) = at(&n)?;
+        if a == 0 {
+            return Some(hit(&n, x));
+        }
+        let next = if a == upper {
+            n.sub(&Int::ONE)
+        } else {
+            n.add(&Int::ONE)
+        };
+        let (y, b) = at(&next)?;
+        if b == 0 {
+            return Some(hit(&next, y));
+        }
+        if a == b {
+            return None;
+        }
+        Some(if a == upper {
+            (y, x, steps)
+        } else {
+            (x, y, steps)
+        })
+    }
 }
 
 // The squarefree polynomial p has one root x in (lo, hi]. A fixed

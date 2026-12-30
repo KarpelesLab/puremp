@@ -9,7 +9,7 @@ const bytes = await readFile(new URL('../pkg/web/lfunctions/puremp_bg.wasm', imp
 const {
     CharacterFamily, PeriodicDirichletSeries, PowerFreePlan,
     default: init, Float, Int, Rational, ComplexValue, Interval, DirichletCharacter,
-    DirichletSeries, EulerFactor, EulerProductPlan, QuadraticZeta, MertensPlan,
+    DirichletSeries, EulerFactor, EulerProductPlan, QuadraticZeta, QuadraticIdealPlan, MertensPlan,
     QExpansion, ModularFormBasis, HeckePeriodRelations,
 } = await import('data:text/javascript;base64,' + js.toString('base64'));
 await init({
@@ -82,6 +82,17 @@ test('web Euler-product callback, finite sums and coefficient bounds', () => {
     assert.equal(rebuilt.partialSum(f(1), 53).toNumber(), 11 / 6);
     const c = rebuilt.complexPartialSum(new ComplexValue(f(1.25), f(0.75)), 53);
     assert.equal(c.imag.toNumber(), -0.39472765177748624);
+});
+
+test('web quadratic ideal plan has an independent character prefix', () => {
+    const field = new QuadraticZeta(5);
+    const plan = new QuadraticIdealPlan(field, 10000000007);
+    field.free();
+    assert.equal(plan.through, 10000000007n);
+    const count = plan.summatory(plan.through);
+    plan.free();
+    assert.equal(count.toString(), '4304089373');
+    count.free();
 });
 
 test('web power-free plans and character families retain exact results', () => {

@@ -1,13 +1,13 @@
 //! Dedekind zeta functions for quadratic fields.
 use super::{
     characters::DirichletCharacter,
-    series::{DirichletSeries, EulerFactor},
+    series::{DirichletSeries, EulerFactor, term_index},
     signed,
     summatory::endpoint,
     unsigned,
 };
 use crate::{Float, Int, JsResult, Rational, bits, matrix::ComplexValue, rounding};
-use puremp::lfunctions::QuadraticZeta as Zeta;
+use puremp::lfunctions::{QuadraticIdealPlan as Plan, QuadraticZeta as Zeta};
 use wasm_bindgen::prelude::*;
 
 /// A quadratic field specified by its fundamental discriminant.
@@ -106,4 +106,38 @@ analytic_methods! {
     complex_zeta_derivative => complexZetaDerivative: checked_complex_zeta_derivative, ComplexValue;
     completed_zeta => completedZeta: checked_completed_zeta, ComplexValue;
     xi => xi: checked_xi, ComplexValue;
+}
+
+/// Reuse character sums to count integral ideals through a bound ≤ 2^56.
+#[wasm_bindgen]
+pub struct QuadraticIdealPlan(Plan);
+
+#[wasm_bindgen]
+impl QuadraticIdealPlan {
+    #[wasm_bindgen(constructor)]
+    pub fn new(
+        field: &QuadraticZeta,
+        #[wasm_bindgen(unchecked_param_type = "number | bigint")] through: JsValue,
+    ) -> JsResult<Self> {
+        Ok(Self(Plan::new(&field.0, term_index(through)?)?))
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn discriminant(&self) -> i32 {
+        self.0.discriminant() as i32
+    }
+
+    /// The bound as a BigInt, even for small values.
+    #[wasm_bindgen(getter)]
+    pub fn through(&self) -> u64 {
+        self.0.through()
+    }
+
+    /// Total count at a nonnegative safe integer or BigInt within the plan.
+    pub fn summatory(
+        &self,
+        #[wasm_bindgen(unchecked_param_type = "number | bigint")] n: JsValue,
+    ) -> JsResult<Int> {
+        Ok(Int(self.0.summatory(term_index(n)?)?))
+    }
 }

@@ -573,6 +573,23 @@ returns R, `finitePart(bits, mode?)` returns C, and
 objects. See [quadratic zeta](../docs/quadratic_zeta.md) for
 normalizations and limits.
 
+For repeated totals through 2⁵⁶, `new QuadraticIdealPlan(field, N)`
+copies the needed character sums. The plan exposes the field
+`discriminant` as a number and its inclusive `through` bound as a
+BigInt. Both N and the argument of `plan.summatory(n)` can be
+nonnegative safe JavaScript numbers or BigInts.
+
+```js
+const { QuadraticZeta, QuadraticIdealPlan } = require('./pkg/lfunctions/puremp.js');
+const field = new QuadraticZeta(-4);
+const plan = new QuadraticIdealPlan(field, 1n << 56n);
+field.free();
+const count = plan.summatory((1n << 48n) + 1n);
+plan.free();
+console.log(count.toString()); // 221069929749819
+count.free();
+```
+
 ## Exact modular forms
 
 `QExpansion` stores rational coefficients with signed exponents

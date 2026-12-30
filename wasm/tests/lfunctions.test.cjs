@@ -4,7 +4,7 @@ const {
     CharacterFamily, PeriodicDirichletSeries, PowerFreePlan,
     SturmSequence,
     Float, Interval, CertifiedZero, Rational, RationalVector, ComplexValue,
-    DirichletCharacter: Character, QuadraticZeta,
+    DirichletCharacter: Character, QuadraticZeta, QuadraticIdealPlan,
     Int, IntVector, IntMatrix, EulerFactor, EulerProductPlan, DirichletSeries, MertensPlan,
     QExpansion, ModularFormBasis, LevelOneCuspForm, ManinRelations, HeckePeriodRelations, ramanujanTau,
 } = require('../pkg/lfunctions/puremp.js');
@@ -928,6 +928,27 @@ test('theta slopes and increasing-branch Gram points in every rounding mode', ()
     assert.throws(() => Float.gramPoint(1, 8161), /resource/);
     assert.throws(() => Float.gramPoint(0, 80, 'none'), /rounding/);
     assert.throws(() => f(2 ** 30 + 1).riemannSiegelThetaDerivative(), /resource/);
+});
+
+test('quadratic ideal plans outlive fields and support BigInt endpoints', () => {
+    const field = new QuadraticZeta(-4);
+    const through = 1n << 56n;
+    const plan = new QuadraticIdealPlan(field, through);
+    assert.equal(plan.through, through);
+    assert.equal(plan.discriminant, -4);
+    for (const n of [-1, 0.5, 2 ** 53, -1n, 1n << 64n]) {
+        assert.throws(() => new QuadraticIdealPlan(field, n), /integer|BigInt/);
+        assert.throws(() => plan.summatory(n), /integer|BigInt/);
+    }
+    assert.throws(() => new QuadraticIdealPlan(field, through + 1n), /resource/);
+    field.free();
+    assert.throws(() => plan.summatory(through + 1n), /domain/);
+    assert.equal(plan.summatory(0n).toString(), '0');
+    assert.equal(plan.summatory(10).toString(), '9');
+    const count = plan.summatory((1n << 48n) + 1n);
+    plan.free();
+    assert.equal(count.toString(), '221069929749819');
+    count.free();
 });
 
 test('power-free counts preserve unsigned 64-bit bounds', () => {

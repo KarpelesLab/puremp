@@ -1,13 +1,15 @@
 //! Work only at prime powers when multiplicativity has been verified.
 
-use super::{DirichletSeries, EulerProductPlan, Int, MAX_LIMBS, Result, accumulate, charge};
+use super::{
+    DirichletSeries, EulerProductPlan, Int, MAX_LIMBS, Result, accumulate, charge, divide_power,
+};
 use alloc::vec;
 
 #[derive(Clone, Copy)]
 pub(super) enum Operation<'a> {
     Product(&'a DirichletSeries),
     Inverse,
-    Power(i64),
+    Power(i64, u64),
 }
 
 impl DirichletSeries {
@@ -65,7 +67,7 @@ impl EulerProductPlan {
                 let mut x = match op {
                     Operation::Product(b) => a[q - 1].add(&b.coefficients[q - 1]),
                     Operation::Inverse => -&a[q - 1],
-                    Operation::Power(r) => a[q - 1].mul(&Int::from_i128(i128::from(r) * j)),
+                    Operation::Power(r, _) => a[q - 1].mul(&Int::from_i128(i128::from(r) * j)),
                 };
                 charge(&mut remaining, &x)?;
                 let mut d = p;
@@ -79,19 +81,21 @@ impl EulerProductPlan {
                         Operation::Inverse => {
                             accumulate(&mut remaining, &mut x, left, &c[m - 1], true)?
                         }
-                        Operation::Power(r) => {
-                            // Local logarithmic derivative: j c_j =
-                            // ∑_{i=1}^j ((r+1)i−j) a_i c_{j−i}.
-                            let weight = (i128::from(r) + 1) * i - j;
+                        Operation::Power(r, s) => {
+                            // At the prime powers, s j c_j =
+                            // ∑_{i=1}^j (r i−s (j−i)) a_i c_{j−i}.
+                            let weight = i128::from(r) * i - i128::from(s) * (j - i);
                             let scaled = c[m - 1].mul(&Int::from_i128(weight));
                             accumulate(&mut remaining, &mut x, left, &scaled, false)?;
                         }
                     }
                     d *= p;
                 }
-                if j > 1 && matches!(op, Operation::Power(_)) {
+                if let Operation::Power(_, s) = op
+                    && (j > 1 || s > 1)
+                {
                     remaining += x.limbs().len();
-                    x = x.div_exact(&Int::from_i128(j));
+                    x = divide_power(&x, &Int::ONE, j as u8, s)?;
                     charge(&mut remaining, &x)?;
                 }
                 c[q - 1] = x;

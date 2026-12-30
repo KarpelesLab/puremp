@@ -331,6 +331,53 @@ impl DirichletSeries {
         Ok(Self { coefficients })
     }
 
+    /// Exact normalized root for Dirichlet convolution.
+    ///
+    /// For degree k returns b with b(1) = 1 and bᵏ = self through [`Self::through`].
+    /// Only the known prefix is tested. More terms can invalidate the root.
+    /// A zero degree, an empty prefix, a(1) ≠ 1, or a nonintegral
+    /// coefficient gives [`Error::Domain`]. The usual table and
+    /// accumulation limits apply.
+    ///
+    /// ```
+    /// use puremp::{Error, lfunctions::DirichletSeries};
+    /// let d = DirichletSeries::divisor_sigma(0, 100)?;
+    /// let zeta = DirichletSeries::zeta(100)?;
+    /// assert_eq!(d.root(2)?, zeta);
+    /// assert_eq!(zeta.root(2), Err(Error::Domain));
+    /// # Ok::<(), Error>(())
+    /// ```
+    pub fn root(&self, degree: u64) -> Result<Self> {
+        self.pow_ratio(1, degree)
+    }
+
+    /// Normalized rational power for convolution, with exact integer output.
+    ///
+    /// The result b has b(1) = 1 and bᵠ = aᵖ through the known bound,
+    /// where p is the numerator and q the denominator. The input must
+    /// have a(1) = 1, even for exponent zero or an integral exponent.
+    /// Use [`Self::pow`] for ordinary powers without this restriction.
+    ///
+    /// Returns [`Error::Domain`] for an empty or unnormalized input,
+    /// q = 0 or any nonintegral coefficient, and [`Error::ResourceLimit`]
+    /// when a coefficient table or intermediate exceeds the limb budget.
+    pub fn pow_ratio(&self, numerator: i64, denominator: u64) -> Result<Self> {
+        if denominator == 0 || self.coefficients.first() != Some(&Int::ONE) {
+            return Err(Error::Domain);
+        }
+        let (mut g, mut b) = (numerator.unsigned_abs(), denominator);
+        while b != 0 {
+            (g, b) = (b, g % b);
+        }
+        // The gcd may be 2^63 for i64::MIN or even larger when p = 0.
+        let p = (i128::from(numerator) / i128::from(g)) as i64;
+        let q = denominator / g;
+        if q == 1 {
+            return self.pow(p);
+        }
+        self.power_recurrence(p, q)
+    }
+
     /// Signed convolution power. Exponent zero gives [`Self::unit`] even for
     /// the zero series. Negative exponents require an invertible first
     /// coefficient as in [`Self::inverse`].
@@ -368,29 +415,40 @@ impl DirichletSeries {
             }
         }
 
-        if self.coefficients[0].is_one() && self.coefficients[1..].iter().all(Int::is_zero) {
-            return Self::unit(n);
-        }
-        let omega = prime_counts(n);
-        if native::dense(self) {
-            if let Some(series) = native::power(self, exponent, &omega) {
-                return Ok(series);
+        self.power_recurrence(exponent, 1)
+    }
+
+    fn power_recurrence(&self, numerator: i64, denominator: u64) -> Result<Self> {
+        if self.coefficients[0].is_one() {
+            let Some(first) = self.coefficients[1..].iter().find(|x| !x.is_zero()) else {
+                return Self::unit(self.through());
+            };
+            // At the first nonzero index m > 1 we need q b(m) = p a(m).
+            // Since gcd(p,q) = 1, reject q ∤ a(m) before building a table.
+            if denominator > 1 && !first.rem_trunc(&Int::from(denominator)).is_zero() {
+                return Err(Error::Domain);
             }
-            if let Some(result) = self.local(Operation::Power(exponent)) {
+        }
+        let omega = prime_counts(self.through());
+        if native::dense(self) {
+            if let Some(result) = native::power(self, numerator, denominator, &omega) {
+                return result;
+            }
+            if let Some(result) = self.local(Operation::Power(numerator, denominator)) {
                 return result;
             }
         }
-        self.general_power(exponent, &omega)
+        self.general_power(numerator, denominator, &omega)
     }
 
     // Ω counts prime factors with multiplicity. D(a)(n) = Ω(n) a(n)
-    // is a derivation under convolution. For b = a^r solve
-    // a * D(b) = r D(a) * b, even for a very large signed r.
-    fn general_power(&self, exponent: i64, omega: &[u8]) -> Result<Self> {
+    // is a derivation under convolution. For bᵠ = aᵖ solve
+    // q a * D(b) = p D(a) * b, checking exact division for q > 1.
+    fn general_power(&self, numerator: i64, denominator: u64, omega: &[u8]) -> Result<Self> {
         let n = self.through();
         let c = &self.coefficients[0];
         let mut coefficients = vec![Int::ZERO; n];
-        coefficients[0] = Limits::new(0, 1 << 24, 0).pow(c, exponent.unsigned_abs())?;
+        coefficients[0] = Limits::new(0, 1 << 24, 0).pow(c, numerator.unsigned_abs())?;
         let mut remaining = MAX_LIMBS;
         charge(&mut remaining, &coefficients[0])?;
         let mut scaled = Vec::with_capacity(n.ilog2() as usize);
@@ -401,20 +459,21 @@ impl DirichletSeries {
                 continue;
             }
             let count = omega[m];
-            if m > 1 && !(count == 1 && c.is_one()) {
+            if m > 1 && !(denominator == 1 && count == 1 && c.is_one()) {
                 remaining += b.limbs().len();
-                *b = b.div_exact(&c.mul_u64(u64::from(count)));
+                *b = divide_power(b, c, count, denominator)?;
                 charge(&mut remaining, b)?;
             }
             if m > n / 2 {
                 continue;
             }
-            // For fixed m, r Ω(d) − Ω(m) takes at most log₂(N/m) values.
+            // For fixed m, p Ω(d) − q Ω(m) takes at most log₂(N/m) values.
             // Scaling b(m) once per distinct weight saves repeated products.
             scaled.clear();
             let mut budget = MAX_LIMBS;
             for k in 1..=(n / m).ilog2() {
-                let weight = i128::from(exponent) * i128::from(k) - i128::from(count);
+                let weight = i128::from(numerator) * i128::from(k)
+                    - i128::from(denominator) * i128::from(count);
                 let value = b.mul(&Int::from_i128(weight));
                 charge(&mut budget, &value)?;
                 scaled.push(value);
@@ -492,6 +551,22 @@ impl DirichletSeries {
         }
         Ok(sums)
     }
+}
+
+// Divide by q a(1) Ω(n). For q=1 integrality follows from the
+// signed power contract. For q>1 we have a(1)=1 and Ω(n)≤20,
+// so q Ω(n) fits in u128 even at the largest denominator.
+fn divide_power(value: &Int, first: &Int, count: u8, denominator: u64) -> Result<Int> {
+    if denominator == 1 {
+        return Ok(value.div_exact(&first.mul_u64(u64::from(count))));
+    }
+    debug_assert!(first.is_one());
+    let divisor = Int::from_u128(u128::from(denominator) * u128::from(count));
+    let (v, rem) = value.div_rem_trunc(&divisor);
+    if !rem.is_zero() {
+        return Err(Error::Domain);
+    }
+    Ok(v)
 }
 
 // Every prime power dividing m contributes one to Ω(m).

@@ -77,6 +77,58 @@ cargo test --release --no-default-features --features lfunctions \
   --lib series_arithmetic_timings -- --ignored --nocapture --test-threads=1
 ```
 
+### Exact convolution roots and rational powers
+
+For a nonempty prefix with a(1) = 1, `root(k)` returns the unique
+integer prefix b with b(1) = 1 whose k-fold convolution equals a.
+`pow_ratio(p, q)` solves bᵠ = aᵖ with the same normalization and
+reduces p/q before computing. It accepts any `i64` numerator,
+including negative values. Both the degree k and the denominator q
+must be positive `u64` values.
+
+These operations test integrality **only through the supplied bound**.
+For example, [1, 2, 0] has square root [1, 1, 0]. Appending zero to
+the input would require 2 b(4) + b(2)² = 0, so the fourth coefficient
+would be −1/2. A nonintegral coefficient gives `Error::Domain`, as
+does a zero degree or denominator, an empty prefix or a(1) ≠ 1.
+The normalization requirement applies even when p/q is an integer.
+
+```rust
+use puremp::{Error, Int, lfunctions::DirichletSeries as D};
+
+let divisors = D::divisor_sigma(0, 100)?;
+let zeta = D::zeta(100)?;
+assert_eq!(divisors.root(2)?, zeta);
+assert_eq!(divisors.pow_ratio(-3, 2)?, zeta.pow(-3)?);
+let a = D::new([1, 2, 0, 0].map(Int::from).to_vec())?;
+assert_eq!(a.truncate(3)?.root(2)?.coefficients(), [1, 1, 0].map(Int::from));
+assert_eq!(a.root(2), Err(Error::Domain));
+# Ok::<(), Error>(())
+```
+
+The product rule for D from the power recurrence gives
+`q a ∗ D(b) = p D(a) ∗ b`. At n > 1 solve
+
+```text
+q Ω(n) b(n) = ∑_{dm=n, d>1} (p Ω(d) − q Ω(m)) a(d) b(m).
+```
+
+Each b(m) on the right is already known, and the division must
+be exact. Conversely the recurrence forces D(bᵠ ∗ a⁻ᵖ) to vanish.
+Since Ω(n) > 0 for n > 1, the normalized quotient is the unit.
+For verified multiplicative data the calculation needs only the
+prime powers, with Ω(ℓʲ) = j for each prime ℓ.
+
+On a dense prefix of length 8,192 a local release run recovered
+a cube root in 0.21 ms. Expanding the finite binomial series took
+2.25 ms. To compare these methods on dense, large-integer and
+multiplicative inputs, run
+
+```sh
+cargo test --release --no-default-features --features lfunctions \
+  --test dirichlet_roots root_timings -- --ignored --nocapture
+```
+
 ### Divisor tables
 
 `DirichletSeries::divisor_sigma(k, n)` produces all σₖ values through

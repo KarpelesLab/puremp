@@ -23,10 +23,10 @@ fn check(a: &Series, b: &Series) {
     if c.is_one() || c.is_minus_one() {
         assert_eq!(a.inverse().unwrap(), a.general_inverse(c).unwrap());
         for r in [-3, i64::MIN, i64::MAX] {
-            assert_eq!(a.pow(r).unwrap(), a.general_power(r, &omega).unwrap());
+            assert_eq!(a.pow(r).unwrap(), a.general_power(r, 1, &omega).unwrap());
         }
     }
-    assert_eq!(a.pow(5).unwrap(), a.general_power(5, &omega).unwrap());
+    assert_eq!(a.pow(5).unwrap(), a.general_power(5, 1, &omega).unwrap());
 }
 
 #[test]
@@ -55,7 +55,7 @@ fn checked_arithmetic_retries_on_overflow() {
         assert!(native::convolve(&a, &b).is_none());
         assert!(native::convolve(&a, &a).is_none());
         assert!(native::inverse(&a).is_none());
-        assert!(native::power(&a, 5, &prime_counts(96)).is_none());
+        assert!(native::power(&a, 5, 1, &prime_counts(96)).is_none());
         check(&a, &b);
     }
     // Each product fits, but the sum at index 2 overflows.
@@ -78,12 +78,12 @@ fn local_operations_verify_every_mixed_index() {
     let mut bad = a.clone();
     bad.coefficients[n - 1] += &Int::ONE;
     assert!(bad.local(Operation::Inverse).is_none());
-    assert!(bad.local(Operation::Power(11)).is_none());
+    assert!(bad.local(Operation::Power(11, 1)).is_none());
     assert!(b.local(Operation::Product(&bad)).is_none());
     check(&bad, &b);
     let mut low = a.clone();
     low.coefficients[5] += Int::ONE.mul_2k(64);
-    assert!(low.local(Operation::Power(-3)).is_none());
+    assert!(low.local(Operation::Power(-3, 1)).is_none());
     check(&low, &a);
 }
 
@@ -167,7 +167,7 @@ fn series_arithmetic_timings() {
         );
         pair(
             "power",
-            || a.general_power(5, &prime_counts(a.through())).unwrap(),
+            || a.general_power(5, 1, &prime_counts(a.through())).unwrap(),
             || a.pow(5).unwrap(),
         );
     }

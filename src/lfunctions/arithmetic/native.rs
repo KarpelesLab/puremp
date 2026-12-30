@@ -1,7 +1,7 @@
 //! Checked machine arithmetic for dense tables. An unrepresentable
 //! input or intermediate retries the exact integer implementation.
 
-use super::{DirichletSeries, Int};
+use super::{DirichletSeries, Error, Int, Result};
 use alloc::{vec, vec::Vec};
 
 fn words(a: &DirichletSeries) -> Option<Vec<i64>> {
@@ -75,7 +75,13 @@ pub(super) fn inverse(a: &DirichletSeries) -> Option<DirichletSeries> {
     Some(series(c))
 }
 
-pub(super) fn power(a: &DirichletSeries, exponent: i64, omega: &[u8]) -> Option<DirichletSeries> {
+pub(super) fn power(
+    a: &DirichletSeries,
+    exponent: i64,
+    denominator: u64,
+    omega: &[u8],
+) -> Option<Result<DirichletSeries>> {
+    let denominator = i64::try_from(denominator).ok()?;
     let n = a.through();
     let left = words(a)?;
     let mut c = vec![0i64; n];
@@ -86,9 +92,15 @@ pub(super) fn power(a: &DirichletSeries, exponent: i64, omega: &[u8]) -> Option<
         if c[m - 1] == 0 {
             continue;
         }
-        let count = i64::from(omega[m]);
+        let count = i64::from(omega[m]).checked_mul(denominator)?;
         if m > 1 && !(count == 1 && first == 1) {
-            c[m - 1] = c[m - 1].checked_div(first.checked_mul(count)?)?;
+            let divisor = first.checked_mul(count)?;
+            let quotient = c[m - 1].checked_div(divisor)?;
+            // Truncated division guarantees that the product fits.
+            if denominator > 1 && quotient * divisor != c[m - 1] {
+                return Some(Err(Error::Domain));
+            }
+            c[m - 1] = quotient;
         }
         if m > n / 2 {
             continue;
@@ -102,5 +114,5 @@ pub(super) fn power(a: &DirichletSeries, exponent: i64, omega: &[u8]) -> Option<
             *z = z.checked_add(factor.checked_mul(left[d - 1])?)?;
         }
     }
-    Some(series(c))
+    Some(Ok(series(c)))
 }

@@ -4,6 +4,10 @@ use super::{Error, Float, Int, Nearest, Result, Vec, num, working};
 use crate::RoundingMode;
 use core::cmp::Ordering;
 mod empirical;
+mod ranks;
+pub use ranks::{
+    KendallCounts, TieMethod, kendall_counts, kendall_tau_b, rank_data, spearman_correlation,
+};
 mod robust;
 pub use empirical::Empirical;
 

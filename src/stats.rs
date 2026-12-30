@@ -97,8 +97,9 @@ pub use regression::{
 pub use regression::{logistic_regression_parallel, multiple_linear_regression_parallel};
 mod order;
 pub use order::{
-    Empirical, QuantileMethod, checked_quantile, checked_quantiles, median, quantile,
-    quantile_with, quantiles, quantiles_with,
+    Empirical, KendallCounts, QuantileMethod, TieMethod, checked_quantile, checked_quantiles,
+    kendall_counts, kendall_tau_b, median, quantile, quantile_with, quantiles, quantiles_with,
+    rank_data, spearman_correlation,
 };
 mod sample;
 mod stream;

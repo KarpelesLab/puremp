@@ -422,14 +422,15 @@ pub mod stats;
 pub use stats::{
     Alternative, Beta, Binomial, Categorical, Cauchy, ChiSquared, ConfidenceInterval, Dirichlet,
     Empirical, Exponential, FisherF, Gamma, Geometric, GoodnessOfFit, Hypergeometric,
-    LinearRegression, LogNormal, Logistic, Multinomial, NegativeBinomial, Normal, Pareto, Poisson,
-    QuantileMethod, StreamingCovariance, StreamingStats, StudentT, TestResult, Uniform, Weibull,
-    anderson_darling_test, binomial_proportion_interval, bootstrap_interval,
-    bootstrap_mean_interval, checked_quantile, checked_quantiles, chi_square_test, correlation,
-    covariance, exponential_rate_interval, kolmogorov_smirnov_test, linear_regression, mean,
-    median, normal_mean_interval, one_sample_t_test, poisson_rate_interval, quantile,
-    quantile_with, quantiles, quantiles_with, sample_covariance, sample_std_dev, sample_variance,
-    std_dev, variance, welch_t_test,
+    KendallCounts, LinearRegression, LogNormal, Logistic, Multinomial, NegativeBinomial, Normal,
+    Pareto, Poisson, QuantileMethod, StreamingCovariance, StreamingStats, StudentT, TestResult,
+    TieMethod, Uniform, Weibull, anderson_darling_test, binomial_proportion_interval,
+    bootstrap_interval, bootstrap_mean_interval, checked_quantile, checked_quantiles,
+    chi_square_test, correlation, covariance, exponential_rate_interval, kendall_counts,
+    kendall_tau_b, kolmogorov_smirnov_test, linear_regression, mean, median, normal_mean_interval,
+    one_sample_t_test, poisson_rate_interval, quantile, quantile_with, quantiles, quantiles_with,
+    rank_data, sample_covariance, sample_std_dev, sample_variance, spearman_correlation, std_dev,
+    variance, welch_t_test,
 };
 #[cfg(all(feature = "stats", feature = "linalg"))]
 pub use stats::{

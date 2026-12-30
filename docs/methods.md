@@ -154,6 +154,7 @@ Lanczos iteration and generalized Schur decomposition.
 | Summarize observations | `mean`, `variance`, `sample_variance`, `covariance`, `correlation`, `quantile` | Choose population or sample moments explicitly. |
 | Find [several quantiles](stats.md#quantiles) | `quantiles`, `quantiles_with` | Share rank selection across probabilities. |
 | Reuse a [sorted sample](stats.md#repeated-queries-and-robust-summaries) | `Empirical` | Invert the empirical CDF, measure tails or compute robust summaries. |
+| Measure [rank association](stats.md#ranks-and-association) | `rank_data`, `spearman_correlation`, `kendall_tau_b` | Reuse `kendall_counts` to calculate tau-a, tau-b and Goodman–Kruskal gamma. |
 | Evaluate probability tails | `checked_sf`, `checked_isf`, `checked_logsf` | Pass small upper-tail probabilities directly. See the [distribution table](stats.md#selecting-a-distribution) for parameter conventions. |
 | Predict [binary outcomes](stats.md#multiple-predictors) | `LogisticRegression::predict_log_odds`, `predict_probabilities`, `predict_log_probabilities` | The probability pairs are in class order (zero, one). A small tail can survive even when the other probability rounds to one. |
 | Fit a distribution | `fit_mle` | All 13 continuous and six count models support fitting. Some count models require known parameters. |

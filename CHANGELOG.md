@@ -19,6 +19,9 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
   single-rounding interquartile range and median absolute deviation.
 - [Square roots of ratios](docs/functions.md#square-roots-of-ratios)
   round directly from two finite floats or an exact rational number.
+- [Rank statistics](docs/stats.md#ranks-and-association) with five tie
+  rules, Spearman correlation, Kendall's tau-a and tau-b, Goodman–Kruskal
+  gamma and exact pair counts in O(n log n) time.
 
 ### Performance
 

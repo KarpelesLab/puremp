@@ -107,6 +107,47 @@ on either side of the center in O(log n) steps without sorting a second
 sample. `trimmed_mean(count, bits)` excludes that many observations at
 each end and requires at least one remaining observation.
 
+## Ranks and association
+
+`rank_data` returns one-based ranks in the original input order.
+`TieMethod::Average` assigns the mean of the occupied ranks.
+`Minimum` and `Maximum` use either end of the tied block, `Dense`
+numbers distinct values without gaps, and `Ordinal` breaks ties by
+input position. Both signs of zero form one tie.
+
+Use `spearman_correlation` for Pearson correlation of average ranks.
+The calculation uses doubled integer ranks, so a low requested precision
+cannot merge adjacent ranks before computing the correlation.
+
+`kendall_counts` classifies pairs in O(n log n) time and O(n) space.
+Each pair counts once as concordant, discordant, tied only in x, tied
+only in y or tied in both. Reuse those exact counts to calculate several
+measures. Each has numerator concordant minus discordant.
+
+| Method | Denominator |
+|---|---|
+| `tau_a` | All pairs |
+| `tau_b` | Geometric mean of the numbers of pairs untied in each variable |
+| `gamma` | Concordant plus discordant pairs |
+
+For `tau_b` alone, use `kendall_tau_b`. The coefficients round once to
+nearest even. Association requires at least two paired observations.
+A zero denominator gives `Error::Domain`, including constant columns
+for Spearman correlation and Kendall's tau-b.
+
+```rust
+use puremp::{Float, RoundingMode::Nearest, stats::{kendall_counts, spearman_correlation}};
+
+let f = |x| Float::from_f64(x, 80, Nearest);
+let x = [1., 2., 3., 4.].map(f);
+let y = [1., 1., 3., 2.].map(f);
+let pairs = kendall_counts(&x, &y)?;
+assert_eq!((pairs.concordant(), pairs.discordant(), pairs.tied_y()), (4, 1, 1));
+assert_eq!(pairs.tau_a(80)?, f(0.5));
+assert!(spearman_correlation(&x, &y, 80)? > f(0.5));
+# Ok::<(), puremp::Error>(())
+```
+
 ## Selecting a distribution
 
 | Constructor | Interpretation |

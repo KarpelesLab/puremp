@@ -445,6 +445,31 @@ fn exact_coefficients_match_bernoulli_recurrence_by_residue() {
 }
 
 #[test]
+fn small_bernoulli_degrees_at_large_moduli() {
+    // Raising the modulus by powers of an existing prime preserves
+    // every coefficient by the Bernoulli multiplication formula.
+    for (chi, q) in [(Chi::quadratic(-4).unwrap(), 65536), (quartic(), 15625)] {
+        let induced = chi.induce(q).unwrap();
+        for n in 0..=5 {
+            assert_eq!(
+                induced.l_at_nonpositive_coefficients(n).unwrap(),
+                chi.l_at_nonpositive_coefficients(n).unwrap()
+            );
+        }
+    }
+    // At a prime, summing over all units gives (1−p^n) ζ(−n).
+    let chi = Chi::principal(65521).unwrap();
+    for n in [1, 3, 5] {
+        let factor = Int::ONE.sub(&Int::from(65521).pow(n));
+        let zeta = Rational::riemann_zeta_at_nonpositive(n).unwrap();
+        assert_eq!(
+            chi.l_at_nonpositive(n).unwrap(),
+            zeta.mul(&Rational::from(factor))
+        );
+    }
+}
+
+#[test]
 fn tiny_real_euler_factors_on_both_sides_of_zero() {
     // Leading terms from ζ(0) = −1/2 and L(0, χ_{−4}) = 1/2.
     // Each removed factor contributes s ln p for χ*(p)=1 or
@@ -571,6 +596,10 @@ fn character_benchmarks() {
     for (d, n) in [
         (-4095, 0),
         (65521, 1),
+        (-65536, 2),
+        (65521, 3),
+        (-65536, 4),
+        (65521, 5),
         (4093, 15),
         (1021, 63),
         (-127, 128),

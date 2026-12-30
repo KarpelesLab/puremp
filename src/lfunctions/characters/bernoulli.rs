@@ -32,6 +32,30 @@ impl DirichletCharacter {
             let d = if m == 1 { 2 * q } else { 12 * q };
             return (sums.into_iter().map(Int::from).collect(), Int::from(d));
         }
+        if m <= 6 {
+            // For 3 ≤ m ≤ 6 express −q^(m−1) B_m(a/q)/m in s = a(q−a)
+            // with an extra q−2a in odd degrees. After clearing the
+            // denominator each numerator is bounded by 64 q^m, since
+            // |q−2a| ≤ q and 0 ≤ s ≤ q². The sum of at most q terms
+            // and all intermediates have magnitude ≤ 64 q^7 ≤ 2^118.
+            let q = i128::from(q);
+            let q2 = q * q;
+            let mut sums = vec![0i128; self.order()];
+            for a in 1..=last {
+                if let Some(e) = self.exponent(a) {
+                    let a = a as i128;
+                    let s = a * (q - a);
+                    sums[e] += match m {
+                        3 => (2 * a - q) * s,
+                        4 => q2 * q2 - 30 * s * s,
+                        5 => (q - 2 * a) * s * (q2 + 3 * s),
+                        _ => s * s * (21 * q2 + 42 * s) - q2 * q2 * q2,
+                    };
+                }
+            }
+            let d = [6, 120, 30, 252][m as usize - 3] * q;
+            return (sums.into_iter().map(Int::from).collect(), Int::from(d));
+        }
         let polynomial = HurwitzPolynomial::new(m, &Int::from(q));
         let mut sums = vec![Int::ZERO; self.order()];
         for a in 1..=last {

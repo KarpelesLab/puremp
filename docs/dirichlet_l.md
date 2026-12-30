@@ -436,9 +436,12 @@ Large conductors, extreme exponents and unresolved rounding can return
 ### Timing exact values
 
 The Bernoulli sums pair residues a and q−a using the reflection law
-for Bernoulli polynomials. After the leading two terms the remaining
-powers differ by two, so evaluation uses Horner's rule in a² with one
-common denominator. The benchmark separates construction of character
+for Bernoulli polynomials. For L(−n, χ) through n = 5, polynomials in
+a(q−a) with an extra factor q−2a in odd degree allow each group to
+accumulate in a signed 64-bit or 128-bit integer. At higher degrees,
+after the leading two terms the remaining powers differ by two, so
+evaluation uses Horner's rule in a² with one common denominator.
+The benchmark separates construction of character
 tables from evaluation on previously constructed characters. It includes
 a Gauss sum and two partial sums for a character with one quartic
 and one quadratic factor.

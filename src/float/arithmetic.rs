@@ -12,7 +12,7 @@ type Rounded = Result<(Float, Ordering)>;
 
 /// Round a normalized p-bit word, allowing the increment to carry out of
 /// bit 63. The caller only needs to supply the guard and sticky bits.
-#[inline]
+#[inline(always)]
 pub(super) fn finish_word(
     neg: bool,
     word: u64,
@@ -41,7 +41,7 @@ pub(super) fn finish_word(
 }
 
 /// One exact nonzero 128-bit sum or product rounded to at most 64 bits.
-#[inline]
+#[inline(always)]
 pub(super) fn round_wide(neg: bool, value: u128, exp: i128, p: u64, mode: RoundingMode) -> Rounded {
     debug_assert!(value != 0 && (1..=64).contains(&p));
     let bits = 128 - u64::from(value.leading_zeros());
@@ -86,11 +86,64 @@ pub(super) fn mul_pair(a: u128, b: u128) -> (u128, u32, u128) {
     (sig, shift, tail)
 }
 
+// A product of normalized p-bit significands has 2p or 2p - 1 bits.
+// Read its rounding bits in place and copy just the p retained bits.
+// The right shift is p or p - 1, so it starts in limb N - 1 or N.
+#[inline]
+fn short_product<const N: usize, const REUSE: bool>(
+    a: &Nat,
+    b: &Nat,
+    p: u64,
+    storage: &mut Nat,
+) -> (Nat, u64, (bool, bool)) {
+    let mut parts = [[0; N]; 2];
+    let wide = parts.as_flattened_mut();
+    crate::nat::mul_fixed::<N>(a.as_limbs(), b.as_limbs(), wide);
+    let top = 2 * p - 1;
+    let shift = p - 1 + ((wide[(top / 64) as usize] >> (top % 64)) & 1);
+    let bits = crate::binary::discarded(wide, shift);
+    if shift == 64 * N as u64 {
+        return (
+            Nat::fixed_significand::<REUSE>(storage, &wide[N..]),
+            shift,
+            bits,
+        );
+    }
+    let mut out = [0; N];
+    for (i, word) in out.iter_mut().enumerate() {
+        let lo = wide[i + N - 1];
+        let hi = wide[i + N];
+        *word = ((u128::from(hi) << 64 | u128::from(lo)) >> (shift % 64)) as u64;
+    }
+    (Nat::fixed_significand::<REUSE>(storage, &out), shift, bits)
+}
+
+// Keep this dispatch separate from the one-word and fixed-width paths.
+// Each product uses a fixed-size stack buffer.
+#[inline(never)]
+fn short_width<const REUSE: bool>(
+    a: &Nat,
+    b: &Nat,
+    p: u64,
+    storage: &mut Nat,
+) -> (Nat, u64, (bool, bool)) {
+    match p {
+        65..=128 => short_product::<2, REUSE>(a, b, p, storage),
+        129..=192 => short_product::<3, REUSE>(a, b, p, storage),
+        193..=256 => short_product::<4, REUSE>(a, b, p, storage),
+        257..=320 => short_product::<5, REUSE>(a, b, p, storage),
+        321..=384 => short_product::<6, REUSE>(a, b, p, storage),
+        385..=448 => short_product::<7, REUSE>(a, b, p, storage),
+        449..=512 => short_product::<8, REUSE>(a, b, p, storage),
+        _ => unreachable!(),
+    }
+}
+
 // Normalized products for operands and output of the same precision.
 // Both scalar and scratch callers round the same limbs and tail bits.
 // A truncated product too close to a breakpoint falls back to more work.
-#[inline]
-pub(super) fn fixed_product(
+#[inline(always)]
+pub(super) fn fixed_product<const REUSE: bool>(
     a: &Nat,
     b: &Nat,
     p: u64,
@@ -104,7 +157,7 @@ pub(super) fn fixed_product(
             let shift = 128 - u64::from(product.leading_zeros()) - p;
             let bits = crate::binary::discarded(&[product as u64], shift);
             (
-                Nat::fixed_significand::<true>(storage, &[(product >> shift) as u64]),
+                Nat::fixed_significand::<REUSE>(storage, &[(product >> shift) as u64]),
                 shift,
                 bits,
             )
@@ -112,21 +165,22 @@ pub(super) fn fixed_product(
         128 => {
             let (sig, shift, tail) = mul_pair(a.to_u128().unwrap(), b.to_u128().unwrap());
             (
-                Nat::fixed_significand::<true>(storage, &[sig as u64, (sig >> 64) as u64]),
+                Nat::fixed_significand::<REUSE>(storage, &[sig as u64, (sig >> 64) as u64]),
                 128 - u64::from(shift),
                 (tail >> 127 != 0, tail << 1 != 0),
             )
         }
-        256 => Nat::mul_four::<true>(
+        256 => Nat::mul_four::<REUSE>(
             a.as_limbs().try_into().unwrap(),
             b.as_limbs().try_into().unwrap(),
             storage,
         ),
-        1024 => Nat::high_sixteen::<true>(
+        1024 => Nat::high_sixteen::<REUSE>(
             a.as_limbs().try_into().unwrap(),
             b.as_limbs().try_into().unwrap(),
             storage,
         )?,
+        65..=512 => short_width::<REUSE>(a, b, p, storage),
         _ => return None,
     })
 }

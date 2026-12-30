@@ -274,6 +274,7 @@ impl FloatScratch {
     }
 
     /// Writes a × b, with the errors of [`Float::checked_mul`].
+    #[inline]
     pub fn mul_into(
         &mut self,
         out: &mut Float,
@@ -281,9 +282,6 @@ impl FloatScratch {
         b: &Float,
         mode: RoundingMode,
     ) -> Result<Ordering> {
-        if !a.is_finite() || !b.is_finite() {
-            return Err(Error::Domain);
-        }
         if let (
             Repr::Normal {
                 neg: na,
@@ -302,7 +300,7 @@ impl FloatScratch {
             if a.precision == p
                 && b.precision == p
                 && let Some((sig, shift, bits)) =
-                    super::arithmetic::fixed_product(sa, sb, p, &mut self.value)
+                    super::arithmetic::fixed_product::<true>(sa, sb, p, &mut self.value)
             {
                 let (value, flag) =
                     Float::finish_limbs(na ^ nb, sig, exp + i128::from(shift), p, mode, bits)?;
@@ -311,6 +309,8 @@ impl FloatScratch {
             }
             self.arithmetic.mul_into(&mut self.value, sa, sb);
             self.finish(out, na ^ nb, exp, mode)
+        } else if !a.is_finite() || !b.is_finite() {
+            Err(Error::Domain)
         } else {
             *out = a.mul(b, out.precision, mode);
             Ok(Ordering::Equal)

@@ -48,6 +48,9 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
 
 ### Performance
 
+- Binary floating-point products at equal precisions from 65 through
+  512 bits now use fixed-size buffers. Rounding a carry into the
+  exponent reuses the significand storage.
 - Short complex convolutions and correlations round each component
   directly from the exact sum of products, avoiding FFT setup.
 - Complex QR, SVD, Schur, matrix functions and triangular solves

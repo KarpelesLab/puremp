@@ -361,7 +361,7 @@ impl Float {
     }
 
     /// Finish a normalized p-bit significand with known rounding bits.
-    #[inline]
+    #[inline(always)]
     fn finish_limbs(
         neg: bool,
         mut sig: Nat,
@@ -372,12 +372,8 @@ impl Float {
     ) -> Result<(Self, Ordering)> {
         debug_assert_eq!(sig.bit_len(), p);
         let up = crate::binary::increment(mode, neg, !sig.is_even(), guard, sticky);
-        if up {
-            sig.add_assign_u64(1);
-            if sig.bit_len() > p {
-                sig.shr_assign_bits(1);
-                exp += 1;
-            }
+        if up && sig.increment_significand(p) {
+            exp += 1;
         }
         let direction = if !(guard || sticky) {
             Ordering::Equal
@@ -985,41 +981,10 @@ impl Float {
                         mode,
                     );
                 }
-                if precision == 128 && self.precision == 128 && rhs.precision == 128 {
-                    let (sig, shift, tail) =
-                        arithmetic::mul_pair(sa.to_u128().unwrap(), sb.to_u128().unwrap());
-                    return Self::finish_limbs(
-                        na ^ nb,
-                        Nat::from_u128(sig),
-                        i128::from(*ea) + i128::from(*eb) + 128 - i128::from(shift),
-                        128,
-                        mode,
-                        (tail >> 127 != 0, tail << 1 != 0),
-                    );
-                }
-                if precision == 256 && self.precision == 256 && rhs.precision == 256 {
-                    let (sig, shift, bits) = Nat::mul_four::<false>(
-                        sa.as_limbs().try_into().unwrap(),
-                        sb.as_limbs().try_into().unwrap(),
-                        &mut Nat::zero(),
-                    );
-                    return Self::finish_limbs(
-                        na ^ nb,
-                        sig,
-                        i128::from(*ea) + i128::from(*eb) + i128::from(shift),
-                        precision,
-                        mode,
-                        bits,
-                    );
-                }
-                if precision == 1024
-                    && self.precision == 1024
-                    && rhs.precision == 1024
-                    && let Some((sig, shift, bits)) = Nat::high_sixteen::<false>(
-                        sa.as_limbs().try_into().unwrap(),
-                        sb.as_limbs().try_into().unwrap(),
-                        &mut Nat::zero(),
-                    )
+                if self.precision == precision
+                    && rhs.precision == precision
+                    && let Some((sig, shift, bits)) =
+                        arithmetic::fixed_product::<false>(sa, sb, precision, &mut Nat::zero())
                 {
                     return Self::finish_limbs(
                         na ^ nb,

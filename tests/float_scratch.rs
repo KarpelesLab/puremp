@@ -404,3 +404,39 @@ fn failed_reductions_leave_destination_and_workspace_usable() {
         Float::from_int_exp(&Int::from(2), i64::MAX, 2, Nearest)
     );
 }
+
+#[test]
+fn products_at_every_short_precision_match_exact_integers() {
+    let mut ws = FloatScratch::new();
+    for p in 64..=513 {
+        let top = Int::ONE.mul_2k(p - 1);
+        let all = Int::ONE.mul_2k(p).sub(&Int::ONE);
+        let odd = all.sub(&Int::from(2));
+        let half = top.add(&Int::ONE.mul_2k(p - 2));
+        let mut out = Float::zero(p);
+        for (x, y) in [
+            (&top, &top),
+            (&top, &odd),
+            (&half, &odd),
+            (&half, &all),
+            (&odd, &odd),
+            (&all, &all),
+        ] {
+            let a = Float::from_int(x, p, Nearest);
+            let b = Float::from_int(y, p, Nearest).neg();
+            let exact = -(x * y);
+            for m in [
+                Nearest,
+                TowardZero,
+                TowardPositive,
+                TowardNegative,
+                AwayFromZero,
+            ] {
+                let expected = Float::from_int_ternary(&exact, p, m);
+                let flag = ws.mul_into(&mut out, &a, &b, m).unwrap();
+                assert_eq!((&out, flag), (&expected.0, expected.1), "p={p}");
+                assert_eq!(a.mul_ternary(&b, p, m), expected, "p={p}");
+            }
+        }
+    }
+}

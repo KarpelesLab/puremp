@@ -482,7 +482,11 @@ static void high_precision_special_cases(mpfr_ptr x, mpfr_ptr epsilon) {
 /* Hit paths that require equal operand and result widths. Ordinary
  * mixed-precision records rarely exercise fixed-width float kernels. */
 static void aligned(gmp_randstate_t rng) {
-    static const mpfr_prec_t sizes[] = {53, 128, 256, 1024, 2048, 4096};
+    static const mpfr_prec_t sizes[] = {
+        53, 128, 256, 1024, 2048, 4096,
+        1, 2, 63, 64, 65, 80, 113, 127, 129, 160, 191, 192,
+        193, 224, 255, 257, 302, 320, 321, 384, 385, 448, 449, 512, 513
+    };
     for (size_t k = 0; k < sizeof sizes / sizeof sizes[0]; ++k) {
         mpfr_prec_t p = sizes[k];
         mpfr_t a, b, r;

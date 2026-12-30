@@ -4145,7 +4145,7 @@ impl ArithmeticScratch {
 // Fixed-width product into a zeroed buffer. Each row's last write
 // is to a previously untouched limb, so it only stores the carry.
 #[inline(always)]
-fn mul_fixed<const N: usize>(a: &[Limb], b: &[Limb], out: &mut [Limb]) {
+pub(crate) fn mul_fixed<const N: usize>(a: &[Limb], b: &[Limb], out: &mut [Limb]) {
     debug_assert_eq!((a.len(), b.len(), out.len()), (N, N, 2 * N));
     let out = &mut out[..2 * N];
     for (i, &ai) in a[..N].iter().enumerate() {
@@ -5724,7 +5724,30 @@ impl Nat {
         (Nat { limbs }, guard)
     }
 
-    // The fixed-width product kernels have already normalized these
+    /// Increment a normalized p-bit significand, returning the carry
+    /// into the exponent. An all-ones value rolls over to a single
+    /// leading bit in the same storage.
+    #[cfg(feature = "float")]
+    #[inline]
+    pub(crate) fn increment_significand(&mut self, p: u64) -> bool {
+        debug_assert_eq!(self.bit_len(), p);
+        let (last, low) = self.limbs.split_last_mut().unwrap();
+        for word in low {
+            *word = word.wrapping_add(1);
+            if *word != 0 {
+                return false;
+            }
+        }
+        let leading = 1 << ((p - 1) % 64);
+        *last = last.wrapping_add(1);
+        let carry = *last & leading == 0;
+        if carry {
+            *last = leading;
+        }
+        carry
+    }
+
+    // The fixed-width kernels have already normalized these
     // limbs. Only the rounded significand needs to outlive the call.
     #[cfg(feature = "float")]
     #[inline(always)]
@@ -8421,6 +8444,23 @@ impl core::ops::MulAssign<&Nat> for Nat {
 mod tests {
     use super::*;
     use core::str::FromStr;
+
+    #[cfg(feature = "float")]
+    #[test]
+    fn significand_rounding_carries_in_place() {
+        for p in 1..=1024 {
+            let top = Nat::one().shl(p - 1);
+            let mut x = Nat::one().shl(p).checked_sub(&Nat::one()).unwrap();
+            let capacity = x.limbs.capacity();
+            assert!(x.increment_significand(p));
+            assert_eq!(x, top);
+            assert_eq!(x.limbs.capacity(), capacity);
+            if p > 1 {
+                assert!(!x.increment_significand(p));
+                assert_eq!(x, top.add_u64(1));
+            }
+        }
+    }
 
     #[test]
     fn nth_root_large_degree_and_prefix_boundaries() {

@@ -4,6 +4,11 @@ use super::{Poly, int_poly_to_rational, ip_primitive, ip_sturm_chain, rational_t
 use crate::{Int, Rational};
 use alloc::{vec, vec::Vec};
 
+#[cfg(feature = "float")]
+mod table;
+#[cfg(feature = "float")]
+pub use table::RealRootTable;
+
 // Preflight a rational coefficient row before copying or clearing denominators.
 fn checked_shape(c: &[Rational]) -> crate::Result<(u64, u64)> {
     if c.len() > 129 {
@@ -221,7 +226,12 @@ impl SturmSequence {
     // low-degree coefficients from dominating the initial width.
     #[cfg(feature = "float")]
     pub(crate) fn dyadic_bound_exponent(&self) -> i64 {
-        let (leading, rest) = self.chain[0].split_last().unwrap();
+        Self::bound_exponent(&self.chain[0])
+    }
+
+    #[cfg(feature = "float")]
+    fn bound_exponent(p: &[Int]) -> i64 {
+        let (leading, rest) = p.split_last().unwrap();
         let e = rest
             .iter()
             .rev()

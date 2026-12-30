@@ -966,6 +966,8 @@ use crate::rational::Rational;
 mod composed;
 #[cfg(feature = "rational")]
 pub(crate) mod sturm;
+#[cfg(all(feature = "rational", feature = "float"))]
+pub use sturm::RealRootTable;
 #[cfg(feature = "rational")]
 pub use sturm::SturmSequence;
 

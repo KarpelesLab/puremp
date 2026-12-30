@@ -659,6 +659,8 @@ pub use galois::{GaloisField, GfElement};
 
 #[cfg(feature = "poly")]
 pub use poly::Poly;
+#[cfg(all(feature = "poly", feature = "float"))]
+pub use poly::RealRootTable;
 #[cfg(all(feature = "poly", feature = "rational"))]
 pub use poly::SturmSequence;
 

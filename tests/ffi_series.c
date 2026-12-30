@@ -1254,6 +1254,30 @@ static void local_ratios(void) {
     a = puremp_euler_ratio_to_euler_factor(inv);
     integer(puremp_euler_factor_coefficient(a, 3), -1);
     puremp_euler_factor_free(a);
+    /* s = 1+X. Its signed parameter list consists of −1 with
+       multiplicity −1. Tensoring two copies gives 1/(1−X). */
+    PurempEulerRatio *sq = puremp_euler_ratio_div(s, inv);
+    PurempEulerRatio *tensor = puremp_euler_ratio_tensor(s, s);
+    PurempEulerRatio *change = puremp_euler_ratio_base_change(s, 2);
+    PurempEulerRatio *dilated = puremp_euler_ratio_substitute_power(s, 3);
+    PurempInt *scale = puremp_int_from_i64(-3);
+    PurempEulerRatio *scaled = puremp_euler_ratio_scale_parameters(s, scale);
+    puremp_int_free(scale);
+    row(puremp_euler_ratio_coefficients(sq, 3), 4, (const char *[]){"1", "2", "1", "0"});
+    row(puremp_euler_ratio_coefficients(tensor, 3), 4, (const char *[]){"1", "1", "1", "1"});
+    row(puremp_euler_ratio_coefficients(change, 2), 3, (const char *[]){"1", "-1", "0"});
+    row(puremp_euler_ratio_coefficients(dilated, 4), 5, (const char *[]){"1", "0", "0", "1", "0"});
+    row(puremp_euler_ratio_coefficients(scaled, 2), 3, (const char *[]){"1", "-3", "0"});
+    assert(!puremp_euler_ratio_div(s, NULL));
+    assert(!puremp_euler_ratio_tensor(NULL, s));
+    assert(!puremp_euler_ratio_base_change(s, 0));
+    assert(!puremp_euler_ratio_substitute_power(s, 0));
+    assert(!puremp_euler_ratio_scale_parameters(s, NULL));
+    puremp_euler_ratio_free(sq);
+    puremp_euler_ratio_free(tensor);
+    puremp_euler_ratio_free(change);
+    puremp_euler_ratio_free(dilated);
+    puremp_euler_ratio_free(scaled);
     PurempEulerRatio *unit = puremp_euler_ratio_mul(s, inv);
     puremp_euler_ratio_free(inv);
     integer(puremp_euler_ratio_coefficient(unit, 91), 0);

@@ -13,6 +13,7 @@ type Pair = (B, B);
 
 mod derivative;
 mod projection;
+mod quadratic;
 use projection::Special;
 
 // Called by the real implementation after handling poles and exact values.

@@ -448,7 +448,7 @@ impl Progressions {
         self.finish(sum, v, B::integer(t, w), regular)
     }
 
-    pub(super) fn hurwitz(&mut self, offset: &B, regular: bool) -> Result<Pair> {
+    pub(crate) fn hurwitz(&mut self, offset: &B, regular: bool) -> Result<Pair> {
         let w = self.s.0.lo.precision();
         debug_assert_eq!(self.q, 1);
         let one = B::integer(1, w);

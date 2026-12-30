@@ -6,7 +6,7 @@ use super::{
 use crate::lfunctions::characters::primes;
 use alloc::vec::Vec;
 
-fn primitive_slope(chi: &DirichletCharacter, s: &C, w: u64) -> Result<Pair> {
+pub(super) fn primitive_slope(chi: &DirichletCharacter, s: &C, w: u64) -> Result<Pair> {
     let mut plan = Progressions::derivative(s, chi.modulus() as u64, w)?;
     let mut total = zero(w);
     for a in 1..=chi.modulus() {

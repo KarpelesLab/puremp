@@ -49,3 +49,60 @@ measurements on one machine. To verify equal results and rerun them, use
 ```sh
 cargo test --release --no-default-features --features lfunctions --test quadratic_zeta -- --ignored --nocapture
 ```
+
+### Values and the pole at one
+
+`checked_zeta` and `checked_zeta_derivative` take a real argument.
+`checked_complex_zeta` and `checked_complex_zeta_derivative` take
+a complex one. Each result component rounds once in the requested
+direction. For real quadratic fields every negative even integer is
+a double zero. Use `zeta_at_nonpositive(n)` for the exact rational
+value at −n, with 0 ≤ n ≤ 512.
+
+At s = 1 the Laurent expansion is R/(s−1) + C + O(s−1). The residue
+R = L(1,χ), the finite part C = γR + L′(1,χ) and the Euler–Kronecker
+constant C/R are available separately.
+
+```rust
+use puremp::{Float, RoundingMode::Nearest, lfunctions::QuadraticZeta};
+
+let k = QuadraticZeta::new(-4)?;
+let quarter_pi = Float::checked_pi(100, Nearest)?.checked_ldexp(-2)?;
+assert_eq!(k.checked_residue(100, Nearest)?, quarter_pi);
+# Ok::<(), puremp::Error>(())
+```
+
+Write q = |D|. For D < 0 the functional equation gives R = πL(0,χ)/√q.
+For D > 0 the cosine series of −ln(2 sin(πx)) and the quadratic Gauss
+sum give R = −2/√q ∑_{1≤a≤q/2} χ(a) ln sin(πa/q). Pairing a and q−a
+keeps the sine increasing on all input intervals.
+
+### Completed and entire functions
+
+With Γℝ(s) = π^(−s/2) Γ(s/2) and Γℂ(s) = 2(2π)^(−s) Γ(s), the
+completion Λ_K(s) multiplies ζ_K(s) by q^(s/2) and either Γℝ(s)²
+for D > 0 or Γℂ(s) for D < 0. Reflection Λ_K(s) = Λ_K(1−s)
+also evaluates the completion at trivial zeros.
+
+```rust
+use puremp::{Complex, Float, RoundingMode::Nearest, lfunctions::QuadraticZeta};
+
+let k = QuadraticZeta::new(5)?;
+let z = |x| Complex::new(Float::from_f64(x, 64, Nearest), Float::zero(64));
+let at_three = k.checked_completed_zeta(&z(3.), 100, Nearest)?;
+assert_eq!(k.checked_completed_zeta(&z(-2.), 100, Nearest)?, at_three);
+assert_eq!(k.checked_xi(&z(0.), 100, Nearest)?, k.checked_xi(&z(1.), 100, Nearest)?);
+# Ok::<(), puremp::Error>(())
+```
+
+The entire function ξ_K(s) = s(s−1)Λ_K(s)/2 has the same value at 0
+and 1, namely √q R/2 for D > 0 or L(0,χ)/2 for D < 0. Both Λ_K and
+ξ_K are real on the real axis and on the critical line.
+
+Numerical arguments require |Re(s)| ≤ 256 and |Im(s)| ≤ 1024. The
+working budget allows 8192 bits including guard bits and 2¹⁹ progression
+terms per refinement. The finite residue formulas avoid the progression
+limit. Exact generalized Bernoulli sums require q(n+1)² ≤ 2²⁵.
+Poles give `Error::Domain` at s = 1 for ζ_K and its derivative and
+at 0 and 1 for Λ_K. If the bounds cannot establish the requested
+rounding within the budget, the call returns `Error::ResourceLimit`.

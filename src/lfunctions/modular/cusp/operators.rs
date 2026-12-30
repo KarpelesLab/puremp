@@ -1,10 +1,10 @@
 //! Exact Hecke operators on the full level-one cusp space.
 use super::super::{
-    MAX_LIMBS, charge_rational,
+    MAX_LIMBS, MAX_ORDER, QExpansion, charge_rational, check_order,
     hecke::{index, prime_powers},
 };
 use super::{LevelOneCuspForm, ModularFormBasis};
-use crate::{Int, Matrix, Rational, Result};
+use crate::{Int, Matrix, Rational, Result, lfunctions::EulerFactor};
 use alloc::{vec, vec::Vec};
 
 mod polynomial;
@@ -27,6 +27,82 @@ impl ModularFormBasis {
             return Ok(Int::ZERO);
         }
         Ok(TraceFormula::new(self.weight(), m).trace(m))
+    }
+
+    /// The cusp form whose coefficient at qⁿ is the trace of Tₙ for
+    /// every n ≥ 1. It is the sum of all normalized cusp eigenforms,
+    /// with every conjugate counted. Requires a positive even weight.
+    pub fn cusp_trace_form(&self) -> Result<LevelOneCuspForm> {
+        let d = self.cusp_dimension();
+        // These d coefficients determine a unique cusp form because
+        // the cusp basis starts with q, q², …, qᵈ. The simultaneous
+        // eigenbasis gives the stated identity at every later index.
+        let mut formula = TraceFormula::new(self.weight(), d);
+        let mut a = Vec::with_capacity(d + 1);
+        a.push(Rational::ZERO);
+        a.extend((1..=d).map(|n| Rational::from(formula.trace(n))));
+        self.cusp_form(&QExpansion::new(0, a)?)
+    }
+
+    /// Trace of Tₘ Tₙ on the cusp space. The two indices independently
+    /// range from 1 to 65,536, including pairs whose product exceeds the
+    /// limit for an individual operator.
+    pub fn cusp_hecke_product_trace(&self, m: usize, n: usize) -> Result<Int> {
+        index(m)?;
+        index(n)?;
+        let d = self.cusp_dimension();
+        let mut sum = Int::ZERO;
+        if d == 0 {
+            return Ok(sum);
+        }
+        if m <= MAX_ORDER / n {
+            // T_m T_n = ∑ a^(k−1) T_(mn/a²) over common divisors.
+            let mut formula = TraceFormula::new(self.weight(), m * n);
+            for a in 1..=m.min(n) {
+                if m.is_multiple_of(a) && n.is_multiple_of(a) {
+                    let c = Int::from(a).pow(u64::from(self.weight() - 1));
+                    sum.addmul(&c, &formula.trace((m / a) * (n / a)));
+                }
+            }
+        } else {
+            // Only the diagonal of the product is needed. Avoid forming
+            // m*n, which may overflow a 32-bit index.
+            let x = self.cusp_hecke_matrix(m)?;
+            let y = if m == n {
+                &x
+            } else {
+                &self.cusp_hecke_matrix(n)?
+            };
+            for i in 0..d {
+                for j in 0..d {
+                    sum.addmul(x.get(i, j), y.get(j, i));
+                }
+            }
+        }
+        Ok(sum)
+    }
+
+    /// Traces of Tₘʲ on the cusp space for 0 ≤ j ≤ `through`, starting
+    /// with the dimension. Requires 1 ≤ m ≤ 65,536 and through ≤ 65,536.
+    /// The table may contain at most 2²² limbs in total.
+    pub fn cusp_hecke_power_traces(&self, m: usize, through: usize) -> Result<Vec<Int>> {
+        index(m)?;
+        check_order(through)?;
+        let d = self.cusp_dimension();
+        if d == 0 || m == 1 || through == 0 {
+            return Ok(vec![Int::from(d); through + 1]);
+        }
+        if through == 1 {
+            return Ok(vec![Int::from(d), self.cusp_hecke_trace(m)?]);
+        }
+        // The logarithmic derivative of det(I − X T_m) encodes the
+        // positive powers. Zero eigenvalues drop out of that polynomial
+        // but still count toward the dimension at j=0.
+        let chi = self.cusp_hecke_polynomial(m)?;
+        let det = EulerFactor::new(chi.coeffs().iter().rev().cloned().collect())?;
+        let mut sums = det.power_sums(through)?;
+        sums[0] = Int::from(d);
+        Ok(sums)
     }
 
     /// Integral matrix of Tₘ on the cusp space. Column j gives the

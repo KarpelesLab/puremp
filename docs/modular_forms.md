@@ -339,6 +339,47 @@ Forms proportional to x²+y² or x²+xy+y² count with weights 1/2
 and 1/3. Multiplication by 24 keeps the full trace sum integral
 until the last exact division.
 
+### Trace forms and moments
+
+For many consecutive traces, use `basis.cusp_trace_form()?` and expand
+the result once. This construction requires positive even weight.
+In dimension d it computes only the first d traces by the formula above.
+Each normalized simultaneous eigenform has coefficient a(n) equal to
+its Tₙ eigenvalue. Their sum, counting conjugates, therefore has
+coefficient Tr(Tₙ) at every n ≥ 1. Its first d coefficients determine
+the entire form by triangular elimination. The resulting
+[`LevelOneCuspForm`](crate::lfunctions::LevelOneCuspForm) also supports
+Hecke translation and critical L-values.
+
+The coefficient of qⁿ after applying Tₘ to the trace form is
+Tr(Tₘ Tₙ). For a single such coefficient use
+`basis.cusp_hecke_product_trace(m, n)`. Both indices range independently
+from 1 to 65,536. The method uses the Hecke relation for mn ≤ 65,536
+and otherwise computes the trace directly from the two matrices.
+
+`basis.cusp_hecke_power_traces(m, N)` gives Tr(Tₘʲ) for 0 ≤ j ≤ N.
+Entry zero is the dimension. The logarithmic derivative
+−X P′(X)/P(X) for P(X) = det(I − X Tₘ) gives the positive moments.
+The limits are 1 ≤ m ≤ 65,536, N ≤ 65,536 and 2²² limbs across the table.
+In particular, for a prime p,
+Tr(Tₚ²) = Tr(T_{p²}) + d p^(k−1).
+
+```rust
+use puremp::{Int, Rational, lfunctions::ModularFormBasis};
+
+let b = ModularFormBasis::new(24, 2)?;
+let f = b.cusp_trace_form()?;
+let q = f.q_expansion(100)?;
+assert_eq!(q.coefficient(1), Some(&Rational::from(2)));
+assert_eq!(q.coefficient(100), Some(&Rational::from(b.cusp_hecke_trace(100)?)));
+let t = b.cusp_hecke_power_traces(2, 4)?;
+assert_eq!(t[0], Int::from(2));
+assert_eq!(t[1], Int::from(1080));
+assert_eq!(t[2], b.cusp_hecke_product_trace(2, 2)?);
+assert_eq!(t[2], b.cusp_hecke_trace(4)? + Int::from(2).pow(24));
+# Ok::<(), puremp::Error>(())
+```
+
 ### Characteristic polynomials and local factors
 
 The coefficient order in `basis.cusp_hecke_polynomial(m)` is ascending.
@@ -497,4 +538,11 @@ To check large primes and prime powers, run
 
 ```sh
 cargo test --release --no-default-features --features lfunctions --test cusp_hecke -- --ignored --nocapture --test-threads 1
+```
+
+The following check compares a full trace form with independent
+pointwise traces through the same order.
+
+```sh
+cargo test --release --no-default-features --features lfunctions --test cusp_traces -- --ignored --nocapture
 ```

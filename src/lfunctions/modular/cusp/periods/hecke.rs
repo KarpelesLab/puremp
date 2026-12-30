@@ -1,5 +1,6 @@
 //! Express completed critical values in terms of T₂ translates.
-use super::{LevelOneCuspForm, ManinRelations, t2_entry, with_phase};
+use super::{LevelOneCuspForm, ManinRelations, integral_kernel, t2_entry, with_phase};
+use crate::lfunctions::modular::arithmetic::clear_denominators;
 use crate::{Error, Int, Matrix, Rational, Result, RingMatrix, lfunctions::ModularFormBasis};
 use alloc::{vec, vec::Vec};
 
@@ -28,8 +29,8 @@ impl HeckePeriodRelations {
         let mut matrix = Matrix::<Rational>::zeros(weight as usize - 1, d);
         if d > 0 {
             let chi = t2.charpoly();
-            for (parity, kernel) in [(0, manin.odd_kernel()), (1, manin.even_kernel())] {
-                let c = solve(weight as usize - 2, parity, kernel, &chi)?;
+            for (parity, equations) in [manin.odd(), manin.even()].into_iter().enumerate() {
+                let c = solve(weight as usize - 2, parity, equations, &chi)?;
                 for i in 0..c.rows() {
                     for j in 0..d {
                         matrix.set(2 * i + parity, j, c.get(i, j).clone());
@@ -83,22 +84,29 @@ impl HeckePeriodRelations {
             return Ok(f.clone());
         }
         f.tail_bound()?;
-        // Horner's rule on the d cusp coordinates. The initial coordinate
-        // of a level-one form is the constant term and remains zero.
-        let mut v = vec![Rational::ZERO; d + 1];
-        for c in coefficients.iter().rev() {
-            let mut next = vec![Rational::ZERO; d + 1];
-            for (i, x) in next[1..].iter_mut().enumerate() {
-                x.addmul(c, &f.coordinates[i + 1]);
-                for (j, y) in v[1..].iter().enumerate() {
-                    x.addmul(&Rational::from(self.t2.get(i, j).clone()), y);
+        // Clear one denominator for the form and one for the polynomial.
+        // Horner's rule then uses only integral T₂ matrix-vector products.
+        let (input, df) = clear_denominators(&f.coordinates[1..])?;
+        let (c, dc) = clear_denominators(coefficients)?;
+        let mut v = vec![Int::ZERO; d];
+        for a in c.iter().rev() {
+            let mut next = Vec::with_capacity(d);
+            for (row, x) in self.t2.as_slice().chunks_exact(d).zip(&input) {
+                let mut y = x.mul(a);
+                for (b, z) in row.iter().zip(&v) {
+                    y.addmul(b, z);
                 }
+                next.push(y);
             }
             v = next;
         }
+        let den = df.mul(&dc);
+        let mut coordinates = Vec::with_capacity(d + 1);
+        coordinates.push(Rational::ZERO);
+        coordinates.extend(v.into_iter().map(|x| Rational::new(x, den.clone())));
         Ok(LevelOneCuspForm {
             weight: self.weight,
-            coordinates: v,
+            coordinates,
         })
     }
 }
@@ -110,15 +118,18 @@ impl HeckePeriodRelations {
 fn solve(
     w: usize,
     parity: usize,
-    kernel: Vec<Vec<Rational>>,
+    equations: &Matrix<Int>,
     chi: &[Int],
 ) -> Result<Matrix<Rational>> {
     let d = chi.len() - 1;
     let r = d + 1 - parity;
+    let kernel = integral_kernel(equations);
     if kernel.len() != r {
         return Err(Error::Domain);
     }
-    let k = Matrix::from_rows(kernel).transpose();
+    // Column scales cancel in K(PK)⁻¹ where P holds the rows of
+    // powers below. Keep K and the reference system integral.
+    let k = Matrix::from_rows(kernel.into_iter().map(|(_, v)| v).collect()).transpose();
     let n = k.rows();
     let mut h = Matrix::<Int>::zeros(n, n);
     for row in 0..n {
@@ -148,16 +159,37 @@ fn solve(
             powers.set(d, col, value);
         }
     }
-    let rows = Matrix::new(
-        r,
-        n,
-        powers
-            .as_slice()
-            .iter()
-            .cloned()
-            .map(Rational::from)
-            .collect(),
-    );
-    let inverse = rows.mul(&k).inverse().ok_or(Error::Domain)?;
-    Ok(k.mul(&inverse))
+    // Solve (PK)X = I[:, :d] by taking the kernel of [PK | −I[:, :d]].
+    // The last column of (PK)⁻¹ in the odd system multiplies a known
+    // zero. Exactly the last d variables must be free for PK to be
+    // invertible. Each vector then gives one column of X with a single
+    // common denominator at its free coordinate.
+    let system = powers.mul(&k);
+    let mut augmented = Matrix::<Int>::zeros(r, r + d);
+    for i in 0..r {
+        for j in 0..r {
+            augmented.set(i, j, system.get(i, j).clone());
+        }
+        if i < d {
+            augmented.set(i, r + i, -Int::ONE);
+        }
+    }
+    let inverse = integral_kernel(&augmented);
+    if inverse.len() != d {
+        return Err(Error::Domain);
+    }
+    let mut out = Matrix::<Rational>::zeros(n, d);
+    for (j, (variable, x)) in inverse.into_iter().enumerate() {
+        if variable != r + j {
+            return Err(Error::Domain);
+        }
+        for (i, row) in k.as_slice().chunks_exact(r).enumerate() {
+            let mut y = Int::ZERO;
+            for (a, b) in row.iter().zip(&x) {
+                y.addmul(a, b);
+            }
+            out.set(i, j, Rational::new(y, x[variable].clone()));
+        }
+    }
+    Ok(out)
 }

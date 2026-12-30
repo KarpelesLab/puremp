@@ -106,7 +106,7 @@ impl QExpansion {
 
 // One common denominator per input lets the convolution use integer
 // polynomial multiplication. Reject excessive LCM growth before scaling.
-fn clear_denominators(xs: &[Rational]) -> Result<(Vec<Int>, Int)> {
+pub(super) fn clear_denominators(xs: &[Rational]) -> Result<(Vec<Int>, Int)> {
     let mut den = Int::ONE;
     for x in xs {
         if x.denominator().is_one() || x.denominator() == &den {

@@ -274,9 +274,21 @@ fn equations(weight: u32, parity: usize, eigenvalue: Option<&Int>) -> Matrix<Int
     a
 }
 
-// Fraction-free forward elimination bounds intermediates by minors.
-// Each free variable in turn is set to one, with the rest set to zero.
+// Normalize each basis vector at its designated free coordinate.
 fn kernel(matrix: &Matrix<Int>) -> Vec<Vec<Rational>> {
+    integral_kernel(matrix)
+        .into_iter()
+        .map(|(variable, v)| {
+            let scale = v[variable].clone();
+            v.into_iter()
+                .map(|x| Rational::new(x, scale.clone()))
+                .collect()
+        })
+        .collect()
+}
+
+// Fraction-free forward elimination bounds intermediates by minors.
+fn integral_kernel(matrix: &Matrix<Int>) -> Vec<(usize, Vec<Int>)> {
     let (m, n) = (matrix.rows(), matrix.cols());
     let mut data = matrix.as_slice().to_vec();
     let mut pivots = Vec::new();
@@ -298,21 +310,28 @@ fn kernel(matrix: &Matrix<Int>) -> Vec<Vec<Rational>> {
         prev = head[col].clone();
         pivots.push(col);
     }
+    // The last pivot is the signed determinant of the independent
+    // rows and pivot columns. Setting a free variable to that value
+    // makes every back substitution integral by Cramer's rule.
     let mut basis = Vec::with_capacity(free.len());
     for variable in free {
-        let mut x = vec![Rational::ZERO; n];
-        x[variable] = Rational::ONE;
+        let mut x = vec![Int::ZERO; n];
+        x[variable] = prev.clone();
         for (i, &col) in pivots.iter().enumerate().rev() {
             let row = &data[i * n..(i + 1) * n];
-            let mut v = Rational::ZERO;
+            let mut v = Int::ZERO;
             for (a, b) in row[col + 1..].iter().zip(&x[col + 1..]) {
-                if !a.is_zero() && !b.is_zero() {
-                    v.submul(&Rational::from(a.clone()), b);
-                }
+                v.submul(a, b);
             }
-            x[col] = v.div(&Rational::from(row[col].clone()));
+            x[col] = v.div_exact(&row[col]);
         }
-        basis.push(x);
+        let content = x.iter().fold(Int::ZERO, |g, a| g.gcd(a));
+        if !content.is_one() {
+            for value in &mut x {
+                *value = value.div_exact(&content);
+            }
+        }
+        basis.push((variable, x));
     }
     basis
 }

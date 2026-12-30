@@ -4,7 +4,7 @@ const {
     Float, Interval, CertifiedZero, Rational, RationalVector, ComplexValue,
     DirichletCharacter: Character, QuadraticZeta,
     Int, IntVector, IntMatrix, EulerFactor, EulerProductPlan, DirichletSeries,
-    QExpansion, ModularFormBasis, LevelOneCuspForm, ManinRelations, ramanujanTau,
+    QExpansion, ModularFormBasis, LevelOneCuspForm, ManinRelations, HeckePeriodRelations, ramanujanTau,
 } = require('../pkg/lfunctions/puremp.js');
 
 const f = (x, p = 96) => new Float(String(x), p);
@@ -533,4 +533,40 @@ test('quadratic reflection, trivial zeros and poles', () => {
     assert.throws(() => k.complexZetaDerivative(z(1, 0)), /domain/);
     assert.throws(() => k.completedZeta(z(0, 0)), /domain/);
     assert.throws(() => k.completedZeta(z(1, 0)), /domain/);
+});
+
+test('Hecke translates recover exact relations for a general rational cusp form', () => {
+    const basis = new ModularFormBasis(24, 4);
+    const f = basis.cuspForm(basis.form(2));
+    const table = new HeckePeriodRelations(24);
+    assert.equal(table.weight, 24);
+    assert.equal(table.dimension, 2);
+    const rows = table.matrix();
+    const coefficients = table.coefficients(12);
+    assert.equal(rows.rows, 23);
+    assert.equal(rows.cols, 2);
+    const t2 = table.t2Matrix();
+    const full = basis.heckeMatrix(2);
+    for (let i = 0; i < 2; i++) {
+        for (let j = 0; j < 2; j++) {
+            assert.equal(t2.get(i, j).toString(), full.get(i + 1, j + 1).toString());
+        }
+    }
+    const odd = table.referenceForm(f, 7);
+    const even = table.referenceForm(f, 12);
+    assert.equal(table.coefficients(0), undefined);
+    assert.equal(table.coefficients(24), undefined);
+    assert.throws(() => table.coefficients(1.5), /integer/);
+    assert.throws(() => table.referenceForm(f, 24), /domain/);
+    assert.throws(() => table.referenceForm(LevelOneCuspForm.discriminant(), 7), /domain/);
+    table.free();
+    basis.free();
+    assert.deepEqual(terms(coefficients), ['371437/2511648000', '847/60279552000']);
+    assert.equal(rows.get(11, 1).compare(coefficients.get(1)), 0);
+    assert.equal(f.completedL(7, 96).compare(odd.completedL(1, 96)), 0);
+    assert.equal(f.completedL(12, 96).compare(even.completedL(2, 96)), 0);
+    assert.equal(new HeckePeriodRelations(14).coefficients(1).length, 0);
+    assert.equal(new HeckePeriodRelations(2).t2Matrix().rows, 0);
+    assert.throws(() => new HeckePeriodRelations(3), /domain/);
+    assert.throws(() => new HeckePeriodRelations(130), /resource/);
 });

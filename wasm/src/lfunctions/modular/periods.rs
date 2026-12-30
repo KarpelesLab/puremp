@@ -70,7 +70,7 @@ impl CriticalPeriods {
     }
 }
 
-fn equations(a: &Matrix<Z>) -> JsResult<IntMatrix> {
+fn int_matrix(a: &Matrix<Z>) -> JsResult<IntMatrix> {
     IntMatrix::new(
         a.rows() as f64,
         a.cols() as f64,
@@ -103,11 +103,11 @@ impl ManinRelations {
     }
 
     pub fn odd(&self) -> JsResult<IntMatrix> {
-        equations(self.0.odd())
+        int_matrix(self.0.odd())
     }
 
     pub fn even(&self) -> JsResult<IntMatrix> {
-        equations(self.0.even())
+        int_matrix(self.0.even())
     }
 
     /// One rational kernel vector per row.
@@ -120,5 +120,53 @@ impl ManinRelations {
     #[wasm_bindgen(js_name=evenKernel)]
     pub fn even_kernel(&self) -> RationalMatrix {
         kernel(self.0.even_kernel(), self.0.even().cols())
+    }
+}
+
+/// Exact relations between critical values and periods of T₂ translates.
+#[wasm_bindgen]
+pub struct HeckePeriodRelations(lfunctions::HeckePeriodRelations);
+
+#[wasm_bindgen]
+impl HeckePeriodRelations {
+    #[wasm_bindgen(constructor)]
+    pub fn new(k: f64) -> JsResult<Self> {
+        Ok(Self(lfunctions::HeckePeriodRelations::new(weight(k)?)?))
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn weight(&self) -> u32 {
+        self.0.weight()
+    }
+
+    /// Dimension of the cusp space.
+    #[wasm_bindgen(getter)]
+    pub fn dimension(&self) -> usize {
+        self.0.dimension()
+    }
+
+    /// T₂ restricted to the cusp space in the triangular basis.
+    #[wasm_bindgen(js_name=t2Matrix)]
+    pub fn t2_matrix(&self) -> JsResult<IntMatrix> {
+        int_matrix(self.0.t2_matrix())
+    }
+
+    /// Row s−1 gives the coefficients in ascending powers of T₂.
+    pub fn matrix(&self) -> RationalMatrix {
+        RationalMatrix(self.0.matrix().clone())
+    }
+
+    /// A copy of row s−1, or undefined outside the critical range.
+    pub fn coefficients(&self, s: f64) -> JsResult<Option<RationalVector>> {
+        Ok(self
+            .0
+            .coefficients(index(s)?)
+            .map(|c| RationalVector(c.to_vec())))
+    }
+
+    /// Return g with Λ(f,s) equal to Λ(g,1) for odd s or Λ(g,2) for even s.
+    #[wasm_bindgen(js_name=referenceForm)]
+    pub fn reference_form(&self, f: &LevelOneCuspForm, s: f64) -> JsResult<LevelOneCuspForm> {
+        Ok(LevelOneCuspForm(self.0.reference_form(&f.0, index(s)?)?))
     }
 }

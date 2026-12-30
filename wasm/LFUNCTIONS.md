@@ -389,3 +389,31 @@ relations on completed critical values in ascending order of s
 within each parity. The `oddKernel()` and `evenKernel()` methods
 return exact rational matrices with one basis vector per row.
 See the [period guide](../docs/periods.md) for conventions and proofs.
+
+### Critical values of arbitrary cusp forms
+
+Use `new HeckePeriodRelations(k)` for any positive even weight
+through 128. This table works for all rational cusp forms f of
+weight k. Its `dimension` is the dimension d of the cusp space.
+The d rational entries of `coefficients(s)` express Λ(f,s) as a
+linear combination of Λ(T₂ʲ f,r), with j from 0 through d−1.
+Here r = 1 for odd s and 2 for even s. Use `matrix()` for all
+rows, starting with s = 1, and `t2Matrix()` for the integral
+action of T₂ on the cusp space.
+
+The method `referenceForm(f, s)` gives a new form g such that
+Λ(g,r) = Λ(f,s). For instance, Δ² is a weight-24 cusp form
+whose first coefficient is zero.
+
+```js
+const { ModularFormBasis, HeckePeriodRelations } = require('./pkg/lfunctions/puremp.js');
+const basis = new ModularFormBasis(24, 2);
+const expansion = basis.form(2);
+const f = basis.cuspForm(expansion);
+const table = new HeckePeriodRelations(24);
+const g = table.referenceForm(f, 12);
+const left = f.completedL(12, 96);
+const right = g.completedL(2, 96);
+console.log(left.compare(right)); // 0
+for (const x of [right, left, g, table, f, expansion, basis]) x.free();
+```

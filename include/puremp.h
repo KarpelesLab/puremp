@@ -489,6 +489,7 @@ PurempDecimal *puremp_decimal_div_quantized(const PurempDecimal *a, const Puremp
  * Inputs remain owned by the caller. Invalid operations return NULL. */
 typedef struct PurempComplex PurempComplex;
 typedef struct PurempInterval PurempInterval;
+typedef struct PurempIntervalList PurempIntervalList;
 typedef struct PurempMatrix PurempMatrix;
 typedef struct PurempFMatrix PurempFMatrix;
 
@@ -1065,6 +1066,19 @@ PurempInterval *puremp_interval_hardy_z(const PurempInterval *t);
 PurempInterval *puremp_interval_hardy_z_derivative(const PurempInterval *t);
 PurempInterval *puremp_interval_hardy_z_zero(const PurempInterval *t, const PurempFloat *tolerance,
     size_t budget, int *unique, size_t *evaluations);
+
+/* Isolate every zero of Hardy Z in t, allowing equal endpoint signs.
+ * The list is sorted and the intervals are strictly disjoint. Each encloses
+ * one simple zero with width at most the positive finite tolerance. The budget
+ * counts evaluations of Z and its derivative. A non-NULL empty list proves
+ * there are no zeros. Failure returns NULL without partial results.
+ * Each zero-based get returns an independent copy. The copy remains
+ * valid after freeing the list. Free each copy with puremp_interval_free. */
+PurempIntervalList *puremp_interval_hardy_z_zeros(const PurempInterval *t,
+    const PurempFloat *tolerance, size_t budget);
+size_t puremp_interval_list_len(const PurempIntervalList *list); /* SIZE_MAX for NULL */
+PurempInterval *puremp_interval_list_get(const PurempIntervalList *list, size_t index); /* NULL on error */
+void puremp_interval_list_free(PurempIntervalList *list);
 
 /* Exact matrices. Pass rows*cols rational handles in row-major order,
  * or NULL for zero entries. Dimension and rank queries return SIZE_MAX

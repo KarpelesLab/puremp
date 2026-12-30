@@ -251,6 +251,52 @@ static void gram_points(void) {
     assert(!puremp_float_gram_point(0, 53, -1));
 }
 
+static void hardy_zeros(void) {
+    PurempFloat *a = puremp_float_from_double(282, 96);
+    PurempFloat *b = puremp_float_from_double(284, 96);
+    PurempFloat *tol = puremp_float_from_double(1e-20, 96);
+    PurempFloat *zero = puremp_float_from_double(0, 96);
+    PurempInterval *range = puremp_interval_new(a, b, 96);
+    assert(!puremp_interval_hardy_z_zeros(NULL, tol, 96));
+    assert(!puremp_interval_hardy_z_zeros(range, NULL, 96));
+    assert(!puremp_interval_hardy_z_zeros(range, zero, 96));
+    assert(!puremp_interval_hardy_z_zeros(range, tol, 2));
+    assert(puremp_interval_list_len(NULL) == SIZE_MAX);
+    assert(!puremp_interval_list_get(NULL, 0));
+    puremp_interval_list_free(NULL);
+
+    PurempIntervalList *roots = puremp_interval_hardy_z_zeros(range, tol, 96);
+    puremp_interval_free(range);
+    assert(roots && puremp_interval_list_len(roots) == 2);
+    assert(!puremp_interval_list_get(roots, 2));
+    assert(!puremp_interval_list_get(roots, SIZE_MAX));
+    PurempInterval *first = puremp_interval_list_get(roots, 0);
+    PurempInterval *copy = puremp_interval_list_get(roots, 0);
+    assert(first && copy && first != copy);
+    puremp_interval_free(copy);
+    PurempInterval *second = puremp_interval_list_get(roots, 1);
+    puremp_interval_list_free(roots);
+    expect(puremp_interval_upper(first), 282.465114765052096233);
+    puremp_interval_free(first);
+    expect(puremp_interval_lower(second), 283.211185733233867420);
+    puremp_interval_free(second);
+    puremp_float_free(a);
+    puremp_float_free(b);
+
+    a = puremp_float_from_double(8, 96);
+    b = puremp_float_from_double(10, 96);
+    range = puremp_interval_new(a, b, 96);
+    roots = puremp_interval_hardy_z_zeros(range, tol, 96);
+    assert(roots && puremp_interval_list_len(roots) == 0);
+    assert(!puremp_interval_list_get(roots, 0));
+    puremp_interval_list_free(roots);
+    puremp_interval_free(range);
+    puremp_float_free(a);
+    puremp_float_free(b);
+    puremp_float_free(tol);
+    puremp_float_free(zero);
+}
+
 static void hardy(void) {
     PurempFloat *a = puremp_float_from_double(14.125, 96);
     PurempFloat *b = puremp_float_from_double(15, 96);
@@ -471,6 +517,7 @@ int main(void) {
     stieltjes();
     gram_points();
     hardy();
+    hardy_zeros();
     characters(one, s);
     factored_ideal_norms();
     quadratic_ideals();

@@ -246,6 +246,36 @@ pub unsafe extern "C" fn puremp_interval_hardy_z_zero(
     })
 }
 
+/// An owned list of certified real intervals.
+pub struct PurempIntervalList(Vec<Interval>);
+release!(puremp_interval_list_free, PurempIntervalList);
+
+operation! {
+    /// Isolate all Hardy Z zeros in order with one shared evaluation budget.
+    /// An empty list certifies the absence of zeros. Failure gives no partial list.
+    fn puremp_interval_hardy_z_zeros(
+        t: PurempInterval, tolerance: PurempFloat; budget: usize
+    ) -> PurempIntervalList {
+        t.hardy_z_zeros(tolerance, budget).ok()
+    }
+}
+
+/// Number of intervals, or SIZE_MAX for a null handle.
+///
+/// # Safety
+/// The argument must be a live interval list handle or null.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn puremp_interval_list_len(list: *const PurempIntervalList) -> usize {
+    unsafe { list.as_ref() }.map_or(usize::MAX, |x| x.0.len())
+}
+
+operation! {
+    /// Independent copy of the interval at the given zero-based index.
+    fn puremp_interval_list_get(list: PurempIntervalList; index: usize) -> PurempInterval {
+        interval(list.get(index)?.clone())
+    }
+}
+
 // SAFETY: A nonempty, non-null data array is readable for count items.
 // The converter borrows any handles only for this call. Validate dimensions
 // and reserve the complete result before reading the first item.

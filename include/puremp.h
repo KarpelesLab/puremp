@@ -761,6 +761,13 @@ size_t puremp_euler_factor_degree(const PurempEulerFactor *f);
 PurempMatrix *puremp_euler_factor_polynomial(const PurempEulerFactor *f);
 PurempMatrix *puremp_euler_factor_coefficients(const PurempEulerFactor *f, size_t through);
 PurempMatrix *puremp_euler_factor_power_sums(const PurempEulerFactor *f, size_t through);
+/* Recover P from the integral row [degree, sum(alpha), ..., sum(alpha^degree)].
+ * Base change raises each parameter alpha to a positive power. Substitution
+ * replaces X by X^power, and parameter scaling replaces X by a*X. */
+PurempEulerFactor *puremp_euler_factor_from_power_sums(const PurempMatrix *row);
+PurempEulerFactor *puremp_euler_factor_base_change(const PurempEulerFactor *f, size_t power);
+PurempEulerFactor *puremp_euler_factor_substitute_power(const PurempEulerFactor *f, size_t power);
+PurempEulerFactor *puremp_euler_factor_scale_parameters(const PurempEulerFactor *f, const PurempInt *a);
 PurempEulerFactor *puremp_euler_factor_direct_sum(const PurempEulerFactor *a, const PurempEulerFactor *b);
 PurempEulerFactor *puremp_euler_factor_tensor(const PurempEulerFactor *a, const PurempEulerFactor *b);
 PurempEulerFactor *puremp_euler_factor_symmetric_power(const PurempEulerFactor *f, size_t k);

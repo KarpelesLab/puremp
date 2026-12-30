@@ -276,6 +276,44 @@ static void euler_factors(void) {
         puremp_euler_factor_free(handles[i]);
 }
 
+static void euler_parameters(void) {
+    /* Parameters 2 and 3. */
+    PurempMatrix *sums = matrix(1, 3, (const char *[]) { "2", "5", "13" });
+    PurempEulerFactor *f = puremp_euler_factor_from_power_sums(sums);
+    puremp_matrix_free(sums);
+    row(puremp_euler_factor_polynomial(f), 3, (const char *[]) { "1", "-5", "6" });
+    PurempEulerFactor *cubed = puremp_euler_factor_base_change(f, 3);
+    PurempEulerFactor *subst = puremp_euler_factor_substitute_power(f, 2);
+    PurempInt *minus_two = puremp_int_from_i64(-2);
+    PurempEulerFactor *scaled = puremp_euler_factor_scale_parameters(f, minus_two);
+    puremp_int_free(minus_two);
+    assert(!puremp_euler_factor_base_change(f, 0));
+    assert(!puremp_euler_factor_substitute_power(f, 0));
+    assert(!puremp_euler_factor_substitute_power(f, SIZE_MAX));
+    assert(!puremp_euler_factor_scale_parameters(f, NULL));
+    assert(!puremp_euler_factor_base_change(NULL, 2));
+    puremp_euler_factor_free(f);
+    row(puremp_euler_factor_polynomial(cubed), 3, (const char *[]) { "1", "-35", "216" });
+    row(puremp_euler_factor_polynomial(subst), 5, (const char *[]) { "1", "0", "-5", "0", "6" });
+    row(puremp_euler_factor_polynomial(scaled), 3, (const char *[]) { "1", "10", "24" });
+    puremp_euler_factor_free(cubed);
+    puremp_euler_factor_free(subst);
+    puremp_euler_factor_free(scaled);
+
+    sums = matrix(1, 3, (const char *[]) { "2", "5", "12" });
+    assert(!puremp_euler_factor_from_power_sums(sums));
+    puremp_matrix_free(sums);
+    sums = matrix(1, 2, (const char *[]) { "1", "1/2" });
+    assert(!puremp_euler_factor_from_power_sums(sums));
+    puremp_matrix_free(sums);
+    sums = matrix(2, 1, (const char *[]) { "1", "2" });
+    assert(!puremp_euler_factor_from_power_sums(sums));
+    puremp_matrix_free(sums);
+    sums = matrix(1, 2, (const char *[]) { "2", "5" });
+    assert(!puremp_euler_factor_from_power_sums(sums));
+    puremp_matrix_free(sums);
+}
+
 static void euler_products(void) {
     PurempDirichletSeries *sigma = puremp_dirichlet_series_divisor_sigma(1, 6);
     PurempMatrix *table = puremp_dirichlet_series_to_euler_product(sigma);
@@ -563,6 +601,7 @@ int main(void) {
     series();
     expansions();
     euler_factors();
+    euler_parameters();
     euler_products();
     factor_arrays();
     basis();

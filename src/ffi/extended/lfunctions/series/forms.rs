@@ -69,6 +69,30 @@ operation! {
     }
 }
 operation! {
+    /// Recover the local factor from one integral row of parameter power sums.
+    fn puremp_euler_factor_from_power_sums(row: PurempMatrix) -> PurempEulerFactor {
+        EulerFactor::from_power_sums(&integers(entries(row, 4097)?)?).ok()
+    }
+}
+operation! {
+    /// Raise each local parameter to a positive integral power.
+    fn puremp_euler_factor_base_change(f: PurempEulerFactor; power: usize) -> PurempEulerFactor {
+        f.base_change(power).ok()
+    }
+}
+operation! {
+    /// Substitute X to a positive integral power in the denominator.
+    fn puremp_euler_factor_substitute_power(f: PurempEulerFactor; power: usize) -> PurempEulerFactor {
+        f.substitute_power(power).ok()
+    }
+}
+operation! {
+    /// Multiply every local parameter by the supplied integer.
+    fn puremp_euler_factor_scale_parameters(f: PurempEulerFactor, a: PurempInt) -> PurempEulerFactor {
+        f.scale_parameters(a).ok()
+    }
+}
+operation! {
     /// Product of local denominators.
     fn puremp_euler_factor_direct_sum(a: PurempEulerFactor, b: PurempEulerFactor) -> PurempEulerFactor {
         a.direct_sum(b).ok()

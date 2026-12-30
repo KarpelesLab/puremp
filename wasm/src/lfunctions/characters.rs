@@ -1,0 +1,213 @@
+//! Exact Dirichlet characters and certified evaluations.
+use super::{RationalVector, signed, unsigned};
+use crate::{Float, JsResult, Rational, bits, bounded, matrix::ComplexValue, rounding};
+use puremp::lfunctions::DirichletCharacter as Character;
+use wasm_bindgen::prelude::*;
+
+/// A periodic Dirichlet character represented by exact roots of unity.
+#[wasm_bindgen]
+pub struct DirichletCharacter(pub(super) Character);
+
+#[wasm_bindgen]
+impl DirichletCharacter {
+    /// Use -1 for zero and e for exp(2πi e/order). Supply one full period.
+    #[wasm_bindgen(js_name=fromExponents)]
+    pub fn from_exponents(order: f64, exponents: &[f64]) -> JsResult<Self> {
+        let order = bounded(order, 1, u32::MAX, "order")?;
+        if exponents.len() > 65536 {
+            return Err(puremp::Error::ResourceLimit.into());
+        }
+        let values = exponents
+            .iter()
+            .map(|&e| {
+                if e == -1. {
+                    Ok(None)
+                } else {
+                    bounded(e, 0, order - 1, "exponent").map(|e| Some(e as usize))
+                }
+            })
+            .collect::<JsResult<Vec<_>>>()?;
+        Ok(Self(Character::from_exponents(
+            values.len(),
+            order as usize,
+            &values,
+        )?))
+    }
+
+    pub fn principal(modulus: f64) -> JsResult<Self> {
+        Ok(Self(Character::principal(unsigned(modulus, "modulus")?)?))
+    }
+
+    pub fn quadratic(discriminant: f64) -> JsResult<Self> {
+        Ok(Self(Character::quadratic(signed(
+            discriminant,
+            65536,
+            "absolute discriminant",
+        )?)?))
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn modulus(&self) -> usize {
+        self.0.modulus()
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn order(&self) -> usize {
+        self.0.order()
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn parity(&self) -> usize {
+        self.0.parity()
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn conductor(&self) -> usize {
+        self.0.conductor()
+    }
+
+    #[wasm_bindgen(js_name=isPrincipal)]
+    pub fn is_principal(&self) -> bool {
+        self.0.is_principal()
+    }
+
+    #[wasm_bindgen(js_name=isReal)]
+    pub fn is_real(&self) -> bool {
+        self.0.is_real()
+    }
+
+    #[wasm_bindgen(js_name=isPrimitive)]
+    pub fn is_primitive(&self) -> bool {
+        self.0.is_primitive()
+    }
+
+    /// The exponent in the normalized period, or undefined for a zero.
+    pub fn exponent(&self, n: f64) -> JsResult<Option<usize>> {
+        Ok(self.0.exponent(unsigned(n, "index")?))
+    }
+
+    #[wasm_bindgen(js_name=realValue)]
+    pub fn real_value(&self, n: f64) -> JsResult<i32> {
+        Ok(self.0.real_value(unsigned(n, "index")?)?)
+    }
+
+    pub fn value(&self, n: f64, precision: f64, mode: Option<String>) -> JsResult<ComplexValue> {
+        ComplexValue::wrap(self.0.checked_value(
+            unsigned(n, "index")?,
+            bits(precision)?,
+            rounding(mode)?,
+        )?)
+    }
+
+    pub fn primitive(&self) -> Self {
+        Self(self.0.primitive())
+    }
+
+    pub fn induce(&self, modulus: f64) -> JsResult<Self> {
+        Ok(Self(self.0.induce(unsigned(modulus, "modulus")?)?))
+    }
+
+    pub fn conjugate(&self) -> Self {
+        Self(self.0.conjugate())
+    }
+
+    pub fn pow(&self, exponent: f64) -> JsResult<Self> {
+        Ok(Self(self.0.pow(unsigned(exponent, "exponent")? as u64)))
+    }
+
+    pub fn mul(&self, other: &Self) -> JsResult<Self> {
+        Ok(Self(self.0.checked_mul(&other.0)?))
+    }
+
+    /// Exact L(−n, χ) for a real character.
+    #[wasm_bindgen(js_name=lAtNonpositive)]
+    pub fn l_at_nonpositive(&self, n: f64) -> JsResult<Rational> {
+        Ok(Rational(
+            self.0.l_at_nonpositive(unsigned(n, "index")? as u64)?,
+        ))
+    }
+
+    /// Exact L(−n, χ) in powers of exp(2πi/order).
+    #[wasm_bindgen(js_name=lAtNonpositiveCoefficients)]
+    pub fn l_at_nonpositive_coefficients(&self, n: f64) -> JsResult<RationalVector> {
+        Ok(RationalVector(self.0.l_at_nonpositive_coefficients(
+            unsigned(n, "index")? as u64,
+        )?))
+    }
+
+    #[wasm_bindgen(js_name=gaussSum)]
+    pub fn gauss_sum(&self, precision: f64, mode: Option<String>) -> JsResult<ComplexValue> {
+        ComplexValue::wrap(
+            self.0
+                .checked_gauss_sum(bits(precision)?, rounding(mode)?)?,
+        )
+    }
+
+    #[wasm_bindgen(js_name=gaussSumAt)]
+    pub fn gauss_sum_at(
+        &self,
+        frequency: f64,
+        precision: f64,
+        mode: Option<String>,
+    ) -> JsResult<ComplexValue> {
+        ComplexValue::wrap(self.0.checked_gauss_sum_at(
+            signed(frequency, u32::MAX, "absolute frequency")?,
+            bits(precision)?,
+            rounding(mode)?,
+        )?)
+    }
+
+    #[wasm_bindgen(js_name=jacobiSum)]
+    pub fn jacobi_sum(
+        &self,
+        other: &Self,
+        precision: f64,
+        mode: Option<String>,
+    ) -> JsResult<ComplexValue> {
+        ComplexValue::wrap(self.0.checked_jacobi_sum(
+            &other.0,
+            bits(precision)?,
+            rounding(mode)?,
+        )?)
+    }
+
+    #[wasm_bindgen(js_name=jacobiSumCoefficients)]
+    pub fn jacobi_sum_coefficients(&self, other: &Self) -> JsResult<Vec<u32>> {
+        Ok(self
+            .0
+            .jacobi_sum_coefficients(&other.0)?
+            .into_iter()
+            .map(|x| x as u32)
+            .collect())
+    }
+
+    #[wasm_bindgen(js_name=rootNumber)]
+    pub fn root_number(&self, precision: f64, mode: Option<String>) -> JsResult<ComplexValue> {
+        ComplexValue::wrap(
+            self.0
+                .checked_root_number(bits(precision)?, rounding(mode)?)?,
+        )
+    }
+}
+
+macro_rules! l_methods {
+    ($($name:ident => $js:ident: $method:ident, $value:ident;)*) => {
+        #[wasm_bindgen]
+        impl DirichletCharacter {
+            $(
+                #[wasm_bindgen(js_name=$js)]
+                pub fn $name(&self, s: &$value, precision: Option<f64>, mode: Option<String>) -> JsResult<$value> {
+                    $value::wrap(self.0.$method(&s.0, s.p(precision)?, rounding(mode)?)?)
+                }
+            )*
+        }
+    }
+}
+
+l_methods! {
+    l => l: checked_l, Float;
+    l_derivative => lDerivative: checked_l_derivative, Float;
+    complex_l => complexL: checked_complex_l, ComplexValue;
+    complex_l_derivative => complexLDerivative: checked_complex_l_derivative, ComplexValue;
+    completed_l => completedL: checked_completed_l, ComplexValue;
+}

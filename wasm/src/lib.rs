@@ -23,6 +23,8 @@ macro_rules! float_methods {
 }
 
 mod lattice;
+#[cfg(feature = "lfunctions")]
+mod lfunctions;
 mod matrix;
 mod numerics;
 mod special;

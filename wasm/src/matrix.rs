@@ -320,9 +320,9 @@ impl Svd {
     }
 }
 
-/// A complex eigenvalue or eigenvector entry.
+/// A complex number with finite floating-point components.
 #[wasm_bindgen]
-pub struct ComplexValue(puremp::Complex<F>);
+pub struct ComplexValue(pub(crate) puremp::Complex<F>);
 #[wasm_bindgen]
 impl ComplexValue {
     #[wasm_bindgen(getter)]

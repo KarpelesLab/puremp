@@ -12,6 +12,9 @@ description = "WebAssembly bindings to puremp for JavaScript"
 [lib]
 crate-type = ["cdylib"]
 
+[features]
+lfunctions = ["puremp/lfunctions"]
+
 [dependencies]
 puremp = { path = "..", default-features = false, features = ["float", "stats", "linalg", "complex", "numerics", "lattice"] }
 wasm-bindgen = "=0.2.121"

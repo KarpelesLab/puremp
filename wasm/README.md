@@ -49,6 +49,14 @@ browser, serve `pkg/web` over HTTP with the `.wasm` file served as
 </script>
 ```
 
+### L-functions
+
+The [optional L-functions package](LFUNCTIONS.md) adds exact Dirichlet
+characters and real and complex L-values, derivatives and completions.
+Build and test it separately with `npm run build:lfunctions` and
+`npm run test:lfunctions`. It has its own entry point at
+`pkg/lfunctions/puremp.js`.
+
 ## Numeric types
 
 Pass exact input as strings, including `bigint.toString()` for a JavaScript

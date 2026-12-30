@@ -40,6 +40,7 @@ jobs:
           cargo update -p puremp
           cargo fmt --check
           cargo clippy --locked --target wasm32-unknown-unknown -- -D warnings
+          cargo clippy --locked --target wasm32-unknown-unknown --features lfunctions -- -D warnings
       - name: Install matching wasm-bindgen CLI
         run: cargo install wasm-bindgen-cli --version '=0.2.121' --locked --bin wasm-bindgen
       - name: Build and test Node bindings
@@ -50,3 +51,8 @@ jobs:
         run: |
           npm run build:web
           npm run test:web
+      - name: Build and test optional L-function bindings
+        run: |
+          npm run build:lfunctions
+          npm run test:lfunctions
+          npm run build:web:lfunctions

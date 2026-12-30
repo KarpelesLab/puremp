@@ -20,6 +20,11 @@ coefficient one. The weight-two series E₂ is quasimodular. Higher
 weights can have nonintegral coefficients, such as 65520/691 for
 the linear term of E₁₂.
 
+The divisor table uses the same prime recurrence as
+[`EisensteinSeries`](crate::lfunctions::EisensteinSeries) with both
+characters trivial. That constructor also supports primitive real
+characters and normalizes the coefficient of q to one.
+
 The weight-12 cusp form Δ has two useful expressions,
 `(E₄³ − E₆²)/1728` and `q ∏ (1 − qᵐ)²⁴`. The constructor uses the
 product. The example checks the polynomial identity independently.

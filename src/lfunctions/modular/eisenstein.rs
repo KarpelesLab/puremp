@@ -85,16 +85,11 @@ impl EisensteinSeries {
         Ok(value.div(&Rational::from(2)))
     }
 
-    fn parameters(&self, p: usize) -> Result<(Int, Int)> {
-        let u = Int::from(self.first.real_value(p)?);
-        let v = match self.second.real_value(p)? {
-            0 => Int::ZERO,
-            sign => {
-                let power = Int::from(p).pow(u64::from(self.weight - 1));
-                if sign == 1 { power } else { -power }
-            }
-        };
-        Ok((u, v))
+    fn sieve(&self) -> DivisorSieve<'_> {
+        DivisorSieve {
+            exponent: self.weight - 1,
+            twist: Some(self),
+        }
     }
 
     /// Local denominator (1 − χ₁(p) X)(1 − χ₂(p) p^(k−1) X).
@@ -103,7 +98,7 @@ impl EisensteinSeries {
         if !Int::from(p).is_prime_bpsw() {
             return Err(Error::Domain);
         }
-        let (u, v) = self.parameters(p)?;
+        let (u, v) = self.sieve().parameters(p)?;
         EulerFactor::from_parameters(&[u, v])
     }
 
@@ -121,7 +116,7 @@ impl EisensteinSeries {
         }
         let mut value = Int::ONE;
         for (p, e) in factors.into_iter().chain((last > 1).then_some((last, 1))) {
-            let (u, v) = self.parameters(p)?;
+            let (u, v) = self.sieve().parameters(p)?;
             let local = if e == 1 {
                 u + v
             } else {
@@ -138,26 +133,7 @@ impl EisensteinSeries {
     /// Positive coefficients a(1), …, a(N), with N ≤ 2²⁰ and at most
     /// 2²² limbs in the table. Does not evaluate the constant term.
     pub fn coefficients(&self, through: usize) -> Result<DirichletSeries> {
-        if through > euler::MAX_ORDER {
-            return Err(Error::ResourceLimit);
-        }
-        if through == 0 {
-            return DirichletSeries::new(Vec::new());
-        }
-        let divisors = prime_divisors(through);
-        // |a(n)| ≤ 2√N N^(k−1) by pairing divisors. The recurrence
-        // multiplies a(p) by a(n/p) and possibly subtracts a term of
-        // size ≤ 2√N N^(k−1). Their sum of magnitudes is ≤ 6√N N^(k−1).
-        let bound = i128::MAX / (6 * (through.isqrt() as i128 + 1));
-        let coefficients = if (through as i128)
-            .checked_pow(self.weight - 1)
-            .is_some_and(|x| x <= bound)
-        {
-            self.native(&divisors)?
-        } else {
-            self.wide(&divisors)?
-        };
-        DirichletSeries::new(coefficients)
+        self.sieve().coefficients(through)
     }
 
     /// Fourier expansion from q⁰ through qᴺ for N ≤ 65,536. The
@@ -171,8 +147,72 @@ impl EisensteinSeries {
         coefficients.extend(values.into_iter().map(Rational::from));
         QExpansion::new(0, coefficients)
     }
+}
 
-    // For p prime put u=χ₁(p) and v=χ₂(p)p^(k−1). Then a(p)=u+v and
+// Untwisted divisor sums make sense for every exponent 0 through 512,
+// including those without a corresponding level-one Eisenstein series.
+pub(in crate::lfunctions) fn divisor_sigma(k: u32, through: usize) -> Result<DirichletSeries> {
+    if k > MAX_WEIGHT {
+        return Err(Error::ResourceLimit);
+    }
+    DivisorSieve {
+        exponent: k,
+        twist: None,
+    }
+    .coefficients(through)
+}
+
+struct DivisorSieve<'a> {
+    exponent: u32,
+    twist: Option<&'a EisensteinSeries>,
+}
+
+impl DivisorSieve<'_> {
+    fn signs(&self, p: usize) -> Result<(i32, i32)> {
+        match self.twist {
+            Some(f) => Ok((f.first.real_value(p)?, f.second.real_value(p)?)),
+            None => Ok((1, 1)),
+        }
+    }
+
+    fn parameters(&self, p: usize) -> Result<(Int, Int)> {
+        let (first, second) = self.signs(p)?;
+        let u = Int::from(first);
+        let v = match second {
+            0 => Int::ZERO,
+            sign => {
+                let power = Int::from(p).pow(u64::from(self.exponent));
+                if sign == 1 { power } else { -power }
+            }
+        };
+        Ok((u, v))
+    }
+
+    fn coefficients(&self, through: usize) -> Result<DirichletSeries> {
+        if through > euler::MAX_ORDER {
+            return Err(Error::ResourceLimit);
+        }
+        if through <= 1 {
+            return DirichletSeries::unit(through);
+        }
+        let divisors = prime_divisors(through);
+        // For divisor exponent r, |a(n)| ≤ 2√N N^r by pairing
+        // divisors. The recurrence
+        // multiplies a(p) by a(n/p) and possibly subtracts a term of
+        // size ≤ 2√N N^r. Their sum of magnitudes is ≤ 6√N N^r.
+        let bound = i128::MAX / (6 * (through.isqrt() as i128 + 1));
+        let coefficients = if (through as i128)
+            .checked_pow(self.exponent)
+            .is_some_and(|x| x <= bound)
+        {
+            self.native(&divisors)?
+        } else {
+            self.wide(&divisors)?
+        };
+        DirichletSeries::new(coefficients)
+    }
+
+    // For p prime put u=χ₁(p) and v=χ₂(p)p^r. Then a(p)=u+v and
     // a(pm)=a(p)a(m)−uv a(m/p), with the last term absent unless p | m.
     // Only p ≤ √N can occur twice, so only those need a cached product.
     fn native(&self, divisors: &[u16]) -> Result<Vec<Int>> {
@@ -189,8 +229,9 @@ impl EisensteinSeries {
                 }
                 x
             } else {
-                let u = i128::from(self.first.real_value(n)?);
-                let v = i128::from(self.second.real_value(n)?) * (n as i128).pow(self.weight - 1);
+                let (first, second) = self.signs(n)?;
+                let u = i128::from(first);
+                let v = i128::from(second) * (n as i128).pow(self.exponent);
                 if n < products.len() {
                     products[n] = u * v;
                 }

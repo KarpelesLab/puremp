@@ -1,7 +1,7 @@
 //! Triangular bases over the rationals for level-one modular forms.
 
 use super::{MAX_LIMBS, MAX_WEIGHT, QExpansion, charge_rational, hecke};
-use crate::{Error, Int, Matrix, Rational, Result, lfunctions::DirichletSeries};
+use crate::{Error, Int, Matrix, Rational, Result};
 use alloc::{vec, vec::Vec};
 
 // Write k = 12m + r with r in {0, 4, 6, 8, 10, 14}. In these
@@ -14,7 +14,7 @@ fn split(weight: u32) -> (usize, u32) {
 // 691 E₄³ = 691 E₁₂ + 432000 Δ. When Δ is already available,
 // only divisor sums and exact divisions by a single word remain.
 fn e4_cube(delta: &QExpansion) -> Result<QExpansion> {
-    let sigma = DirichletSeries::divisor_sigma(11, delta.through() as usize)?;
+    let sigma = super::divisor_sigma(11, delta.through() as usize)?;
     let d = Int::from(691);
     QExpansion::tabulate(0, delta.through(), |n| {
         if n == 0 {

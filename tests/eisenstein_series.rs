@@ -93,6 +93,24 @@ fn divisor_sums(f: &EisensteinSeries, n: usize) -> Vec<Int> {
 }
 
 #[test]
+fn classical_eisenstein_tables_match_direct_divisor_sums() {
+    // Cross both the single-coefficient shortcut and the native
+    // arithmetic bound for the exponent 11 used in E₄³ and j.
+    for (k, n) in [(4, 0), (4, 1), (4, 2), (4, 64), (12, 1024), (12, 2048)] {
+        let f = series(k, 1, 1);
+        let expected = divisor_sums(&f, n);
+        let scaled = QExpansion::eisenstein(k, n)
+            .unwrap()
+            .scale(&f.constant_term().unwrap())
+            .unwrap();
+        assert_eq!(
+            scaled.to_dirichlet_series().unwrap().coefficients(),
+            expected
+        );
+    }
+}
+
+#[test]
 fn sieve_and_isolated_arithmetic_match_the_divisor_definition() {
     for (k, a, b) in [
         (1, -4, 5),

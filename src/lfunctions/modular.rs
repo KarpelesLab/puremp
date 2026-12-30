@@ -23,6 +23,7 @@ pub use cusp::{
     CriticalPeriods, HeckeEigenforms, HeckePeriodRelations, LevelOneCuspForm, ManinRelations,
 };
 pub use eisenstein::EisensteinSeries;
+pub(super) use eisenstein::divisor_sigma;
 pub use hecke::ramanujan_tau;
 
 const MAX_ORDER: usize = 65_536;
@@ -143,7 +144,7 @@ impl QExpansion {
             .nth((weight / 2 - 1) as usize)
             .expect("positive even weight");
         let scale = Rational::from(-2).div(&bernoulli);
-        let sigma = DirichletSeries::divisor_sigma(weight - 1, through)?;
+        let sigma = divisor_sigma(weight - 1, through)?;
         Self::tabulate(0, through as i32, |n| {
             if n == 0 {
                 return Rational::ONE;
@@ -172,7 +173,7 @@ impl QExpansion {
         // 691 E₄³ = 691 E₁₂ + 432000 Δ. Multiply 691 E₁₂ by q/Δ
         // and add 432000 q. The shift by q requires one extra term.
         let order = through + 1;
-        let sigma = DirichletSeries::divisor_sigma(11, order)?.into_coefficients();
+        let sigma = divisor_sigma(11, order)?.into_coefficients();
         let e12 = core::iter::once(Int::from(691))
             .chain(sigma.into_iter().map(|c| c.mul_u64(65520)))
             .collect();

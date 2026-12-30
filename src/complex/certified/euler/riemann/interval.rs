@@ -3,6 +3,10 @@ use super::{B, Critical, Error, Float, Nearest, Result, RoundingMode, Up, critic
 use crate::{CertifiedZero, Interval};
 use RoundingMode::TowardNegative as Down;
 
+mod bounds;
+mod isolate;
+use bounds::bounds;
+
 fn validate(t: &Interval) -> Result<u64> {
     let (a, b) = (t.lower(), t.upper());
     if t.precision() == 0 || !a.is_finite() || !b.is_finite() || a > b {
@@ -19,33 +23,6 @@ fn validate(t: &Interval) -> Result<u64> {
     Ok(p)
 }
 
-// For s=1/2+it and |t|≤h, write b=1+h ≥ |s|. Differentiate
-// ζ(s)=s/(s−1)−s ∫₁^∞ {x} x^(−s−1) dx. The integrals of
-// x^(−3/2) ln^k x are 2,4,16 for k=0,1,2. Hence
-// |ζ|≤1+2b, |ζ′|≤6+4b, |ζ″|≤24+16b.
-//
-// With z=1/4+it/2, ψ(z)=−γ−1/z+Σ_{k≥1} z/(k(k+z)).
-// Bound the first 1024 terms by H₁₀₂₄<8 and the rest by
-// |z|/1024<1. Thus |ψ|<14 and |θ′|≤(|ψ|+ln π)/2<8.
-// Z′=−Im(exp(iθ) ζ′) gives |Z′|≤|ζ′| and |Z″|≤|ζ″|+8|ζ′|.
-fn bounds(t: &Interval, derivative: bool) -> (u64, u64) {
-    let h = B {
-        lo: t.lower().clone(),
-        hi: t.upper().clone(),
-    }
-    .magnitude()
-    .ceil()
-    .unwrap()
-    .to_u64()
-    .unwrap();
-    let slope = 10 + 4 * h;
-    if derivative {
-        (slope, 120 + 48 * h)
-    } else {
-        (3 + 2 * h, slope)
-    }
-}
-
 fn range(t: &Interval, derivative: bool) -> Result<Interval> {
     let p = validate(t)?;
     let w = (p + 32).max(48);
@@ -55,7 +32,8 @@ fn range(t: &Interval, derivative: bool) -> Result<Interval> {
         hi: t.upper().sub(&mid, w, Up),
     }
     .magnitude();
-    let (height, slope) = bounds(t, derivative);
+    let [z, d, dd] = bounds(t);
+    let (height, slope) = if derivative { (d, dd) } else { (z, d) };
     let max = B::integer(height, w).hi;
     let error = radius.checked_mul(&B::integer(slope, w).hi, w, Up)?;
     let (lo, hi) = if error >= max {

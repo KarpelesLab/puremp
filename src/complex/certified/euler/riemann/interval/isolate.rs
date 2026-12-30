@@ -1,0 +1,142 @@
+//! Cover an interval with certified zero-free or strictly monotone pieces.
+use super::{B, Down, Error, Float, Interval, Result, Up, bounds, validate};
+use alloc::{vec, vec::Vec};
+
+struct Sample {
+    x: Float,
+    z: Interval,
+}
+
+impl Sample {
+    fn new(x: Float, p: u64, remaining: &mut usize) -> Result<Self> {
+        *remaining = remaining.checked_sub(1).ok_or(Error::ResourceLimit)?;
+        let z = Interval::new(x.clone(), x.clone(), p).checked_hardy_z()?;
+        if z.contains_zero() {
+            return Err(Error::NoConvergence);
+        }
+        Ok(Self { x, z })
+    }
+
+    fn magnitude_lower(&self) -> Float {
+        if self.z.lower().is_sign_negative() {
+            self.z.upper().neg()
+        } else {
+            self.z.lower().clone()
+        }
+    }
+}
+
+// Let h be the width, M ≥ |Z″|, A and B lower bounds on the endpoint
+// magnitudes. If the signs differ and A+B > M h²/2, Z′ has constant
+// strict sign. Indeed the slope of the chord is the average of Z′,
+// and at every point Z′ differs from this average by at most M h/2.
+//
+// For equal signs, orient Z to be positive at both ends. At fraction
+// u of the width the interpolation error is at most M h² u(1−u)/2.
+// The chord is ≥ A(1−u)² + B u² + (A+B)u(1−u). The first two terms
+// contribute at least 2 min(A,B) u(1−u), giving a zero exclusion test.
+fn resolved(t: &Interval, a: &Sample, b: &Sample, crossing: bool) -> Result<bool> {
+    let w = (t.precision() + 32).max(48);
+    let h = t.upper().sub(t.lower(), w, Up);
+    let limit = h
+        .checked_mul(&h, w, Up)?
+        .checked_mul(&B::integer(bounds(t)[2], w).hi, w, Up)?
+        .checked_ldexp(-1)?;
+    let (x, y) = (a.magnitude_lower(), b.magnitude_lower());
+    let mut lower = x.add(&y, w, Down);
+    if !crossing {
+        let small = if x < y { x } else { y };
+        lower = lower.add(&small.checked_ldexp(1)?, w, Down);
+    }
+    Ok(lower > limit)
+}
+
+// The monotonicity proof applies to the full piece, even when it is
+// already narrower than the tolerance. Reuse the two endpoint calls
+// charged by Sample::new and pay only for new Newton evaluations.
+fn refine(
+    t: &Interval,
+    a: &Sample,
+    b: &Sample,
+    tolerance: &Float,
+    remaining: &mut usize,
+) -> Result<Interval> {
+    let root = t.newton_root(
+        |x| {
+            if x.lower() == &a.x && x.upper() == &a.x {
+                Ok(a.z.clone())
+            } else if x.lower() == &b.x && x.upper() == &b.x {
+                Ok(b.z.clone())
+            } else {
+                x.checked_hardy_z()
+            }
+        },
+        Interval::checked_hardy_z_derivative,
+        tolerance,
+        remaining.saturating_add(2),
+    )?;
+    *remaining -= root.evaluations - 2;
+    Ok(root.enclosure)
+}
+
+impl Interval {
+    /// Isolate every zero of Hardy Z in this interval, including when
+    /// its endpoints have the same sign. On success, the returned closed
+    /// intervals are sorted, pairwise disjoint and at most `tolerance`
+    /// wide. Each contains exactly one simple zero. There are no other
+    /// zeros in the input interval. An empty vector certifies no zeros.
+    ///
+    /// Requires `complex` and `interval`. Input limits are those of
+    /// [`Self::checked_hardy_z`]. A nonpositive or nonfinite tolerance
+    /// gives [`Error::Domain`]. The shared `budget` counts evaluations of
+    /// Z and Z′ for both subdivision and refinement. Exhausting it gives
+    /// [`Error::ResourceLimit`]. An unresolved sign or subdivision at the
+    /// available precision gives [`Error::NoConvergence`]. An endpoint
+    /// zero or a multiple zero can prevent certification. Errors never
+    /// return a partial list.
+    ///
+    /// ```
+    /// use puremp::{Float, Interval, RoundingMode::Nearest};
+    /// let f = |x| Float::from_f64(x, 96, Nearest);
+    /// let t = Interval::new(f(282.), f(284.), 96);
+    /// let roots = t.hardy_z_zeros(&f(1e-20), 128)?;
+    /// assert_eq!(roots.len(), 2);
+    /// assert!(roots[0].upper() < &f(283.) && roots[1].lower() > &f(283.));
+    /// # Ok::<(), puremp::Error>(())
+    /// ```
+    pub fn hardy_z_zeros(&self, tolerance: &Float, budget: usize) -> Result<Vec<Self>> {
+        let p = validate(self)?;
+        if !tolerance.is_finite() || tolerance.is_zero() || tolerance.is_sign_negative() {
+            return Err(Error::Domain);
+        }
+        let mut remaining = budget;
+        let mut roots = Vec::new();
+        let mut left = Sample::new(self.lower().clone(), p, &mut remaining)?;
+        if self.lower() == self.upper() {
+            return Ok(roots);
+        }
+        let mut pending = vec![Sample::new(self.upper().clone(), p, &mut remaining)?];
+        // Process the left child first. Every split point is sampled only
+        // once and becomes the shared endpoint of its two children.
+        while let Some(right) = pending.pop() {
+            let t = Self::new(left.x.clone(), right.x.clone(), p);
+            let crossing = left.z.lower().is_sign_negative() != right.z.lower().is_sign_negative();
+            if !resolved(&t, &left, &right, crossing)? {
+                let mid = t.midpoint();
+                if mid <= left.x || mid >= right.x {
+                    return Err(Error::NoConvergence);
+                }
+                pending.push(right);
+                pending.push(Sample::new(mid, p, &mut remaining)?);
+                continue;
+            }
+            if crossing {
+                // Two crossing pieces cannot share an endpoint. Their
+                // strict derivative signs there would have to disagree.
+                roots.push(refine(&t, &left, &right, tolerance, &mut remaining)?);
+            }
+            left = right;
+        }
+        Ok(roots)
+    }
+}

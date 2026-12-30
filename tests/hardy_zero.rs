@@ -87,8 +87,12 @@ fn two_zeros_between_gram_points_with_matching_signs() {
     let both = Interval::new(left.clone(), right.clone(), 128);
     assert!(matches!(both.hardy_z_zero(&tol, 96), Err(Error::Domain)));
 
+    let all = both.hardy_z_zeros(&tol, 64).unwrap();
+    assert_eq!(all.len(), 2);
+    assert!(all[0].upper() < all[1].lower());
+
     // mpmath.im(mpmath.zetazero(n)) for n = 127 and 128.
-    for (lo, hi, reference) in [
+    for (isolated, (lo, hi, reference)) in all.iter().zip([
         (
             left,
             split.clone(),
@@ -99,14 +103,63 @@ fn two_zeros_between_gram_points_with_matching_signs() {
             right,
             "283.21118573323386742049383794332893829845568487895863394524552244723946053379205026630305",
         ),
-    ] {
+    ]) {
         let bracket = Interval::new(lo, hi, 128);
         let root = bracket.hardy_z_zero(&tol, 96).unwrap();
         assert!(root.unique);
         assert!(root.enclosure.width() <= tol);
         let ordinate = Float::from_rational(&reference.parse::<Rational>().unwrap(), 240, Nearest);
         assert!(root.enclosure.contains(&ordinate));
+        assert!(isolated.contains(&ordinate));
+        assert!(isolated.width() <= tol);
+        assert!(!isolated.checked_hardy_z_derivative().unwrap().contains_zero());
     }
+}
+
+#[test]
+fn all_zeros_across_the_origin_and_empty_intervals() {
+    let t = bracket(-26., 26.);
+    // Even a tolerance larger than the interval must keep all roots separate.
+    let roots = t.hardy_z_zeros(&f(128.), 192).unwrap();
+    assert_eq!(roots.len(), 6);
+    assert!(roots.windows(2).all(|r| r[0].upper() < r[1].lower()));
+    for (r, height) in roots.iter().zip([-25., -21., -14., 14., 21., 25.]) {
+        assert!(r.lower() > &f(height - 1.) && r.upper() < &f(height + 1.));
+    }
+
+    let tol = f(1e-20);
+    let lo = Float::checked_gram_point(125, 96, Nearest).unwrap();
+    let hi = Float::checked_gram_point(126, 96, Nearest).unwrap();
+    let empty = Interval::new(lo, hi, 96);
+    assert!(empty.hardy_z_zeros(&tol, 16).unwrap().is_empty());
+    assert!(
+        Interval::point(f(0.))
+            .hardy_z_zeros(&tol, 1)
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn isolation_limits_and_shared_budget() {
+    let t = bracket(282., 284.);
+    for tol in [0., -1., f64::INFINITY, f64::NAN] {
+        assert!(matches!(t.hardy_z_zeros(&f(tol), 64), Err(Error::Domain)));
+    }
+    assert!(matches!(
+        bracket(-1025., 0.).hardy_z_zeros(&f(1.), 64),
+        Err(Error::ResourceLimit)
+    ));
+    for budget in [0, 1, 2, 16] {
+        assert!(matches!(
+            t.hardy_z_zeros(&f(1e-25), budget),
+            Err(Error::ResourceLimit)
+        ));
+    }
+    assert!(matches!(
+        t.hardy_z_zeros(&f(1e-100), 96),
+        Err(Error::NoConvergence)
+    ));
 }
 
 #[test]

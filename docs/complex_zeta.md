@@ -222,4 +222,13 @@ zeros, including zeros of even multiplicity.
 
 The interval evaluations of Z and Z′ use a midpoint estimate with
 bounds on the first and second derivatives throughout the interval.
-For h ≥ |t| these bounds are |Z′| ≤ 10+4h and |Z″| ≤ 120+48h.
+On the full height range these are |Z′| ≤ 69 and |Z″| ≤ 175.
+Narrower bands use the local bounds verified by `verify_bounds`.
+
+Use `interval.hardy_z_zeros(&tolerance, budget)` to certify all
+zeros, even when the endpoints have the same sign. The result is
+an ordered list of disjoint intervals. Each encloses one simple
+zero, each has width at most `tolerance`, and the rest of the
+input interval is zero-free. One budget covers all evaluations of
+Z and Z′. An unresolved sign, multiple zero or exhausted budget can
+prevent certification, in which case the method returns an error.

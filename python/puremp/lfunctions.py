@@ -12,7 +12,8 @@ from . import (
 )
 
 __all__ = [
-    "DirichletCharacter", "DirichletSeries", "EulerFactor", "EulerProductPlan", "QuadraticZeta",
+    "DirichletCharacter", "DirichletSeries", "EulerFactor", "EulerProductPlan", "MertensPlan",
+    "QuadraticZeta",
     "QExpansion", "ModularFormBasis", "LevelOneCuspForm", "ManinRelations", "CriticalPeriods",
     "HeckePeriodRelations", "ComplexInterval",
 ]
@@ -329,6 +330,9 @@ _series.optional("from_character", _S, _H, _Size)
 _series.optional("from_euler_product", _S, _M, _Size)
 _series.optional("from_factors", _S, _ct.POINTER(_Size), _ct.POINTER(_E), _Size, _Size)
 _series.optional("divisor_sigma", _S, _U32, _Size)
+for _name in ("divisor_count_summatory", "euler_phi_summatory", "mertens"):
+    _series.optional(_name, _I, _U64)
+_series.optional("divisor_sigma_summatory", _I, _U32, _U64)
 _series.optional("through", _Size, _S)
 _series.optional("is_multiplicative", _CInt, _S)
 for _name in ("coefficient", "summatory"):
@@ -511,6 +515,27 @@ class DirichletSeries(_Object):
         return cls._call("divisor_sigma", _integer(k, 32), _size(through))
 
     @classmethod
+    def divisor_count_summatory(cls, through):
+        """Count positive integer pairs with product at most through."""
+        return cls._call("divisor_count_summatory", _integer(through, 64), result=Int)
+
+    @classmethod
+    def divisor_sigma_summatory(cls, k, through):
+        """Sum the kth powers of the divisors of every integer up to through."""
+        return cls._call("divisor_sigma_summatory", _integer(k, 32),
+                         _integer(through, 64), result=Int)
+
+    @classmethod
+    def mertens(cls, through):
+        """Sum the Möbius function up to through, inclusive."""
+        return cls._call("mertens", _integer(through, 64), result=Int)
+
+    @classmethod
+    def euler_phi_summatory(cls, through):
+        """Sum Euler's totient up to through, including phi(1) = 1."""
+        return cls._call("euler_phi_summatory", _integer(through, 64), result=Int)
+
+    @classmethod
     def from_character(cls, character, through):
         return cls._call("from_character", _expect(character, DirichletCharacter), _size(through))
 
@@ -651,6 +676,47 @@ class EulerProductPlan(_Object):
 
     def __reduce__(self):
         return type(self), (self.through,)
+
+
+_mertens = _API("mertens_plan", aggregate=True)
+_MP = _mertens.ptr
+_mertens.optional("new", _MP, _U64)
+_mertens.optional("through", _U64, _MP)
+for _name in ("mertens", "euler_phi_summatory"):
+    _mertens.optional(_name, _I, _MP, _U64)
+_mertens.optional("mertens_and_totient", _I, _MP, _U64, _ct.POINTER(_I))
+
+
+class MertensPlan(_Object):
+    """Reuse a Möbius sieve for endpoints at most through <= 2**40."""
+
+    __slots__ = ()
+    _api = _mertens
+
+    def __new__(cls, through):
+        return cls._call("new", _integer(through, 64))
+
+    @property
+    def through(self):
+        return _checked(_mertens.through(self), _U64(-1).value)
+
+    def __reduce__(self):
+        return type(self), (self.through,)
+
+    def mertens(self, n):
+        """Return M(n) for n within this plan."""
+        return self._call("mertens", self, _integer(n, 64), result=Int)
+
+    def euler_phi_summatory(self, n):
+        """Return the sum of Euler's totient through n."""
+        return self._call("euler_phi_summatory", self, _integer(n, 64), result=Int)
+
+    def mertens_and_totient(self, n):
+        """Return M(n) and the totient sum, sharing the quotient table."""
+        second = _I()
+        op = _mertens.require("mertens_and_totient")
+        first = op(self, _integer(n, 64), _ct.byref(second))
+        return Int._own(first, ValueError), Int._own(second, ValueError)
 
 
 _k = _API("quadratic_zeta", aggregate=True)

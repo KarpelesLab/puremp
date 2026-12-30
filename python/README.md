@@ -214,6 +214,22 @@ optional arguments. Angles are in radians. `RoundingMode.NEAREST` is the default
 and breaks ties to even. Other directions are `TOWARD_ZERO`, `TOWARD_POSITIVE`,
 `TOWARD_NEGATIVE` and `AWAY_FROM_ZERO`.
 
+For an integer power, `powi` accepts any signed 64-bit exponent.
+For an exact rational exponent use `pow_ratio(n, d)` with a signed
+64-bit numerator and a positive 32-bit denominator. A negative base
+requires an odd denominator after reduction. Both methods also
+enclose powers of a real interval.
+
+```pycon
+>>> from puremp import Float, Interval
+>>> Float(-8, 96).pow_ratio(-4, 6) == 0.25
+True
+>>> value = Interval(-8, 27, 96).pow_ratio(2, 3)
+>>> value.lower == 0 and value.upper == 9
+True
+
+```
+
 For finite inputs use `checked_add`, `checked_sub`, `checked_mul`,
 `checked_div`, `checked_round` or `checked_sqrt`. The same prefix is
 available for `ln`, `exp`, `sin`, `cos` and `tan`. These methods raise
@@ -518,6 +534,25 @@ True
 
 ```
 
+### Large summatory functions
+
+The class methods `divisor_count_summatory(n)` and
+`divisor_sigma_summatory(k, n)` group terms by their quotients.
+For repeated Möbius and totient sums, `MertensPlan` reuses a sieve
+through a fixed upper bound of at most 2⁴⁰.
+
+```pycon
+>>> from puremp import DirichletSeries, MertensPlan
+>>> DirichletSeries.divisor_count_summatory(10**12) == 27785452449086
+True
+>>> plan = MertensPlan(10**6)
+>>> plan.mertens_and_totient(10**6) == (212, 303963552392)
+True
+>>> plan.mertens(1000) == DirichletSeries.mertens(1000)
+True
+
+```
+
 ### Finite sums and error bounds
 
 Use `partial_sum_at_integer(s)` for the exact rational sum of
@@ -721,6 +756,22 @@ pole raises `ValueError`.
 
 For both `Complex` and `Interval`, precision ranges from 1 through
 2³⁰ − 1 bits. Absolute stored binary exponents must be below 2⁵⁹.
+
+### Gram points and the Riemann–Siegel phase
+
+`Float.gram_point(n, precision, rounding)` solves θ(t) = nπ on the
+increasing branch t ≥ 9. Supported indices run from −1 through
+3,068,616,521. The derivative of the phase is even.
+
+```pycon
+>>> from puremp import Float
+>>> t = Float.gram_point(0, 128)
+>>> t.to_string(12)
+'17.845599540411'
+>>> t.riemann_siegel_theta_derivative() > 0
+True
+
+```
 
 ### Certified zeros of Hardy Z
 

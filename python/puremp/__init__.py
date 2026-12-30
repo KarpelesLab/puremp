@@ -250,7 +250,11 @@ for _api in (_c, _f):
         _name = "hurwitz_zeta" + _suffix
         _api.optional(_name, _api.ptr, _api.ptr, _F, _U64, _CInt)
         _api.optional(_name + "_rational", _api.ptr, _api.ptr, _R, _U64, _CInt)
-for _name in ("riemann_siegel_theta", "hardy_z", "hardy_z_derivative"):
+_f.optional("powi", _F, _F, _I64, _U64, _CInt)
+_f.optional("pow_ratio", _F, _F, _I64, _U32, _U64, _CInt)
+_f.optional("gram_point", _F, _I64, _U64, _CInt)
+for _name in ("riemann_siegel_theta", "riemann_siegel_theta_derivative",
+              "hardy_z", "hardy_z_derivative"):
     _f.optional(_name, _F, _F, _U64, _CInt)
 for _name in ("riemann_zeta", "digamma", "gamma_r", "gamma_c", "completed_zeta"):
     _c.optional(_name, _C, _C, _U64, _CInt)
@@ -263,6 +267,8 @@ if hasattr(_c, "free"):
         _c.bind(_name, _C, _C)
 if hasattr(_v, "free"):
     _v.bind("new", _V, _F, _F, _U64)
+    _v.optional("powi", _V, _V, _I64)
+    _v.optional("pow_ratio", _V, _V, _I64, _U32)
     _v.optional("hardy_z", _V, _V)
     _v.optional("hardy_z_derivative", _V, _V)
     _v.optional("hardy_z_zero", _V, _V, _F, _Size, _ct.POINTER(_CInt), _ct.POINTER(_Size))
@@ -1351,6 +1357,18 @@ class Float(_Number, _ZetaFunctions):
     def pow(self, other, precision=None, rounding=RoundingMode.NEAREST):
         return self._math("pow", (other,), precision, rounding)
 
+    def powi(self, exponent, precision=None, rounding=RoundingMode.NEAREST):
+        """Raise to a signed 64-bit integer power with one final rounding."""
+        return self._ordered("powi", exponent, precision, rounding)
+
+    def pow_ratio(self, numerator, denominator, precision=None, rounding=RoundingMode.NEAREST):
+        """Return the real power with exact exponent numerator/denominator.
+
+        A negative base requires an odd denominator after reduction.
+        """
+        return self._special("pow_ratio", precision, rounding,
+                             _integer(numerator, 64, signed=True), _integer(denominator, 32))
+
     def atan2(self, x, precision=None, rounding=RoundingMode.NEAREST):
         return self._math("atan2", (x,), precision, rounding)
 
@@ -1473,6 +1491,17 @@ class Float(_Number, _ZetaFunctions):
     def riemann_siegel_theta(self, precision=None, rounding=RoundingMode.NEAREST):
         """Return the continuous Riemann-Siegel phase theta(t) with theta(0)=0."""
         return self._special("riemann_siegel_theta", precision, rounding)
+
+    def riemann_siegel_theta_derivative(self, precision=None, rounding=RoundingMode.NEAREST):
+        """Return the derivative of the continuous Riemann-Siegel phase."""
+        return self._special("riemann_siegel_theta_derivative", precision, rounding)
+
+    @classmethod
+    def gram_point(cls, n, precision=53, rounding=RoundingMode.NEAREST):
+        """Solve theta(t) = n*pi on the increasing branch for -1 <= n <= 3068616521."""
+        op = _f.require("gram_point")
+        return cls._own(op(_integer(n, 64, signed=True), _precision(precision),
+                           _mode(rounding, RoundingMode)), ValueError)
 
     def hardy_z(self, precision=None, rounding=RoundingMode.NEAREST):
         """Return the real Hardy function Z(t) on the critical line."""
@@ -1946,6 +1975,17 @@ class Interval(_Pair):
 
     def tan(self):
         return self._own(_v.tan(self), ValueError)
+
+    def powi(self, exponent):
+        """Enclose an integer power. Negative exponents require an interval excluding zero."""
+        op = _v.require("powi")
+        return self._own(op(self, _integer(exponent, 64, signed=True)), ValueError)
+
+    def pow_ratio(self, numerator, denominator):
+        """Enclose a real rational power over the entire interval."""
+        op = _v.require("pow_ratio")
+        return self._own(op(self, _integer(numerator, 64, signed=True),
+                            _integer(denominator, 32)), ValueError)
 
     def hardy_z(self):
         """Enclose Hardy Z throughout this interval within [-1024, 1024]."""
@@ -2428,7 +2468,7 @@ class FloatMatrix(_MatrixBase):
 
 from . import lfunctions
 from .lfunctions import (
-    DirichletCharacter, DirichletSeries, EulerFactor, EulerProductPlan, QuadraticZeta,
+    DirichletCharacter, DirichletSeries, EulerFactor, EulerProductPlan, MertensPlan, QuadraticZeta,
     ComplexInterval, CriticalPeriods, HeckePeriodRelations, LevelOneCuspForm, ManinRelations, ModularFormBasis, QExpansion,
 )
 

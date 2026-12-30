@@ -671,7 +671,8 @@ impl Rational {
     /// Returns the best rational approximation to `self` whose denominator does
     /// not exceed `max_denominator` (via continued fractions / semiconvergents).
     /// Returns `self` unchanged if it already fits. Panics if `max_denominator`
-    /// is not positive.
+    /// is not positive. Ties favor the smaller denominator, then
+    /// the smaller numerator.
     pub fn approximate(&self, max_denominator: &Int) -> Rational {
         assert!(
             max_denominator.is_positive(),
@@ -680,31 +681,43 @@ impl Rational {
         if self.den <= *max_denominator {
             return self.clone();
         }
-        let cf = self.continued_fraction();
+        // Stop the Euclidean algorithm at the first denominator over
+        // budget, even when the input has a very long expansion.
+        let mut num = self.num.clone();
+        let mut den = self.den.clone();
         // Convergent recurrence: hₖ = aₖ·hₖ₋₁ + hₖ₋₂, likewise kₖ.
         let (mut h2, mut h1) = (Int::ZERO, Int::ONE); // h₋₂, h₋₁
         let (mut k2, mut k1) = (Int::ONE, Int::ZERO); // k₋₂, k₋₁
-        for a in &cf {
+        loop {
+            let (a, rem) = num.div_rem_floor(&den);
             let k = a.mul(&k1).add(&k2);
             if k > *max_denominator {
                 // Largest semiconvergent coefficient that still fits.
                 let a_prime = max_denominator.sub(&k2).div_trunc(&k1);
-                let semi = Rational::new(a_prime.mul(&h1).add(&h2), a_prime.mul(&k1).add(&k2));
-                let prev = Rational::new(h1.clone(), k1.clone());
-                // Pick whichever is closer (ties → the lower-denominator convergent).
-                return if self.sub(&prev).abs() <= self.sub(&semi).abs() {
-                    prev
+                let semi_den = a_prime.mul(&k1).add(&k2);
+                // The last two convergents have opposite signed residuals
+                // p·k − q·h (self = p/q) of magnitudes den and num. Compare
+                // errors without reconstructing and reducing two fractions.
+                let semi_residual = num.sub(&a_prime.mul(&den));
+                // The determinant of consecutive convergents is ±1, so
+                // both candidates are already in lowest terms.
+                return if den.mul(&semi_den) <= semi_residual.mul(&k1) {
+                    Rational { num: h1, den: k1 }
                 } else {
-                    semi
+                    Rational {
+                        num: a_prime.mul(&h1).add(&h2),
+                        den: semi_den,
+                    }
                 };
             }
+            num = den;
+            den = rem;
             let h = a.mul(&h1).add(&h2);
             h2 = h1;
             h1 = h;
             k2 = k1;
             k1 = k;
         }
-        Rational::new(h1, k1) // exact (unreachable given the early return)
     }
 
     // --- integer division of rationals ---

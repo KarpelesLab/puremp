@@ -79,7 +79,18 @@ pub(crate) fn log_gamma(z: &C, w: u64) -> Result<Pair> {
             // Integrate |B_{2n}| |Z+t|^{-2n} / (2n) for t>=0,
             // replacing |Z+t| by Re(Z)+t in the denominator.
             let error = bound.mul(&coef)?.magnitude();
-            return Ok((total.0.widen(&error), total.1.widen(&error)));
+            // On the vertical segment from A+t to A+t+iB the
+            // imaginary part of the power is bounded by
+            // 2n |B| (A+t)^(−2n−1). After integration the ratio
+            // to the previous bound is (2n−1)|B|/A ≤ 2|B|.
+            let imag = if arg.im.abs() < half.lo {
+                error
+                    .checked_mul(&arg.im.abs(), w, RoundingMode::TowardPositive)?
+                    .checked_ldexp(1)?
+            } else {
+                error.clone()
+            };
+            return Ok((total.0.widen(&error), total.1.widen(&imag)));
         }
         power = mul(&power, &inv_square)?;
         bound = bound.div(&aa)?;
@@ -124,6 +135,7 @@ fn gamma(z: &C, p: u64, mode: RoundingMode, log: bool) -> Result<C> {
 mod hurwitz;
 mod polygamma;
 mod progressions;
+mod riemann;
 pub(crate) use progressions::Progressions;
 
 impl C {

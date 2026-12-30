@@ -69,3 +69,28 @@ unresolved rounding decisions can return `Error::ResourceLimit`.
 Off-axis polygamma evaluation supports n ≤ 1024, Re(z) ≥ −1024,
 component magnitudes ≤ 2³⁰ and up to 8192 working bits. On the real
 axis the scalar polygamma limits apply.
+
+### Riemann xi and the critical line
+
+The entire function ξ(s) = s(s−1) π^(−s/2) Γ(s/2) ζ(s)/2 is symmetric
+under s ↦ 1−s. At both 0 and 1 its value is exactly 1/2. The
+implementation uses reflection for Re(s) < 1/2 and removes the zeta
+pole before multiplication near 1. For the smallest displacements a
+Taylor bound distinguishes which side of 1/2 to round toward.
+
+For real t the Riemann–Siegel theta function is the continuous phase
+of π^(−s/2) Γ(s/2) along s = 1/2 + it, with θ(0) = 0. Hardy's real
+function Z(t) = exp(i θ(t)) ζ(s) changes sign at the first simple zero.
+The following interval brackets that zero.
+
+```rust
+use puremp::{Float, RoundingMode::Nearest};
+
+let z = |t| Float::from_f64(t, 64, Nearest).checked_hardy_z(100, Nearest);
+assert!(z(14.125)? < Float::zero(100));
+assert!(z(14.25)? > Float::zero(100));
+# Ok::<(), puremp::Error>(())
+```
+
+Xi uses the complex zeta work limits. Hardy Z supports |t| ≤ 1024.
+Theta alone supports |t| ≤ 2³⁰. Both use up to 8192 working bits.

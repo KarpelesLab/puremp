@@ -212,6 +212,20 @@ took 4.26 ms. To repeat the comparison, run
 cargo test --release --no-default-features --features lfunctions --test character_family moment_timings -- --ignored --nocapture
 ```
 
+In Python, `len(family)` gives the number of characters. The
+orthogonality methods reduce signed integers modulo q. Parity
+pairs are tuples, with `puremp.Int` entries for the second moments.
+
+```python
+from puremp import CharacterFamily, DirichletSeries
+
+family = CharacterFamily.of_conductor(15, 5)
+assert len(family) == 3
+assert family.orthogonality_by_parity(1, -1) == (1, -2)
+a = DirichletSeries.zeta(3)
+assert family.twisted_second_moment_by_parity(a, 3) == (0, 4)
+```
+
 ### Partial sums
 
 For a nonnegative `Int` endpoint N, the sum is χ(1) + ⋯ + χ(N).

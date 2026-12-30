@@ -205,6 +205,18 @@ comparison and time larger endpoints, run
 cargo test --release --no-default-features --features lfunctions --test power_free squarefree_timings -- --ignored --nocapture
 ```
 
+In Python, pass integer endpoints from 0 through `2**64 - 1`.
+The counts are `puremp.Int` values.
+
+```python
+from puremp import DirichletSeries, PowerFreePlan
+
+plan = PowerFreePlan(3, 10**12)
+assert plan.count(100) == 85
+assert plan.count(plan.through) == 831_907_372_522
+assert DirichletSeries.squarefree_count(10**6) == 607_926
+```
+
 ### Character twists
 
 Twisting by a real character multiplies each coefficient by 0, 1

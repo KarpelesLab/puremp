@@ -12,6 +12,7 @@ from . import (
 )
 
 __all__ = [
+    "CharacterFamily", "PowerFreePlan",
     "DirichletCharacter", "DirichletSeries", "EulerFactor", "EulerProductPlan", "MertensPlan",
     "QuadraticZeta",
     "QExpansion", "ModularFormBasis", "LevelOneCuspForm", "ManinRelations", "CriticalPeriods",
@@ -341,9 +342,10 @@ _series.optional("from_character", _S, _H, _Size)
 _series.optional("from_euler_product", _S, _M, _Size)
 _series.optional("from_factors", _S, _ct.POINTER(_Size), _ct.POINTER(_E), _Size, _Size)
 _series.optional("divisor_sigma", _S, _U32, _Size)
-for _name in ("divisor_count_summatory", "euler_phi_summatory", "mertens"):
+for _name in ("divisor_count_summatory", "euler_phi_summatory", "mertens", "squarefree_count"):
     _series.optional(_name, _I, _U64)
 _series.optional("divisor_sigma_summatory", _I, _U32, _U64)
+_series.optional("power_free_count", _I, _U32, _U64)
 _series.optional("through", _Size, _S)
 _series.optional("is_multiplicative", _CInt, _S)
 for _name in ("coefficient", "summatory"):
@@ -592,6 +594,17 @@ class DirichletSeries(_Object):
                          _integer(through, 64), result=Int)
 
     @classmethod
+    def squarefree_count(cls, through):
+        """Count squarefree positive integers through the inclusive u64 bound."""
+        return cls._call("squarefree_count", _integer(through, 64), result=Int)
+
+    @classmethod
+    def power_free_count(cls, k, through):
+        """Count positive integers through the bound divisible by no d**k for d > 1."""
+        return cls._call("power_free_count", _integer(k, 32),
+                         _integer(through, 64), result=Int)
+
+    @classmethod
     def mertens(cls, through):
         """Sum the Möbius function up to through, inclusive."""
         return cls._call("mertens", _integer(through, 64), result=Int)
@@ -794,6 +807,141 @@ class MertensPlan(_Object):
         op = _mertens.require("mertens_and_totient")
         first = op(self, _integer(n, 64), _ct.byref(second))
         return Int._own(first, ValueError), Int._own(second, ValueError)
+
+
+_power_free = _API("power_free_plan", aggregate=True)
+_PF = _power_free.ptr
+_power_free.optional("new", _PF, _U32, _U64)
+_power_free.optional("exponent", _U32, _PF)
+_power_free.optional("through", _CInt, _PF, _ct.POINTER(_U64))
+_power_free.optional("count", _I, _PF, _U64)
+
+
+class PowerFreePlan(_Object):
+    """Reuse one sieve for k-free counts with k >= 2 and through < 2**64."""
+
+    __slots__ = ()
+    _api = _power_free
+
+    def __new__(cls, k, through):
+        return cls._call("new", _integer(k, 32), _integer(through, 64))
+
+    @property
+    def exponent(self):
+        return _checked(_power_free.require("exponent")(self), 0)
+
+    @property
+    def through(self):
+        value = _U64()
+        _checked(_power_free.require("through")(self, _ct.byref(value)), 0)
+        return value.value
+
+    def __reduce__(self):
+        return type(self), (self.exponent, self.through)
+
+    def count(self, n):
+        """Count k-free positive integers up to n, inclusive."""
+        return self._call("count", self, _integer(n, 64), result=Int)
+
+
+_family = _API("character_family", aggregate=True)
+_CF = _family.ptr
+_family.optional("all", _CF, _Size)
+_family.optional("primitive", _CF, _Size)
+_family.optional("of_conductor", _CF, _Size, _Size)
+for _name in ("modulus", "conductor", "count"):
+    _family.optional(_name, _Size, _CF)
+_family.optional("counts_by_parity", _M, _CF)
+_family.optional("orthogonality", _I32, _CF, _Size, _Size)
+_family.optional("orthogonality_by_parity", _M, _CF, _Size, _Size)
+_family.optional("twisted_second_moment", _I, _CF, _S, _Size)
+_family.optional("twisted_second_moment_by_parity", _M, _CF, _S, _Size)
+
+
+class CharacterFamily(_Object):
+    """Dirichlet characters modulo q, optionally restricted by conductor.
+
+    Construct with all(q), primitive(q) or of_conductor(q, f).
+    Parity pairs always list the even part first.
+    """
+
+    __slots__ = ()
+    _api = _family
+
+    def __new__(cls):
+        raise TypeError("use all, primitive or of_conductor")
+
+    @classmethod
+    def all(cls, modulus):
+        """All characters of modulus 1 through 65536."""
+        return cls._call("all", _size(modulus))
+
+    @classmethod
+    def primitive(cls, modulus):
+        """All characters whose conductor equals the modulus."""
+        return cls._call("primitive", _size(modulus))
+
+    @classmethod
+    def of_conductor(cls, modulus, conductor):
+        """Characters induced from the given conductor dividing the modulus."""
+        return cls._call("of_conductor", _size(modulus), _size(conductor))
+
+    @property
+    def modulus(self):
+        return _checked(_family.require("modulus")(self), 0)
+
+    @property
+    def conductor(self):
+        """The required conductor, or None for all characters."""
+        return _checked(_family.require("conductor")(self), _MAX_SIZE) or None
+
+    @property
+    def count(self):
+        """Number of characters in this family."""
+        return _checked(_family.require("count")(self), _MAX_SIZE)
+
+    def __len__(self):
+        return self.count
+
+    def __reduce__(self):
+        conductor = self.conductor
+        if conductor is None:
+            return type(self).all, (self.modulus,)
+        return type(self).of_conductor, (self.modulus, conductor)
+
+    def __eq__(self, other):
+        if not isinstance(other, CharacterFamily):
+            return NotImplemented
+        return self is other or (
+            self.modulus == other.modulus and self.conductor == other.conductor
+        )
+
+    def counts_by_parity(self):
+        """Return the numbers of even and odd characters."""
+        row = _family.require("counts_by_parity")(self)
+        return tuple(map(int, _integers(row)))
+
+    def orthogonality(self, a, b):
+        """Sum chi(a) times the complex conjugate of chi(b)."""
+        q = self.modulus
+        value = _family.require("orthogonality")(self, _index(a) % q, _index(b) % q)
+        return _checked(value, -(1 << 31))
+
+    def orthogonality_by_parity(self, a, b):
+        """Return the even and odd orthogonality sums."""
+        q = self.modulus
+        row = _family.require("orthogonality_by_parity")(self, _index(a) % q, _index(b) % q)
+        return tuple(map(int, _integers(row)))
+
+    def twisted_second_moment(self, series, n):
+        """Sum the squared absolute values of the twisted sums through n."""
+        return self._call("twisted_second_moment", self,
+                          _expect(series, DirichletSeries), _size(n), result=Int)
+
+    def twisted_second_moment_by_parity(self, series, n):
+        """Return the even and odd twisted second moments through n."""
+        op = _family.require("twisted_second_moment_by_parity")
+        return _integers(op(self, _expect(series, DirichletSeries), _size(n)))
 
 
 _k = _API("quadratic_zeta", aggregate=True)

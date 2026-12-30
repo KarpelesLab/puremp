@@ -4,7 +4,7 @@ import pickle
 import unittest
 from unittest.mock import patch
 
-from puremp import DirichletSeries as Series, Int, MertensPlan
+from puremp import DirichletSeries as Series, Int, MertensPlan, PowerFreePlan
 
 
 class Summatory(unittest.TestCase):
@@ -49,3 +49,51 @@ class Summatory(unittest.TestCase):
         with patch.object(MertensPlan._api, "new", None):
             with self.assertRaises(NotImplementedError):
                 MertensPlan(10)
+
+
+class PowerFreeTests(unittest.TestCase):
+    def test_counts(self):
+        self.assertEqual(Series.squarefree_count(10**12), 607_927_102_274)
+        plan = PowerFreePlan(3, 10**9)
+        self.assertEqual(plan.exponent, 3)
+        self.assertEqual(plan.through, 10**9)
+        self.assertEqual(pickle.loads(pickle.dumps(plan)).count(100), 85)
+        for n in [0, 1, 7, 8, 9, 99, 100, 10**9]:
+            self.assertEqual(plan.count(n), Series.power_free_count(3, n))
+        result = plan.count(plan.through)
+        del plan
+        self.assertIsInstance(result, Int)
+        self.assertEqual(result, 831_907_372)
+
+    def test_full_width(self):
+        end = (1 << 64) - 1
+        plan = PowerFreePlan((1 << 32) - 1, end)
+        self.assertEqual(plan.through, end)
+        self.assertEqual(plan.exponent, (1 << 32) - 1)
+        self.assertEqual(plan.count(end), end)
+        self.assertEqual(Series.power_free_count(63, end), end - 1)
+        self.assertEqual(Series.power_free_count(3, end), 15_345_982_395_028_449_439)
+
+    def test_limits(self):
+        plan = PowerFreePlan(2, 0)
+        self.assertEqual(plan.count(0), 0)
+        with self.assertRaises(ValueError):
+            plan.count(1)
+        for k in (0, 1):
+            with self.assertRaises(ValueError):
+                PowerFreePlan(k, 1)
+            with self.assertRaises(ValueError):
+                Series.power_free_count(k, 1)
+        with self.assertRaises(OverflowError):
+            PowerFreePlan(1 << 32, 1)
+        with self.assertRaises(TypeError):
+            Series.power_free_count(3.5, 1)
+        for method in [plan.count, Series.squarefree_count, lambda n: PowerFreePlan(2, n)]:
+            for bad in [-1, 1 << 64]:
+                with self.assertRaises(OverflowError):
+                    method(bad)
+            with self.assertRaises(TypeError):
+                method(1.0)
+        with patch.object(PowerFreePlan._api, "new", None):
+            with self.assertRaises(NotImplementedError):
+                PowerFreePlan(2, 10)

@@ -94,6 +94,66 @@ the results and time both methods locally, run
 cargo test --release --no-default-features --features lfunctions --test summatory divisor_timings -- --ignored --nocapture
 ```
 
+### Mertens and summatory totient functions
+
+`DirichletSeries::mertens(n)` returns the sum M(n) of the Möbius
+function μ over 1 through n. `DirichletSeries::euler_phi_summatory(n)`
+sums Euler's totient φ over the same interval, including φ(1) = 1.
+Both return zero at n = 0. The maximum endpoint is 2⁴⁰. Larger
+endpoints give `Error::ResourceLimit`.
+
+Use `MertensPlan` to share the sieve between different endpoints.
+Calling `mertens_and_totient` also shares the larger Möbius sums
+between the two results. Queries above the plan's inclusive bound
+give `Error::Domain`.
+
+```rust
+use puremp::{Int, lfunctions::{DirichletSeries, MertensPlan}};
+
+assert_eq!(DirichletSeries::mertens(10)?, Int::from(-1));
+assert_eq!(DirichletSeries::euler_phi_summatory(10)?, Int::from(32));
+let plan = MertensPlan::new(10_000_000)?;
+assert_eq!(plan.mertens(1_000_000)?, Int::from(212));
+let (m, phi) = plan.mertens_and_totient(10_000_000)?;
+assert_eq!(m, Int::from(1037));
+assert_eq!(phi, Int::from(30_396_356_427_242u64));
+# Ok::<(), puremp::Error>(())
+```
+
+For a plan through N, a blocked sieve tabulates M through B near
+N^(2/3), capped at 2²² and always at least floor(√N). The identity
+`∑_{dm≤x} μ(d) = 1` holds for every positive x. Split at
+r = floor(√x), write qⱼ = floor(x/j) and isolate the term M(x) to get
+
+```text
+M(x) = 1 + r M(r) − x − ∑_{j=2}^r (M(qⱼ) + μ(j) qⱼ).
+```
+
+For a query n ≤ N the only extra values needed have x = floor(n/i)
+with i ≤ h = floor(n/(B+1)). Fill them in decreasing order of i.
+Each qⱼ = floor(n/(ij)) is either in the sieve or at the already
+computed index ij. The second result then follows from φ = μ ∗ id,
+where id(j) = j. With x = n and T(j) = j(j+1)/2,
+
+```text
+∑_{j≤n} φ(j) = ∑_{j=1}^r (μ(j) T(qⱼ) + j M(qⱼ)) − T(r) M(r).
+```
+
+The plan stores B+1 signed 32-bit sums and fewer than 2¹⁶ pairs of
+64-bit words for frequent quotients. Each query needs at most 2¹⁸
+additional 64-bit words. For N < 2³⁴, h ≤ √N < 2¹⁷. For larger N,
+B = 2²² so h < 2¹⁸. The total number of terms in the M recurrence
+is at most `∑_{i≤h} √(n/i) ≤ 2√(nh) ≤ 2³⁰`. The final totient sum
+uses at most 2²⁰ more terms.
+
+In a local release build, separate calls through 10¹⁰ took 40.0 ms
+together. Building the plan took 7.31 ms and a joint query took
+12.82 ms. To compare both methods locally, run
+
+```sh
+cargo test --release --no-default-features --features lfunctions --test summatory mertens_timings -- --ignored --nocapture
+```
+
 ### Character twists
 
 Twisting by a real character multiplies each coefficient by 0, 1

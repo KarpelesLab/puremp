@@ -8,7 +8,10 @@ use crate::{Error, Int, Limits, Result, int_roots::primes_up_to};
 use alloc::{vec, vec::Vec};
 
 mod log_derivative;
+mod mertens;
 mod summatory;
+
+pub use mertens::MertensPlan;
 
 /// A prefix of a formal Dirichlet series with integer coefficients.
 ///

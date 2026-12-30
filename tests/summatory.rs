@@ -1,7 +1,10 @@
 //! Large arithmetic sums checked against independent coefficient tables.
 #![cfg(feature = "lfunctions")]
 
-use puremp::{Error, Int, lfunctions::DirichletSeries as Series};
+use puremp::{
+    Error, Int,
+    lfunctions::{DirichletSeries as Series, MertensPlan},
+};
 
 #[test]
 fn divisor_sums_match_euler_products() {
@@ -161,5 +164,119 @@ fn divisor_timings() {
         };
         let t = median(|| Series::divisor_sigma_summatory(k, black_box(n)).unwrap());
         println!("σ_{k} through {n} direct {t:?}");
+    }
+}
+
+#[test]
+fn mertens_plan_matches_two_convolutions() {
+    let n = 4097;
+    let zeta = Series::zeta(n).unwrap();
+    let mobius = zeta.inverse().unwrap();
+    let id = Series::new((1..=n).map(Int::from).collect()).unwrap();
+    let phi = id.convolve(&mobius).unwrap();
+    let plan = MertensPlan::new(n as u64).unwrap();
+    assert_eq!(plan.through(), n as u64);
+    let mut m = Int::ZERO;
+    let mut t = Int::ZERO;
+    for i in 0..=n {
+        if i > 0 {
+            m += mobius.coefficient(i).unwrap();
+            t += phi.coefficient(i).unwrap();
+        }
+        let end = i as u64;
+        assert_eq!(
+            plan.mertens_and_totient(end),
+            Ok((m.clone(), t.clone())),
+            "n={i}"
+        );
+        if i <= 20 || [255, 256, 257, 1023, 1024, 1025, n].contains(&i) {
+            assert_eq!(Series::mertens(end), Ok(m.clone()));
+            assert_eq!(Series::euler_phi_summatory(end), Ok(t.clone()));
+            assert_eq!(plan.mertens(end), Ok(m.clone()));
+            assert_eq!(plan.euler_phi_summatory(end), Ok(t.clone()));
+        }
+    }
+}
+
+#[test]
+fn mertens_limits() {
+    let plan = MertensPlan::new(0).unwrap();
+    assert_eq!(plan.mertens_and_totient(0), Ok((Int::ZERO, Int::ZERO)));
+    assert_eq!(plan.mertens(1), Err(Error::Domain));
+    assert_eq!(plan.euler_phi_summatory(1), Err(Error::Domain));
+    assert_eq!(plan.mertens_and_totient(u64::MAX), Err(Error::Domain));
+    for n in [(1 << 40) + 1, u64::MAX] {
+        assert_eq!(MertensPlan::new(n).unwrap_err(), Error::ResourceLimit);
+        assert_eq!(Series::mertens(n), Err(Error::ResourceLimit));
+        assert_eq!(Series::euler_phi_summatory(n), Err(Error::ResourceLimit));
+    }
+}
+
+#[test]
+fn mertens_and_totient_checkpoints() {
+    let plan = MertensPlan::new(100_000_000).unwrap();
+    // Cross a sieve block, a second block and the end of the prefix.
+    for b in [1 << 15, 1 << 16, 1 << 17] {
+        for n in b - 1..=b + 1 {
+            let (m, phi) = plan.mertens_and_totient(n).unwrap();
+            let (prev_m, prev_phi) = plan.mertens_and_totient(n - 1).unwrap();
+            assert_eq!(m.sub(&prev_m), Int::from(Int::from(n).moebius_mu()));
+            assert_eq!(phi.sub(&prev_phi), Int::from(n).euler_phi());
+        }
+    }
+    for (n, m, phi) in [
+        (1_000_000, 212, 303963552392u64),
+        (10_000_000, 1037, 30396356427242),
+        (100_000_000, 1928, 3039635516365908),
+    ] {
+        assert_eq!(
+            plan.mertens_and_totient(n),
+            Ok((Int::from(m), Int::from(phi)))
+        );
+    }
+}
+
+#[test]
+#[ignore = "large floor quotients through 2^40, run in release mode"]
+fn mertens_extremes() {
+    // Independent linear μ/φ sieve through 5,000,000 and separate
+    // grouped inversions of μ*1=ε and φ*1=id above that bound.
+    let plan = MertensPlan::new(1 << 40).unwrap();
+    for (n, m, t) in [
+        (1_000_000_000, -222, "303963551173008414"),
+        (10_000_000_000, -33722, "30396355092886216366"),
+        (12_345_678_901, 11133, "46328844000443283138"),
+        (100_000_000_000, -87856, "3039635509283386211140"),
+        (1_000_000_000_000, 62366, "303963550927059804025910"),
+        (1 << 40, 101597, "367469384937443901769598"),
+    ] {
+        assert_eq!(
+            plan.mertens_and_totient(n),
+            Ok((Int::from(m), t.parse().unwrap())),
+            "n={n}"
+        );
+    }
+}
+
+#[test]
+#[ignore = "compare one-shot and repeated large endpoint queries"]
+fn mertens_timings() {
+    use std::hint::black_box;
+    for through in [1_000_000, 100_000_000, 10_000_000_000] {
+        let plan = MertensPlan::new(through).unwrap();
+        let separate = || {
+            (
+                Series::mertens(black_box(through)).unwrap(),
+                Series::euler_phi_summatory(black_box(through)).unwrap(),
+            )
+        };
+        let joint = || plan.mertens_and_totient(black_box(through)).unwrap();
+        assert_eq!(separate(), joint());
+        let build = median(|| MertensPlan::new(black_box(through)).unwrap());
+        println!(
+            "N={through} separate {:?}, build {build:?}, shared {:?}",
+            median(separate),
+            median(joint)
+        );
     }
 }

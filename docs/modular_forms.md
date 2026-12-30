@@ -163,6 +163,45 @@ coefficient a(n) by χ(n), using the residue of n even for negative
 exponents. At exponent zero the coefficient vanishes for characters
 of modulus greater than one.
 
+### Rankin–Cohen brackets
+
+For f of weight k and g of weight l, `f.rankin_cohen(&g, k, l, n)`
+uses the normalization
+
+```text
+[f,g]ₙ = ∑_{r=0}^n (−1)^r binom(k+n−1,n−r) binom(l+n−1,r)
+                    · (θ^r f) (θ^{n−r} g).
+```
+
+Here θ = q d/dq and order zero is the ordinary product. For modular
+forms the bracket is modular of weight k + l + 2n. For holomorphic
+inputs at level one and n > 0 it is cuspidal since every term involves
+a derivative with zero constant coefficient. For example, both brackets
+below have weight 12. The coefficients of q determine the multiples
+of Δ because the cusp space is one-dimensional.
+
+```rust
+use puremp::{Rational, lfunctions::QExpansion};
+
+let e4 = QExpansion::eisenstein(4, 80)?;
+let e6 = QExpansion::eisenstein(6, 80)?;
+let delta = QExpansion::discriminant(80)?;
+assert_eq!(e4.rankin_cohen(&e6, 4, 6, 1)?, delta.scale(&Rational::from(-3456))?);
+assert_eq!(e4.rankin_cohen(&e4, 4, 4, 2)?, delta.scale(&Rational::from(4800))?);
+# Ok::<(), puremp::Error>(())
+```
+
+The method works formally with Laurent expansions and preserves the
+window that `f.mul(&g)` would use. Multiplication by a signed exponent
+never decreases the order of vanishing. Each input weight and the
+order can range from zero through 512. One common denominator per
+input suffices for every term. For equal inputs of the same weight
+the terms r and n−r cancel at odd orders and agree at even orders.
+The method computes each pair once. Across the required products,
+the estimated total packed size is limited to 2²⁹ bits, using the
+input slot width plus n times the bit length of the largest absolute
+endpoint. The usual limits on individual products also apply.
+
 ### Decomposing level-one forms
 
 For weight k, `ModularFormBasis` uses the forms
@@ -300,4 +339,6 @@ Each pair compares all coefficients before timing nine alternating
 trials and printing the medians. The reference algorithms use
 θΔ = E₂Δ for τ and direct series division of E₄³ by Δ for j.
 The convolution comparison computes the entire integer polynomial
-product before retaining the requested coefficients.
+product before retaining the requested coefficients. The bracket
+comparisons evaluate the defining sums using successive rational
+derivatives and the common-denominator algorithm.

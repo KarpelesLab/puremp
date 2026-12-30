@@ -4,6 +4,8 @@ use super::{MAX_LIMBS, QExpansion, charge, charge_rational, check_range, product
 use crate::{Error, Int, Rational, Result};
 use alloc::vec::Vec;
 
+mod rankin_cohen;
+
 impl QExpansion {
     pub(super) fn tabulate(
         first: i32,
@@ -71,14 +73,26 @@ impl QExpansion {
     /// Returns [`Error::ResourceLimit`] if the resulting range or the
     /// integer convolution exceeds the bounds on [`QExpansion`].
     pub fn mul(&self, rhs: &Self) -> Result<Self> {
+        let (first, len) = self.product_window(rhs)?;
+        let (a, da) = self.integer_prefix(len)?;
+        let (b, db) = rhs.integer_prefix(len)?;
+        Self::from_numerators(first, product(a, b, len)?, da.mul(&db))
+    }
+
+    fn product_window(&self, rhs: &Self) -> Result<(i32, usize)> {
         let first = self.first + rhs.first;
         let through = (self.through() + rhs.valuation()).min(rhs.through() + self.valuation());
         check_range(first, through)?;
-        let len = (through - first + 1) as usize;
-        let (a, da) = clear_denominators(&self.coefficients[..len.min(self.coefficients.len())])?;
-        let (b, db) = clear_denominators(&rhs.coefficients[..len.min(rhs.coefficients.len())])?;
-        let mut numerator = product(a, b, len)?.into_iter();
-        let den = da.mul(&db);
+        Ok((first, (through - first + 1) as usize))
+    }
+
+    fn integer_prefix(&self, len: usize) -> Result<(Vec<Int>, Int)> {
+        clear_denominators(&self.coefficients[..len.min(self.coefficients.len())])
+    }
+
+    fn from_numerators(first: i32, values: Vec<Int>, den: Int) -> Result<Self> {
+        let through = first + values.len() as i32 - 1;
+        let mut numerator = values.into_iter();
         Self::tabulate(first, through, |_| {
             let x = numerator.next().expect("product padded to full length");
             if den.is_one() {

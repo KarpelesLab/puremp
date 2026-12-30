@@ -360,3 +360,37 @@ fn log_derivative() {
         || DirichletSeries::from_log_derivative_coefficients(&b).unwrap(),
     );
 }
+
+#[test]
+#[ignore = "manual paired release timing of Rankin–Cohen brackets"]
+fn modular_brackets() {
+    use puremp::{Rational, lfunctions::QExpansion};
+    for (k, l, n, through) in [(12, 16, 4, 512), (4, 4, 8, 1024)] {
+        let f = QExpansion::eisenstein(k, through).unwrap();
+        let g = QExpansion::eisenstein(l, through).unwrap();
+        let derivative = |f: &QExpansion, r| (0..r).fold(f.clone(), |x, _| x.theta().unwrap());
+        pair(
+            &format!("[E{k},E{l}]_{n} to {through}"),
+            || {
+                let mut sum = QExpansion::new(0, vec![Rational::ZERO; through + 1]).unwrap();
+                for r in 0..=n {
+                    let a = Int::binomial((k + n - 1) as u64, (n - r) as u64);
+                    let b = Int::binomial((l + n - 1) as u64, r as u64);
+                    let term = derivative(&f, r)
+                        .mul(&derivative(&g, n - r))
+                        .unwrap()
+                        .scale(&Rational::from(a * b))
+                        .unwrap();
+                    sum = if r % 2 == 0 {
+                        sum.add(&term)
+                    } else {
+                        sum.sub(&term)
+                    }
+                    .unwrap();
+                }
+                sum
+            },
+            || f.rankin_cohen(&g, k, l, n).unwrap(),
+        );
+    }
+}

@@ -14,6 +14,7 @@ mod isolated;
 mod quadratic;
 mod residue;
 mod schur;
+mod tensor;
 mod transforms;
 mod weil;
 
@@ -68,23 +69,31 @@ impl EulerFactor {
             let mut it = nonzero.clone();
             let first = it.next().unwrap();
             if it.all(|x| x == first) {
-                // (1−aX)^degree. The binomial ratio divides exactly
-                // before we multiply by another possibly large a.
-                let mut c = Vec::with_capacity(degree + 1);
-                let mut remaining = MAX_LIMBS - 1;
-                c.push(Int::ONE);
-                for j in 1..=degree {
-                    let next = c[j - 1]
-                        .mul_u64((degree + 1 - j) as u64)
-                        .div_exact(&Int::from(j));
-                    let next = -next.mul(first);
-                    charge(&mut remaining, &next)?;
-                    c.push(next);
-                }
-                return Self::new(c);
+                return Self::repeated_parameter(first, degree);
             }
         }
         Self::parameter_product(&mut nonzero, degree)
+    }
+
+    fn repeated_parameter(a: &Int, degree: usize) -> Result<Self> {
+        let lower = u64::from(a.bit_len() - 1) * degree as u64 * (degree + 1) as u64 / 2;
+        if lower >= 64 * MAX_LIMBS as u64 {
+            return Err(Error::ResourceLimit);
+        }
+        // (1−aX)^degree. The binomial ratio divides exactly
+        // before we multiply by another possibly large a.
+        let mut c = Vec::with_capacity(degree + 1);
+        let mut remaining = MAX_LIMBS - 1;
+        c.push(Int::ONE);
+        for j in 1..=degree {
+            let next = c[j - 1]
+                .mul_u64((degree + 1 - j) as u64)
+                .div_exact(&Int::from(j));
+            let next = -next.mul(a);
+            charge(&mut remaining, &next)?;
+            c.push(next);
+        }
+        Self::new(c)
     }
 
     // Build large products as a balanced tree. Count nonzero entries
@@ -277,29 +286,6 @@ impl EulerFactor {
                 Self::new(c)
             }
         }
-    }
-
-    /// Pairwise products `αᵢ βⱼ` of the two parameter multisets.
-    /// For unramified factors this gives the tensor product factor.
-    pub fn tensor(&self, rhs: &Self) -> Result<Self> {
-        let degree = self.degree() * rhs.degree();
-        if degree > MAX_DEGREE {
-            return Err(Error::ResourceLimit);
-        }
-        if self.degree() == 1 {
-            return rhs.scale_parameters(&-&self.polynomial.coeffs()[1]);
-        }
-        if rhs.degree() == 1 {
-            return self.scale_parameters(&-&rhs.polynomial.coeffs()[1]);
-        }
-        let mut sums = self.power_sums(degree)?;
-        let other = rhs.power_sums(degree)?;
-        let mut remaining = MAX_LIMBS;
-        for (x, y) in sums.iter_mut().zip(&other) {
-            *x = x.mul(y);
-            charge(&mut remaining, x)?;
-        }
-        Self::new(newton(&sums, degree, 1, false)?)
     }
 
     /// Products of k parameters with nondecreasing indices, allowing

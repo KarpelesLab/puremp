@@ -104,6 +104,40 @@ representation formulas at unramified primes. At ramified primes the
 denominator alone can lose information about inertia. Supply the
 appropriate local factors separately there.
 
+### Tensor products and repeated factors
+
+`f.direct_sum_power(r)` raises the denominator polynomial to the rth
+power. This repeats each parameter r times. The zeroth power gives the
+empty factor.
+
+When a denominator has the form A(Xʳ), the parameters are all rth
+roots of the parameters of A. For a second factor B(Xˢ), write
+g = gcd(r,s) and l = lcm(r,s). The pair a,b contributes all lth roots
+of a^(s/g) b^(r/g), each g times. The tensor product reduces to two
+base changes, a tensor product of smaller degree, a repeated direct
+sum and one power substitution.
+
+```rust
+use puremp::{Int, lfunctions::EulerFactor};
+
+let a = EulerFactor::from_parameters(&[Int::from(2)])?;
+let b = EulerFactor::from_parameters(&[Int::from(3)])?;
+let pair = a.substitute_power(4)?.tensor(&b.substitute_power(6)?)?;
+let c = EulerFactor::from_parameters(&[Int::from(72)])?;
+assert_eq!(pair, c.direct_sum_power(2)?.substitute_power(12)?);
+# Ok::<(), puremp::Error>(())
+```
+
+For identical factors the diagonal contributes the parameter squares
+and the off-diagonal contributes two copies of the exterior square.
+For two degree-two factors a direct quartic formula suffices. To compare
+these methods with reconstruction from traces, run
+
+```sh
+cargo test --release --no-default-features --features std,lfunctions \
+    --lib tensor_timings -- --ignored --nocapture
+```
+
 ### Symmetric powers in degree two
 
 For parameters α and β, write D = αβ and let hⱼ be the coefficient of

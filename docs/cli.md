@@ -170,9 +170,16 @@ The default `lfunctions` feature also provides these operations.
 | `delta_period_ratio(s, t)` | Exact quotient Λ(Δ,s)/Λ(Δ,t) of completed critical values |
 | `delta_scaled_l_ratio(s, t)` | Exact L(Δ,s)/((2π)^(s−t) L(Δ,t)) |
 | `eisenstein_coefficient(weight, n)` | Coefficient of qⁿ in the normalized Eisenstein series |
+| `character_eisenstein_coefficient(k, d1, d2, n)` | Coefficient of qⁿ in the [Eisenstein series](eisenstein_series.md) for the two primitive quadratic characters, with a(1) = 1 |
 | `j_coefficient(n)` | Coefficient of qⁿ in the modular j-invariant, starting at n = −1 |
 | `partitions(n)` | Number of unrestricted integer partitions |
 | `sums_of_squares(dimension, n)` | Ordered signed representations of n as a sum of squares |
+
+For the character Eisenstein series use discriminant 1 for the trivial
+character. In weight one, four times
+`character_eisenstein_coefficient(1, 1, -4, n)` counts the ordered
+signed representations of n as a sum of two squares. At n = 0 the
+constant coefficient is 1/4.
 
 See the [summatory functions](dirichlet_series.md) and the
 [modular form guide](modular_forms.md) for conventions and limits.
@@ -232,7 +239,7 @@ variants of both `zeta` and `hurwitz_zeta`. Regularization subtracts
 Derivatives are taken in s. These Hurwitz functions preserve the exact
 rational shift. See the [analytic conventions](complex_zeta.md).
 With `lfunctions`, `dirichlet_eta`, `dirichlet_beta`, `quadratic_l` and
-`quadratic_l_derivative` accept real s within the library's work limits.
+their `_derivative` variants accept real s within the library's work limits.
 
 Use `gamma_r(s)` and `gamma_c(s)` for the archimedean factors Γℝ and Γℂ.
 `completed_zeta(s)` includes the real gamma factor.

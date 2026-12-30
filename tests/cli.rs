@@ -534,3 +534,18 @@ fn character_weighted_sums() {
         assert!(run(&[], &format!("{bad}\n")).starts_with("error: "));
     }
 }
+
+#[cfg(feature = "lfunctions")]
+#[test]
+fn character_eisenstein_coefficients_and_alternating_slopes() {
+    let input = "character_eisenstein_coefficient(1,1,-4,0)\n4*character_eisenstein_coefficient(1,-4,1,65)\ncharacter_eisenstein_coefficient(4,1,1,2)\n:approx 10\ndirichlet_eta_derivative(0)\ndirichlet_beta_derivative(1)-periodic_l_derivative(1,1,0,-1,0)\n";
+    assert_eq!(run(&[], input), "1/4\n16\n9\n0.2257913526\n0.0000000000\n");
+    for bad in [
+        "character_eisenstein_coefficient(2,1,-4,1)",
+        "character_eisenstein_coefficient(1,1,-16,1)",
+        "character_eisenstein_coefficient(1,1,-4,-1)",
+        "character_eisenstein_coefficient(1,1,1)",
+    ] {
+        assert!(run(&[], &format!("{bad}\n")).starts_with("error: "));
+    }
+}

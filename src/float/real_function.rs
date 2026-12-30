@@ -275,7 +275,11 @@ functions! { |p, m|
     #[cfg(feature = "lfunctions")]
     dirichlet_eta(s) => s.checked_dirichlet_eta(p, m);
     #[cfg(feature = "lfunctions")]
+    dirichlet_eta_derivative(s) => s.checked_dirichlet_eta_derivative(p, m);
+    #[cfg(feature = "lfunctions")]
     dirichlet_beta(s) => s.checked_dirichlet_beta(p, m);
+    #[cfg(feature = "lfunctions")]
+    dirichlet_beta_derivative(s) => s.checked_dirichlet_beta_derivative(p, m);
     #[cfg(feature = "lfunctions")]
     gamma_r(s) => Ok(crate::lfunctions::checked_gamma_r(&real_axis(s), p, m)?.re);
     #[cfg(feature = "lfunctions")]

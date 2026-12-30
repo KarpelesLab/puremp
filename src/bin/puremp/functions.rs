@@ -242,6 +242,19 @@ pub(crate) fn call(name: &str, args: &[Rational], places: Option<u32>) -> Result
             .map_err(|e| format!("{name}: {e}"))?
         }
         #[cfg(feature = "lfunctions")]
+        "character_eisenstein_coefficient" => {
+            use puremp::lfunctions::{DirichletCharacter, EisensteinSeries};
+            arity(name, args, 4)?;
+            let k = u32::try_from(unsigned(&int(0)?, name)?).map_err(|_| "weight out of range")?;
+            let first = int(1)?.to_i64().ok_or("discriminant must fit i64")?;
+            let second = int(2)?.to_i64().ok_or("discriminant must fit i64")?;
+            let n = usize::try_from(unsigned(&int(3)?, name)?).map_err(|_| "index out of range")?;
+            return DirichletCharacter::quadratic(first)
+                .and_then(|a| EisensteinSeries::new(k, &a, &DirichletCharacter::quadratic(second)?))
+                .and_then(|f| f.coefficient(n))
+                .map_err(|e| format!("{name}: {e}"));
+        }
+        #[cfg(feature = "lfunctions")]
         "quadratic_power_sum" => {
             arity(name, args, 3)?;
             let d = int(0)?.to_i64().ok_or("discriminant must fit i64")?;
@@ -780,6 +793,8 @@ pub(crate) fn list(prefix: &str) {
         "delta_period_ratio(s, t)",
         #[cfg(feature = "lfunctions")]
         "delta_scaled_l_ratio(s, t)",
+        #[cfg(feature = "lfunctions")]
+        "character_eisenstein_coefficient(weight, d1, d2, n)",
         #[cfg(feature = "lfunctions")]
         "eisenstein_coefficient(weight, n)",
         #[cfg(feature = "lfunctions")]

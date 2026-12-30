@@ -123,6 +123,24 @@ product of the working degree and the larger input component bit length
 is limited to 262,144. The Euler polynomial bound includes one extra
 bit and the power sum bound uses the endpoint plus one.
 
+With `poly`, pass polynomial coefficients in ascending degree order.
+`real_root_count(c0, ...)` counts distinct real roots.
+`count_real_roots_in(lo, hi, c0, ...)` counts roots in (lo, hi].
+`has_all_roots_in(lo, hi, c0, ...)` returns 1 if every complex root
+is real and in [lo, hi], and 0 otherwise. The zero polynomial has
+count zero and fails the all-roots test. In approximate mode with
+`float`, `real_root(index, c0, ...)` selects a distinct root by
+zero-based index in ascending order. The limit is 1,012 decimal
+places and 129 coefficients subject to the height budget of
+`SturmSequence::checked_from_coefficients`.
+
+```text
+$ puremp -e 'count_real_roots_in(-2,1/2,1,-7/2,2,2)'
+1
+$ puremp --approx 12 -e 'real_root(1,-2,0,1)'
+1.414213562373
+```
+
 The default `lfunctions` feature also provides these operations.
 
 | Function | Result |
@@ -133,6 +151,17 @@ The default `lfunctions` feature also provides these operations.
 | `quadratic_zeta(d, s)` | Dedekind zeta for fundamental discriminant d, exact for nonpositive integral s |
 | `divisor_count_summatory(n)` | Number of pairs of positive integers with product at most n |
 | `divisor_sigma_summatory(k, n)` | Sum of `sigma(j,k)` for 1 ≤ j ≤ n |
+| `squarefree_count(n)`, `power_free_count(k, n)` | Number of positive integers through n free of nontrivial squares or kth powers, k ≥ 2 and n ≤ 2⁶⁴−1 |
+| `character_count(q [, conductor])` | Number of Dirichlet characters modulo q, optionally restricted to one conductor |
+| `character_orthogonality(q, a, b [, conductor])` | Sum of χ(a) times the conjugate of χ(b) on the same family |
+| `primitive_character_count(q)`, `primitive_character_orthogonality(q, a, b)` | Restrict to primitive characters of modulus q |
+| `euler_coefficient(n, c0, ...)` | Coefficient of Xⁿ in 1/P(X), with integer coefficients starting at c₀ = 1 |
+| `euler_power_sum(n, c0, ...)` | nth power sum of the local parameters of 1/P(X) |
+| `euler_is_pure(q, c0, ...)` | 1 if all parameters have squared modulus q, otherwise 0 |
+| `periodic_l(s, a1, ...)` | Continued L-value for a rational period, exact at nonpositive integers |
+| `periodic_l_residue(a1, ...)` | Exact mean of the period |
+| `cusp_hecke_product_trace(weight, m, n)` | Trace of Tₘ Tₙ on level-one cusp forms |
+| `cusp_hecke_power_trace(weight, m, j)` | Trace of Tₘʲ, including the dimension at j = 0 |
 | `mertens(n)` | Sum of the Möbius function for 1 ≤ j ≤ n |
 | `euler_phi_summatory(n)` | Sum of Euler’s totient for 1 ≤ j ≤ n |
 | `cusp_hecke_trace(weight, m)` | Exact trace of Tₘ on level-one cusp forms of the specified weight |
@@ -215,9 +244,18 @@ Use `delta_l(n)` and `delta_completed_l(n)` for critical integers 1 through
 11. The two exact ratio functions require indices of the same parity.
 See [critical L-values](cusp_l.md) and [period ratios](periods.md).
 
+For a [periodic series](periodic_dirichlet.md), supply the argument s
+followed by a(1) through a(q), with 1 ≤ q ≤ 65,536. The functions
+`periodic_l_derivative`, `periodic_l_regularized` and
+`periodic_l_regularized_derivative` take the same arguments as
+`periodic_l`. Regularization subtracts the period mean divided by s−1.
+For example, `periodic_l(1, 1, -1)` evaluates ln 2 and
+`periodic_l_regularized(1, 1)` evaluates Euler's constant.
+
 For a [quadratic field](quadratic_zeta.md) with fundamental discriminant
 d, use `quadratic_zeta(d, s)`, `quadratic_zeta_derivative(d, s)`,
 `quadratic_completed_zeta(d, s)` and `quadratic_xi(d, s)` at real s.
+The latter two also have `_derivative` variants.
 The first two Laurent coefficients at s = 1 are
 `quadratic_zeta_residue(d)` and `quadratic_zeta_finite_part(d)`.
 `quadratic_euler_kronecker(d)` returns the finite part divided by the

@@ -441,3 +441,83 @@ fn completed_functions_and_slopes() {
         assert!(run(&["--approx", "10"], &format!("{bad}\n")).starts_with("error: "));
     }
 }
+
+#[cfg(feature = "poly")]
+#[test]
+fn exact_root_queries() {
+    let input = "real_root_count(1,-7/2,2,2)\ncount_real_roots_in(-2,1/2,1,-7/2,2,2)\nhas_all_roots_in(-2,1/2,1,-7/2,2,2)\nhas_all_roots_in(-2,2,1,0,1)\nreal_root_count(0)\n";
+    assert_eq!(run(&[], input), "2\n1\n1\n0\n0\n");
+    for bad in [
+        "real_root_count()",
+        "count_real_roots_in(0,1)",
+        "real_root_count(2**16384)",
+    ] {
+        assert!(run(&[], &format!("{bad}\n")).starts_with("error: "));
+    }
+}
+
+#[cfg(all(feature = "poly", feature = "float"))]
+#[test]
+fn indexed_real_roots() {
+    let input = ":approx 12\nreal_root(0,-2,0,1)\nreal_root(1,-2,0,1)\nreal_root(1,1,-7/2,2,2)\n";
+    assert_eq!(
+        run(&[], input),
+        "-1.414213562373\n1.414213562373\n0.500000000000\n"
+    );
+    for bad in [
+        "real_root(0,1,0,1)",
+        "real_root(-1,-1,1)",
+        "real_root(0,0)",
+        "real_root(1/2,-1,1)",
+    ] {
+        assert!(run(&["--approx", "10"], &format!("{bad}\n")).starts_with("error: "));
+    }
+    assert!(run(&[], "real_root(0,-2,0,1)\n").contains("approximate mode"));
+}
+
+#[cfg(feature = "lfunctions")]
+#[test]
+fn characters_local_factors_and_traces() {
+    let input = "squarefree_count(100)\npower_free_count(3,100)\ncharacter_count(15)\ncharacter_count(15,5)\nprimitive_character_count(15)\ncharacter_orthogonality(5,1,2)\nprimitive_character_orthogonality(5,1,2)\ncharacter_orthogonality(15,1,2,5)\n";
+    assert_eq!(run(&[], input), "61\n85\n8\n3\n3\n0\n-1\n-1\n");
+    let input = "euler_coefficient(3,1,-5,6)\neuler_power_sum(3,1,-5,6)\neuler_is_pure(6,1,-5,6)\neuler_is_pure(6,1,-4,6)\ncusp_hecke_product_trace(12,2,3)\ncusp_hecke_power_trace(12,2,3)\n";
+    assert_eq!(run(&[], input), "65\n35\n0\n1\n-6048\n-13824\n");
+    for bad in [
+        "squarefree_count(2**64)",
+        "power_free_count(1,100)",
+        "character_count(0)",
+        "primitive_character_count(10,1)",
+        "character_orthogonality(4,2)",
+        "character_count(3,2)",
+        "euler_is_pure(0,1)",
+        "euler_coefficient(1,2,-2)",
+        "euler_power_sum(-1,1,2)",
+        "euler_power_sum(0)",
+        "cusp_hecke_product_trace(12,1,0)",
+        "cusp_hecke_power_trace(24,2,65537)",
+    ] {
+        assert!(
+            run(&[], &format!("{bad}\n")).starts_with("error: "),
+            "{bad}"
+        );
+    }
+}
+
+#[cfg(feature = "lfunctions")]
+#[test]
+fn periodic_series() {
+    let input = "periodic_l(-1,1)\nperiodic_l(0,1,-1)\nperiodic_l_residue(1/3,2,0)\n:approx 10\nperiodic_l(1,1,-1)\nperiodic_l_derivative(0,1)\nperiodic_l_regularized(1,1)\nperiodic_l_regularized_derivative(1,1)\nquadratic_completed_zeta_derivative(-4,1/2)\nquadratic_xi_derivative(5,1/2)\n";
+    assert_eq!(
+        run(&[], input),
+        "-1/12\n1/2\n7/9\n0.6931471806\n-0.9189385332\n0.5772156649\n0.0728158455\n0.0000000000\n0.0000000000\n"
+    );
+    for bad in [
+        "periodic_l()",
+        "periodic_l(-2)",
+        "periodic_l_residue()",
+        "periodic_l(3,1)",
+    ] {
+        assert!(run(&[], &format!("{bad}\n")).starts_with("error: "));
+    }
+    assert!(run(&["--approx", "10"], "periodic_l(1,1)\n").starts_with("error: "));
+}

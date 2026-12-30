@@ -216,6 +216,10 @@ fn print_help() {
     println!("  Literals              42  1.5  2e-6  0xFF  0b101  0o77");
     println!("  Rational              abs sign floor ceil trunc round frac recip num den");
     println!("                        min max approx cf sqrt");
+    #[cfg(feature = "poly")]
+    println!("  Polynomials           real_root_count count_real_roots_in has_all_roots_in");
+    #[cfg(all(feature = "poly", feature = "float"))]
+    println!("                        real_root (approximate mode)");
     println!("  Integer               gcd lcm isqrt iroot fact binom fib lucas");
     println!("  Number theory         isprime nextprime prevprime phi mu tau sigma lambda");
     println!("  Exact sums            power_sum bernoulli euler_number");
@@ -224,9 +228,14 @@ fn print_help() {
     #[cfg(feature = "lfunctions")]
     {
         println!("  Arithmetic sums       mertens euler_phi_summatory divisor_count_summatory");
-        println!("                        divisor_sigma_summatory");
+        println!(
+            "                        divisor_sigma_summatory squarefree_count power_free_count"
+        );
+        println!("  Characters            character_count character_orthogonality quadratic_l");
+        println!("  Periodic series       periodic_l periodic_l_derivative periodic_l_residue");
+        println!("  Euler factors         euler_coefficient euler_power_sum euler_is_pure");
         println!("  Modular forms         ramanujan_tau j_coefficient eisenstein_coefficient");
-        println!("                        partitions sums_of_squares quadratic_l cusp_hecke_trace");
+        println!("                        partitions sums_of_squares cusp_hecke_trace");
     }
     println!("  Modular               mod modinv modpow sqrtmod crt order primitive_root");
     println!("                        jacobi kronecker");

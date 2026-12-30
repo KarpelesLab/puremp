@@ -309,7 +309,11 @@ functions! { |p, m|
     #[cfg(feature = "lfunctions")]
     quadratic_completed_zeta(d, s) => Ok(QuadraticZeta::new(integer(d)?)?.checked_completed_zeta(&real_axis(s), p, m)?.re);
     #[cfg(feature = "lfunctions")]
+    quadratic_completed_zeta_derivative(d, s) => Ok(QuadraticZeta::new(integer(d)?)?.checked_completed_zeta_derivative(&real_axis(s), p, m)?.re);
+    #[cfg(feature = "lfunctions")]
     quadratic_xi(d, s) => Ok(QuadraticZeta::new(integer(d)?)?.checked_xi(&real_axis(s), p, m)?.re);
+    #[cfg(feature = "lfunctions")]
+    quadratic_xi_derivative(d, s) => Ok(QuadraticZeta::new(integer(d)?)?.checked_xi_derivative(&real_axis(s), p, m)?.re);
     #[cfg(feature = "lfunctions")]
     delta_l(n) => crate::lfunctions::LevelOneCuspForm::discriminant().checked_l(integer(n)?, p, m);
     #[cfg(feature = "lfunctions")]

@@ -77,6 +77,111 @@ pub(crate) fn call(name: &str, args: &[Rational], places: Option<u32>) -> Result
             }
             return Ok(Rational::from_continued_fraction(&terms));
         }
+        #[cfg(feature = "poly")]
+        "real_root_count" | "count_real_roots_in" | "has_all_roots_in" => {
+            let first = if name == "real_root_count" { 0 } else { 2 };
+            if args.len() <= first {
+                return Err(format!("{name} needs at least one polynomial coefficient"));
+            }
+            let s = puremp::SturmSequence::checked_from_coefficients(&args[first..])
+                .map_err(|e| format!("{name}: {e}"))?;
+            match name {
+                "real_root_count" => Int::from(s.real_root_count()),
+                "count_real_roots_in" => Int::from(s.count_real_roots_in(&args[0], &args[1])),
+                _ => Int::from(i64::from(s.has_all_roots_in(&args[0], &args[1]))),
+            }
+        }
+        #[cfg(all(feature = "poly", feature = "float"))]
+        "real_root" => {
+            let [index, _, ..] = args else {
+                return Err("real_root needs an index and polynomial coefficients".into());
+            };
+            let i = unsigned(&as_int(index, name)?, name)?;
+            let i = usize::try_from(i).map_err(|_| "real root index out of range")?;
+            let digits = places.ok_or("real_root requires approximate mode (use :approx)")?;
+            let precision = 4 * u64::from(digits) + 48;
+            if precision > 4096 {
+                return Err("real_root supports up to 1012 decimal places".into());
+            }
+            let sequence = puremp::SturmSequence::checked_from_coefficients(&args[1..])
+                .map_err(|e| format!("{name}: {e}"))?;
+            return sequence
+                .real_root(i, precision, puremp::RoundingMode::Nearest)
+                .ok_or("real root index out of range")?
+                .to_rational()
+                .ok_or_else(|| "nonfinite root".into());
+        }
+        #[cfg(feature = "lfunctions")]
+        "character_count"
+        | "character_orthogonality"
+        | "primitive_character_count"
+        | "primitive_character_orthogonality" => {
+            use puremp::lfunctions::CharacterFamily;
+            let count = name.ends_with("_count");
+            let primitive = name.starts_with("primitive_");
+            let required = if count { 1 } else { 3 };
+            let conductor = !primitive && args.len() == required + 1;
+            arity(name, args, required + usize::from(conductor))?;
+            let index = |i| {
+                usize::try_from(unsigned(&int(i)?, name)?)
+                    .map_err(|_| format!("{name}: index out of range"))
+            };
+            let q = index(0)?;
+            let family = if primitive {
+                CharacterFamily::primitive(q)
+            } else if conductor {
+                CharacterFamily::of_conductor(q, index(required)?)
+            } else {
+                CharacterFamily::all(q)
+            }
+            .map_err(|e| format!("{name}: {e}"))?;
+            if count {
+                Int::from(family.count())
+            } else {
+                Int::from(family.orthogonality(index(1)?, index(2)?))
+            }
+        }
+        #[cfg(feature = "lfunctions")]
+        "euler_coefficient" | "euler_power_sum" | "euler_is_pure" => {
+            if args.len() < 2 {
+                return Err(format!(
+                    "{name} needs a parameter and denominator coefficients"
+                ));
+            }
+            let coefficients = (1..args.len()).map(int).collect::<Result<Vec<_>, _>>()?;
+            let f = puremp::lfunctions::EulerFactor::new(coefficients)
+                .map_err(|e| format!("{name}: {e}"))?;
+            match name {
+                "euler_is_pure" => f.is_pure(&int(0)?).map(|test| Int::from(i64::from(test))),
+                "euler_coefficient" => f.coefficient(unsigned(&int(0)?, name)?),
+                _ => f.power_sum(unsigned(&int(0)?, name)?),
+            }
+            .map_err(|e| format!("{name}: {e}"))?
+        }
+        #[cfg(feature = "lfunctions")]
+        "cusp_hecke_product_trace" | "cusp_hecke_power_trace" => {
+            arity(name, args, 3)?;
+            let k = u32::try_from(unsigned(&int(0)?, name)?).map_err(|_| "weight out of range")?;
+            let m = usize::try_from(unsigned(&int(1)?, name)?).map_err(|_| "index out of range")?;
+            let n = usize::try_from(unsigned(&int(2)?, name)?).map_err(|_| "index out of range")?;
+            let b = puremp::lfunctions::ModularFormBasis::new(k, (k / 12) as usize)
+                .map_err(|e| format!("{name}: {e}"))?;
+            if name == "cusp_hecke_product_trace" {
+                b.cusp_hecke_product_trace(m, n)
+            } else {
+                b.cusp_hecke_power_traces(m, n)
+                    .map(|mut v| v.pop().unwrap())
+            }
+            .map_err(|e| format!("{name}: {e}"))?
+        }
+        #[cfg(feature = "lfunctions")]
+        "periodic_l"
+        | "periodic_l_derivative"
+        | "periodic_l_regularized"
+        | "periodic_l_regularized_derivative"
+        | "periodic_l_residue" => {
+            return periodic(name, args, places);
+        }
         "bernoulli" | "euler_number" => {
             arity(name, args, 1)?;
             let n = unsigned(&int(0)?, name)?;
@@ -108,24 +213,27 @@ pub(crate) fn call(name: &str, args: &[Rational], places: Option<u32>) -> Result
             Int::factorial(k)
         }
         #[cfg(feature = "lfunctions")]
-        "divisor_count_summatory" | "euler_phi_summatory" | "mertens" => {
+        "divisor_count_summatory" | "euler_phi_summatory" | "mertens" | "squarefree_count" => {
             use puremp::lfunctions::DirichletSeries;
             arity(name, args, 1)?;
             let n = unsigned(&int(0)?, name)?;
             match name {
                 "divisor_count_summatory" => DirichletSeries::divisor_count_summatory(n),
                 "euler_phi_summatory" => DirichletSeries::euler_phi_summatory(n),
+                "squarefree_count" => DirichletSeries::squarefree_count(n),
                 _ => DirichletSeries::mertens(n),
             }
             .map_err(|e| format!("{name}: {e}"))?
         }
         #[cfg(feature = "lfunctions")]
-        "divisor_sigma_summatory" | "cusp_hecke_trace" => {
+        "divisor_sigma_summatory" | "cusp_hecke_trace" | "power_free_count" => {
             use puremp::lfunctions::{DirichletSeries, ModularFormBasis};
             arity(name, args, 2)?;
             let k = u32::try_from(unsigned(&int(0)?, name)?).map_err(|_| "order out of range")?;
             let n = unsigned(&int(1)?, name)?;
-            if name == "divisor_sigma_summatory" {
+            if name == "power_free_count" {
+                DirichletSeries::power_free_count(k, n)
+            } else if name == "divisor_sigma_summatory" {
                 DirichletSeries::divisor_sigma_summatory(k, n)
             } else {
                 let m = usize::try_from(n).map_err(|_| "Hecke index out of range")?;
@@ -375,6 +483,39 @@ fn modular(name: &str, args: &[Rational]) -> puremp::Result<Rational> {
         .ok_or(Error::Domain)
 }
 
+#[cfg(feature = "lfunctions")]
+fn periodic(name: &str, args: &[Rational], places: Option<u32>) -> Result<Rational, String> {
+    use puremp::{Float, RoundingMode::Nearest, lfunctions::PeriodicDirichletSeries};
+    let residue = name == "periodic_l_residue";
+    let first = usize::from(!residue);
+    if args.len() <= first || args.len() - first > 65536 {
+        return Err(format!("{name} needs 1 through 65536 period entries"));
+    }
+    let f = PeriodicDirichletSeries::from_rationals(args[first..].to_vec())
+        .map_err(|e| format!("{name}: {e}"))?;
+    if residue {
+        return Ok(f.residue().re.clone());
+    }
+    let s = &args[0];
+    if name == "periodic_l" && s.is_integer() && !s.is_positive() {
+        return f
+            .value_at_nonpositive(unsigned(&s.numerator().abs(), name)?)
+            .map(|z| z.re)
+            .map_err(|e| format!("{name}: {e}"));
+    }
+    let digits = places.ok_or_else(|| format!("{name} requires approximate mode (use :approx)"))?;
+    let p = 4 * u64::from(digits) + 48;
+    let arg = Float::from_rational(s, p, Nearest);
+    let value = match name {
+        "periodic_l" => f.checked_value(&arg, p, Nearest),
+        "periodic_l_derivative" => f.checked_derivative(&arg, p, Nearest),
+        "periodic_l_regularized" => f.checked_regularized(&arg, p, Nearest),
+        _ => f.checked_regularized_derivative(&arg, p, Nearest),
+    }
+    .map_err(|e| format!("{name}: {e}"))?;
+    expanded(name, value)
+}
+
 fn floating(name: &str, args: &[Rational], places: Option<u32>) -> Result<Rational, String> {
     #[cfg(not(feature = "float"))]
     {
@@ -497,6 +638,11 @@ fn approximate(
                 .map_err(|e| format!("{name}: {e}"))?
         }
     };
+    expanded(name, value)
+}
+
+#[cfg(feature = "float")]
+fn expanded(name: &str, value: puremp::Float) -> Result<Rational, String> {
     if value
         .exponent()
         .is_some_and(|e| e.unsigned_abs() > MAX_BITS)
@@ -552,6 +698,46 @@ pub(crate) fn list(prefix: &str) {
         "order(a, n)",
         "modpow(a, k, n)",
         "crt(a, n, ...)",
+        #[cfg(feature = "poly")]
+        "real_root_count(c0, ...)",
+        #[cfg(feature = "poly")]
+        "count_real_roots_in(lo, hi, c0, ...)",
+        #[cfg(feature = "poly")]
+        "has_all_roots_in(lo, hi, c0, ...)",
+        #[cfg(all(feature = "poly", feature = "float"))]
+        "real_root(index, c0, ...)",
+        #[cfg(feature = "lfunctions")]
+        "character_count(q [, conductor])",
+        #[cfg(feature = "lfunctions")]
+        "character_orthogonality(q, a, b [, conductor])",
+        #[cfg(feature = "lfunctions")]
+        "primitive_character_count(q)",
+        #[cfg(feature = "lfunctions")]
+        "primitive_character_orthogonality(q, a, b)",
+        #[cfg(feature = "lfunctions")]
+        "euler_coefficient(n, c0, ...)",
+        #[cfg(feature = "lfunctions")]
+        "euler_power_sum(n, c0, ...)",
+        #[cfg(feature = "lfunctions")]
+        "euler_is_pure(q, c0, ...)",
+        #[cfg(feature = "lfunctions")]
+        "cusp_hecke_product_trace(weight, m, n)",
+        #[cfg(feature = "lfunctions")]
+        "cusp_hecke_power_trace(weight, m, j)",
+        #[cfg(feature = "lfunctions")]
+        "squarefree_count(n)",
+        #[cfg(feature = "lfunctions")]
+        "power_free_count(k, n)",
+        #[cfg(feature = "lfunctions")]
+        "periodic_l_residue(a1, ...)",
+        #[cfg(feature = "lfunctions")]
+        "periodic_l(s, a1, ...)",
+        #[cfg(feature = "lfunctions")]
+        "periodic_l_derivative(s, a1, ...)",
+        #[cfg(feature = "lfunctions")]
+        "periodic_l_regularized(s, a1, ...)",
+        #[cfg(feature = "lfunctions")]
+        "periodic_l_regularized_derivative(s, a1, ...)",
         "bernoulli(n)",
         "euler_number(n)",
         "bernoulli_polynomial(n, x)",

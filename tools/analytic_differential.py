@@ -68,6 +68,13 @@ CRITICAL_144 = (
 # numerator, then optional offset, index, derivative order or character data.
 # Prepend new cases to preserve the existing negative indices.
 FIXED = (
+    ("l", 97, 0, -2, 0, *character(1)),
+    ("l", 97, 0, -3, 0, *character(5, 2)),
+    ("l", 97, 0, 0, 0, *character(1, 30)),
+    ("l", 97, 0, 0, 0, *character(5, 11)),
+    ("l", 97, 1, 1, 0, *character(3)),
+    ("l", 97, 128, 0, 1, *character(1, 6)),
+    ("l", 97, 128, 1 << 128, 1, *character(1, 4)),
     ("gamma", 1, 384, 1, 1),
     ("gamma", 128, 512, 1, -1),
     ("finite", 113, 2, 1, 0, 1, 5, *([0]*29), -2),
@@ -468,7 +475,10 @@ def l_reference(s, args):
     chi = period(q, order, k, table)
     real = all(not e or 2*e == order for e in chi)
     parity = int(chi[-1] != 0)
-    slopes, values = [], []
+    count = 0
+    x = (s+parity)/2
+    pole = not mp.im(x) and mp.re(x) <= 0 and mp.isint(x)
+    slopes, values, seconds = [], [], []
     for j in range(1, q+1):
         e = chi[j % q]
         if e is None:
@@ -483,6 +493,8 @@ def l_reference(s, args):
             v, d = mp.zeta(s, a), mp.zeta(s, a, 1)
         values.append(v*phase)
         slopes.append((d-mp.log(q)*v)*phase)
+        if pole:
+            seconds.append((mp.zeta(s, a, 2) - 2*mp.log(q)*d + mp.log(q)**2*v)*phase)
     value, slope = (mp.fsum(v)/mp.power(q, s) for v in (values, slopes))
     out = {"l": components(value, real and not mp.im(s)),
            "l_d": components(slope, real and not mp.im(s))}
@@ -503,13 +515,23 @@ def l_reference(s, args):
         out["real_l_d"] = out["l_d"]
     if q == 1 and s == 0:
         return out
-    x = (s+parity)/2
-    if not mp.im(x) and mp.re(x) <= 0 and mp.isint(x):
+    if pole:
+        # At a trivial zero multiply the Laurent expansion of gamma
+        # directly by the Taylor expansion of the full-period L-series.
         n = -int(mp.re(x))
-        result = mp.mpf(2*(-1)**n)/factorial(n)
-        result *= (mp.pi/q)**n*slope
+        residue = mp.mpf(2*(-1)**n)/factorial(n)*(mp.pi/q)**n
+        second = mp.fsum(seconds)/mp.power(q, s)
+        result = residue*slope
+        derivative = residue*(second + (mp.log(q/mp.pi)+mp.digamma(n+1))*slope)/2
     else:
-        result = (q/mp.pi)**x*mp.gamma(x)*value
+        factor = (q/mp.pi)**x*mp.gamma(x)
+        result = factor*value
+        derivative = factor*(slope + (mp.log(q/mp.pi)+mp.digamma(x))*value/2)
+    if s == 0 and count >= 2 + int(len(table) == 1):
+        derivative = Fraction()
+    out["completed_d"] = components(derivative, real and not mp.im(s))
+    if real and mp.re(s) == mp.mpf("0.5") and q == len(table):
+        out["completed_d"] = Fraction(), out["completed_d"][1]
     exact_real = real and (not mp.im(s) or (mp.re(s) == mp.mpf("0.5") and q == len(table)))
     out["completed"] = components(result, exact_real)
     if s == 0 and parity == 1:
@@ -769,10 +791,11 @@ def rounded(row, guard):
         # and multiplication by ζ. Allow for a second cancellation in
         # the imaginary component of the product rule near 1+it.
         extra += 2*row[2]
-    if row[0] == "l" and row[5] != 1:
-        # At 1+it, L′ can have imaginary part O(t) and real part
-        # O(t⁻²). At it, two missing Euler factors can give O(t³).
-        extra += row[2]
+    if row[0] == "l":
+        # Λ′ on a diagonal at 1 can have imaginary part exactly
+        # dyadic to relative order |s−1|³. At it, two missing Euler
+        # factors can give a higher-order zero after differentiation.
+        extra += 2*row[2]
     if row[0] == "stieltjes":
         extra += 64 + row[7]
     if row[0] == "psi" and row[3] <= 0 and row[3] % (1 << row[2]) == 0:

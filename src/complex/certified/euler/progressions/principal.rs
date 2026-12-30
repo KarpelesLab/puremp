@@ -11,6 +11,24 @@ impl Progressions {
         mul(&u, &exprel(&(u.0.neg(), u.1.neg()), false)?)
     }
 
+    // Cancel a simple pole at zero before taking the derivative.
+    // The quotient (1−p^(−s))/s = ln p exprel(−s ln p) is entire.
+    pub(crate) fn divided_factor(s: &C, prime: usize, w: u64) -> Result<(Pair, Pair)> {
+        let log = ln_positive(&B::integer(prime as u64, w))?;
+        let u = (
+            log.mul(&B::point(&s.re))?.neg(),
+            log.mul(&B::point(&s.im))?.neg(),
+        );
+        Ok((
+            scale(&exprel(&u, false)?, &log)?,
+            scale(&exprel(&u, true)?, &log.mul(&log)?.neg())?,
+        ))
+    }
+
+    pub(crate) fn regular_zeta_pair(s: &C, w: u64) -> Result<(Pair, Pair)> {
+        Self::derivative(s, 1, w)?.pair(1, true)
+    }
+
     // Write L(s) = R/δ + A(s) with δ = s−1. Multiplication by an
     // Euler factor F(s) = f₀ + δ b(s) gives residue R f₀ and regular
     // part A F + R b. Differentiate this analytic part directly.

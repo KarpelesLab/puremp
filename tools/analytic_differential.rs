@@ -4,8 +4,8 @@ use puremp::{
     Complex, Float, Int, Rational, Result,
     RoundingMode::{self, *},
     lfunctions::{
-        DirichletCharacter, DirichletSeries, QuadraticZeta, checked_gamma_c,
-        checked_gamma_c_derivative, checked_gamma_r, checked_gamma_r_derivative,
+        DirichletCharacter, DirichletSeries, QuadraticZeta, checked_completed_zeta_derivative,
+        checked_gamma_c, checked_gamma_c_derivative, checked_gamma_r, checked_gamma_r_derivative,
     },
 };
 use std::io::{self, BufRead};
@@ -238,6 +238,13 @@ fn run(line: &str) -> Result<()> {
                 }
                 if !(chi.modulus() == 1 && s.re.is_zero() && s.im.is_zero()) {
                     check("completed", &|m| chi.checked_completed_l(&s, p, m));
+                    check("completed_d", &|m| {
+                        let slope = chi.checked_completed_l_derivative(&s, p, m)?;
+                        if chi.modulus() == 1 {
+                            assert_eq!(slope, checked_completed_zeta_derivative(&s, p, m)?);
+                        }
+                        Ok(slope)
+                    });
                 }
             }
         }

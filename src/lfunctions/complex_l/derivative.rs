@@ -33,33 +33,57 @@ pub(super) fn primitive_slope(chi: &DirichletCharacter, s: &C, w: u64) -> Result
     Ok(primitive_pair(chi, s, w)?.1)
 }
 
-fn log_prime(prime: usize, w: u64) -> Result<B> {
-    B::at(|r| B::integer(prime as u64, w).lo.checked_ln(w, r))
+pub(super) fn log_integer(n: usize, w: u64) -> Result<B> {
+    B::at(|r| B::integer(n as u64, w).lo.checked_ln(w, r))
 }
 
 // At zero, 1 − p^(−s) has a simple zero of slope ln p. Remove that
 // prime from the modulus and evaluate all other factors exactly at 0.
-fn at_zero(
+// For the odd completion, the remaining scale is the original √q.
+pub(super) fn at_zero(
     primitive: &DirichletCharacter,
     mut q: usize,
     prime: usize,
+    completed: bool,
     base: u64,
     p: u64,
     mode: RoundingMode,
 ) -> Result<C> {
+    let scale = if completed { q } else { 1 };
     while q.is_multiple_of(prime) {
         q /= prime;
     }
     let coefficients = primitive.induce(q)?.l_at_nonpositive_coefficients(0)?;
-    let value = Special::new(&coefficients, 1);
+    let value = Special::new(&coefficients, scale);
     refine(base, p, mode, |w| {
         if w > 8192 {
             return Err(Error::ResourceLimit);
         }
         let (x, y) = value.at(w)?;
-        let log = log_prime(prime, w)?;
+        let log = log_integer(prime, w)?;
         Ok((x.mul(&log)?, y.mul(&log)?))
     })
+}
+
+// Differentiate products directly, so all factors may have zeros.
+pub(super) fn product((v, d): (Pair, Pair), (a, b): (Pair, Pair)) -> Result<(Pair, Pair)> {
+    Ok((mul(&v, &a)?, add(&mul(&d, &a)?, &mul(&v, &b)?)))
+}
+
+pub(super) fn remove_slope(
+    mut pair: (Pair, Pair),
+    omitted: &[(usize, usize)],
+    order: usize,
+    s: &C,
+    w: u64,
+) -> Result<Pair> {
+    for &(prime, e) in omitted {
+        let (factor, t) = omitted_factor(s, prime, e, order, w)?;
+        let log = log_integer(prime, w)?;
+        let d = (t.0.mul(&log)?, t.1.mul(&log)?);
+        pair = product(pair, (factor, d))?;
+    }
+    Ok(pair.1)
 }
 
 impl DirichletCharacter {
@@ -115,18 +139,12 @@ impl DirichletCharacter {
                 if zeros.next().is_some() || (!self.is_principal() && self.parity() == 0) {
                     return Ok(C::new(Float::zero(p), Float::zero(p)));
                 }
-                return at_zero(&primitive, self.modulus(), prime, base, p, mode);
+                return at_zero(&primitive, self.modulus(), prime, false, base, p, mode);
             }
         }
         refine(base, p, mode, |w| {
-            let (mut value, mut slope) = primitive_pair(&primitive, s, w)?;
-            for &(prime, e) in &omitted {
-                let (factor, t) = omitted_factor(s, prime, e, primitive.order(), w)?;
-                let log = log_prime(prime, w)?;
-                let d = (t.0.mul(&log)?, t.1.mul(&log)?);
-                slope = add(&mul(&slope, &factor)?, &mul(&value, &d)?);
-                value = mul(&value, &factor)?;
-            }
+            let pair = primitive_pair(&primitive, s, w)?;
+            let mut slope = remove_slope(pair, &omitted, primitive.order(), s, w)?;
             if s.im.is_zero() && self.is_real() {
                 slope.1 = B::point(&s.im.round(w, Nearest));
             }

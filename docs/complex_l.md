@@ -54,6 +54,42 @@ the double pole and uses three Taylor coefficients of the analytic
 factor. Cauchy bounds on a circle of radius 1/2 in the gamma argument
 control the discarded terms separately in each component.
 
+### Derivatives of completed functions
+
+`checked_completed_zeta_derivative` and
+`chi.checked_completed_l_derivative` differentiate the full completion
+with respect to s. On the critical line the derivative of a primitive
+real character's completion is purely imaginary. At the center it
+vanishes exactly. For any primitive character the derivative satisfies
+Λ′(s,χ) = −ε(χ) Λ′(1−s,χ̄), with the same root number ε as the value.
+
+```rust
+use puremp::{Complex, Float, RoundingMode::Nearest, lfunctions::DirichletCharacter};
+
+let beta = DirichletCharacter::quadratic(-4)?;
+let z = |x| Complex::new(Float::from_f64(x, 60, Nearest), Float::zero(60));
+let slope = |x| beta.checked_completed_l_derivative(&z(x), 100, Nearest);
+assert!(slope(0.5)?.re.is_zero());
+assert_eq!(slope(-3.)?.re, slope(4.)?.re.neg());
+# Ok::<(), puremp::Error>(())
+```
+
+The same Euler–Maclaurin pass encloses the primitive L-value and
+its derivative. The product rule then includes the gamma factor,
+the conductor scaling and every additional Euler factor. The calculation
+never divides by L or by a vanishing Euler factor. Reflection evaluates
+the primitive derivative across the trivial zeros.
+
+At 0 the principal character of modulus q > 1 has a finite completed
+derivative. For a prime power q = pᵏ it is
+(ln p)(γ − ln(4π q/p))/2. For two distinct primes p and r dividing
+q it is −(ln p)(ln r). Three or more distinct primes give zero.
+Near 0, pairing one factor with the pole of Λ(1−s) leaves products
+of analytic functions. Near the pole at 1, the Laurent coefficients
+use the first three Stieltjes constants. Separating the double pole
+from the analytic remainder preserves directed rounding even if the
+leading term is exactly representable.
+
 ### Evaluation and limits
 
 For each residue r modulo the conductor f, Euler–Maclaurin summation

@@ -7,6 +7,7 @@ use super::{
 use crate::special::bounds::certify;
 use RoundingMode::TowardPositive as Up;
 
+mod gram;
 #[cfg(feature = "interval")]
 mod interval;
 

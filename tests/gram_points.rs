@@ -112,3 +112,114 @@ fn theta_slope_limits() {
         Err(Error::ResourceLimit)
     );
 }
+
+const LAST: i64 = 3_068_616_521;
+
+fn phase_target(n: i64, p: u64) -> (Float, Float) {
+    let pi = |m| Float::checked_pi(p, m).unwrap();
+    if n == -1 {
+        (pi(TowardPositive).neg(), pi(TowardNegative).neg())
+    } else {
+        let k = Float::from_int(&Int::from(n), p, Nearest);
+        let product = |m| k.checked_mul(&pi(m), p, m).unwrap();
+        (product(TowardNegative), product(TowardPositive))
+    }
+}
+
+#[test]
+fn increasing_branch_bounds() {
+    // These directed inequalities establish the constants used by
+    // the root enclosure, including the final admissible index.
+    let p = 80;
+    let left = f(9.);
+    let right = f(1073741824.);
+    let theta = |t: &Float, m| t.checked_riemann_siegel_theta(p, m).unwrap();
+    assert!(theta(&left, TowardPositive) < phase_target(-1, p).0);
+    assert!(
+        left.checked_riemann_siegel_theta_derivative(p, TowardNegative)
+            .unwrap()
+            > f(0.125)
+    );
+    assert!(theta(&right, TowardNegative) > phase_target(LAST, p).1);
+    assert!(theta(&right, TowardPositive) < phase_target(LAST + 1, p).0);
+}
+
+#[test]
+fn gram_references() {
+    // mpmath.grampoint(n), including both ends of the supported range.
+    for (n, value) in [
+        (
+            -1,
+            "9.66690805613019214126153552310223221303114248644214298690345304433459720723269014447023567545525849696313375",
+        ),
+        (
+            0,
+            "17.8455995404108608168263384125190970356932874336964523921181148594816870092016095211751340408488208676381496",
+        ),
+        (
+            1,
+            "23.1702827012463092789966435383015320517470983268416469708300885190229660319936093903310577483446391604267621",
+        ),
+        (
+            667,
+            "1023.96641740668954343247390603314063051805033068052331280517979409085878710900448029512011134474604821289263",
+        ),
+        (
+            1_000_000,
+            "600270.459834343689503774292343251800841753851576834358345868133602223675411660603501728253276285707967848332",
+        ),
+        (
+            1 << 31,
+            "765840209.60480722107340731447347746401237828369925192557025944042717966552369142692222451755384646278582903",
+        ),
+        (
+            LAST,
+            "1073741823.88544777503566224737598381935104592928235786187297644685511058552914363178297436251244190282732993",
+        ),
+    ] {
+        for p in [1, 53, 257] {
+            for m in MODES {
+                let result = Float::checked_gram_point(n, p, m).unwrap();
+                assert_eq!(result.precision(), p);
+                assert_eq!(
+                    result,
+                    reference(value, p, m),
+                    "index {n}, precision {p}, mode {m:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn gram_points_bracket_the_phase() {
+    for n in [-1, 0, 1, 100, 668, 1000, 123_456_789, LAST] {
+        let lo = Float::checked_gram_point(n, 83, TowardNegative).unwrap();
+        let hi = Float::checked_gram_point(n, 83, TowardPositive).unwrap();
+        assert_eq!(lo.next_up(), hi);
+        let (a, b) = phase_target(n, 145);
+        assert!(
+            lo.checked_riemann_siegel_theta(145, TowardPositive)
+                .unwrap()
+                < a
+        );
+        assert!(
+            hi.checked_riemann_siegel_theta(145, TowardNegative)
+                .unwrap()
+                > b
+        );
+    }
+}
+
+#[test]
+fn gram_limits() {
+    for (n, p) in [(i64::MIN, 1), (-2, 64), (0, 0)] {
+        assert_eq!(Float::checked_gram_point(n, p, Nearest), Err(Error::Domain));
+    }
+    for (n, p) in [(LAST + 1, 53), (i64::MAX, 1), (0, 8161), (0, u64::MAX)] {
+        assert_eq!(
+            Float::checked_gram_point(n, p, Nearest),
+            Err(Error::ResourceLimit)
+        );
+    }
+}

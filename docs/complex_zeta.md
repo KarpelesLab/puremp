@@ -154,6 +154,56 @@ retries with 64, 256, 1024 or 4096 extra bits over that initial
 precision. Reaching the work limit or exhausting these retries
 without agreement gives `Error::ResourceLimit`.
 
+### Gram points
+
+`Float::checked_gram_point(n, p, mode)` returns the correctly rounded
+solution gₙ of θ(gₙ) = nπ on the increasing branch in [9, 2³⁰].
+The first two points are g₋₁ ≈ 9.66691 and g₀ ≈ 17.84560. This
+choice excludes the solution at zero when n = 0. Rounding down and
+up gives a bracket for the exact phase crossing.
+
+```rust
+use puremp::{Float, RoundingMode::{TowardNegative, TowardPositive}};
+
+let lo = Float::checked_gram_point(0, 96, TowardNegative)?;
+let hi = Float::checked_gram_point(0, 96, TowardPositive)?;
+assert_eq!(lo.next_up(), hi);
+assert!(lo.checked_riemann_siegel_theta(128, TowardPositive)? < Float::zero(128));
+assert!(hi.checked_riemann_siegel_theta(128, TowardNegative)? > Float::zero(128));
+# Ok::<(), puremp::Error>(())
+```
+
+Gram points locate arguments where the phase factor is ±1. A Gram
+interval can contain zero, one or several zeros of Hardy Z. Its
+height limit of 1024 falls between g₆₆₇ and g₆₆₈.
+
+For z = 1/4 + it/2 the trigamma series gives
+θ″(t) = −Im ∑(k+z)⁻² / 4 > 0 for t > 0, summing from k = 0.
+The sum of absolute values is bounded by replacing 1/4 with 0
+in the denominators and using the first term plus an integral.
+This gives θ″(t) ≤ 1/t² + π/(4t) < 1/t for t ≥ 9.
+Directed endpoint evaluations in `tests/gram_points.rs` establish
+θ(9) < −π, θ′(9) > 1/8 and 3,068,616,521 < θ(2³⁰)/π < 3,068,616,522.
+Hence every index from −1 through 3,068,616,521 has exactly one
+solution in the stated interval.
+
+Five steps using the asymptotic phase choose a starting height.
+The error bound works for any starting height in the interval.
+At an exact dyadic center x let R bound 8 |θ(x) − nπ|. Since
+θ′ > 1/8, the exact point lies within R of x. Along the segment
+to that point, θ′ differs from θ′(x) by at most R/max(9, x−R).
+Dividing the residual enclosure by this widened slope enclosure
+and subtracting from x therefore encloses gₙ. Each step uses the
+same dyadic center for both evaluations, with about half as many
+working bits for the slope as for the residual.
+
+Only agreement of both endpoints under the requested rounding
+returns a value. The iteration uses at most 16 enclosures and
+8192 working bits. Precision grows toward max(64, p+32), then
+by up to 64 bits per retry. Larger indices, p > 8160 or unresolved
+rounding give `Error::ResourceLimit`. An index below −1 or p = 0
+gives `Error::Domain`.
+
 ### Certified zeros on the critical line
 
 The derivative `checked_hardy_z_derivative` uses

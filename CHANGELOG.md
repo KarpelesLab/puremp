@@ -12,6 +12,8 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
 - [Single-rounding interpolation](docs/functions.md#linear-interpolation)
   for finite floats via `checked_lerp` and `checked_midpoint`, also
   available as `lerp` and `midpoint` in real expressions.
+- [Batch quantiles](docs/stats.md#quantiles) with six rank rules,
+  directed rounding, and shared selection for bootstrap interval bounds.
 
 ### Fixed
 

@@ -313,10 +313,9 @@ fn bootstrap_bounds(
     bits: u64,
     w: u64,
 ) -> Result<ConfidenceInterval> {
-    Ok(ConfidenceInterval {
-        lower: quantile(estimates, tail, bits)?,
-        upper: quantile(estimates, &(num(1, w) - tail), bits)?,
-    })
+    let bounds = quantiles(estimates, &[tail.clone(), num(1, w) - tail], bits)?;
+    let [lower, upper] = bounds.try_into().unwrap();
+    Ok(ConfidenceInterval { lower, upper })
 }
 
 /// Percentile bootstrap interval for the arithmetic mean. Use a seeded

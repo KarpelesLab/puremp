@@ -92,6 +92,11 @@ pub use regression::{
 };
 #[cfg(all(feature = "linalg", feature = "parallel"))]
 pub use regression::{logistic_regression_parallel, multiple_linear_regression_parallel};
+mod order;
+pub use order::{
+    QuantileMethod, checked_quantile, checked_quantiles, median, quantile, quantile_with,
+    quantiles, quantiles_with,
+};
 mod sample;
 mod stream;
 pub use fit::{
@@ -224,66 +229,6 @@ pub fn sample_covariance(xs: &[Float], ys: &[Float], precision: u64) -> Result<F
 /// constant or there are fewer than two pairs.
 pub fn correlation(xs: &[Float], ys: &[Float], precision: u64) -> Result<Float> {
     moments::correlation_at::<false>(xs, ys, precision)
-}
-
-fn interpolate(a: &Float, b: &Float, t: Float, p: u64) -> Result<Float> {
-    a.checked_lerp(b, &t, p, Nearest)
-}
-
-/// Sample quantile with linear interpolation at zero-based index
-/// `q (n − 1)` in sorted order (Hyndman–Fan type 7). Requires `0 ≤ q ≤ 1`.
-/// Selects the required ranks in linear time without moving the input.
-pub fn quantile(xs: &[Float], q: &Float, precision: u64) -> Result<Float> {
-    if xs.is_empty() {
-        return Err(Error::Domain);
-    }
-    let w = working(precision, xs.iter().chain([q]))?;
-    let index = probability(q, w)? * num(xs.len() - 1, w);
-    let i = index
-        .floor()
-        .and_then(|n| n.to_u64())
-        .ok_or(Error::Overflow)? as usize;
-    let t = index - num(i, w);
-    // Validation above excludes NaNs. The two endpoints need no scratch.
-    let cmp = |a: &&Float, b: &&Float| a.partial_cmp(b).unwrap();
-    if t.is_zero() && (i == 0 || i == xs.len() - 1) {
-        let x = if i == 0 {
-            xs.iter().min_by(cmp)
-        } else {
-            xs.iter().max_by(cmp)
-        };
-        return Ok(x.unwrap().round(precision, Nearest));
-    }
-    let mut refs: Vec<_> = xs.iter().collect();
-    if t.is_zero() {
-        return Ok(refs
-            .select_nth_unstable_by(i, cmp)
-            .1
-            .round(precision, Nearest));
-    }
-    // Find the adjacent rank by scanning just the smaller partition.
-    if i < xs.len() / 2 {
-        let (left, upper, _) = refs.select_nth_unstable_by(i + 1, cmp);
-        interpolate(
-            left.iter().copied().max_by(cmp).unwrap(),
-            upper,
-            t,
-            precision,
-        )
-    } else {
-        let (_, lower, right) = refs.select_nth_unstable_by(i, cmp);
-        interpolate(
-            lower,
-            right.iter().copied().min_by(cmp).unwrap(),
-            t,
-            precision,
-        )
-    }
-}
-
-/// Median. For even lengths this averages the two central observations.
-pub fn median(xs: &[Float], precision: u64) -> Result<Float> {
-    quantile(xs, &half(1), precision)
 }
 
 /// Normal distribution with finite mean and strictly positive standard deviation.

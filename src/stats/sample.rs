@@ -1,6 +1,6 @@
 //! Sampling on finite dyadic grids. Keep the uniform draws at working
 //! precision, including the guard bits, until the last rounding.
-use super::{Exponential, Float, Int, Nearest, Normal, Result, Uniform, interpolate, working};
+use super::{Exponential, Float, Int, Nearest, Normal, Result, Uniform, working};
 use crate::RandomSource;
 
 impl Float {
@@ -38,7 +38,8 @@ impl Uniform {
     /// or its nearest representable neighbor.
     pub fn sample(&self, precision: u64, rng: &mut impl RandomSource) -> Result<Float> {
         let w = working(precision, [&self.lower, &self.upper])?;
-        interpolate(&self.lower, &self.upper, open_unit(w, rng), precision)
+        self.lower
+            .checked_lerp(&self.upper, &open_unit(w, rng), precision, Nearest)
     }
 }
 

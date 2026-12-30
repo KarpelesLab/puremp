@@ -21,9 +21,45 @@ a large offset. The two columns can have very different scales. If a
 column exceeds this limit, second moments and regression use the serial
 centered calculation to bound temporary storage.
 
-`quantile(&xs, &q, bits)` interpolates between the two ranks around
-`q × (n−1)` in linear time. It leaves the input order unchanged.
-For q = 0 or 1 it scans directly for the minimum or maximum.
+## Quantiles
+
+`quantile(&xs, &q, bits)` interpolates at the zero-based position
+`q × (n−1)` in linear time. For q = 0 or 1 it scans directly for the
+minimum or maximum. The position uses the stored binary value of q.
+The final result rounds once, even if the endpoints have very different
+magnitudes.
+
+Use `quantiles` to ask for several percentiles at once. It validates
+the sample once and partitions a temporary array of references around
+the required ranks. It keeps the input intact, accepts repeated queries
+and returns the results in query order.
+
+```rust
+use puremp::{Float, RoundingMode::Nearest, stats::{quantiles, quantiles_with, QuantileMethod}};
+
+let f = |x| Float::from_f64(x, 96, Nearest);
+let sample = [12., 2., 5., 9.].map(f);
+let qs = [0.5, 0.25, 0.75].map(f);
+assert_eq!(quantiles(&sample, &qs, 96)?, [7., 4.25, 9.75].map(f));
+let observed = quantiles_with(&sample, &qs, QuantileMethod::InvertedCdf, 96)?;
+assert_eq!(observed, [5., 2., 9.].map(f));
+# Ok::<(), puremp::Error>(())
+```
+
+Choose a `QuantileMethod` with `quantile_with` or `quantiles_with`.
+
+| Method | Rule |
+|---|---|
+| `Linear` (default) | Linear interpolation at q(n−1), Hyndman–Fan type 7 |
+| `Lower`, `Higher` | Round the position down or up |
+| `Nearest` | Nearest position, with ties going to the even index |
+| `Midpoint` | Average of the bracketing observations for a fractional position |
+| `InvertedCdf` | First observation where the cumulative fraction reaches q, Hyndman–Fan type 1 |
+
+The checked variants `checked_quantile` and `checked_quantiles` take
+the same arguments as the `_with` functions and a final rounding mode.
+It controls the value, independently of the rank rule. In sorted order
+−0 precedes +0. Both count toward the same cumulative probability.
 
 ## Selecting a distribution
 

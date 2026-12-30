@@ -402,6 +402,12 @@ impl DirichletCharacter {
                 }
             }
         }
+        Ok(Self::reduced(order, exponents, common))
+    }
+
+    // The common divisor of the order and every exponent identifies
+    // the subgroup containing the values of a product or local factor.
+    fn reduced(order: usize, mut exponents: Vec<Phase>, common: usize) -> Self {
         if common > 1 {
             for phase in &mut exponents {
                 if *phase != Phase::ZERO {
@@ -409,10 +415,10 @@ impl DirichletCharacter {
                 }
             }
         }
-        Ok(Self {
+        Self {
             order: order / common,
             exponents,
-        })
+        }
     }
 }
 

@@ -180,6 +180,89 @@ fn induced_complex_gauss_sums() {
     }
 }
 
+// Direct mpmath sums at 110 decimal digits. The three local orders are
+// 4, 6 and 3. The modulus 9 also tests a nontrivial prime power.
+fn composite() -> Chi {
+    quartic()
+        .checked_mul(&sextic())
+        .unwrap()
+        .checked_mul(&cubic_nine())
+        .unwrap()
+}
+
+#[test]
+fn primitive_products_and_induction() {
+    let x = composite();
+    let y = x.induce(4 * 315).unwrap();
+    let odd = x.checked_mul(&Chi::quadratic(-4).unwrap()).unwrap();
+    let mixed = quartic()
+        .checked_mul(&Chi::quadratic(-4099).unwrap())
+        .unwrap();
+    assert!(x.is_primitive() && odd.is_primitive() && mixed.is_primitive());
+    for mode in MODES {
+        for p in [2, 123] {
+            let z = |a, b| Ok(reference(a, b, p, mode));
+            assert_eq!(
+                x.checked_gauss_sum(p, mode),
+                z(
+                    "5.7723265132319295670145738791329929150697810969654013707144484366370892",
+                    "-16.78333240523584799005346621095236859410442882848820267987615160954625"
+                )
+            );
+            assert_eq!(
+                x.checked_root_number(p, mode),
+                z(
+                    "0.32523375415601254119189994079309568596210465992678992143146967363221449",
+                    "-0.94563365272053764567731515326804648940951206038184440797311918535612513"
+                )
+            );
+            assert_eq!(
+                odd.checked_root_number(p, mode),
+                z(
+                    "0.65632588885145097325275319196396966507996374194900751590359408426550443",
+                    "0.75447751962755843468945472772654412559000322351460891593258028394113526"
+                )
+            );
+            assert_eq!(
+                y.checked_gauss_sum_at(-2, p, mode),
+                z(
+                    "6.7853696064412427211346116682075050648159482552449478097123187479196279",
+                    "34.8419109594175878185780635095199833138138112155558226468705582499639717"
+                )
+            );
+            assert_eq!(
+                mixed.checked_gauss_sum_at(-2, p, mode),
+                z(
+                    "-75.264059683983171498738990893793378330618824155219719140324312570557850",
+                    "121.77980669998544131697411054483755883730518826801170194936075822388922"
+                )
+            );
+            for (chi, frequency) in [(&x, -3), (&y, 1), (&y, 0), (&odd, 2)] {
+                let v = chi.checked_gauss_sum_at(frequency, p, mode).unwrap();
+                assert_eq!(v, integer(0, 0, p, mode));
+                assert!(!v.re.is_sign_negative() && !v.im.is_sign_negative());
+            }
+        }
+    }
+}
+
+#[test]
+fn completed_l_reflection_uses_the_primitive_product() {
+    // For s = -1/2 + 3i/4, mpmath.dirichlet(s, chi) times
+    // (35/π)^(s/2) Γ(s/2) at 100 decimal digits.
+    let chi = quartic().checked_mul(&sextic()).unwrap();
+    let s = reference("-1/2", "3/4", 64, Nearest);
+    assert_eq!(
+        chi.checked_completed_l(&s, 96, Nearest),
+        Ok(reference(
+            "1.55644438466165659678409857195439669877178168644941052992414187060392382961465",
+            "-4.68341608014740809055787807705870684255053726718408711225129589464660384051329",
+            96,
+            Nearest,
+        ))
+    );
+}
+
 #[test]
 fn jacobi_coefficients_and_rational_components() {
     let x = quartic();

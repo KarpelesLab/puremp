@@ -158,6 +158,13 @@ For an imprimitive character call `primitive()` before asking for the
 root number. Its extra Euler factors enter the completed L-function
 separately.
 
+The Chinese remainder theorem splits a primitive character into
+characters χₕ at the prime powers h dividing q with gcd(h, q/h) = 1.
+Its Gauss sum is the product of χₕ(q/h) τ₁(χₕ) over those factors.
+For real χₕ the local sum is exactly i raised to the local parity
+times √h. Only the nonreal factors need numerical summation.
+The functional equation uses the same product for reflection.
+
 The Jacobi sum `J(χ,ψ) = ∑ χ(a) ψ(1−a)` uses two characters with the
 same modulus. The coefficient vector records the number of summands
 for each power of the common root of unity. Its order is the least
@@ -219,7 +226,8 @@ The Bernoulli sums pair residues a and q−a using the reflection law
 for Bernoulli polynomials. After the leading two terms the remaining
 powers differ by two, so evaluation uses Horner's rule in a² with one
 common denominator. The benchmark separates construction of character
-tables from evaluation on previously constructed characters.
+tables from evaluation on previously constructed characters. It includes
+a Gauss sum with one quartic and one quadratic factor.
 
 ```sh
 cargo test --release --no-default-features --features lfunctions \

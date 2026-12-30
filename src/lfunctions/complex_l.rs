@@ -331,18 +331,7 @@ fn reflect(chi: &DirichletCharacter, value: Pair, w: u64) -> Result<Pair> {
     if chi.is_real() {
         return Ok(value);
     }
-    let q = chi.modulus();
-    let mut tau = zero(w);
-    for j in 1..q {
-        if let Some(e) = chi.exponent(j) {
-            tau = add(&tau, &phase(root(j, q, w)?, e, chi.order(), w)?);
-        }
-    }
-    if chi.parity() == 1 {
-        tau = (tau.1, tau.0.neg());
-    }
-    let scale = B::at(|r| B::integer(q as u64, w).lo.checked_sqrt(w, r))?;
-    mul(&(tau.0.div(&scale)?, tau.1.div(&scale)?), &value)
+    mul(&chi.primitive_root_number_bounds(w)?, &value)
 }
 
 // Λ(1,χ)=Λ(0,χ)=√f L(0,χ) for odd primitive real characters.

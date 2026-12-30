@@ -1,12 +1,13 @@
 //! Finite character sums with exact checks for rational components.
 use super::{DirichletCharacter, gcd, primes};
 use crate::{
-    Complex, Error, Float, Result, RoundingMode, complex::certified::refine,
+    Complex, Error, Float, Rational, Result, RoundingMode, complex::certified::refine,
     lfunctions::complex_l::root_of_unity, special::bounds::Bounds as B,
 };
 use alloc::{vec, vec::Vec};
 use core::cell::OnceCell;
 
+mod crt;
 mod trace;
 
 type C = Complex<Float>;
@@ -71,33 +72,51 @@ impl Sum {
         if self.terms.is_empty() {
             return Ok(zero(p));
         }
-        let exact = OnceCell::new();
-        let value = refine(base, p, mode, |w| {
-            if w > 8192 {
-                return Err(Error::ResourceLimit);
-            }
-            // For large sums first try inexpensive enclosure alone. If
-            // rounding is ambiguous, a trace calculation detects exact
-            // rational values including zero and every dyadic midpoint.
-            if self.terms.len() > 128 && w == base && base + 64 <= 8192 {
-                return self.approximation(w);
-            }
-            let components = exact.get_or_init(|| self.rational_components());
-            let (mut x, mut y) = if components.iter().all(Option::is_some) {
-                (B::integer(0, w), B::integer(0, w))
-            } else {
-                self.approximation(w)?
-            };
-            for (v, c) in [&mut x, &mut y].into_iter().zip(components) {
-                if let Some(r) = c {
-                    *v = B::at(|m| Ok(Float::from_rational(r, w, m)))?;
-                }
-            }
-            Ok((x, y))
-        })?;
-        let positive_zero = |v: Float| if v.is_zero() { Float::zero(p) } else { v };
-        Ok(C::new(positive_zero(value.re), positive_zero(value.im)))
+        round_sum(
+            p,
+            mode,
+            base,
+            self.terms.len() <= 128,
+            |w| self.approximation(w),
+            || self.rational_components(),
+        )
     }
+}
+
+fn round_sum(
+    p: u64,
+    mode: RoundingMode,
+    base: u64,
+    eager: bool,
+    approximate: impl Fn(u64) -> Result<(B, B)>,
+    rational: impl Fn() -> [Option<Rational>; 2],
+) -> Result<C> {
+    let exact = OnceCell::new();
+    let value = refine(base, p, mode, |w| {
+        if w > 8192 {
+            return Err(Error::ResourceLimit);
+        }
+        // For large sums first try inexpensive enclosure alone. If
+        // rounding is ambiguous, a trace calculation detects exact
+        // rational values including zero and every dyadic midpoint.
+        if !eager && w == base && base + 64 <= 8192 {
+            return approximate(w);
+        }
+        let components = exact.get_or_init(&rational);
+        let (mut x, mut y) = if components.iter().all(Option::is_some) {
+            (B::integer(0, w), B::integer(0, w))
+        } else {
+            approximate(w)?
+        };
+        for (v, c) in [&mut x, &mut y].into_iter().zip(components) {
+            if let Some(r) = c {
+                *v = B::at(|m| Ok(Float::from_rational(r, w, m)))?;
+            }
+        }
+        Ok((x, y))
+    })?;
+    let positive_zero = |v: Float| if v.is_zero() { Float::zero(p) } else { v };
+    Ok(C::new(positive_zero(value.re), positive_zero(value.im)))
 }
 
 impl DirichletCharacter {
@@ -171,7 +190,7 @@ impl DirichletCharacter {
                 })
             });
         }
-        chi.gauss_terms(phase, weight, false).rounded(p, mode, base)
+        chi.round_gauss(phase, weight, false, p, mode, base)
     }
 
     // For a primitive character, combine the two phases exactly before
@@ -215,7 +234,7 @@ impl DirichletCharacter {
         if self.is_real() {
             return Ok(C::new(Float::from_f64(1., p, mode), Float::zero(p)));
         }
-        self.gauss_terms(0, 1, true).rounded(p, mode, base)
+        self.round_gauss(0, 1, true, p, mode, base)
     }
 
     /// Exact multiplicities in the Jacobi sum J(χ,ψ) = ∑ χ(a) ψ(1−a).

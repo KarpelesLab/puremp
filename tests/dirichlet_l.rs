@@ -497,6 +497,14 @@ fn character_benchmarks() {
         Chi::quadratic(black_box(65521)).unwrap()
     });
     measure("induce(65532)", || beta.induce(black_box(65532)).unwrap());
+    let chi = quartic()
+        .checked_mul(&Chi::quadratic(-4099).unwrap())
+        .unwrap();
+    for p in [80, 192] {
+        measure(&format!("Gauss(q=20495, p={p})"), || {
+            chi.checked_gauss_sum(black_box(p), Nearest).unwrap()
+        });
+    }
     for (d, n) in [
         (-4095, 0),
         (65521, 1),

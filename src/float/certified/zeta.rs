@@ -28,6 +28,14 @@ impl Float {
         if p > MAX_BITS {
             return Err(Error::ResourceLimit);
         }
+        // For −1 < s < 0, Euler–Maclaurin gives
+        // ζ(s) + 1/2 = s/(s−1) + s/12 + R, |R| ≤ |s|/12
+        // by |B₂({x})| ≤ 1/6 in the remainder integral from 1.
+        // Thus 0 < ζ(s) + 1/2 < |s|. Below half the distance
+        // to the next float, this settles every directed mode too.
+        if top(self) < -i128::from(p) - 2 {
+            return perturb(&iflt(-1, 1).scale_pow2(-1), false, p, mode);
+        }
         let exp = self.exponent().unwrap();
         if i128::from(exp) + i128::from(self.significand().unwrap().trailing_zeros()) > 0 {
             return Ok(Float::zero(p));

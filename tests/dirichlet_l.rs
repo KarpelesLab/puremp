@@ -445,6 +445,61 @@ fn exact_coefficients_match_bernoulli_recurrence_by_residue() {
 }
 
 #[test]
+fn tiny_real_euler_factors_on_both_sides_of_zero() {
+    // Leading terms from ζ(0) = −1/2 and L(0, χ_{−4}) = 1/2.
+    // Each removed factor contributes s ln p for χ*(p)=1 or
+    // 2 for χ*(p)=−1. Constants computed by mpmath at 80 digits.
+    let beta = Chi::quadratic(-4).unwrap();
+    let p = 113;
+    for (chi, r, coefficient) in [
+        (
+            Chi::principal(2).unwrap(),
+            1,
+            "-0.34657359027997265470861606072908828403775006718012762706034000474669",
+        ),
+        (
+            Chi::principal(6).unwrap(),
+            2,
+            "-0.38075000520940449321456135841825194282115081167618143892548221443449",
+        ),
+        (
+            beta.induce(20).unwrap(),
+            1,
+            "0.80471895621705018730037966661309381976280067713425886095632394573708",
+        ),
+        (
+            beta.induce(60).unwrap(),
+            1,
+            "1.60943791243410037460075933322618763952560135426851772191264789147417",
+        ),
+        (
+            beta.induce(260).unwrap(),
+            2,
+            "2.06406336968604139084562500087709889634688730533041697344203772310558",
+        ),
+    ] {
+        for sign in [1, -1] {
+            let s = Float::from_int_exp(&Int::from(sign), -12000, 1, Nearest);
+            let mut c = coefficient.parse::<Rational>().unwrap();
+            if r == 1 && sign < 0 {
+                c = c.neg();
+            }
+            for m in MODES {
+                let expected = Float::from_rational(&c, p, m)
+                    .checked_ldexp(-12000 * r)
+                    .unwrap();
+                assert_eq!(
+                    chi.checked_l(&s, p, m),
+                    Ok(expected),
+                    "q={}, sign={sign}, mode={m:?}",
+                    chi.modulus()
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn high_degree_and_exact_value_budget() {
     let zeta = Chi::principal(1).unwrap();
     assert_eq!(

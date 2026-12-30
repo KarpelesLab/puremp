@@ -422,6 +422,24 @@ impl DirichletCharacter {
     }
 }
 
+// Enclose the Euler factor removed by induction at a prime absent
+// from the conductor. Direct subtraction can lose every working bit
+// when χ*(p) = 1 and s approaches 0 from either side.
+fn omitted_factor(s: &Float, prime: usize, positive: bool, w: u64) -> Result<Bounds> {
+    let x = Bounds::integer(prime as u64, w);
+    if positive && s.abs() <= Float::from_f64(1. / 64., 1, RoundingMode::Nearest) {
+        let log = Bounds::at(|r| x.lo.checked_ln(w, r))?;
+        let u = log.mul(&Bounds::point(&s.neg()))?;
+        return Ok(Bounds {
+            lo: u.hi.checked_expm1(w, RoundingMode::TowardPositive)?.neg(),
+            hi: u.lo.checked_expm1(w, RoundingMode::TowardNegative)?.neg(),
+        });
+    }
+    let t = Bounds::at(|r| x.lo.checked_pow(&s.neg(), w, r))?;
+    let one = Bounds::integer(1, w);
+    Ok(if positive { one.sub(&t) } else { one.add(&t) })
+}
+
 impl DirichletCharacter {
     /// Correctly rounded Dirichlet L(s,χ) for real s and a real character.
     ///
@@ -477,14 +495,7 @@ impl DirichletCharacter {
             // Removing the Euler factors missing from an induced character
             // usually costs much less than summing a redundant full period.
             for &prime in &omitted {
-                let x = Bounds::integer(prime as u64, w);
-                let t = Bounds::at(|r| x.lo.checked_pow(&s.neg(), w, r))?;
-                let one = Bounds::integer(1, w);
-                let factor = if primitive.real_value(prime)? > 0 {
-                    one.sub(&t)
-                } else {
-                    one.add(&t)
-                };
+                let factor = omitted_factor(s, prime, primitive.real_value(prime)? > 0, w)?;
                 result = result.mul(&factor)?;
             }
             Ok(Some(result))

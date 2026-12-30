@@ -67,6 +67,22 @@ fn zeta_two() {
 }
 
 #[test]
+fn negative_arguments_tiny_relative_to_half() {
+    for p in [1, 2, 53, 113, 256] {
+        let half = power(-1).neg().round(p, Nearest);
+        for e in [i64::MIN, -12000, -(p as i64) - 3] {
+            let s = power(e).neg();
+            for m in [Nearest, TowardNegative, AwayFromZero] {
+                assert_eq!(s.checked_riemann_zeta(p, m), Ok(half.clone()));
+            }
+            for m in [TowardZero, TowardPositive] {
+                assert_eq!(s.checked_riemann_zeta(p, m), Ok(half.next_up()));
+            }
+        }
+    }
+}
+
+#[test]
 fn reflected_zeta() {
     let f = |x| Float::from_f64(x, 96, Nearest);
     for (x, n, d) in [

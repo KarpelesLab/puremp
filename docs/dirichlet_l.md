@@ -243,6 +243,8 @@ At other arguments, the implementation evaluates the primitive
 character by Euler–Maclaurin summation on arithmetic progressions, or
 by Riemann zeta for conductor one. It then multiplies by
 `1 − χ*(p) p^(−s)` for each prime p dividing q but absent from f.
+When χ*(p) = 1 and |s| ≤ 1/64, evaluating the factor as
+`−expm1(−s ln p)` retains its relative accuracy near the zero.
 Outward rounding and a bound on the periodic Bernoulli remainder
 give an enclosure. The function returns a value only if both endpoints
 agree after rounding in the requested mode.

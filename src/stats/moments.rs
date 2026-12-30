@@ -11,7 +11,15 @@ fn width(xs: &[Float]) -> Option<u64> {
     let mut high = i64::MIN;
     for x in xs {
         if let Some(e) = x.exponent() {
-            low = low.min(e);
+            // Ignore precision padding. A column of high-precision
+            // integers may span very few occupied bit positions.
+            if e < low {
+                low = if x.precision() <= 128 {
+                    e
+                } else {
+                    low.min(e + x.significand().unwrap().trailing_zeros() as i64)
+                };
+            }
             high = high.max(e + x.precision() as i64);
         }
     }

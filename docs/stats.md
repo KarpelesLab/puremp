@@ -13,13 +13,15 @@ with divisor n−1, use `sample_variance`, `sample_std_dev` or
 versions with the suffix `_parallel` and the same arguments.
 
 For each column, the implementation counts the bits between the lowest
-and highest input bit positions, including significand precision, and
-adds the bit length of the observation count. If each column needs at
+and highest input bit positions and adds the bit length
+of the observation count. For significands wider than 128 bits, it
+excludes trailing zero bits from the span. If each column needs at
 most 4096 bits, the sums, products and centered differences are exact
 before division or square root. In this range, standard deviations
 and Pearson correlations round once from the exact ratio, so a small
 observation can still decide a rounding tie. This preserves small
-variations around a large offset. The two columns can have very different scales. If a
+variations around a large offset. The two columns can have very different
+scales. If a
 column exceeds this limit, second moments and regression use the serial
 centered calculation to bound temporary storage.
 

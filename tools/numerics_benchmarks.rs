@@ -11,6 +11,7 @@ mod benchmark_measure;
 use benchmark_measure::measure;
 
 fn main() {
+    reductions();
     signals();
     hyperbolic();
     series();
@@ -19,6 +20,41 @@ fn main() {
     factor();
     tall_factors();
     spectrum();
+}
+
+// Keep the number of occupied bits independent of storage precision.
+// Both kinds of input use the same reduction kernels.
+fn reductions() {
+    for p in [53, 128, 256, 1024, 4096] {
+        let n = if p <= 1024 { 2048 } else { 256 };
+        let f = |v: i64| Float::from_int(&Int::from(v), p, Nearest);
+        for kind in ["integer", "dense"] {
+            let column = |stride: i64, modulus: i64| {
+                (0..n)
+                    .map(|i| {
+                        let x = f(i * stride % modulus - modulus / 2);
+                        if kind == "dense" { &x / &f(1009) } else { x }
+                    })
+                    .collect::<Vec<_>>()
+            };
+            let (x, y) = (column(157, 587), column(181, 233));
+            let run = || Float::checked_dot(black_box(&x), black_box(&y), p, Nearest).unwrap();
+            // The width of the reference products is twice the input precision.
+            let products: Vec<_> = x
+                .iter()
+                .zip(&y)
+                .map(|(a, b)| a.mul(b, 2 * p, Nearest))
+                .collect();
+            assert_eq!(run(), Float::checked_sum(&products, p, Nearest).unwrap());
+            measure(&format!("dot, {kind}, n={n}, {p} bits"), run);
+            let sigma = || puremp::stats::std_dev(black_box(&x), p).unwrap();
+            assert!(sigma() > f(0));
+            measure(
+                &format!("standard deviation, {kind}, n={n}, {p} bits"),
+                sigma,
+            );
+        }
+    }
 }
 
 fn signals() {

@@ -20,6 +20,12 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
 - [Square roots of ratios](docs/functions.md#square-roots-of-ratios)
   round directly from two finite floats or an exact rational number.
 
+### Performance
+
+- Exact dot products and norms skip zero padding in wide inputs
+  when the remaining factors fit in one or two words. Batch moments
+  account for significant bits when selecting the exact algorithm.
+
 ### Fixed
 
 - Sample and uniform quantiles preserve tiny terms that decide rounding

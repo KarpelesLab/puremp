@@ -292,3 +292,29 @@ fn interpolation_extreme_exponents_and_zero_signs() {
         assert_eq!(bad.checked_midpoint(&lo, 3, Nearest), Err(Error::Domain));
     }
 }
+
+#[test]
+fn empty_low_limbs_and_mixed_word_products_preserve_scale() {
+    let x = Float::from_int_exp(&Int::ONE.mul_2k(74).add_u64(5), -120, 8192, Nearest);
+    let y = Float::from_int_exp(&Int::from(-7), 65, 4096, Nearest);
+    let z = Float::from_int_exp(&Int::ONE.mul_2k(140).add_u64(3), -84, 2048, Nearest);
+    let xs = [x.clone(), y.clone(), x.clone(), z.clone(), z.clone()];
+    let ys = [y.clone(), x.clone(), x.clone(), y.clone(), z.clone()];
+    let dot = xs.iter().zip(&ys).fold(Rational::ZERO, |acc, (a, b)| {
+        acc + a.to_rational().unwrap() * b.to_rational().unwrap()
+    });
+    for mode in [
+        Nearest,
+        TowardNegative,
+        TowardPositive,
+        TowardZero,
+        AwayFromZero,
+    ] {
+        for p in [1, 63, 128, 191, 768] {
+            assert_eq!(
+                Float::checked_dot(&xs, &ys, p, mode).unwrap(),
+                Float::from_rational(&dot, p, mode)
+            );
+        }
+    }
+}

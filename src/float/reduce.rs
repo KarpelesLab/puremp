@@ -28,24 +28,22 @@ impl Accumulator {
         }
     }
 
-    #[inline]
+    // Keep expansion and sparse fallback out of the dense inner loop.
+    // The fixed sizes of stack products let the compiler unroll deposits.
+    #[inline(always)]
     fn add(&mut self, negative: bool, words: &[u64], exp: i128) {
         let pos = exp >> 6;
-        let shift = (exp & 63) as u32;
-        let sign = if negative { -1 } else { 1 };
-        if self.dense.is_empty() {
-            // Room for two words of drift on each side and a carry.
-            self.base = pos - 2;
-            self.dense.resize(words.len() + 5, 0);
-        }
         let mut offset = pos - self.base;
         if offset < 0 || offset + words.len() as i128 >= self.dense.len() as i128 {
-            if !self.expand(pos, words.len() + 1) {
+            if !self.make_room(pos, words.len()) {
                 return self.add_sparse(negative, words, exp);
             }
             offset = pos - self.base;
         }
-        let bins = &mut self.dense[offset as usize..];
+        let start = offset as usize;
+        let bins = &mut self.dense[start..=start + words.len()];
+        let shift = (exp & 63) as u32;
+        let sign = if negative { -1 } else { 1 };
         let mut carry = 0;
         for (digit, &word) in bins.iter_mut().zip(words) {
             let wide = (u128::from(word) << shift) | carry;
@@ -53,6 +51,18 @@ impl Accumulator {
             carry = wide >> 64;
         }
         bins[words.len()] += sign * carry as i128;
+    }
+
+    #[inline(never)]
+    fn make_room(&mut self, pos: i128, len: usize) -> bool {
+        if self.dense.is_empty() {
+            // Room for two words of drift on each side and a carry.
+            self.base = pos - 2;
+            self.dense.resize(len + 5, 0);
+            true
+        } else {
+            self.expand(pos, len + 1)
+        }
     }
 
     // Grow geometrically for nearby terms, but never chase gaps across
@@ -247,6 +257,19 @@ struct Product {
     value: Nat,
 }
 
+// Exact small numbers stored at high precision can have dozens of
+// zero low words. Ignore whole padding words by adjusting the bin
+// position. The input is the significand of a normal (nonzero) float.
+#[inline]
+fn compact(sig: &Nat) -> (&[u64], i128) {
+    let words = sig.as_limbs();
+    if words.len() <= 2 || words[0] != 0 {
+        return (words, 0);
+    }
+    let skip = words.iter().position(|&v| v != 0).unwrap();
+    (&words[skip..], (skip as i128) * 64)
+}
+
 impl Product {
     fn accumulate<T: core::borrow::Borrow<Float>>(
         &mut self,
@@ -330,7 +353,10 @@ impl Product {
         neg: bool,
     ) {
         match (&x.repr, y.map(|v| &v.repr)) {
-            (Repr::Normal { sig, exp, .. }, None) => acc.add(neg, sig.as_limbs(), i128::from(*exp)),
+            (Repr::Normal { sig, exp, .. }, None) => {
+                let (words, shift) = compact(sig);
+                acc.add(neg, words, i128::from(*exp) + shift);
+            }
             (Repr::Normal { sig, exp, .. }, Some(Repr::Normal { sig: b, exp: e, .. })) => {
                 self.add_to(acc, neg, sig, b, i128::from(*exp) + i128::from(*e));
             }
@@ -340,11 +366,42 @@ impl Product {
 
     #[inline]
     fn add_to(&mut self, acc: &mut Accumulator, negative: bool, a: &Nat, b: &Nat, exp: i128) {
+        if !Self::small(acc, negative, a.as_limbs(), b.as_limbs(), exp) {
+            self.add_wide(acc, negative, a, b, exp);
+        }
+    }
+
+    #[inline(never)]
+    fn add_wide(&mut self, acc: &mut Accumulator, negative: bool, a: &Nat, b: &Nat, exp: i128) {
+        if a.as_limbs()[0] == 0 || b.as_limbs()[0] == 0 {
+            let (left, ea) = compact(a);
+            let (right, eb) = compact(b);
+            if Self::small(acc, negative, left, right, exp + ea + eb) {
+                return;
+            }
+        }
+        self.scratch.mul_into(&mut self.value, a, b);
+        acc.add(negative, self.value.as_limbs(), exp);
+    }
+
+    #[inline(always)]
+    fn small(
+        acc: &mut Accumulator,
+        negative: bool,
+        left: &[u64],
+        right: &[u64],
+        scale: i128,
+    ) -> bool {
         let mul = |a: u64, b: u64| u128::from(a) * u128::from(b);
-        match (a.as_limbs(), b.as_limbs()) {
+        match (left, right) {
             (&[x], &[y]) => {
                 let p = mul(x, y);
-                acc.add(negative, &[p as u64, (p >> 64) as u64], exp);
+                acc.add(negative, &[p as u64, (p >> 64) as u64], scale);
+            }
+            (&[x], &[y, yy]) | (&[y, yy], &[x]) => {
+                let p = mul(x, y);
+                let q = mul(x, yy) + (p >> 64);
+                acc.add(negative, &[p as u64, q as u64, (q >> 64) as u64], scale);
             }
             (&[x, xx], &[y, yy]) => {
                 // Split the middle column to avoid a 129-bit temporary.
@@ -357,14 +414,12 @@ impl Product {
                 acc.add(
                     negative,
                     &[p as u64, r as u64, s as u64, (s >> 64) as u64],
-                    exp,
+                    scale,
                 );
             }
-            _ => {
-                self.scratch.mul_into(&mut self.value, a, b);
-                acc.add(negative, self.value.as_limbs(), exp);
-            }
+            _ => return false,
         }
+        true
     }
 }
 

@@ -306,6 +306,7 @@ python3 tools/analytic_differential.py
 python3 tools/analytic_differential.py --seed 925 --cases 60000 --jobs 10
 python3 tools/analytic_differential.py --seed 925 --family stieltjes --cases 512 --jobs 6
 python3 tools/analytic_differential.py --seed 731208 --family quadratic --cases 256 --jobs 6
+python3 tools/analytic_differential.py --seed 103127 --family finite --cases 1536 --jobs 8
 ```
 
 This checks Riemann and Hurwitz zeta, their pole-subtracted forms
@@ -331,6 +332,15 @@ digamma and generalized Stieltjes sums give the residue, finite part
 and Euler–Kronecker constant at 1. The completion and entire function
 use two real gamma factors for both signatures. The sample includes
 trivial zeros, endpoints, the critical line and points close to the pole.
+
+The `--family finite` sample checks finite Dirichlet polynomials
+with signed integer coefficients, including sparse and empty tables.
+The reference sums the complex terms directly. At integer arguments
+it compares the exact rational with Python fractions as well as
+checking both rounded APIs. The `exact_integer` counter records these
+additional exact comparisons. For real s = k/d, removing dth powers
+from each populated index exposes exact cancellations, including
+irrational summands at d = 2, 4, 8 and 16.
 
 Every component uses all five rounding modes. The adapter verifies
 the requested precision and passes exact fractions to Python. The

@@ -97,6 +97,16 @@ FIXED = (
     ("quadratic", 83, 32, (1 << 32) + 1, -1, 13),
     ("quadratic", 41, 96, 0, -1, 5),
     ("quadratic", 53, 96, 1 << 96, 1, -4),
+    ("finite", 7, 0, 0, 0),
+    ("finite", 127, 0, -256, 0, -(3**256), 0, 1),
+    ("finite", 113, 0, 113, 0, 1, 1),
+    ("finite", 71, 0, 3, 0, 1, 0, -27),
+    ("finite", 103, 1, 1, 0, 0, 1, 0, 0, 0, 0, 0, -2),
+    ("finite", 3, 2, 3, 0, 1, *([0]*14), 1),
+    ("finite", 79, 3, -5, 0, 32, *([0]*254), -1),
+    ("finite", 53, 4, 1, 0, -1, *([0]*65534), 2),
+    ("finite", 101, 1, 1, -2048, *(range(-32, 33))),
+    ("finite", 81, 80, 0, 1, 1, -2, 0, 1),
 )
 
 
@@ -106,6 +116,45 @@ def generated(seed, index, override=None):
     if override:
         family = override
     p = rng.choice((1, 7, 17, 32, 53, 64, 85, 113, 128, 191, 256, 384))
+    if family == "finite":
+        n = rng.choice((0, 1, 3, 7, 16, 31, 48, 96, 127, 257))
+        a = [rng.randint(-1000, 1000) for _ in range(n)]
+        kind = rng.randrange(8)
+        if kind == 0:
+            return (family, p, 0, rng.randint(-24, 24), 0, *a)
+        if kind == 1:
+            # Exact cancellation of integer powers, including an
+            # arbitrary-precision coefficient at a large prime index.
+            k = rng.randint(1, 47)
+            j = rng.choice((2, 3, 9, 11, 31, 67))
+            c = rng.getrandbits(400)+1
+            return (family, p, 0, k, 0, c, *([0]*(j-2)), -c*j**k)
+        if kind == 2:
+            # Cancel equal radical parts at k/d, then retain a
+            # rational constant, sometimes exactly zero.
+            shift = rng.randint(1, 3)
+            d = 1 << shift
+            k = rng.choice((-5, -3, -1, 1, 3, 5))
+            j = rng.randint(2, 5)
+            a = [0]*(j*2**d)
+            a[0] = rng.choice((0, 0, 1, -1, rng.getrandbits(260)))
+            c = rng.randint(-999, 999)
+            a[j-1] = c << max(0, -k)
+            a[-1] = -c << max(0, k)
+            return (family, p, shift, k, 0, *a)
+        if kind == 3:
+            # The exact value is the midpoint 1 + 2^(-p).
+            p = rng.randint(1, 256)
+            return (family, p, 0, p, 0, 1, 1)
+        if kind == 4:
+            return (family, p, 3, rng.randint(-65, 65), 0, *a)
+        if kind == 5:
+            return (family, p, 1, 1, rng.choice((-2048, 2048)), *a)
+        if kind == 6:
+            a = [c if rng.randrange(8) == 0 else 0 for c in a]
+        shift = rng.randint(1, 9)
+        real = rng.randint(-16, 16) << shift if kind == 6 else rng.randint(-128, 128)
+        return (family, p, shift, real, rng.randint(-1024, 1024), *a)
     if family == "gamma":
         shift = rng.choice((5, 6, 17, 34, 71, 191, 384, 512))
         unit = 1 << shift
@@ -386,6 +435,42 @@ def kronecker_period(d):
     return values
 
 
+def finite_integer(coefficients, k):
+    return sum((a*Fraction(j)**(-k) for j, a in enumerate(coefficients, 1) if a),
+               Fraction())
+
+
+def finite_reference(row, s):
+    _, _, shift, x, y, *coefficients = row
+    active = [(j, a) for j, a in enumerate(coefficients, 1) if a]
+    if y:
+        value = mp.fsum(a*mp.power(j, -s) for j, a in active)
+        return {"finite": components(value)}
+    exponent = Fraction(x, 1 << shift)
+    k, d = exponent.numerator, exponent.denominator
+    if d == 1:
+        value = finite_integer(coefficients, k)
+    else:
+        # Factor each populated index directly, keeping rational weights
+        # exact. This separates zeros and midpoints from close values.
+        groups = Counter()
+        for j, a in active:
+            weight = Fraction(a)
+            if d < j.bit_length():
+                m = 2
+                while m**d <= j:
+                    while j % (m**d) == 0:
+                        j //= m**d
+                        weight *= Fraction(m)**(-k)
+                    m += 1
+            groups[j] += weight
+        parts = [(j, a) for j, a in groups.items() if j > 1 and a]
+        value = groups.get(1, Fraction())
+        if parts:
+            value = numeric(value)+mp.fsum(numeric(a)*mp.power(j, -s) for j, a in parts)
+    return {"finite": components(value, True), "real_finite": components(value, True)}
+
+
 def quadratic_reference(s, d):
     q = abs(d)
     chi = kronecker_period(d)
@@ -457,6 +542,8 @@ def xi(s):
 def reference(row):
     family, _, shift, x, y, *args = row
     s = (mp.mpc(x, y) if y else mp.mpf(x))/(1 << shift)
+    if family == "finite":
+        return finite_reference(row, s)
     if family == "quadratic":
         return quadratic_reference(s, args[0])
     if family == "sums":
@@ -515,6 +602,10 @@ def rounded(row, guard):
     p = row[1]
     # Two extra shift lengths account for the double pole of ζ′.
     extra = 2*row[2]
+    if row[0] == "finite" and row[4]:
+        # A tiny imaginary displacement may expose a higher-order zero.
+        extra += 2*row[2] + max((abs(a).bit_length() for a in row[5:]), default=0)
+        extra += max(0, row[3] >> row[2]) * (len(row)-5).bit_length()
     if row[0] == "quadratic":
         # A pole in each Hurwitz summand cancels before differentiation
         # and multiplication by ζ. Allow for a second cancellation in
@@ -558,6 +649,12 @@ def rounded(row, guard):
 
 def compare(case, row, line):
     fields = line.split()
+    integer = row[0] == "finite" and not row[4] and row[3] % (1 << row[2]) == 0
+    if integer:
+        expected = finite_integer(row[5:], row[3] >> row[2])
+        if fields[0] != "exact" or Fraction(fields[1]) != expected:
+            raise ValueError(f"incorrect exact Dirichlet sum at case {case}")
+        fields = fields[2:]
     actual = {}
     while fields:
         key, *v = fields[:11]
@@ -572,6 +669,8 @@ def compare(case, row, line):
     if first != second:
         first, second = second, rounded(row, 320)
     counts = Counter(cases=1)
+    if integer:
+        counts["exact_integer"] += 1
     for key, want in second.items():
         name, i, j = key
         got = actual[key]
@@ -634,7 +733,7 @@ def main():
     parser.add_argument("--cases", type=int, default=14)
     parser.add_argument("--jobs", type=int, default=1)
     parser.add_argument("--random-only", action="store_true")
-    parser.add_argument("--family", choices=(*FAMILIES, "stieltjes", "gamma", "poles", "origin", "quadratic"),
+    parser.add_argument("--family", choices=(*FAMILIES, "stieltjes", "gamma", "poles", "origin", "quadratic", "finite"),
                         help="restrict random sampling to one analytic family")
     args = parser.parse_args()
     if args.cases < 0 or args.jobs < 1 or args.start < 0:

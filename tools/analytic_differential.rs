@@ -3,7 +3,9 @@
 use puremp::{
     Complex, Float, Int, Rational, Result,
     RoundingMode::{self, *},
-    lfunctions::{DirichletCharacter, QuadraticZeta, checked_gamma_c, checked_gamma_r},
+    lfunctions::{
+        DirichletCharacter, DirichletSeries, QuadraticZeta, checked_gamma_c, checked_gamma_r,
+    },
 };
 use std::io::{self, BufRead};
 
@@ -20,7 +22,6 @@ fn run(line: &str) -> Result<()> {
         Float::from_int_exp(&n, -shift, bits, Nearest)
     };
     let s = C::new(next(), next());
-    let params: Vec<i64> = fields.map(|x| x.parse().unwrap()).collect();
     let check = |name, f: &dyn Fn(RoundingMode) -> Result<C>| {
         print!(" {name}");
         // Same order as differential.BINARY. Fractions preserve every bit.
@@ -43,6 +44,23 @@ fn run(line: &str) -> Result<()> {
         }
     };
     let real = |x: Float| C::new(x, Float::zero(p));
+    if family == "finite" {
+        let series = DirichletSeries::new(fields.map(|x| x.parse().unwrap()).collect())?;
+        if s.im.is_zero() {
+            let k = s.re.trunc().unwrap();
+            if s.re == Float::from_int(&k, s.re.precision(), Nearest) {
+                let k = i32::try_from(k.to_i64().unwrap()).unwrap();
+                print!(" exact {}", series.partial_sum_at_integer(k)?);
+            }
+            check("real_finite", &|m| {
+                series.checked_partial_sum(&s.re, p, m).map(real)
+            });
+        }
+        check("finite", &|m| series.checked_complex_partial_sum(&s, p, m));
+        println!();
+        return Ok(());
+    }
+    let params: Vec<i64> = fields.map(|x| x.parse().unwrap()).collect();
     let one = s.im.is_zero() && s.re == Float::from_f64(1., 1, Nearest);
     match family {
         "zeta" => {

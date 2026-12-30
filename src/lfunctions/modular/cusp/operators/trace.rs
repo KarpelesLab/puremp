@@ -2,6 +2,7 @@
 use crate::Int;
 use alloc::{vec, vec::Vec};
 
+mod hurwitz;
 mod lifting;
 
 // Coefficient of X in X^(k−1) mod X²−tX+n. Equivalently the coefficient
@@ -26,96 +27,22 @@ fn gegenbauer(k: u32, t: usize, n: usize) -> Int {
 
 pub(super) struct TraceFormula {
     weight: u32,
-    factor: Vec<u16>,
-    divisors: Vec<usize>,
+    classes: hurwitz::ClassNumbers,
 }
 
 impl TraceFormula {
     pub(super) fn new(weight: u32, bound: usize) -> Self {
-        // For a reduced form [a,b,c], ac=(D+b²)/4 ≤ D/3 ≤ 4n/3.
-        // The first prime divisor of a composite in this range fits in
-        // u16 even for the internal bound 42·65536 on products of indices.
-        let end = 4 * bound / 3;
-        let mut factor = vec![0; end + 1];
-        for p in 2..=end.isqrt() {
-            if factor[p] == 0 {
-                for x in factor[p * p..].iter_mut().step_by(p) {
-                    if *x == 0 {
-                        *x = p as u16;
-                    }
-                }
-            }
-        }
         Self {
             weight,
-            factor,
-            divisors: Vec::new(),
+            classes: hurwitz::ClassNumbers::new(bound),
         }
-    }
-
-    // Enumerate the possible a ≤ c with ac = m. No allocation after
-    // the scratch vector reaches the maximum divisor count.
-    fn small_divisors(&mut self, mut m: usize) -> &[usize] {
-        let root = m.isqrt();
-        let v = &mut self.divisors;
-        v.clear();
-        v.push(1);
-        while m > 1 {
-            let p = match self.factor[m] {
-                0 => m,
-                p => p as usize,
-            };
-            let len = v.len();
-            let mut q = 1;
-            loop {
-                q *= p;
-                m /= p;
-                if q <= root {
-                    for i in 0..len {
-                        if q * v[i] <= root {
-                            v.push(q * v[i]);
-                        }
-                    }
-                }
-                if !m.is_multiple_of(p) {
-                    break;
-                }
-            }
-        }
-        v
-    }
-
-    // 12 H(D) from reduced positive forms, including imprimitive ones.
-    // Use b ≥ 0. Both signs occur in the interior, only one at b=0,
-    // b=a or a=c. The square and hexagonal lattices get weights 1/2
-    // and 1/3 respectively.
-    fn hurwitz(&mut self, d: usize) -> i64 {
-        if d == 0 {
-            return -1;
-        }
-        let mut h = 0;
-        for b in (d % 2..=(d / 3).isqrt()).step_by(2) {
-            let m = (d + b * b) / 4;
-            for &a in self.small_divisors(m) {
-                if a >= b {
-                    h += match (b == 0, b == a, a * a == m) {
-                        (true, _, true) => 6,
-                        (_, true, true) => 4,
-                        (false, false, false) => 24,
-                        _ => 12,
-                    };
-                }
-            }
-        }
-        h
     }
 
     pub(super) fn trace(&mut self, n: usize) -> Int {
         // Multiply by 24 to make every term integral. Pair t with −t
         // and each proper divisor below √n with its complement.
         let mut sum = Int::ZERO;
-        for t in 0..=(4 * n).isqrt() {
-            let h = self.hurwitz(4 * n - t * t);
+        for (t, &h) in self.classes.row(n).iter().enumerate() {
             let scale = if t == 0 { h } else { 2 * h };
             sum.submul(&Int::from(scale), &gegenbauer(self.weight, t, n));
         }

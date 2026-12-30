@@ -340,8 +340,14 @@ The Hurwitz class numbers have H(0) = −1/12. For D > 0 we count
 positive definite integral forms ax²+bxy+cy² of discriminant −D,
 including imprimitive forms. A reduced representative has
 |b| ≤ a ≤ c, with b nonnegative on either equality boundary.
-For each 0 ≤ b ≤ √(D/3) of the required parity, factor
-ac = (D+b²)/4 and list the divisors b ≤ a ≤ √(ac).
+We enumerate the forms for every t at once. Write u = (t−b)/2 and
+v = (t+b)/2, so ac = m−uv and uv ≡ m modulo a. The bound
+3a² ≤ 4m−t² limits the moduli. For each g = gcd(u,a) dividing m,
+the Farey sequence lists all units u/g modulo a/g with their inverses.
+This determines v modulo a/g and leaves g choices modulo a. For each
+pair of residues choose 0 ≤ b ≤ a congruent to v−u, including both
+endpoints for residue zero. Take t ≡ 2u+b modulo 2a with
+0 ≤ t² ≤ 4m+b²−4a² and t ≥ 0. This last inequality enforces c ≥ a.
 Both signs of a nonzero b contribute in the strict interior.
 Forms proportional to x²+y² or x²+xy+y² count with weights 1/2
 and 1/3. Multiplication by 24 keeps the full trace sum integral

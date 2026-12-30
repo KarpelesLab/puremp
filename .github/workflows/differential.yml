@@ -112,3 +112,10 @@ jobs:
           name: numerical-accuracy-${{ github.sha }}
           path: numerical-accuracy.json
           if-no-files-found: error
+      - name: Compare analytic functions and character sums in all rounding modes
+        run: |
+          options=()
+          if [[ "$GITHUB_EVENT_NAME" == schedule || "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            options=(--seed "$GITHUB_RUN_ID" --cases 500)
+          fi
+          python3 tools/analytic_differential.py --jobs 2 "${options[@]}"

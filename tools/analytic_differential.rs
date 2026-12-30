@@ -85,6 +85,26 @@ fn run(line: &str) -> Result<()> {
                 });
             }
         }
+        "stieltjes" => {
+            let a = Rational::new(Int::from(params[0]), Int::from(params[1]));
+            let n = params[2] as u64;
+            let t = Float::from_rational(&a, 64, Nearest);
+            check("stieltjes", &|m| {
+                let single = Float::checked_generalized_stieltjes_rational(n, &a, p, m)?;
+                let values = Float::checked_generalized_stieltjes_constants_rational(n, &a, p, m)?;
+                assert_eq!(values.len(), n as usize + 1);
+                assert!(values.iter().all(|x| x.precision() == p));
+                assert_eq!(values.last(), Some(&single));
+                if a == Rational::ONE {
+                    assert_eq!(Float::checked_stieltjes(n, p, m)?, single);
+                    assert_eq!(Float::checked_stieltjes_constants(n, p, m)?, values);
+                } else if t.to_rational().unwrap() == a {
+                    assert_eq!(t.checked_generalized_stieltjes(n, p, m)?, single);
+                    assert_eq!(t.checked_generalized_stieltjes_constants(n, p, m)?, values);
+                }
+                Ok(real(single))
+            });
+        }
         "psi" => {
             check("gamma", &|m| s.checked_gamma(p, m));
             check("log_gamma", &|m| s.checked_ln_gamma(p, m));
@@ -98,6 +118,9 @@ fn run(line: &str) -> Result<()> {
                 s.im.checked_riemann_siegel_theta(p, m).map(real)
             });
             check("hardy_z", &|m| s.im.checked_hardy_z(p, m).map(real));
+            check("hardy_z_d", &|m| {
+                s.im.checked_hardy_z_derivative(p, m).map(real)
+            });
             check("xi", &|m| s.checked_riemann_xi(p, m));
         }
         "alternating" => {

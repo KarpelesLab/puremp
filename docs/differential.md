@@ -304,12 +304,17 @@ Run the default sample or select a larger reproducible workload.
 ```sh
 python3 tools/analytic_differential.py
 python3 tools/analytic_differential.py --seed 925 --cases 60000 --jobs 10
+python3 tools/analytic_differential.py --seed 925 --family stieltjes --cases 512 --jobs 6
 ```
 
 This checks Riemann and Hurwitz zeta, their pole-subtracted forms
 and first derivatives, gamma, log gamma, digamma, polygamma, xi,
-Riemann–Siegel theta, Hardy Z, Dirichlet eta and beta, L-values,
-L-derivatives and completions. Finite character tests evaluate
+Riemann–Siegel theta, Hardy Z and its derivative, Dirichlet eta and
+beta, L-values, L-derivatives and completions. The fixed cases include
+a generalized Stieltjes constant. Use `--family stieltjes` to sample
+more offsets and orders through 128, checking scalar and batched
+evaluation against one another and against `mpmath.stieltjes`.
+Finite character tests evaluate
 the full period for Gauss and Jacobi sums and root numbers.
 
 Every component uses all five rounding modes. The adapter verifies
@@ -323,8 +328,9 @@ reduction modulo cyclotomic polynomials resolve special values and
 cancellation in character sums, including exact zeros. The fraction
 comparison does not distinguish signs of zero.
 
-Each random index depends only on the seed and index. To replay
-case 14244 independently of the worker count, run
+Random inputs depend only on the seed, family selection and index.
+Repeat the `--family` option when replaying a restricted sample.
+To replay mixed case 14244 independently of the worker count, run
 
 ```sh
 python3 tools/analytic_differential.py --seed 925 --random-only --start 14244 --cases 1

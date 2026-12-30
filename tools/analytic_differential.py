@@ -74,6 +74,7 @@ FIXED = (
      -1, 4, -1, 5, -1, 3, -1, 6, -1, 6, -1, 3, -1, 5, -1, 4),
     ("psi", 113, 10, 512, -24652, 3),
     ("psi", 384, 1, -13, 0, 64),
+    ("stieltjes", 73, 0, 0, 0, 1, 3, 4),
     ("l", 81, 0, 1, 0, *character(5)),
     ("l", 115, 2, -13, 3, *character(5, 2)),
     ("l", 113, 1, 1, 13, *character(8)),
@@ -82,10 +83,17 @@ FIXED = (
 )
 
 
-def generated(seed, index):
+def generated(seed, index, override=None):
     rng = random.Random(f"{seed}/{index}")
     family = rng.choice(FAMILIES)
+    if override:
+        family = override
     p = rng.choice((1, 7, 17, 32, 53, 64, 85, 113, 128, 191, 256, 384))
+    if family == "stieltjes":
+        a, b = rng.choice(((1, 1), (1, 3), (1, 4), (3, 2), (5, 7), (9, 4),
+                           (rng.randint(1, 13), rng.randint(1, 13))))
+        order = rng.choice((0, 1, 2, 3, 4, 5, 8, 12, 16, 24, 32, 64, 128))
+        return (family, p, 0, 0, 0, a, b, order)
     shift = rng.randint(1, 12)
     unit = 1 << shift
     a, b = rng.randint(-8*unit, 12*unit), rng.randint(-25*unit, 25*unit)
@@ -315,7 +323,12 @@ def reference(row):
     if family == "critical":
         t = mp.im(s)
         return {"theta": components(mp.siegeltheta(t), True),
-                "hardy_z": components(mp.siegelz(t), True), "xi": xi(s)}
+                "hardy_z": components(mp.siegelz(t), True),
+                "hardy_z_d": components(mp.siegelz(t, derivative=1), True),
+                "xi": xi(s)}
+    if family == "stieltjes":
+        a, b, n = args
+        return {"stieltjes": components(mp.stieltjes(n,mp.mpf(a)/b),True)}
     if family == "psi":
         return {"psi": components(mp.digamma(s), not y),
                 "polygamma": components(mp.psi(args[0], s), not y),
@@ -354,6 +367,8 @@ def rounded(row, guard):
     p = row[1]
     # Two extra shift lengths account for the double pole of ζ′.
     extra = 2*row[2]
+    if row[0] == "stieltjes":
+        extra += 64 + row[7]
     if row[0] == "psi" and row[3] <= 0 and row[3] % (1 << row[2]) == 0:
         # At a pole either component can be smaller than the dominant
         # singular term by (order+2) powers of the displacement.
@@ -462,15 +477,18 @@ def main():
     parser.add_argument("--cases", type=int, default=14)
     parser.add_argument("--jobs", type=int, default=1)
     parser.add_argument("--random-only", action="store_true")
+    parser.add_argument("--family", choices=(*FAMILIES,"stieltjes"),
+                        help="restrict random sampling to one analytic family")
     args = parser.parse_args()
     if args.cases < 0 or args.jobs < 1 or args.start < 0:
         parser.error("invalid count, start or worker count")
     cases = [] if args.random_only else list(enumerate(FIXED, -len(FIXED)))
-    cases += [(k, generated(args.seed, k)) for k in range(args.start, args.start+args.cases)]
+    cases += [(k, generated(args.seed, k, args.family))
+              for k in range(args.start, args.start+args.cases)]
     if not cases:
         parser.error("no requests")
     print(f"seed={args.seed} start={args.start} cases={len(cases)} jobs={args.jobs} "
-          f"mpmath={mp.__version__}", flush=True)
+          f"family={args.family or 'mixed'} mpmath={mp.__version__}", flush=True)
     with tempfile.TemporaryDirectory() as tmp:
         executable = compile_adapter(Path(tmp))
         counts = Counter()

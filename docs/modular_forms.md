@@ -243,6 +243,46 @@ the action on cusp forms. For a form whose constant term vanishes,
 `basis.cusp_form(&f)` recovers a `LevelOneCuspForm` for evaluation
 of ordinary and completed L-values at the critical integers.
 
+### Traces on the cusp space
+
+The dimension of Sₖ is `basis.cusp_dimension()`. The trace of Tₘ
+on this space is available for every index 1 ≤ m ≤ 65,536,
+independently of the number of coefficients stored in the basis.
+At weight 12 this recovers τ(m) even from a basis known only to q¹.
+
+```rust
+use puremp::{Int, lfunctions::ModularFormBasis};
+
+let basis = ModularFormBasis::new(12, 1)?;
+assert_eq!(basis.cusp_dimension(), 1);
+assert_eq!(basis.cusp_hecke_trace(6)?, Int::from(-6048));
+# Ok::<(), puremp::Error>(())
+```
+
+On a nonzero cusp space the weight k is even and at least 12. The
+level-one Eichler–Selberg formula then takes the form
+
+```text
+Tr(Tₘ | Sₖ) = −½ ∑_{t²≤4m} P_{k−2}(t,m) H(4m−t²)
+              −½ ∑_{d|m} min(d,m/d)^(k−1).
+```
+
+The polynomial Pⱼ(t,m) is the coefficient of zʲ in
+1/(1−tz+mz²). It is also the coefficient of X in X^(j+1)
+modulo X²−tX+m, computed here by binary powering. This includes
+the case t² = 4m without dividing by a root difference.
+
+The Hurwitz class numbers have H(0) = −1/12. For D > 0 we count
+positive definite integral forms ax²+bxy+cy² of discriminant −D,
+including imprimitive forms. A reduced representative has
+|b| ≤ a ≤ c, with b nonnegative on either equality boundary.
+For each 0 ≤ b ≤ √(D/3) of the required parity, factor
+ac = (D+b²)/4 and list the divisors b ≤ a ≤ √(ac).
+Both signs of a nonzero b contribute in the strict interior.
+Forms proportional to x²+y² or x²+xy+y² count with weights 1/2
+and 1/3. Multiplication by 24 keeps the full trace sum integral
+until the last exact division.
+
 ### Products, partitions and theta series
 
 Write F(q) = ∏_{n≥1}(1−qⁿ). Each pair (d, r) in `q_product`

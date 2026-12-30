@@ -5,6 +5,7 @@ use crate::{Error, Float, Rational, Result, RoundingMode, special::bounds::Bound
 use alloc::{vec, vec::Vec};
 
 mod central;
+mod operators;
 mod periods;
 use central::Central;
 

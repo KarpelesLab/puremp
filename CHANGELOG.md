@@ -12,30 +12,48 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
 - [Exact Dirichlet series](docs/dirichlet_series.md), reusable Euler product
   plans, twists, convolution, inversion, powers and
   [logarithmic derivative coefficients](docs/log_derivative.md).
-  Evaluate finite sums at integer, real and complex arguments. With
-  `interval`, supply a coefficient bound to enclose an infinite series.
+  Evaluate finite sums at integer, real and complex arguments and
+  [first derivatives](docs/dirichlet_series.md#evaluating-a-finite-dirichlet-polynomial)
+  at real and complex arguments. With `interval`, supply a coefficient
+  bound to enclose an infinite series or its derivative.
+- [Summatory divisor functions](docs/dirichlet_series.md#summing-divisor-functions-at-large-endpoints)
+  and a reusable [Mertens and totient sieve](docs/dirichlet_series.md#mertens-and-summatory-totient-functions)
+  for computing totals beyond the coefficient table limit.
 - [Local factor reconstruction](docs/euler_factors.md) from traces,
   unramified base change, power substitution and parameter scaling.
-  [Dirichlet characters](docs/dirichlet_l.md) now support prefix sums
+  Compute [Schur functors](docs/euler_factors.md#schur-functors) and
+  [individual coefficients or traces](docs/euler_factors.md#one-coefficient-at-a-large-index)
+  at 64-bit indices.
+- [Dirichlet characters](docs/dirichlet_l.md) now support prefix sums
   through arbitrary integer endpoints, Gauss sums at any frequency,
   Jacobi sums, root numbers and L-function derivatives.
-- [Quadratic Dedekind zeta functions](docs/quadratic_zeta.md) with ideal
-  counts, exact special values, derivatives, Laurent coefficients at
-  one, Euler–Kronecker constants, completions and entire xi functions.
+- [Quadratic Dedekind zeta functions](docs/quadratic_zeta.md) with
+  ideal counts for individual factored norms and ranges, exact special
+  values, derivatives, Laurent coefficients at one, Euler–Kronecker
+  constants, completions and entire xi functions.
 - [Modular forms](docs/modular_forms.md) with exact Laurent expansions,
   Eisenstein series, Δ, j, eta quotients, theta series, partitions,
-  Hecke operators, Serre derivatives and level-one decomposition.
+  Hecke operators, Serre derivatives, Rankin–Cohen brackets and
+  level-one decomposition. Compute [Hecke matrices, traces,
+  characteristic polynomials and local factors](docs/modular_forms.md#hecke-action-on-cusp-forms)
+  for a whole cusp space.
   Level-one cusp forms support [critical L-values](docs/cusp_l.md)
   and [exact relations between periods](docs/periods.md).
 - [Analytic functions](docs/complex_zeta.md) including rational Hurwitz
   shifts, regularized zeta functions and derivatives, Stieltjes constants
   through order 256, complex digamma and polygamma, Riemann xi,
-  Riemann–Siegel theta, Hardy Z and its derivative. Interval Newton
-  iteration can certify critical-line zero brackets and uniqueness.
+  Riemann–Siegel theta, Hardy Z and their first derivatives. Compute
+  [Gram points](docs/complex_zeta.md#gram-points) and
+  [isolate all simple zeros of Hardy Z](docs/complex_zeta.md#isolating-all-zeros)
+  in a supplied interval on the critical line.
 - [Exact Bernoulli and Euler numbers and polynomials](docs/bernoulli.md),
   power sums and rational zeta values at nonpositive integers.
   `Rational` accepts decimal scientific notation with exponent magnitude
   up to 65,536.
+- Signed integer and exact rational exponents for `Float`, `Interval`,
+  [Taylor series](docs/series.md#rational-powers-and-real-roots) and
+  expressions, including real powers of negative arguments when the
+  reduced denominator is odd.
 - A shared `RealFunction` registry for real expressions and the
   [calculator](docs/cli.md), including function discovery, exact
   special values and modular coefficients.
@@ -57,12 +75,20 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
 - Balance large Euler products, accelerate packed polynomial and
   q-series products, and pass integer matrices and Euler factors
   directly across the C and Python interfaces.
+- Accelerate degree-two symmetric powers and complementary exterior
+  powers. Use blocks of Frobenius traces for large residue degrees
+  and reduce sparse denominators of the form Q(Xʳ) before base change.
+- Reduce small rational products with native integers and specialize
+  common and power-of-two denominators. Speed up integer roots, real
+  powers, power sums and exact Hecke period calculations.
 
 ### Fixed
 
 - Resolve exact cancellation and directed rounding boundaries in
   complex character sums, gamma and zeta near zeros and poles.
   Retain small Euler factors in induced L-values close to zero.
+- Preserve [tiny corrections to Dirichlet polynomials](docs/finite_rounding.md)
+  and recognize exact cancellations among logarithms in derivatives.
 
 ## [0.3.13](https://github.com/KarpelesLab/puremp/compare/v0.3.12...v0.3.13) - 2026-12-30
 

@@ -242,10 +242,13 @@ Use `checked_zeta` for nonnegative arguments or `checked_riemann_zeta`
 for either sign. Both exclude the pole at one.
 With `float` and `complex`, the [zeta guide](docs/complex_zeta.md)
 covers exact rational Hurwitz shifts, derivatives, pole removal,
-Stieltjes constants, Riemann xi, the Riemann–Siegel theta function
-and Hardy Z. Adding `interval` lets you
-[certify critical-line zero brackets](docs/complex_zeta.md#certified-zeros-on-the-critical-line)
-and test uniqueness inside each returned interval.
+Stieltjes constants, Riemann xi, the Riemann–Siegel theta function,
+[Gram points](docs/complex_zeta.md#gram-points) and Hardy Z.
+With `interval`, use `Interval::hardy_z_zeros` to
+[isolate every critical-line zero in a range](docs/complex_zeta.md#isolating-all-zeros)
+within [−1024, 1024]. A successful search certifies one simple zero
+per bracket and excludes zeros in the gaps. It can find two zeros
+between consecutive Gram points even when both endpoint signs agree.
 
 `checked_ln_gamma` takes positive real arguments. `checked_gamma` also
 handles negative nonintegers. For positive inputs at least 2⁶³ the
@@ -305,11 +308,12 @@ The following guides cover the main calculations.
 | Task | Start with |
 |---|---|
 | Compute exact special values and power sums | [Bernoulli and Euler numbers and polynomials](docs/bernoulli.md) with `rational`. Add `poly` for reusable polynomials. |
-| Change local parameters or recover a denominator from traces | [`EulerFactor`](docs/euler_factors.md) for tensor products, symmetric and exterior powers, and unramified base change |
+| Change local parameters or recover a denominator from traces | [`EulerFactor`](docs/euler_factors.md) for tensor products, symmetric and exterior powers, [Schur functors](docs/euler_factors.md#schur-functors) and unramified base change |
+| Compute one distant local coefficient or trace | [`EulerFactor::coefficient` and `power_sum`](docs/euler_factors.md#one-coefficient-at-a-large-index) accept a 64-bit exponent and avoid constructing the whole table |
 | Multiply or invert arithmetic functions | [`DirichletSeries` and `EulerProductPlan`](docs/dirichlet_series.md), including [logarithmic derivatives](docs/log_derivative.md) |
 | Compute large divisor, Möbius and totient sums | [Grouped sums and reusable sieves](docs/dirichlet_series.md) with `MertensPlan` for repeated endpoints |
 | Sum a character or compute its root number | [`DirichletCharacter`](docs/dirichlet_l.md) for exact periods, arbitrary integer endpoints, Gauss and Jacobi sums |
-| Count ideals and compute residues | [`QuadraticZeta`](docs/quadratic_zeta.md) for fundamental discriminants. With `numberfield`, `Order::dedekind_zeta_coefficients` counts ideals by norm in general number fields. |
+| Count ideals and compute residues | [`QuadraticZeta`](docs/quadratic_zeta.md#counting-ideals) for individual factored norms and ranges. With `numberfield`, `Order::dedekind_zeta_coefficients` counts ideals by norm in general number fields. |
 | Compute Fourier coefficients | [`QExpansion` and `ModularFormBasis`](docs/modular_forms.md) for Eisenstein series, Δ, j, eta quotients, theta series and Rankin–Cohen brackets |
 | Compute Hecke traces, matrices and local factors | [Cusp spaces](docs/modular_forms.md) with `ModularFormBasis` |
 | Evaluate critical values | [`LevelOneCuspForm`](docs/cusp_l.md) for ordinary and completed values and [exact period relations](docs/periods.md) for level-one cusp forms |
@@ -329,10 +333,12 @@ assert_eq!(values[0], values[10]); // Λ(Δ,1) = Λ(Δ,11)
 # Ok::<(), puremp::Error>(())
 ```
 
-For a finite table, `checked_partial_sum` evaluates only the supplied
-coefficients. To [enclose the infinite series](docs/dirichlet_series.md#enclosing-an-infinite-series),
+For a [finite table](docs/dirichlet_series.md#evaluating-a-finite-dirichlet-polynomial),
+`checked_partial_sum` and `checked_partial_sum_derivative` use only
+the supplied coefficients. To [enclose the infinite series and its
+derivative](docs/dirichlet_series.md#enclosing-an-infinite-series),
 enable `interval` and supply a valid bound on every omitted coefficient.
-For example, the coefficients of ζ are all one.
+For example, every coefficient of ζ equals one.
 
 ```rust
 use puremp::{Float, Rational, RoundingMode::Nearest, lfunctions::DirichletSeries};
@@ -341,6 +347,8 @@ let z = DirichletSeries::zeta(100)?;
 let s = Float::from_f64(12., 53, Nearest);
 let range = z.enclose_sum(&s, &Rational::ONE, 0, 110)?;
 assert_eq!(range.unique_rounding(53, Nearest)?, Some(s.checked_riemann_zeta(53, Nearest)?));
+let slope = z.enclose_sum_derivative(&s, &Rational::ONE, 0, 110)?;
+assert_eq!(slope.unique_rounding(53, Nearest)?, Some(s.checked_zeta_derivative(53, Nearest)?));
 # Ok::<(), puremp::Error>(())
 ```
 

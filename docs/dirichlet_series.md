@@ -154,6 +154,57 @@ together. Building the plan took 7.31 ms and a joint query took
 cargo test --release --no-default-features --features lfunctions --test summatory mertens_timings -- --ignored --nocapture
 ```
 
+### Squarefree and higher-power-free counts
+
+A k-free positive integer has no divisor dᵏ with d > 1. Both
+`DirichletSeries::squarefree_count(n)` and
+`DirichletSeries::power_free_count(k, n)` include the endpoint n,
+return zero at n = 0 and accept every `u64` endpoint.
+`PowerFreePlan` reuses the sieve at any smaller endpoint.
+An exponent below two or a query above the plan's bound gives
+`Error::Domain`. Every `u64` above zero is k-free for k ≥ 64.
+
+```rust
+use puremp::{Int, lfunctions::{DirichletSeries, PowerFreePlan}};
+
+let squares = PowerFreePlan::new(2, 1_000_000_000_000)?;
+assert_eq!(squares.count(10)?, Int::from(7));
+assert_eq!(squares.count(squares.through())?, Int::from(607_927_102_274u64));
+assert_eq!(DirichletSeries::power_free_count(3, 100)?, Int::from(85));
+# Ok::<(), puremp::Error>(())
+```
+
+Möbius inversion counts k-free integers by summing μ(d) over
+dᵏ i ≤ n. For d above a cutoff s near n^(1/(k+1)), count these
+pairs in order of i. With xᵢ = floor((n/i)^(1/k)) and
+L = floor(n/(s+1)ᵏ), the resulting count is
+
+```text
+∑_{d≤s} μ(d) floor(n/dᵏ) + ∑_{i≤L} (M(xᵢ) − M(s)).
+```
+
+For k ≥ 3, the largest xᵢ is at most 2,642,245. For squares the
+plan through N sieves only to D near N^(2/5). For the remaining
+h = floor(n/(D+1)²) values use the Mertens recurrence above,
+in decreasing order of i. Its argument floor(xᵢ/j) equals x_{i j²}.
+Whenever this exceeds D, the entry at i j² ≤ h is already available.
+The recurrence uses at most (4/3) n^(1/4) h^(3/4) terms, by summing
+(n/i)^(1/4) over i ≤ h. Since h ≤ 7,131, this is below 68 million
+terms even at the largest endpoint.
+
+The plan stores M densely through at most 2¹⁹. Further blocks use
+two 64-bit sign masks and one 32-bit prefix per 64 indices. Including
+the reciprocal table, the largest sieve through 50,888,704 uses
+less than 22 MiB. A query uses at most 64 KiB for the h extra sums.
+In a local release build, a squarefree count through 10¹² took
+193 µs in one call and 87 µs with a shared sieve. A direct sum
+using all Möbius values through √n took 4.70 ms. To repeat the
+comparison and time larger endpoints, run
+
+```sh
+cargo test --release --no-default-features --features lfunctions --test power_free squarefree_timings -- --ignored --nocapture
+```
+
 ### Character twists
 
 Twisting by a real character multiplies each coefficient by 0, 1

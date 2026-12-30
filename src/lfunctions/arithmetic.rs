@@ -9,9 +9,11 @@ use alloc::{vec, vec::Vec};
 
 mod log_derivative;
 mod mertens;
+mod power_free;
 mod summatory;
 
 pub use mertens::MertensPlan;
+pub use power_free::PowerFreePlan;
 
 /// A prefix of a formal Dirichlet series with integer coefficients.
 ///

@@ -8,6 +8,7 @@ use crate::{
 
 mod alternating;
 mod bernoulli;
+mod residue;
 mod sums;
 
 const MAX_MODULUS: usize = 65_536;
@@ -446,16 +447,15 @@ impl DirichletCharacter {
     /// Returns [`Error::Domain`] for nonreal characters, nonfinite inputs,
     /// zero precision or the principal character's pole at s = 1.
     /// Nonpositive integers use [`Self::l_at_nonpositive`] and round once.
-    /// Otherwise Euler–Maclaurin summation supports |s| ≤ 256, up to
+    /// At s = 1, finite sums for the primitive quadratic character
+    /// avoid the progression term limit. At other arguments,
+    /// Euler–Maclaurin summation supports |s| ≤ 256, up to
     /// 8192 working bits and at most 2¹⁹ progression terms. Excessive
     /// work, extreme exponents and unresolved rounding decisions give
     /// [`Error::ResourceLimit`].
     pub fn checked_l(&self, s: &Float, p: u64, mode: RoundingMode) -> Result<Float> {
-        if !self.is_real()
-            || !s.is_finite()
-            || p == 0
-            || (self.is_principal() && s == &Float::from_f64(1., 1, mode))
-        {
+        let at_one = s == &Float::from_f64(1., 1, mode);
+        if !self.is_real() || !s.is_finite() || p == 0 || (self.is_principal() && at_one) {
             return Err(Error::Domain);
         }
         let base = p.max(s.precision());
@@ -489,6 +489,8 @@ impl DirichletCharacter {
             }
             let mut result = if primitive.is_principal() {
                 Bounds::at(|r| s.checked_riemann_zeta(w, r))?
+            } else if at_one {
+                primitive.primitive_real_at_one(w)?
             } else {
                 super::complex_l::l_real(&primitive, s, w)?
             };

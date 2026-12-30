@@ -1,6 +1,6 @@
 //! Certified arithmetic for ζ_K(s) = ζ(s) L(s,χ_D).
 use super::{
-    B, C, Down, Error, Float, Nearest, Progressions, Result, RoundingMode, Up, add, arch,
+    B, C, Error, Float, Nearest, Progressions, Result, RoundingMode, Up, add, arch,
     derivative::primitive_slope, half_shift, l_sum, mul, real_power, refine, shift_work, work,
 };
 use crate::{lfunctions::QuadraticZeta, special::bounds::certify};
@@ -24,38 +24,8 @@ fn constant(p: u64, m: RoundingMode, f: impl Fn(u64) -> Result<B>) -> Result<Flo
 }
 
 impl QuadraticZeta {
-    // Odd χ: the completed functional equation gives L(1)=πL(0)/√q.
-    // Even χ: expand −ln(2 sin(πa/q)) into its cosine series, sum
-    // against χ and use τ(χ)=√q. The constant ln 2 cancels. Pair
-    // a and q−a so sin(πx) is increasing on every interval used.
     fn residue(&self, w: u64) -> Result<B> {
-        let chi = self.character();
-        let q = chi.modulus();
-        let d = B::integer(q as u64, w);
-        let sqrt = B::at(|r| d.lo.checked_sqrt(w, r))?;
-        if chi.parity() == 1 {
-            let l0 = chi.l_at_nonpositive(0)?;
-            let value = B::at(|r| Ok(Float::from_rational(&l0, w, r)))?;
-            return value.mul(&B::at(|r| Float::checked_pi(w, r))?)?.div(&sqrt);
-        }
-        let mut sum = B::integer(0, w);
-        for a in 1..=q / 2 {
-            let c = chi.real_value(a)?;
-            if c == 0 {
-                continue;
-            }
-            let x = B::integer(a as u64, w).div(&d)?;
-            let term = B {
-                lo: x.lo.checked_sinpi(w, Down)?.checked_ln(w, Down)?,
-                hi: x.hi.checked_sinpi(w, Up)?.checked_ln(w, Up)?,
-            };
-            sum = if c == 1 {
-                sum.sub(&term)
-            } else {
-                sum.add(&term)
-            };
-        }
-        sum.add(&sum).div(&sqrt)
+        self.character().primitive_real_at_one(w)
     }
 
     /// Residue L(1,χ_D) of the ordinary Dedekind zeta function at s=1.

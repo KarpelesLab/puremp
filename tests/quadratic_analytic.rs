@@ -67,6 +67,92 @@ fn pole_data() {
 }
 
 #[test]
+fn positive_residues_from_independent_digamma_sums() {
+    // mpmath at 92 decimal places, −∑ χ(a) ψ(a/q) / q. The
+    // largest conductor exceeds the Euler–Maclaurin term budget.
+    let one = Float::from_f64(1., 1, Nearest);
+    for (d, reference) in [
+        (
+            12,
+            "0.7603459963009463475310942548804058242016277309471764270205706702600551226549107530285",
+        ),
+        (
+            24,
+            "0.9358813101035701104869091592664068516533568855377713480466697048389909387585423200153",
+        ),
+        (
+            40,
+            "1.150086522848370894322182644228422131788393291649251768300476050160726100240987094757",
+        ),
+        (
+            65,
+            "1.377516009735442381231006952298113727422606219295197281097302701720028890948948998727",
+        ),
+        (
+            401,
+            "1.842450309225763264251009248897402932907935666933820017857975071849072357761546838227",
+        ),
+        (
+            4093,
+            "0.7598800076053195807822279282833372109299838719199382358243133567013175963942540530805",
+        ),
+        (
+            16381,
+            "1.330200268317190256174102764558896392684671846624850145808389430098391277585871413157",
+        ),
+        (
+            65521,
+            "4.45826732207731080194622758676643702107440232723016724390430276284561330444674519576",
+        ),
+    ] {
+        let k = QuadraticZeta::new(d).unwrap();
+        let r = reference.parse::<Rational>().unwrap();
+        for mode in MODES {
+            for p in [1, 193] {
+                let expected = Float::from_rational(&r, p, mode);
+                assert_eq!(
+                    k.checked_residue(p, mode),
+                    Ok(expected.clone()),
+                    "D={d}, p={p}, {mode:?}"
+                );
+                assert_eq!(k.character().checked_l(&one, p, mode), Ok(expected));
+            }
+        }
+    }
+}
+
+#[test]
+fn induced_quadratic_values_at_one() {
+    let one = Float::from_f64(1., 1, Nearest);
+    let even = QuadraticZeta::new(5)
+        .unwrap()
+        .character()
+        .induce(15)
+        .unwrap();
+    let odd = QuadraticZeta::new(-4)
+        .unwrap()
+        .character()
+        .induce(20)
+        .unwrap();
+    // L(1, χ₅) times (1 + 1/3) and L(1, χ_{−4}) times (1 − 1/5).
+    let l5 = "0.430408940964004038889433232950605425424570682540289654757006103992561215";
+    let expected = l5.parse::<Rational>().unwrap().mul(&"4/3".parse().unwrap());
+    for m in MODES {
+        assert_eq!(
+            even.checked_l(&one, P, m),
+            Ok(Float::from_rational(&expected, P, m))
+        );
+        assert_eq!(
+            odd.checked_l(&one, P, m),
+            Ok(value(
+                "0.62831853071795864769252867665590057683943387987502116419498891846156328",
+                m
+            ))
+        );
+    }
+}
+
+#[test]
 fn complex_references() {
     let s = z(1.25, 0.75);
     let references = [

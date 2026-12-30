@@ -21,6 +21,25 @@ assert_eq!(chi.checked_l(&two, 128, Nearest)?, Float::checked_catalan(128, Neare
 # Ok::<(), puremp::Error>(())
 ```
 
+### Combining local factors
+
+For a real character, `euler_factor(p)` returns the factor with
+denominator `1 − χ(p) X`. If p divides the modulus, the factor is one.
+For example, combining the local factors of ζ and the beta function
+gives the coefficients of the Dedekind zeta function of ℚ(i).
+
+```rust
+use puremp::{Int, lfunctions::{DirichletCharacter, dirichlet_coefficients}};
+
+let zeta = DirichletCharacter::principal(1)?;
+let beta = DirichletCharacter::quadratic(-4)?;
+let a = dirichlet_coefficients(10, |p| {
+    zeta.euler_factor(p)?.direct_sum(&beta.euler_factor(p)?)
+})?;
+assert_eq!(a, [1, 1, 0, 1, 2, 0, 0, 1, 1, 2].map(Int::from));
+# Ok::<(), puremp::Error>(())
+```
+
 ### Supplying exact roots of unity
 
 For `from_exponents(q, r, table)`, the entry at index a gives χ(a).
@@ -30,11 +49,13 @@ reduces the common order of the roots to the smallest possible value.
 The character below takes values 0, 1, i, −i, −1 on residues 0 through 4.
 
 ```rust
-use puremp::lfunctions::DirichletCharacter;
+use puremp::{Complex, Float, RoundingMode::Nearest, lfunctions::DirichletCharacter};
 
 let values = [None, Some(0), Some(1), Some(3), Some(2)];
 let chi = DirichletCharacter::from_exponents(5, 4, &values)?;
 assert_eq!(chi.exponent(7), Some(1));
+let i = Complex::new(Float::zero(80), Float::from_f64(1., 80, Nearest));
+assert_eq!(chi.checked_value(7, 80, Nearest)?, i);
 assert_eq!(chi.pow(2), DirichletCharacter::quadratic(5)?);
 assert_eq!(chi.checked_mul(&chi.conjugate())?, DirichletCharacter::principal(5)?);
 

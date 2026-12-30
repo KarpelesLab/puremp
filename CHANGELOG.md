@@ -6,6 +6,30 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html) from `1.0.0`
 onward (pre-`1.0`, minor versions may contain breaking changes).
 
 ## [Unreleased]
+
+### Added
+
+- [Euler factors](docs/euler_factors.md) from integer polynomials,
+  parameters or matrices, exact tensor, symmetric and exterior powers,
+  multiplicative coefficient tables and Dedekind zeta coefficients.
+- [Dirichlet characters](docs/dirichlet_l.md) with exact roots of unity,
+  conductors, primitive and induced characters, exact values at nonpositive
+  integers and correctly rounded real and complex L-values.
+- [Completed Dirichlet L-functions and Riemann zeta](docs/complex_l.md)
+  with real and complex archimedean gamma factors. The default
+  `lfunctions` feature also works without `std`.
+
+### Changed
+
+- Certified `exp` and `ln` use [variable-precision series](docs/comparison.md#high-precision-exponentials-and-logarithms)
+  and extended prime logarithms through 32,768 bits. The tables add
+  22 KiB and logarithms near the upper cutoff can use more temporary memory.
+
+### Fixed
+
+- Publishing a GitHub release starts a single asset build. The manual
+  workflow can retry just the universal macOS archive on an Intel runner.
+
 ## [0.3.12](https://github.com/KarpelesLab/puremp/compare/v0.3.11...v0.3.12) - 2026-12-29
 
 ### Added

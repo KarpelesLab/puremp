@@ -43,6 +43,22 @@ fn work(s: &C, p: u64) -> Result<u64> {
 
 fn root(e: usize, order: usize, w: u64) -> Result<Pair> {
     // The character table is normalized, so 0 ≤ e < order ≤ 65536.
+    // Twelfth roots include every rational sine or cosine at a rational
+    // turn. In particular, a shrinking interval around ±1/2 cannot
+    // certify directed rounding if the angle itself is inexact.
+    if (12 * e).is_multiple_of(order) {
+        let j = 12 * e / order;
+        let cos = |i: usize| -> Result<B> {
+            let x = match i {
+                0 | 6 => B::integer(1, w),
+                3 | 9 => return Ok(B::integer(0, w)),
+                2 | 4 | 8 | 10 => B::point(&Float::from_f64(0.5, w, Nearest)),
+                _ => B::at(|r| Float::from_f64(0.75, w, r).checked_sqrt(w, r))?,
+            };
+            Ok(if (4..=8).contains(&i) { x.neg() } else { x })
+        };
+        return Ok((cos(j)?, cos((j + 9) % 12)?));
+    }
     let turns = B::integer((2 * e) as u64, w).div(&B::integer(order as u64, w))?;
     let (sl, cl) = turns.lo.checked_sin_cospi(w, Down)?;
     let (sh, ch) = turns.lo.checked_sin_cospi(w, Up)?;
@@ -187,6 +203,27 @@ fn nonpositive(
 }
 
 impl DirichletCharacter {
+    /// Evaluates χ(n), with each component correctly rounded. Exact zeros
+    /// are positive. A zero precision gives [`Error::Domain`]. The working
+    /// precision, including guard bits, is limited to 8192 bits.
+    pub fn checked_value(&self, n: usize, p: u64, mode: RoundingMode) -> Result<C> {
+        if p == 0 {
+            return Err(Error::Domain);
+        }
+        if p > 8192 - 32 {
+            return Err(Error::ResourceLimit);
+        }
+        let Some(e) = self.exponent(n) else {
+            return Ok(C::new(Float::zero(p), Float::zero(p)));
+        };
+        refine((p + 32).max(48), p, mode, |w| {
+            if w > 8192 {
+                return Err(Error::ResourceLimit);
+            }
+            root(e, self.order(), w)
+        })
+    }
+
     /// Componentwise correctly rounded L(s,χ). The only pole is at s=1
     /// for principal characters. At s=1 for other characters each
     /// residue class contributes its finite part. Nonpositive integer

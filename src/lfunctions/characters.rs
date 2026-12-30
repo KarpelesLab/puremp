@@ -201,6 +201,18 @@ impl DirichletCharacter {
         })
     }
 
+    /// The exact local factor `1 / (1 − χ(p) X)` for a real character.
+    /// A prime dividing the modulus gives the constant factor one.
+    /// Nonreal characters and indices that fail [`Int::is_prime_bpsw`]
+    /// give [`Error::Domain`].
+    pub fn euler_factor(&self, p: usize) -> Result<super::EulerFactor> {
+        let value = self.real_value(p)?;
+        if !Int::from(p).is_prime_bpsw() {
+            return Err(Error::Domain);
+        }
+        super::EulerFactor::new(vec![Int::ONE, Int::from(-value)])
+    }
+
     /// Least divisor of the modulus through which the character on units factors.
     pub fn conductor(&self) -> usize {
         if self.is_principal() {

@@ -253,3 +253,102 @@ fn errors_are_explicit() {
         assert_eq!(p.checked_l(&s, bits, Nearest), Err(expected));
     }
 }
+
+#[test]
+fn euler_product_recovers_periodic_coefficients() {
+    use puremp::lfunctions::dirichlet_coefficients;
+    for d in [-4, -12, 1, 5, 9, 20] {
+        let chi = Chi::quadratic(d).unwrap();
+        let coefficients = dirichlet_coefficients(512, |p| chi.euler_factor(p)).unwrap();
+        for (index, x) in coefficients.iter().enumerate() {
+            assert_eq!(x, &Int::from(chi.real_value(index + 1).unwrap()));
+        }
+        assert_eq!(chi.euler_factor(9), Err(Error::Domain));
+    }
+    assert_eq!(quartic().euler_factor(2), Err(Error::Domain));
+}
+
+#[test]
+fn character_values_on_exact_rounding_boundaries() {
+    use puremp::Complex;
+    // 2 generates the units modulo 13. Assign it the first twelfth root.
+    let mut values = [None; 13];
+    let mut a = 1;
+    for j in 0..12 {
+        values[a] = Some(j);
+        a = a * 2 % 13;
+    }
+    let chi = Chi::from_exponents(13, 12, &values).unwrap();
+    for mode in MODES {
+        for p in [1, 24, 105] {
+            let x = f(0.75).sqrt(p, mode);
+            let y = f(0.75)
+                .sqrt(
+                    p,
+                    match mode {
+                        TowardPositive => TowardNegative,
+                        TowardNegative => TowardPositive,
+                        _ => mode,
+                    },
+                )
+                .neg();
+            let cos = [
+                f(1.),
+                x.clone(),
+                f(0.5),
+                f(0.),
+                f(-0.5),
+                y.clone(),
+                f(-1.),
+                y,
+                f(-0.5),
+                f(0.),
+                f(0.5),
+                x,
+            ];
+            for j in 0..12 {
+                let v = chi.checked_value(2usize.pow(j as u32), p, mode).unwrap();
+                assert_eq!(v, Complex::new(cos[j].clone(), cos[(j + 9) % 12].clone()));
+                assert_eq!((v.re.precision(), v.im.precision()), (p, p));
+            }
+            assert_eq!(
+                chi.checked_value(13, p, mode).unwrap(),
+                Complex::new(f(0.), f(0.))
+            );
+            // A fifth root requires a non-dyadic angle in both components.
+            let fifth = Chi::from_exponents(
+                11,
+                5,
+                &[
+                    None,
+                    Some(0),
+                    Some(1),
+                    Some(3),
+                    Some(2),
+                    Some(4),
+                    Some(4),
+                    Some(2),
+                    Some(3),
+                    Some(1),
+                    Some(0),
+                ],
+            )
+            .unwrap();
+            let v = fifth.checked_value(2, p, mode).unwrap();
+            let cosine = f(5.)
+                .sqrt(200, Nearest)
+                .sub(&f(1.), 200, Nearest)
+                .checked_ldexp(-2)
+                .unwrap();
+            let sine = f(1.)
+                .sub(&cosine.mul(&cosine, 200, Nearest), 200, Nearest)
+                .sqrt(200, Nearest);
+            assert_eq!(v, Complex::new(cosine.round(p, mode), sine.round(p, mode)));
+        }
+    }
+    assert_eq!(chi.checked_value(2, 0, Nearest), Err(Error::Domain));
+    assert_eq!(
+        chi.checked_value(2, u64::MAX, Nearest),
+        Err(Error::ResourceLimit)
+    );
+}

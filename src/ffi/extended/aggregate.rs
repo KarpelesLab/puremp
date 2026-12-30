@@ -10,7 +10,7 @@ type M = Matrix<Rational>;
 /// A pair of finite binary floats.
 pub struct PurempComplex(pub(super) C);
 /// A nonempty real interval with outward-rounded bounds.
-pub struct PurempInterval(Interval);
+pub struct PurempInterval(pub(super) Interval);
 /// A rectangular matrix of exact rational numbers.
 pub struct PurempMatrix(pub(super) M);
 
@@ -93,7 +93,7 @@ operation! {
     }
 }
 
-fn interval(x: Interval) -> Option<Interval> {
+pub(super) fn interval(x: Interval) -> Option<Interval> {
     (within_range(x.lower())
         && within_range(x.upper())
         && x.lower() <= x.upper()

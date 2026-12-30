@@ -347,7 +347,45 @@ static void quadratic_values(const PurempFloat *one, const PurempFloat *two,
     puremp_quadratic_zeta_free(k);
 }
 
+static void tail_bounds(void) {
+    PurempDirichletSeries *a = puremp_dirichlet_series_zeta(32);
+    PurempRat *bound = puremp_rat_from_str("1");
+    PurempFloat *x = puremp_float_from_double(2., 96);
+    PurempComplex *z = puremp_complex_new(x, x);
+    PurempInterval *r = puremp_dirichlet_series_enclose_sum(a, x, bound, 0, 100);
+    PurempComplexInterval *v = puremp_dirichlet_series_enclose_complex_sum(a, z, bound, 0, 100);
+    assert(r && v && puremp_interval_precision(r) == 100);
+    assert(!puremp_dirichlet_series_enclose_sum(a, x, bound, 1, 100));
+    assert(!puremp_dirichlet_series_enclose_sum(NULL, x, bound, 0, 100));
+    assert(!puremp_dirichlet_series_enclose_complex_sum(a, z, bound, 0, 0));
+    assert(!puremp_dirichlet_series_enclose_complex_sum(a, z, NULL, 0, 100));
+    puremp_dirichlet_series_free(a);
+    puremp_rat_free(bound);
+    PurempInterval *re = puremp_complex_interval_real(v);
+    PurempInterval *im = puremp_complex_interval_imag(v);
+    puremp_complex_interval_free(v);
+    puremp_complex_interval_free(NULL);
+    assert(!puremp_complex_interval_real(NULL));
+    PurempFloat *t = puremp_float_riemann_zeta(x, 140, 0);
+    PurempComplex *value = puremp_complex_riemann_zeta(z, 140, 0);
+    PurempFloat *u = puremp_complex_real(value);
+    PurempFloat *w = puremp_complex_imag(value);
+    assert(puremp_interval_contains(r, t) == 1);
+    assert(puremp_interval_contains(re, u) == 1);
+    assert(puremp_interval_contains(im, w) == 1);
+    puremp_float_free(t);
+    puremp_float_free(u);
+    puremp_float_free(w);
+    puremp_float_free(x);
+    puremp_interval_free(re);
+    puremp_interval_free(im);
+    puremp_interval_free(r);
+    puremp_complex_free(value);
+    puremp_complex_free(z);
+}
+
 int main(void) {
+    tail_bounds();
     PurempFloat *zero = puremp_float_from_double(0, 53);
     PurempFloat *one = puremp_float_from_double(1, 53);
     PurempFloat *two = puremp_float_from_double(2, 53);

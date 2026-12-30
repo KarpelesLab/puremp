@@ -2,6 +2,9 @@
 use super::*;
 use crate::lfunctions::{DirichletSeries, QExpansion, ramanujan_tau};
 
+mod enclosure;
+pub use enclosure::*;
+
 /// Integer coefficients a(1), …, a(N) of a finite Dirichlet series.
 pub struct PurempDirichletSeries(DirichletSeries);
 /// Rational coefficients at consecutive signed exponents of q.

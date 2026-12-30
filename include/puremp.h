@@ -740,6 +740,20 @@ PurempQExpansion *puremp_qexpansion_u_operator(const PurempQExpansion *f, size_t
 PurempQExpansion *puremp_qexpansion_v_operator(const PurempQExpansion *f, size_t m);
 PurempQExpansion *puremp_qexpansion_hecke(const PurempQExpansion *f, uint32_t weight, size_t m);
 
+/* Infinite series with an explicit tail bound. The caller must guarantee
+ * |a(n)| <= bound * n^growth at every omitted index. A positive bound
+ * requires Re(s) > growth + 1. Zero encloses just the supplied terms.
+ * A complex enclosure owns its two intervals. The accessors return
+ * separate copies that can outlive the enclosure. */
+typedef struct PurempComplexInterval PurempComplexInterval;
+PurempInterval *puremp_dirichlet_series_enclose_sum(const PurempDirichletSeries *a,
+    const PurempFloat *s, const PurempRat *bound, int32_t growth, uint64_t precision);
+PurempComplexInterval *puremp_dirichlet_series_enclose_complex_sum(const PurempDirichletSeries *a,
+    const PurempComplex *s, const PurempRat *bound, int32_t growth, uint64_t precision);
+void puremp_complex_interval_free(PurempComplexInterval *z);
+PurempInterval *puremp_complex_interval_real(const PurempComplexInterval *z);
+PurempInterval *puremp_complex_interval_imag(const PurempComplexInterval *z);
+
 /* --- Local Euler factors ---
  *
  * A factor is 1/P(X) with integral coefficients and P(0) = 1.

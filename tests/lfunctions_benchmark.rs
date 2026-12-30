@@ -197,3 +197,19 @@ fn cusp_limits() {
         start.elapsed()
     );
 }
+
+#[test]
+#[ignore = "manual check of maximum Manin weight"]
+fn cusp_periods() {
+    use puremp::lfunctions::{LevelOneCuspForm, ManinRelations};
+    let start = Instant::now();
+    let delta = LevelOneCuspForm::discriminant();
+    let ratios = delta.critical_periods().unwrap();
+    assert_eq!(ratios.ratios().len(), 11);
+    println!("all exact Δ ratios in {:?}", start.elapsed());
+    let start = Instant::now();
+    let system = ManinRelations::new(128).unwrap();
+    assert_eq!(system.odd_kernel().len(), 11);
+    assert_eq!(system.even_kernel().len(), 10);
+    println!("both weight-128 Manin kernels in {:?}", start.elapsed());
+}

@@ -59,7 +59,10 @@ assert_eq!(a, b.neg());
 ```
 
 The construction allows arbitrary rational cusp forms in this space.
-No Hecke eigenform or Euler product assumption is needed.
+No Hecke eigenform or Euler product assumption is needed. For a
+rational T₂ eigenform, `critical_periods()` can also recover exact
+ratios of same-parity completed values and the two normalized
+parts of the period polynomial.
 
 ### Mellin integral and error bound
 

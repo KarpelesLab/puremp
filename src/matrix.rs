@@ -758,8 +758,14 @@ impl<T: fmt::Display> fmt::Display for Matrix<T> {
 
 // Eliminate one column below a fixed pivot. The update of a row never
 // reads another trailing row. Each worker retains its product buffers.
+//
+// The pivot must be a full row with pivot[col] nonzero. The tail holds
+// complete rows of the same width, after the same previous Bareiss steps.
+// Supply one for the first step and the preceding nonzero pivot thereafter.
+// This ensures exact division, including for rectangular systems with
+// skipped all-zero columns. Only entries at and after col are updated.
 #[cfg(feature = "int")]
-fn bareiss_rows(
+pub(crate) fn bareiss_rows(
     pivot: &[crate::Int],
     tail: &mut [crate::Int],
     col: usize,

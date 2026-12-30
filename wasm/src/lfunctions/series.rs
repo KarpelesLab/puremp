@@ -25,6 +25,14 @@ fn signed_index(x: f64, name: &str) -> JsResult<i32> {
     Ok(x as i32)
 }
 
+// Take a Float64Array so a fractional or negative row length cannot
+// silently become an unsigned WebAssembly index.
+fn partition(rows: &[f64]) -> JsResult<Vec<usize>> {
+    rows.iter()
+        .map(|&x| unsigned(x, "partition row length"))
+        .collect()
+}
+
 /// A local Euler factor 1/P(X) with P(0) = 1.
 #[wasm_bindgen]
 pub struct EulerFactor(pub(super) Factor);
@@ -130,6 +138,18 @@ impl EulerFactor {
 
     pub fn tensor(&self, other: &Self) -> JsResult<Self> {
         Ok(Self(self.0.tensor(&other.0)?))
+    }
+
+    /// Evaluate the Schur polynomial on the local parameters.
+    #[wasm_bindgen(js_name=schurTrace)]
+    pub fn schur_trace(&self, rows: &[f64]) -> JsResult<Int> {
+        Ok(Int(self.0.schur_trace(&partition(rows)?)?))
+    }
+
+    /// Apply the Schur functor with weakly decreasing partition row lengths.
+    #[wasm_bindgen(js_name=schurFunctor)]
+    pub fn schur_functor(&self, rows: &[f64]) -> JsResult<Self> {
+        Ok(Self(self.0.schur_functor(&partition(rows)?)?))
     }
 
     #[wasm_bindgen(js_name=symmetricPower)]

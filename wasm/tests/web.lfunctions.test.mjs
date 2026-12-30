@@ -74,7 +74,11 @@ test('web arithmetic sums preserve wide indices and independent integer results'
     assert.equal(field.summatory(10000000007).toString(), '7853981374');
     assert.equal(field.xi(new ComplexValue(f(1), f(0))).real.toNumber(), 0.25);
     const traces = field.eulerFactor(5).powerSums(2);
-    assert.equal(EulerFactor.fromPowerSums(traces).scaleParameters(new Int('2')).degree, 2);
+    const scaled = EulerFactor.fromPowerSums(traces).scaleParameters(new Int('2'));
+    assert.equal(scaled.degree, 2);
+    const shape = Float64Array.of(2, 1);
+    assert.equal(scaled.schurTrace(shape).toString(), '16');
+    assert.equal(scaled.schurFunctor(shape).denominator.get(2).toString(), '64');
 });
 
 test('web Rankin–Cohen brackets, Hecke operators and critical periods', () => {

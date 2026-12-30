@@ -642,6 +642,43 @@ test('recover local factors from traces and transform integral parameters', () =
     }
 });
 
+test('Schur traces and functors preserve repeated tableau weights and empty shapes', () => {
+    const f = EulerFactor.fromParameters(integers(2, 2, -3));
+    const shape = Float64Array.of(2, 1, 0);
+    const trace = f.schurTrace(shape);
+    const hook = f.schurFunctor(shape);
+    shape.fill(0);
+    assert.equal(f.schurTrace(shape).toString(), '1');
+    assert.deepEqual(terms(f.schurFunctor(new Float64Array()).denominator), ['1', '-1']);
+    const tall = Float64Array.of(1, 1, 1, 1);
+    assert.equal(f.schurTrace(tall).toString(), '0');
+    assert.equal(f.schurFunctor(tall).degree, 0);
+    f.free();
+    // The eight semistandard tableaux of shape (2,1) on three letters.
+    const expected = EulerFactor.fromParameters(integers(-12, -12, -12, -12, 8, 8, 18, 18));
+    assert.ok(trace instanceof Int && hook instanceof EulerFactor);
+    assert.equal(trace.toString(), '4');
+    assert.deepEqual(terms(hook.denominator), terms(expected.denominator));
+});
+
+test('Schur traces can exceed the full factor degree limit and check partition inputs', () => {
+    const wide = EulerFactor.fromParameters(integers(...Array(32).fill(1)));
+    const hook = Float64Array.of(2, 1);
+    assert.equal(wide.schurTrace(hook).toString(), '10912');
+    assert.throws(() => wide.schurFunctor(hook), /resource/);
+    const f = new EulerFactor(integers(1, -3, -1));
+    const max = Float64Array.of(2 ** 32 - 1, 2 ** 32 - 1);
+    assert.equal(f.schurTrace(max).toString(), '-1');
+    assert.deepEqual(terms(f.schurFunctor(max).denominator), ['1', '1']);
+    for (const method of ['schurTrace', 'schurFunctor']) {
+        assert.throws(() => f[method](Float64Array.of(2, 0, 1)), /domain/);
+        assert.throws(() => f[method](Float64Array.of(1, 2)), /domain/);
+        for (const bad of [-1, 1.5, 2 ** 32, NaN, Infinity]) {
+            assert.throws(() => f[method](Float64Array.of(bad)), /integer/);
+        }
+    }
+});
+
 test('infinite series with explicit bounds for all omitted coefficients', () => {
     const a = DirichletSeries.zeta(32);
     const bound = new Rational('1');

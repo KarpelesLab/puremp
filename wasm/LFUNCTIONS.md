@@ -227,6 +227,36 @@ containing d followed by the first d power sums to
 integral denominator of degree d. For instance, [2, 5, 13] corresponds
 to the parameters 2 and 3 and the denominator 1 − 5X + 6X².
 
+For a partition λ, `schurTrace(rows)` gives the value of the Schur
+polynomial on the local parameters as an `Int`. Use `schurFunctor(rows)`
+for the full `EulerFactor`. Pass a `Float64Array` of weakly decreasing
+integer row lengths from 0 through 2³²−1. Trailing zeros are allowed.
+The empty partition gives trace 1 and denominator 1 − X. More positive
+rows than parameters give trace 0 and denominator 1. A single trace
+can still be computed when the full factor would exceed degree 4096.
+
+For parameters 2 and 3, the partition (2,1) gives weights 12 and 18
+and denominator 1 − 30X + 216X².
+
+```js
+const { EulerFactor, Int, IntVector } = require('./pkg/lfunctions/puremp.js');
+const parameters = new IntVector();
+for (const value of ['2', '3']) {
+    const x = new Int(value);
+    parameters.push(x);
+    x.free();
+}
+const f = EulerFactor.fromParameters(parameters);
+parameters.free();
+const rows = Float64Array.of(2, 1);
+const trace = f.schurTrace(rows);
+const hook = f.schurFunctor(rows);
+console.log(trace.toString(), hook.degree); // 30 2
+hook.free();
+trace.free();
+f.free();
+```
+
 For a positive integer f, `baseChange(f)` raises each parameter
 to the fth power and `substitutePower(f)` replaces X by Xᶠ.
 The first models unramified base change. With the example above,

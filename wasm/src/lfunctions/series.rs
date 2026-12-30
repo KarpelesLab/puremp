@@ -353,6 +353,27 @@ impl DirichletSeries {
         Ok(Self(self.0.inverse()?))
     }
 
+    /// Exact normalized convolution root through the known bound.
+    pub fn root(
+        &self,
+        #[wasm_bindgen(unchecked_param_type = "number | bigint")] degree: JsValue,
+    ) -> JsResult<Self> {
+        Ok(Self(self.0.root(term_index(degree)?)?))
+    }
+
+    /// Exact normalized rational convolution power through the known bound.
+    #[wasm_bindgen(js_name=powRatio)]
+    pub fn pow_ratio(
+        &self,
+        #[wasm_bindgen(unchecked_param_type = "number | bigint")] numerator: JsValue,
+        #[wasm_bindgen(unchecked_param_type = "number | bigint")] denominator: JsValue,
+    ) -> JsResult<Self> {
+        Ok(Self(self.0.pow_ratio(
+            crate::signed_exponent(numerator)?,
+            term_index(denominator)?,
+        )?))
+    }
+
     pub fn pow(&self, exponent: f64) -> JsResult<Self> {
         Ok(Self(self.0.pow(signed(
             exponent,

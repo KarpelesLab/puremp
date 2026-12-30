@@ -426,6 +426,29 @@ prefix with `isMultiplicative()` before treating the local
 See [Euler factors](../docs/euler_factors.md) and
 [Dirichlet series](../docs/dirichlet_series.md) for limits and identities.
 
+### Normalized convolution roots
+
+For a nonempty prefix with a(1) = 1, `root(k)` returns the unique
+integral convolution root with b(1) = 1. Use `powRatio(p, q)` to
+solve bᵠ = aᵖ with the same normalization. Arguments accept safe
+integer numbers or 64-bit BigInts, signed for p and unsigned for k
+and q. Both k and q must be positive. A nonintegral coefficient
+throws a domain error. Only the known prefix is tested, so extra
+input terms can invalidate a root.
+
+```js
+const { DirichletSeries } = require('./pkg/lfunctions/puremp.js');
+const divisors = DirichletSeries.divisorSigma(0, 100);
+const zeta = divisors.root(2);
+const mu = divisors.powRatio(-1n, 2n);
+divisors.free();
+const value = mu.coefficient(30);
+console.log(value.toString()); // -1
+value.free();
+mu.free();
+zeta.free();
+```
+
 ### Exact arithmetic sums at large endpoints
 
 The following static methods of `DirichletSeries` take integer JavaScript

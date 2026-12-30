@@ -74,6 +74,22 @@ test('web periodic series and completed slopes own their results', () => {
     for (const x of [chi, one, a, b, v]) x.free();
 });
 
+test('web normalized Dirichlet roots own their finite coefficients', () => {
+    const square = DirichletSeries.divisorSigma(0, 30);
+    const zeta = square.root(2n);
+    const mu = square.powRatio(-1, 2);
+    square.free();
+    const x = zeta.coefficient(30);
+    const y = mu.coefficient(30);
+    assert.throws(() => zeta.root(2), /domain/);
+    zeta.free();
+    mu.free();
+    assert.equal(x.toString(), '1');
+    assert.equal(y.toString(), '-1');
+    x.free();
+    y.free();
+});
+
 test('web Euler-product callback, finite sums and coefficient bounds', () => {
     const zeta = DirichletSeries.zeta(3);
     const local = zeta.eulerFactor(2);

@@ -300,6 +300,36 @@ test('exact Dirichlet arithmetic, twists and summatory functions', () => {
     assert.throws(() => series.convolve(zeta), /domain/);
 });
 
+test('exact normalized Dirichlet roots and rational powers', () => {
+    const divisors = DirichletSeries.divisorSigma(0, 48);
+    const zeta = divisors.root(2);
+    const mu = divisors.powRatio(-1n, 2n);
+    divisors.free();
+    assert.deepEqual(terms(zeta.coefficients()), Array(48).fill('1'));
+    const expected = terms(zeta.inverse().coefficients());
+    assert.deepEqual(terms(mu.coefficients()), expected);
+    assert.deepEqual(terms(zeta.powRatio(-(1n << 63n), 1n << 63n).coefficients()), expected);
+    const limit = (1n << 64n) - 1n;
+    const short = new DirichletSeries(integers(1, limit));
+    assert.deepEqual(terms(short.root(limit).coefficients()), ['1', '1']);
+    const a = new DirichletSeries(integers(1, 2, 0, 0));
+    assert.deepEqual(terms(a.truncate(3).root(2).coefficients()), ['1', '1', '0']);
+    for (const x of [a, zeta, DirichletSeries.unit(0), new DirichletSeries(integers(-1))]) {
+        assert.throws(() => x.root(2), /domain/);
+        assert.throws(() => x.powRatio(3, 2), /domain/);
+    }
+    assert.throws(() => zeta.root(0), /domain/);
+    assert.throws(() => zeta.powRatio(1, 0n), /domain/);
+    for (const q of [-1, -1n, 0.5, Infinity, NaN, 2 ** 53, 1n << 64n]) {
+        assert.throws(() => zeta.root(q), /integer|BigInt/);
+        assert.throws(() => zeta.powRatio(1, q), /integer|BigInt/);
+    }
+    for (const p of [1.25, -(2 ** 53), 1n << 63n, -(1n << 63n) - 1n]) {
+        assert.throws(() => zeta.powRatio(p, 1), /integer|BigInt/);
+    }
+    for (const x of [a, short, zeta, mu]) x.free();
+});
+
 test('logarithmic derivatives omit log(p) at every positive prime power', () => {
     const sigma = DirichletSeries.divisorSigma(1, 8);
     const b = sigma.logDerivativeCoefficients();

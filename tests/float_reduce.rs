@@ -144,6 +144,48 @@ fn products_across_limb_boundaries() {
 }
 
 #[test]
+fn dense_and_padded_products_keep_all_words() {
+    // Cancel a full-width product against a differently padded copy.
+    // Each prefix exercises the carry chain, exact zero or a tiny residual.
+    for limbs in 3..=9 {
+        for bits in [64 * limbs - 63, 64 * limbs] {
+            let a = Int::ONE.mul_2k(bits).sub(&Int::ONE);
+            let b = Int::ONE.mul_2k(bits - 1).add_u64(7);
+            let xs = [
+                Float::from_int_exp(&a, 31, bits, Nearest),
+                -Float::from_int_exp(&a, 31, bits + 192, Nearest),
+                Float::from_int_exp(&b, -9973, bits + 64, Nearest),
+            ];
+            let ys = [
+                Float::from_int_exp(&a, -19, bits, Nearest),
+                Float::from_int_exp(&a, -19, bits + 128, Nearest),
+                -Float::from_int_exp(&a, 89, bits, Nearest),
+            ];
+            let mut exact = Rational::ZERO;
+            for (i, (x, y)) in xs.iter().zip(&ys).enumerate() {
+                exact += x.to_rational().unwrap() * y.to_rational().unwrap();
+                for mode in [
+                    Nearest,
+                    TowardPositive,
+                    TowardNegative,
+                    TowardZero,
+                    AwayFromZero,
+                ] {
+                    for p in [1, 53, bits, 2 * bits] {
+                        let got = Float::dot_ternary(&xs[..=i], &ys[..=i], p, mode);
+                        assert_eq!(got, Float::from_rational_ternary(&exact, p, mode));
+                        if i == 1 {
+                            assert!(got.0.is_zero());
+                            assert_eq!(got.0.is_sign_negative(), mode == TowardNegative);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn negative_low_limbs_and_cancellation() {
     let x = Float::from_int_exp(&Int::ONE, -128, 1, Nearest);
     let lo = Float::from_int_exp(&Int::ONE, -129, 1, Nearest);

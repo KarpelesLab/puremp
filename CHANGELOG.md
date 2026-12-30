@@ -79,9 +79,11 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
 - Complex QR, SVD, Schur, matrix functions and triangular solves
   accumulate products before rounding. SVD reuses squared lengths of
   unchanged columns. Matrix functions skip zeros in sparse columns.
-- Exact dot products and norms skip zero padding in wide inputs
-  when the remaining factors fit in one or two words. Batch moments
-  account for significant bits when selecting the exact algorithm.
+- Exact dot products and norms skip low zero words and use stack
+  buffers when the remaining factors each fit in two words or have
+  the same length up to eight words (512 bits).
+- Batch moments account for significant bits when selecting the
+  exact algorithm.
 - [Fourier plans](docs/fft.md) use direct prime stages through 31
   for complex, packed real, sine and cosine transforms. A 143-point
   transform needs 143 complex scratch entries, down from 512.

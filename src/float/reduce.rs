@@ -291,8 +291,8 @@ mod complex;
 #[cfg(feature = "parallel")]
 mod parallel;
 
-// Single- and double-limb products fit on the stack. Longer products
-// share a workspace across all terms of a dot product or norm.
+// Use stack buffers for factors of up to two limbs and equal widths
+// through eight limbs. Other products share a workspace across terms.
 #[derive(Default)]
 struct Product {
     scratch: ArithmeticScratch,
@@ -413,13 +413,39 @@ impl Product {
         }
     }
 
+    // Small dense products fit on the stack, and the accumulator can
+    // consume every word without normalizing or rounding a temporary Nat.
+    #[inline]
+    fn fixed<const N: usize>(
+        acc: &mut Accumulator,
+        negative: bool,
+        left: &[u64],
+        right: &[u64],
+        scale: i128,
+    ) {
+        let mut buffer = [[0; N]; 2];
+        let words = buffer.as_flattened_mut();
+        crate::nat::mul_fixed::<N>(left, right, words);
+        acc.add(negative, words, scale);
+    }
+
     #[inline(never)]
     fn add_wide(&mut self, acc: &mut Accumulator, negative: bool, a: &Nat, b: &Nat, exp: i128) {
-        if a.as_limbs()[0] == 0 || b.as_limbs()[0] == 0 {
-            let (left, ea) = compact(a);
-            let (right, eb) = compact(b);
-            if Self::small(acc, negative, left, right, exp + ea + eb) {
-                return;
+        let (left, ea) = compact(a);
+        let (right, eb) = compact(b);
+        let scale = exp + ea + eb;
+        if (ea != 0 || eb != 0) && Self::small(acc, negative, left, right, scale) {
+            return;
+        }
+        if left.len() == right.len() {
+            match left.len() {
+                3 => return Self::fixed::<3>(acc, negative, left, right, scale),
+                4 => return Self::fixed::<4>(acc, negative, left, right, scale),
+                5 => return Self::fixed::<5>(acc, negative, left, right, scale),
+                6 => return Self::fixed::<6>(acc, negative, left, right, scale),
+                7 => return Self::fixed::<7>(acc, negative, left, right, scale),
+                8 => return Self::fixed::<8>(acc, negative, left, right, scale),
+                _ => (),
             }
         }
         self.scratch.mul_into(&mut self.value, a, b);

@@ -109,6 +109,35 @@ fn integer_midpoints_and_wide_constants() {
 }
 
 #[test]
+fn correction_crosses_a_boundary_of_a_wide_integer() {
+    let p = 113;
+    let h = Int::ONE.mul_2k(16384);
+    // This tie rounds up in magnitude. The perturbed sum rounds down.
+    let midpoint = h.add(&Int::from(3).mul_2k(16384 - p));
+    let b = Int::ONE.mul_2k(6001);
+    let t = step(6000);
+    for base in [h, midpoint] {
+        for sign in [1, -1] {
+            // F(0) = sign·(base+1). At t the change is approximately
+            // −sign·2 ln 2, so |F(t)| is between base−1 and base.
+            let a = DirichletSeries::new(vec![
+                base.add_u64(1).sub(&b).mul(&Int::from(sign)),
+                b.mul(&Int::from(sign)),
+            ])
+            .unwrap();
+            let inside = base.sub_u64(1).mul(&Int::from(sign));
+            for m in MODES {
+                assert_eq!(
+                    a.checked_partial_sum(&t, p, m),
+                    Ok(Float::from_int(&inside, p, m)),
+                    "{sign} {m:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn vanished_logarithmic_moments() {
     // ∏(1−p^(-it)), using 2i sin(t ln(p)/2) exp(−it ln(p)/2)
     // to obtain references without subtracting nearly equal values.

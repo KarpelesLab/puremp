@@ -161,14 +161,19 @@ fn rounded(v: B, p: u64, mode: RoundingMode) -> Option<Float> {
 impl DirichletSeries {
     /// Correctly rounded finite sum ∑ a(n) n^(−s) at a real argument.
     /// The sum includes every known coefficient, with no tail estimate.
+    /// See [`Self::checked_complex_partial_sum`] for input and precision
+    /// limits and the rounding method near zero.
     pub fn checked_partial_sum(&self, s: &Float, p: u64, mode: RoundingMode) -> Result<Float> {
         let s = C::new(s.clone(), Float::zero(1));
         Ok(self.checked_complex_partial_sum(&s, p, mode)?.re)
     }
 
     /// Correctly rounded finite Dirichlet polynomial, component by component.
-    /// Supports |Re(s)| ≤ 256, |Im(s)| ≤ 1024 and 8192 working bits.
-    /// Extreme exponents or unresolved rounding give [`Error::ResourceLimit`].
+    /// Supports |Re(s)| ≤ 256, |Im(s)| ≤ 1024 and at most 8192 working
+    /// bits, including 32 guard bits above the largest input or output
+    /// precision. Each nonzero component of `s` needs a stored exponent
+    /// of at least −65536. Exceeding these limits or failing to certify
+    /// the rounding gives [`Error::ResourceLimit`].
     #[doc = include_str!("../../../docs/finite_rounding.md")]
     pub fn checked_complex_partial_sum(&self, s: &C, p: u64, mode: RoundingMode) -> Result<C> {
         let base = work(s, p)?;

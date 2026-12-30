@@ -1,8 +1,8 @@
 
 ### Rounding a finite polynomial near zero
 
-For a tiny imaginary argument it, the real part of 1 + 2^(−it)
-is strictly below 2. Rounding the cosine to 2,000 bits before
+For small nonzero t, the real part of 1 + 2^(−it) is strictly
+below 2. Rounding the cosine to 2,000 bits before
 adding 1 can lose this distinction. Both partial sum methods
 keep the exact value at zero separate through final rounding.
 
@@ -21,9 +21,11 @@ assert_eq!(above.re, two);
 ```
 
 Write A = ∑ a(n) and Mₖ = ∑ a(n) (ln n)ᵏ. The Taylor terms
-after the integer A are Mₖ (−s)ᵏ/k! for k ≥ 1. A correction
-strictly on one side of an exactly represented A can resolve
-directed rounding and ties even when smaller than a working ulp.
+after the integer A are Mₖ (−s)ᵏ/k! for k ≥ 1. The evaluator
+bounds their sum and adds the exact integer A to each real endpoint,
+rounding directly to the requested precision. Agreement certifies
+the real result even when A has more bits than the working precision
+or the correction is much smaller than one working ulp of A.
 
 If an enclosure of Mₖ contains zero, the code can expand
 ln n = ∑ eₚ(n) ln p using the prime exponents of n. It combines

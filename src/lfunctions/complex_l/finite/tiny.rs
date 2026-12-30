@@ -1,7 +1,6 @@
 //! Taylor evaluation near zero. Keep the integer summatory function
 //! separate from the logarithmic moments through final rounding.
 use super::{B, C, Float, Int, Nearest, Pair, Result, RoundingMode, Up, mul, rounded, zero};
-use crate::complex::certified::finish;
 use alloc::{vec, vec::Vec};
 
 mod cancellation;
@@ -38,7 +37,7 @@ fn moments(a: &[Entry<'_>], degree: usize, w: u64) -> Result<Vec<B>> {
 struct Expansion<'a> {
     terms: Vec<Entry<'a>>,
     s: &'a C,
-    constant: Int,
+    constant: Float,
     // Σ_{n>1} |a(n)| ≤ 2^size, 16 (|Re s| + |Im s|) ≤ 2^(−decay).
     size: i64,
     decay: i64,
@@ -96,20 +95,12 @@ impl Expansion<'_> {
     }
 
     fn real(&self, delta: &B, p: u64, mode: RoundingMode) -> Result<Option<Float>> {
-        let w = delta.lo.precision();
-        let lead = B::at(|m| Ok(Float::from_int(&self.constant, w, m)))?;
-        if lead.lo != lead.hi {
-            // A is an integer not representable at w > p+1 bits.
-            // Neighboring p-bit numbers and midpoints are multiples
-            // of 2^v₂(A), so a smaller change cannot reach one.
-            let gap = B::integer(1, w)
-                .lo
-                .checked_ldexp(self.constant.trailing_zeros())?;
-            if delta.magnitude() < gap {
-                return Ok(Some(Float::from_int(&self.constant, p, mode)));
-            }
-        }
-        Ok(rounded(finish(&lead, delta)?, p, mode))
+        // Round A + δ directly at both endpoints. Rounding A to working
+        // precision first can hide a crossing when A is a wide integer
+        // very close to a p-bit number or midpoint.
+        let lo = self.constant.checked_add(&delta.lo, p, mode)?;
+        let hi = self.constant.checked_add(&delta.hi, p, mode)?;
+        Ok((lo == hi && lo.is_sign_negative() == hi.is_sign_negative()).then_some(lo))
     }
 
     fn at(&mut self, w: u64, p: u64, mode: RoundingMode) -> Result<Option<C>> {
@@ -179,8 +170,15 @@ pub(super) fn evaluate(
             },
         )));
     }
+    // Store the integer sum exactly, independent of the precision used
+    // for the logarithmic moments. Zero needs just one bit.
+    let constant = {
+        let a = sum(&terms).add(first);
+        let bits = u64::from(a.bit_len() - a.trailing_zeros()).max(1);
+        Float::from_int(&a, bits, Nearest)
+    };
     let mut expansion = Expansion {
-        constant: sum(&terms).add(first),
+        constant,
         size: i64::from(largest) + i64::from(terms.len().ilog2()) + 1,
         terms,
         s,

@@ -1004,6 +1004,38 @@ PurempDirichletSeries *puremp_dirichlet_series_from_factors(const size_t *primes
 PurempDirichletSeries *puremp_euler_product_plan_expand_factors(const PurempEulerProductPlan *plan,
     const size_t *primes, const PurempEulerFactor *const *factors, size_t count);
 
+/* Local rational functions A(X)/B(X). Supply single rows of integers
+ * in ascending degree order, each beginning with one. Signed power
+ * sums begin with deg B - deg A. Reconstruction requires at least
+ * m+n+1 entries and checks all additional data. */
+typedef struct PurempEulerRatio PurempEulerRatio;
+void puremp_euler_ratio_free(PurempEulerRatio *ratio);
+PurempEulerRatio *puremp_euler_ratio_new(const PurempMatrix *num, const PurempMatrix *den);
+PurempEulerRatio *puremp_euler_factor_quotient(const PurempEulerFactor *a, const PurempEulerFactor *b);
+PurempEulerRatio *puremp_euler_ratio_from_coefficients(const PurempMatrix *row, size_t m, size_t n);
+PurempMatrix *puremp_euler_ratio_coefficients(const PurempEulerRatio *a, size_t through);
+PurempEulerRatio *puremp_euler_ratio_from_power_sums(const PurempMatrix *row, size_t m, size_t n);
+PurempMatrix *puremp_euler_ratio_power_sums(const PurempEulerRatio *a, size_t through);
+PurempInt *puremp_euler_ratio_coefficient(const PurempEulerRatio *a, uint64_t index);
+PurempInt *puremp_euler_ratio_power_sum(const PurempEulerRatio *a, uint64_t index);
+PurempMatrix *puremp_euler_ratio_numerator(const PurempEulerRatio *a);
+PurempMatrix *puremp_euler_ratio_denominator(const PurempEulerRatio *a);
+PurempEulerRatio *puremp_euler_ratio_reciprocal(const PurempEulerRatio *a);
+PurempEulerRatio *puremp_euler_ratio_reduced(const PurempEulerRatio *a);
+PurempEulerFactor *puremp_euler_ratio_to_euler_factor(const PurempEulerRatio *a);
+PurempEulerRatio *puremp_euler_ratio_mul(const PurempEulerRatio *a, const PurempEulerRatio *b);
+PurempEulerRatio *puremp_euler_ratio_div(const PurempEulerRatio *a, const PurempEulerRatio *b);
+PurempEulerRatio *puremp_euler_ratio_tensor(const PurempEulerRatio *a, const PurempEulerRatio *b);
+PurempEulerRatio *puremp_euler_ratio_base_change(const PurempEulerRatio *a, size_t k);
+PurempEulerRatio *puremp_euler_ratio_substitute_power(const PurempEulerRatio *a, size_t k);
+PurempEulerRatio *puremp_euler_ratio_scale_parameters(const PurempEulerRatio *a, const PurempInt *scale);
+
+/* Use the same ordered prime arrays and borrowing rules as _from_factors. */
+PurempDirichletSeries *puremp_dirichlet_series_from_ratios(const size_t *primes,
+    const PurempEulerRatio *const *ratios, size_t count, size_t through);
+PurempDirichletSeries *puremp_euler_product_plan_expand_ratios(const PurempEulerProductPlan *plan,
+    const size_t *primes, const PurempEulerRatio *const *ratios, size_t count);
+
 /* --- Dedekind zeta functions of quadratic fields ---
  *
  * Supply a fundamental discriminant D other than 1 with |D| <= 65536.

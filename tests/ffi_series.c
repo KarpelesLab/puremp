@@ -1095,7 +1095,77 @@ static void root_queries(void) {
     puremp_sturm_sequence_free(NULL);
 }
 
+static void local_ratios(void) {
+    PurempMatrix *n = matrix(1, 3, (const char *[]){"1", "0", "-1"});
+    PurempMatrix *d = matrix(1, 2, (const char *[]){"1", "-1"});
+    PurempEulerRatio *r = puremp_euler_ratio_new(n, d);
+    PurempEulerFactor *a = puremp_euler_factor_new(d), *b = puremp_euler_factor_new(n);
+    PurempEulerRatio *u = puremp_euler_factor_quotient(a, b);
+    PurempEulerRatio *s = puremp_euler_ratio_reduced(u);
+    puremp_matrix_free(n);
+    puremp_matrix_free(d);
+    puremp_euler_factor_free(a);
+    puremp_euler_factor_free(b);
+    puremp_euler_ratio_free(u);
+    assert(!puremp_euler_ratio_to_euler_factor(s));
+    assert(!puremp_euler_ratio_new(NULL, NULL));
+    row(puremp_euler_ratio_numerator(s), 2, (const char *[]){"1", "1"});
+    row(puremp_euler_ratio_denominator(s), 1, (const char *[]){"1"});
+    row(puremp_euler_ratio_coefficients(r, 3), 4, (const char *[]){"1", "1", "0", "0"});
+    row(puremp_euler_ratio_power_sums(s, 3), 4, (const char *[]){"-1", "1", "-1", "1"});
+    integer(puremp_euler_ratio_coefficient(r, UINT64_MAX), 0);
+    integer(puremp_euler_ratio_power_sum(s, UINT64_MAX), 1);
+    PurempEulerRatio *inv = puremp_euler_ratio_reciprocal(s);
+    a = puremp_euler_ratio_to_euler_factor(inv);
+    integer(puremp_euler_factor_coefficient(a, 3), -1);
+    puremp_euler_factor_free(a);
+    PurempEulerRatio *unit = puremp_euler_ratio_mul(s, inv);
+    puremp_euler_ratio_free(inv);
+    integer(puremp_euler_ratio_coefficient(unit, 91), 0);
+    puremp_euler_ratio_free(unit);
+
+    PurempMatrix *c = puremp_euler_ratio_coefficients(r, 5);
+    PurempMatrix *t = puremp_euler_ratio_power_sums(r, 5);
+    PurempEulerRatio *fc = puremp_euler_ratio_from_coefficients(c, 1, 0);
+    PurempEulerRatio *ft = puremp_euler_ratio_from_power_sums(t, 1, 0);
+    assert(!puremp_euler_ratio_from_coefficients(c, SIZE_MAX, 0));
+    assert(!puremp_euler_ratio_from_power_sums(t, 0, 1));
+    puremp_matrix_free(c);
+    puremp_matrix_free(t);
+    integer(puremp_euler_ratio_coefficient(fc, 1), 1);
+    integer(puremp_euler_ratio_coefficient(ft, 1), 1);
+    puremp_euler_ratio_free(fc);
+    puremp_euler_ratio_free(ft);
+
+    size_t primes[] = { 2, 3, 5, 7 };
+    const PurempEulerRatio *v[] = { s, r, r, s };
+    PurempEulerProductPlan *plan = puremp_euler_product_plan_new(10);
+    PurempDirichletSeries *x = puremp_euler_product_plan_expand_ratios(plan, primes, v, 4);
+    PurempDirichletSeries *y = puremp_dirichlet_series_from_ratios(primes, v, 4, 10);
+    assert(!puremp_euler_product_plan_expand_ratios(plan, primes, v, 3));
+    assert(!puremp_dirichlet_series_from_ratios(primes, v, 4, 5));
+    assert(!puremp_dirichlet_series_from_ratios(NULL, v, 4, 10));
+    assert(!puremp_dirichlet_series_from_ratios(primes, v, SIZE_MAX, 10));
+    v[2] = NULL;
+    assert(!puremp_euler_product_plan_expand_ratios(plan, primes, v, 4));
+    v[2] = s;
+    primes[1] = 2;
+    assert(!puremp_euler_product_plan_expand_ratios(plan, primes, v, 4));
+    puremp_euler_product_plan_free(plan);
+    puremp_euler_ratio_free(r);
+    puremp_euler_ratio_free(s);
+    puremp_euler_ratio_free(NULL);
+    integer(puremp_dirichlet_series_summatory(x, 10), 7);
+    integer(puremp_dirichlet_series_summatory(y, 10), 7);
+    puremp_dirichlet_series_free(x);
+    puremp_dirichlet_series_free(y);
+    x = puremp_dirichlet_series_from_ratios(NULL, NULL, 0, 1);
+    integer(puremp_dirichlet_series_coefficient(x, 1), 1);
+    puremp_dirichlet_series_free(x);
+}
+
 int main(void) {
+    local_ratios();
     root_queries();
     integer_matrices();
     series();

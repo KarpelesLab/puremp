@@ -4,6 +4,8 @@ use crate::lfunctions::{EulerFactor, EulerProductPlan, LevelOneCuspForm, Modular
 
 mod dual;
 pub use dual::*;
+mod ratio;
+pub use ratio::*;
 
 /// Integer denominator P of a local Euler factor 1/P(X).
 pub struct PurempEulerFactor(pub(super) EulerFactor);

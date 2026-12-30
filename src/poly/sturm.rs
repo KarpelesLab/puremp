@@ -215,14 +215,44 @@ impl SturmSequence {
         Rational::new(largest.add(&d), d)
     }
 
-    /// A power of two strictly above the Cauchy root bound
-    /// `1 + max |a_i / a_d|`. Every bisection point will be dyadic.
+    // At B = 2^(1+e), if every |a_i/a_d| < 2^((d-i)e),
+    // the nonleading terms sum to less than |a_d| B^d by
+    // the geometric series. This Fujiwara bound keeps large
+    // low-degree coefficients from dominating the initial width.
     #[cfg(feature = "float")]
     fn dyadic_bound(&self) -> Rational {
-        let p = &self.chain[0];
-        let leading = p.last().unwrap().bit_len();
-        let largest = p.iter().map(Int::bit_len).max().unwrap();
-        Rational::from_integer(Int::ONE.mul_2k(u64::from(largest - leading) + 2))
+        let (leading, rest) = self.chain[0].split_last().unwrap();
+        let e = rest
+            .iter()
+            .rev()
+            .enumerate()
+            .filter(|(_, c)| !c.is_zero())
+            .map(|(j, c)| {
+                let bits = i64::from(c.bit_len()) - i64::from(leading.bit_len()) + 1;
+                -(-bits).div_euclid(j as i64 + 1)
+            })
+            .max()
+            .unwrap_or(0);
+        Rational::from_binary(Int::ONE, e + 1)
+    }
+
+    #[cfg(feature = "algebraic")]
+    pub(crate) fn integer_coefficients(&self) -> &[Int] {
+        &self.chain[0]
+    }
+
+    #[cfg(feature = "float")]
+    pub(crate) fn isolate_dyadic_index(&self, index: usize) -> Option<(Rational, Rational)> {
+        (index < self.real_root_count())
+            .then(|| self.isolate_index_from(index, self.dyadic_bound()))
+    }
+
+    #[cfg(feature = "float")]
+    pub(crate) fn isolate_dyadic(&self) -> Vec<(Rational, Rational)> {
+        if self.real_root_count() == 0 {
+            return Vec::new();
+        }
+        self.isolate_from(self.dyadic_bound())
     }
 
     /// A half-open interval `(lo, hi]` isolating the distinct real root
@@ -435,20 +465,14 @@ impl SturmSequence {
         precision: u64,
         mode: crate::RoundingMode,
     ) -> Option<crate::Float> {
-        if index >= self.real_root_count() {
-            return None;
-        }
-        let (lo, hi) = self.isolate_index_from(index, self.dyadic_bound());
+        let (lo, hi) = self.isolate_dyadic_index(index)?;
         Some(round_root(&self.chain[0], &lo, &hi, precision, mode))
     }
 
     /// Rounds every distinct real root in ascending order. Roots that
     /// round to the same float still have separate entries.
     pub fn real_roots(&self, precision: u64, mode: crate::RoundingMode) -> Vec<crate::Float> {
-        if self.real_root_count() == 0 {
-            return Vec::new();
-        }
-        self.isolate_from(self.dyadic_bound())
+        self.isolate_dyadic()
             .into_iter()
             .map(|(lo, hi)| round_root(&self.chain[0], &lo, &hi, precision, mode))
             .collect()

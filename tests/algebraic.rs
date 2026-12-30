@@ -260,3 +260,33 @@ fn adaptive_refinement_and_cancelling_results() {
 fn reject_impossible_width() {
     root_sqrt(2).refine_below(&Rational::ZERO);
 }
+
+#[test]
+fn cached_algebraic_roots_with_widely_scaled_coefficients() {
+    use puremp::SturmSequence;
+    for e in [-900, -129, 0, 237, 880] {
+        let r = Rational::power_of_two(e);
+        let x = r.mul(&Rational::new(5.into(), 3.into()));
+        let y = r.mul(&Rational::new((-5).into(), 3.into()));
+        let q = Poly::new(vec![
+            r.mul(&r).mul(&Rational::from(-2)),
+            Rational::ZERO,
+            Rational::ONE,
+        ]);
+        let p = q
+            .mul(&Poly::new(vec![x.neg(), Rational::ONE]))
+            .mul(&Poly::new(vec![y.neg(), Rational::ONE]));
+        let s = SturmSequence::new(&p.neg());
+        let roots = s.algebraic_roots();
+        assert_eq!(roots.len(), 4);
+        assert_eq!(roots[0].as_rational(), Some(&y));
+        assert_eq!(roots[3].as_rational(), Some(&x));
+        assert!(!roots[1].is_rational() && !roots[2].is_rational());
+        assert!(roots.windows(2).all(|w| w[0] < w[1]));
+        for (i, a) in roots.iter().enumerate() {
+            assert_eq!(s.algebraic_root(i).as_ref(), Some(a));
+            assert_eq!(a.to_float(51, N), s.real_root(i, 51, N).unwrap());
+        }
+        assert!(s.algebraic_root(4).is_none());
+    }
+}

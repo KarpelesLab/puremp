@@ -51,6 +51,57 @@ pub struct Algebraic {
     hi: Q,
 }
 
+impl SturmSequence {
+    /// Selects an exact algebraic root from the cached chain by
+    /// zero-based index in increasing order.
+    pub fn algebraic_root(&self, index: usize) -> Option<Algebraic> {
+        let (lo, hi) = self.isolate_dyadic_index(index)?;
+        Some(
+            Algebraic {
+                poly: self.squarefree_part(),
+                lo,
+                hi,
+            }
+            .normalized(self.integer_coefficients()),
+        )
+    }
+
+    /// Returns every distinct real root as an exact algebraic number.
+    pub fn algebraic_roots(&self) -> Vec<Algebraic> {
+        let sf = self.squarefree_part();
+        self.isolate_dyadic()
+            .into_iter()
+            .map(|(lo, hi)| {
+                Algebraic {
+                    poly: sf.clone(),
+                    lo,
+                    hi,
+                }
+                .normalized(self.integer_coefficients())
+            })
+            .collect()
+    }
+}
+
+// A prime that does not divide the leading coefficient must preserve
+// any rational root modulo that prime. One empty residue set therefore
+// proves irrationality for every root of the polynomial.
+fn excludes_rational_roots(p: &[Int]) -> bool {
+    for prime in [2i64, 3, 5, 7, 11, 13, 17, 19] {
+        let modulus = Int::from(prime);
+        let residues: Vec<i64> = p
+            .iter()
+            .map(|c| c.rem_trunc(&modulus).to_i64().unwrap())
+            .collect();
+        if residues.last() != Some(&0)
+            && !(0..prime).any(|x| residues.iter().rev().fold(0, |v, c| (v * x + c) % prime) == 0)
+        {
+            return true;
+        }
+    }
+    false
+}
+
 impl Algebraic {
     /// Builds the algebraic number equal to a rational.
     pub fn from_rational(r: Rational) -> Algebraic {
@@ -72,38 +123,13 @@ impl Algebraic {
     /// Returns every distinct real root of `poly` as an exact algebraic number,
     /// in increasing order.
     pub fn real_roots_of(poly: &Poly<Rational>) -> Vec<Algebraic> {
-        let sequence = SturmSequence::new(poly);
-        let sf = sequence.squarefree_part();
-        sequence
-            .isolate_real_roots()
-            .into_iter()
-            .map(|(lo, hi)| {
-                Algebraic {
-                    poly: sf.clone(),
-                    lo,
-                    hi,
-                }
-                .normalized()
-            })
-            .collect()
+        SturmSequence::new(poly).algebraic_roots()
     }
 
     /// Selects the distinct real root at zero-based `index` in increasing
     /// order, or returns `None` if the index is out of range.
     pub fn real_root_of(poly: &P, index: usize) -> Option<Self> {
-        Self::from_sequence(&SturmSequence::new(poly), index)
-    }
-
-    fn from_sequence(sequence: &SturmSequence, index: usize) -> Option<Self> {
-        let (lo, hi) = sequence.isolate_real_root(index)?;
-        Some(
-            Self {
-                poly: sequence.squarefree_part(),
-                lo,
-                hi,
-            }
-            .normalized(),
-        )
+        SturmSequence::new(poly).algebraic_root(index)
     }
 
     /// Recovers the exact real algebraic number that a floating-point value
@@ -189,20 +215,16 @@ impl Algebraic {
             lo,
             hi,
         }
-        .normalized())
+        .normalized(s.integer_coefficients()))
     }
 
     // The polynomial is squarefree and monic, and its unique root in
     // (lo, hi] must be stored as a singleton exactly when rational.
-    fn normalized(self) -> Self {
-        if self.lo == self.hi {
-            return Self::from_rational(self.lo);
-        }
-        let p = rational_to_primitive_int(&self.poly);
-        if let [a, b] = p.as_slice() {
+    fn normalized(self, p: &[Int]) -> Self {
+        if let [a, b] = p {
             return Self::from_rational(Q::new(a.neg(), b.clone()));
         }
-        if let [a, b, c] = p.as_slice() {
+        if let [a, b, c] = p {
             let disc = b.mul(b).sub(&a.mul(c).mul_u64(4));
             if let Some(d) = disc.sqrt_exact() {
                 let den = c.mul_u64(2);
@@ -215,7 +237,7 @@ impl Algebraic {
             }
             return self;
         }
-        if sturm::sign_at(&p, &self.hi) == 0 {
+        if sturm::sign_at(p, &self.hi) == 0 {
             return Self::from_rational(self.hi);
         }
         // By the rational root theorem, any rational root x has L*x
@@ -227,12 +249,20 @@ impl Algebraic {
         let y = if self.hi.sub(&self.lo).mul(&scale) <= Q::ONE {
             &self.hi
         } else {
-            // If |a_i| < 2^h, Cauchy's bound gives |L*x| < 2^(h+1).
-            // Upward rounding at h+2 significant bits therefore suffices,
-            // including for negative roots.
-            let bits = u64::from(p.iter().map(Int::bit_len).max().unwrap()) + 2;
+            // |L*x| < 2^(h+1) by Cauchy, often much smaller
+            // from the isolating endpoints. Use the tighter bound.
+            let h = i64::from(p.iter().map(Int::bit_len).max().unwrap());
+            let bound = |q: &Q| {
+                i64::from(lead.bit_len()) + i64::from(q.numerator().bit_len())
+                    - i64::from(q.denominator().bit_len())
+                    + 1
+            };
+            let bits = (h + 1).min(bound(&self.lo).max(bound(&self.hi))).max(0) as u64 + 1;
+            if bits > 128 && excludes_rational_roots(p) {
+                return self;
+            }
             &sturm::round_root(
-                &p,
+                p,
                 &self.lo,
                 &self.hi,
                 bits,
@@ -242,7 +272,7 @@ impl Algebraic {
             .expect("finite algebraic root")
         };
         let x = Q::new(y.mul(&scale).floor(), lead);
-        if self.lo < x && x <= self.hi && sturm::sign_at(&p, &x) == 0 {
+        if self.lo < x && x <= self.hi && sturm::sign_at(p, &x) == 0 {
             return Self::from_rational(x);
         }
         self
@@ -337,8 +367,13 @@ impl Algebraic {
         if self.is_rational() {
             return eval_sign(q, &self.lo);
         }
-        if self.poly == *q {
-            return 0;
+        if q.degree().unwrap_or(0) == 0 {
+            return q.coeff(0).signum();
+        }
+        // In particular, comparing two positive radicals with the
+        // same index only needs a comparison of their radicands.
+        if self.poly.coeffs()[1..] == q.coeffs()[1..] {
+            return q.coeffs()[0].cmp(&self.poly.coeffs()[0]) as i32;
         }
         let p = rational_to_primitive_int(&self.poly);
         sturm::tarski_query(&p, q, &self.lo, &self.hi) as i32
@@ -501,7 +536,7 @@ impl Algebraic {
                     lo,
                     hi,
                 }
-                .normalized();
+                .normalized(sequence.integer_coefficients());
             }
             a.narrow(bits);
             b.narrow(bits);
@@ -731,7 +766,7 @@ impl Algebraic {
         let above = SturmSequence::new(&self.poly).count_real_roots_greater_than(&self.hi);
         let sequence = SturmSequence::new(&p);
         let index = sequence.real_root_count() - 1 - above;
-        let (lo, hi) = sequence.isolate_real_root(index).unwrap();
+        let (lo, hi) = sequence.isolate_dyadic_index(index).unwrap();
         // A rational nth root would give a rational input.
         Ok(Self {
             poly: sequence.squarefree_part(),

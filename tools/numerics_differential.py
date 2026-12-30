@@ -441,6 +441,11 @@ def reference(inputs):
                  for j in range(m)],
         "correlate_real": [mp.fsum(x[j + lag] * v for j, v in enumerate(y)
                                     if 0 <= j + lag < n) for lag in range(1 - m, n)],
+        "complex_gram": flatten(a.H * a),
+        "complex_qr_product": flatten(a),
+        "complex_qr_orthogonality": flatten(mp.eye(3)),
+        "svd_complex": list(mp.svd(a, compute_uv=False)),
+        "complex_cholesky_solve": list(mp.lu_solve(b, a[0, :].T)),
         "complex_matrix_exp": flatten(mp.expm(a)),
         "complex_matrix_sqrt": flatten(mp.sqrtm(a)),
         "complex_matrix_log": flatten(mp.logm(a)),

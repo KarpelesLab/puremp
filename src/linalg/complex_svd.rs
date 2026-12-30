@@ -19,18 +19,8 @@ pub struct ComplexSvd {
     pub vh: M,
 }
 
-pub(super) fn adjoint(a: &M) -> M {
-    let mut data = Vec::with_capacity(a.as_slice().len());
-    for i in 0..a.cols() {
-        data.extend((0..a.rows()).map(|j| a.get(j, i).conj()));
-    }
-    M::new(a.cols(), a.rows(), data)
-}
-
-fn dot(a: &M, i: usize, j: usize, w: u64) -> Result<C> {
-    (0..a.rows()).try_fold(zero(w), |s, r| {
-        accumulate(&s, &a.get(r, i).conj(), a.get(r, j), w)
-    })
+fn column_norm(a: &M, j: usize, w: u64, root: bool) -> Result<Float> {
+    C::norm_iter((0..a.rows()).map(|i| a.get(i, j)), w, Nearest, root)
 }
 
 fn magnitude(z: &C, w: u64) -> Result<Float> {
@@ -64,8 +54,8 @@ pub(super) fn rotate(
     for k in 0..a.rows() {
         let x = a.get(k, i);
         let y = a.get(k, j);
-        let u = accumulate(&accumulate(&zero(w), &c, x, w)?, &minus, y, w)?;
-        let v = accumulate(&accumulate(&zero(w), &c, y, w)?, &s, x, w)?;
+        let u = C::dot_pairs::<false>([(&c, x), (&minus, y)].into_iter(), w, Nearest)?;
+        let v = C::dot_pairs::<false>([(&c, y), (&s, x)].into_iter(), w, Nearest)?;
         drop[0] = drop[0] && cancels(x, &u);
         drop[1] = drop[1] && cancels(y, &v);
         a.set(k, i, u);
@@ -101,10 +91,11 @@ fn complete(u: &mut M, j: usize, w: u64) -> Result<()> {
     col[axis] = real(one(w));
     for _ in 0..2 {
         for k in 0..j {
-            let mut proj = zero(w);
-            for (r, z) in col.iter().enumerate() {
-                proj = accumulate(&proj, &u.get(r, k).conj(), z, w)?;
-            }
+            let proj = C::dot_pairs::<true>(
+                col.iter().enumerate().map(|(r, z)| (u.get(r, k), z)),
+                w,
+                Nearest,
+            )?;
             let scale = proj.neg();
             for (r, z) in col.iter_mut().enumerate() {
                 *z = accumulate(z, u.get(r, k), &scale, w)?;
@@ -138,34 +129,45 @@ pub fn complex_svd(a: &M, precision: u64, max_sweeps: usize) -> Result<ComplexSv
     }
     let wide = a.rows() < a.cols();
     let mut b = if wide {
-        rounded(&adjoint(a), w)?
+        rounded(&a.adjoint(), w)?
     } else {
         rounded(a, w)?
     };
     let (m, n) = (b.rows(), b.cols());
     let mut v = M::identity_like(&real(one(w)), n);
     let eps = tolerance(w);
+    // Late sweeps skip many pairs. An unchanged column retains its
+    // exact sum of squares rounded at the common working precision.
+    let mut energy = alloc::vec![None; n];
     for sweep in 0..=max_sweeps {
         let mut changed = false;
         for i in 0..n {
             for j in i + 1..n {
-                let z = dot(&b, i, j, w)?;
+                let z =
+                    C::dot_pairs::<true>((0..m).map(|r| (b.get(r, i), b.get(r, j))), w, Nearest)?;
                 let mag = magnitude(&z, w)?;
                 if mag.is_zero() {
                     continue;
                 }
-                let aa = dot(&b, i, i, w)?.re;
-                let bb = dot(&b, j, j, w)?.re;
-                if mag <= &eps * &(&aa * &bb).sqrt(w, Nearest) {
+                for k in [i, j] {
+                    if energy[k].is_none() {
+                        energy[k] = Some(column_norm(&b, k, w, false)?);
+                    }
+                }
+                let aa = energy[i].as_ref().unwrap();
+                let bb = energy[j].as_ref().unwrap();
+                if mag <= &eps * &(aa * bb).sqrt(w, Nearest) {
                     continue;
                 }
                 if sweep == max_sweeps {
                     return Err(Error::NoConvergence);
                 }
-                let rot = Rotation::new(&aa, &bb, &mag);
+                let rot = Rotation::new(aa, bb, &mag);
                 let phase = divide(&z, &mag, w)?;
                 rotate(&mut b, i, j, &rot, &phase, Some(precision))?;
                 rotate(&mut v, i, j, &rot, &phase, None)?;
+                energy[i] = None;
+                energy[j] = None;
                 changed = true;
             }
         }
@@ -175,7 +177,7 @@ pub fn complex_svd(a: &M, precision: u64, max_sweeps: usize) -> Result<ComplexSv
     }
     let mut order = Vec::with_capacity(n);
     for j in 0..n {
-        order.push((j, dot(&b, j, j, w)?.re.checked_sqrt(w, Nearest)?));
+        order.push((j, column_norm(&b, j, w, true)?));
     }
     order.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap());
     let mut u = M::filled(zero(w), m, n);
@@ -197,7 +199,7 @@ pub fn complex_svd(a: &M, precision: u64, max_sweeps: usize) -> Result<ComplexSv
     let u = rounded(&u, precision)?;
     let vh = M::new(n, n, vh);
     let (u, vh) = if wide {
-        (adjoint(&vh), adjoint(&u))
+        (vh.adjoint(), u.adjoint())
     } else {
         (u, vh)
     };

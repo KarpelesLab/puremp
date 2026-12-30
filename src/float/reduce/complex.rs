@@ -25,13 +25,13 @@ impl Components {
 
     // Conjugating the first operand flips the signs of both terms
     // involving its imaginary part. Retain the signs of zero products.
-    fn multiply<const CONJ: bool>(&mut self, x: &C, y: &C) -> Result<()> {
+    fn multiply<const CONJ: bool, const SUB: bool>(&mut self, x: &C, y: &C) -> Result<()> {
         let (a, b, c, d) = (&x.re, &x.im, &y.re, &y.im);
         if ![a, b, c, d].into_iter().all(Float::is_finite) {
             return Err(Error::Domain);
         }
         let mut term = |acc: &mut Accumulator, u: &Float, v: &Float, sub| {
-            let negative = u.is_sign_negative() ^ v.is_sign_negative() ^ sub;
+            let negative = u.is_sign_negative() ^ v.is_sign_negative() ^ sub ^ SUB;
             self.product.accumulate_finite(acc, u, Some(v), negative);
         };
         term(&mut self.re, a, c, false);
@@ -57,7 +57,7 @@ impl Complex<Float> {
     /// zero precision requests one bit.
     pub fn checked_mul(&self, rhs: &Self, p: u64, mode: RoundingMode) -> Result<Self> {
         let mut parts = Components::default();
-        parts.multiply::<false>(self, rhs)?;
+        parts.multiply::<false, false>(self, rhs)?;
         parts.finish(p, mode)
     }
 
@@ -73,7 +73,7 @@ impl Complex<Float> {
     ) -> Result<Self> {
         let mut parts = Components::default();
         parts.add(addend)?;
-        parts.multiply::<false>(self, rhs)?;
+        parts.multiply::<false, false>(self, rhs)?;
         parts.finish(p, mode)
     }
 
@@ -131,9 +131,25 @@ impl Complex<Float> {
     ) -> Result<Self> {
         let mut parts = Components::default();
         for (x, y) in pairs {
-            parts.multiply::<CONJ>(x, y)?;
+            parts.multiply::<CONJ, false>(x, y)?;
         }
         parts.finish(p, mode)
+    }
+
+    // Forward and backward substitution both need rhs - Σ a[k] x[k].
+    // Negate terms at deposit time so no column or negated copy is needed.
+    #[cfg(feature = "linalg")]
+    pub(crate) fn residual_pairs<'a, const CONJ: bool>(
+        &self,
+        pairs: impl Iterator<Item = (&'a Self, &'a Self)>,
+        p: u64,
+    ) -> Result<Self> {
+        let mut parts = Components::default();
+        parts.add(self)?;
+        for (a, b) in pairs {
+            parts.multiply::<CONJ, true>(a, b)?;
+        }
+        parts.finish(p, RoundingMode::Nearest)
     }
 
     /// Squared Euclidean norm of a finite complex vector, `Σ |xs[k]|²`.

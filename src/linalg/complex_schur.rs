@@ -25,7 +25,7 @@ pub(super) fn mag(z: &C, w: u64) -> Result<Float> {
 }
 
 fn combine(x: &C, u: &C, y: &C, v: &C, w: u64) -> Result<C> {
-    accumulate(&accumulate(&zero(w), u, x, w)?, v, y, w)
+    C::dot_pairs::<false>([(u, x), (v, y)].into_iter(), w, Nearest)
 }
 
 // G = [u, -conj(v); v, conj(u)] takes e₁ to the normalized
@@ -244,10 +244,14 @@ pub fn complex_eigen(a: &M, precision: u64, max_steps: usize) -> Result<Eigen> {
         let mut x = alloc::vec![zero(w);k+1];
         x[k] = real(one(w));
         for i in (0..k).rev() {
-            let mut rhs = zero(w);
-            for (j, z) in x.iter().enumerate().skip(i + 1) {
-                rhs = accumulate(&rhs, s.t.get(i, j), z, w)?;
-            }
+            let rhs = C::dot_pairs::<false>(
+                x.iter()
+                    .enumerate()
+                    .skip(i + 1)
+                    .map(|(j, z)| (s.t.get(i, j), z)),
+                w,
+                Nearest,
+            )?;
             if !is_zero(&rhs) {
                 let den = lambda.sub(s.t.get(i, i));
                 if is_zero(&den) {
@@ -259,16 +263,22 @@ pub fn complex_eigen(a: &M, precision: u64, max_steps: usize) -> Result<Eigen> {
         normalize(&mut x, w)?;
         let mut v = alloc::vec![zero(w);n];
         for (i, y) in v.iter_mut().enumerate() {
-            for (j, z) in x.iter().enumerate() {
-                *y = accumulate(y, s.q.get(i, j), z, w)?;
-            }
+            *y = C::dot_pairs::<false>(
+                x.iter().enumerate().map(|(j, z)| (s.q.get(i, j), z)),
+                w,
+                Nearest,
+            )?;
         }
         normalize(&mut v, w)?;
         for (i, y) in v.iter().enumerate() {
-            let mut r = accumulate(&zero(w), &lambda.neg(), y, w)?;
-            for (j, z) in v.iter().enumerate() {
-                r = accumulate(&r, a.get(i, j), z, w)?;
-            }
+            let r = C::dot_pairs::<false>(
+                v.iter()
+                    .enumerate()
+                    .map(|(j, z)| (a.get(i, j), z))
+                    .chain(core::iter::once((&lambda.neg(), y))),
+                w,
+                Nearest,
+            )?;
             if mag(&r, w)? > limit {
                 return Err(Error::NoConvergence);
             }

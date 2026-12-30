@@ -107,3 +107,22 @@ fn hermitian_branch_cut_and_structure() {
         assert_eq!(m.get(0, 1), &m.get(1, 0).conj());
     }
 }
+
+#[test]
+fn exponential_of_a_banded_nilpotent_matrix() {
+    // The k-th superdiagonal of exp(i N) is i^k / k! for a Jordan shift N.
+    let n = 12;
+    let a = M::from_fn(n, n, |i, j| if i + 1 == j { z(0., 1.) } else { z(0., 0.) });
+    let mut expected = M::filled(z(0., 0.), n, n);
+    let mut coeff = z(1., 0.);
+    for k in 0..n {
+        for i in 0..n - k {
+            expected.set(i, i + k, coeff.clone());
+        }
+        coeff = coeff
+            .mul(&z(0., 1.))
+            .checked_div(&z((k + 1) as f64, 0.), 112, Nearest)
+            .unwrap();
+    }
+    close(&exp(&a, 112).unwrap(), &expected);
+}

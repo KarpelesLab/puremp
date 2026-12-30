@@ -1,9 +1,10 @@
 //! Paired numerical workloads for tools/benchmarks.py --numerics.
 //! Keep both revisions on exactly the same inputs and public APIs.
 use puremp::{
-    ChebyshevSeries, CubicSpline, Float, GaussRule, Int, Matrix, Rational, Ring,
+    ChebyshevSeries, Complex, CubicSpline, Float, GaussRule, Int, Matrix, Rational, Ring,
     RoundingMode::{Nearest, TowardNegative as Down, TowardPositive as Up},
     SparseMatrix, Taylor, condition_number, convolve_real, dct, integrate_tanh_sinh, lanczos,
+    linalg::{complex_qr, complex_svd},
     logistic_regression, lu, qr, rfft, svd,
 };
 use std::hint::black_box;
@@ -20,6 +21,7 @@ fn main() {
     factor();
     tall_factors();
     spectrum();
+    complex_factors();
 }
 
 // Keep the number of occupied bits independent of storage precision.
@@ -63,7 +65,7 @@ fn signals() {
     let samples = |n, m: i32| (0..n).map(|j| f(j % m - m / 2)).collect::<Vec<_>>();
     let (a, b) = (samples(2048, 23), samples(2048, 31));
     // 286 packs 11 × 13 values. 514 and 1022 have prime factors above 31.
-    for n in [2048, 1536, 514, 286, 1922] {
+    for n in [2048, 1536, 514, 286, 296, 1184, 1922] {
         let input = &a[..n];
         let run = || rfft(black_box(input), p).unwrap();
         let bins = run();
@@ -392,4 +394,34 @@ fn spectrum() {
         assert!((value - expected).abs() < tol);
     }
     measure("sparse Lanczos, order 32, 112 bits", solve);
+}
+
+fn complex_factors() {
+    for p in [53, 128] {
+        let f = |i: usize| Float::from_f64((i % 251) as f64 / 128. - 1., p, Nearest);
+        let a = Matrix::from_fn(16, 10, |i, j| {
+            let k = i * 10 + j;
+            Complex::new(f(k * 37 + k * k), f(k * 81 + 3 * k * k))
+        });
+        let qr = || complex_qr(black_box(&a), p).unwrap();
+        let svd = || complex_svd(black_box(&a), p, 128).unwrap();
+        let q = qr();
+        let s = svd();
+        let check = |prod: Matrix<Complex<Float>>| {
+            assert!(
+                prod.sub(&a)
+                    .as_slice()
+                    .iter()
+                    .all(|z| z.abs() < Float::from_f64(1.0, p, Nearest).ldexp(14 - p as i32))
+            );
+        };
+        check(q.q.mul(&q.r));
+        let scaled = Matrix::from_fn(16, 10, |i, j| {
+            s.u.get(i, j)
+                .mul(&Complex::new(s.singular_values[j].clone(), Float::zero(p)))
+        });
+        check(scaled.mul(&s.vh));
+        measure(&format!("complex QR, 16 by 10, {p} bits"), qr);
+        measure(&format!("complex SVD, 16 by 10, {p} bits"), svd);
+    }
 }

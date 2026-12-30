@@ -70,23 +70,12 @@ pub(super) fn rounded(a: &M, p: u64) -> Result<M> {
     Ok(M::new(a.rows(), a.cols(), data))
 }
 
-// Accumulate a complex product with two real FMAs per component.
 pub(super) fn accumulate(sum: &C, a: &C, b: &C, w: u64) -> Result<C> {
-    let re = a.re.checked_fma(&b.re, &sum.re, w, Nearest)?;
-    let im = a.re.checked_fma(&b.im, &sum.im, w, Nearest)?;
-    Ok(C::new(
-        a.im.neg().checked_fma(&b.im, &re, w, Nearest)?,
-        a.im.checked_fma(&b.re, &im, w, Nearest)?,
-    ))
+    a.checked_fma(b, sum, w, Nearest)
 }
 
 fn norm(x: &[C], w: u64) -> Result<Float> {
-    let mut ss = Float::zero(w);
-    for z in x {
-        ss = z.re.checked_fma(&z.re, &ss, w, Nearest)?;
-        ss = z.im.checked_fma(&z.im, &ss, w, Nearest)?;
-    }
-    ss.checked_sqrt(w, Nearest)
+    C::checked_norm(x, w, Nearest)
 }
 
 pub(super) fn divide(z: &C, d: &Float, w: u64) -> Result<C> {
@@ -113,10 +102,13 @@ fn reflect(a: &mut M, v: &[C], start: usize, first: usize, w: u64) -> Result<()>
         return Ok(());
     }
     for col in first..a.cols() {
-        let mut dot = zero(w);
-        for (i, x) in v.iter().enumerate() {
-            dot = accumulate(&dot, &x.conj(), a.get(start + i, col), w)?;
-        }
+        let dot = C::dot_pairs::<true>(
+            v.iter()
+                .enumerate()
+                .map(|(i, x)| (x, a.get(start + i, col))),
+            w,
+            Nearest,
+        )?;
         let scale = C::new(
             dot.re.checked_add(&dot.re, w, Nearest)?.neg(),
             dot.im.checked_add(&dot.im, w, Nearest)?.neg(),
@@ -264,17 +256,23 @@ impl ComplexCholesky {
             if !d.im.is_zero() || d.re.is_zero() || d.re.is_sign_negative() {
                 return Err(Error::Domain);
             }
-            let mut rhs = x[i].clone();
-            for (k, v) in x[..i].iter().enumerate() {
-                rhs = accumulate(&rhs, &self.l.get(i, k).neg(), v, w)?;
-            }
+            let rhs = x[i].residual_pairs::<false>(
+                x[..i]
+                    .iter()
+                    .enumerate()
+                    .map(|(k, v)| (self.l.get(i, k), v)),
+                w,
+            )?;
             x[i] = divide(&rhs, &d.re, w)?;
         }
         for i in (0..x.len()).rev() {
-            let mut rhs = x[i].clone();
-            for (k, v) in x.iter().enumerate().skip(i + 1) {
-                rhs = accumulate(&rhs, &self.l.get(k, i).conj().neg(), v, w)?;
-            }
+            let rhs = x[i].residual_pairs::<true>(
+                x.iter()
+                    .enumerate()
+                    .skip(i + 1)
+                    .map(|(k, v)| (self.l.get(k, i), v)),
+                w,
+            )?;
             x[i] = divide(&rhs, &self.l.get(i, i).re, w)?;
         }
         x.iter().map(|v| round(v, precision)).collect()

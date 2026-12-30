@@ -1,9 +1,9 @@
 //! Hermitian Jacobi rotations and generalized matrix eigenproblems.
 use super::{
     Eigen, Error, Float, Matrix, Nearest, Result, Rotation, Vec,
-    complex::{C, accumulate, divide, embed, hermitian, real, round, rounded, work, zero},
+    complex::{C, divide, embed, hermitian, real, round, rounded, work, zero},
     complex_cholesky, complex_eigen,
-    complex_svd::{adjoint, rotate},
+    complex_svd::rotate,
     eigen, functions, one, tolerance,
 };
 
@@ -101,15 +101,13 @@ fn substitute(l: &M, a: &mut M, adj: bool, w: u64) -> Result<()> {
     for step in 0..n {
         let i = if adj { n - 1 - step } else { step };
         for j in 0..n {
-            let mut x = a.get(i, j).clone();
-            for k in if adj { i + 1..n } else { 0..i } {
-                let v = if adj {
-                    l.get(k, i).conj().neg()
-                } else {
-                    l.get(i, k).neg()
-                };
-                x = accumulate(&x, &v, a.get(k, j), w)?;
-            }
+            let x = if adj {
+                a.get(i, j)
+                    .residual_pairs::<true>((i + 1..n).map(|k| (l.get(k, i), a.get(k, j))), w)?
+            } else {
+                a.get(i, j)
+                    .residual_pairs::<false>((0..i).map(|k| (l.get(i, k), a.get(k, j))), w)?
+            };
             a.set(i, j, divide(&x, &l.get(i, i).re, w)?);
         }
     }
@@ -135,7 +133,7 @@ pub fn generalized_hermitian_eigen(
     let l = complex_cholesky(b, w)?.l;
     let mut reduced = rounded(a, w)?;
     substitute(&l, &mut reduced, false, w)?;
-    let mut reduced = adjoint(&reduced);
+    let mut reduced = reduced.adjoint();
     substitute(&l, &mut reduced, false, w)?;
     for i in 0..n {
         reduced.set(i, i, real(reduced.get(i, i).re.clone()));

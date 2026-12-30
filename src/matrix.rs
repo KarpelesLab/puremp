@@ -220,6 +220,17 @@ impl<T> Matrix<T> {
     }
 }
 
+#[cfg(feature = "complex")]
+impl<T: Clone + core::ops::Neg<Output = T>> Matrix<crate::Complex<T>> {
+    /// Returns the conjugate transpose, reversing the two dimensions.
+    pub fn adjoint(&self) -> Self {
+        Self::from_fn(self.cols, self.rows, |i, j| self.get(j, i).conj())
+    }
+}
+
+#[cfg(all(feature = "float", feature = "complex"))]
+mod complex;
+
 #[cfg(feature = "float")]
 mod packed;
 

@@ -32,9 +32,15 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
 - [Complex arithmetic](docs/functions.md#complex-arithmetic-and-vector-norms)
   with single-rounding multiplication, fused multiply-add, vector sums,
   dot products, Hermitian inner products and Euclidean norms.
+- [Conjugate transpose and complex matrix products](docs/numerics.md#complex-matrix-products),
+  including direct column inner products for Gram matrices and parallel
+  variants with identical rounding.
 
 ### Performance
 
+- Complex QR, SVD, Schur, matrix functions and triangular solves
+  accumulate products before rounding. SVD reuses squared lengths of
+  unchanged columns. Matrix functions skip zeros in sparse columns.
 - Exact dot products and norms skip zero padding in wide inputs
   when the remaining factors fit in one or two words. Batch moments
   account for significant bits when selecting the exact algorithm.

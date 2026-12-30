@@ -11,9 +11,10 @@ use puremp::{
     idst_i, idst_i2, idst_ii, idst_ii2, ifft2, integrate_piecewise, irfft, irfft2,
     lfunctions::{DirichletCharacter, checked_completed_zeta, checked_gamma_c, checked_gamma_r},
     linalg::{
-        complex_generalized_eigen, complex_generalized_schur, complex_matrix_exp,
-        complex_matrix_log, complex_matrix_sqrt, generalized_hermitian_eigen,
-        generalized_symmetric_eigen, hermitian_eigen, pivoted_qr, tridiagonal_eigenvalues,
+        complex_cholesky, complex_generalized_eigen, complex_generalized_schur, complex_matrix_exp,
+        complex_matrix_log, complex_matrix_sqrt, complex_qr, complex_svd,
+        generalized_hermitian_eigen, generalized_symmetric_eigen, hermitian_eigen, pivoted_qr,
+        tridiagonal_eigenvalues,
     },
     numerics::{
         Constraint, automatic_jacobian, brent_root, constrained_least_squares,
@@ -296,11 +297,37 @@ fn matrices(case: usize, p: u64, inputs: &[i32]) -> Result<()> {
             .map(|pair| C::new(f(f64::from(pair[0]) / 8.), f(f64::from(pair[1]) / 8.)))
             .collect(),
     );
-    let adj = Matrix::new(3, 3, z.transpose().as_slice().iter().map(C::conj).collect());
+    let adj = z.adjoint();
     let id = Matrix::identity_like(&C::new(f(1.), f(0.)), 3);
     let a = z.add(&id.scalar_mul(&C::new(f(4.), f(0.))));
     let h = z.add(&adj);
-    let b = id.add(&z.mul(&adj));
+    let b = id.add(&z.checked_complex_mul(&adj, p, Nearest)?);
+    let qr = complex_qr(&a, p)?;
+    let svd = complex_svd(&a, p, 128)?;
+    let chol = complex_cholesky(&b, p)?;
+    // Use independent references for the column products and norms.
+    // Reconstruct QR so the check is insensitive to column phases.
+    emit_complex(
+        case,
+        "complex_gram",
+        a.checked_adjoint_mul(&a, p, Nearest)?.as_slice(),
+    );
+    emit_complex(
+        case,
+        "complex_qr_product",
+        qr.q.checked_complex_mul(&qr.r, p, Nearest)?.as_slice(),
+    );
+    emit_complex(
+        case,
+        "complex_qr_orthogonality",
+        qr.q.checked_adjoint_mul(&qr.q, p, Nearest)?.as_slice(),
+    );
+    emit(case, "svd_complex", &svd.singular_values);
+    emit_complex(
+        case,
+        "complex_cholesky_solve",
+        &chol.solve(&a.as_slice()[..3], p)?,
+    );
     emit_complex(
         case,
         "complex_matrix_exp",

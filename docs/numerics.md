@@ -19,6 +19,7 @@ or Jacobians inside a callback.
 | Sine, cosine or tangent of a real matrix | `linalg::matrix_sin_cos`, `matrix_tan` | `linalg` |
 | Hyperbolic functions of a real matrix | `matrix_sinh_cosh`, `matrix_tanh` | `linalg` |
 | Directional change in a matrix function | `matrix_frechet`, `matrix_exp_frechet`, `matrix_log_frechet`, `matrix_sqrt_frechet` | `linalg` |
+| [Complex matrix and Gram products](#complex-matrix-products) | `adjoint`, `checked_complex_mul`, `checked_adjoint_mul` | `matrix,complex,float` |
 | Complex matrix exponential, logarithm or square root | `complex_matrix_exp`, `complex_matrix_log`, `complex_matrix_sqrt` | `linalg,complex` |
 | Real symmetric A, positive definite B in A x = λ B x | `generalized_symmetric_eigen` | `linalg` |
 | Real symmetric tridiagonal matrix | `tridiagonal_eigenvalues`, `tridiagonal_eigen` | `linalg` |
@@ -104,6 +105,19 @@ fn main() -> puremp::Result<()> {
     Ok(())
 }
 ```
+
+## Complex matrix products
+
+Use `a.adjoint()` to form a conjugate transpose. For matrices of
+`Complex<Float>`, use `a.checked_complex_mul(&b, p, mode)` for AB or
+`a.checked_adjoint_mul(&b, p, mode)` for A*B. The latter computes
+inner products between columns without allocating the transpose.
+Both methods round each output component once and have parallel
+versions with a `_parallel` suffix.
+
+For a Hermitian Gram matrix, use `a.checked_adjoint_mul(&a, p, Nearest)`.
+Rounding toward positive or negative infinity can break the symmetry
+because the imaginary parts of a conjugate pair have opposite signs.
 
 ## Complex factorizations
 

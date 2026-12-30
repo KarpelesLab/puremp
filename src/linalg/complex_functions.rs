@@ -1,9 +1,8 @@
 //! Functions of a complex matrix by scaling and triangular recurrences.
 use super::{
     Error, Float, Int, Matrix, Nearest, Result,
-    complex::{C, accumulate, divide, embed, hermitian, real, rounded, work, zero},
+    complex::{C, divide, embed, hermitian, real, rounded, work, zero},
     complex_schur,
-    complex_svd::adjoint,
     direct::require_nonsingular,
     one, tolerance,
 };
@@ -30,19 +29,31 @@ fn map(a: &M, mut f: impl FnMut(&C) -> Result<C>) -> Result<M> {
 }
 
 fn product(a: &M, b: &M, w: u64) -> Result<M> {
+    // Triangular and banded series can spend most of their time on
+    // zero terms. Build one nonzero column at a time. These internal
+    // products use nearest rounding and omit exact zeros as before.
     let n = a.rows();
+    if n < 6 || b.as_slice().iter().filter(|z| is_zero(z)).count() < n * n / 4 {
+        return a.checked_complex_mul(b, w, Nearest);
+    }
     let mut out = M::filled(zero(w), n, n);
-    for i in 0..n {
-        for k in 0..n {
-            let x = a.get(i, k);
-            if !is_zero(x) {
-                for j in 0..n {
-                    let y = b.get(k, j);
-                    if !is_zero(y) {
-                        out.set(i, j, accumulate(out.get(i, j), x, y, w)?);
-                    }
-                }
-            }
+    let mut column = alloc::vec::Vec::with_capacity(n);
+    for j in 0..n {
+        column.clear();
+        column.extend(
+            (0..n)
+                .map(|k| (k, b.get(k, j)))
+                .filter(|(_, z)| !is_zero(z)),
+        );
+        if column.is_empty() {
+            continue;
+        }
+        for i in 0..n {
+            let pairs = column.iter().filter_map(|&(k, y)| {
+                let x = a.get(i, k);
+                (!is_zero(x)).then_some((x, y))
+            });
+            out.set(i, j, C::dot_pairs::<false>(pairs, w, Nearest)?);
         }
     }
     Ok(out)
@@ -97,7 +108,7 @@ fn finish(a: &M, value: &M, p: u64) -> Result<M> {
 }
 
 fn transform(a: &M, q: &M, t: &M, w: u64, p: u64) -> Result<M> {
-    finish(a, &product(&product(q, t, w)?, &adjoint(q), w)?, p)
+    finish(a, &product(&product(q, t, w)?, &q.adjoint(), w)?, p)
 }
 
 fn scale(z: &C, n: i128) -> Result<C> {
@@ -157,10 +168,9 @@ fn triangular_root(t: &M, w: u64) -> Result<M> {
         }
         r.set(j, j, z.checked_sqrt(w, Nearest)?);
         for i in (0..j).rev() {
-            let mut rhs = t.get(i, j).clone();
-            for k in i + 1..j {
-                rhs = accumulate(&rhs, &r.get(i, k).neg(), r.get(k, j), w)?;
-            }
+            let rhs = t
+                .get(i, j)
+                .residual_pairs::<false>((i + 1..j).map(|k| (r.get(i, k), r.get(k, j))), w)?;
             let d = r.get(i, i).add(r.get(j, j));
             if is_zero(&d) {
                 return Err(Error::NoConvergence);

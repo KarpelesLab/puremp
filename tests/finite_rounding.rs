@@ -188,6 +188,27 @@ fn vanished_logarithmic_moments() {
 }
 
 #[test]
+fn dense_moments_include_prime_squares_and_skip_zero_coefficients() {
+    // Through 17² with a(17) = 0. The constant is zero and at this t
+    // the scaled components round like −M₂/2 and −M₁ respectively.
+    let mut a: Vec<i32> = (1..=289).map(|j| j % 7 - 3).collect();
+    a[0] = 1;
+    assert_eq!(a.iter().sum::<i32>(), 0);
+    scaled(
+        &polynomial(&a),
+        Complex::new(Float::zero(1), step(6000)),
+        (
+            12000,
+            "31.09904300841536755826865521507387500111531480992653105796655494744645924513231718998175842195487507",
+        ),
+        (
+            6000,
+            "9.613090156115813909026653706494785418116049666976966593897495667727107975163528283435367847869341211",
+        ),
+    );
+}
+
+#[test]
 fn small_residual_after_exact_grouping() {
     // (1−2^−s)(1−3^−s)(1+2^9000(1−5^−s)). The mixed coefficient
     // of ln(2) ln(3) survives cancellation of 9000-bit weights.

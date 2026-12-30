@@ -27,6 +27,11 @@ rounding directly to the requested precision. Agreement certifies
 the real result even when A has more bits than the working precision
 or the correction is much smaller than one working ulp of A.
 
+For dense tables, the evaluator computes one logarithm per prime
+and adds logarithms along the prime factorization of each index.
+Only primes up to √N need a cached logarithm. For short or sparse
+tables it computes one logarithm per active index above 1.
+
 If an enclosure of Mₖ contains zero, the code can expand
 ln n = ∑ eₚ(n) ln p using the prime exponents of n. It combines
 the integer weights of each product of prime logarithms before

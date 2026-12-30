@@ -1,6 +1,7 @@
 //! Taylor evaluation near zero. Keep the integer summatory function
 //! separate from the logarithmic moments through final rounding.
 use super::{B, C, Float, Int, Nearest, Pair, Result, RoundingMode, Up, mul, rounded, zero};
+use crate::int_roots::primes_up_to;
 use alloc::{vec, vec::Vec};
 
 mod cancellation;
@@ -18,24 +19,39 @@ fn sum(a: &[Entry<'_>]) -> Int {
     sum(l).add(&sum(r))
 }
 
-// M_k = Σ a(n) ln(n)^k for k=1,…,degree. Stream each coefficient
-// through all powers to need only one log per active index.
-fn moments(a: &[Entry<'_>], degree: usize, w: u64) -> Result<Vec<B>> {
-    let mut moments = vec![B::integer(0, w); degree];
-    for &(j, c) in a {
-        let n = B::integer(j as u64, w).lo;
-        let log = B::at(|m| n.checked_ln(w, m))?;
-        let mut v = B::at(|m| Ok(Float::from_int(c, w, m)))?;
-        for moment in &mut moments {
-            v = v.mul(&log)?;
-            *moment = moment.add(&v);
-        }
+fn logarithm(j: u64, w: u64) -> Result<B> {
+    let n = B::integer(j, w).lo;
+    B::at(|m| n.checked_ln(w, m))
+}
+
+fn add_term(moments: &mut [B], c: &Int, log: &B) -> Result<()> {
+    let mut v = B::at(|m| Ok(Float::from_int(c, log.lo.precision(), m)))?;
+    for moment in moments {
+        v = v.mul(log)?;
+        *moment = moment.add(&v);
     }
-    Ok(moments)
+    Ok(())
+}
+
+// As in Evaluation::subtree, follow the nonincreasing prime
+// factorization of each index. Every factor after the first is
+// at most √N, so only that prefix of prime logs is cached.
+fn visit(a: &[Int], j: usize, log: &B, small: &[(usize, B)], moments: &mut [B]) -> Result<()> {
+    if !a[j - 1].is_zero() {
+        add_term(moments, &a[j - 1], log)?;
+    }
+    for (i, (p, v)) in small.iter().enumerate() {
+        if *p > a.len() / j {
+            break;
+        }
+        visit(a, j * p, &log.add(v), &small[..=i], moments)?;
+    }
+    Ok(())
 }
 
 struct Expansion<'a> {
     terms: Vec<Entry<'a>>,
+    table: &'a [Int],
     s: &'a C,
     constant: Float,
     // Σ_{n>1} |a(n)| ≤ 2^size, 16 (|Re s| + |Im s|) ≤ 2^(−decay).
@@ -46,6 +62,30 @@ struct Expansion<'a> {
 }
 
 impl Expansion<'_> {
+    // M_k = Σ a(n) ln(n)^k for k=1,…,degree. A prime factor
+    // traversal saves logarithms on dense tables. For short or
+    // sparse tables, visit just the active indices directly.
+    fn moments(&self, degree: usize, w: u64) -> Result<Vec<B>> {
+        let mut moments = vec![B::integer(0, w); degree];
+        let n = self.table.len();
+        if n >= 128 && 2 * self.terms.len() >= n {
+            let mut small = Vec::new();
+            for p in primes_up_to(n as u64) {
+                let log = logarithm(p, w)?;
+                let p = p as usize;
+                if p <= n / p {
+                    small.push((p, log.clone()));
+                }
+                visit(self.table, p, &log, &small, &mut moments)?;
+            }
+        } else {
+            for &(j, c) in &self.terms {
+                add_term(&mut moments, c, &logarithm(j as u64, w)?)?;
+            }
+        }
+        Ok(moments)
+    }
+
     fn correction(&mut self, degree: usize, w: u64) -> Result<Pair> {
         let z = (
             B::point(&self.s.re.round(w, Nearest).neg()),
@@ -54,7 +94,7 @@ impl Expansion<'_> {
         let diagonal = self.s.re.abs() == self.s.im.abs();
         let mut power = (B::integer(1, w), B::integer(0, w));
         let mut delta = zero(w);
-        for (i, mut moment) in moments(&self.terms, degree, w)?.into_iter().enumerate() {
+        for (i, mut moment) in self.moments(degree, w)?.into_iter().enumerate() {
             let k = i + 1;
             let (x, y) = mul(&power, &z)?;
             let divisor = B::integer(k as u64, w);
@@ -180,6 +220,7 @@ pub(super) fn evaluate(
     let mut expansion = Expansion {
         constant,
         size: i64::from(largest) + i64::from(terms.len().ilog2()) + 1,
+        table: &a[..terms.last().unwrap().0],
         terms,
         s,
         decay,

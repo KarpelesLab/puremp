@@ -94,7 +94,7 @@
 )]
 #![cfg_attr(
     feature = "lfunctions",
-    doc = "- [`lfunctions`] expands exact Euler factors and evaluates Dirichlet characters, real and complex L-functions and their completions."
+    doc = "- [`lfunctions`] covers Euler factors, Dirichlet series, characters, quadratic fields, modular forms and critical L-values."
 )]
 #![cfg_attr(
     feature = "primality",

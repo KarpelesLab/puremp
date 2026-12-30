@@ -7,6 +7,10 @@ looks up the mathematical index n. Indices after N are unknown.
 Choose matching bounds for convolution, using `truncate` to shorten
 either input when needed.
 
+For multiplicative coefficients, the
+[logarithmic derivative](log_derivative.md) stores exact traces at
+prime powers and supports reconstruction of the original table.
+
 ### Multiplication and inversion
 
 Multiplying two Dirichlet series gives the convolution

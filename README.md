@@ -238,6 +238,13 @@ The precision limit does not cap total memory. Ordinary elementary methods
 such as `sin` allow 65536 extra bits and can panic on exhaustion or exponent overflow.
 Use `checked_zeta` for nonnegative arguments or `checked_riemann_zeta`
 for either sign. Both exclude the pole at one.
+With `float` and `complex`, the [zeta guide](docs/complex_zeta.md)
+covers exact rational Hurwitz shifts, derivatives, pole removal,
+Stieltjes constants, Riemann xi, the Riemann–Siegel theta function
+and Hardy Z. Adding `interval` lets you
+[certify critical-line zero brackets](docs/complex_zeta.md#certified-zeros-on-the-critical-line)
+and test uniqueness inside each returned interval.
+
 `checked_ln_gamma` takes positive real arguments. `checked_gamma` also
 handles negative nonintegers. For positive inputs at least 2⁶³ the
 ordinary `gamma` returns infinity and `checked_gamma` reports overflow.
@@ -286,8 +293,53 @@ assert_eq!(beta.checked_l(&s, 128, Nearest)?, Float::checked_catalan(128, Neares
 # Ok::<(), puremp::Error>(())
 ```
 
-The `numberfield` feature adds `Order::dedekind_zeta_coefficients`.
-It counts nonzero integral ideals by norm, starting with norm one.
+The following guides cover the main calculations.
+
+| Task | Start with |
+|---|---|
+| Compute exact special values and power sums | [Bernoulli and Euler numbers and polynomials](docs/bernoulli.md) with `rational`. Add `poly` for reusable polynomials. |
+| Change local parameters or recover a denominator from traces | [`EulerFactor`](docs/euler_factors.md) for tensor products, symmetric and exterior powers, and unramified base change |
+| Multiply or invert arithmetic functions | [`DirichletSeries` and `EulerProductPlan`](docs/dirichlet_series.md), including [logarithmic derivatives](docs/log_derivative.md) |
+| Sum a character or compute its root number | [`DirichletCharacter`](docs/dirichlet_l.md) for exact periods, arbitrary integer endpoints, Gauss and Jacobi sums |
+| Count ideals and compute residues | [`QuadraticZeta`](docs/quadratic_zeta.md) for fundamental discriminants. With `numberfield`, `Order::dedekind_zeta_coefficients` counts ideals by norm in general number fields. |
+| Compute Fourier coefficients | [`QExpansion` and `ModularFormBasis`](docs/modular_forms.md) for Eisenstein series, Δ, j, eta quotients, theta series and Hecke operators |
+| Evaluate critical values | [`LevelOneCuspForm`](docs/cusp_l.md) for ordinary and completed values and [exact period relations](docs/periods.md) for level-one cusp forms |
+
+For example, this computes an exact quotient of completed values of
+Ramanujan's discriminant Δ and checks its functional equation at
+128-bit precision.
+
+```rust
+use puremp::{Rational, RoundingMode::Nearest, lfunctions::LevelOneCuspForm};
+
+let delta = LevelOneCuspForm::discriminant();
+let periods = delta.critical_periods()?;
+assert_eq!(periods.quotient(3, 1)?, "691/1620".parse::<Rational>()?);
+let values = delta.checked_completed_critical_values(128, Nearest)?;
+assert_eq!(values[0], values[10]); // Λ(Δ,1) = Λ(Δ,11)
+# Ok::<(), puremp::Error>(())
+```
+
+For a finite table, `checked_partial_sum` evaluates only the supplied
+coefficients. To [enclose the infinite series](docs/dirichlet_series.md#enclosing-an-infinite-series),
+enable `interval` and supply a valid bound on every omitted coefficient.
+For example, the coefficients of ζ are all one.
+
+```rust
+use puremp::{Float, Rational, RoundingMode::Nearest, lfunctions::DirichletSeries};
+
+let z = DirichletSeries::zeta(100)?;
+let s = Float::from_f64(12., 53, Nearest);
+let range = z.enclose_sum(&s, &Rational::ONE, 0, 110)?;
+assert_eq!(range.unique_rounding(53, Nearest)?, Some(s.checked_riemann_zeta(53, Nearest)?));
+# Ok::<(), puremp::Error>(())
+```
+
+See also the [C header](include/puremp.h),
+[Python examples](python/README.md#dirichlet-characters-and-l-functions),
+[optional WebAssembly build](wasm/LFUNCTIONS.md) and [calculator](docs/cli.md).
+The [reference checks](docs/differential.md#analytic-functions-and-character-sums)
+and [timing comparisons](docs/comparison.md) include commands for local runs.
 
 ## Algebra, derivatives and numerical solvers
 
@@ -612,7 +664,7 @@ component order, validation and examples.
 | `fft` | ✔ | [Fourier, sine and cosine transforms](docs/fft.md), convolution and correlation. Add `matrix` for 2D transforms or `poly` for polynomial products (implies `complex` and `float`) |
 | `linalg` | ✔ | LU, Cholesky, QR, SVD, real Schur form, matrix functions and Fréchet derivatives, verified linear solves, least squares and condition numbers. Add `complex` for general eigenpairs and complex factorizations (implies `matrix` and `float`) |
 | `series` | ✔ | [Taylor series, reversion and Padé approximants](docs/series.md) (implies `rational`) |
-| `lfunctions` | ✔ | [Euler factors, characters and L-functions](#euler-factors-and-dirichlet-l-functions) (implies `poly`, `matrix`, `complex` and `float`) |
+| `lfunctions` | ✔ | [Euler factors, Dirichlet series, modular forms and L-functions](#euler-factors-and-dirichlet-l-functions) (implies `poly`, `matrix`, `complex` and `float`) |
 | `symbolic` | ✔ | Exact polynomial expressions (implies `multivariate`) |
 | `units` | ✔ | SI dimensions and exact quantities (implies `rational`) |
 | `lattice` | ✔ | Exact LLL, certified floating-point LLL, BKZ transforms and statistics, membership, [bounded search](docs/parallel.md#bounded-search), shortest and closest vectors, [reusable closest-vector plans](docs/parallel.md#closest-vector-queries) and sieving (implies `rational`) |

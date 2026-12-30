@@ -232,7 +232,7 @@ runs, so the individual ratios are indicative.
 | 32,768 | 12,118.67 | 2,210.11 |
 | 49,152 | 29,920.38 | 11,660.26 |
 
-### Earlier exponentials and logarithms
+### High-precision exponentials and logarithms
 
 The table gives median thread CPU times in milliseconds on a Linux
 Ryzen Threadripper 9970X with Rust 1.101.0, seven samples per row. The

@@ -240,7 +240,7 @@ L(−n,χ) = −qⁿ/(n+1) ∑_{a=1}^q χ(a) B_{n+1}(a/q).
 
 The exact computation supports 0 ≤ n ≤ 512 and q (n+1)² ≤ 2²⁵.
 At s = 1 the real implementation uses the
-[finite formulas for quadratic residues at the pole](quadratic_zeta.md#values-and-the-pole-at-one)
+[quadratic zeta residue formulas](quadratic_zeta.md#values-and-the-pole-at-one)
 for the primitive character. These avoid the progression term limit.
 At other arguments, the implementation evaluates the primitive
 character by Euler–Maclaurin summation on arithmetic progressions, or

@@ -6,6 +6,64 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html) from `1.0.0`
 onward (pre-`1.0`, minor versions may contain breaking changes).
 
 ## [Unreleased]
+
+### Added
+
+- [Exact Dirichlet series](docs/dirichlet_series.md), reusable Euler product
+  plans, twists, convolution, inversion, powers and
+  [logarithmic derivative coefficients](docs/log_derivative.md).
+  Evaluate finite sums at integer, real and complex arguments. With
+  `interval`, supply a coefficient bound to enclose an infinite series.
+- [Local factor reconstruction](docs/euler_factors.md) from traces,
+  unramified base change, power substitution and parameter scaling.
+  [Dirichlet characters](docs/dirichlet_l.md) now support prefix sums
+  through arbitrary integer endpoints, Gauss sums at any frequency,
+  Jacobi sums, root numbers and L-function derivatives.
+- [Quadratic Dedekind zeta functions](docs/quadratic_zeta.md) with ideal
+  counts, exact special values, derivatives, Laurent coefficients at
+  one, Euler–Kronecker constants, completions and entire xi functions.
+- [Modular forms](docs/modular_forms.md) with exact Laurent expansions,
+  Eisenstein series, Δ, j, eta quotients, theta series, partitions,
+  Hecke operators, Serre derivatives and level-one decomposition.
+  Level-one cusp forms support [critical L-values](docs/cusp_l.md)
+  and [exact relations between periods](docs/periods.md).
+- [Analytic functions](docs/complex_zeta.md) including rational Hurwitz
+  shifts, regularized zeta functions and derivatives, Stieltjes constants
+  through order 256, complex digamma and polygamma, Riemann xi,
+  Riemann–Siegel theta, Hardy Z and its derivative. Interval Newton
+  iteration can certify critical-line zero brackets and uniqueness.
+- [Exact Bernoulli and Euler numbers and polynomials](docs/bernoulli.md),
+  power sums and rational zeta values at nonpositive integers.
+  `Rational` accepts decimal scientific notation with exponent magnitude
+  up to 65,536.
+- A shared `RealFunction` registry for real expressions and the
+  [calculator](docs/cli.md), including function discovery, exact
+  special values and modular coefficients.
+- New [C](include/puremp.h), [Python](python/README.md) and
+  [optional WebAssembly](wasm/LFUNCTIONS.md) interfaces, plus
+  [seeded reference checks](docs/differential.md#analytic-functions-and-character-sums)
+  for analytic functions and exact coefficients.
+
+### Changed
+
+- Reuse progression powers and Euler–Maclaurin corrections in zeta
+  and L-functions. Store character periods in two bytes per residue,
+  split primitive Gauss sums at prime powers and use a bounded sine
+  recurrence for real quadratic L-values at one.
+- Use [variable precision and argument reduction](docs/comparison.md#variable-precision-for-elementary-functions)
+  in elementary functions. Shorten complex gamma shifts at high
+  imaginary arguments and recover isolated large Bernoulli and Euler
+  numbers via bounded Euler products.
+- Balance large Euler products, accelerate packed polynomial and
+  q-series products, and pass integer matrices and Euler factors
+  directly across the C and Python interfaces.
+
+### Fixed
+
+- Resolve exact cancellation and directed rounding boundaries in
+  complex character sums, gamma and zeta near zeros and poles.
+  Retain small Euler factors in induced L-values close to zero.
+
 ## [0.3.13](https://github.com/KarpelesLab/puremp/compare/v0.3.12...v0.3.13) - 2026-12-30
 
 ### Added

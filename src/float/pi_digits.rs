@@ -4,6 +4,8 @@ use super::{Float, RoundingMode::TowardNegative};
 use crate::{Error, Nat, Result};
 use alloc::string::String;
 
+mod bbp;
+
 impl Float {
     /// The decimal expansion of π, truncated after exactly `places`
     /// fractional digits. Returns `"3"` at zero places. The result includes

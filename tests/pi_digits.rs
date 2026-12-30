@@ -40,3 +40,45 @@ fn decimal_grid_contains_pi() {
         assert_eq!(s, Float::pi_digits_parallel(n).unwrap());
     }
 }
+
+#[test]
+fn bbp_matches_full_hexadecimal_expansion() {
+    let digits = Float::pi_hex_digits(8192).unwrap();
+    let prefix = &digits[2..];
+    for (start, n) in [(0, 4096), (123, 91), (777, 512), (7000, 6), (0, 0)] {
+        assert_eq!(
+            Float::pi_hex_block(start as u64, n as u32).unwrap(),
+            &prefix[start..start + n]
+        );
+    }
+    // Include zero-prefixed blocks, near-carries and the change from
+    // a wrapping fixed-point accumulator to the wider implementation.
+    for k in 0..256 {
+        for n in [1, 8, 24, 25, 32] {
+            assert_eq!(
+                Float::pi_hex_block(k as u64, n as u32).unwrap(),
+                &prefix[k..k + n]
+            );
+        }
+    }
+    assert_eq!(Float::pi_hex_block(u64::MAX, 0).unwrap(), "");
+    assert_eq!(Float::pi_hex_block(0, 4097), Err(Error::ResourceLimit));
+    assert_eq!(
+        Float::pi_hex_block((1 << 26) + 1, 1),
+        Err(Error::ResourceLimit)
+    );
+    assert_eq!(Float::pi_hex_block(u64::MAX, 24), Err(Error::ResourceLimit));
+}
+
+#[test]
+#[ignore = "compare distant BBP blocks against a million-digit prefix in release mode"]
+fn distant_hexadecimal_blocks() {
+    let digits = Float::pi_hex_digits(1_000_032).unwrap();
+    for offset in [314, 3141, 31415, 314159, 1_000_000] {
+        let start = std::time::Instant::now();
+        let s = Float::pi_hex_block(offset, 24).unwrap();
+        println!("offset {offset}: {s} in {:?}", start.elapsed());
+        let i = offset as usize + 2;
+        assert_eq!(s, &digits[i..i + 24]);
+    }
+}

@@ -117,6 +117,7 @@ fn gamma(z: &C, p: u64, mode: RoundingMode, log: bool) -> Result<C> {
     })
 }
 
+mod hurwitz;
 mod progressions;
 pub(crate) use progressions::Progressions;
 

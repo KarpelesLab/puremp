@@ -5,7 +5,7 @@ use super::{
     B, C, Error, Float, Nearest, Pair, Result, RoundingMode, add, bernoulli_coefficients, div,
     exp_bounds, inverse, mul, scale,
 };
-use RoundingMode::TowardPositive as Up;
+use RoundingMode::{TowardNegative as Down, TowardPositive as Up};
 use alloc::{vec, vec::Vec};
 
 // For a composite j=uv, j^(-s) is the product of u^(-s) and v^(-s).
@@ -101,6 +101,7 @@ fn magnitude(x: &Pair) -> Float {
 struct Correction {
     coefficients: Vec<Pair>,
     bound: Float,
+    imag: Option<(Float, Float)>,
 }
 
 impl Correction {
@@ -125,18 +126,32 @@ impl Correction {
         // magnitude is bounded by |c_n v| z^(1−2n) times
         // |s+2n−1|/(Re(s)+2n−1). Use the 1-norm throughout.
         let last = shift(2 * n - 1);
-        let ratio =
-            B::integer(1, w)
-                .hi
-                .add(&s.1.magnitude().checked_div(&last.0.lo, w, Up)?, w, Up);
-        let bound = magnitude(coefficients.last().unwrap()).checked_mul(&ratio, w, Up)?;
+        let c = coefficients.last().unwrap();
+        let b = s.1.magnitude();
+        let fraction = b.checked_div(&last.0.lo, w, Up)?;
+        let ratio = B::integer(1, w).hi.add(&fraction, w, Up);
+        let bound = magnitude(c).checked_mul(&ratio, w, Up)?;
+        // Near the real axis the imaginary part may be much smaller
+        // than this bound. Write D = c_n (s+2n−1), J = Re(s)+2n−1.
+        // Bound |Im D|/J separately. In the integral the phase factor
+        // has imaginary part bounded by |Im s| ln(qx), x >= z > 1.
+        // Its weighted mean logarithm equals ln t + 1/J.
+        let imag = if !b.is_zero() && b < Float::from_f64(0.03125, 1, Nearest) {
+            let a =
+                c.1.magnitude()
+                    .add(&c.0.magnitude().checked_mul(&fraction, w, Up)?, w, Up);
+            Some((a, bound.checked_mul(&b, w, Up)?))
+        } else {
+            None
+        };
         Ok(Self {
             coefficients,
             bound,
+            imag,
         })
     }
 
-    fn evaluate(&self, v: &Pair, x: &B, real: bool) -> Result<Pair> {
+    fn evaluate(&self, v: &Pair, x: &B, t: &B, real: bool) -> Result<Pair> {
         let w = x.lo.precision();
         let n = self.coefficients.len() as u64;
         let square = x.mul(x)?;
@@ -154,19 +169,66 @@ impl Correction {
         } else {
             mul(v, &scale(&h, x)?)?
         };
-        let err = self
-            .bound
-            .checked_mul(&pow_up(&x.hi, 2 * n - 1)?, w, Up)?
-            .checked_mul(&magnitude(v), w, Up)?;
-        Ok((
-            term.0.widen(&err),
-            if real {
-                B::integer(0, w)
-            } else {
-                term.1.widen(&err)
-            },
-        ))
+        let radius = pow_up(&x.hi, 2 * n - 1)?.checked_mul(&magnitude(v), w, Up)?;
+        let err = self.bound.checked_mul(&radius, w, Up)?;
+        let imag = if real {
+            B::integer(0, w)
+        } else if let Some((a, b)) = &self.imag {
+            // J≥1 and ln(t) ≤ ceil(log₂ t) for t≥1.
+            let upper = t.hi.exponent().unwrap() + w as i64 + 1;
+            let log = B::integer(upper as u64, w);
+            let factor = a.add(&b.checked_mul(&log.hi, w, Up)?, w, Up);
+            term.1.widen(&factor.checked_mul(&radius, w, Up)?)
+        } else {
+            term.1.widen(&err)
+        };
+        Ok((term.0.widen(&err), imag))
     }
+}
+
+fn ln_positive(x: &B) -> Result<B> {
+    let w = x.lo.precision();
+    Ok(B {
+        lo: x.lo.checked_ln(w, Down)?,
+        hi: x.hi.checked_ln(w, Up)?,
+    })
+}
+
+// (exp(u)−1)/u near zero. For |u| ≤ 1/2 all successive terms
+// decrease by a factor at least two, so twice the 1-norm of the
+// first omitted term bounds both remainder components.
+fn exprel(u: &Pair) -> Result<Pair> {
+    let w = u.0.lo.precision();
+    let zero = B::integer(0, w);
+    if u.1.lo.is_zero() && u.1.hi.is_zero() {
+        // ∫₀¹ exp(tx) dt is increasing on the whole real line.
+        let x = B {
+            lo: u.0.lo.checked_exprel(w, Down)?,
+            hi: u.0.hi.checked_exprel(w, Up)?,
+        };
+        return Ok((x, zero));
+    }
+    let threshold = B::integer(1, w).lo.checked_ldexp(-(w as i64))?;
+    let imag_threshold = threshold.checked_mul(&u.1.magnitude(), w, Up)?;
+    let mut term = (B::integer(1, w), zero);
+    let mut sum = term.clone();
+    for k in 1..=w + 16 {
+        term = div(mul(&term, u)?, &B::integer(k + 1, w))?;
+        let size = magnitude(&term);
+        if size <= threshold && term.1.magnitude() <= imag_threshold {
+            let radius = size.checked_ldexp(1)?;
+            // The next imaginary component is bounded by half the
+            // current one plus |Im u| times the current 1-norm.
+            // Sum this inequality to retain tiny imaginary parts.
+            let mixing = size
+                .checked_mul(&u.1.magnitude(), w, Up)?
+                .checked_ldexp(2)?;
+            let imag = term.1.magnitude().checked_ldexp(1)?.add(&mixing, w, Up);
+            return Ok((sum.0.widen(&radius), sum.1.widen(&imag)));
+        }
+        sum = add(&sum, &term);
+    }
+    Err(Error::ResourceLimit)
 }
 
 pub(crate) struct Progressions {
@@ -223,40 +285,94 @@ impl Progressions {
         })
     }
 
-    // At s=1 return the finite part. The common residue 1/q cancels in
-    // a nonprincipal character sum. Callers reject uncancelled poles.
+    // Moduli above one are used only for primitive nonprincipal
+    // character sums. Remove the common pole near 1, before summation.
+    // Its contribution vanishes since Σ χ(a) = 0 over a full period.
     pub(crate) fn sum(&mut self, residue: u64) -> Result<Pair> {
+        let w = self.s.0.lo.precision();
+        let regular = self.q > 1
+            && self
+                .s
+                .0
+                .sub(&B::integer(1, w))
+                .magnitude()
+                .add(&self.s.1.magnitude(), w, Up)
+                <= Float::from_f64(0.03125, 1, Nearest);
+        self.integer_sum(residue, regular)
+    }
+
+    fn integer_sum(&mut self, residue: u64, regular: bool) -> Result<Pair> {
         let (m, q) = (self.m, self.q);
-        let (a, b) = &self.s;
-        let w = a.lo.precision();
+        let w = self.s.0.lo.precision();
         debug_assert!((1..=q).contains(&residue));
-        let two = B::integer(2, w);
-        let zero = B::integer(0, w);
-        let real = b.lo.is_zero();
-        let mut sum = (zero.clone(), zero.clone());
+        let mut sum = (B::integer(0, w), B::integer(0, w));
         for k in 0..m - 1 {
             let t = (residue + k * q) as usize;
             sum = add(&sum, &self.powers.at(t, &self.s)?);
         }
         let t = residue + (m - 1) * q;
         let v = self.powers.at(t as usize, &self.s)?;
-        let size = B::integer(q, w);
-        let end = B::integer(t, w);
-        // t^{-s}/2 + t^{1-s}/(q(s-1)).
-        let integral = if let Some(reciprocal) = &self.reciprocal {
-            let z = end.div(&size)?;
-            if real {
-                (v.0.mul(&z)?.mul(&reciprocal.0)?, zero.clone())
-            } else {
-                mul(&scale(&v, &z)?, reciprocal)?
+        self.finish(sum, v, B::integer(t, w), regular)
+    }
+
+    pub(super) fn hurwitz(&mut self, offset: &B, regular: bool) -> Result<Pair> {
+        let w = self.s.0.lo.precision();
+        debug_assert_eq!(self.q, 1);
+        let one = B::integer(1, w);
+        if offset.lo == one.lo && offset.hi == one.hi {
+            return self.integer_sum(1, regular);
+        }
+        let mut sum = (B::integer(0, w), B::integer(0, w));
+        let at = |x: &B| -> Result<Pair> {
+            let l = ln_positive(x)?;
+            let real = self.s.0.mul(&l)?.neg();
+            if self.s.1.lo.is_zero() {
+                return Ok((real.exp()?, B::integer(0, w)));
             }
-        } else {
-            let log = B::at(|r| end.lo.checked_ln(w, r))?;
-            (log.neg().div(&size)?, zero.clone())
+            exp_bounds(&real, &self.s.1.mul(&l)?.neg())
         };
-        sum = add(&add(&sum, &div(v.clone(), &two)?), &integral);
-        let corr = self.correction.evaluate(&v, &size.div(&end)?, real)?;
-        let (x, y) = add(&sum, &corr);
-        Ok((x, if real { zero } else { y }))
+        for k in 0..self.m - 1 {
+            let t = offset.add(&B::integer(k, w));
+            sum = add(&sum, &at(&t)?);
+        }
+        let t = offset.add(&B::integer(self.m - 1, w));
+        self.finish(sum, at(&t)?, t, regular)
+    }
+
+    // t^(1−s)/(q(s−1)), optionally subtracting 1/(q(s−1)).
+    fn integral(&self, v: &Pair, t: &B, q: &B, regular: bool) -> Result<Pair> {
+        let w = t.lo.precision();
+        let one = B::integer(1, w);
+        let zero = B::integer(0, w);
+        if regular {
+            let log = ln_positive(t)?;
+            let u = scale(&(one.sub(&self.s.0), self.s.1.neg()), &log)?;
+            if magnitude(&u) <= Float::from_f64(0.5, 1, Nearest) {
+                // −ln(t) exprel((1−s) ln t)/q is analytic at s=1.
+                return scale(&exprel(&u)?, &log.neg().div(q)?);
+            }
+        }
+        let reciprocal = self.reciprocal.as_ref().ok_or(Error::Domain)?;
+        let z = t.div(q)?;
+        let mut r = v.0.mul(&z)?;
+        if regular {
+            r = r.sub(&one.div(q)?);
+        }
+        if self.s.1.lo.is_zero() {
+            Ok((r.mul(&reciprocal.0)?, zero))
+        } else {
+            mul(&(r, v.1.mul(&z)?), reciprocal)
+        }
+    }
+
+    fn finish(&self, sum: Pair, v: Pair, t: B, regular: bool) -> Result<Pair> {
+        let w = t.lo.precision();
+        let real = self.s.1.lo.is_zero();
+        let size = B::integer(self.q, w);
+        let integral = self.integral(&v, &t, &size, regular)?;
+        let corr = self.correction.evaluate(&v, &size.div(&t)?, &t, real)?;
+        let total = add(&add(&sum, &div(v, &B::integer(2, w))?), &integral);
+        let (x, y) = add(&total, &corr);
+        Ok((x, if real { B::integer(0, w) } else { y }))
     }
 }

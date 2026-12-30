@@ -35,6 +35,10 @@ test('web module initializes from a Wasm response and evaluates expressions', as
     assert.equal(squared.toString(), '9/4');
     squared.free();
     assert.equal(Float.pi(128).toFixed(16), '3.1415926535897932');
+    const base = new Float('-8', 72);
+    assert.equal(base.powRatio(-4n, 6).toNumber(), 0.25);
+    assert.equal(base.powi(-2).toNumber(), 1 / 64);
+    base.free();
     const x = new Float('1', 72);
     assert.equal(integrate(t => t.mul(t), new Float("0", 72), x, 72,
         new Float("0.00000001", 72)).value.toFixed(6), "0.333333");

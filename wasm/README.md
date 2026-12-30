@@ -193,7 +193,7 @@ precision while rounding up. `x.round(80)` changes precision to 80 bits.
 
 | Group | Methods |
 | --- | --- |
-| Arithmetic | `sqrt`, `cbrt`, `rootn(n)`, `recipSqrt`, `pow`, `hypot`, `agm`, `fma(multiplier, addend)` with one rounding |
+| Arithmetic | `sqrt`, `cbrt`, `rootn(n)`, `recipSqrt`, `pow`, `powi(n)`, `powRatio(n, d)`, `hypot`, `agm`, `fma(multiplier, addend)` with one rounding |
 | Exponentials and logarithms | `exp`, `exp2`, `exp10`, `expm1`, `ln`, `log2`, `log10`, `log1p`, `log1mexp`, `logaddexp` |
 | Shifted functions | `exp2m1`, `exp10m1`, `log2p1`, `log10p1` |
 | Exponential ratio and log remainder | `exprel` for (exp(x) − 1)/x with value 1 at zero, `log1pmx` for ln(1 + x) − x |
@@ -233,6 +233,16 @@ extracted Float handles have independent lifetimes.
 
 `rootn(n)` takes a positive integer index. Negative values require an odd
 index. `recipSqrt()` computes the reciprocal square root with one rounding.
+
+For an exact exponent use `powi(n)` or `powRatio(n, d)`. Both take
+a safe integer JavaScript number or a signed 64-bit BigInt for n.
+The denominator d must be a positive integer number through 2³²−1.
+The fraction is reduced before checking the domain, so a negative
+base works whenever the reduced denominator is odd. For example,
+`new Float('-8', 80).powRatio(-4n, 6)` gives exactly 1/4.
+Both methods accept optional precision and rounding mode and round
+only the final result.
+
 For elliptic functions, the parameter `m` is the square of the modulus,
 `phi` is the amplitude in radians and `n` is the characteristic. These
 arguments are Floats. The Jacobi methods support `0 ≤ m ≤ 1`.

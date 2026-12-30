@@ -97,6 +97,48 @@ test('rounding modes and single-rounding FMA', () => {
     assert.equal(x.fma(x, y).toNumber(), 0.0625);
 });
 
+test('single-rounding powers with exact signed integer and rational exponents', () => {
+    const a = f(-8, 80);
+    assert.equal(a.powi(-2).precision, 80);
+    assert.equal(a.powi(-2).toRational().toString(), '1/64');
+    assert.equal(a.powRatio(-4n, 6).toRational().toString(), '1/4');
+    assert.equal(a.powRatio(1, 3).toNumber(), -2);
+    assert.equal(f(0).powi(0).toNumber(), 1);
+    assert.equal(f('-0').powRatio(1, 3).toString(), '-0');
+    assert.equal(f(-1).powi(Number.MAX_SAFE_INTEGER).toNumber(), -1);
+    assert.equal(f(-1).powi(-(1n << 63n)).toNumber(), 1);
+    assert.equal(f(-1).powRatio((1n << 63n) - 1n, 3).toNumber(), -1);
+    assert.equal(f(2).powRatio(2 ** 32 - 1, 2 ** 32 - 1).toNumber(), 2);
+    // mpmath, 75 decimal digits before rounding.
+    for (const mode of ['nearest', 'down', 'up', 'zero', 'away']) {
+        const p = 117;
+        const expected = text => new Float(text, p, mode);
+        assert.equal(f(7).powi(-5n, p, mode).compare(
+            expected('0.00005949901826619860772297257095257928244183970964479086095')), 0);
+        assert.equal(f(-7).powRatio(5, 3, p, mode).compare(
+            expected('-25.61513997016080062066651317083585784440972568190326823')), 0);
+        assert.equal(f(2).powRatio(1n, 4294967295, p, mode).compare(
+            expected('1.000000000161385904247235345169554293607816266011942895')), 0);
+    }
+});
+
+test('power exponents reject conversion loss, invalid roots and output overflow', () => {
+    const x = f(2);
+    for (const n of [NaN, Infinity, 2 ** 53, 0.5, -(2 ** 53), '2', false,
+                     1n << 63n, -(1n << 63n) - 1n, 1n << 200n]) {
+        assert.throws(() => x.powi(n), /safe integer|64-bit BigInt/);
+        assert.throws(() => x.powRatio(n, 3), /safe integer|64-bit BigInt/);
+    }
+    for (const d of [0, -1, 0.5, 2 ** 32, NaN, Infinity]) {
+        assert.throws(() => x.powRatio(1, d), /integer/);
+    }
+    assert.throws(() => f(-2).powRatio(2, 4), /domain/);
+    assert.throws(() => f(0).powi(-1), /domain/);
+    assert.throws(() => x.powi(2 ** 25), /exponent/);
+    assert.throws(() => x.powRatio(2, 3, 0), /precision/);
+    assert.throws(() => x.powi(2n, 80, 'other'), /rounding/);
+});
+
 test('checked constants, elementary and special functions', () => {
     assert.equal(Float.pi(200).toFixed(48), '3.141592653589793238462643383279502884197169399375');
     assert.equal(f(2).sqrt().toFixed(42), '1.414213562373095048801688724209698078569672');

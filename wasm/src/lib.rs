@@ -64,6 +64,18 @@ fn digits(n: f64) -> JsResult<u32> {
 fn radix(n: f64) -> JsResult<u32> {
     bounded(n, 2, 62, "radix")
 }
+// Numbers cannot distinguish all consecutive integers past 2^53−1.
+// The checked BigInt conversion also rejects truncation to a low word.
+fn signed_exponent(x: JsValue) -> JsResult<i64> {
+    match x.as_f64() {
+        Some(n) if n.fract() == 0.0 && n.abs() <= 9_007_199_254_740_991.0 => Ok(n as i64),
+        Some(_) => Err(JsError::new("exponent must be a safe integer")),
+        None => {
+            i64::try_from(x).map_err(|_| JsError::new("expected a signed 64-bit BigInt exponent"))
+        }
+    }
+}
+
 fn power(exp: f64, width: u32) -> JsResult<i32> {
     let n = bounded(exp.abs(), 0, i32::MAX as u32, "absolute exponent")?;
     if u64::from(width) * u64::from(n) > MAX_EXPANSION {
@@ -389,6 +401,37 @@ impl Float {
     pub fn round(&self, precision: f64, mode: Option<String>) -> JsResult<Float> {
         Self::wrap(self.0.checked_round(bits(precision)?, rounding(mode)?)?)
     }
+    /// Signed integer power, accepting a safe integer or a signed 64-bit BigInt.
+    pub fn powi(
+        &self,
+        #[wasm_bindgen(unchecked_param_type = "number | bigint")] exponent: JsValue,
+        precision: Option<f64>,
+        mode: Option<String>,
+    ) -> JsResult<Float> {
+        Self::wrap(self.0.checked_powi(
+            signed_exponent(exponent)?,
+            self.p(precision)?,
+            rounding(mode)?,
+        )?)
+    }
+
+    /// Exact exponent n/d. Negative bases require an odd reduced denominator.
+    #[wasm_bindgen(js_name=powRatio)]
+    pub fn pow_ratio(
+        &self,
+        #[wasm_bindgen(unchecked_param_type = "number | bigint")] numerator: JsValue,
+        denominator: f64,
+        precision: Option<f64>,
+        mode: Option<String>,
+    ) -> JsResult<Float> {
+        Self::wrap(self.0.checked_pow_ratio(
+            signed_exponent(numerator)?,
+            bounded(denominator, 1, u32::MAX, "denominator")?,
+            self.p(precision)?,
+            rounding(mode)?,
+        )?)
+    }
+
     /// Real nth root. A negative nonzero value requires odd n.
     pub fn rootn(&self, n: f64, precision: Option<f64>, mode: Option<String>) -> JsResult<Float> {
         let n = bounded(n, 1, u32::MAX, "root index")?;

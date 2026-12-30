@@ -726,6 +726,16 @@ test('quadratic reflection, trivial zeros and poles', () => {
         assert.equal(left.imag.compare(right.imag), 0);
     }
     assert.equal(k.zetaDerivative(f(-2)).toNumber(), 0);
+    assert.equal(k.completedZetaDerivative(z(-2, 0), 53).real.toNumber(), 0.10092399465555583);
+    assert.equal(k.xiDerivative(z(1, 0), 53).real.toNumber(), 0.04878245704131404);
+    for (const name of ['xiDerivative', 'completedZetaDerivative']) {
+        const slope = k[name](z(0.5, 5), 83, 'down');
+        assert.equal(slope.real.toNumber(), 0);
+        assert.equal(slope.imag.precision, 83);
+        assert.deepEqual(components(k[name](z(0.5, 0))), [0, 0]);
+    }
+    assert.throws(() => k.completedZetaDerivative(z(0, 0)), /domain/);
+    assert.throws(() => k.completedZetaDerivative(z(1, 0)), /domain/);
     assert.equal(k.xi(z(0.5, 5)).imag.toNumber(), 0);
     assert.equal(k.xi(z(0, 0)).real.compare(k.xi(z(1, 0)).real), 0);
     assert.throws(() => k.zeta(f(1)), /domain/);

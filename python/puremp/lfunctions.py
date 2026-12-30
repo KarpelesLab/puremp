@@ -1105,7 +1105,7 @@ for _name in ("residue", "finite_part", "euler_kronecker"):
 for _name in ("value", "derivative"):
     _k.optional(_name, _F, _K, _F, _U64, _CInt)
     _k.optional("complex_" + _name, _C, _K, _C, _U64, _CInt)
-for _name in ("completed", "xi"):
+for _name in ("completed", "completed_derivative", "xi", "xi_derivative"):
     _k.optional(_name, _C, _K, _C, _U64, _CInt)
 
 
@@ -1191,9 +1191,17 @@ class QuadraticZeta(_Object):
         """Return the completed zeta function as a Complex, with poles at 0 and 1."""
         return self._evaluate("completed", s, precision, rounding, completed=True)
 
+    def completed_zeta_derivative(self, s, precision=None, rounding=RoundingMode.NEAREST):
+        """Differentiate the completed zeta function, which has poles at 0 and 1."""
+        return self._evaluate("completed_derivative", s, precision, rounding, completed=True)
+
     def xi(self, s, precision=None, rounding=RoundingMode.NEAREST):
         """Return s*(s-1)/2 times the completion, including limits at 0 and 1."""
         return self._evaluate("xi", s, precision, rounding, completed=True)
+
+    def xi_derivative(self, s, precision=None, rounding=RoundingMode.NEAREST):
+        """Differentiate the entire quadratic xi function, including at 0 and 1."""
+        return self._evaluate("xi_derivative", s, precision, rounding, completed=True)
 
 
 _ideal_plan = _API("quadratic_ideal_plan", aggregate=True)

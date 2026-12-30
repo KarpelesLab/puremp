@@ -442,6 +442,11 @@ static void quadratic_values(const PurempFloat *one, const PurempFloat *two,
     pair(puremp_quadratic_zeta_completed(k, s, 53, 0), -0.20186307164751566, -0.24782220132437438);
     pair(puremp_quadratic_zeta_xi(k, s, 53, 0), 0.22484263648594502, 0.022979564838429372);
     pair(puremp_quadratic_zeta_xi(k, z1, 53, 0), 0.25, 0);
+    pair(puremp_quadratic_zeta_completed_derivative(k, s, 53, 0), 0.5019301420152659, -0.24552667201393827);
+    pair(puremp_quadratic_zeta_xi_derivative(k, s, 53, 0), 0.018688930499952763, 0.047954234704899235);
+    pair(puremp_quadratic_zeta_xi_derivative(k, z1, 53, 0), 0.0252199247319785, 0);
+    assert(!puremp_quadratic_zeta_completed_derivative(k, z1, 53, 0));
+    assert(!puremp_quadratic_zeta_xi_derivative(k, s, 0, 0));
     assert(!puremp_quadratic_zeta_residue(NULL, 53, 0));
     assert(!puremp_quadratic_zeta_finite_part(k, 0, 0));
     assert(!puremp_quadratic_zeta_euler_kronecker(k, 53, 5));

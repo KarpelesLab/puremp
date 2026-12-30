@@ -568,6 +568,9 @@ With a `ComplexValue`, use `complexZeta(s)`, `complexZetaDerivative(s)`,
 mode. The ordinary ζ_K has a pole at 1. The completion Λ_K has poles at
 0 and 1. The entire function ξ_K(s) = s(s−1)Λ_K(s)/2 includes both
 limiting values. Both Λ_K and ξ_K are invariant under s ↦ 1−s.
+Their derivatives `completedZetaDerivative(s)` and `xiDerivative(s)`
+take and return `ComplexValue` objects. Both change sign under
+reflection and are purely imaginary on the critical line.
 
 For the expansion ζ_K(1+h) = R/h + C + O(h), `residue(bits, mode?)`
 returns R, `finitePart(bits, mode?)` returns C, and

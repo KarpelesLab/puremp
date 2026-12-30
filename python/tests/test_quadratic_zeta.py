@@ -109,6 +109,23 @@ class QuadraticFields(unittest.TestCase):
         self.assertEqual(k.xi(0.5 + 3j).imag, 0)
         self.assertEqual(k.xi(1.5 + 3j, 89), k.xi(-0.5 - 3j, 89))
 
+    def test_completed_derivatives(self):
+        k = QuadraticZeta(-4)
+        self.assertEqual(k.completed_zeta_derivative(1+1j), 0.5019301420152659 - 0.24552667201393827j)
+        self.assertEqual(k.xi_derivative(1+1j), 0.018688930499952763 + 0.047954234704899235j)
+        self.assertEqual(k.xi_derivative(0), -0.0252199247319785)
+        self.assertEqual(k.xi_derivative(1), 0.0252199247319785)
+        for field in (k, QuadraticZeta(5)):
+            for op in (field.completed_zeta_derivative, field.xi_derivative):
+                self.assertEqual(op(0.5), 0)
+                self.assertEqual(op(0.5 + 2j).real, 0)
+                self.assertEqual(op(-2, 87, RoundingMode.TOWARD_NEGATIVE),
+                                 -op(3, 87, RoundingMode.TOWARD_POSITIVE))
+                self.assertEqual(op(Complex(0.5, 3, 104)).precision, 104)
+            for x in (0, 1):
+                with self.assertRaises(ValueError):
+                    field.completed_zeta_derivative(x)
+
     def test_ownership_and_errors(self):
         k = QuadraticZeta(5)
         self.assertIs(copy.copy(k), k)

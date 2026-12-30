@@ -105,7 +105,9 @@ analytic_methods! {
     complex_zeta => complexZeta: checked_complex_zeta, ComplexValue;
     complex_zeta_derivative => complexZetaDerivative: checked_complex_zeta_derivative, ComplexValue;
     completed_zeta => completedZeta: checked_completed_zeta, ComplexValue;
+    completed_zeta_derivative => completedZetaDerivative: checked_completed_zeta_derivative, ComplexValue;
     xi => xi: checked_xi, ComplexValue;
+    xi_derivative => xiDerivative: checked_xi_derivative, ComplexValue;
 }
 
 /// Reuse character sums to count integral ideals through a bound ≤ 2^56.

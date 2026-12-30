@@ -143,6 +143,17 @@ evaluate!(
     QuadraticZeta::checked_completed_zeta
 );
 evaluate!(
+    puremp_quadratic_zeta_completed_derivative(
+        z: PurempQuadraticZeta,
+        s: PurempComplex,
+    ) -> PurempComplex,
+    QuadraticZeta::checked_completed_zeta_derivative
+);
+evaluate!(
     puremp_quadratic_zeta_xi(z: PurempQuadraticZeta, s: PurempComplex) -> PurempComplex,
     QuadraticZeta::checked_xi
+);
+evaluate!(
+    puremp_quadratic_zeta_xi_derivative(z: PurempQuadraticZeta, s: PurempComplex) -> PurempComplex,
+    QuadraticZeta::checked_xi_derivative
 );

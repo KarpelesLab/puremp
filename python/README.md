@@ -714,7 +714,18 @@ and a `Complex` for complex arguments. At the pole s = 1 use `residue()`,
 constant term and their ratio (constant term divided by residue).
 `completed_zeta(s)` includes the archimedean factors and has poles at
 0 and 1. `xi(s)` multiplies the completion by s(s−1)/2 and evaluates
-the limits at both poles. Both methods return a `Complex`.
+the limits at both poles. Use `completed_zeta_derivative(s)` and
+`xi_derivative(s)` for the first derivatives, which change sign under
+reflection. All four methods return a `Complex`.
+
+```pycon
+>>> k = QuadraticZeta(5)
+>>> k.completed_zeta_derivative(-2) == -k.completed_zeta_derivative(3)
+True
+>>> k.xi_derivative(0) == -k.xi_derivative(1)
+True
+
+```
 
 ## Modular forms and critical L-values
 

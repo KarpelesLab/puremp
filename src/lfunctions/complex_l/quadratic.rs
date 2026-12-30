@@ -5,6 +5,8 @@ use super::{
 };
 use crate::{lfunctions::QuadraticZeta, special::bounds::certify};
 
+mod vertical;
+
 fn one() -> Float {
     Float::from_f64(1., 1, Nearest)
 }
@@ -104,6 +106,9 @@ impl QuadraticZeta {
             }
         }
         refine(base, p, mode, |w| {
+            if let Some(value) = vertical::ordinary(self, s, derivative, w)? {
+                return Ok(value);
+            }
             let zeta = Progressions::new(s, 1, w)?.sum(1)?;
             let chi = self.character();
             let l = l_sum(chi, s, w)?;
@@ -160,6 +165,9 @@ impl QuadraticZeta {
         refine(base, p, mode, |w| {
             if w > 8192 {
                 return Err(Error::ResourceLimit);
+            }
+            if let Some(value) = vertical::completed(self, s, xi, w)? {
+                return Ok(value);
             }
             let one = B::integer(1, w);
             let t = if s.re < half {

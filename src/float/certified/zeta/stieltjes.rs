@@ -205,6 +205,14 @@ fn evaluate(a: &Rational, n: u64, through: bool, p: u64, mode: RoundingMode) -> 
 }
 
 impl Float {
+    // Internal series arithmetic can consume the original enclosures
+    // directly. The caller controls refinement for the entire expression.
+    #[cfg(feature = "complex")]
+    pub(crate) fn stieltjes_bounds(a: &Rational, n: usize, w: u64) -> Result<Vec<B>> {
+        debug_assert!(a.is_positive() && n <= 256 && (48..=8192).contains(&w));
+        enclose(a, 0, n, w)
+    }
+
     /// Correctly rounded nth Stieltjes constant γₙ = γₙ(1). Order zero
     /// gives Euler's constant. For the sign and factorial convention
     /// and the work limits see [`Self::checked_generalized_stieltjes`].

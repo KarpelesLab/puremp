@@ -23,14 +23,14 @@ pub(super) fn riemann(s: &C, regular: bool, w: u64) -> Result<Pair> {
     let two = B::integer(2, w);
     let pi = B::at(|r| Float::checked_pi(w, r))?;
     let log = B::at(|r| Float::checked_pi(w, r)?.checked_ldexp(1)?.checked_ln(w, r))?;
-    let gamma = B::at(|r| Float::checked_euler_gamma(w, r))?;
-    let first = B::at(|r| Float::checked_stieltjes(1, w.min(8160), r))?;
+    let coefficients = Float::stieltjes_bounds(&Rational::ONE, 1, w)?;
+    let gamma = &coefficients[0];
     let mut slope = log.neg().div(&two)?;
     let mut quadratic = gamma
-        .mul(&gamma)?
+        .mul(gamma)?
         .sub(&log.mul(&log)?)
         .div(&two)?
-        .add(&first)
+        .add(&coefficients[1])
         .sub(&pi.mul(&pi)?.div(&B::integer(24, w))?)
         .div(&two)?;
     if regular {

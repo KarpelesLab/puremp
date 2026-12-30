@@ -114,6 +114,13 @@ The entire function ξ_K(s) = s(s−1)Λ_K(s)/2 has the same value at 0
 and 1, namely √q R/2 for D > 0 or L(0,χ)/2 for D < 0. Both Λ_K and
 ξ_K are real on the real axis and on the critical line.
 
+For tiny nonzero heights t at it and 1+it, generalized Stieltjes
+constants give the first four coefficients of z ζ_K(1+z). They
+determine the derivative near the pole without cancellation of the
+two product-rule terms. Reflection gives the expansion at zero.
+Cauchy bounds on |z| = 1/2 control the omitted terms separately in
+each component, including corrections of order t² to exact limits.
+
 Numerical arguments require |Re(s)| ≤ 256 and |Im(s)| ≤ 1024. The
 working budget allows 8192 bits including guard bits and 2¹⁹ progression
 terms per refinement. The finite residue formulas avoid the progression

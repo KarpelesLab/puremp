@@ -17,7 +17,7 @@ use inverse::{acos, acosh, asin, asinh, atan, atanh};
 pub(crate) use {
     euler::{Progressions, exp_gamma, strict_final},
     power::exp_bounds,
-    special::mul,
+    special::{finish, mul},
 };
 
 use crate::special::bounds::Bounds as B;

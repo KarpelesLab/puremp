@@ -95,6 +95,8 @@ FIXED = (
     ("quadratic", 127, 2, -5, 3, 24),
     ("quadratic", 97, 60, 1 << 60, 1, -7),
     ("quadratic", 83, 32, (1 << 32) + 1, -1, 13),
+    ("quadratic", 41, 96, 0, -1, 5),
+    ("quadratic", 53, 96, 1 << 96, 1, -4),
 )
 
 
@@ -152,8 +154,14 @@ def generated(seed, index, override=None):
             a, b = unit // 2, rng.randint(-64*unit, 64*unit)
         elif choice == 6:
             a, b = -rng.randint(1, 12)*unit, 0
-        elif choice == 7 and rng.randrange(3) == 0:
-            a, b = unit, 0
+        elif choice == 7:
+            if rng.randrange(3) == 0:
+                a, b = unit, 0
+            else:
+                shift = rng.choice((96, 128, 160))
+                unit = 1 << shift
+                a, b = rng.choice((0, unit)), rng.choice((-3, -1, 1, 3))
+                d = rng.choice((-3, -4, -7, -8, 5, 8, 12, 13))
         if a == unit and b == 0:
             # Laurent data require an independent generalized
             # Stieltjes evaluation for every unit of the period.

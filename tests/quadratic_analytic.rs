@@ -295,3 +295,100 @@ fn endpoints_and_symmetry() {
         );
     }
 }
+
+#[test]
+fn tiny_vertical_displacements() {
+    // Independent high-precision ζ(s) dirichlet(s,χ) evaluations
+    // at t=2^−196 and 2^−236 agree on these scaled limits.
+    let t = Float::from_f64(1., 53, Nearest)
+        .checked_ldexp(-12000)
+        .unwrap();
+    let a = Complex::new(Float::zero(1), t.clone());
+    let b = Complex::new(Float::from_f64(1., 1, Nearest), t);
+    for (d, at_zero, derivative, completed, xi) in [
+        (
+            -4,
+            (
+                "-0.25",
+                "-0.65526646295575475912613754165236433397580379470390503056124124991923000922",
+            ),
+            (
+                "0.78539816339744830961566084581987572104929234984377645524373614807695410157",
+                "-0.03686364671971938337326833475761350461981333691082329485377622213991687459",
+            ),
+            (
+                "-0.44956015053604300087730536258699809660688051498019247596278734665995727011",
+                "-0.5",
+            ),
+            (
+                "0.25",
+                "0.02521992473197849956134731870650095169655974250990376201860632667002136495",
+            ),
+        ),
+        (
+            5,
+            (
+                "0.43690482578357203240295287826282728416356946633118913536533347747484726589",
+                "-0.24060591252980172374887945671218421156759216719283025983050908442008193380",
+            ),
+            (
+                "0.43040894096400403888943323295060542542457068254028965475700610399256121546",
+                "-0.05131166762472079170152071087799193574120456557929108555130949430173708524",
+            ),
+            (
+                "-0.86485873603657881655531602555101189086689224540087207267516850846448192963",
+                "-0.96242365011920689499551782684873684627036866877132103932203633768032773522",
+            ),
+            (
+                "0.48121182505960344749775891342436842313518433438566051966101816884016386761",
+                "0.04878245704131403922010090064886247770173821168522448332343391460792290279",
+            ),
+        ),
+    ] {
+        let k = QuadraticZeta::new(d).unwrap();
+        for m in MODES {
+            let plain = k.checked_complex_zeta(&a, P, m).unwrap();
+            let slope = k.checked_complex_zeta_derivative(&b, P, m).unwrap();
+            let lambda = k.checked_completed_zeta(&b, P, m).unwrap();
+            let entire = k.checked_xi(&b, P, m).unwrap();
+            assert_eq!(
+                k.checked_completed_zeta(&a.conj(), P, m),
+                Ok(lambda.clone())
+            );
+            assert_eq!(k.checked_xi(&a.conj(), P, m), Ok(entire.clone()));
+            let scaled = |x: &str, e| value(x, m).checked_ldexp(e).unwrap();
+            // At D=−4 all three dyadic leading components become
+            // strictly smaller in magnitude for these nonzero heights.
+            let above = |x: &str| {
+                let v = value(x, m);
+                if d == -4 && matches!(m, TowardPositive | TowardZero) {
+                    v.next_up()
+                } else {
+                    v
+                }
+            };
+            assert_eq!(
+                plain
+                    .re
+                    .checked_ldexp(if d < 0 { 0 } else { 24000 })
+                    .unwrap(),
+                above(at_zero.0)
+            );
+            assert_eq!(plain.im, scaled(at_zero.1, -12000));
+            assert_eq!(slope.re, scaled(derivative.0, 24000));
+            assert_eq!(slope.im, scaled(derivative.1, -12000));
+            assert_eq!(lambda.re, value(completed.0, m));
+            assert_eq!(lambda.im.checked_ldexp(-12000).unwrap(), above(completed.1));
+            let real = value(xi.0, m);
+            assert_eq!(
+                entire.re,
+                if d == -4 && matches!(m, TowardNegative | TowardZero) {
+                    real.next_down()
+                } else {
+                    real
+                }
+            );
+            assert_eq!(entire.im, scaled(xi.1, -12000));
+        }
+    }
+}

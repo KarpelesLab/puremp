@@ -47,6 +47,17 @@ fn dirichlet_arithmetic() {
     );
     let zeta = DirichletSeries::zeta(n).unwrap();
     for k in [0, 3, 11] {
+        pair(
+            &format!("Euler product vs sieve σ_{k}"),
+            || {
+                DirichletSeries::from_euler_product(n, |p| {
+                    let x = Int::from(p).pow(k);
+                    EulerFactor::new(vec![Int::ONE, -&x - Int::ONE, x])
+                })
+                .unwrap()
+            },
+            || DirichletSeries::divisor_sigma(k as u32, n).unwrap(),
+        );
         let powers = DirichletSeries::new((1..=n).map(|m| Int::from(m).pow(k)).collect()).unwrap();
         pair(
             &format!("divisor_sigma({k}, {n})"),

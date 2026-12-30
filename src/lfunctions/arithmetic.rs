@@ -129,13 +129,7 @@ impl DirichletSeries {
     /// Coefficients of `ζ(s) ζ(s−k)`, the divisor sums `σₖ(n) = ∑_{d|n} dᵏ`.
     /// The exponent k must be at most 512.
     pub fn divisor_sigma(k: u32, through: usize) -> Result<Self> {
-        if k > 512 {
-            return Err(Error::ResourceLimit);
-        }
-        Self::from_euler_product(through, |p| {
-            let power = Int::from(p).pow(u64::from(k));
-            EulerFactor::new(vec![Int::ONE, -&power - Int::ONE, power])
-        })
+        super::modular::divisor_sigma(k, through)
     }
 
     /// Expands a multiplicative series using one local factor per prime.

@@ -165,6 +165,31 @@ fn divisor_sums_and_mobius_inversion() {
 }
 
 #[test]
+fn divisor_sieve_matches_local_euler_factors() {
+    for (k, n) in [
+        (0, 0),
+        (512, 1),
+        (512, 257),
+        (0, 4096),
+        (3, 4096),
+        (10, 4096),
+        (11, 4096),
+    ] {
+        let expected = Series::from_euler_product(n, |p| {
+            let power = Int::from(p).pow(u64::from(k));
+            EulerFactor::new(vec![Int::ONE, -&power - Int::ONE, power])
+        })
+        .unwrap();
+        assert_eq!(Series::divisor_sigma(k, n).unwrap(), expected);
+    }
+    assert_eq!(
+        Series::divisor_sigma(0, (1 << 20) + 1),
+        Err(Error::ResourceLimit)
+    );
+    assert_eq!(Series::divisor_sigma(513, 0), Err(Error::ResourceLimit));
+}
+
+#[test]
 fn euler_recovery_respects_known_prime_powers() {
     let sigma = Series::divisor_sigma(1, 100).unwrap();
     let factors = sigma.to_euler_product().unwrap();

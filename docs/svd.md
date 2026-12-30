@@ -10,6 +10,26 @@ Use `singular_values` when you only need the spectrum. It skips the
 accumulation of singular vectors and the completion of a basis for zero
 singular values. The spectral condition number uses this same path.
 
+## Small singular values
+
+A dependent column can keep shrinking across Jacobi sweeps without
+becoming orthogonal to the others. The real and complex solvers use
+the exact binary scale of the input to distinguish such a residual
+from a small independent direction.
+
+Let d be the largest power of two dividing all real and imaginary
+components and H an upper bound on the Frobenius norm. At rank r,
+some r × r minor has magnitude at least dʳ. Its magnitude is bounded
+above by the product of the r largest singular values, so the smallest
+positive one is at least d (d/H)ʳ⁻¹. Substituting min(m, n) for r gives
+a conservative bound without knowing the rank. A residual many bits
+below that bound can be discarded after a sweep.
+
+This check supplements the cancellation test within a rotation.
+The SVD is numerical. Very widely separated exponents can still require
+more sweeps, and a computed tiny positive value can reflect roundoff.
+Use the relative cutoff below when fitting a model.
+
 ## Repeated fits
 
 A factorization can be shared by many right-hand sides. For example,

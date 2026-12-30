@@ -150,3 +150,38 @@ fn zero_sweep_budget_checks_the_relative_boundary() {
         }
     }
 }
+
+#[test]
+fn repeated_cancellation_and_an_independent_tiny_row() {
+    let a = M::from_rows(vec![
+        vec![z(1., 0.), z(0., 0.), z(-1., 5.)],
+        vec![z(0., 0.), z(1., 0.), z(-3., -1.)],
+        vec![z(0., 0.), z(0., -1.), z(-1., 3.)],
+    ]);
+    // The third column combines the first two. No individual rotation
+    // cancels every component to the working accuracy.
+    let d = complex_svd(&a, 160, 16).unwrap();
+    assert!(d.singular_values[2].is_zero());
+    assert_eq!(d.rank(160).unwrap(), 2);
+    assert_eq!(
+        complex_singular_values(&a, 160, 16).unwrap(),
+        d.singular_values
+    );
+    let mut b = M::from_fn(4, 3, |i, j| {
+        if i < 3 {
+            a.get(i, j).clone()
+        } else {
+            z(0., 0.)
+        }
+    });
+    b.set(
+        3,
+        2,
+        Complex::new(Float::from_int_exp(&Int::ONE, -3000, 160, Nearest), f(0.)),
+    );
+    let s = complex_singular_values(&b, 160, 64).unwrap();
+    // The last coordinate of the unit null vector has magnitude
+    // 1 / sqrt(1 + |-1+5i|² + |-3-i|²).
+    let expected = f(1.).checked_sqrt_ratio(&f(37.), 160, Nearest).unwrap();
+    assert_eq!(s[2].checked_ldexp(3000).unwrap(), expected);
+}

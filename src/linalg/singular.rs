@@ -155,11 +155,9 @@ fn sweeps<const PAR: bool>(
     precision: u64,
     w: u64,
     limit: usize,
+    floor: i128,
 ) -> Result<()> {
     let n = columns.len();
-    if n < 2 {
-        return Ok(());
-    }
     let mut work = Jacobi::new(precision, w);
     #[cfg(feature = "parallel")]
     let grain = if crate::parallel::pooled() {
@@ -199,6 +197,17 @@ fn sweeps<const PAR: bool>(
         if !changed {
             return Ok(());
         }
+        // A column below the floor in norm is below it in every entry.
+        for column in &mut *columns {
+            if column
+                .squared
+                .exponent()
+                .is_some_and(|e| i128::from(e) + i128::from(w) - 1 < 2 * floor)
+            {
+                column.data.fill(Float::zero(w));
+                column.squared = Float::zero(w);
+            }
+        }
     }
     unreachable!()
 }
@@ -237,7 +246,10 @@ fn decompose<const PAR: bool>(
             squared,
         });
     }
-    sweeps::<PAR>(&mut columns, precision, w, limit)?;
+    if n > 1 {
+        let floor = super::svd_noise_floor(a.as_slice().iter(), n, precision);
+        sweeps::<PAR>(&mut columns, precision, w, limit, floor)?;
+    }
     columns.sort_by(|a, b| b.squared.partial_cmp(&a.squared).unwrap());
     Ok(columns)
 }
@@ -287,9 +299,10 @@ fn values<const PAR: bool>(a: &Matrix<Float>, precision: u64, limit: usize) -> R
 /// `max_sweeps` does not suffice or a null space basis cannot be completed.
 /// A rotated column is treated as zero if each component vanishes or
 /// loses more than `precision + 24` binary orders of magnitude through
-/// cancellation relative to its own previous value. There is no global
-/// cutoff for small singular values. An exact rank deficiency may still
-/// appear numerically as very small positive values.
+/// cancellation relative to its own previous value. After a sweep the
+/// solver can also remove a residual far below the lower bound on
+/// nonzero singular values obtained from the input's dyadic scale.
+/// Exact rank deficiencies may still appear as tiny positive values.
 pub fn svd(a: &Matrix<Float>, precision: u64, max_sweeps: usize) -> Result<Svd> {
     svd_impl::<false>(a, precision, max_sweeps)
 }

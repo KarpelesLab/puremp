@@ -499,3 +499,29 @@ fn direct_factors_preserve_zero_signs_and_input_checks() {
     assert_eq!(lu(&a, P), Err(Error::Domain));
     assert_eq!(cholesky(&a, P), Err(Error::Domain));
 }
+
+#[test]
+fn cancellation_split_between_rotations() {
+    // Column three is -2 times column one plus 3 times column two.
+    // Repeated sweeps used to shrink it without reaching orthogonality.
+    let a = matrix(3, 3, &[1, 0, -2, 0, 1, 3, -4, 0, 8]);
+    let d = svd(&a, 117, 16).unwrap();
+    assert!(d.singular_values[2].is_zero());
+    assert_eq!(d.rank(117).unwrap(), 2);
+    assert_eq!(
+        puremp::singular_values(&a, 117, 16).unwrap(),
+        d.singular_values
+    );
+    #[cfg(feature = "parallel")]
+    assert_eq!(puremp::svd_parallel(&a, 117, 16).unwrap(), d);
+
+    // Adding an independent row must prevent deflation even though
+    // the old components still cancel over many sweeps. The unit
+    // null vector has last coordinate 1 / sqrt(14).
+    let mut b = matrix(4, 3, &[1, 0, -2, 0, 1, 3, -4, 0, 8, 0, 0, 0]);
+    b.set(3, 2, pow2(-3000));
+    let s = puremp::singular_values(&b, 117, 64).unwrap();
+    let scaled = s[2].checked_ldexp(3000).unwrap();
+    let expected = num(1).checked_sqrt_ratio(&num(14), 117, Nearest).unwrap();
+    assert_eq!(scaled, expected);
+}

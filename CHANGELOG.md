@@ -90,6 +90,9 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
 
 ### Fixed
 
+- Real and complex SVD recognize repeated cancellation across Jacobi
+  rotations. Some exactly dependent columns previously kept shrinking
+  until the sweep budget ran out.
 - Means retain contributions across large gaps in sample exponents.
   Resampling to one point directly computes this correctly rounded
   mean without setting up a Fourier transform.

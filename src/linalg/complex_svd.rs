@@ -152,10 +152,6 @@ fn sweep(
     max_sweeps: usize,
 ) -> Result<Vec<(usize, Float)>> {
     let (m, n) = (b.rows(), b.cols());
-    let eps = tolerance(w);
-    // Late sweeps skip many pairs. An unchanged column retains its
-    // exact sum of squares rounded at the common working precision.
-    let mut energy = alloc::vec![None; n];
     // Disjoint column supports imply orthogonality. This also avoids a
     // cubic sweep on diagonal, permutation and all-zero input.
     let disjoint = b.as_slice().chunks_exact(n).all(|row| {
@@ -164,10 +160,19 @@ fn sweep(
             .nth(1)
             .is_none()
     });
+    if disjoint {
+        return column_order(b, w);
+    }
+    let eps = tolerance(w);
+    let floor = super::svd_noise_floor(
+        b.as_slice().iter().flat_map(|z| [&z.re, &z.im]),
+        n,
+        precision,
+    );
+    // Late sweeps skip many pairs. An unchanged column retains its
+    // exact sum of squares rounded at the common working precision.
+    let mut energy = alloc::vec![None; n];
     for sweep in 0..=max_sweeps {
-        if disjoint {
-            break;
-        }
         let mut changed = false;
         for i in 0..n {
             for j in i + 1..n {
@@ -203,7 +208,27 @@ fn sweep(
         if !changed {
             break;
         }
+        for (j, squared) in energy.iter_mut().enumerate() {
+            let mut exponents = b.as_slice()[j..]
+                .iter()
+                .step_by(n)
+                .filter_map(|z| z.re.exponent().max(z.im.exponent()))
+                .peekable();
+            if exponents.peek().is_some()
+                && exponents.all(|e| i128::from(e) + i128::from(w) - 1 < floor)
+            {
+                for r in 0..m {
+                    b.set(r, j, zero(w));
+                }
+                *squared = None;
+            }
+        }
     }
+    column_order(b, w)
+}
+
+fn column_order(b: &M, w: u64) -> Result<Vec<(usize, Float)>> {
+    let n = b.cols();
     let mut order = Vec::with_capacity(n);
     for j in 0..n {
         order.push((j, column_norm(b, j, w, true)?));
@@ -242,7 +267,9 @@ pub fn complex_singular_values(a: &M, precision: u64, max_sweeps: usize) -> Resu
 /// inner products costs no sweep from the budget.
 ///
 /// As in [`super::svd`], numerical cancellation in every component of
-/// a column can deflate it to zero. Independent small columns survive.
+/// a column can deflate it to zero. Sweeps also check for residuals
+/// far below the dyadic lower bound for nonzero singular values.
+/// Independent small columns survive.
 /// A nonconverged sweep or failed orthonormal completion returns
 /// [`Error::NoConvergence`]. See [`super`] for general precision limits.
 pub fn complex_svd(a: &M, precision: u64, max_sweeps: usize) -> Result<ComplexSvd> {

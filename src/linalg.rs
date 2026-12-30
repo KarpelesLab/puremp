@@ -194,6 +194,35 @@ enum RowCost {
     Increasing(usize),
 }
 
+// A dependent column may keep shrinking across Jacobi sweeps without
+// any single rotation cancelling it. Bound the size of a *nonzero*
+// singular value from the exact dyadic inputs, including their scale.
+//
+// Every entry is divisible by d = 2^low over the (Gaussian) integers.
+// At rank r, some r-by-r minor has magnitude at least d^r, bounded
+// above by the product of the r largest singular values. Each singular
+// value is at most the Frobenius norm, below 2^height. Thus even with
+// r replaced by the maximum possible rank k, the last nonzero singular
+// value is at least 2^(low - (k-1)(height-low)). Leave p+24 extra bits
+// and allow for all real components when testing individual entries.
+fn svd_noise_floor<'a>(values: impl Iterator<Item = &'a Float>, k: usize, p: u64) -> i128 {
+    let (mut low, mut high) = (i128::MAX, i128::MIN);
+    let mut count = 0usize;
+    for x in values {
+        count += 1;
+        if let (Some(e), Some(s)) = (x.exponent(), x.significand()) {
+            low = low.min(i128::from(e) + i128::from(s.trailing_zeros()));
+            high = high.max(i128::from(e) + i128::from(x.precision()));
+        }
+    }
+    if low == i128::MAX {
+        return 0;
+    }
+    let extra = i128::from((usize::BITS - (count - 1).leading_zeros()).div_ceil(2));
+    let height = high + extra;
+    low - (k - 1) as i128 * (height - low) - extra - i128::from(p) - 24
+}
+
 // Divide contiguous rows (or transposed columns) between workers.
 // Keep errors in row order. One small trailing block runs locally.
 fn update_blocks<const PAR: bool, T: Send>(

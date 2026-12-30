@@ -38,11 +38,22 @@ fn polynomial(m: u64, a: &Rational, regular: bool) -> Result<Rational> {
 }
 
 fn positive(s: &C, a: &Rational, regular: bool, p: u64, mode: RoundingMode) -> Result<C> {
+    evaluate(s, a, regular, false, p, mode)
+}
+
+fn evaluate(
+    s: &C,
+    a: &Rational,
+    regular: bool,
+    derivative: bool,
+    p: u64,
+    mode: RoundingMode,
+) -> Result<C> {
     let base = start(s, p)?.max(48);
     if !a.is_positive() || (!regular && s.im.is_zero() && s.re == Float::from_f64(1., 1, Nearest)) {
         return Err(Error::Domain);
     }
-    if !regular && *a == Rational::ONE {
+    if !derivative && !regular && *a == Rational::ONE {
         return s.checked_riemann_zeta(p, mode);
     }
     if base > 8192
@@ -55,7 +66,7 @@ fn positive(s: &C, a: &Rational, regular: bool, p: u64, mode: RoundingMode) -> R
     {
         return Err(Error::ResourceLimit);
     }
-    if s.im.is_zero() && (s.re.is_zero() || s.re.is_sign_negative()) {
+    if !derivative && s.im.is_zero() && (s.re.is_zero() || s.re.is_sign_negative()) {
         let i = s.re.trunc().unwrap();
         if s.re == Float::from_int(&i, 16, Nearest) {
             let m = 1 + i.abs().to_u64().unwrap();
@@ -67,9 +78,13 @@ fn positive(s: &C, a: &Rational, regular: bool, p: u64, mode: RoundingMode) -> R
         }
     }
     let mut result = refine(base, p, mode, |w| {
-        let mut plan = Progressions::new(s, 1, w)?;
+        let mut plan = if derivative {
+            Progressions::derivative(s, 1, w)?
+        } else {
+            Progressions::new(s, 1, w)?
+        };
         let x = B::at(|r| Ok(Float::from_rational(a, w, r)))?;
-        plan.hurwitz(&x, regular)
+        plan.final_hurwitz(&x, regular)
     })?;
     if s.im.is_zero() {
         result.im = s.im.round(p, mode);
@@ -177,3 +192,65 @@ impl Float {
         self.checked_hurwitz_zeta_regularized_rational(&Rational::ONE, p, mode)
     }
 }
+
+// Keep the identical real and complex derivative entry points in sync.
+macro_rules! derivative {
+    ($name:ident($($arg:ident : $ty:ty)?), $a:expr, $regular:expr, $doc:literal) => {
+        impl C {
+            #[doc = $doc]
+            ///
+            /// Each component is correctly rounded. See
+            /// [`Self::checked_hurwitz_zeta_rational`] for limits.
+            pub fn $name(&self, $($arg: &$ty,)? p:u64,mode:RoundingMode)->Result<Self>{
+                evaluate(self,$a,$regular,true,p,mode)
+            }
+        }
+        impl Float {
+            #[doc = $doc]
+            ///
+            /// Correctly rounded. Requires the `complex` feature.
+            /// See [`Complex::checked_hurwitz_zeta_rational`](crate::Complex::checked_hurwitz_zeta_rational)
+            /// for limits.
+            pub fn $name(&self, $($arg: &$ty,)? p:u64,mode:RoundingMode)->Result<Self>{
+                Ok(C::new(self.clone(),Float::zero(1)).$name($($arg,)?p,mode)?.re)
+            }
+        }
+    };
+}
+
+derivative!(
+    checked_zeta_derivative(),
+    &Rational::ONE,
+    false,
+    "First derivative ζ′(s) of Riemann zeta. The pole at s=1 gives [`Error::Domain`]."
+);
+derivative!(
+    checked_zeta_regularized_derivative(),
+    &Rational::ONE,
+    true,
+    "First derivative of ζ(s) − 1/(s−1), equal to −γ₁ at s=1."
+);
+derivative!(
+    checked_hurwitz_zeta_derivative(a: Float),
+    &offset(a)?,
+    false,
+    "Derivative of ζ(s,a) with respect to s, with positive real offset a."
+);
+derivative!(
+    checked_hurwitz_zeta_derivative_rational(a: Rational),
+    a,
+    false,
+    "Derivative of ζ(s,a) with respect to s, with positive exact rational offset a."
+);
+derivative!(
+    checked_hurwitz_zeta_regularized_derivative(a: Float),
+    &offset(a)?,
+    true,
+    "Derivative of ζ(s,a) − 1/(s−1) in s for a > 0, with value −γ₁(a) at s=1."
+);
+derivative!(
+    checked_hurwitz_zeta_regularized_derivative_rational(a: Rational),
+    a,
+    true,
+    "Derivative of ζ(s,a) − 1/(s−1) in s for exact rational a > 0, including s=1."
+);

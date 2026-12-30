@@ -22,6 +22,29 @@ u = (1−s) ln(t) at the Euler–Maclaurin endpoint t. At s = 1
 its limit contributes −ln(t). This gives the finite part
 −ψ(a), including Euler's constant at a = 1.
 
+### First derivatives
+
+Use `checked_zeta_derivative` for ζ′(s) and
+`checked_hurwitz_zeta_derivative` for the derivative in s with fixed
+positive a. The suffix `_rational` selects an exact rational offset.
+The regularized derivative evaluates ζ′(s,a) + 1/(s−1)². Its value at
+s = 1 is the negative first generalized Stieltjes constant.
+
+```rust
+use puremp::{Float, Rational, RoundingMode::Nearest};
+
+let one = Float::from_f64(1., 64, Nearest);
+let a: Rational = "1/3".parse()?;
+let slope = one.checked_hurwitz_zeta_regularized_derivative_rational(&a, 128, Nearest)?;
+assert_eq!(slope.to_f64(), 3.25955751591791);
+# Ok::<(), puremp::Error>(())
+```
+
+The product rule differentiates the rising factorials even where
+a factor vanishes. Differentiating the integral remainder introduces
+a logarithm. Its first and second moments against the power weight
+bound the error, including the imaginary part close to the real axis.
+
 ### Digamma and polygamma
 
 For complex z, call `z.checked_digamma(p, mode)` for the logarithmic
@@ -36,7 +59,7 @@ half-plane. Nonpositive integers are poles.
 
 The complex summation supports |Re(s)| ≤ 256, |Im(s)| ≤ 1024
 and 8192 working bits including guards. Each rational component
-can have up to 131,072 bits. At s = −n, the product of (n+1)
+can have up to 131,072 bits. For values at s = −n, the product of (n+1)
 and the larger component bit length is limited to 262,144.
 A floating offset is limited to 8192 bits and a stored exponent
 of magnitude at most 65,536. The scalar Hurwitz zeta path for a

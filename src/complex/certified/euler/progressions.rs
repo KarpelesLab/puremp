@@ -3,10 +3,12 @@
 
 use super::{
     B, C, Error, Float, Nearest, Pair, Result, RoundingMode, add, bernoulli_coefficients, div,
-    exp_bounds, inverse, mul, scale,
+    exp_bounds, inverse, mul, scale, sub,
 };
 use RoundingMode::{TowardNegative as Down, TowardPositive as Up};
 use alloc::{vec, vec::Vec};
+mod derivative;
+use derivative::Derivative;
 
 // For a composite j=uv, j^(-s) is the product of u^(-s) and v^(-s).
 // Cache only proper divisor powers, keeping space bounded even when
@@ -15,10 +17,11 @@ use alloc::{vec, vec::Vec};
 struct Powers {
     divisor: Vec<u32>,
     values: Vec<Option<Pair>>,
+    logs: Vec<Option<B>>,
 }
 
 impl Powers {
-    fn new(n: usize, w: u64) -> Self {
+    fn new(n: usize, w: u64, derivative: bool) -> Self {
         let mut divisor = vec![0; n + 1];
         for p in 2..=n.isqrt() {
             if divisor[p] == 0 {
@@ -33,7 +36,29 @@ impl Powers {
         Self {
             divisor,
             values: vec![None; count],
+            logs: if derivative {
+                vec![None; count]
+            } else {
+                Vec::new()
+            },
         }
+    }
+
+    fn log(&mut self, j: usize, w: u64) -> Result<B> {
+        if let Some(Some(l)) = self.logs.get(j) {
+            return Ok(l.clone());
+        }
+        let d = self.divisor[j] as usize;
+        let l = if d == 0 {
+            let t = B::integer(j as u64, w);
+            ln_positive(&t)?
+        } else {
+            self.log(d, w)?.add(&self.log(j / d, w)?)
+        };
+        if let Some(slot) = self.logs.get_mut(j) {
+            *slot = Some(l.clone());
+        }
+        Ok(l)
     }
 
     fn at(&mut self, j: usize, s: &Pair) -> Result<Pair> {
@@ -53,21 +78,19 @@ impl Powers {
             } else {
                 mul(&x, &y)?
             }
-        } else {
+        } else if real {
             let t = B::integer(j as u64, w);
-            if real {
-                let power = if s.0.lo == Float::from_f64(0.5, 1, Nearest) {
-                    B::at(|r| t.lo.checked_recip_sqrt(w, r))?
-                } else if s.0.lo == Float::from_f64(1., 1, Nearest) {
-                    B::integer(1, w).div(&t)?
-                } else {
-                    B::at(|r| t.lo.checked_pow(&s.0.lo.neg(), w, r))?
-                };
-                (power, B::integer(0, w))
+            let power = if s.0.lo == Float::from_f64(0.5, 1, Nearest) {
+                B::at(|r| t.lo.checked_recip_sqrt(w, r))?
+            } else if s.0.lo == Float::from_f64(1., 1, Nearest) {
+                B::integer(1, w).div(&t)?
             } else {
-                let log = B::at(|r| t.lo.checked_ln(w, r))?;
-                exp_bounds(&s.0.mul(&log)?.neg(), &s.1.mul(&log)?.neg())?
-            }
+                B::at(|r| t.lo.checked_pow(&s.0.lo.neg(), w, r))?
+            };
+            (power, B::integer(0, w))
+        } else {
+            let log = self.log(j, w)?;
+            exp_bounds(&s.0.mul(&log)?.neg(), &s.1.mul(&log)?.neg())?
         };
         if let Some(slot) = self.values.get_mut(j) {
             *slot = Some(v.clone());
@@ -102,31 +125,48 @@ struct Correction {
     coefficients: Vec<Pair>,
     bound: Float,
     imag: Option<(Float, Float)>,
+    derivative: Option<Derivative>,
 }
 
-pub(super) fn coefficients(s: &Pair, n: u64) -> Result<Vec<Pair>> {
+pub(super) fn coefficients(
+    s: &Pair,
+    n: u64,
+    mut slopes: Option<&mut Vec<Pair>>,
+) -> Result<Vec<Pair>> {
     let w = s.0.lo.precision();
     let mut coefficients = Vec::with_capacity(n as usize);
     let shift = |j| (s.0.add(&B::integer(j, w)), s.1.clone());
     // r_k=(s)_{2k−1}/(2k−1)!. Each coefficient
     // c_k=B_{2k} r_k/(2k) is independent of the residue.
     let mut r = s.clone();
+    let mut dr = (B::integer(1, w), B::integer(0, w));
     for (i, c) in bernoulli_coefficients(n).enumerate() {
         let j = 2 * (i as u64 + 1);
         let coef = B::at(|m| Ok(Float::from_rational(&c, w, m)))?;
         coefficients.push(scale(&r, &coef)?);
+        if let Some(out) = slopes.as_mut() {
+            out.push(scale(&dr, &coef)?);
+        }
         if j < 2 * n {
-            let mult = mul(&shift(j - 1), &shift(j))?;
-            r = div(mul(&r, &mult)?, &B::integer(j * (j + 1), w))?;
+            let a = shift(j - 1);
+            let b = shift(j);
+            let mult = mul(&a, &b)?;
+            let den = B::integer(j * (j + 1), w);
+            if slopes.is_some() {
+                // Differentiate r (s+j−1)(s+j) before updating r.
+                dr = div(add(&mul(&dr, &mult)?, &mul(&r, &add(&a, &b))?), &den)?;
+            }
+            r = div(mul(&r, &mult)?, &den)?;
         }
     }
     Ok(coefficients)
 }
 
 impl Correction {
-    fn new(s: &Pair, n: u64) -> Result<Self> {
+    fn new(s: &Pair, n: u64, derivative: bool) -> Result<Self> {
         let w = s.0.lo.precision();
-        let coefficients = coefficients(s, n)?;
+        let mut slopes = derivative.then(|| Vec::with_capacity(n as usize));
+        let coefficients = coefficients(s, n, slopes.as_mut())?;
         // For v=t^(-s), z=t/q, integrate the periodic Bernoulli
         // remainder over [z,∞). With |B_{2n}(x)| ≤ |B_{2n}|, its
         // magnitude is bounded by |c_n v| z^(1−2n) times
@@ -150,25 +190,38 @@ impl Correction {
         } else {
             None
         };
+        let derivative = slopes
+            .map(|v| Derivative::new(v, c, &last, &s.1))
+            .transpose()?;
         Ok(Self {
             coefficients,
             bound,
             imag,
+            derivative,
         })
     }
 
-    fn evaluate(&self, v: &Pair, x: &B, t: &B, real: bool) -> Result<Pair> {
+    fn polynomial(coefficients: &[Pair], square: &B, real: bool) -> Result<Pair> {
+        let mut coeffs = coefficients.iter().rev();
+        let mut h = coeffs.next().unwrap().clone();
+        for c in coeffs {
+            h.0 = h.0.mul(square)?.add(&c.0);
+            if !real {
+                h.1 = h.1.mul(square)?.add(&c.1);
+            }
+        }
+        Ok(h)
+    }
+
+    fn evaluate(&self, v: &Pair, x: &B, t: &B, log: &B, real: bool) -> Result<Pair> {
         let w = x.lo.precision();
         let n = self.coefficients.len() as u64;
         let square = x.mul(x)?;
-        let mut coeffs = self.coefficients.iter().rev();
-        let mut h = coeffs.next().unwrap().clone();
         // v x (c_1 + c_2 x² + ... + c_n x^(2n−2)), where x=q/t.
-        for c in coeffs {
-            h.0 = h.0.mul(&square)?.add(&c.0);
-            if !real {
-                h.1 = h.1.mul(&square)?.add(&c.1);
-            }
+        let mut h = Self::polynomial(&self.coefficients, &square, real)?;
+        if let Some(d) = &self.derivative {
+            let slope = Self::polynomial(&d.coefficients, &square, real)?;
+            h = sub(&slope, &scale(&h, log)?);
         }
         let term = if real {
             (v.0.mul(&h.0.mul(x)?)?, B::integer(0, w))
@@ -176,6 +229,17 @@ impl Correction {
             mul(v, &scale(&h, x)?)?
         };
         let radius = pow_up(&x.hi, 2 * n - 1)?.checked_mul(&magnitude(v), w, Up)?;
+        if let Some(d) = &self.derivative {
+            let (a, b) = d.bounds(self, log, w)?;
+            return Ok((
+                term.0.widen(&a.checked_mul(&radius, w, Up)?),
+                if real {
+                    B::integer(0, w)
+                } else {
+                    term.1.widen(&b.checked_mul(&radius, w, Up)?)
+                },
+            ));
+        }
         let err = self.bound.checked_mul(&radius, w, Up)?;
         let imag = if real {
             B::integer(0, w)
@@ -203,10 +267,10 @@ fn ln_positive(x: &B) -> Result<B> {
 // (exp(u)−1)/u near zero. For |u| ≤ 1/2 all successive terms
 // decrease by a factor at least two, so twice the 1-norm of the
 // first omitted term bounds both remainder components.
-fn exprel(u: &Pair) -> Result<Pair> {
+fn exprel(u: &Pair, derivative: bool) -> Result<Pair> {
     let w = u.0.lo.precision();
     let zero = B::integer(0, w);
-    if u.1.lo.is_zero() && u.1.hi.is_zero() {
+    if !derivative && u.1.lo.is_zero() && u.1.hi.is_zero() {
         // ∫₀¹ exp(tx) dt is increasing on the whole real line.
         let x = B {
             lo: u.0.lo.checked_exprel(w, Down)?,
@@ -216,10 +280,21 @@ fn exprel(u: &Pair) -> Result<Pair> {
     }
     let threshold = B::integer(1, w).lo.checked_ldexp(-(w as i64))?;
     let imag_threshold = threshold.checked_mul(&u.1.magnitude(), w, Up)?;
-    let mut term = (B::integer(1, w), zero);
+    let lead = if derivative {
+        B::point(&Float::from_f64(0.5, w, Nearest))
+    } else {
+        B::integer(1, w)
+    };
+    let mut term = (lead, zero);
     let mut sum = term.clone();
     for k in 1..=w + 16 {
-        term = div(mul(&term, u)?, &B::integer(k + 1, w))?;
+        term = if derivative {
+            // Coefficient (k+1)/(k+2)! of the derivative series.
+            let factor = B::integer(k + 1, w).div(&B::integer(k * (k + 2), w))?;
+            scale(&mul(&term, u)?, &factor)?
+        } else {
+            div(mul(&term, u)?, &B::integer(k + 1, w))?
+        };
         let size = magnitude(&term);
         if size <= threshold && term.1.magnitude() <= imag_threshold {
             let radius = size.checked_ldexp(1)?;
@@ -248,6 +323,14 @@ pub(crate) struct Progressions {
 
 impl Progressions {
     pub(crate) fn new(s: &C, q: u64, w: u64) -> Result<Self> {
+        Self::build(s, q, w, false)
+    }
+
+    pub(crate) fn derivative(s: &C, q: u64, w: u64) -> Result<Self> {
+        Self::build(s, q, w, true)
+    }
+
+    fn build(s: &C, q: u64, w: u64, derivative: bool) -> Result<Self> {
         if !(48..=8192).contains(&w)
             || w < s.re.precision().max(s.im.precision())
             // The completed L-function can reflect −256 to 257.
@@ -279,8 +362,8 @@ impl Progressions {
             Some(inverse(&(a.sub(&one), b.clone()))?)
         };
         let s = (a, b);
-        let correction = Correction::new(&s, n)?;
-        let powers = Powers::new((q * m) as usize, w);
+        let correction = Correction::new(&s, n, derivative)?;
+        let powers = Powers::new((q * m) as usize, w, derivative);
         Ok(Self {
             m,
             q,
@@ -291,20 +374,49 @@ impl Progressions {
         })
     }
 
+    fn near_pole(&self) -> bool {
+        let w = self.s.0.lo.precision();
+        self.s
+            .0
+            .sub(&B::integer(1, w))
+            .magnitude()
+            .add(&self.s.1.magnitude(), w, Up)
+            <= Float::from_f64(0.03125, 1, Nearest)
+    }
+
     // Moduli above one are used only for primitive nonprincipal
     // character sums. Remove the common pole near 1, before summation.
     // Its contribution vanishes since Σ χ(a) = 0 over a full period.
+    #[cfg(feature = "lfunctions")]
     pub(crate) fn sum(&mut self, residue: u64) -> Result<Pair> {
-        let w = self.s.0.lo.precision();
-        let regular = self.q > 1
-            && self
-                .s
-                .0
-                .sub(&B::integer(1, w))
-                .magnitude()
-                .add(&self.s.1.magnitude(), w, Up)
-                <= Float::from_f64(0.03125, 1, Nearest);
-        self.integer_sum(residue, regular)
+        self.integer_sum(residue, self.q > 1 && self.near_pole())
+    }
+
+    // Restore the pole only at final rounding. If it is an exact
+    // dyadic and the regular part fits inside one ulp, even a very
+    // small residual can decide directed rounding.
+    pub(super) fn final_hurwitz(&mut self, offset: &B, regular: bool) -> Result<Pair> {
+        use super::super::special::finish;
+        let restore = !regular && self.near_pole();
+        let result = self.hurwitz(offset, regular || restore)?;
+        if !restore {
+            return Ok(result);
+        }
+        let pole = self.reciprocal.as_ref().ok_or(Error::Domain)?;
+        let lead = if self.correction.derivative.is_some() {
+            let square = mul(pole, pole)?;
+            (square.0.neg(), square.1.neg())
+        } else {
+            pole.clone()
+        };
+        Ok((
+            finish(&lead.0, &result.0)?,
+            if self.s.1.lo.is_zero() {
+                B::integer(0, self.s.0.lo.precision())
+            } else {
+                finish(&lead.1, &result.1)?
+            },
+        ))
     }
 
     fn integer_sum(&mut self, residue: u64, regular: bool) -> Result<Pair> {
@@ -314,7 +426,13 @@ impl Progressions {
         let mut sum = (B::integer(0, w), B::integer(0, w));
         for k in 0..m - 1 {
             let t = (residue + k * q) as usize;
-            sum = add(&sum, &self.powers.at(t, &self.s)?);
+            let term = self.powers.at(t, &self.s)?;
+            sum = if self.correction.derivative.is_some() {
+                let log = self.powers.log(t, w)?;
+                sub(&sum, &scale(&term, &log)?)
+            } else {
+                add(&sum, &term)
+            };
         }
         let t = residue + (m - 1) * q;
         let v = self.powers.at(t as usize, &self.s)?;
@@ -329,33 +447,42 @@ impl Progressions {
             return self.integer_sum(1, regular);
         }
         let mut sum = (B::integer(0, w), B::integer(0, w));
-        let at = |x: &B| -> Result<Pair> {
+        let at = |x: &B, derivative: bool| -> Result<Pair> {
             let l = ln_positive(x)?;
             let real = self.s.0.mul(&l)?.neg();
-            if self.s.1.lo.is_zero() {
-                return Ok((real.exp()?, B::integer(0, w)));
+            let value = if self.s.1.lo.is_zero() {
+                (real.exp()?, B::integer(0, w))
+            } else {
+                exp_bounds(&real, &self.s.1.mul(&l)?.neg())?
+            };
+            if derivative {
+                scale(&value, &l.neg())
+            } else {
+                Ok(value)
             }
-            exp_bounds(&real, &self.s.1.mul(&l)?.neg())
         };
         for k in 0..self.m - 1 {
             let t = offset.add(&B::integer(k, w));
-            sum = add(&sum, &at(&t)?);
+            sum = add(&sum, &at(&t, self.correction.derivative.is_some())?);
         }
         let t = offset.add(&B::integer(self.m - 1, w));
-        self.finish(sum, at(&t)?, t, regular)
+        self.finish(sum, at(&t, false)?, t, regular)
     }
 
     // t^(1−s)/(q(s−1)), optionally subtracting 1/(q(s−1)).
-    fn integral(&self, v: &Pair, t: &B, q: &B, regular: bool) -> Result<Pair> {
+    fn integral(&self, v: &Pair, t: &B, q: &B, log: &B, regular: bool) -> Result<Pair> {
         let w = t.lo.precision();
         let one = B::integer(1, w);
         let zero = B::integer(0, w);
         if regular {
-            let log = ln_positive(t)?;
-            let u = scale(&(one.sub(&self.s.0), self.s.1.neg()), &log)?;
+            let u = scale(&(one.sub(&self.s.0), self.s.1.neg()), log)?;
             if magnitude(&u) <= Float::from_f64(0.5, 1, Nearest) {
                 // −ln(t) exprel((1−s) ln t)/q is analytic at s=1.
-                return scale(&exprel(&u)?, &log.neg().div(q)?);
+                return if self.correction.derivative.is_some() {
+                    scale(&exprel(&u, true)?, &log.mul(log)?.div(q)?)
+                } else {
+                    scale(&exprel(&u, false)?, &log.neg().div(q)?)
+                };
             }
         }
         let reciprocal = self.reciprocal.as_ref().ok_or(Error::Domain)?;
@@ -364,10 +491,17 @@ impl Progressions {
         if regular {
             r = r.sub(&one.div(q)?);
         }
-        if self.s.1.lo.is_zero() {
-            Ok((r.mul(&reciprocal.0)?, zero))
+        let value = if self.s.1.lo.is_zero() {
+            (r.mul(&reciprocal.0)?, zero)
         } else {
-            mul(&(r, v.1.mul(&z)?), reciprocal)
+            mul(&(r, v.1.mul(&z)?), reciprocal)?
+        };
+        if self.correction.derivative.is_some() {
+            // For either integral I, (s−1)I = v z − constant.
+            let a = add(&value, &scale(v, &z.mul(log)?)?);
+            mul(&(a.0.neg(), a.1.neg()), reciprocal)
+        } else {
+            Ok(value)
         }
     }
 
@@ -375,9 +509,22 @@ impl Progressions {
         let w = t.lo.precision();
         let real = self.s.1.lo.is_zero();
         let size = B::integer(self.q, w);
-        let integral = self.integral(&v, &t, &size, regular)?;
-        let corr = self.correction.evaluate(&v, &size.div(&t)?, &t, real)?;
-        let total = add(&add(&sum, &div(v, &B::integer(2, w))?), &integral);
+        let derivative = self.correction.derivative.is_some();
+        let log = if regular || derivative {
+            ln_positive(&t)?
+        } else {
+            B::integer(0, w)
+        };
+        let integral = self.integral(&v, &t, &size, &log, regular)?;
+        let corr = self
+            .correction
+            .evaluate(&v, &size.div(&t)?, &t, &log, real)?;
+        let endpoint = if derivative {
+            scale(&v, &log.neg())?
+        } else {
+            v
+        };
+        let total = add(&add(&sum, &div(endpoint, &B::integer(2, w))?), &integral);
         let (x, y) = add(&total, &corr);
         Ok((x, if real { B::integer(0, w) } else { y }))
     }

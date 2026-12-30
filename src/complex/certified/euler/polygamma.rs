@@ -86,7 +86,7 @@ fn series(z: &C, d: u64, w: u64) -> Result<Pair> {
     };
     total = add(&total, &integral);
     total = add(&total, &div(mul(&lead, &inv)?, &B::integer(2, w))?);
-    let c = coefficients(&(B::integer(d + 1, w), zero.clone()), n)?;
+    let c = coefficients(&(B::integer(d + 1, w), zero.clone()), n, None)?;
     let square = mul(&inv, &inv)?;
     let mut h = (zero.clone(), zero);
     for t in c.iter().rev() {

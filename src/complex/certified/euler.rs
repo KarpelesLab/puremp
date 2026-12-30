@@ -167,7 +167,7 @@ impl C {
             return Err(Error::ResourceLimit);
         }
         refine(guard(self, base)?, p, m, |w| {
-            Progressions::new(self, 1, w)?.sum(1)
+            Progressions::new(self, 1, w)?.final_hurwitz(&B::integer(1, w), false)
         })
     }
     /// Alias for [`Self::checked_riemann_zeta`].

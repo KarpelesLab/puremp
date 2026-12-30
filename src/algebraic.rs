@@ -12,120 +12,36 @@
 //!
 //! - **Sturm sequences** count and isolate real roots in an interval.
 //! - **Bisection** refines an isolating interval to arbitrary precision.
-//! - Sum and product use the fact that the eigenvalues of the *Kronecker sum*
-//!   `A ⊗ I + I ⊗ B` (resp. *Kronecker product* `A ⊗ B`) of the companion
-//!   matrices are the pairwise sums (resp. products) of the roots. The
-//!   characteristic polynomial is obtained by the **Faddeev–LeVerrier**
-//!   algorithm (only rational matrix arithmetic — no polynomial-matrix
-//!   determinants), and the correct root is then isolated.
+//! - Newton identities compute the monic polynomials whose roots are
+//!   the pairwise sums or products of the input roots.
+//! - Sturm–Tarski queries compare overlapping algebraic roots exactly.
 //!
 //! For the special degree-≤2 case, [`Quadratic`](crate::quadratic::Quadratic) is
 //! far cheaper.
 //!
 //! # Performance
 //!
-//! Operations are exact but not cheap: a binary operation on degree-`m` and
-//! degree-`n` values builds an `mn × mn` matrix and a degree-`mn` resultant. The
-//! Sturm sequences and polynomial GCDs are computed by the **subresultant PRS** on
-//! primitive integer polynomials (see
-//! [`Poly::sturm_chain`](crate::poly::Poly::sturm_chain) and
-//! [`Poly::subresultant_gcd`](crate::poly::Poly::subresultant_gcd)), which keeps
-//! the intermediate coefficients polynomially bounded instead of suffering the
-//! naive rational-remainder-sequence blow-up. This is fine for modest degrees
-//! (sums/products of a few square roots) but the `mn × mn` matrix work still grows
-//! quickly beyond that.
+//! A binary operation on degrees m and n constructs a degree mn
+//! polynomial before removing repeated factors. Power sums need O((mn)²)
+//! arithmetic operations and O(mn) auxiliary integers. Root isolation
+//! then uses a subresultant sequence, which can still be expensive
+//! when the degree or coefficient sizes grow.
 
 use alloc::vec::Vec;
 use core::cmp::Ordering;
 use core::fmt;
 
 use crate::int::Int;
-use crate::matrix::Matrix;
 use crate::poly::{Poly, SturmSequence, rational_to_primitive_int, sturm};
 use crate::rational::Rational;
 
 type Q = Rational;
 type P = Poly<Rational>;
 
-fn q_i64(v: i64) -> Q {
-    Rational::from_integer(Int::from_i64(v))
-}
-
-// ===========================================================================
-// Polynomial helpers (over ℚ)
-// ===========================================================================
-
 /// Sign of `p(x)` as `-1`, `0`, or `1`.
 fn eval_sign(p: &P, x: &Q) -> i32 {
     p.eval(x).signum()
 }
-
-// ===========================================================================
-// Companion matrices, Kronecker operations, Faddeev–LeVerrier
-// ===========================================================================
-
-/// Companion matrix of a polynomial (made monic first).
-fn companion(p: &P) -> Matrix<Q> {
-    let p = p.monic();
-    let m = p.degree().expect("companion: non-constant polynomial");
-    let mut mat = Matrix::zeros(m, m);
-    for i in 0..m {
-        mat.set(i, m - 1, p.coeff(i).neg()); // last column = −cᵢ
-    }
-    for i in 1..m {
-        mat.set(i, i - 1, Rational::ONE); // sub-diagonal ones
-    }
-    mat
-}
-
-/// Kronecker product `A ⊗ B`.
-fn kron(a: &Matrix<Q>, b: &Matrix<Q>) -> Matrix<Q> {
-    let (ar, ac) = (a.rows(), a.cols());
-    let (br, bc) = (b.rows(), b.cols());
-    let mut out = Matrix::zeros(ar * br, ac * bc);
-    for i in 0..ar {
-        for j in 0..ac {
-            let aij = a.get(i, j).clone();
-            for k in 0..br {
-                for l in 0..bc {
-                    out.set(i * br + k, j * bc + l, aij.mul(b.get(k, l)));
-                }
-            }
-        }
-    }
-    out
-}
-
-/// Trace of a square matrix.
-fn trace(m: &Matrix<Q>) -> Q {
-    let mut t = Rational::ZERO;
-    for i in 0..m.rows() {
-        t = t.add(m.get(i, i));
-    }
-    t
-}
-
-/// Characteristic polynomial of `m` (monic) via Faddeev–LeVerrier.
-fn charpoly(m: &Matrix<Q>) -> P {
-    let n = m.rows();
-    let mut coeffs = alloc::vec![Rational::ZERO; n + 1];
-    coeffs[n] = Rational::ONE;
-    let mut mk = Matrix::<Q>::identity(n); // M₁ = I
-    for k in 1..=n {
-        let amk = m.mul(&mk);
-        let ck = trace(&amk).div(&q_i64(k as i64)).neg(); // c_{n-k} = −tr(A Mₖ)/k
-        coeffs[n - k] = ck.clone();
-        if k < n {
-            let ident = Matrix::<Q>::identity(n).scalar_mul(&ck);
-            mk = amk.add(&ident); // M_{k+1} = A Mₖ + c_{n-k} I
-        }
-    }
-    Poly::new(coeffs)
-}
-
-// ===========================================================================
-// The Algebraic type
-// ===========================================================================
 
 /// A real algebraic number: a real root of `poly`, isolated in `(lo, hi]`.
 #[derive(Clone)]
@@ -486,7 +402,10 @@ impl Algebraic {
         if rhs.is_rational() {
             return self.shift(&rhs.lo);
         }
-        let r = charpoly(&kron_sum(&companion(&self.poly), &companion(&rhs.poly)));
+        let r = self
+            .poly
+            .composed_sum(&rhs.poly)
+            .expect("algebraic sum degree");
         self.combine(rhs, &r, |a, b| (a.lo.add(&b.lo), a.hi.add(&b.hi)))
     }
 
@@ -503,7 +422,10 @@ impl Algebraic {
         if rhs.is_rational() {
             return self.scale(&rhs.lo);
         }
-        let r = charpoly(&kron(&companion(&self.poly), &companion(&rhs.poly)));
+        let r = self
+            .poly
+            .composed_product(&rhs.poly)
+            .expect("algebraic product degree");
         self.combine(rhs, &r, |a, b| interval_mul(&a.lo, &a.hi, &b.lo, &b.hi))
     }
 
@@ -642,15 +564,6 @@ fn reverse_poly(p: &P) -> P {
     let mut c = p.coeffs().to_vec();
     c.reverse();
     Poly::new(c)
-}
-
-/// Kronecker sum `A ⊗ Iₙ + Iₘ ⊗ B`.
-fn kron_sum(a: &Matrix<Q>, b: &Matrix<Q>) -> Matrix<Q> {
-    let m = a.rows();
-    let n = b.rows();
-    let left = kron(a, &Matrix::<Q>::identity(n));
-    let right = kron(&Matrix::<Q>::identity(m), b);
-    left.add(&right)
 }
 
 impl PartialEq for Algebraic {

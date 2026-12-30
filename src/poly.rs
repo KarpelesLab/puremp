@@ -963,6 +963,8 @@ impl Poly<Rational> {
 use crate::rational::Rational;
 
 #[cfg(feature = "rational")]
+mod composed;
+#[cfg(feature = "rational")]
 pub(crate) mod sturm;
 #[cfg(feature = "rational")]
 pub use sturm::SturmSequence;

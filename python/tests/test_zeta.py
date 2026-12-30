@@ -73,6 +73,29 @@ class Analytic(unittest.TestCase):
         with self.assertRaises(OverflowError):
             bracket.hardy_z_zero(1, budget=-1)
 
+    def test_hardy_zeros(self):
+        tolerance = Float("1e-20", 96)
+        self.assertEqual(Interval(8, 10, 96).hardy_z_zeros("1e-20"), ())
+        roots = Interval(282, 284, 96).hardy_z_zeros(tolerance, budget=96)
+        self.assertIsInstance(roots, tuple)
+        first, second = roots
+        self.assertLess(first.upper, second.lower)
+        self.assertIn(Float("282.4651147650520962330272011865010242055068", 136), first)
+        self.assertIn(Float("283.2111857332338674204938379433289382984557", 136), second)
+        for root in roots:
+            self.assertLessEqual(root.upper - root.lower, tolerance)
+        bracket = Interval(14, 26, 96)
+        self.assertEqual(len(bracket.hardy_z_zeros("1e-20")), 3)
+        with self.assertRaises(ValueError):
+            bracket.hardy_z_zeros(tolerance, budget=2)
+        with self.assertRaises(ValueError):
+            bracket.hardy_z_zeros(0)
+        with self.assertRaises(OverflowError):
+            bracket.hardy_z_zeros(tolerance, budget=-1)
+        with patch.object(Interval._api, "hardy_z_zeros", None):
+            with self.assertRaises(NotImplementedError):
+                bracket.hardy_z_zeros(tolerance)
+
     def test_stieltjes(self):
         self.assertEqual(Float.stieltjes(0, 128), Float.euler_gamma(128))
         self.assertEqual(Float.stieltjes(1), -0.07281584548367673)

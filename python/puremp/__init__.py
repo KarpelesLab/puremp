@@ -265,6 +265,7 @@ if hasattr(_c, "free"):
         _c.bind(_name, _F, _C)
     for _name in ("conj", "sqrt"):
         _c.bind(_name, _C, _C)
+_interval_list = _API("interval_list", aggregate=True)
 if hasattr(_v, "free"):
     _v.bind("new", _V, _F, _F, _U64)
     _v.optional("powi", _V, _V, _I64)
@@ -272,6 +273,10 @@ if hasattr(_v, "free"):
     _v.optional("hardy_z", _V, _V)
     _v.optional("hardy_z_derivative", _V, _V)
     _v.optional("hardy_z_zero", _V, _V, _F, _Size, _ct.POINTER(_CInt), _ct.POINTER(_Size))
+    if hasattr(_interval_list, "free"):
+        _interval_list.bind("len", _Size, _interval_list.ptr)
+        _interval_list.bind("get", _V, _interval_list.ptr, _Size)
+        _v.optional("hardy_z_zeros", _interval_list.ptr, _V, _F, _Size)
     _v.bind("precision", _U64, _V)
     _v.bind("contains", _CInt, _V, _F)
     for _name in ("lower", "upper"):
@@ -2007,6 +2012,24 @@ class Interval(_Pair):
         ptr = _v.require("hardy_z_zero")(self, tolerance, _size(budget),
                                          _ct.byref(unique), _ct.byref(evaluations))
         return CertifiedZero(self._own(ptr, ValueError), bool(unique.value), evaluations.value)
+
+    def hardy_z_zeros(self, tolerance, budget=1024):
+        """Return all Hardy Z zeros as a tuple of disjoint intervals in order.
+
+        Each interval certifies one simple zero with width at most tolerance.
+        The budget covers all Z and derivative evaluations. A failed search
+        raises ValueError without returning partial results.
+        """
+        if not isinstance(tolerance, Float):
+            tolerance = Float(tolerance, self.precision, RoundingMode.TOWARD_NEGATIVE)
+        roots = _v.require("hardy_z_zeros")(self, tolerance, _size(budget))
+        if not roots:
+            raise ValueError("Hardy Z zero isolation failed")
+        try:
+            return tuple(self._own(_interval_list.get(roots, i))
+                         for i in range(_interval_list.len(roots)))
+        finally:
+            _interval_list.free(roots)
 
 
 class _MatrixBase(_Handle):

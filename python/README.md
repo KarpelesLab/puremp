@@ -852,8 +852,28 @@ False
 
 `unique` applies only to the **returned enclosure**. The initial interval
 can contain other zeros. A false flag leaves uniqueness unresolved. A
-sign test can miss zeros of even multiplicity. Both interval methods
-require endpoints in [−1024, 1024].
+sign test can miss zeros of even multiplicity.
+
+Use `hardy_z_zeros(tolerance, budget=1024)` to isolate every zero in
+the interval, even when the endpoint signs agree. It returns a tuple
+of strictly disjoint intervals in increasing order. Each encloses
+exactly one simple zero and has width at most the positive, finite
+tolerance. An empty tuple proves there are no zeros. Both searches
+require endpoints in [−1024, 1024] and at most 8160 bits of precision.
+The plural method shares the evaluation budget across all subdivisions
+and refinements. If it cannot certify the entire interval it raises
+`ValueError` without returning partial results.
+
+```pycon
+>>> roots = Interval(282, 284, 96).hardy_z_zeros("1e-20")
+>>> len(roots)
+2
+>>> roots[0].upper < 283 < roots[1].lower
+True
+>>> Interval(8, 10, 96).hardy_z_zeros("1e-20")
+()
+
+```
 
 ## Exact rational matrices
 

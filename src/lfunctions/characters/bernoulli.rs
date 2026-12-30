@@ -1,49 +1,7 @@
 //! Generalized Bernoulli values grouped by character exponent.
 use super::DirichletCharacter;
-use crate::{Error, Int, Rational, Result, float::bernoulli_coefficients};
+use crate::{Error, Int, Rational, Result, rational::bernoulli::HurwitzPolynomial};
 use alloc::{vec, vec::Vec};
-
-// Clear one denominator for −q^(m−1) B_m(x/q)/m. Only the second
-// highest term has the opposite parity to m. Store the coefficients
-// of x^m, x^(m−1), x^(m−2), x^(m−4), ... in that order.
-fn polynomial(q: u64, m: u64) -> (Vec<Int>, Int) {
-    let bernoulli: Vec<_> = bernoulli_coefficients(m / 2).collect();
-    let mq = Int::from_u64(m * q);
-    let d = bernoulli
-        .iter()
-        .fold(mq.lcm(&Int::from(2)), |d, b| d.lcm(b.denominator()));
-    let mut c = Vec::with_capacity(bernoulli.len() + 2);
-    c.push(-d.div_exact(&mq));
-    c.push(d.div_2k_trunc(1));
-
-    // The shared generator gives B_k/k for even k. The corresponding
-    // weight is binomial(m−1,k−1) q^(k−1). Advance it by two each step.
-    let mut weight = Int::from_u64((m - 1) * q);
-    for (k, b) in (2..=m).step_by(2).zip(bernoulli) {
-        let scale = d.div_exact(b.denominator());
-        c.push(-weight.mul(b.numerator()).mul(&scale));
-        if k + 2 <= m {
-            weight.mul_assign_u64((m - k) * (m - k - 1) * q * q);
-            weight = weight.div_exact(&Int::from_u64(k * (k + 1)));
-        }
-    }
-    (c, d)
-}
-
-fn evaluate(c: &[Int], m: u64, a: u64) -> Int {
-    let mut v = c[0].mul_u64(a);
-    v += &c[1];
-    v.mul_assign_u64(a);
-    v += &c[2];
-    for b in &c[3..] {
-        v.mul_assign_u64(a * a);
-        v += b;
-    }
-    if m % 2 == 1 {
-        v.mul_assign_u64(a);
-    }
-    v
-}
 
 impl DirichletCharacter {
     fn check_degree(&self, n: u64) -> Result<()> {
@@ -74,14 +32,14 @@ impl DirichletCharacter {
             let d = if m == 1 { 2 * q } else { 12 * q };
             return (sums.into_iter().map(Int::from).collect(), Int::from(d));
         }
-        let (coeffs, d) = polynomial(q as u64, m);
+        let polynomial = HurwitzPolynomial::new(m, &Int::from(q));
         let mut sums = vec![Int::ZERO; self.order()];
         for a in 1..=last {
             if let Some(e) = self.exponent(a) {
-                sums[e] += evaluate(&coeffs, m, a as u64);
+                sums[e] += polynomial.at_word(a as u32);
             }
         }
-        (sums, d)
+        (sums, polynomial.denominator)
     }
 
     /// Exact L(−n,χ) as rational coefficients in powers of a root of unity.

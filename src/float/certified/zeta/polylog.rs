@@ -61,7 +61,7 @@ fn near_one(u: &B, n: u64, w: u64) -> Result<B> {
         return Err(Error::ResourceLimit);
     }
     let m = w.div_ceil(5) + 1;
-    let mut tangent = gamma::tangent_numbers(m).into_iter();
+    let mut coefficients = crate::rational::bernoulli::bernoulli_coefficients(m);
     let one = B::integer(1, w);
     let mut sum = B::integer(0, w);
     let mut weight = one.clone();
@@ -80,8 +80,7 @@ fn near_one(u: &B, n: u64, w: u64) -> Result<B> {
         } else if k == n {
             one.div(&B::integer(2, w))?.neg()
         } else if (k - n) % 2 == 1 {
-            let t = tangent.next().unwrap();
-            let r = hurwitz::coefficient((k - n).div_ceil(2), t).neg();
+            let r = coefficients.next().unwrap().neg();
             B::at(|dir| Ok(Float::from_rational(&r, w, dir)))?
         } else {
             B::integer(0, w)

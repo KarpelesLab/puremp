@@ -17,6 +17,7 @@ use crate::error::{Error, Result};
 use crate::int::{Int, Sign};
 use crate::nat::Nat;
 
+pub(crate) mod bernoulli;
 mod scratch;
 pub use scratch::RationalScratch;
 

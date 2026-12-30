@@ -2,34 +2,9 @@
 //! The finite part of ζ(s,a) at s=1 is −ψ(a), and higher derivatives
 //! of ψ follow by evaluating at positive integral s.
 use super::*;
-use crate::Rational;
 use crate::float::is_nonpos_int;
+use crate::rational::bernoulli::bernoulli_coefficients;
 use crate::special::bounds::{Bounds as B, certify};
-use gamma::tangent_numbers;
-
-// B_{2k}/(2k) in terms of the derivative of order 2k−1 of tan at 0.
-pub(super) fn coefficient(k: u64, t: Nat) -> Rational {
-    let d = Int::ONE.mul_2k(2 * k).sub_u64(1).mul_2k(2 * k);
-    let num = Int::from(t);
-    Rational::new(if k % 2 == 1 { num } else { num.neg() }, d)
-}
-
-// ζ(1−m,a) = −B_m(a)/m. Exact evaluation handles zeroes and ties.
-fn polynomial(m: u64, a: &Float, p: u64, mode: RoundingMode) -> Result<Float> {
-    let x = a.to_rational().ok_or(Error::Domain)?;
-    let half = Rational::new(Int::ONE, Int::from(2));
-    let mut sum = x
-        .pow(m as i32 - 1)
-        .mul(&half.sub(&x.div(&Rational::from(Int::from(m)))));
-    if m >= 2 {
-        for (i, t) in tangent_numbers(m / 2).into_iter().enumerate() {
-            let k = i as u64 + 1;
-            let c = coefficient(k, t).mul(&Rational::from(Int::binomial(m - 1, 2 * k - 1)));
-            sum = sum.sub(&c.mul(&x.pow((m - 2 * k) as i32)));
-        }
-    }
-    Ok(Float::from_rational(&sum, p, mode))
-}
 
 fn evaluate(s: &Float, a: &Float, order: Option<u64>, p: u64, mode: RoundingMode) -> Result<Float> {
     let one = iflt(1, 1);
@@ -62,7 +37,11 @@ fn evaluate(s: &Float, a: &Float, order: Option<u64>, p: u64, mode: RoundingMode
         if m * base > 262144 {
             return Err(Error::ResourceLimit);
         }
-        return polynomial(m, a, p, mode);
+        let exact = a
+            .to_rational()
+            .ok_or(Error::Domain)?
+            .hurwitz_zeta_at_nonpositive(m - 1)?;
+        return Ok(Float::from_rational(&exact, p, mode));
     }
     let offset = |x: &Float| {
         if x.is_sign_negative() {
@@ -115,9 +94,8 @@ fn evaluate(s: &Float, a: &Float, order: Option<u64>, p: u64, mode: RoundingMode
         // |B_{2n}(u)| ≤ |B_{2n}| on [0,1] by its cosine expansion,
         // the integral is bounded by |c_n r_n|, also for s=1.
         let mut r = sf.mul(&v)?.div(&z)?;
-        for (i, t) in tangent_numbers(n).into_iter().enumerate() {
+        for (i, c) in bernoulli_coefficients(n).enumerate() {
             let k = i as u64 + 1;
-            let c = coefficient(k, t);
             let coef = B::at(|dir| Ok(Float::from_rational(&c, w, dir)))?;
             let term = coef.mul(&r)?;
             sum = sum.add(&term);

@@ -2,6 +2,7 @@
 //! reflection in the logarithm. Carry the sign separately.
 use super::*;
 use crate::float::{CERTIFICATION_GUARD, iflt, is_integral, is_nonpos_int};
+use crate::rational::bernoulli::tangent_numbers;
 use RoundingMode::{Nearest, TowardNegative as Down, TowardPositive as Up};
 
 macro_rules! gamma_function {
@@ -283,25 +284,6 @@ fn positive(x: &Float, w: u64) -> Result<(Int, Int)> {
         radius = radius.add(&r).add_u64(8 * shift);
     }
     Ok((mid, radius))
-}
-
-// Tangent numbers T_k are the derivatives of tan at 0 of order
-// 2k−1. Form the exact integers by differentiating the polynomial
-// recurrence (1+t²)d/dt with t=tan(x). They give
-// |B_{2k}|/(2k(2k−1))=T_k/((2k−1)·4^k·(4^k−1)).
-pub(super) fn tangent_numbers(n: u64) -> alloc::vec::Vec<Nat> {
-    let mut t = alloc::vec::Vec::with_capacity(n as usize);
-    t.push(Nat::one());
-    for k in 1..n {
-        t.push(t[k as usize - 1].mul_u64(k));
-    }
-    for i in 1..n as usize {
-        for j in i..n as usize {
-            let k = (j - i) as u64;
-            t[j] = t[j - 1].mul_u64(k).add(&t[j].mul_u64(k + 2));
-        }
-    }
-    t
 }
 
 // For positive z the error in Stirling's log-gamma series is

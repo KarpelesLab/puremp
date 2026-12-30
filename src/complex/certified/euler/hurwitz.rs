@@ -1,8 +1,5 @@
 //! ζ(s,a) with exact positive real offset a and optional pole removal.
-use super::{
-    B, C, Error, Float, Nearest, Progressions, Result, RoundingMode, bernoulli_coefficients,
-    refine, start,
-};
+use super::{B, C, Error, Float, Nearest, Progressions, Result, RoundingMode, refine, start};
 use crate::{Int, Rational};
 
 fn offset(a: &Float) -> Result<Rational> {
@@ -13,28 +10,6 @@ fn offset(a: &Float) -> Result<Rational> {
         return Err(Error::ResourceLimit);
     }
     a.to_rational().ok_or(Error::ResourceLimit)
-}
-
-// ζ(1−m,a) = −B_m(a)/m. B₁ is the only nonzero Bernoulli number
-// of odd index. Use Horner steps in a² for the remaining terms.
-fn polynomial(m: u64, a: &Rational, regular: bool) -> Result<Rational> {
-    let bits = u64::from(a.numerator().bit_len().max(a.denominator().bit_len()));
-    if m * bits > 262144 {
-        return Err(Error::ResourceLimit);
-    }
-    let inv = Rational::new(Int::ONE, Int::from_u64(m));
-    let mut y = Rational::new(Int::ONE, Int::from(2)).sub(&a.mul(&inv));
-    if m >= 2 {
-        let square = a.square();
-        for (j, c) in bernoulli_coefficients(m / 2).enumerate() {
-            let scale = Rational::from(Int::binomial(m - 1, 2 * j as u64 + 1));
-            y = y.mul(if j == 0 { a } else { &square }).sub(&c.mul(&scale));
-        }
-        if m % 2 == 1 {
-            y = y.mul(a);
-        }
-    }
-    Ok(if regular { y.add(&inv) } else { y })
 }
 
 fn positive(s: &C, a: &Rational, regular: bool, p: u64, mode: RoundingMode) -> Result<C> {
@@ -69,8 +44,11 @@ fn evaluate(
     if !derivative && s.im.is_zero() && (s.re.is_zero() || s.re.is_sign_negative()) {
         let i = s.re.trunc().unwrap();
         if s.re == Float::from_int(&i, 16, Nearest) {
-            let m = 1 + i.abs().to_u64().unwrap();
-            let y = polynomial(m, a, regular)?;
+            let n = i.abs().to_u64().unwrap();
+            let mut y = a.hurwitz_zeta_at_nonpositive(n)?;
+            if regular {
+                y = y.add(&Rational::new(Int::ONE, Int::from_u64(n + 1)));
+            }
             return Ok(C::new(
                 Float::from_rational(&y, p, mode),
                 s.im.round(p, mode),

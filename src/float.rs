@@ -53,7 +53,7 @@
 mod arithmetic;
 mod certified;
 #[cfg(feature = "complex")]
-pub(crate) use certified::bernoulli_coefficients;
+pub(crate) use crate::rational::bernoulli::bernoulli_coefficients;
 mod expression;
 mod more;
 mod reduce;

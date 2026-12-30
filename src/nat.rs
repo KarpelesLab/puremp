@@ -3498,6 +3498,7 @@ impl Nat {
 
     /// Reuse an output allocation for a fixed-width limb kernel and
     /// restore the canonical form after the kernel has written all limbs.
+    /// Resizing keeps the overlapping prefix and zero-fills any new limbs.
     pub(crate) fn write_limbs(&mut self, len: usize, f: impl FnOnce(&mut [Limb])) {
         if self.limbs.capacity() == 0 {
             self.limbs = alloc::vec![0; len];

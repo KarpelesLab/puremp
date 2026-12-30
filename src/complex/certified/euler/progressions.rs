@@ -489,8 +489,7 @@ impl Progressions {
         self.pair(residue, self.q > 1 && self.near_pole())
     }
 
-    #[cfg(feature = "lfunctions")]
-    fn pair(&mut self, residue: u64, regular: bool) -> Result<(Pair, Pair)> {
+    pub(super) fn pair(&mut self, residue: u64, regular: bool) -> Result<(Pair, Pair)> {
         let Sum { value, slope } = self.integer_sum(residue, regular)?;
         Ok((value, slope.expect("a derivative plan")))
     }

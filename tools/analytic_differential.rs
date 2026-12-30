@@ -99,6 +99,7 @@ fn run(line: &str) -> Result<()> {
                 s.checked_zeta_regularized_derivative(p, m)
             });
             check("xi", &|m| s.checked_riemann_xi(p, m));
+            check("xi_d", &|m| s.checked_riemann_xi_derivative(p, m));
         }
         "hurwitz" => {
             let a = Rational::new(Int::from(params[0]), Int::from(params[1]));
@@ -196,6 +197,7 @@ fn run(line: &str) -> Result<()> {
                 s.im.checked_hardy_z_derivative(p, m).map(real)
             });
             check("xi", &|m| s.checked_riemann_xi(p, m));
+            check("xi_d", &|m| s.checked_riemann_xi_derivative(p, m));
         }
         "alternating" => {
             check("eta", &|m| s.checked_dirichlet_eta(p, m));

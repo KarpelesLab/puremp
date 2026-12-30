@@ -1,8 +1,8 @@
 //! Entire xi and the phase and real value of zeta on the critical line.
 use super::super::special::finish;
 use super::{
-    B, C, Error, Float, Nearest, Pair, Progressions, Result, RoundingMode, exp_bounds, log_gamma,
-    mul, refine, scale, start, sub,
+    B, C, Error, Float, Nearest, Pair, Progressions, Result, RoundingMode, add, exp_bounds,
+    log_gamma, mul, refine, scale, start, sub,
 };
 use crate::special::bounds::certify;
 use RoundingMode::TowardPositive as Up;
@@ -97,13 +97,38 @@ fn critical(t: &Float, p: u64, mode: RoundingMode, request: Critical) -> Result<
 // has |ξ| ≤ 1/2 + 4 ∫₁^∞ e^(−3x) dx < 1. Thus |c_n| ≤ 1 by Cauchy.
 // The integrand and its s-derivative at 1 are positive. Restricting the
 // first to 1≤x≤2 and j=1 gives c₂ ≥ e^(−2π)/2 > 2^−14.
-fn tiny_xi(d: &Pair, radius: &Float, w: u64) -> Result<Pair> {
+fn tiny_xi(d: &Pair, radius: &Float, derivative: bool, w: u64) -> Result<Pair> {
     let one = B::integer(1, w);
     let log_four_pi = B::at(|r| Float::checked_pi(w, r)?.checked_ldexp(2)?.checked_ln(w, r))?;
-    let slope = B::integer(2, w)
-        .add(&B::at(|r| Float::checked_euler_gamma(w, r))?)
-        .sub(&log_four_pi)
-        .div(&B::integer(4, w))?;
+    let gamma = B::at(|r| Float::checked_euler_gamma(w, r))?;
+    let two = B::integer(2, w);
+    let slope = two.add(&gamma).sub(&log_four_pi).div(&B::integer(4, w))?;
+    if derivative {
+        // For R ≤ 1/4, ∑_{n≥2} n R^(n−1) ≤ 4R bounds the
+        // variation of the derivative from ξ′(1).
+        let re = slope.widen(&radius.checked_ldexp(2)?);
+        let y = d.1.magnitude();
+        if y.is_zero() {
+            return Ok((re, B::integer(0, w)));
+        }
+        // The first two log derivatives of Γℝ at 1 are a and b.
+        // Multiply its Taylor series by (1+d)(1+γd−γ₁d²+…)/2
+        // to get ξ″(1) = 2 c₂. The imaginary tail is bounded by
+        // |Im d| ∑_{n≥3} n(n−1) R^(n−2) ≤ 16 |Im d| R.
+        let a = gamma.add(&log_four_pi).neg().div(&two)?;
+        let pi = B::at(|r| Float::checked_pi(w, r))?;
+        let b = pi.mul(&pi)?.div(&B::integer(8, w))?;
+        let stieltjes = Float::stieltjes_bounds(&crate::Rational::ONE, 1, w)?;
+        let second = a
+            .mul(&a)?
+            .add(&b)
+            .div(&two)?
+            .add(&a.mul(&one.add(&gamma))?)
+            .add(&gamma)
+            .sub(&stieltjes[1]);
+        let tail = y.checked_mul(radius, w, Up)?.checked_ldexp(4)?;
+        return Ok((re, second.mul(&d.1)?.widen(&tail)));
+    }
     let quadratic = B {
         lo: one.lo.checked_ldexp(-14)?,
         hi: one.hi,
@@ -129,13 +154,26 @@ fn tiny_xi(d: &Pair, radius: &Float, w: u64) -> Result<Pair> {
     Ok((re, im))
 }
 
-fn xi(s: &C, w: u64) -> Result<Pair> {
+fn xi(s: &C, derivative: bool, w: u64) -> Result<Pair> {
     if w > 8192 {
         return Err(Error::ResourceLimit);
     }
     let one = B::integer(1, w);
-    let zero = B::integer(0, w);
     let reflect = s.re < half(1);
+    let finish = |mut value: Pair| {
+        // On the critical line symmetry and conjugation force ξ to
+        // be real and ξ′ to be purely imaginary.
+        if reflect && derivative {
+            value = (value.0.neg(), value.1.neg());
+        }
+        if s.im.is_zero() || (!derivative && s.re == half(1)) {
+            value.1 = B::integer(0, w);
+        }
+        if derivative && s.re == half(1) {
+            value.0 = B::integer(0, w);
+        }
+        Ok(value)
+    };
     let (x, y) = (s.re.round(w, Nearest), s.im.round(w, Nearest));
     // Work on the right of the critical line. Keep s−1 separately
     // so that reflection can represent arbitrarily small displacements.
@@ -146,13 +184,17 @@ fn xi(s: &C, w: u64) -> Result<Pair> {
     };
     let radius = d.0.magnitude().add(&d.1.magnitude(), w, Up);
     if radius <= one.lo.checked_ldexp(-(w as i64))? {
-        return tiny_xi(&d, &radius, w);
+        return finish(tiny_xi(&d, &radius, derivative, w)?);
     }
     // The gamma recurrence also adds small integers to s/2.
     // Reserve enough low bits even for a small nonzero Re(s).
     let low = s.re.exponent().unwrap_or(0).min(0).unsigned_abs();
-    if w < low + 16 {
-        return xi(s, low + 16);
+    let bits =
+        s.re.significand()
+            .map_or(0, |n| n.bit_len() - n.trailing_zeros());
+    let needed = low + bits + 16;
+    if w < needed {
+        return xi(s, derivative, needed);
     }
     let s = if reflect {
         let (a, exact) = one.lo.sub_ternary(&x, w, Nearest);
@@ -165,21 +207,34 @@ fn xi(s: &C, w: u64) -> Result<Pair> {
     };
     let t = C::new(s.re.checked_ldexp(-1)?, s.im.checked_ldexp(-1)?);
     let h = (B::point(&t.re), B::point(&t.im));
-    let log = sub(&log_gamma(&t, w)?, &scale(&h, &log_pi(w)?)?);
+    let ln_pi = log_pi(w)?;
+    let log = sub(&log_gamma(&t, w)?, &scale(&h, &ln_pi)?);
     let factor = exp_bounds(&log.0, &log.1)?;
     // (s−1)ζ(s) = 1 + (s−1)(ζ(s)−1/(s−1)). Use the analytic
     // part close to the pole before multiplying by the gamma factor.
     let near = radius <= Float::from_f64(0.03125, 1, Nearest);
-    let zeta = Progressions::new(&s, 1, w)?.hurwitz(&one, near)?;
-    let mut z = mul(&d, &zeta)?;
+    let (zeta, dzeta) = if derivative {
+        let (z, dz) = Progressions::derivative(&s, 1, w)?.pair(1, near)?;
+        (z, Some(dz))
+    } else {
+        (Progressions::new(&s, 1, w)?.hurwitz(&one, near)?, None)
+    };
+    let mut u = mul(&d, &zeta)?;
     if near {
-        z.0 = z.0.add(&one);
+        u.0 = u.0.add(&one);
     }
-    let mut value = mul(&h, &mul(&factor, &z)?)?;
-    if s.im.is_zero() || s.re == half(1) {
-        value.1 = zero;
+    if let Some(dzeta) = dzeta {
+        // ξ = Γℝ(s) (s/2) U(s), with U = (s−1) ζ(s). The stored
+        // Z is either ζ or the regular part, so U′ = Z + (s−1) Z′.
+        let du = add(&zeta, &mul(&d, &dzeta)?);
+        let mut psi = super::polygamma::series(&t, 0, w)?;
+        psi.0 = psi.0.sub(&ln_pi);
+        let mut coefficient = mul(&h, &psi)?;
+        coefficient.0 = coefficient.0.add(&one);
+        let first = scale(&mul(&coefficient, &u)?, &B::point(&half(w)))?;
+        return finish(mul(&factor, &add(&first, &mul(&h, &du)?))?);
     }
-    Ok(value)
+    finish(mul(&h, &mul(&factor, &u)?)?)
 }
 
 impl C {
@@ -192,6 +247,18 @@ impl C {
     /// |Re(s)| ≤ 256, |Im(s)| ≤ 1024 and 8192 working bits. Extreme
     /// exponents and inconclusive rounding give [`Error::ResourceLimit`].
     pub fn checked_riemann_xi(&self, p: u64, mode: RoundingMode) -> Result<Self> {
+        self.xi(false, p, mode)
+    }
+
+    /// Componentwise correctly rounded derivative ξ′(s) of the entire
+    /// Riemann xi function. The derivative is antisymmetric under
+    /// reflection, purely imaginary on the critical line and zero at 1/2.
+    /// The limits of [`Self::checked_riemann_xi`] apply.
+    pub fn checked_riemann_xi_derivative(&self, p: u64, mode: RoundingMode) -> Result<Self> {
+        self.xi(true, p, mode)
+    }
+
+    fn xi(&self, derivative: bool, p: u64, mode: RoundingMode) -> Result<Self> {
         let base = start(self, p)?.max(48);
         if base > 8192
             || self.re.abs() > Float::from_f64(256., 1, Nearest)
@@ -202,10 +269,15 @@ impl C {
         {
             return Err(Error::ResourceLimit);
         }
-        if self.im.is_zero() && (self.re.is_zero() || self.re == Float::from_f64(1., 1, Nearest)) {
-            return Ok(C::new(half(p), Float::zero(p)));
+        if self.im.is_zero() {
+            if derivative && self.re == half(1) {
+                return Ok(C::new(Float::zero(p), Float::zero(p)));
+            }
+            if !derivative && (self.re.is_zero() || self.re == Float::from_f64(1., 1, Nearest)) {
+                return Ok(C::new(half(p), Float::zero(p)));
+            }
         }
-        refine(base, p, mode, |w| xi(self, w))
+        refine(base, p, mode, |w| xi(self, derivative, w))
     }
 }
 
@@ -216,6 +288,15 @@ impl Float {
     pub fn checked_riemann_xi(&self, p: u64, mode: RoundingMode) -> Result<Self> {
         Ok(C::new(self.clone(), Float::zero(1))
             .checked_riemann_xi(p, mode)?
+            .re)
+    }
+
+    /// Correctly rounded derivative of the entire Riemann xi function.
+    /// Requires the `complex` feature. See
+    /// [`Complex::checked_riemann_xi_derivative`](crate::Complex::checked_riemann_xi_derivative) for limits.
+    pub fn checked_riemann_xi_derivative(&self, p: u64, mode: RoundingMode) -> Result<Self> {
+        Ok(C::new(self.clone(), Float::zero(1))
+            .checked_riemann_xi_derivative(p, mode)?
             .re)
     }
 

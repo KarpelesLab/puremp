@@ -279,3 +279,106 @@ fn derivative_of_hardy_z() {
         )
     );
 }
+
+const XI_SLOPE_ONE: &str =
+    "0.01154785448306051690715512395324764581096606357602537976269603610648567823836228999";
+
+#[test]
+fn derivative_and_reflection() {
+    for (x, y, real, imag) in [
+        (1., 0., XI_SLOPE_ONE, "0"),
+        (0.5, 0., "0", "0"),
+        (
+            0.5,
+            14.125,
+            "0",
+            "0.001398360536401611153899573378241990343689925308892342609367814597981151689557204211",
+        ),
+        (
+            -2.,
+            0.,
+            "-0.06565338350577613051056776848576336697546994559255567505515985927371764765367421431",
+            "0",
+        ),
+        (
+            -2.25,
+            1.5,
+            "-0.06298291479739189081599607610128363694829527247519382242069960465407231531374473245",
+            "0.05046463257754085606060631988675269837068382041678079424622634682633508691490550084",
+        ),
+        (
+            1.,
+            1. / 1024.,
+            "0.01154785377068891690517396571843933957290169782206546298199047326944261303668556048",
+            "0.00002279674223761753970530981566969324411364024786530060781804897458585068618506758024",
+        ),
+    ] {
+        let s = Complex::new(f(x), f(y));
+        let reflected = Complex::new(f(1. - x), f(-y));
+        for (p, m) in [
+            (1, TowardNegative),
+            (57, TowardZero),
+            (89, TowardPositive),
+            (115, AwayFromZero),
+            (151, Nearest),
+        ] {
+            let v = Complex::new(reference(real, p, m), reference(imag, p, m));
+            assert_eq!(s.checked_riemann_xi_derivative(p, m), Ok(v.clone()));
+            if y == 0. {
+                assert_eq!(f(x).checked_riemann_xi_derivative(p, m), Ok(v.re.clone()));
+            }
+            let opposite = match m {
+                TowardNegative => TowardPositive,
+                TowardPositive => TowardNegative,
+                _ => m,
+            };
+            assert_eq!(
+                reflected.checked_riemann_xi_derivative(p, opposite),
+                Ok(v.neg())
+            );
+        }
+    }
+    assert_eq!(
+        f(0.5).checked_riemann_xi_derivative(0, Nearest),
+        Err(Error::Domain)
+    );
+    assert_eq!(
+        f(257.).checked_riemann_xi_derivative(53, Nearest),
+        Err(Error::ResourceLimit)
+    );
+}
+
+#[test]
+fn derivative_at_tiny_displacements() {
+    let p = 109;
+    let t = f(1.).checked_ldexp(-12000).unwrap();
+    // The changes in the real part and in Im ξ′(x+it)/t are O(t²).
+    let endpoint =
+        "0.02334386453422618313488235688581048104526888044078135299348696644526116274679696134";
+    let center =
+        "0.02297194431514543753524987649763217026459301383758906349914462216518363185889255381";
+    for mode in [
+        Nearest,
+        TowardNegative,
+        TowardPositive,
+        TowardZero,
+        AwayFromZero,
+    ] {
+        let opposite = match mode {
+            TowardNegative => TowardPositive,
+            TowardPositive => TowardNegative,
+            _ => mode,
+        };
+        for (x, re, im) in [
+            (0., reference(XI_SLOPE_ONE, p, opposite).neg(), endpoint),
+            (0.5, Float::zero(p), center),
+            (1., reference(XI_SLOPE_ONE, p, mode), endpoint),
+        ] {
+            let y = Complex::new(f(x), t.clone())
+                .checked_riemann_xi_derivative(p, mode)
+                .unwrap();
+            assert_eq!(y.re, re);
+            assert_eq!(y.im.checked_ldexp(12000).unwrap(), reference(im, p, mode));
+        }
+    }
+}

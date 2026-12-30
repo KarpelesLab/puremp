@@ -115,6 +115,25 @@ implementation uses reflection for Re(s) < 1/2 and removes the zeta
 pole before multiplication near 1. For the smallest displacements a
 Taylor bound distinguishes which side of 1/2 to round toward.
 
+`checked_riemann_xi_derivative` returns ξ′(s). Reflection gives
+ξ′(1−s) = −ξ′(s), so the derivative is purely imaginary on the
+critical line and vanishes at 1/2. At 1 the derivative is
+(2 + γ − ln(4π))/4. Close to 1 the implementation differentiates
+the regular product (s−1)ζ(s) before applying the gamma factor.
+For very small displacements the first Stieltjes constant enters
+the bound for the imaginary component through ξ″(1).
+
+```rust
+use puremp::{Complex, Float, RoundingMode::Nearest};
+
+let f = |x| Float::from_f64(x, 64, Nearest);
+let s = Complex::new(f(0.5), f(14.125));
+assert!(s.checked_riemann_xi_derivative(100, Nearest)?.re.is_zero());
+let d = |x| f(x).checked_riemann_xi_derivative(100, Nearest);
+assert_eq!(d(0.)?, d(1.)?.neg());
+# Ok::<(), puremp::Error>(())
+```
+
 For real t the Riemann–Siegel theta function is the continuous phase
 of π^(−s/2) Γ(s/2) along s = 1/2 + it, with θ(0) = 0. Hardy's real
 function Z(t) = exp(i θ(t)) ζ(s) changes sign at the first simple zero.

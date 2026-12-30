@@ -68,6 +68,10 @@ CRITICAL_144 = (
 # numerator, then optional offset, index, derivative order or character data.
 # Prepend new cases to preserve the existing negative indices.
 FIXED = (
+    ("zeta", 117, 180, 1, 3),
+    ("zeta", 111, 201, 1 << 201, -1),
+    ("zeta", 113, 201, 1 << 200, 1),
+    ("critical", 101, 1, 1, 0),
     ("periodic", 114, 0, 1, 0, 1, 1, 3, -1, -1, 3),
     ("periodic", 113, 0, 1, 0, 1, 1, 3, 2, -1, 5),
     ("periodic", 104, 92, 1 << 92, 3, 3, 0, 1),
@@ -758,11 +762,24 @@ def quadratic_reference(s, d):
 
 def xi(s):
     if s in (0, 1):
-        return components(Fraction(1, 2))
-    if mp.re(s) < mp.mpf("0.5"):
+        slope = (2+mp.euler-mp.log(4*mp.pi))/4
+        return {"xi": components(Fraction(1, 2)),
+                "xi_d": components(slope if s else -slope, True)}
+    reflect = mp.re(s) < mp.mpf("0.5")
+    if reflect:
         s = 1-s
-    z = s*(s-1)*mp.zeta(s)*mp.gamma(s/2)*mp.pi**(-s/2)/2
-    return components(z, not mp.im(s) or mp.re(s) == mp.mpf("0.5"))
+    line = mp.re(s) == mp.mpf("0.5")
+    value = mp.zeta(s)
+    factor = mp.gamma(s/2)*mp.pi**(-s/2)/2
+    log_d = (mp.digamma(s/2)-mp.log(mp.pi))/2
+    z = s*(s-1)*value*factor
+    d = factor*((2*s-1)*value + s*(s-1)*(mp.zeta(s, derivative=1)+log_d*value))
+    if reflect:
+        d = -d
+    if line:
+        d = mp.mpc(0, mp.im(d))
+    return {"xi": components(z, not mp.im(s) or line),
+            "xi_d": components(d, not mp.im(s))}
 
 
 def reference(row):
@@ -789,7 +806,7 @@ def reference(row):
         return {"theta": components(mp.siegeltheta(t), True),
                 "hardy_z": components(mp.siegelz(t), True),
                 "hardy_z_d": components(mp.siegelz(t, derivative=1), True),
-                "xi": xi(s)}
+                **xi(s)}
     if family == "stieltjes":
         a, b, n = args
         return {"stieltjes": components(mp.stieltjes(n,mp.mpf(a)/b),True)}
@@ -824,7 +841,7 @@ def reference(row):
         return {"eta": components(eta, not y), "beta": components(beta, not y)}
     offset = Fraction(*args) if args else Fraction(1)
     a = numeric(offset)
-    out = {"xi": xi(s)} if family == "zeta" else {}
+    out = xi(s) if family == "zeta" else {}
     if s == 1:
         regular, slope = -mp.digamma(a), -mp.stieltjes(1, a)
     else:

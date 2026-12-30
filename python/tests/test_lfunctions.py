@@ -123,6 +123,37 @@ class Characters(unittest.TestCase):
 
 
 class Factors(unittest.TestCase):
+    def test_duals_and_real_weil_polynomial(self):
+        tau = EulerFactor.ramanujan(2)
+        q = tau.determinant()
+        self.assertEqual(q, 2048)
+        self.assertTrue(tau.is_pure(q))
+        self.assertFalse(tau.is_pure(q - 1))
+        self.assertEqual(tau.real_weil_polynomial(q), (24, 1))
+        self.assertEqual(EulerFactor.from_real_weil_polynomial((24, 1), q), tau)
+        adjoint = tau.scaled_adjoint(q)
+        self.assertEqual(adjoint, tau.symmetric_power(2))
+        scalar = tau.tensor(tau.scaled_dual(q)).exact_quotient(adjoint)
+        self.assertEqual(scalar.polynomial(), (1, -2048))
+        self.assertEqual(scalar.scale_parameters_rational("1/2048"), EulerFactor([1, -1]))
+        x = EulerFactor.from_parameters([2, 6])
+        self.assertEqual(x.scaled_adjoint(3), EulerFactor.from_parameters([1, 3, 9]))
+        with self.assertRaises(ValueError):
+            x.scaled_dual(3)
+        with self.assertRaises(ValueError):
+            x.is_pure(0)
+        with self.assertRaises(ValueError):
+            tau.exact_quotient(x)
+        with self.assertRaises(ValueError):
+            x.real_weil_polynomial(9)
+        with self.assertRaises(ValueError):
+            EulerFactor.from_real_weil_polynomial((1, 2), 3)
+        with self.assertRaises(TypeError):
+            tau.exact_quotient([1])
+        with patch.object(EulerFactor._api, "is_pure", None):
+            with self.assertRaises(NotImplementedError):
+                x.is_pure(1)
+
     def test_isolated(self):
         f = EulerFactor([1, -2, 1])
         for j in [0, 1, 17, 2**45 + 3, 2**64 - 1]:

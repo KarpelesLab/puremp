@@ -318,7 +318,14 @@ for _name in ("coefficients", "power_sums"):
     _factor.optional(_name, _M, _E, _Size)
 for _name in ("coefficient", "power_sum"):
     _factor.optional(_name, _I, _E, _U64)
-for _name in ("direct_sum", "tensor"):
+_factor.optional("determinant", _I, _E)
+_factor.optional("is_pure", _CInt, _E, _I)
+_factor.optional("real_weil_polynomial", _M, _E, _I)
+_factor.optional("from_real_weil_polynomial", _E, _M, _I)
+_factor.optional("scale_parameters_rational", _E, _E, _R)
+for _name in ("scaled_dual", "scaled_adjoint"):
+    _factor.optional(_name, _E, _E, _I)
+for _name in ("direct_sum", "tensor", "exact_quotient"):
     _factor.optional(_name, _E, _E, _E)
 for _name in ("symmetric_power", "exterior_power", "base_change", "substitute_power"):
     _factor.optional(_name, _E, _E, _Size)
@@ -426,6 +433,39 @@ class EulerFactor(_Object):
     def power_sum(self, index):
         """Return one parameter power sum at an unsigned 64-bit index."""
         return self._call("power_sum", self, _integer(index, 64), result=Int)
+
+    def determinant(self):
+        """Return the product of the nonzero parameters."""
+        return self._call("determinant", self, result=Int)
+
+    def is_pure(self, q):
+        """Test exactly whether each parameter has squared modulus q."""
+        return bool(_checked(_factor.require("is_pure")(self, Int(q)), -1))
+
+    def real_weil_polynomial(self, q):
+        """Return the coefficients of H where P(X) = X**m H(1/X + qX)."""
+        return _integers(_factor.require("real_weil_polynomial")(self, Int(q)))
+
+    @classmethod
+    def from_real_weil_polynomial(cls, h, q):
+        """Use the ascending coefficients of a monic H and a positive q."""
+        return cls._call("from_real_weil_polynomial", Matrix([h]), Int(q))
+
+    def scaled_dual(self, q):
+        """Replace each parameter a by q/a. Require integral coefficients."""
+        return self._call("scaled_dual", self, Int(q))
+
+    def scaled_adjoint(self, q):
+        """Use all ratios q*a_i/a_j with one copy of q removed."""
+        return self._call("scaled_adjoint", self, Int(q))
+
+    def scale_parameters_rational(self, scale):
+        """Multiply parameters by a rational, requiring integral coefficients."""
+        return self._call("scale_parameters_rational", self, Rational(scale))
+
+    def exact_quotient(self, summand):
+        """Remove a direct summand, raising ValueError on a nonzero remainder."""
+        return self._call("exact_quotient", self, _expect(summand, EulerFactor))
 
     def direct_sum(self, other):
         return self._call("direct_sum", self, _expect(other, EulerFactor))

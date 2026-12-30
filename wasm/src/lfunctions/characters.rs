@@ -238,8 +238,10 @@ analytic_methods! {
     DirichletCharacter,
     l => l: checked_l, Float;
     l_derivative => lDerivative: checked_l_derivative, Float;
+    l_log_derivative => lLogDerivative: checked_l_log_derivative, Float;
     complex_l => complexL: checked_complex_l, ComplexValue;
     complex_l_derivative => complexLDerivative: checked_complex_l_derivative, ComplexValue;
+    complex_l_log_derivative => complexLLogDerivative: checked_complex_l_log_derivative, ComplexValue;
     completed_l => completedL: checked_completed_l, ComplexValue;
     completed_l_derivative => completedLDerivative: checked_completed_l_derivative, ComplexValue;
 }

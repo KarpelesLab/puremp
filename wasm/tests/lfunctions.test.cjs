@@ -61,6 +61,33 @@ test('real and complex L values and derivatives in all rounding modes', () => {
     assert.equal(chi.completedL(z(2, 1.25)).imag.toFixed(16), '0.8004551013416213');
 });
 
+test('logarithmic derivatives round the quotient and reject singularities', () => {
+    const chi = quartic();
+    const beta = Character.quadratic(-4);
+    const zeta = Character.principal(1);
+    for (const mode of ['nearest', 'down', 'up', 'zero', 'away']) {
+        const p = 87;
+        const expected = text => new Float(text, p, mode);
+        const d = chi.complexLLogDerivative(z(1, 0), p, mode);
+        assert.equal(d.real.compare(expected('0.15786453544818350654908485444466561027808')), 0);
+        assert.equal(d.imag.compare(expected('-0.08833613256665016765955933283174271715379')), 0);
+        assert.equal(beta.lLogDerivative(f(1), p, mode).compare(
+            expected('0.24560958477731417238881662617906251843353')), 0);
+        const s = z(1, 1);
+        const a = s.zetaLogDerivative(p, mode);
+        const b = zeta.complexLLogDerivative(s, p, mode);
+        assert.equal(a.real.compare(b.real), 0);
+        assert.equal(a.imag.compare(b.imag), 0);
+        assert.equal(f(2).zetaLogDerivative(p, mode).compare(
+            expected('-0.56996099309453280639986436001973000240348')), 0);
+    }
+    assert.throws(() => f(1).zetaLogDerivative(), /domain/);
+    assert.throws(() => z(-2, 0).zetaLogDerivative(), /domain/);
+    assert.throws(() => beta.lLogDerivative(f(-1)), /domain/);
+    assert.throws(() => Character.principal(30).complexLLogDerivative(z(0, 0)), /domain/);
+    assert.throws(() => chi.lLogDerivative(f(1)), /domain/);
+});
+
 function rationals(...entries) {
     const v = new RationalVector();
     for (const entry of entries) {

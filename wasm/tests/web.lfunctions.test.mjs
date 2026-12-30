@@ -43,6 +43,21 @@ test('web special functions, Gram points and certified critical-line zeros', () 
     for (const r of roots) r.free();
 });
 
+test('web logarithmic derivatives preserve their sign and own their values', () => {
+    const zeta = DirichletCharacter.principal(1);
+    const x = f(2);
+    const s = new ComplexValue(f(1), f(1));
+    const a = zeta.lLogDerivative(x);
+    const b = zeta.complexLLogDerivative(s);
+    zeta.free();
+    assert.equal(a.compare(x.zetaLogDerivative()), 0);
+    assert.equal(a.toNumber(), -0.5699609930945329);
+    assert.equal(b.real.compare(s.zetaLogDerivative().real), 0);
+    assert.equal(b.imag.toNumber(), 0.8258984672396207);
+    assert.throws(() => f(-2).zetaLogDerivative(), /domain/);
+    for (const v of [a, b, s, x]) v.free();
+});
+
 test('web character power sums own their exact result and coefficients', () => {
     const chi = DirichletCharacter.quadratic(-4);
     const end = new Int('12');

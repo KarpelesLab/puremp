@@ -90,9 +90,12 @@ chi.free();
   return complex values. The root number requires a primitive
   character. `jacobiSumCoefficients(other)` returns exact counts in
   a `Uint32Array` indexed by powers of a common root of unity.
-- `l(s)` and `lDerivative(s)` take a `Float` and require a real
-  character. `complexL(s)`, `complexLDerivative(s)`, `completedL(s)`
-  and `completedLDerivative(s)` take and return `ComplexValue` objects.
+- `l(s)`, `lDerivative(s)` and `lLogDerivative(s)` take a `Float` and
+  require a real character. `complexL(s)`, `complexLDerivative(s)`,
+  `complexLLogDerivative(s)`, `completedL(s)` and `completedLDerivative(s)`
+  take and return `ComplexValue` objects. Logarithmic derivatives use
+  L′(s,χ)/L(s,χ), with the opposite sign to the weighted sum given by
+  `DirichletSeries.logDerivativeCoefficients()`.
 
 ### Character families
 
@@ -180,8 +183,10 @@ The other modes are `up`, `down`, `zero` and `away`.
 
 Both `Float` and `ComplexValue` provide `dirichletEta()`,
 `dirichletEtaDerivative()`, `dirichletBeta()`, `dirichletBetaDerivative()`,
-`riemannZeta()`, `zetaDerivative()`,
+`riemannZeta()`, `zetaDerivative()`, `zetaLogDerivative()`,
 `zetaRegularized()` and `zetaRegularizedDerivative()`.
+The logarithmic derivative returns ζ′(s)/ζ(s). Zeros and poles
+raise a domain error.
 Regularization subtracts 1/(s−1) and includes the finite limit at
 s = 1. For a positive `Float` offset a, use `hurwitzZeta(a)`,
 `hurwitzZetaDerivative(a)`, `hurwitzZetaRegularized(a)` or

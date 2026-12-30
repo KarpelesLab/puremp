@@ -98,6 +98,7 @@ macro_rules! shared_functions {
             riemann_xi_derivative => riemannXiDerivative: checked_riemann_xi_derivative;
             zeta_regularized => zetaRegularized: checked_zeta_regularized;
             zeta_derivative => zetaDerivative: checked_zeta_derivative;
+            zeta_log_derivative => zetaLogDerivative: checked_zeta_log_derivative;
             zeta_regularized_derivative => zetaRegularizedDerivative: checked_zeta_regularized_derivative;
             hurwitz_zeta_rational => hurwitzZetaRational: checked_hurwitz_zeta_rational, offset;
             hurwitz_zeta_derivative_rational => hurwitzZetaDerivativeRational: checked_hurwitz_zeta_derivative_rational, offset;

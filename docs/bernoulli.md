@@ -21,9 +21,14 @@ assert_eq!(Int::from(10).power_sum(3)?, Int::from(3025));
 
 Use `bernoulli_numbers(n)` when you need the whole row. Each step
 applies the derivative operator `(1+t²) d/dt` with `t = tan(x)` to
-update the coefficients in place. The odd derivatives at zero give
-the tangent numbers and hence the even Bernoulli numbers. The signed
-Euler numbers satisfy `Eₙ = 2ⁿ Eₙ(1/2)`. Their absolute values at even
+update the coefficients. The odd derivatives at zero give the tangent
+numbers and hence the even Bernoulli numbers. Rows of 64 to 1024 tangent
+numbers apply four derivatives per step. After an even number of
+derivatives, the linear coefficient gives the next tangent number.
+Twice the linear coefficient plus six times the cubic coefficient gives
+the one after that.
+
+The signed Euler numbers satisfy `Eₙ = 2ⁿ Eₙ(1/2)`. Their absolute values at even
 indices are the derivatives of secant at zero.
 
 ### Reusing a polynomial

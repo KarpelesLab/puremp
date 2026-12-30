@@ -3,6 +3,7 @@
 use super::{Int, Nat, Rational, Vec};
 use crate::{Error, Result};
 
+mod batches;
 mod isolated;
 #[cfg(feature = "poly")]
 mod polynomials;
@@ -10,6 +11,10 @@ mod polynomials;
 // T_k is the derivative of order 2k−1 of tan at 0. Apply the
 // differential operator (1+t²)d/dt repeatedly, where t = tan(x).
 pub(crate) fn tangent_numbers(n: u64) -> Vec<Nat> {
+    // The four-derivative weights have a proved limb bound through 1024.
+    if (64..=1024).contains(&n) {
+        return batches::tangent_numbers(n as usize);
+    }
     derivative_row::<2>(n)
 }
 

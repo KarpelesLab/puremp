@@ -94,13 +94,17 @@ fn main() {
                 let b = dyadic(b, f);
                 let p = p.parse().unwrap();
                 let m = binary_mode(mode);
+                let root = a.abs().checked_sqrt_ratio(&b.abs(), p, m).unwrap();
+                let ratio = a.abs().to_rational().unwrap() / b.abs().to_rational().unwrap();
+                assert_eq!(root, Float::checked_sqrt_rational(&ratio, p, m).unwrap());
                 println!(
-                    "{} {} {} {} {} {} {}",
+                    "{} {} {} {} {} {} {} {}",
                     ternary(a.add_ternary(&b, p, m)),
                     ternary(a.sub_ternary(&b, p, m)),
                     ternary(a.mul_ternary(&b, p, m)),
                     ternary(a.div_ternary(&b, p, m)),
                     ternary(a.abs().sqrt_ternary(p, m)),
+                    root.to_rational().unwrap(),
                     a.to_f64_round(m).to_bits(),
                     a.to_f32_round(m).to_bits()
                 );

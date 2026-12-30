@@ -132,3 +132,88 @@ fn dense_roots_match_full_remainder() {
         }
     }
 }
+
+#[test]
+fn ratio_at_squared_midpoints_with_extremely_small_offsets() {
+    use puremp::Rational;
+    // The odd denominator puts the exact radicand on or barely to
+    // either side of a midpoint squared, beyond a fixed guard budget.
+    let d = Int::ONE.mul_2k(4700).add_u64(3);
+    for p in [1, 2, 3, 53, 63, 64, 65, 127, 128, 255, 256, 1024] {
+        for s in [Int::ONE.mul_2k(p - 1), Int::ONE.mul_2k(p).sub_u64(1)] {
+            let lo = Float::from_int(&s, p, Nearest);
+            let hi = lo.next_up();
+            let square = s.mul_2k(1).add_u64(1).square().mul(&d);
+            for j in -1i64..=1 {
+                let a = square.add(&Int::from(j));
+                let x = Float::from_int_exp(&a, -2, a.bit_len().into(), Nearest);
+                let y = Float::from_int(&d, d.bit_len().into(), Nearest);
+                let r = Rational::new(a, d.mul_2k(2));
+                for mode in MODES {
+                    let up = match mode {
+                        Nearest => j > 0 || (j == 0 && s.is_odd()),
+                        TowardPositive | AwayFromZero => true,
+                        TowardNegative | TowardZero => false,
+                    };
+                    let expected = if up { &hi } else { &lo };
+                    assert_eq!(&x.checked_sqrt_ratio(&y, p, mode).unwrap(), expected);
+                    assert_eq!(
+                        &Float::checked_sqrt_rational(&r, p, mode).unwrap(),
+                        expected
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn ratio_domain_sign_and_intermediate_overflow() {
+    use puremp::{Error, Rational};
+    let hi = Float::from_int_exp(&Int::ONE, i64::MAX, 1, Nearest);
+    let tiny = Float::from_int_exp(&Int::ONE, i64::MIN + 1, 1, Nearest);
+    assert_eq!(hi.checked_div(&tiny, 1, Nearest), Err(Error::Overflow));
+    assert_eq!(hi.checked_sqrt_ratio(&tiny, 1, Nearest).unwrap(), hi);
+    assert_eq!(
+        tiny.neg()
+            .checked_sqrt_ratio(&hi.neg(), 1, Nearest)
+            .unwrap(),
+        tiny
+    );
+    let z = Float::zero(13);
+    assert!(
+        z.checked_sqrt_ratio(&hi.neg(), 4, Nearest)
+            .unwrap()
+            .is_sign_negative()
+    );
+    assert_eq!(
+        hi.checked_sqrt_ratio(&z, 1, Nearest),
+        Err(Error::DivisionByZero)
+    );
+    assert_eq!(
+        hi.checked_sqrt_ratio(&tiny.neg(), 1, Nearest),
+        Err(Error::Domain)
+    );
+    assert_eq!(
+        Float::nan(4).checked_sqrt_ratio(&tiny, 3, Nearest),
+        Err(Error::Domain)
+    );
+    assert_eq!(
+        z.checked_sqrt_ratio(&Float::infinity(1), 1, Nearest),
+        Err(Error::Domain)
+    );
+    assert_eq!(
+        Float::checked_sqrt_rational(&Rational::from(-1), 1, Nearest),
+        Err(Error::Domain)
+    );
+    assert_eq!(
+        Float::checked_sqrt_rational(&Rational::ZERO, 1, Nearest).unwrap(),
+        z
+    );
+    assert_eq!(
+        Float::eval("sqrt_ratio(-9,-4)", 50, Nearest)
+            .unwrap()
+            .to_f64(),
+        1.5
+    );
+}

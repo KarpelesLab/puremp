@@ -27,7 +27,7 @@ corpus.
 | `int` | Sum, difference, product, truncated quotient, remainder and GCD | Python integers and `math.gcd`, with the quotient sign applied after dividing the magnitudes |
 | `rational` | Arithmetic, native float bits and conversion to `Float` | `fractions.Fraction` and exact binary rounding |
 | `native` | Import of finite binary64 into `Int`, `Rational`, `Decimal` and `Float` | `Fraction.from_float`, truncation and the original bit pattern |
-| `binary` | Mixed-precision `Float` arithmetic, square root of the magnitude, ternary results and directed conversion to binary32 and binary64 | Rational arithmetic, `math.isqrt` and exact midpoint comparisons |
+| `binary` | Mixed-precision `Float` arithmetic, square roots of magnitudes and ratios, ternary results and directed conversion to binary32 and binary64 | Rational arithmetic, `math.isqrt` and exact midpoint comparisons |
 | `decimal` | Context sum, product, quotient, inexact flag, division at a fixed exponent, square root of the magnitude and binary64 conversion | Python `decimal.Context` and `Fraction` |
 | `trans` | Binary `exp(x)` and `ln(abs(x))` of nonzero dyadic inputs | High-precision `decimal.Context.exp` and `decimal.Context.ln` |
 

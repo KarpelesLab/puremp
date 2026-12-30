@@ -100,6 +100,7 @@ def binary_row(n, e, m, f, p, mode):
         **rounded_pair("mul", a * b, p, mode),
         **rounded_pair("div", a / b, p, mode),
         **rounded_pair("sqrt", abs(a), p, mode, sqrt=True),
+        "sqrt_ratio": binary(abs(a / b), p, mode, sqrt=True),
         "f64": native_bits(a, 64, mode),
         "f32": native_bits(a, 32, mode),
     }

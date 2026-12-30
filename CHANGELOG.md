@@ -17,6 +17,8 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
 - [Empirical distributions](docs/stats.md#repeated-queries-and-robust-summaries)
   with inverse tails, trimmed means, five-number summaries and
   single-rounding interquartile range and median absolute deviation.
+- [Square roots of ratios](docs/functions.md#square-roots-of-ratios)
+  round directly from two finite floats or an exact rational number.
 
 ### Fixed
 

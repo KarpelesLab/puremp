@@ -6,7 +6,7 @@ refine an enclosure until both bounds round to the same value.
 
 | Family | Methods with a `checked_` prefix |
 |---|---|
-| Roots and arithmetic–geometric mean | `sqrt`, `cbrt`, `rootn`, `recip_sqrt`, `agm` |
+| Roots and arithmetic–geometric mean | `sqrt`, `sqrt_ratio`, `sqrt_rational`, `cbrt`, `rootn`, `recip_sqrt`, `agm` |
 | Exponentials, powers and logarithms | `exp`, `expm1`, `exp2`, `exp10`, `pow`, `powi`, `pow_ratio`, `ln`, `log1p`, `log2`, `log10` |
 | Shifted functions in bases 2 and 10 | `exp2m1`, `exp10m1`, `log2p1`, `log10p1` |
 | Exponential ratio and logarithmic remainder | `exprel` for (exp(x) − 1)/x, `log1pmx` for ln(1 + x) − x |
@@ -36,6 +36,16 @@ refine an enclosure until both bounds round to the same value.
 | Angles in multiples of π | `sinpi`, `cospi`, `sin_cospi`, `tanpi`, `asinpi`, `acospi`, `atanpi`, `atan2pi` |
 | Hyperbolic functions and inverses | `sinh`, `cosh`, `sinh_cosh`, `tanh`, `asinh`, `acosh`, `atanh` |
 | [Hyperbolic differences and ratios](special.md#hyperbolic-differences-and-ratios) | `coshm1` for cosh(x) − 1, `sinhc`, `tanhc`, `asinhc` for the corresponding functions divided by x, with value one at zero |
+
+## Square roots of ratios
+
+Use `x.checked_sqrt_ratio(&y, p, mode)` to round √(x/y) directly.
+An intermediate quotient can overflow or conceal the side of a
+rounding boundary. The method keeps the exponent wide and tracks
+the division remainder through the square root. It accepts finite
+inputs with a nonzero divisor and a nonnegative ratio. For an exact
+`Rational` use `Float::checked_sqrt_rational(&r, p, mode)`. The real
+expression name for the two-argument operation is `sqrt_ratio(x, y)`.
 
 ## Linear interpolation
 

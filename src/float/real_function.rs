@@ -205,6 +205,7 @@ functions! { |p, m|
     agm(x, y) => x.checked_agm(y, p, m);
     fmod(x, y) => x.checked_fmod(y, p, m);
     remainder(x, y) => x.checked_remainder(y, p, m);
+    sqrt_ratio(x, y) => x.checked_sqrt_ratio(y, p, m);
     hypot(x, y) => x.checked_hypot(y, p, m);
     logaddexp(x, y) => x.checked_logaddexp(y, p, m);
     pow(x, y) => x.checked_pow(y, p, m);

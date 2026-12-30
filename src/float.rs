@@ -1150,41 +1150,8 @@ impl Float {
                         discarded,
                     );
                 }
-                // Trailing zero bits of a significand are an exact power-of-two
-                // factor: fold them into the exponent so integer-valued
-                // divisors (e.g. a series' `n · 2^k` at working precision)
-                // reduce to a division by a small value.
-                let (sa, ea) = strip_zero_limbs(sa, *ea);
-                let (sb, eb) = strip_zero_limbs(sb, *eb);
-                let (sa, sb) = (sa.as_ref(), sb.as_ref());
-                // Retain at least a guard and a sticky bit in the quotient.
-                // When shrinking a long numerator, floor(floor(x)/b) is
-                // floor(x/b) for integer b > 0.
-                let shift =
-                    i128::from(precision) + 2 + i128::from(sb.bit_len()) - i128::from(sa.bit_len());
-                let num = shifted_magnitude(sa, shift)?;
-                let lost = shift < 0 && i128::from(sa.trailing_zeros()) < -shift;
-                let q = if sb.as_limbs().len() >= 2 {
-                    // Exact division requires q·sb = sa·2^shift. Compare
-                    // the low bit positions before checking the product.
-                    let mut q = num.quotient_large(sb);
-                    if q.is_even()
-                        && (lost
-                            || i128::from(q.trailing_zeros()) + i128::from(sb.trailing_zeros())
-                                != shift + i128::from(sa.trailing_zeros())
-                            || q.mul(sb) != num)
-                    {
-                        q.add_assign_u64(1);
-                    }
-                    q
-                } else {
-                    let (mut q, r) = num.div_rem(sb).expect("divisor is non-zero");
-                    if (lost || !r.is_zero()) && q.is_even() {
-                        q.add_assign_u64(1);
-                    }
-                    q
-                };
-                Self::round_sig(na ^ nb, Cow::Owned(q), ea - eb - shift, precision, mode)?
+                let (q, exp) = quotient_sig(sa, *ea, sb, *eb, precision)?;
+                Self::round_sig(na ^ nb, Cow::Owned(q), exp, precision, mode)?
             }
         })
     }
@@ -1503,6 +1470,46 @@ fn format_plain(neg: bool, ds: &str, exp: i64) -> String {
         out.push_str(ds);
     }
     out
+}
+
+// Positive nonzero ratio on a grid with at least two extra quotient
+// bits. The low bit is sticky. Keep the exponent wide until the caller
+// rounds the quotient or its square root.
+fn quotient_sig(sa: &Nat, ea: i64, sb: &Nat, eb: i64, precision: u64) -> Result<(Nat, i128)> {
+    // Trailing zero bits of a significand are an exact power-of-two
+    // factor: fold them into the exponent so integer-valued
+    // divisors (e.g. a series' `n · 2^k` at working precision)
+    // reduce to a division by a small value.
+    let (sa, ea) = strip_zero_limbs(sa, ea);
+    let (sb, eb) = strip_zero_limbs(sb, eb);
+    let (sa, sb) = (sa.as_ref(), sb.as_ref());
+    // Retain at least a guard and a sticky bit in the quotient.
+    // When shrinking a long numerator, floor(floor(x)/b) is
+    // floor(x/b) for integer b > 0.
+    let shift = i128::from(precision) + 2 + i128::from(sb.bit_len()) - i128::from(sa.bit_len());
+    let num = shifted_magnitude(sa, shift)?;
+    let lost = shift < 0 && i128::from(sa.trailing_zeros()) < -shift;
+    let q = if sb.as_limbs().len() >= 2 {
+        // Exact division requires q·sb = sa·2^shift. Compare
+        // the low bit positions before checking the product.
+        let mut q = num.quotient_large(sb);
+        if q.is_even()
+            && (lost
+                || i128::from(q.trailing_zeros()) + i128::from(sb.trailing_zeros())
+                    != shift + i128::from(sa.trailing_zeros())
+                || q.mul(sb) != num)
+        {
+            q.add_assign_u64(1);
+        }
+        q
+    } else {
+        let (mut q, r) = num.div_rem(sb).expect("divisor is non-zero");
+        if (lost || !r.is_zero()) && q.is_even() {
+            q.add_assign_u64(1);
+        }
+        q
+    };
+    Ok((q, ea - eb - shift))
 }
 
 /// Fold a large trailing power of two into the exponent. The result

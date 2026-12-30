@@ -292,7 +292,85 @@ pub(super) fn sum_into(
     Ok((neg, eb))
 }
 
+// Squaring a p-bit rounding boundary needs at most 2(p+1)
+// significant bits. The quotient's guard and sticky bits therefore
+// preserve its side of every squared boundary, including exact ties.
+fn sqrt_ratio(a: &Nat, ea: i64, b: &Nat, eb: i64, p: u64, mode: RoundingMode) -> Rounded {
+    let p = p.max(1);
+    if b.trailing_zeros() == b.bit_len() - 1 {
+        let exp = i128::from(ea) - i128::from(eb) - i128::from(b.bit_len() - 1);
+        return sqrt_scaled(a, exp, p, mode);
+    }
+    let bits = p
+        .checked_add(1)
+        .and_then(|v| v.checked_mul(2))
+        .ok_or(Error::Overflow)?;
+    let (q, exp) = super::quotient_sig(a, ea, b, eb, bits)?;
+    sqrt_scaled(&q, exp, p, mode)
+}
+
 impl Float {
+    /// Correctly rounded square root of the exact quotient `self / rhs`.
+    /// The quotient's exponent may exceed the range of [`Float`].
+    /// Returns [`Error::DivisionByZero`] for a zero divisor, [`Error::Domain`]
+    /// for nonfinite inputs or a negative nonzero quotient, and
+    /// [`Error::Overflow`] for an unrepresentable result exponent.
+    /// A zero result keeps the sign of the quotient.
+    ///
+    /// ```
+    /// use puremp::{Float, RoundingMode::Nearest};
+    /// let f = |x| Float::from_f64(x, 80, Nearest);
+    /// assert_eq!(f(9.).checked_sqrt_ratio(&f(4.), 53, Nearest)?, f(1.5));
+    /// # Ok::<(), puremp::Error>(())
+    /// ```
+    pub fn checked_sqrt_ratio(&self, rhs: &Self, p: u64, mode: RoundingMode) -> Result<Self> {
+        if !self.is_finite() || !rhs.is_finite() {
+            return Err(Error::Domain);
+        }
+        if rhs.is_zero() {
+            return Err(Error::DivisionByZero);
+        }
+        let negative = self.is_sign_negative() ^ rhs.is_sign_negative();
+        if self.is_zero() {
+            return Ok(Self::zero_signed(negative, p));
+        }
+        if negative {
+            return Err(Error::Domain);
+        }
+        let (
+            Repr::Normal {
+                sig: a, exp: ea, ..
+            },
+            Repr::Normal {
+                sig: b, exp: eb, ..
+            },
+        ) = (&self.repr, &rhs.repr)
+        else {
+            unreachable!()
+        };
+        sqrt_ratio(a, *ea, b, *eb, p, mode).map(|r| r.0)
+    }
+
+    /// Correctly rounded square root of an exact rational number.
+    /// Returns [`Error::Domain`] for negative inputs.
+    pub fn checked_sqrt_rational(x: &crate::Rational, p: u64, mode: RoundingMode) -> Result<Self> {
+        if x.numerator().is_negative() {
+            return Err(Error::Domain);
+        }
+        if x.numerator().is_zero() {
+            return Ok(Self::zero(p));
+        }
+        sqrt_ratio(
+            &x.numerator().magnitude_ref(),
+            0,
+            &x.denominator().magnitude_ref(),
+            0,
+            p,
+            mode,
+        )
+        .map(|r| r.0)
+    }
+
     /// Nonzero integer ratio times a power of two. The scale changes
     /// only the final exponent, including after a rounding carry.
     #[cfg(feature = "complex")]

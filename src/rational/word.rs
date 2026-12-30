@@ -44,16 +44,32 @@ fn scaled_magnitude(n: &[u64], factor: u64) -> Option<u128> {
     }
 }
 
-// A two-limb magnitude needs only one remainder. Larger values can use
-// the borrowed Nat directly, without promoting an inline integer.
+// Reduce short magnitudes without dividing one limb at a time.
 #[inline]
 fn gcd_limb(x: &Int, d: u64) -> u64 {
     let r = match *x.limbs() {
-        [a] => a,
+        [a] => return gcd(a, d),
         [lo, hi] => (((u128::from(hi) << 64) | u128::from(lo)) % u128::from(d)) as u64,
+        [a, b, c, ref rest @ ..] if rest.len() <= 2 && d <= 1 << 31 => {
+            // With r = 2^64 mod d and s = r² mod d, the limb weights
+            // 1, r, r², rs, s² sum to less than 3d² <= 2^64. Their dot
+            // product with five words fits in u128.
+            let r = d.wrapping_neg() % d;
+            let r2 = r * r;
+            let mut acc =
+                u128::from(a) + u128::from(b) * u128::from(r) + u128::from(c) * u128::from(r2);
+            if let &[e, ref tail @ ..] = rest {
+                let s = r2 % d;
+                acc += u128::from(e) * u128::from(r * s);
+                if let &[f] = tail {
+                    acc += u128::from(f) * u128::from(s * s);
+                }
+            }
+            (acc % u128::from(d)) as u64
+        }
         _ => x.magnitude_ref().rem_small(d),
     };
-    gcd(r, d)
+    u64_gcd(r, d)
 }
 
 impl Rational {

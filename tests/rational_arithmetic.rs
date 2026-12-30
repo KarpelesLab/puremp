@@ -110,6 +110,20 @@ fn wide_numerators_cancel_against_word_denominators() {
 }
 
 #[test]
+fn short_magnitudes_and_small_divisors_near_the_folding_limits() {
+    for limbs in 2..=6 {
+        // All high words set. The numerator is coprime with 3.
+        let n = Int::ONE.mul_2k(64 * limbs).sub_u64(2);
+        let x = Rational::new(n.clone(), Int::from(3));
+        for d in [(1u64 << 31) - 1, 1 << 31, (1 << 31) + 1, 691 * 3617] {
+            let y = Rational::new(Int::ONE, Int::from(d));
+            let z = Rational::new(n.neg(), Int::from(d));
+            check_pairs(&[x.clone(), y, z]);
+        }
+    }
+}
+
+#[test]
 fn powers_of_two_across_limb_boundaries() {
     for scale in [63, 64, 65, 127, 128, 257] {
         let d = Int::ONE.mul_2k(scale);

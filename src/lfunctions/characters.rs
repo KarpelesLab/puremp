@@ -8,8 +8,11 @@ use crate::{
 
 mod alternating;
 mod bernoulli;
+mod family;
 mod residue;
 mod sums;
+
+pub use family::CharacterFamily;
 
 const MAX_MODULUS: usize = 65_536;
 

@@ -126,6 +126,43 @@ assert_eq!(chi.primitive().induce(12)?, chi);
 # Ok::<(), puremp::Error>(())
 ```
 
+### Character families and orthogonality
+
+`CharacterFamily::all(q)` includes all characters modulo q.
+`primitive(q)` selects those of conductor q and `of_conductor(q, f)`
+selects those of conductor f dividing q. All three constructors accept
+moduli from 1 through 65,536. Modulus one has one even primitive
+character. A conductor congruent to 2 modulo 4 gives an empty family.
+
+`orthogonality(a, b)` computes the exact integer
+∑χ χ(a) conjugate(χ(b)) over the family. Its value at (1, 1)
+is the number of characters. The parity variants return the even
+part first and the odd part second, matching `DirichletCharacter::parity`.
+
+```rust
+use puremp::lfunctions::CharacterFamily;
+
+let family = CharacterFamily::of_conductor(15, 5)?;
+assert_eq!(family.count(), 3);
+assert_eq!(family.counts_by_parity(), [1, 2]);
+assert_eq!(family.orthogonality(1, 11), 3);
+assert_eq!(family.orthogonality(1, 6), 0); // 6 is a nonunit modulo 15
+assert_eq!(family.orthogonality_by_parity(1, 4), [1, -2]);
+# Ok::<(), puremp::Error>(())
+```
+
+Both arguments must be units modulo q for a nonzero sum. On units
+the unrestricted sum is φ(q) when q divides a−b, and zero otherwise.
+Möbius inversion over conductors gives the restricted sum
+
+```text
+K(a,b) = ∑_{d|f, d|(a−b)} μ(f/d) φ(d).
+```
+
+At most six distinct primes divide f, so the family stores at most
+64 pairs of divisors and signed weights. The even and odd sums are
+(K(a,b) ± K(a,−b))/2.
+
 ### Partial sums
 
 For a nonnegative `Int` endpoint N, the sum is χ(1) + ⋯ + χ(N).

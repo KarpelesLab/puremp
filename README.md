@@ -310,12 +310,20 @@ The following guides cover the main calculations.
 | Compute exact special values and power sums | [Bernoulli and Euler numbers and polynomials](docs/bernoulli.md) with `rational`. Add `poly` for reusable polynomials. |
 | Change local parameters or recover a denominator from traces | [`EulerFactor`](docs/euler_factors.md) for tensor products, symmetric and exterior powers, [Schur functors](docs/euler_factors.md#schur-functors) and unramified base change |
 | Compute one distant local coefficient or trace | [`EulerFactor::coefficient` and `power_sum`](docs/euler_factors.md#one-coefficient-at-a-large-index) accept a 64-bit exponent and avoid constructing the whole table |
-| Multiply or invert arithmetic functions | [`DirichletSeries` and `EulerProductPlan`](docs/dirichlet_series.md), including [logarithmic derivatives](docs/log_derivative.md) |
+| Work with rational local factors | [`EulerRatio`](docs/euler_ratios.md) for quotients, signed traces, tensors and exact reconstruction from a prefix |
+| Test local purity | [Real Weil polynomials](docs/euler_factors.md#exact-local-purity-and-real-weil-polynomials) and [duals and adjoints](docs/euler_factors.md#removing-summands-duals-and-adjoints) |
+| Compute with arithmetic functions | [`DirichletSeries` and `EulerProductPlan`](docs/dirichlet_series.md) for convolution, inversion, [exact roots and rational powers](docs/dirichlet_series.md#exact-convolution-roots-and-rational-powers) |
+| Evaluate logarithmic derivatives | [ζ′/ζ](docs/complex_zeta.md#logarithmic-derivative), [L′/L](docs/dirichlet_l.md#logarithmic-derivatives-of-l-functions) and [exact coefficients of the negative logarithmic derivative](docs/log_derivative.md) |
 | Compute large divisor, Möbius and totient sums | [Grouped sums and reusable sieves](docs/dirichlet_series.md) with `MertensPlan` for repeated endpoints |
+| Count squarefree and higher-power-free integers | [`PowerFreePlan`](docs/dirichlet_series.md#squarefree-and-higher-power-free-counts) supports the full `u64` endpoint range |
+| Evaluate a periodic Dirichlet series | [`PeriodicDirichletSeries`](docs/periodic_dirichlet.md) accepts rational or Gaussian rational coefficients |
 | Sum a character or compute its root number | [`DirichletCharacter`](docs/dirichlet_l.md) for exact periods, arbitrary integer endpoints, Gauss and Jacobi sums |
-| Count ideals and compute residues | [`QuadraticZeta`](docs/quadratic_zeta.md#counting-ideals) for individual factored norms and ranges. With `numberfield`, `Order::dedekind_zeta_coefficients` counts ideals by norm in general number fields. |
+| Sum weighted characters or families | [Character power sums](docs/dirichlet_l.md#power-sums), [orthogonality](docs/dirichlet_l.md#character-families-and-orthogonality) and [second moments](docs/dirichlet_l.md#exact-second-moments-of-twists) |
+| Count ideals and compute residues | [`QuadraticZeta`](docs/quadratic_zeta.md#counting-ideals) for individual factored norms and [`QuadraticIdealPlan`](docs/quadratic_zeta.md#reusing-character-sums-for-ideal-counts) for counts through 2⁵⁶. With `numberfield`, `Order::dedekind_zeta_coefficients` counts ideals by norm in general number fields. |
 | Compute Fourier coefficients | [`QExpansion` and `ModularFormBasis`](docs/modular_forms.md) for Eisenstein series, Δ, j, eta quotients, theta series and Rankin–Cohen brackets |
-| Compute Hecke traces, matrices and local factors | [Cusp spaces](docs/modular_forms.md) with `ModularFormBasis` |
+| Construct Eisenstein series from two characters | [`EisensteinSeries`](docs/eisenstein_series.md) for primitive real pairs in weights 1 through 512 |
+| Compute Hecke traces, matrices and local factors | [Cusp spaces](docs/modular_forms.md) with `ModularFormBasis`, including traces of products and powers |
+| Choose a normalized Hecke eigenform | [Exact coefficients](docs/hecke_eigenforms.md) and [certified real embeddings](docs/hecke_embeddings.md) for level-one cusp forms through weight 512 |
 | Evaluate critical values | [`LevelOneCuspForm`](docs/cusp_l.md) for ordinary and completed values and [exact period relations](docs/periods.md) for level-one cusp forms |
 
 For example, this computes an exact quotient of completed values of
@@ -401,6 +409,7 @@ weighted sum of output gradients in one backward pass.
 | Find a symmetric tridiagonal spectrum | `tridiagonal_eigenvalues`, `tridiagonal_eigen` | Only the two distinct diagonals are needed. Eigenvalues alone take linear storage. |
 | Solve a [tridiagonal system](docs/numerics.md#tridiagonal-systems) | `tridiagonal_lu` | Pass three bands. Reuse one factorization for the system and its transpose. |
 | [Fit one or more observation vectors](docs/svd.md) | `least_squares_matrix`, `ridge_least_squares_matrix`, `Svd::solve`, `Svd::solve_ridge` | Reuse an SVD for many observations or penalty parameters. A positive λ adds λ² ‖x‖² to the squared residual. Use `singular_values` for the spectrum alone. |
+| Build or transpose a dense matrix | `Matrix::from_fn`, `transpose_in_place`, `into_transpose`, `into_vec` | Owned transposition keeps the entry buffer and supports elements without `Clone`. For a rectangular matrix it uses a bit per entry. |
 | Decompose a real matrix | `qr`, `svd`, `symmetric_eigen` | QR and SVD return thin factors. Jacobi methods take a sweep limit and can return `Error::NoConvergence`. |
 | [Estimate rank or fit a dense model](docs/qr.md) | `pivoted_qr`, `qr_least_squares` | Reuse the factor for full-column-rank fits. Use `least_squares` for a minimum-norm solution when the matrix is rank deficient or underdetermined. |
 | Analyze a nonsymmetric real matrix | `schur`, `eigenvalues`, `eigen` | With `complex`, use `eigen` for right eigenvectors or `eigenvalues` for the spectrum alone. |
@@ -425,6 +434,7 @@ weighted sum of output gradients in one backward pass.
 | Multiply polynomials | `Poly::mul_fft` | With `fft` and `poly`, integer products are exact. Real and complex products use a requested precision. |
 | Fit linear models | `least_squares`, `pseudoinverse`, `condition_number` | The `_with_rcond` variants let you specify the relative singular value cutoff. |
 | Find polynomial roots | `polynomial_roots`, `complex_roots` | Results include multiplicities. Small residuals alone cannot certify the accuracy of a root. |
+| Compute with [exact real roots](docs/algebraic.md) | `SturmSequence`, `Algebraic`, `RealRootTable` | Count, compare and round roots or determine the exact sign of another polynomial there. See also [C, Python and WebAssembly queries](docs/sturm_bindings.md). |
 | Bound real roots | `isolate_real_roots`, `isolate_float_roots` | Obtain disjoint rational intervals, midpoint error bounds and multiplicities. Float coefficients represent exact binary values. |
 | Bound complex roots | `isolate_complex_roots`, `isolate_gaussian_roots` | Obtain disjoint disks with exact rational centers and radii, and root multiplicities. |
 | Bound a zero of a continuous function | `Interval::bisect_root`, `Interval::newton_root` | Supply enclosing callbacks and a sign bracket. Check `CertifiedZero::unique` for a uniqueness proof. |
@@ -795,10 +805,12 @@ never consulted. Algorithms come from the open literature —
 - Brent & Zimmermann, *Modern Computer Arithmetic* (sub-quadratic multiply/
   divide, GCD, base conversion);
 - Menezes, van Oorschot & Vanstone, *Handbook of Applied Cryptography*;
-- primary papers: Karatsuba; Toom–Cook; Burnikel–Ziegler; Möller–Granlund;
-  Faddeev–LeVerrier (algebraic numbers); Sturm sequences (real-root isolation);
-  Lenstra–Lenstra–Lovász (LLL); Cantor–Zassenhaus and van Hoeij (polynomial
-  factorization).
+- Karatsuba and Toom–Cook multiplication, Burnikel–Ziegler and
+  Möller–Granlund division.
+- Lenstra–Lenstra–Lovász (LLL) lattice reduction, Cantor–Zassenhaus
+  and van Hoeij polynomial factorization.
+- Newton identities for algebraic numbers, Sturm sequences for real-root
+  isolation and Sturm–Tarski queries for polynomial signs.
 
 Correctness is checked against published values and, in the dev-only test
 harness, a trusted reference — never a runtime dependency.

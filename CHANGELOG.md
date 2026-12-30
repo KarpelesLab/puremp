@@ -9,6 +9,32 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
 
 ### Added
 
+- [Real algebraic numbers and polynomial roots](docs/algebraic.md) now
+  support checked construction, indexed selection, exact polynomial
+  signs, real nth roots, composed sums and products and root power sums.
+  Reuse a `SturmSequence` for counts or a `RealRootTable` for rounding.
+  The [bindings](docs/sturm_bindings.md) include bounded Sturm–Tarski queries.
+- [Rational Euler factors](docs/euler_ratios.md) with signed traces,
+  exact reconstruction and local expansion over primes. Test
+  [purity and real Weil polynomials](docs/euler_factors.md#exact-local-purity-and-real-weil-polynomials),
+  remove summands and compute duals, adjoints and repeated direct sums.
+- [Normalized Hecke eigenforms](docs/hecke_eigenforms.md) with exact
+  coefficients and [certified real embeddings](docs/hecke_embeddings.md)
+  in every nonempty level-one cusp space through weight 512. Compute
+  trace forms, traces of products and powers, and isolated coefficients.
+  Construct [Eisenstein series](docs/eisenstein_series.md) from pairs
+  of primitive real characters.
+- [Periodic Dirichlet series](docs/periodic_dirichlet.md) with real or
+  Gaussian rational periods, regularized values and first derivatives.
+  Evaluate derivatives of gamma factors, completed L-functions, zeta
+  and xi functions, and logarithmic derivatives of ζ and Dirichlet L.
+- [Convolution roots and rational powers](docs/dirichlet_series.md#exact-convolution-roots-and-rational-powers)
+  with exact integrality checks. Count power-free integers through any
+  `u64` endpoint, count quadratic ideals through 2⁵⁶ and evaluate
+  [character power sums and family moments](docs/dirichlet_l.md).
+- Dense matrix construction from a function, in-place and owned
+  transposition, extraction of the row-major buffer and direct
+  initialization of floating-point zeros.
 - [Exact Dirichlet series](docs/dirichlet_series.md), reusable Euler product
   plans, twists, convolution, inversion, powers and
   [logarithmic derivative coefficients](docs/log_derivative.md).
@@ -64,6 +90,12 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
 
 ### Changed
 
+- Use integer power sums in place of dense companion matrix operations
+  for algebraic sums and products. Predict dyadic root enclosures with
+  Newton steps and verify the boundaries by exact polynomial signs.
+- Accelerate mixed-width rational arithmetic, tensor products, Hecke
+  traces, divisor tables, Dirichlet series arithmetic, generalized
+  Bernoulli sums and rational Hurwitz shifts at large imaginary parts.
 - Reuse progression powers and Euler–Maclaurin corrections in zeta
   and L-functions. Store character periods in two bytes per residue,
   split primitive Gauss sums at prime powers and use a bounded sine
@@ -84,6 +116,18 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
 
 ### Fixed
 
+- Correctly round isolated real roots even when their magnitudes differ
+  by hundreds of binary orders. Distinguish algebraic values beyond
+  4096 bisections, recognize rational roots with large denominators
+  and take square roots without a fixed absolute isolation tolerance.
+- `Algebraic::new` now panics on invalid isolating intervals. Use
+  `Algebraic::checked_new` to handle invalid input as a domain error.
+  `refine_below` now panics on a nonpositive width, which could
+  previously cause an infinite loop.
+- Initialize floating-point workspaces directly to prevent optimized
+  repeated zero clones from reading inactive enum storage. The Linux
+  [memory check](tools/check_ffi_memory.sh) runs all C fixtures under
+  Valgrind in a release build.
 - Resolve exact cancellation and directed rounding boundaries in
   complex character sums, gamma and zeta near zeros and poles.
   Retain small Euler factors in induced L-values close to zero.

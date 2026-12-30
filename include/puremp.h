@@ -827,6 +827,44 @@ PurempFloat *puremp_level_one_cusp_form_completed_l(const PurempLevelOneCuspForm
 PurempFMatrix *puremp_level_one_cusp_form_critical_values(const PurempLevelOneCuspForm *f, uint64_t precision, int rounding);
 PurempFMatrix *puremp_level_one_cusp_form_completed_critical_values(const PurempLevelOneCuspForm *f, uint64_t precision, int rounding);
 
+/* --- Exact Manin relations and critical period ratios ---
+ *
+ * Even weights from 2 through 128 are supported. The odd and even
+ * systems have integral entries and one column per critical integer of
+ * the indicated parity, in increasing order. Each kernel is a rational
+ * matrix with one basis vector per row and the same number of columns as
+ * its system. Both weight accessors return UINT32_MAX on error.
+ */
+typedef struct PurempManinRelations PurempManinRelations;
+typedef struct PurempCriticalPeriods PurempCriticalPeriods;
+PurempManinRelations *puremp_manin_relations_new(uint32_t weight);
+void puremp_manin_relations_free(PurempManinRelations *a);
+uint32_t puremp_manin_relations_weight(const PurempManinRelations *a);
+PurempMatrix *puremp_manin_relations_odd(const PurempManinRelations *a);
+PurempMatrix *puremp_manin_relations_even(const PurempManinRelations *a);
+PurempMatrix *puremp_manin_relations_odd_kernel(const PurempManinRelations *a);
+PurempMatrix *puremp_manin_relations_even_kernel(const PurempManinRelations *a);
+
+/* The form must be a nonzero rational T_2 eigenform with uniquely
+ * determined ratios. Completed values use Lambda(f,s) = Gamma(s) L(f,s)
+ * / (2*pi)^s. Ratios divide by Lambda(f,1) at odd s and Lambda(f,2)
+ * at even s. The ratios row starts with s = 1. Quotients require equal
+ * parity and nonzero denominators. The scaled quotient returns
+ * L(f,s) / ((2*pi)^(s-t) L(f,t)). */
+PurempCriticalPeriods *puremp_level_one_cusp_form_critical_periods(const PurempLevelOneCuspForm *f);
+void puremp_critical_periods_free(PurempCriticalPeriods *a);
+uint32_t puremp_critical_periods_weight(const PurempCriticalPeriods *a);
+PurempInt *puremp_critical_periods_t2_eigenvalue(const PurempCriticalPeriods *a);
+PurempMatrix *puremp_critical_periods_ratios(const PurempCriticalPeriods *a);
+PurempRat *puremp_critical_periods_ratio(const PurempCriticalPeriods *a, uint32_t s);
+PurempRat *puremp_critical_periods_quotient(const PurempCriticalPeriods *a, uint32_t s, uint32_t t);
+PurempRat *puremp_critical_periods_scaled_l_quotient(const PurempCriticalPeriods *a, uint32_t s, uint32_t t);
+/* Normalized period polynomial parts in increasing powers, one row each.
+ * Even terms are divided by i*Lambda(f,1), odd terms by Lambda(f,2).
+ * Trailing zero coefficients are omitted. */
+PurempMatrix *puremp_critical_periods_even_polynomial(const PurempCriticalPeriods *a);
+PurempMatrix *puremp_critical_periods_odd_polynomial(const PurempCriticalPeriods *a);
+
 /* The bounds must be ordered. They are rounded outward. Infinite endpoints
  * are allowed for unbounded real intervals. Precision is a positive bit count. */
 PurempInterval *puremp_interval_new(const PurempFloat *lo, const PurempFloat *hi, uint64_t precision);

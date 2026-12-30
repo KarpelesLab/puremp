@@ -454,6 +454,62 @@ static void cusp_forms(void) {
     puremp_level_one_cusp_form_free(NULL);
 }
 
+static void check_kernel(PurempMatrix *a, PurempMatrix *kernel, size_t rows, size_t cols) {
+    assert(puremp_matrix_cols(a) == cols);
+    assert(puremp_matrix_rows(kernel) == rows && puremp_matrix_cols(kernel) == cols);
+    PurempMatrix *v = puremp_matrix_transpose(kernel);
+    PurempMatrix *product = puremp_matrix_mul(a, v);
+    assert(puremp_matrix_rank(product) == 0);
+    assert(puremp_matrix_rank(kernel) == rows);
+    puremp_matrix_free(product);
+    puremp_matrix_free(v);
+    puremp_matrix_free(kernel);
+    puremp_matrix_free(a);
+}
+
+static void periods(void) {
+    PurempManinRelations *relations = puremp_manin_relations_new(12);
+    assert(puremp_manin_relations_weight(relations) == 12);
+    check_kernel(puremp_manin_relations_odd(relations),
+                 puremp_manin_relations_odd_kernel(relations), 2, 6);
+    check_kernel(puremp_manin_relations_even(relations),
+                 puremp_manin_relations_even_kernel(relations), 1, 5);
+    puremp_manin_relations_free(relations);
+    relations = puremp_manin_relations_new(4);
+    check_kernel(puremp_manin_relations_even(relations),
+                 puremp_manin_relations_even_kernel(relations), 0, 1);
+    puremp_manin_relations_free(relations);
+    assert(!puremp_manin_relations_new(11));
+    assert(!puremp_manin_relations_new(130));
+    assert(puremp_manin_relations_weight(NULL) == UINT32_MAX);
+
+    PurempLevelOneCuspForm *delta = puremp_level_one_cusp_form_discriminant();
+    PurempCriticalPeriods *p = puremp_level_one_cusp_form_critical_periods(delta);
+    puremp_level_one_cusp_form_free(delta);
+    assert(puremp_critical_periods_weight(p) == 12);
+    integer(puremp_critical_periods_t2_eigenvalue(p), -24);
+    exact(puremp_critical_periods_ratio(p, 5), "691/2520");
+    exact(puremp_critical_periods_quotient(p, 3, 5), "14/9");
+    exact(puremp_critical_periods_scaled_l_quotient(p, 6, 4), "1/25");
+    assert(!puremp_critical_periods_ratio(p, 0));
+    assert(!puremp_critical_periods_ratio(p, 12));
+    assert(!puremp_critical_periods_quotient(p, 3, 4));
+    assert(!puremp_critical_periods_scaled_l_quotient(p, 4, 3));
+    PurempMatrix *ratios = puremp_critical_periods_ratios(p);
+    PurempMatrix *even = puremp_critical_periods_even_polynomial(p);
+    PurempMatrix *odd = puremp_critical_periods_odd_polynomial(p);
+    puremp_critical_periods_free(p);
+    row(ratios, 11, (const char *[]) { "1", "1", "691/1620", "25/48", "691/2520",
+        "5/12", "691/2520", "25/48", "691/1620", "1", "1" });
+    row(even, 11, (const char *[]) { "-1", "0", "691/36", "0", "-691/12", "0",
+        "691/12", "0", "-691/36", "0", "1" });
+    row(odd, 10, (const char *[]) { "0", "10", "0", "-125/2", "0", "105", "0", "-125/2", "0", "10" });
+    assert(puremp_critical_periods_weight(NULL) == UINT32_MAX);
+    assert(!puremp_level_one_cusp_form_critical_periods(NULL));
+    puremp_critical_periods_free(NULL);
+    puremp_manin_relations_free(NULL);
+}
+
 int main(void) {
     integer_matrices();
     series();
@@ -463,5 +519,6 @@ int main(void) {
     factor_arrays();
     basis();
     cusp_forms();
+    periods();
     return 0;
 }

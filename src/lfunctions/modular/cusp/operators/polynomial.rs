@@ -38,23 +38,7 @@ impl ModularFormBasis {
         }
         let chi = self.cusp_hecke_polynomial(p)?;
         let q = Int::from(p).pow(u64::from(self.weight() - 1));
-        // Horner evaluation of X^d χ(X^(-1) + qX) through degree d.
-        // Higher terms follow by reciprocity P_{d+j} = q^j P_{d-j}.
-        let mut out = vec![Int::ZERO; 2 * d + 1];
-        out[0] = Int::ONE;
-        for i in 1..=d {
-            for j in (2..=d.min(2 * i)).rev() {
-                let (left, right) = out.split_at_mut(j);
-                right[0].addmul(&q, &left[j - 2]);
-            }
-            out[i] += &chi.coeffs()[d - i];
-        }
-        let mut power = Int::ONE;
-        for j in 1..=d {
-            power = power.mul(&q);
-            out[d + j] = out[d - j].mul(&power);
-        }
-        EulerFactor::new(out)
+        EulerFactor::from_real_weil_polynomial(&chi, &q)
     }
 }
 

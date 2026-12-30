@@ -14,6 +14,7 @@ mod quadratic;
 mod residue;
 mod schur;
 mod transforms;
+mod weil;
 
 const MAX_DEGREE: usize = 4096;
 pub(super) const MAX_ORDER: usize = 1 << 20;

@@ -320,6 +320,50 @@ medians of nine alternating pairs for each input.
 cargo test --release --no-default-features --features lfunctions --lib base_change_timings -- --ignored --nocapture
 ```
 
+### Exact local purity and real Weil polynomials
+
+At a prime p, a factor of weight w is pure if every parameter has
+squared absolute value q = pʷ. `is_pure` checks this for the supplied
+polynomial, with no numerical root approximation. For a cusp eigenform
+of weight k use w = k − 1. Here the two eigenforms in weight 24 are
+checked together at 2.
+
+```rust
+use puremp::{Int, lfunctions::{EulerFactor, ModularFormBasis}};
+
+let space = ModularFormBasis::new(24, 2)?;
+let local = space.cusp_euler_factor(2)?;
+let q = Int::ONE.mul_2k(23);
+assert!(local.is_pure(&q)?);
+let h = local.real_weil_polynomial(&q)?;
+assert_eq!(h, space.cusp_hecke_polynomial(2)?);
+assert_eq!(EulerFactor::from_real_weil_polynomial(&h, &q)?, local);
+# Ok::<(), puremp::Error>(())
+```
+
+For an even degree 2m with c_{m+j} = qʲ c_{m−j}, there is a unique
+monic polynomial H with P(X) = Xᵐ H(1/X + qX). This change of variables
+pairs parameters of product q by their sum. Reciprocity alone does
+not force purity. For example, 1 − 5X + 4X² has parameters 1 and 4,
+both outside the circle of radius 2.
+
+The purity check also handles odd degree, negative determinant and
+repeated parameters. Squaring each parameter sends both real endpoints
+to q. In odd degree the squared factor must contain 1 − qX. Remove one
+copy and check reciprocity with q². The squared parameters have absolute
+value q exactly when all roots of the resulting H are real and lie in
+[−2q, 2q]. A Sturm sequence includes both endpoints and counts repeated
+roots once. This is a local test at the supplied prime.
+
+The transformations accept positive integer q and denominators of degree
+d ≤ 1024. With h the largest input coefficient bit length and b the bit
+length of q, they require (d + 1)(h + d(b + 1)) ≤ 2²⁷. Purity first
+reduces a substitution P(X) = Q(Xʳ) by testing Q at qʳ, with a 2²²-bit
+limit for qʳ. It accepts reduced degree up to 128 and bounds the Sturm
+chain by m³ (h′ + 16) ≤ 2²⁷, with m the degree of H after squaring and
+h′ its largest coefficient bit length. Larger computations can return
+`Error::ResourceLimit`.
+
 ### A finite coefficient table
 
 The function `dirichlet_coefficients` requests a local factor at each

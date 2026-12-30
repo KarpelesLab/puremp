@@ -66,6 +66,13 @@ pub struct Poly<T> {
     coeffs: Vec<T>,
 }
 
+impl<T> Poly<T> {
+    /// Takes the coefficient vector in ascending order, reusing its storage.
+    pub fn into_coeffs(self) -> Vec<T> {
+        self.coeffs
+    }
+}
+
 /// Highest index holding a nonzero entry, or `None` if all are zero.
 fn top_nonzero<T: Ring>(v: &[T]) -> Option<usize> {
     v.iter().rposition(|c| !c.is_zero())

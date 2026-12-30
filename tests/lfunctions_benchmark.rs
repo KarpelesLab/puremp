@@ -213,3 +213,28 @@ fn cusp_periods() {
     assert_eq!(system.even_kernel().len(), 10);
     println!("both weight-128 Manin kernels in {:?}", start.elapsed());
 }
+
+#[test]
+#[ignore = "manual paired release timings of basis construction"]
+fn modular_basis() {
+    use puremp::lfunctions::{ModularFormBasis, QExpansion};
+    let n = 8192;
+    pair(
+        "basis weight 12 to 8192",
+        || {
+            let e4 = QExpansion::eisenstein(4, n).unwrap();
+            let cube = e4.mul(&e4).unwrap().mul(&e4).unwrap();
+            vec![cube, QExpansion::discriminant(n).unwrap()]
+        },
+        || ModularFormBasis::new(12, n).unwrap().forms().to_vec(),
+    );
+    for (k, n, j) in [(64, 2048, 1), (512, 512, 42)] {
+        let b = ModularFormBasis::new(k, k as usize / 12).unwrap();
+        let form = b.cusp_form(&b.forms()[j]).unwrap();
+        pair(
+            &format!("weight {k} row {j} to {n}"),
+            || ModularFormBasis::new(k, n).unwrap().forms()[j].clone(),
+            || form.q_expansion(n).unwrap(),
+        );
+    }
+}

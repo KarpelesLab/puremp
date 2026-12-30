@@ -77,10 +77,15 @@ impl QExpansion {
         let len = (through - first + 1) as usize;
         let (a, da) = clear_denominators(&self.coefficients[..len.min(self.coefficients.len())])?;
         let (b, db) = clear_denominators(&rhs.coefficients[..len.min(rhs.coefficients.len())])?;
-        let numerator = product(a, b, len)?;
+        let mut numerator = product(a, b, len)?.into_iter();
         let den = da.mul(&db);
-        Self::tabulate(first, through, |n| {
-            Rational::new(numerator[(n - first) as usize].clone(), den.clone())
+        Self::tabulate(first, through, |_| {
+            let x = numerator.next().expect("product padded to full length");
+            if den.is_one() {
+                Rational::from(x)
+            } else {
+                Rational::new(x, den.clone())
+            }
         })
     }
 }

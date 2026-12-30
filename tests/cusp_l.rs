@@ -251,3 +251,27 @@ fn cancellation_in_a_rational_combination() {
         assert_eq!(value, reference(expected, p, mode));
     }
 }
+
+#[test]
+fn isolated_basis_vectors_match_full_expansions_at_every_precision() {
+    for k in [12, 18, 24, 26, 36, 40, 54, 68, 82, 124, 256, 512] {
+        let basis = ModularFormBasis::new(k, 70).unwrap();
+        let last = basis.dimension() - 1;
+        for j in [1, last.div_ceil(2), last] {
+            let vector = &basis.forms()[j];
+            let form = basis
+                .cusp_form(&vector.truncate(last as i32).unwrap())
+                .unwrap();
+            for n in [j - 1, j, 69, 70] {
+                assert_eq!(
+                    form.q_expansion(n).unwrap(),
+                    vector.truncate(n as i32).unwrap(),
+                    "k={k} j={j} n={n}"
+                );
+            }
+            let c: Rational = "-3/11".parse().unwrap();
+            let scaled = basis.cusp_form(&vector.scale(&c).unwrap()).unwrap();
+            assert_eq!(scaled.q_expansion(70).unwrap(), vector.scale(&c).unwrap());
+        }
+    }
+}

@@ -70,12 +70,20 @@ impl LevelOneCuspForm {
         if through > 8192 {
             return Err(Error::ResourceLimit);
         }
-        if self.weight == 12 {
-            let delta = QExpansion::discriminant(through)?;
-            return if self.coordinates[1] == Rational::ONE {
-                Ok(delta)
+        let mut terms = self
+            .coordinates
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| !c.is_zero());
+        let Some((j, c)) = terms.next() else {
+            return QExpansion::new(0, vec![Rational::ZERO; through + 1]);
+        };
+        if terms.next().is_none() {
+            let f = super::basis::element(self.weight, j, through)?;
+            return if c == &Rational::ONE {
+                Ok(f)
             } else {
-                delta.scale(&self.coordinates[1])
+                f.scale(c)
             };
         }
         let order = through.max(self.coordinates.len().saturating_sub(1));

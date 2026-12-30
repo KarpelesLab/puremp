@@ -1,8 +1,67 @@
 //! Triangular bases over the rationals for level-one modular forms.
 
 use super::{MAX_LIMBS, MAX_WEIGHT, QExpansion, charge_rational, hecke};
-use crate::{Error, Matrix, Rational, Result};
+use crate::{Error, Int, Matrix, Rational, Result, lfunctions::DirichletSeries};
 use alloc::{vec, vec::Vec};
+
+// Write k = 12m + r with r in {0, 4, 6, 8, 10, 14}. In these
+// weights the normalized E_r is the required E₄ᵃ E₆ᵇ.
+fn split(weight: u32) -> (usize, u32) {
+    let r = if weight % 12 == 2 { 14 } else { weight % 12 };
+    (((weight - r) / 12) as usize, r)
+}
+
+// 691 E₄³ = 691 E₁₂ + 432000 Δ. When Δ is already available,
+// only divisor sums and exact divisions by a single word remain.
+fn e4_cube(delta: &QExpansion) -> Result<QExpansion> {
+    let sigma = DirichletSeries::divisor_sigma(11, delta.through() as usize)?;
+    let d = Int::from(691);
+    QExpansion::tabulate(0, delta.through(), |n| {
+        if n == 0 {
+            return Rational::ONE;
+        }
+        let mut x = sigma.coefficients()[n as usize - 1].mul_u64(65520);
+        x += delta.coefficients[n as usize].numerator().mul_u64(432000);
+        Rational::from(x.div_exact(&d))
+    })
+}
+
+// Compute E_r (E₄³)^(m-j) Δ^j without constructing the other rows.
+// Remove q^j before multiplication to keep every intermediate truncated
+// to the requested order and each constant coefficient equal to one.
+pub(super) fn element(weight: u32, j: usize, through: usize) -> Result<QExpansion> {
+    if weight == 12 {
+        return QExpansion::discriminant(through);
+    }
+    if through < j {
+        return QExpansion::new(0, vec![Rational::ZERO; through + 1]);
+    }
+    let (m, r) = split(weight);
+    let order = through - j;
+    let delta_power = super::jacobi_power(8 * j as i64, order)?;
+    let mut f = QExpansion::new(0, delta_power.into_iter().map(Rational::from).collect())?;
+    if r != 0 {
+        f = f.mul(&QExpansion::eisenstein(r, order)?)?;
+    }
+    let mut power = m - j;
+    if power > 0 {
+        let mut base = e4_cube(&QExpansion::discriminant(order)?)?;
+        loop {
+            if power % 2 == 1 {
+                f = f.mul(&base)?;
+            }
+            power >>= 1;
+            if power == 0 {
+                break;
+            }
+            base = base.mul(&base)?;
+        }
+    }
+    let mut shifted = Vec::with_capacity(through + 1);
+    shifted.resize(j, Rational::ZERO);
+    shifted.extend(f.coefficients);
+    QExpansion::new(0, shifted)
+}
 
 /// A basis for holomorphic modular forms on SL₂(ℤ) of a fixed weight.
 ///
@@ -35,10 +94,7 @@ impl ModularFormBasis {
                 forms: Vec::new(),
             });
         }
-        // Write k = 12m + r with r in {0, 4, 6, 8, 10, 14}. In these
-        // weights the normalized E_r is the required E₄ᵃ E₆ᵇ.
-        let r = if weight % 12 == 2 { 14 } else { weight % 12 };
-        let m = ((weight - r) / 12) as usize;
+        let (m, r) = split(weight);
         if through < m {
             return Err(Error::Domain);
         }
@@ -63,15 +119,18 @@ impl ModularFormBasis {
         if m > 0 {
             // Generate E_r (E₄³)^i once per i. Reverse the rows and
             // multiply them in place by successive powers of Δ.
-            let e4 = QExpansion::eisenstein(4, through)?;
-            let cube = e4.mul(&e4)?.mul(&e4)?;
+            let delta = QExpansion::discriminant(through)?;
+            let cube = e4_cube(&delta)?;
             for i in 0..m {
-                let next = forms[i].mul(&cube)?;
+                let next = if r == 0 && i == 0 {
+                    cube.clone()
+                } else {
+                    forms[i].mul(&cube)?
+                };
                 charge(&mut remaining, &next)?;
                 forms.push(next);
             }
             forms.reverse();
-            let delta = QExpansion::discriminant(through)?;
             let mut power = delta.clone();
             for (j, row) in forms.iter_mut().enumerate().skip(1) {
                 if j > 1 {
@@ -80,7 +139,11 @@ impl ModularFormBasis {
                 for c in row.coefficients() {
                     remaining += c.numerator().limbs().len() + c.denominator().limbs().len();
                 }
-                *row = row.mul(&power)?;
+                *row = if r == 0 && j == m {
+                    power.clone()
+                } else {
+                    row.mul(&power)?
+                };
                 charge(&mut remaining, row)?;
             }
         }

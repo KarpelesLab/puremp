@@ -68,6 +68,10 @@ CRITICAL_144 = (
 # numerator, then optional offset, index, derivative order or character data.
 # Prepend new cases to preserve the existing negative indices.
 FIXED = (
+    ("alternating", 117, 0, 1, 0),
+    ("alternating", 107, 0, 70, 0),
+    ("alternating", 107, 0, 257, 0),
+    ("alternating", 103, 180, 1 << 180, 1),
     ("quadratic", 103, 160, 0, 1, -4),
     ("quadratic", 103, 160, 1, 1, -4),
     ("quadratic", 103, 160, 1 << 160, 1, 5),
@@ -861,7 +865,15 @@ def reference(row):
             beta = Fraction(int(mp.eulernum(n)), 2)
         else:
             eta, beta = mp.altzeta(s), mp.dirichlet(s, [0, 1, 0, -1])
-        return {"eta": components(eta, not y), "beta": components(beta, not y)}
+        ln2 = mp.log(2)
+        if s == 1:
+            eta_d = ln2*(mp.euler-ln2/2)
+        else:
+            power = mp.power(2, 1-s)
+            eta_d = ln2*power*mp.zeta(s)+(1-power)*mp.zeta(s, derivative=1)
+        beta_d = mp.dirichlet(s, [0, 1, 0, -1], derivative=1)
+        return {"eta": components(eta, not y), "beta": components(beta, not y),
+                "eta_d": components(eta_d, not y), "beta_d": components(beta_d, not y)}
     offset = Fraction(*args) if args else Fraction(1)
     a = numeric(offset)
     out = xi(s) if family == "zeta" else {}
@@ -886,6 +898,9 @@ def rounded(row, guard):
     p = row[1]
     # Two extra shift lengths account for the double pole of ζ′.
     extra = 2*row[2]
+    if row[0] == "alternating":
+        # The beta derivative decays like ln(3) 3^(-s).
+        extra += 2*max(0, row[3] >> row[2])
     if row[0] == "gamma":
         # On a diagonal near zero the imaginary component of a
         # gamma-factor derivative can be a dyadic plus O(|s|).

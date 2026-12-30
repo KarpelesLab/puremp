@@ -40,22 +40,35 @@ s > 0, β integrates a Chebyshev approximation of 1/(1+t) using the
 moments (2k+1)⁻ˢ. At degree n−1 the uniform error is at most 1/Tₙ(3).
 For nonreal and negative arguments β uses the character of discriminant −4.
 
+`checked_dirichlet_eta_derivative` and `checked_dirichlet_beta_derivative`
+differentiate with respect to s. They share an Euler–Maclaurin plan
+between the two residue classes of opposite sign. Near 1 their poles
+cancel before summation, giving η′(1) = ln(2)(γ − ln(2)/2).
+Large positive real arguments use the alternating sum of (ln n) n⁻ˢ
+directly. The next omitted term bounds the error since these terms
+decrease for s ≥ 2 and n ≥ 2.
+
 ```rust
 use puremp::{Complex, Float, RoundingMode::Nearest};
 
 let one = Float::from_f64(1., 53, Nearest);
 assert_eq!(one.checked_dirichlet_eta(80, Nearest)?, Float::checked_ln2(80, Nearest)?);
+assert_eq!(one.checked_dirichlet_beta_derivative(53, Nearest)?.to_f64(),
+           0.19290131679691244);
 let s = Complex::new(one.neg(), Float::zero(53));
 assert!(s.checked_dirichlet_beta(80, Nearest)?.re.is_zero());
 # Ok::<(), puremp::Error>(())
 ```
 
-Real positive infinity gives 1. Complex inputs must have finite components.
-On the real axis the sign of the imaginary zero is preserved. Real inputs
-extend down to −256 and negative integers through −512. Off the real axis,
-|Re(s)| ≤ 256 and |Im(s)| ≤ 1024. Computations allow at most 8192 working
-bits, including 32 guard bits for numerical evaluation. Larger inputs,
-extreme exponents and unresolved rounding can return `Error::ResourceLimit`.
+Real positive infinity gives value 1 and derivative 0. Complex inputs
+must have finite components. On the real axis the sign of the imaginary
+zero is preserved. Values and derivatives extend down to −256. Exact
+values include negative integers through −512. For real s > 256,
+derivatives support s ≤ 2⁴⁸ and use up to 512 terms, with a working
+precision w satisfying w+16 ≤ 8s. Off the real axis, |Re(s)| ≤ 256 and
+|Im(s)| ≤ 1024. Computations allow at most 8192 working bits, including
+32 guard bits for numerical evaluation. Larger inputs, extreme exponents
+and unresolved rounding can return `Error::ResourceLimit`.
 
 ### Combining local factors
 

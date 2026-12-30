@@ -11,6 +11,7 @@ use RoundingMode::{Nearest, TowardNegative as Down, TowardPositive as Up};
 type C = Complex<Float>;
 type Pair = (B, B);
 
+mod alternating;
 mod arch_derivative;
 pub use arch_derivative::{checked_gamma_c_derivative, checked_gamma_r_derivative};
 mod completed_derivative;

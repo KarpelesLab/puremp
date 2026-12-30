@@ -202,6 +202,8 @@ fn run(line: &str) -> Result<()> {
         "alternating" => {
             check("eta", &|m| s.checked_dirichlet_eta(p, m));
             check("beta", &|m| s.checked_dirichlet_beta(p, m));
+            check("eta_d", &|m| s.checked_dirichlet_eta_derivative(p, m));
+            check("beta_d", &|m| s.checked_dirichlet_beta_derivative(p, m));
         }
         "quadratic" => {
             let field = QuadraticZeta::new(params[0])?;

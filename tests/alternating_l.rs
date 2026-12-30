@@ -217,3 +217,131 @@ fn domains_and_work_limits() {
         );
     }
 }
+
+#[test]
+fn analytic_derivatives() {
+    // 118-digit mpmath Hurwitz references. At 1 use the Laurent coefficients
+    // of zeta and the Hurwitz functions at 1/4 and 3/4.
+    let p = 119;
+    for (x, eta, beta) in [
+        (
+            0.,
+            "0.225791352644727432363097614947441071785897339277528158696471530989372074",
+            "0.391594392706836776471945346899111028090210115770026648305330959355694322512",
+        ),
+        (
+            1.,
+            "0.159868903742430971756947870324916570496222023756458742670824529639657002",
+            "0.192901316796912429363189764028032785245096867620007527171349227443605703",
+        ),
+        (
+            -2.,
+            "0.213139199408752895461760713298083436529003384814817553770803229013264726",
+            "0.251895363151088860270289533414657878874428468919641506145245945246781059",
+        ),
+    ] {
+        for m in MODES {
+            let z = Complex::new(f(x), Float::neg_zero(2));
+            let e = reference(eta, p, m);
+            let b = reference(beta, p, m);
+            assert_eq!(z.re.checked_dirichlet_eta_derivative(p, m), Ok(e.clone()));
+            assert_eq!(z.re.checked_dirichlet_beta_derivative(p, m), Ok(b.clone()));
+            let de = z.checked_dirichlet_eta_derivative(p, m).unwrap();
+            let db = z.checked_dirichlet_beta_derivative(p, m).unwrap();
+            assert_eq!(de.re, e);
+            assert_eq!(db.re, b);
+            for y in [de.im, db.im] {
+                assert!(y.is_zero() && y.is_sign_negative());
+                assert_eq!(y.precision(), p);
+            }
+        }
+    }
+    let s = Complex::new(f(2.), f(1.25));
+    let t = Complex::new(f(1.), pow2(-12000));
+    for m in MODES {
+        let c = |x, y| Ok(Complex::new(reference(x, p, m), reference(y, p, m)));
+        assert_eq!(
+            s.checked_dirichlet_eta_derivative(p, m),
+            c(
+                "0.0864327252773549440861502792110723340643973791569738700187043878916289611",
+                "-0.0630735826386862228323029731918625446704056325674983178935730411527384038"
+            )
+        );
+        assert_eq!(
+            s.checked_dirichlet_beta_derivative(p, m),
+            c(
+                "0.0352769617790487003102159769704298682883873835284595864714186622341333474",
+                "-0.0795923206793543615185604155115494528287608178181377493029433390865113258"
+            )
+        );
+        let de = t.checked_dirichlet_eta_derivative(p, m).unwrap();
+        let db = t.checked_dirichlet_beta_derivative(p, m).unwrap();
+        assert_eq!(de.re, t.re.checked_dirichlet_eta_derivative(p, m).unwrap());
+        assert_eq!(db.re, t.re.checked_dirichlet_beta_derivative(p, m).unwrap());
+        assert_eq!(
+            de.im.checked_ldexp(12000).unwrap(),
+            reference(
+                "-0.065372592558898599146207399388201053228588149192909207297826634604818987",
+                p,
+                m
+            )
+        );
+        assert_eq!(
+            db.im.checked_ldexp(12000).unwrap(),
+            reference(
+                "-0.154141724429335883403954139823812548326959616281644897608647559271779727",
+                p,
+                m
+            )
+        );
+    }
+}
+
+#[test]
+fn rapidly_convergent_derivatives() {
+    // Scale the sums before conversion. At s=1024 both derivatives
+    // are outside the normal range of binary64.
+    let p = 137;
+    for (x, eta, scale, beta) in [
+        (
+            70,
+            "0.693147180559427158444632857089911717507115233507649647579332453612602515",
+            110,
+            "0.569713020607421479573640824068364693918827936301177419796800806900163876",
+        ),
+        (
+            257,
+            "0.693147180559945309417232121458176568075500133750169512372478006221871207",
+            407,
+            "0.87074346726292541199897367314638223917612682368149634851618323123794881",
+        ),
+        (
+            1024,
+            "0.693147180559945309417232121458176568075500134360255254120680009493393622",
+            1623,
+            "1.0973940023093372439117964311739027046224727177572935220502176015789582",
+        ),
+    ] {
+        for m in MODES {
+            let s = f(x as f64);
+            let de = s.checked_dirichlet_eta_derivative(p, m).unwrap();
+            let db = s.checked_dirichlet_beta_derivative(p, m).unwrap();
+            assert_eq!(de.checked_ldexp(x).unwrap(), reference(eta, p, m));
+            assert_eq!(db.checked_ldexp(scale).unwrap(), reference(beta, p, m));
+        }
+    }
+    for m in MODES {
+        let large = pow2(20).checked_dirichlet_eta_derivative(p, m).unwrap();
+        assert_eq!(large.checked_ldexp(1 << 20), Float::checked_ln2(p, m));
+    }
+    for op in [
+        Float::checked_dirichlet_eta_derivative,
+        Float::checked_dirichlet_beta_derivative,
+    ] {
+        assert_eq!(op(&Float::infinity(1), p, Nearest), Ok(Float::zero(p)));
+        assert_eq!(op(&Float::neg_infinity(1), p, Nearest), Err(Error::Domain));
+        assert_eq!(op(&f(1.), 0, Nearest), Err(Error::Domain));
+        assert_eq!(op(&f(-257.), p, Nearest), Err(Error::ResourceLimit));
+        assert_eq!(op(&pow2(49), p, Nearest), Err(Error::ResourceLimit));
+    }
+}

@@ -63,6 +63,39 @@ pub(super) fn element(weight: u32, j: usize, through: usize) -> Result<QExpansio
     QExpansion::new(0, shifted)
 }
 
+// With the leading power q^j removed, adjacent basis rows satisfy
+// g_{j−1} = (q J) g_j, where J = E₄³/Δ is the modular invariant.
+// Keep the full normalized precision at each step. The extra terms
+// discarded from the stored q^j g_j are needed by subsequent rows.
+fn rows_from_j(m: usize, r: u32, through: usize) -> Result<Vec<QExpansion>> {
+    let mut ratio = QExpansion::j_invariant(through - 1)?;
+    ratio.first = 0; // multiply by q
+    let delta = super::jacobi_power(8 * m as i64, through)?;
+    let mut row = QExpansion::new(0, delta.into_iter().map(Rational::from).collect())?;
+    if r != 0 {
+        row = row.mul(&QExpansion::eisenstein(r, through)?)?;
+    }
+    let mut remaining = MAX_LIMBS;
+    let mut forms = Vec::with_capacity(m + 1);
+    for j in (0..=m).rev() {
+        let mut coefficients = Vec::with_capacity(through + 1);
+        coefficients.resize(j, Rational::ZERO);
+        coefficients.extend_from_slice(&row.coefficients[..=through - j]);
+        for c in &coefficients {
+            charge_rational(&mut remaining, c)?;
+        }
+        forms.push(QExpansion {
+            first: 0,
+            coefficients,
+        });
+        if j != 0 {
+            row = row.mul(&ratio)?;
+        }
+    }
+    forms.reverse();
+    Ok(forms)
+}
+
 /// A basis for holomorphic modular forms on SL₂(ℤ) of a fixed weight.
 ///
 /// The jth basis vector, indexed from zero, is E₄ᵃ E₆ᵇ Δʲ with
@@ -97,6 +130,17 @@ impl ModularFormBasis {
         let (m, r) = split(weight);
         if through < m {
             return Err(Error::Domain);
+        }
+        // The J recurrence saves two products per row for large spaces.
+        // At high orders in smaller weights, the coefficients of J are
+        // much wider than those of E₄³ and Δ. Keep shorter slots there.
+        if m >= 4 && through <= m.pow(3).min(4096) {
+            let forms = rows_from_j(m, r, through)?;
+            return Ok(Self {
+                weight,
+                through,
+                forms,
+            });
         }
         let seed = if r == 0 {
             let mut c = vec![Rational::ZERO; through + 1];

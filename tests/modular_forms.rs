@@ -763,3 +763,45 @@ fn signed_products_with_exceptionally_wide_terms() {
     a.fill(Int::ONE);
     check_product(&a, &b, 1, true);
 }
+
+#[test]
+fn high_weight_basis_matches_independent_monomial_products() {
+    use puremp::lfunctions::ModularFormBasis;
+    // Cross the order crossover at dimension 5, cover every seed
+    // weight, and check all 43 rows at maximum weight.
+    for (k, n) in [
+        (48, 64),
+        (48, 65),
+        (52, 32),
+        (54, 32),
+        (56, 32),
+        (58, 32),
+        (62, 32),
+        (512, 48),
+    ] {
+        let b = ModularFormBasis::new(k, n).unwrap();
+        let e4 = e(4, n);
+        let e6 = e(6, n);
+        let delta = QExpansion::discriminant(n).unwrap();
+        let mut unit = vec![Rational::ZERO; n + 1];
+        unit[0] = Rational::ONE;
+        let mut delta_power = QExpansion::new(0, unit).unwrap();
+        let mut e4_powers = vec![delta_power.clone()];
+        for i in 0..k as usize / 4 {
+            e4_powers.push(e4_powers[i].mul(&e4).unwrap());
+        }
+        for (j, f) in b.forms().iter().enumerate() {
+            let wt = k as usize - 12 * j;
+            let mut g = if wt % 4 == 0 {
+                e4_powers[wt / 4].clone()
+            } else {
+                e4_powers[(wt - 6) / 4].mul(&e6).unwrap()
+            };
+            if j != 0 {
+                delta_power = delta_power.mul(&delta).unwrap().truncate(n as i32).unwrap();
+                g = g.mul(&delta_power).unwrap();
+            }
+            assert_eq!(&g, f, "weight={k}, n={n}, j={j}");
+        }
+    }
+}

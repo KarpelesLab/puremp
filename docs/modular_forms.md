@@ -216,6 +216,14 @@ d. All but the first basis vector are cusp forms. Weight zero gives
 the constant functions. Weight two and odd weights give the zero
 space. The maximum basis weight is 512 and its maximum order is 8192.
 
+At high weights and moderate orders the constructor works down from
+the final basis vector. Put J = E₄³/Δ and remove the leading term qʲ
+from each row by writing gⱼ = q⁻ʲ fⱼ. Then g_{j−1} = (qJ)gⱼ. Each
+step needs only one product, and both factors start at exponent zero.
+The calculation retains the full order N in each gⱼ before restoring
+qʲ and truncating. At long orders in smaller weights, using separate
+powers of E₄³ and Δ keeps the intermediate integers smaller.
+
 ```rust
 use puremp::{Rational, lfunctions::{ModularFormBasis, QExpansion}};
 

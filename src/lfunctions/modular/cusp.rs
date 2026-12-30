@@ -6,7 +6,7 @@ use alloc::{vec, vec::Vec};
 
 mod periods;
 
-pub use periods::{CriticalPeriods, ManinRelations};
+pub use periods::{CriticalPeriods, HeckePeriodRelations, ManinRelations};
 
 const MAX_PRECISION: u64 = 4096;
 const MAX_WORK: u64 = 8192;

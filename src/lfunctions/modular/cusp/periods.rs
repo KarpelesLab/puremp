@@ -3,6 +3,9 @@ use super::LevelOneCuspForm;
 use crate::{Error, Int, Matrix, Poly, Rational, Result, RoundingMode};
 use alloc::{vec, vec::Vec};
 
+mod hecke;
+pub use hecke::HeckePeriodRelations;
+
 const MAX_WEIGHT: u32 = 128;
 
 /// Integer relations satisfied by the completed critical values of any
@@ -207,6 +210,27 @@ fn with_phase(value: Int, t: usize) -> Int {
     }
 }
 
+// Coefficient of C_t(f) in C_j(T₂ f), before removing the phases.
+fn t2_entry(w: usize, j: usize, t: usize) -> Int {
+    // The third term in T₂ gives a path from 1/2 to ∞.
+    // Split through 0 and substitute z=u/(2u+1) on 0→1/2.
+    let mut coefficient = Int::ZERO;
+    if t <= j {
+        let v = choose(j, t);
+        coefficient += if (j - t).is_multiple_of(2) { v } else { -v };
+    }
+    if t <= w - j {
+        let v = choose(w - j, t);
+        coefficient += if j.is_multiple_of(2) { -v } else { v };
+    }
+    coefficient = coefficient.mul_2k(t as u64);
+    if t == j {
+        coefficient += Int::ONE.mul_2k(j as u64);
+        coefficient += Int::ONE.mul_2k((w - j) as u64);
+    }
+    coefficient
+}
+
 fn equations(weight: u32, parity: usize, eigenvalue: Option<&Int>) -> Matrix<Int> {
     let w = weight as usize - 2;
     let cols = (w + 2 - parity) / 2;
@@ -239,21 +263,8 @@ fn equations(weight: u32, parity: usize, eigenvalue: Option<&Int>) -> Matrix<Int
             a.set(cols + j, c, with_phase(relation, t));
 
             if let Some(eigenvalue) = eigenvalue {
-                // The third term in T₂ gives a path from 1/2 to ∞.
-                // Split through 0 and substitute z=u/(2u+1) on 0→1/2.
-                let mut coefficient = Int::ZERO;
-                if t <= j {
-                    let v = choose(j, t);
-                    coefficient += if (j - t).is_multiple_of(2) { v } else { -v };
-                }
-                if t <= w - j {
-                    let v = choose(w - j, t);
-                    coefficient += if j.is_multiple_of(2) { -v } else { v };
-                }
-                coefficient = coefficient.mul_2k(t as u64);
+                let mut coefficient = t2_entry(w, j, t);
                 if t == j {
-                    coefficient += Int::ONE.mul_2k(j as u64);
-                    coefficient += Int::ONE.mul_2k((w - j) as u64);
                     coefficient -= eigenvalue;
                 }
                 a.set(cols + w + 1 + j, c, with_phase(coefficient, t));

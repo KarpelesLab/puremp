@@ -18,7 +18,7 @@ mod hecke;
 mod products;
 
 pub use basis::ModularFormBasis;
-pub use cusp::{CriticalPeriods, LevelOneCuspForm, ManinRelations};
+pub use cusp::{CriticalPeriods, HeckePeriodRelations, LevelOneCuspForm, ManinRelations};
 pub use hecke::ramanujan_tau;
 
 const MAX_ORDER: usize = 65_536;

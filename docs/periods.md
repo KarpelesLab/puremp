@@ -125,3 +125,97 @@ test, an ambiguous augmented kernel, or an invalid quotient gives
 `Error::Domain`. Larger weights or an exhausted certification
 budget give `Error::ResourceLimit`. The general Manin systems
 remain available for forms failing the eigenform test.
+
+### Relations for an arbitrary rational cusp form
+
+Fix a positive even weight k ≤ 128 and let d be the dimension of the
+level-one cusp space Sₖ. The table from `HeckePeriodRelations::new(k)`
+works for every rational f in this space. For each critical integer
+s, set r = 1 for odd s and r = 2 for even s. Then
+
+```text
+Λ(f,s) = ∑_{j=0}^{d−1} c(s,j) Λ(T₂ʲ f,r).
+```
+
+The rational coefficients form row s−1 of `matrix()`. The method
+`coefficients(s)` returns this row. The powers denote repeated
+application of T₂, with T₂⁰ the identity. This statement allows
+vanishing periods and makes no assumption that the periods of
+different forms are linearly independent. In dimension one the
+single column recovers the two families of ratios above.
+
+For example, Δ² has weight 24 and the associated cusp space has
+dimension two. Its first Fourier coefficient is zero and the first
+coefficient of T₂Δ² is one, so Δ² fails the eigenform test. Here the
+middle critical value can be recovered from the second periods of
+Δ² and T₂Δ².
+
+```rust
+use puremp::{Rational, RoundingMode::Nearest};
+use puremp::lfunctions::{HeckePeriodRelations, ModularFormBasis};
+
+let table = HeckePeriodRelations::new(24)?;
+let row = table.coefficients(12).unwrap();
+assert_eq!(row[0], "371437/2511648000".parse::<Rational>()?);
+assert_eq!(row[1], "847/60279552000".parse::<Rational>()?);
+let basis = ModularFormBasis::new(24, 2)?;
+let f = basis.cusp_form(&basis.forms()[2])?;
+let g = table.reference_form(&f, 12)?;
+assert_eq!(f.checked_completed_l(12, 100, Nearest)?,
+           g.checked_completed_l(2, 100, Nearest)?);
+# Ok::<(), puremp::Error>(())
+```
+
+#### Proof and rank checks
+
+Write A for the matrix of T₂ restricted to Sₖ and χ(X) = det(XI−A).
+Compute the full Hecke matrix in the triangular basis through at
+least q^(2d), check that the images of cusp forms have zero constant
+term and take the d × d cusp block. The method `t2_matrix()` returns
+this integral matrix. Integrality follows from the unit triangular
+Fourier coefficients and the formula for T₂.
+
+Fix one parity of s. Write v(f) for the vector of Λ(f,s) in increasing
+order, and K for the matrix whose columns are the corresponding Manin
+kernel basis. Then v(f) = Kx for some real vector x. The split-path
+calculation above for T₂, before subtracting λ Cⱼ, gives an integer
+matrix H with v(T₂ f) = H v(f). In the row j = s−1 keep columns t with
+the same parity as j and multiply each coefficient of Cₜ by
+(−1)^(⌊j/2⌋+⌊t/2⌋). The other columns contribute only to the orthogonal
+real or imaginary component. Iterating this identity on cusp forms
+gives v(T₂ʲ f) = Hʲ v(f).
+
+Let e select the first coordinate. Make a matrix B with rows e Hʲ K
+for j = 0 through d−1. For odd s append one more row e χ(H) K.
+That extra row applied to x gives zero, because χ(A) = 0 by
+Cayley–Hamilton and periods are linear in the form. Hence Bx is the
+vector of reference periods in the formula, with one trailing zero
+for odd s. The code checks that K has d columns for even s and d+1
+for odd s, then verifies that B is invertible over the rationals.
+Consequently v(f) = K B⁻¹(Bx), and the first d columns of K B⁻¹
+give the claimed coefficients. This argument uses only actual
+cusp-form periods in the Hecke identities. It needs no hypothesis
+about simple eigenvalues or the action on extra kernel solutions.
+
+When d = 0 the sole cusp form is zero and the table has k−1 rows and
+no columns. For d > 0 any failed dimension, integrality or
+invertibility check gives `Error::Domain`. All supported weights pass
+the exact checks. The constructor also rejects zero or odd weight,
+and weights above 128 exceed its resource limit.
+
+The method `reference_form(&f, s)` evaluates the polynomial with
+coefficients c(s,j) on T₂ applied to f by Horner's rule. The returned
+form g satisfies Λ(g,r) = Λ(f,s). The weight must agree, s must be
+critical and the input coordinates of f have the same 65,536-bit
+budget as the critical L-value methods. Numerical evaluation of g
+has its own coordinate and precision checks.
+
+The test suite compares all ratios for one-dimensional cusp spaces,
+checks arbitrary linear combinations against certified Mellin
+integrals and verifies Δ² independently by direct quadrature.
+To repeat the exact rank and reflection checks at every supported
+weight, run
+
+```sh
+cargo test --release --no-default-features --features lfunctions --test critical_periods -- all_hecke_period_systems --ignored
+```

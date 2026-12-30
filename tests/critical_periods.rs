@@ -4,8 +4,10 @@
 
 use puremp::{
     Error, Int, Matrix, Poly, Rational,
-    RoundingMode::{TowardNegative, TowardPositive},
-    lfunctions::{LevelOneCuspForm, ManinRelations, ModularFormBasis, QExpansion},
+    RoundingMode::{Nearest, TowardNegative, TowardPositive},
+    lfunctions::{
+        HeckePeriodRelations, LevelOneCuspForm, ManinRelations, ModularFormBasis, QExpansion,
+    },
 };
 
 fn q(s: &str) -> Rational {
@@ -118,6 +120,10 @@ fn eigenforms_checked_against_independent_mellin_enclosures() {
         let basis = ModularFormBasis::new(k, 8).unwrap();
         let f = basis.cusp_form(&basis.forms()[1]).unwrap();
         let p = f.critical_periods().unwrap();
+        let general = HeckePeriodRelations::new(k).unwrap();
+        assert_eq!(general.dimension(), 1);
+        assert_eq!(general.matrix().as_slice(), p.ratios());
+        assert_eq!(general.t2_matrix().get(0, 0), p.t2_eigenvalue());
         assert_eq!(
             p.t2_eigenvalue(),
             basis.forms()[1].coefficient(2).unwrap().numerator()
@@ -203,5 +209,159 @@ fn rejects_degenerate_forms_bounds_and_incompatible_periods() {
     for i in [0, 18, u32::MAX] {
         assert_eq!(p.ratio(i), None);
         assert_eq!(p.scaled_l_quotient(i, 1), Err(Error::Domain));
+    }
+}
+
+#[test]
+fn hecke_periods_of_delta_squared_by_independent_quadrature() {
+    // mpmath 1.4.1 at 96 decimal digits. Set f(z)=eta(z)^48 and
+    // g(z)=2^23 f(2z)+(f(z/2)+f((z+1)/2))/2, without a q-basis.
+    // For each function integrate h(i exp(t)) exp(s t) on [-5,5]
+    // by Gauss-Legendre quadrature, including both sides of t=0.
+    let f = [
+        "0.00005849656163238875644117227911433989411913035042272632876419001269143535095372394176105",
+        "0.00003334527475893988987555247158377874225504035564911999937879141405569464123360770924691",
+    ].map(q);
+    let tf = [
+        "492.8176755620809524220815412414822810618942719373374270483462905240971157044445057231",
+        "140.7670275046624065532297888172701666001477482434765307614298131084503053399313257163",
+    ]
+    .map(q);
+    let table = HeckePeriodRelations::new(24).unwrap();
+    assert_eq!(table.weight(), 24);
+    assert_eq!(table.dimension(), 2);
+    assert_eq!(
+        table.coefficients(12).unwrap(),
+        ["371437/2511648000", "847/60279552000"].map(q)
+    );
+    for (s, value) in [
+        (
+            3,
+            "0.00001989387724015953175221875358205791684948206934602332176317260134830326713210090359357",
+        ),
+        (
+            4,
+            "0.00001244449734792610501275873140801463148691836150059480042053595007086410857829516516533",
+        ),
+        (
+            7,
+            "0.000004123585371253688013155344418319745202581262453731034078045699767690558953995100147471",
+        ),
+        (
+            12,
+            "0.000001982876852637264638124758543818171835497596149224440719133965946162969655677984036817",
+        ),
+    ] {
+        let c = table.coefficients(s).unwrap();
+        let i = (s as usize - 1) % 2;
+        let result = c[0].mul(&f[i]).add(&c[1].mul(&tf[i]));
+        assert!(result.sub(&q(value)).abs() < Rational::new(Int::ONE, Int::pow10(83)));
+    }
+}
+
+#[test]
+fn hecke_translates_recover_critical_values_of_non_eigenforms() {
+    for k in [24, 30, 36] {
+        let table = HeckePeriodRelations::new(k).unwrap();
+        let d = table.dimension();
+        let n = d << (d - 1);
+        let basis = ModularFormBasis::new(k, n).unwrap();
+        let mut coordinates = vec![Rational::ZERO];
+        coordinates.extend((1..=d).map(|i| Rational::new(Int::from(i), Int::from(i * 2 + 3))));
+        let f = basis.compose(&coordinates).unwrap();
+        let form = basis.cusp_form(&f).unwrap();
+        assert_eq!(form.critical_periods(), Err(Error::Domain));
+        let mut images = vec![f];
+        for j in 1..d {
+            images.push(images[j - 1].hecke(k, 2).unwrap());
+        }
+        let all = form
+            .checked_completed_critical_values(100, Nearest)
+            .unwrap();
+        for s in 1..k {
+            let reference = table.reference_form(&form, s).unwrap();
+            // Rebuild the corresponding q expansion directly from Hecke
+            // images, independently of Horner evaluation on the matrix.
+            let mut expected = vec![Rational::ZERO; d + 1];
+            for (c, h) in table.coefficients(s).unwrap().iter().zip(&images) {
+                for (x, y) in expected.iter_mut().zip(h.coefficients()) {
+                    x.addmul(c, y);
+                }
+            }
+            assert_eq!(reference.q_expansion(d).unwrap().coefficients(), expected);
+            assert_eq!(
+                reference
+                    .checked_completed_l(2 - s % 2, 100, Nearest)
+                    .unwrap(),
+                all[s as usize - 1],
+                "weight {k}, s={s}"
+            );
+        }
+    }
+}
+
+#[test]
+fn hecke_period_domains_and_empty_cusp_spaces() {
+    for k in [0, 1, 3, 25] {
+        assert_eq!(HeckePeriodRelations::new(k), Err(Error::Domain));
+    }
+    assert_eq!(HeckePeriodRelations::new(130), Err(Error::ResourceLimit));
+    for k in [2, 4, 6, 8, 10, 14] {
+        let table = HeckePeriodRelations::new(k).unwrap();
+        assert_eq!(table.dimension(), 0);
+        assert_eq!(table.matrix().rows(), k as usize - 1);
+        assert_eq!(table.matrix().cols(), 0);
+        assert!(table.coefficients(1).unwrap().is_empty());
+        let b = ModularFormBasis::new(k, 0).unwrap();
+        let zero = b
+            .cusp_form(&QExpansion::new(0, vec![Rational::ZERO]).unwrap())
+            .unwrap();
+        assert_eq!(table.reference_form(&zero, k - 1), Ok(zero));
+    }
+    let delta = LevelOneCuspForm::discriminant();
+    let table = HeckePeriodRelations::new(12).unwrap();
+    for s in [0, 12, 13, u32::MAX] {
+        assert_eq!(table.coefficients(s), None);
+        assert_eq!(table.reference_form(&delta, s), Err(Error::Domain));
+    }
+    assert_eq!(
+        HeckePeriodRelations::new(24)
+            .unwrap()
+            .reference_form(&delta, 1),
+        Err(Error::Domain)
+    );
+    let basis = ModularFormBasis::new(12, 1).unwrap();
+    let huge = QExpansion::new(1, vec![Rational::from(Int::ONE.mul_2k(65536))]).unwrap();
+    assert_eq!(
+        table.reference_form(&basis.cusp_form(&huge).unwrap(), 3),
+        Err(Error::ResourceLimit)
+    );
+}
+
+#[test]
+#[ignore = "exhaustive release check for all supported weights"]
+fn all_hecke_period_systems_are_nonsingular() {
+    for k in (2..=128).step_by(2) {
+        let table = HeckePeriodRelations::new(k).unwrap();
+        let dim = (0..=k / 6)
+            .filter(|b| (k - 6 * b) % 4 == 0)
+            .count()
+            .saturating_sub(1);
+        assert_eq!(table.dimension(), dim);
+        assert_eq!(table.matrix().rows(), k as usize - 1);
+        for s in 1..k {
+            let current = table.coefficients(s).unwrap();
+            let reflected = table.coefficients(k - s).unwrap();
+            for (i, (a, b)) in current.iter().zip(reflected).enumerate() {
+                if s <= 2 {
+                    assert_eq!(a, &Rational::from(i64::from(i == 0)));
+                }
+                if k % 4 == 0 {
+                    assert_eq!(a, b);
+                } else {
+                    assert_eq!(a, &-b);
+                }
+            }
+        }
     }
 }

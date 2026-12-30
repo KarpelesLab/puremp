@@ -15,7 +15,7 @@ mod eigenforms;
 mod polynomial;
 mod trace;
 mod word;
-pub use eigenforms::HeckeEigenforms;
+pub use eigenforms::{HeckeEigenforms, HeckeEmbeddings};
 use trace::TraceFormula;
 
 // Positive cusp dimension and 1 ≤ n ≤ 65,536 are checked by the caller.

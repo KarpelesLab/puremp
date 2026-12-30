@@ -20,7 +20,8 @@ mod products;
 
 pub use basis::ModularFormBasis;
 pub use cusp::{
-    CriticalPeriods, HeckeEigenforms, HeckePeriodRelations, LevelOneCuspForm, ManinRelations,
+    CriticalPeriods, HeckeEigenforms, HeckeEmbeddings, HeckePeriodRelations, LevelOneCuspForm,
+    ManinRelations,
 };
 pub use eisenstein::EisensteinSeries;
 pub(super) use eisenstein::divisor_sigma;

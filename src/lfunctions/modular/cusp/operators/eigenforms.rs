@@ -6,6 +6,9 @@ use super::{
 use crate::{Error, Int, Matrix, ModInt, Poly, Result, lfunctions::euler::charge};
 use alloc::{vec, vec::Vec};
 
+mod embeddings;
+pub use embeddings::HeckeEmbeddings;
+
 /// All normalized Hecke eigenforms in a nonzero level-one cusp space.
 ///
 /// For each root α of the characteristic polynomial χ of T₂, the nth

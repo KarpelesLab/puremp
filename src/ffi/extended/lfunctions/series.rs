@@ -334,5 +334,7 @@ operation! {
 
 mod forms;
 mod quadratic;
+mod summatory;
 pub use forms::*;
 pub use quadratic::*;
+pub use summatory::*;

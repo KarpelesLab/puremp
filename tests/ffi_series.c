@@ -146,6 +146,52 @@ static void series(void) {
         puremp_dirichlet_series_free(handles[i]);
 }
 
+static void summatory(void) {
+    integer(puremp_dirichlet_series_divisor_count_summatory(0), 0);
+    integer(puremp_dirichlet_series_divisor_count_summatory(1000000000000), 27785452449086);
+    integer(puremp_dirichlet_series_divisor_sigma_summatory(0, 10), 27);
+    integer(puremp_dirichlet_series_divisor_sigma_summatory(1, 10), 87);
+    integer(puremp_dirichlet_series_divisor_sigma_summatory(2, 10), 469);
+    PurempInt *large = puremp_dirichlet_series_divisor_sigma_summatory(10, 100);
+    PurempInt *expected = puremp_int_from_str("960424183254006189419");
+    assert(large && expected && puremp_int_cmp(large, expected) == 0);
+    puremp_int_free(large);
+    puremp_int_free(expected);
+    integer(puremp_dirichlet_series_mertens(10), -1);
+    integer(puremp_dirichlet_series_euler_phi_summatory(10), 32);
+    assert(!puremp_dirichlet_series_divisor_count_summatory((UINT64_C(1) << 48) + 1));
+    assert(!puremp_dirichlet_series_divisor_sigma_summatory(513, 1));
+    assert(!puremp_dirichlet_series_divisor_sigma_summatory(512, 1 << 20));
+    assert(!puremp_dirichlet_series_mertens((UINT64_C(1) << 40) + 1));
+    assert(!puremp_dirichlet_series_euler_phi_summatory(UINT64_MAX));
+
+    assert(!puremp_mertens_plan_new(UINT64_MAX));
+    assert(puremp_mertens_plan_through(NULL) == UINT64_MAX);
+    puremp_mertens_plan_free(NULL);
+    PurempMertensPlan *plan = puremp_mertens_plan_new(0);
+    assert(puremp_mertens_plan_through(plan) == 0);
+    integer(puremp_mertens_plan_mertens(plan, 0), 0);
+    integer(puremp_mertens_plan_euler_phi_summatory(plan, 0), 0);
+    puremp_mertens_plan_free(plan);
+    plan = puremp_mertens_plan_new(1000000);
+    assert(puremp_mertens_plan_through(plan) == 1000000);
+    integer(puremp_mertens_plan_mertens(plan, 10), -1);
+    integer(puremp_mertens_plan_euler_phi_summatory(plan, 10), 32);
+    assert(!puremp_mertens_plan_mertens(NULL, 0));
+    assert(!puremp_mertens_plan_euler_phi_summatory(plan, 1000001));
+    PurempInt *sentinel = puremp_int_from_i64(42);
+    PurempInt *phi = sentinel;
+    assert(!puremp_mertens_plan_mertens_and_totient(plan, 0, NULL));
+    assert(!puremp_mertens_plan_mertens_and_totient(NULL, 0, &phi));
+    assert(!puremp_mertens_plan_mertens_and_totient(plan, 1000001, &phi));
+    assert(phi == sentinel);
+    PurempInt *m = puremp_mertens_plan_mertens_and_totient(plan, 1000000, &phi);
+    puremp_mertens_plan_free(plan);
+    integer(sentinel, 42);
+    integer(m, 212);
+    integer(phi, 303963552392);
+}
+
 static void expansions(void) {
     PurempMatrix *input = matrix(1, 3, (const char *[]) { "1", "0", "1/2" });
     PurempQExpansion *f = puremp_qexpansion_new(input, -1);
@@ -651,6 +697,7 @@ static void hecke_periods(void) {
 int main(void) {
     integer_matrices();
     series();
+    summatory();
     log_derivative();
     finite_sums();
     expansions();

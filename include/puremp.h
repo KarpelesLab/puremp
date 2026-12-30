@@ -713,6 +713,26 @@ PurempInt *puremp_dirichlet_series_summatory(const PurempDirichletSeries *s, siz
 PurempMatrix *puremp_dirichlet_series_partial_sums(const PurempDirichletSeries *s);
 PurempMatrix *puremp_dirichlet_series_twisted_summatory(const PurempDirichletSeries *s, const PurempCharacter *c, size_t n);
 
+/* Exact sums from 1 through n, with value zero at n = 0. These functions
+ * do not require a coefficient table. Divisor counts equal sigma_0.
+ * For k <= 1, n <= 2^48. For 2 <= k <= 512, n <= 2^40 and
+ * floor(sqrt(n)) * (k+1)^2 <= 2^28. Mertens and totient sums need n <= 2^40. */
+PurempInt *puremp_dirichlet_series_divisor_count_summatory(uint64_t n);
+PurempInt *puremp_dirichlet_series_divisor_sigma_summatory(uint32_t k, uint64_t n);
+PurempInt *puremp_dirichlet_series_mertens(uint64_t n);
+PurempInt *puremp_dirichlet_series_euler_phi_summatory(uint64_t n);
+
+/* Reuse one sieve for n <= through <= 2^40. The joint call returns M(n)
+ * and writes the totient sum to *totient. Both handles are independently
+ * owned. A NULL output pointer is invalid. Errors leave *totient untouched. */
+typedef struct PurempMertensPlan PurempMertensPlan;
+PurempMertensPlan *puremp_mertens_plan_new(uint64_t through);
+void puremp_mertens_plan_free(PurempMertensPlan *plan);
+uint64_t puremp_mertens_plan_through(const PurempMertensPlan *plan); /* UINT64_MAX on error */
+PurempInt *puremp_mertens_plan_mertens(const PurempMertensPlan *plan, uint64_t n);
+PurempInt *puremp_mertens_plan_euler_phi_summatory(const PurempMertensPlan *plan, uint64_t n);
+PurempInt *puremp_mertens_plan_mertens_and_totient(const PurempMertensPlan *plan, uint64_t n, PurempInt **totient);
+
 /* Finite sum of a(n) n^(-x) through N, with no tail estimate.
  * At integer x the exact rational sum allows up to 2^24 bits of index
  * powers, counted as |x| times each active index bit length for n > 1.

@@ -227,6 +227,13 @@ containing d followed by the first d power sums to
 integral denominator of degree d. For instance, [2, 5, 13] corresponds
 to the parameters 2 and 3 and the denominator 1 − 5X + 6X².
 
+Use `coefficient(j)` for a single coefficient of the local expansion
+or `powerSum(j)` for a single trace. Each returns a new `Int`. The
+index can be a nonnegative safe integer or an unsigned 64-bit BigInt.
+Large indices use a logarithmic number of polynomial products, subject
+to intermediate size limits. For 1/(1−X)² the coefficient at index
+10¹² is 1,000,000,000,001 and the trace is 2.
+
 For a partition λ, `schurTrace(rows)` gives the value of the Schur
 polynomial on the local parameters as an `Int`. Use `schurFunctor(rows)`
 for the full `EulerFactor`. Pass a `Float64Array` of weakly decreasing

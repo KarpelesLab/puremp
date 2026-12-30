@@ -77,6 +77,8 @@ test('web arithmetic sums preserve wide indices and independent integer results'
     assert.equal(field.xi(new ComplexValue(f(1), f(0))).real.toNumber(), 0.25);
     const traces = field.eulerFactor(5).powerSums(2);
     const scaled = EulerFactor.fromPowerSums(traces).scaleParameters(new Int('2'));
+    assert.equal(scaled.coefficient(2n).toString(), '12');
+    assert.equal(scaled.powerSum(2).toString(), '8');
     assert.equal(scaled.degree, 2);
     const shape = Float64Array.of(2, 1);
     assert.equal(scaled.schurTrace(shape).toString(), '16');

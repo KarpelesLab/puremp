@@ -634,6 +634,23 @@ test('Hecke translates recover exact relations for a general rational cusp form'
     assert.throws(() => new HeckePeriodRelations(130), /resource/);
 });
 
+test('isolated Euler terms accept exact unsigned 64-bit indices', () => {
+    const f = new EulerFactor(integers(1, -2, 1));
+    for (const n of [0, 34, Number.MAX_SAFE_INTEGER, 1n << 60n, (1n << 64n) - 1n]) {
+        assert.equal(f.coefficient(n).toString(), String(BigInt(n) + 1n));
+        assert.equal(f.powerSum(n).toString(), '2');
+    }
+    const fib = new EulerFactor(integers(1, -1, -1));
+    assert.equal(fib.coefficient(99).toString(), '354224848179261915075');
+    assert.equal(fib.powerSum(100).toString(), '792070839848372253127');
+    for (const method of ['coefficient', 'powerSum']) {
+        assert.throws(() => fib[method](1n << 60n), /resource/);
+        for (const n of [-1, 1.2, NaN, Infinity, 2 ** 53, -1n, 1n << 64n, '1']) {
+            assert.throws(() => f[method](n), /integer|BigInt/);
+        }
+    }
+});
+
 test('recover local factors from traces and transform integral parameters', () => {
     const sums = integers(2, 5, 13);
     const factor = EulerFactor.fromPowerSums(sums);

@@ -25,6 +25,16 @@ fn signed_index(x: f64, name: &str) -> JsResult<i32> {
     Ok(x as i32)
 }
 
+fn term_index(x: JsValue) -> JsResult<u64> {
+    match x.as_f64() {
+        Some(n) if n.fract() == 0.0 && (0.0..=9_007_199_254_740_991.0).contains(&n) => Ok(n as u64),
+        Some(_) => Err(JsError::new("index must be a nonnegative safe integer")),
+        None => {
+            u64::try_from(x).map_err(|_| JsError::new("expected an unsigned 64-bit BigInt index"))
+        }
+    }
+}
+
 // Take a Float64Array so a fractional or negative row length cannot
 // silently become an unsigned WebAssembly index.
 fn partition(rows: &[f64]) -> JsResult<Vec<usize>> {
@@ -111,6 +121,23 @@ impl EulerFactor {
     #[wasm_bindgen(js_name=powerSums)]
     pub fn power_sums(&self, through: f64) -> JsResult<IntVector> {
         Ok(IntVector(self.0.power_sums(unsigned(through, "through")?)?))
+    }
+
+    /// One coefficient of 1/P(X), including the constant at index zero.
+    pub fn coefficient(
+        &self,
+        #[wasm_bindgen(unchecked_param_type = "number | bigint")] index: JsValue,
+    ) -> JsResult<Int> {
+        Ok(Int(self.0.coefficient(term_index(index)?)?))
+    }
+
+    /// One power sum, with the degree at index zero.
+    #[wasm_bindgen(js_name=powerSum)]
+    pub fn power_sum(
+        &self,
+        #[wasm_bindgen(unchecked_param_type = "number | bigint")] index: JsValue,
+    ) -> JsResult<Int> {
+        Ok(Int(self.0.power_sum(term_index(index)?)?))
     }
 
     /// Replace each parameter α by α^f for positive residue degree f.

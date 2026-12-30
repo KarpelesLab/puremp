@@ -96,9 +96,9 @@ impl Float {
         if top(self) == 0 && self.significand().unwrap().trailing_zeros() == self.precision() - 1 {
             return Ok(iflt(if neg { -1 } else { 1 }, p));
         }
-        // y is nonzero. Recognize ±1 and ±1/2 at any input precision.
+        // Recognize ±1, ±1/2 and small roots at any input precision.
         // Each operation rounds just once, even for the reciprocal root.
-        if matches!(top(y), -1 | 0)
+        if (-4..=0).contains(&top(y))
             && y.significand().unwrap().trailing_zeros() == y.precision() - 1
         {
             match (top(y), y.is_sign_negative()) {
@@ -106,6 +106,9 @@ impl Float {
                 (0, true) => return iflt(1, 1).checked_div(self, p, mode),
                 (-1, false) => return self.checked_sqrt(p, mode),
                 (-1, true) if p <= 1 << 24 => return self.checked_recip_sqrt(p, mode),
+                (e @ -4..=-2, false) if limit >= p + 2 && (p + 2) << -e <= 1 << 24 => {
+                    return self.checked_rootn(1 << -e, p, mode);
+                }
                 _ => {}
             }
         }

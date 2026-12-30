@@ -40,6 +40,21 @@ impl Float {
         if n > 4096 || u64::from(n) * (p + 2) > 1 << 24 {
             return Err(Error::ResourceLimit);
         }
+        // For high degrees avoid expanding to n·p bits. When the
+        // binary scale after removing trailing zeros is indivisible
+        // by n, or the odd part of the significand has at
+        // most n bits, no nontrivial dyadic root can occur. Try a
+        // short log/exp enclosure, retaining the exact integer fallback
+        // for any rounding boundary too close to resolve.
+        if (n >= 64 || n >= 16 && !n.is_power_of_two()) && u64::from(n) * p >= 512 {
+            let tz = sig.trailing_zeros();
+            if ((i128::from(*exp) + i128::from(tz)) % k != 0
+                || self.precision() - tz <= u64::from(n))
+                && let Ok(result) = self.power_by_log(&iflt(1, 1), n, *neg, p, mode, p + 80)
+            {
+                return Ok(result);
+            }
+        }
         // At this scale the exact root has p+2 integer bits. Flooring the
         // radicand cannot change its integer root. An inexact result makes
         // the low integer bit sticky even when the discarded input is tiny.

@@ -77,7 +77,10 @@ impl Float {
                 let exp = scale.checked_mul(i128::from(n)).ok_or(Error::Overflow)?;
                 return Self::round_sig(neg, Cow::Owned(Nat::one()), exp, p, mode).map(|r| r.0);
             }
-            if n > 0 && u64::from(d) < a.bit_len() && a.bit_len() <= 1 << 24 {
+            // A root with h+1 significant bits gives an odd power
+            // with at least n·h+1 bits, beyond any tie when n·h > p.
+            let h = (a.bit_len() - 1) / u64::from(d);
+            if n > 0 && h != 0 && h.saturating_mul(n as u64) <= p && a.bit_len() <= 1 << 24 {
                 let root = a.nth_root_floor(d);
                 if root.pow(u64::from(d)) == *a {
                     let bits = root.bit_len();

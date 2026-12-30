@@ -272,3 +272,17 @@ fn rational_powers_at_extreme_scales() {
         Ok(x(1, 0).round(53, Nearest).next_down())
     );
 }
+
+#[test]
+fn small_dyadic_roots_with_two_guard_bits() {
+    for k in 2..=4 {
+        let y = x(1, -k);
+        for mode in MODES {
+            for p in [1, 2, 53, 127, 256, 1024] {
+                let a = x(3, 0);
+                let result = a.checked_pow_with_limit(&y, p, mode, p + 2).unwrap();
+                assert_eq!(result, a.checked_rootn(1 << k, p, mode).unwrap());
+            }
+        }
+    }
+}

@@ -52,6 +52,46 @@ impl QuadraticZeta {
         DirichletSeries::new(a)
     }
 
+    /// Count integral ideals of a single norm given its prime powers.
+    /// Each pair (p, e) contributes pᵉ to the norm. The empty slice represents 1.
+    ///
+    /// Requires strictly increasing primes accepted by [`Int::is_prime_bpsw`]
+    /// and positive exponents, otherwise returns [`Error::Domain`]. More
+    /// than 2²⁰ pairs gives [`Error::ResourceLimit`]. The norm itself is
+    /// never expanded.
+    pub fn coefficient_from_prime_powers(&self, factors: &[(u64, u64)]) -> Result<Int> {
+        if factors.len() > MAX_ORDER {
+            return Err(Error::ResourceLimit);
+        }
+        match factors {
+            [] => Ok(Int::ONE),
+            &[(p, e)] => {
+                if e == 0 || !Int::from(p).is_prime_bpsw() {
+                    return Err(Error::Domain);
+                }
+                // Reduce before converting to usize on 32-bit targets.
+                let residue = (p % self.chi.modulus() as u64) as usize;
+                Ok(match self.chi.real_value(residue)? {
+                    1 => Int::from(e).add_u64(1),
+                    -1 if e % 2 != 0 => Int::ZERO,
+                    _ => Int::ONE,
+                })
+            }
+            _ => {
+                // Every adjacent pair straddles exactly one split. Validate
+                // both halves even when the first count is zero. The tree
+                // keeps products balanced with at most 20 levels.
+                let mid = factors.len() / 2;
+                if factors[mid - 1].0 >= factors[mid].0 {
+                    return Err(Error::Domain);
+                }
+                let left = self.coefficient_from_prime_powers(&factors[..mid])?;
+                let right = self.coefficient_from_prime_powers(&factors[mid..])?;
+                Ok(left.mul(&right))
+            }
+        }
+    }
+
     /// Total number of nonzero integral ideals of norm at most N ≤ 2⁴⁸.
     ///
     /// Dirichlet's hyperbola method uses O(√N + |D|) work and O(|D|)

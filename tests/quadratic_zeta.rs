@@ -42,6 +42,76 @@ fn splitting_and_local_factors() {
 }
 
 #[test]
+fn supplied_prime_powers_agree_with_sieve_and_local_factors() {
+    for d in [-163, -7, -4, -3, 5, 8, 12, 21] {
+        let k = QuadraticZeta::new(d).unwrap();
+        let table = k.coefficients(16 * 27 * 25).unwrap();
+        for i in 0..=4 {
+            for j in 0..=3 {
+                for h in 0..=2 {
+                    let n = 2usize.pow(i) * 3usize.pow(j) * 5usize.pow(h);
+                    let factors: Vec<_> = [(2, i), (3, j), (5, h)]
+                        .into_iter()
+                        .filter_map(|(p, e)| (e != 0).then_some((p, u64::from(e))))
+                        .collect();
+                    let value = k.coefficient_from_prime_powers(&factors).unwrap();
+                    assert_eq!(&value, table.coefficient(n).unwrap(), "D={d}, n={n}");
+                }
+            }
+        }
+        for p in [2, 3, 5, 7, 11, 13] {
+            let local = k.euler_factor(p).unwrap().coefficients(32).unwrap();
+            for (e, a) in local.iter().enumerate().skip(1) {
+                assert_eq!(
+                    &k.coefficient_from_prime_powers(&[(p as u64, e as u64)])
+                        .unwrap(),
+                    a
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn large_ideal_counts_and_invalid_prime_powers() {
+    let k = QuadraticZeta::new(-4).unwrap();
+    let count = |pairs: &[(u64, u64)]| k.coefficient_from_prime_powers(pairs);
+    assert_eq!(count(&[]), Ok(Int::ONE));
+    assert_eq!(count(&[(2, u64::MAX), (3, u64::MAX - 1)]), Ok(Int::ONE));
+    assert_eq!(count(&[(3, u64::MAX), (5, u64::MAX)]), Ok(Int::ZERO));
+    let split = [
+        5, 13, 17, 29, 37, 41, 53, 61, 73, 89, 97, 101, 109, 113, 137, 149,
+    ];
+    assert_eq!(
+        count(&split.map(|p| (p, u64::MAX))),
+        Ok(Int::ONE.mul_2k(1024))
+    );
+
+    // The largest 64-bit prime is split for D=-4. For D=-7 it is inert
+    // but its low 32 bits alone would give the wrong character value.
+    let p = 18_446_744_073_709_551_557;
+    assert_eq!(count(&[(p, u64::MAX)]), Ok(Int::ONE.mul_2k(64)));
+    let k7 = QuadraticZeta::new(-7).unwrap();
+    assert_eq!(k7.coefficient_from_prime_powers(&[(p, 1)]), Ok(Int::ZERO));
+    for bad in [
+        &[(0, 1)][..],
+        &[(1, 1)],
+        &[(2, 0)],
+        &[(9, 1)],
+        &[(5, 1), (5, 2)],
+        &[(5, 1), (3, 2)],
+        &[(3, 1), (7, 1), (9, 1)],
+        &[(3, 1), (5, 0)],
+    ] {
+        assert_eq!(count(bad), Err(Error::Domain));
+    }
+    assert_eq!(
+        count(&vec![(2, 1); (1 << 20) + 1]),
+        Err(Error::ResourceLimit)
+    );
+}
+
+#[test]
 fn sieve_and_hyperbola_agree_with_convolution() {
     for d in [-163, -84, -20, -7, -4, -3, 5, 8, 12, 21, 40, 401] {
         let k = QuadraticZeta::new(d).unwrap();

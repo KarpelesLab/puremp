@@ -31,7 +31,26 @@ coefficient table uses a sieve and the two-term prime-power recurrence
 through N ≤ 2²⁰. Every coefficient is at most the number of divisors of n,
 so small integers suffice during the sieve.
 
-For a single count through N ≤ 2⁴⁸, set r = ⌊√N⌋ and S(x) = ∑_{d≤x} χ(d).
+For a single positive norm given as a product of prime powers, pass up to
+2²⁰ pairs `(p, e)` to `coefficient_from_prime_powers`. Both entries are
+`u64`. The primes must be strictly increasing and the exponents positive.
+An empty list represents norm one. A split prime contributes e+1 choices
+for distributing e between the two prime ideals. A ramified prime gives
+one choice. An inert prime ideal has norm p², so it contributes one
+choice for even e and zero for odd e. The method multiplies these
+counts without constructing the norm or a coefficient table.
+
+```rust
+use puremp::{Int, lfunctions::QuadraticZeta};
+
+let k = QuadraticZeta::new(-4)?;
+let factors = [(2, 7), (3, 2), (5, u64::MAX)];
+assert_eq!(k.coefficient_from_prime_powers(&factors)?, Int::ONE.mul_2k(64));
+assert_eq!(k.coefficient_from_prime_powers(&[(3, 9)])?, Int::ZERO);
+# Ok::<(), puremp::Error>(())
+```
+
+For a total count through N ≤ 2⁴⁸, set r = ⌊√N⌋ and S(x) = ∑_{d≤x} χ(d).
 Summing χ(d) over md ≤ N gives
 
 ```text

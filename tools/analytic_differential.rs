@@ -3,7 +3,7 @@
 use puremp::{
     Complex, Float, Int, Rational, Result,
     RoundingMode::{self, *},
-    lfunctions::{DirichletCharacter, checked_gamma_c, checked_gamma_r},
+    lfunctions::{DirichletCharacter, QuadraticZeta, checked_gamma_c, checked_gamma_r},
 };
 use std::io::{self, BufRead};
 
@@ -133,6 +133,36 @@ fn run(line: &str) -> Result<()> {
         "alternating" => {
             check("eta", &|m| s.checked_dirichlet_eta(p, m));
             check("beta", &|m| s.checked_dirichlet_beta(p, m));
+        }
+        "quadratic" => {
+            let field = QuadraticZeta::new(params[0])?;
+            assert_eq!(field.discriminant(), params[0]);
+            if one {
+                check("residue", &|m| field.checked_residue(p, m).map(real));
+                check("finite_part", &|m| {
+                    field.checked_finite_part(p, m).map(real)
+                });
+                check("euler_kronecker", &|m| {
+                    field.checked_euler_kronecker(p, m).map(real)
+                });
+            } else {
+                check("quadratic", &|m| field.checked_complex_zeta(&s, p, m));
+                check("quadratic_d", &|m| {
+                    field.checked_complex_zeta_derivative(&s, p, m)
+                });
+                if s.im.is_zero() {
+                    check("real_quadratic", &|m| {
+                        field.checked_zeta(&s.re, p, m).map(real)
+                    });
+                    check("real_quadratic_d", &|m| {
+                        field.checked_zeta_derivative(&s.re, p, m).map(real)
+                    });
+                }
+                if !s.re.is_zero() || !s.im.is_zero() {
+                    check("completed", &|m| field.checked_completed_zeta(&s, p, m));
+                }
+            }
+            check("xi", &|m| field.checked_xi(&s, p, m));
         }
         "sums" | "l" => {
             let [q, order, k, j, n, table @ ..] = params.as_slice() else {

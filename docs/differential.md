@@ -305,6 +305,7 @@ Run the default sample or select a larger reproducible workload.
 python3 tools/analytic_differential.py
 python3 tools/analytic_differential.py --seed 925 --cases 60000 --jobs 10
 python3 tools/analytic_differential.py --seed 925 --family stieltjes --cases 512 --jobs 6
+python3 tools/analytic_differential.py --seed 731208 --family quadratic --cases 256 --jobs 6
 ```
 
 This checks Riemann and Hurwitz zeta, their pole-subtracted forms
@@ -319,8 +320,17 @@ factors near the real axis, with heights down to 2⁻⁵¹².
 Use `--family poles` to test principal characters near 0 and 1.
 The `--family origin` sample probes the Taylor terms of zeta near 0,
 including arguments where |Re(s)| is as small as Im(s)².
-Finite character tests evaluate
-the full period for Gauss and Jacobi sums and root numbers.
+Finite character tests evaluate the full period for Gauss and Jacobi
+sums and root numbers.
+
+The `--family quadratic` sample covers real and imaginary quadratic
+fields. The reference builds each Kronecker character from prime
+factors and direct square tests. It checks the Dedekind zeta function
+and its derivative at both real and complex arguments. Independent
+digamma and generalized Stieltjes sums give the residue, finite part
+and Euler–Kronecker constant at 1. The completion and entire function
+use two real gamma factors for both signatures. The sample includes
+trivial zeros, endpoints, the critical line and points close to the pole.
 
 Every component uses all five rounding modes. The adapter verifies
 the requested precision and passes exact fractions to Python. The

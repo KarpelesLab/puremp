@@ -87,6 +87,14 @@ FIXED = (
     ("zeta", 113, 192, 0, 1),
     ("zeta", 89, 384, -1, 1 << 192),
     ("zeta", 97, 190, 1, 1),
+    ("quadratic", 119, 0, 1, 0, -4),
+    ("quadratic", 113, 0, 1, 0, 5),
+    ("quadratic", 1, 0, 0, 0, -3),
+    ("quadratic", 91, 0, -2, 0, 8),
+    ("quadratic", 107, 1, 1, 26, -15),
+    ("quadratic", 127, 2, -5, 3, 24),
+    ("quadratic", 97, 60, 1 << 60, 1, -7),
+    ("quadratic", 83, 32, (1 << 32) + 1, -1, 13),
 )
 
 
@@ -134,7 +142,25 @@ def generated(seed, index, override=None):
     elif choice == 3:
         a = unit // 2
     args = ()
-    if family == "critical":
+    if family == "quadratic":
+        d = rng.choice((-3, -4, -7, -8, -11, -15, -19, -20, -23, -24, -31, -35, -39,
+                        -40, -43, -47, -51, -52, -56, -59, -67, -163, 5, 8, 12, 13,
+                        17, 21, 24, 28, 29, 33, 37, 40, 41, 44, 53, 56, 60, 61, 65))
+        if choice == 4:
+            a = b = 0
+        elif choice == 5:
+            a, b = unit // 2, rng.randint(-64*unit, 64*unit)
+        elif choice == 6:
+            a, b = -rng.randint(1, 12)*unit, 0
+        elif choice == 7 and rng.randrange(3) == 0:
+            a, b = unit, 0
+        if a == unit and b == 0:
+            # Laurent data require an independent generalized
+            # Stieltjes evaluation for every unit of the period.
+            d = rng.choice((-3, -4, -7, -8, 5, 8, 12, 13))
+            shift, a = 0, 1
+        args = (d,)
+    elif family == "critical":
         a = unit // 2
         if choice == 0:
             b = rng.randint(-1024*unit, 1024*unit)
@@ -329,6 +355,88 @@ def l_reference(s, args):
     return out
 
 
+@lru_cache(None)
+def kronecker_period(d):
+    """Compute (D/n) from prime factors and direct square tests."""
+    def symbol(n):
+        if gcd(d, n) != 1:
+            return 0
+        sign = 1
+        for p in range(2, n+1):
+            while n % p == 0:
+                n //= p
+                if p == 2:
+                    square = d % 8 in (1, 7)
+                else:
+                    square = any((k*k-d) % p == 0 for k in range(1, p))
+                if not square:
+                    sign = -sign
+        return sign
+
+    values = tuple(symbol(n) for n in range(abs(d)))
+    assert not sum(values) and values[-1] == (1 if d > 0 else -1)
+    return values
+
+
+def quadratic_reference(s, d):
+    q = abs(d)
+    chi = kronecker_period(d)
+    units = [(j, c) for j, c in enumerate(chi) if c]
+    # Give mpmath high-precision offsets to avoid its nested full-period
+    # reflection sum at every rational shift in the left half-plane.
+    offsets = [(mp.mpf(j)/q, c) for j, c in units]
+    real = not mp.im(s)
+    negative = real and s <= 0 and mp.isint(s)
+
+    def special(n):
+        return q**n*sum(c*negative_zeta(n, Fraction(j, q)) for j, c in units)
+
+    def hurwitz(t, order=0):
+        return mp.fsum(c*mp.zeta(t, a, derivative=order) for a, c in offsets)/mp.power(q, t)
+
+    out = {}
+    if s == 1 or (s == 0 and d > 0):
+        residue = -mp.fsum(c*mp.digamma(a) for a, c in offsets)/q
+    if s == 1:
+        slope = -mp.fsum(c*mp.stieltjes(1, a) for a, c in offsets)/q
+        finite_part = slope + (mp.euler-mp.log(q))*residue
+        out["residue"] = components(residue, True)
+        out["finite_part"] = components(finite_part, True)
+        out["euler_kronecker"] = components(finite_part/residue, True)
+    else:
+        if negative:
+            n = -int(s)
+            z = negative_zeta(n, Fraction(1))
+            ell = special(n)
+        else:
+            z = mp.zeta(s)
+            ell = hurwitz(s)
+        value = z*ell
+        slope = mp.zeta(s, derivative=1)*numeric(ell)
+        slope += numeric(z)*(hurwitz(s, 1)-mp.log(q)*numeric(ell))
+        out["quadratic"] = components(value, real)
+        out["quadratic_d"] = components(slope, real)
+        if real:
+            out["real_quadratic"] = out["quadratic"]
+            out["real_quadratic_d"] = out["quadratic_d"]
+    if s in (0, 1):
+        out["xi"] = components(special(0)/2 if d < 0 else mp.sqrt(q)*residue/2)
+        return out
+
+    # Use the two real gamma factors for both signatures, including
+    # their half-step separation in the imaginary quadratic case.
+    t = 1-s if negative else s
+    if negative:
+        value = mp.zeta(t)*hurwitz(t)
+    a = int(d < 0)
+    gamma = mp.gamma(t/2)*mp.gamma((t+a)/2)/mp.pi**(t+mp.mpf(a)/2)
+    completed = mp.power(q, t/2)*gamma*value
+    exact_real = real or mp.re(s) == mp.mpf("0.5")
+    out["completed"] = components(completed, exact_real)
+    out["xi"] = components(s*(s-1)*completed/2, exact_real)
+    return out
+
+
 def xi(s):
     if s in (0, 1):
         return components(Fraction(1, 2))
@@ -341,6 +449,8 @@ def xi(s):
 def reference(row):
     family, _, shift, x, y, *args = row
     s = (mp.mpc(x, y) if y else mp.mpf(x))/(1 << shift)
+    if family == "quadratic":
+        return quadratic_reference(s, args[0])
     if family == "sums":
         return sums(args)
     if family == "l":
@@ -397,6 +507,11 @@ def rounded(row, guard):
     p = row[1]
     # Two extra shift lengths account for the double pole of ζ′.
     extra = 2*row[2]
+    if row[0] == "quadratic":
+        # A pole in each Hurwitz summand cancels before differentiation
+        # and multiplication by ζ. Allow for a second cancellation in
+        # the imaginary component of the product rule near 1+it.
+        extra += 2*row[2]
     if row[0] == "l" and row[5] != 1:
         # At 1+it, L′ can have imaginary part O(t) and real part
         # O(t⁻²). At it, two missing Euler factors can give O(t³).
@@ -511,7 +626,7 @@ def main():
     parser.add_argument("--cases", type=int, default=14)
     parser.add_argument("--jobs", type=int, default=1)
     parser.add_argument("--random-only", action="store_true")
-    parser.add_argument("--family", choices=(*FAMILIES, "stieltjes", "gamma", "poles", "origin"),
+    parser.add_argument("--family", choices=(*FAMILIES, "stieltjes", "gamma", "poles", "origin", "quadratic"),
                         help="restrict random sampling to one analytic family")
     args = parser.parse_args()
     if args.cases < 0 or args.jobs < 1 or args.start < 0:

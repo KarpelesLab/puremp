@@ -70,8 +70,8 @@ The separate MPFR job compares both the checked and ordinary Rust methods for
 `exp`, `exp2`, `expm1`, `ln`, `log1p`, `log2`, `sqrt`, `sin`, `cos`, `tan`,
 `sin_cos`, `asin`, `acos`, `atan`, `atan2`, `sinh`, `cosh`, `sinh_cosh`, `tanh`, `asinh`, `acosh`,
 `atanh`, `pow`, `erf`, `erfc`, `gamma`, `ln_gamma`, `zeta`, `fma` and `hypot` against
-MPFR. It checks `fmod` and `remainder` and verifies all five mathematical
-constants (`pi`, `ln2`, `e`, `euler_gamma`, `catalan`) in every rounding mode
+MPFR. It checks `fmod` and `remainder` and compares the five constants in
+the MPFR corpus (`pi`, `ln2`, `e`, `euler_gamma`, `catalan`) in every rounding mode
 through 32,768 bits. With MPFR 4.2 or newer it checks `sinpi`, `cospi`,
 `sin_cospi`, `tanpi`, `asinpi`, `acospi`, `atanpi` and `atan2pi`, including
 arguments near multiples of a half turn. It also compares `exp2m1`,
@@ -123,6 +123,29 @@ Each run also checks integer powers of negative bases, exact dyadic roots,
 integer zeta values and points within 2⁻²⁰⁰ of 1 and −1. A separate sample
 compares ordinary `digamma` with MPFR as a regression test for its
 heuristic rounding.
+
+## Constants, rational approximations and π digits
+
+Run the fixed [π comparison](../tools/pi_differential.py) with Python
+3.10 or newer. The following commands use a Linux shared library.
+
+```sh
+python3 -m pip install mpmath==1.4.1
+cargo rustc --target-dir target --lib --release --features ffi --crate-type cdylib
+PYTHONPATH=python PUREMP_LIBRARY="$PWD/target/release/libpuremp.so" \
+  python3 tools/pi_differential.py
+```
+
+The driver checks all 14 constant names, including the two explicit π
+series, in five rounding modes at nine precisions from 1 through 1,024
+bits. It requires agreement at two mpmath working precisions. The two
+directed reference endpoints must give the same rounded value and the
+same closest fraction under each tested bound. Python's
+`Fraction.limit_denominator` supplies the independent fractions.
+The signed error interval must cover both reference endpoints minus the
+fraction and resolve the sign for these cases. Truncating a longer
+mpmath π expansion checks decimal and hexadecimal strings and individual
+BBP blocks at offsets through 4,096. These comparisons are empirical.
 
 ## Check and regenerate the prime logarithm tables
 

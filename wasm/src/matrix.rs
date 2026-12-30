@@ -1,5 +1,6 @@
 //! Dense matrix wrappers. Construction and result accessors copy inputs.
 use super::{F, Float, FloatVector, JsResult, MAX_EXPANSION, bits, bounded, rounding};
+use crate::complex::ComplexValue;
 use puremp::{Matrix, linalg};
 use wasm_bindgen::prelude::*;
 
@@ -320,20 +321,6 @@ impl Svd {
     }
 }
 
-/// A complex number with finite floating-point components.
-#[wasm_bindgen]
-pub struct ComplexValue(pub(crate) puremp::Complex<F>);
-#[wasm_bindgen]
-impl ComplexValue {
-    #[wasm_bindgen(getter)]
-    pub fn real(&self) -> JsResult<Float> {
-        Float::wrap(self.0.re.clone())
-    }
-    #[wasm_bindgen(getter)]
-    pub fn imag(&self) -> JsResult<Float> {
-        Float::wrap(self.0.im.clone())
-    }
-}
 #[wasm_bindgen]
 pub struct Eigen(linalg::Eigen);
 #[wasm_bindgen]

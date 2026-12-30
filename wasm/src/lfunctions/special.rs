@@ -1,32 +1,10 @@
 //! Certified special functions with real and complex inputs.
-use crate::{F, Float, JsResult, Rational, bits, matrix::ComplexValue, rounding};
-use puremp::{Complex, lfunctions};
+use crate::{F, Float, JsResult, Rational, bits, complex::ComplexValue, rounding};
+use puremp::lfunctions;
 use wasm_bindgen::prelude::*;
-
-impl ComplexValue {
-    pub(super) fn wrap(z: Complex<F>) -> JsResult<Self> {
-        Ok(Self(Complex::new(
-            Float::wrap(z.re)?.0,
-            Float::wrap(z.im)?.0,
-        )))
-    }
-
-    pub(super) fn p(&self, precision: Option<f64>) -> JsResult<u64> {
-        precision.map_or_else(
-            || Ok(self.0.re.precision().max(self.0.im.precision())),
-            bits,
-        )
-    }
-}
 
 #[wasm_bindgen]
 impl ComplexValue {
-    /// Copy the two components. They can have different precisions.
-    #[wasm_bindgen(constructor)]
-    pub fn new(real: &Float, imag: &Float) -> Self {
-        Self(Complex::new(real.0.clone(), imag.0.clone()))
-    }
-
     pub fn polygamma(
         &self,
         n: f64,

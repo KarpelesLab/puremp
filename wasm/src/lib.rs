@@ -23,6 +23,7 @@ macro_rules! float_methods {
 }
 
 mod approximation;
+mod complex;
 mod lattice;
 #[cfg(feature = "lfunctions")]
 mod lfunctions;
@@ -650,6 +651,21 @@ impl Float {
         };
         let (r, q) = self.0.checked_remquo(&other.0, p, rounding(mode)?)?;
         Ok(Remainder(Self::wrap(r)?.0, q))
+    }
+    /// Sum followed by difference, each with the requested precision.
+    #[wasm_bindgen(js_name=addSub)]
+    pub fn add_sub(
+        &self,
+        other: &Float,
+        precision: Option<f64>,
+        mode: Option<String>,
+    ) -> JsResult<FloatVector> {
+        let p = match precision {
+            Some(p) => bits(p)?,
+            None => self.0.precision().max(other.0.precision()),
+        };
+        let (s, d) = self.0.checked_add_sub(&other.0, p, rounding(mode)?)?;
+        Ok(FloatVector(vec![Self::wrap(s)?.0, Self::wrap(d)?.0]))
     }
     /// Two entries, Si(x) and Ci(x) for positive x.
     #[wasm_bindgen(js_name=siCi)]

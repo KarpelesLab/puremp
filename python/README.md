@@ -252,6 +252,7 @@ True
 
 ```
 
+`x.add_sub(y)` returns both the sum and the difference in that order.
 `Float.weighted_sum(values, weights)` uses the same one-rounding rule
 as `dot`. `Float.norm(values)` rounds the Euclidean length once.
 `Float.mean`, `Float.mean_square` and `Float.root_mean_square` also
@@ -349,6 +350,25 @@ same precision, defaulting to the largest input `Float` precision or 53
 bits. Arithmetic uses `+`, `-`, `*` and `/`. The principal square root
 respects a negative imaginary zero on the negative real axis.
 `complex(z)` converts both components to Python binary64 floats.
+
+Use `z.mul(w)`, `z.div(w)` or `z.fma(w, t)` for a product, quotient or
+fused multiply-add with one rounding per component. These methods and
+the reductions below take optional `precision` and `rounding` arguments.
+`Complex.dot` multiplies corresponding entries directly.
+`Complex.inner_product` conjugates the first vector. `norm` and
+`squared_norm` each return a real `Float`.
+
+```pycon
+>>> z.fma(1-2j, -11+2j, precision=2) == 0
+True
+>>> Complex.dot([z], [z]) == -7+24j
+True
+>>> Complex.inner_product([z], [z]) == Complex.squared_norm([z]) == 25
+True
+>>> Complex.sum([z, z.conjugate()]) == 6 and Complex.norm([z]) == 5
+True
+
+```
 
 ## Exact special values and zeta functions
 

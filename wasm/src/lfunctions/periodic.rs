@@ -1,6 +1,6 @@
 //! Periodic Dirichlet series with exact real or complex rational data.
 use super::{RationalVector, characters::DirichletCharacter, series::term_index};
-use crate::{F, Float, JsResult, Q, bounded, matrix::ComplexValue, rounding};
+use crate::{F, Float, JsResult, Q, bounded, complex::ComplexValue, rounding};
 use puremp::{Complex, lfunctions::PeriodicDirichletSeries as Periodic};
 use wasm_bindgen::prelude::*;
 

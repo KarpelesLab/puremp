@@ -6,8 +6,8 @@ use super::{
 };
 use crate::{
     Float, Int, JsResult, Rational, bounded,
+    complex::ComplexValue,
     lattice::{IntMatrix, IntVector},
-    matrix::ComplexValue,
     rounding,
 };
 use puremp::{

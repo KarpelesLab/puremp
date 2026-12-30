@@ -6,7 +6,7 @@ use super::{
     summatory::endpoint,
     unsigned,
 };
-use crate::{Float, Int, JsResult, Rational, bits, matrix::ComplexValue, rounding};
+use crate::{Float, Int, JsResult, Rational, bits, complex::ComplexValue, rounding};
 use puremp::lfunctions::{QuadraticIdealPlan as Plan, QuadraticZeta as Zeta};
 use wasm_bindgen::prelude::*;
 

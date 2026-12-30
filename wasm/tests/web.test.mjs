@@ -7,7 +7,7 @@ import test from 'node:test';
 test('web module initializes from a Wasm response and evaluates expressions', async () => {
     const module = await readFile(new URL('../pkg/web/puremp.js', import.meta.url));
     const bytes = await readFile(new URL('../pkg/web/puremp_bg.wasm', import.meta.url));
-    const { default: init, Float, FloatVector, FloatMatrix, Empirical, Distribution, Int, Rational, integrate,
+    const { default: init, Float, FloatVector, ComplexValue, ComplexVector, FloatMatrix, Empirical, Distribution, Int, Rational, integrate,
         IntVector, IntMatrix, CvpPlan, verifyMachin, bestPi, bestRational } =
         await import('data:text/javascript;base64,' + module.toString('base64'));
     await init({
@@ -58,6 +58,15 @@ test('web module initializes from a Wasm response and evaluates expressions', as
     assert.equal(integrate(t => t.mul(t), new Float("0", 72), x, 72,
         new Float("0.00000001", 72)).value.toFixed(6), "0.333333");
     const d = Distribution.exponential(x);
+    const re = new Float('3', 80), im = new Float('4', 80);
+    const z = new ComplexValue(re, im), zs = new ComplexVector();
+    zs.push(z);
+    z.free();
+    const inner = zs.innerProduct(zs, 80), r = inner.real;
+    assert.equal(r.toNumber(), 25);
+    const sums = re.addSub(im), sum = sums.get(0);
+    assert.equal(sum.toNumber(), 7);
+    for (const obj of [zs, inner, r, re, im, sums, sum]) obj.free();
     const entries = new FloatVector();
     entries.push(x);
     const a = new FloatMatrix(1, 1, entries);

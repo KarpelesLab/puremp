@@ -219,6 +219,7 @@ precision while rounding up. `x.round(80)` changes precision to 80 bits.
 | Exponential and Fresnel integrals | `ei`, `e1`, `fresnelC`, `fresnelS` |
 | Real Lambert W branches | `lambertW` (principal), `lambertWm1` (lower) |
 
+`x.addSub(y, bits?, mode?)` returns the sum and difference in that order.
 `sinCospi()` and `sinhCosh()` each return a two-entry FloatVector with
 the sine or hyperbolic sine first, followed by the corresponding cosine.
 For positive x, `x.siCi()` and `x.shiChi()` return the corresponding
@@ -304,6 +305,20 @@ up to 4096 bits. The input `Int` remains usable.
 Names follow `Float.eval` spelling, including `pi`, `pi_machin`,
 `pi_chudnovsky`, `tau`, `sqrt_pi`, `inv_pi`, `golden_ratio`, `apery`,
 `glaisher`, `khinchin`, `e`, `ln2`, `euler_gamma` and `catalan`.
+
+### ComplexValue and ComplexVector
+
+`new ComplexValue(real, imag)` copies two finite Floats. The getters
+`real` and `imag` return owned copies. `precision` is the larger component
+precision. Use `add`, `sub`, `mul`, `div`, `fma`, `conj` and `abs` for
+arithmetic. Except for exact conjugation, they take optional trailing
+precision and rounding arguments. Each output component rounds once.
+
+`new ComplexVector()` supports `push`, `get`, `length` and `copy` like a
+`FloatVector`. Use `dot(other, bits, mode?)` for a bilinear product and
+`innerProduct(other, bits, mode?)` to conjugate the first input.
+`sum(bits, mode?)` returns a complex value. `norm` and `squaredNorm` take
+the same arguments and return a real Float.
 
 ### FloatVector
 

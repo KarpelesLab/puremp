@@ -1,7 +1,7 @@
 //! Exact Dirichlet characters and certified evaluations.
 use super::{RationalVector, signed, unsigned};
 use crate::{
-    Float, Int, JsResult, Rational, bits, bounded, lattice::IntVector, matrix::ComplexValue,
+    Float, Int, JsResult, Rational, bits, bounded, complex::ComplexValue, lattice::IntVector,
     rounding,
 };
 use puremp::lfunctions::DirichletCharacter as Character;

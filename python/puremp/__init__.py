@@ -232,6 +232,7 @@ if hasattr(_lib, "puremp_float_frexp"):
     _f.bind("frexp", _F, _F, _ct.POINTER(_I))
     _f.bind("ldexp", _F, _F, _I)
     _f.bind("remquo", _F, _F, _F, _U64, _CInt, _ct.POINTER(_ct.c_int32))
+_f.optional("add_sub", _F, _F, _F, _U64, _CInt, _ct.POINTER(_F))
 for _name in ("sin_cospi", "sinh_cosh", "si_ci", "shi_chi"):
     if hasattr(_lib, "puremp_float_" + _name):
         _f.bind(_name, _F, _F, _U64, _CInt, _ct.POINTER(_F))
@@ -276,6 +277,15 @@ for _name in ("riemann_zeta", "digamma", "gamma_r", "gamma_c", "completed_zeta",
               "gamma_r_derivative", "gamma_c_derivative", "completed_zeta_derivative"):
     _c.optional(_name, _C, _C, _U64, _CInt)
 _c.optional("polygamma", _C, _C, _U64, _U64, _CInt)
+_c.optional("precision", _U64, _C)
+for _name in ("mul_rounded", "div_rounded"):
+    _c.optional(_name, _C, _C, _C, _U64, _CInt)
+_c.optional("fma", _C, _C, _C, _C, _U64, _CInt)
+_c.optional("sum", _C, _ct.POINTER(_C), _Size, _U64, _CInt)
+for _name in ("dot", "inner_product"):
+    _c.optional(_name, _C, _ct.POINTER(_C), _ct.POINTER(_C), _Size, _U64, _CInt)
+for _name in ("norm", "squared_norm"):
+    _c.optional(_name, _F, _ct.POINTER(_C), _Size, _U64, _CInt)
 if hasattr(_c, "free"):
     _c.bind("new", _C, _F, _F)
     for _name in ("real", "imag", "abs"):
@@ -1090,6 +1100,15 @@ class Float(_Number, _ZetaFunctions):
     def sub(self, other, precision=None, rounding=RoundingMode.NEAREST):
         return self._operate(_f.sub, other, precision, rounding)
 
+    def add_sub(self, other, precision=None, rounding=RoundingMode.NEAREST):
+        """Return the sum and difference, rounded separately at the same precision."""
+        bits = (max(self.precision, other.precision) if isinstance(other, Float)
+                else self.precision) if precision is None else _precision(precision)
+        other = self._coerce(other)
+        if other is NotImplemented:
+            raise TypeError("expected a Float, integer or native float")
+        return self._pair("add_sub", bits, rounding, other)
+
     def mul(self, other, precision=None, rounding=RoundingMode.NEAREST):
         return self._operate(_f.mul, other, precision, rounding)
 
@@ -1352,13 +1371,13 @@ class Float(_Number, _ZetaFunctions):
         """Return the hyperbolic sine and cosine together."""
         return self._pair("sinh_cosh", precision, rounding)
 
-    def _pair(self, name, precision, rounding):
+    def _pair(self, name, precision, rounding, *args):
         if not hasattr(_f, name):
             raise NotImplementedError(f"Rebuild puremp for Float.{name}()")
         c = _F()
         bits = self.precision if precision is None else _precision(precision)
-        sine = getattr(_f, name)(self, bits, _mode(rounding, RoundingMode), _ct.byref(c))
-        return self._own(sine, ValueError), self._own(c)
+        first = getattr(_f, name)(self, *args, bits, _mode(rounding, RoundingMode), _ct.byref(c))
+        return self._own(first, ValueError), self._own(c)
 
     def remquo(self, other, precision=None, rounding=RoundingMode.NEAREST):
         """Nearest remainder and signed low 31 quotient bits."""
@@ -1989,7 +2008,7 @@ class Complex(_Pair, _ZetaFunctions):
 
     @property
     def precision(self):
-        return self.real.precision
+        return _c.precision(self) if hasattr(_c, "precision") else self.real.precision
 
     def __reduce__(self):
         return type(self), (self.real, self.imag)
@@ -2038,6 +2057,81 @@ class Complex(_Pair, _ZetaFunctions):
 
     def conjugate(self):
         return self._own(_c.conj(self))
+
+    def _rounded(self, name, inputs, precision, rounding):
+        op = getattr(_c, name, None)
+        if op is None:
+            raise NotImplementedError("Rebuild puremp for rounded complex arithmetic")
+        values = [self._coerce(x) for x in inputs]
+        if any(x is NotImplemented for x in values):
+            raise TypeError("expected complex or real numbers")
+        if name == "div_rounded" and not values[0]:
+            raise ZeroDivisionError("zero complex divisor")
+        bits = (_precision(precision) if precision is not None else
+                max(self.precision, *(x.precision for x in values)))
+        return self._own(op(self, *values, bits, _mode(rounding, RoundingMode)), ValueError)
+
+    def mul(self, other, precision=None, rounding=RoundingMode.NEAREST):
+        """Product with one rounding per component."""
+        return self._rounded("mul_rounded", (other,), precision, rounding)
+
+    def div(self, other, precision=None, rounding=RoundingMode.NEAREST):
+        """Quotient with one rounding per component."""
+        return self._rounded("div_rounded", (other,), precision, rounding)
+
+    def fma(self, multiplier, addend, precision=None, rounding=RoundingMode.NEAREST):
+        """Return self * multiplier + addend with one rounding per component."""
+        return self._rounded("fma", (multiplier, addend), precision, rounding)
+
+    @classmethod
+    def _reduce(cls, name, vectors, precision, rounding):
+        op = getattr(_c, name, None)
+        if op is None:
+            raise NotImplementedError(f"Rebuild puremp for Complex.{name}()")
+
+        def as_complex(x):
+            if isinstance(x, (int, Int)):
+                return cls(x, precision=max(53, int(x).bit_length()))
+            if isinstance(x, (cls, Float, complex, float)):
+                return cls(x)
+            raise TypeError("expected Complex, Float, integer, native float or complex operands")
+
+        # Keep all converted inputs alive while the C function borrows them.
+        values = [[as_complex(x) for x in vector] for vector in vectors]
+        n = len(values[0])
+        if any(len(v) != n for v in values):
+            raise ValueError("complex products require equal lengths")
+        bits = (_precision(precision) if precision is not None else
+                max((x.precision for v in values for x in v), default=53))
+        arrays = [(_C * n)(*(x._as_parameter_ for x in v)) for v in values]
+        result = op(*arrays, n, bits, _mode(rounding, RoundingMode))
+        owner = Float if name in ("norm", "squared_norm") else cls
+        return owner._own(result, ValueError)
+
+    @classmethod
+    def sum(cls, values, precision=None, rounding=RoundingMode.NEAREST):
+        """Sum with one rounding per component. The empty sum is zero."""
+        return cls._reduce("sum", (values,), precision, rounding)
+
+    @classmethod
+    def dot(cls, xs, ys, precision=None, rounding=RoundingMode.NEAREST):
+        """Bilinear dot product without conjugation."""
+        return cls._reduce("dot", (xs, ys), precision, rounding)
+
+    @classmethod
+    def inner_product(cls, xs, ys, precision=None, rounding=RoundingMode.NEAREST):
+        """Hermitian inner product, conjugating the first input."""
+        return cls._reduce("inner_product", (xs, ys), precision, rounding)
+
+    @classmethod
+    def squared_norm(cls, values, precision=None, rounding=RoundingMode.NEAREST):
+        """Sum of squared magnitudes with one final rounding."""
+        return cls._reduce("squared_norm", (values,), precision, rounding)
+
+    @classmethod
+    def norm(cls, values, precision=None, rounding=RoundingMode.NEAREST):
+        """Euclidean length with one final rounding."""
+        return cls._reduce("norm", (values,), precision, rounding)
 
     def digamma(self, precision=None, rounding=RoundingMode.NEAREST):
         return self._special("digamma", precision, rounding)

@@ -560,6 +560,49 @@ test('hyperbolic ratios, differences and paired evaluation', () => {
     for (const obj of [pair, x, zero]) obj.free();
 });
 
+test('paired sums and complex arithmetic round once per component', () => {
+    const { ComplexValue, ComplexVector } = require('..');
+    const objects = [];
+    const own = value => { objects.push(value); return value; };
+    const z = (a, b, p) => own(new ComplexValue(own(f(a, p)), own(f(b, p))));
+    const check = (value, a, b) => {
+        own(value);
+        assert.deepEqual([own(value.real).toNumber(), own(value.imag).toNumber()], [a, b]);
+    };
+    const x = z(3, 4, 80), y = z(1, -2, 130), zero = z(0, 0);
+    const pair = own(own(x.imag).addSub(own(y.real), 2, 'up'));
+    assert.deepEqual([0, 1].map(i => own(pair.get(i)).toNumber()), [6, 3]);
+    assert.equal(x.precision, 80);
+    assert.equal(own(x.mul(y)).precision, 130);
+    check(x.add(y), 4, 2);
+    check(x.sub(y), 2, 6);
+    check(x.mul(y, 2, 'down'), 8, -2);
+    check(x.mul(y, 2, 'up'), 12, -2);
+    check(x.div(y), -1, 2);
+    check(x.fma(y, z(-11, 2), 2), 0, 0);
+    check(x.conj(), 3, -4);
+    assert.equal(own(x.abs()).toNumber(), 5);
+    assert.throws(() => x.div(zero));
+    assert.throws(() => x.mul(y, 0));
+    const a = own(new ComplexVector()), b = own(new ComplexVector());
+    check(a.sum(80), 0, 0);
+    a.push(x);
+    assert.throws(() => a.dot(b, 80));
+    b.push(y);
+    check(a.innerProduct(b, 80), -5, -10);
+    check(a.dot(a, 80), -7, 24);
+    assert.equal(own(a.norm(80)).toNumber(), 5);
+    const copy = own(a.copy());
+    a.push(y);
+    assert.equal(copy.length, 1);
+    check(copy.get(0), 3, 4);
+    assert.throws(() => copy.get(1));
+    assert.throws(() => a.get(1.5));
+    check(a.sum(80), 4, 2);
+    assert.equal(own(a.squaredNorm(80)).toNumber(), 30);
+    for (const obj of objects) obj.free();
+});
+
 test('averages require data and round once', () => {
     const v = new FloatVector(), a = f(1), b = f(7);
     for (const name of ['mean', 'meanSquare', 'rootMeanSquare']) {

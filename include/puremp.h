@@ -740,6 +740,9 @@ PurempInt *puremp_mertens_plan_mertens_and_totient(const PurempMertensPlan *plan
 PurempRat *puremp_dirichlet_series_partial_sum_at_integer(const PurempDirichletSeries *s, int32_t x);
 PurempFloat *puremp_dirichlet_series_partial_sum(const PurempDirichletSeries *s, const PurempFloat *x, uint64_t precision, int rounding);
 PurempComplex *puremp_dirichlet_series_complex_partial_sum(const PurempDirichletSeries *s, const PurempComplex *x, uint64_t precision, int rounding);
+/* First derivative of the finite polynomial. Each term gains a factor -ln(n). */
+PurempFloat *puremp_dirichlet_series_partial_sum_derivative(const PurempDirichletSeries *s, const PurempFloat *x, uint64_t precision, int rounding);
+PurempComplex *puremp_dirichlet_series_complex_partial_sum_derivative(const PurempDirichletSeries *s, const PurempComplex *x, uint64_t precision, int rounding);
 
 /* A Laurent expansion in q stores consecutive rational coefficients at
  * signed exponents from first to the inclusive upper bound, within [-65536, 65536].
@@ -796,6 +799,11 @@ typedef struct PurempComplexInterval PurempComplexInterval;
 PurempInterval *puremp_dirichlet_series_enclose_sum(const PurempDirichletSeries *a,
     const PurempFloat *s, const PurempRat *bound, int32_t growth, uint64_t precision);
 PurempComplexInterval *puremp_dirichlet_series_enclose_complex_sum(const PurempDirichletSeries *a,
+    const PurempComplex *s, const PurempRat *bound, int32_t growth, uint64_t precision);
+/* The derivative uses the same bound on the original coefficients. */
+PurempInterval *puremp_dirichlet_series_enclose_sum_derivative(const PurempDirichletSeries *a,
+    const PurempFloat *s, const PurempRat *bound, int32_t growth, uint64_t precision);
+PurempComplexInterval *puremp_dirichlet_series_enclose_complex_sum_derivative(const PurempDirichletSeries *a,
     const PurempComplex *s, const PurempRat *bound, int32_t growth, uint64_t precision);
 void puremp_complex_interval_free(PurempComplexInterval *z);
 PurempInterval *puremp_complex_interval_real(const PurempComplexInterval *z);

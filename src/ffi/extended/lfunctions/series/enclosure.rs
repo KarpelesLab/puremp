@@ -37,3 +37,22 @@ operation! {
         Some(Complex::new(aggregate::interval(v.re)?, aggregate::interval(v.im)?))
     }
 }
+operation! {
+    /// Enclose the first derivative assuming the same coefficient bound.
+    fn puremp_dirichlet_series_enclose_sum_derivative(
+        a:PurempDirichletSeries, s:PurempFloat, bound:PurempRat;
+        growth:i32, precision:u64
+    ) -> PurempInterval {
+        aggregate::interval(a.enclose_sum_derivative(s,bound,growth,precision).ok()?)
+    }
+}
+operation! {
+    /// Enclose the complex derivative assuming the same coefficient bound.
+    fn puremp_dirichlet_series_enclose_complex_sum_derivative(
+        a:PurempDirichletSeries, s:PurempComplex, bound:PurempRat;
+        growth:i32, precision:u64
+    ) -> PurempComplexInterval {
+        let v = a.enclose_complex_sum_derivative(s,bound,growth,precision).ok()?;
+        Some(Complex::new(aggregate::interval(v.re)?, aggregate::interval(v.im)?))
+    }
+}

@@ -180,6 +180,20 @@ evaluate!(
     ) -> PurempComplex,
     DirichletSeries::checked_complex_partial_sum
 );
+evaluate!(
+    puremp_dirichlet_series_partial_sum_derivative(
+        s: PurempDirichletSeries,
+        x: PurempFloat,
+    ) -> PurempFloat,
+    DirichletSeries::checked_partial_sum_derivative
+);
+evaluate!(
+    puremp_dirichlet_series_complex_partial_sum_derivative(
+        s: PurempDirichletSeries,
+        x: PurempComplex,
+    ) -> PurempComplex,
+    DirichletSeries::checked_complex_partial_sum_derivative
+);
 
 operation! {
     /// Copies one row of rational coefficients starting at the given exponent.

@@ -7,11 +7,16 @@ use super::{
 use crate::{Error, Int, Limits, Result, int_roots::primes_up_to};
 use alloc::{vec, vec::Vec};
 
+mod local;
 mod log_derivative;
 mod mertens;
+mod native;
 mod power_free;
 mod summatory;
+#[cfg(test)]
+mod tests;
 
+use local::Operation;
 pub use mertens::MertensPlan;
 pub use power_free::PowerFreePlan;
 
@@ -218,6 +223,49 @@ impl DirichletSeries {
         if n != rhs.through() {
             return Err(Error::Domain);
         }
+        let dense = native::dense(self);
+        if dense && native::dense(rhs) {
+            if let Some(series) = native::convolve(self, rhs) {
+                return Ok(series);
+            }
+            if let Some(result) = self.local(Operation::Product(rhs)) {
+                return result;
+            }
+        } else if dense {
+            // A sparse outer operand skips whole rows of multiples.
+            return rhs.general_product(self);
+        }
+        if core::ptr::eq(self, rhs) {
+            return self.symmetric_square();
+        }
+        self.general_product(rhs)
+    }
+
+    // Pair (i,j) with (j,i) off the diagonal, including for wide
+    // coefficients. Only i ≤ √N can contribute at or above i².
+    fn symmetric_square(&self) -> Result<Self> {
+        let n = self.through();
+        let mut coefficients = vec![Int::ZERO; n];
+        let mut remaining = MAX_LIMBS;
+        for i in 1..=n.isqrt() {
+            let a = &self.coefficients[i - 1];
+            if a.is_zero() {
+                continue;
+            }
+            let mut row = coefficients[i * i - 1..].iter_mut().step_by(i);
+            accumulate(&mut remaining, row.next().unwrap(), a, a, false)?;
+            let twice = a.mul_u64(2);
+            for (c, b) in row.zip(&self.coefficients[i..]) {
+                if !b.is_zero() {
+                    accumulate(&mut remaining, c, &twice, b, false)?;
+                }
+            }
+        }
+        Ok(Self { coefficients })
+    }
+
+    fn general_product(&self, rhs: &Self) -> Result<Self> {
+        let n = self.through();
         let mut coefficients = vec![Int::ZERO; n];
         let mut remaining = MAX_LIMBS;
         for (i, a) in self.coefficients.iter().enumerate() {
@@ -250,6 +298,18 @@ impl DirichletSeries {
     /// and other nonunits or an empty prefix give [`Error::Domain`].
     pub fn inverse(&self) -> Result<Self> {
         let c = self.unit_constant()?;
+        if native::dense(self) {
+            if let Some(series) = native::inverse(self) {
+                return Ok(series);
+            }
+            if let Some(result) = self.local(Operation::Inverse) {
+                return result;
+            }
+        }
+        self.general_inverse(c)
+    }
+
+    fn general_inverse(&self, c: &Int) -> Result<Self> {
         let n = self.through();
         let mut coefficients = vec![Int::ZERO; n];
         coefficients[0] = c.clone();
@@ -308,10 +368,26 @@ impl DirichletSeries {
             }
         }
 
-        // Ω counts prime factors with multiplicity. D(a)(n) = Ω(n) a(n)
-        // is a derivation under convolution. For b = a^r solve
-        // a * D(b) = r D(a) * b, even for a very large signed r.
+        if self.coefficients[0].is_one() && self.coefficients[1..].iter().all(Int::is_zero) {
+            return Self::unit(n);
+        }
         let omega = prime_counts(n);
+        if native::dense(self) {
+            if let Some(series) = native::power(self, exponent, &omega) {
+                return Ok(series);
+            }
+            if let Some(result) = self.local(Operation::Power(exponent)) {
+                return result;
+            }
+        }
+        self.general_power(exponent, &omega)
+    }
+
+    // Ω counts prime factors with multiplicity. D(a)(n) = Ω(n) a(n)
+    // is a derivation under convolution. For b = a^r solve
+    // a * D(b) = r D(a) * b, even for a very large signed r.
+    fn general_power(&self, exponent: i64, omega: &[u8]) -> Result<Self> {
+        let n = self.through();
         let c = &self.coefficients[0];
         let mut coefficients = vec![Int::ZERO; n];
         coefficients[0] = Limits::new(0, 1 << 24, 0).pow(c, exponent.unsigned_abs())?;

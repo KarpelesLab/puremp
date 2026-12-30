@@ -50,6 +50,33 @@ The recurrence visits O(N log N) divisor pairs, independent of the
 size of the signed exponent. If a(1) vanishes, a positive power r
 has no terms before index 2ʳ.
 
+Dense tables first try checked 64-bit arithmetic. Any overflow in
+the inputs, products or intermediate sums triggers a retry with
+arbitrary-precision integers. For sparse data the general algorithms
+skip zero rows. Squaring pairs the terms indexed by (d, m) and
+(m, d) and visits each diagonal term once.
+
+When dense coefficients require arbitrary precision, a few coprime
+pairs can quickly rule out multiplicativity. Before using Euler
+products, the implementation checks **every** mixed index in both
+inputs against the coprime splits in one `EulerProductPlan`.
+Convolution, inversion and signed powers then need divisor sums
+only at prime powers. The plan fills each remaining coefficient
+with one multiplication.
+
+In a local release run on 65,536 small dense entries, convolution
+took 1.42 ms and the general algorithm took 6.13 ms. For σ₁₁
+convolved with σ₅ the corresponding times were 9.86 ms and
+40.73 ms, including verification of both tables. Sparse convolution
+took about 0.25 ms with either method. To compare the general
+and selected algorithms on dense, sparse, wide and multiplicative
+inputs, run
+
+```sh
+cargo test --release --no-default-features --features lfunctions \
+  --lib series_arithmetic_timings -- --ignored --nocapture --test-threads=1
+```
+
 ### Divisor tables
 
 `DirichletSeries::divisor_sigma(k, n)` produces all σₖ values through
@@ -310,9 +337,9 @@ one-shot expansion against a reused plan, excluding plan construction.
 The divisor sum rows compare the sieve with both an Euler product
 and convolution with a precomputed table of powers. In a local
 release run the sieve built σ₃ in 0.80 ms and the Euler product
-took 1.60 ms. At σ₁₁ both took about 5.25 ms. The last arithmetic row compares
-binary exponentiation by convolution with the Ω recurrence. Each table
-has 65,536 entries.
+took 1.60 ms. At σ₁₁ both took about 5.25 ms. The last arithmetic
+row compares binary exponentiation by convolution with the Ω
+recurrence. Each table has 65,536 entries.
 
 ### Evaluating a finite Dirichlet polynomial
 

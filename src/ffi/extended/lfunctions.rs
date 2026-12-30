@@ -10,6 +10,63 @@ use alloc::vec::Vec;
 
 type C = Complex<Float>;
 
+/// Exact Bernoulli number with B₁ = −1/2, or null on error.
+#[unsafe(no_mangle)]
+pub extern "C" fn puremp_rat_bernoulli(n: u64) -> *mut PurempRat {
+    catch_pointer(|| Rational::bernoulli(n).ok().map(rat_handle))
+}
+
+/// One row containing B₀ through Bₙ inclusive, or null on error.
+#[unsafe(no_mangle)]
+pub extern "C" fn puremp_rat_bernoulli_numbers(n: u64) -> *mut PurempMatrix {
+    catch_pointer(|| {
+        let values = Rational::bernoulli_numbers(n).ok()?;
+        let row = Matrix::try_new(1, values.len(), values)?;
+        Some(Box::into_raw(Box::new(PurempMatrix(row))))
+    })
+}
+
+/// Signed Euler number, or null on error.
+#[unsafe(no_mangle)]
+pub extern "C" fn puremp_int_euler_number(n: u64) -> *mut PurempInt {
+    catch_pointer(|| Int::euler_number(n).ok().map(to_handle))
+}
+
+/// Exact Riemann ζ(−n), or null on error.
+#[unsafe(no_mangle)]
+pub extern "C" fn puremp_rat_riemann_zeta_at_nonpositive(n: u64) -> *mut PurempRat {
+    catch_pointer(|| {
+        Rational::riemann_zeta_at_nonpositive(n)
+            .ok()
+            .map(rat_handle)
+    })
+}
+
+operation! {
+    /// Exact Bernoulli polynomial Bₙ(x).
+    fn puremp_rat_bernoulli_polynomial(x: PurempRat; n: u64) -> PurempRat {
+        x.bernoulli_polynomial(n).ok()
+    }
+}
+operation! {
+    /// Exact Euler polynomial Eₙ(x).
+    fn puremp_rat_euler_polynomial(x: PurempRat; n: u64) -> PurempRat {
+        x.euler_polynomial(n).ok()
+    }
+}
+operation! {
+    /// Exact Hurwitz ζ(−n,a) for positive rational a.
+    fn puremp_rat_hurwitz_zeta_at_nonpositive(a: PurempRat; n: u64) -> PurempRat {
+        a.hurwitz_zeta_at_nonpositive(n).ok()
+    }
+}
+operation! {
+    /// Exact sum of kth powers of integers from 1 to the nonnegative endpoint.
+    fn puremp_int_power_sum(end: PurempInt; k: u64) -> PurempInt {
+        end.power_sum(k).ok()
+    }
+}
+
 /// One full period of a Dirichlet character, stored as exact roots of unity.
 pub struct PurempCharacter(DirichletCharacter);
 aggregate::release!(puremp_character_free, PurempCharacter);

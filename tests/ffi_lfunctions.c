@@ -32,6 +32,41 @@ static void row(PurempMatrix *m, const char *const entries[4]) {
     puremp_matrix_free(m);
 }
 
+static void integer(PurempInt *x, int64_t n) {
+    PurempInt *expected = puremp_int_from_i64(n);
+    assert(x && expected && puremp_int_cmp(x, expected) == 0);
+    puremp_int_free(expected);
+    puremp_int_free(x);
+}
+
+static void special_values(void) {
+    PurempRat *third = puremp_rat_from_str("1/3");
+    PurempRat *negative = puremp_rat_from_str("-1/2");
+    PurempInt *ten = puremp_int_from_i64(10);
+    PurempInt *minus_one = puremp_int_from_i64(-1);
+    exact(puremp_rat_bernoulli(12), "-691/2730");
+    row(puremp_rat_bernoulli_numbers(3), (const char *[]) { "1", "-1/2", "1/6", "0" });
+    exact(puremp_rat_bernoulli_polynomial(third, 2), "-1/18");
+    exact(puremp_rat_euler_polynomial(negative, 2), "3/4");
+    integer(puremp_int_euler_number(10), -50521);
+    exact(puremp_rat_riemann_zeta_at_nonpositive(3), "1/120");
+    exact(puremp_rat_hurwitz_zeta_at_nonpositive(third, 1), "1/36");
+    integer(puremp_int_power_sum(ten, 3), 3025);
+    assert(!puremp_rat_bernoulli(2049));
+    assert(!puremp_rat_bernoulli_numbers(UINT64_MAX));
+    assert(!puremp_rat_bernoulli_polynomial(NULL, 0));
+    assert(!puremp_rat_euler_polynomial(third, UINT64_MAX));
+    assert(!puremp_int_euler_number(2048));
+    assert(!puremp_rat_riemann_zeta_at_nonpositive(2048));
+    assert(!puremp_rat_hurwitz_zeta_at_nonpositive(negative, 0));
+    assert(!puremp_int_power_sum(minus_one, 0));
+    assert(!puremp_int_power_sum(NULL, 1));
+    puremp_rat_free(third);
+    puremp_rat_free(negative);
+    puremp_int_free(ten);
+    puremp_int_free(minus_one);
+}
+
 static void characters(const PurempFloat *one, const PurempComplex *s) {
     size_t exponents[] = { SIZE_MAX, 0, 2, 6, 4 };
     PurempCharacter *quartic = puremp_character_from_exponents(5, 8, exponents);
@@ -152,6 +187,7 @@ int main(void) {
     PurempComplex *s = puremp_complex_new(one, one);
     PurempComplex *z1 = puremp_complex_new(one, zero);
     PurempComplex *z2 = puremp_complex_new(two, zero);
+    special_values();
     characters(one, s);
     hurwitz(zero, one, s);
     expect(puremp_float_dirichlet_eta(one, 3, 2), 0.75);

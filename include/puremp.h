@@ -501,6 +501,27 @@ PurempComplex *puremp_complex_sub(const PurempComplex *a, const PurempComplex *b
 PurempComplex *puremp_complex_mul(const PurempComplex *a, const PurempComplex *b);
 PurempComplex *puremp_complex_div(const PurempComplex *a, const PurempComplex *b);
 
+/* --- Exact Bernoulli and Euler values ---
+ *
+ * The Bernoulli convention is B_1 = -1/2. bernoulli_numbers returns an
+ * owned one-row matrix of B_0 through B_n inclusive. Signed Euler numbers
+ * start 1, 0, -1, 0, 5. The zeta functions return zeta(-n) or zeta(-n,a)
+ * for positive rational a. power_sum returns 1^k + ... + end^k for end >= 0.
+ *
+ * Bernoulli indices may reach 2048. Other indices must be below 2048.
+ * Polynomial work is limited to 262144 bits for degree times the larger
+ * input component bit length. Euler polynomials use degree n+1 with one
+ * extra input bit, Hurwitz uses n+1, and power sums use k+1 at end+1.
+ */
+PurempRat *puremp_rat_bernoulli(uint64_t n);
+PurempMatrix *puremp_rat_bernoulli_numbers(uint64_t n);
+PurempRat *puremp_rat_bernoulli_polynomial(const PurempRat *x, uint64_t n);
+PurempRat *puremp_rat_euler_polynomial(const PurempRat *x, uint64_t n);
+PurempInt *puremp_int_euler_number(uint64_t n);
+PurempRat *puremp_rat_riemann_zeta_at_nonpositive(uint64_t n);
+PurempRat *puremp_rat_hurwitz_zeta_at_nonpositive(const PurempRat *a, uint64_t n);
+PurempInt *puremp_int_power_sum(const PurempInt *end, uint64_t k);
+
 /* --- Dirichlet characters and L-functions ---
  *
  * Each constructor or transformation returns a fresh, owned handle.

@@ -148,6 +148,20 @@ hurwitz_functions! {
 functions! {
     Float,
     riemann_siegel_theta => riemannSiegelTheta: checked_riemann_siegel_theta;
+    riemann_siegel_theta_derivative => riemannSiegelThetaDerivative: checked_riemann_siegel_theta_derivative;
     hardy_z => hardyZ: checked_hardy_z;
     hardy_z_derivative => hardyZDerivative: checked_hardy_z_derivative;
+}
+
+#[wasm_bindgen]
+impl Float {
+    /// Increasing-branch solution of θ(t) = nπ for −1 ≤ n ≤ 3,068,616,521.
+    #[wasm_bindgen(js_name=gramPoint)]
+    pub fn gram_point(n: f64, precision: f64, mode: Option<String>) -> JsResult<Self> {
+        Self::wrap(F::checked_gram_point(
+            super::signed(n, u32::MAX, "absolute Gram index")?,
+            bits(precision)?,
+            rounding(mode)?,
+        )?)
+    }
 }

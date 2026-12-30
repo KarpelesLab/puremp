@@ -1,9 +1,6 @@
 //! Exact critical-value ratios and Manin relations.
 use super::{LevelOneCuspForm, RationalMatrix, RationalVector, weight};
-use crate::{
-    Int, JsResult, Q, Rational, Z, bounded,
-    lattice::{IntMatrix, IntVector},
-};
+use crate::{Int, JsResult, Q, Rational, bounded, lattice::IntMatrix};
 use puremp::{Matrix, lfunctions};
 use wasm_bindgen::prelude::*;
 
@@ -70,14 +67,6 @@ impl CriticalPeriods {
     }
 }
 
-fn int_matrix(a: &Matrix<Z>) -> JsResult<IntMatrix> {
-    IntMatrix::new(
-        a.rows() as f64,
-        a.cols() as f64,
-        &IntVector(a.as_slice().to_vec()),
-    )
-}
-
 fn kernel(vectors: Vec<Vec<Q>>, cols: usize) -> RationalMatrix {
     RationalMatrix(Matrix::new(
         vectors.len(),
@@ -103,11 +92,11 @@ impl ManinRelations {
     }
 
     pub fn odd(&self) -> JsResult<IntMatrix> {
-        int_matrix(self.0.odd())
+        IntMatrix::copy_matrix(self.0.odd())
     }
 
     pub fn even(&self) -> JsResult<IntMatrix> {
-        int_matrix(self.0.even())
+        IntMatrix::copy_matrix(self.0.even())
     }
 
     /// One rational kernel vector per row.
@@ -148,7 +137,7 @@ impl HeckePeriodRelations {
     /// T₂ restricted to the cusp space in the triangular basis.
     #[wasm_bindgen(js_name=t2Matrix)]
     pub fn t2_matrix(&self) -> JsResult<IntMatrix> {
-        int_matrix(self.0.t2_matrix())
+        IntMatrix::copy_matrix(self.0.t2_matrix())
     }
 
     /// Row s−1 gives the coefficients in ascending powers of T₂.

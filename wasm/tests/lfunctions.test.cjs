@@ -3,7 +3,7 @@ const test = require('node:test');
 const {
     Float, Interval, CertifiedZero, Rational, RationalVector, ComplexValue,
     DirichletCharacter: Character, QuadraticZeta,
-    Int, IntVector, IntMatrix, EulerFactor, EulerProductPlan, DirichletSeries,
+    Int, IntVector, IntMatrix, EulerFactor, EulerProductPlan, DirichletSeries, MertensPlan,
     QExpansion, ModularFormBasis, LevelOneCuspForm, ManinRelations, HeckePeriodRelations, ramanujanTau,
 } = require('../pkg/lfunctions/puremp.js');
 
@@ -665,4 +665,134 @@ test('infinite series with explicit bounds for all omitted coefficients', () => 
     assert.throws(() => a.encloseSum(x, bound, 0, 0), /precision/);
     const finite = DirichletSeries.zeta(4).encloseSum(f(-2), new Rational('0'));
     assert.ok(finite.contains(f(30)));
+});
+
+test('theta slopes and increasing-branch Gram points in every rounding mode', () => {
+    // mpmath references from tests/gram_points.rs.
+    const t = f(-6.25, 71);
+    assert.equal(t.riemannSiegelThetaDerivative().precision, 71);
+    for (const mode of ['nearest', 'up', 'down', 'zero', 'away']) {
+        const p = 89;
+        const expected = text => new Float(text, p, mode);
+        const slope = t.riemannSiegelThetaDerivative(p, mode);
+        assert.equal(slope.compare(t.neg().riemannSiegelThetaDerivative(p, mode)), 0);
+        assert.equal(slope.compare(expected('-0.0031835618418342011710596742450640137018712423')), 0);
+        for (const [n, value] of [
+            [-1, '9.66690805613019214126153552310223221303114248644'],
+            [0, '17.8455995404108608168263384125190970356932874337'],
+            [3068616521, '1073741823.88544777503566224737598381935104592928'],
+        ]) {
+            assert.equal(Float.gramPoint(n, p, mode).compare(expected(value)), 0);
+        }
+    }
+    assert.throws(() => Float.gramPoint(-2, 80), /domain/);
+    assert.throws(() => Float.gramPoint(3068616522, 80), /resource/);
+    for (const n of [1.1, NaN, Infinity, 2 ** 32, -(2 ** 32)]) {
+        assert.throws(() => Float.gramPoint(n, 80), /integer/);
+    }
+    assert.throws(() => Float.gramPoint(1, 0), /precision/);
+    assert.throws(() => Float.gramPoint(1, 8161), /resource/);
+    assert.throws(() => Float.gramPoint(0, 80, 'none'), /rounding/);
+    assert.throws(() => f(2 ** 30 + 1).riemannSiegelThetaDerivative(), /resource/);
+});
+
+test('large exact sums and shared Möbius queries preserve endpoints above 32 bits', () => {
+    const s = DirichletSeries;
+    assert.equal(s.divisorCountSummatory(2 ** 48).toString(), '9408440707221636');
+    assert.equal(s.divisorSigmaSummatory(1, 1e12).toString(), '822467033425357340138978');
+    assert.equal(s.divisorSigmaSummatory(2, 1e12).toString(), '400685634387260677698918846901198264');
+    for (const k of [0, 2, 7, 512]) {
+        const table = s.divisorSigma(k, 16);
+        assert.equal(s.divisorSigmaSummatory(k, 16).compare(table.summatory(16)), 0);
+    }
+    assert.equal(s.mertens(1e6).toString(), '212');
+    assert.equal(s.eulerPhiSummatory(1e6).toString(), '303963552392');
+    const plan = new MertensPlan(1e10);
+    assert.equal(plan.through, 1e10);
+    assert.deepEqual(terms(plan.mertensAndTotient(0)), ['0', '0']);
+    assert.equal(plan.mertens(1e8).toString(), '1928');
+    assert.equal(plan.eulerPhiSummatory(1e8).toString(), '3039635516365908');
+    const pair = plan.mertensAndTotient(1e10);
+    plan.free();
+    assert.ok(pair instanceof IntVector);
+    assert.deepEqual(terms(pair), ['-33722', '30396355092886216366']);
+});
+
+test('summatory endpoints, exponents and plan ceilings reject invalid input', () => {
+    const s = DirichletSeries;
+    const plan = new MertensPlan(100);
+    for (const n of [-1, 0.5, NaN, Infinity, 2 ** 48 + 1]) {
+        assert.throws(() => s.divisorCountSummatory(n), /integer/);
+        assert.throws(() => s.divisorSigmaSummatory(1, n), /integer/);
+        assert.throws(() => s.mertens(n), /integer/);
+        assert.throws(() => s.eulerPhiSummatory(n), /integer/);
+        assert.throws(() => new MertensPlan(n), /integer/);
+        assert.throws(() => plan.mertensAndTotient(n), /integer/);
+    }
+    for (const n of [101, 2 ** 32]) {
+        assert.throws(() => plan.mertens(n), /domain/);
+        assert.throws(() => plan.eulerPhiSummatory(n), /domain/);
+        assert.throws(() => plan.mertensAndTotient(n), /domain/);
+    }
+    const over = 2 ** 40 + 1;
+    assert.throws(() => s.divisorSigmaSummatory(2, over), /resource/);
+    assert.throws(() => s.divisorSigmaSummatory(512, 2 ** 20), /resource/);
+    assert.throws(() => s.divisorSigmaSummatory(513, 0), /integer/);
+    assert.throws(() => s.eulerPhiSummatory(over), /resource/);
+    assert.throws(() => s.mertens(over), /resource/);
+    assert.throws(() => new MertensPlan(over), /resource/);
+});
+
+test('Rankin–Cohen brackets, cusp Hecke action and exact local factors', () => {
+    const e4 = QExpansion.eisenstein(4, 32);
+    const e6 = QExpansion.eisenstein(6, 32);
+    const delta = QExpansion.discriminant(32);
+    for (const [bracket, multiplier] of [
+        [e4.rankinCohen(e6, 4, 6, 1), '-3456'],
+        [e4.rankinCohen(e4, 4, 4, 2), '4800'],
+    ]) {
+        assert.deepEqual(terms(bracket.coefficients()), terms(delta.scale(new Rational(multiplier)).coefficients()));
+    }
+    assert.throws(() => e4.rankinCohen(e6, 4, 6, 0.5), /integer/);
+    assert.throws(() => e4.rankinCohen(e6, 513, 6, 1), /integer/);
+    assert.throws(() => e4.rankinCohen(e6, 4, 6, 513), /integer/);
+    const b = new ModularFormBasis(24, 2);
+    assert.equal(b.cuspDimension, 2);
+    const square = b.cuspForm(b.form(2));
+    const image = square.hecke(2);
+    assert.ok(image instanceof LevelOneCuspForm);
+    assert.deepEqual(terms(image.qExpansion(16).coefficients()), terms(square.qExpansion(32).hecke(24, 2).coefficients()));
+    assert.equal(b.cuspHeckeTrace(2).toString(), '1080');
+    const matrix = b.cuspHeckeMatrix(2);
+    const polynomial = b.cuspHeckePolynomial(2);
+    const local = b.cuspEulerFactor(2);
+    assert.ok(matrix instanceof IntMatrix && polynomial instanceof IntVector && local instanceof EulerFactor);
+    for (const m of [0, 65537, 0.25, 2 ** 32]) {
+        for (const method of ['cuspHeckeMatrix', 'cuspHeckePolynomial', 'cuspHeckeTrace', 'cuspEulerFactor']) {
+            assert.throws(() => b[method](m), /domain|resource|integer/);
+        }
+        assert.throws(() => square.hecke(m), /domain|resource|integer/);
+    }
+    assert.throws(() => b.cuspEulerFactor(4), /domain/);
+    b.free();
+    assert.deepEqual([matrix.rows, matrix.cols], [2, 2]);
+    assert.equal(matrix.get(1, 0).toString(), '20736000');
+    assert.deepEqual(terms(polynomial), ['-20468736', '-1080', '1']);
+    assert.deepEqual(terms(local.denominator), ['1', '-1080', '-3691520', '-9059696640', '70368744177664']);
+    const empty = new ModularFormBasis(14, 0);
+    assert.equal(empty.cuspDimension, 0);
+    assert.equal(empty.cuspHeckeMatrix(3).rows, 0);
+    assert.deepEqual(terms(empty.cuspHeckePolynomial(2)), ['1']);
+    assert.equal(empty.cuspEulerFactor(2).degree, 0);
+});
+
+test('large cusp operators and characteristic polynomial reconstruction on wasm32', () => {
+    const small = new ModularFormBasis(24, 2);
+    const t = small.cuspHeckeMatrix(8209);
+    assert.equal(t.get(0, 0).add(t.get(1, 1)).compare(small.cuspHeckeTrace(8209)), 0);
+    const b = new ModularFormBasis(240, 40);
+    const polynomial = b.cuspHeckePolynomial(2);
+    assert.equal(polynomial.length, b.cuspDimension + 1);
+    assert.equal(polynomial.get(20).toString(), '1');
+    assert.equal(polynomial.get(19).compare(b.cuspHeckeTrace(2).neg()), 0);
 });

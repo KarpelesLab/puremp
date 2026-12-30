@@ -1,8 +1,15 @@
 //! Exact Fourier coefficients of level-one modular forms.
 use super::{
-    RationalVector, characters::DirichletCharacter, series::DirichletSeries, signed, unsigned,
+    RationalVector,
+    characters::DirichletCharacter,
+    series::{DirichletSeries, EulerFactor},
+    signed, unsigned,
 };
-use crate::{Float, FloatVector, Int, JsResult, Q, Rational, bits, bounded, rounding};
+use crate::{
+    Float, FloatVector, Int, JsResult, Q, Rational, bits, bounded,
+    lattice::{IntMatrix, IntVector},
+    rounding,
+};
 use puremp::{
     Matrix,
     lfunctions::{self, ModularFormBasis as Basis, QExpansion as Expansion},
@@ -147,6 +154,17 @@ impl QExpansion {
         Ok(Self(self.0.theta()?))
     }
 
+    /// Rankin–Cohen bracket of order n with weights k and l.
+    #[wasm_bindgen(js_name=rankinCohen)]
+    pub fn rankin_cohen(&self, other: &Self, k: f64, l: f64, n: f64) -> JsResult<Self> {
+        Ok(Self(self.0.rankin_cohen(
+            &other.0,
+            weight(k)?,
+            weight(l)?,
+            bounded(n, 0, 512, "order")?,
+        )?))
+    }
+
     #[wasm_bindgen(js_name=serreDerivative)]
     pub fn serre_derivative(&self, k: f64) -> JsResult<Self> {
         Ok(Self(self.0.serre_derivative(weight(k)?)?))
@@ -195,6 +213,43 @@ impl ModularFormBasis {
     #[wasm_bindgen(getter)]
     pub fn dimension(&self) -> usize {
         self.0.dimension()
+    }
+
+    /// Dimension of the cusp space.
+    #[wasm_bindgen(getter,js_name=cuspDimension)]
+    pub fn cusp_dimension(&self) -> usize {
+        self.0.cusp_dimension()
+    }
+
+    /// Integral T_m action, with one column per cusp basis element.
+    #[wasm_bindgen(js_name=cuspHeckeMatrix)]
+    pub fn cusp_hecke_matrix(&self, m: f64) -> JsResult<IntMatrix> {
+        IntMatrix::copy_matrix(&self.0.cusp_hecke_matrix(unsigned(m, "index")?)?)
+    }
+
+    /// Trace of T_m on the cusp space.
+    #[wasm_bindgen(js_name=cuspHeckeTrace)]
+    pub fn cusp_hecke_trace(&self, m: f64) -> JsResult<Int> {
+        Ok(Int(self.0.cusp_hecke_trace(unsigned(m, "index")?)?))
+    }
+
+    /// Coefficients of det(XI − T_m) in ascending order on the cusp space.
+    #[wasm_bindgen(js_name=cuspHeckePolynomial)]
+    pub fn cusp_hecke_polynomial(&self, m: f64) -> JsResult<IntVector> {
+        Ok(IntVector(
+            self.0
+                .cusp_hecke_polynomial(unsigned(m, "index")?)?
+                .coeffs()
+                .to_vec(),
+        ))
+    }
+
+    /// Product of the local factors of all normalized cusp eigenforms.
+    #[wasm_bindgen(js_name=cuspEulerFactor)]
+    pub fn cusp_euler_factor(&self, prime: f64) -> JsResult<EulerFactor> {
+        Ok(EulerFactor(
+            self.0.cusp_euler_factor(unsigned(prime, "prime")?)?,
+        ))
     }
 
     /// Copy the basis element with leading term q^j.
@@ -274,6 +329,11 @@ impl LevelOneCuspForm {
     #[wasm_bindgen(js_name=rootNumber)]
     pub fn root_number(&self) -> i32 {
         self.0.root_number()
+    }
+
+    /// T_m applied to this form, retaining its weight.
+    pub fn hecke(&self, m: f64) -> JsResult<Self> {
+        Ok(Self(self.0.hecke(unsigned(m, "index")?)?))
     }
 
     #[wasm_bindgen(js_name=qExpansion)]

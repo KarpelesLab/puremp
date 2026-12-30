@@ -55,6 +55,16 @@ pub struct IntMatrix {
 }
 
 impl IntMatrix {
+    #[cfg(feature = "lfunctions")]
+    pub(crate) fn copy_matrix(a: &puremp::Matrix<Z>) -> JsResult<Self> {
+        let cols = a.cols();
+        shape(a.rows(), cols)?;
+        let rows = (0..a.rows())
+            .map(|i| a.as_slice()[i * cols..(i + 1) * cols].to_vec())
+            .collect();
+        Ok(Self { cols, rows })
+    }
+
     fn basis(&self) -> JsResult<&[Vec<Z>]> {
         // Reduction can form a square Gram matrix even for very narrow inputs.
         shape(self.rows.len(), self.rows.len())?;

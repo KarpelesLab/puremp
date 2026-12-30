@@ -105,10 +105,22 @@ of these four names to pass an exact rational offset.
 
 Both numeric types also provide the entire Riemann `riemannXi()`,
 including its values at zero and one. For a real argument t,
-`riemannSiegelTheta()` returns the continuous phase, `hardyZ()` gives
-the real Hardy Z function and `hardyZDerivative()` gives its derivative
-with respect to t. See [complex zeta](../docs/complex_zeta.md) for the
-conventions.
+`riemannSiegelTheta()` and `riemannSiegelThetaDerivative()` return
+the continuous phase θ(t) and its derivative for |t| ≤ 2³⁰.
+Use `hardyZ()` and `hardyZDerivative()` for the real Hardy Z function
+and its derivative through |t| ≤ 1024. See
+[complex zeta](../docs/complex_zeta.md) for the conventions.
+
+The static method `Float.gramPoint(n, bits, mode?)` solves θ(t) = nπ
+on the increasing branch with 9 ≤ t ≤ 2³⁰. It accepts integer indices
+from −1 through 3,068,616,521 and precisions from 1 through 8160 bits.
+
+```js
+const { Float } = require('./pkg/lfunctions/puremp.js');
+const g = Float.gramPoint(0, 96);
+console.log(g.toFixed(12)); // 17.845599540411
+g.free();
+```
 
 Complex arguments also support `gamma()`, `lnGamma()`, `digamma()`,
 `polygamma(n)`, `gammaR()`, `gammaC()` and `completedZeta()`.
@@ -264,6 +276,38 @@ prefix with `isMultiplicative()` before treating the local
 See [Euler factors](../docs/euler_factors.md) and
 [Dirichlet series](../docs/dirichlet_series.md) for limits and identities.
 
+### Exact arithmetic sums at large endpoints
+
+The following static methods of `DirichletSeries` take integer JavaScript
+numbers and return exact `Int` results. They do not store every coefficient.
+
+| Method | Sum through N | Maximum N |
+| --- | --- | --- |
+| `divisorCountSummatory(N)` | Number of ordered positive pairs (a,b) with ab ≤ N | 2⁴⁸ |
+| `divisorSigmaSummatory(k, N)` | Sum of the kth powers of the divisors of each integer | 2⁴⁸ for k ≤ 1, 2⁴⁰ otherwise |
+| `mertens(N)` | Möbius sum M(N) | 2⁴⁰ |
+| `eulerPhiSummatory(N)` | Sum of Euler's totient, including φ(1) = 1 | 2⁴⁰ |
+
+The divisor exponent k must be in 0 through 512. For k > 1 the
+additional work limit is ⌊√N⌋ (k+1)² ≤ 2²⁸. For repeated Möbius and
+totient queries, `new MertensPlan(N)` prepares one sieve. Query
+`mertens(n)`, `eulerPhiSummatory(n)` or both with
+`mertensAndTotient(n)` for 0 ≤ n ≤ `plan.through`. The joint method
+returns an `IntVector` with the Mertens value first.
+
+```js
+const { MertensPlan } = require('./pkg/lfunctions/puremp.js');
+const plan = new MertensPlan(1_000_000);
+const pair = plan.mertensAndTotient(plan.through);
+plan.free();
+const mu = pair.get(0);
+const phi = pair.get(1);
+console.log(mu.toString(), phi.toString()); // 212 303963552392
+mu.free();
+phi.free();
+pair.free();
+```
+
 ### Logarithmic derivatives and finite sums
 
 For a multiplicative prefix with a(1) = 1, `logDerivativeCoefficients()`
@@ -373,6 +417,10 @@ flat `Float64Array` of dilation and power pairs. For example,
 in `etaQuotient`. The `qProduct` method omits the leading q shift.
 Use `theta()`, `serreDerivative(k)`, `hecke(k, m)`, `uOperator(m)`,
 `vOperator(m)` and `twist(chi)` on expansions.
+At weights k and l, `f.rankinCohen(g, k, l, n)` gives the order-n
+Rankin–Cohen bracket with the same exponent window as `f.mul(g)`.
+The two weights and the order each range from zero through 512.
+For example, the first bracket of E₄ and E₆ equals −3456Δ.
 The standalone `ramanujanTau(n)` returns the single integer τ(n).
 
 ```js
@@ -399,6 +447,29 @@ indices start at zero. `decompose` checks every supplied coefficient,
 and `compose` accepts a `RationalVector` of coordinates.
 See [classical modular forms](../docs/modular_forms.md) for the
 precision requirements and available identities.
+
+### Cusp Hecke operators and local factors
+
+For d = `basis.cuspDimension`, `cuspHeckeMatrix(m)` returns a d × d
+`IntMatrix` whose column j acts on `basis.form(j + 1)`. Use
+`cuspHeckeTrace(m)` for the `Int` trace and `cuspHeckePolynomial(m)`
+for the `IntVector` of coefficients of det(XI−Tₘ) in ascending order.
+For a prime p, `cuspEulerFactor(p)` gives the product of all normalized
+cusp eigenforms' local factors as an `EulerFactor` of degree 2d.
+The methods accept indices from 1 through 65,536. They can generate
+additional coefficients beyond the basis precision. On a
+`LevelOneCuspForm`, `hecke(m)` returns the image as another cusp form.
+
+```js
+const { ModularFormBasis } = require('./pkg/lfunctions/puremp.js');
+const b = new ModularFormBasis(24, 2);
+const trace = b.cuspHeckeTrace(2);
+const local = b.cuspEulerFactor(2);
+console.log(trace.toString(), local.degree); // 1080 4
+trace.free();
+local.free();
+b.free();
+```
 
 ## Critical L-values of level-one cusp forms
 

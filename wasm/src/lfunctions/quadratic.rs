@@ -2,7 +2,9 @@
 use super::{
     characters::DirichletCharacter,
     series::{DirichletSeries, EulerFactor},
-    signed, unsigned,
+    signed,
+    summatory::endpoint,
+    unsigned,
 };
 use crate::{Float, Int, JsResult, Rational, bits, matrix::ComplexValue, rounding};
 use puremp::lfunctions::QuadraticZeta as Zeta;
@@ -47,12 +49,7 @@ impl QuadraticZeta {
 
     /// Total count through N ≤ 2^48. All such integers are exact JS numbers.
     pub fn summatory(&self, through: f64) -> JsResult<Int> {
-        if through.fract() != 0. || !(0.0..=(1u64 << 48) as f64).contains(&through) {
-            return Err(JsError::new(
-                "through must be an integer from 0 through 2^48",
-            ));
-        }
-        Ok(Int(self.0.summatory(through as u64)?))
+        Ok(Int(self.0.summatory(endpoint(through)?)?))
     }
 
     #[wasm_bindgen(js_name=zetaAtNonpositive)]

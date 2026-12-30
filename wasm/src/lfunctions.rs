@@ -24,6 +24,7 @@ mod quadratic;
 mod series;
 mod special;
 mod stieltjes;
+mod summatory;
 
 fn unsigned(x: f64, name: &str) -> JsResult<usize> {
     Ok(bounded(x, 0, u32::MAX, name)? as usize)

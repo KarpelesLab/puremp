@@ -422,9 +422,10 @@ its Tₙ eigenvalue. Their sum, counting conjugates, therefore has
 coefficient Tr(Tₙ) at every n ≥ 1. Its first d coefficients determine
 the entire form by triangular elimination. The resulting
 [`LevelOneCuspForm`](crate::lfunctions::LevelOneCuspForm) also supports
-Hecke translation and critical L-values. Its `q_expansion` method
-can use the same class number table after checking all coordinates
-against the trace form.
+Hecke translation and critical L-values. After checking all coordinates
+against the trace form, `q_expansion` can use the same class number
+table. For n = mp ≤ 65,536 with m ≤ d and prime p > d, `coefficient(n)`
+can use just one trace sum in place of solving the trace pairing.
 
 The coefficient of qⁿ after applying Tₘ to the trace form is
 Tr(Tₘ Tₙ). For a single such coefficient use

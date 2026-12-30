@@ -257,14 +257,20 @@ impl ModularFormBasis {
 impl LevelOneCuspForm {
     // Recognize a trace form by all its coordinates. A leading
     // coefficient other than d rules it out without building a basis.
+    fn is_trace_form(&self) -> Result<bool> {
+        let d = self.coordinates.len().saturating_sub(1);
+        if d == 0 {
+            return Ok(true);
+        }
+        if self.coordinates[1] != Rational::from(d as i64) {
+            return Ok(false);
+        }
+        Ok(d == 1 || *self == ModularFormBasis::new(self.weight, d)?.cusp_trace_form()?)
+    }
+
     pub(super) fn trace_expansion(&self, through: usize) -> Result<Option<QExpansion>> {
         let d = self.coordinates.len().saturating_sub(1);
-        if d > 1
-            && through >= 2 * d
-            && prefer_sieve(d, through)
-            && self.coordinates[1] == Rational::from(d as i64)
-            && *self == ModularFormBasis::new(self.weight, d)?.cusp_trace_form()?
-        {
+        if through >= 2 * d && prefer_sieve(d, through) && self.is_trace_form()? {
             return trace_expansion(self.weight, through).map(Some);
         }
         Ok(None)

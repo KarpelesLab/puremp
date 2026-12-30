@@ -1,6 +1,7 @@
 //! Exact simultaneous normalized eigenforms via the level-one trace form.
 use super::{
-    MAX_LIMBS, ModularFormBasis, coefficients::coefficient_row, polynomial::characteristic, word,
+    MAX_LIMBS, ModularFormBasis, coefficients::coefficient_row, polynomial::characteristic,
+    prime_powers, word,
 };
 use crate::{Error, Int, Matrix, ModInt, Poly, Result, lfunctions::euler::charge};
 use alloc::{vec, vec::Vec};
@@ -110,7 +111,7 @@ impl HeckeEigenforms {
         if let Some(p) = self.numerators.get(n) {
             return Ok(p.clone());
         }
-        let row = coefficient_row(self.weight, self.dimension(), n)?;
+        let row = coefficient_row(self.weight, self.dimension(), prime_powers(n)?)?;
         Ok(project(row.iter(), &self.coordinates))
     }
 }

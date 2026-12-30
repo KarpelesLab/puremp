@@ -1,7 +1,7 @@
 //! Isolated coefficients by the first row of a factored Hecke operator.
 use super::{
-    LevelOneCuspForm, MAX_LIMBS, ModularFormBasis, action, charge_rational, prime_powers, trace,
-    trace_at,
+    LevelOneCuspForm, MAX_LIMBS, MAX_ORDER, ModularFormBasis, action, charge_rational,
+    prime_powers, trace, trace_at,
 };
 use crate::{Int, Matrix, Rational, Result};
 use alloc::{vec, vec::Vec};
@@ -12,8 +12,23 @@ impl LevelOneCuspForm {
     /// supported. A larger prime divisor or a result exceeding 2²² limbs
     /// gives [`crate::Error::ResourceLimit`].
     pub fn coefficient(&self, n: usize) -> Result<Rational> {
+        if n == 0 {
+            return Ok(Rational::ZERO);
+        }
         let d = self.coordinates.len().saturating_sub(1);
-        let row = coefficient_row(self.weight, d, n)?;
+        let factors = prime_powers(n)?;
+        // For n=mp with m ≤ d < p, a trace form needs just one
+        // trace instead of the entire system of traces at p, …, dp.
+        // Keep the factored method when n has only small prime factors.
+        if n <= MAX_ORDER
+            && let Some(&(p, _)) = factors.last()
+            && p > d
+            && n / p <= d
+            && self.is_trace_form()?
+        {
+            return Ok(Rational::from(trace_at(self.weight, n)));
+        }
+        let row = coefficient_row(self.weight, d, factors)?;
         let mut x = Rational::ZERO;
         for (a, c) in row.into_iter().zip(self.coordinates.iter().skip(1)) {
             if !a.is_zero() && !c.is_zero() {
@@ -29,12 +44,12 @@ impl LevelOneCuspForm {
 // aₙ(f) = a₁(Tₙ f). Start with the first row for the largest prime
 // appearing to exponent one, then apply the remaining prime powers on
 // the right by matrix-vector products. No product of indices is needed.
-pub(super) fn coefficient_row(weight: u32, d: usize, n: usize) -> Result<Vec<Int>> {
+pub(super) fn coefficient_row(
+    weight: u32,
+    d: usize,
+    mut factors: Vec<(usize, usize)>,
+) -> Result<Vec<Int>> {
     let mut row = vec![Int::ZERO; d];
-    if n == 0 {
-        return Ok(row);
-    }
-    let mut factors = prime_powers(n)?;
     if d == 0 {
         return Ok(row);
     }

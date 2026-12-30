@@ -86,6 +86,16 @@ fn trace_tables_agree_across_sieves_and_fourier_expansions() {
             let other = expected.add(&full.forms()[d]).unwrap();
             let perturbed = full.cusp_form(&other).unwrap();
             assert_eq!(perturbed.q_expansion(n).unwrap(), other);
+            for m in [47, 94].into_iter().filter(|&m| m <= n) {
+                assert_eq!(
+                    &form.coefficient(m).unwrap(),
+                    expected.coefficient(m as i32).unwrap()
+                );
+                assert_eq!(
+                    &perturbed.coefficient(m).unwrap(),
+                    other.coefficient(m as i32).unwrap()
+                );
+            }
         }
     }
 }
@@ -110,6 +120,15 @@ fn trace_table_limits_and_long_prefixes() {
         table.coefficient(65_536),
         Some(&b.cusp_hecke_trace(65_536).unwrap())
     );
+    let b = ModularFormBasis::new(24, 2).unwrap();
+    let f = b.cusp_trace_form().unwrap();
+    for m in [2 * 32_749, 65_521, 65_536] {
+        assert_eq!(
+            f.coefficient(m).unwrap(),
+            Rational::from(b.cusp_hecke_trace(m).unwrap())
+        );
+    }
+    assert_eq!(f.coefficient(65_537), Err(Error::ResourceLimit));
 }
 
 #[test]

@@ -402,6 +402,16 @@ impl Float {
     pub fn abs(&self) -> Float {
         Self(self.0.abs())
     }
+    /// Round the square root of an exact rational once.
+    #[wasm_bindgen(js_name=sqrtRational)]
+    pub fn sqrt_rational(x: &Rational, precision: f64, mode: Option<String>) -> JsResult<Float> {
+        Self::wrap(F::checked_sqrt_rational(
+            &x.0,
+            bits(precision)?,
+            rounding(mode)?,
+        )?)
+    }
+
     /// Changes precision. Modes are nearest, zero, up, down and away.
     pub fn round(&self, precision: f64, mode: Option<String>) -> JsResult<Float> {
         Self::wrap(self.0.checked_round(bits(precision)?, rounding(mode)?)?)
@@ -453,6 +463,9 @@ float_methods! {
     mul => mul: checked_mul, other;
     div => div: checked_div, other;
     fma => fma: checked_fma, multiplier, addend;
+    midpoint => midpoint: checked_midpoint, other;
+    lerp => lerp: checked_lerp, other, weight;
+    sqrt_ratio => sqrtRatio: checked_sqrt_ratio, divisor;
     sqrt => sqrt: checked_sqrt;
     cbrt => cbrt: checked_cbrt;
     recip_sqrt => recipSqrt: checked_recip_sqrt;

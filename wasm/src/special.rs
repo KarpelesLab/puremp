@@ -415,3 +415,4 @@ count_methods! {
 }
 
 mod inference;
+mod order;

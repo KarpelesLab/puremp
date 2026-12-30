@@ -5,6 +5,32 @@ use the Node.js entry point from this directory. Browser modules expose
 the same methods. Each returned wrapper owns a separate Wasm allocation,
 including values returned by getters. Call `.free()` when finished.
 
+## Quantiles and ranks
+
+For a `FloatVector` sample, call `xs.quantile(q, bits, method?, mode?)`
+with a `Float` probability or `xs.quantiles(qs, bits, method?, mode?)`
+with a vector. The batch form shares rank selection. Methods are
+`linear` (default), `lower`, `higher`, `nearest` (ties to the even index),
+`midpoint` and `inverted_cdf`. The final argument controls rounding.
+
+`new Empirical(xs)` keeps a sorted copy. Its quantile methods have the
+same signatures but default to `inverted_cdf`. Use `pmf`, `cdf`, `sf`
+and `isf` with a `Float`, bit count and optional rounding mode. Call
+`values()` for a copy of the sorted vector. Summary methods include
+`median(bits)`, `fiveNumberSummary(bits)`, `trimmedMean(count, bits)`,
+`interquartileRange(bits)` and `medianAbsoluteDeviation(bits)`.
+
+`xs.rankData(bits, ties?)` assigns one-based ranks using `average`,
+`minimum`, `maximum`, `dense` or `ordinal`. For paired samples use
+`xs.spearmanCorrelation(ys, bits)` or `xs.kendallTauB(ys, bits)`.
+`xs.kendallCounts(ys)` returns an independent handle with BigInt
+properties `concordant`, `discordant`, `tiedX`, `tiedY` and `tiedBoth`
+and methods `tauA(bits)`, `tauB(bits)` and `gamma(bits)`.
+
+`Float` also provides `midpoint(other)`, `lerp(other, weight)`,
+`sqrtRatio(divisor)` and static `Float.sqrtRational(value, bits)`.
+Each rounds once.
+
 ## Reproducible samples
 
 `new SeedRng(seed)` accepts a nonnegative safe integer or a BigInt from

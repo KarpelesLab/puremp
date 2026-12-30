@@ -7,7 +7,7 @@ import test from 'node:test';
 test('web module initializes from a Wasm response and evaluates expressions', async () => {
     const module = await readFile(new URL('../pkg/web/puremp.js', import.meta.url));
     const bytes = await readFile(new URL('../pkg/web/puremp_bg.wasm', import.meta.url));
-    const { default: init, Float, FloatVector, FloatMatrix, Distribution, Int, Rational, integrate,
+    const { default: init, Float, FloatVector, FloatMatrix, Empirical, Distribution, Int, Rational, integrate,
         IntVector, IntMatrix, CvpPlan, verifyMachin, bestPi, bestRational } =
         await import('data:text/javascript;base64,' + module.toString('base64'));
     await init({
@@ -71,7 +71,15 @@ test('web module initializes from a Wasm response and evaluates expressions', as
     assert.equal(x.fresnelC().toFixed(10), '0.7798934004');
     assert.equal(d.cdf(x, 3, 'up').toNumber(), 0.75);
     d.free();
+    const empirical = new Empirical(values);
+    const ranks = values.rankData(96);
     values.free();
+    const middle = empirical.median(96);
+    empirical.free();
+    const first = ranks.get(0);
+    assert.equal(first.toNumber(), 1.5);
+    assert.equal(middle.toNumber(), 1);
+    for (const v of [first, ranks, middle]) v.free();
     x.free();
     assert.throws(() => new Float('-1', 64).sqrt(), /domain/);
 });

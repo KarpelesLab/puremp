@@ -22,6 +22,10 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
 - [Rank statistics](docs/stats.md#ranks-and-association) with five tie
   rules, Spearman correlation, Kendall's tau-a and tau-b, Goodman–Kruskal
   gamma and exact pair counts in O(n log n) time.
+- [C](docs/bindings.md), [Python](python/README.md#quantiles-ranks-and-empirical-distributions)
+  and [WebAssembly](wasm/STATS.md#quantiles-and-ranks) interfaces for
+  interpolation, square roots of ratios, batch quantiles, empirical
+  distributions and rank statistics.
 
 ### Performance
 

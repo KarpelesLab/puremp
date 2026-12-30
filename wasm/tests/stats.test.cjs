@@ -3,7 +3,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const {
-    Float, FloatVector, Distribution, DiscreteDistribution, Multinomial, SeedRng,
+    Float, FloatVector, Empirical, Rational, Distribution, DiscreteDistribution, Multinomial, SeedRng,
     StreamingStats, StreamingCovariance, linearRegression, bootstrapMeanInterval,
 } = require('..');
 
@@ -113,4 +113,69 @@ test('linear regression and confidence limits own their data', () => {
     assert.equal(model.predict(f(4), 96).toNumber(), 9);
     assert.equal(ci.lower.toNumber(), 1);
     assert.equal(ci.upper.toNumber(), 3);
+});
+
+function number(x) {
+    const result = x.toNumber();
+    x.free();
+    return result;
+}
+
+function numbers(xs) {
+    const result = Array.from({length: xs.length}, (_, i) => number(xs.get(i)));
+    xs.free();
+    return result;
+}
+
+test('one-rounding scalar functions and empirical quantile defaults', () => {
+    const a = f(1), b = f(9), q = f(0.5), rat = new Rational('9/4');
+    assert.equal(number(a.lerp(b, q)), 5);
+    assert.equal(number(a.midpoint(b)), 5);
+    assert.equal(number(b.sqrtRatio(a)), 3);
+    assert.equal(number(Float.sqrtRational(rat, 100)), 1.5);
+    const xs = vector(1, 5, 1, 9), qs = vector(0.5, 0.25, 1);
+    assert.deepEqual(numbers(xs.quantiles(qs, 96)), [3, 1, 9]);
+    assert.deepEqual(numbers(xs.rankData(96)), [1.5, 3, 1.5, 4]);
+    assert.equal(number(xs.quantile(q, 1, 'linear', 'down')), 2);
+    assert.equal(number(xs.quantile(q, 96, 'nearest')), 5);
+    assert.throws(() => xs.quantile(q, 96, 'unknown'));
+    assert.throws(() => xs.rankData(96, 'unknown'));
+    assert.throws(() => xs.quantiles(qs, -1));
+    const e = new Empirical(xs);
+    xs.free();
+    assert.equal(number(e.pmf(a, 96)), 0.5);
+    assert.equal(number(e.cdf(a, 96)), 0.5);
+    assert.equal(number(e.sf(a, 96)), 0.5);
+    assert.equal(number(e.quantile(q, 96)), 1);
+    assert.equal(number(e.quantile(q, 96, 'linear')), 3);
+    assert.equal(number(e.isf(q, 96)), 1);
+    assert.deepEqual(numbers(e.quantiles(qs, 96)), [1, 1, 9]);
+    assert.deepEqual(numbers(e.values()), [1, 1, 5, 9]);
+    assert.equal(number(e.median(96)), 3);
+    assert.equal(number(e.interquartileRange(96)), 5);
+    assert.equal(number(e.medianAbsoluteDeviation(96)), 2);
+    assert.equal(number(e.trimmedMean(1, 96)), 3);
+    assert.throws(() => e.trimmedMean(1.5, 96));
+    assert.throws(() => e.trimmedMean(2, 96));
+    assert.throws(() => e.isf(b, 96));
+    const summary = e.fiveNumberSummary(96);
+    for (const value of [a, b, q, rat, e, qs]) value.free();
+    assert.deepEqual(numbers(summary), [1, 1, 3, 6, 9]);
+});
+
+test('tie-aware rank associations and independently owned BigInt counts', () => {
+    const x = vector(1, 1, 2, 3), y = vector(4, 4, 2, 1), z = vector(1);
+    assert.throws(() => x.kendallCounts(z));
+    assert.equal(number(x.spearmanCorrelation(y, 80)), -1);
+    assert.equal(number(x.kendallTauB(y, 80)), -1);
+    const counts = x.kendallCounts(y);
+    x.free();
+    y.free();
+    z.free();
+    assert.deepEqual([counts.concordant, counts.discordant, counts.tiedX, counts.tiedY,
+                      counts.tiedBoth], [0n, 5n, 0n, 0n, 1n]);
+    assert.equal(number(counts.tauA(2)), -0.75);
+    assert.equal(number(counts.tauB(80)), -1);
+    assert.equal(number(counts.gamma(80)), -1);
+    counts.free();
 });

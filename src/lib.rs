@@ -363,6 +363,9 @@ pub mod symbolic;
 #[cfg(feature = "symbolic")]
 pub use symbolic::Expr;
 
+#[cfg(any(feature = "series", feature = "lfunctions"))]
+mod pade;
+
 #[cfg(feature = "series")]
 pub mod series;
 #[cfg(feature = "series")]

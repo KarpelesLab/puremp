@@ -57,3 +57,35 @@ the optional GCD checks maximum degree d ≤ 128, maximum coefficient bit
 length h ≤ 16,384, and d³(h+16) ≤ 2²⁷. Tables have inclusive endpoint
 at most 2²⁰ and the existing work and storage limits. Isolated indices
 can range through 2⁶⁴−1 subject to integer growth limits.
+
+## Reconstructing a ratio
+
+`EulerRatio::from_coefficients(prefix, m, n)` requires the constant one
+and at least m+n further coefficients. It finds the exact Padé approximant
+with numerator degree at most m and denominator degree at most n. A
+nonintegral polynomial or inconsistent extra coefficient is rejected.
+The series determines at most one such function, since the difference
+of two candidates has numerator of degree at most m+n and vanishes
+through that degree. A finite prefix by itself gives no guarantee
+about an unknown infinite series.
+
+`EulerRatio::from_power_sums(traces, m, n)` accepts the signed rank
+followed by at least m+n signed power sums. It first applies Newton's
+identities to obtain the Taylor coefficients, requiring exact division
+at each step. It checks both the rank and any additional supplied traces.
+
+```rust
+use puremp::{Int, lfunctions::EulerRatio};
+let c = [1, 2, 2, 2].map(Int::from);
+let f = EulerRatio::from_coefficients(&c, 1, 1)?;
+assert_eq!(f.numerator().coeffs(), &[Int::ONE, Int::ONE]);
+assert_eq!(f.denominator().coeffs(), &[Int::ONE, Int::MINUS_ONE]);
+assert_eq!(f.coefficient(u64::MAX)?, Int::from(2));
+assert_eq!(EulerRatio::from_power_sums(&f.power_sums(6)?, 1, 1)?, f);
+# Ok::<(), puremp::Error>(())
+```
+
+Reconstruction uses the same degree and height checks as reduction,
+with d = m+n and h taken over the first d+1 entries. These checks
+also apply to the coefficients recovered from power sums. The usual
+table limits apply when verifying extra terms.

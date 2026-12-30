@@ -159,3 +159,91 @@ fn rational_euler_products() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn reconstruct_and_check_redundant_terms() -> Result<()> {
+    for a in [vec![1], vec![1, 0, -1], vec![1, 0, 0, 2], vec![1, -5, 6]] {
+        for b in [vec![1], vec![1, -1], vec![1, 0, 0, -1], vec![1, 1, 2, 3]] {
+            let r = ratio(&a, &b);
+            let expected = r.reduced()?;
+            let (m, n) = (a.len() - 1, b.len() - 1);
+            for extra in [0, 2, 6] {
+                let k = m + n + extra;
+                let c = r.coefficients(k)?;
+                let s = r.power_sums(k)?;
+                for i in 0..=extra / 2 {
+                    assert_eq!(EulerRatio::from_coefficients(&c, m + i, n + i)?, expected);
+                    assert_eq!(EulerRatio::from_power_sums(&s, m + i, n + i)?, expected);
+                }
+            }
+        }
+    }
+    let domain = Err(Error::Domain);
+    assert_eq!(EulerRatio::from_coefficients(&[], 0, 0), domain);
+    assert_eq!(EulerRatio::from_coefficients(&ints(&[1, 1]), 1, 1), domain);
+    assert_eq!(
+        EulerRatio::from_coefficients(&ints(&[1, 0, 1]), 1, 1),
+        domain
+    );
+    assert_eq!(
+        EulerRatio::from_coefficients(&ints(&[1, 2, 5]), 1, 1),
+        domain
+    );
+    assert_eq!(
+        EulerRatio::from_coefficients(&ints(&[1, 2, 4, 9]), 1, 1),
+        domain
+    );
+    assert_eq!(EulerRatio::from_power_sums(&ints(&[0, 2, 4]), 1, 1), domain);
+    assert_eq!(EulerRatio::from_power_sums(&ints(&[1, 1, 0]), 1, 1), domain);
+    assert_eq!(
+        EulerRatio::from_power_sums(&ints(&[1, 2, 4, 9]), 1, 1),
+        domain
+    );
+    assert_eq!(
+        EulerRatio::from_coefficients(&[Int::ONE], usize::MAX, 1),
+        Err(Error::ResourceLimit)
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "compare rational local factors with full series inversion and convolution"]
+fn ratio_timings() -> Result<()> {
+    use std::{hint::black_box, time::Instant};
+    fn median<T>(mut f: impl FnMut() -> T) -> u128 {
+        let mut v = [0; 9];
+        for t in &mut v {
+            let start = Instant::now();
+            let result = black_box(f());
+            *t = start.elapsed().as_micros();
+            drop(result);
+        }
+        v.sort();
+        v[4]
+    }
+    let n = 1 << 16;
+    let plan = EulerProductPlan::new(n)?;
+    let local = |p: usize| EulerRatio::new(ints(&[1, -1]), vec![Int::ONE, -Int::from(p)]);
+    let numbers = DirichletSeries::new((1..=n).map(Int::from).collect())?;
+    let zeta = DirichletSeries::zeta(n)?;
+    let generic = || numbers.convolve(&zeta.inverse().unwrap()).unwrap();
+    let direct = || DirichletSeries::from_euler_ratios(n, local).unwrap();
+    let reused = || plan.expand_ratios(local).unwrap();
+    assert_eq!(generic(), direct());
+    assert_eq!(direct(), reused());
+    eprintln!(
+        "phi through {n}, median us: inverse and convolve {}, Euler ratios {}, planned {}",
+        median(generic),
+        median(direct),
+        median(reused)
+    );
+    let f = ratio(&[1, 1], &[1, -3, 3, -1]);
+    let prefix = || f.coefficients(n).unwrap();
+    assert_eq!(f.coefficient(n as u64)?, prefix()[n]);
+    eprintln!(
+        "local term {n}, median us: prefix {}, isolated {}",
+        median(prefix),
+        median(|| f.coefficient(n as u64).unwrap())
+    );
+    Ok(())
+}

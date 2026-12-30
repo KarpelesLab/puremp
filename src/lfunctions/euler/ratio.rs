@@ -224,3 +224,71 @@ impl EulerRatio {
         Ok(sums)
     }
 }
+
+// Bound work before converting to rationals or applying the Newton
+// recurrence. Entries after the reconstruction order are checked by
+// expanding the candidate, not used in the Euclidean divisions.
+fn reconstruction_order(data: &[Int], m: usize, n: usize) -> Result<usize> {
+    let d = m.checked_add(n).ok_or(Error::ResourceLimit)?;
+    if d > 128 || data.len() > MAX_ORDER + 1 {
+        return Err(Error::ResourceLimit);
+    }
+    let prefix = data.get(..=d).ok_or(Error::Domain)?;
+    let bits = prefix.iter().map(Int::bit_len).max().unwrap();
+    if bits > 16_384 || (d as u64).pow(3) * (u64::from(bits) + 16) > 1 << 27 {
+        return Err(Error::ResourceLimit);
+    }
+    Ok(d)
+}
+
+impl EulerRatio {
+    /// Reconstruct A/B from an integer coefficient prefix beginning
+    /// with one, with degree bounds m for A and n for B. Uses exact
+    /// Padé approximation at zero and verifies every extra term.
+    ///
+    /// At least m+n+1 coefficients are required. Missing data,
+    /// nonintegral polynomials or inconsistent extra terms give
+    /// [`Error::Domain`]. This determines the rational function within
+    /// the supplied degree bounds, without assuming that later terms
+    /// of an unknown series will follow its recurrence.
+    pub fn from_coefficients(coefficients: &[Int], m: usize, n: usize) -> Result<Self> {
+        use crate::Rational;
+        let d = reconstruction_order(coefficients, m, n)?;
+        if coefficients[0] != Int::ONE {
+            return Err(Error::Domain);
+        }
+        let data: Vec<_> = coefficients[..=d]
+            .iter()
+            .cloned()
+            .map(Rational::from)
+            .collect();
+        let (a, b) = crate::pade::polynomials(&data, m)?;
+        let integers = |v: Vec<Rational>| -> Result<Vec<Int>> {
+            v.into_iter()
+                .map(|q| q.to_integer().ok_or(Error::Domain))
+                .collect()
+        };
+        let result = Self::new(integers(a)?, integers(b)?)?;
+        if coefficients.len() > d + 1
+            && result.coefficients(coefficients.len() - 1)? != coefficients
+        {
+            return Err(Error::Domain);
+        }
+        Ok(result)
+    }
+
+    /// As [`Self::from_coefficients`], given signed power sums
+    /// starting with the signed rank. Newton's identities recover
+    /// the expansion of A/B. Also verifies the rank and extra traces.
+    pub fn from_power_sums(sums: &[Int], m: usize, n: usize) -> Result<Self> {
+        let d = reconstruction_order(sums, m, n)?;
+        let prefix = super::newton(sums, d, 1, true)?;
+        let result = Self::from_coefficients(&prefix, m, n)?;
+        if result.power_sum(0)? != sums[0]
+            || (sums.len() > d + 1 && result.power_sums(sums.len() - 1)? != sums)
+        {
+            return Err(Error::Domain);
+        }
+        Ok(result)
+    }
+}

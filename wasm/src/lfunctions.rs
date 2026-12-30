@@ -3,6 +3,8 @@ use super::{JsResult, Q, Rational, bounded};
 use wasm_bindgen::prelude::*;
 
 mod characters;
+mod modular;
+mod series;
 mod special;
 
 fn unsigned(x: f64, name: &str) -> JsResult<usize> {

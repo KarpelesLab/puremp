@@ -1,0 +1,295 @@
+//! Exact local factors and finite Dirichlet coefficient tables.
+use super::{characters::DirichletCharacter, signed, unsigned};
+use crate::{
+    Int, JsResult, bounded,
+    lattice::{IntMatrix, IntVector},
+};
+use puremp::{
+    Matrix,
+    lfunctions::{DirichletSeries as Series, EulerFactor as Factor, EulerProductPlan as Plan},
+};
+use wasm_bindgen::{convert::TryFromJsValue, prelude::*};
+
+/// A local Euler factor 1/P(X) with P(0) = 1.
+#[wasm_bindgen]
+pub struct EulerFactor(Factor);
+
+#[wasm_bindgen]
+impl EulerFactor {
+    /// Copy the integer denominator coefficients in ascending degree.
+    #[wasm_bindgen(constructor)]
+    pub fn new(denominator: &IntVector) -> JsResult<Self> {
+        Ok(Self(Factor::new(denominator.0.clone())?))
+    }
+
+    #[wasm_bindgen(js_name=fromParameters)]
+    pub fn from_parameters(parameters: &IntVector) -> JsResult<Self> {
+        Ok(Self(Factor::from_parameters(&parameters.0)?))
+    }
+
+    /// Denominator det(I − XA) for a square integer matrix.
+    #[wasm_bindgen(js_name=fromMatrix)]
+    pub fn from_matrix(matrix: &IntMatrix) -> JsResult<Self> {
+        let n = matrix.rows();
+        if matrix.cols() != n {
+            return Err(puremp::Error::Domain.into());
+        }
+        if n > 128 {
+            return Err(puremp::Error::ResourceLimit.into());
+        }
+        let mut entries = Vec::with_capacity(n * n);
+        for i in 0..n {
+            for j in 0..n {
+                entries.push(matrix.get(i as f64, j as f64)?.0);
+            }
+        }
+        Ok(Self(Factor::from_matrix(&Matrix::new(n, n, entries))?))
+    }
+
+    pub fn hecke(weight: f64, prime: f64, eigenvalue: &Int) -> JsResult<Self> {
+        Ok(Self(Factor::hecke(
+            bounded(weight, 1, 512, "weight")?,
+            unsigned(prime, "prime")?,
+            eigenvalue.0.clone(),
+        )?))
+    }
+
+    pub fn ramanujan(prime: f64) -> JsResult<Self> {
+        Ok(Self(Factor::ramanujan(unsigned(prime, "prime")?)?))
+    }
+
+    pub fn copy(&self) -> Self {
+        Self(self.0.clone())
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn degree(&self) -> usize {
+        self.0.degree()
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn denominator(&self) -> IntVector {
+        IntVector(self.0.polynomial().coeffs().to_vec())
+    }
+
+    /// Coefficients from degree zero through the requested bound.
+    pub fn coefficients(&self, through: f64) -> JsResult<IntVector> {
+        Ok(IntVector(
+            self.0.coefficients(unsigned(through, "through")?)?,
+        ))
+    }
+
+    #[wasm_bindgen(js_name=powerSums)]
+    pub fn power_sums(&self, through: f64) -> JsResult<IntVector> {
+        Ok(IntVector(self.0.power_sums(unsigned(through, "through")?)?))
+    }
+
+    #[wasm_bindgen(js_name=directSum)]
+    pub fn direct_sum(&self, other: &Self) -> JsResult<Self> {
+        Ok(Self(self.0.direct_sum(&other.0)?))
+    }
+
+    pub fn tensor(&self, other: &Self) -> JsResult<Self> {
+        Ok(Self(self.0.tensor(&other.0)?))
+    }
+
+    #[wasm_bindgen(js_name=symmetricPower)]
+    pub fn symmetric_power(&self, k: f64) -> JsResult<Self> {
+        Ok(Self(self.0.symmetric_power(unsigned(k, "power")?)?))
+    }
+
+    #[wasm_bindgen(js_name=exteriorPower)]
+    pub fn exterior_power(&self, k: f64) -> JsResult<Self> {
+        Ok(Self(self.0.exterior_power(unsigned(k, "power")?)?))
+    }
+
+    pub fn twist(&self, chi: &DirichletCharacter, prime: f64) -> JsResult<Self> {
+        Ok(Self(self.0.twist(&chi.0, unsigned(prime, "prime")?)?))
+    }
+}
+
+#[wasm_bindgen]
+impl DirichletCharacter {
+    #[wasm_bindgen(js_name=eulerFactor)]
+    pub fn euler_factor(&self, prime: f64) -> JsResult<EulerFactor> {
+        Ok(EulerFactor(self.0.euler_factor(unsigned(prime, "prime")?)?))
+    }
+}
+
+/// Integer coefficients a(1), …, a(N) of a Dirichlet series.
+#[wasm_bindgen]
+pub struct DirichletSeries(pub(super) Series);
+
+#[wasm_bindgen]
+impl DirichletSeries {
+    #[wasm_bindgen(constructor)]
+    pub fn new(coefficients: &IntVector) -> JsResult<Self> {
+        Ok(Self(Series::new(coefficients.0.clone())?))
+    }
+
+    pub fn unit(through: f64) -> JsResult<Self> {
+        Ok(Self(Series::unit(unsigned(through, "through")?)?))
+    }
+
+    pub fn zeta(through: f64) -> JsResult<Self> {
+        Ok(Self(Series::zeta(unsigned(through, "through")?)?))
+    }
+
+    #[wasm_bindgen(js_name=ramanujanTau)]
+    pub fn ramanujan_tau(through: f64) -> JsResult<Self> {
+        Ok(Self(Series::ramanujan_tau(unsigned(through, "through")?)?))
+    }
+
+    #[wasm_bindgen(js_name=divisorSigma)]
+    pub fn divisor_sigma(k: f64, through: f64) -> JsResult<Self> {
+        Ok(Self(Series::divisor_sigma(
+            bounded(k, 0, 512, "exponent")?,
+            unsigned(through, "through")?,
+        )?))
+    }
+
+    #[wasm_bindgen(js_name=fromCharacter)]
+    pub fn from_character(chi: &DirichletCharacter, through: f64) -> JsResult<Self> {
+        Ok(Self(Series::from_character(
+            &chi.0,
+            unsigned(through, "through")?,
+        )?))
+    }
+
+    /// Call the provider once per prime in ascending order.
+    #[wasm_bindgen(js_name=fromEulerProduct)]
+    pub fn from_euler_product(through: f64, provider: &FactorProvider) -> Result<Self, JsValue> {
+        let n = unsigned(through, "through")?;
+        expand(provider, |f| Series::from_euler_product(n, f))
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn through(&self) -> usize {
+        self.0.through()
+    }
+
+    pub fn truncate(&self, through: f64) -> JsResult<Self> {
+        Ok(Self(self.0.truncate(unsigned(through, "through")?)?))
+    }
+
+    /// One-based lookup. Zero and unknown indices give undefined.
+    pub fn coefficient(&self, n: f64) -> JsResult<Option<Int>> {
+        Ok(self.0.coefficient(unsigned(n, "index")?).cloned().map(Int))
+    }
+
+    pub fn coefficients(&self) -> IntVector {
+        IntVector(self.0.coefficients().to_vec())
+    }
+
+    #[wasm_bindgen(js_name=isMultiplicative)]
+    pub fn is_multiplicative(&self) -> bool {
+        self.0.is_multiplicative()
+    }
+
+    #[wasm_bindgen(js_name=eulerFactor)]
+    pub fn euler_factor(&self, prime: f64) -> JsResult<EulerFactor> {
+        Ok(EulerFactor(self.0.euler_factor(unsigned(prime, "prime")?)?))
+    }
+
+    pub fn convolve(&self, other: &Self) -> JsResult<Self> {
+        Ok(Self(self.0.convolve(&other.0)?))
+    }
+
+    pub fn inverse(&self) -> JsResult<Self> {
+        Ok(Self(self.0.inverse()?))
+    }
+
+    pub fn pow(&self, exponent: f64) -> JsResult<Self> {
+        Ok(Self(self.0.pow(signed(
+            exponent,
+            u32::MAX,
+            "absolute exponent",
+        )?)?))
+    }
+
+    pub fn twist(&self, chi: &DirichletCharacter) -> JsResult<Self> {
+        Ok(Self(self.0.twist(&chi.0)?))
+    }
+
+    pub fn summatory(&self, through: f64) -> JsResult<Int> {
+        Ok(Int(self.0.summatory(unsigned(through, "through")?)?))
+    }
+
+    #[wasm_bindgen(js_name=partialSums)]
+    pub fn partial_sums(&self) -> JsResult<IntVector> {
+        Ok(IntVector(self.0.partial_sums()?))
+    }
+
+    #[wasm_bindgen(js_name=twistedSummatory)]
+    pub fn twisted_summatory(&self, chi: &DirichletCharacter, through: f64) -> JsResult<IntVector> {
+        Ok(IntVector(self.0.twisted_summatory(
+            &chi.0,
+            unsigned(through, "through")?,
+        )?))
+    }
+}
+
+/// Cache the factorizations of the indices 1 through N for repeated products.
+#[wasm_bindgen]
+pub struct EulerProductPlan(Plan);
+
+#[wasm_bindgen]
+impl EulerProductPlan {
+    #[wasm_bindgen(constructor)]
+    pub fn new(through: f64) -> JsResult<Self> {
+        Ok(Self(Plan::new(unsigned(through, "through")?)?))
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn through(&self) -> usize {
+        self.0.through()
+    }
+
+    pub fn expand(&self, provider: &FactorProvider) -> Result<DirichletSeries, JsValue> {
+        expand(provider, |f| self.0.expand(f))
+    }
+}
+
+#[wasm_bindgen]
+extern "C" {
+    #[wasm_bindgen(typescript_type = "((prime: number) => EulerFactor)")]
+    pub type FactorProvider;
+
+    #[wasm_bindgen(method, structural, catch, js_name=call)]
+    fn invoke(
+        this: &FactorProvider,
+        receiver: &JsValue,
+        prime: usize,
+    ) -> Result<ProviderResult, JsValue>;
+
+    pub type ProviderResult;
+    #[wasm_bindgen(method, structural, catch, js_name=copy)]
+    fn copy_factor(this: &ProviderResult) -> Result<JsValue, JsValue>;
+}
+
+fn expand(
+    provider: &FactorProvider,
+    run: impl FnOnce(&mut dyn FnMut(usize) -> puremp::Result<Factor>) -> puremp::Result<Series>,
+) -> Result<DirichletSeries, JsValue> {
+    let mut error = None;
+    let result = run(&mut |p| {
+        // Conversion consumes the JS wrapper. Take a copy so a callback
+        // can return a shared constant for every prime.
+        provider
+            .invoke(&JsValue::UNDEFINED, p)
+            .and_then(|x| x.copy_factor())
+            .and_then(|x| {
+                EulerFactor::try_from_js_value(x)
+                    .map(|factor| factor.0)
+                    .map_err(|_| JsError::new("expected an EulerFactor from the callback").into())
+            })
+            .map_err(|e| {
+                error = Some(e);
+                puremp::Error::Domain
+            })
+    });
+    if let Some(e) = error {
+        return Err(e);
+    }
+    Ok(DirichletSeries(result.map_err(JsError::from)?))
+}

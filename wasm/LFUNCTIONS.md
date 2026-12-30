@@ -103,3 +103,102 @@ See the Rust guides for [Dirichlet characters](../docs/dirichlet_l.md)
 and [complex evaluations](../docs/complex_l.md) for the normalization
 and work bounds. Invalid inputs, poles and exceeded limits throw
 JavaScript errors.
+
+## Local factors and exact Dirichlet series
+
+An `EulerFactor` represents 1/P(X) for an integer polynomial with
+P(0) = 1. Pass the denominator coefficients as an `IntVector` in
+ascending order. The `denominator` getter copies that vector.
+The `coefficients(N)` and `powerSums(N)` methods return vectors
+indexed from 0 through N. Other constructors include
+`fromParameters(vector)`, `fromMatrix(matrix)`,
+`hecke(weight, prime, eigenvalue)` and `ramanujan(prime)`.
+
+```js
+const { DirichletSeries, EulerFactor, EulerProductPlan, Int, IntVector } =
+    require('./pkg/lfunctions/puremp.js');
+const denominator = new IntVector();
+for (const coefficient of ['1', '-1']) {
+    const x = new Int(coefficient);
+    denominator.push(x);
+    x.free();
+}
+const local = new EulerFactor(denominator);
+denominator.free();
+const plan = new EulerProductPlan(100);
+const zeta = plan.expand(() => local);
+const divisors = zeta.pow(2);
+const count = divisors.coefficient(60);
+console.log(count.toString()); // 12
+count.free();
+divisors.free();
+zeta.free();
+plan.free();
+local.free();
+```
+
+Both `DirichletSeries.fromEulerProduct(N, callback)` and
+`plan.expand(callback)` call the provider synchronously at each
+prime in ascending order. Return an `EulerFactor` from the same
+module. The provider can return a shared factor. Exceptions propagate
+to the caller. A plan reuses the index factorizations across products.
+
+A `DirichletSeries` stores integer coefficients a(1) through a(N).
+Use `coefficient(n)` for one-based lookup. A zero or unknown index
+gives `undefined`. In the `IntVector` returned by `coefficients()`,
+index zero holds a(1). Likewise, `partialSums().get(0)` is the sum
+through n = 1. The `twistedSummatory(chi, n)` vector uses character
+exponents and also works with nonreal characters.
+
+The `unit`, `zeta`, `fromCharacter`, `divisorSigma` and
+`ramanujanTau` constructors generate common series. Use
+`convolve`, `inverse`, signed `pow`, `twist` and `truncate`
+for arithmetic. Convolution requires equal bounds. Test the full
+prefix with `isMultiplicative()` before treating the local
+`eulerFactor(p)` values as an Euler product.
+See [Euler factors](../docs/euler_factors.md) and
+[Dirichlet series](../docs/dirichlet_series.md) for limits and identities.
+
+## Exact modular forms
+
+`QExpansion` stores rational coefficients with signed exponents
+from `firstExponent` through `through`. Its `coefficient(n)`
+accepts negative exponents and returns `undefined` outside this
+range. Arithmetic treats lower terms as zero and higher terms as
+unknown. Set a window directly with
+`new QExpansion(first, rationalVector)`, or use the constructors
+`eisenstein(k, N)`, `discriminant(N)`, `jInvariant(N)`,
+`partitions(N)` and `thetaSeries(d, N)`.
+
+For `qProduct(pairs, N)` and `etaQuotient(pairs, N)`, supply a
+flat `Float64Array` of dilation and power pairs. For example,
+`Float64Array.of(1, 24, 2, -24)` specifies η(τ)²⁴/η(2τ)²⁴
+in `etaQuotient`. The `qProduct` method omits the leading q shift.
+Use `theta()`, `serreDerivative(k)`, `hecke(k, m)`, `uOperator(m)`,
+`vOperator(m)` and `twist(chi)` on expansions.
+The standalone `ramanujanTau(n)` returns the single integer τ(n).
+
+```js
+const { ModularFormBasis, QExpansion } = require('./pkg/lfunctions/puremp.js');
+const basis = new ModularFormBasis(12, 50);
+const e12 = QExpansion.eisenstein(12, 50);
+const coordinates = basis.decompose(e12);
+const c = coordinates.get(1);
+console.log(c.toString()); // -432000/691
+const t2 = basis.heckeMatrix(2);
+const eigenvalue = t2.get(1, 1);
+console.log(eigenvalue.toString()); // -24
+eigenvalue.free();
+t2.free();
+c.free();
+coordinates.free();
+e12.free();
+basis.free();
+```
+
+`basis.form(j)` starts with qʲ. The columns of `heckeMatrix(m)`
+are the coordinates of the images of the basis vectors. Matrix
+indices start at zero. `decompose` checks every supplied coefficient,
+and `compose` accepts a `RationalVector` of coordinates.
+See [classical modular forms](../docs/modular_forms.md) for the
+precision requirements and available identities.

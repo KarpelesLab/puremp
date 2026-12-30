@@ -22,7 +22,7 @@ fn check_width(width: usize, actual: usize) -> JsResult<()> {
 /// A sequence of arbitrary-precision integers.
 #[wasm_bindgen]
 #[derive(Default)]
-pub struct IntVector(Vec<Z>);
+pub struct IntVector(pub(crate) Vec<Z>);
 
 #[wasm_bindgen]
 impl IntVector {

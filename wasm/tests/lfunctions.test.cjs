@@ -2,6 +2,8 @@ const assert = require('node:assert/strict');
 const test = require('node:test');
 const {
     Float, Rational, RationalVector, ComplexValue, DirichletCharacter: Character,
+    Int, IntVector, IntMatrix, EulerFactor, EulerProductPlan, DirichletSeries,
+    QExpansion, ModularFormBasis, ramanujanTau,
 } = require('../pkg/lfunctions/puremp.js');
 
 const f = (x, p = 96) => new Float(String(x), p);
@@ -114,4 +116,143 @@ test('invalid periods, offsets, arguments and indices throw', () => {
         assert.throws(() => chi.exponent(x), /integer/);
         assert.throws(() => vector.get(x), /integer/);
     }
+});
+
+function integers(...entries) {
+    const v = new IntVector();
+    for (const entry of entries) {
+        const x = new Int(String(entry));
+        v.push(x);
+        x.free();
+    }
+    return v;
+}
+
+test('Euler factors copy inputs and expand in ascending order', () => {
+    const v = integers(2, 3);
+    const factor = EulerFactor.fromParameters(v);
+    v.free();
+    assert.equal(factor.degree, 2);
+    assert.deepEqual(terms(factor.denominator), ['1', '-5', '6']);
+    assert.deepEqual(terms(factor.coefficients(3)), ['1', '5', '19', '65']);
+    assert.deepEqual(terms(factor.powerSums(3)), ['2', '5', '13', '35']);
+    const matrix = new IntMatrix(2, 2, integers(2, 0, 0, 3));
+    assert.deepEqual(terms(EulerFactor.fromMatrix(matrix).denominator), terms(factor.denominator));
+    const square = factor.symmetricPower(2);
+    const wedge = factor.exteriorPower(2);
+    assert.deepEqual(terms(wedge.denominator), ['1', '-6']);
+    assert.deepEqual(terms(factor.tensor(factor).denominator), terms(square.directSum(wedge).denominator));
+    const beta = Character.quadratic(-4);
+    assert.deepEqual(terms(beta.eulerFactor(3).denominator), ['1', '1']);
+    assert.deepEqual(terms(factor.twist(beta, 2).denominator), ['1']);
+    assert.deepEqual(terms(EulerFactor.ramanujan(2).denominator), ['1', '24', '2048']);
+});
+
+test('Euler product plans support shared results and propagate exceptions', () => {
+    const local = new EulerFactor(integers(1, -1));
+    const plan = new EulerProductPlan(12);
+    assert.equal(plan.through, 12);
+    const seen = [];
+    const zeta = plan.expand(p => {
+        seen.push(p);
+        return local;
+    });
+    assert.deepEqual(seen, [2, 3, 5, 7, 11]);
+    assert.equal(local.degree, 1);
+    assert.deepEqual(terms(zeta.coefficients()), Array(12).fill('1'));
+    const tau = DirichletSeries.ramanujanTau(12);
+    const exact = DirichletSeries.fromEulerProduct(12, p => EulerFactor.hecke(12, p, tau.coefficient(p)));
+    assert.deepEqual(terms(exact.coefficients()), terms(tau.coefficients()));
+    assert.deepEqual(terms(plan.expand(p => tau.eulerFactor(p)).coefficients()), terms(tau.coefficients()));
+    const sentinel = new Error('stop at 5');
+    assert.throws(() => plan.expand(p => {
+        if (p === 5) throw sentinel;
+        return local;
+    }), error => error === sentinel);
+    assert.throws(() => DirichletSeries.fromEulerProduct(10, () => f(1)), /EulerFactor/);
+    assert.deepEqual(terms(plan.expand(() => local).coefficients()), Array(12).fill('1'));
+});
+
+test('exact Dirichlet arithmetic, twists and summatory functions', () => {
+    const zeta = DirichletSeries.zeta(50);
+    const mu = zeta.inverse();
+    assert.deepEqual(terms(mu.truncate(6).coefficients()), ['1', '-1', '-1', '0', '-1', '1']);
+    assert.deepEqual(terms(mu.coefficients()), terms(zeta.pow(-1).coefficients()));
+    assert.deepEqual(terms(zeta.convolve(mu).coefficients()), terms(DirichletSeries.unit(50).coefficients()));
+    assert.deepEqual(terms(zeta.pow(2).coefficients()), terms(DirichletSeries.divisorSigma(0, 50).coefficients()));
+    const beta = Character.quadratic(-4);
+    assert.deepEqual(terms(zeta.twist(beta).coefficients()), terms(DirichletSeries.fromCharacter(beta, 50).coefficients()));
+    assert.equal(zeta.summatory(42).toString(), '42');
+    assert.equal(zeta.partialSums().get(41).toString(), '42');
+    assert.deepEqual(terms(zeta.twistedSummatory(quartic(), 10)), ['2', '2', '2', '2']);
+    assert.equal(mu.isMultiplicative(), true);
+    assert.equal(mu.through, 50);
+    assert.equal(mu.coefficient(0), undefined);
+    assert.equal(mu.coefficient(51), undefined);
+    const series = new DirichletSeries(integers(1, 2, '18446744073709551617'));
+    assert.equal(series.coefficient(3).toString(), '18446744073709551617');
+    assert.throws(() => series.convolve(zeta), /domain/);
+});
+
+test('formal Laurent windows, Hecke actions and q products', () => {
+    const j = QExpansion.jInvariant(20);
+    assert.equal(j.firstExponent, -1);
+    assert.equal(j.through, 20);
+    assert.equal(j.coefficient(-2), undefined);
+    assert.deepEqual(terms(j.truncate(1).coefficients()), ['1', '744', '196884']);
+    assert.equal(j.hecke(0, 2).coefficient(-2).toString(), '1/2');
+    assert.deepEqual(terms(j.vOperator(3).uOperator(3).coefficients()), terms(j.coefficients()));
+    const delta = QExpansion.discriminant(50);
+    const e2 = QExpansion.eisenstein(2, 50);
+    assert.deepEqual(terms(delta.theta().coefficients()), terms(e2.mul(delta).coefficients()));
+    assert.equal(delta.hecke(12, 6).coefficient(1).toString(), ramanujanTau(6).toString());
+    assert.equal(delta.serreDerivative(12).coefficient(20).toString(), '0');
+    const beta = Character.quadratic(-4);
+    const twisted = delta.twist(beta).toDirichletSeries();
+    assert.equal(twisted.coefficient(3).toString(), '-252');
+    const eta = QExpansion.etaQuotient(Float64Array.of(1, 24), 50);
+    assert.deepEqual(terms(eta.coefficients()), terms(delta.coefficients()));
+    const p = QExpansion.qProduct(Float64Array.of(1, -1), 100);
+    assert.deepEqual(terms(p.coefficients()), terms(QExpansion.partitions(100).coefficients()));
+    assert.equal(p.coefficient(100).toString(), '190569292');
+    assert.equal(QExpansion.thetaSeries(4, 20).coefficient(5).toString(), '48');
+    const shifted = new QExpansion(-2, j.coefficients());
+    assert.equal(shifted.coefficient(0).toString(), '196884');
+    assert.equal(shifted.scale(new Rational('1/3')).coefficient(-2).toString(), '1/3');
+});
+
+test('level-one coordinates and exact Hecke matrices', () => {
+    const basis = new ModularFormBasis(12, 40);
+    assert.equal(basis.dimension, 2);
+    assert.equal(basis.weight, 12);
+    assert.equal(basis.through, 40);
+    const e12 = QExpansion.eisenstein(12, 40);
+    const coordinates = basis.decompose(e12);
+    assert.deepEqual(terms(coordinates), ['1', '-432000/691']);
+    assert.deepEqual(terms(basis.compose(coordinates).coefficients()), terms(e12.coefficients()));
+    const delta = basis.form(1);
+    assert.equal(delta.coefficient(2).toString(), '-24');
+    const matrix = basis.heckeMatrix(2);
+    assert.equal(matrix.rows, 2);
+    assert.equal(matrix.cols, 2);
+    assert.equal(matrix.get(1, 0).toString(), '-1296000');
+    assert.equal(matrix.get(1, 1).toString(), '-24');
+    assert.throws(() => matrix.get(2, 0), /bounds/);
+    assert.throws(() => basis.form(2), /bounds/);
+    assert.throws(() => basis.decompose(QExpansion.eisenstein(8, 40)), /domain/);
+    assert.throws(() => e12.toDirichletSeries(), /domain/);
+});
+
+test('exact series reject invalid bounds and fractional parameters', () => {
+    assert.throws(() => new EulerFactor(integers(2, -1)), /domain/);
+    assert.throws(() => new EulerProductPlan(2 ** 32), /integer/);
+    assert.throws(() => DirichletSeries.zeta(5).pow(-1.5), /integer/);
+    assert.throws(() => DirichletSeries.zeta(-1), /integer/);
+    assert.throws(() => QExpansion.jInvariant(1).coefficient(-0.5), /integer/);
+    assert.throws(() => QExpansion.qProduct(Float64Array.of(1, -2, 3), 10), /pairs/);
+    assert.throws(() => QExpansion.qProduct(Float64Array.of(1, -0.5), 10), /integer/);
+    assert.throws(() => QExpansion.etaQuotient(Float64Array.of(1, 1), 10), /domain/);
+    assert.throws(() => QExpansion.eisenstein(3, 10), /domain/);
+    assert.throws(() => new ModularFormBasis(24, 1), /domain/);
+    assert.throws(() => ramanujanTau(NaN), /integer/);
 });

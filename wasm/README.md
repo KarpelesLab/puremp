@@ -52,7 +52,8 @@ browser, serve `pkg/web` over HTTP with the `.wasm` file served as
 ### L-functions
 
 The [optional L-functions package](LFUNCTIONS.md) adds exact Dirichlet
-characters and real and complex L-values, derivatives and completions.
+characters, Euler factors, Dirichlet series and modular forms, along
+with real and complex L-values, derivatives and completions.
 Build and test it separately with `npm run build:lfunctions` and
 `npm run test:lfunctions`. It has its own entry point at
 `pkg/lfunctions/puremp.js`.

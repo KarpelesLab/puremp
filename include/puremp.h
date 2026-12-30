@@ -734,6 +734,39 @@ PurempInt *puremp_mertens_plan_mertens(const PurempMertensPlan *plan, uint64_t n
 PurempInt *puremp_mertens_plan_euler_phi_summatory(const PurempMertensPlan *plan, uint64_t n);
 PurempInt *puremp_mertens_plan_mertens_and_totient(const PurempMertensPlan *plan, uint64_t n, PurempInt **totient);
 
+/* Count squarefree or k-free positive integers through n for k >= 2.
+ * The plan accepts all uint64_t bounds. Queries above its bound give NULL.
+ * The through accessor returns one on success. On error (including either
+ * NULL pointer) it returns zero and leaves the output untouched. */
+PurempInt *puremp_dirichlet_series_squarefree_count(uint64_t n);
+PurempInt *puremp_dirichlet_series_power_free_count(uint32_t k, uint64_t n);
+typedef struct PurempPowerFreePlan PurempPowerFreePlan;
+PurempPowerFreePlan *puremp_power_free_plan_new(uint32_t k, uint64_t through);
+void puremp_power_free_plan_free(PurempPowerFreePlan *plan);
+uint32_t puremp_power_free_plan_exponent(const PurempPowerFreePlan *plan); /* 0 on error */
+int puremp_power_free_plan_through(const PurempPowerFreePlan *plan, uint64_t *through);
+PurempInt *puremp_power_free_plan_count(const PurempPowerFreePlan *plan, uint64_t n);
+
+/* Families of characters modulo q in 1..65536. An optional conductor f
+ * must be a positive divisor of q. Primitive means f = q.
+ * By-parity calls return an owned 1-by-2 matrix, even then odd.
+ * Orthogonality sums chi(a) times the complex conjugate of chi(b).
+ * Second moments sum the squared absolute values of the twists through n
+ * without dividing by the family size. */
+typedef struct PurempCharacterFamily PurempCharacterFamily;
+PurempCharacterFamily *puremp_character_family_all(size_t q);
+PurempCharacterFamily *puremp_character_family_primitive(size_t q);
+PurempCharacterFamily *puremp_character_family_of_conductor(size_t q, size_t f);
+void puremp_character_family_free(PurempCharacterFamily *family);
+size_t puremp_character_family_modulus(const PurempCharacterFamily *family); /* 0 on error */
+size_t puremp_character_family_conductor(const PurempCharacterFamily *family); /* 0 if unrestricted, SIZE_MAX on error */
+size_t puremp_character_family_count(const PurempCharacterFamily *family); /* SIZE_MAX on error */
+PurempMatrix *puremp_character_family_counts_by_parity(const PurempCharacterFamily *family);
+int32_t puremp_character_family_orthogonality(const PurempCharacterFamily *family, size_t a, size_t b); /* INT32_MIN on error */
+PurempMatrix *puremp_character_family_orthogonality_by_parity(const PurempCharacterFamily *family, size_t a, size_t b);
+PurempInt *puremp_character_family_twisted_second_moment(const PurempCharacterFamily *family, const PurempDirichletSeries *s, size_t n);
+PurempMatrix *puremp_character_family_twisted_second_moment_by_parity(const PurempCharacterFamily *family, const PurempDirichletSeries *s, size_t n);
+
 /* Finite sum of a(n) n^(-x) through N, with no tail estimate.
  * At integer x the exact rational sum allows up to 2^24 bits of index
  * powers, counted as |x| times each active index bit length for n > 1.

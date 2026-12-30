@@ -123,13 +123,13 @@ pub unsafe extern "C" fn puremp_character_from_exponents(
 }
 
 macro_rules! inspect {
-    ($name:ident($handle_arg:ident: $handle:ident $(, $n:ident)?) -> $out:ty, $error:expr, $body:expr, $doc:literal) => {
+    ($name:ident($handle_arg:ident: $handle:ident $(, $n:ident)*) -> $out:ty, $error:expr, $body:expr, $doc:literal) => {
         #[doc=$doc]
         ///
         /// # Safety
         /// The handle must be null or live and of the indicated type.
         #[unsafe(no_mangle)]
-        pub unsafe extern "C" fn $name($handle_arg: *const $handle $(, $n:usize)?) -> $out {
+        pub unsafe extern "C" fn $name($handle_arg: *const $handle $(, $n:usize)*) -> $out {
             catch_unwind(AssertUnwindSafe(|| {
                 let $handle_arg = &unsafe { $handle_arg.as_ref() }?.0;
                 Some($body)

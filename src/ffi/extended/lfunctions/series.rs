@@ -353,9 +353,11 @@ operation! {
     }
 }
 
+mod family;
 mod forms;
 mod quadratic;
 mod summatory;
+pub use family::*;
 pub use forms::*;
 pub use quadratic::*;
 pub use summatory::*;

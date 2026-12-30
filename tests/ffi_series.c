@@ -146,6 +146,80 @@ static void series(void) {
         puremp_dirichlet_series_free(handles[i]);
 }
 
+static void power_free(void) {
+    integer(puremp_dirichlet_series_squarefree_count(1000000000000), 607927102274);
+    integer(puremp_dirichlet_series_power_free_count(3, 100), 85);
+    assert(!puremp_dirichlet_series_power_free_count(1, 100));
+    assert(!puremp_power_free_plan_new(0, UINT64_MAX));
+    assert(!puremp_power_free_plan_exponent(NULL));
+    assert(!puremp_power_free_plan_count(NULL, 0));
+    puremp_power_free_plan_free(NULL);
+    uint64_t n = 42;
+    assert(!puremp_power_free_plan_through(NULL, &n) && n == 42);
+    PurempPowerFreePlan *p = puremp_power_free_plan_new(2, 100);
+    assert(p && puremp_power_free_plan_exponent(p) == 2);
+    assert(!puremp_power_free_plan_through(p, NULL));
+    assert(puremp_power_free_plan_through(p, &n) && n == 100);
+    integer(puremp_power_free_plan_count(p, 0), 0);
+    integer(puremp_power_free_plan_count(p, n), 61);
+    assert(!puremp_power_free_plan_count(p, n + 1));
+    puremp_power_free_plan_free(p);
+    p = puremp_power_free_plan_new(UINT32_MAX, UINT64_MAX);
+    assert(puremp_power_free_plan_exponent(p) == UINT32_MAX);
+    assert(puremp_power_free_plan_through(p, &n) && n == UINT64_MAX);
+    PurempInt *large = puremp_power_free_plan_count(p, n);
+    puremp_power_free_plan_free(p);
+    PurempInt *expected = puremp_int_from_str("18446744073709551615");
+    assert(large && expected && puremp_int_cmp(large, expected) == 0);
+    puremp_int_free(large);
+    puremp_int_free(expected);
+}
+
+static void character_families(void) {
+    assert(!puremp_character_family_all(0));
+    assert(!puremp_character_family_primitive(65537));
+    assert(!puremp_character_family_of_conductor(5, 3));
+    assert(!puremp_character_family_modulus(NULL));
+    assert(puremp_character_family_conductor(NULL) == SIZE_MAX);
+    assert(puremp_character_family_count(NULL) == SIZE_MAX);
+    assert(!puremp_character_family_counts_by_parity(NULL));
+    assert(puremp_character_family_orthogonality(NULL, 0, 0) == INT32_MIN);
+    assert(!puremp_character_family_orthogonality_by_parity(NULL, 0, 0));
+    puremp_character_family_free(NULL);
+
+    PurempCharacterFamily *f = puremp_character_family_all(5);
+    assert(f && puremp_character_family_modulus(f) == 5);
+    assert(puremp_character_family_conductor(f) == 0);
+    assert(puremp_character_family_count(f) == 4);
+    assert(puremp_character_family_orthogonality(f, 1, 6) == 4);
+    puremp_character_family_free(f);
+    f = puremp_character_family_primitive(2);
+    assert(puremp_character_family_count(f) == 0);
+    puremp_character_family_free(f);
+    f = puremp_character_family_of_conductor(15, 5);
+    assert(puremp_character_family_modulus(f) == 15);
+    assert(puremp_character_family_conductor(f) == 5);
+    assert(puremp_character_family_count(f) == 3);
+    row(puremp_character_family_counts_by_parity(f), 2, (const char *[]) { "1", "2" });
+    assert(puremp_character_family_orthogonality(f, 1, 6) == 0);
+    assert(puremp_character_family_orthogonality(f, 1, 2) == -1);
+    row(puremp_character_family_orthogonality_by_parity(f, 1, 4), 2, (const char *[]) { "1", "-2" });
+
+    PurempDirichletSeries *s = puremp_dirichlet_series_zeta(3);
+    assert(!puremp_character_family_twisted_second_moment(NULL, s, 0));
+    assert(!puremp_character_family_twisted_second_moment(f, NULL, 0));
+    assert(!puremp_character_family_twisted_second_moment(f, s, 4));
+    assert(!puremp_character_family_twisted_second_moment_by_parity(NULL, s, 0));
+    assert(!puremp_character_family_twisted_second_moment_by_parity(f, NULL, 0));
+    assert(!puremp_character_family_twisted_second_moment_by_parity(f, s, SIZE_MAX));
+    PurempInt *total = puremp_character_family_twisted_second_moment(f, s, 3);
+    PurempMatrix *moments = puremp_character_family_twisted_second_moment_by_parity(f, s, 3);
+    puremp_dirichlet_series_free(s);
+    puremp_character_family_free(f);
+    integer(total, 4);
+    row(moments, 2, (const char *[]) { "0", "4" });
+}
+
 static void summatory(void) {
     integer(puremp_dirichlet_series_divisor_count_summatory(0), 0);
     integer(puremp_dirichlet_series_divisor_count_summatory(1000000000000), 27785452449086);
@@ -911,6 +985,8 @@ int main(void) {
     integer_matrices();
     series();
     summatory();
+    power_free();
+    character_families();
     log_derivative();
     finite_sums();
     expansions();

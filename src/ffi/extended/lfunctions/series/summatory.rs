@@ -1,6 +1,6 @@
 //! Exact summatory functions with scalar endpoints and reusable sieves.
 use super::*;
-use crate::lfunctions::MertensPlan;
+use crate::lfunctions::{MertensPlan, PowerFreePlan};
 
 constructor!(
     puremp_dirichlet_series_divisor_count_summatory(n: u64) -> PurempInt,
@@ -66,4 +66,58 @@ pub unsafe extern "C" fn puremp_mertens_plan_mertens_and_totient(
         unsafe { totient.write(to_handle(phi)) };
         Some(result)
     })
+}
+
+constructor!(
+    puremp_dirichlet_series_squarefree_count(n: u64) -> PurempInt,
+    DirichletSeries::squarefree_count
+);
+constructor!(
+    puremp_dirichlet_series_power_free_count(k: u32, n: u64) -> PurempInt,
+    DirichletSeries::power_free_count
+);
+
+/// Shared sieve for counts of k-free integers.
+pub struct PurempPowerFreePlan(PowerFreePlan);
+constructor!(
+    puremp_power_free_plan_new(k: u32, through: u64) -> PurempPowerFreePlan,
+    PowerFreePlan::new
+);
+aggregate::release!(puremp_power_free_plan_free, PurempPowerFreePlan);
+inspect!(
+    puremp_power_free_plan_exponent(plan: PurempPowerFreePlan) -> u32,
+    0,
+    plan.exponent(),
+    "Exponent k, or zero on error."
+);
+
+/// Write the inclusive bound and return one. All u64 bounds are valid.
+/// On error return zero and leave the output untouched.
+///
+/// # Safety
+/// A non-null plan must be live. The output must be null or a writable
+/// location for a u64, disjoint from the plan.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn puremp_power_free_plan_through(
+    plan: *const PurempPowerFreePlan,
+    through: *mut u64,
+) -> c_int {
+    catch_unwind(AssertUnwindSafe(|| {
+        let plan = unsafe { plan.as_ref() }?;
+        if through.is_null() {
+            return None;
+        }
+        unsafe { through.write(plan.0.through()) };
+        Some(1)
+    }))
+    .ok()
+    .flatten()
+    .unwrap_or(0)
+}
+
+operation! {
+    /// Count k-free integers at most n in the plan's range.
+    fn puremp_power_free_plan_count(plan: PurempPowerFreePlan; n: u64) -> PurempInt {
+        plan.count(n).ok()
+    }
 }

@@ -505,6 +505,11 @@ both!(
     puremp_complex_riemann_xi,
     checked_riemann_xi
 );
+both!(
+    puremp_float_riemann_xi_derivative,
+    puremp_complex_riemann_xi_derivative,
+    checked_riemann_xi_derivative
+);
 evaluate!(
     puremp_float_riemann_siegel_theta(t: PurempFloat) -> PurempFloat,
     Float::checked_riemann_siegel_theta

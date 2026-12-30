@@ -93,6 +93,7 @@ macro_rules! shared_functions {
             dirichlet_eta => dirichletEta: checked_dirichlet_eta;
             dirichlet_beta => dirichletBeta: checked_dirichlet_beta;
             riemann_xi => riemannXi: checked_riemann_xi;
+            riemann_xi_derivative => riemannXiDerivative: checked_riemann_xi_derivative;
             zeta_regularized => zetaRegularized: checked_zeta_regularized;
             zeta_derivative => zetaDerivative: checked_zeta_derivative;
             zeta_regularized_derivative => zetaRegularizedDerivative: checked_zeta_regularized_derivative;

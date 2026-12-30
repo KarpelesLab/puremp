@@ -182,9 +182,11 @@ s = 1. For a positive `Float` offset a, use `hurwitzZeta(a)`,
 of these four names to pass an exact rational offset.
 
 Both numeric types also provide the entire Riemann `riemannXi()`,
-including its values at zero and one. For a real argument t,
-`riemannSiegelTheta()` and `riemannSiegelThetaDerivative()` return
-the continuous phase θ(t) and its derivative for |t| ≤ 2³⁰.
+including its values at zero and one. `riemannXiDerivative()` is
+purely imaginary on the critical line and vanishes at 1/2.
+For a real argument t, `riemannSiegelTheta()` and
+`riemannSiegelThetaDerivative()` return the continuous phase θ(t)
+and its derivative for |t| ≤ 2³⁰.
 Use `hardyZ()` and `hardyZDerivative()` for the real Hardy Z function
 and its derivative through |t| ≤ 1024. See
 [complex zeta](../docs/complex_zeta.md) for the conventions.

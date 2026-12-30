@@ -117,6 +117,10 @@ int main(void) {
     check(puremp_complex_gamma_c_derivative(s, 53, 0), -0.7687478924268658, 0);
     check(puremp_complex_completed_zeta_derivative(z, 53, 0), 0.13754328717772893, 0);
     check(puremp_character_completed_l_derivative(principal, z, 53, 0), 0.13754328717772893, 0);
+    expect(puremp_float_riemann_xi_derivative(one, 53, 0), 0.011547854483060517);
+    check(puremp_complex_riemann_xi_derivative(z, 53, 0), -0.06565338350577613, 0);
+    assert(!puremp_float_riemann_xi_derivative(one, 53, 5));
+    assert(!puremp_complex_riemann_xi_derivative(NULL, 53, 0));
     assert(!puremp_complex_gamma_r_derivative(z, 53, 0));
     assert(!puremp_complex_gamma_c_derivative(NULL, 53, 0));
     assert(!puremp_complex_completed_zeta_derivative(s, 53, 0));

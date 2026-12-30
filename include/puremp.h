@@ -645,6 +645,9 @@ PurempComplex *puremp_complex_dirichlet_beta(const PurempComplex *s, uint64_t pr
  * Hardy Z(t) = exp(i*theta(t)) zeta(1/2+i*t) is real and even. */
 PurempFloat *puremp_float_riemann_xi(const PurempFloat *s, uint64_t precision, int rounding);
 PurempComplex *puremp_complex_riemann_xi(const PurempComplex *s, uint64_t precision, int rounding);
+/* The first derivative vanishes at 1/2 and is purely imaginary on Re(s)=1/2. */
+PurempFloat *puremp_float_riemann_xi_derivative(const PurempFloat *s, uint64_t precision, int rounding);
+PurempComplex *puremp_complex_riemann_xi_derivative(const PurempComplex *s, uint64_t precision, int rounding);
 PurempFloat *puremp_float_riemann_siegel_theta(const PurempFloat *t, uint64_t precision, int rounding);
 /* The derivative is even and requires |t| <= 2^30. Gram points solve
  * theta(t) = n*pi on [9, 2^30], for -1 <= n <= 3068616521 and 1 to 8160 bits. */

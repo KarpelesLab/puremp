@@ -244,8 +244,8 @@ _r.optional("riemann_zeta_at_nonpositive", _R, _U64)
 for _name in ("bernoulli_polynomial", "euler_polynomial", "hurwitz_zeta_at_nonpositive"):
     _r.optional(_name, _R, _R, _U64)
 for _api in (_c, _f):
-    for _name in ("dirichlet_eta", "dirichlet_beta", "riemann_xi", "zeta_regularized",
-                  "zeta_derivative", "zeta_regularized_derivative"):
+    for _name in ("dirichlet_eta", "dirichlet_beta", "riemann_xi", "riemann_xi_derivative",
+                  "zeta_regularized", "zeta_derivative", "zeta_regularized_derivative"):
         _api.optional(_name, _api.ptr, _api.ptr, _U64, _CInt)
     for _suffix in ("", "_regularized", "_derivative", "_regularized_derivative"):
         _name = "hurwitz_zeta" + _suffix
@@ -849,6 +849,10 @@ class _ZetaFunctions:
     def riemann_xi(self, precision=None, rounding=RoundingMode.NEAREST):
         """Return the entire Riemann xi function, with xi(0) = xi(1) = 1/2."""
         return self._special("riemann_xi", precision, rounding)
+
+    def riemann_xi_derivative(self, precision=None, rounding=RoundingMode.NEAREST):
+        """Return the first derivative of Riemann xi, with xi'(1-s) = -xi'(s)."""
+        return self._special("riemann_xi_derivative", precision, rounding)
 
 
 class Float(_Number, _ZetaFunctions):

@@ -411,6 +411,12 @@ test('exact series reject invalid bounds and fractional parameters', () => {
 test('Riemann xi, continuous theta and Hardy Z', () => {
     assert.equal(f(1).riemannXi().toNumber(), 0.5);
     assert.equal(f(0).riemannXi().toNumber(), 0.5);
+    assert.equal(f(0.5).riemannXiDerivative().toNumber(), 0);
+    assert.equal(f(1).riemannXiDerivative().toFixed(16), '0.0115478544830605');
+    const d = z(0.5, 14.125).riemannXiDerivative(97, 'up');
+    assert.equal(d.imag.precision, 97);
+    assert.equal(d.real.toNumber(), 0);
+    assert.equal(d.imag.toFixed(16), '0.0013983605364016');
     const xi = z(-2.25, 1.5).riemannXi();
     const reflected = z(3.25, -1.5).riemannXi();
     assert.equal(xi.real.compare(reflected.real), 0);

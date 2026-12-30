@@ -108,6 +108,18 @@ class Periods(unittest.TestCase):
 
 
 class Completed(unittest.TestCase):
+    def test_entire_xi(self):
+        self.assertEqual(Float(0.5).riemann_xi_derivative(), 0)
+        self.assertEqual(Float(1).riemann_xi_derivative(), 0.011547854483060517)
+        self.assertEqual(Complex(-2).riemann_xi_derivative(), -0.06565338350577613)
+        s = Complex(0.5, 14.125, 81)
+        d = s.riemann_xi_derivative()
+        self.assertEqual(d.precision, 81)
+        self.assertEqual(d.real, 0)
+        self.assertEqual(d, -(1-s).riemann_xi_derivative())
+        self.assertEqual(s.riemann_xi_derivative(53, RoundingMode.TOWARD_NEGATIVE),
+                         -(1-s).riemann_xi_derivative(53, RoundingMode.TOWARD_POSITIVE))
+
     def test_slopes(self):
         self.assertEqual(Complex(1).gamma_r_derivative(), -1.5541199559354117)
         self.assertEqual(Complex(1).gamma_c_derivative(), -0.7687478924268658)

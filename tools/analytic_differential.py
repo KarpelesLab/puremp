@@ -74,6 +74,8 @@ FIXED = (
      -1, 4, -1, 5, -1, 3, -1, 6, -1, 6, -1, 3, -1, 5, -1, 4),
     ("psi", 113, 10, 512, -24652, 3),
     ("psi", 384, 1, -13, 0, 64),
+    ("psi", 64, 1, -15, -1, 64),
+    ("psi", 128, 4, -120, -14, 64),
     ("stieltjes", 73, 0, 0, 0, 1, 3, 4),
     ("l", 81, 0, 1, 0, *character(5)),
     ("l", 115, 2, -13, 3, *character(5, 2)),
@@ -662,9 +664,10 @@ def rounded(row, guard):
         # At a pole either component can be smaller than the dominant
         # singular term by (order+2) powers of the displacement.
         extra = (row[5]+2)*row[2]
-    if row[0] == "psi" and row[3] < 0 and not row[4]:
-        # High even orders at negative half-integers can lose the
-        # leading terms of the recurrence in exact cancellation.
+    if row[0] == "psi" and row[3] < 0 and (not row[4] or 2*row[3] % (1 << row[2]) == 0):
+        # For negative integral and half-integral real parts, equal
+        # distances to poles can cancel a whole component of the
+        # leading terms, even off the real axis.
         extra += 6 * row[5]
     if row[0] == "psi" and 2*row[3] == 1 << row[2]:
         # The reflection formula can make one component exponentially

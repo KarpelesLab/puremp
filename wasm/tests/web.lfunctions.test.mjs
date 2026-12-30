@@ -35,6 +35,11 @@ test('web special functions, Gram points and certified critical-line zeros', () 
     root.free();
     assert.equal(enclosure.hardyZ().containsZero(), true);
     assert.equal(enclosure.hardyZDerivative().containsZero(), false);
+    const range = new Interval(f(14), f(26));
+    const roots = range.hardyZZeros(f('1e-20'), 256);
+    range.free();
+    assert.deepEqual(roots.map(r => r.midpoint().toFixed(6)), ['14.134725', '21.022040', '25.010858']);
+    for (const r of roots) r.free();
 });
 
 test('web Euler-product callback, finite sums and coefficient bounds', () => {

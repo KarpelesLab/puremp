@@ -496,6 +496,30 @@ test('Hardy Z derivatives, interval bounds and certified critical-line zeros', (
     assert.equal(broad.evaluations, 2);
 });
 
+test('complete Hardy Z searches return independently owned intervals or fail', () => {
+    const tol = f('1e-20');
+    const empty = new Interval(f(8), f(10));
+    assert.deepEqual(empty.hardyZZeros(tol, 96), []);
+    empty.free();
+    const range = new Interval(f(282), f(284));
+    assert.throws(() => range.hardyZZeros(f(0), 96), /domain/);
+    assert.throws(() => range.hardyZZeros(tol, 2), /resource/);
+    for (const budget of [-1, 1.5, 2 ** 32, Infinity]) {
+        assert.throws(() => range.hardyZZeros(tol, budget), /integer/);
+    }
+    const roots = range.hardyZZeros(tol, 96);
+    range.free();
+    assert.ok(Array.isArray(roots));
+    assert.equal(roots.length, 2);
+    assert.ok(roots.every(r => r instanceof Interval && r.width().compare(tol) <= 0));
+    assert.ok(roots[0].upper.compare(roots[1].lower) < 0);
+    tol.free();
+    assert.ok(roots[0].contains(f('282.4651147650520962330272011865010242055068', 136)));
+    roots[0].free();
+    assert.ok(roots[1].contains(f('283.2111857332338674204938379433289382984557', 136)));
+    roots[1].free();
+});
+
 test('interval endpoints round outwards and invalid brackets fail', () => {
     const third = Interval.fromRational(new Rational('1/3'), 72);
     assert.ok(third.contains(f('1/3', 140)));

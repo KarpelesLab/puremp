@@ -85,6 +85,16 @@ impl Interval {
                 .hardy_z_zero(&tolerance.0, unsigned(budget, "budget")?)?,
         ))
     }
+
+    /// Isolate all simple zeros in order, or fail the entire search.
+    /// Each interval in the returned array is independently owned.
+    #[wasm_bindgen(js_name=hardyZZeros)]
+    pub fn hardy_z_zeros(&self, tolerance: &Float, budget: f64) -> JsResult<Vec<Interval>> {
+        let roots = self
+            .0
+            .hardy_z_zeros(&tolerance.0, unsigned(budget, "budget")?)?;
+        Ok(roots.into_iter().map(Interval).collect())
+    }
 }
 
 /// A bracket containing at least one zero.

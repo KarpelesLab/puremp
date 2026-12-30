@@ -169,6 +169,30 @@ hi.free();
 lo.free();
 ```
 
+Use `hardyZZeros(tolerance, budget)` to isolate every zero in the
+interval, even when the endpoint signs agree. The result is an array
+of independently owned `Interval` objects in increasing order. These
+intervals are strictly disjoint and each encloses one simple zero
+within the requested absolute width. An empty array proves there
+are no zeros. The budget covers the entire search and refinement.
+An invalid tolerance, insufficient precision or exhausted budget
+throws an exception without returning partial results.
+
+```js
+const { Float, Interval } = require('./pkg/lfunctions/puremp.js');
+const lo = new Float('282', 96);
+const hi = new Float('284', 96);
+const range = new Interval(lo, hi);
+const tolerance = new Float('1e-20', 96);
+const roots = range.hardyZZeros(tolerance, 96);
+range.free();
+console.log(roots.length); // 2
+for (const root of roots) root.free();
+tolerance.free();
+hi.free();
+lo.free();
+```
+
 ### Stieltjes constants
 
 The coefficients use the expansion

@@ -947,6 +947,11 @@ PurempMatrix *puremp_modular_form_basis_hecke_matrix(const PurempModularFormBasi
  * A zero-dimensional space gives a 0 by 0 matrix and both polynomials are one. */
 size_t puremp_modular_form_basis_cusp_dimension(const PurempModularFormBasis *b);
 PurempInt *puremp_modular_form_basis_cusp_hecke_trace(const PurempModularFormBasis *b, size_t m);
+/* Tr(T_m T_n) accepts m and n independently from 1 through 65536.
+ * Power traces are one row of Tr(T_m^j), j=0..through, starting with
+ * the dimension. The upper exponent is at most 65536. */
+PurempInt *puremp_modular_form_basis_cusp_hecke_product_trace(const PurempModularFormBasis *b, size_t m, size_t n);
+PurempMatrix *puremp_modular_form_basis_cusp_hecke_power_traces(const PurempModularFormBasis *b, size_t m, size_t through);
 PurempMatrix *puremp_modular_form_basis_cusp_hecke_matrix(const PurempModularFormBasis *b, size_t m);
 PurempMatrix *puremp_modular_form_basis_cusp_hecke_polynomial(const PurempModularFormBasis *b, size_t m);
 PurempEulerFactor *puremp_modular_form_basis_cusp_euler_factor(const PurempModularFormBasis *b, size_t p);
@@ -961,10 +966,14 @@ PurempEulerFactor *puremp_modular_form_basis_cusp_euler_factor(const PurempModul
 typedef struct PurempLevelOneCuspForm PurempLevelOneCuspForm;
 PurempLevelOneCuspForm *puremp_level_one_cusp_form_discriminant(void);
 PurempLevelOneCuspForm *puremp_modular_form_basis_cusp_form(const PurempModularFormBasis *b, const PurempQExpansion *f);
+/* The form with Fourier coefficients Tr(T_n), for positive even weight. */
+PurempLevelOneCuspForm *puremp_modular_form_basis_cusp_trace_form(const PurempModularFormBasis *b);
 void puremp_level_one_cusp_form_free(PurempLevelOneCuspForm *f);
 uint32_t puremp_level_one_cusp_form_weight(const PurempLevelOneCuspForm *f);
 int puremp_level_one_cusp_form_root_number(const PurempLevelOneCuspForm *f);
 PurempQExpansion *puremp_level_one_cusp_form_q_expansion(const PurempLevelOneCuspForm *f, size_t through);
+/* One coefficient, including n=0. Every prime divisor of n must be <=65536. */
+PurempRat *puremp_level_one_cusp_form_coefficient(const PurempLevelOneCuspForm *f, size_t n);
 /* T_m f for 1 <= m <= 65536. The result can be expanded independently. */
 PurempLevelOneCuspForm *puremp_level_one_cusp_form_hecke(const PurempLevelOneCuspForm *f, size_t m);
 /* Critical integers satisfy 1 <= s < k. Completion multiplies L(f,s) by
@@ -974,6 +983,33 @@ PurempFloat *puremp_level_one_cusp_form_l(const PurempLevelOneCuspForm *f, uint3
 PurempFloat *puremp_level_one_cusp_form_completed_l(const PurempLevelOneCuspForm *f, uint32_t s, uint64_t precision, int rounding);
 PurempFMatrix *puremp_level_one_cusp_form_critical_values(const PurempLevelOneCuspForm *f, uint64_t precision, int rounding);
 PurempFMatrix *puremp_level_one_cusp_form_completed_critical_values(const PurempLevelOneCuspForm *f, uint64_t precision, int rounding);
+
+/* --- Exact normalized level-one Hecke eigenforms ---
+ *
+ * Requires nonzero cusp dimension d. Each root a of the monic
+ * characteristic polynomial chi of T_2 gives a normalized eigenform
+ * with nth coefficient N_n(a) / chi'(a). The roots are certified simple.
+ * Returned handles are independently owned. Weight gives UINT32_MAX
+ * on error. Dimension and through give SIZE_MAX on error.
+ *
+ * Polynomial rows are in ascending degree order. The polynomial chi
+ * has d+1 entries. Its derivative and each numerator have d entries,
+ * with trailing zeros included. The coordinate matrix has d rows in
+ * cusp basis order. The Fourier table has rows 0 through the basis
+ * order, starting with a zero row. Individual N_n are available for
+ * every n with prime divisors <=65536, even beyond the stored table.
+ */
+typedef struct PurempHeckeEigenforms PurempHeckeEigenforms;
+PurempHeckeEigenforms *puremp_modular_form_basis_cusp_eigenforms(const PurempModularFormBasis *b);
+void puremp_hecke_eigenforms_free(PurempHeckeEigenforms *f);
+uint32_t puremp_hecke_eigenforms_weight(const PurempHeckeEigenforms *f);
+size_t puremp_hecke_eigenforms_dimension(const PurempHeckeEigenforms *f);
+size_t puremp_hecke_eigenforms_through(const PurempHeckeEigenforms *f);
+PurempMatrix *puremp_hecke_eigenforms_polynomial(const PurempHeckeEigenforms *f);
+PurempMatrix *puremp_hecke_eigenforms_denominator(const PurempHeckeEigenforms *f);
+PurempMatrix *puremp_hecke_eigenforms_coordinate_numerators(const PurempHeckeEigenforms *f);
+PurempMatrix *puremp_hecke_eigenforms_coefficient_numerators(const PurempHeckeEigenforms *f);
+PurempMatrix *puremp_hecke_eigenforms_coefficient_numerator(const PurempHeckeEigenforms *f, size_t n);
 
 /* --- Exact Manin relations and critical period ratios ---
  *

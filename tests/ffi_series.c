@@ -597,6 +597,77 @@ static void cusp_hecke(void) {
     puremp_qexpansion_free(q);
 }
 
+static void hecke_eigenforms(void) {
+    PurempModularFormBasis *b = puremp_modular_form_basis_new(24, 2);
+    assert(b);
+    integer(puremp_modular_form_basis_cusp_hecke_product_trace(b, 2, 2), 42103872);
+    row(puremp_modular_form_basis_cusp_hecke_power_traces(b, 2, 2), 3,
+        (const char *[]) { "2", "1080", "42103872" });
+    assert(!puremp_modular_form_basis_cusp_hecke_product_trace(b, 2, 0));
+    assert(!puremp_modular_form_basis_cusp_hecke_power_traces(b, 2, SIZE_MAX));
+    PurempLevelOneCuspForm *trace = puremp_modular_form_basis_cusp_trace_form(b);
+    PurempHeckeEigenforms *family = puremp_modular_form_basis_cusp_eigenforms(b);
+    puremp_modular_form_basis_free(b);
+    assert(trace && family);
+    exact(puremp_level_one_cusp_form_coefficient(trace, 0), "0");
+    exact(puremp_level_one_cusp_form_coefficient(trace, 1), "2");
+    exact(puremp_level_one_cusp_form_coefficient(trace, 3), "339480");
+    assert(!puremp_level_one_cusp_form_coefficient(trace, 65537));
+    puremp_level_one_cusp_form_free(trace);
+    assert(puremp_hecke_eigenforms_weight(family) == 24);
+    assert(puremp_hecke_eigenforms_dimension(family) == 2);
+    assert(puremp_hecke_eigenforms_through(family) == 2);
+    PurempMatrix *chi = puremp_hecke_eigenforms_polynomial(family);
+    PurempMatrix *den = puremp_hecke_eigenforms_denominator(family);
+    PurempMatrix *coordinates = puremp_hecke_eigenforms_coordinate_numerators(family);
+    PurempMatrix *table = puremp_hecke_eigenforms_coefficient_numerators(family);
+    PurempMatrix *n3 = puremp_hecke_eigenforms_coefficient_numerator(family, 3);
+    row(puremp_hecke_eigenforms_coefficient_numerator(family, 0), 2,
+        (const char *[]) { "0", "0" });
+    assert(!puremp_hecke_eigenforms_coefficient_numerator(family, 65537));
+    puremp_hecke_eigenforms_free(family);
+    row(chi, 3, (const char *[]) { "-20468736", "-1080", "1" });
+    row(den, 2, (const char *[]) { "-1080", "2" });
+    row(n3, 2, (const char *[]) { "-2176311456", "339480" });
+    assert(puremp_matrix_rows(coordinates) == 2 && puremp_matrix_cols(coordinates) == 2);
+    integer(puremp_matrix_get_integer(coordinates, 1, 0), 41689152);
+    integer(puremp_matrix_get_integer(coordinates, 1, 1), -312);
+    puremp_matrix_free(coordinates);
+    assert(puremp_matrix_rows(table) == 3 && puremp_matrix_cols(table) == 2);
+    integer(puremp_matrix_get_integer(table, 0, 0), 0);
+    integer(puremp_matrix_get_integer(table, 1, 1), 2);
+    integer(puremp_matrix_get_integer(table, 2, 0), 40937472);
+    puremp_matrix_free(table);
+
+    b = puremp_modular_form_basis_new(12, 1);
+    trace = puremp_modular_form_basis_cusp_trace_form(b);
+    family = puremp_modular_form_basis_cusp_eigenforms(b);
+    puremp_modular_form_basis_free(b);
+    exact(puremp_level_one_cusp_form_coefficient(trace, 131072), "14424036051134190424902598656");
+    row(puremp_hecke_eigenforms_coefficient_numerator(family, 131072), 1,
+        (const char *[]) { "14424036051134190424902598656" });
+    puremp_level_one_cusp_form_free(trace);
+    puremp_hecke_eigenforms_free(family);
+
+    b = puremp_modular_form_basis_new(14, 0);
+    assert(!puremp_modular_form_basis_cusp_eigenforms(b));
+    puremp_modular_form_basis_free(b);
+    assert(!puremp_modular_form_basis_cusp_eigenforms(NULL));
+    assert(!puremp_modular_form_basis_cusp_trace_form(NULL));
+    assert(!puremp_modular_form_basis_cusp_hecke_product_trace(NULL, 2, 3));
+    assert(!puremp_modular_form_basis_cusp_hecke_power_traces(NULL, 2, 3));
+    assert(!puremp_level_one_cusp_form_coefficient(NULL, 1));
+    assert(puremp_hecke_eigenforms_weight(NULL) == UINT32_MAX);
+    assert(puremp_hecke_eigenforms_dimension(NULL) == SIZE_MAX);
+    assert(puremp_hecke_eigenforms_through(NULL) == SIZE_MAX);
+    assert(!puremp_hecke_eigenforms_polynomial(NULL));
+    assert(!puremp_hecke_eigenforms_denominator(NULL));
+    assert(!puremp_hecke_eigenforms_coordinate_numerators(NULL));
+    assert(!puremp_hecke_eigenforms_coefficient_numerators(NULL));
+    assert(!puremp_hecke_eigenforms_coefficient_numerator(NULL, 1));
+    puremp_hecke_eigenforms_free(NULL);
+}
+
 static void value(PurempFloat *x, double expected) {
     assert(x && puremp_float_to_double(x) == expected);
     puremp_float_free(x);
@@ -815,6 +886,7 @@ int main(void) {
     rankin_cohen();
     basis();
     cusp_hecke();
+    hecke_eigenforms();
     cusp_forms();
     periods();
     hecke_periods();

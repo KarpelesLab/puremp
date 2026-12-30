@@ -470,5 +470,7 @@ evaluate!(
     LevelOneCuspForm::checked_completed_critical_values
 );
 
+mod eigenforms;
+pub use eigenforms::*;
 mod periods;
 pub use periods::*;

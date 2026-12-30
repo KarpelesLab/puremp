@@ -29,6 +29,76 @@ impl Poly<Q> {
         combine(self, rhs, false)
     }
 
+    /// The monic polynomial with roots `q(x)` as `x` ranges over the
+    /// complex roots of `self`, retaining all multiplicities. Its degree
+    /// equals that of `self`, including when different roots have the
+    /// same image. A nonzero constant gives 1 and a zero input polynomial
+    /// gives [`Error::Domain`]. The map `q` itself may be zero.
+    ///
+    /// ```
+    /// use puremp::{Poly, Rational as Q};
+    /// // Squaring both roots of X² − 3 gives (X − 3)².
+    /// let p = Poly::new([-3, 0, 1].map(Q::from).to_vec());
+    /// let squares = p.root_images(&Poly::monomial(Q::ONE, 2))?;
+    /// assert_eq!(squares.coeffs(), [9, -6, 1].map(Q::from));
+    /// # Ok::<(), puremp::Error>(())
+    /// ```
+    pub fn root_images(&self, q: &Self) -> Result<Self> {
+        let n = self.degree().ok_or(Error::Domain)?;
+        if n == 0 {
+            return Ok(Poly::constant(Q::ONE));
+        }
+        let p = self.monic();
+        let q = q.rem(&p);
+        if q.is_zero() {
+            return Ok(Poly::monomial(Q::ONE, n));
+        }
+        // Let Y = D X, so P(Y) = D^n p(Y/D) is monic and integral.
+        // Clear the denominators in H(Y) = L q(Y/D) independently.
+        let d = root_scale(&p);
+        let traces = power_sums(&p, &d, n - 1)?;
+        let mut weight = Int::ONE;
+        let mut modulus = Vec::with_capacity(n + 1);
+        for c in p.coeffs().iter().rev() {
+            modulus.push(c.numerator().mul(&weight.div_exact(c.denominator())));
+            weight *= &d;
+        }
+        modulus.reverse();
+        let modulus = Poly::new(modulus);
+        let mut scale = Int::ONE;
+        let mut weight = Int::ONE;
+        let mut h = Vec::new();
+        for c in q.coeffs() {
+            let a = Q::new(c.numerator().clone(), c.denominator().mul(&weight));
+            scale = scale.lcm(a.denominator());
+            h.push(a);
+            weight *= &d;
+        }
+        let h = Poly::new(
+            h.iter()
+                .map(|a| a.numerator().mul(&scale.div_exact(a.denominator())))
+                .collect(),
+        );
+
+        // H^k mod P agrees with H^k at every root. Pairing its
+        // coefficients with the power sums of P gives the kth image
+        // sum, even when P has repeated or nonreal roots.
+        let mut sums = Vec::with_capacity(n + 1);
+        sums.push(Int::from(n as u64));
+        let mut power = h.clone();
+        for k in 1..=n {
+            let mut sum = Int::ZERO;
+            for (a, s) in power.coeffs().iter().zip(&traces) {
+                sum.addmul(a, s);
+            }
+            sums.push(sum);
+            if k < n {
+                power = power.mul(&h).rem(&modulus);
+            }
+        }
+        Ok(from_scaled_sums(&sums, &scale))
+    }
+
     /// Exact power sums of all complex roots through exponent `through`,
     /// counting multiplicity. Entry zero is the degree, including zero
     /// roots. The zero polynomial gives [`Error::Domain`].
@@ -146,6 +216,11 @@ fn combine(a: &Poly<Q>, b: &Poly<Q>, sum: bool) -> Result<Poly<Q>> {
             *s *= &t;
         }
     }
+    Ok(from_scaled_sums(&x, &scale))
+}
+
+fn from_scaled_sums(x: &[Int], scale: &Int) -> Poly<Q> {
+    let degree = x.len() - 1;
     // Invert Newton's triangular recurrence. All divisions are
     // exact since the scaled roots are algebraic integers.
     let mut c = Vec::with_capacity(degree + 1);
@@ -159,7 +234,7 @@ fn combine(a: &Poly<Q>, b: &Poly<Q>, sum: bool) -> Result<Poly<Q>> {
         }
         c.push(t.div_exact(&Int::from(k as u64)));
     }
-    let mut c = unscale(c, &scale);
+    let mut c = unscale(c, scale);
     c.reverse();
-    Ok(Poly::new(c))
+    Poly::new(c)
 }

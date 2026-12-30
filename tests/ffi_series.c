@@ -449,6 +449,58 @@ static void value(PurempFloat *x, double expected) {
     puremp_float_free(x);
 }
 
+static void log_derivative(void) {
+    PurempDirichletSeries *sigma = puremp_dirichlet_series_divisor_sigma(1, 8);
+    PurempMatrix *b = puremp_dirichlet_series_log_derivative_coefficients(sigma);
+    puremp_dirichlet_series_free(sigma);
+    PurempDirichletSeries *copy = puremp_dirichlet_series_from_log_derivative_coefficients(b);
+    row(b, 8, (const char *[]) { "0", "3", "4", "5", "6", "0", "8", "9" });
+    row(puremp_dirichlet_series_coefficients(copy), 8,
+        (const char *[]) { "1", "3", "4", "7", "6", "12", "8", "15" });
+    puremp_dirichlet_series_free(copy);
+    PurempMatrix *bad[] = {
+        matrix(1, 0, NULL),
+        matrix(2, 1, (const char *[]) { "0", "1" }),
+        matrix(1, 2, (const char *[]) { "0", "1/2" }),
+        matrix(1, 4, (const char *[]) { "0", "1", "0", "0" }),
+        matrix(1, 6, (const char *[]) { "0", "1", "1", "1", "1", "1" }),
+        NULL,
+    };
+    for (size_t i = 0; i < sizeof(bad) / sizeof(*bad); ++i) {
+        assert(!puremp_dirichlet_series_from_log_derivative_coefficients(bad[i]));
+        puremp_matrix_free(bad[i]);
+    }
+    assert(!puremp_dirichlet_series_log_derivative_coefficients(NULL));
+}
+
+static void finite_sums(void) {
+    PurempDirichletSeries *z = puremp_dirichlet_series_zeta(3);
+    exact(puremp_dirichlet_series_partial_sum_at_integer(z, -2), "14");
+    exact(puremp_dirichlet_series_partial_sum_at_integer(z, 0), "3");
+    exact(puremp_dirichlet_series_partial_sum_at_integer(z, 1), "11/6");
+    assert(!puremp_dirichlet_series_partial_sum_at_integer(z, INT32_MIN));
+    assert(!puremp_dirichlet_series_partial_sum_at_integer(NULL, 1));
+
+    PurempFloat *x = puremp_float_from_double(1.25, 96);
+    PurempFloat *y = puremp_float_from_double(0.75, 96);
+    PurempComplex *w = puremp_complex_new(x, y);
+    assert(!puremp_dirichlet_series_partial_sum(z, NULL, 53, 0));
+    assert(!puremp_dirichlet_series_partial_sum(z, x, 53, 5));
+    assert(!puremp_dirichlet_series_complex_partial_sum(z, w, 0, 0));
+    assert(!puremp_dirichlet_series_complex_partial_sum(NULL, w, 53, 0));
+    PurempFloat *real = puremp_dirichlet_series_partial_sum(z, x, 53, 0);
+    PurempComplex *c = puremp_dirichlet_series_complex_partial_sum(z, w, 53, 0);
+    puremp_dirichlet_series_free(z);
+    puremp_complex_free(w);
+    puremp_float_free(y);
+    puremp_float_free(x);
+    /* 1 + 2^(-s) + 3^(-s), evaluated independently at 60 decimal digits. */
+    value(real, 1.67372676951072145395929);
+    value(puremp_complex_real(c), 1.53695965436616736451287);
+    value(puremp_complex_imag(c), -0.39472765177748623951780);
+    puremp_complex_free(c);
+}
+
 static void cusp_forms(void) {
     PurempLevelOneCuspForm *delta = puremp_level_one_cusp_form_discriminant();
     assert(puremp_level_one_cusp_form_weight(delta) == 12);
@@ -599,6 +651,8 @@ static void hecke_periods(void) {
 int main(void) {
     integer_matrices();
     series();
+    log_derivative();
+    finite_sums();
     expansions();
     euler_factors();
     euler_parameters();

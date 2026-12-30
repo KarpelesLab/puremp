@@ -685,6 +685,12 @@ size_t puremp_dirichlet_series_through(const PurempDirichletSeries *s);
 int puremp_dirichlet_series_is_multiplicative(const PurempDirichletSeries *s);
 PurempInt *puremp_dirichlet_series_coefficient(const PurempDirichletSeries *s, size_t n);
 PurempMatrix *puremp_dirichlet_series_coefficients(const PurempDirichletSeries *s);
+/* For multiplicative s with a(1) = 1, entry n-1 is the coefficient of
+ * -F'/F divided by log(p) at n = p^j, j >= 1, and zero elsewhere.
+ * The inverse requires a nonempty integral row with this support and
+ * checks integrality of the recovered series. */
+PurempMatrix *puremp_dirichlet_series_log_derivative_coefficients(const PurempDirichletSeries *s);
+PurempDirichletSeries *puremp_dirichlet_series_from_log_derivative_coefficients(const PurempMatrix *row);
 PurempDirichletSeries *puremp_dirichlet_series_truncate(const PurempDirichletSeries *s, size_t through);
 /* Convolution requires equal bounds. Inversion and negative powers require
  * a(1) = 1 or -1. */
@@ -698,6 +704,14 @@ PurempDirichletSeries *puremp_dirichlet_series_twist(const PurempDirichletSeries
 PurempInt *puremp_dirichlet_series_summatory(const PurempDirichletSeries *s, size_t n);
 PurempMatrix *puremp_dirichlet_series_partial_sums(const PurempDirichletSeries *s);
 PurempMatrix *puremp_dirichlet_series_twisted_summatory(const PurempDirichletSeries *s, const PurempCharacter *c, size_t n);
+
+/* Finite sum of a(n) n^(-x) through N, with no tail estimate.
+ * At integer x the exact rational sum allows up to 2^24 bits of index
+ * powers, counted as |x| times each active index bit length for n > 1.
+ * Numerical evaluation requires |Re(x)| <= 256 and |Im(x)| <= 1024. */
+PurempRat *puremp_dirichlet_series_partial_sum_at_integer(const PurempDirichletSeries *s, int32_t x);
+PurempFloat *puremp_dirichlet_series_partial_sum(const PurempDirichletSeries *s, const PurempFloat *x, uint64_t precision, int rounding);
+PurempComplex *puremp_dirichlet_series_complex_partial_sum(const PurempDirichletSeries *s, const PurempComplex *x, uint64_t precision, int rounding);
 
 /* A Laurent expansion in q stores consecutive rational coefficients at
  * signed exponents from first to the inclusive upper bound, within [-65536, 65536].

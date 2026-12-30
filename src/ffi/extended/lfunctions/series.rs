@@ -1,4 +1,4 @@
-//! Exact arithmetic on truncated Dirichlet series and Laurent expansions.
+//! Truncated Dirichlet series and Laurent expansions.
 use super::*;
 use crate::lfunctions::{DirichletSeries, QExpansion, ramanujan_tau};
 
@@ -103,6 +103,18 @@ operation! {
     }
 }
 operation! {
+    /// Row of prime-power coefficients of −F′/F with log(p) omitted.
+    fn puremp_dirichlet_series_log_derivative_coefficients(s: PurempDirichletSeries) -> PurempMatrix {
+        integer_row(s.log_derivative_coefficients().ok()?.into_iter())
+    }
+}
+operation! {
+    /// Recover the normalized multiplicative series from an integral row.
+    fn puremp_dirichlet_series_from_log_derivative_coefficients(row: PurempMatrix) -> PurempDirichletSeries {
+        DirichletSeries::from_log_derivative_coefficients(&integers(entries(row, 1 << 20)?)?).ok()
+    }
+}
+operation! {
     /// Truncation to a shorter prefix or the original bound.
     fn puremp_dirichlet_series_truncate(s: PurempDirichletSeries; through: usize) -> PurempDirichletSeries {
         s.truncate(through).ok()
@@ -150,6 +162,24 @@ operation! {
         integer_row(s.twisted_summatory(c, n).ok()?.into_iter())
     }
 }
+
+operation! {
+    /// Exact finite sum of a(n) n^(−x) at integer x.
+    fn puremp_dirichlet_series_partial_sum_at_integer(s: PurempDirichletSeries; x: i32) -> PurempRat {
+        s.partial_sum_at_integer(x).ok()
+    }
+}
+evaluate!(
+    puremp_dirichlet_series_partial_sum(s: PurempDirichletSeries, x: PurempFloat) -> PurempFloat,
+    DirichletSeries::checked_partial_sum
+);
+evaluate!(
+    puremp_dirichlet_series_complex_partial_sum(
+        s: PurempDirichletSeries,
+        x: PurempComplex,
+    ) -> PurempComplex,
+    DirichletSeries::checked_complex_partial_sum
+);
 
 operation! {
     /// Copies one row of rational coefficients starting at the given exponent.

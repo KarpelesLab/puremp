@@ -308,3 +308,13 @@ fn hecke_bounds_and_invalid_indices() {
     assert_eq!(EulerFactor::ramanujan(1), Err(Error::Domain));
     assert_eq!(ramanujan_tau(65537), Err(Error::ResourceLimit));
 }
+
+#[test]
+fn large_tau_matches_the_hecke_recurrence() {
+    use puremp::lfunctions::ramanujan_tau;
+    let tau = DirichletSeries::ramanujan_tau(8192).unwrap();
+    assert!(tau.coefficients().iter().any(|x| x.bit_len() > 64));
+    for n in [4096, 2 * 3 * 997, 79 * 79, 8000, 8192] {
+        assert_eq!(tau.coefficient(n), Some(&ramanujan_tau(n).unwrap()));
+    }
+}

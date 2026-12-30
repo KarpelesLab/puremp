@@ -199,12 +199,42 @@ fn jacobi_power(power: i64, through: usize) -> Result<Vec<Int>> {
         let c = (2 * k + 1) as i64;
         terms.push((t, if k.is_multiple_of(2) { c } else { -c }));
     }
+    sparse_power(&terms, power, through)
+}
+
+// Start in native arithmetic. Even when the coefficients fit, an
+// intermediate product or sum may need more bits. On the first such
+// term promote the known prefix and recompute that row using Int.
+fn sparse_power(terms: &[(usize, i64)], power: i64, through: usize) -> Result<Vec<Int>> {
+    let mut small = Vec::with_capacity(through + 1);
+    small.push(1i128);
+    'native: for n in 1..=through {
+        let mut x = 0i128;
+        for &(t, c) in terms {
+            if t > n {
+                break;
+            }
+            let weight = ((power + 1) * t as i64 - n as i64) * c;
+            let Some(product) = small[n - t].checked_mul(i128::from(weight)) else {
+                break 'native;
+            };
+            let Some(sum) = x.checked_add(product) else {
+                break 'native;
+            };
+            x = sum;
+        }
+        small.push(x / n as i128);
+    }
     let mut values = Vec::with_capacity(through + 1);
-    values.push(Int::ONE);
-    let mut remaining = MAX_LIMBS - 1;
-    for n in 1..=through {
+    let mut remaining = MAX_LIMBS;
+    for x in small {
+        let value = Int::from(x);
+        charge(&mut remaining, &value)?;
+        values.push(value);
+    }
+    for n in values.len()..=through {
         let mut x = Int::ZERO;
-        for &(t, c) in &terms {
+        for &(t, c) in terms {
             if t > n {
                 break;
             }

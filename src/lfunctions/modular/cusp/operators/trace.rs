@@ -2,6 +2,8 @@
 use crate::Int;
 use alloc::{vec, vec::Vec};
 
+mod lifting;
+
 // Coefficient of X in X^(k−1) mod X²−tX+n. Equivalently the coefficient
 // of z^(k−2) in 1/(1−tz+nz²). Binary powering also covers repeated roots.
 fn gegenbauer(k: u32, t: usize, n: usize) -> Int {
@@ -152,6 +154,14 @@ pub(super) fn prime_coordinates(weight: u32, d: usize, p: usize) -> crate::Resul
         }
         data[i * width + d] = formula.trace((i + 1) * p);
     }
+    // For larger spaces, lift a word inverse until the residual
+    // vanishes exactly. A bad prime or a long lift can always fall
+    // back to the fraction-free method on the original equations.
+    if d >= 10
+        && let Some(c) = lifting::solve(d, &data)
+    {
+        return Ok(c);
+    }
     // The trace Gram matrix is positive definite. Use Bareiss steps
     // followed by integral back substitution in the augmented matrix.
     let mut prev = Int::ONE;
@@ -177,4 +187,24 @@ pub(super) fn prime_coordinates(weight: u32, d: usize, p: usize) -> crate::Resul
         c[i] = value;
     }
     Ok(c)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::lfunctions::ModularFormBasis;
+
+    #[test]
+    fn trace_coordinates_equal_independent_fourier_solutions() {
+        for weight in [48, 120, 168] {
+            let b = ModularFormBasis::new(weight, 131).unwrap();
+            let d = b.cusp_dimension();
+            for p in [17, 127, 131] {
+                assert_eq!(
+                    prime_coordinates(weight, d, p).unwrap(),
+                    b.fourier_coordinates(p)
+                );
+            }
+        }
+    }
 }

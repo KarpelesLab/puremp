@@ -9,6 +9,7 @@ use alloc::{vec, vec::Vec};
 
 mod polynomial;
 mod trace;
+mod word;
 use trace::TraceFormula;
 
 impl ModularFormBasis {

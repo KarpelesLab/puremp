@@ -295,9 +295,17 @@ For indices beyond the available basis precision the same c can be
 obtained by a trace pairing. The Gram matrix Gᵢⱼ = Tr(Tᵢ Tⱼ) is
 positive definite because the operators are independent and self-adjoint
 for the Petersson inner product. For a prime p > d the system becomes
-Gc = (Tr(Tᵢₚ)). The trace formula below and fraction-free elimination
-solve it without expanding any basis vector beyond q^(d²). At the
-maximum weight, d = 42 and d² = 1764.
+Gc = (Tr(Tᵢₚ)). The trace formula below supplies the right-hand side
+without expanding any basis vector beyond q^(d²). At the maximum
+weight, d = 42 and d² = 1764.
+
+For d ≥ 10 we solve the integral trace pairing by Dixon lifting.
+Choose a word prime ℓ for which G has an inverse modulo ℓ. Starting
+from c = 0 and r equal to the right-hand side, solve Gt ≡ r modulo ℓ
+with centered digits t. Add ℓⁱt to c at step i, then replace r by
+(r − Gt)/ℓ. A vanishing residual certifies the exact solution. Smaller
+systems use fraction-free elimination, also used as a fallback if
+the first four primes fail or the lift exceeds 256 digits.
 
 ### Traces on the cusp space
 

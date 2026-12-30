@@ -320,6 +320,49 @@ medians of nine alternating pairs for each input.
 cargo test --release --no-default-features --features lfunctions --lib base_change_timings -- --ignored --nocapture
 ```
 
+### Removing summands, duals and adjoints
+
+`determinant()` is the product of the nonzero parameters.
+`exact_quotient(g)` reverses `direct_sum(g)` when g is a direct
+summand. A nonzero remainder gives `Error::Domain`. Rational scaling
+by a/b in lowest terms requires bʲ to divide every coefficient cⱼ.
+
+The scaled contragredient replaces each α by q/α. Its coefficient
+of degree j is qʲ c_{d−j}/c_d. Set q to one for the ordinary dual.
+A pure factor is its own scaled dual for the corresponding q.
+
+```rust
+use puremp::{Int, lfunctions::EulerFactor};
+
+let f = EulerFactor::ramanujan(2)?;
+let q = f.determinant();
+let dual = f.scaled_dual(&q)?;
+assert_eq!(dual, f);
+let scalar = EulerFactor::from_parameters(core::slice::from_ref(&q))?;
+let adjoint = f.scaled_adjoint(&q)?;
+assert_eq!(f.tensor(&dual)?.exact_quotient(&scalar)?, adjoint);
+assert_eq!(adjoint, f.symmetric_power(2)?);
+# Ok::<(), puremp::Error>(())
+```
+
+The scaled adjoint contains the ratios q αᵢ/αⱼ with one copy of q
+removed. It requires positive input degree. For example, with parameters
+2 and 6 and q = 3, the scaled dual has nonintegral coefficients but the
+scaled adjoint has parameters 1, 3 and 9. In such cases the algorithm
+uses the complementary exterior power and applies the rational scale
+after multiplying the traces. The paired ratios have product q², so
+only half the power sums and Newton coefficients are needed. Each
+division checks integrality. Zero scaling drops all parameters.
+
+The usual degree and total limb limits apply. Dual and adjoint scaling
+powers and rational scaling divisors are limited to 2²⁴ bits. Compare
+the adjoint against direct tensor multiplication with the following
+command.
+
+```sh
+cargo test --release --test euler_dual adjoint_timings -- --ignored --nocapture
+```
+
 ### Exact local purity and real Weil polynomials
 
 At a prime p, a factor of weight w is pure if every parameter has

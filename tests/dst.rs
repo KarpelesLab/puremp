@@ -74,6 +74,8 @@ fn reuse_buffers_for_different_lengths_precisions_and_scales() {
         (10, 80),
         (24, 113),
         (21, 256),
+        (182, 101),
+        (295, 96),
         (1023, 96),
     ] {
         let plan = DstIPlan::new(n, p).unwrap();

@@ -32,11 +32,18 @@ At even lengths the real FFT and both type-II transforms pack adjacent
 samples into a half-length transform. For lengths with prime factors
 above 31, Bluestein's algorithm transforms each sequence of length
 *m* by a convolution padded to the next power of two at least 2*m* − 1.
-An odd-length transform uses one such sequence. An even-length complex
-transform uses two half-length sequences with the same kernel. A
-514-point real FFT uses just one 257-point sequence with a 1,024-point
-convolution. For small prime lengths,
-Bluestein setup and padding can make a direct transform with precomputed
+When the workspace can hold a smaller convolution and the total
+padded length does not grow, the plan factors out small radices and
+reuses one Bluestein kernel. For example, a 296-point transform runs
+eight 37-point transforms with one 128-point kernel, then combines
+them in three radix-two stages. Packing a real input halves the number
+of inner transforms and removes the last stage.
+
+Otherwise, an odd-length transform uses one sequence and an even-length
+complex transform uses two half-length sequences with the same kernel.
+A 514-point real FFT uses just one 257-point sequence with a 1,024-point
+convolution. For small prime lengths, Bluestein setup and padding
+can make a direct transform with precomputed
 coefficients faster. Benchmark at the lengths and precisions you use.
 
 ## Real spectra

@@ -30,7 +30,7 @@ fn close(z: &C, target: &C) {
 fn forward_matches_direct_dft() {
     for n in [
         1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13, 16, 17, 19, 21, 22, 23, 25, 27, 29, 31, 35, 37, 42,
-        44, 49, 60, 105, 121, 143,
+        44, 49, 60, 105, 121, 143, 183, 296, 366,
     ] {
         let x = signal(n);
         let y = fft(&x, P).unwrap();
@@ -135,7 +135,7 @@ fn extreme_precision_and_exponents_are_rejected() {
 fn reuse_plans_and_scratch_without_carrying_samples() {
     use puremp::{FftPlan, FftWorkspace};
     let mut work = FftWorkspace::new();
-    for n in [0, 1, 2, 8, 73, 22, 17, 4, 3, 44, 50, 105, 71] {
+    for n in [0, 1, 2, 8, 73, 22, 17, 4, 3, 44, 50, 105, 183, 366, 71] {
         let plan = FftPlan::new(n, P).unwrap();
         assert_eq!(plan.len(), n);
         assert_eq!(plan.precision(), P);
@@ -181,6 +181,10 @@ fn workspace_size_tracks_the_selected_algorithm() {
         (37, 128),
         (74, 256),
         (143, 143),
+        (148, 512), // a packed row cannot hold a 128-point convolution
+        (183, 183), // 3 convolutions of length 128 followed by a radix-three stage
+        (296, 296), // radix-two stages after 8 convolutions
+        (366, 366), // packed real transform drops the final radix-two stage
         (257, 1024),
     ] {
         let plan = FftPlan::new(n, 93).unwrap();

@@ -35,6 +35,8 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
 - [Fourier plans](docs/fft.md) use direct prime stages through 31
   for complex, packed real, sine and cosine transforms. A 143-point
   transform needs 143 complex scratch entries, down from 512.
+  Composite lengths can combine small radices with a shared Bluestein
+  kernel. A 296-point transform uses 296 entries, down from 1,024.
 
 ### Fixed
 

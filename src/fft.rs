@@ -14,9 +14,9 @@
 //! or integer polynomials. Integers use exact modular transforms.
 //! [`fft`] uses the negative sign in the exponent. [`ifft`] uses the
 //! positive sign and divides by the length. Both return frequencies or
-//! samples in natural order. The transform uses prime radices through 31 for
-//! lengths factored entirely into these primes, and Bluestein's chirp
-//! convolution for other lengths. All paths take
+//! samples in natural order. The transform uses prime radices through 31.
+//! Lengths with larger factors use Bluestein's chirp convolution, optionally
+//! combined with small-radix stages to reduce padding. All paths take
 //! `O(n log n)` complex operations and `O(n)` storage.
 //!
 //! The precision is the number of bits in each output component. Guard bits
@@ -522,34 +522,24 @@ impl FftPlan {
     // Both axes of a matrix transform share the same guard precision.
     fn build_at<const PAR: bool>(len: usize, precision: u64, working: u64) -> Result<Self> {
         padded_length(len)?;
-        let (m, mixed) = if len == 0 || len.is_power_of_two() {
-            (len, None)
-        } else if let Some(mixed) = mixed::Mixed::new(len, working)? {
-            (1 << len.trailing_zeros(), Some(mixed))
-        } else {
+        let (algorithm, roots) = if len == 0 || len.is_power_of_two() {
             (
-                padded_length(len.checked_add(len - 1).ok_or(Error::Overflow)?)?,
-                None,
+                Algorithm::RadixTwo,
+                if len <= 2 {
+                    Vec::new()
+                } else {
+                    roots(len, working)
+                },
             )
-        };
-        // Even Bluestein lengths share the same padded kernel between
-        // both halves. The complex workspace still holds two buffers.
-        let period = if m > len && len.is_multiple_of(2) {
-            m / 2
+        } else if let Some((mixed, roots)) = mixed::Mixed::new::<PAR>(len, working)? {
+            (Algorithm::Mixed(mixed), roots)
         } else {
-            m
-        };
-        let roots = if period <= 2 {
-            Vec::new()
-        } else {
-            roots(period, working)
-        };
-        let algorithm = if let Some(mixed) = mixed {
-            Algorithm::Mixed(mixed)
-        } else if len == m {
-            Algorithm::RadixTwo
-        } else {
-            Algorithm::Bluestein(Chirp::new::<PAR>(len, period, working, &roots)?)
+            // Even lengths share a half-length kernel between both halves.
+            let m = padded_length(len.checked_add(len - 1).ok_or(Error::Overflow)?)?;
+            let period = if len.is_multiple_of(2) { m / 2 } else { m };
+            let roots = roots(period, working);
+            let chirp = Chirp::new::<PAR>(len, period, working, &roots)?;
+            (Algorithm::Bluestein(chirp), roots)
         };
         Ok(Self {
             len,

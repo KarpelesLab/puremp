@@ -545,7 +545,8 @@ def main():
     transforms.extend([1, *(rng.randint(-32, 32) for _ in range(2 * 46))]
                       for _ in range(args.cases))
     # Exercise every new odd radix and keep a non-smooth length for Bluestein.
-    for n in (22, 26, 34, 38, 58, 62, 74):
+    # Lengths 296 and 366 combine a short Bluestein kernel with small radices.
+    for n in (22, 26, 34, 38, 58, 62, 74, 296, 366):
         transforms.append([1, *(rng.randint(-32, 32) for _ in range(2*n))])
     requests.extend([p, *sample] for p in args.bits for sample in transforms)
     requests.extend([p, *sample] for p in args.bits for sample in L_INPUTS)

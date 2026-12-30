@@ -198,6 +198,8 @@ fn reusable_workspace_and_round_trip_across_scales() {
         (12, 22),
         (23, 17),
         (30, 14),
+        (183, 2),
+        (3, 296),
         (2, 3),
     ] {
         let plan = Fft2Plan::new(m, n, P).unwrap();

@@ -97,7 +97,9 @@ fn late_stages_with_different_worker_limits() {
 fn mixed_radix_strips_and_groups_match_across_worker_limits() {
     // Exercise both early independent groups and the final long strips,
     // including a packed real transform with an odd half length.
-    for n in [704, 832, 961, 1088, 1216, 1472, 1575, 1856, 1890, 2400] {
+    for n in [
+        592, 704, 832, 961, 1088, 1184, 1216, 1472, 1575, 1856, 1890, 2400, 2928,
+    ] {
         let x = samples(n);
         let real = x.iter().map(|z| z.re.clone()).collect::<Vec<_>>();
         let plan = FftPlan::new(n, 84).unwrap();

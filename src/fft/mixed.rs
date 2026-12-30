@@ -1,16 +1,18 @@
 //! Cooley–Tukey stages for transforms with small prime factors.
 use super::*;
+use alloc::boxed::Box;
 use core::mem::swap;
 
 pub(super) struct Mixed {
-    // Order of the power-of-two subtransforms, then the odd stages.
+    // Order of the innermost transforms, then the combining stages.
+    chirp: Option<Box<Chirp>>,
     offsets: Vec<usize>,
     radices: Vec<usize>,
     pub(super) phases: Vec<C>,
 }
 
 impl Mixed {
-    pub(super) fn new(n: usize, w: u64) -> Result<Option<Self>> {
+    pub(super) fn new<const PAR: bool>(n: usize, w: u64) -> Result<Option<(Self, Vec<C>)>> {
         debug_assert!(n > 0 && !n.is_power_of_two());
         let odd = n >> n.trailing_zeros();
         let mut remaining = odd;
@@ -21,14 +23,39 @@ impl Mixed {
                 remaining /= r;
             }
         }
-        if remaining != 1 {
-            return Ok(None);
-        }
-        // Mixed-base digit reversal for the odd part. The power-of-two
-        // subtransform takes care of reversing its own bits.
-        let mut offsets = Vec::with_capacity(odd);
+        let (q, chirp, roots) = if remaining == 1 {
+            let period = n / odd;
+            (
+                odd,
+                None,
+                if period <= 2 {
+                    Vec::new()
+                } else {
+                    roots(period, w)
+                },
+            )
+        } else {
+            // Use a single kernel for the residual factor when the smaller
+            // convolutions together need no more padding than a full one.
+            // The permutation buffer must fit at least one convolution,
+            // even for packed real transforms of half the original length.
+            let q = n / remaining;
+            let m = padded_length(2 * remaining - 1)?;
+            let shortest = if n.is_multiple_of(2) { n / 2 } else { n };
+            if m > shortest || q > padded_length(2 * n - 1)? / m {
+                return Ok(None);
+            }
+            let roots = roots(m, w);
+            let chirp = Chirp::new::<PAR>(remaining, m, w, &roots)?;
+            radices.extend(core::iter::repeat_n(2, n.trailing_zeros() as usize));
+            (q, Some(Box::new(chirp)), roots)
+        };
+
+        // Mixed-base digit reversal. Each inner transform takes care
+        // of reversing its own bits.
+        let mut offsets = Vec::with_capacity(q);
         offsets.push(0);
-        let mut stride = odd;
+        let mut stride = q;
         for &r in &radices {
             stride /= r;
             let len = offsets.len();
@@ -39,7 +66,7 @@ impl Mixed {
             }
         }
 
-        // Reuse the full-period roots for every odd stage, including
+        // Reuse the full-period roots for every combining stage, including
         // packed real transforms at half length. Reflect the second half
         // exactly to preserve conjugate pairs in each small DFT.
         let angle = Float::from_f64(-2., w, Nearest).div(
@@ -68,27 +95,38 @@ impl Mixed {
         for i in (1..n.div_ceil(2)).rev() {
             phases.push(phases[i].conj());
         }
-        Ok(Some(Self {
-            offsets,
-            radices,
-            phases,
-        }))
+        Ok(Some((
+            Self {
+                chirp,
+                offsets,
+                radices,
+                phases,
+            },
+            roots,
+        )))
     }
 
     pub(super) fn run<const PAR: bool>(&self, data: &mut [C], roots: &[C], scratch: &mut [C]) {
-        let q = self.offsets.len();
+        // Packing halves the inner radix-two transforms on smooth
+        // lengths. With a chirp it removes the last radix-two stage:
+        // the first half of the reversed offsets are then all even.
+        let packed = usize::from(self.chirp.is_some() && data.len() != self.phases.len());
+        let q = self.offsets.len() >> packed;
         let mut m = data.len() / q;
         // Move the input significands into contiguous groups without
         // cloning them. Old workspace contents never become samples.
         debug_assert_eq!(scratch.len(), data.len());
         for (&offset, row) in self.offsets.iter().zip(scratch.chunks_exact_mut(m)) {
+            let offset = offset >> packed;
             for (z, x) in row.iter_mut().zip(data[offset..].iter_mut().step_by(q)) {
                 swap(z, x);
             }
         }
         data.swap_with_slice(scratch);
 
-        if m > 1 {
+        if let Some(chirp) = &self.chirp {
+            chirp.rows::<PAR>(data, roots, scratch);
+        } else if m > 1 {
             let base = |part: &mut [C]| {
                 for row in part.chunks_exact_mut(m) {
                     radix_two::<false>(row, roots);
@@ -104,8 +142,9 @@ impl Mixed {
             #[cfg(not(feature = "parallel"))]
             base(data);
         }
-        for &r in &self.radices {
+        for &r in &self.radices[..self.radices.len() - packed] {
             match r {
+                2 => self.stage::<2, 0, PAR>(data, m),
                 3 => self.stage::<3, 3, PAR>(data, m),
                 5 => self.stage::<5, 3, PAR>(data, m),
                 7 => self.stage::<7, 3, PAR>(data, m),
@@ -128,7 +167,7 @@ impl Mixed {
     fn stage<const R: usize, const PAIRS: usize, const PAR: bool>(&self, data: &mut [C], m: usize) {
         let width = m * R;
         let groups = |part: &mut [C]| {
-            let mut op = Odd::<PAIRS>::new(&self.phases);
+            let mut op = Stage::<PAIRS>::new(&self.phases);
             for group in part.chunks_exact_mut(width) {
                 let mut rows = group.chunks_exact_mut(m);
                 let mut rows: [_; R] = core::array::from_fn(|_| rows.next().unwrap());
@@ -161,7 +200,7 @@ impl Mixed {
                 }
                 crate::parallel::for_each_chunk_mut(&mut tasks, 1, |_, task| {
                     let (start, rows) = &mut task[0];
-                    Odd::<PAIRS>::new(&self.phases).apply(rows, m, *start);
+                    Stage::<PAIRS>::new(&self.phases).apply(rows, m, *start);
                 });
                 return;
             }
@@ -170,10 +209,41 @@ impl Mixed {
     }
 }
 
-// For each pair x[j], x[R-j] use the sum with cosine and the
+impl Chirp {
+    // Reuse disjoint parts of the permutation buffer for parallel rows.
+    // A worker can process multiple rows with the same padding.
+    fn rows<const PAR: bool>(&self, data: &mut [C], roots: &[C], scratch: &mut [C]) {
+        let w = self.phase[0].re.precision();
+        let n = self.phase.len();
+        let m = self.spectrum.len();
+        #[cfg(feature = "parallel")]
+        if PAR {
+            let jobs = crate::parallel::workers(data.len(), 256).min(scratch.len() / m);
+            if jobs > 1 {
+                let width = (data.len() / n).div_ceil(jobs) * n;
+                let mut tasks: Vec<_> = data
+                    .chunks_mut(width)
+                    .zip(scratch.chunks_exact_mut(m))
+                    .collect();
+                crate::parallel::for_each_chunk_mut(&mut tasks, 1, |_, task| {
+                    let (rows, buffer) = &mut task[0];
+                    for row in rows.chunks_exact_mut(n) {
+                        self.run::<false>(row, roots, buffer, w);
+                    }
+                });
+                return;
+            }
+        }
+        for row in data.chunks_exact_mut(n) {
+            self.run::<PAR>(row, roots, &mut scratch[..m], w);
+        }
+    }
+}
+
+// For each odd radix and pair x[j], x[R-j] use the sum with cosine and the
 // difference with i sine. This produces frequencies h and R-h
 // together. Each stage keeps its pair buffers for the whole group.
-struct Odd<'a, const PAIRS: usize> {
+struct Stage<'a, const PAIRS: usize> {
     phases: &'a [C],
     op: Butterfly,
     sums: [C; PAIRS],
@@ -181,7 +251,7 @@ struct Odd<'a, const PAIRS: usize> {
     zero: C,
 }
 
-impl<'a, const PAIRS: usize> Odd<'a, PAIRS> {
+impl<'a, const PAIRS: usize> Stage<'a, PAIRS> {
     fn new(phases: &'a [C]) -> Self {
         let w = phases[0].re.precision();
         Self {
@@ -196,6 +266,12 @@ impl<'a, const PAIRS: usize> Odd<'a, PAIRS> {
     fn apply<const R: usize>(&mut self, rows: &mut [&mut [C]; R], m: usize, start: usize) {
         let step = self.phases.len() / R;
         let stride = step / m;
+        if R == 2 {
+            let (left, right) = rows.split_at_mut(1);
+            self.op
+                .apply(left[0], right[0], &self.phases[..step], stride, start);
+            return;
+        }
         for i in 0..rows[0].len() {
             let mut lane = rows.each_mut().map(|row| &mut row[i]);
             let k = start + i;

@@ -6,7 +6,7 @@ use crate::lfunctions::{
 };
 
 /// Integer denominator P of a local Euler factor 1/P(X).
-pub struct PurempEulerFactor(EulerFactor);
+pub struct PurempEulerFactor(pub(super) EulerFactor);
 /// Reusable table of prime powers for expanding multiple Euler products.
 pub struct PurempEulerProductPlan(EulerProductPlan);
 /// Level-one modular forms of a fixed weight through a fixed exponent.

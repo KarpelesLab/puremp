@@ -795,6 +795,24 @@ PurempDirichletSeries *puremp_dirichlet_series_from_factors(const size_t *primes
 PurempDirichletSeries *puremp_euler_product_plan_expand_factors(const PurempEulerProductPlan *plan,
     const size_t *primes, const PurempEulerFactor *const *factors, size_t count);
 
+/* --- Dedekind zeta functions of quadratic fields ---
+ *
+ * Supply a fundamental discriminant D other than 1 with |D| <= 65536.
+ * The discriminant accessor returns 0 on error. All returned handles
+ * are independently owned and use the release function for their type.
+ * Ideal counts allow through <= 2^20 for the coefficient series and
+ * through <= 2^48 for a single total. Exact zeta(-n) allows n <= 512.
+ */
+typedef struct PurempQuadraticZeta PurempQuadraticZeta;
+PurempQuadraticZeta *puremp_quadratic_zeta_new(int64_t discriminant);
+void puremp_quadratic_zeta_free(PurempQuadraticZeta *z);
+int64_t puremp_quadratic_zeta_discriminant(const PurempQuadraticZeta *z);
+PurempCharacter *puremp_quadratic_zeta_character(const PurempQuadraticZeta *z);
+PurempEulerFactor *puremp_quadratic_zeta_euler_factor(const PurempQuadraticZeta *z, size_t p);
+PurempDirichletSeries *puremp_quadratic_zeta_coefficients(const PurempQuadraticZeta *z, size_t through);
+PurempInt *puremp_quadratic_zeta_summatory(const PurempQuadraticZeta *z, uint64_t through);
+PurempRat *puremp_quadratic_zeta_at_nonpositive(const PurempQuadraticZeta *z, uint64_t n);
+
 /* --- Level-one modular forms ---
  *
  * A basis has fixed weight up to 512 and inclusive upper exponent up to

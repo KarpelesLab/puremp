@@ -281,6 +281,40 @@ static void hardy(void) {
     puremp_float_free(zero);
 }
 
+static void quadratic_ideals(void) {
+    assert(!puremp_quadratic_zeta_new(1));
+    assert(!puremp_quadratic_zeta_new(-12));
+    assert(!puremp_quadratic_zeta_new(INT64_MIN));
+    assert(puremp_quadratic_zeta_discriminant(NULL) == 0);
+    puremp_quadratic_zeta_free(NULL);
+    PurempQuadraticZeta *k = puremp_quadratic_zeta_new(-4);
+    assert(puremp_quadratic_zeta_discriminant(k) == -4);
+    PurempCharacter *chi = puremp_quadratic_zeta_character(k);
+    PurempEulerFactor *split = puremp_quadratic_zeta_euler_factor(k, 5);
+    PurempDirichletSeries *series = puremp_quadratic_zeta_coefficients(k, 10);
+    integer(puremp_quadratic_zeta_summatory(k, 10), 9);
+    exact(puremp_quadratic_zeta_at_nonpositive(k, 0), "-1/4");
+    assert(!puremp_quadratic_zeta_character(NULL));
+    assert(!puremp_quadratic_zeta_euler_factor(k, 9));
+    assert(!puremp_quadratic_zeta_coefficients(k, SIZE_MAX));
+    assert(!puremp_quadratic_zeta_summatory(k, UINT64_MAX));
+    assert(!puremp_quadratic_zeta_at_nonpositive(k, 513));
+    puremp_quadratic_zeta_free(k);
+    assert(puremp_character_real_value(chi, 3) == -1);
+    puremp_character_free(chi);
+    PurempMatrix *poly = puremp_euler_factor_polynomial(split);
+    puremp_euler_factor_free(split);
+    assert(puremp_matrix_cols(poly) == 3);
+    exact(puremp_matrix_get(poly, 0, 1), "-2");
+    puremp_matrix_free(poly);
+    integer(puremp_dirichlet_series_coefficient(series, 5), 2);
+    integer(puremp_dirichlet_series_summatory(series, 10), 9);
+    puremp_dirichlet_series_free(series);
+    k = puremp_quadratic_zeta_new(5);
+    exact(puremp_quadratic_zeta_at_nonpositive(k, 1), "1/30");
+    puremp_quadratic_zeta_free(k);
+}
+
 int main(void) {
     PurempFloat *zero = puremp_float_from_double(0, 53);
     PurempFloat *one = puremp_float_from_double(1, 53);
@@ -292,6 +326,7 @@ int main(void) {
     stieltjes();
     hardy();
     characters(one, s);
+    quadratic_ideals();
     hurwitz(zero, one, s);
     expect(puremp_float_dirichlet_eta(one, 3, 2), 0.75);
     expect(puremp_float_dirichlet_eta(one, 3, 3), 0.625);

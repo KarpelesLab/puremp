@@ -300,4 +300,6 @@ operation! {
 }
 
 mod forms;
+mod quadratic;
 pub use forms::*;
+pub use quadratic::*;

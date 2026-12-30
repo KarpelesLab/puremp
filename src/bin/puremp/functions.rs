@@ -108,6 +108,32 @@ pub(crate) fn call(name: &str, args: &[Rational], places: Option<u32>) -> Result
             Int::factorial(k)
         }
         #[cfg(feature = "lfunctions")]
+        "divisor_count_summatory" | "euler_phi_summatory" | "mertens" => {
+            use puremp::lfunctions::DirichletSeries;
+            arity(name, args, 1)?;
+            let n = unsigned(&int(0)?, name)?;
+            match name {
+                "divisor_count_summatory" => DirichletSeries::divisor_count_summatory(n),
+                "euler_phi_summatory" => DirichletSeries::euler_phi_summatory(n),
+                _ => DirichletSeries::mertens(n),
+            }
+            .map_err(|e| format!("{name}: {e}"))?
+        }
+        #[cfg(feature = "lfunctions")]
+        "divisor_sigma_summatory" | "cusp_hecke_trace" => {
+            use puremp::lfunctions::{DirichletSeries, ModularFormBasis};
+            arity(name, args, 2)?;
+            let k = u32::try_from(unsigned(&int(0)?, name)?).map_err(|_| "order out of range")?;
+            let n = unsigned(&int(1)?, name)?;
+            if name == "divisor_sigma_summatory" {
+                DirichletSeries::divisor_sigma_summatory(k, n)
+            } else {
+                let m = usize::try_from(n).map_err(|_| "Hecke index out of range")?;
+                ModularFormBasis::new(k, (k / 12) as usize).and_then(|b| b.cusp_hecke_trace(m))
+            }
+            .map_err(|e| format!("{name}: {e}"))?
+        }
+        #[cfg(feature = "lfunctions")]
         "quadratic_character_sum" | "quadratic_ideal_count" => {
             arity(name, args, 2)?;
             let d = int(0)?.to_i64().ok_or("discriminant must fit i64")?;
@@ -536,6 +562,16 @@ pub(crate) fn list(prefix: &str) {
         "hurwitz_zeta(s, a)",
         "dirichlet_eta(s)",
         "dirichlet_beta(s)",
+        #[cfg(feature = "lfunctions")]
+        "divisor_count_summatory(n)",
+        #[cfg(feature = "lfunctions")]
+        "divisor_sigma_summatory(k, n)",
+        #[cfg(feature = "lfunctions")]
+        "euler_phi_summatory(n)",
+        #[cfg(feature = "lfunctions")]
+        "mertens(n)",
+        #[cfg(feature = "lfunctions")]
+        "cusp_hecke_trace(weight, m)",
         #[cfg(feature = "lfunctions")]
         "quadratic_character_sum(d, n)",
         #[cfg(feature = "lfunctions")]

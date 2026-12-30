@@ -387,3 +387,40 @@ fn quadratic_fields() {
         assert!(run(&[], &format!("{bad}\n")).starts_with("error: "));
     }
 }
+
+#[cfg(feature = "lfunctions")]
+#[test]
+fn large_arithmetic_sums_and_cusp_traces() {
+    let expressions = "mertens(10**6)\neuler_phi_summatory(10**6)\ndivisor_count_summatory(10**12)\ndivisor_sigma_summatory(1,12)\ncusp_hecke_trace(12,2)\ncusp_hecke_trace(24,1)\n";
+    assert_eq!(
+        run(&[], expressions),
+        "212\n303963552392\n27785452449086\n127\n-24\n2\n"
+    );
+    for bad in [
+        "mertens(-1)",
+        "divisor_count_summatory(1/2)",
+        "divisor_sigma_summatory(513,10)",
+        "euler_phi_summatory(2**40+1)",
+        "cusp_hecke_trace(12,0)",
+        "cusp_hecke_trace(514,2)",
+    ] {
+        assert!(
+            run(&[], &format!("{bad}\n")).starts_with("error: "),
+            "{bad}"
+        );
+    }
+}
+
+#[cfg(feature = "float")]
+#[test]
+fn signed_and_rational_expression_powers() {
+    assert_eq!(
+        run(&["--approx", "4"], "powi(-2,-3)\npow_ratio(-8,4,6)\n"),
+        "-0.1250\n4.0000\n"
+    );
+    #[cfg(feature = "complex")]
+    assert_eq!(
+        run(&["--approx", "10", "-e", "gram_point(-1)"], ""),
+        "9.6669080561\n"
+    );
+}

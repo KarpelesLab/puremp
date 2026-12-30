@@ -131,6 +131,11 @@ The default `lfunctions` feature also provides these operations.
 | `quadratic_character_sum(d, n)` | Sum of (d/j) for 1 ≤ j ≤ n, including arbitrary-size endpoints |
 | `quadratic_ideal_count(d, n)` | Number of nonzero integral ideals of norm at most n ≤ 2⁴⁸ |
 | `quadratic_zeta(d, s)` | Dedekind zeta for fundamental discriminant d, exact for nonpositive integral s |
+| `divisor_count_summatory(n)` | Number of pairs of positive integers with product at most n |
+| `divisor_sigma_summatory(k, n)` | Sum of `sigma(j,k)` for 1 ≤ j ≤ n |
+| `mertens(n)` | Sum of the Möbius function for 1 ≤ j ≤ n |
+| `euler_phi_summatory(n)` | Sum of Euler’s totient for 1 ≤ j ≤ n |
+| `cusp_hecke_trace(weight, m)` | Exact trace of Tₘ on level-one cusp forms of the specified weight |
 | `ramanujan_tau(n)` | nth Fourier coefficient of Δ. The existing `tau(n)` counts divisors. |
 | `delta_period_ratio(s, t)` | Exact quotient Λ(Δ,s)/Λ(Δ,t) of completed critical values |
 | `delta_scaled_l_ratio(s, t)` | Exact L(Δ,s)/((2π)^(s−t) L(Δ,t)) |
@@ -139,7 +144,8 @@ The default `lfunctions` feature also provides these operations.
 | `partitions(n)` | Number of unrestricted integer partitions |
 | `sums_of_squares(dimension, n)` | Ordered signed representations of n as a sum of squares |
 
-See the [modular form guide](modular_forms.md) for conventions and limits.
+See the [summatory functions](dirichlet_series.md) and the
+[modular form guide](modular_forms.md) for conventions and limits.
 
 ```console
 $ puremp -e 'power_sum(100, 3)'

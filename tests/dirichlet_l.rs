@@ -500,6 +500,14 @@ fn character_benchmarks() {
     let chi = quartic()
         .checked_mul(&Chi::quadratic(-4099).unwrap())
         .unwrap();
+    let end = Int::ONE.mul_2k(4096).mul_u64(20495).add_u64(10247);
+    measure("summatory_coefficients(q=20495, 4111-bit endpoint)", || {
+        chi.summatory_coefficients(black_box(&end)).unwrap()
+    });
+    measure(
+        "checked_summatory(q=20495, 4111-bit endpoint, p=80)",
+        || chi.checked_summatory(black_box(&end), 80, Nearest).unwrap(),
+    );
     for p in [80, 192] {
         measure(&format!("Gauss(q=20495, p={p})"), || {
             chi.checked_gauss_sum(black_box(p), Nearest).unwrap()

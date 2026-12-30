@@ -562,6 +562,12 @@ PurempCharacter *puremp_character_induce(const PurempCharacter *c, size_t modulu
 PurempCharacter *puremp_character_pow(const PurempCharacter *c, uint64_t n);
 PurempCharacter *puremp_character_mul(const PurempCharacter *a, const PurempCharacter *b);
 
+/* Sum over 1 through a nonnegative endpoint. The integer result requires a
+ * real character. The coefficient row counts each nonzero value in increasing
+ * exponent order and includes complete periods even when they cancel. */
+PurempInt *puremp_character_summatory(const PurempCharacter *c, const PurempInt *end);
+PurempMatrix *puremp_character_summatory_coefficients(const PurempCharacter *c, const PurempInt *end);
+
 /* Exact L(-n,chi) for a real character, with n <= 512. */
 PurempRat *puremp_character_l_at_nonpositive(const PurempCharacter *c, uint64_t n);
 /* Each coefficient vector is an owned one-row rational matrix, indexed by
@@ -575,6 +581,7 @@ PurempMatrix *puremp_character_jacobi_sum_coefficients(const PurempCharacter *a,
  * code 0 through 4. Components are rounded independently. Poles, domain
  * errors and unresolved rounding at the work limit give NULL. */
 PurempComplex *puremp_character_value(const PurempCharacter *c, size_t n, uint64_t precision, int rounding);
+PurempComplex *puremp_character_complex_summatory(const PurempCharacter *c, const PurempInt *end, uint64_t precision, int rounding);
 PurempFloat *puremp_character_l(const PurempCharacter *c, const PurempFloat *s, uint64_t precision, int rounding);
 PurempComplex *puremp_character_complex_l(const PurempCharacter *c, const PurempComplex *s, uint64_t precision, int rounding);
 /* The first derivative is taken with respect to s. */

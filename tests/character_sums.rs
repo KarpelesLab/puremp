@@ -315,6 +315,116 @@ fn jacobi_coefficients_and_rational_components() {
 }
 
 #[test]
+fn prefix_counts_match_a_finite_series() {
+    for chi in [
+        Chi::principal(1).unwrap(),
+        Chi::principal(30).unwrap(),
+        Chi::quadratic(-4).unwrap().induce(36).unwrap(),
+        Chi::quadratic(13).unwrap(),
+        quartic(),
+        cubic_nine(),
+        sextic().induce(42).unwrap(),
+        composite(),
+    ] {
+        let len = 2 * chi.modulus() + 1;
+        let series = puremp::lfunctions::DirichletSeries::zeta(len).unwrap();
+        for n in 0..=len {
+            let end = Int::from(n);
+            let counts = series.twisted_summatory(&chi, n).unwrap();
+            assert_eq!(chi.summatory_coefficients(&end), Ok(counts.clone()));
+            if chi.is_real() {
+                let x = counts[0].sub(counts.get(1).unwrap_or(&Int::ZERO));
+                assert_eq!(chi.summatory(&end), Ok(x.clone()));
+                assert_eq!(
+                    chi.checked_summatory(&end, 3, TowardNegative),
+                    Ok(C::new(
+                        Float::from_int(&x, 3, TowardNegative),
+                        Float::zero(3)
+                    ))
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn arbitrary_endpoints_and_exact_cancellation() {
+    let big = Int::ONE.mul_2k(4096);
+    let x = quartic();
+    let end = big.mul_u64(5).add_u64(2);
+    assert_eq!(
+        x.summatory_coefficients(&end),
+        Ok(vec![
+            big.add_u64(1),
+            big.add_u64(1),
+            big.clone(),
+            big.clone()
+        ])
+    );
+    let principal = Chi::principal(12).unwrap();
+    let limit = big.mul_u64(12).add_u64(10);
+    let units = big.mul_u64(4).add_u64(3);
+    assert_eq!(principal.summatory(&limit), Ok(units.clone()));
+    let cubic = cubic_nine();
+    let n = big.mul_u64(9);
+    let b = "0.86602540378443864676372317075293618347140262690519031402790348972597";
+    for m in MODES {
+        for p in [1, 92] {
+            assert_eq!(x.checked_summatory(&end, p, m), Ok(integer(1, 1, p, m)));
+            assert_eq!(
+                principal.checked_summatory(&limit, p, m),
+                Ok(C::new(Float::from_int(&units, p, m), Float::zero(p)))
+            );
+            for (k, real, imag) in [(2, "1/2", b), (5, "-1/2", &format!("-{b}")), (7, "-1", "0")] {
+                let v = cubic.checked_summatory(&n.add_u64(k), p, m).unwrap();
+                assert_eq!(v, reference(real, imag, p, m));
+                if k == 7 {
+                    assert!(!v.im.is_sign_negative());
+                }
+            }
+            // At k = 4 the three cube roots cancel exactly.
+            for k in [0, 4, 8, 9] {
+                let v = cubic.checked_summatory(&n.add_u64(k), p, m).unwrap();
+                assert_eq!(v, integer(0, 0, p, m));
+                assert!(!v.re.is_sign_negative() && !v.im.is_sign_negative());
+            }
+        }
+    }
+}
+
+#[test]
+fn prefix_domain_and_storage_limits() {
+    let x = composite();
+    let negative = Int::from(-1);
+    assert_eq!(x.summatory(&Int::ZERO), Err(Error::Domain));
+    assert_eq!(
+        Chi::principal(1).unwrap().summatory(&negative),
+        Err(Error::Domain)
+    );
+    assert_eq!(x.summatory_coefficients(&negative), Err(Error::Domain));
+    assert_eq!(
+        x.checked_summatory(&negative, 53, Nearest),
+        Err(Error::Domain)
+    );
+    assert_eq!(
+        x.checked_summatory(&Int::ZERO, 0, Nearest),
+        Err(Error::Domain)
+    );
+    assert_eq!(
+        x.checked_summatory(&Int::ZERO, 8161, Nearest),
+        Err(Error::ResourceLimit)
+    );
+    // Even the minimum count for each of the twelve roots exceeds
+    // its share of the storage budget. Rounding needs only a remainder.
+    let end = Int::ONE.mul_2k(1 << 25).mul_u64(x.modulus() as u64);
+    assert_eq!(x.summatory_coefficients(&end), Err(Error::ResourceLimit));
+    assert_eq!(
+        x.checked_summatory(&end, 53, Nearest),
+        Ok(integer(0, 0, 53, Nearest))
+    );
+}
+
+#[test]
 fn reject_invalid_requests() {
     let x = quartic();
     let y = sextic();

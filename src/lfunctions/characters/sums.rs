@@ -8,6 +8,7 @@ use alloc::{vec, vec::Vec};
 use core::cell::OnceCell;
 
 mod crt;
+mod prefix;
 mod trace;
 
 type C = Complex<Float>;
@@ -43,6 +44,22 @@ struct Sum {
 }
 
 impl Sum {
+    fn from_counts(counts: Vec<usize>, sign: i64) -> Self {
+        let order = common_order(counts.len(), 1);
+        let step = order / counts.len() as u64;
+        let terms = counts
+            .into_iter()
+            .enumerate()
+            .filter(|&(_, count)| count != 0)
+            .map(|(i, count)| (step * i as u64, sign * count as i64))
+            .collect();
+        Self {
+            order,
+            terms,
+            scale: 1,
+        }
+    }
+
     fn approximation(&self, w: u64) -> Result<(B, B)> {
         let (mut x, mut y) = (B::integer(0, w), B::integer(0, w));
         for &(e, weight) in &self.terms {
@@ -263,19 +280,6 @@ impl DirichletCharacter {
     pub fn checked_jacobi_sum(&self, other: &Self, p: u64, mode: RoundingMode) -> Result<C> {
         let base = work(p)?;
         let c = self.jacobi_sum_coefficients(other)?;
-        let order = common_order(c.len(), 1);
-        let step = order / c.len() as u64;
-        let terms = c
-            .into_iter()
-            .enumerate()
-            .filter(|&(_, count)| count != 0)
-            .map(|(i, count)| (step * i as u64, count as i64))
-            .collect();
-        Sum {
-            order,
-            terms,
-            scale: 1,
-        }
-        .rounded(p, mode, base)
+        Sum::from_counts(c, 1).rounded(p, mode, base)
     }
 }

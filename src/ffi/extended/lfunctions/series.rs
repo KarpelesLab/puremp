@@ -41,13 +41,6 @@ fn integers(values: &[Rational]) -> Option<Vec<Int>> {
     Some(v)
 }
 
-fn integer_row(values: impl ExactSizeIterator<Item = Int>) -> Option<RatMatrix> {
-    let mut v = Vec::new();
-    v.try_reserve_exact(values.len()).ok()?;
-    v.extend(values.map(Rational::from));
-    Matrix::try_new(1, v.len(), v)
-}
-
 /// Exact Ramanujan τ(n), or null on error.
 #[unsafe(no_mangle)]
 pub extern "C" fn puremp_int_ramanujan_tau(n: usize) -> *mut PurempInt {

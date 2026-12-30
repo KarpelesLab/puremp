@@ -101,7 +101,24 @@ static void characters(const PurempFloat *one, const PurempComplex *s) {
     PurempCharacter *product = puremp_character_mul(quartic, conjugate);
     PurempMatrix *coeffs = puremp_character_l_at_nonpositive_coefficients(quartic, 0);
     PurempMatrix *counts = puremp_character_jacobi_sum_coefficients(quartic, quartic);
+    PurempInt *end = puremp_int_from_str("5000000000000000000000000000002");
+    PurempInt *negative = puremp_int_from_i64(-1);
+    PurempMatrix *prefix = puremp_character_summatory_coefficients(quartic, end);
+    pair(puremp_character_complex_summatory(quartic, end, 53, 0), 1, 1);
+    integer(puremp_character_summatory(square, end), 0);
+    assert(!puremp_character_summatory(quartic, end));
+    assert(!puremp_character_summatory(square, negative));
+    assert(!puremp_character_summatory_coefficients(quartic, negative));
+    assert(!puremp_character_summatory_coefficients(NULL, end));
+    assert(!puremp_character_complex_summatory(quartic, end, 53, 5));
+    assert(!puremp_character_complex_summatory(quartic, NULL, 53, 0));
+    puremp_int_free(end);
+    puremp_int_free(negative);
     puremp_character_free(quartic);
+    row(prefix, (const char *[]) {
+        "1000000000000000000000000000001", "1000000000000000000000000000001",
+        "1000000000000000000000000000000", "1000000000000000000000000000000"
+    });
     row(coeffs, (const char *[]) { "3/10", "1/10", "-3/10", "-1/10" });
     row(counts, (const char *[]) { "0", "0", "1", "2" });
     assert(puremp_character_real_value(square, 2) == -1);

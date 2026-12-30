@@ -126,6 +126,39 @@ assert_eq!(chi.primitive().induce(12)?, chi);
 # Ok::<(), puremp::Error>(())
 ```
 
+### Partial sums
+
+For a nonnegative `Int` endpoint N, the sum is χ(1) + ⋯ + χ(N).
+For real characters, `summatory` gives the exact integer. For every
+character, `summatory_coefficients` counts each nonzero character value,
+indexed by its exponent, and `checked_summatory` rounds both components
+of the sum. At N = 0 every count and the sum are zero.
+
+```rust
+use puremp::{Int, Float, RoundingMode::Nearest, lfunctions::DirichletCharacter};
+
+let end = Int::from(12);
+let beta = DirichletCharacter::quadratic(-4)?;
+assert_eq!(beta.summatory(&end)?, Int::ZERO);
+
+let values = [None, Some(0), Some(1), Some(3), Some(2)];
+let chi = DirichletCharacter::from_exponents(5, 4, &values)?;
+assert_eq!(chi.summatory_coefficients(&end)?, [3, 3, 2, 2].map(Int::from));
+let sum = chi.checked_summatory(&end, 80, Nearest)?;
+assert_eq!(sum.re, Float::from_f64(1., 80, Nearest));
+assert_eq!(sum.im, sum.re);
+# Ok::<(), puremp::Error>(())
+```
+
+A complete period contributes φ(q)/r copies of each root of order
+dividing r. These counts are retained in the coefficient vector, even
+when the period sums to zero. After division by q the implementation
+scans the shorter of the remaining prefix and its complementary suffix.
+For a nonprincipal character, computing the sum itself requires only
+N modulo q. The coefficient vector is limited to 2²² 64-bit limbs
+across all entries. Rounded sums allow 1 through 8160 bits and use the
+same certification as Gauss and Jacobi sums.
+
 ### Finite sums and root numbers
 
 The additive character uses the positive sign. For a character χ
@@ -227,7 +260,8 @@ for Bernoulli polynomials. After the leading two terms the remaining
 powers differ by two, so evaluation uses Horner's rule in a² with one
 common denominator. The benchmark separates construction of character
 tables from evaluation on previously constructed characters. It includes
-a Gauss sum with one quartic and one quadratic factor.
+a Gauss sum and two partial sums for a character with one quartic
+and one quadratic factor.
 
 ```sh
 cargo test --release --no-default-features --features lfunctions \
@@ -253,8 +287,9 @@ PurempComplex *quartic_l(const PurempComplex *s) {
 }
 ```
 
-For an exact result, `puremp_character_l_at_nonpositive_coefficients`
-and `puremp_character_jacobi_sum_coefficients` return a one-row
+For an exact result, `puremp_character_l_at_nonpositive_coefficients`,
+`puremp_character_summatory_coefficients` and
+`puremp_character_jacobi_sum_coefficients` return a one-row
 `PurempMatrix`. Read a coefficient with `puremp_matrix_get(m, 0, j)`,
 free the returned rational with `puremp_rat_free`, and release the row
 with `puremp_matrix_free`. The [C tests](https://github.com/KarpelesLab/puremp/blob/master/tests/ffi_lfunctions.c)

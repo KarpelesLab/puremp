@@ -220,6 +220,25 @@ operation! {
         a.checked_mul(b).ok()
     }
 }
+fn integer_row(values: impl ExactSizeIterator<Item = Int>) -> Option<Matrix<Rational>> {
+    let mut v = Vec::new();
+    v.try_reserve_exact(values.len()).ok()?;
+    v.extend(values.map(Rational::from));
+    Matrix::try_new(1, v.len(), v)
+}
+
+operation! {
+    /// Exact sum of a real character over 1 through end.
+    fn puremp_character_summatory(c: PurempCharacter, end: PurempInt) -> PurempInt {
+        c.summatory(end).ok()
+    }
+}
+operation! {
+    /// One row counting each nonzero character value over 1 through end.
+    fn puremp_character_summatory_coefficients(c: PurempCharacter, end: PurempInt) -> PurempMatrix {
+        integer_row(c.summatory_coefficients(end).ok()?.into_iter())
+    }
+}
 operation! {
     /// Exact L(−n,χ) for a real character.
     fn puremp_character_l_at_nonpositive(c: PurempCharacter; n: u64) -> PurempRat {
@@ -237,10 +256,7 @@ operation! {
     /// One row of counts for each root power in the Jacobi sum.
     fn puremp_character_jacobi_sum_coefficients(a: PurempCharacter, b: PurempCharacter) -> PurempMatrix {
         let counts = a.jacobi_sum_coefficients(b).ok()?;
-        let mut values = Vec::new();
-        values.try_reserve_exact(counts.len()).ok()?;
-        values.extend(counts.into_iter().map(|n| Rational::from(Int::from(n))));
-        Matrix::try_new(1, values.len(), values)
+        integer_row(counts.into_iter().map(Int::from))
     }
 }
 
@@ -327,6 +343,10 @@ evaluate!(puremp_float_generalized_stieltjes_constants(a: PurempFloat; n: u64) -
 
 evaluate!(puremp_character_value(c: PurempCharacter; n: usize) -> PurempComplex,
     DirichletCharacter::checked_value);
+evaluate!(
+    puremp_character_complex_summatory(c: PurempCharacter, end: PurempInt) -> PurempComplex,
+    DirichletCharacter::checked_summatory
+);
 evaluate!(
     puremp_character_l(c: PurempCharacter, s: PurempFloat) -> PurempFloat,
     DirichletCharacter::checked_l

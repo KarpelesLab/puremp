@@ -211,6 +211,10 @@ name = "pi_bench"
 required-features = ["std", "float"]
 
 [[example]]
+name = "almost_pi"
+required-features = ["std", "interval"]
+
+[[example]]
 name = "bench"
 required-features = ["std", "float", "decimal"]
 

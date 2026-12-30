@@ -131,6 +131,54 @@ powers against direct Euler products. The last arithmetic row compares
 binary exponentiation by convolution with the Ω recurrence. Each table
 has 65,536 entries.
 
+### Evaluating a finite Dirichlet polynomial
+
+For a table through N, evaluate F(s) = ∑_{1≤n≤N} a(n) n^(−s) with
+`checked_partial_sum` at a real argument or `checked_complex_partial_sum`
+at a complex one. These functions include exactly the known terms.
+For example, the first four terms of ζ at s = 1 sum to 25/12 even
+though the infinite sum diverges.
+
+```rust
+use puremp::{Float, Rational, RoundingMode::Nearest, lfunctions::DirichletSeries};
+
+let z = DirichletSeries::zeta(4)?;
+let h: Rational = "25/12".parse()?;
+assert_eq!(z.partial_sum_at_integer(1)?, h);
+assert_eq!(z.partial_sum_at_integer(-2)?, Rational::from(30));
+let s = Float::from_f64(1., 53, Nearest);
+assert_eq!(z.checked_partial_sum(&s, 100, Nearest)?, Float::from_rational(&h, 100, Nearest));
+# Ok::<(), puremp::Error>(())
+```
+
+The evaluator visits indices in a tree. The children of m are mp for
+primes p at most the smallest prime factor of m, with no restriction
+at m = 1. Every index has exactly one nonincreasing prime factorization,
+so this visits each term once. The edge to mp has weight p^(−s). Only
+primes need a transcendental power and only primes up to √N occur
+below the first level. The coefficients can be arbitrary integers.
+
+For real s = k/d in lowest terms, groups of indices r mᵈ with the
+same d-th-power-free part r have a common factor r^(−s). The remaining
+weights m^(−k) are rational. When the numerical bounds disagree, the
+algorithm can resolve exact cancellation by summing these weights.
+For example, at s = 1/2 the two terms 2^(−s) and −2·8^(−s) cancel.
+
+The numerical methods require |Re(s)| ≤ 256, |Im(s)| ≤ 1024 and
+8192 working bits including guards. Each component is rounded once.
+Unresolved rounding or extreme exponents give `Error::ResourceLimit`.
+The exact method `partial_sum_at_integer(s)` limits |s| times the
+sum of the bit lengths of indices n ≥ 2 with a(n) ≠ 0 to 2²⁴.
+
+In a local release build the first 4,096 terms of ζ(1/2+3i) at 128
+bits took 9.81 ms using prime powers and 41.23 ms evaluating every
+term directly. To repeat the equality check and nine alternating
+timing pairs, run
+
+```sh
+cargo test --release --no-default-features --features std,lfunctions --lib dirichlet_polynomial_timings -- --ignored --nocapture
+```
+
 ### Work limits
 
 The inclusive bound is at most 2²⁰. Integer coefficient tables and

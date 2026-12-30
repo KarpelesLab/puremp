@@ -12,6 +12,7 @@ type C = Complex<Float>;
 type Pair = (B, B);
 
 mod derivative;
+mod finite;
 mod projection;
 mod quadratic;
 use projection::Special;

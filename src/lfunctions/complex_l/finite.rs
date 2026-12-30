@@ -1,5 +1,6 @@
-//! Evaluation of finite Dirichlet polynomials. Only primes require
-//! transcendental powers, and only primes through √N need caching.
+//! Evaluation of finite Dirichlet polynomials. The ordinary sum takes
+//! powers of primes and caches those through √N. Tiny arguments can
+//! use a separate expansion in logarithmic moments.
 use super::{
     B, C, Down, Error, Float, Int, Nearest, Pair, Rational, Result, RoundingMode, Up, add, mul,
     real_power, work, zero,
@@ -9,6 +10,7 @@ use alloc::{vec, vec::Vec};
 
 #[cfg(feature = "interval")]
 mod enclosure;
+mod tiny;
 
 // Combine fractions of comparable size. A linear sum repeatedly runs
 // gcd on the entire accumulated denominator.
@@ -167,8 +169,12 @@ impl DirichletSeries {
     /// Correctly rounded finite Dirichlet polynomial, component by component.
     /// Supports |Re(s)| ≤ 256, |Im(s)| ≤ 1024 and 8192 working bits.
     /// Extreme exponents or unresolved rounding give [`Error::ResourceLimit`].
+    #[doc = include_str!("../../../docs/finite_rounding.md")]
     pub fn checked_complex_partial_sum(&self, s: &C, p: u64, mode: RoundingMode) -> Result<C> {
         let base = work(s, p)?;
+        if let Some(value) = tiny::evaluate(self.coefficients(), s, base, p, mode)? {
+            return Ok(value);
+        }
         let exact_first = s.im.is_zero() && s.re <= Float::zero(1) && denominator_bits(&s.re) == 0;
         for extra in [0, 64, 256, 1024, 4096] {
             // At exact cancellations, midpoints and directed-rounding

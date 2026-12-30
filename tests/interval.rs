@@ -115,3 +115,11 @@ fn outward_rounding_encloses_third() {
     assert_eq!(i.upper().to_f64(), 3.0);
     assert!(iv(1.0, 2.0, 53).intersect(&iv(3.0, 4.0, 53)).is_none());
 }
+
+#[test]
+fn midpoint_does_not_overflow_on_the_intermediate_sum() {
+    let x = Float::from_int_exp(&puremp::Int::ONE, i64::MAX, 1, RoundingMode::Nearest);
+    assert_eq!(Interval::new(x.clone(), x.clone(), 1).midpoint(), x);
+    assert!(iv(-f64::INFINITY, f64::INFINITY, 53).midpoint().is_nan());
+    assert_eq!(iv(0., f64::INFINITY, 53).midpoint(), Float::infinity(53));
+}

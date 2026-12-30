@@ -228,3 +228,67 @@ fn borrowed_matrix_columns_preserve_cancellation_and_zero_signs() {
         Err(Error::Overflow)
     );
 }
+
+#[test]
+fn interpolation_matches_exact_fractions() {
+    for i in 0..32 {
+        let a = f(i * 41 - 317, i * 53 % 389 - 201);
+        let b = f(839 - i * 79, i * 17 % 257 - 119);
+        let r = a.to_rational().unwrap();
+        let d = b.to_rational().unwrap().sub(&r);
+        for t in [f(0, 0), f(1, 0), f(1, -1), f(i - 8, -4), f(-9, -415)] {
+            let expected = r.add(&d.mul(&t.to_rational().unwrap()));
+            for m in [
+                Nearest,
+                TowardPositive,
+                TowardNegative,
+                TowardZero,
+                AwayFromZero,
+            ] {
+                for p in [1, 3, 53, 65, 192] {
+                    let got = a.checked_lerp(&b, &t, p, m).unwrap();
+                    assert_eq!(got.precision(), p);
+                    assert_eq!(got, Float::from_rational(&expected, p, m));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn interpolation_extreme_exponents_and_zero_signs() {
+    let hi = Float::from_int_exp(&Int::ONE, i64::MAX, 1, Nearest);
+    let lo = Float::from_int_exp(&Int::ONE, i64::MIN, 1, Nearest);
+    let z = Float::zero(1);
+    let n = Float::neg_zero(1);
+    assert_eq!(hi.checked_midpoint(&hi, 1, Nearest).unwrap(), hi);
+    assert_eq!(hi.checked_lerp(&hi, &hi, 1, Nearest).unwrap(), hi);
+    assert_eq!(hi.checked_midpoint(&lo, 1, TowardPositive).unwrap(), hi);
+    assert_eq!(lo.checked_midpoint(&z, 1, Nearest), Err(Error::Overflow));
+    assert_eq!(hi.checked_lerp(&z, &hi, 1, Nearest), Err(Error::Overflow));
+    assert!(
+        n.checked_lerp(&z, &n, 1, Nearest)
+            .unwrap()
+            .is_sign_negative()
+    );
+    assert!(
+        z.checked_lerp(&n, &f(1, 0), 1, Nearest)
+            .unwrap()
+            .is_sign_negative()
+    );
+    assert!(
+        n.checked_lerp(&n, &f(3, -2), 1, Nearest)
+            .unwrap()
+            .is_sign_negative()
+    );
+    assert!(
+        hi.checked_midpoint(&(-hi.clone()), 1, TowardNegative)
+            .unwrap()
+            .is_sign_negative()
+    );
+    for bad in [Float::nan(3), Float::infinity(3), Float::neg_infinity(3)] {
+        assert_eq!(hi.checked_lerp(&bad, &z, 3, Nearest), Err(Error::Domain));
+        assert_eq!(hi.checked_lerp(&lo, &bad, 3, Nearest), Err(Error::Domain));
+        assert_eq!(bad.checked_midpoint(&lo, 3, Nearest), Err(Error::Domain));
+    }
+}

@@ -116,10 +116,13 @@ mod logs;
 use logs::DirectLog;
 
 macro_rules! checked {
-    ($name:ident, $($field:tt),+) => {
+    ($name:ident, $($field:tt),+ $(; $inverse:ident)?) => {
         impl $name {
             fn checked(&self, x: &Float, p: u64, mode: Mode, query: Query) -> Result<Float> {
                 let w = validate(query, x, p, [$(&self.$field),+])?;
+                $(if let Query::Inverse(upper) = query {
+                    return self.$inverse(x, upper, p, mode);
+                })?
                 certify(w, p, mode, |w| {
                     let r = self.enclose(x, query, w)?;
                     // Opposite zero signs can arise from exact cancellation.
@@ -203,7 +206,7 @@ macro_rules! checked {
 }
 checked!(Normal, mean, std_dev);
 checked!(Exponential, rate);
-checked!(Uniform, lower, upper);
+checked!(Uniform, lower, upper; interpolate);
 checked!(ChiSquared, 0);
 checked!(StudentT, 0);
 checked!(FisherF, 0, 1);
@@ -232,6 +235,15 @@ impl Uniform {
         self.checked_isf(q, p, Nearest)
     }
 
+    fn interpolate(&self, q: &Float, upper: bool, p: u64, mode: Mode) -> Result<Float> {
+        let (a, b) = if upper {
+            (&self.upper, &self.lower)
+        } else {
+            (&self.lower, &self.upper)
+        };
+        a.checked_lerp(b, q, p, mode)
+    }
+
     fn enclose(&self, x: &Float, query: Query, w: u64) -> Result<B> {
         let (a, b) = (point(&self.lower, w), point(&self.upper, w));
         let width = b.sub(&a);
@@ -249,13 +261,7 @@ impl Uniform {
                 let d = if upper { b.sub(&z) } else { z.sub(&a) };
                 Ok(interior(d.div(&width)?, w))
             }
-            Query::Inverse(upper) => {
-                if x.is_zero() || x == &num(1, 1) {
-                    return Ok(if upper == x.is_zero() { b } else { a });
-                }
-                let delta = point(x, w).mul(&width)?;
-                Ok(if upper { b.sub(&delta) } else { a.add(&delta) })
-            }
+            Query::Inverse(_) => unreachable!("uniform inverses use exact interpolation"),
         }
     }
 }

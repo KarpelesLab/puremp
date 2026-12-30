@@ -37,6 +37,17 @@ refine an enclosure until both bounds round to the same value.
 | Hyperbolic functions and inverses | `sinh`, `cosh`, `sinh_cosh`, `tanh`, `asinh`, `acosh`, `atanh` |
 | [Hyperbolic differences and ratios](special.md#hyperbolic-differences-and-ratios) | `coshm1` for cosh(x) − 1, `sinhc`, `tanhc`, `asinhc` for the corresponding functions divided by x, with value one at zero |
 
+## Linear interpolation
+
+Use `a.checked_lerp(&b, &t, p, mode)` for the point a + t(b − a).
+A weight of 0 returns a, 1 returns b, and weights outside that
+range extrapolate. Use `a.checked_midpoint(&b, p, mode)` for t = ½.
+Both methods round the exact result once, even when a + b would
+overflow or a tiny weight would make 1 − t round to one. All
+arguments must be finite.
+
+In expressions use `lerp(a, b, t)` and `midpoint(a, b)`.
+
 ## Preserving small differences
 
 Use `expm1(x)` for `exp(x) − 1` and `log1p(x)` for `ln(1 + x)` near zero.

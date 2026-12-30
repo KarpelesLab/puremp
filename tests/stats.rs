@@ -167,3 +167,16 @@ fn quantile_preserves_a_small_residual_between_opposite_endpoints() {
     assert_eq!(quantile(&bounds, &q, P).unwrap(), q);
     assert_eq!(u.quantile(&q, P).unwrap(), q);
 }
+
+#[test]
+fn interpolation_just_below_a_tie() {
+    for (b, k, p) in [(3, -1, 1), (5, -2, 2)] {
+        let bounds = [-tiny(-5000), f(b)];
+        let u = Uniform::new(bounds[0].clone(), bounds[1].clone()).unwrap();
+        let q = tiny(k);
+        assert_eq!(quantile(&bounds, &q, p).unwrap(), f(1));
+        assert_eq!(u.quantile(&q, p).unwrap(), f(1));
+        assert_eq!(u.checked_quantile(&q, p, Nearest).unwrap(), f(1));
+        assert_eq!(u.checked_isf(&(f(1) - q), p, Nearest).unwrap(), f(1));
+    }
+}

@@ -30,7 +30,6 @@
 //! Empty data, unequal sample lengths, nonfinite observations or arguments,
 //! zero precision and invalid distribution parameters return [`Error::Domain`].
 //! Working precision at or above `2^30` bits returns [`Error::ResourceLimit`].
-//! Quantile interpolation can require twice the usual working precision.
 //! [`Error::Overflow`] covers size arithmetic, input leading binary exponents
 //! of magnitude at least `2^56`, and unrepresentable tail probabilities.
 //! Checked elementary function errors propagate.
@@ -227,24 +226,8 @@ pub fn correlation(xs: &[Float], ys: &[Float], precision: u64) -> Result<Float> 
     moments::correlation_at::<false>(xs, ys, precision)
 }
 
-// Start at the nearer endpoint. Computing (1-t)*a + t*b directly would
-// discard t*a for tiny t, even if a and t*b cancel completely.
 fn interpolate(a: &Float, b: &Float, t: Float, p: u64) -> Result<Float> {
-    let w = t.precision();
-    let (a, b, t) = if t > half(w) {
-        (b, a, num(1, w) - t)
-    } else {
-        (a, b, t)
-    };
-    if t.is_zero() {
-        return Ok(a.round(p, Nearest));
-    }
-    let wide = w + a.precision().max(b.precision()) + 2;
-    if wide >= 1 << 30 {
-        return Err(Error::ResourceLimit);
-    }
-    let base = t.checked_fma(b, a, wide, Nearest)?;
-    (-t).checked_fma(a, &base, p, Nearest)
+    a.checked_lerp(b, &t, p, Nearest)
 }
 
 /// Sample quantile with linear interpolation at zero-based index
@@ -550,8 +533,10 @@ impl Uniform {
     }
     /// Inverse cumulative probability by linear interpolation.
     pub fn quantile(&self, q: &Float, precision: u64) -> Result<Float> {
-        let (_, w) = self.width(q, precision)?;
-        let q = probability(q, w)?;
-        interpolate(&self.lower, &self.upper, q, precision)
+        working(precision, [q, &self.lower, &self.upper])?;
+        if (q.is_sign_negative() && !q.is_zero()) || q > &num(1, 1) {
+            return Err(Error::Domain);
+        }
+        self.lower.checked_lerp(&self.upper, q, precision, Nearest)
     }
 }

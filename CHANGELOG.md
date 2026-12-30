@@ -6,6 +6,19 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html) from `1.0.0`
 onward (pre-`1.0`, minor versions may contain breaking changes).
 
 ## [Unreleased]
+
+### Added
+
+- [Single-rounding interpolation](docs/functions.md#linear-interpolation)
+  for finite floats via `checked_lerp` and `checked_midpoint`, also
+  available as `lerp` and `midpoint` in real expressions.
+
+### Fixed
+
+- Sample and uniform quantiles preserve tiny terms that decide rounding
+  at a tie. Uniform inverse survival uses the same exact interpolation.
+  Finite interval midpoints avoid overflow in the intermediate sum.
+
 ## [0.3.14](https://github.com/KarpelesLab/puremp/compare/v0.3.13...v0.3.14) - 2026-12-30
 
 ### Added

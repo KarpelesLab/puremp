@@ -476,6 +476,91 @@ impl Float {
         Ok((acc, infinity))
     }
 
+    /// Returns `(self + rhs) / 2`, rounded once. The sum need not be
+    /// representable. Returns [`Error::Domain`] for nonfinite operands and
+    /// [`Error::Overflow`] for an unrepresentable final exponent.
+    pub fn checked_midpoint(&self, rhs: &Self, p: u64, mode: RoundingMode) -> Result<Self> {
+        use Repr::{Normal, Zero};
+        let (negative, sig, exp) = match (&self.repr, &rhs.repr) {
+            (
+                Normal {
+                    neg: na,
+                    sig: a,
+                    exp: ea,
+                },
+                Normal {
+                    neg: nb,
+                    sig: b,
+                    exp: eb,
+                },
+            ) => {
+                let mut value = Nat::zero();
+                let (negative, exp) = super::arithmetic::sum_into(
+                    &mut value,
+                    (*na, a, i128::from(*ea)),
+                    (*nb, b, i128::from(*eb)),
+                    i128::from(p.max(1)),
+                    mode,
+                )?;
+                (negative, Cow::Owned(value), exp)
+            }
+            (Normal { neg, sig, exp }, Zero(_)) | (Zero(_), Normal { neg, sig, exp }) => {
+                (*neg, Cow::Borrowed(sig), i128::from(*exp))
+            }
+            (Zero(_), Zero(_)) => return self.checked_add(rhs, p, mode),
+            _ => return Err(Error::Domain),
+        };
+        Self::round_sig(negative, sig, exp - 1, p, mode).map(|r| r.0)
+    }
+
+    /// Linear interpolation `(1 − t) self + t rhs` with a single rounding.
+    /// Weights outside `[0, 1]` extrapolate. At zero and one, the result
+    /// preserves the sign of the corresponding endpoint, including −0.
+    /// All inputs must be finite, even for a zero weight. Only the final
+    /// exponent has to fit.
+    ///
+    /// ```
+    /// use puremp::{Float, RoundingMode::Nearest};
+    /// let f = |x| Float::from_f64(x, 80, Nearest);
+    /// assert_eq!(f(-2.).checked_lerp(&f(6.), &f(0.25), 80, Nearest)?, f(0.));
+    /// # Ok::<(), puremp::Error>(())
+    /// ```
+    pub fn checked_lerp(&self, rhs: &Self, t: &Self, p: u64, mode: RoundingMode) -> Result<Self> {
+        if !self.is_finite() || !rhs.is_finite() || !t.is_finite() {
+            return Err(Error::Domain);
+        }
+        if t.is_zero() {
+            return self.checked_round(p, mode);
+        }
+        if let Repr::Normal {
+            neg: false,
+            sig,
+            exp,
+        } = &t.repr
+        {
+            let top = i128::from(*exp) + i128::from(t.precision()) - 1;
+            if matches!(top, -1 | 0) && sig.trailing_zeros() == t.precision() - 1 {
+                return if top == 0 {
+                    rhs.checked_round(p, mode)
+                } else {
+                    self.checked_midpoint(rhs, p, mode)
+                };
+            }
+        }
+        if self.is_zero() && rhs.is_zero() {
+            return self.checked_add(rhs, p, mode);
+        }
+        // Forming either 1-t or rhs-self first could lose the only bit
+        // that resolves a tie. Deposit all three terms on the exact grid.
+        let mut acc = Accumulator::default();
+        let mut product = Product::default();
+        let neg = t.is_sign_negative();
+        product.accumulate_finite(&mut acc, self, None, self.is_sign_negative());
+        product.accumulate_finite(&mut acc, rhs, Some(t), rhs.is_sign_negative() ^ neg);
+        product.accumulate_finite(&mut acc, self, Some(t), self.is_sign_negative() == neg);
+        acc.finish(p, mode, false).map(|r| r.0)
+    }
+
     /// Sums finite inputs exactly and rounds once. Returns [`Error::Domain`]
     /// for nonfinite inputs and [`Error::Overflow`] for an unrepresentable
     /// final exponent. Storage follows the occupied limbs and output

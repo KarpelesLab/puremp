@@ -219,6 +219,8 @@ functions! { |p, m|
     hurwitz_zeta(s, a) => s.checked_hurwitz_zeta(a, p, m);
     stieltjes(n) => Float::checked_stieltjes(integer(n)?, p, m);
     generalized_stieltjes(n, a) => a.checked_generalized_stieltjes(integer(n)?, p, m);
+    midpoint(x, y) => x.checked_midpoint(y, p, m);
+    lerp(x, y, t) => x.checked_lerp(y, t, p, m);
     fma(x, y, z) => x.checked_fma(y, z, p, m);
     rootn(x, n) => x.checked_rootn(integer(n)?, p, m);
     elliptic_f(phi, parameter) => parameter.checked_elliptic_f(phi, p, m);

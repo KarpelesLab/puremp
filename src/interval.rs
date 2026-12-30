@@ -129,11 +129,12 @@ impl Interval {
     }
 
     pub(crate) fn midpoint_at(&self, precision: u64) -> Float {
-        self.lo.add(&self.hi, precision, RoundingMode::Nearest).mul(
-            &Float::from_f64(0.5, 1, RoundingMode::Nearest),
-            precision,
-            RoundingMode::Nearest,
-        )
+        if !self.lo.is_finite() || !self.hi.is_finite() {
+            return self.lo.add(&self.hi, precision, RoundingMode::Nearest);
+        }
+        self.lo
+            .checked_midpoint(&self.hi, precision, RoundingMode::Nearest)
+            .expect("Float exponent out of range")
     }
 
     fn prec(&self, rhs: &Interval) -> u64 {

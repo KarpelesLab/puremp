@@ -43,6 +43,8 @@ fn precedence_and_functions() {
         ("softplus(-1000) * exp(1000)", 1.),
         (" .25e+2 + 1.E-1 ", 25.1),
         ("fma(hypot(3,4),2,-1)", 9.),
+        ("lerp(3, 7, 1.25)", 8.),
+        ("midpoint(-8, 2)", -3.),
         ("atan2(1,0)*2/pi", 1.),
         ("pow(-2,3) + gamma(4)", -2.),
         ("zeta(-2)", 0.),

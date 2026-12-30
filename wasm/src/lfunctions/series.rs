@@ -1,8 +1,10 @@
 //! Exact local factors and finite Dirichlet coefficient tables.
 use super::{characters::DirichletCharacter, signed, unsigned};
 use crate::{
-    Int, JsResult, bounded,
+    Float, Int, JsResult, Rational, bounded,
     lattice::{IntMatrix, IntVector},
+    matrix::ComplexValue,
+    rounding,
 };
 use puremp::{
     Matrix,
@@ -215,6 +217,20 @@ impl DirichletSeries {
         Ok(EulerFactor(self.0.euler_factor(unsigned(prime, "prime")?)?))
     }
 
+    /// Prime-power coefficients of −F′/F with log(p) omitted.
+    #[wasm_bindgen(js_name=logDerivativeCoefficients)]
+    pub fn log_derivative_coefficients(&self) -> JsResult<IntVector> {
+        Ok(IntVector(self.0.log_derivative_coefficients()?))
+    }
+
+    /// Recover the normalized multiplicative series from its prime-power traces.
+    #[wasm_bindgen(js_name=fromLogDerivativeCoefficients)]
+    pub fn from_log_derivative_coefficients(coefficients: &IntVector) -> JsResult<Self> {
+        Ok(Self(Series::from_log_derivative_coefficients(
+            &coefficients.0,
+        )?))
+    }
+
     pub fn convolve(&self, other: &Self) -> JsResult<Self> {
         Ok(Self(self.0.convolve(&other.0)?))
     }
@@ -239,6 +255,15 @@ impl DirichletSeries {
         Ok(Int(self.0.summatory(unsigned(through, "through")?)?))
     }
 
+    /// Exact finite sum of a(n) n^(−s) at a signed 32-bit integer s.
+    #[wasm_bindgen(js_name=partialSumAtInteger)]
+    pub fn partial_sum_at_integer(&self, s: f64) -> JsResult<Rational> {
+        if s.fract() != 0.0 || !(f64::from(i32::MIN)..=f64::from(i32::MAX)).contains(&s) {
+            return Err(JsError::new("s must be a signed 32-bit integer"));
+        }
+        Ok(Rational(self.0.partial_sum_at_integer(s as i32)?))
+    }
+
     #[wasm_bindgen(js_name=partialSums)]
     pub fn partial_sums(&self) -> JsResult<IntVector> {
         Ok(IntVector(self.0.partial_sums()?))
@@ -251,6 +276,12 @@ impl DirichletSeries {
             unsigned(through, "through")?,
         )?))
     }
+}
+
+analytic_methods! {
+    DirichletSeries,
+    partial_sum => partialSum: checked_partial_sum, Float;
+    complex_partial_sum => complexPartialSum: checked_complex_partial_sum, ComplexValue;
 }
 
 /// Cache the factorizations of the indices 1 through N for repeated products.

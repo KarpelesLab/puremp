@@ -195,6 +195,50 @@ test('exact Dirichlet arithmetic, twists and summatory functions', () => {
     assert.throws(() => series.convolve(zeta), /domain/);
 });
 
+test('logarithmic derivatives omit log(p) at every positive prime power', () => {
+    const sigma = DirichletSeries.divisorSigma(1, 8);
+    const b = sigma.logDerivativeCoefficients();
+    sigma.free();
+    assert.deepEqual(terms(b), ['0', '3', '4', '5', '6', '0', '8', '9']);
+    const recovered = DirichletSeries.fromLogDerivativeCoefficients(b);
+    b.free();
+    assert.deepEqual(terms(recovered.coefficients()), ['1', '3', '4', '7', '6', '12', '8', '15']);
+    const bad = new DirichletSeries(integers(1, 1, 1, 1, 1, 0));
+    assert.throws(() => bad.logDerivativeCoefficients(), /domain/);
+    for (const values of [[], [1], [0, 1, 0, 0], [0, 1, 1, 1, 1, 1]]) {
+        assert.throws(() => DirichletSeries.fromLogDerivativeCoefficients(integers(...values)), /domain/);
+    }
+});
+
+test('finite Dirichlet polynomials at integer, real and complex arguments', () => {
+    const series = DirichletSeries.zeta(3);
+    assert.equal(series.partialSumAtInteger(-2).toString(), '14');
+    assert.equal(series.partialSumAtInteger(0).toString(), '3');
+    assert.equal(series.partialSumAtInteger(1).toString(), '11/6');
+    for (const k of [-(2 ** 31), 2 ** 31 - 1]) {
+        assert.equal(DirichletSeries.unit(3).partialSumAtInteger(k).toString(), '1');
+        assert.throws(() => series.partialSumAtInteger(k), /resource/);
+    }
+    for (const k of [-(2 ** 31) - 1, 2 ** 31, 0.1, Infinity, NaN]) {
+        assert.throws(() => series.partialSumAtInteger(k), /integer/);
+    }
+    const s = new ComplexValue(f(1.25, 71), f(0.75, 101));
+    assert.equal(series.partialSum(s.real).precision, 71);
+    assert.equal(series.complexPartialSum(s).imag.precision, 101);
+    // 1 + 2^(-s) + 3^(-s) evaluated independently at 60 decimal digits.
+    for (const mode of ['nearest', 'down', 'up', 'zero', 'away']) {
+        const p = 85;
+        const expected = text => new Float(text, p, mode);
+        const r = series.partialSum(s.real, p, mode);
+        assert.equal(r.compare(expected('1.67372676951072145395929198833478922598560828')), 0);
+        const c = series.complexPartialSum(s, p, mode);
+        assert.equal(c.real.compare(expected('1.53695965436616736451287287177742937981131651')), 0);
+        assert.equal(c.imag.compare(expected('-0.39472765177748623951780171306357912072472792')), 0);
+    }
+    assert.throws(() => series.partialSum(f(1), 0), /integer/);
+    assert.throws(() => series.complexPartialSum(s, 60, 'invalid'), /rounding/);
+});
+
 test('formal Laurent windows, Hecke actions and q products', () => {
     const j = QExpansion.jInvariant(20);
     assert.equal(j.firstExponent, -1);

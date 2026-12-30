@@ -264,6 +264,35 @@ prefix with `isMultiplicative()` before treating the local
 See [Euler factors](../docs/euler_factors.md) and
 [Dirichlet series](../docs/dirichlet_series.md) for limits and identities.
 
+### Logarithmic derivatives and finite sums
+
+For a multiplicative prefix with a(1) = 1, `logDerivativeCoefficients()`
+returns an `IntVector`. Entry n−1 gives the coefficient of −F′/F
+divided by log(p) at every n = pʲ with j ≥ 1. Other entries are zero.
+Use `DirichletSeries.fromLogDerivativeCoefficients(vector)` to invert
+this operation. It checks the support and integrality of the result.
+See [Logarithmic derivatives](../docs/log_derivative.md) for details.
+
+To evaluate ∑ a(n) n^(−s) over the stored coefficients, use
+`partialSumAtInteger(s)` for an exact `Rational` at a signed 32-bit
+integer. For numerical evaluation, use `partialSum(s, precision, mode)`
+with a `Float` or `complexPartialSum(s, precision, mode)` with a
+`ComplexValue`. Precision and rounding mode are optional. These
+methods evaluate the finite sum without estimating the omitted tail.
+
+```js
+const { DirichletSeries } = require('./pkg/lfunctions/puremp.js');
+const zeta = DirichletSeries.zeta(3);
+const b = zeta.logDerivativeCoefficients();
+const copy = DirichletSeries.fromLogDerivativeCoefficients(b);
+const value = copy.partialSumAtInteger(1);
+console.log(value.toString()); // 11/6
+value.free();
+copy.free();
+b.free();
+zeta.free();
+```
+
 ## Quadratic Dedekind zeta functions
 
 Call `new QuadraticZeta(D)` with a fundamental discriminant D other

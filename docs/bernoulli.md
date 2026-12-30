@@ -28,8 +28,8 @@ derivatives, the linear coefficient gives the next tangent number.
 Twice the linear coefficient plus six times the cubic coefficient gives
 the one after that.
 
-The signed Euler numbers satisfy `Eₙ = 2ⁿ Eₙ(1/2)`. Their absolute values at even
-indices are the derivatives of secant at zero.
+The signed Euler numbers satisfy `Eₙ = 2ⁿ Eₙ(1/2)`. Their absolute
+values at even indices are the derivatives of secant at zero.
 
 ### Reusing a polynomial
 
@@ -60,6 +60,22 @@ The coefficient of `X^(n−k)` is `binomial(n,k) Pₖ(0)`. Construction
 uses one row of tangent numbers. For Bernoulli polynomials, odd k above
 one give zero. For Euler polynomials, positive even k give zero and
 `E₂ⱼ₋₁(0) = (−1)^j Tⱼ / 2^(2j−1)` for tangent number Tⱼ.
+
+### Power sums
+
+`N.power_sum(k)` returns the integer sum of the kth powers of 1 through
+N. For exponents through 5 it uses closed forms based on the triangular
+number `N(N+1)/2`. For a small endpoint relative to the exponent, it
+factors out common powers of primes. Each integer occurs once by
+choosing its prime factors in descending order. Primes p above √N
+with the same `floor(N/p)` share the sum over all possible remaining
+factors. This path processes at most 14,336 indices.
+
+For larger endpoints the formula is
+`(Bₖ₊₁(N+1) − Bₖ₊₁(0)) / (k+1)` for k > 0. The constant cancels
+before evaluation. With a wide endpoint, the algorithm sums adjacent
+terms in powers of `(N+1)²` and squares the base at each level. This
+balances the sizes of the operands in the largest multiplications.
 
 ### Limits
 
@@ -122,4 +138,18 @@ run
 ```sh
 cargo test --release --no-default-features --features rational --lib all_products_match_derivatives -- --ignored
 cargo test --no-default-features --features float --lib certify_reciprocal
+```
+
+### Benchmarks and cross-checks
+
+The timing test prints medians of five calibrated batches. It covers
+isolated values, whole rows, short sums, billion-term sums and endpoints
+at the bit budget. The other commands compare the batched recurrence
+with individual derivatives and test both polynomial families and power
+sums at their maximum degrees.
+
+```sh
+cargo test --release --no-default-features --features rational --test bernoulli bernoulli_timings -- --ignored --nocapture
+cargo test --release --no-default-features --features rational --lib largest_batched_rows -- --ignored
+cargo test --release --no-default-features --features rational,poly --test bernoulli limits -- --include-ignored
 ```

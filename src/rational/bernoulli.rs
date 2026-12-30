@@ -7,6 +7,7 @@ mod batches;
 mod isolated;
 #[cfg(feature = "poly")]
 mod polynomials;
+mod sums;
 
 // T_k is the derivative of order 2k−1 of tan at 0. Apply the
 // differential operator (1+t²)d/dt repeatedly, where t = tan(x).
@@ -336,7 +337,7 @@ impl Int {
         Ok(if n % 4 == 0 { v } else { -v })
     }
 
-    /// Sum 1ᵏ + 2ᵏ + … + Nᵏ for N = `self`, without iterating up to N.
+    /// Sum 1ᵏ + 2ᵏ + … + Nᵏ for N = `self`.
     /// Negative N gives [`Error::Domain`]. The [`Rational::bernoulli_polynomial`]
     /// limits apply to degree k+1 and argument N+1. Requires `rational`.
     pub fn power_sum(&self, k: u64) -> Result<Self> {
@@ -346,7 +347,6 @@ impl Int {
         let m = k.checked_add(1).ok_or(Error::ResourceLimit)?;
         let end = self.add_u64(1);
         degree(m, end.bit_len())?;
-        let p = HurwitzPolynomial::new(m, &Self::ONE);
-        Ok(p.at_word(1).sub(&p.at(&end)).div_exact(&p.denominator))
+        Ok(sums::evaluate(self, &end, k))
     }
 }

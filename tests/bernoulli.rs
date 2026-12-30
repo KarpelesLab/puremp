@@ -221,3 +221,99 @@ fn polynomial_degree_limits() {
         assert_eq!(e.eval(&p), p.euler_polynomial(2047).unwrap());
     }
 }
+
+#[test]
+fn power_sums_across_prime_squares_and_faulhaber_crossover() {
+    for k in [0, 1, 2, 3, 4, 5, 6, 7, 14, 22, 31, 62, 79, 127, 128] {
+        let mut direct = Int::ZERO;
+        for n in 1..=512 {
+            direct += &Int::from(n).pow(k);
+            if n <= 129 || matches!(n, 168..=170 | 288..=290 | 383..=385 | 511 | 512) {
+                assert_eq!(Int::from(n).power_sum(k).unwrap(), direct, "N={n}, k={k}");
+            }
+        }
+    }
+    for n in [Int::ZERO, Int::ONE] {
+        assert_eq!(n.power_sum(2047).unwrap(), n);
+        assert_eq!(n.power_sum(2048), Err(Error::ResourceLimit));
+        assert_eq!(n.power_sum(u64::MAX), Err(Error::ResourceLimit));
+    }
+}
+
+#[test]
+fn balanced_power_sum_matches_exact_bernoulli_difference() {
+    // Odd and even degrees, including non-power-of-two coefficient counts.
+    for k in [6, 7, 8, 10, 13, 17, 31, 32, 46, 65, 96] {
+        let n = Int::ONE.mul_2k(17_000 / (k + 1)).add_u64(37);
+        let m = k + 1;
+        let b = Rational::from(n.add_u64(1))
+            .bernoulli_polynomial(m)
+            .unwrap();
+        let numer = b.sub(&Rational::bernoulli(m).unwrap());
+        assert_eq!(
+            Rational::from(n.power_sum(k).unwrap().mul_u64(m)),
+            numer,
+            "k={k}"
+        );
+    }
+}
+
+#[test]
+#[ignore = "maximum power sum exponent and degree times bit length"]
+fn power_sum_limits() {
+    let k = 2047;
+    for n in [Int::from(14_337), Int::ONE.mul_2k(127).add_u64(59)] {
+        let prev = n.sub_u64(1).power_sum(k).unwrap();
+        assert_eq!(n.power_sum(k).unwrap().sub(&prev), n.pow(k));
+    }
+    assert_eq!(
+        Int::ONE.mul_2k(128).sub_u64(1).power_sum(k),
+        Err(Error::ResourceLimit)
+    );
+}
+
+#[test]
+#[ignore = "release timings, run with --ignored --nocapture"]
+fn bernoulli_timings() {
+    use std::{hint::black_box, time::Instant};
+
+    fn measure<T>(name: &str, f: impl Fn() -> T) {
+        let sample = |n| {
+            let start = Instant::now();
+            for _ in 0..n {
+                black_box(f());
+            }
+            start.elapsed()
+        };
+        let mut n = 1;
+        while n < 65536 && sample(n).as_micros() < 1000 {
+            n *= 2;
+        }
+        let mut times = [(); 5].map(|_| sample(n));
+        times.sort_unstable();
+        println!("{name} median {:?}", times[2] / n);
+    }
+
+    for n in [128, 512, 1024, 2048] {
+        measure(&format!("B_{n}"), || {
+            Rational::bernoulli(black_box(n)).unwrap()
+        });
+        measure(&format!("B_0 through B_{n}"), || {
+            Rational::bernoulli_numbers(black_box(n)).unwrap()
+        });
+        measure(&format!("E_{}", n - 2), || {
+            Int::euler_number(black_box(n - 2)).unwrap()
+        });
+        for end in [10, 1_000, 1_000_000_000] {
+            let x = Int::from(end);
+            measure(&format!("N={end}, k={}", n - 1), || {
+                x.power_sum(black_box(n - 1)).unwrap()
+            });
+        }
+        let wide = Int::ONE.mul_2k(262144 / n - 1).add_u64(145_348_597);
+        measure(
+            &format!("N with {} bits, k={}", wide.bit_len(), n - 1),
+            || wide.power_sum(black_box(n - 1)).unwrap(),
+        );
+    }
+}

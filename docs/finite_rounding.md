@@ -27,6 +27,10 @@ rounding directly to the requested precision. Agreement certifies
 the real result even when A has more bits than the working precision
 or the correction is much smaller than one working ulp of A.
 
+The first derivative uses −Mₖ₊₁ (−s)ᵏ/k! starting at k = 0. The
+extra logarithm increases the bound on the absolute coefficient
+sum by at most a factor of 16 because n ≤ 2²⁰.
+
 For dense tables, the evaluator computes one logarithm per prime
 and adds logarithms along the prime factorization of each index.
 Only primes up to √N need a cached logarithm. For short or sparse

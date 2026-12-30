@@ -1,6 +1,8 @@
 //! Taylor evaluation near zero. Keep the integer summatory function
 //! separate from the logarithmic moments through final rounding.
-use super::{B, C, Float, Int, Nearest, Pair, Result, RoundingMode, Up, mul, rounded, zero};
+use super::{
+    B, C, Float, Int, Nearest, Pair, Result, RoundingMode, Up, logarithm, mul, rounded, zero,
+};
 use crate::int_roots::primes_up_to;
 use alloc::{vec, vec::Vec};
 
@@ -17,11 +19,6 @@ fn sum(a: &[Entry<'_>]) -> Int {
     }
     let (l, r) = a.split_at(a.len() / 2);
     sum(l).add(&sum(r))
-}
-
-fn logarithm(j: u64, w: u64) -> Result<B> {
-    let n = B::integer(j, w).lo;
-    B::at(|m| n.checked_ln(w, m))
 }
 
 fn add_term(moments: &mut [B], c: &Int, log: &B) -> Result<()> {
@@ -54,6 +51,7 @@ struct Expansion<'a> {
     table: &'a [Int],
     s: &'a C,
     constant: Float,
+    derivative: bool,
     // Σ_{n>1} |a(n)| ≤ 2^size, 16 (|Re s| + |Im s|) ≤ 2^(−decay).
     size: i64,
     decay: i64,
@@ -94,11 +92,15 @@ impl Expansion<'_> {
         let diagonal = self.s.re.abs() == self.s.im.abs();
         let mut power = (B::integer(1, w), B::integer(0, w));
         let mut delta = zero(w);
-        for (i, mut moment) in self.moments(degree, w)?.into_iter().enumerate() {
-            let k = i + 1;
-            let (x, y) = mul(&power, &z)?;
-            let divisor = B::integer(k as u64, w);
-            power = (x.div(&divisor)?, y.div(&divisor)?);
+        // F'(s) has coefficient -M_{k+1} in front of (-s)^k/k!.
+        let shift = usize::from(self.derivative);
+        for (i, mut moment) in self.moments(degree + shift, w)?.into_iter().enumerate() {
+            let k = i + 1 - shift;
+            if k != 0 {
+                let (x, y) = mul(&power, &z)?;
+                let divisor = B::integer(k as u64, w);
+                power = (x.div(&divisor)?, y.div(&divisor)?);
+            }
             // Exact multiples of π/4. Independent enclosures of the
             // two products in a complex multiplication can miss zero.
             if diagonal && k % 4 == 2 {
@@ -113,7 +115,7 @@ impl Expansion<'_> {
             if moment.lo <= Float::zero(1)
                 && moment.hi >= Float::zero(1)
                 && self.symbols != 0
-                && let Some(v) = cancellation::moment(&self.terms, k, w, &mut self.symbols)?
+                && let Some(v) = cancellation::moment(&self.terms, i + 1, w, &mut self.symbols)?
             {
                 if v.lo.is_zero() && v.hi.is_zero() {
                     self.vanished |= 1 << i;
@@ -127,6 +129,9 @@ impl Expansion<'_> {
                 if v.hi < moment.hi {
                     moment.hi = v.hi;
                 }
+            }
+            if self.derivative {
+                moment = moment.neg();
             }
             delta.0 = delta.0.add(&power.0.mul(&moment)?);
             delta.1 = delta.1.add(&power.1.mul(&moment)?);
@@ -146,7 +151,9 @@ impl Expansion<'_> {
     fn at(&mut self, w: u64, p: u64, mode: RoundingMode) -> Result<Option<C>> {
         let mut degree =
             (p + 8).div_ceil(self.decay as u64) as usize + usize::from(!self.s.im.is_zero());
-        while degree <= ORDER && degree * self.terms.len() <= MAX_PRODUCTS {
+        while degree <= ORDER
+            && (degree + usize::from(self.derivative)) * self.terms.len() <= MAX_PRODUCTS
+        {
             let (x, y) = self.correction(degree, w)?;
             // Let r=|Re s|+|Im s|. For n≤2^20, ln n < 16. Bound
             // the terms after d by geometric series in 16r, using
@@ -182,6 +189,7 @@ pub(super) fn evaluate(
     base: u64,
     p: u64,
     mode: RoundingMode,
+    derivative: bool,
 ) -> Result<Option<C>> {
     let radius = s.re.abs().add(&s.im.abs(), base, Up);
     if radius.is_zero() {
@@ -199,7 +207,11 @@ pub(super) fn evaluate(
             largest = largest.max(c.bit_len());
         }
     }
-    let first = a.first().unwrap_or(&Int::ZERO);
+    let first = if derivative {
+        &Int::ZERO
+    } else {
+        a.first().unwrap_or(&Int::ZERO)
+    };
     if terms.is_empty() {
         return Ok(Some(C::new(
             Float::from_int(first, p, mode),
@@ -212,14 +224,18 @@ pub(super) fn evaluate(
     }
     // Store the integer sum exactly, independent of the precision used
     // for the logarithmic moments. Zero needs just one bit.
-    let constant = {
+    let constant = if derivative {
+        Float::zero(1)
+    } else {
         let a = sum(&terms).add(first);
         let bits = u64::from(a.bit_len() - a.trailing_zeros()).max(1);
         Float::from_int(&a, bits, Nearest)
     };
     let mut expansion = Expansion {
         constant,
-        size: i64::from(largest) + i64::from(terms.len().ilog2()) + 1,
+        derivative,
+        // Derivative tails have one more factor ln n < 16.
+        size: i64::from(largest) + i64::from(terms.len().ilog2()) + 1 + 4 * i64::from(derivative),
         table: &a[..terms.last().unwrap().0],
         terms,
         s,

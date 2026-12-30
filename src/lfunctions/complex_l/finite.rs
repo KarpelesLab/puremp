@@ -8,6 +8,7 @@ use super::{
 use crate::{int_roots::primes_up_to, lfunctions::DirichletSeries};
 use alloc::{vec, vec::Vec};
 
+mod derivative;
 #[cfg(feature = "interval")]
 mod enclosure;
 mod tiny;
@@ -65,12 +66,31 @@ struct Evaluation<'a> {
     a: &'a [Int],
     primes: Vec<u64>,
     small: Vec<Pair>,
+    logs: Vec<B>,
     exponent: C,
     w: u64,
 }
 
+// When differentiating, reuse the logarithm in the complex exponential.
+fn weight(b: usize, exponent: &C, log: Option<&B>, w: u64) -> Result<Pair> {
+    if let Some(t) = log
+        && !exponent.im.is_zero()
+    {
+        return super::exp_bounds(
+            &t.mul(&B::point(&exponent.re))?,
+            &t.mul(&B::point(&exponent.im))?,
+        );
+    }
+    real_power(b, exponent, w)
+}
+
+fn logarithm(j: u64, w: u64) -> Result<B> {
+    let n = B::integer(j, w).lo;
+    B::at(|m| n.checked_ln(w, m))
+}
+
 impl Evaluation<'_> {
-    fn evaluate(a: &[Int], s: &C, w: u64) -> Result<Pair> {
+    fn evaluate<const DERIVATIVE: bool>(a: &[Int], s: &C, w: u64) -> Result<Pair> {
         if w > 8192 {
             return Err(Error::ResourceLimit);
         }
@@ -81,21 +101,29 @@ impl Evaluation<'_> {
         let primes = primes_up_to(a.len() as u64);
         let exponent = C::new(s.re.neg(), s.im.neg());
         let mut small = Vec::new();
+        let mut logs = Vec::new();
         for &p in &primes {
             if p * p > a.len() as u64 {
                 break;
             }
-            small.push(real_power(p as usize, &exponent, w)?);
+            if DERIVATIVE {
+                logs.push(logarithm(p, w)?);
+            }
+            small.push(weight(p as usize, &exponent, logs.last(), w)?);
         }
         let len = primes.len();
         let plan = Evaluation {
             a,
             primes,
             small,
+            logs,
             exponent,
             w,
         };
-        let mut value = plan.subtree(1, len)?.unwrap_or_else(|| zero(w));
+        let log = DERIVATIVE.then(|| B::integer(0, w));
+        let mut value = plan
+            .subtree::<DERIVATIVE>(1, len, log.as_ref())?
+            .unwrap_or_else(|| zero(w));
         if s.im.is_zero() {
             value.1 = B::point(&s.im.round(w, Nearest));
         }
@@ -106,32 +134,55 @@ impl Evaluation<'_> {
     // the branch for p contains all multiples mp with remaining prime
     // factors ≤ p. Its weight is p^(−s) times the corresponding subtree.
     // Only the root can use a prime > √N and recursion depth is ≤ 20.
-    fn subtree(&self, m: usize, limit: usize) -> Result<Option<Pair>> {
+    // For the derivative carry -ln(m) along the edges of the same tree.
+    fn subtree<const DERIVATIVE: bool>(
+        &self,
+        m: usize,
+        limit: usize,
+        log: Option<&B>,
+    ) -> Result<Option<Pair>> {
         let w = self.w;
         let x = &self.a[m - 1];
         let real = self.exponent.im.is_zero();
-        let mut sum = (!x.is_zero()).then(|| {
-            (
-                B {
-                    lo: Float::from_int(x, w, Down),
-                    hi: Float::from_int(x, w, Up),
-                },
-                B::integer(0, w),
-            )
-        });
+        let mut sum = if x.is_zero() || (DERIVATIVE && m == 1) {
+            None
+        } else {
+            let mut v = B {
+                lo: Float::from_int(x, w, Down),
+                hi: Float::from_int(x, w, Up),
+            };
+            if let Some(log) = log {
+                v = v.mul(log)?;
+            }
+            Some((v, B::integer(0, w)))
+        };
         for (i, &prime) in self.primes[..limit].iter().enumerate() {
             let p = prime as usize;
             if p > self.a.len() / m {
                 break;
             }
-            let Some(child) = self.subtree(m * p, i + 1)? else {
+            let j = m * p;
+            if j > self.a.len() / 2 && self.a[j - 1].is_zero() {
+                continue;
+            }
+            let large_log;
+            let prime_log = if !DERIVATIVE {
+                None
+            } else if let Some(v) = self.logs.get(i) {
+                Some(v)
+            } else {
+                large_log = logarithm(prime, w)?;
+                Some(&large_log)
+            };
+            let child_log = log.zip(prime_log).map(|(u, v)| u.sub(v));
+            let Some(child) = self.subtree::<DERIVATIVE>(j, i + 1, child_log.as_ref())? else {
                 continue;
             };
             let large;
             let weight = if let Some(v) = self.small.get(i) {
                 v
             } else {
-                large = real_power(p, &self.exponent, w)?;
+                large = weight(p, &self.exponent, prime_log, w)?;
                 &large
             };
             let term = if real {
@@ -177,7 +228,7 @@ impl DirichletSeries {
     #[doc = include_str!("../../../docs/finite_rounding.md")]
     pub fn checked_complex_partial_sum(&self, s: &C, p: u64, mode: RoundingMode) -> Result<C> {
         let base = work(s, p)?;
-        if let Some(value) = tiny::evaluate(self.coefficients(), s, base, p, mode)? {
+        if let Some(value) = tiny::evaluate(self.coefficients(), s, base, p, mode, false)? {
             return Ok(value);
         }
         let exact_first = s.im.is_zero() && s.re <= Float::zero(1) && denominator_bits(&s.re) == 0;
@@ -193,7 +244,7 @@ impl DirichletSeries {
                     s.im.round(p, mode),
                 ));
             }
-            let (x, y) = Evaluation::evaluate(self.coefficients(), s, base + extra)?;
+            let (x, y) = Evaluation::evaluate::<false>(self.coefficients(), s, base + extra)?;
             if let (Some(re), Some(im)) = (rounded(x, p, mode), rounded(y, p, mode)) {
                 return Ok(C::new(
                     re,

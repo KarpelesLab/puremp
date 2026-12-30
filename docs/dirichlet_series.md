@@ -259,18 +259,37 @@ assert_eq!(z.checked_partial_sum(&s, 100, Nearest)?, Float::from_rational(&h, 10
 # Ok::<(), puremp::Error>(())
 ```
 
-The evaluator visits indices in a tree. The children of m are mp for
+Use `checked_partial_sum_derivative` or `checked_complex_partial_sum_derivative`
+for the derivative of the same polynomial. Each term gains a factor
+−ln n, so a(1) has no effect.
+
+```rust
+use puremp::{Float, Int, RoundingMode::Nearest, lfunctions::DirichletSeries};
+
+// At s=1, the two derivative terms −ln(2)/2 and ln(4)/4 cancel.
+let a = DirichletSeries::new([7, 1, 0, -1].map(Int::from).to_vec())?;
+let one = Float::from_f64(1., 53, Nearest);
+assert!(a.checked_partial_sum_derivative(&one, 120, Nearest)?.is_zero());
+# Ok::<(), puremp::Error>(())
+```
+
+The ordinary evaluator visits indices in a tree. The children of m are mp for
 primes p at most the smallest prime factor of m, with no restriction
 at m = 1. Every index has exactly one nonincreasing prime factorization,
 so this visits each term once. The edge to mp has weight p^(−s). Only
 primes need a transcendental power and only primes up to √N occur
 below the first level. The coefficients can be arbitrary integers.
+For derivatives, each step adds −ln p to the logarithmic weight of
+the parent. Near zero, a [Taylor expansion in logarithmic moments](finite_rounding.md)
+can resolve much smaller components.
 
 For real s = k/d in lowest terms, groups of indices r mᵈ with the
 same d-th-power-free part r have a common factor r^(−s). The remaining
 weights m^(−k) are rational. When the numerical bounds disagree, the
 algorithm can resolve exact cancellation by summing these weights.
 For example, at s = 1/2 the two terms 2^(−s) and −2·8^(−s) cancel.
+For derivatives, expand ln n as ∑ vₚ(n) ln p and accumulate exact
+weights for each pair (r,p). If all vanish, the derivative is zero.
 
 The numerical methods require |Re(s)| ≤ 256, |Im(s)| ≤ 1024 and
 8192 working bits including guards. Each component is rounded once.
@@ -301,6 +320,13 @@ from M to infinity gives an absolute error at most
 C M^(−δ) (1/M + 1/δ). This also works for an empty prefix. The real
 and imaginary intervals include rounding error in the known terms.
 They can be wide when δ is small.
+
+The same coefficient bound also works for `enclose_sum_derivative`
+and `enclose_complex_sum_derivative`. The error bound above is
+multiplied by ln M + 1/δ. To see this, write ln n = ln M + ln(n/M).
+For n > M and n−1 ≤ x ≤ n, ln(n/M) ≤ ln(x/M) + 1/M. Integrating
+this upper bound times x^(−1−δ) from M to infinity adds
+M^(−δ) (1/δ² + 1/(Mδ)) before multiplication by C.
 
 ```rust
 # #[cfg(feature = "interval")]

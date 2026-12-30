@@ -38,6 +38,46 @@ impl DirichletSeries {
         growth: i32,
         p: u64,
     ) -> Result<Complex<Interval>> {
+        self.enclose::<false>(s, bound, growth, p)
+    }
+
+    /// Enclose the first derivative of the infinite series at real s,
+    /// assuming the coefficient bound of [`Self::enclose_sum`]. The
+    /// logarithmic weight is included in the tail estimate.
+    pub fn enclose_sum_derivative(
+        &self,
+        s: &Float,
+        bound: &Rational,
+        growth: i32,
+        p: u64,
+    ) -> Result<Interval> {
+        let s = C::new(s.clone(), Float::zero(1));
+        Ok(self
+            .enclose_complex_sum_derivative(&s, bound, growth, p)?
+            .re)
+    }
+
+    /// Enclose both components of the first derivative of the infinite
+    /// series. The caller must guarantee `|a(n)| ≤ bound · n^growth`
+    /// at every omitted index. The conditions and errors of
+    /// [`Self::enclose_complex_sum`] apply.
+    pub fn enclose_complex_sum_derivative(
+        &self,
+        s: &C,
+        bound: &Rational,
+        growth: i32,
+        p: u64,
+    ) -> Result<Complex<Interval>> {
+        self.enclose::<true>(s, bound, growth, p)
+    }
+
+    fn enclose<const DERIVATIVE: bool>(
+        &self,
+        s: &C,
+        bound: &Rational,
+        growth: i32,
+        p: u64,
+    ) -> Result<Complex<Interval>> {
         let w = work(s, p)?;
         if bound.is_negative() {
             return Err(Error::Domain);
@@ -57,14 +97,20 @@ impl DirichletSeries {
             let first = B::integer(self.through() as u64 + 1, w).lo;
             let one = B::integer(1, w).lo;
             let scale = first.checked_pow(&delta.neg(), w, Up)?;
-            let sum = one
-                .checked_div(&first, w, Up)?
-                .add(&one.checked_div(&delta, w, Up)?, w, Up);
+            let reciprocal = one.checked_div(&delta, w, Up)?;
+            let mut sum = one.checked_div(&first, w, Up)?.add(&reciprocal, w, Up);
+            if DERIVATIVE {
+                // Write ln n = ln M + ln(n/M). For n>M, n−1≤x≤n
+                // implies ln(n/M) ≤ ln(x/M) + 1/M. Integrating the
+                // second term with x^(−1−δ) adds M^(−δ)(1/δ²+1/(Mδ)).
+                let factor = first.checked_ln(w, Up)?.add(&reciprocal, w, Up);
+                sum = sum.checked_mul(&factor, w, Up)?;
+            }
             Float::from_rational(bound, w, Up)
                 .checked_mul(&scale, w, Up)?
                 .checked_mul(&sum, w, Up)?
         };
-        let (x, y) = Evaluation::evaluate(self.coefficients(), s, w)?;
+        let (x, y) = Evaluation::evaluate::<DERIVATIVE>(self.coefficients(), s, w)?;
         let widen = |v: B| {
             let b = v.widen(&tail);
             Interval::new(b.lo.round(p, Down), b.hi.round(p, Up), p)

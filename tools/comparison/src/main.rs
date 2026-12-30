@@ -321,6 +321,18 @@ macro_rules! scalar {
     };
 }
 
+fn arctangent(run: Run, bits: u32, a: &Float, x: &RFloat) {
+    scalar!(
+        run,
+        bits,
+        "float.atan",
+        black_box(a).atan(bits.into(), Nearest),
+        black_box(x).atan_ref(),
+        atan,
+        x
+    );
+}
+
 fn exp_ln(run: Run, bits: u32, a: &Float, x: &RFloat) {
     scalar!(
         run,
@@ -447,6 +459,7 @@ fn floats(run: Run, bits: u32) {
         x
     );
     sin_cos(run, bits, &a, &x);
+    arctangent(run, bits, &a, &x);
     macro_rules! reused {
         ($name:literal,$method:ident,$expected:expr,$($value:ident),+) => {{
             let mut ws=FloatScratch::new();
@@ -542,6 +555,9 @@ fn main() {
     for (input_bits, bits) in exp_ln_precisions() {
         let (a, x) = dyadic(input_bits, 1);
         exp_ln(run, bits, &a, &x);
+        if matches!(bits, 8192 | 16384 | 32768 | 49152) {
+            arctangent(run, bits, &a, &x);
+        }
     }
     eprintln!("all results verified");
 }

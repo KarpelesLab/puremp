@@ -47,6 +47,18 @@ fn check(case: u64, bits: u32, input: u32, scale: i32) -> usize {
         compare!(checked_ln, ln_ref);
     }
     compare!(checked_atan, atan_ref);
+    // Vary the quadrant independently from the rounding mode. A
+    // comparable magnitude exercises the rotation even for tiny x.
+    let (b, y) = super::dyadic(bits, case.wrapping_add(1));
+    let offset = scale + (case / 4 % 3) as i32 - 1;
+    let (b, y) = (b.checked_ldexp(i64::from(offset)).unwrap(), y << offset);
+    let (b, y) = if case & 2 == 0 { (b, y) } else { (b.neg(), -y) };
+    verify(
+        "atan2",
+        a.checked_atan2(&b, bits.into(), mode),
+        RFloat::with_val_round(bits, x.atan2_ref(&y), round).0,
+    );
+    count += 1;
     compare!(checked_asinh, asinh_ref);
     if scale < 0 {
         compare!(checked_asin, asin_ref);

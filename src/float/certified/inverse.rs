@@ -4,6 +4,9 @@ use super::*;
 use crate::float::{CERTIFICATION_GUARD, iflt};
 use RoundingMode::{TowardNegative as Down, TowardPositive as Up};
 
+mod angles;
+mod rotate;
+
 impl Float {
     checked_function!(
         checked_atan,
@@ -299,24 +302,28 @@ impl Quadrant {
         } else {
             let unit = Nat::one().shl(w);
             let mut t = center.shr((-scale) as u64).min(unit.clone());
-            let mut j = 0;
-            // atan(t) = 2 atan(t/(1+sqrt(1+t²))). The transformation
-            // has derivative ≤ 1/2. Truncating the root and quotient
-            // costs < 2 units per step, hence < 4 accumulated.
-            let target = if w < 1024 {
-                3
+            if let Some((angle, tail)) = rotate::atan(&t, w) {
+                (angle, Int::from_u64(error + 1 + tail), -i128::from(w))
             } else {
-                u64::from(w.ilog2()) / 2
-            };
-            while t.bit_len() + target > w {
-                let root = unit.shl(w).add(&t.square()).isqrt();
-                t = t.shl(w).div_rem(&unit.add(&root)).unwrap().0;
-                j += 1;
+                let mut j = 0;
+                // atan(t) = 2 atan(t/(1+sqrt(1+t²))). The transformation
+                // has derivative ≤ 1/2. Truncating the root and quotient
+                // costs < 2 units per step, hence < 4 accumulated.
+                let target = if w < 1024 {
+                    3
+                } else {
+                    u64::from(w.ilog2()) / 2
+                };
+                while t.bit_len() + target > w {
+                    let root = unit.shl(w).add(&t.square()).isqrt();
+                    t = t.shl(w).div_rem(&unit.add(&root)).unwrap().0;
+                    j += 1;
+                }
+                let (ratio, tail) = odd_sum(&t, w, Function::Atan);
+                let mid = Int::from(t.mul(&ratio).shr(w));
+                let radius = Int::from_u64(error + tail + 6);
+                (mid.mul_2k(j), radius.mul_2k(j), -i128::from(w))
             }
-            let (ratio, tail) = odd_sum(&t, w, Function::Atan);
-            let mid = Int::from(t.mul(&ratio).shr(w));
-            let radius = Int::from_u64(error + tail + 6);
-            (mid.mul_2k(j), radius.mul_2k(j), -i128::from(w))
         };
         mid = mid.mul(&Int::from_i64(self.factor));
         radius = radius.mul_u64(self.factor.unsigned_abs());

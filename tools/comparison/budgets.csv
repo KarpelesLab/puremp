@@ -193,3 +193,11 @@ float.ln,32809,43,328143
 float.exp,32809,43,292811
 float.ln,49152,43,491550
 float.exp,49152,48,475182
+float.atan,53,45,1188
+float.atan,256,50,2992
+float.atan,1024,36,6397
+float.atan,4096,47,40964
+float.atan,8192,51,107632
+float.atan,16384,56,241683
+float.atan,32768,60,500306
+float.atan,49152,149,2928842

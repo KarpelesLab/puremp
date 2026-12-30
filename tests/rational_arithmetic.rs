@@ -83,6 +83,33 @@ fn single_word_denominators_retain_high_bits_and_cancel_exactly() {
 }
 
 #[test]
+fn wide_numerators_cancel_against_word_denominators() {
+    for k in [63, 95, 125, 129, 257] {
+        // Both cross factors cancel and the denominators share a factor.
+        let hi = Int::ONE.mul_2k(k);
+        let x = Rational::new(hi.mul_u64(7), Int::from(15));
+        let y = Rational::new(Int::MINUS_ONE.mul_2k(37).mul_u64(5), Int::from(21));
+        assert_eq!(x.mul(&y), Rational::new(-hi.mul_2k(37), Int::from(9)));
+        check_pairs(&[x.clone(), x.neg(), y, Rational::new(hi, Int::from(15))]);
+    }
+
+    // The product of the denominators and the complete common divisor
+    // both reach u64::MAX. A slightly larger denominator needs Int again.
+    let b = (1u64 << 32) - 1;
+    let d = (1u64 << 32) + 1;
+    let x = Rational::new(Int::from_u64(d).mul_2k(65), Int::from_u64(b));
+    let y = Rational::new(Int::from_u64(b).mul_2k(70), Int::from_u64(d));
+    assert_eq!(x.mul(&y), Rational::power_of_two(135));
+    check_pairs(&[
+        x,
+        y,
+        Rational::new(Int::ONE.mul_2k(90), Int::from_u64(d + 2)),
+        Rational::new(Int::MINUS_ONE.mul_2k(95), Int::from(5)),
+        Rational::new(Int::ONE.mul_2k(90), Int::from(3)),
+    ]);
+}
+
+#[test]
 fn powers_of_two_across_limb_boundaries() {
     for scale in [63, 64, 65, 127, 128, 257] {
         let d = Int::ONE.mul_2k(scale);

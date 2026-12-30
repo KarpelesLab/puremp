@@ -1,5 +1,5 @@
-//! Form and reduce small products in u128. Addition can also accommodate
-//! two-limb numerators when the scaled terms and sum still fit in u128.
+//! Arithmetic over single-limb denominators. Keep scaled terms in u128
+//! when possible and use word divisors for larger numerators.
 
 use super::{Int, Rational};
 use crate::nat::u64_gcd;
@@ -35,12 +35,41 @@ pub(super) fn gcd(x: u64, y: u64) -> u64 {
     }
 }
 
+#[inline]
+fn scaled_magnitude(n: &[u64], factor: u64) -> Option<u128> {
+    match *n {
+        [word] => Some(u128::from(word) * u128::from(factor)),
+        [lo, hi] => ((u128::from(hi) << 64) | u128::from(lo)).checked_mul(u128::from(factor)),
+        _ => None,
+    }
+}
+
+// A two-limb magnitude needs only one remainder. Larger values can use
+// the borrowed Nat directly, without promoting an inline integer.
+#[inline]
+fn gcd_limb(x: &Int, d: u64) -> u64 {
+    let r = match *x.limbs() {
+        [a] => a,
+        [lo, hi] => (((u128::from(hi) << 64) | u128::from(lo)) % u128::from(d)) as u64,
+        _ => x.magnitude_ref().rem_small(d),
+    };
+    gcd(r, d)
+}
+
 impl Rational {
+    // g is the complete common divisor and divides the word denominator.
     #[inline]
-    fn words(&self) -> Option<(u64, u64)> {
-        match (self.num.limbs(), self.den.limbs()) {
-            ([n], [d]) => Some((*n, *d)),
-            _ => None,
+    fn reduce_limb(num: Int, den: u64, g: u64) -> Self {
+        if g == 1 {
+            Self {
+                num,
+                den: Int::from_u64(den),
+            }
+        } else {
+            Self {
+                num: num.div_exact(&Int::from_u64(g)),
+                den: Int::from_u64(den / g),
+            }
         }
     }
 
@@ -60,16 +89,26 @@ impl Rational {
         };
         let (a, c) = (self.num.limbs(), rhs.num.limbs());
         if a.len() > 2 || c.len() > 2 {
+            // A common denominator remains small even when accumulating
+            // products with large numerators. Keep dyadic sums on their
+            // existing shift path.
+            if b == d && !b.is_power_of_two() {
+                let num = if sub {
+                    self.num.sub(&rhs.num)
+                } else {
+                    self.num.add(&rhs.num)
+                };
+                if num.is_zero() {
+                    return Some(Self::ZERO);
+                }
+                let g = gcd_limb(&num, b);
+                return Some(Self::reduce_limb(num, b, g));
+            }
             return None;
         }
-        let cross = |n: &[u64], factor: u64| match *n {
-            [word] => Some(u128::from(word) * u128::from(factor)),
-            [lo, hi] => ((u128::from(hi) << 64) | u128::from(lo)).checked_mul(u128::from(factor)),
-            _ => None,
-        };
         let (b1, d1, g) = cancel(b, d);
-        let ad = cross(a, d1)?;
-        let cb = cross(c, b1)?;
+        let ad = scaled_magnitude(a, d1)?;
+        let cb = scaled_magnitude(c, b1)?;
         let neg = self.is_negative();
         let (n, negative) = if neg == (rhs.is_negative() ^ sub) {
             // Two full products can need a 129th bit. Fall back to Int then.
@@ -99,15 +138,56 @@ impl Rational {
 
     #[inline]
     pub(super) fn product_words(&self, rhs: &Self, div: bool) -> Option<Self> {
-        let (a, b) = self.words()?;
-        let (c, d) = rhs.words()?;
-        let (c, d) = if div { (d, c) } else { (c, d) };
-        let (a, d, _) = cancel(a, d);
-        let (c, b, _) = cancel(c, b);
-        Some(Self::from_reduced_words(
-            self.is_negative() ^ rhs.is_negative(),
-            u128::from(a) * u128::from(c),
-            u128::from(b) * u128::from(d),
-        ))
+        let (&[b], &[d]) = (self.den.limbs(), rhs.den.limbs()) else {
+            return None;
+        };
+        let (a, c) = (self.num.limbs(), rhs.num.limbs());
+        if let (&[a], &[c]) = (a, c) {
+            let (c, d) = if div { (d, c) } else { (c, d) };
+            let (a, d, _) = cancel(a, d);
+            let (c, b, _) = cancel(c, b);
+            return Some(Self::from_reduced_words(
+                self.is_negative() ^ rhs.is_negative(),
+                u128::from(a) * u128::from(c),
+                u128::from(b) * u128::from(d),
+            ));
+        }
+        if b == d || b == 1 || d == 1 || (b.is_power_of_two() && d.is_power_of_two()) {
+            return None;
+        }
+        let wide = a.len() > 2 || c.len() > 2;
+        if div {
+            if wide {
+                return None;
+            }
+            // After cancelling b against d, only factors shared by a and
+            // c can cancel. Avoid materializing either scaled product.
+            let (b, d, _) = cancel(b, d);
+            let ad = scaled_magnitude(a, d)?;
+            let cb = scaled_magnitude(c, b)?;
+            let g = self.num.gcd(&rhs.num).to_u128()?;
+            return Some(Self::from_reduced_words(
+                self.is_negative() ^ rhs.is_negative(),
+                ad / g,
+                cb / g,
+            ));
+        }
+
+        // For reduced inputs gcd(ac, bd) = gcd(a, d) · gcd(c, b).
+        // Both divisors and their product fit whenever bd fits.
+        let den = b.checked_mul(d)?;
+        let g1 = gcd_limb(&self.num, d);
+        let g2 = gcd_limb(&rhs.num, b);
+        let g = g1 * g2;
+        if g == 1 || !wide {
+            return Some(Self::reduce_limb(self.num.mul(&rhs.num), den, g));
+        }
+        // Preserve cross-cancellation before multiplying wide operands.
+        let num = Self::div_by_gcd(&self.num, &Int::from_u64(g1))
+            .mul(&Self::div_by_gcd(&rhs.num, &Int::from_u64(g2)));
+        Some(Self {
+            num,
+            den: Int::from_u64(den / g),
+        })
     }
 }

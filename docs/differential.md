@@ -307,6 +307,7 @@ python3 tools/analytic_differential.py --seed 925 --cases 60000 --jobs 10
 python3 tools/analytic_differential.py --seed 925 --family stieltjes --cases 512 --jobs 6
 python3 tools/analytic_differential.py --seed 731208 --family quadratic --cases 256 --jobs 6
 python3 tools/analytic_differential.py --seed 103127 --family finite --cases 1536 --jobs 8
+python3 tools/analytic_differential.py --seed 298403 --family sparse --cases 4096 --jobs 4
 python3 tools/analytic_differential.py --seed 103128 --family high_gamma --cases 3500 --jobs 8
 python3 tools/analytic_differential.py --seed 103129 --family heights --cases 1024 --jobs 10
 python3 tools/analytic_differential.py --seed 103133 --family gram --cases 4096 --jobs 8
@@ -367,6 +368,12 @@ additional exact comparisons. For real s = k/d, removing dth powers
 from each populated index exposes exact cancellations, including
 irrational summands at d = 2, 4, 8 and 16. For derivatives the
 reference also groups the rational weights of each prime logarithm.
+
+Use `--family sparse` to exercise the pruned evaluation tree. These
+polynomials have a last index between 256 and 65,536 with at most 16
+active indices above one. The reference sums the populated terms
+directly, including cases with a vanishing constant at s = 0 evaluated
+at tiny complex displacements.
 
 Every component uses all five rounding modes. The adapter verifies
 the requested precision and passes exact fractions to Python. The

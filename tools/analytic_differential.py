@@ -168,6 +168,31 @@ def generated(seed, index, override=None):
         else:
             y = rng.randint(0, 1 << (rng.randint(5, 30)+shift))
         return (family, p, shift, 0, rng.choice((-y, y)), n)
+    if family == "sparse":
+        # Keep only populated indices in the parent process, even for
+        # large batches. Include powers, primes and semiprimes as leaves.
+        n = rng.choice((256, 257, 529, 729, 1024, 1313, 2310, 4093,
+                        4096, 8192, 16384, 65536))
+        count = rng.randint(1, min(n//64, 16))
+        indices = [*rng.sample(range(2, n), count-1), n]
+        terms = {j: rng.choice((-1, 1))*rng.randint(1, 1000) for j in indices}
+        if rng.randrange(2):
+            terms[1] = rng.randint(-1000, 1000)
+        kind = rng.randrange(6)
+        if kind == 0:
+            shift, x, y = 0, rng.randint(-4, 6), 0
+        elif kind == 1:
+            shift, x, y = 3, rng.randint(-21, 26), 0
+        elif kind == 2:
+            shift, x, y = 1, 1, rng.choice((-2048, 2048, -1, 6))
+        elif kind == 3:
+            # Remove the constant at s=0 to expose the tiny correction.
+            terms[1] = -sum(a for j, a in terms.items() if j > 1)
+            shift = rng.choice((32, 64, 128, 192, 384))
+            x, y = rng.randint(-3, 3), rng.choice((-1, 1))
+        else:
+            shift, x, y = 3, rng.randint(-37, 37), rng.randint(-512, 512)
+        return (family, p, shift, x, y, terms)
     if family == "finite":
         n = rng.choice((0, 1, 3, 7, 16, 31, 48, 96, 127, 257))
         a = [rng.randint(-1000, 1000) for _ in range(n)]
@@ -806,7 +831,11 @@ def compare(case, row, line):
         else:
             label = "mismatch"
         if not counts[label]:
-            print(f"{label} case={case} request={row} {name} mode={BINARY[i]} "
+            request = row
+            if row[0] == "finite" and len(row) > 300:
+                terms = {j: a for j, a in enumerate(row[5:], 1) if a}
+                request = (*row[:5], len(row)-5, terms)
+            print(f"{label} case={case} request={request} {name} mode={BINARY[i]} "
                   f"component={j} expected={want} actual={got}", flush=True)
         counts[label] += 1
     return counts
@@ -817,9 +846,20 @@ def cpu_time():
     return t.user + t.system + t.children_user + t.children_system
 
 
+def adapter_row(row):
+    if row[0] != "sparse":
+        return row
+    terms = row[5]
+    a = [0]*max(terms)
+    for j, value in terms.items():
+        a[j-1] = value
+    return ("finite", *row[1:5], *a)
+
+
 def batch(args):
     start = cpu_time()
     executable, cases = args
+    cases = [(k, adapter_row(row)) for k, row in cases]
     data = "".join(" ".join(map(str, row))+"\n" for _, row in cases)
     lines = subprocess.check_output([executable], input=data, text=True).splitlines()
     counts = Counter()
@@ -858,7 +898,7 @@ def main():
     parser.add_argument("--jobs", type=int, default=1)
     parser.add_argument("--random-only", action="store_true")
     families = (*FAMILIES, "stieltjes", "gamma", "poles", "origin", "quadratic",
-                "finite", "high_gamma", "heights", "gram")
+                "finite", "sparse", "high_gamma", "heights", "gram")
     parser.add_argument("--family", choices=families,
                         help="restrict random sampling to one analytic family")
     args = parser.parse_args()

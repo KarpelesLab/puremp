@@ -320,6 +320,8 @@ for _name in ("direct_sum", "tensor"):
     _factor.optional(_name, _E, _E, _E)
 for _name in ("symmetric_power", "exterior_power", "base_change", "substitute_power"):
     _factor.optional(_name, _E, _E, _Size)
+_factor.optional("schur_trace", _I, _E, _ct.POINTER(_Size), _Size)
+_factor.optional("schur_functor", _E, _E, _ct.POINTER(_Size), _Size)
 _factor.optional("scale_parameters", _E, _E, _I)
 _factor.optional("twist", _E, _E, _H, _Size)
 
@@ -425,6 +427,19 @@ class EulerFactor(_Object):
 
     def exterior_power(self, k):
         return self._call("exterior_power", self, _size(k))
+
+    def _schur(self, name, partition, result):
+        rows = tuple(map(_size, partition))
+        n = len(rows)
+        return self._call(name, self, (_Size * n)(*rows), n, result=result)
+
+    def schur_trace(self, partition):
+        """Evaluate the Schur polynomial for weakly decreasing row lengths."""
+        return self._schur("schur_trace", partition, Int)
+
+    def schur_functor(self, partition):
+        """Return the local factor of the given Schur functor."""
+        return self._schur("schur_functor", partition, type(self))
 
     def scale_parameters(self, a):
         """Multiply each parameter by the integer a."""

@@ -123,6 +123,39 @@ class Characters(unittest.TestCase):
 
 
 class Factors(unittest.TestCase):
+    def test_schur(self):
+        f = EulerFactor([1, -2, 3, -5])
+        hook = f.schur_functor(iter([2, 1, 0]))
+        self.assertEqual(hook.degree, 8)
+        self.assertEqual(f.schur_trace([2, 1]), 1)
+        self.assertIsInstance(f.schur_trace([2, 1]), Int)
+        self.assertEqual(f.tensor(f.symmetric_power(2)), f.symmetric_power(3).direct_sum(hook))
+        self.assertEqual(f.schur_functor([]), EulerFactor([1, -1]))
+        self.assertEqual(f.schur_trace(()), 1)
+        self.assertEqual(f.schur_functor([1] * 4), EulerFactor([1]))
+        self.assertEqual(f.schur_trace([1] * 4), 0)
+        self.assertEqual(f.schur_functor([1, 1]), f.exterior_power(2))
+        self.assertEqual(f.schur_functor([2]), f.symmetric_power(2))
+        wide = EulerFactor.from_parameters([1] * 32)
+        self.assertEqual(wide.schur_trace((2, 1)), 10912)
+        with self.assertRaises(ValueError):
+            wide.schur_functor((2, 1))
+
+    def test_schur_validation(self):
+        f = EulerFactor([1, -5, 6])
+        for method in (f.schur_functor, f.schur_trace):
+            for invalid in ([1, 2], [2, 0, 1]):
+                with self.assertRaises(ValueError):
+                    method(invalid)
+            for invalid in ([-1], [2**64]):
+                with self.assertRaises(OverflowError):
+                    method(invalid)
+            with self.assertRaises(TypeError):
+                method([1.5])
+            with patch.object(EulerFactor._api, method.__name__, None):
+                with self.assertRaises(NotImplementedError):
+                    method([1])
+
     def test_parameters(self):
         f = EulerFactor([1, -5, 6])
         self.assertEqual(f.degree, 2)

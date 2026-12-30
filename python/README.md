@@ -496,6 +496,25 @@ True
 place of residue degree d, `substitute_power(d)` then expresses the
 result in the variable of the underlying rational prime.
 
+For a partition given by weakly decreasing row lengths, `schur_trace`
+evaluates the Schur polynomial on the local parameters. `schur_functor`
+builds the full factor. Trailing zeros are allowed. For example, shape
+(2, 1) on parameters 2 and 3 has weights 2²·3 and 2·3².
+
+```pycon
+>>> f.schur_trace([2, 1])
+Int('30')
+>>> f.schur_functor([2, 1]) == EulerFactor.from_parameters([12, 18])
+True
+>>> g = EulerFactor([1, -2, 3, -5])
+>>> hook = g.schur_functor([2, 1])
+>>> hook.degree
+8
+>>> g.tensor(g.symmetric_power(2)) == g.symmetric_power(3).direct_sum(hook)
+True
+
+```
+
 A `DirichletSeries` stores integer coefficients a(1) through a(N).
 Indexing uses these **one-based** indices. Iteration yields the same
 coefficients in order. Multiplication is Dirichlet convolution and the

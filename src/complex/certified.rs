@@ -51,12 +51,7 @@ pub(crate) fn refine(
     refine_optional(w, p, mode, |w| compute(w).map(Some))
 }
 
-fn refine_optional(
-    w: u64,
-    p: u64,
-    mode: RoundingMode,
-    compute: impl Fn(u64) -> Result<Option<Pair>>,
-) -> Result<C> {
+pub(crate) fn rounded(x: Pair, p: u64, mode: RoundingMode) -> Result<Option<C>> {
     // A rounded exponential can be at the edge of the exponent range.
     // Multiplication by one provides a fallible final rounding.
     let one = Float::from_f64(1., 1, Nearest);
@@ -65,16 +60,27 @@ fn refine_optional(
         let hi = x.hi.checked_mul(&one, p, mode)?;
         Ok((lo == hi && lo.is_sign_negative() == hi.is_sign_negative()).then_some(lo))
     };
+    Ok(match (agree(x.0)?, agree(x.1)?) {
+        (Some(re), Some(im)) => Some(C::new(re, im)),
+        _ => None,
+    })
+}
+
+fn refine_optional(
+    w: u64,
+    p: u64,
+    mode: RoundingMode,
+    compute: impl Fn(u64) -> Result<Option<Pair>>,
+) -> Result<C> {
     for extra in [0, 64, 256, 1024, 4096] {
         let w = w + extra;
         if w > 1 << 24 {
             break;
         }
-        let Some((x, y)) = compute(w)? else {
-            continue;
-        };
-        if let (Some(re), Some(im)) = (agree(x)?, agree(y)?) {
-            return Ok(C::new(re, im));
+        if let Some(pair) = compute(w)?
+            && let Some(value) = rounded(pair, p, mode)?
+        {
+            return Ok(value);
         }
     }
     Err(Error::ResourceLimit)

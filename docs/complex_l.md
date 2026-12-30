@@ -3,7 +3,8 @@
 
 Use `DirichletCharacter::checked_complex_l` when the argument or the
 character takes nonreal values. Each component of the result rounds
-independently to the requested precision.
+independently to the requested precision. For arbitrary periodic
+coefficients in the Gaussian rationals, use [`PeriodicDirichletSeries`].
 
 ```rust
 use puremp::{Complex, Float, RoundingMode::Nearest, lfunctions::DirichletCharacter};

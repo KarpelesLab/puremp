@@ -68,6 +68,12 @@ CRITICAL_144 = (
 # numerator, then optional offset, index, derivative order or character data.
 # Prepend new cases to preserve the existing negative indices.
 FIXED = (
+    ("periodic", 114, 0, 1, 0, 1, 1, 3, -1, -1, 3),
+    ("periodic", 113, 0, 1, 0, 1, 1, 3, 2, -1, 5),
+    ("periodic", 104, 92, 1 << 92, 3, 3, 0, 1),
+    ("periodic", 95, 125, (1 << 125)+3, 3, 1, 1, 3),
+    ("periodic", 87, 1, 1, 2048, 1, 0, 1, 0, -1, 1, 2, 5, 7),
+    ("periodic", 71, 0, -12, 0, 1, -1, 3, 2, 3, 5, 0, 0, 1, 3, -2, 17),
     ("l", 97, 0, -2, 0, *character(1)),
     ("l", 97, 0, -3, 0, *character(5, 2)),
     ("l", 97, 0, 0, 0, *character(1, 30)),
@@ -158,6 +164,30 @@ def generated(seed, index, override=None):
     if override:
         family = override
     p = rng.choice((1, 7, 17, 32, 53, 64, 85, 113, 128, 191, 256, 384))
+    if family == "periodic":
+        n = rng.choice((1, 2, 3, 4, 5, 7, 11, 16))
+        kind = rng.randrange(10)
+        shape = rng.randrange(5)
+        terms = [(rng.randint(-23, 23) if shape != 1 else 0,
+                  rng.randint(-23, 23) if shape != 2 else 0,
+                  rng.randint(1, 23)) for _ in range(n)]
+        if kind == 0:
+            shift, x, y = 0, 1, 0
+            terms = terms[:2]
+        elif kind == 1:
+            shift, x, y = 0, -rng.randrange(18), 0
+        elif kind < 5:
+            shift = rng.choice((16, 56, 89, 125))
+            x, y = (1 << shift) + rng.randint(-1, 1), rng.choice((-3, -1, 1, 3))
+        else:
+            shift = rng.randint(1, 7)
+            x = rng.randint(-80, 80)
+            y = 0 if kind == 5 else rng.randint(-120, 120)
+        if shape == 0:
+            terms.extend([(-a, -b, d) for a, b, d in terms])
+        elif shape == 3:
+            terms *= 2
+        return (family, p, shift, x, y, *(a for triple in terms for a in triple))
     if family == "gram":
         n = rng.choice((rng.randint(-1, 12), rng.randint(0, 1024),
                         rng.randint(0, 1 << rng.randint(10, 31)),
@@ -470,6 +500,46 @@ def negative_zeta(m, a):
                 for k in range(m+2))/(m+1)
 
 
+def periodic_reference(s, args):
+    """Independent sum of Hurwitz values and slopes at exact offsets."""
+    c = [(Fraction(a, d), Fraction(b, d)) for a, b, d in
+         zip(args[::3], args[1::3], args[2::3], strict=True)]
+    q = len(c)
+    mean = tuple(sum(v)/q for v in zip(*c))
+    residue = mp.mpc(*map(numeric, mean))
+    log = mp.log(q)
+    parts = []
+    for j, (a, b) in enumerate(c, 1):
+        t = mp.mpf(j)/q
+        phase = mp.mpc(numeric(a), numeric(b))
+        if s == 1:
+            v = -mp.digamma(t)
+            d = -mp.stieltjes(1, t)
+            parts.append((phase*(v-log), phase*(d-log*v+log**2/2)))
+        else:
+            v = mp.zeta(s, t)
+            d = mp.zeta(s, t, 1)
+            parts.append((phase*v, phase*(d-log*v)))
+    value, slope = (mp.fsum(v)/mp.power(q, s) for v in zip(*parts))
+    def split(z):
+        return tuple(x if mp.im(s) or any(column) else Fraction()
+                     for x, column in zip(components(z), zip(*c)))
+    out = {}
+    if s != 1 or not any(mean):
+        out.update(periodic=split(value), periodic_d=split(slope))
+    if s != 1:
+        value -= residue/(s-1)
+        slope += residue/(s-1)**2
+    out.update(regular=split(value), regular_d=split(slope))
+    if not mp.im(s) and mp.re(s) <= 0 and mp.isint(s):
+        n = -int(mp.re(s))
+        weights = [q**n * negative_zeta(n, Fraction(j, q)) for j in range(1, q+1)]
+        exact = tuple(sum(a*w for a, w in zip(column, weights)) for column in zip(*c))
+        out["periodic"] = exact
+        out["regular"] = tuple(a+r/(n+1) for a, r in zip(exact, mean))
+    return out
+
+
 def l_reference(s, args):
     q, order, k, _, _, *table = args
     chi = period(q, order, k, table)
@@ -710,6 +780,8 @@ def reference(row):
         return quadratic_reference(s, args[0])
     if family == "sums":
         return sums(args)
+    if family == "periodic":
+        return periodic_reference(s, args)
     if family == "l":
         return l_reference(s, args)
     if family == "critical":
@@ -790,6 +862,8 @@ def rounded(row, guard):
         # A pole in each Hurwitz summand cancels before differentiation
         # and multiplication by ζ. Allow for a second cancellation in
         # the imaginary component of the product rule near 1+it.
+        extra += 2*row[2]
+    if row[0] == "periodic":
         extra += 2*row[2]
     if row[0] == "l":
         # Λ′ on a diagonal at 1 can have imaginary part exactly
@@ -930,7 +1004,7 @@ def main():
     parser.add_argument("--cases", type=int, default=14)
     parser.add_argument("--jobs", type=int, default=1)
     parser.add_argument("--random-only", action="store_true")
-    families = (*FAMILIES, "stieltjes", "gamma", "poles", "origin", "quadratic",
+    families = (*FAMILIES, "periodic", "stieltjes", "gamma", "poles", "origin", "quadratic",
                 "finite", "sparse", "high_gamma", "heights", "gram")
     parser.add_argument("--family", choices=families,
                         help="restrict random sampling to one analytic family")

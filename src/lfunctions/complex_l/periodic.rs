@@ -6,6 +6,8 @@ use crate::{
 };
 use alloc::vec::Vec;
 
+mod evaluate;
+
 type Q = Complex<Rational>;
 
 /// A periodic Dirichlet series ∑ a(n) n^(−s), with exact coefficients

@@ -27,3 +27,79 @@ Its only possible pole is at s=1, with residue equal to the average
 of the coefficients. At s=−n use ζ(−n,x) = −B_{n+1}(x)/(n+1).
 One scaled polynomial with integer coefficients evaluates all
 nonzero classes. A balanced sum combines the rational terms.
+
+### Values, derivatives and finite parts
+
+Use `checked_complex_value_and_derivative` to obtain both F and its
+derivative with respect to s. Each component rounds independently.
+Real inputs and real periods also support `checked_value` and
+`checked_derivative`.
+
+```rust
+use puremp::{Complex, Float, Int, RoundingMode::Nearest, lfunctions::PeriodicDirichletSeries};
+
+let f = PeriodicDirichletSeries::new(vec![Int::ONE, -Int::ONE])?;
+let s = Complex::new(Float::from_f64(1., 64, Nearest), Float::zero(64));
+let (value, slope) = f.checked_complex_value_and_derivative(&s, 100, Nearest)?;
+assert_eq!(value.re.to_f64(), std::f64::consts::LN_2);
+assert!(slope.re.is_finite());
+# Ok::<(), puremp::Error>(())
+```
+
+For a period with mean R, the regularized methods evaluate
+G(s) = F(s) − R/(s−1) and G′(s), including the finite parts at 1.
+The constant period `[1]` gives the familiar Euler and Stieltjes constants.
+
+```rust
+use puremp::{Float, Int, RoundingMode::Nearest, lfunctions::PeriodicDirichletSeries};
+
+let f = PeriodicDirichletSeries::new(vec![Int::ONE])?;
+let one = Float::from_f64(1., 53, Nearest);
+assert_eq!(f.checked_regularized(&one, 96, Nearest)?,
+           Float::checked_euler_gamma(96, Nearest)?);
+assert_eq!(f.checked_regularized_derivative(&one, 96, Nearest)?,
+           Float::checked_stieltjes(1, 96, Nearest)?.neg());
+# Ok::<(), puremp::Error>(())
+```
+
+The Euler–Maclaurin computation works with integer bases r+kq.
+Near 1, each class subtracts 1/(q(s−1)) from its integral using the
+analytic function (exp(u)−1)/u. The common pole cancels exactly for
+a zero-mean period. For other periods its contribution to F or F′
+is restored once using exact rational arithmetic on both components.
+This resolves cancellations even on diagonals where one component
+of the pole vanishes.
+
+A nonfinite argument, zero precision or an ordinary evaluation at a
+pole gives `Error::Domain`. Numerical continuation supports |Re(s)| ≤ 256,
+|Im(s)| ≤ 1024, up to 8192 working bits and at most 2¹⁹ terms per
+refinement, counting only active classes. Exact nonpositive values
+also use the bounds of `value_at_nonpositive`. Extreme exponents,
+excessive work or inconclusive rounding give `Error::ResourceLimit`.
+This can occur for exact cancellations outside the recognized cases.
+
+### When to evaluate the pair together
+
+All active classes share the Bernoulli corrections and a cache of
+powers of small integer bases. Very sparse periods skip the dense sieve.
+The paired method also reuses each power and its logarithm in both sums.
+
+The table gives median milliseconds in one local release run over nine
+rotating trials at s = 1/2 + 3.25i and 96 output bits. The Hurwitz
+column combines separate zeta and zeta derivative calls at 32 extra
+bits. Its rounded result and the two separate periodic calls agreed
+with the certified pair on every input before timing.
+
+| Period | Active classes | Hurwitz calls | Separate periodic calls | Paired method |
+|---:|---:|---:|---:|---:|
+| 2 | 2 | 1.290 | 0.549 | 0.328 |
+| 8 | 8 | 5.704 | 1.587 | 0.941 |
+| 32 | 32 | 23.471 | 5.300 | 3.157 |
+| 4096 | 1 | 0.901 | 0.746 | 0.394 |
+| 65536 | 1 | 1.061 | 0.735 | 0.401 |
+
+Run the same comparisons, including real arguments and larger heights, with
+
+```sh
+cargo test --release --no-default-features --features lfunctions --test periodic_benchmark -- --ignored --nocapture
+```

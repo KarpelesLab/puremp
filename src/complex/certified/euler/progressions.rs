@@ -46,11 +46,17 @@ impl Powers {
         }
     }
 
+    // A very sparse period can skip the sieve. An absent entry
+    // requests direct evaluation, just like a prime index.
+    fn divisor(&self, j: usize) -> usize {
+        self.divisor.get(j).copied().unwrap_or(0) as usize
+    }
+
     fn log(&mut self, j: usize, w: u64) -> Result<B> {
         if let Some(Some(l)) = self.logs.get(j) {
             return Ok(l.clone());
         }
-        let d = self.divisor[j] as usize;
+        let d = self.divisor(j);
         let l = if d == 0 {
             let t = B::integer(j as u64, w);
             ln_positive(&t)?
@@ -67,7 +73,7 @@ impl Powers {
     // both the power and its derivative.
     fn at_with_log(&mut self, j: usize, s: &Pair) -> Result<(Pair, B)> {
         let log = self.log(j, s.0.lo.precision())?;
-        let value = if j >= self.logs.len() && self.divisor[j] == 0 && !s.1.lo.is_zero() {
+        let value = if j >= self.logs.len() && self.divisor(j) == 0 && !s.1.lo.is_zero() {
             exp_bounds(&s.0.mul(&log)?.neg(), &s.1.mul(&log)?.neg())?
         } else {
             self.at(j, s)?
@@ -80,7 +86,7 @@ impl Powers {
             return Ok(v.clone());
         }
         let w = s.0.lo.precision();
-        let d = self.divisor[j] as usize;
+        let d = self.divisor(j);
         let real = s.1.lo.is_zero();
         let v = if j == 1 {
             (B::integer(1, w), B::integer(0, w))
@@ -371,6 +377,22 @@ impl Progressions {
     }
 
     fn build(s: &C, q: u64, w: u64, derivative: bool) -> Result<Self> {
+        Self::classes(s, q, q, w, derivative)
+    }
+
+    #[cfg(feature = "lfunctions")]
+    pub(crate) fn periodic(
+        s: &C,
+        q: usize,
+        active: usize,
+        w: u64,
+        derivative: bool,
+    ) -> Result<Self> {
+        debug_assert!(active <= q && (1..=65536).contains(&q));
+        Self::classes(s, q as u64, active as u64, w, derivative)
+    }
+
+    fn classes(s: &C, q: u64, active: u64, w: u64, derivative: bool) -> Result<Self> {
         if !(48..=8192).contains(&w)
             || w < s.re.precision().max(s.im.precision())
             // The completed L-function can reflect −256 to 257.
@@ -401,7 +423,7 @@ impl Progressions {
         };
         let n = n + 4 + extra.div_ceil(2);
         let m = m + 8 + extra;
-        if q > (1 << 19) / m {
+        if active > (1 << 19) / m {
             return Err(Error::ResourceLimit);
         }
         let one = B::integer(1, w);
@@ -412,7 +434,14 @@ impl Progressions {
         };
         let s = (a, b);
         let correction = Correction::new(&s, n, derivative)?;
-        let powers = Powers::new((q * m) as usize, w, derivative);
+        // Sparse periods charge only the residue classes actually
+        // visited. Their indices still fit in 32 bits (q ≤ 65536).
+        let cache = if q * m <= 1 << 19 && 128 * active >= q {
+            (q * m) as usize
+        } else {
+            0
+        };
+        let powers = Powers::new(cache, w, derivative);
         Ok(Self {
             m,
             q,
@@ -423,7 +452,7 @@ impl Progressions {
         })
     }
 
-    fn near_pole(&self) -> bool {
+    pub(crate) fn near_pole(&self) -> bool {
         let w = self.s.0.lo.precision();
         self.s
             .0
@@ -433,8 +462,20 @@ impl Progressions {
             <= Float::from_f64(0.03125, 1, Nearest)
     }
 
-    // Moduli above one are used only for primitive nonprincipal
-    // character sums. Remove the common pole near 1, before summation.
+    // An arbitrary period may have nonzero mean. Its caller decides
+    // whether to subtract the common pole 1/(q(s−1)) in each class.
+    #[cfg(feature = "lfunctions")]
+    pub(crate) fn periodic_sum(
+        &mut self,
+        residue: usize,
+        regular: bool,
+    ) -> Result<(Pair, Option<Pair>)> {
+        let Sum { value, slope } = self.integer_sum(residue as u64, regular)?;
+        Ok((value, slope))
+    }
+
+    // In character sums q>1 indicates a primitive nonprincipal
+    // character. Remove the common pole near 1, before summation.
     // Its contribution vanishes since Σ χ(a) = 0 over a full period.
     #[cfg(feature = "lfunctions")]
     pub(crate) fn sum(&mut self, residue: u64) -> Result<Pair> {

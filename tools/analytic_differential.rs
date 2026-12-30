@@ -4,8 +4,9 @@ use puremp::{
     Complex, Float, Int, Rational, Result,
     RoundingMode::{self, *},
     lfunctions::{
-        DirichletCharacter, DirichletSeries, QuadraticZeta, checked_completed_zeta_derivative,
-        checked_gamma_c, checked_gamma_c_derivative, checked_gamma_r, checked_gamma_r_derivative,
+        DirichletCharacter, DirichletSeries, PeriodicDirichletSeries, QuadraticZeta,
+        checked_completed_zeta_derivative, checked_gamma_c, checked_gamma_c_derivative,
+        checked_gamma_r, checked_gamma_r_derivative,
     },
 };
 use std::io::{self, BufRead};
@@ -70,6 +71,24 @@ fn run(line: &str) -> Result<()> {
     let params: Vec<i64> = fields.map(|x| x.parse().unwrap()).collect();
     let one = s.im.is_zero() && s.re == Float::from_f64(1., 1, Nearest);
     match family {
+        "periodic" => {
+            let q = |a: i64, b: i64| Rational::new(Int::from(a), Int::from(b));
+            let coefficients = params
+                .chunks_exact(3)
+                .map(|v| Complex::new(q(v[0], v[2]), q(v[1], v[2])))
+                .collect();
+            let period = PeriodicDirichletSeries::from_complex(coefficients)?;
+            if !one || period.residue().is_zero() {
+                check("periodic", &|m| period.checked_complex_value(&s, p, m));
+                check("periodic_d", &|m| {
+                    period.checked_complex_derivative(&s, p, m)
+                });
+            }
+            check("regular", &|m| period.checked_complex_regularized(&s, p, m));
+            check("regular_d", &|m| {
+                period.checked_complex_regularized_derivative(&s, p, m)
+            });
+        }
         "zeta" => {
             if !one {
                 check("zeta", &|m| s.checked_zeta(p, m));

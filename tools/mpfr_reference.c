@@ -185,7 +185,11 @@ static void power(mpfr_srcptr a, mpfr_srcptr b, mpfr_prec_t p) {
 }
 
 static void arithmetic(mpfr_ptr a, mpfr_ptr b, mpfr_ptr c, mpfr_prec_t p) {
-    mpfr_t r;
+    mpfr_t r, one, minus_a;
+    mpfr_init2(one, 1);
+    mpfr_set_ui(one, 1, MPFR_RNDN);
+    mpfr_init2(minus_a, mpfr_get_prec(a));
+    mpfr_neg(minus_a, a, MPFR_RNDN);
     mpfr_init2(r, p);
     for (int i = 0; i < 5; ++i) {
         mpfr_ptr xs[] = {a, b, c}, ys[] = {b, c, a};
@@ -202,6 +206,18 @@ static void arithmetic(mpfr_ptr a, mpfr_ptr b, mpfr_ptr c, mpfr_prec_t p) {
         }
         mpfr_fma(r, a, b, c, modes[i]);
         printf("fma %d ", i);
+        exact(a); putchar(' '); exact(b); putchar(' '); exact(c); putchar(' '); exact(r); putchar('\n');
+        mpfr_add(r, a, b, modes[i]);
+        mpfr_div_2ui(r, r, 1, MPFR_RNDN);
+        printf("midpoint %d ", i);
+        exact(a); putchar(' '); exact(b); putchar(' '); exact(r); putchar('\n');
+        /* Exact a + b*c - c*a, including extrapolation. */
+        mpfr_ptr weights[] = {one, c, minus_a};
+        if (mpfr_zero_p(c)) mpfr_set(r, a, modes[i]);
+        else if (mpfr_cmp_ui(c, 1) == 0) mpfr_set(r, b, modes[i]);
+        else if (mpfr_zero_p(a) && mpfr_zero_p(b)) mpfr_add(r, a, b, modes[i]);
+        else mpfr_dot(r, xs, weights, 3, modes[i]);
+        printf("lerp %d ", i);
         exact(a); putchar(' '); exact(b); putchar(' '); exact(c); putchar(' '); exact(r); putchar('\n');
         mpfr_atan2(r, a, b, modes[i]);
         printf("atan2 %d ", i);
@@ -238,7 +254,7 @@ static void arithmetic(mpfr_ptr a, mpfr_ptr b, mpfr_ptr c, mpfr_prec_t p) {
         mpfr_set_ui_2exp(r, 1, mpfr_get_exp(a) - mpfr_get_prec(a), MPFR_RNDN);
         printf("ulp 0 "); exact(a); putchar(' '); exact(r); putchar('\n');
     }
-    mpfr_clear(r);
+    mpfr_clears(r, one, minus_a, (mpfr_ptr)0);
 }
 
 static void cases(mpfr_srcptr x, mpfr_prec_t p) {

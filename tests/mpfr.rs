@@ -41,6 +41,8 @@ fn compare_with_mpfr() {
                 | "mul"
                 | "div"
                 | "fma"
+                | "midpoint"
+                | "lerp"
                 | "sum"
                 | "dot"
                 | "agm"
@@ -52,7 +54,7 @@ fn compare_with_mpfr() {
                 | "atan2pi"
         )
         .then(&mut operand);
-        let third = matches!(op, "fma" | "sum" | "dot").then(operand);
+        let third = matches!(op, "lerp" | "fma" | "sum" | "dot").then(operand);
         let expected = fields.next().unwrap();
         assert!(fields.next().is_none());
         let (_, precision) = expected.rsplit_once('@').unwrap();
@@ -89,6 +91,12 @@ fn compare_with_mpfr() {
                     )
                 }
             }
+            "midpoint" => (x.checked_midpoint(&second.unwrap(), p, mode).unwrap(), None),
+            "lerp" => (
+                x.checked_lerp(&second.unwrap(), &third.unwrap(), p, mode)
+                    .unwrap(),
+                None,
+            ),
             "fma" => {
                 let y = second.unwrap();
                 let z = third.unwrap();

@@ -102,8 +102,8 @@ PUREMP_MPFR_REFERENCE="$dir/mpfr_reference" MPFR_SEED=1729 MPFR_CASES=1024 \
   cargo test --release --no-default-features --features float --test mpfr -- --ignored --nocapture
 ```
 
-A separate seeded stream stresses fused multiply-add cancellation, norms of
-operands with different exponents, adjacent numbers and units in the last
+A separate seeded stream stresses fused multiply-add cancellation, midpoints,
+interpolation and extrapolation via an exact dot product, norms of operands with different exponents, adjacent numbers and units in the last
 place. Neighbors of zero depend on the exponent range and are tested
 directly in Rust instead of using MPFR's exponent limits.
 

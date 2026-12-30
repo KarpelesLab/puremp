@@ -123,6 +123,25 @@ class Characters(unittest.TestCase):
 
 
 class Factors(unittest.TestCase):
+    def test_isolated(self):
+        f = EulerFactor([1, -2, 1])
+        for j in [0, 1, 17, 2**45 + 3, 2**64 - 1]:
+            self.assertEqual(f.coefficient(j), j + 1)
+            self.assertIsInstance(f.coefficient(j), Int)
+            self.assertEqual(f.power_sum(j), 2)
+        g = EulerFactor([1, -1, -1])
+        for method in (g.coefficient, g.power_sum):
+            with self.assertRaises(ValueError):
+                method(2**64 - 1)
+            for j in [-1, 2**64]:
+                with self.assertRaises(OverflowError):
+                    method(j)
+            with self.assertRaises(TypeError):
+                method(0.5)
+            with patch.object(EulerFactor._api, method.__name__, None):
+                with self.assertRaises(NotImplementedError):
+                    method(1)
+
     def test_schur(self):
         f = EulerFactor([1, -2, 3, -5])
         hook = f.schur_functor(iter([2, 1, 0]))

@@ -822,6 +822,10 @@ size_t puremp_euler_factor_degree(const PurempEulerFactor *f);
 PurempMatrix *puremp_euler_factor_polynomial(const PurempEulerFactor *f);
 PurempMatrix *puremp_euler_factor_coefficients(const PurempEulerFactor *f, size_t through);
 PurempMatrix *puremp_euler_factor_power_sums(const PurempEulerFactor *f, size_t through);
+/* A single term, also available beyond the table limit. At index zero
+ * the coefficient is 1 and the power sum is the degree. */
+PurempInt *puremp_euler_factor_coefficient(const PurempEulerFactor *f, uint64_t index);
+PurempInt *puremp_euler_factor_power_sum(const PurempEulerFactor *f, uint64_t index);
 /* Recover P from the integral row [degree, sum(alpha), ..., sum(alpha^degree)].
  * Base change raises each parameter alpha to a positive power. Substitution
  * replaces X by X^power, and parameter scaling replaces X by a*X. */

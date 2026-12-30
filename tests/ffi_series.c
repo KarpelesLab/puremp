@@ -291,6 +291,20 @@ static void euler_factors(void) {
     row(puremp_euler_factor_coefficients(f, 3), 4, (const char *[]) { "1", "5", "19", "65" });
     row(puremp_euler_factor_power_sums(f, 3), 4, (const char *[]) { "2", "5", "13", "35" });
     assert(!puremp_euler_factor_coefficients(f, SIZE_MAX));
+    integer(puremp_euler_factor_coefficient(f, 3), 65);
+    integer(puremp_euler_factor_power_sum(f, 3), 35);
+    assert(!puremp_euler_factor_coefficient(f, UINT64_MAX));
+    assert(!puremp_euler_factor_power_sum(f, UINT64_MAX));
+    assert(!puremp_euler_factor_coefficient(NULL, 0));
+    assert(!puremp_euler_factor_power_sum(NULL, 0));
+    PurempMatrix *repeated = matrix(1, 2, (const char *[]) { "1", "1" });
+    PurempEulerFactor *split = puremp_euler_factor_from_parameters(repeated);
+    puremp_matrix_free(repeated);
+    PurempInt *term = puremp_euler_factor_coefficient(split, UINT64_C(1000000000000));
+    PurempInt *power = puremp_euler_factor_power_sum(split, UINT64_MAX);
+    puremp_euler_factor_free(split);
+    integer(term, INT64_C(1000000000001));
+    integer(power, 2);
 
     PurempCharacter *chi = puremp_character_quadratic(-4);
     PurempEulerFactor *local = puremp_character_euler_factor(chi, 3);

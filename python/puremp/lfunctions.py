@@ -316,6 +316,8 @@ _factor.optional("degree", _Size, _E)
 _factor.optional("polynomial", _M, _E)
 for _name in ("coefficients", "power_sums"):
     _factor.optional(_name, _M, _E, _Size)
+for _name in ("coefficient", "power_sum"):
+    _factor.optional(_name, _I, _E, _U64)
 for _name in ("direct_sum", "tensor"):
     _factor.optional(_name, _E, _E, _E)
 for _name in ("symmetric_power", "exterior_power", "base_change", "substitute_power"):
@@ -415,6 +417,14 @@ class EulerFactor(_Object):
     def power_sums(self, through):
         """Return the parameter power sums, with the degree at index 0."""
         return _integers(_factor.power_sums(self, _size(through)))
+
+    def coefficient(self, index):
+        """Return one coefficient of 1/P(X) at an unsigned 64-bit index."""
+        return self._call("coefficient", self, _integer(index, 64), result=Int)
+
+    def power_sum(self, index):
+        """Return one parameter power sum at an unsigned 64-bit index."""
+        return self._call("power_sum", self, _integer(index, 64), result=Int)
 
     def direct_sum(self, other):
         return self._call("direct_sum", self, _expect(other, EulerFactor))

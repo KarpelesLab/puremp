@@ -496,6 +496,16 @@ True
 place of residue degree d, `substitute_power(d)` then expresses the
 result in the variable of the underlying rational prime.
 
+Use `coefficient(j)` and `power_sum(j)` for a single term at any unsigned
+64-bit index, subject to the size of the intermediate integers.
+
+```pycon
+>>> split = EulerFactor.from_parameters([1, 1])
+>>> split.coefficient(10**12), split.power_sum(10**12)
+(Int('1000000000001'), Int('2'))
+
+```
+
 For a partition given by weakly decreasing row lengths, `schur_trace`
 evaluates the Schur polynomial on the local parameters. `schur_functor`
 builds the full factor. Trailing zeros are allowed. For example, shape

@@ -69,6 +69,18 @@ operation! {
     }
 }
 operation! {
+    /// One coefficient of 1/P(X), with value one at index zero.
+    fn puremp_euler_factor_coefficient(f: PurempEulerFactor; index: u64) -> PurempInt {
+        f.coefficient(index).ok()
+    }
+}
+operation! {
+    /// One power sum, with value equal to the degree at index zero.
+    fn puremp_euler_factor_power_sum(f: PurempEulerFactor; index: u64) -> PurempInt {
+        f.power_sum(index).ok()
+    }
+}
+operation! {
     /// Recover the local factor from one integral row of parameter power sums.
     fn puremp_euler_factor_from_power_sums(row: PurempMatrix) -> PurempEulerFactor {
         EulerFactor::from_power_sums(&integers(entries(row, 4097)?)?).ok()

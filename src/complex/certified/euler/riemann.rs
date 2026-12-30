@@ -7,6 +7,9 @@ use super::{
 use crate::special::bounds::certify;
 use RoundingMode::TowardPositive as Up;
 
+#[cfg(feature = "interval")]
+mod interval;
+
 fn half(w: u64) -> Float {
     Float::from_f64(0.5, w, Nearest)
 }
@@ -25,10 +28,40 @@ fn theta(t: &Float, w: u64) -> Result<B> {
     Ok(phase.sub(&log_pi(w)?.mul(&B::point(&x.im))?))
 }
 
-fn critical(t: &Float, p: u64, mode: RoundingMode, hardy: bool) -> Result<Float> {
+#[derive(Clone, Copy, PartialEq)]
+enum Critical {
+    Theta,
+    Hardy,
+    Derivative,
+}
+
+fn critical_bounds(t: &Float, request: Critical, w: u64) -> Result<B> {
+    let angle = theta(t, w)?;
+    if request == Critical::Theta {
+        return Ok(angle);
+    }
+    let s = C::new(half(1), t.clone());
+    let phase = exp_bounds(&B::integer(0, w), &angle)?;
+    let one = B::integer(1, w);
+    if request == Critical::Derivative {
+        // Z is real by the functional equation, so the i θ′ Z term
+        // in its derivative has exactly zero real part.
+        let d = Progressions::derivative(&s, 1, w)?.hurwitz(&one, false)?;
+        Ok(phase.0.mul(&d.1)?.add(&phase.1.mul(&d.0)?).neg())
+    } else {
+        let z = Progressions::new(&s, 1, w)?.hurwitz(&one, false)?;
+        Ok(phase.0.mul(&z.0)?.sub(&phase.1.mul(&z.1)?))
+    }
+}
+
+fn critical(t: &Float, p: u64, mode: RoundingMode, request: Critical) -> Result<Float> {
     let s = C::new(half(1), t.clone());
     let base = start(&s, p)?.max(48);
-    let limit = if hardy { 1024. } else { 1073741824. };
+    let limit = if request == Critical::Theta {
+        1073741824.
+    } else {
+        1024.
+    };
     if base > 8192
         || t.abs() > Float::from_f64(limit, 1, Nearest)
         || t.exponent().is_some_and(|e| e < -65536)
@@ -36,22 +69,13 @@ fn critical(t: &Float, p: u64, mode: RoundingMode, hardy: bool) -> Result<Float>
         return Err(Error::ResourceLimit);
     }
     if t.is_zero() {
-        return if hardy {
+        return if request == Critical::Hardy {
             s.re.checked_riemann_zeta(p, mode)
         } else {
             Ok(t.round(p, mode))
         };
     }
-    certify(base, p, mode, |w| {
-        let angle = theta(t, w)?;
-        if !hardy {
-            return Ok(Some(angle));
-        }
-        let phase = exp_bounds(&B::integer(0, w), &angle)?;
-        let z = Progressions::new(&s, 1, w)?.hurwitz(&B::integer(1, w), false)?;
-        // The functional equation makes the rotated value real.
-        Ok(Some(phase.0.mul(&z.0)?.sub(&phase.1.mul(&z.1)?)))
-    })
+    certify(base, p, mode, |w| critical_bounds(t, request, w).map(Some))
 }
 
 // Near 0 and 1 the result may be closer to 1/2 than a working ulp.
@@ -190,7 +214,7 @@ impl Float {
     /// Working precision is limited to 8192 bits. Extreme exponents or
     /// unresolved rounding give [`Error::ResourceLimit`].
     pub fn checked_riemann_siegel_theta(&self, p: u64, mode: RoundingMode) -> Result<Self> {
-        critical(self, p, mode, false)
+        critical(self, p, mode, Critical::Theta)
     }
 
     /// Correctly rounded Hardy Z(t) = exp(i θ(t)) ζ(1/2 + it).
@@ -198,6 +222,14 @@ impl Float {
     /// Requires the `complex` feature. The work limits of
     /// [`Self::checked_riemann_siegel_theta`] apply with |t| ≤ 1024.
     pub fn checked_hardy_z(&self, p: u64, mode: RoundingMode) -> Result<Self> {
-        critical(self, p, mode, true)
+        critical(self, p, mode, Critical::Hardy)
+    }
+
+    /// Correctly rounded first derivative of Hardy Z with respect to
+    /// the real height t. It equals −Im(exp(i θ(t)) ζ′(1/2 + it)).
+    /// This odd function preserves both signs of zero. The limits
+    /// of [`Self::checked_hardy_z`] apply.
+    pub fn checked_hardy_z_derivative(&self, p: u64, mode: RoundingMode) -> Result<Self> {
+        critical(self, p, mode, Critical::Derivative)
     }
 }

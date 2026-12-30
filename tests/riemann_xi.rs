@@ -225,3 +225,57 @@ fn limits() {
         Err(Error::ResourceLimit)
     );
 }
+
+#[test]
+fn derivative_of_hardy_z() {
+    for (x, v) in [
+        (
+            0.125,
+            "0.62319063825736558667275654948188129924076265102622900776790241721417322802377",
+        ),
+        (
+            14.125,
+            "0.791887100004178159443849074885161821706059417417913100795404131636669005085204",
+        ),
+        (
+            14.25,
+            "0.807339209912173025574516727510785682919846869774698246417792579730515009175014",
+        ),
+        (
+            64.,
+            "2.37535944547695330618982258096665929716527492649704930182736334128443981670514",
+        ),
+        (
+            -1024.,
+            "-0.384946273110290402817938825002550534718425716690833062363536183577593875828303",
+        ),
+    ] {
+        for (p, m) in [
+            (13, TowardNegative),
+            (39, TowardZero),
+            (83, TowardPositive),
+            (97, AwayFromZero),
+            (139, Nearest),
+        ] {
+            assert_eq!(
+                f(x).checked_hardy_z_derivative(p, m),
+                Ok(reference(v, p, m))
+            );
+        }
+    }
+    for x in [0., -0.] {
+        let y = f(x).checked_hardy_z_derivative(53, Nearest).unwrap();
+        assert!(y.is_zero());
+        assert_eq!(y.is_sign_negative(), x.is_sign_negative());
+    }
+    let h = Float::from_int_exp(&Int::ONE, -12000, 64, Nearest);
+    let v = h.checked_hardy_z_derivative(113, Nearest).unwrap();
+    assert_eq!(
+        v.checked_ldexp(12000).unwrap(),
+        reference(
+            "5.47176973965417296855317445351772305278128144169573309892241770831344391896529",
+            113,
+            Nearest
+        )
+    );
+}

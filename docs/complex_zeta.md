@@ -124,3 +124,23 @@ assert!(z(14.25)? > Float::zero(100));
 
 Xi uses the complex zeta work limits. Hardy Z supports |t| ≤ 1024.
 Theta alone supports |t| ≤ 2³⁰. Both use up to 8192 working bits.
+
+### Certified zeros on the critical line
+
+The derivative `checked_hardy_z_derivative` uses
+Z′(t) = −Im(exp(i θ(t)) ζ′(1/2+it)). The phase derivative contributes
+i θ′ Z, whose real part is zero.
+
+With `interval` and `complex`, call
+`bracket.hardy_z_zero(&tolerance, budget)` on a finite interval
+within [−1024, 1024] whose endpoints give opposite signs. Interval
+Newton iteration narrows the bracket, using bisection where the
+derivative may vanish. A successful result proves the existence
+of a zero in `result.enclosure`. When `result.unique` is true the
+returned interval contains exactly one zero. The initial interval
+can contain others. A sign test alone can miss even numbers of
+zeros, including zeros of even multiplicity.
+
+The interval evaluations of Z and Z′ use a midpoint estimate with
+bounds on the first and second derivatives throughout the interval.
+For h ≥ |t| these bounds are |Z′| ≤ 10+4h and |Z″| ≤ 120+48h.

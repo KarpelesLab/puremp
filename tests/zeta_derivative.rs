@@ -178,3 +178,60 @@ fn domains() {
         Err(Error::ResourceLimit)
     );
 }
+
+#[test]
+fn tiny_steps_at_zero() {
+    let p = 123;
+    let t = Float::from_int_exp(&Int::ONE, -12000, 1, Nearest);
+    let square = t.checked_ldexp(-12000).unwrap();
+    let half = Float::from_f64(0.5, p, Nearest);
+    // For s = x+it with x of order t², the quadratic term in the
+    // real part competes with the linear term. The two functions
+    // can approach their dyadic limits from different sides.
+    for (x, plain_above, regular_above) in [
+        (Float::zero(1), true, true),
+        (square.clone(), true, true),
+        (square.neg(), true, false),
+        (square.checked_ldexp(1).unwrap(), false, true),
+        (t.clone(), false, true),
+        (t.neg(), true, false),
+    ] {
+        let s = Complex::new(x, t.clone());
+        for m in [
+            Nearest,
+            TowardNegative,
+            TowardPositive,
+            TowardZero,
+            AwayFromZero,
+        ] {
+            let near = |a: Float, above: bool| {
+                let up = match m {
+                    TowardPositive => true,
+                    TowardZero => a.is_sign_negative(),
+                    AwayFromZero => !a.is_sign_negative(),
+                    _ => false,
+                };
+                if m == Nearest || above != up {
+                    a
+                } else if above {
+                    a.next_up()
+                } else {
+                    a.next_down()
+                }
+            };
+            let imag = |v| reference(v, p, m).checked_ldexp(-12000).unwrap();
+            let plain = s.checked_zeta(p, m).unwrap();
+            let regular = s.checked_zeta_regularized(p, m).unwrap();
+            assert_eq!(plain.re, near(half.neg(), plain_above));
+            assert_eq!(regular.re, near(half.clone(), regular_above));
+            assert_eq!(
+                plain.im,
+                imag("-0.9189385332046727417803297364056176398613974736377834128171515404827657")
+            );
+            assert_eq!(
+                regular.im,
+                imag("0.0810614667953272582196702635943823601386025263622165871828484595172343")
+            );
+        }
+    }
+}

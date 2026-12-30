@@ -205,11 +205,14 @@ impl C {
         }
         if self.re.abs() > Float::from_f64(256., 1, Nearest)
             || self.im.abs() > Float::from_f64(1024., 1, Nearest)
+            || [&self.re, &self.im]
+                .iter()
+                .any(|v| v.exponent().is_some_and(|e| e < -65536))
         {
             return Err(Error::ResourceLimit);
         }
-        refine(guard(self, base)?, p, m, |w| {
-            Progressions::new(self, 1, w)?.final_hurwitz(&B::integer(1, w), false)
+        refine(base.max(48) + 32, p, m, |w| {
+            hurwitz::riemann(self, false, w)
         })
     }
     /// Alias for [`Self::checked_riemann_zeta`].

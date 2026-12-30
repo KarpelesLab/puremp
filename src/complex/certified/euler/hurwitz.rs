@@ -1,6 +1,65 @@
 //! ζ(s,a) with exact positive real offset a and optional pole removal.
-use super::{B, C, Error, Float, Nearest, Progressions, Result, RoundingMode, refine, start};
+use super::super::special::finish;
+use super::{
+    B, C, Error, Float, Nearest, Pair, Progressions, Result, RoundingMode, add, mul, refine, scale,
+    start,
+};
 use crate::{Int, Rational};
+use RoundingMode::TowardPositive as Up;
+
+// Near zero the real part can differ from ±1/2 by much less than
+// one working ulp. The first two coefficients after the constant
+// follow from the functional equation at 0 and the Laurent series
+// at 1. Adding 1/(1−s) shifts all three coefficients up by one.
+pub(super) fn riemann(s: &C, regular: bool, w: u64) -> Result<Pair> {
+    if w > 8192 {
+        return Err(Error::ResourceLimit);
+    }
+    let one = B::integer(1, w);
+    let radius = s.re.abs().add(&s.im.abs(), w, Up);
+    if radius > one.lo.checked_ldexp(-(w.div_ceil(2) as i64) - 8)? {
+        return Progressions::new(s, 1, w)?.final_hurwitz(&one, regular);
+    }
+    let two = B::integer(2, w);
+    let pi = B::at(|r| Float::checked_pi(w, r))?;
+    let log = B::at(|r| Float::checked_pi(w, r)?.checked_ldexp(1)?.checked_ln(w, r))?;
+    let gamma = B::at(|r| Float::checked_euler_gamma(w, r))?;
+    let first = B::at(|r| Float::checked_stieltjes(1, w.min(8160), r))?;
+    let mut slope = log.neg().div(&two)?;
+    let mut quadratic = gamma
+        .mul(&gamma)?
+        .sub(&log.mul(&log)?)
+        .div(&two)?
+        .add(&first)
+        .sub(&pi.mul(&pi)?.div(&B::integer(24, w))?)
+        .div(&two)?;
+    if regular {
+        slope = slope.add(&one);
+        quadratic = quadratic.add(&one);
+    }
+    let z = (
+        B::point(&s.re.round(w, Nearest)),
+        B::point(&s.im.round(w, Nearest)),
+    );
+    let delta = add(&scale(&z, &slope)?, &scale(&mul(&z, &z)?, &quadratic)?);
+    // On |s|=1/2, the first Euler–Maclaurin correction and remainder
+    // bound |ζ(s)| by 2 + 1/2 + 1/24 + 1/8 < 3. The same bound holds
+    // after removing the pole. Thus |c_n| ≤ 3·2^n. For |s| ≤ 1/4,
+    // sum the tail from n=3 using |Im s^n| ≤ n |Im s| |s|^(n−1).
+    let square = radius.checked_mul(&radius, w, Up)?;
+    let re = square.checked_mul(&radius, w, Up)?.checked_ldexp(6)?;
+    let im = square.checked_mul(&s.im.abs(), w, Up)?.checked_ldexp(8)?;
+    let half = one.div(&two)?;
+    let lead = if regular { half } else { half.neg() };
+    Ok((
+        finish(&lead, &delta.0.widen(&re))?,
+        if s.im.is_zero() {
+            z.1
+        } else {
+            delta.1.widen(&im)
+        },
+    ))
+}
 
 fn offset(a: &Float) -> Result<Rational> {
     if !a.is_finite() || a.is_zero() || a.is_sign_negative() {
@@ -56,6 +115,9 @@ fn evaluate(
         }
     }
     let mut result = refine(base, p, mode, |w| {
+        if !derivative && *a == Rational::ONE {
+            return riemann(s, regular, w);
+        }
         let mut plan = if derivative {
             Progressions::derivative(s, 1, w)?
         } else {

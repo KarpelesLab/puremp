@@ -84,6 +84,9 @@ FIXED = (
     ("gamma", 111, 384, 1 << 384, -1),
     ("gamma", 95, 384, -(2 << 384), -1),
     ("l", 115, 99, 1 << 99, 1, *character(1, 6)),
+    ("zeta", 113, 192, 0, 1),
+    ("zeta", 89, 384, -1, 1 << 192),
+    ("zeta", 97, 190, 1, 1),
 )
 
 
@@ -99,6 +102,12 @@ def generated(seed, index, override=None):
         x = rng.choice((-2, -1, 0, 1, 2, rng.randint(-128, 128))) * unit
         x += rng.choice((0, 0, 0, unit//2, -1, 1))
         return (family, p, shift, x, rng.choice((-3, -1, 1, 3)))
+    if family == "origin":
+        shift = rng.choice((17, 34, 58, 90, 128, 192, 256))
+        t = 1 << shift
+        x = rng.choice((0, 1, -1, 2, -2, t, -t))
+        y = rng.choice((-3, -1, 1, 3)) * t
+        return ("zeta", p, 2*shift, x, y)
     if family == "poles":
         shift = rng.choice((6, 17, 34, 58, 90, 128))
         unit = 1 << shift
@@ -502,7 +511,7 @@ def main():
     parser.add_argument("--cases", type=int, default=14)
     parser.add_argument("--jobs", type=int, default=1)
     parser.add_argument("--random-only", action="store_true")
-    parser.add_argument("--family", choices=(*FAMILIES, "stieltjes", "gamma", "poles"),
+    parser.add_argument("--family", choices=(*FAMILIES, "stieltjes", "gamma", "poles", "origin"),
                         help="restrict random sampling to one analytic family")
     args = parser.parse_args()
     if args.cases < 0 or args.jobs < 1 or args.start < 0:

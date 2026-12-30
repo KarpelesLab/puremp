@@ -45,6 +45,11 @@ a factor vanishes. Differentiating the integral remainder introduces
 a logarithm. Its first and second moments against the power weight
 bound the error, including the imaginary part close to the real axis.
 
+Close to s = 0, a quadratic Taylor expansion and a Cauchy bound
+resolve the side of the dyadic limits −1/2 for ζ and 1/2 for its
+pole-subtracted form. Both terms matter when the real part of s is
+of the same order as the square of its imaginary part.
+
 ### Stieltjes constants
 
 With `float` alone, use `Float::checked_stieltjes(n, p, mode)` for γₙ.

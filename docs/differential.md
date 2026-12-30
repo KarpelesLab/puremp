@@ -317,6 +317,8 @@ evaluation against one another and against `mpmath.stieltjes`.
 Use `--family gamma` to stress gamma, log gamma and both archimedean
 factors near the real axis, with heights down to 2⁻⁵¹².
 Use `--family poles` to test principal characters near 0 and 1.
+The `--family origin` sample probes the Taylor terms of zeta near 0,
+including arguments where |Re(s)| is as small as Im(s)².
 Finite character tests evaluate
 the full period for Gauss and Jacobi sums and root numbers.
 

@@ -61,7 +61,7 @@ fn delta(n: &Float, xy: &Float, x: &Float, y: &Float, p: u64) -> Result<Float> {
 }
 
 pub(super) fn average_at<const PAR: bool>(xs: &[Float], bits: u64) -> Result<Float> {
-    let mean = Float::mean_at::<PAR>(xs, bits, Nearest)?;
+    let mean = crate::float::Average::Mean.reduce::<PAR>(xs, bits, Nearest)?;
     // Descriptive statistics report a positive zero for an all-zero column.
     Ok(if mean.is_zero() {
         Float::zero(bits)

@@ -560,6 +560,19 @@ test('hyperbolic ratios, differences and paired evaluation', () => {
     for (const obj of [pair, x, zero]) obj.free();
 });
 
+test('averages require data and round once', () => {
+    const v = new FloatVector(), a = f(1), b = f(7);
+    for (const name of ['mean', 'meanSquare', 'rootMeanSquare']) {
+        assert.throws(() => v[name](80));
+    }
+    v.push(a);
+    v.push(b);
+    const values = [v.mean(80), v.meanSquare(80), v.rootMeanSquare(80),
+                    v.rootMeanSquare(2, 'down'), v.rootMeanSquare(2, 'up')];
+    assert.deepEqual(values.map(x => x.toNumber()), [4, 25, 5, 4, 6]);
+    for (const obj of [a, b, v, ...values]) obj.free();
+});
+
 test('half turns, stable logarithms, weighted sums and norms', () => {
     const x = f('0.25'), one = f(1);
     const v = x.sinCospi();

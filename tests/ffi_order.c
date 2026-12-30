@@ -32,6 +32,17 @@ int main(void) {
     const PurempFloat *probs[] = {q, a};
     PurempFMatrix *xs = puremp_fmatrix_new(2, 2, data, 4);
     PurempFMatrix *qs = puremp_fmatrix_new(1, 2, probs, 2);
+    value(puremp_float_mean(data, 4, 80, 0), 4);
+    value(puremp_float_mean_square(data, 4, 80, 0), 27);
+    value(puremp_float_root_mean_square(data, 4, 2, 3), 4);
+    value(puremp_float_mean_parallel(data, 4, 80, 0, 0), 4);
+    value(puremp_float_mean_square_parallel(data, 4, 80, 0, 0), 27);
+    value(puremp_float_root_mean_square_parallel(data, 4, 2, 2, 0), 6);
+    value(puremp_fmatrix_mean_square(xs, 64), 27);
+    value(puremp_fmatrix_root_mean_square(xs, 2), 6);
+    assert(!puremp_float_mean(NULL, 0, 80, 0));
+    assert(!puremp_float_mean_square(data, 4, 80, 5));
+    assert(!puremp_float_root_mean_square_parallel(NULL, 1, 80, 0, 0));
     assert(!puremp_fmatrix_quantiles(xs, qs, -1, 80, 0));
     assert(!puremp_fmatrix_quantiles(xs, xs, 0, 80, 0));
     assert(!puremp_fmatrix_quantiles(xs, qs, 0, 80, 5));

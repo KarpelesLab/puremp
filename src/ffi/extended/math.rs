@@ -1,5 +1,6 @@
 //! Scalar numerical functions with explicit precision.
 use super::*;
+use crate::float::Average;
 
 macro_rules! rounded {
     ($name:ident, $method:ident $(, $arg:ident)*) => {
@@ -251,6 +252,7 @@ enum Reduction {
     Sum,
     Dot(*const *const PurempFloat),
     Norm,
+    Average(Average),
     LogSumExp,
 }
 
@@ -299,6 +301,7 @@ unsafe fn reduce_handles(
         if threads != 1 {
             return crate::parallel::with_threads(threads, || {
                 let value = match op {
+                    Reduction::Average(kind) => kind.reduce::<true>(&x, p, mode),
                     Reduction::LogSumExp => crate::float::log_sum::<true>(&x, p, mode),
                     _ => Float::parallel_reduce(
                         &x,
@@ -316,6 +319,7 @@ unsafe fn reduce_handles(
             return None;
         }
         let value = match op {
+            Reduction::Average(kind) => kind.reduce::<false>(&x, p, mode).ok()?,
             Reduction::Norm => Float::finite_norm(&x, p, mode).ok()?.0,
             Reduction::LogSumExp => crate::float::log_sum::<false>(&x, p, mode).ok()?,
             _ => Float::reduce(&x, y.as_deref(), p, mode, true).ok()?.0,
@@ -417,6 +421,42 @@ macro_rules! threaded_reduction {
         }
     };
 }
+macro_rules! average_reduction {
+    ($name:ident, $parallel:ident, $kind:ident, $method:ident) => {
+        #[doc=concat!("Single-rounding reduction via [`Float::",stringify!($method),"`].")]
+        ///
+        /// # Safety
+        /// A non-null array must contain `len` pointers, each null or a live float.
+        #[unsafe(no_mangle)]
+        pub unsafe extern "C" fn $name(
+            xs: *const *const PurempFloat,
+            len: usize,
+            p: u64,
+            rounding: c_int,
+        ) -> *mut PurempFloat {
+            unsafe { reduce_handles(xs, Reduction::Average(Average::$kind), len, p, rounding, 1) }
+        }
+        threaded_reduction!($parallel, Reduction::Average(Average::$kind));
+    };
+}
+average_reduction!(
+    puremp_float_mean,
+    puremp_float_mean_parallel,
+    Mean,
+    checked_mean
+);
+average_reduction!(
+    puremp_float_mean_square,
+    puremp_float_mean_square_parallel,
+    MeanSquare,
+    checked_mean_square
+);
+average_reduction!(
+    puremp_float_root_mean_square,
+    puremp_float_root_mean_square_parallel,
+    RootMeanSquare,
+    checked_root_mean_square
+);
 threaded_reduction!(puremp_float_sum_parallel, Reduction::Sum);
 threaded_reduction!(puremp_float_dot_parallel, Reduction::Dot(ys), ys);
 threaded_reduction!(

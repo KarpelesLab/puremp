@@ -10,6 +10,8 @@ class WorkerTests(unittest.TestCase):
         count = min(4, parallel_threads())
         for op, args in [(Float.sum, (x,)), (Float.dot, (x, x)),
                          (Float.weighted_sum, (x, x)), (Float.norm, (x,)),
+                         (Float.mean, (x,)), (Float.mean_square, (x,)),
+                         (Float.root_mean_square, (x,)),
                          (Float.logsumexp, (x[:128],))]:
             serial = op(*args, 45, RoundingMode.TOWARD_NEGATIVE)
             for n in {0, count}:

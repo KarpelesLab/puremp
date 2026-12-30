@@ -303,6 +303,10 @@ PurempFloat *puremp_float_dot(const PurempFloat *const *xs, const PurempFloat *c
 
 PurempFloat *puremp_float_weighted_sum(const PurempFloat *const *xs, const PurempFloat *const *weights, size_t len, uint64_t precision, int rounding);
 PurempFloat *puremp_float_norm(const PurempFloat *const *xs, size_t len, uint64_t precision, int rounding);
+/* Single-rounding averages require a nonempty finite sample. */
+PurempFloat *puremp_float_mean(const PurempFloat *const *xs, size_t len, uint64_t precision, int rounding);
+PurempFloat *puremp_float_mean_square(const PurempFloat *const *xs, size_t len, uint64_t precision, int rounding);
+PurempFloat *puremp_float_root_mean_square(const PurempFloat *const *xs, size_t len, uint64_t precision, int rounding);
 /* Stable log(sum(exp(xs))). Requires a nonempty array of finite values. */
 PurempFloat *puremp_float_logsumexp(const PurempFloat *const *xs, size_t len, uint64_t precision, int rounding);
 
@@ -315,6 +319,9 @@ PurempFloat *puremp_float_sum_parallel(const PurempFloat *const *xs, size_t len,
 PurempFloat *puremp_float_dot_parallel(const PurempFloat *const *xs, const PurempFloat *const *ys, size_t len, uint64_t precision, int rounding, size_t threads);
 PurempFloat *puremp_float_weighted_sum_parallel(const PurempFloat *const *xs, const PurempFloat *const *weights, size_t len, uint64_t precision, int rounding, size_t threads);
 PurempFloat *puremp_float_norm_parallel(const PurempFloat *const *xs, size_t len, uint64_t precision, int rounding, size_t threads);
+PurempFloat *puremp_float_mean_parallel(const PurempFloat *const *xs, size_t len, uint64_t precision, int rounding, size_t threads);
+PurempFloat *puremp_float_mean_square_parallel(const PurempFloat *const *xs, size_t len, uint64_t precision, int rounding, size_t threads);
+PurempFloat *puremp_float_root_mean_square_parallel(const PurempFloat *const *xs, size_t len, uint64_t precision, int rounding, size_t threads);
 PurempFloat *puremp_float_logsumexp_parallel(const PurempFloat *const *xs, size_t len, uint64_t precision, int rounding, size_t threads);
 
 PurempFloat *puremp_float_exp2(const PurempFloat *a, uint64_t precision, int rounding);
@@ -1555,6 +1562,8 @@ PurempFMatrix *puremp_fmatrix_ridge_least_squares(const PurempFMatrix *a, const 
 PurempFMatrix *puremp_fmatrix_pseudoinverse(const PurempFMatrix *a, uint64_t precision, size_t sweeps);
 PurempFloat *puremp_fmatrix_condition_number(const PurempFMatrix *a, uint64_t precision, size_t sweeps);
 PurempFloat *puremp_fmatrix_mean(const PurempFMatrix *a, uint64_t precision);
+PurempFloat *puremp_fmatrix_mean_square(const PurempFMatrix *a, uint64_t precision);
+PurempFloat *puremp_fmatrix_root_mean_square(const PurempFMatrix *a, uint64_t precision);
 PurempFloat *puremp_fmatrix_median(const PurempFMatrix *a, uint64_t precision);
 PurempFloat *puremp_fmatrix_variance(const PurempFMatrix *a, uint64_t precision);
 PurempFloat *puremp_fmatrix_sample_variance(const PurempFMatrix *a, uint64_t precision);

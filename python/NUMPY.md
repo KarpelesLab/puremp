@@ -65,8 +65,9 @@ Both require positive inputs. For signed arguments use the individual
 `mp.sum`, `mp.weighted_sum` and `mp.norm` round once per result. Supply
 an `axis` or tuple of axes, or omit it to reduce the entire array.
 `keepdims=True` leaves length-one axes in the result. Weights broadcast
-before reduction. `mp.logsumexp` also takes these options and requires
-nonempty slices. `mp.dot` uses NumPy's dot contraction rules and
+before reduction. `mp.mean`, `mp.mean_square` and `mp.root_mean_square`
+also round once and require nonempty slices. `mp.logsumexp` takes the
+same options and requires nonempty slices. `mp.dot` uses NumPy's dot contraction rules and
 `mp.matmul` broadcasts matrix batches. Both sum exact products before
 rounding each entry.
 

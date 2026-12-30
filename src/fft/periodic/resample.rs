@@ -162,7 +162,7 @@ impl FourierResampler {
         // A single output retains only DC. Avoid making an FFT plan
         // or rounding the sum before dividing by the sample count.
         if m == 1 {
-            let mean = Float::mean_at::<PAR>(input, p, Nearest)?;
+            let mean = crate::float::Average::Mean.reduce::<PAR>(input, p, Nearest)?;
             output.clear();
             output.push(mean);
             return Ok(());

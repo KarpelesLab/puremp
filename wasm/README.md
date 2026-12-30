@@ -313,6 +313,8 @@ Use `get(i)` to copy entry i and `length` to count entries. `sum(bits, mode?)` a
 `dot(other, bits, mode?)` return new Floats and keep both vectors intact.
 Dot products require equal lengths. `weightedSum(weights, bits, mode?)`
 uses the same rule. For Euclidean length call `norm(bits, mode?)`.
+On a nonempty vector, `mean`, `meanSquare` and `rootMeanSquare` take the
+same arguments and round once after averaging.
 `logsumexp(bits, mode?)` takes a nonempty vector and returns the logarithm
 of the sum of the exponentials. Free the vector after use.
 

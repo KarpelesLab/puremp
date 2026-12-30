@@ -37,7 +37,7 @@ impl Float {
             .map(|r| r.0)
     }
 
-    fn parallel_accumulate<T: core::borrow::Borrow<Self> + Sync>(
+    pub(super) fn parallel_accumulate<T: core::borrow::Borrow<Self> + Sync>(
         xs: &[T],
         ys: Option<&[T]>,
         squares: bool,
@@ -77,12 +77,12 @@ impl Float {
 
     /// Parallel [`Self::checked_mean`]. Workers merge unrounded sums.
     pub fn checked_mean_parallel(xs: &[Self], p: u64, mode: RoundingMode) -> Result<Self> {
-        Self::parallel_accumulate(xs, None, false)?.average(xs.len(), p, mode, false)
+        Average::Mean.reduce::<true>(xs, p, mode)
     }
 
     /// Parallel [`Self::checked_mean_square`] with identical rounding.
     pub fn checked_mean_square_parallel(xs: &[Self], p: u64, mode: RoundingMode) -> Result<Self> {
-        Self::parallel_accumulate(xs, None, true)?.average(xs.len(), p, mode, false)
+        Average::MeanSquare.reduce::<true>(xs, p, mode)
     }
 
     /// Parallel [`Self::checked_root_mean_square`] with identical rounding.
@@ -91,7 +91,7 @@ impl Float {
         p: u64,
         mode: RoundingMode,
     ) -> Result<Self> {
-        Self::parallel_accumulate(xs, None, true)?.average(xs.len(), p, mode, true)
+        Average::RootMeanSquare.reduce::<true>(xs, p, mode)
     }
 
     /// Exact parallel sum with one rounding and the errors of [`Self::checked_sum`].

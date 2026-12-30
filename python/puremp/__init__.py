@@ -238,7 +238,8 @@ for _name in ("sin_cospi", "sinh_cosh", "si_ci", "shi_chi"):
 if hasattr(_lib, "puremp_float_hypergeometric_pfq"):
     _f.bind("hypergeometric_pfq", _F, _F, _ct.POINTER(_F), _Size,
             _ct.POINTER(_F), _Size, _U64, _CInt)
-for _name, _arity in (("sum", 1), ("dot", 2), ("norm", 1), ("logsumexp", 1), ("weighted_sum", 2)):
+for _name, _arity in (("sum", 1), ("dot", 2), ("norm", 1), ("logsumexp", 1), ("weighted_sum", 2),
+                      ("mean", 1), ("mean_square", 1), ("root_mean_square", 1)):
     if hasattr(_lib, "puremp_float_" + _name):
         _f.bind(_name, _F, *([_ct.POINTER(_F)] * _arity), _Size, _U64, _CInt)
     if hasattr(_lib, "puremp_float_" + _name + "_parallel"):
@@ -382,6 +383,8 @@ if hasattr(_fm, "free"):
     _fm.bind("condition_number", _F, _FM, _U64, _Size)
     for _name in ("mean", "median", "variance", "sample_variance", "std_dev", "sample_std_dev"):
         _fm.bind(_name, _F, _FM, _U64)
+    _fm.optional("mean_square", _F, _FM, _U64)
+    _fm.optional("root_mean_square", _F, _FM, _U64)
     _fm.bind("quantile", _F, _FM, _F, _U64)
 
 
@@ -1306,6 +1309,21 @@ class Float(_Number, _ZetaFunctions):
     def norm(cls, values, precision=None, rounding=RoundingMode.NEAREST, *, threads=1):
         """Euclidean norm with a single rounding."""
         return cls._reduce("norm", (values,), precision, rounding, threads)
+
+    @classmethod
+    def mean(cls, values, precision=None, rounding=RoundingMode.NEAREST, *, threads=1):
+        """Arithmetic mean of nonempty finite inputs with one final rounding."""
+        return cls._reduce("mean", (values,), precision, rounding, threads)
+
+    @classmethod
+    def mean_square(cls, values, precision=None, rounding=RoundingMode.NEAREST, *, threads=1):
+        """Mean square of nonempty finite inputs with one final rounding."""
+        return cls._reduce("mean_square", (values,), precision, rounding, threads)
+
+    @classmethod
+    def root_mean_square(cls, values, precision=None, rounding=RoundingMode.NEAREST, *, threads=1):
+        """Root mean square of nonempty finite inputs with one final rounding."""
+        return cls._reduce("root_mean_square", (values,), precision, rounding, threads)
 
     @classmethod
     def logsumexp(cls, values, precision=None, rounding=RoundingMode.NEAREST, *, threads=1):
@@ -2659,6 +2677,18 @@ class FloatMatrix(_MatrixBase):
 
     def mean(self, precision=None):
         return Float._own(_fm.mean(self, self._bits(precision)), ValueError)
+
+    def mean_square(self, precision=None):
+        """Mean square of all entries with one final rounding."""
+        if not hasattr(_fm, "mean_square"):
+            raise NotImplementedError("Rebuild the puremp library to enable FloatMatrix.mean_square()")
+        return Float._own(_fm.mean_square(self, self._bits(precision)), ValueError)
+
+    def root_mean_square(self, precision=None):
+        """Root mean square of all entries with one final rounding."""
+        if not hasattr(_fm, "root_mean_square"):
+            raise NotImplementedError("Rebuild the puremp library to enable FloatMatrix.root_mean_square()")
+        return Float._own(_fm.root_mean_square(self, self._bits(precision)), ValueError)
 
     def median(self, precision=None):
         return Float._own(_fm.median(self, self._bits(precision)), ValueError)

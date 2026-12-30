@@ -93,6 +93,12 @@ class NumPyTests(unittest.TestCase):
         self.assertEqual(mp.sum(np.empty((0, 3)), axis=1).shape, (0,))
         self.assertEqual(mp.sum([2**100+3], precision=130), 2**100+3)
         self.assertEqual(mp.norm(data, axis=1, keepdims=True)[1, 0], 5)
+        x = [[1, 7], [-1, -7]]
+        self.assertEqual(mp.mean(x, axis=0).tolist(), [0, 0])
+        self.assertEqual(mp.mean_square(x, axis=1, keepdims=True, precision=80).tolist(), [[25], [25]])
+        self.assertEqual(mp.root_mean_square(x, precision=2, rounding=RoundingMode.TOWARD_POSITIVE), 6)
+        with self.assertRaises(ValueError):
+            mp.mean(np.empty((0, 3)), axis=0)
         self.assertEqual(mp.logsumexp([0, 0], precision=96), Float.ln2(96))
         self.assertEqual(mp.weighted_sum(data, [2, 1, 2], axis=1).tolist(), [1, 10])
         self.assertEqual(mp.sum([Float("1.25", 16)], precision=2,

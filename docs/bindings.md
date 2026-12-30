@@ -47,6 +47,11 @@ floats and provides numerical solvers and descriptive statistics.
 Accessors return owned handles that remain valid after the original is freed.
 See the [C examples](../tests/ffi_smoke.c) for cleanup and error handling.
 
+Use `puremp_float_mean`, `puremp_float_mean_square` or
+`puremp_float_root_mean_square` on a nonempty array of finite handles.
+Each accepts an explicit rounding mode and rounds once. The `_parallel`
+variants also take a worker count.
+
 For [quantiles and rank statistics](stats.md#quantiles), pass a
 `PurempFMatrix` as the sample. The functions read its entries in
 row-major order. `puremp_fmatrix_quantiles` takes a probability matrix
@@ -101,7 +106,8 @@ The [WebAssembly package](../wasm/README.md) builds Node and browser modules
 with TypeScript declarations. Construct large integers and rationals from
 strings to avoid rounding through a JavaScript number. The standalone
 workspace keeps wasm-bindgen out of the Rust library's dependencies.
-Use `FloatVector` to round a sum, dot product or Euclidean norm once.
+Use `FloatVector` to round a sum, dot product, Euclidean norm, arithmetic
+mean, mean square or root mean square once.
 `FloatMatrix` supports arithmetic, decompositions and linear solves.
 `Distribution` and `DiscreteDistribution` expose direct and logarithmic tails.
 Both support likelihood fits, as does `Multinomial`. Pass synchronous

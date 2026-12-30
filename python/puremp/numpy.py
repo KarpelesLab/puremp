@@ -160,6 +160,21 @@ def norm(x, axis=None, *, keepdims=False, precision=None, rounding=RoundingMode.
     return _reduce(Float.norm, (x,), axis, keepdims, precision, rounding)
 
 
+def mean(x, axis=None, *, keepdims=False, precision=None, rounding=RoundingMode.NEAREST):
+    """Arithmetic mean over the selected axes with one final rounding."""
+    return _reduce(Float.mean, (x,), axis, keepdims, precision, rounding)
+
+
+def mean_square(x, axis=None, *, keepdims=False, precision=None, rounding=RoundingMode.NEAREST):
+    """Mean square over the selected axes with one final rounding."""
+    return _reduce(Float.mean_square, (x,), axis, keepdims, precision, rounding)
+
+
+def root_mean_square(x, axis=None, *, keepdims=False, precision=None, rounding=RoundingMode.NEAREST):
+    """Root mean square over the selected axes with one final rounding."""
+    return _reduce(Float.root_mean_square, (x,), axis, keepdims, precision, rounding)
+
+
 def logsumexp(x, axis=None, *, keepdims=False, precision=None, rounding=RoundingMode.NEAREST):
     """Log of a nonempty sum of exponentials over the selected axes."""
     return _reduce(Float.logsumexp, (x,), axis, keepdims, precision, rounding)

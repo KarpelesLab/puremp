@@ -689,6 +689,28 @@ impl FloatVector {
     pub fn norm(&self, precision: f64, mode: Option<String>) -> JsResult<Float> {
         Float::wrap(F::checked_norm(&self.0, bits(precision)?, rounding(mode)?)?)
     }
+    /// Arithmetic mean of a nonempty vector with one final rounding.
+    pub fn mean(&self, precision: f64, mode: Option<String>) -> JsResult<Float> {
+        Float::wrap(F::checked_mean(&self.0, bits(precision)?, rounding(mode)?)?)
+    }
+    /// Mean square of a nonempty vector with one final rounding.
+    #[wasm_bindgen(js_name=meanSquare)]
+    pub fn mean_square(&self, precision: f64, mode: Option<String>) -> JsResult<Float> {
+        Float::wrap(F::checked_mean_square(
+            &self.0,
+            bits(precision)?,
+            rounding(mode)?,
+        )?)
+    }
+    /// Root mean square of a nonempty vector with one final rounding.
+    #[wasm_bindgen(js_name=rootMeanSquare)]
+    pub fn root_mean_square(&self, precision: f64, mode: Option<String>) -> JsResult<Float> {
+        Float::wrap(F::checked_root_mean_square(
+            &self.0,
+            bits(precision)?,
+            rounding(mode)?,
+        )?)
+    }
     /// Logarithm of the sum of exponentials, for a nonempty vector.
     pub fn logsumexp(&self, precision: f64, mode: Option<String>) -> JsResult<Float> {
         Float::wrap(F::checked_logsumexp(

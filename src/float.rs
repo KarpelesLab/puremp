@@ -62,6 +62,8 @@ mod pi_digits;
 mod real_function;
 pub use real_function::RealFunction;
 mod reduce;
+#[cfg(any(feature = "stats", feature = "fft", feature = "ffi"))]
+pub(crate) use reduce::Average;
 mod scaling;
 mod scratch;
 mod stable;

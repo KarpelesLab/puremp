@@ -465,6 +465,36 @@ impl Product {
     }
 }
 
+// Accept borrowed C handles as well as contiguous Rust slices.
+#[derive(Clone, Copy)]
+pub(crate) enum Average {
+    Mean,
+    MeanSquare,
+    RootMeanSquare,
+}
+
+impl Average {
+    pub(crate) fn reduce<const PAR: bool>(
+        self,
+        xs: &[impl core::borrow::Borrow<Float> + Sync],
+        p: u64,
+        mode: RoundingMode,
+    ) -> Result<Float> {
+        let squares = !matches!(self, Self::Mean);
+        let root = matches!(self, Self::RootMeanSquare);
+        #[cfg(feature = "parallel")]
+        if PAR {
+            return Float::parallel_accumulate(xs, None, squares)?.average(xs.len(), p, mode, root);
+        }
+        let acc = if squares {
+            Float::squares(xs)?
+        } else {
+            Float::accumulate(xs, None, true)?.0
+        };
+        acc.average(xs.len(), p, mode, root)
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(super) enum Reduction<'a> {
     Sum(&'a [Float]),
@@ -729,28 +759,14 @@ impl Float {
     /// inputs give [`Error::Domain`]. The sum itself need not fit in a
     /// [`Float`]. Signed zeros follow [`Self::checked_sum`].
     pub fn checked_mean(xs: &[Self], p: u64, mode: RoundingMode) -> Result<Self> {
-        Self::mean_at::<false>(xs, p, mode)
-    }
-
-    pub(crate) fn mean_at<const PAR: bool>(
-        xs: &[Self],
-        p: u64,
-        mode: RoundingMode,
-    ) -> Result<Self> {
-        #[cfg(feature = "parallel")]
-        if PAR {
-            return Self::checked_mean_parallel(xs, p, mode);
-        }
-        Self::accumulate(xs, None, true)?
-            .0
-            .average(xs.len(), p, mode, false)
+        Average::Mean.reduce::<false>(xs, p, mode)
     }
 
     /// Mean of the exact squares of a nonempty finite sample with one
     /// final rounding. Use [`Self::checked_root_mean_square`] when the
     /// square root is needed. Errors are as for [`Self::checked_mean`].
     pub fn checked_mean_square(xs: &[Self], p: u64, mode: RoundingMode) -> Result<Self> {
-        Self::squares(xs)?.average(xs.len(), p, mode, false)
+        Average::MeanSquare.reduce::<false>(xs, p, mode)
     }
 
     /// Root mean square of a nonempty finite sample. Rounds the square
@@ -766,7 +782,7 @@ impl Float {
     /// # Ok::<(), puremp::Error>(())
     /// ```
     pub fn checked_root_mean_square(xs: &[Self], p: u64, mode: RoundingMode) -> Result<Self> {
-        Self::squares(xs)?.average(xs.len(), p, mode, true)
+        Average::RootMeanSquare.reduce::<false>(xs, p, mode)
     }
 
     /// Correctly rounded Euclidean norm of a finite vector. The sum of

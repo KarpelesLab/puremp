@@ -2,7 +2,7 @@
 import math
 import unittest
 
-from puremp import Float, RoundingMode
+from puremp import Float, FloatMatrix, RoundingMode
 
 
 class FloatUtilitiesTests(unittest.TestCase):
@@ -26,6 +26,22 @@ class FloatUtilitiesTests(unittest.TestCase):
         self.assertEqual(x.remquo(Float(2, 100))[0].precision, 100)
         with self.assertRaises(ValueError):
             x.remquo(0)
+
+    def test_averages(self):
+        matrix = FloatMatrix([[1, 7]], precision=88)
+        for name, expected in [("mean", 4), ("mean_square", 25), ("root_mean_square", 5)]:
+            op = getattr(Float, name)
+            self.assertEqual(op(iter([1, 7]), 80), expected)
+            self.assertEqual(getattr(matrix, name)(), expected)
+            self.assertEqual(getattr(matrix, name)().precision, 88)
+            for bad in ([], [float("inf")]):
+                with self.assertRaises(ValueError):
+                    op(bad)
+        self.assertEqual(Float.root_mean_square([1, 7], 2, RoundingMode.TOWARD_POSITIVE), 6)
+        tiny = Float(1, 107).ldexp(-5000)
+        self.assertEqual(Float.mean([4, 3.5, tiny], 2), 3)
+        self.assertEqual(Float.mean([4, 3.5, -tiny], 2), 2)
+        self.assertEqual(Float.mean_square([tiny, 3]).precision, 107)
 
     def test_reductions(self):
         self.assertEqual(Float.norm([3, 4, 12], 53), 13)

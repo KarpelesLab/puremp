@@ -44,6 +44,7 @@ custom target directory.
 
 Wheels enable the Rust `parallel` feature. The keyword-only `threads` setting
 applies to `Float.sum`, `dot`, `weighted_sum`, `norm`, `logsumexp`,
+`mean`, `mean_square`, `root_mean_square`,
 `FloatMatrix.matmul`, `stats.bootstrap_mean_interval` and all
 [`lattice` operations](#integer-lattices). The default of
 one uses the serial path. Zero chooses automatically. Larger limits include
@@ -253,6 +254,10 @@ True
 
 `Float.weighted_sum(values, weights)` uses the same one-rounding rule
 as `dot`. `Float.norm(values)` rounds the Euclidean length once.
+`Float.mean`, `Float.mean_square` and `Float.root_mean_square` also
+round once. They require a nonempty iterable of finite values. The
+default precision is the largest input precision. For small integers,
+pass an explicit precision to retain more than a few bits.
 `Float.logsumexp(values)` takes a nonempty iterable. Use `x.logaddexp(y)`
 for two terms, `x.log1mexp()` for ln(1 − exp(x)) at x < 0 and `erfcx()`
 for the scaled complementary error function.
@@ -270,6 +275,10 @@ True
 >>> Float(7).remquo(2) == (-1, 4)
 True
 >>> Float.norm([3, 4, 12], 80) == 13
+True
+>>> Float.mean([4, 3.5, Float(1).ldexp(-5000)], 2) == 3
+True
+>>> Float.mean_square([1, 7], 80) == 25 and Float.root_mean_square([1, 7], 80) == 5
 True
 >>> Float(0.5).sin_cospi() == (1, 0)
 True
@@ -1262,7 +1271,8 @@ True
 
 Both least-squares methods, `singular_values`, `svd`, `pseudoinverse`
 and `condition_number` accept `max_sweeps=` for the SVD.
-`mean`, `median`, `quantile`, `variance` and `std_dev` operate on all
+`mean`, `mean_square`, `root_mean_square`, `median`, `quantile`, `variance`
+and `std_dev` operate on all
 entries. Pass `sample=True` for the sample variance or standard deviation.
 
 `qr()` returns the thin factors Q and R. `svd()` returns U, the singular

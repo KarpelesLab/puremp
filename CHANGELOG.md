@@ -42,6 +42,7 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
   reusable plans and workspaces.
 - [Mean square and root mean square](docs/stats.md#batch-statistics)
   with one rounding, directed rounding modes and parallel reduction.
+  Also available in C, Python, NumPy and WebAssembly.
 
 ### Performance
 

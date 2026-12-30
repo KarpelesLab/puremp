@@ -213,6 +213,8 @@ macro_rules! statistic {
     };
 }
 statistic!(puremp_fmatrix_mean, mean);
+statistic!(puremp_fmatrix_mean_square, mean_square);
+statistic!(puremp_fmatrix_root_mean_square, root_mean_square);
 statistic!(puremp_fmatrix_median, median);
 statistic!(puremp_fmatrix_variance, variance);
 statistic!(puremp_fmatrix_sample_variance, sample_variance);

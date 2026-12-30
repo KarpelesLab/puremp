@@ -17,7 +17,8 @@
 //! [`machin_like`] is the same machinery specialised to arctangent identities:
 //! given denominators `[n₁, …, nₘ]` it looks for the integer relation tying
 //! `π/4` to `atan(1/n₁), …, atan(1/nₘ)`, recovering Machin-style formulas such
-//! as `π/4 = 4·atan(1/5) − atan(1/239)`.
+//! as `π/4 = 4·atan(1/5) − atan(1/239)`. Each candidate passes
+//! [`verify_machin`] before the search returns it.
 //!
 //! # Provenance
 //!
@@ -28,9 +29,10 @@
 //!
 //! # Caveats
 //!
-//! A recovered relation is only *evidence* of a closed form, never a proof: PSLQ
-//! detects relations to the working precision, so a genuine identity and a very
-//! close coincidence are indistinguishable below the noise floor. Use a generous
+//! For [`identify`] and [`identify_with`], a recovered relation is evidence
+//! of a closed form. PSLQ detects relations to the working precision, so a
+//! genuine identity and a close coincidence can be indistinguishable below
+//! the noise floor. Use a generous
 //! `precision` (a few hundred bits), keep the basis small, and confirm any hit
 //! independently. Conversely, `None` only means no small relation was certifiable
 //! at the requested precision — a relation may still exist with larger
@@ -43,6 +45,7 @@ use core::fmt;
 use crate::float::{Float, RoundingMode};
 use crate::int::Int;
 use crate::lattice::pslq;
+pub use crate::pi::verify_machin;
 
 /// A closed form recovered by [`identify`]: the number `x` is expressed as
 /// `x = (Σ coeffᵢ·cᵢ) / x_coeff`, where each `cᵢ` is a named basis constant.
@@ -226,11 +229,12 @@ pub fn identify_with(x: &Float, precision: u64, basis: &[(&str, Float)]) -> Opti
 /// Searches for a Machin-like arctangent identity relating `π/4` to the
 /// arctangents `atan(1/nᵢ)` of the reciprocals of the given `denominators`.
 ///
-/// Computes `[π/4, atan(1/n₁), …, atan(1/nₘ)]` to `precision` bits and runs PSLQ,
-/// returning the integer relation `[a₀, a₁, …, aₘ]` with
-/// `a₀·(π/4) + Σ aᵢ·atan(1/nᵢ) = 0` (sign-normalized so the first non-zero entry
-/// is positive), or `None` if no small relation is found. Every denominator must
-/// be ≥ 2; otherwise `None` is returned.
+/// Computes `[π/4, atan(1/n₁), …, atan(1/nₘ)]` to `precision` bits and runs PSLQ.
+/// [`verify_machin`] checks the candidate exactly before returning the relation
+/// `[a₀, a₁, …, aₘ]` with `a₀·(π/4) + Σ aᵢ·atan(1/nᵢ) = 0`. The first nonzero
+/// coefficient is positive. If a₀ is zero, the relation only involves arctangents.
+/// Returns `None` for denominators below 2, a failed search, a rejected candidate
+/// or an exceeded verification budget.
 ///
 /// # Examples
 ///
@@ -243,6 +247,13 @@ pub fn identify_with(x: &Float, precision: u64, basis: &[(&str, Float)]) -> Opti
 /// assert_eq!(rel, want);
 /// ```
 pub fn machin_like(denominators: &[i64], precision: u64) -> Option<Vec<Int>> {
+    if precision == 0
+        || denominators.is_empty()
+        || denominators.len() > crate::pi::MAX_MACHIN_DENOMINATORS
+        || denominators.iter().any(|&n| n < 2)
+    {
+        return None;
+    }
     let m = RoundingMode::Nearest;
     let one = Float::from_int(&Int::ONE, precision, m);
 
@@ -252,13 +263,13 @@ pub fn machin_like(denominators: &[i64], precision: u64) -> Option<Vec<Int>> {
     xs.push(Float::pi(precision, m).div(&four, precision, m));
 
     for &n in denominators {
-        if n < 2 {
-            return None;
-        }
         let nf = Float::from_int(&Int::from_i64(n), precision, m);
         let recip = one.div(&nf, precision, m);
         xs.push(recip.atan(precision, m));
     }
 
-    pslq(&xs, precision)
+    let relation = pslq(&xs, precision)?;
+    verify_machin(denominators, &relation)
+        .ok()?
+        .then_some(relation)
 }

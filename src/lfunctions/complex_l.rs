@@ -17,6 +17,8 @@ mod completed_derivative;
 pub use completed_derivative::checked_completed_zeta_derivative;
 mod derivative;
 mod finite;
+mod periodic;
+pub use periodic::PeriodicDirichletSeries;
 mod projection;
 mod quadratic;
 use projection::Special;

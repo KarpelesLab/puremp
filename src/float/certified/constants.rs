@@ -19,6 +19,12 @@ macro_rules! constant_methods {
             .expect(concat!(stringify!($ordinary), " evaluation failed"))
         }
 
+        checked_constant_methods!($checked, $limited, $compute, $par, $doc);
+    };
+}
+
+macro_rules! checked_constant_methods {
+    ($checked:ident, $limited:ident, $compute:ident, $par:literal, $doc:literal) => {
         #[doc = $doc]
         ///
         /// Returns [`Error::ResourceLimit`] if the default budget of
@@ -59,6 +65,36 @@ impl Float {
         pi_bounds,
         true,
         "Returns π, correctly rounded. Large series use parallel binary splitting."
+    );
+    checked_constant_methods!(
+        checked_pi_chudnovsky,
+        checked_pi_chudnovsky_with_limit,
+        chudnovsky_bounds,
+        false,
+        "Returns π, correctly rounded using the Chudnovsky series without a table lookup."
+    );
+    #[cfg(feature = "parallel")]
+    checked_constant_methods!(
+        checked_pi_chudnovsky_parallel,
+        checked_pi_chudnovsky_parallel_with_limit,
+        chudnovsky_bounds,
+        true,
+        "Returns π, correctly rounded using parallel Chudnovsky binary splitting."
+    );
+    checked_constant_methods!(
+        checked_pi_machin,
+        checked_pi_machin_with_limit,
+        machin_bounds,
+        false,
+        "Returns π, correctly rounded using Machin’s formula without a table lookup."
+    );
+    #[cfg(feature = "parallel")]
+    checked_constant_methods!(
+        checked_pi_machin_parallel,
+        checked_pi_machin_parallel_with_limit,
+        machin_bounds,
+        true,
+        "Returns π, correctly rounded using parallel Machin binary splitting."
     );
     constant_methods!(
         ln2,
@@ -131,10 +167,21 @@ impl Float {
 }
 
 pub(super) fn pi_bounds<const PAR: bool>(w: u64) -> Result<(Int, Int)> {
+    if w > CONST_BITS {
+        return chudnovsky_bounds::<PAR>(w);
+    }
     Ok((
         get_constant::<PAR>(true, w).mul_u64(2),
         Int::from_u64(2 * constant_error(true, w)),
     ))
+}
+
+fn chudnovsky_bounds<const PAR: bool>(w: u64) -> Result<(Int, Int)> {
+    Ok((chudnovsky::scaled::<PAR>(w), Int::from(chudnovsky::RADIUS)))
+}
+
+fn machin_bounds<const PAR: bool>(w: u64) -> Result<(Int, Int)> {
+    Ok((machin_half_pi::<PAR>(w).mul_u64(2), Int::from(40)))
 }
 
 fn ln2_bounds<const PAR: bool>(w: u64) -> Result<(Int, Int)> {

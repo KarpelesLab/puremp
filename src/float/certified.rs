@@ -96,6 +96,7 @@ macro_rules! checked_function {
 }
 
 mod blocks;
+mod chudnovsky;
 mod constants;
 mod elementary;
 mod error_function;
@@ -146,16 +147,21 @@ fn top(x: &Float) -> i128 {
     i128::from(x.exponent().expect("finite nonzero")) + i128::from(x.precision()) - 1
 }
 
-// Beyond the table, compute 2^n times the constant with an explicit error.
+// Independent of the tables and the Chudnovsky series.
 // π/2 = 8 atan(1/5) − 2 atan(1/239). Each atan has error < 2 units
 // (one truncated division and an alternating tail), hence error < 20.
+fn machin_half_pi<const PAR: bool>(n: u64) -> Int {
+    let a = Int::from(atan_recip_scaled::<PAR>(5, n));
+    let b = Int::from(atan_recip_scaled::<PAR>(239, n));
+    a.mul_u64(8).sub(&b.mul_u64(2))
+}
+
+// Beyond the table, compute 2^n times the constant with an explicit error.
 // For ln(2) = 2 atanh(1/3), the positive tail after k terms is bounded
 // by (3/4)·9^-k. Including truncation, the error is < 2 units.
 fn compute_constant<const PAR: bool>(half_pi: bool, n: u64) -> Int {
     if half_pi {
-        let a = Int::from(atan_recip_scaled::<PAR>(5, n));
-        let b = Int::from(atan_recip_scaled::<PAR>(239, n));
-        a.mul_u64(8).sub(&b.mul_u64(2))
+        chudnovsky::scaled::<PAR>(n).div_2k_trunc(1)
     } else {
         let (num, odd, power) = atan_series::<PAR>(n / 3 + 2, 9, false);
         Int::from(super::scaled_floor(
@@ -167,11 +173,14 @@ fn compute_constant<const PAR: bool>(half_pi: bool, n: u64) -> Int {
 }
 
 // The unit tests certify the full tables against the series to within
-// one unit. Dropping low bits costs < 1 more unit. Outside the table,
-// carry the larger error of the Machin formula explicitly so the series
-// never needs to exceed the working precision budget.
+// one unit. Dropping low bits costs < 1 more unit. Dividing the
+// Chudnovsky center by two adds at most half a unit of truncation.
 fn constant_error(half_pi: bool, w: u64) -> u64 {
-    if half_pi && w > CONST_BITS { 20 } else { 2 }
+    if half_pi && w > CONST_BITS {
+        (chudnovsky::RADIUS + 1).div_ceil(2)
+    } else {
+        2
+    }
 }
 
 fn constant(half_pi: bool, w: u64) -> Int {

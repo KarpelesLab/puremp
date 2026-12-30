@@ -74,11 +74,38 @@ fn expand(factors: &[(usize, i32)], through: usize, eta: bool) -> Result<QExpans
     let order = (through as i64 - shift) as usize;
     let mut factors = factors.to_vec();
     factors.sort_unstable_by_key(|&(d, _)| d);
-    let mut result = None;
-    for group in factors.chunk_by(|a, b| a.0 == b.0) {
-        let d = group[0].0;
-        let r: i64 = group.iter().map(|&(_, r)| i64::from(r)).sum();
-        if r == 0 || d > order {
+    let groups: Vec<_> = factors
+        .chunk_by(|a, b| a.0 == b.0)
+        .filter_map(|group| {
+            let d = group[0].0;
+            let r: i64 = group.iter().map(|&(_, r)| i64::from(r)).sum();
+            (r != 0 && d <= order).then_some((d, r))
+        })
+        .collect();
+    let result = if groups.len() >= 8 {
+        Some(log_product(&groups, order)?)
+    } else {
+        simple_product(&groups, order)?
+    };
+    let mut c = vec![Rational::ZERO; (through as i32 - first + 1) as usize];
+    let offset = shift.max(0) as usize;
+    if let Some(values) = result {
+        for (out, x) in c[offset..].iter_mut().zip(values) {
+            *out = Rational::from(x);
+        }
+    } else {
+        c[offset] = Rational::ONE;
+    }
+    QExpansion::new(first, c)
+}
+
+fn simple_product(groups: &[(usize, i64)], order: usize) -> Result<Option<Vec<Int>>> {
+    let mut result: Option<Vec<Int>> = None;
+    for &(d, r) in groups {
+        if r.abs() == 1
+            && let Some(prev) = &mut result
+        {
+            pentagonal_update(prev, d, r < 0);
             continue;
         }
         let mut values = euler_power(r, order / d)?;
@@ -95,16 +122,58 @@ fn expand(factors: &[(usize, i32)], through: usize, eta: bool) -> Result<QExpans
             Some(prev) => product(prev, values, order + 1)?,
         });
     }
-    let mut c = vec![Rational::ZERO; (through as i32 - first + 1) as usize];
-    let offset = shift.max(0) as usize;
-    if let Some(values) = result {
-        for (out, x) in c[offset..].iter_mut().zip(values) {
-            *out = Rational::from(x);
+    Ok(result)
+}
+
+// For H = ∏ F(qᵈ)^r, the logarithmic derivative qH′/H has
+// coefficient b_n = −∑_{d|n} d r σ₁(n/d). With ∑|r| ≤ 512
+// and n ≤ 8192, the absolute sum is ≤ 512 n² ≤ 2³⁵.
+fn log_product(groups: &[(usize, i64)], order: usize) -> Result<Vec<Int>> {
+    let mut sigma = vec![0i64; order + 1];
+    for d in 1..=order {
+        for x in sigma[d..].iter_mut().step_by(d) {
+            *x += d as i64;
         }
-    } else {
-        c[offset] = Rational::ONE;
     }
-    QExpansion::new(first, c)
+    let mut b = vec![0i64; order + 1];
+    for &(d, r) in groups {
+        for (v, s) in b[d..].iter_mut().step_by(d).zip(&sigma[1..]) {
+            *v -= d as i64 * r * s;
+        }
+    }
+    let b: Vec<_> = b.into_iter().map(Int::from).collect();
+    let mut a = vec![Int::ZERO; order + 1];
+    a[0] = Int::ONE;
+    solve(&mut a, 0, &b)?;
+    Ok(a)
+}
+
+// Solve n a_n = ∑_{i<n} a_i b_{n−i}. On entry a block holds
+// all contributions from preceding blocks. Solve the left half,
+// propagate its contribution by one convolution, then solve the right.
+fn solve(a: &mut [Int], start: usize, b: &[Int]) -> Result<()> {
+    let n = a.len();
+    if n <= 64 {
+        for i in 0..n {
+            if start + i == 0 {
+                continue;
+            }
+            let (left, right) = a.split_at_mut(i);
+            for (x, y) in left.iter().rev().zip(&b[1..]) {
+                right[0].addmul(x, y);
+            }
+            right[0] = right[0].div_exact(&Int::from(start + i));
+        }
+        return Ok(());
+    }
+    let half = n / 2;
+    let (left, right) = a.split_at_mut(half);
+    solve(left, start, b)?;
+    let contribution = product(left.to_vec(), b[..n].to_vec(), n)?;
+    for (x, y) in right.iter_mut().zip(&contribution[half..]) {
+        *x += y;
+    }
+    solve(right, start + half, b)
 }
 
 // Euler's pentagonal number theorem gives the nonconstant terms of
@@ -113,6 +182,16 @@ fn euler_power(r: i64, through: usize) -> Result<Vec<Int>> {
     if r % 3 == 0 {
         return jacobi_power(r / 3, through);
     }
+    if r == -1 {
+        let mut values = vec![Int::ZERO; through + 1];
+        values[0] = Int::ONE;
+        pentagonal_update(&mut values, 1, true);
+        return Ok(values);
+    }
+    sparse_power(&pentagonal_terms(through), r, through)
+}
+
+fn pentagonal_terms(through: usize) -> Vec<(usize, i64)> {
     let mut terms = Vec::new();
     for k in 1usize.. {
         let t = k * (3 * k - 1) / 2;
@@ -125,5 +204,32 @@ fn euler_power(r: i64, through: usize) -> Result<Vec<Int>> {
             terms.push((t + k, sign));
         }
     }
-    sparse_power(&terms, r, through)
+    terms
+}
+
+// Multiply by F(q^d) from high to low, or solve F(q^d) G = H from
+// low to high. Each nonconstant pentagonal coefficient is ±1.
+fn pentagonal_update(values: &mut [Int], d: usize, inverse: bool) {
+    let mut terms = pentagonal_terms((values.len() - 1) / d);
+    for (shift, sign) in &mut terms {
+        *shift *= d;
+        if inverse {
+            *sign = -*sign;
+        }
+    }
+    for i in 1..values.len() {
+        let n = if inverse { i } else { values.len() - i };
+        let (prefix, out) = values.split_at_mut(n);
+        for &(shift, sign) in &terms {
+            if shift > n {
+                break;
+            }
+            let x = &prefix[n - shift];
+            if sign > 0 {
+                out[0] += x;
+            } else {
+                out[0] -= x;
+            }
+        }
+    }
 }

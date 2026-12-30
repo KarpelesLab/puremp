@@ -609,3 +609,57 @@ fn product_limits_and_fractional_shifts() {
     );
     assert_eq!(QExpansion::theta_series(513, 8), Err(Error::ResourceLimit));
 }
+
+// Multiply each (1−q^m) directly or divide by it, using no
+// divisor-sum, pentagonal, triangular or block recurrence.
+fn finite_product(factors: &[(usize, i32)], n: usize) -> Vec<Rational> {
+    let mut a = vec![Int::ZERO; n + 1];
+    a[0] = Int::ONE;
+    for &(d, r) in factors {
+        for m in (d..=n).step_by(d) {
+            for _ in 0..r.unsigned_abs() {
+                for i in m..=n {
+                    let j = if r < 0 { i } else { n - (i - m) };
+                    let (left, right) = a.split_at_mut(j);
+                    if r < 0 {
+                        right[0] += &left[j - m];
+                    } else {
+                        right[0] -= &left[j - m];
+                    }
+                }
+            }
+        }
+    }
+    a.into_iter().map(Rational::from).collect()
+}
+
+#[test]
+fn many_q_factors_match_direct_multiplication_across_block_sizes() {
+    let mut factors: Vec<_> = (1..=60)
+        .map(|d| (d, if d % 3 == 0 { 2 } else { -1 }))
+        .collect();
+    factors.extend([(5, 1), (8, -3), (1, -1), (13, 1)]);
+    for n in [0, 7, 8, 16, 62, 63, 64, 65, 127, 128, 129, 255, 512] {
+        let expected = finite_product(&factors, n);
+        assert_eq!(
+            QExpansion::q_product(&factors, n).unwrap().coefficients(),
+            expected
+        );
+    }
+    for factors in [
+        vec![(1, 1), (2, -1), (3, -1), (5, 1)],
+        vec![(3, -2), (7, -1), (11, 1), (13, 1), (2, 3)],
+        (1..=8).map(|d| (d, -2)).collect(),
+        (1..=8).map(|d| (d * 32, 1)).collect(),
+    ] {
+        let expected = finite_product(&factors, 300);
+        assert_eq!(
+            QExpansion::q_product(&factors, 300).unwrap().coefficients(),
+            expected
+        );
+    }
+    let factors: Vec<_> = (1..=8).map(|d| (d, -2)).collect();
+    let eta = QExpansion::eta_quotient(&factors, 300).unwrap();
+    assert_eq!(eta.first_exponent(), -3);
+    assert_eq!(eta.coefficients(), finite_product(&factors, 303));
+}

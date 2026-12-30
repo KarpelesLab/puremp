@@ -238,3 +238,26 @@ fn modular_basis() {
         );
     }
 }
+
+#[test]
+#[ignore = "manual release-mode timings of large q products"]
+fn modular_q_products() {
+    use puremp::lfunctions::QExpansion;
+    let n = 8192;
+    let factors: Vec<_> = (1..=64)
+        .map(|d| (d, if d % 2 == 0 { 1 } else { -1 }))
+        .collect();
+    pair(
+        "64 q factors to 8192",
+        || {
+            let mut values = QExpansion::q_product(&factors[..1], n).unwrap();
+            for &factor in &factors[1..] {
+                values = values
+                    .mul(&QExpansion::q_product(&[factor], n).unwrap())
+                    .unwrap();
+            }
+            values
+        },
+        || QExpansion::q_product(&factors, n).unwrap(),
+    );
+}

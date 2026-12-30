@@ -260,6 +260,20 @@ and q/Δ. The same recurrence applies to the pentagonal expansion of F
 and to the series supported on squares in the theta calculation. The j-invariant uses one integer polynomial product and the
 classical identity 691 E₄³ = 691 E₁₂ + 432000 Δ.
 
+For many distinct dilations, H = ∏ F(qᵈ)ʳ has a convenient
+logarithmic derivative. Writing H = ∑ aₙ qⁿ gives
+
+```text
+bₙ = [qⁿ] q H′/H = −∑_{d|n} d r_d σ₁(n/d)
+n aₙ = ∑_{i<n} aᵢ b_{n−i}.
+```
+
+The implementation solves the recurrence in blocks. Each completed
+left half contributes to its right half by a polynomial product.
+For shorter products, individual sparse powers are cheaper.
+Multiplying or dividing by one Euler function uses pentagonal
+shifts in descending or ascending order respectively.
+
 Stored exponents must lie between −65,536 and 65,536. Eisenstein
 weights are limited to 512, and j-invariant orders to 8192. Each
 table allows 2²² magnitude limbs of 64 bits, counting both parts of

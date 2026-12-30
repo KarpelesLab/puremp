@@ -211,6 +211,16 @@ fn jacobi_power(power: i64, through: usize) -> Result<Vec<Int>> {
 // intermediate product or sum may need more bits. On the first such
 // term promote the known prefix and recompute that row using Int.
 fn sparse_power(terms: &[(usize, i64)], power: i64, through: usize) -> Result<Vec<Int>> {
+    if power == 0 || power == 1 {
+        let mut values = vec![Int::ZERO; through + 1];
+        values[0] = Int::ONE;
+        if power == 1 {
+            for &(t, c) in terms {
+                values[t] = Int::from(c);
+            }
+        }
+        return Ok(values);
+    }
     let mut small = Vec::with_capacity(through + 1);
     small.push(1i128);
     'native: for n in 1..=through {

@@ -1067,6 +1067,8 @@ PurempMatrix *puremp_modular_form_basis_hecke_matrix(const PurempModularFormBasi
  * A zero-dimensional space gives a 0 by 0 matrix and both polynomials are one. */
 size_t puremp_modular_form_basis_cusp_dimension(const PurempModularFormBasis *b);
 PurempInt *puremp_modular_form_basis_cusp_hecke_trace(const PurempModularFormBasis *b, size_t m);
+/* Owned integral series of Tr(T_n), n=1..through, with through <= 65536. */
+PurempDirichletSeries *puremp_modular_form_basis_cusp_hecke_traces(const PurempModularFormBasis *b, size_t through);
 /* Tr(T_m T_n) accepts m and n independently from 1 through 65536.
  * Power traces are one row of Tr(T_m^j), j=0..through, starting with
  * the dimension. The upper exponent is at most 65536. */

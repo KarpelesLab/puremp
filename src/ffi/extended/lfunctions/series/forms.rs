@@ -404,6 +404,12 @@ operation! {
     }
 }
 operation! {
+    /// Traces of T₁ through T_N on the cusp space as an integral Dirichlet series.
+    fn puremp_modular_form_basis_cusp_hecke_traces(b: PurempModularFormBasis; through: usize) -> PurempDirichletSeries {
+        b.cusp_hecke_traces(through).ok()
+    }
+}
+operation! {
     /// Integral matrix with the images of the cusp basis vectors in columns.
     fn puremp_modular_form_basis_cusp_hecke_matrix(b: PurempModularFormBasis; m: usize) -> PurempMatrix {
         integer_matrix(&b.cusp_hecke_matrix(m).ok()?)

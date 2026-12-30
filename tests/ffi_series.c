@@ -659,12 +659,15 @@ static void basis(void) {
 static void cusp_hecke(void) {
     assert(puremp_modular_form_basis_cusp_dimension(NULL) == SIZE_MAX);
     assert(!puremp_modular_form_basis_cusp_hecke_trace(NULL, 2));
+    assert(!puremp_modular_form_basis_cusp_hecke_traces(NULL, 2));
     assert(!puremp_modular_form_basis_cusp_hecke_matrix(NULL, 2));
     assert(!puremp_modular_form_basis_cusp_hecke_polynomial(NULL, 2));
     assert(!puremp_modular_form_basis_cusp_euler_factor(NULL, 2));
     PurempModularFormBasis *b = puremp_modular_form_basis_new(24, 2);
     assert(puremp_modular_form_basis_cusp_dimension(b) == 2);
     assert(!puremp_modular_form_basis_cusp_hecke_trace(b, 0));
+    assert(!puremp_modular_form_basis_cusp_hecke_traces(b, SIZE_MAX));
+    PurempDirichletSeries *traces = puremp_modular_form_basis_cusp_hecke_traces(b, 3);
     assert(!puremp_modular_form_basis_cusp_hecke_matrix(b, SIZE_MAX));
     assert(!puremp_modular_form_basis_cusp_hecke_polynomial(b, 65537));
     assert(!puremp_modular_form_basis_cusp_euler_factor(b, 4));
@@ -674,6 +677,10 @@ static void cusp_hecke(void) {
     PurempEulerFactor *factor = puremp_modular_form_basis_cusp_euler_factor(b, 2);
     puremp_modular_form_basis_free(b);
     integer(trace, 1080);
+    assert(puremp_dirichlet_series_through(traces) == 3);
+    row(puremp_dirichlet_series_coefficients(traces), 3,
+        (const char *[]) { "2", "1080", "339480" });
+    puremp_dirichlet_series_free(traces);
     assert(puremp_matrix_rows(m) == 2 && puremp_matrix_cols(m) == 2);
     integer(puremp_matrix_get_integer(m, 0, 0), 696);
     integer(puremp_matrix_get_integer(m, 0, 1), 1);
@@ -688,6 +695,9 @@ static void cusp_hecke(void) {
     b = puremp_modular_form_basis_new(14, 0);
     assert(puremp_modular_form_basis_cusp_dimension(b) == 0);
     integer(puremp_modular_form_basis_cusp_hecke_trace(b, 65536), 0);
+    traces = puremp_modular_form_basis_cusp_hecke_traces(b, 0);
+    assert(puremp_dirichlet_series_through(traces) == 0);
+    puremp_dirichlet_series_free(traces);
     m = puremp_modular_form_basis_cusp_hecke_matrix(b, 2);
     assert(m && puremp_matrix_rows(m) == 0 && puremp_matrix_cols(m) == 0);
     puremp_matrix_free(m);

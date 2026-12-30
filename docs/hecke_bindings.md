@@ -69,5 +69,8 @@ int main(void) {
 
 Use `puremp_modular_form_basis_cusp_trace_form` to recover the sum of
 the normalized eigenforms. Its nth Fourier coefficient is Tr(Tₙ).
+For consecutive traces through any N from 0 to 65,536, use
+`puremp_modular_form_basis_cusp_hecke_traces(b, N)`. The result is an
+owned `PurempDirichletSeries`, released with `puremp_dirichlet_series_free`.
 The product trace accepts both indices independently from 1 to
 65,536. The power trace table starts with the dimension at j = 0.

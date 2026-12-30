@@ -352,3 +352,48 @@ fn character_values_on_exact_rounding_boundaries() {
         Err(Error::ResourceLimit)
     );
 }
+
+#[test]
+fn verify_kronecker_table_construction_across_periods() {
+    for d in (-96_i64..=96)
+        .filter(|&d| d != 0 && d.rem_euclid(4) < 2)
+        .chain([-65536, 65521, 65536])
+    {
+        let chi = Chi::quadratic(d).unwrap();
+        let mut saw_minus_one = false;
+        for n in (0..chi.modulus()).step_by((chi.modulus() / 1024).max(1)) {
+            let expected = Int::from_i64(d).kronecker(&Int::from(n));
+            assert_eq!(chi.real_value(n), Ok(expected), "D={d}, n={n}");
+            saw_minus_one |= expected == -1;
+        }
+        if chi.modulus() <= 1024 {
+            assert_eq!(chi.is_principal(), !saw_minus_one);
+        }
+    }
+}
+
+#[test]
+fn normalize_large_roots_before_storage() {
+    let k = usize::MAX / 4;
+    let x = Chi::from_exponents(
+        5,
+        4 * k,
+        &[None, Some(0), Some(k), Some(3 * k), Some(2 * k)],
+    )
+    .unwrap();
+    assert_eq!(x, quartic());
+    assert_eq!(x.pow(2).order(), 2);
+    assert_eq!(x.pow(4), Chi::principal(5).unwrap());
+    let y = x.induce(65535).unwrap();
+    assert_eq!(y.primitive(), x);
+    let z = x.checked_mul(&Chi::principal(65535).unwrap()).unwrap();
+    assert_eq!(z, y);
+    for n in 0..=65535 {
+        let want = if n % 3 == 0 || n % 17 == 0 || n % 257 == 0 {
+            None
+        } else {
+            x.exponent(n)
+        };
+        assert_eq!(y.exponent(n), want);
+    }
+}

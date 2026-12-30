@@ -4,7 +4,10 @@
 With the `lfunctions` feature, `DirichletCharacter` stores one period
 of a character χ modulo q. Use `principal(q)` for the character equal
 to one on units, or `quadratic(D)` for the Kronecker symbol (D/n).
-Moduli range from 1 through 65,536.
+Moduli range from 1 through 65,536. Each residue takes two bytes
+in the stored table. A quadratic character uses Kronecker symbols at
+primes, multiplicativity at composite indices and the parity relation
+χ(q−a) = χ(−1) χ(a) for the second half of the period.
 
 The character of discriminant −4 gives the Dirichlet beta function.
 Its value at 2 is Catalan's constant.

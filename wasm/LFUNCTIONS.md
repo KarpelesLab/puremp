@@ -665,6 +665,10 @@ b.free();
 
 ### Traces and normalized eigenforms
 
+`basis.cuspHeckeTraces(N)` returns a `DirichletSeries` with coefficients
+Tr(T₁), …, Tr(T_N) for 0 ≤ N ≤ 65,536. The basis can have fewer than N
+terms. At weight 24 the first three traces are 2, 1080 and 339480.
+
 `basis.cuspTraceForm()` returns the cusp form with coefficients
 Tr(Tₙ). Use `basis.cuspHeckeProductTrace(m, n)` for Tr(Tₘ Tₙ) and
 `basis.cuspHeckePowerTraces(m, through)` for the `IntVector` of

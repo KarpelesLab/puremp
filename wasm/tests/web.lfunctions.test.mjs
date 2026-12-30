@@ -141,8 +141,11 @@ test('web exact normalized eigenforms, trace products and smooth Fourier indices
     const trace = b.cuspTraceForm();
     const family = b.cuspEigenforms();
     const powers = b.cuspHeckePowerTraces(2, 2);
+    const traces = b.cuspHeckeTraces(6);
     assert.equal(powers.get(2).compare(b.cuspHeckeProductTrace(2, 2)), 0);
     b.free();
+    assert.equal(traces.coefficient(6).toString(), '-6048');
+    traces.free();
     const row = family.coefficientNumerator(131072);
     family.free();
     assert.equal(row.get(0).toString(), trace.coefficient(131072).toString());

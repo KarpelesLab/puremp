@@ -234,6 +234,14 @@ impl ModularFormBasis {
         Ok(Int(self.0.cusp_hecke_trace(unsigned(m, "index")?)?))
     }
 
+    /// Traces of T_1 through T_N on the cusp space, for N up to 65536.
+    #[wasm_bindgen(js_name=cuspHeckeTraces)]
+    pub fn cusp_hecke_traces(&self, through: f64) -> JsResult<DirichletSeries> {
+        Ok(DirichletSeries(
+            self.0.cusp_hecke_traces(unsigned(through, "through")?)?,
+        ))
+    }
+
     /// Coefficients of det(XI − T_m) in ascending order on the cusp space.
     #[wasm_bindgen(js_name=cuspHeckePolynomial)]
     pub fn cusp_hecke_polynomial(&self, m: f64) -> JsResult<IntVector> {

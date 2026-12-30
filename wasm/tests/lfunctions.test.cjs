@@ -1129,6 +1129,25 @@ test('Rankin–Cohen brackets, cusp Hecke action and exact local factors', () =>
     assert.equal(empty.cuspEulerFactor(2).degree, 0);
 });
 
+test('consecutive Hecke traces form an owned Dirichlet series', () => {
+    const b = new ModularFormBasis(24, 2);
+    const traces = b.cuspHeckeTraces(3);
+    const empty = b.cuspHeckeTraces(0);
+    assert.equal(empty.through, 0);
+    empty.free();
+    for (const n of [-1, 1.5, Infinity, NaN, 2 ** 32]) {
+        assert.throws(() => b.cuspHeckeTraces(n), /integer/);
+    }
+    assert.throws(() => b.cuspHeckeTraces(65537), /resource/);
+    b.free();
+    assert.ok(traces instanceof DirichletSeries);
+    assert.equal(traces.through, 3);
+    const coefficients = traces.coefficients();
+    traces.free();
+    assert.deepEqual(terms(coefficients), ['2', '1080', '339480']);
+    coefficients.free();
+});
+
 test('trace forms and normalized Hecke eigenforms retain owned polynomial rows', () => {
     const { HeckeEigenforms } = require('../pkg/lfunctions/puremp.js');
     const b = new ModularFormBasis(24, 2);

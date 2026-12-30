@@ -189,6 +189,32 @@ test('web exact normalized eigenforms, trace products and smooth Fourier indices
     row.free();
 });
 
+test('web certified eigenform coefficients resolve exact midpoint ties', () => {
+    const b = new ModularFormBasis(12, 1);
+    const forms = b.cuspEigenforms();
+    b.free();
+    const plan = forms.realEmbeddings(5);
+    forms.free();
+    const values = plan.conjugates(3);
+    const range = plan.coefficientInterval(0, 3);
+    const root = plan.eigenvalue(0);
+    const expected = { nearest: 256, down: 248, up: 256, zero: 248, away: 256 };
+    for (const [mode, x] of Object.entries(expected)) {
+        const a = plan.coefficient(0, 3, mode);
+        assert.equal(a.toNumber(), x);
+        a.free();
+    }
+    plan.free();
+    const nearest = values.get(0), lo = range.lower, hi = range.upper;
+    values.free();
+    range.free();
+    assert.equal(root.toNumber(), -24);
+    assert.equal(nearest.toNumber(), 256);
+    assert.equal(lo.toNumber(), 248);
+    assert.equal(hi.toNumber(), 256);
+    for (const x of [root, nearest, lo, hi]) x.free();
+});
+
 test('web Rankin–Cohen brackets, Hecke operators and critical periods', () => {
     const e4 = QExpansion.eisenstein(4, 10);
     const e6 = QExpansion.eisenstein(6, 10);

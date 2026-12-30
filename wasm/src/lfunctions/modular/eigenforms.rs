@@ -7,6 +7,8 @@ use crate::{
 use puremp::{Matrix, lfunctions};
 use wasm_bindgen::prelude::*;
 
+mod embeddings;
+
 #[wasm_bindgen]
 impl ModularFormBasis {
     /// The cusp form with coefficients Tr(T_n) at positive indices.

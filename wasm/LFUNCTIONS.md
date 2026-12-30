@@ -746,6 +746,40 @@ integer from 0 through 2³²−1 whose prime divisors are at most 65,536.
 See the [exact eigenform guide](../docs/hecke_eigenforms.md) for the
 normalization and the proof of the simple-spectrum check.
 
+### Certified real embeddings
+
+`forms.realEmbeddings(bits)` returns a `HeckeEmbeddings` plan with
+`weight`, `dimension`, `through` and `precision` getters. Indices begin
+at zero and follow increasing exact T₂ eigenvalues. The plan owns its
+table and caches the root enclosures. Use `eigenvalue(i, mode?)` for
+the ith root, `coefficient(i, n, mode?)` for a single Fourier coefficient,
+or `conjugates(n, mode?)` for the `FloatVector` of all d values in T₂
+order. The default mode is `"nearest"`. The two directed roundings are
+available together as an `Interval` from `coefficientInterval(i, n)`.
+
+```js
+const { ModularFormBasis } = require('./pkg/lfunctions/puremp.js');
+const b = new ModularFormBasis(24, 2);
+const forms = b.cuspEigenforms();
+b.free();
+const plan = forms.realEmbeddings(96);
+forms.free();
+const values = plan.conjugates(3);
+const range = plan.coefficientInterval(1, 3);
+plan.free();
+const y = values.get(1);
+console.log(y.toFixed(6), range.contains(y)); // -48964.856242 true
+y.free();
+values.free();
+range.free();
+```
+
+Precision ranges from 1 through 4096 bits. The Sturm storage bound
+admits dimensions through 29. The same Fourier index limits apply as
+for the exact table. A rounding that cannot be resolved with 4096
+extra bits raises a resource error. See the
+[certification details](../docs/hecke_embeddings.md).
+
 ## Critical L-values of level-one cusp forms
 
 `LevelOneCuspForm.discriminant()` gives Ramanujan's Δ. More generally,

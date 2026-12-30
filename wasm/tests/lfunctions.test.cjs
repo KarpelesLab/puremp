@@ -1252,6 +1252,52 @@ test('trace forms and normalized Hecke eigenforms retain owned polynomial rows',
     table.free();
 });
 
+test('real embeddings use exact T_2 order for every coefficient', () => {
+    const { HeckeEmbeddings, FloatVector } = require('../pkg/lfunctions/puremp.js');
+    const basis = new ModularFormBasis(24, 2);
+    const forms = basis.cuspEigenforms();
+    basis.free();
+    for (const bits of [0, -1, 1.25, NaN, Infinity, 2 ** 32]) {
+        assert.throws(() => forms.realEmbeddings(bits), /precision/);
+    }
+    assert.throws(() => forms.realEmbeddings(4097), /resource/);
+    const plan = forms.realEmbeddings(53);
+    forms.free();
+    assert.ok(plan instanceof HeckeEmbeddings);
+    assert.deepEqual([plan.weight, plan.dimension, plan.through, plan.precision], [24, 2, 2, 53]);
+    assert.throws(() => plan.eigenvalue(2), /domain/);
+    assert.throws(() => plan.coefficient(2, 3), /domain/);
+    assert.throws(() => plan.coefficientInterval(2, 1), /domain/);
+    assert.throws(() => plan.conjugates(65537), /resource/);
+    for (const invalid of [-1, 1.25, NaN, Infinity, 2 ** 32]) {
+        assert.throws(() => plan.coefficient(invalid, 1), /integer/);
+        assert.throws(() => plan.coefficientInterval(0, invalid), /integer/);
+        assert.throws(() => plan.conjugates(invalid), /integer/);
+    }
+    assert.throws(() => plan.eigenvalue(0, 'bad'), /rounding/);
+    assert.throws(() => plan.coefficient(0, 3, 'bad'), /rounding/);
+    assert.throws(() => plan.conjugates(3, 'bad'), /rounding/);
+    const root = plan.eigenvalue(0);
+    const values = plan.conjugates(3);
+    const box = plan.coefficientInterval(1, 3);
+    const down = plan.coefficient(1, 3, 'down');
+    const up = plan.coefficient(1, 3, 'up');
+    plan.free();
+    assert.equal(root.toNumber(), -4016.351171716245);
+    assert.ok(values instanceof FloatVector && values.length === 2);
+    const x = values.get(0), y = values.get(1);
+    values.free();
+    assert.equal(x.toNumber(), 388444.85624237976);
+    assert.equal(y.toNumber(), -48964.85624237977);
+    assert.ok(box instanceof Interval && box.contains(y));
+    const lo = box.lower, hi = box.upper;
+    box.free();
+    assert.equal(lo.compare(down), 0);
+    assert.equal(hi.compare(up), 0);
+    assert.equal(lo.compare(hi), -1);
+    for (const value of [root, x, y, lo, hi, down, up]) value.free();
+});
+
 test('isolated Fourier coefficients respect the wasm32 index range', () => {
     const b = new ModularFormBasis(12, 1);
     const delta = b.cuspTraceForm();

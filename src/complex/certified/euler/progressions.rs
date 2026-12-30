@@ -1,9 +1,10 @@
 //! Shared Euler–Maclaurin data for all residue classes at one s.
 //! Summing (a+kq)^(-s) directly avoids rounding the Hurwitz shift a/q.
 
+use super::super::power::polar;
 use super::{
     B, C, Error, Float, Nearest, Pair, Result, RoundingMode, add, bernoulli_coefficients, div,
-    exp_bounds, inverse, mul, scale, sub,
+    inverse, mul, scale, sub,
 };
 use RoundingMode::{TowardNegative as Down, TowardPositive as Up};
 use alloc::{vec, vec::Vec};
@@ -74,7 +75,7 @@ impl Powers {
     fn at_with_log(&mut self, j: usize, s: &Pair) -> Result<(Pair, B)> {
         let log = self.log(j, s.0.lo.precision())?;
         let value = if j >= self.logs.len() && self.divisor(j) == 0 && !s.1.lo.is_zero() {
-            exp_bounds(&s.0.mul(&log)?.neg(), &s.1.mul(&log)?.neg())?
+            power(s, &B::integer(j as u64, log.lo.precision()), &log)?
         } else {
             self.at(j, s)?
         };
@@ -110,7 +111,7 @@ impl Powers {
             (power, B::integer(0, w))
         } else {
             let log = self.log(j, w)?;
-            exp_bounds(&s.0.mul(&log)?.neg(), &s.1.mul(&log)?.neg())?
+            power(s, &B::integer(j as u64, log.lo.precision()), &log)?
         };
         if let Some(slot) = self.values.get_mut(j) {
             *slot = Some(v.clone());
@@ -298,16 +299,55 @@ impl Correction {
 fn ln_positive(x: &B) -> Result<B> {
     let w = x.lo.precision();
     let lo = x.lo.checked_ln(w, Down)?;
-    // For integer bases, one downward rounding and its successor
-    // enclose the logarithm. Keep ln(1) exactly zero.
-    let hi = if x.lo != x.hi {
-        x.hi.checked_ln(w, Up)?
-    } else if lo.is_zero() {
+    // One downward rounding and its successor enclose ln(lo).
+    // For rational shifts ln(hi) − ln(lo) ≤ (hi − lo)/lo.
+    let mut hi = if lo.is_zero() {
         lo.clone()
     } else {
         lo.next_up()
     };
+    if x.lo != x.hi {
+        let delta = x.hi.sub(&x.lo, w, Up).checked_div(&x.lo, w, Up)?;
+        hi = hi.add(&delta, w, Up);
+    }
     Ok(B { lo, hi })
+}
+
+// t^(-s) for a positive base with an enclosed logarithm. The argument
+// s is exact. On the critical line use a reciprocal square root for
+// the amplitude, so that only the phase needs the logarithm.
+fn power(s: &Pair, t: &B, log: &B) -> Result<Pair> {
+    let a = &s.0.lo;
+    let w = a.precision();
+    let amplitude = if a.is_zero() {
+        B::integer(1, w)
+    } else if *a == Float::from_f64(0.5, 1, Nearest) {
+        B {
+            lo: t.hi.checked_recip_sqrt(w, Down)?,
+            hi: t.lo.checked_recip_sqrt(w, Up)?,
+        }
+    } else if *a == Float::from_f64(1., 1, Nearest) {
+        B::integer(1, w).div(t)?
+    } else {
+        let r = s.0.mul(log)?.neg();
+        let delta = r.hi.sub(&r.lo, w, Up);
+        let one = B::integer(1, w);
+        if delta < one.lo {
+            // exp(delta) ≤ 1/(1−delta) by the geometric series.
+            let lo = r.lo.checked_exp(w, Down)?;
+            let hi = lo
+                .next_up()
+                .checked_div(&one.lo.sub(&delta, w, Down), w, Up)?;
+            B { lo, hi }
+        } else {
+            r.exp()?
+        }
+    };
+    if s.1.lo.is_zero() {
+        Ok((amplitude, B::integer(0, w)))
+    } else {
+        polar(&amplitude, &s.1.mul(log)?.neg())
+    }
 }
 
 // (exp(u)−1)/u near zero. For |u| ≤ 1/2 all successive terms
@@ -566,18 +606,10 @@ impl Progressions {
             return Ok(self.integer_sum(1, regular)?.requested());
         }
         let mut sum = self.initial();
-        let at = |l: &B| -> Result<Pair> {
-            let real = self.s.0.mul(l)?.neg();
-            if self.s.1.lo.is_zero() {
-                Ok((real.exp()?, B::integer(0, w)))
-            } else {
-                exp_bounds(&real, &self.s.1.mul(l)?.neg())
-            }
-        };
         for k in 0..self.m - 1 {
             let t = offset.add(&B::integer(k, w));
             let log = ln_positive(&t)?;
-            let v = at(&log)?;
+            let v = power(&self.s, &t, &log)?;
             if let Some(d) = &mut sum.slope {
                 *d = sub(d, &scale(&v, &log)?);
             }
@@ -585,7 +617,7 @@ impl Progressions {
         }
         let t = offset.add(&B::integer(self.m - 1, w));
         Ok(self
-            .finish(sum, at(&ln_positive(&t)?)?, t, regular)?
+            .finish(sum, power(&self.s, &t, &ln_positive(&t)?)?, t, regular)?
             .requested())
     }
 

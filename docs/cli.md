@@ -9,6 +9,8 @@ enable `float` and the optional real functions.
 ```console
 $ puremp -e '1/3 + 1/6'
 1/2
+$ puremp -e 'modpow(3,-1,7)'
+5
 $ puremp --base 16 --eval '2**64 - 1'
 ffffffffffffffff
 $ puremp --approx 20 -e 'sqrt(2)'
@@ -29,6 +31,13 @@ prints an error on standard output, retains the previous bindings and
 continues reading.
 
 ```text
+puremp> 2 ** 100
+1267650600228229401496703205376
+puremp> x = 1000
+puremp> x * x - 1
+999999
+puremp> (2**64) * (2**64)
+340282366920938463463374607431768211456
 puremp> x = 355/113
 puremp> :cf x
 [3, 7, 16]
@@ -42,6 +51,7 @@ puremp> sin(pi()/6)
 puremp> :exact
 puremp> x
 355/113
+puremp> :quit
 ```
 
 | Command | Effect |

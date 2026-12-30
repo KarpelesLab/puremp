@@ -1,0 +1,98 @@
+# C, Python and WebAssembly
+
+The C and Python interfaces use the Rust library built with `ffi`.
+The [JavaScript package](../wasm/README.md) builds a separate WebAssembly
+module. Run the build commands below from the repository root.
+
+## Quick start (C)
+
+The [C header](../include/puremp.h) declares the API and ownership rules.
+Save the example as `myprog.c`. On Linux, build and link the static library
+with the following commands.
+
+```sh
+cargo rustc --lib --release --features ffi --crate-type staticlib
+cc myprog.c -I include target/release/libpuremp.a -lpthread -ldl -lm -o myprog
+./myprog
+```
+
+To build a shared library, run
+`cargo rustc --lib --release --features ffi --crate-type cdylib`.
+
+```c
+#include "puremp.h"
+#include <stdio.h>
+
+int main(void) {
+    PurempInt *two = puremp_int_from_i64(2);
+    PurempInt *big = puremp_int_pow(two, 100);
+    char *s = puremp_int_to_string(big);
+    puremp_int_free(big);
+    puremp_int_free(two);
+    if (!s) return 1;
+    printf("2^100 = %s\n", s);
+    puremp_string_free(s);
+    return 0;
+}
+```
+
+Each result string is a separate allocation. Release it with
+`puremp_string_free` even if you have already freed its input. A failed
+constructor or arithmetic operation that returns a pointer gives `NULL`.
+The free functions accept `NULL`.
+
+`PurempComplex`, `PurempInterval`, `PurempMatrix` and `PurempFMatrix` copy their inputs.
+`PurempMatrix` uses exact rationals. `PurempFMatrix` works with binary
+floats and provides numerical solvers and descriptive statistics.
+Accessors return owned handles that remain valid after the original is freed.
+See the [C examples](../tests/ffi_smoke.c) for cleanup and error handling.
+
+## Quick start (Python)
+
+The [Python bindings](../python/README.md) use Python 3.10 or later.
+[Platform wheels](https://github.com/KarpelesLab/puremp/actions/workflows/wheels.yml)
+include the shared library. From a checkout with Cargo installed, build and
+install a wheel in your current Python environment with
+
+```sh
+python3 -m pip install ./python
+```
+
+```python
+from puremp import Decimal, Float, Interval, Matrix, Rational
+
+assert str(Decimal("12451").div_quantized(10000, -2)) == "1.25"
+third = Float(Rational(1, 3), precision=160)
+assert third.to_string(8) == "0.33333333"
+assert 1 in Interval(1, 2).sin()
+assert Matrix([[1, 2], [3, 4]]).determinant() == -2
+```
+
+Python's [`FloatMatrix`](../python/README.md) supports `+`, `-` and `@` with one
+rounding per entry. Use `qr`, `svd` or `eigen` to obtain factors or complex
+eigenpairs. `solve_refined` returns a solution with residual and forward
+error bounds. For spectral diagnostics use `singular_values`. Fit several columns
+at once with `least_squares` or `ridge_least_squares`. Other methods
+include `solve`, `cholesky`, `pseudoinverse`,
+`condition_number`, `exp`, `log`, `sqrt`, `powi`, `pow` and `solve_sylvester`.
+Both Python matrix types support `from_numpy`
+and `to_numpy`. The default object arrays preserve arbitrary precision.
+The optional [NumPy module](../python/NUMPY.md) provides array conversion
+and elementwise functions, reductions and batched matrix multiplication.
+The [scalar solvers](../python/NUMERICS.md) work with Python callbacks.
+See [distribution fitting](../python/README.md#fitting-distributions) for Python likelihood estimates.
+
+## JavaScript and WebAssembly
+
+The [WebAssembly package](../wasm/README.md) builds Node and browser modules
+with TypeScript declarations. Construct large integers and rationals from
+strings to avoid rounding through a JavaScript number. The standalone
+workspace keeps wasm-bindgen out of the Rust library's dependencies.
+Use `FloatVector` to round a sum, dot product or Euclidean norm once.
+`FloatMatrix` supports arithmetic, decompositions and linear solves.
+`Distribution` and `DiscreteDistribution` expose direct and logarithmic tails.
+Both support likelihood fits, as does `Multinomial`. Pass synchronous
+JavaScript callbacks to `integrate` and `solveIVP` for scalar problems.
+The bindings accept all five rounding directions.
+
+[Documentation index](README.md)

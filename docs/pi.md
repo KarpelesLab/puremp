@@ -9,6 +9,8 @@ $ puremp -e 'best_pi(7)'
 22/7
 $ puremp -e 'best_pi(314)'
 355/113
+$ puremp -e 'best_pi(16603)'
+355/113
 $ puremp -e 'best_pi(16604)'
 52163/16604
 ```
@@ -30,6 +32,7 @@ use puremp::Float;
 
 fn main() -> puremp::Result<()> {
     assert_eq!(Float::pi_digits(6)?, "3.141592");
+    assert_eq!(Float::pi_digits(3141)?.len(), 3143);
     assert_eq!(Float::pi_hex_digits(8)?, "3.243f6a88");
     assert_eq!(Float::pi_hex_block(0, 8)?, "243f6a88");
     assert_eq!(Float::pi_hex_block(47, 12)?, "0082efa98ec4");

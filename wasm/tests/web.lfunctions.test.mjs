@@ -7,6 +7,7 @@ import { test } from 'node:test';
 const js = await readFile(new URL('../pkg/web/lfunctions/puremp.js', import.meta.url));
 const bytes = await readFile(new URL('../pkg/web/lfunctions/puremp_bg.wasm', import.meta.url));
 const {
+    CharacterFamily, PowerFreePlan,
     default: init, Float, Int, Rational, ComplexValue, Interval, DirichletCharacter,
     DirichletSeries, EulerFactor, EulerProductPlan, QuadraticZeta, MertensPlan,
     QExpansion, ModularFormBasis, HeckePeriodRelations,
@@ -66,6 +67,25 @@ test('web Euler-product callback, finite sums and coefficient bounds', () => {
     assert.equal(rebuilt.partialSum(f(1), 53).toNumber(), 11 / 6);
     const c = rebuilt.complexPartialSum(new ComplexValue(f(1.25), f(0.75)), 53);
     assert.equal(c.imag.toNumber(), -0.39472765177748624);
+});
+
+test('web power-free plans and character families retain exact results', () => {
+    const max = (1n << 64n) - 1n;
+    const plan = new PowerFreePlan(63, max);
+    assert.equal(plan.through, max);
+    assert.equal(plan.count(plan.through).toString(), String(max - 1n));
+    assert.throws(() => plan.count(max + 1n), /BigInt/);
+    plan.free();
+    assert.equal(DirichletSeries.squarefreeCount(1000000).toString(), '607926');
+    const f = CharacterFamily.primitive(5);
+    assert.deepEqual(f.orthogonalityByParity(1, 4), Int32Array.of(1, -2));
+    const series = DirichletSeries.zeta(2);
+    const pair = f.twistedSecondMomentByParity(series, 2);
+    series.free();
+    f.free();
+    assert.equal(pair.get(0).toString(), '0');
+    assert.equal(pair.get(1).toString(), '4');
+    pair.free();
 });
 
 test('web arithmetic sums preserve wide indices and independent integer results', () => {

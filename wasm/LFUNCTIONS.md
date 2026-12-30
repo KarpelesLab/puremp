@@ -88,6 +88,37 @@ chi.free();
   character. `complexL(s)`, `complexLDerivative(s)` and
   `completedL(s)` take and return `ComplexValue` objects.
 
+### Character families
+
+Use `CharacterFamily.all(q)`, `CharacterFamily.primitive(q)` or
+`CharacterFamily.ofConductor(q, f)` for moduli up to 65,536. The last
+form requires a positive divisor f of q. Read `modulus`, `count` and
+`conductor` directly. The conductor is `undefined` for an unrestricted
+family. The methods `orthogonality(a, b)` and
+`orthogonalityByParity(a, b)` sum χ(a) conjugate(χ(b)) at unsigned
+32-bit indices. Parity pairs always put the even part first.
+`countsByParity()` returns a `Uint32Array`, while
+`orthogonalityByParity` returns an `Int32Array`.
+
+`twistedSecondMoment(series, n)` sums the squared absolute values of
+the twists up to n. It returns an `Int`. To obtain an `IntVector`
+containing the two exact parity sums, use the following method.
+
+```js
+const { CharacterFamily, DirichletSeries } = require('./pkg/lfunctions/puremp.js');
+const family = CharacterFamily.ofConductor(15, 5);
+const series = DirichletSeries.zeta(3);
+const pair = family.twistedSecondMomentByParity(series, 3);
+family.free();
+series.free();
+const even = pair.get(0);
+const odd = pair.get(1);
+console.log(even.toString(), odd.toString()); // 0 4
+pair.free();
+even.free();
+odd.free();
+```
+
 ## Complex arguments and special functions
 
 Build a `ComplexValue` from two `Float` objects. Its `real` and
@@ -370,6 +401,25 @@ console.log(mu.toString(), phi.toString()); // 212 303963552392
 mu.free();
 phi.free();
 pair.free();
+```
+
+### Power-free counts
+
+`DirichletSeries.squarefreeCount(n)` and
+`DirichletSeries.powerFreeCount(k, n)` count positive integers through
+n divisible by no dᵏ for d > 1, with k = 2 for squares.
+Use an integer exponent from 2 through 2³²−1. Pass the inclusive
+endpoint as a nonnegative safe JavaScript number or a BigInt through
+2⁶⁴−1. A reusable `PowerFreePlan` exposes its `exponent` as a number
+and its `through` bound as a BigInt. All counts return owned `Int` values.
+
+```js
+const { PowerFreePlan } = require('./pkg/lfunctions/puremp.js');
+const cubes = new PowerFreePlan(3, (1n << 64n) - 1n);
+const count = cubes.count(cubes.through);
+cubes.free();
+console.log(count.toString()); // 15345982395028449439
+count.free();
 ```
 
 ### Logarithmic derivatives and finite sums

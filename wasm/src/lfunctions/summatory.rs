@@ -1,11 +1,13 @@
 //! Large exact arithmetic sums without allocating all coefficients.
-use super::series::DirichletSeries;
+use super::series::{DirichletSeries, term_index};
 use crate::{Int, JsResult, bounded, lattice::IntVector};
-use puremp::lfunctions::{DirichletSeries as Series, MertensPlan as Plan};
+use puremp::lfunctions::{
+    DirichletSeries as Series, MertensPlan as Plan, PowerFreePlan as PowerPlan,
+};
 use wasm_bindgen::prelude::*;
 
-// The largest endpoint in this family fits exactly in a JavaScript
-// number, but it can exceed usize on wasm32.
+// The divisor and Mertens endpoints fit exactly in a JavaScript
+// number, but can exceed usize on wasm32.
 pub(super) fn endpoint(n: f64) -> JsResult<u64> {
     if n.fract() != 0.0 || !(0.0..=(1u64 << 48) as f64).contains(&n) {
         return Err(JsError::new(
@@ -29,6 +31,26 @@ impl DirichletSeries {
         Ok(Int(Series::divisor_sigma_summatory(
             bounded(k, 0, 512, "exponent")?,
             endpoint(through)?,
+        )?))
+    }
+
+    /// Squarefree positive integers through a safe integer or u64 BigInt.
+    #[wasm_bindgen(js_name=squarefreeCount)]
+    pub fn squarefree_count(
+        #[wasm_bindgen(unchecked_param_type = "number | bigint")] through: JsValue,
+    ) -> JsResult<Int> {
+        Ok(Int(Series::squarefree_count(term_index(through)?)?))
+    }
+
+    /// k-free positive integers through a safe integer or u64 BigInt.
+    #[wasm_bindgen(js_name=powerFreeCount)]
+    pub fn power_free_count(
+        k: f64,
+        #[wasm_bindgen(unchecked_param_type = "number | bigint")] through: JsValue,
+    ) -> JsResult<Int> {
+        Ok(Int(Series::power_free_count(
+            bounded(k, 2, u32::MAX, "exponent")?,
+            term_index(through)?,
         )?))
     }
 
@@ -74,5 +96,42 @@ impl MertensPlan {
     pub fn mertens_and_totient(&self, n: f64) -> JsResult<IntVector> {
         let (m, t) = self.0.mertens_and_totient(endpoint(n)?)?;
         Ok(IntVector(vec![m, t]))
+    }
+}
+
+/// Reusable k-free sieve with an inclusive unsigned 64-bit bound.
+#[wasm_bindgen]
+pub struct PowerFreePlan(PowerPlan);
+
+#[wasm_bindgen]
+impl PowerFreePlan {
+    #[wasm_bindgen(constructor)]
+    pub fn new(
+        k: f64,
+        #[wasm_bindgen(unchecked_param_type = "number | bigint")] through: JsValue,
+    ) -> JsResult<Self> {
+        Ok(Self(PowerPlan::new(
+            bounded(k, 2, u32::MAX, "exponent")?,
+            term_index(through)?,
+        )?))
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn exponent(&self) -> u32 {
+        self.0.exponent()
+    }
+
+    /// The inclusive bound as a BigInt, even for small values.
+    #[wasm_bindgen(getter)]
+    pub fn through(&self) -> u64 {
+        self.0.through()
+    }
+
+    /// The inclusive count at a nonnegative safe integer or u64 BigInt.
+    pub fn count(
+        &self,
+        #[wasm_bindgen(unchecked_param_type = "number | bigint")] n: JsValue,
+    ) -> JsResult<Int> {
+        Ok(Int(self.0.count(term_index(n)?)?))
     }
 }

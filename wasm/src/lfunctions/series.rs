@@ -25,7 +25,7 @@ fn signed_index(x: f64, name: &str) -> JsResult<i32> {
     Ok(x as i32)
 }
 
-fn term_index(x: JsValue) -> JsResult<u64> {
+pub(super) fn term_index(x: JsValue) -> JsResult<u64> {
     match x.as_f64() {
         Some(n) if n.fract() == 0.0 && (0.0..=9_007_199_254_740_991.0).contains(&n) => Ok(n as u64),
         Some(_) => Err(JsError::new("index must be a nonnegative safe integer")),

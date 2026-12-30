@@ -1,6 +1,7 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 const {
+    CharacterFamily, PowerFreePlan,
     Float, Interval, CertifiedZero, Rational, RationalVector, ComplexValue,
     DirichletCharacter: Character, QuadraticZeta,
     Int, IntVector, IntMatrix, EulerFactor, EulerProductPlan, DirichletSeries, MertensPlan,
@@ -827,6 +828,88 @@ test('theta slopes and increasing-branch Gram points in every rounding mode', ()
     assert.throws(() => Float.gramPoint(1, 8161), /resource/);
     assert.throws(() => Float.gramPoint(0, 80, 'none'), /rounding/);
     assert.throws(() => f(2 ** 30 + 1).riemannSiegelThetaDerivative(), /resource/);
+});
+
+test('power-free counts preserve unsigned 64-bit bounds', () => {
+    const max = (1n << 64n) - 1n;
+    assert.equal(DirichletSeries.squarefreeCount(1e12).toString(), '607927102274');
+    assert.equal(DirichletSeries.powerFreeCount(3, max).toString(), '15345982395028449439');
+    assert.equal(DirichletSeries.powerFreeCount(63, max).toString(), String(max - 1n));
+    const all = new PowerFreePlan(2 ** 32 - 1, max);
+    assert.equal(all.exponent, 2 ** 32 - 1);
+    assert.equal(all.through, max);
+    assert.equal(all.count(max).toString(), String(max));
+    all.free();
+    const squares = new PowerFreePlan(2, 1e12);
+    assert.equal(squares.through, 1000000000000n);
+    assert.equal(squares.count(0).toString(), '0');
+    assert.equal(squares.count(10n).toString(), '7');
+    assert.throws(() => squares.count(squares.through + 1n), /domain/);
+    const count = squares.count(squares.through);
+    squares.free();
+    assert.equal(count.toString(), '607927102274');
+});
+
+test('power-free endpoints reject Number and BigInt truncation', () => {
+    const plan = new PowerFreePlan(3, 100);
+    for (const n of [-1, 0.1, NaN, Infinity, 2 ** 53, -1n, 1n << 64n, '100', null]) {
+        assert.throws(() => DirichletSeries.squarefreeCount(n), /integer|BigInt/);
+        assert.throws(() => DirichletSeries.powerFreeCount(2, n), /integer|BigInt/);
+        assert.throws(() => new PowerFreePlan(3, n), /integer|BigInt/);
+        assert.throws(() => plan.count(n), /integer|BigInt/);
+    }
+    for (const k of [-1, 0, 1, 2.5, NaN, Infinity, 2 ** 32]) {
+        assert.throws(() => DirichletSeries.powerFreeCount(k, 10), /exponent/);
+        assert.throws(() => new PowerFreePlan(k, 10n), /exponent/);
+    }
+    plan.free();
+});
+
+test('character families split orthogonality and exact moments by parity', () => {
+    const all = CharacterFamily.all(5);
+    assert.equal(all.count, 4);
+    assert.equal(all.conductor, undefined);
+    assert.deepEqual(all.countsByParity(), Uint32Array.of(2, 2));
+    all.free();
+    assert.equal(CharacterFamily.primitive(2).count, 0);
+    const primitive = CharacterFamily.primitive(65536);
+    assert.equal(primitive.orthogonality(2 ** 32 - 1, 32767), -16384);
+    primitive.free();
+    const f = CharacterFamily.ofConductor(15, 5);
+    assert.equal(f.modulus, 15);
+    assert.equal(f.conductor, 5);
+    assert.equal(f.count, 3);
+    assert.deepEqual(f.countsByParity(), Uint32Array.of(1, 2));
+    assert.equal(f.orthogonality(1, 6), 0);
+    assert.equal(f.orthogonality(1, 11), 3);
+    assert.deepEqual(f.orthogonalityByParity(1, 4), Int32Array.of(1, -2));
+    const a = DirichletSeries.zeta(3);
+    const total = f.twistedSecondMoment(a, 3);
+    const pair = f.twistedSecondMomentByParity(a, 3);
+    a.free();
+    f.free();
+    assert.equal(total.toString(), '4');
+    assert.deepEqual(terms(pair), ['0', '4']);
+});
+
+test('character family constructors and query indices are checked', () => {
+    assert.throws(() => CharacterFamily.all(0), /domain/);
+    assert.throws(() => CharacterFamily.primitive(65537), /resource/);
+    assert.throws(() => CharacterFamily.ofConductor(8, 3), /domain/);
+    const f = CharacterFamily.all(8);
+    const s = DirichletSeries.zeta(3);
+    for (const n of [-1, 1.2, NaN, Infinity, 2 ** 32]) {
+        assert.throws(() => CharacterFamily.primitive(n), /integer/);
+        assert.throws(() => CharacterFamily.ofConductor(8, n), /integer/);
+        assert.throws(() => f.orthogonality(n, 1), /integer/);
+        assert.throws(() => f.orthogonalityByParity(1, n), /integer/);
+        assert.throws(() => f.twistedSecondMoment(s, n), /integer/);
+        assert.throws(() => f.twistedSecondMomentByParity(s, n), /integer/);
+    }
+    assert.throws(() => f.twistedSecondMoment(s, 4), /domain/);
+    assert.throws(() => f.twistedSecondMomentByParity(s, 4), /domain/);
+    s.free();
+    f.free();
 });
 
 test('large exact sums and shared Möbius queries preserve endpoints above 32 bits', () => {

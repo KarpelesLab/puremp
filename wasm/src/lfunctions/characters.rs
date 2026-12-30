@@ -7,6 +7,8 @@ use crate::{
 use puremp::lfunctions::DirichletCharacter as Character;
 use wasm_bindgen::prelude::*;
 
+mod family;
+
 /// A periodic Dirichlet character represented by exact roots of unity.
 #[wasm_bindgen]
 pub struct DirichletCharacter(pub(super) Character);

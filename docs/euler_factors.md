@@ -261,6 +261,23 @@ To express it in X = p^(−s), use `substitute_power(f)` to replace its
 variable by Xᶠ. For example, the pair of operations above gives
 (1−α₁²X²)(1−α₂²X²).
 
+A denominator P(X) = Q(Xʳ) admits a shortcut. Write g = gcd(r,f)
+and let R be the base change of Q by f/g. The result is R(X^(r/g))ᵍ.
+Indeed, the f-th powers of the r roots of Tʳ = α give each solution
+of T^(r/g) = α^(f/g) exactly g times. The smaller base change and
+polynomial products must fit their respective limits. For example,
+the formula applies through degree 4,096 to 1−Xʳ at any positive f.
+
+```rust
+use puremp::{Int, lfunctions::EulerFactor};
+
+let p = EulerFactor::new(vec![Int::ONE, -Int::ONE])?.substitute_power(12)?;
+let above = p.base_change(8)?;
+let q = EulerFactor::from_parameters(&[Int::ONE; 4])?.substitute_power(3)?;
+assert_eq!(above, q); // (1−X³)⁴
+# Ok::<(), puremp::Error>(())
+```
+
 The table method removes each factor of two in f using
 P(X)P(−X) = E(X²)² − X²O(X²)², with
 P(X) = E(X²) + XO(X²). For the remaining odd part g the algorithm

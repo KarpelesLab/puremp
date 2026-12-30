@@ -138,6 +138,32 @@ impl EulerFactor {
         self.polynomial.coeffs().len() - 1
     }
 
+    // For a nonconstant denominator, find the largest r such that
+    // P(X) = Q(X^r). Exponents at zero coefficients impose no condition.
+    fn support_step(&self) -> usize {
+        let mut r = self.degree();
+        for (i, x) in self.polynomial.coeffs().iter().enumerate().skip(1) {
+            if r == 1 {
+                break;
+            }
+            if !x.is_zero() {
+                r = crate::nat::u64_gcd(r as u64, i as u64) as usize;
+            }
+        }
+        r
+    }
+
+    fn deflate(&self, r: usize) -> Result<Self> {
+        Self::new(
+            self.polynomial
+                .coeffs()
+                .iter()
+                .step_by(r)
+                .cloned()
+                .collect(),
+        )
+    }
+
     /// Coefficients of `1/P(X)` from degree zero through `through`, inclusive.
     /// At a prime p the entry at index j is the coefficient of pʲ.
     pub fn coefficients(&self, through: usize) -> Result<Vec<Int>> {

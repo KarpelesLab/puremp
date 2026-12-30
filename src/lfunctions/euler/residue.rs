@@ -4,6 +4,29 @@ use crate::{Error, Int, Limits, Result};
 use alloc::{vec, vec::Vec};
 
 impl EulerFactor {
+    // If P(X)=Q(X^r), each parameter a of Q contributes all r roots
+    // of T^r=a. Taking f-th powers gives the r/g roots of T^(r/g)=a^(f/g)
+    // with multiplicity g=gcd(r,f). Multiply before reintroducing gaps.
+    pub(super) fn dilated_base_change(&self, f: usize, r: usize) -> Result<Self> {
+        let g = crate::nat::u64_gcd(r as u64, f as u64) as usize;
+        let base = self.deflate(r)?.base_change(f / g)?;
+        if g == 1 {
+            return base.substitute_power(r);
+        }
+        let mut power = base.clone();
+        for i in (0..g.ilog2()).rev() {
+            power = power.direct_sum(&power)?;
+            if g >> i & 1 != 0 {
+                power = power.direct_sum(&base)?;
+            }
+        }
+        if r == g {
+            Ok(power)
+        } else {
+            power.substitute_power(r / g)
+        }
+    }
+
     // Let Q(T)=T^d P(1/T). In Z[T]/(Q), first compute Y=T^f by
     // binary powering. If Y^j=Σ b_i T^i then s_(fj)=Σ b_i s_i,
     // by substitution at each parameter, counting multiplicities.
@@ -153,6 +176,36 @@ mod tests {
         let f = EulerFactor::new(vec![Int::ONE, -Int::ONE])?.substitute_power(35)?;
         let g = EulerFactor::from_parameters(&vec![Int::ONE; 5])?.substitute_power(7)?;
         assert_eq!(f.base_change(5 << 28)?, g);
+        Ok(())
+    }
+
+    #[test]
+    fn dilations_match_tables() -> Result<()> {
+        for c in [vec![1, -2], vec![1, 2, 5], vec![1, 0, 3, -2]] {
+            let base = EulerFactor::new(c.into_iter().map(Int::from).collect())?;
+            for r in [2, 3, 4, 6, 12, 17] {
+                let dilated = base.substitute_power(r)?;
+                for f in [2, 3, 5, 6, 8, 12, 17, 30] {
+                    assert_eq!(dilated.base_change(f)?, dilated.base_change_table(f)?);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn sparse_maximum_degree() -> Result<()> {
+        let negative = EulerFactor::new(vec![Int::ONE, Int::ONE])?.substitute_power(4096)?;
+        assert_eq!(negative.base_change(usize::MAX)?, negative);
+        let positive = EulerFactor::new(vec![Int::ONE, -Int::ONE])?.substitute_power(4096)?;
+        assert_eq!(
+            positive.base_change(1 << (usize::BITS - 1))?,
+            EulerFactor::from_parameters(&vec![Int::ONE; 4096])?
+        );
+        // The original period is preserved when the power is coprime to
+        // the dilation and permutes the undilated parameters.
+        let third = EulerFactor::new(vec![Int::ONE; 3])?.substitute_power(1024)?;
+        assert_eq!(third.base_change(usize::MAX - 2)?, third);
         Ok(())
     }
 

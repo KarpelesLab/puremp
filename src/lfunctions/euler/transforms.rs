@@ -139,6 +139,15 @@ impl EulerFactor {
                 result => return result,
             }
         }
+        if d > 2 && self.polynomial.coeffs()[1].is_zero() {
+            let r = self.support_step();
+            if r > 1 {
+                match self.dilated_base_change(f, r) {
+                    Err(Error::ResourceLimit) => {}
+                    result => return result,
+                }
+            }
+        }
         // Short odd parts favor the existing product and series path.
         // For long ones, a block projection avoids the full trace table.
         let odd = f >> f.trailing_zeros();

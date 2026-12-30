@@ -36,23 +36,12 @@ impl EulerFactor {
         // P(X) = Q(X^g) has support on multiples of g. Each parameter
         // of Q contributes g roots to P and hence g times its trace.
         let c = self.polynomial().coeffs();
-        let mut g = d;
-        for (i, x) in c.iter().enumerate().skip(1) {
-            if g == 1 {
-                break;
-            }
-            if !x.is_zero() {
-                let mut k = i;
-                while k != 0 {
-                    (g, k) = (k, g % k);
-                }
-            }
-        }
+        let g = self.support_step();
         if !index.is_multiple_of(g as u64) {
             return Ok(Int::ZERO);
         }
         if g > 1 {
-            let reduced = Self::new(c.iter().step_by(g).cloned().collect())?;
+            let reduced = self.deflate(g)?;
             let x = reduced.isolated(index / g as u64, powers)?;
             return Ok(if powers { x.mul_u64(g as u64) } else { x });
         }

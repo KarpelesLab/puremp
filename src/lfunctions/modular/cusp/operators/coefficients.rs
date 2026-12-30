@@ -1,7 +1,7 @@
 //! Isolated coefficients by the first row of a factored Hecke operator.
 use super::{
-    LevelOneCuspForm, MAX_LIMBS, ModularFormBasis, TraceFormula, action, charge_rational,
-    prime_powers, trace,
+    LevelOneCuspForm, MAX_LIMBS, ModularFormBasis, action, charge_rational, prime_powers, trace,
+    trace_at,
 };
 use crate::{Int, Matrix, Rational, Result};
 use alloc::{vec, vec::Vec};
@@ -76,7 +76,7 @@ fn apply(row: &[Int], t: &Matrix<Int>) -> Vec<Int> {
 
 fn prime_row(weight: u32, d: usize, p: usize) -> Result<Vec<Int>> {
     if d == 1 {
-        return Ok(vec![TraceFormula::new(weight, p).trace(p)]);
+        return Ok(vec![trace_at(weight, p)]);
     }
     if p <= d.max(d * d / 4) {
         let b = ModularFormBasis::new(weight, p.max(d))?;

@@ -52,12 +52,29 @@ fn trace_indices_and_empty_spaces() {
 #[test]
 #[ignore = "manual checks at the maximum weight and index"]
 fn cusp_trace_limits() {
-    use puremp::lfunctions::ramanujan_tau;
+    use puremp::lfunctions::{EulerFactor, ramanujan_tau};
     use std::time::Instant;
     let small = ModularFormBasis::new(12, 1).unwrap();
     let big = ModularFormBasis::new(512, 42).unwrap();
+    // The coefficient table uses Jacobi's identity independently of
+    // both the scalar τ method and the Eichler–Selberg trace.
+    let start = Instant::now();
+    let tau = DirichletSeries::ramanujan_tau(65_536).unwrap();
+    println!("Full τ table in {:?}", start.elapsed());
     for m in [65_521, 65_536] {
-        assert_eq!(small.cusp_hecke_trace(m), ramanujan_tau(m));
+        let start = Instant::now();
+        let value = ramanujan_tau(m).unwrap();
+        println!("Isolated τ({m}) in {:?}", start.elapsed());
+        assert_eq!(tau.coefficient(m), Some(&value));
+        assert_eq!(small.cusp_hecke_trace(m).unwrap(), value);
+        if m == 65_521 {
+            let local = EulerFactor::ramanujan(m).unwrap();
+            assert_eq!(local.coefficients(1).unwrap()[1], value);
+            assert_eq!(
+                ramanujan_tau(m * m).unwrap(),
+                value.square() - Int::from(m).pow(11)
+            );
+        }
         let start = Instant::now();
         let x = big.cusp_hecke_trace(m).unwrap();
         println!("trace weight 512 m={m} in {:?}", start.elapsed());

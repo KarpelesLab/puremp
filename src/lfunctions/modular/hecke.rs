@@ -3,10 +3,7 @@
 use super::{
     MAX_LIMBS, MAX_ORDER, MAX_WEIGHT, QExpansion, charge_rational, check_order, check_range,
 };
-use crate::{
-    Error, Int, Rational, Result,
-    lfunctions::{DirichletSeries, EulerFactor},
-};
+use crate::{Error, Int, Rational, Result, lfunctions::EulerFactor};
 use alloc::{vec, vec::Vec};
 
 pub(super) fn index(m: usize) -> Result<i32> {
@@ -130,15 +127,14 @@ impl EulerFactor {
     }
 
     /// Ramanujan's local factor at a prime p up to 65,536. For many primes,
-    /// compute [`DirichletSeries::ramanujan_tau`] once and pass each
+    /// compute [`crate::lfunctions::DirichletSeries::ramanujan_tau`] once and pass each
     /// prime coefficient to [`Self::hecke`] with weight 12.
     pub fn ramanujan(p: usize) -> Result<Self> {
         check_order(p)?;
         if !Int::from(p).is_prime_bpsw() {
             return Err(Error::Domain);
         }
-        let tau = DirichletSeries::ramanujan_tau(p)?;
-        eigenfactor(12, p, tau.coefficients()[p - 1].clone())
+        eigenfactor(12, p, tau_prime(p))
     }
 }
 
@@ -147,25 +143,65 @@ fn eigenfactor(weight: u32, p: usize, a: Int) -> Result<EulerFactor> {
     EulerFactor::new(vec![Int::ONE, -a, quadratic])
 }
 
+// At very small indices, even constructing the trace formula dominates
+// the work. Compute q ∏(1−q^m)^24 modulo q^17 once at compile time.
+const INITIAL_TAU: [i64; 17] = {
+    let mut values = [0; 17];
+    values[1] = 1;
+    let mut m = 1;
+    while m < 16 {
+        let mut power = 0;
+        while power < 24 {
+            let mut n = 16;
+            while n > m {
+                values[n] -= values[n - m];
+                n -= 1;
+            }
+            power += 1;
+        }
+        m += 1;
+    }
+    values
+};
+
+// Δ spans the weight-12 cusp space, so τ(p) = Tr(T_p).
+fn tau_prime(p: usize) -> Int {
+    INITIAL_TAU
+        .get(p)
+        .copied()
+        .map(Int::from)
+        .unwrap_or_else(|| super::cusp::trace_at(12, p))
+}
+
 /// Coefficient τ(n) of the modular discriminant, including τ(0) = 0.
 /// Uses multiplicativity and Hecke recurrences, so n can exceed the
 /// table bound when all of its prime divisors are at most 65,536.
 /// A larger prime divisor gives [`Error::ResourceLimit`].
 pub fn ramanujan_tau(n: usize) -> Result<Int> {
-    if n < 2 {
-        return Ok(Int::from(n));
+    if let Some(&value) = INITIAL_TAU.get(n) {
+        return Ok(Int::from(value));
     }
     let factors = prime_powers(n)?;
-    let through = factors.last().expect("index greater than one").0;
-    let tau = DirichletSeries::ramanujan_tau(through)?;
     let mut value = Int::ONE;
     for (p, e) in factors {
-        let a = &tau.coefficients()[p - 1];
-        value = if e == 1 {
-            value.mul(a)
+        let prime = tau_prime(p);
+        let term = if e == 1 {
+            prime
         } else {
-            let factor = eigenfactor(12, p, a.clone())?;
-            value.mul(&factor.coefficients(e)?[e])
+            // Only two consecutive prime powers are needed at a time.
+            let q = Int::from(p).pow(11);
+            let (mut prev, mut curr) = (Int::ONE, prime.clone());
+            for _ in 1..e {
+                let mut next = prime.mul(&curr);
+                next.submul(&q, &prev);
+                (prev, curr) = (curr, next);
+            }
+            curr
+        };
+        value = if value.is_one() {
+            term
+        } else {
+            value.mul(&term)
         };
     }
     Ok(value)

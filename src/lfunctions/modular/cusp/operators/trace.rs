@@ -25,6 +25,39 @@ fn gegenbauer(k: u32, t: usize, n: usize) -> Int {
     a
 }
 
+// For t² ≤ 4n both roots have modulus √n. The complete homogeneous
+// sum P_{2j} of their powers therefore has |P_{2j}| ≤ (2j+1)n^j.
+// Bound this by 2^92 at the last index. In the recurrence below the
+// two products then have absolute value at most 2^93 and 2^92.
+fn small_trace(k: u32, n: usize, classes: &[i64]) -> Option<Int> {
+    let e = k / 2 - 1;
+    let m = n as i128;
+    if n > 65_536 || m.checked_pow(e)? > (1i128 << 92) / i128::from(k - 1) {
+        return None;
+    }
+    // Here a ≤ 295. At most 296² pairs (a,b) with b≥0 contribute
+    // to a class number, each with weight ≤24. Including both signs
+    // of t and at most 513 terms, the full sum is below 2^125.
+    let mut sum = 0i128;
+    let m2 = m * m;
+    for (t, &h) in classes.iter().enumerate() {
+        let t2 = (t * t) as i128;
+        let (mut prev, mut p) = (1, t2 - m);
+        for _ in 1..e {
+            (prev, p) = (p, (t2 - 2 * m) * p - m2 * prev);
+        }
+        sum -= i128::from(if t == 0 { h } else { 2 * h }) * p;
+    }
+    // d^(k−1) ≤ 256·n^e for at most 256 divisors.
+    for d in 1..=n.isqrt() {
+        if n.is_multiple_of(d) {
+            sum -= (d as i128).pow(k - 1) * if d * d == n { 12 } else { 24 };
+        }
+    }
+    debug_assert_eq!(sum % 24, 0);
+    Some(Int::from(sum / 24))
+}
+
 pub(super) struct TraceFormula {
     weight: u32,
     classes: hurwitz::ClassNumbers,
@@ -39,21 +72,26 @@ impl TraceFormula {
     }
 
     pub(super) fn trace(&mut self, n: usize) -> Int {
-        // Multiply by 24 to make every term integral. Pair t with −t
-        // and each proper divisor below √n with its complement.
-        let mut sum = Int::ZERO;
-        for (t, &h) in self.classes.row(n).iter().enumerate() {
-            let scale = if t == 0 { h } else { 2 * h };
-            sum.submul(&Int::from(scale), &gegenbauer(self.weight, t, n));
-        }
-        for d in 1..=n.isqrt() {
-            if n.is_multiple_of(d) {
-                let x = Int::from(d).pow(u64::from(self.weight - 1));
-                sum -= x.mul_u64(if d * d == n { 12 } else { 24 });
-            }
-        }
-        sum.div_exact(&Int::from(24))
+        let classes = self.classes.row(n);
+        small_trace(self.weight, n, classes).unwrap_or_else(|| full_trace(self.weight, n, classes))
     }
+}
+
+fn full_trace(weight: u32, n: usize, classes: &[i64]) -> Int {
+    // Multiply by 24 to make every term integral. Pair t with −t
+    // and each proper divisor below √n with its complement.
+    let mut sum = Int::ZERO;
+    for (t, &h) in classes.iter().enumerate() {
+        let scale = if t == 0 { h } else { 2 * h };
+        sum.submul(&Int::from(scale), &gegenbauer(weight, t, n));
+    }
+    for d in 1..=n.isqrt() {
+        if n.is_multiple_of(d) {
+            let x = Int::from(d).pow(u64::from(weight - 1));
+            sum -= x.mul_u64(if d * d == n { 12 } else { 24 });
+        }
+    }
+    sum.div_exact(&Int::from(24))
 }
 
 // Express T_p in the basis T_1,…,T_d using the trace pairing.
@@ -120,6 +158,23 @@ pub(super) fn prime_coordinates(weight: u32, d: usize, p: usize) -> crate::Resul
 mod tests {
     use super::*;
     use crate::lfunctions::ModularFormBasis;
+
+    #[test]
+    fn bounded_native_traces_match_binary_powering() {
+        let mut table = hurwitz::ClassNumbers::new(65_537);
+        for n in [
+            1, 2, 3, 4, 8, 16, 64, 128, 177, 256, 625, 1024, 4096, 65_521, 65_536, 65_537,
+        ] {
+            let row = table.row(n);
+            for k in (12..=512).step_by(2) {
+                let Some(value) = small_trace(k, n, row) else {
+                    assert!(k > 12 || n > 65_536);
+                    break;
+                };
+                assert_eq!(value, full_trace(k, n, row), "k={k}, n={n}");
+            }
+        }
+    }
 
     #[test]
     fn trace_coordinates_equal_independent_fourier_solutions() {

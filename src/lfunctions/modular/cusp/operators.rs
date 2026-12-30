@@ -15,6 +15,11 @@ mod word;
 pub use eigenforms::HeckeEigenforms;
 use trace::TraceFormula;
 
+// Positive cusp dimension and 1 ≤ n ≤ 65,536 are checked by the caller.
+pub(in crate::lfunctions::modular) fn trace_at(weight: u32, n: usize) -> Int {
+    TraceFormula::new(weight, n).trace(n)
+}
+
 impl ModularFormBasis {
     /// Dimension of the cusp space. Its basis omits the constant-term
     /// vector and starts at q¹ whenever the dimension is positive.
@@ -30,7 +35,7 @@ impl ModularFormBasis {
         if self.cusp_dimension() == 0 {
             return Ok(Int::ZERO);
         }
-        Ok(TraceFormula::new(self.weight(), m).trace(m))
+        Ok(trace_at(self.weight(), m))
     }
 
     /// The cusp form whose coefficient at qⁿ is the trace of Tₙ for
@@ -240,11 +245,7 @@ fn action(
     }
 
     if d == 1 {
-        return Ok(Matrix::new(
-            1,
-            1,
-            vec![TraceFormula::new(weight, m).trace(m)],
-        ));
+        return Ok(Matrix::new(1, 1, vec![trace_at(weight, m)]));
     }
     let factors = prime_powers(m)?;
     // Avoid generating a very long high-weight basis for a single

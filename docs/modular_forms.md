@@ -136,8 +136,9 @@ assert_eq!(from_primes, tau);
 ```
 
 For isolated large indices, `ramanujan_tau(n)` splits n into prime
-powers, computes the table only as far as its largest prime divisor
-and uses the Hecke recurrence. This supports any machine-sized index
+powers and uses the Hecke recurrence. The product formula for Δ gives
+the first 16 terms at compile time. For each larger prime p the weight-12
+trace formula gives τ(p) directly. This supports any machine-sized index
 whose prime divisors are at most 65,536. Hecke operator indices are
 limited to 1 through 65,536 and weights to 0 through 512.
 
@@ -366,8 +367,16 @@ Tr(Tₘ | Sₖ) = −½ ∑_{t²≤4m} P_{k−2}(t,m) H(4m−t²)
 
 The polynomial Pⱼ(t,m) is the coefficient of zʲ in
 1/(1−tz+mz²). It is also the coefficient of X in X^(j+1)
-modulo X²−tX+m, computed here by binary powering. This includes
+modulo X²−tX+m, computed by binary powering. This includes
 the case t² = 4m without dividing by a root difference.
+
+For m ≤ 65,536 and (k−1)m^(k/2−1) ≤ 2⁹² the entire trace sum
+fits in signed 128-bit arithmetic. Both roots have magnitude √m,
+so |Pⱼ| ≤ (j+1)m^(j/2). The class number count below uses at most
+296² pairs (a,b) at any t, each contributing at most 24 to 12H.
+There are at most 513 nonnegative t and 256 divisors below or at √m.
+In this range we use the recurrence
+P_{2j+2} = (t²−2m) P_{2j} − m² P_{2j−2}.
 
 The Hurwitz class numbers have H(0) = −1/12. For D > 0 we count
 positive definite integral forms ax²+bxy+cy² of discriminant −D,

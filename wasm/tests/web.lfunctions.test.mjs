@@ -43,6 +43,22 @@ test('web special functions, Gram points and certified critical-line zeros', () 
     for (const r of roots) r.free();
 });
 
+test('web character power sums own their exact result and coefficients', () => {
+    const chi = DirichletCharacter.quadratic(-4);
+    const end = new Int('12');
+    const sum = chi.powerSum(end, 2);
+    const row = chi.powerSumCoefficients(end, 2);
+    chi.free();
+    end.free();
+    const plus = row.get(0);
+    const minus = row.get(1);
+    row.free();
+    assert.equal(sum.toString(), '-72');
+    assert.equal(plus.toString(), '107');
+    assert.equal(minus.toString(), '179');
+    for (const x of [sum, plus, minus]) x.free();
+});
+
 test('web periodic series and completed slopes own their results', () => {
     const chi = DirichletCharacter.quadratic(-4);
     const h = PeriodicDirichletSeries.fromCharacter(chi);

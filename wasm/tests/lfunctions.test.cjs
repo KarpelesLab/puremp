@@ -564,6 +564,29 @@ test('character sums use arbitrary-precision endpoints and retain all period cou
     assert.throws(() => chi.complexSummatory(end, 0), /precision/);
 });
 
+test('character powers preserve exact coefficients at large endpoints', () => {
+    const chi = quartic();
+    const beta = Character.quadratic(-4);
+    const n = 10n ** 100n;
+    const end = new Int(String(n));
+    const negative = new Int('-1');
+    assert.equal(beta.powerSum(end, 2).toString(), String(-n * n / 2n));
+    assert.equal(beta.powerSum(end, 0).compare(beta.summatory(end)), 0);
+    assert.deepEqual(terms(chi.powerSumCoefficients(end, 0)), terms(chi.summatoryCoefficients(end)));
+    assert.throws(() => chi.powerSum(end, 1), /domain/);
+    assert.throws(() => beta.powerSum(negative, 1), /domain/);
+    assert.throws(() => chi.powerSumCoefficients(negative, 1), /domain/);
+    for (const k of [-1, 513, 2 ** 32, NaN, Infinity, 0.25]) {
+        assert.throws(() => beta.powerSum(end, k), /exponent/);
+        assert.throws(() => chi.powerSumCoefficients(end, k), /exponent/);
+    }
+    const twelve = new Int('12');
+    const values = chi.powerSumCoefficients(twelve, 2);
+    for (const x of [chi, beta, end, negative, twelve]) x.free();
+    assert.deepEqual(terms(values), ['158', '197', '97', '73']);
+    values.free();
+});
+
 test('Hardy Z derivatives, interval bounds and certified critical-line zeros', () => {
     const derivative = '0.791887100004178159443849074885161821706059417417913100795404131636669';
     for (const mode of ['nearest', 'down', 'up', 'zero', 'away']) {

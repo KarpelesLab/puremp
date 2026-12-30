@@ -75,6 +75,12 @@ chi.free();
   counting each power of exp(2πi/order), including complete periods.
   The method `complexSummatory(N, bits, mode?)` returns a rounded
   `ComplexValue`.
+- For an `Int` endpoint N and an integer exponent 0 ≤ k ≤ 512,
+  `powerSum(N, k)` returns the exact `Int` sum of χ(n) nᵏ for a real
+  character over 1 ≤ n ≤ N. For any character `powerSumCoefficients(N, k)`
+  returns the sums of nᵏ grouped by root exponent as an `IntVector`.
+  Setting k = 0 gives the unweighted sums. The
+  [Rust work limits](../docs/dirichlet_l.md#power-sums) apply.
 - `lAtNonpositive(n)` returns the exact rational L(−n, χ) for a real
   character. For any character, `lAtNonpositiveCoefficients(n)` returns
   a `RationalVector` in ascending powers of exp(2πi/order). Use

@@ -151,6 +151,20 @@ impl DirichletCharacter {
         Ok(IntVector(self.0.summatory_coefficients(&end.0)?))
     }
 
+    /// Exact sum of χ(n) nᵏ over 1 through end for a real character.
+    #[wasm_bindgen(js_name=powerSum)]
+    pub fn power_sum(&self, end: &Int, k: f64) -> JsResult<Int> {
+        let k = u64::from(bounded(k, 0, 512, "exponent")?);
+        Ok(Int(self.0.power_sum(&end.0, k)?))
+    }
+
+    /// Exact sums of nᵏ over 1 through end grouped by the exponent of χ(n).
+    #[wasm_bindgen(js_name=powerSumCoefficients)]
+    pub fn power_sum_coefficients(&self, end: &Int, k: f64) -> JsResult<IntVector> {
+        let k = u64::from(bounded(k, 0, 512, "exponent")?);
+        Ok(IntVector(self.0.power_sum_coefficients(&end.0, k)?))
+    }
+
     /// Sum through the supplied endpoint, rounded in each component.
     #[wasm_bindgen(js_name=complexSummatory)]
     pub fn complex_summatory(

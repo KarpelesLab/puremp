@@ -48,9 +48,20 @@ def character(f, multiple=1, power=1, other=2, frequency=1):
     return (f * multiple, max(table) + 1, power, other, frequency, *table)
 
 
+GRAM_LAST = 3_068_616_521
+# Floor of 2^224 times the positive stationary height of theta.
+# Integer shifts keep the sampled dyadics independent of mpmath.
+THETA_MIN_224 = 169573642804167605903082474073666848457697030963209431594450223927720
+
+
 # Family, output precision, binary shift, real numerator, imaginary
-# numerator, then optional offset, derivative order or character data.
+# numerator, then optional offset, index, derivative order or character data.
+# Prepend new cases to preserve the existing negative indices.
 FIXED = (
+    ("gram", 1, 0, 0, 0, -1),
+    ("gram", 113, 224, 0, THETA_MIN_224, 0),
+    ("gram", 161, 224, 0, -THETA_MIN_224-1, 667),
+    ("gram", 257, 0, 0, 1 << 30, GRAM_LAST),
     ("zeta", 1, 0, 0, 0),
     ("zeta", 71, 0, 1, 0),
     ("zeta", 101, 63, 2**63, 1),
@@ -123,6 +134,25 @@ def generated(seed, index, override=None):
     if override:
         family = override
     p = rng.choice((1, 7, 17, 32, 53, 64, 85, 113, 128, 191, 256, 384))
+    if family == "gram":
+        n = rng.choice((rng.randint(-1, 12), rng.randint(0, 1024),
+                        rng.randint(0, 1 << rng.randint(10, 31)),
+                        rng.randint(-1, GRAM_LAST), GRAM_LAST-rng.randrange(32)))
+        shift = rng.choice((0, 1, 8, 17, 48, 96, 128, 191, 224))
+        kind = rng.randrange(6)
+        if kind == 0:
+            # Consecutive dyadics straddling the stationary point.
+            y = (THETA_MIN_224 >> (224-shift)) + rng.randrange(2)
+        elif kind == 1:
+            shift = rng.choice((64, 192, 512, 12000, 65000))
+            y = rng.choice((1, 3, 5))
+        elif kind == 2:
+            y = (1 << (30+shift))-rng.randint(0, 8)
+        elif kind == 3:
+            y = rng.randint(0, 32 << shift)
+        else:
+            y = rng.randint(0, 1 << (rng.randint(5, 30)+shift))
+        return (family, p, shift, 0, rng.choice((-y, y)), n)
     if family == "finite":
         n = rng.choice((0, 1, 3, 7, 16, 31, 48, 96, 127, 257))
         a = [rng.randint(-1000, 1000) for _ in range(n)]
@@ -579,6 +609,12 @@ def xi(s):
 def reference(row):
     family, _, shift, x, y, *args = row
     s = (mp.mpc(x, y) if y else mp.mpf(x))/(1 << shift)
+    if family == "gram":
+        point = mp.grampoint(args[0])
+        if not 9 < point < (1 << 30):
+            raise ArithmeticError(f"Gram reference outside increasing branch for {row}")
+        return {"gram": components(point, True),
+                "theta_d": components(mp.siegeltheta(mp.im(s), derivative=1), True)}
     if family == "finite":
         return finite_reference(row, s)
     if family == "quadratic":
@@ -645,6 +681,10 @@ def rounded(row, guard):
     p = row[1]
     # Two extra shift lengths account for the double pole of ζ′.
     extra = 2*row[2]
+    if row[0] == "gram":
+        # Allow for cancellation near the stationary point. Tiny
+        # heights with small numerators need only a few extra bits.
+        extra = row[4].bit_length()
     if row[0] == "finite" and row[4]:
         # A tiny imaginary displacement may expose a higher-order zero.
         extra += 2*row[2] + max((abs(a).bit_length() for a in row[5:]), default=0)
@@ -778,7 +818,7 @@ def main():
     parser.add_argument("--jobs", type=int, default=1)
     parser.add_argument("--random-only", action="store_true")
     families = (*FAMILIES, "stieltjes", "gamma", "poles", "origin", "quadratic",
-                "finite", "high_gamma", "heights")
+                "finite", "high_gamma", "heights", "gram")
     parser.add_argument("--family", choices=families,
                         help="restrict random sampling to one analytic family")
     args = parser.parse_args()

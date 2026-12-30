@@ -151,6 +151,14 @@ fn run(line: &str) -> Result<()> {
                 s.checked_polygamma(params[0] as u64, p, m)
             });
         }
+        "gram" => {
+            check("gram", &|m| {
+                Float::checked_gram_point(params[0], p, m).map(real)
+            });
+            check("theta_d", &|m| {
+                s.im.checked_riemann_siegel_theta_derivative(p, m).map(real)
+            });
+        }
         "critical" => {
             check("theta", &|m| {
                 s.im.checked_riemann_siegel_theta(p, m).map(real)

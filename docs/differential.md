@@ -309,15 +309,17 @@ python3 tools/analytic_differential.py --seed 731208 --family quadratic --cases 
 python3 tools/analytic_differential.py --seed 103127 --family finite --cases 1536 --jobs 8
 python3 tools/analytic_differential.py --seed 103128 --family high_gamma --cases 3500 --jobs 8
 python3 tools/analytic_differential.py --seed 103129 --family heights --cases 1024 --jobs 10
+python3 tools/analytic_differential.py --seed 103133 --family gram --cases 4096 --jobs 8
 ```
 
 This checks Riemann and Hurwitz zeta, their pole-subtracted forms
 and first derivatives, gamma, log gamma, digamma, polygamma, xi,
-Riemann–Siegel theta, Hardy Z and its derivative, Dirichlet eta and
-beta, L-values, L-derivatives and completions. The fixed cases include
-a generalized Stieltjes constant. Use `--family stieltjes` to sample
-more offsets and orders through 256, checking scalar and batched
-evaluation against one another and against `mpmath.stieltjes`.
+Riemann–Siegel theta and its derivative, Gram points, Hardy Z and
+its derivative, Dirichlet eta and beta, L-values, L-derivatives and
+completions. The fixed cases include a generalized Stieltjes
+constant. Use `--family stieltjes` to sample more offsets and orders
+through 256, checking scalar and batched evaluation against one
+another and against `mpmath.stieltjes`.
 Use `--family gamma` to stress gamma, log gamma and both archimedean
 factors near the real axis, with heights down to 2⁻⁵¹².
 The `--family high_gamma` sample checks gamma, log gamma and
@@ -333,6 +335,16 @@ The `--family origin` sample probes the Taylor terms of zeta near 0,
 including arguments where |Re(s)| is as small as Im(s)².
 Finite character tests evaluate the full period for Gauss and Jacobi
 sums and root numbers.
+
+Each `--family gram` request checks a Gram point against
+`mpmath.grampoint(n)` and the theta derivative at an independently
+sampled dyadic height t against `mpmath.siegeltheta(t, derivative=1)`.
+The index sample spans −1 through 3,068,616,521 and favors the
+endpoints. The reference point must lie on the increasing branch
+between 9 and 2³⁰. Heights include both signs, tiny displacements
+down to 2⁻⁶⁵⁰⁰⁰ and consecutive dyadics around the stationary
+point at t ≈ 6.28984. The reference uses extra bits based on the
+height numerator to resolve cancellation near that point.
 
 The `--family quadratic` sample covers real and imaginary quadratic
 fields. The reference builds each Kronecker character from prime

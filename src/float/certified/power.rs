@@ -107,7 +107,7 @@ impl Float {
                 _ => {}
             }
         }
-        if let Some(result) = exact(self, y, neg, p, mode)? {
+        if let Some(result) = algebraic(self, y, neg, p, mode, limit)? {
             return Ok(result);
         }
         let x = self.abs();
@@ -155,7 +155,14 @@ fn odd(y: &Float) -> bool {
 // Once the root is odd > 1, raising to m gives at least m+1 bits.
 // Thus a result at any p-bit rounding boundary is covered by the
 // bounded integer path below. Powers of two use wide exponents.
-fn exact(x: &Float, y: &Float, neg: bool, p: u64, mode: RoundingMode) -> Result<Option<Float>> {
+fn algebraic(
+    x: &Float,
+    y: &Float,
+    neg: bool,
+    p: u64,
+    mode: RoundingMode,
+    limit: u64,
+) -> Result<Option<Float>> {
     let (mut a, mut e) = strip_pow2(x.significand().unwrap(), x.exponent().unwrap());
     let (b, k) = strip_pow2(y.significand().unwrap(), y.exponent().unwrap());
     if k < -64 || (k < 0 && e.trailing_zeros() < (-k) as u32) {
@@ -188,13 +195,27 @@ fn exact(x: &Float, y: &Float, neg: bool, p: u64, mode: RoundingMode) -> Result<
     let mut power = if a.bit_len() == 1 {
         Nat::one()
     } else {
-        // For small powers even a dense p-bit input costs less to
-        // power exactly than to take a logarithm and exponential.
-        // Bound this extension independently of the midpoint test.
-        if (a.bit_len() - 1).saturating_mul(m) > p + 256
-            && a.bit_len().saturating_mul(m) > (8 * p).min(1 << 24)
-        {
-            return Ok(None);
+        // Preserve the original exact path around rounding boundaries.
+        // Above three output widths, try a bounded product first. The
+        // eight-width fallback also covers tight user-specified budgets.
+        let width = a.bit_len().saturating_mul(m);
+        if (a.bit_len() - 1).saturating_mul(m) > p + 256 && width > (3 * p).min(1 << 24) {
+            let w = (p + 16 + u64::from(m.ilog2())).min(limit);
+            if m <= 65_535 && w >= p + 4 + u64::from(m.ilog2()) && a.bit_len() <= 8 * w {
+                let (lower, scale) = truncated(&a, e, m, y.is_sign_negative(), w);
+                let upper = lower.add_u64(8 * m);
+                let (lo, hi) = if neg {
+                    (-Int::from(upper), -Int::from(lower))
+                } else {
+                    (Int::from(lower), Int::from(upper))
+                };
+                if let Some(result) = agree_bounds(lo, hi, scale, p, mode)? {
+                    return Ok(Some(result));
+                }
+            }
+            if width > (8 * p).min(1 << 24) {
+                return Ok(None);
+            }
         }
         match m {
             1 => a.into_owned(),
@@ -220,6 +241,43 @@ fn exact(x: &Float, y: &Float, neg: bool, p: u64, mode: RoundingMode) -> Result<
         }
     }
     Float::round_sig(neg, Cow::Owned(power), exp, p, mode).map(|r| Some(r.0))
+}
+
+// Binary powering with a one-sided relative error. Truncating a
+// normalized significand to w bits loses a factor of at most 1+u,
+// u = 2^(1-w). Unfolding all squares into a product tree counts m
+// leaves (rounded inputs) and m-1 internal products. Hence the exact
+// magnitude is at most (1+u)^(2m-1) times the computed lower bound.
+// With 2mu ≤ 1/2, the binomial expansion is bounded by the geometric
+// series 1/(1-2mu) ≤ 1+4mu, an error below 8m final integer units.
+fn truncated(a: &Nat, e: i128, m: u64, inverse: bool, w: u64) -> (Nat, i128) {
+    let (base, scale) = if inverse {
+        // a is odd and greater than one, so the quotient has w bits.
+        let shift = w + a.bit_len() - 1;
+        (
+            Nat::one().shl(shift).div_rem(a).unwrap().0,
+            -e - i128::from(shift),
+        )
+    } else {
+        let shift = a.bit_len().saturating_sub(w);
+        (a.shr(shift), e + i128::from(shift))
+    };
+    let mut value = base.clone();
+    let mut exp = scale;
+    for i in (0..m.ilog2()).rev() {
+        value = value.square();
+        exp *= 2;
+        let shift = value.bit_len().saturating_sub(w);
+        value.shr_assign_bits(shift);
+        exp += i128::from(shift);
+        if m & (1 << i) != 0 {
+            value = value.mul(&base);
+            let shift = value.bit_len().saturating_sub(w);
+            value.shr_assign_bits(shift);
+            exp += scale + i128::from(shift);
+        }
+    }
+    (value, exp)
 }
 
 // Return y·ln(x) as (mid ± radius)·2^scale. Normalize ln near one

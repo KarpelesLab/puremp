@@ -158,3 +158,31 @@ fn reciprocal_and_square_with_extreme_scales() {
         }
     }
 }
+
+#[test]
+fn bounded_products_and_logarithmic_fallback() {
+    let p = 193;
+    let unit = x(1, 0);
+    let near = unit.add(&x(1, -999), 1000, Nearest);
+    for base in [x(3, -1), Float::pi(193, Nearest).neg(), near] {
+        for n in [-129, -32, -9, 8, 23, 64, 127] {
+            let value = base.to_rational().unwrap().pow(n);
+            for mode in MODES {
+                assert_eq!(
+                    base.checked_pow(&x(n.into(), 0), p, mode),
+                    Ok(Float::from_rational(&value, p, mode))
+                );
+            }
+        }
+    }
+    for m in [65_535, 65_536] {
+        let a = Float::pi(p, Nearest);
+        let midpoint = a.checked_pow(&x(m, 0), 2 * p, Nearest).unwrap();
+        for mode in MODES {
+            assert_eq!(
+                a.checked_pow(&x(m, 0), p, mode),
+                midpoint.checked_round(p, mode)
+            );
+        }
+    }
+}

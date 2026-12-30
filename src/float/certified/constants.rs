@@ -1,4 +1,4 @@
-//! Explicit enclosures for the public constants. All five functions
+//! Explicit enclosures for the public constants. The functions
 //! use the same endpoint agreement test as the elementary functions.
 
 use super::*;

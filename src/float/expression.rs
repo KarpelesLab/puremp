@@ -14,7 +14,9 @@ impl Float {
     /// right-associative `^`. Exponentiation binds more tightly than unary
     /// signs, so `-2^2` is −4. Multiplication always requires `*`.
     ///
-    /// Constants are `pi`, `e`, `ln2`, `euler_gamma` and `catalan`. Write
+    /// Constants include `pi`, `e`, `ln2`, `euler_gamma`, `catalan`, `tau`,
+    /// `sqrt_pi`, `inv_pi`, `golden_ratio`, `apery`, `glaisher` and `khinchin`.
+    /// Use `pi_machin` or `pi_chudnovsky` to select the series explicitly. Write
     /// their names without parentheses. See [`crate::RealFunction::ALL`]
     /// for the available functions and their parameter order. For example,
     /// `atan2(y, x)`, `polygamma(n, x)`, `hurwitz_zeta(s, a)` and

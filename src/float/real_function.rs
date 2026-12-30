@@ -110,6 +110,15 @@ macro_rules! functions {
 
 functions! { |p, m|
     pi() => Float::checked_pi(p, m);
+    pi_machin() => Float::checked_pi_machin(p, m);
+    pi_chudnovsky() => Float::checked_pi_chudnovsky(p, m);
+    tau() => Float::checked_tau(p, m);
+    sqrt_pi() => Float::checked_sqrt_pi(p, m);
+    inv_pi() => Float::checked_inv_pi(p, m);
+    golden_ratio() => Float::checked_golden_ratio(p, m);
+    apery() => Float::checked_apery(p, m);
+    glaisher() => Float::checked_glaisher(p, m);
+    khinchin() => Float::checked_khinchin(p, m);
     e() => Float::checked_e(p, m);
     ln2() => Float::checked_ln2(p, m);
     euler_gamma() => Float::checked_euler_gamma(p, m);

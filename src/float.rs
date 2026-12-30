@@ -25,7 +25,7 @@
 //! (`asin`, `acos`, `atan`, `atan2`),
 //! hyperbolic functions (`sinh`, `cosh`, `tanh`, `asinh`, `acosh`,
 //! `atanh`), probability transforms (`sigmoid`, `softplus`, `log_sigmoid`, `logit`),
-//! `erf`, `erfc`, `gamma`, `ln_gamma`, `zeta` and all five constants
+//! `erf`, `erfc`, `gamma`, `ln_gamma`, `zeta` and the named constants
 //! use certified enclosures for finite in-domain inputs. Unless otherwise
 //! specified, ordinary methods panic on unrepresentable exponents or
 //! unresolved rounding after 65,536 extra bits. Checked methods return
@@ -50,6 +50,8 @@
 //! This layer is optional and separable — it is not part of the integer/rational
 //! core contract, and lives behind the `float` feature.
 
+mod approximation;
+pub use approximation::RationalApproximation;
 mod arithmetic;
 mod certified;
 #[cfg(feature = "complex")]

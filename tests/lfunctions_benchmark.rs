@@ -261,3 +261,39 @@ fn modular_q_products() {
         || QExpansion::q_product(&factors, n).unwrap(),
     );
 }
+
+#[test]
+#[ignore = "manual release-mode comparison with full polynomial products"]
+fn modular_convolution() {
+    use puremp::{Poly, Rational, lfunctions::QExpansion};
+    let n = 65_536;
+    let delta = QExpansion::discriminant(n).unwrap();
+    let e2 = QExpansion::eisenstein(2, n).unwrap();
+    let e4 = QExpansion::eisenstein(4, 8192).unwrap();
+    for (name, a, b) in [
+        ("E2 Δ through 65536", &e2, &delta),
+        ("E4² through 8192", &e4, &e4),
+    ] {
+        let poly = |f: &QExpansion| {
+            Poly::new(
+                f.coefficients()
+                    .iter()
+                    .map(|x| x.to_integer().unwrap())
+                    .collect(),
+            )
+        };
+        pair(
+            name,
+            || {
+                let full = poly(a).mul(&poly(b));
+                let coefficients = full.coeffs()[..a.coefficients().len()]
+                    .iter()
+                    .cloned()
+                    .map(Rational::from)
+                    .collect();
+                QExpansion::new(0, coefficients).unwrap()
+            },
+            || a.mul(b).unwrap(),
+        );
+    }
+}

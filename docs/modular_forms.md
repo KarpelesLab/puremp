@@ -257,8 +257,15 @@ F(q)³ = ∏_{m≥1} (1 − qᵐ)³ = ∑_{k≥0} (−1)ᵏ (2k+1) q^{k(k+1)/2}.
 For G = Hʳ with H = F³, the identity H G′ = r H′ G gives a recurrence
 using only triangular indices. Exponents r = 8 and r = −8 produce Δ/q
 and q/Δ. The same recurrence applies to the pentagonal expansion of F
-and to the series supported on squares in the theta calculation. The j-invariant uses one integer polynomial product and the
-classical identity 691 E₄³ = 691 E₁₂ + 432000 Δ.
+and to the series supported on squares in the theta calculation.
+The j-invariant uses one integer polynomial product and the classical
+identity 691 E₄³ = 691 E₁₂ + 432000 Δ.
+
+Long Cauchy products use Kronecker substitution. After clearing
+denominators the calculation packs each polynomial at a power of
+two, multiplies the resulting integers and decodes just the needed
+coefficients. Two guard bits per coefficient allow signed digits
+and the borrow from the preceding digit.
 
 For many distinct dilations, H = ∏ F(qᵈ)ʳ has a convenient
 logarithmic derivative. Writing H = ∑ aₙ qⁿ gives
@@ -292,3 +299,5 @@ cargo test --release --no-default-features --features lfunctions --test lfunctio
 Each pair compares all coefficients before timing nine alternating
 trials and printing the medians. The reference algorithms use
 θΔ = E₂Δ for τ and direct series division of E₄³ by Δ for j.
+The convolution comparison computes the entire integer polynomial
+product before retaining the requested coefficients.

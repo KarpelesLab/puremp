@@ -663,3 +663,80 @@ fn many_q_factors_match_direct_multiplication_across_block_sizes() {
     assert_eq!(eta.first_exponent(), -3);
     assert_eq!(eta.coefficients(), finite_product(&factors, 303));
 }
+
+// Compute the Cauchy product independently using the common
+// denominator of the unreduced input fractions.
+fn check_product(a: &[Int], b: &[Int], denominator: i32, padded: bool) {
+    let len = if padded {
+        a.len() + b.len() + 2
+    } else {
+        a.len().min(b.len())
+    };
+    let series = |first, xs: &[Int]| {
+        let mut coefficients: Vec<_> = xs
+            .iter()
+            .map(|x| Rational::new(x.clone(), Int::from(denominator)))
+            .collect();
+        if padded {
+            coefficients.resize(len, Rational::ZERO);
+        }
+        QExpansion::new(first, coefficients).unwrap()
+    };
+    let got = series(-7, a).mul(&series(5, b)).unwrap();
+    assert_eq!((got.first_exponent(), got.through()), (-2, len as i32 - 3));
+    let mut expected = vec![Int::ZERO; len];
+    for (i, x) in a.iter().take(len).enumerate() {
+        for (z, y) in expected[i..].iter_mut().zip(b) {
+            z.addmul(x, y);
+        }
+    }
+    let expected: Vec<_> = expected
+        .into_iter()
+        .map(|x| Rational::new(x, Int::from(denominator * denominator)))
+        .collect();
+    assert_eq!(got.coefficients(), expected);
+}
+
+#[test]
+fn signed_products_across_limb_boundaries() {
+    // Vary the left operand width one bit at a time to cover all
+    // possible offsets of a coefficient within a limb.
+    let b: Vec<_> = (0..32).map(|i| Int::from((17 * i + 3) % 31 - 15)).collect();
+    for width in 1..=132 {
+        let max = Int::ONE.mul_2k(width) - Int::ONE;
+        let a: Vec<_> = (0..35)
+            .map(|i| match i % 5 {
+                0 => max.clone(),
+                1 => Int::ONE,
+                2 => Int::ZERO,
+                3 => -Int::ONE,
+                _ => -&max,
+            })
+            .collect();
+        check_product(&a, &b, 1, true);
+    }
+    for n in [31, 32, 33, 63, 64, 65, 129] {
+        let a: Vec<_> = (0..n)
+            .map(|i| Int::from(7 - (i * 5) % 19).mul_2k((3 * i) as u64))
+            .collect();
+        check_product(&a, &a, 35, true);
+        check_product(&a, &b, 35, false);
+    }
+}
+
+#[test]
+fn signed_products_with_long_borrows() {
+    // Let X = q^128. In −1 + X² the borrow starting at the constant
+    // term runs right through to the omitted high digit.
+    let mut a = vec![Int::ZERO; 129];
+    a[0] = -Int::ONE;
+    a[128] = Int::ONE;
+    let mut b = a.clone();
+    b[0] = Int::ONE;
+    check_product(&a, &b, 1, true);
+    check_product(&a, &a, 1, true);
+    b[0] = -Int::ONE;
+    b[128] = -Int::ONE;
+    check_product(&a, &b, 1, true);
+    check_product(&a, &b, 1, false);
+}

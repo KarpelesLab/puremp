@@ -136,6 +136,23 @@ class Factors(unittest.TestCase):
         self.assertEqual(f.tensor(f), f.symmetric_power(2).direct_sum(f.exterior_power(2)))
         self.assertEqual(pickle.loads(pickle.dumps(f)), f)
 
+    def test_transforms(self):
+        f = EulerFactor.from_power_sums((2, 3, -1))
+        self.assertEqual(f, EulerFactor([1, -3, 5]))
+        self.assertEqual(f.base_change(2), EulerFactor([1, 1, 25]))
+        self.assertEqual(f.base_change(2).substitute_power(2), EulerFactor([1, 0, 1, 0, 25]))
+        self.assertEqual(f.scale_parameters(-3), EulerFactor([1, 9, 45]))
+        self.assertEqual(f.scale_parameters(0), EulerFactor([1]))
+        self.assertEqual(f.scale_parameters(1 << 128),
+                         EulerFactor([1, -3 << 128, 5 << 256]))
+        for row in ([1, 0], [2, 1, 0], [1, 2, 3]):
+            with self.assertRaises(ValueError):
+                EulerFactor.from_power_sums(row)
+        with self.assertRaises(ValueError):
+            f.base_change(0)
+        with self.assertRaises(OverflowError):
+            f.substitute_power(-1)
+
     def test_twist(self):
         f = EulerFactor.ramanujan(3)
         self.assertEqual(f, EulerFactor.hecke(12, 3, 252))

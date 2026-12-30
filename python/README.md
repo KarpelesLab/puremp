@@ -467,8 +467,18 @@ matrix, a Hecke eigenvalue or a real character. Use `direct_sum`,
 True
 >>> f.tensor(f) == f.symmetric_power(2).direct_sum(f.exterior_power(2))
 True
+>>> EulerFactor.from_power_sums(f.power_sums(f.degree)) == f
+True
+>>> f.scale_parameters(-2) == EulerFactor.from_parameters([-4, -6])
+True
+>>> f.base_change(2).substitute_power(2).polynomial() == (1, 0, -13, 0, 36)
+True
 
 ```
+
+`base_change(d)` raises each parameter to power d. At an unramified
+place of residue degree d, `substitute_power(d)` then expresses the
+result in the variable of the underlying rational prime.
 
 A `DirichletSeries` stores integer coefficients a(1) through a(N).
 Indexing uses these **one-based** indices. Iteration yields the same
@@ -626,6 +636,25 @@ The normalized period polynomials `even_polynomial()` and
 weight. Columns follow increasing critical integers of the indicated
 parity. Each kernel has one rational basis vector per row and can
 include solutions beyond those from cusp forms.
+
+`HeckePeriodRelations(k)` applies to every rational level-one cusp
+form of even weight 2 through 128. The method `coefficients(s)` gives
+the row of `matrix()` for critical index s, in ascending powers of T₂.
+`reference_form(f, s)` applies that polynomial to f. The result g
+satisfies Λ(g,1) = Λ(f,s) for odd s and Λ(g,2) = Λ(f,s) for even s.
+
+```pycon
+>>> from puremp import HeckePeriodRelations
+>>> relations = HeckePeriodRelations(24)
+>>> relations.dimension, relations.matrix().shape
+(2, (23, 2))
+>>> space = ModularFormBasis(24, 2)
+>>> square = space.cusp_form(space[2])
+>>> g = relations.reference_form(square, 12)
+>>> g.completed_l(2, 100) == square.completed_l(12, 100)
+True
+
+```
 
 ## Real intervals
 

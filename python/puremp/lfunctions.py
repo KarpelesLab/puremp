@@ -13,6 +13,7 @@ from . import (
 __all__ = [
     "DirichletCharacter", "DirichletSeries", "EulerFactor", "EulerProductPlan", "QuadraticZeta",
     "QExpansion", "ModularFormBasis", "LevelOneCuspForm", "ManinRelations", "CriticalPeriods",
+    "HeckePeriodRelations",
 ]
 
 
@@ -281,7 +282,7 @@ _plan = _API("euler_product_plan", aggregate=True)
 _E, _S, _P = _factor.ptr, _series.ptr, _plan.ptr
 
 _ch.optional("euler_factor", _E, _H, _Size)
-for _name in ("new", "from_parameters", "from_matrix"):
+for _name in ("new", "from_parameters", "from_power_sums", "from_matrix"):
     _factor.optional(_name, _E, _M)
 _factor.optional("hecke", _E, _I, _U32, _Size)
 _factor.optional("ramanujan", _E, _Size)
@@ -291,8 +292,9 @@ for _name in ("coefficients", "power_sums"):
     _factor.optional(_name, _M, _E, _Size)
 for _name in ("direct_sum", "tensor"):
     _factor.optional(_name, _E, _E, _E)
-for _name in ("symmetric_power", "exterior_power"):
+for _name in ("symmetric_power", "exterior_power", "base_change", "substitute_power"):
     _factor.optional(_name, _E, _E, _Size)
+_factor.optional("scale_parameters", _E, _E, _I)
 _factor.optional("twist", _E, _E, _H, _Size)
 
 _series.optional("new", _S, _M)
@@ -341,6 +343,11 @@ class EulerFactor(_Object):
         return cls._call("from_parameters", Matrix([parameters]))
 
     @classmethod
+    def from_power_sums(cls, sums):
+        """Recover an integral denominator from the degree and that many traces."""
+        return cls._call("from_power_sums", Matrix([sums]))
+
+    @classmethod
     def from_matrix(cls, matrix):
         """Use P(X) = det(I - X A) for an integral square matrix A."""
         return cls._call("from_matrix", Matrix(matrix))
@@ -382,6 +389,18 @@ class EulerFactor(_Object):
 
     def exterior_power(self, k):
         return self._call("exterior_power", self, _size(k))
+
+    def scale_parameters(self, a):
+        """Multiply each parameter by the integer a."""
+        return self._call("scale_parameters", self, Int(a))
+
+    def base_change(self, f):
+        """Raise each parameter to its f-th power, preserving multiplicity."""
+        return self._call("base_change", self, _size(f))
+
+    def substitute_power(self, f):
+        """Substitute X**f for X in the denominator."""
+        return self._call("substitute_power", self, _size(f))
 
     def twist(self, character, p):
         return self._call("twist", self, _expect(character, DirichletCharacter), _size(p))
@@ -1047,3 +1066,53 @@ class CriticalPeriods(_Object):
     def odd_polynomial(self):
         """Odd part divided by Lambda(f,2), coefficients in ascending order."""
         return _row(_periods.odd_polynomial(self))
+
+
+_hecke = _API("hecke_period_relations", aggregate=True)
+_HP = _hecke.ptr
+_hecke.optional("new", _HP, _U32)
+_hecke.optional("weight", _U32, _HP)
+_hecke.optional("dimension", _Size, _HP)
+for _name in ("t2_matrix", "matrix"):
+    _hecke.optional(_name, _M, _HP)
+_hecke.optional("coefficients", _M, _HP, _U32)
+_hecke.optional("reference_form", _L, _HP, _L, _U32)
+
+
+class HeckePeriodRelations(_Object):
+    """Exact completed period identities for level-one cusp forms of even weight 2 to 128."""
+
+    __slots__ = ()
+    _api = _hecke
+
+    def __new__(cls, weight):
+        return cls._call("new", _integer(weight, 32))
+
+    def __reduce__(self):
+        return type(self), (self.weight,)
+
+    @property
+    def weight(self):
+        return _checked(_hecke.weight(self), _U32(-1).value)
+
+    @property
+    def dimension(self):
+        """Dimension of the cusp space."""
+        return _checked(_hecke.dimension(self), _MAX_SIZE)
+
+    def t2_matrix(self):
+        """Return the matrix of T_2 on the cusp space, with basis images in columns."""
+        return self._call("t2_matrix", self, result=Matrix)
+
+    def matrix(self):
+        """Return all coefficient rows in order from 1 through weight - 1."""
+        return self._call("matrix", self, result=Matrix)
+
+    def coefficients(self, s):
+        """Return rational coefficients in ascending powers of T_2 at critical s."""
+        return _row(_hecke.require("coefficients")(self, _integer(s, 32)))
+
+    def reference_form(self, form, s):
+        """Return g with Lambda(g, 1 if s is odd else 2) equal to Lambda(form, s)."""
+        return self._call("reference_form", self, _expect(form, LevelOneCuspForm),
+                          _integer(s, 32), result=LevelOneCuspForm)

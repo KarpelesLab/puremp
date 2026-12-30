@@ -2429,7 +2429,7 @@ class FloatMatrix(_MatrixBase):
 from . import lfunctions
 from .lfunctions import (
     DirichletCharacter, DirichletSeries, EulerFactor, EulerProductPlan, QuadraticZeta,
-    CriticalPeriods, LevelOneCuspForm, ManinRelations, ModularFormBasis, QExpansion,
+    CriticalPeriods, HeckePeriodRelations, LevelOneCuspForm, ManinRelations, ModularFormBasis, QExpansion,
 )
 
 __all__ += lfunctions.__all__

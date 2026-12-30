@@ -5,7 +5,7 @@ import unittest
 
 from puremp import (
     DirichletCharacter, DirichletSeries, Float, LevelOneCuspForm, ManinRelations, ModularFormBasis,
-    QExpansion, Rational, RoundingMode,
+    HeckePeriodRelations, QExpansion, Rational, RoundingMode,
 )
 
 
@@ -157,3 +157,35 @@ class Periods(unittest.TestCase):
             LevelOneCuspForm(12, QExpansion([0, 0])).critical_periods()
         with self.assertRaises(ValueError):
             ManinRelations(129)
+
+
+class HeckePeriods(unittest.TestCase):
+    def test_arbitrary_forms(self):
+        relations = HeckePeriodRelations(24)
+        self.assertEqual((relations.weight, relations.dimension), (24, 2))
+        self.assertEqual(relations.matrix().shape, (23, 2))
+        self.assertEqual(relations.t2_matrix().shape, (2, 2))
+        self.assertEqual(relations.coefficients(12),
+                         (Rational(371437, 2511648000), Rational(847, 60279552000)))
+        self.assertEqual(relations.coefficients(12), relations.matrix()[11])
+        self.assertEqual(pickle.loads(pickle.dumps(relations)).coefficients(12),
+                         relations.coefficients(12))
+        basis = ModularFormBasis(24, 2)
+        f = basis.cusp_form(basis[2])
+        for s in (1, 3, 4, 7, 12, 23):
+            g = relations.reference_form(f, s)
+            self.assertEqual(g.completed_l(1 if s % 2 else 2, 98), f.completed_l(s, 98))
+
+    def test_special_spaces(self):
+        self.assertEqual(HeckePeriodRelations(12).coefficients(3), (Rational(691, 1620),))
+        empty = HeckePeriodRelations(4)
+        self.assertEqual(empty.matrix().shape, (3, 0))
+        self.assertEqual(empty.coefficients(1), ())
+        with self.assertRaises(ValueError):
+            HeckePeriodRelations(13)
+        with self.assertRaises(ValueError):
+            empty.coefficients(4)
+        with self.assertRaises(TypeError):
+            empty.reference_form(1, 2)
+        with self.assertRaises(ValueError):
+            empty.reference_form(LevelOneCuspForm.discriminant(), 2)

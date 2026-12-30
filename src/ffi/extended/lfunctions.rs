@@ -543,3 +543,5 @@ mod periodic;
 pub use periodic::*;
 mod series;
 pub use series::*;
+mod sturm;
+pub use sturm::*;

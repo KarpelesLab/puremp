@@ -493,6 +493,25 @@ typedef struct PurempIntervalList PurempIntervalList;
 typedef struct PurempMatrix PurempMatrix;
 typedef struct PurempFMatrix PurempFMatrix;
 
+/* Exact root queries. Supply a single row of up to 129 rational coefficients,
+ * constant first. The constructor checks a coefficient height budget. Indices
+ * refer to distinct real roots in ascending order, starting at zero. Counts
+ * return SIZE_MAX on error, predicates return -1. Precision is 1..4096. */
+typedef struct PurempSturmSequence PurempSturmSequence;
+PurempSturmSequence *puremp_sturm_sequence_new(const PurempMatrix *row);
+void puremp_sturm_sequence_free(PurempSturmSequence *s);
+size_t puremp_sturm_sequence_distinct_degree(const PurempSturmSequence *s);
+size_t puremp_sturm_sequence_real_root_count(const PurempSturmSequence *s);
+/* Count in (lo, hi]. The all-roots predicate uses [lo, hi] and fails for non-real roots. */
+size_t puremp_sturm_sequence_count_real_roots_in(const PurempSturmSequence *s, const PurempRat *lo, const PurempRat *hi);
+int puremp_sturm_sequence_has_all_roots_in(const PurempSturmSequence *s, const PurempRat *lo, const PurempRat *hi);
+PurempMatrix *puremp_sturm_sequence_squarefree_part(const PurempSturmSequence *s);
+/* One (lo, hi] interval per row, or a single selected row. */
+PurempMatrix *puremp_sturm_sequence_isolate_real_roots(const PurempSturmSequence *s);
+PurempMatrix *puremp_sturm_sequence_isolate_real_root(const PurempSturmSequence *s, size_t index);
+PurempFMatrix *puremp_sturm_sequence_real_roots(const PurempSturmSequence *s, uint64_t precision, int rounding);
+PurempFloat *puremp_sturm_sequence_real_root(const PurempSturmSequence *s, size_t index, uint64_t precision, int rounding);
+
 /* Complex and interval components use less than 2^30 bits and normalized
  * binary exponents with magnitude below 2^59. Complex components must be
  * finite. Arithmetic on components uses nearest-even rounding. */
@@ -932,6 +951,7 @@ PurempEulerFactor *puremp_euler_factor_from_real_weil_polynomial(const PurempMat
 int puremp_euler_factor_is_pure(const PurempEulerFactor *f, const PurempInt *q);
 PurempEulerFactor *puremp_euler_factor_direct_sum(const PurempEulerFactor *a, const PurempEulerFactor *b);
 PurempEulerFactor *puremp_euler_factor_tensor(const PurempEulerFactor *a, const PurempEulerFactor *b);
+PurempEulerFactor *puremp_euler_factor_direct_sum_power(const PurempEulerFactor *f, size_t k);
 PurempEulerFactor *puremp_euler_factor_symmetric_power(const PurempEulerFactor *f, size_t k);
 PurempEulerFactor *puremp_euler_factor_exterior_power(const PurempEulerFactor *f, size_t k);
 /* Borrow count weakly decreasing partition row lengths, allowing trailing

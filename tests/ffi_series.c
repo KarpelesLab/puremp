@@ -387,6 +387,10 @@ static void euler_factors(void) {
     puremp_character_free(chi);
     PurempEulerFactor *sum = puremp_euler_factor_direct_sum(f, local);
     PurempEulerFactor *tensor = puremp_euler_factor_tensor(f, local);
+    PurempEulerFactor *twice = puremp_euler_factor_direct_sum_power(f, 2);
+    row(puremp_euler_factor_polynomial(twice), 5, (const char *[]) { "1", "-10", "37", "-60", "36" });
+    puremp_euler_factor_free(twice);
+    assert(!puremp_euler_factor_direct_sum_power(f, SIZE_MAX));
     PurempEulerFactor *sym = puremp_euler_factor_symmetric_power(f, 2);
     PurempEulerFactor *ext = puremp_euler_factor_exterior_power(f, 2);
     size_t shape[] = { 2, 1, 0 };
@@ -981,7 +985,54 @@ static void hecke_periods(void) {
     puremp_level_one_cusp_form_free(g);
 }
 
+static void root_queries(void) {
+    /* (2x - 1)^2 (x + 2) / 2 */
+    PurempMatrix *p = matrix(1, 4, (const char *[]) {"1", "-7/2", "2", "2"});
+    PurempSturmSequence *s = puremp_sturm_sequence_new(p);
+    puremp_matrix_free(p);
+    PurempRat *lo = puremp_rat_from_str("-2"), *hi = puremp_rat_from_str("1/2");
+    assert(puremp_sturm_sequence_real_root_count(s) == 2);
+    assert(puremp_sturm_sequence_distinct_degree(s) == 2);
+    assert(puremp_sturm_sequence_count_real_roots_in(s, lo, hi) == 1);
+    assert(puremp_sturm_sequence_has_all_roots_in(s, lo, hi) == 1);
+    assert(puremp_sturm_sequence_has_all_roots_in(s, hi, lo) == 0);
+    assert(puremp_sturm_sequence_count_real_roots_in(NULL, lo, hi) == SIZE_MAX);
+    assert(puremp_sturm_sequence_has_all_roots_in(s, NULL, hi) == -1);
+    assert(!puremp_sturm_sequence_real_root(s, 2, 64, 0));
+    assert(!puremp_sturm_sequence_isolate_real_root(s, SIZE_MAX));
+    assert(!puremp_sturm_sequence_real_root(s, 1, 64, -1));
+    assert(!puremp_sturm_sequence_real_roots(s, 4097, 0));
+    assert(!puremp_sturm_sequence_real_roots(s, 0, 0));
+    puremp_rat_free(lo);
+    puremp_rat_free(hi);
+
+    PurempMatrix *sf = puremp_sturm_sequence_squarefree_part(s);
+    PurempMatrix *bounds = puremp_sturm_sequence_isolate_real_roots(s);
+    assert(!puremp_sturm_sequence_new(bounds));
+    assert(puremp_matrix_rows(bounds) == 2 && puremp_matrix_cols(bounds) == 2);
+    for (size_t i = 0; i < 2; ++i) {
+        PurempMatrix *one = puremp_sturm_sequence_isolate_real_root(s, i);
+        lo = puremp_matrix_get(one, 0, 0);
+        hi = puremp_matrix_get(one, 0, 1);
+        assert(puremp_sturm_sequence_count_real_roots_in(s, lo, hi) == 1);
+        puremp_rat_free(lo);
+        puremp_rat_free(hi);
+        puremp_matrix_free(one);
+    }
+    PurempFMatrix *roots = puremp_sturm_sequence_real_roots(s, 64, 0);
+    PurempFloat *x = puremp_sturm_sequence_real_root(s, 1, 64, 4);
+    puremp_sturm_sequence_free(s);
+    row(sf, 3, (const char *[]) {"-1", "3/2", "1"});
+    value(x, 0.5);
+    value(puremp_fmatrix_get(roots, 0, 0), -2.0);
+    value(puremp_fmatrix_get(roots, 0, 1), 0.5);
+    puremp_matrix_free(bounds);
+    puremp_fmatrix_free(roots);
+    puremp_sturm_sequence_free(NULL);
+}
+
 int main(void) {
+    root_queries();
     integer_matrices();
     series();
     summatory();

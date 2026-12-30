@@ -180,3 +180,21 @@ fn ordered_selection_skips_unrelated_intervals() {
         assert_eq!(s.real_root(19, 61, TowardPositive), None);
     }
 }
+
+#[test]
+fn checked_coefficients_bound_storage_before_copying() {
+    let build = SturmSequence::checked_from_coefficients;
+    let too_large = puremp::Error::ResourceLimit;
+    assert_eq!(build(&[]).unwrap().real_root_count(), 0);
+    assert_eq!(
+        build(&[Q::ONE, Q::ONE, Q::ZERO]).unwrap().real_root_count(),
+        1
+    );
+    assert_eq!(build(&vec![Q::ONE; 129]).unwrap().distinct_degree(), 128);
+    assert_eq!(build(&vec![Q::ZERO; 130]).unwrap_err(), too_large);
+    assert_eq!(build(&[Q::power_of_two(16_384)]).unwrap_err(), too_large);
+    assert_eq!(
+        build(&vec![Q::power_of_two(-1); 129]).unwrap_err(),
+        too_large
+    );
+}

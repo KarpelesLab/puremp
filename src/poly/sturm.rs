@@ -31,6 +31,33 @@ impl SturmSequence {
         Self::build(rational_to_primitive_int(p))
     }
 
+    /// Builds a sequence from a bounded slice of ascending rational coefficients.
+    /// Useful for bindings. At most 129 entries are accepted, including
+    /// trailing zeros. Let d be the degree (at least one for budgeting)
+    /// and h the largest numerator bit length plus the sum of nonunit
+    /// denominator bit lengths. Requires h ≤ 16,384 and
+    /// `d³(h + 16) ≤ 2²⁷`. This estimates subresultant chain storage
+    /// before copying the input. [`Self::new`] has no such restrictions.
+    pub fn checked_from_coefficients(c: &[Rational]) -> crate::Result<Self> {
+        if c.len() > 129 {
+            return Err(crate::Error::ResourceLimit);
+        }
+        let d = c.iter().rposition(|x| !x.is_zero()).unwrap_or(0).max(1) as u64;
+        let mut numerator = 0;
+        let mut denominators = 0u64;
+        for x in c {
+            numerator = numerator.max(x.numerator().bit_len());
+            if !x.denominator().is_one() {
+                denominators += u64::from(x.denominator().bit_len());
+            }
+        }
+        let h = u64::from(numerator) + denominators;
+        if h > 16_384 || d.pow(3) * (h + 16) > 1 << 27 {
+            return Err(crate::Error::ResourceLimit);
+        }
+        Ok(Self::new(&Poly::new(c.to_vec())))
+    }
+
     /// Builds the sequence directly from integer coefficients.
     pub fn from_integer(p: &Poly<Int>) -> Self {
         Self::build(ip_primitive(p.coeffs()))

@@ -114,6 +114,12 @@ operation! {
     }
 }
 operation! {
+    /// Direct sum of k copies, with the empty sum giving the unit factor.
+    fn puremp_euler_factor_direct_sum_power(f: PurempEulerFactor; k: usize) -> PurempEulerFactor {
+        f.direct_sum_power(k).ok()
+    }
+}
+operation! {
     /// Tensor product of the local parameters.
     fn puremp_euler_factor_tensor(a: PurempEulerFactor, b: PurempEulerFactor) -> PurempEulerFactor {
         a.tensor(b).ok()

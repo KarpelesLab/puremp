@@ -22,6 +22,51 @@ assert_eq!(f.power_sums(2)?, [2, 3, -1].map(Int::from));
 # Ok::<(), puremp::Error>(())
 ```
 
+### One coefficient at a large index
+
+`coefficient(j)` and `power_sum(j)` accept a single unsigned 64-bit
+index j. At a prime p, the former returns a(pʲ) and the latter returns
+the trace of the jth power of the local parameter matrix. Index zero
+gives one and the degree respectively.
+
+```rust
+use puremp::{Int, lfunctions::EulerFactor};
+
+let f = EulerFactor::new([1, -1, -1].map(Int::from).to_vec())?;
+assert_eq!(f.coefficient(100_000)?, Int::fibonacci(100_001));
+assert_eq!(f.power_sum(100_000)?, Int::lucas(100_000));
+let split = EulerFactor::new([1, -2, 1].map(Int::from).to_vec())?;
+assert_eq!(split.coefficient(u64::MAX)?, Int::ONE.mul_2k(64));
+# Ok::<(), puremp::Error>(())
+```
+
+For short prefixes these methods use the table recurrence. For a
+denominator Q(Xᵍ) they return zero unless g divides j, then use Q
+at j/g and multiply traces by g. With degree one the answer is an
+integer power limited to 2²⁴ bits.
+
+For larger indices the Bostan–Mori algorithm starts with numerator 1
+for coefficients, or dP−XP′ for traces, including the degree d at
+index zero. Multiply numerator and denominator by P(−X). The resulting
+denominator has only even powers, so only terms of the numerator of
+the same parity as j can contribute. Keep those terms, halve the
+exponents after removing the parity bit, and repeat with floor(j/2).
+The algorithm takes O(log j) polynomial products of bounded degree.
+
+Before each step, numerator and denominator coefficients must fit
+floor(2²⁵/(d+1)) bits each. A growth check can reject large requests
+early. If M is the product of max(1, |αᵢ|), each denominator coefficient
+has magnitude at most 2ᵈM, while Jensen's formula gives M ≤ ∑ |cᵢ|.
+Every step squares M. Exceeding the budget gives `Error::ResourceLimit`.
+
+For 1/(1−X)³² at index 16,384 a local release build took 0.30 ms
+for one coefficient and 20.7 ms to build the prefix. To check the
+results and time nine alternating pairs, run
+
+```sh
+cargo test --release --no-default-features --features lfunctions --test euler_isolated -- isolated_timings --ignored --nocapture
+```
+
 ### Combining parameters exactly
 
 If `P(X) = ∏ (1 − αᵢ X)`, the power sums are `∑ αᵢʲ`. They can be

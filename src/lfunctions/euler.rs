@@ -9,6 +9,7 @@ use alloc::{vec, vec::Vec};
 // cancellation and small coefficients still permit long expansions.
 #[cfg(test)]
 mod exterior_tests;
+mod isolated;
 mod quadratic;
 mod schur;
 mod transforms;

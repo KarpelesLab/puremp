@@ -139,7 +139,7 @@ impl EulerFactor {
         Self::new(newton(&sums, d, f, false)?)
     }
 
-    fn square_parameters(&self) -> Result<Self> {
+    pub(super) fn square_parameters(&self) -> Result<Self> {
         // For P(X)=E(X²)+X O(X²), the polynomial for the squared
         // parameters satisfies Q(X²)=P(X)P(−X)=E(X²)²−X²O(X²)².
         let c = self.polynomial.coeffs();

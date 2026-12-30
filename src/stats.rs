@@ -185,29 +185,29 @@ pub fn mean(xs: &[Float], precision: u64) -> Result<Float> {
 }
 
 fn second(xs: &[Float], sample: bool, w: u64) -> Result<Float> {
-    moments::variance_at::<false>(xs, sample, w, w)
+    moments::variance_at::<false, false>(xs, sample, w, w)
 }
 
 /// Population variance, dividing the centered sum of squares by `n`.
 pub fn variance(xs: &[Float], precision: u64) -> Result<Float> {
-    moments::variance_at::<false>(xs, false, working(precision, xs)?, precision)
+    moments::variance_at::<false, false>(xs, false, working(precision, xs)?, precision)
 }
 
 /// Sample variance with Bessel's correction. Requires at least two observations.
 pub fn sample_variance(xs: &[Float], precision: u64) -> Result<Float> {
-    moments::variance_at::<false>(xs, true, working(precision, xs)?, precision)
+    moments::variance_at::<false, false>(xs, true, working(precision, xs)?, precision)
 }
 
 /// Population standard deviation.
 pub fn std_dev(xs: &[Float], precision: u64) -> Result<Float> {
     let w = working(precision, xs)?;
-    second(xs, false, w)?.checked_sqrt(precision, Nearest)
+    moments::variance_at::<false, true>(xs, false, w, precision)
 }
 
 /// Square root of [`sample_variance`]. Requires at least two observations.
 pub fn sample_std_dev(xs: &[Float], precision: u64) -> Result<Float> {
     let w = working(precision, xs)?;
-    second(xs, true, w)?.checked_sqrt(precision, Nearest)
+    moments::variance_at::<false, true>(xs, true, w, precision)
 }
 
 fn cross(xs: &[Float], ys: &[Float], w: u64) -> Result<Float> {

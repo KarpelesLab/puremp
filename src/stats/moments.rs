@@ -82,11 +82,11 @@ pub(super) fn normal_fit<const PAR: bool>(xs: &[Float], w: u64) -> Result<Option
     let n = num(xs.len(), p);
     let mean = x.checked_div(&n, w, Nearest)?;
     let numerator = delta(&n, &xx, &x, &x, p)?;
-    let variance = numerator.checked_div(&n.checked_mul(&n, p, Nearest)?, w, Nearest)?;
-    Ok(Some((mean, variance.checked_sqrt(w, Nearest)?)))
+    let sigma = numerator.checked_sqrt_ratio(&n.checked_mul(&n, p, Nearest)?, w, Nearest)?;
+    Ok(Some((mean, sigma)))
 }
 
-pub(super) fn variance_at<const PAR: bool>(
+pub(super) fn variance_at<const PAR: bool, const ROOT: bool>(
     xs: &[Float],
     sample: bool,
     w: u64,
@@ -96,15 +96,22 @@ pub(super) fn variance_at<const PAR: bool>(
     if xs.len() <= divisor {
         return Err(Error::Domain);
     }
+    let finish = |s: Float, denom: &Float| {
+        if ROOT {
+            s.checked_sqrt_ratio(denom, bits, Nearest)
+        } else {
+            s.checked_div(denom, bits, Nearest)
+        }
+    };
     let Some(span) = width(xs) else {
         let s = sum(centered(xs, w)?.map(|d| &d * &d), w);
-        return s.checked_div(&num(xs.len() - divisor, w), bits, Nearest);
+        return finish(s, &num(xs.len() - divisor, w));
     };
     let p = 2 * span + 1;
     let [x, xx] = totals::<PAR, _>([(xs, None), (xs, Some(xs))], p)?;
     let n = num(xs.len(), p);
     let denom = n.checked_mul(&num(xs.len() - divisor, p), p, Nearest)?;
-    delta(&n, &xx, &x, &x, p)?.checked_div(&denom, bits, Nearest)
+    finish(delta(&n, &xx, &x, &x, p)?, &denom)
 }
 
 pub(super) fn covariance_at<const PAR: bool>(
@@ -171,14 +178,20 @@ pub(super) fn correlation_at<const PAR: bool>(
     if xs.len() != ys.len() || xs.len() < 2 {
         return Err(Error::Domain);
     }
-    let (numerator, den) = if let Some(s) = paired::<PAR>(xs, ys)? {
-        let product = s.xx.checked_mul(&s.yy, 2 * s.xx.precision(), Nearest)?;
-        (s.xy, product.checked_sqrt(w, Nearest)?)
-    } else {
-        let den =
-            (second(xs, false, w)? * second(ys, false, w)?).sqrt(w, Nearest) * num(xs.len(), w);
-        (cross(xs, ys, w)?, den)
-    };
+    if let Some(s) = paired::<PAR>(xs, ys)? {
+        if s.xx.is_zero() || s.yy.is_zero() {
+            return Err(Error::Domain);
+        }
+        // The centered products are exact. Keep both products exact too,
+        // then round sqrt(xy²/(xx*yy)) once and restore the sign.
+        let p = 2 * s.xx.precision();
+        let den = s.xx.checked_mul(&s.yy, p, Nearest)?;
+        let num = s.xy.checked_mul(&s.xy, p, Nearest)?;
+        let r = num.checked_sqrt_ratio(&den, bits, Nearest)?;
+        return Ok(if s.xy.is_sign_negative() { -r } else { r });
+    }
+    let den = (second(xs, false, w)? * second(ys, false, w)?).sqrt(w, Nearest) * num(xs.len(), w);
+    let numerator = cross(xs, ys, w)?;
     if den.is_zero() {
         return Err(Error::Domain);
     }
@@ -201,27 +214,27 @@ pub fn mean_parallel(xs: &[Float], precision: u64) -> Result<Float> {
 /// use the serial algorithm, as for the other parallel second moments.
 #[cfg(feature = "parallel")]
 pub fn variance_parallel(xs: &[Float], precision: u64) -> Result<Float> {
-    variance_at::<true>(xs, false, working(precision, xs)?, precision)
+    variance_at::<true, false>(xs, false, working(precision, xs)?, precision)
 }
 
 /// Parallel [`sample_variance`] with Bessel's correction.
 #[cfg(feature = "parallel")]
 pub fn sample_variance_parallel(xs: &[Float], precision: u64) -> Result<Float> {
-    variance_at::<true>(xs, true, working(precision, xs)?, precision)
+    variance_at::<true, false>(xs, true, working(precision, xs)?, precision)
 }
 
 /// Parallel [`std_dev`] with a single final square root.
 #[cfg(feature = "parallel")]
 pub fn std_dev_parallel(xs: &[Float], precision: u64) -> Result<Float> {
     let w = working(precision, xs)?;
-    variance_at::<true>(xs, false, w, w)?.checked_sqrt(precision, Nearest)
+    variance_at::<true, true>(xs, false, w, precision)
 }
 
 /// Parallel [`sample_std_dev`] with Bessel's correction.
 #[cfg(feature = "parallel")]
 pub fn sample_std_dev_parallel(xs: &[Float], precision: u64) -> Result<Float> {
     let w = working(precision, xs)?;
-    variance_at::<true>(xs, true, w, w)?.checked_sqrt(precision, Nearest)
+    variance_at::<true, true>(xs, true, w, precision)
 }
 
 /// Parallel [`covariance`] with the population divisor.

@@ -25,6 +25,9 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
 - Sample and uniform quantiles preserve tiny terms that decide rounding
   at a tie. Uniform inverse survival uses the same exact interpolation.
   Finite interval midpoints avoid overflow in the intermediate sum.
+- Batch standard deviations and Pearson correlations round directly
+  from the exact sums of products when the sample fits the
+  [exact moment calculation](docs/stats.md#batch-statistics).
 
 ## [0.3.14](https://github.com/KarpelesLab/puremp/compare/v0.3.13...v0.3.14) - 2026-12-30
 

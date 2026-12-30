@@ -139,3 +139,33 @@ fn fitted_parameters_match_across_worker_counts() {
         );
     });
 }
+
+#[test]
+fn tiny_observations_break_squared_rounding_ties() {
+    let small = |n| f(n, 8);
+    let t = small(1).ldexp(-800);
+    let mut xs = [5, -5, 0, 0, 0, 0, 0, 0, 0].map(small);
+    xs[2] = t.clone();
+    xs[3] = t.neg();
+    // Both standard deviations are just above 2.5, which would
+    // itself round down to 2 at this precision.
+    assert_eq!(std_dev(&xs[..8], 2).unwrap(), small(3));
+    assert_eq!(sample_std_dev(&xs, 2).unwrap(), small(3));
+    let x = [1, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0].map(small);
+    let mut y = [3, -3, 2, -2, 1, -1, 1, -1, 1, -1, 0, 0].map(small);
+    y[10] = t.clone();
+    y[11] = t.neg();
+    // 3/sqrt(16+t²) lies just below 0.75.
+    let half = small(1).ldexp(-1);
+    assert_eq!(correlation(&x, &y, 1).unwrap(), half);
+    assert_eq!(
+        correlation(&x.each_ref().map(Float::neg), &y, 1).unwrap(),
+        half.neg()
+    );
+    #[cfg(feature = "parallel")]
+    {
+        assert_eq!(std_dev_parallel(&xs[..8], 2).unwrap(), small(3));
+        assert_eq!(sample_std_dev_parallel(&xs, 2).unwrap(), small(3));
+        assert_eq!(correlation_parallel(&x, &y, 1).unwrap(), half);
+    }
+}

@@ -397,3 +397,117 @@ fn normalize_large_roots_before_storage() {
         assert_eq!(y.exponent(n), want);
     }
 }
+
+#[test]
+fn exact_coefficients_match_bernoulli_recurrence_by_residue() {
+    // Each residue on its own. This checks the pairing of a and q−a
+    // without using either that symmetry or the tangent number formula.
+    for chi in [
+        Chi::principal(1).unwrap(),
+        Chi::principal(2).unwrap(),
+        Chi::principal(15).unwrap(),
+        Chi::quadratic(-3).unwrap(),
+        Chi::quadratic(8).unwrap(),
+        quartic(),
+        quartic().induce(15).unwrap(),
+        Chi::from_exponents(
+            7,
+            3,
+            &[None, Some(0), Some(2), Some(1), Some(1), Some(2), Some(0)],
+        )
+        .unwrap(),
+    ] {
+        let q = Int::from(chi.modulus());
+        let mut want = vec![vec![Rational::ZERO; chi.order()]; 13];
+        for a in 1..=chi.modulus() {
+            let Some(e) = chi.exponent(a) else { continue };
+            let x = Rational::new(Int::from(a), q.clone());
+            let mut b = vec![Rational::ONE];
+            for (n, row) in want.iter_mut().enumerate() {
+                let m = n as u64 + 1;
+                // ∑_{j=0}^m binomial(m+1,j) B_j(x) = (m+1) x^m.
+                let mut sum = Rational::ZERO;
+                for (j, bj) in b.iter().enumerate() {
+                    sum += &bj.mul(&Rational::from(Int::binomial(m + 1, j as u64)));
+                }
+                let bm = x.pow(m as i32).sub(&sum.div(&Rational::from(m as i64 + 1)));
+                row[e] -= &bm.mul(&Rational::new(q.pow(n as u64), Int::from(m)));
+                b.push(bm);
+            }
+        }
+        for (n, coefficients) in want.into_iter().enumerate() {
+            assert_eq!(
+                chi.l_at_nonpositive_coefficients(n as u64),
+                Ok(coefficients)
+            );
+        }
+    }
+}
+
+#[test]
+fn high_degree_and_exact_value_budget() {
+    let zeta = Chi::principal(1).unwrap();
+    assert_eq!(
+        zeta.l_at_nonpositive(31),
+        Ok("7709321041217/16320".parse().unwrap())
+    );
+    // A trivial zero above the work limit must still report the limit.
+    let odd = Chi::quadratic(-4).unwrap().induce(65536).unwrap();
+    for n in [23, 513, u64::MAX] {
+        assert_eq!(odd.l_at_nonpositive(n), Err(Error::ResourceLimit));
+        assert_eq!(
+            odd.l_at_nonpositive_coefficients(n),
+            Err(Error::ResourceLimit)
+        );
+    }
+}
+
+#[test]
+#[ignore = "timing benchmark, run in release mode with --ignored --nocapture"]
+fn character_benchmarks() {
+    use std::{hint::black_box, time::Instant};
+
+    // Calibrate each batch independently so both cheap operations and
+    // millisecond-scale exact sums can be sampled on the same machine.
+    fn measure<T>(name: &str, op: impl Fn() -> T) {
+        let sample = |n| {
+            let start = Instant::now();
+            for _ in 0..n {
+                black_box(op());
+            }
+            start.elapsed().as_nanos()
+        };
+        let mut n = 1u32;
+        while n < 1 << 20 && sample(n) < 2_000_000 {
+            n *= 2;
+        }
+        let mut times = [0u128; 11];
+        for t in &mut times {
+            *t = sample(n);
+        }
+        times.sort_unstable();
+        println!("{name}: {:.1} ns/call", times[5] as f64 / f64::from(n));
+    }
+
+    let beta = Chi::quadratic(-4).unwrap();
+    measure("principal(65536)", || {
+        Chi::principal(black_box(65536)).unwrap()
+    });
+    measure("quadratic(65521)", || {
+        Chi::quadratic(black_box(65521)).unwrap()
+    });
+    measure("induce(65532)", || beta.induce(black_box(65532)).unwrap());
+    for (d, n) in [
+        (-4095, 0),
+        (65521, 1),
+        (4093, 15),
+        (1021, 63),
+        (-127, 128),
+        (5, 511),
+    ] {
+        let chi = Chi::quadratic(d).unwrap();
+        measure(&format!("L({}, D={d})", -(n as i64)), || {
+            chi.l_at_nonpositive(black_box(n)).unwrap()
+        });
+    }
+}

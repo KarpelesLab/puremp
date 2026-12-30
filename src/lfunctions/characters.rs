@@ -2,10 +2,11 @@
 use alloc::{vec, vec::Vec};
 
 use crate::{
-    Error, Float, Int, Rational, Result, RoundingMode,
-    float::bernoulli_coefficients,
+    Error, Float, Int, Result, RoundingMode,
     special::bounds::{Bounds, certify},
 };
+
+mod bernoulli;
 
 const MAX_MODULUS: usize = 65_536;
 
@@ -414,66 +415,6 @@ impl DirichletCharacter {
 }
 
 impl DirichletCharacter {
-    /// Exact L(−n,χ) as rational coefficients in powers of a root of unity.
-    /// For r = [`Self::order`], the result has length r and represents
-    /// ∑ cⱼ exp(2πi j/r). Coefficients are grouped by character exponent,
-    /// without reduction modulo the cyclotomic polynomial.
-    ///
-    /// Requires n ≤ 512 and modulus × (n + 1)² ≤ 2²⁵.
-    pub fn l_at_nonpositive_coefficients(&self, n: u64) -> Result<Vec<Rational>> {
-        // L(−n,χ) = −q^n/(n+1) ∑ χ(a) B_{n+1}(a/q).
-        let q = self.modulus() as u64;
-        if n > 512 || q * (n + 1).pow(2) > 1 << 25 {
-            return Err(Error::ResourceLimit);
-        }
-        let m = n + 1;
-        // Descending coefficients of −q^(m−1) B_m(x/q)/m. The shared
-        // Bernoulli generator gives B_{2j}/(2j).
-        let mut c = vec![Rational::ZERO; m as usize + 1];
-        c[0] = Rational::new(-Int::ONE, Int::from_u64(m * q));
-        c[1] = Rational::new(Int::ONE, Int::from(2));
-        let mut scale = Int::from_u64(q);
-        for (k, b) in (2..=m as usize)
-            .step_by(2)
-            .zip(bernoulli_coefficients(m / 2))
-        {
-            let f = Int::binomial(n, k as u64 - 1).mul(&scale);
-            c[k] = b.mul(&Rational::from(f)).neg();
-            scale = scale.mul_u64(q * q);
-        }
-        // Clear the shared denominator once. Every residue is then evaluated
-        // by Horner's rule over integers, with one reduction per root.
-        let d = c.iter().fold(Int::ONE, |l, x| l.lcm(x.denominator()));
-        let coeffs: Vec<_> = c
-            .iter()
-            .map(|x| x.numerator().mul(&d.div_exact(x.denominator())))
-            .collect();
-        let mut sums = vec![Int::ZERO; self.order()];
-        for a in 1..=self.modulus() {
-            if let Some(e) = self.exponent(a) {
-                let v = coeffs
-                    .iter()
-                    .fold(Int::ZERO, |v, c| v.mul_u64(a as u64).add(c));
-                sums[e] = sums[e].add(&v);
-            }
-        }
-        Ok(sums
-            .into_iter()
-            .map(|s| Rational::new(s, d.clone()))
-            .collect())
-    }
-
-    /// Exact L(−n,χ) for a real character, including the value at zero.
-    /// The generalized Bernoulli computation requires n ≤ 512 and
-    /// modulus × (n + 1)² ≤ 2²⁵.
-    pub fn l_at_nonpositive(&self, n: u64) -> Result<Rational> {
-        if !self.is_real() {
-            return Err(Error::Domain);
-        }
-        let sums = self.l_at_nonpositive_coefficients(n)?;
-        Ok(sums[0].sub(sums.get(1).unwrap_or(&Rational::ZERO)))
-    }
-
     /// Correctly rounded Dirichlet L(s,χ) for real s and a real character.
     ///
     /// Returns [`Error::Domain`] for nonreal characters, nonfinite inputs,

@@ -120,3 +120,16 @@ including guard bits, and at most 2¹⁹ progression terms per attempt.
 Large conductors, extreme exponents and unresolved rounding can return
 `Error::ResourceLimit`. For nonreal characters or arguments use
 `checked_complex_l`.
+
+### Timing exact values
+
+The Bernoulli sums pair residues a and q−a using the reflection law
+for Bernoulli polynomials. After the leading two terms the remaining
+powers differ by two, so evaluation uses Horner's rule in a² with one
+common denominator. The benchmark separates construction of character
+tables from evaluation on previously constructed characters.
+
+```sh
+cargo test --release --no-default-features --features lfunctions \
+  --test dirichlet_l character_benchmarks -- --ignored --nocapture
+```

@@ -1404,3 +1404,38 @@ True
 See [integration and initial value problems](NUMERICS.md) for synchronous
 Python callbacks, `solve_system`, tolerances and solver diagnostics. The [NumPy guide](NUMPY.md)
 covers object arrays, broadcasting, axis reductions and batched matrix products.
+
+### Exact polynomial roots
+
+Pass rational coefficients in ascending degree order. A Sturm sequence
+reuses the same integer chain for counts, isolation and rounding. Repeated
+roots count once. Python's `fractions.Fraction` is accepted anywhere a
+`Rational` is constructed, including in matrices and polynomial inputs.
+
+```pycon
+>>> from fractions import Fraction
+>>> from puremp import SturmSequence
+>>> s = SturmSequence([1, Fraction(-7, 2), 2, 2])
+>>> s.real_root_count
+2
+>>> s.has_all_roots_in(-2, Fraction(1, 2))
+True
+>>> s.count_real_roots_in(-2, Fraction(1, 2))
+1
+>>> [float(x) for x in s.real_roots(80)]
+[-2.0, 0.5]
+>>> float(s.real_root(1, 80))
+0.5
+
+```
+
+`has_all_roots_in` tests the closed interval including both endpoints
+and rejects non-real roots. Counts and `isolate_real_roots()` use
+`(lo, hi]`. `isolate_real_root(i)` and `real_root(i)` follow just
+one branch, indexed from zero. The coefficient limit is 129 entries,
+including trailing zeros, with the height check from Rust's
+`SturmSequence.checked_from_coefficients`. Rounding supports 1 to 4096
+bits in each of the five modes.
+
+`EulerFactor.direct_sum_power(n)` raises the local denominator to
+the nonnegative integer power n, including the unit when n is zero.

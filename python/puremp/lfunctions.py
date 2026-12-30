@@ -12,7 +12,7 @@ from . import (
 )
 
 __all__ = [
-    "CharacterFamily", "PowerFreePlan",
+    "CharacterFamily", "PowerFreePlan", "SturmSequence",
     "DirichletCharacter", "DirichletSeries", "EulerFactor", "EulerProductPlan", "MertensPlan",
     "PeriodicDirichletSeries", "QuadraticZeta",
     "QExpansion", "ModularFormBasis", "LevelOneCuspForm", "ManinRelations", "CriticalPeriods",
@@ -470,7 +470,7 @@ for _name in ("scaled_dual", "scaled_adjoint"):
     _factor.optional(_name, _E, _E, _I)
 for _name in ("direct_sum", "tensor", "exact_quotient"):
     _factor.optional(_name, _E, _E, _E)
-for _name in ("symmetric_power", "exterior_power", "base_change", "substitute_power"):
+for _name in ("symmetric_power", "exterior_power", "base_change", "substitute_power", "direct_sum_power"):
     _factor.optional(_name, _E, _E, _Size)
 _factor.optional("schur_trace", _I, _E, _ct.POINTER(_Size), _Size)
 _factor.optional("schur_functor", _E, _E, _ct.POINTER(_Size), _Size)
@@ -616,6 +616,10 @@ class EulerFactor(_Object):
 
     def tensor(self, other):
         return self._call("tensor", self, _expect(other, EulerFactor))
+
+    def direct_sum_power(self, copies):
+        """Repeat this factor in a direct sum. Zero copies give the unit."""
+        return self._call("direct_sum_power", self, _size(copies))
 
     def symmetric_power(self, k):
         return self._call("symmetric_power", self, _size(k))
@@ -1753,3 +1757,82 @@ class HeckePeriodRelations(_Object):
         """Return g with Lambda(g, 1 if s is odd else 2) equal to Lambda(form, s)."""
         return self._call("reference_form", self, _expect(form, LevelOneCuspForm),
                           _integer(s, 32), result=LevelOneCuspForm)
+
+
+_sturm = _API("sturm_sequence", aggregate=True)
+_Sturm = _sturm.ptr
+_sturm.optional("new", _Sturm, _M)
+for _name in ("real_root_count", "distinct_degree"):
+    _sturm.optional(_name, _Size, _Sturm)
+_sturm.optional("count_real_roots_in", _Size, _Sturm, _R, _R)
+_sturm.optional("has_all_roots_in", _CInt, _Sturm, _R, _R)
+_sturm.optional("squarefree_part", _M, _Sturm)
+_sturm.optional("isolate_real_roots", _M, _Sturm)
+_sturm.optional("isolate_real_root", _M, _Sturm, _Size)
+_sturm.optional("real_roots", _FM, _Sturm, _U64, _CInt)
+_sturm.optional("real_root", _F, _Sturm, _Size, _U64, _CInt)
+
+
+class SturmSequence(_Object):
+    """Cache exact root queries for up to 129 ascending rational coefficients.
+
+    Indices start at zero and count each distinct real root once in
+    increasing order. Large coefficient heights can raise ValueError.
+    """
+
+    __slots__ = ()
+    _api = _sturm
+
+    def __new__(cls, coefficients):
+        if isinstance(coefficients, (str, bytes)):
+            raise TypeError("expected a sequence of coefficients")
+        values = tuple(_islice(coefficients, 130))
+        if len(values) > 129:
+            raise ValueError("at most 129 coefficients are supported")
+        return cls._call("new", Matrix([values]))
+
+    @property
+    def distinct_degree(self):
+        """Number of distinct complex roots, including real roots."""
+        return _checked(_sturm.require("distinct_degree")(self), _MAX_SIZE)
+
+    @property
+    def real_root_count(self):
+        return _checked(_sturm.require("real_root_count")(self), _MAX_SIZE)
+
+    def count_real_roots_in(self, lo, hi):
+        """Count distinct real roots in (lo, hi]."""
+        count = _sturm.require("count_real_roots_in")(self, Rational(lo), Rational(hi))
+        return _checked(count, _MAX_SIZE)
+
+    def has_all_roots_in(self, lo, hi):
+        """Test whether every root is real and lies in [lo, hi]."""
+        value = _sturm.require("has_all_roots_in")(self, Rational(lo), Rational(hi))
+        return bool(_checked(value, -1))
+
+    def squarefree_part(self):
+        """Coefficients of the monic squarefree part, or () for zero."""
+        return _row(_sturm.require("squarefree_part")(self))
+
+    def isolate_real_roots(self):
+        """One half-open (lo, hi] isolating interval per distinct root."""
+        return tuple(self._call("isolate_real_roots", self, result=Matrix))
+
+    def _root_index(self, index):
+        index = _index(index)
+        if not 0 <= index < self.real_root_count:
+            raise IndexError("real root index out of range")
+        return index
+
+    def isolate_real_root(self, index):
+        """Isolate just the distinct root at a zero-based index."""
+        return _row(_sturm.require("isolate_real_root")(self, self._root_index(index)))
+
+    def real_roots(self, precision=53, rounding=RoundingMode.NEAREST):
+        """Round each distinct real root to 1 through 4096 bits."""
+        return self._call("real_roots", self, *_rounded(precision, rounding), result=FloatMatrix)[0]
+
+    def real_root(self, index, precision=53, rounding=RoundingMode.NEAREST):
+        """Round just the root at a zero-based index."""
+        return self._call("real_root", self, self._root_index(index),
+                          *_rounded(precision, rounding), result=Float)

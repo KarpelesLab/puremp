@@ -6,6 +6,7 @@ import ctypes as _ct
 from ctypes.util import find_library as _find_library
 from decimal import Decimal as _PyDecimal
 from enum import IntEnum as _IntEnum
+from fractions import Fraction as _Fraction
 import math as _math
 import operator as _op
 import os as _os
@@ -652,7 +653,7 @@ class Int(_Number):
 
 
 class Rational(_Number):
-    """Exact fraction built from integers, a numeric string or a finite float."""
+    """Exact ratio built from integers, a Fraction, a numeric string or a finite float."""
 
     __slots__ = ()
     _api = _r
@@ -665,8 +666,16 @@ class Rational(_Number):
                 return cls._own(_r.from_double(numerator), ValueError)
             if isinstance(numerator, str):
                 return cls._own(_r.from_str(_text(numerator)), ValueError)
-            denominator = 1
+            if isinstance(numerator, _Fraction):
+                numerator, denominator = numerator.numerator, numerator.denominator
+            else:
+                denominator = 1
         return cls._own(_r.new(Int(numerator), Int(denominator)), ZeroDivisionError)
+
+    def _coerce(self, other):
+        if isinstance(other, _Fraction):
+            return type(self)(other)
+        return super()._coerce(other)
 
     def __float__(self):
         return _r.to_double(self)
@@ -2504,7 +2513,7 @@ class FloatMatrix(_MatrixBase):
 
 from . import lfunctions
 from .lfunctions import (
-    CharacterFamily, PowerFreePlan,
+    CharacterFamily, PowerFreePlan, SturmSequence,
     DirichletCharacter, DirichletSeries, EulerFactor, EulerProductPlan, MertensPlan, QuadraticZeta,
     ComplexInterval, CriticalPeriods, HeckeEigenforms, HeckePeriodRelations,
     LevelOneCuspForm, ManinRelations, ModularFormBasis, PeriodicDirichletSeries, QExpansion,

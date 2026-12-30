@@ -42,12 +42,18 @@ fn work(s: &C, p: u64) -> Result<u64> {
 }
 
 fn root(e: usize, order: usize, w: u64) -> Result<Pair> {
-    // The character table is normalized, so 0 ≤ e < order ≤ 65536.
+    root_of_unity(e as u64, order as u64, w)
+}
+
+// Products of additive and multiplicative characters can have order
+// above 2³² even for a 16-bit modulus. Callers use 0 ≤ e < order ≤ 2³⁴
+// and w ≥ 48, so the doubled exponents fit exactly.
+pub(super) fn root_of_unity(e: u64, order: u64, w: u64) -> Result<Pair> {
     // Twelfth roots include every rational sine or cosine at a rational
     // turn. In particular, a shrinking interval around ±1/2 cannot
     // certify directed rounding if the angle itself is inexact.
     if (12 * e).is_multiple_of(order) {
-        let j = 12 * e / order;
+        let j = (12 * e / order) as usize;
         let cos = |i: usize| -> Result<B> {
             let x = match i {
                 0 | 6 => B::integer(1, w),
@@ -59,7 +65,7 @@ fn root(e: usize, order: usize, w: u64) -> Result<Pair> {
         };
         return Ok((cos(j)?, cos((j + 9) % 12)?));
     }
-    let turns = B::integer((2 * e) as u64, w).div(&B::integer(order as u64, w))?;
+    let turns = B::integer(2 * e, w).div(&B::integer(order, w))?;
     let (sl, cl) = turns.lo.checked_sin_cospi(w, Down)?;
     let (sh, ch) = turns.lo.checked_sin_cospi(w, Up)?;
     let (c, s) = (B { lo: cl, hi: ch }, B { lo: sl, hi: sh });

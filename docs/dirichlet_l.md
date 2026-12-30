@@ -93,6 +93,65 @@ assert_eq!(chi.primitive().induce(12)?, chi);
 # Ok::<(), puremp::Error>(())
 ```
 
+### Finite sums and root numbers
+
+The additive character uses the positive sign. For a character χ
+modulo q, `checked_gauss_sum_at(k, p, mode)` returns the sum
+
+```text
+τₖ(χ) = ∑ χ(a) exp(2πi k a/q),     0 ≤ a < q.
+```
+
+Use `checked_gauss_sum` for k = 1. The frequency can be negative or
+share a factor with q. For example, inducing the character modulo 4
+to modulus 8 removes the frequency-one term. At frequency two, both
+copies of the shorter period contribute.
+
+```rust
+use puremp::{Complex, Float, RoundingMode::Nearest, lfunctions::DirichletCharacter};
+
+let chi = DirichletCharacter::quadratic(-4)?.induce(8)?;
+let zero = Float::zero(64);
+assert_eq!(chi.checked_gauss_sum(64, Nearest)?, Complex::new(zero.clone(), zero.clone()));
+let twice = chi.checked_gauss_sum_at(2, 64, Nearest)?;
+assert_eq!(twice, Complex::new(zero, Float::from_f64(4., 64, Nearest)));
+# Ok::<(), puremp::Error>(())
+```
+
+For primitive χ of parity a, `checked_root_number` returns
+`τ₁(χ) / (iᵃ √q)`. This is the multiplier ε in
+`Λ(s,χ) = ε Λ(1−s,conj(χ))`. A primitive real character has ε = 1.
+For an imprimitive character call `primitive()` before asking for the
+root number. Its extra Euler factors enter the completed L-function
+separately.
+
+The Jacobi sum `J(χ,ψ) = ∑ χ(a) ψ(1−a)` uses two characters with the
+same modulus. The coefficient vector records the number of summands
+for each power of the common root of unity. Its order is the least
+common multiple of the two character orders.
+
+```rust
+use puremp::{Float, RoundingMode::Nearest, lfunctions::DirichletCharacter};
+
+let values = [None, Some(0), Some(1), Some(3), Some(2)];
+let chi = DirichletCharacter::from_exponents(5, 4, &values)?;
+assert_eq!(chi.jacobi_sum_coefficients(&chi)?, [0, 0, 1, 2]);
+let j = chi.checked_jacobi_sum(&chi, 64, Nearest)?;
+assert_eq!(j.re, Float::from_f64(-1., 64, Nearest));
+assert_eq!(j.im, Float::from_f64(-2., 64, Nearest));
+# Ok::<(), puremp::Error>(())
+```
+
+The numerical methods round each component once in the requested
+mode. Zero components are positive. To resolve cancellation and
+rounding ties, the implementation can test each component for
+rationality using exact traces of roots of unity. The trace of a
+root is a Ramanujan sum, evaluated by grouping exponents modulo
+divisors of the common order. This takes space linear in q.
+The precision must be positive and at most 8160 bits, reserving
+at least 32 guard bits. Ambiguous rounding at the working limit returns
+`Error::ResourceLimit`.
+
 ### How rounding is certified
 
 For a real character, `checked_l(s, p, mode)` evaluates the analytic

@@ -7,6 +7,7 @@ use crate::{
 };
 
 mod bernoulli;
+mod sums;
 
 const MAX_MODULUS: usize = 65_536;
 

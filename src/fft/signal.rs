@@ -1,5 +1,11 @@
-//! Linear products of real signals.
+//! Linear products of real and complex signals.
 use super::*;
+
+mod complex;
+pub(super) use complex::complex_product;
+pub use complex::{autocorrelate, correlate};
+#[cfg(feature = "parallel")]
+pub use complex::{autocorrelate_parallel, correlate_parallel};
 
 mod plan;
 pub use plan::RealConvolutionPlan;
@@ -261,13 +267,7 @@ fn multiply<const PAR: bool>(x: &mut [C], y: Option<&[C]>, correlate: bool, w: u
                     v.im.neg_assign();
                 }
             } else if correlate {
-                // The self-correlation spectrum is |X|².
-                work.mul.square_into(&mut work.ac, &v.re, Nearest).unwrap();
-                work.mul.square_into(&mut work.bd, &v.im, Nearest).unwrap();
-                work.scratch
-                    .add_into(&mut v.re, &work.ac, &work.bd, Nearest)
-                    .unwrap();
-                v.im = Float::zero(w);
+                work.power(v);
             } else {
                 work.product(v, v);
                 core::mem::swap(v, &mut work.temp);

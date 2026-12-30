@@ -254,6 +254,16 @@ impl Butterfly {
             .unwrap();
     }
 
+    // Replace a bin by its squared magnitude.
+    fn power(&mut self, v: &mut C) {
+        self.mul.square_into(&mut self.ac, &v.re, Nearest).unwrap();
+        self.mul.square_into(&mut self.bd, &v.im, Nearest).unwrap();
+        self.scratch
+            .add_into(&mut v.re, &self.ac, &self.bd, Nearest)
+            .unwrap();
+        v.im = Float::zero(v.re.precision());
+    }
+
     // All values are finite, at the working precision. The exponent
     // bounds checked before a transform leave room for every intermediate.
     fn apply(&mut self, left: &mut [C], right: &mut [C], roots: &[C], stride: usize, start: usize) {
@@ -342,15 +352,31 @@ fn finish_inverse<const PAR: bool>(data: &mut [C], w: u64) {
 }
 
 // Multiply by an already transformed kernel and transform back.
-fn spectral_product<const PAR: bool>(a: &mut [C], spectrum: Option<&[C]>, roots: &[C], w: u64) {
+fn spectral_product<const PAR: bool, const CORRELATE: bool>(
+    a: &mut [C],
+    spectrum: Option<&[C]>,
+    roots: &[C],
+    w: u64,
+) {
     radix_two::<PAR>(a, roots);
-    // For self-convolution the second spectrum is already in a.
+    // The inverse expects a conjugated spectrum. For correlation we
+    // need conj(X * conj(Y)) = conj(X) * Y, so conjugate before the
+    // product. With a shared input the product is real and nonnegative.
     batches::<PAR>(a, 512, |start, part| {
         let mut op = Butterfly::new(w);
         for (i, x) in (start..).zip(part) {
-            op.product(x, spectrum.map_or(&*x, |s| &s[i]));
+            if CORRELATE {
+                let Some(y) = spectrum else {
+                    op.power(x);
+                    continue;
+                };
+                x.im.neg_assign();
+                op.product(x, &y[i]);
+            } else {
+                op.product(x, spectrum.map_or(&*x, |s| &s[i]));
+                op.temp.im.neg_assign();
+            }
             core::mem::swap(x, &mut op.temp);
-            x.im.neg_assign();
         }
     });
     radix_two::<PAR>(a, roots);
@@ -424,7 +450,7 @@ impl Chirp {
                 core::mem::swap(out, &mut op.temp);
             }
         });
-        spectral_product::<PAR>(buffer, Some(&self.spectrum), roots, w);
+        spectral_product::<PAR, false>(buffer, Some(&self.spectrum), roots, w);
         batches::<PAR>(data, 512, |start, part| {
             let mut op = Butterfly::new(w);
             for (i, out) in (start..).zip(part) {
@@ -785,8 +811,10 @@ pub fn ifft_parallel(input: &[C], precision: u64) -> Result<Vec<C>> {
 
 /// Computes the linear convolution `c[k] = Σ a[j] b[k-j]`, with samples
 /// outside the inputs treated as zero. For two nonempty inputs the output
-/// has length `a.len() + b.len() - 1`. Otherwise it is empty. Uses a single
-/// padded FFT length. Passing the same slice twice reuses its spectrum.
+/// has length `a.len() + b.len() - 1`. Otherwise it is empty. Short
+/// products use exact sums with one rounding per output component.
+/// Longer products use a padded FFT. Passing the same slice twice
+/// reuses its spectrum.
 /// Errors are as for [`fft`].
 pub fn convolve(
     a: &[Complex<Float>],
@@ -800,39 +828,6 @@ pub fn convolve(
 #[cfg(feature = "parallel")]
 pub fn convolve_parallel(a: &[C], b: &[C], precision: u64) -> Result<Vec<C>> {
     convolution::<true>(a, b, precision)
-}
-
-fn convolution<const PAR: bool>(a: &[C], b: &[C], precision: u64) -> Result<Vec<C>> {
-    validate(a)?;
-    validate(b)?;
-    if precision == 0 {
-        return Err(Error::Domain);
-    }
-    if a.is_empty() || b.is_empty() {
-        return Ok(Vec::new());
-    }
-    let n = a.len().checked_add(b.len() - 1).ok_or(Error::Overflow)?;
-    let m = padded_length(n)?;
-    let w = working_precision(precision, m)?;
-    let pad = |input: &[C]| {
-        let mut buffer = Vec::with_capacity(m);
-        buffer.extend(input.iter().map(|z| rounded(z, w)));
-        buffer.resize(m, zero(w));
-        buffer
-    };
-    let mut x = pad(a);
-    let roots = roots(m, w);
-    let y = (!core::ptr::eq(a, b)).then(|| {
-        let mut y = pad(b);
-        radix_two::<PAR>(&mut y, &roots);
-        y
-    });
-    spectral_product::<PAR>(&mut x, y.as_deref(), &roots, w);
-    x.truncate(n);
-    for z in &mut x {
-        round_output(z, precision);
-    }
-    Ok(x)
 }
 
 #[cfg(feature = "matrix")]
@@ -859,11 +854,18 @@ pub use cosine::{DctPlan, dct, dst_ii, idct, idst_ii};
 pub use cosine::{dct_parallel, dst_ii_parallel, idct_parallel, idst_ii_parallel};
 
 mod signal;
+use signal::complex_product as convolution;
 #[cfg(feature = "poly")]
 use signal::real_product;
-pub use signal::{RealConvolutionPlan, autocorrelate_real, convolve_real, correlate_real};
+pub use signal::{
+    RealConvolutionPlan, autocorrelate, autocorrelate_real, convolve_real, correlate,
+    correlate_real,
+};
 #[cfg(feature = "parallel")]
-pub use signal::{autocorrelate_real_parallel, convolve_real_parallel, correlate_real_parallel};
+pub use signal::{
+    autocorrelate_parallel, autocorrelate_real_parallel, convolve_real_parallel,
+    correlate_parallel, correlate_real_parallel,
+};
 
 mod real;
 pub use real::{irfft, rfft};

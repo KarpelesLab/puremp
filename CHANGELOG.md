@@ -35,9 +35,13 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
 - [Conjugate transpose and complex matrix products](docs/numerics.md#complex-matrix-products),
   including direct column inner products for Gram matrices and parallel
   variants with identical rounding.
+- [Complex cross-correlation and autocorrelation](docs/fft.md#complex-signals)
+  with serial and parallel execution.
 
 ### Performance
 
+- Short complex convolutions and correlations round each component
+  directly from the exact sum of products, avoiding FFT setup.
 - Complex QR, SVD, Schur, matrix functions and triangular solves
   accumulate products before rounding. SVD reuses squared lengths of
   unchanged columns. Matrix functions skip zeros in sparse columns.

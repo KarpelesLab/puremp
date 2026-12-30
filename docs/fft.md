@@ -177,6 +177,19 @@ assert_eq!(autocorrelate_real(&a, 96)?, [14., 8., 3.].map(sample));
 # Ok::<(), puremp::Error>(())
 ```
 
+### Complex signals
+
+Use `convolve`, `correlate` and `autocorrelate` for `Complex<Float>`
+samples. Lag order and lengths follow the real operations. Complex
+correlation conjugates the **second** argument, so the value at lag ℓ
+is Σ a[j + ℓ] conj(b[j]). For autocorrelation the zero lag is real
+and the negative lags are conjugates of the positive lags.
+
+Short windows accumulate the exact real and imaginary terms and round
+once per component. Longer products use a padded FFT. Autocorrelation
+needs just one forward transform, followed by an inverse transform
+of the squared magnitudes. All three functions have `_parallel` forms.
+
 ### Repeated filtering
 
 `RealConvolutionPlan::new(&kernel, precision)` prepares a fixed kernel

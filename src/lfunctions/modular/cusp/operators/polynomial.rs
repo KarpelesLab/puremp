@@ -60,7 +60,7 @@ impl ModularFormBasis {
 
 // The division-free ring method suffices for small spaces. At high
 // weights, multiplying growing integer minors dominates its cost.
-fn characteristic(matrix: &Matrix<Int>, weight: u32, m: usize) -> Vec<Int> {
+pub(super) fn characteristic(matrix: &Matrix<Int>, weight: u32, m: usize) -> Vec<Int> {
     let d = matrix.rows();
     if d == 0 {
         return vec![Int::ONE];

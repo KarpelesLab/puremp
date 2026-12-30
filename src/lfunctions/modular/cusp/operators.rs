@@ -7,9 +7,11 @@ use super::{LevelOneCuspForm, ModularFormBasis};
 use crate::{Int, Matrix, Rational, Result, lfunctions::EulerFactor};
 use alloc::{vec, vec::Vec};
 
+mod eigenforms;
 mod polynomial;
 mod trace;
 mod word;
+pub use eigenforms::HeckeEigenforms;
 use trace::TraceFormula;
 
 impl ModularFormBasis {

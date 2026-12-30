@@ -9,6 +9,7 @@ mod operators;
 mod periods;
 use central::Central;
 
+pub use operators::HeckeEigenforms;
 pub use periods::{CriticalPeriods, HeckePeriodRelations, ManinRelations};
 
 const MAX_PRECISION: u64 = 4096;

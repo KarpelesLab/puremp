@@ -402,6 +402,14 @@ assert_eq!(t[2], b.cusp_hecke_trace(4)? + Int::from(2).pow(24));
 # Ok::<(), puremp::Error>(())
 ```
 
+### Normalized eigenforms
+
+For a nonempty cusp space, `basis.cusp_eigenforms()?` returns
+[`HeckeEigenforms`](crate::lfunctions::HeckeEigenforms). Its integral
+polynomials give exact normalized Fourier coefficients for every
+root of the characteristic polynomial of T₂. The constructor
+verifies that all roots are simple.
+
 ### Characteristic polynomials and local factors
 
 The coefficient order in `basis.cusp_hecke_polynomial(m)` is ascending.

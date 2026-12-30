@@ -225,6 +225,12 @@ impl EulerFactor {
         Ok(Self(self.0.schur_functor(&partition(rows)?)?))
     }
 
+    /// Repeated direct sum, with zero copies giving the unit factor.
+    #[wasm_bindgen(js_name=directSumPower)]
+    pub fn direct_sum_power(&self, copies: f64) -> JsResult<Self> {
+        Ok(Self(self.0.direct_sum_power(unsigned(copies, "copies")?)?))
+    }
+
     #[wasm_bindgen(js_name=symmetricPower)]
     pub fn symmetric_power(&self, k: f64) -> JsResult<Self> {
         Ok(Self(self.0.symmetric_power(unsigned(k, "power")?)?))

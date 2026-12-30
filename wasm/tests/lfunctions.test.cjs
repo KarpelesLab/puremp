@@ -2,6 +2,7 @@ const assert = require('node:assert/strict');
 const test = require('node:test');
 const {
     CharacterFamily, PeriodicDirichletSeries, PowerFreePlan,
+    SturmSequence,
     Float, Interval, CertifiedZero, Rational, RationalVector, ComplexValue,
     DirichletCharacter: Character, QuadraticZeta,
     Int, IntVector, IntMatrix, EulerFactor, EulerProductPlan, DirichletSeries, MertensPlan,
@@ -236,6 +237,9 @@ test('Euler factors copy inputs and expand in ascending order', () => {
     assert.deepEqual(terms(factor.powerSums(3)), ['2', '5', '13', '35']);
     const matrix = new IntMatrix(2, 2, integers(2, 0, 0, 3));
     assert.deepEqual(terms(EulerFactor.fromMatrix(matrix).denominator), terms(factor.denominator));
+    assert.deepEqual(terms(factor.directSumPower(0).denominator), ['1']);
+    assert.deepEqual(terms(factor.directSumPower(2).denominator), terms(factor.directSum(factor).denominator));
+    assert.throws(() => factor.directSumPower(-1), /integer/);
     const square = factor.symmetricPower(2);
     const wedge = factor.exteriorPower(2);
     assert.deepEqual(terms(wedge.denominator), ['1', '-6']);
@@ -1160,4 +1164,49 @@ test('large cusp operators and characteristic polynomial reconstruction on wasm3
     assert.equal(polynomial.length, b.cuspDimension + 1);
     assert.equal(polynomial.get(20).toString(), '1');
     assert.equal(polynomial.get(19).compare(b.cuspHeckeTrace(2).neg()), 0);
+});
+
+test('Sturm intervals, distinct roots and directed rounding', () => {
+    function chain(...cs) {
+        const v = new RationalVector();
+        for (const c of cs) {
+            const q = new Rational(String(c));
+            v.push(q);
+            q.free();
+        }
+        try {
+            return new SturmSequence(v);
+        } finally {
+            v.free();
+        }
+    }
+    const p = chain(1, '-7/2', 2, 2);
+    const lo = new Rational('-2'), hi = new Rational('1/2');
+    assert.equal(p.distinctDegree, 2);
+    assert.equal(p.realRootCount, 2);
+    assert.equal(p.hasAllRootsIn(lo, hi), true);
+    assert.equal(p.countRealRootsIn(lo, hi), 1);
+    assert.deepEqual(terms(p.squarefreePart()), ['-1', '3/2', '1']);
+    const pairs = p.isolateRealRoots();
+    assert.equal(pairs.length, 4);
+    for (let i = 0; i < 2; ++i) {
+        const b = p.isolateRealRoot(i);
+        assert.equal(p.countRealRootsIn(b.get(0), b.get(1)), 1);
+        assert.deepEqual(terms(b), terms(pairs).slice(2 * i, 2 * i + 2));
+    }
+    const roots = p.realRoots(77);
+    p.free();
+    assert.equal(roots.get(0).toNumber(), -2);
+    assert.equal(roots.get(1).toNumber(), 0.5);
+    const q = chain(-2, 0, 1);
+    for (const mode of ['nearest', 'zero', 'away', 'up', 'down']) {
+        assert.equal(q.realRoot(1, 127, mode).compare(f(2).sqrt(127, mode)), 0);
+    }
+    assert.throws(() => q.realRoot(2, 50), /bounds/);
+    assert.throws(() => q.isolateRealRoot(1.25), /integer/);
+    assert.throws(() => q.realRoots(4097), /precision/);
+    assert.throws(() => q.realRoots(12, 'bad'), /rounding/);
+    assert.throws(() => chain(...Array(130).fill(1)), /limit/);
+    assert.equal(chain().realRoots(65).length, 0);
+    assert.equal(chain(1, 0, 1).hasAllRootsIn(lo, hi), false);
 });

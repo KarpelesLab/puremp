@@ -764,3 +764,24 @@ const right = g.completedL(2, 96);
 console.log(left.compare(right)); // 0
 for (const x of [right, left, g, table, f, expansion, basis]) x.free();
 ```
+
+## Polynomial roots
+
+`new SturmSequence(coefficients)` copies a `RationalVector` of up to
+129 coefficients in ascending degree order. The constructor checks the
+same height budget as Rust's `SturmSequence::checked_from_coefficients`.
+Use `realRootCount` for the number of distinct real roots and
+`distinctDegree` to include non-real roots. `squarefreePart()` returns
+the monic squarefree polynomial as a `RationalVector`, empty for zero.
+
+- `countRealRootsIn(lo, hi)` counts roots in (lo, hi].
+  `hasAllRootsIn(lo, hi)` checks that every root is real and belongs to
+  [lo, hi]. Both endpoints are `Rational` handles.
+- `isolateRealRoots()` gives a flat `RationalVector` of consecutive
+  (lo, hi] pairs. `isolateRealRoot(i)` returns just one pair.
+- `realRoots(bits, mode?)` gives a `FloatVector` of correctly rounded
+  roots using 1 through 4096 bits. `realRoot(i, bits, mode?)` gives a
+  single `Float`. Indices run from zero in ascending root order.
+
+The `EulerFactor` method `directSumPower(copies)` repeats a local factor
+in a direct sum. Zero copies give the unit denominator.

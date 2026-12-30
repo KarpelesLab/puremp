@@ -478,5 +478,10 @@ evaluate!(
     Float::checked_hardy_z
 );
 
+evaluate!(
+    puremp_float_hardy_z_derivative(t: PurempFloat) -> PurempFloat,
+    Float::checked_hardy_z_derivative
+);
+
 mod series;
 pub use series::*;

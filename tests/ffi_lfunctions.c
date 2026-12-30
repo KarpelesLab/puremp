@@ -213,6 +213,57 @@ static void stieltjes(void) {
     assert(!puremp_float_stieltjes_constants(0, 0, 0));
 }
 
+static void hardy(void) {
+    PurempFloat *a = puremp_float_from_double(14.125, 96);
+    PurempFloat *b = puremp_float_from_double(15, 96);
+    PurempFloat *tol = puremp_float_from_double(1e-18, 96);
+    PurempFloat *zero = puremp_float_from_double(0, 96);
+    expect(puremp_float_hardy_z_derivative(a, 53, 0), 0.79188710000417815944384907);
+    assert(!puremp_float_hardy_z_derivative(a, 53, 5));
+    PurempInterval *bracket = puremp_interval_new(a, b, 96);
+    int unique = -1;
+    size_t calls = SIZE_MAX;
+    assert(!puremp_interval_hardy_z_zero(bracket, tol, 2, &unique, &calls));
+    assert(!puremp_interval_hardy_z_zero(bracket, zero, 96, &unique, &calls));
+    assert(!puremp_interval_hardy_z_zero(NULL, tol, 96, &unique, &calls));
+    assert(!puremp_interval_hardy_z_zero(bracket, NULL, 96, &unique, &calls));
+    assert(unique == -1 && calls == SIZE_MAX);
+    PurempInterval *root = puremp_interval_hardy_z_zero(bracket, tol, 96, &unique, &calls);
+    assert(root && unique == 1 && calls > 2 && calls <= 96);
+    puremp_interval_free(bracket);
+    PurempFloat *lo = puremp_interval_lower(root);
+    PurempFloat *hi = puremp_interval_upper(root);
+    PurempFloat *width = puremp_float_sub(hi, lo, 96, 2);
+    assert(width && puremp_float_cmp(width, tol) <= 0);
+    expect(lo, 14.13472514173469379045725);
+    expect(hi, 14.13472514173469379045725);
+    puremp_float_free(width);
+    PurempInterval *range = puremp_interval_hardy_z(root);
+    PurempInterval *slope = puremp_interval_hardy_z_derivative(root);
+    assert(puremp_interval_contains(range, zero) == 1);
+    assert(puremp_interval_contains(slope, zero) == 0);
+    puremp_interval_free(range);
+    puremp_interval_free(slope);
+    puremp_interval_free(root);
+
+    PurempFloat *end = puremp_float_from_double(26, 96);
+    PurempFloat *wide = puremp_float_from_double(12, 96);
+    bracket = puremp_interval_new(a, end, 96);
+    root = puremp_interval_hardy_z_zero(bracket, wide, 2, &unique, &calls);
+    assert(root && !unique && calls == 2);
+    puremp_interval_free(root);
+    root = puremp_interval_hardy_z_zero(bracket, wide, 2, NULL, NULL);
+    assert(root);
+    puremp_interval_free(root);
+    puremp_interval_free(bracket);
+    puremp_float_free(end);
+    puremp_float_free(wide);
+    puremp_float_free(a);
+    puremp_float_free(b);
+    puremp_float_free(tol);
+    puremp_float_free(zero);
+}
+
 int main(void) {
     PurempFloat *zero = puremp_float_from_double(0, 53);
     PurempFloat *one = puremp_float_from_double(1, 53);
@@ -222,6 +273,7 @@ int main(void) {
     PurempComplex *z2 = puremp_complex_new(two, zero);
     special_values();
     stieltjes();
+    hardy();
     characters(one, s);
     hurwitz(zero, one, s);
     expect(puremp_float_dirichlet_eta(one, 3, 2), 0.75);

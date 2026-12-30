@@ -191,6 +191,49 @@ elementary_interval!(
     "Certified tangent enclosure, excluding poles."
 );
 
+elementary_interval!(
+    puremp_interval_hardy_z,
+    checked_hardy_z,
+    "Certified enclosure of Hardy Z on a height interval."
+);
+elementary_interval!(
+    puremp_interval_hardy_z_derivative,
+    checked_hardy_z_derivative,
+    "Certified enclosure of the derivative of Hardy Z."
+);
+
+/// Refine a sign-changing bracket of Hardy Z to absolute width at most
+/// tolerance. A successful result encloses at least one zero. The uniqueness
+/// flag applies only to the returned bracket. The evaluation count includes
+/// both function and derivative evaluations. Failure gives null and leaves
+/// the optional outputs untouched.
+///
+/// # Safety
+/// Non-null input handles must be live. Non-null output pointers must
+/// point to writable locations disjoint from one another and the inputs.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn puremp_interval_hardy_z_zero(
+    t: *const PurempInterval,
+    tolerance: *const PurempFloat,
+    budget: usize,
+    unique: *mut c_int,
+    evaluations: *mut usize,
+) -> *mut PurempInterval {
+    catch_pointer(|| {
+        let t = &unsafe { t.as_ref() }?.0;
+        let tolerance = &unsafe { tolerance.as_ref() }?.0;
+        let zero = t.hardy_z_zero(tolerance, budget).ok()?;
+        let output = Box::new(PurempInterval(interval(zero.enclosure)?));
+        if !unique.is_null() {
+            unsafe { unique.write(c_int::from(zero.unique)) };
+        }
+        if !evaluations.is_null() {
+            unsafe { evaluations.write(zero.evaluations) };
+        }
+        Some(Box::into_raw(output))
+    })
+}
+
 // SAFETY: A nonempty, non-null data array is readable for count items.
 // The converter borrows any handles only for this call. Validate dimensions
 // and reserve the complete result before reading the first item.

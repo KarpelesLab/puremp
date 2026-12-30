@@ -611,6 +611,7 @@ PurempFloat *puremp_float_riemann_xi(const PurempFloat *s, uint64_t precision, i
 PurempComplex *puremp_complex_riemann_xi(const PurempComplex *s, uint64_t precision, int rounding);
 PurempFloat *puremp_float_riemann_siegel_theta(const PurempFloat *t, uint64_t precision, int rounding);
 PurempFloat *puremp_float_hardy_z(const PurempFloat *t, uint64_t precision, int rounding);
+PurempFloat *puremp_float_hardy_z_derivative(const PurempFloat *t, uint64_t precision, int rounding);
 
 /* The regularized functions subtract 1/(s-1) and continue through s=1.
  * Derivatives are first derivatives in s, after regularization when requested.
@@ -883,6 +884,19 @@ PurempInterval *puremp_interval_ln(const PurempInterval *a); /* Requires a stric
 PurempInterval *puremp_interval_sin(const PurempInterval *a);
 PurempInterval *puremp_interval_cos(const PurempInterval *a);
 PurempInterval *puremp_interval_tan(const PurempInterval *a); /* NULL across a pole */
+
+/* Enclose Hardy Z or its derivative on a height interval in [-1024,1024].
+ * For a certified critical-line zero, supply a sign-changing bracket and
+ * a positive absolute tolerance. The returned interval contains at least
+ * one zero and has width at most the tolerance. On success unique is 1 if
+ * uniqueness in the returned interval was proved and 0 otherwise. The
+ * evaluation count includes function and derivative calls. Either output
+ * pointer may be NULL. Failure returns NULL and leaves both outputs intact.
+ */
+PurempInterval *puremp_interval_hardy_z(const PurempInterval *t);
+PurempInterval *puremp_interval_hardy_z_derivative(const PurempInterval *t);
+PurempInterval *puremp_interval_hardy_z_zero(const PurempInterval *t, const PurempFloat *tolerance,
+    size_t budget, int *unique, size_t *evaluations);
 
 /* Exact matrices. Pass rows*cols rational handles in row-major order,
  * or NULL for zero entries. Dimension and rank queries return SIZE_MAX

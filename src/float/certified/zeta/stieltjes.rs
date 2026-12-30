@@ -41,15 +41,17 @@ fn power(x: &B, j: usize) -> Result<B> {
 // series by 1+z. Thereafter combine (1+z/(2k−2))(1+z/(2k−1)) to
 // use one division per entry. Descending updates retain the two
 // lower coefficients needed by the quadratic factor.
-fn advance(row: &mut [B], k: u64, w: u64) -> Result<()> {
+fn advance(row: &mut [B], k: u64) -> Result<()> {
+    // For n ≤ 256 and w ≤ 8192, k < 2048. Every integer multiplier
+    // and divisor fits in one word. The left operand sets the precision.
     let (a, b) = (2 * k - 2, 2 * k - 1);
-    let divisor = B::integer(a * b, w);
+    let divisor = B::integer(a * b, 32);
     for j in (1..row.len()).rev() {
         let r = j as u64;
-        let mut change = row[j - 1].mul(&B::integer((a + b) * r, w))?;
+        let mut change = row[j - 1].mul(&B::integer((a + b) * r, 32))?;
         if k > 1 {
             if j > 1 {
-                change = change.sub(&row[j - 2].mul(&B::integer(r * (r - 1), w))?);
+                change = change.sub(&row[j - 2].mul(&B::integer(r * (r - 1), 32))?);
             }
             change = change.div(&divisor)?;
         }
@@ -62,7 +64,13 @@ fn enclose(a: &Rational, first: usize, n: usize, w: u64) -> Result<Vec<B>> {
     let one = B::integer(1, w);
     let offset = B::at(|r| Ok(Float::from_rational(a, w, r)))?;
     let factorial = Int::factorial(n as u64);
-    let terms = (w + u64::from(factorial.bit_len())).div_ceil(6) + 4;
+    // For high derivatives a larger Cauchy circle offsets most of
+    // the factorial loss. Pick a power of two near n/8 so the rescaling
+    // is exact. The explicit remainder below decides sufficiency.
+    let log_radius = u64::from(n.max(1).ilog2().saturating_sub(3));
+    let radius = 1 << log_radius;
+    let loss = u64::from(factorial.bit_len()).saturating_sub(n as u64 * log_radius);
+    let terms = ((w + loss).div_ceil(6) + 4).max(radius);
     let shift = terms + 8;
     let mut sums = vec![B::integer(0, w); n + 1 - first];
     // The finite terms are (ln x)^j / x. For a single high order,
@@ -108,31 +116,39 @@ fn enclose(a: &Rational, first: usize, n: usize, w: u64) -> Result<Vec<B>> {
     let mut factor = one;
     for (i, c) in bernoulli_coefficients(terms).enumerate() {
         let k = i as u64 + 1;
-        advance(&mut row, k, w)?;
+        advance(&mut row, k)?;
         factor = factor.mul(&inverse_square)?;
         let weight = B::at(|r| Ok(Float::from_rational(&c, w, r)))?.mul(&factor)?;
         for (sum, x) in sums.iter_mut().zip(&row[first..]) {
             *sum = sum.add(&x.mul(&weight)?);
         }
         if k == terms {
-            // On |z|=1, |(1+z)_{2k}|/(2k)! ≤ 2k+1. Integrating
-            // |B_{2k}| x^(−2k) for x≥t bounds the periodic Bernoulli
-            // remainder by |B_{2k}| t^(1−2k) (2k+1)/(2k−1).
-            // The ratio is ≤3. Cauchy's bound on the unit circle
-            // adds only the factorial converting to our convention.
-            let mut radius = weight.magnitude().checked_mul(&t.hi, w, Up)?.checked_mul(
-                &B::integer(6 * k, w).hi,
-                w,
-                Up,
-            )?;
+            // On |z|=r, |(1+z)_{2k}|/(2k)! ≤ binom(2k+r,r).
+            // Integrating x^(−1−2k+r) gives t^(r−2k)/(2k−r).
+            // The weight includes t^(−2k)/(2k), and 2k/(2k−r) ≤ 2.
+            // Cauchy's bound for the jth derivative adds j!/r^j.
+            let binomial = Int::binomial(2 * k + radius, radius);
+            let mut power = t.hi.clone();
+            for _ in 0..log_radius {
+                power = power.checked_mul(&power, w, Up)?;
+            }
+            let mut error = weight
+                .magnitude()
+                .checked_mul(&power, w, Up)?
+                .checked_mul(&Float::from_int(&binomial, w, Up), w, Up)?
+                .checked_ldexp(1)?;
             if first != 0 {
-                radius = radius.checked_mul(&Float::from_int(&factorial, w, Up), w, Up)?;
+                error = error
+                    .checked_mul(&Float::from_int(&factorial, w, Up), w, Up)?
+                    .checked_ldexp(-((n as u64 * log_radius) as i64))?;
             }
             for (j, sum) in sums.iter_mut().enumerate() {
-                if j > 1 {
-                    radius = radius.checked_mul(&indices[j].hi, w, Up)?;
+                if j != 0 {
+                    error = error
+                        .checked_mul(&indices[j].hi, w, Up)?
+                        .checked_ldexp(-(log_radius as i64))?;
                 }
-                *sum = sum.widen(&radius);
+                *sum = sum.widen(&error);
             }
         }
     }

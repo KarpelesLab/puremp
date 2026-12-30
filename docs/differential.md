@@ -312,7 +312,7 @@ and first derivatives, gamma, log gamma, digamma, polygamma, xi,
 Riemann–Siegel theta, Hardy Z and its derivative, Dirichlet eta and
 beta, L-values, L-derivatives and completions. The fixed cases include
 a generalized Stieltjes constant. Use `--family stieltjes` to sample
-more offsets and orders through 128, checking scalar and batched
+more offsets and orders through 256, checking scalar and batched
 evaluation against one another and against `mpmath.stieltjes`.
 Use `--family gamma` to stress gamma, log gamma and both archimedean
 factors near the real axis, with heights down to 2⁻⁵¹².

@@ -65,9 +65,11 @@ assert_eq!(v[1].neg(), one.checked_hurwitz_zeta_regularized_derivative_rational(
 ```
 
 A batch shares logarithms, endpoint powers and a Taylor recurrence
-for the Bernoulli corrections. Cauchy’s coefficient bound on |z| = 1
-turns a single integral remainder estimate into an error for every
-order. The limits are n ≤ 256 and 8192 working bits.
+for the Bernoulli corrections. Cauchy’s coefficient bound on |z| = r
+turns one integral remainder estimate into an error for every order.
+For higher orders, increasing r in powers of two reduces the factor
+j!/rʲ in the bound for the jth derivative. The limits are n ≤ 256
+and 8192 working bits.
 
 ### Digamma and polygamma
 

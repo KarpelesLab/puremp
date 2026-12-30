@@ -192,3 +192,23 @@ fn high_orders_and_tiny_offsets() {
         Ok(Float::from_f64(96., 2, Nearest))
     );
 }
+
+#[test]
+fn largest_cauchy_radius() {
+    // The last coefficient agrees with mpmath 1.4.1 at 110 and
+    // 160 decimal digits. The batch uses radius 32, while individual
+    // coefficients through order 255 use radius 16 or smaller.
+    let p = 151;
+    let m = TowardNegative;
+    let a = "1/3".parse::<Rational>().unwrap();
+    let batch = Float::checked_generalized_stieltjes_constants_rational(256, &a, p, m).unwrap();
+    let reference = "10664735383146867493037504931114689023562493335539851727810137633920786004858579387.975972684"
+        .parse::<Rational>().unwrap();
+    assert_eq!(batch[256], Float::from_rational(&reference, p, m));
+    for n in [0, 127, 255] {
+        assert_eq!(
+            Float::checked_generalized_stieltjes_rational(n, &a, p, m),
+            Ok(batch[n as usize].clone())
+        );
+    }
+}

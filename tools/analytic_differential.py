@@ -108,7 +108,7 @@ def generated(seed, index, override=None):
     if family == "stieltjes":
         a, b = rng.choice(((1, 1), (1, 3), (1, 4), (3, 2), (5, 7), (9, 4),
                            (rng.randint(1, 13), rng.randint(1, 13))))
-        order = rng.choice((0, 1, 2, 3, 4, 5, 8, 12, 16, 24, 32, 64, 128))
+        order = rng.choice((0, 1, 2, 3, 4, 5, 8, 12, 16, 24, 32, 64, 127, 128, 255, 256))
         return (family, p, 0, 0, 0, a, b, order)
     shift = rng.randint(1, 12)
     unit = 1 << shift

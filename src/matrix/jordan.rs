@@ -164,3 +164,81 @@ impl M {
         Ok(result)
     }
 }
+
+impl M {
+    // Factor A^k = C R at the first stable rank. R has full row rank,
+    // so reducing A C instead of A^(k+1) loses no image columns.
+    fn stable_power(&self, limit: usize) -> Option<(Self, Self, usize)> {
+        if !self.is_square() {
+            return None;
+        }
+        let n = self.rows;
+        let (mut c, mut r) = self.rank_factorization();
+        if c.cols() == n {
+            return Some((Self::identity(n), Self::identity(n), 0));
+        }
+        let mut k = 1;
+        while c.cols() != 0 {
+            let (next, change) = self.mul(&c).rank_factorization();
+            if next.cols() == c.cols() {
+                break;
+            }
+            if k == limit {
+                return None;
+            }
+            k += 1;
+            c = next;
+            r = change.mul(&r);
+        }
+        Some((c, r, k))
+    }
+
+    /// Spectral projector onto the entire generalized eigenspace at λ
+    /// along the other primary components. This idempotent commutes with
+    /// A and need not be symmetric. Zero if λ is absent. Returns `None`
+    /// for nonsquare input.
+    pub fn spectral_projector(&self, eigenvalue: &Q) -> Option<Self> {
+        if !self.is_square() {
+            return None;
+        }
+        let (c, r, k) = self.shifted(eigenvalue).stable_power(usize::MAX)?;
+        let n = self.rows;
+        if k == 0 {
+            return Some(Self::zeros(n, n));
+        }
+        if c.cols() == 0 {
+            return Some(Self::identity(n));
+        }
+        // The stable image and kernel are complementary, so R C is
+        // invertible. C (R C)^−1 R projects onto the stable image.
+        Some(Self::identity(n).sub(&c.mul(&r.mul(&c).solve_columns(&r)?)))
+    }
+
+    fn drazin(&self, limit: usize) -> Option<(Self, usize)> {
+        let (c, r, k) = self.stable_power(limit)?;
+        if k == 0 {
+            return Some((self.inverse()?, 0));
+        }
+        if c.cols() == 0 {
+            return Some((Self::zeros(self.rows, self.rows), k));
+        }
+        // On im C, A C = C H with H invertible. Thus R A C = R C H
+        // and C (R A C)^−1 R applies H^−1 on im C, killing ker R.
+        let core = r.mul(&self.mul(&c));
+        Some((c.mul(&core.solve_columns(&r)?), k))
+    }
+
+    /// Drazin inverse and index k of a square matrix. The index is the
+    /// least k ≥ 0 for which Aᵏ and Aᵏ⁺¹ have equal rank. The inverse
+    /// vanishes on the generalized nullspace and inverts A on im Aᵏ.
+    /// Returns `None` for nonsquare input.
+    pub fn drazin_inverse(&self) -> Option<(Self, usize)> {
+        self.drazin(usize::MAX)
+    }
+
+    /// Group inverse, the Drazin inverse when rank(A²) = rank(A).
+    /// Returns `None` if this equality fails or A is nonsquare.
+    pub fn group_inverse(&self) -> Option<Self> {
+        self.drazin(1).map(|(d, _)| d)
+    }
+}

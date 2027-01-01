@@ -92,3 +92,62 @@ fn all_small_partitions() {
     assert!(a.jordan_chains(&Q::ONE).is_none());
     assert!(a.jordan_block_lengths(&Q::ONE).is_none());
 }
+
+fn drazin(a: &M, d: &M, index: usize) {
+    let (x, k) = a.drazin_inverse().unwrap();
+    assert_eq!(k, index);
+    assert_eq!(&x, d);
+    assert_eq!(a.group_inverse().as_ref(), (k <= 1).then_some(d));
+    assert_eq!(x.mul(a), a.mul(&x));
+    assert_eq!(x.mul(a).mul(&x), x);
+    let mut power = M::identity(a.rows());
+    for _ in 0..k {
+        let next = power.mul(a);
+        assert!(next.rank() < power.rank());
+        power = next;
+    }
+    assert_eq!(power.mul(a).mul(&x), power);
+    assert_eq!(
+        a.spectral_projector(&Q::ZERO).unwrap(),
+        M::identity(a.rows()).sub(&a.mul(&x))
+    );
+}
+
+#[test]
+fn stable_image_inverses_and_nonsymmetric_projectors() {
+    for k in 0..=6 {
+        let n = 4 + k;
+        let s = change(n);
+        let inv = s.inverse().unwrap();
+        let transform = |x: &M| s.mul(x).mul(&inv);
+        let mut a = M::zeros(n, n);
+        let mut d = M::zeros(n, n);
+        let mut p = M::zeros(n, n);
+        block(&mut a, 0, k, &Q::ZERO);
+        block(&mut a, k, 2, &Q::from(2));
+        block(&mut p, k, 1, &Q::ONE);
+        block(&mut p, k + 1, 1, &Q::ONE);
+        d.set(k, k, "1/2".parse().unwrap());
+        d.set(k + 1, k + 1, "1/2".parse().unwrap());
+        d.set(k, k + 1, "-1/4".parse().unwrap());
+        a.set(k + 2, k + 3, Q::MINUS_ONE);
+        a.set(k + 3, k + 2, Q::ONE);
+        d.set(k + 2, k + 3, Q::ONE);
+        d.set(k + 3, k + 2, Q::MINUS_ONE);
+        let a = transform(&a);
+        drazin(&a, &transform(&d), k);
+        let e = a.spectral_projector(&Q::from(2)).unwrap();
+        assert_eq!(e, transform(&p));
+        assert_eq!(e.mul(&e), e);
+        assert_eq!(a.mul(&e), e.mul(&a));
+        assert_eq!(a.spectral_projector(&Q::ONE), Some(M::zeros(n, n)));
+    }
+    drazin(&M::zeros(0, 0), &M::zeros(0, 0), 0);
+    drazin(&M::zeros(3, 3), &M::zeros(3, 3), 1);
+    let mut a = M::zeros(7, 7);
+    block(&mut a, 0, 7, &Q::ZERO);
+    drazin(&a, &M::zeros(7, 7), 7);
+    assert!(M::zeros(2, 3).drazin_inverse().is_none());
+    assert!(M::zeros(0, 3).group_inverse().is_none());
+    assert!(M::zeros(1, 2).spectral_projector(&Q::ZERO).is_none());
+}

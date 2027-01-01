@@ -125,3 +125,31 @@ length at least k. The implementation tracks independent columns
 of each power and their original indices. This gives preimages for
 vectors in ker N ∩ im Nᵏ⁻¹ and avoids solving for each lift separately.
 `image_and_kernel()` also exposes the two bases from one elimination.
+
+## Spectral projectors and singular dynamics
+
+`spectral_projector(&lambda)` maps onto the generalized eigenspace at λ
+along the other primary components. It commutes with A. For a
+row-stochastic rational matrix, the projector at one gives the Cesàro
+limit of powers of A even for periodic chains.
+
+```rust
+use puremp::{Matrix, Rational as Q};
+let a = Matrix::new(2, 2, [0, 1, 1, 0].map(Q::from).to_vec());
+let limit = a.spectral_projector(&Q::ONE).unwrap();
+assert_eq!(limit, Matrix::filled("1/2".parse()?, 2, 2));
+assert_eq!(a.mul(&limit), limit);
+# Ok::<(), puremp::Error>(())
+```
+
+`drazin_inverse()` returns (D, k), where k is the first index
+with rank Aᵏ = rank Aᵏ⁺¹. D inverts A on im Aᵏ and vanishes on
+ker Aᵏ. The defining identities are A D = D A, D A D = D and
+Aᵏ⁺¹ D = Aᵏ. Thus I − A D is the spectral projector at zero.
+`group_inverse()` returns D for k ≤ 1, including ordinary inverses
+at k = 0. Both functions require a square matrix.
+
+The calculation factors each power Aʲ = C R at its actual rank.
+The next step reduces A C, dropping columns as the rank falls.
+At stabilization, D = C (R A C)⁻¹ R. For a singular matrix the
+Drazin inverse can differ from the least-squares pseudoinverse.

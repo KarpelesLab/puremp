@@ -344,6 +344,14 @@ PurempFloat *puremp_float_sigmoid(const PurempFloat *a, uint64_t precision, int 
 PurempFloat *puremp_float_softplus(const PurempFloat *a, uint64_t precision, int rounding);
 PurempFloat *puremp_float_log_sigmoid(const PurempFloat *a, uint64_t precision, int rounding);
 PurempFloat *puremp_float_logit(const PurempFloat *a, uint64_t precision, int rounding);
+/* Finite logits, target probability in [0,1]. GELU uses the Gaussian CDF. */
+PurempFloat *puremp_float_sigmoid_derivative(const PurempFloat *a, uint64_t precision, int rounding);
+PurempFloat *puremp_float_silu(const PurempFloat *a, uint64_t precision, int rounding);
+PurempFloat *puremp_float_silu_derivative(const PurempFloat *a, uint64_t precision, int rounding);
+PurempFloat *puremp_float_gelu(const PurempFloat *a, uint64_t precision, int rounding);
+PurempFloat *puremp_float_gelu_derivative(const PurempFloat *a, uint64_t precision, int rounding);
+PurempFloat *puremp_float_binary_cross_entropy_with_logits(const PurempFloat *a,
+    const PurempFloat *target, uint64_t precision, int rounding);
 PurempFloat *puremp_float_sinpi(const PurempFloat *a, uint64_t precision, int rounding);
 /* sinc(x) = sin(x)/x and sincpi(x) = sin(pi*x)/(pi*x). Both give 1 at zero. */
 PurempFloat *puremp_float_sinc(const PurempFloat *a, uint64_t precision, int rounding);
@@ -1593,6 +1601,8 @@ size_t puremp_fmatrix_cols(const PurempFMatrix *a);
 uint64_t puremp_fmatrix_precision(const PurempFMatrix *a); /* maximum, 0 if empty or NULL */
 PurempFloat *puremp_fmatrix_get(const PurempFMatrix *a, size_t row, size_t col);
 PurempFMatrix *puremp_fmatrix_transpose(const PurempFMatrix *a);
+/* Copy count consecutive columns beginning at the zero-based index first. */
+PurempFMatrix *puremp_fmatrix_columns(const PurempFMatrix *a, size_t first, size_t count);
 /* Add and subtract equal shapes. Matrix multiplication requires matching
  * inner dimensions and rounds each exact dot product once. Rounding is
  * 0 through 4 and precision is 1 through 2^30 - 1. Errors return NULL. */
@@ -1601,6 +1611,55 @@ PurempFMatrix *puremp_fmatrix_sub(const PurempFMatrix *a, const PurempFMatrix *b
 PurempFMatrix *puremp_fmatrix_mul(const PurempFMatrix *a, const PurempFMatrix *b, uint64_t precision, int rounding);
 /* Same thread limits as puremp_float_dot_parallel. */
 PurempFMatrix *puremp_fmatrix_mul_parallel(const PurempFMatrix *a, const PurempFMatrix *b, uint64_t precision, int rounding, size_t threads);
+/* Joint scalar evaluations return one row [value, derivative]. */
+PurempFMatrix *puremp_float_silu_and_derivative(const PurempFloat *x, uint64_t precision, int rounding);
+PurempFMatrix *puremp_float_gelu_and_derivative(const PurempFloat *x, uint64_t precision, int rounding);
+PurempFMatrix *puremp_float_binary_cross_entropy_with_logits_and_gradient(
+    const PurempFloat *x, const PurempFloat *target, uint64_t precision, int rounding);
+
+/* Each row is an independent nonempty vector. Paired inputs must have
+ * the same shape. JVP applies the Jacobian to a direction v. Reductions
+ * return one column. All probabilities use logits and losses are in nats.
+ * Errors (including an uncertified result) return NULL. */
+PurempFMatrix *puremp_fmatrix_softmax(const PurempFMatrix *x, uint64_t precision, int rounding);
+PurempFMatrix *puremp_fmatrix_log_softmax(const PurempFMatrix *x, uint64_t precision, int rounding);
+PurempFMatrix *puremp_fmatrix_softmax_jvp(const PurempFMatrix *x, const PurempFMatrix *v, uint64_t precision, int rounding);
+PurempFMatrix *puremp_fmatrix_log_softmax_jvp(const PurempFMatrix *x, const PurempFMatrix *v, uint64_t precision, int rounding);
+PurempFMatrix *puremp_fmatrix_softmax_entropy(const PurempFMatrix *x, uint64_t precision, int rounding);
+PurempFMatrix *puremp_fmatrix_softmax_kl_divergence(const PurempFMatrix *x, const PurempFMatrix *y, uint64_t precision, int rounding);
+/* Supply one zero-based target per row. The gradient variant returns
+ * [loss, dloss/dx_0, ..., dloss/dx_(n-1)] for each row. */
+PurempFMatrix *puremp_fmatrix_softmax_cross_entropy(const PurempFMatrix *x,
+    const size_t *targets, size_t count, uint64_t precision, int rounding);
+PurempFMatrix *puremp_fmatrix_softmax_cross_entropy_with_gradient(const PurempFMatrix *x,
+    const size_t *targets, size_t count, uint64_t precision, int rounding);
+/* Nonnegative epsilon goes inside the square root. Every denominator must be positive. */
+PurempFMatrix *puremp_fmatrix_layer_norm(const PurempFMatrix *x, const PurempFloat *epsilon, uint64_t precision, int rounding);
+PurempFMatrix *puremp_fmatrix_layer_norm_jvp(const PurempFMatrix *x, const PurempFMatrix *v,
+    const PurempFloat *epsilon, uint64_t precision, int rounding);
+PurempFMatrix *puremp_fmatrix_rms_norm(const PurempFMatrix *x, const PurempFloat *epsilon, uint64_t precision, int rounding);
+PurempFMatrix *puremp_fmatrix_rms_norm_jvp(const PurempFMatrix *x, const PurempFMatrix *v,
+    const PurempFloat *epsilon, uint64_t precision, int rounding);
+PurempFMatrix *puremp_fmatrix_l2_normalize(const PurempFMatrix *x, uint64_t precision, int rounding);
+PurempFMatrix *puremp_fmatrix_l2_normalize_jvp(const PurempFMatrix *x, const PurempFMatrix *v, uint64_t precision, int rounding);
+PurempFMatrix *puremp_fmatrix_cosine_similarity(const PurempFMatrix *x, const PurempFMatrix *y, uint64_t precision, int rounding);
+/* Each result row contains similarity followed by the x and y gradients. */
+PurempFMatrix *puremp_fmatrix_cosine_similarity_with_gradients(const PurempFMatrix *x,
+    const PurempFMatrix *y, uint64_t precision, int rounding);
+
+/* Rows are queries, keys and values. With mask=NULL and count=0 use
+ * SIZE_MAX for full attention, or a prefix length for causal attention
+ * (query i sees keys j <= i + causal_offset). An explicit mask requires
+ * causal_offset=SIZE_MAX and one byte per (query,key) in row-major order,
+ * 1 for visible or 0 for hidden. Each query must see at least one key.
+ * Fused attention rounds the final output once per entry. Use threads=0
+ * for automatic scheduling or 1 for serial. Larger values need parallel. */
+PurempFMatrix *puremp_fmatrix_attention_weights(const PurempFMatrix *queries, const PurempFMatrix *keys,
+    const uint8_t *mask, size_t count, size_t causal_offset, uint64_t precision, int rounding);
+PurempFMatrix *puremp_fmatrix_scaled_dot_product_attention(const PurempFMatrix *queries,
+    const PurempFMatrix *keys, const PurempFMatrix *values, const uint8_t *mask, size_t count,
+    size_t causal_offset, uint64_t precision, int rounding, size_t threads);
+
 /* Matrix functions require square input. The principal real logarithm
  * excludes eigenvalues on the nonpositive real axis. max_steps limits
  * QR steps and square roots separately. A failed evaluation returns NULL. */

@@ -1,0 +1,312 @@
+//! Row-wise losses and normalization, scalar derivatives and attention.
+use super::*;
+use crate::AttentionMask;
+
+macro_rules! value_slope {
+    ($name:ident, $method:ident $(, $arg:ident)?) => {
+        operation! {
+            #[doc = concat!("One row holding both outputs of [`Float::", stringify!($method), "`].")]
+            fn $name(a: PurempFloat $(,$arg: PurempFloat)?; p:u64, rounding:c_int) -> PurempFMatrix {
+                let (x, y) = a.$method($($arg,)? p, checked_mode(p, rounding)?).ok()?;
+                M::try_new(1, 2, alloc::vec![x, y])
+            }
+        }
+    }
+}
+value_slope!(
+    puremp_float_silu_and_derivative,
+    checked_silu_and_derivative
+);
+value_slope!(
+    puremp_float_gelu_and_derivative,
+    checked_gelu_and_derivative
+);
+value_slope!(
+    puremp_float_binary_cross_entropy_with_logits_and_gradient,
+    checked_binary_cross_entropy_with_logits_and_gradient,
+    target
+);
+
+// Build the result atomically. A failed row discards all preceding rows.
+fn rows(
+    x: &M,
+    y: Option<&M>,
+    width: usize,
+    mut append: impl FnMut(usize, &[Float], &[Float], &mut Vec<Float>) -> Option<()>,
+) -> Option<M> {
+    let n = x.cols();
+    if n == 0 || y.is_some_and(|v| v.rows() != x.rows() || v.cols() != n) {
+        return None;
+    }
+    let mut out = Vec::new();
+    out.try_reserve_exact(x.rows().checked_mul(width)?).ok()?;
+    for (i, a) in x.as_slice().chunks_exact(n).enumerate() {
+        let b = y.map_or(&[][..], |v| &v.as_slice()[i * n..(i + 1) * n]);
+        append(i, a, b, &mut out)?;
+    }
+    M::try_new(x.rows(), width, out)
+}
+
+macro_rules! vectors {
+    ($name:ident, $method:ident $(, direction = $y:ident)? $(, epsilon = $e:ident)?) => {
+        operation! {
+            #[doc = concat!("Applies [`Float::", stringify!($method), "`] to each row.")]
+            fn $name(x: PurempFMatrix $(,$y: PurempFMatrix)? $(,$e: PurempFloat)?;
+                p:u64, rounding:c_int) -> PurempFMatrix {
+                let m = checked_mode(p, rounding)?;
+                rows(x, vectors!(@matrix $($y)?), x.cols(), |_, a, _b, out| {
+                    out.extend(Float::$method(a, $(vectors!(@dir $y, _b),)? $($e,)? p, m).ok()?);
+                    Some(())
+                })
+            }
+        }
+    };
+    (@matrix) => { None };
+    (@matrix $v:ident) => { Some($v) };
+    (@dir $ignore:ident, $b:ident) => { $b };
+}
+
+vectors!(puremp_fmatrix_softmax, checked_softmax);
+vectors!(puremp_fmatrix_log_softmax, checked_log_softmax);
+vectors!(
+    puremp_fmatrix_softmax_jvp,
+    checked_softmax_jvp,
+    direction = v
+);
+vectors!(
+    puremp_fmatrix_log_softmax_jvp,
+    checked_log_softmax_jvp,
+    direction = v
+);
+vectors!(puremp_fmatrix_l2_normalize, checked_l2_normalize);
+vectors!(
+    puremp_fmatrix_l2_normalize_jvp,
+    checked_l2_normalize_jvp,
+    direction = v
+);
+vectors!(
+    puremp_fmatrix_layer_norm,
+    checked_layer_norm,
+    epsilon = epsilon
+);
+vectors!(
+    puremp_fmatrix_layer_norm_jvp,
+    checked_layer_norm_jvp,
+    direction = v,
+    epsilon = epsilon
+);
+vectors!(puremp_fmatrix_rms_norm, checked_rms_norm, epsilon = epsilon);
+vectors!(
+    puremp_fmatrix_rms_norm_jvp,
+    checked_rms_norm_jvp,
+    direction = v,
+    epsilon = epsilon
+);
+
+operation! {
+    /// A column of entropies in nats, one per row of logits.
+    fn puremp_fmatrix_softmax_entropy(x:PurempFMatrix; p:u64, rounding:c_int) -> PurempFMatrix {
+        let m = checked_mode(p, rounding)?;
+        rows(x, None, 1, |_, a, _, out| {
+            out.push(Float::checked_softmax_entropy(a, p, m).ok()?);
+            Some(())
+        })
+    }
+}
+operation! {
+    /// A column of KL divergences in nats, one per pair of logit rows.
+    fn puremp_fmatrix_softmax_kl_divergence(x:PurempFMatrix, y:PurempFMatrix; p:u64, rounding:c_int) -> PurempFMatrix {
+        let m = checked_mode(p, rounding)?;
+        rows(x, Some(y), 1, |_, a, b, out| {
+            out.push(Float::checked_softmax_kl_divergence(a, b, p, m).ok()?);
+            Some(())
+        })
+    }
+}
+operation! {
+    /// A column of cosine similarities, one per pair of rows.
+    fn puremp_fmatrix_cosine_similarity(x:PurempFMatrix, y:PurempFMatrix; p:u64, rounding:c_int) -> PurempFMatrix {
+        let m = checked_mode(p, rounding)?;
+        rows(x, Some(y), 1, |_, a, b, out| {
+            out.push(Float::checked_cosine_similarity(a, b, p, m).ok()?);
+            Some(())
+        })
+    }
+}
+operation! {
+    /// Each row holds the cosine similarity and both gradient vectors in input order.
+    fn puremp_fmatrix_cosine_similarity_with_gradients(x:PurempFMatrix, y:PurempFMatrix; p:u64, rounding:c_int) -> PurempFMatrix {
+        let m = checked_mode(p, rounding)?;
+        let width = x.cols().checked_mul(2)?.checked_add(1)?;
+        rows(x, Some(y), width, |_, a, b, out| {
+            let (c, dx, dy) = Float::checked_cosine_similarity_with_gradients(a, b, p, m).ok()?;
+            out.push(c);
+            out.extend(dx);
+            out.extend(dy);
+            Some(())
+        })
+    }
+}
+
+macro_rules! categorical {
+    ($name:ident, $gradient:literal) => {
+        /// One target index per row. The first result column holds losses
+        /// in nats. With gradients the remaining columns hold derivatives.
+        ///
+        /// # Safety
+        /// The matrix is null or live. A non-null targets pointer must
+        /// refer to count initialized indices for the duration of the call.
+        #[unsafe(no_mangle)]
+        pub unsafe extern "C" fn $name(
+            x: *const PurempFMatrix,
+            targets: *const usize,
+            count: usize,
+            p: u64,
+            rounding: c_int,
+        ) -> *mut PurempFMatrix {
+            catch_pointer(|| {
+                let x = &unsafe { x.as_ref() }?.0;
+                let m = checked_mode(p, rounding)?;
+                if count != x.rows() {
+                    return None;
+                }
+                let labels = if count == 0 {
+                    &[][..]
+                } else {
+                    // SAFETY: The caller supplies count readable indices.
+                    unsafe { borrow_nonempty(targets, count) }?
+                };
+                let width = if $gradient {
+                    x.cols().checked_add(1)?
+                } else {
+                    1
+                };
+                let result = rows(x, None, width, |i, a, _, out| {
+                    if $gradient {
+                        let (loss, grad) =
+                            Float::checked_softmax_cross_entropy_with_gradient(a, labels[i], p, m)
+                                .ok()?;
+                        out.push(loss);
+                        out.extend(grad);
+                    } else {
+                        out.push(Float::checked_softmax_cross_entropy(a, labels[i], p, m).ok()?);
+                    }
+                    Some(())
+                })?;
+                Some(Box::into_raw(Box::new(PurempFMatrix(result))))
+            })
+        }
+    };
+}
+categorical!(puremp_fmatrix_softmax_cross_entropy, false);
+categorical!(puremp_fmatrix_softmax_cross_entropy_with_gradient, true);
+
+// Safety: a non-null pointer references count readable bytes. Convert to
+// owned Booleans before distributing any work across threads.
+unsafe fn with_mask(
+    q: &M,
+    k: &M,
+    data: *const u8,
+    count: usize,
+    offset: usize,
+    f: impl FnOnce(AttentionMask<'_>) -> Option<M>,
+) -> Option<M> {
+    if data.is_null() {
+        if count != 0 {
+            return None;
+        }
+        return f(if offset == usize::MAX {
+            AttentionMask::Full
+        } else {
+            AttentionMask::Causal { offset }
+        });
+    }
+    if offset != usize::MAX || count != q.rows().checked_mul(k.rows())? {
+        return None;
+    }
+    let mut v = Vec::new();
+    v.try_reserve_exact(count).ok()?;
+    if count != 0 {
+        for &b in unsafe { borrow_nonempty(data, count) }? {
+            if b > 1 {
+                return None;
+            }
+            v.push(b != 0);
+        }
+    }
+    f(AttentionMask::Explicit(&Matrix::try_new(
+        q.rows(),
+        k.rows(),
+        v,
+    )?))
+}
+
+/// Attention probabilities with zero in masked positions.
+///
+/// # Safety
+/// Handles must be live or null. A non-null mask must have count
+/// readable bytes, one per query/key pair, in row-major order.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn puremp_fmatrix_attention_weights(
+    queries: *const PurempFMatrix,
+    keys: *const PurempFMatrix,
+    mask: *const u8,
+    count: usize,
+    causal_offset: usize,
+    p: u64,
+    rounding: c_int,
+) -> *mut PurempFMatrix {
+    catch_pointer(|| {
+        let q = &unsafe { queries.as_ref() }?.0;
+        let k = &unsafe { keys.as_ref() }?.0;
+        let m = checked_mode(p, rounding)?;
+        let f = |mask: AttentionMask<'_>| q.checked_attention_weights(k, mask, p, m).ok();
+        let result = unsafe { with_mask(q, k, mask, count, causal_offset, f) }?;
+        Some(Box::into_raw(Box::new(PurempFMatrix(result))))
+    })
+}
+
+/// Scaled dot-product attention. The output is rounded once per entry.
+///
+/// # Safety
+/// Handles must be live or null. A non-null mask must have count
+/// readable bytes, one per query/key pair, in row-major order.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn puremp_fmatrix_scaled_dot_product_attention(
+    queries: *const PurempFMatrix,
+    keys: *const PurempFMatrix,
+    values: *const PurempFMatrix,
+    mask: *const u8,
+    count: usize,
+    causal_offset: usize,
+    p: u64,
+    rounding: c_int,
+    threads: usize,
+) -> *mut PurempFMatrix {
+    catch_pointer(|| {
+        let q = &unsafe { queries.as_ref() }?.0;
+        let k = &unsafe { keys.as_ref() }?.0;
+        let v = &unsafe { values.as_ref() }?.0;
+        let m = checked_mode(p, rounding)?;
+        let f = |mask: AttentionMask<'_>| {
+            if threads == 1 || (!cfg!(feature = "parallel") && threads == 0) {
+                return q
+                    .checked_scaled_dot_product_attention(k, v, mask, p, m)
+                    .ok();
+            }
+            #[cfg(feature = "parallel")]
+            {
+                crate::parallel::with_threads(threads, || {
+                    q.checked_scaled_dot_product_attention_parallel(k, v, mask, p, m)
+                        .ok()
+                })
+            }
+            #[cfg(not(feature = "parallel"))]
+            {
+                None
+            }
+        };
+        let result = unsafe { with_mask(q, k, mask, count, causal_offset, f) }?;
+        Some(Box::into_raw(Box::new(PurempFMatrix(result))))
+    })
+}

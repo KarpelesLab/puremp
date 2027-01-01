@@ -7,7 +7,7 @@ use super::{
 };
 use crate::{Error, Int, Matrix, Result, special::bounds::Bounds as B};
 use RoundingMode::{TowardNegative as Down, TowardPositive as Up};
-use alloc::{vec, vec::Vec};
+use alloc::vec::Vec;
 
 type M = Matrix<Float>;
 
@@ -124,7 +124,7 @@ impl<'a> Distribution<'a> {
     }
 
     fn weights(&self, n: usize, p: u64, m: RoundingMode) -> Result<Option<Vec<Float>>> {
-        let mut row = vec![Float::zero(p); n];
+        let mut row = Float::zeros(n, p);
         let r = B::integer(self.groups[0].count(), self.w);
         for group in &self.groups {
             let b = group.weight.div(&self.total)?;

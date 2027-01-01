@@ -88,6 +88,22 @@ operation! {
     /// Transposes a floating matrix.
     fn puremp_fmatrix_transpose(a:PurempFMatrix) -> PurempFMatrix { Some(a.transpose()) }
 }
+operation! {
+    /// Copies a consecutive range of columns. A zero count is valid at
+    /// any position up to and including the number of columns.
+    fn puremp_fmatrix_columns(a:PurempFMatrix; first:usize,count:usize) -> PurempFMatrix {
+        let end = first.checked_add(count)?;
+        if end > a.cols() { return None; }
+        let mut data = Vec::new();
+        data.try_reserve_exact(a.rows().checked_mul(count)?).ok()?;
+        if count != 0 {
+            for row in a.as_slice().chunks_exact(a.cols()) {
+                data.extend_from_slice(&row[first..end]);
+            }
+        }
+        M::try_new(a.rows(), count, data)
+    }
+}
 macro_rules! binary {
     ($name:ident, $method:ident) => {
         operation! {
@@ -336,5 +352,7 @@ pub unsafe extern "C" fn puremp_refined_iterations(a: *const PurempRefined) -> u
     unsafe { a.as_ref() }.map_or(usize::MAX, |a| a.0.iterations)
 }
 
+mod learning;
+pub use learning::*;
 mod systems;
 pub use systems::*;

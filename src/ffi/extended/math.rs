@@ -476,6 +476,16 @@ rounded!(puremp_float_log1pmx, checked_log1pmx);
 rounded!(puremp_float_cosm1, checked_cosm1);
 rounded!(puremp_float_cospi_m1, checked_cospi_m1);
 rounded!(puremp_float_sigmoid, checked_sigmoid);
+rounded!(puremp_float_sigmoid_derivative, checked_sigmoid_derivative);
+rounded!(puremp_float_silu, checked_silu);
+rounded!(puremp_float_silu_derivative, checked_silu_derivative);
+rounded!(puremp_float_gelu, checked_gelu);
+rounded!(puremp_float_gelu_derivative, checked_gelu_derivative);
+rounded!(
+    puremp_float_binary_cross_entropy_with_logits,
+    checked_binary_cross_entropy_with_logits,
+    target
+);
 rounded!(puremp_float_softplus, checked_softplus);
 rounded!(puremp_float_log_sigmoid, checked_log_sigmoid);
 rounded!(puremp_float_logit, checked_logit);

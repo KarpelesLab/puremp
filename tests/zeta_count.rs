@@ -39,6 +39,22 @@ fn horizontal_contours() -> puremp::Result<()> {
 }
 
 #[test]
+fn near_zero_count_with_a_small_budget() -> puremp::Result<()> {
+    // The two inputs are equal after truncation to 96 bits. A sample
+    // on the line needs the remaining bits to resolve its sign.
+    let r = concat!(
+        "14.1347251417346937904572519835624702707842571156992431756855674601499",
+        "6342980925676494901039317156101277920297154879743676614269146988225458250536323944713778041",
+    ).parse::<Rational>()?;
+    let a = Float::from_rational(&r, 512, TowardNegative);
+    let b = Float::from_rational(&r, 512, TowardPositive);
+    assert_eq!(a.round(96, TowardZero), b.round(96, TowardZero));
+    assert_eq!(count(&a, 96)?, 0);
+    assert_eq!(count(&b, 96)?, 1);
+    Ok(())
+}
+
+#[test]
 fn complete_and_incomplete_samples() -> puremp::Result<()> {
     let mut z = ZetaZeroTable::isolate(&Interval::new(f(0.), f(30.), 96), &f(1e-20), 512)?;
     let mut subset = ZetaZeroTable::from_brackets(&z.ordinates()[..2])?;

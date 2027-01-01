@@ -140,11 +140,21 @@ N(T) = 1 + θ(T)/π + arg ζ(1/2+iT)/π.
 
 On the vertical segment the real part of ζ is positive. On each
 horizontal piece, a cubic Hermite interpolant uses ζ and ζ′ at the
-endpoints. A bound M on the fourth derivative, chosen for the height,
-gives an error of at most M times the fourth power of the piece length
-divided by 384. The code proves
-that all four control points, including this error, lie in one open
-half-plane or subdivides again. Consecutive half-planes share a
+endpoints. For a piece of length h with normalized coordinate u in
+`[0, 1]`, set v = u(1−u). A bound M on the fourth derivative gives
+an interpolation error of at most M h⁴ v² / 24. This vanishes at
+the endpoints, which matters when a height is close to a zero.
+
+Project the cubic onto an axis. If a bounds its endpoints from below
+and c bounds its two interior Bézier controls from below, then the
+projected function is at least (1−3v)a + 3vc − M h⁴ v² / 24.
+This is concave in v, so positivity at 0 and 1/4 certifies a whole
+piece. The test tries each open coordinate half-plane and subdivides
+when none works. Long heights are first truncated to 96 bits, with
+a directed bound on the displacement using the first two derivatives.
+A sample too close to an axis is evaluated at full input precision.
+
+Consecutive half-planes share a
 nonzero endpoint, so their centers track the continuous argument in
 quarter turns. The final half-plane bounds the argument to within
 π/2 of its center. The exact count is an integer, so nearest-integer

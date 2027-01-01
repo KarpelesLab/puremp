@@ -3,7 +3,7 @@
 use super::{B, Complex, Error, Float, Int, Result, ZetaZeroTable, vec, work};
 use crate::{
     Interval,
-    RoundingMode::Nearest,
+    RoundingMode::{Nearest, TowardNegative as Down, TowardPositive as Up, TowardZero},
     complex::certified::Progressions,
     lfunctions::{DirichletCharacter, DirichletHardyPlan, complex_l::primitive_pair},
 };
@@ -32,7 +32,7 @@ impl Sample {
     }
 }
 
-// Bound the fourth derivative on the segment. Put H ≥ |s|,
+// Bound derivatives of orders 1, 2 and 4 on the segment. Put H ≥ |s|,
 // N = qH, L ≥ log N and R ≥ sqrt(N). The initial sum through
 // N contributes at most 2R L^4. For j = 3,4 use
 // ∫_N^∞ log^j(x) x^(−3/2) dx ≤ 2/sqrt(N) I_j, where
@@ -44,7 +44,9 @@ impl Sample {
 // For ζ, Euler summation has the same integral with |A| ≤ 1/2,
 // a half endpoint already covered above and N^(1−s)/(s−1).
 // Since |s−1| ≥ 1, the latter costs ≤ R times
-// L^4 + 4 L³ + 12 L² + 24 L + 24.
+// L^4 + 4 L³ + 12 L² + 24 L + 24. The same bounds majorize
+// derivatives of orders 1 and 2 because L ≥ 1 and I_j is increasing.
+// They hold down to any smaller |t| (still at least 1 for ζ).
 fn interpolation_bound(t: &Float, chi: Option<&DirichletCharacter>, w: u64) -> Result<B> {
     let h = t
         .abs()
@@ -63,30 +65,43 @@ fn interpolation_bound(t: &Float, chi: Option<&DirichletCharacter>, w: u64) -> R
     } else {
         i4 + 2 * i3 + l.pow(4) + 4 * l.pow(3) + 12 * l * l + 24 * l + 24
     };
-    B::integer(r * (2 * l.pow(4) + tail), w).div(&B::integer(384, w))
+    Ok(B::integer(r * (2 * l.pow(4) + tail), w))
 }
 
-// For either real component, the cubic Hermite interpolation error
-// on a segment of length h is at most max |f^(4)| times h^4 /384.
-// Each cubic stays in the convex hull of its four Bézier controls.
+// For normalized position u in [0,1], put v = u(1−u). The Hermite
+// remainder is at most M h^4 v² /24 with M ≥ max |f^(4)|. If the
+// endpoints are ≥ a and both interior Bézier controls ≥ c, then
+// the interpolant is ≥ (1−3v)a + 3vc. Subtracting the remainder
+// gives a concave quadratic in v. It suffices to test v=0 and 1/4:
+// a > 0 and a + 3c > M h^4 /96. In particular an arbitrarily small
+// endpoint need only have a certified sign.
 // Return the center of an open half-plane, in quarter turns.
 fn half_plane(left: &Sample, right: &Sample, w: u64, bound: &B) -> Result<Option<i64>> {
     let h = B::point(&right.x).sub(&B::point(&left.x));
     let square = h.mul(&h)?;
     let error = square.mul(&square)?.mul(bound)?.hi;
-    let step = h.div(&B::integer(3, w))?;
+    let three = Float::from_f64(3., w, Nearest);
+    let step = h.div(&B::point(&three))?;
+    let zero = Float::zero(1);
+    fn min<'a>(x: &'a Float, y: &'a Float) -> &'a Float {
+        if x < y { x } else { y }
+    }
+    let inside = |a: &Float, c: &Float| -> Result<bool> {
+        Ok(c.checked_mul(&three, w, Down)?.add(a, w, Down) > error)
+    };
     let axis = |a: &B, b: &B, da: &B, db: &B| -> Result<Option<i64>> {
-        let positive = a.lo > error && b.lo > error;
-        let negative = a.hi < error.neg() && b.hi < error.neg();
+        let positive = a.lo > zero && b.lo > zero;
+        let negative = a.hi < zero && b.hi < zero;
         if !positive && !negative {
             return Ok(None);
         }
         let c = a.add(&step.mul(da)?);
         let d = b.sub(&step.mul(db)?);
-        if positive && c.lo > error && d.lo > error {
-            return Ok(Some(0));
-        }
-        if negative && c.hi < error.neg() && d.hi < error.neg() {
+        if positive {
+            if inside(min(&a.lo, &b.lo), min(&c.lo, &d.lo))? {
+                return Ok(Some(0));
+            }
+        } else if inside(min(&a.hi.neg(), &b.hi.neg()), min(&c.hi.neg(), &d.hi.neg()))? {
             return Ok(Some(2));
         }
         Ok(None)
@@ -133,11 +148,51 @@ fn boundary(
     remaining: &mut usize,
 ) -> Result<i64> {
     let short = height.round(64, Nearest);
-    let t = if short == *height { &short } else { height };
+    let t = if short == *height {
+        short
+    } else {
+        height.round(height.precision().min(96), TowardZero)
+    };
     let w = work(t.precision())?;
-    let bound = interpolation_bound(t, chi, w)?;
-    let mut right = Sample::new(B::integer(2, w).lo, t, w, remaining, chi)?;
-    let left = Sample::new(Float::from_f64(0.5, w, Nearest), t, w, remaining, chi)?;
+    let majorant = interpolation_bound(height, chi, w)?;
+    let bound = majorant.div(&B::integer(96, w))?;
+    let delta = height.abs().sub(&t.abs(), w, Up);
+    let radius = delta.checked_mul(&majorant.hi, w, Up)?;
+    let mut sample = |x: Float| -> Result<Sample> {
+        let mut s = Sample::new(x, &t, w, remaining, chi)?;
+        if radius.is_zero() {
+            return Ok(s);
+        }
+        // Enclose displacement in height by |Δt| sup |L′| for the
+        // value and |Δt| sup |L″| for the derivative. Only a point
+        // very close to an axis needs its full-precision evaluation.
+        for b in [
+            &mut s.value.0,
+            &mut s.value.1,
+            &mut s.slope.0,
+            &mut s.slope.1,
+        ] {
+            *b = b.widen(&radius);
+        }
+        let uncertain = |v: &B| v.lo <= Float::zero(1) && v.hi >= Float::zero(1);
+        if uncertain(&s.value.0) || uncertain(&s.value.1) {
+            let full = work(height.precision())?;
+            let mut exact = Sample::new(s.x.clone(), height, full, remaining, chi)?;
+            for b in [
+                &mut exact.value.0,
+                &mut exact.value.1,
+                &mut exact.slope.0,
+                &mut exact.slope.1,
+            ] {
+                b.lo = b.lo.round(w, Down);
+                b.hi = b.hi.round(w, Up);
+            }
+            return Ok(exact);
+        }
+        Ok(s)
+    };
+    let mut right = sample(B::integer(2, w).lo)?;
+    let left = sample(Float::from_f64(0.5, w, Nearest))?;
     let mut pending = vec![left];
     // On Re s = 2, |L(s,χ)−1| ≤ ζ(2)−1 < 1. Start in the right
     // half-plane. Adjacent certified half-planes share a nonzero
@@ -158,7 +213,7 @@ fn boundary(
                 return Err(Error::NoConvergence);
             }
             pending.push(left);
-            pending.push(Sample::new(mid, t, w, remaining, chi)?);
+            pending.push(sample(mid)?);
         }
     }
     // The argument is strictly within π/2 of turns·π/2,
@@ -166,11 +221,15 @@ fn boundary(
     // argument of s(s−1) on the positive critical half-line.
     let theta = if let Some(c) = chi {
         let plan = DirichletHardyPlan::new(c, w - 32)?;
-        B::at(|m| plan.checked_theta(t, m))?
+        B::at(|m| plan.checked_theta(&t, m))?
     } else {
         turns += 2;
         B::at(|m| t.checked_riemann_siegel_theta(w - 32, m))?
     };
+    // With z=(1/2+a+it)/2, |z| ≤ 513 and Re z ≥ 1/4. The series
+    // ψ(z)=−γ−1/z+Σ z/(n(n+z)) gives |ψ(z)| ≤ 1+4+513·2.
+    // Since |log(q/π)| < 12, |θ′| < 1024 throughout the range.
+    let theta = theta.widen(&delta.checked_ldexp(10)?);
     let pi = B::at(|m| Float::checked_pi(w, m))?;
     let offset = Float::from_int(&Int::from(turns), w, Nearest).checked_ldexp(-1)?;
     let center = B::point(&offset).add(&theta.div(&pi)?);

@@ -143,6 +143,10 @@ functions! { |p, m|
     log10p1(x) => x.checked_log10p1(p, m);
     log1pmx(x) => x.checked_log1pmx(p, m);
     sigmoid(x) => x.checked_sigmoid(p, m);
+    silu(x) => x.checked_silu(p,m);
+    silu_derivative(x) => x.checked_silu_derivative(p,m);
+    gelu(x) => x.checked_gelu(p,m);
+    gelu_derivative(x) => x.checked_gelu_derivative(p,m);
     softplus(x) => x.checked_softplus(p, m);
     log_sigmoid(x) => x.checked_log_sigmoid(p, m);
     logit(x) => x.checked_logit(p, m);

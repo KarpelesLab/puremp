@@ -311,6 +311,7 @@ the following real functions, among others.
 | Sine and cosine integrals | `si`, `ci`, `cin`, `shi`, `chi` |
 | Exponential and Fresnel integrals | `ei`, `e1`, `fresnel_c`, `fresnel_s` |
 | Probability transforms | `sigmoid`, `softplus`, `log_sigmoid`, `logit` |
+| Neural network activations | `silu`, `silu_derivative`, `gelu`, `gelu_derivative` |
 | Gamma and derivatives | `gamma(x)`, `ln_gamma(x)`, `digamma(x)`, `polygamma(n, x)` |
 | Zeta and polylogarithms | `zeta(s)`, `hurwitz_zeta(s, a)`, `polylog(n, x)` |
 | Stieltjes constants | `stieltjes(n)`, `generalized_stieltjes(n, a)` with order 0 through 256 and a positive rational shift |

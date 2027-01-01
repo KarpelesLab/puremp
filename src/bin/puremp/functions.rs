@@ -681,8 +681,8 @@ fn floating(name: &str, args: &[Rational], places: Option<u32>) -> Result<Ration
             | "cos" | "tan" | "sinpi" | "cospi" | "sinc" | "sincpi" | "cosm1" | "cospi_m1"
             | "asin" | "acos" | "atan" | "sinh" | "cosh" | "tanh" | "asinh" | "acosh" | "atanh"
             | "coshm1" | "sinhc" | "tanhc" | "asinhc" | "sigmoid" | "softplus" | "log_sigmoid"
-            | "logit" | "si" | "ci" | "cin" | "shi" | "chi" | "ei" | "e1" | "fresnel_c"
-            | "fresnel_s" => 1,
+            | "silu" | "silu_derivative" | "gelu" | "gelu_derivative" | "logit" | "si" | "ci"
+            | "cin" | "shi" | "chi" | "ei" | "e1" | "fresnel_c" | "fresnel_s" => 1,
             "atan2" | "hypot" | "hurwitz_zeta" | "polygamma" | "polylog" => 2,
             "gamma" | "zeta" | "dirichlet_beta" | "dirichlet_eta" | "digamma" => 1,
             _ => return Err(format!("unknown function `{name}`")),

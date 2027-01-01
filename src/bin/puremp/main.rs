@@ -325,6 +325,7 @@ fn print_help() {
         println!("                        si ci cin shi chi ei e1 fresnel_c fresnel_s");
         println!("                        coshm1 sinhc tanhc asinhc");
         println!("                        sigmoid softplus log_sigmoid logit");
+        println!("                        silu silu_derivative gelu gelu_derivative");
     }
     println!("  :exact                return to exact rational output");
     println!("  :base <n>             set the integer output radix (2..=62)");

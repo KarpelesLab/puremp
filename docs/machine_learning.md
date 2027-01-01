@@ -101,3 +101,24 @@ bits per component and 2²⁹ aligned bits per vector. The common scale is
 chosen independently for each vector. An extreme common exponent is
 inexpensive, while very different exponents in one vector can exhaust
 the alignment budget.
+
+## Smooth activations
+
+Use `x.checked_silu(p, mode)` for x σ(x) and `x.checked_gelu(p, mode)`
+for x Φ(x), where Φ is the standard normal cumulative distribution
+function. The latter evaluates the Gaussian definition of GELU. It is
+useful for measuring the error of a polynomial or tanh approximation.
+
+The `_derivative` variants give the derivative at x. Each
+`_and_derivative` variant shares the distribution tail between the
+value and slope. For positive x the derivative can be greater than
+one, even when the function value rounds to x.
+
+```rust
+use puremp::{Float, RoundingMode::Nearest};
+let x = Float::from_f64(1., 53, Nearest);
+let (y, slope) = x.checked_gelu_and_derivative(53, Nearest)?;
+assert_eq!(y.to_f64(), 0.8413447460685429);
+assert_eq!(slope.to_f64(), 1.0833154705876864);
+# Ok::<(), puremp::Error>(())
+```

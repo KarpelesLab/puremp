@@ -746,3 +746,15 @@ fn hecke_embeddings_and_logarithmic_derivatives() {
         assert!(run(&["--approx", "10"], &format!("{bad}\n")).starts_with("error: "));
     }
 }
+
+#[cfg(feature = "float")]
+#[test]
+fn smooth_activations() {
+    assert_eq!(
+        run(
+            &["--approx", "6"],
+            "silu(-1)\ngelu(1)\nsilu_derivative(0)\ngelu_derivative(1)\n"
+        ),
+        "-0.268941\n0.841345\n0.500000\n1.083315\n"
+    );
+}

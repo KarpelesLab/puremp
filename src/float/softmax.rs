@@ -1,5 +1,5 @@
 //! Categorical probabilities and losses from finite logits.
-use super::{Float, RoundingMode, reduce::BoundsSum};
+use super::{Float, RoundingMode, reduce::BoundsSum, stable::refine_batch as certify};
 use crate::{Error, Result, special::bounds::Bounds as B};
 use RoundingMode::{TowardNegative as Down, TowardPositive as Up};
 use alloc::vec::Vec;
@@ -9,21 +9,6 @@ fn maximum(xs: &[Float]) -> Result<usize> {
         return Err(Error::Domain);
     }
     Ok((1..xs.len()).fold(0, |j, i| if xs[i] > xs[j] { i } else { j }))
-}
-
-// Retry the entire batch only if an output straddles a rounding
-// breakpoint. Exact zero losses and derivatives are returned as +0.
-fn certify<T>(p: u64, mut f: impl FnMut(u64) -> Result<Option<T>>) -> Result<T> {
-    for extra in [48, 96, 256, 1024, 4096] {
-        let w = p.saturating_add(extra);
-        if w > 1 << 24 {
-            break;
-        }
-        if let Some(result) = f(w)? {
-            return Ok(result);
-        }
-    }
-    Err(Error::ResourceLimit)
 }
 
 fn round(b: &B, p: u64, m: RoundingMode) -> Result<Option<Float>> {

@@ -50,6 +50,7 @@
 //! This layer is optional and separable — it is not part of the integer/rational
 //! core contract, and lives behind the `float` feature.
 
+mod activation;
 mod approximation;
 pub use approximation::RationalApproximation;
 mod arithmetic;

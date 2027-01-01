@@ -9,6 +9,21 @@ use RoundingMode::{TowardNegative as Down, TowardPositive as Up};
 use alloc::vec::Vec;
 use core::borrow::Borrow;
 
+// Retry the entire batch only if an output straddles a rounding
+// breakpoint.
+pub(super) fn refine_batch<T>(p: u64, mut f: impl FnMut(u64) -> Result<Option<T>>) -> Result<T> {
+    for extra in [48, 96, 256, 1024, 4096] {
+        let w = p.saturating_add(extra);
+        if w > 1 << 24 {
+            break;
+        }
+        if let Some(result) = f(w)? {
+            return Ok(result);
+        }
+    }
+    Err(Error::ResourceLimit)
+}
+
 fn work(p: u64) -> Result<u64> {
     if p > (1 << 24) - 64 {
         Err(Error::ResourceLimit)

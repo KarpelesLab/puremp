@@ -13,6 +13,7 @@ refine an enclosure until both bounds round to the same value.
 | Cosine minus one | `cosm1` for cos(x) − 1, `cospi_m1` for cos(πx) − 1 |
 | Sums and differences in the log domain | `logaddexp`, `logsumexp`, `log1mexp` |
 | [Logistic functions](special.md#logistic-functions) | `sigmoid`, `log_sigmoid`, `softplus`, `logit` |
+| [Smooth activations](machine_learning.md#smooth-activations) | `silu`, `silu_derivative`, `gelu`, `gelu_derivative` |
 | [Categorical probabilities and losses](machine_learning.md) | `softmax`, `log_softmax`, `softmax_entropy`, `softmax_cross_entropy`, `softmax_kl_divergence` |
 | [Normalization](machine_learning.md#normalization-and-cosine-similarity) | `layer_norm`, `rms_norm`, `l2_normalize`, `cosine_similarity` |
 | Error functions and related integrals | `erf`, `erfc`, `erfcx`, `erfi`, `erf_inv`, `erfc_inv`, `dawson` |

@@ -111,3 +111,40 @@ assert_eq!(ad.conductor_exponent(), 2);
 assert_eq!(ad.kernel_dimension(), 1);
 # Ok::<(), puremp::Error>(())
 ```
+
+### Symmetric and exterior powers
+
+`symmetric_power(k)` and `exterior_power(k)` act on the full parameter.
+For instance, a quadratic inertia character suppresses the Euler factor
+of a ramified string but disappears in both squares. For a length-two
+string with kernel eigenvalue 1 the symmetric square is a length-three
+string, and the exterior square is the determinant line.
+
+```rust
+use puremp::{Int, lfunctions::{DirichletCharacter, EulerFactor, WeilDeligne}};
+let chi = DirichletCharacter::quadratic(8)?;
+let v = WeilDeligne::block(2, EulerFactor::from_parameters(&[Int::ONE])?, 2, chi)?;
+assert_eq!(v.local_degree(), 0);
+let sym = v.symmetric_power(2)?;
+assert_eq!(sym.dimension(), 3);
+assert_eq!(sym.conductor_exponent(), 2);
+assert_eq!(sym.local_degree(), 1);
+let alt = v.exterior_power(2)?;
+assert_eq!(alt, v.determinant()?);
+assert_eq!(alt.euler_factor()?, EulerFactor::from_parameters(&[Int::from(2)])?);
+# Ok::<(), puremp::Error>(())
+```
+
+For a block of length m, give each level j weight j and temporarily
+remove qʲ from its eigenvalues. A choice of cⱼ entries at level j
+contributes a tensor product of powers of the kernel at weight
+r = Σ j cⱼ. Its inertia character is χᵏ. Up to the middle weight,
+each string present at r − 1 persists at r. Exact division of the
+successive weight polynomials isolates the new strings. They have
+length k(m − 1) + 1 − 2r and kernel scaled by qʳ.
+
+On a direct sum the degree k splits among summands, including all cross
+terms. Exterior powers above the middle degree use the complementary
+power and the determinant. Both zeroth powers are the trivial line.
+An exterior power above the dimension has dimension zero. The dimension
+and coefficient limits apply to intermediate calculations as well.

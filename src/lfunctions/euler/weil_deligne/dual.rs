@@ -7,7 +7,7 @@ use crate::Rational;
 use alloc::vec::Vec;
 
 impl WeilDeligne {
-    fn q_power(&self, power: usize) -> Result<Int> {
+    pub(super) fn q_power(&self, power: usize) -> Result<Int> {
         SCALAR.pow(&Int::from(self.prime), self.degree as u64 * power as u64)
     }
 

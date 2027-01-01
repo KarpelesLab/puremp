@@ -5,6 +5,7 @@ use alloc::{vec, vec::Vec};
 
 mod characters;
 mod dual;
+mod powers;
 mod projections;
 
 const SCALAR: Limits = Limits::new(0, 1 << 24, 0);

@@ -11,7 +11,7 @@ refine an enclosure until both bounds round to the same value.
 | Shifted functions in bases 2 and 10 | `exp2m1`, `exp10m1`, `log2p1`, `log10p1` |
 | Exponential ratio and remainders | `exprel` for (exp(x) − 1)/x, `expm1mx` for exp(x) − 1 − x, `log1pmx` for ln(1 + x) − x |
 | Cosine minus one | `cosm1` for cos(x) − 1, `cospi_m1` for cos(πx) − 1 |
-| Sums and differences in the log domain | `logaddexp`, `logsubexp`, `logsumexp`, `log1mexp` |
+| Sums and differences in the log domain | `logaddexp`, `logsubexp`, `logsumexp`, `weighted_logsumexp`, `signed_logsumexp`, `log1mexp` |
 | [Logistic functions](special.md#logistic-functions) | `sigmoid`, `sigmoid_derivative`, `log_sigmoid`, `softplus`, `logit` |
 | [Binary loss](machine_learning.md#binary-loss) | `binary_cross_entropy_with_logits` |
 | [Smooth activations](machine_learning.md#smooth-activations) | `silu`, `silu_derivative`, `gelu`, `gelu_derivative` |
@@ -95,6 +95,31 @@ tiny correction even when it only affects directed rounding.
 For positive sums, `Float::checked_logsumexp` shares the exponential
 of repeated values when a bounded table can compress the input.
 Every occurrence contributes, including ties for the maximum.
+
+For S = Σ wᵢ exp(xᵢ), `Float::checked_weighted_logsumexp` returns
+ln S when S is positive. The weights may have either sign.
+`Float::checked_signed_logsumexp` returns `Some((ln |S|, sign))`
+with sign +1 or −1, and `None` for an exact zero. Both inputs must
+have equal length and contain only finite values. The signed method
+also has a `_parallel` variant.
+
+The reduction groups equal logits and removes terms whose weights
+cancel exactly before choosing the largest remaining logit. It uses
+`expm1` for close logits, separates the linear term when an exact
+small shift allows it, and accumulates dyadic products before
+rounding. This preserves small second differences. Near unit mass,
+the calculation subtracts one in the accumulator and uses `log1p`.
+Unresolved cancellation can give `Error::ResourceLimit`. A zero sum
+is reported only after exact cancellation of every group.
+
+```rust
+use puremp::{Float as F, RoundingMode::Nearest};
+let f = |x| F::from_f64(x, 96, Nearest);
+let x = [f(10000.), f(2.), f(10000.)];
+let w = [f(1.), f(-1.), f(-1.)];
+assert_eq!(F::checked_signed_logsumexp(&x, &w, 96, Nearest)?, Some((f(2.), -1)));
+# Ok::<(), puremp::Error>(())
+```
 
 ## Preserving small differences
 

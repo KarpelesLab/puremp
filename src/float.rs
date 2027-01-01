@@ -78,6 +78,7 @@ mod reduce;
 pub(crate) use reduce::Average;
 mod scaling;
 mod scratch;
+mod signed_log;
 mod softmax;
 mod sparsemax;
 mod stable;

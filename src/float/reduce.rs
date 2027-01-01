@@ -38,6 +38,25 @@ impl BoundsSum {
         Ok(())
     }
 
+    // Deposit an interval times a finite dyadic. Keep every bit until
+    // the complete dot product is rounded, including for negative weights.
+    pub(super) fn push_product(
+        &mut self,
+        x: &crate::special::bounds::Bounds,
+        y: &Float,
+    ) -> Result<()> {
+        if !y.is_finite() || !x.lo.is_finite() || !x.hi.is_finite() {
+            return Err(Error::Domain);
+        }
+        let neg = y.is_sign_negative();
+        let (lo, hi) = if neg { (&x.hi, &x.lo) } else { (&x.lo, &x.hi) };
+        let mut product = Product::default();
+        for (sum, term) in [(&mut self.lo, lo), (&mut self.hi, hi)] {
+            product.accumulate_finite(sum, term, Some(y), term.is_sign_negative() ^ neg);
+        }
+        Ok(())
+    }
+
     // Exact interval times integer. Deposit each product directly, so
     // there is no intermediate Float allocation or rounding per term.
     pub(super) fn push_scaled(

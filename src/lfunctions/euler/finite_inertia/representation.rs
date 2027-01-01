@@ -3,6 +3,8 @@ use super::InertiaGroup;
 use crate::{Error, Int, Matrix, Rational as Q, Result, RingMatrix, lfunctions::EulerFactor};
 use alloc::{vec, vec::Vec};
 
+mod breaks;
+pub use breaks::RamificationPiece;
 mod operations;
 mod powers;
 

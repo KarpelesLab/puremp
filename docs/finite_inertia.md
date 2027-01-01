@@ -121,3 +121,43 @@ Both results are rational so abstract inputs never require rounding
 to an integer. These checks concern the supplied linear and group
 data. They do not prove that a local field extension realizes them,
 or derive a filtration from an equation for an extension.
+
+### Upper numbering and break spaces
+
+`upper_index(t)` integrates the step function |G⌈t⌉| / |G₀| from
+0 to t. `lower_index(u)` is its inverse. Both accept nonnegative
+rational numbers and include the trivial tail. At a jump,
+`upper_order(u)` gives the group order just before the drop.
+For the S₃ representation above, the sole wild break is 1/2.
+
+`break_profile()` gives the upper breaks and multiplicities using
+traces alone. The label −1 records Vᴵ, which may still have
+nonzero monodromy. Label 0 records the remaining tame part.
+Positive breaks weighted by their multiplicities give Swan.
+
+`break_decomposition()` also supplies the rational basis B of
+each summand, its coordinate map C and the restricted parameter.
+For each normal subgroup H the average of its matrices projects
+onto Vᴴ and commutes with F, N and inertia. Subtracting consecutive
+averages gives pairwise annihilating idempotents P summing to I.
+A rank factorization P = B C gives C B = I. The restricted action
+of a matrix A is C A B. The projectors are canonical, even though
+the basis chosen in each summand can depend on the input basis.
+
+```rust
+use puremp::{Matrix, Rational as Q, lfunctions::{InertiaGroup, MatrixWeilDeligne}};
+let g = InertiaGroup::cyclic(2, 4, 1, &[(2, 4), (6, 2)])?;
+assert_eq!(g.upper_index(&Q::from(6))?, Q::from(4));
+assert_eq!(g.lower_index(&Q::from(3))?, Q::from(4));
+let shift = Matrix::from_fn(4, 4, |i, j| {
+    if i == (j + 1) % 4 { Q::ONE } else { Q::ZERO }
+});
+let v = MatrixWeilDeligne::from_generators(
+    g, Matrix::<Q>::identity(4), Matrix::zeros(4, 4), &[shift])?;
+assert_eq!(v.break_profile(), [(Q::MINUS_ONE, 1), (Q::from(2), 1), (Q::from(4), 2)]);
+assert_eq!(v.swan_conductor(), Q::from(10));
+let pieces = v.break_decomposition()?;
+assert_eq!(pieces[2].parameter.swan_conductor(), Q::from(8));
+assert_eq!(pieces[2].coordinates.mul(&pieces[2].basis), Matrix::<Q>::identity(2));
+# Ok::<(), puremp::Error>(())
+```

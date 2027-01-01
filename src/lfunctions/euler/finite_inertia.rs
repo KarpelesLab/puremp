@@ -2,8 +2,9 @@
 use crate::{Error, Int, Matrix, Result};
 use alloc::{vec, vec::Vec};
 
+mod numbering;
 mod representation;
-pub use representation::MatrixWeilDeligne;
+pub use representation::{MatrixWeilDeligne, RamificationPiece};
 
 const MAX_GROUP: usize = 128;
 const MAX_BREAK: usize = 1 << 20;

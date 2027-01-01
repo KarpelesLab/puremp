@@ -329,3 +329,126 @@ fn symmetric_and_alternating_squares_recover_tensor() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn inverse_herbrand_and_orders() -> Result<()> {
+    let g = G::cyclic(2, 8, 1, &[(2, 8), (5, 4), (9, 2)])?;
+    for (x, y, order) in [
+        ("0", "0", 8),
+        ("2", "2", 8),
+        ("7/3", "13/6", 4),
+        ("5", "7/2", 4),
+        ("6", "15/4", 2),
+        ("9", "9/2", 2),
+        ("91/10", "361/80", 1),
+        ("17", "11/2", 1),
+    ] {
+        let x: Q = x.parse()?;
+        let y: Q = y.parse()?;
+        assert_eq!(g.upper_index(&x)?, y);
+        assert_eq!(g.lower_index(&y)?, x);
+        assert_eq!(g.upper_order(&y)?, order);
+    }
+    let g = wild()?.group().clone();
+    assert_eq!(g.upper_order(&Q::ZERO)?, 6);
+    assert_eq!(g.upper_order(&"1/2".parse()?)?, 3);
+    assert_eq!(g.upper_order(&"501/1000".parse()?)?, 1);
+    for g in [
+        g,
+        G::trivial(3)?,
+        G::tame(5, 7)?,
+        G::cyclic(2, 2, 1, &[(1 << 20, 2)])?,
+    ] {
+        assert_eq!(g.lower_index(&Q::MINUS_ONE), Err(Error::Domain));
+        assert_eq!(g.upper_index(&Q::MINUS_ONE), Err(Error::Domain));
+        assert_eq!(g.upper_order(&Q::MINUS_ONE), Err(Error::Domain));
+        for i in [0, 1, 2, 1 << 20, usize::MAX] {
+            let t = Q::from(Int::from(i));
+            let u = g.upper_index(&t)?;
+            assert_eq!(g.lower_index(&u)?, t);
+            assert_eq!(g.upper_order(&u)?, g.lower_order(i));
+        }
+    }
+    Ok(())
+}
+
+fn split(v: &W) -> Result<()> {
+    let n = v.dimension();
+    let parts = v.break_decomposition()?;
+    let profile = v.break_profile();
+    let mut sum = M::zeros(n, n);
+    let mut swan = Q::ZERO;
+    let mut conductor = Q::ZERO;
+    let mut local = vec![Q::ONE];
+    assert_eq!(parts.len(), profile.len());
+    for (piece, (upper, d)) in parts.iter().zip(profile) {
+        let b = &piece.basis;
+        let c = &piece.coordinates;
+        let w = &piece.parameter;
+        assert_eq!(piece.upper, upper);
+        assert_eq!(w.dimension(), d);
+        assert_eq!(w.residue_degree(), v.residue_degree());
+        assert_eq!(w.group(), v.group());
+        assert_eq!(w.break_profile(), [(upper.clone(), d)]);
+        if upper > Q::ZERO {
+            swan = swan.add(&upper.mul(&Q::from(d as i64)));
+        }
+        conductor = conductor.add(&w.conductor_exponent());
+        if upper.is_negative() {
+            local = w.euler_denominator();
+        } else {
+            assert_eq!(w.local_degree(), 0);
+        }
+        let p = piece.projector();
+        assert_eq!(p.mul(&p), p);
+        assert_eq!(c.mul(b), M::identity(d));
+        assert_eq!(sum.mul(&p), M::zeros(n, n));
+        assert_eq!(p.mul(&sum), M::zeros(n, n));
+        sum = sum.add(&p);
+        for (a, x) in [
+            (v.frobenius(), w.frobenius()),
+            (v.monodromy(), w.monodromy()),
+        ]
+        .into_iter()
+        .chain((0..v.group().order()).map(|i| (v.inertia(i).unwrap(), w.inertia(i).unwrap())))
+        {
+            assert_eq!(a.mul(b), b.mul(x));
+            assert_eq!(c.mul(a), x.mul(c));
+        }
+    }
+    assert_eq!(sum, M::identity(n));
+    assert_eq!(conductor, v.conductor_exponent());
+    assert_eq!(swan, v.swan_conductor());
+    assert_eq!(local, v.euler_denominator());
+    Ok(())
+}
+
+#[test]
+fn break_projectors_and_restrictions() -> Result<()> {
+    let zero = W::unramified(3, M::identity(0), M::zeros(0, 0))?;
+    let st = W::unramified(3, m([1, 0, 0, 3]), m([0, 1, 0, 0]))?;
+    let r = wild()?;
+    let v = r.tensor(&r)?.tensor(&st)?.base_change(2)?;
+    assert_eq!(
+        v.break_profile(),
+        [(Q::MINUS_ONE, 2), (Q::ZERO, 2), ("1/2".parse()?, 4)]
+    );
+    let t = tame()?;
+    let g = G::cyclic(2, 8, 1, &[(2, 8), (5, 4), (9, 2)])?;
+    let a = M::from_fn(8, 8, |i, j| if i == (j + 1) % 8 { Q::ONE } else { Q::ZERO });
+    let regular = W::from_generators(g, M::identity(8), M::zeros(8, 8), &[a])?;
+    assert_eq!(
+        regular.break_profile(),
+        [
+            (Q::MINUS_ONE, 1),
+            (Q::from(2), 1),
+            ("7/2".parse()?, 2),
+            ("9/2".parse()?, 4)
+        ]
+    );
+    for w in [zero, st, r, v, t.tensor(&t)?, t, regular] {
+        split(&w)?;
+        split(&w.dual()?)?;
+    }
+    Ok(())
+}

@@ -161,3 +161,34 @@ assert_eq!(pieces[2].parameter.swan_conductor(), Q::from(8));
 assert_eq!(pieces[2].coordinates.mul(&pieces[2].basis), Matrix::<Q>::identity(2));
 # Ok::<(), puremp::Error>(())
 ```
+
+### Monodromy by Jordan length
+
+For k ≥ 1 let Dₖ = ker N ∩ im Nᵏ⁻¹. The quotient Dₖ / Dₖ₊₁ has
+one dimension per Jordan chain of length exactly k. The relations
+with F and inertia make these subspaces stable. The method
+`monodromy_primitives()` returns pairs (k, Wₖ) for the nonzero
+quotients, retaining the action of both F and inertia and putting
+N = 0 on Wₖ. These are the kernel ends of chains. A complement
+stable under Frobenius need not exist.
+
+For example, tensor two length-two chains. The resulting lengths
+are one and three. The short chain has Frobenius eigenvalue p.
+
+```rust
+use puremp::{Matrix, Rational as Q, lfunctions::MatrixWeilDeligne};
+let f = Matrix::new(2, 2, [1, 0, 0, 3].map(Q::from).to_vec());
+let n = Matrix::new(2, 2, [0, 1, 0, 0].map(Q::from).to_vec());
+let v = MatrixWeilDeligne::unramified(3, f, n)?;
+let blocks = v.tensor(&v)?.monodromy_primitives()?;
+assert_eq!((blocks[0].0, blocks[1].0), (1, 3));
+assert_eq!(blocks[0].1.euler_denominator(), [Q::ONE, Q::from(-3)]);
+assert_eq!(blocks[1].1.euler_denominator(), [Q::ONE, Q::MINUS_ONE]);
+# Ok::<(), puremp::Error>(())
+```
+
+Multiply the local denominators of the Wₖ to recover the local
+denominator of V. To recover the full Frobenius denominator, include
+the full factor of Wₖ at qʲ T for every 0 ≤ j < k, where q = pᶠ.
+Swan conductors add with weight k. For a joint description by
+ramification and monodromy, run `break_profile()` on each Wₖ.

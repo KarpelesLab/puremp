@@ -452,3 +452,85 @@ fn break_projectors_and_restrictions() -> Result<()> {
     }
     Ok(())
 }
+
+fn product(a: &[Q], b: &[Q]) -> Vec<Q> {
+    let mut c = vec![Q::ZERO; a.len() + b.len() - 1];
+    for (i, x) in a.iter().enumerate() {
+        for (j, y) in b.iter().enumerate() {
+            c[i + j] = c[i + j].add(&x.mul(y));
+        }
+    }
+    c
+}
+
+fn primitive_factors(v: &W) -> Result<()> {
+    let mut full = vec![Q::ONE];
+    let mut local = vec![Q::ONE];
+    let mut swan = Q::ZERO;
+    let mut lengths = Vec::new();
+    let q = Q::from(Int::from(v.prime()).pow(v.residue_degree() as u64));
+    for (k, w) in v.monodromy_primitives()? {
+        verify(&w);
+        assert_eq!(w.group(), v.group());
+        assert_eq!(w.residue_degree(), v.residue_degree());
+        assert_eq!(w.monodromy_rank(), 0);
+        lengths.extend(core::iter::repeat_n(k, w.dimension()));
+        local = product(&local, &w.euler_denominator());
+        swan = swan.add(&w.swan_conductor().mul(&Q::from(k as i64)));
+        for j in 0..k {
+            let shifted = w.unramified_twist(&q.pow(j as i32))?;
+            full = product(&full, &shifted.frobenius_denominator());
+        }
+    }
+    assert_eq!(
+        v.monodromy().jordan_block_lengths(&Q::ZERO).unwrap(),
+        lengths
+    );
+    assert_eq!(v.euler_denominator(), local);
+    assert_eq!(v.frobenius_denominator(), full);
+    assert_eq!(v.swan_conductor(), swan);
+    Ok(())
+}
+
+#[test]
+fn monodromy_grading_with_nonsplit_frobenius() -> Result<()> {
+    let f = M::new(3, 3, [1, 0, 0, 1, 1, 0, 0, 0, 3].map(Q::from).to_vec());
+    let n = M::new(3, 3, [0, 0, 0, 0, 0, 1, 0, 0, 0].map(Q::from).to_vec());
+    let v = W::unramified(3, f, n)?;
+    // On ker N the only F-eigenline is im N, so there is no
+    // F-stable complement to that line.
+    assert_eq!(
+        v.local_frobenius().jordan_block_lengths(&Q::ONE),
+        Some(vec![2])
+    );
+    let one = W::unramified(3, M::identity(1), M::zeros(1, 1))?;
+    assert_eq!(v.monodromy_primitives()?, [(1, one.clone()), (2, one)]);
+    primitive_factors(&v)?;
+    primitive_factors(&v.tensor(&v)?.base_change(2)?)?;
+    primitive_factors(&W::unramified(3, M::identity(0), M::zeros(0, 0))?)?;
+    let st = W::unramified(3, m([1, 0, 0, 3]), m([0, 1, 0, 0]))?;
+    let w = wild()?;
+    let x = st.symmetric_power(2)?.tensor(&st)?.tensor(&w)?;
+    let parts = x.monodromy_primitives()?;
+    assert_eq!(parts.len(), 2);
+    assert_eq!(parts[0].0, 2);
+    assert_eq!(
+        parts[0].1.frobenius_denominator(),
+        w.unramified_twist(&Q::from(3))?.frobenius_denominator()
+    );
+    assert_eq!(parts[1].0, 4);
+    assert_eq!(
+        parts[1].1.frobenius_denominator(),
+        w.frobenius_denominator()
+    );
+    for z in [
+        w.clone(),
+        x.dual()?,
+        x.base_change(2)?,
+        x.direct_sum(&v)?,
+        tame()?.tensor(&W::unramified(2, m([1, 0, 0, 2]), m([0, 1, 0, 0]))?)?,
+    ] {
+        primitive_factors(&z)?;
+    }
+    Ok(())
+}

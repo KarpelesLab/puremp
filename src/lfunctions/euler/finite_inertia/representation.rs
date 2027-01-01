@@ -5,6 +5,7 @@ use alloc::{vec, vec::Vec};
 
 mod breaks;
 pub use breaks::RamificationPiece;
+mod monodromy;
 mod operations;
 mod powers;
 
@@ -40,6 +41,10 @@ fn check(a: &M, n: usize) -> Result<()> {
     if a.rows() != n || a.cols() != n {
         return Err(Error::Domain);
     }
+    check_bits(a)
+}
+
+fn check_bits(a: &M) -> Result<()> {
     let mut budget = 1usize << 16;
     for x in a.as_slice() {
         for z in [x.numerator(), x.denominator()] {

@@ -131,6 +131,22 @@ f(A)B by Horner's rule without constructing f(A).
 returns `None` if the denominator is singular, including removable
 poles in the expression as supplied.
 
+### Differentiating matrix functions
+
+For a perturbation E of A, `polynomial_jvp(&f, &e)` computes the
+Fréchet derivative Df(A)[E]. For example, for f(x) = x² the answer
+is AE + EA. Replacing this by 2AE would require A and E to commute.
+Use `evaluate_polynomial_with_jvp` to obtain the value and derivative
+together, sharing the matrix powers. `polynomial_vjp(&f, &g)` maps
+an upstream gradient G to Df(Aᵀ)[G] under the Frobenius inner product.
+
+For a rational function use `rational_function_jvp(&p, &q, &e)`,
+`rational_function_vjp(&p, &q, &g)` or `evaluate_rational_function_with_jvp`.
+Differentiating q(A) X = p(A) gives q(A) dX = Dp(A)[E] − Dq(A)[E] X.
+Both derivatives treat the coefficients as fixed. All these operations
+are exact over the rationals and require the perturbation or upstream
+gradient to have the same shape as the square input.
+
 ## Rational Jordan chains
 
 For a supplied rational eigenvalue λ, `jordan_block_lengths(&lambda)`

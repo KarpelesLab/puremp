@@ -127,3 +127,68 @@ fn nonsquare_and_empty() {
     assert_eq!(a.apply_polynomial(&x, &M::identity(2)), None);
     assert_eq!(a.minimal_polynomial_on(&M::identity(2)), None);
 }
+
+fn inner(a: &M, b: &M) -> Q {
+    a.as_slice()
+        .iter()
+        .zip(b.as_slice())
+        .fold(Q::ZERO, |s, (x, y)| s.add(&x.mul(y)))
+}
+
+#[test]
+fn derivatives_match_block_identity_and_adjoint() {
+    // The upper-right block of f([[A,E],[0,A]]) is Df(A)[E].
+    let a = M::from_rows(vec![vec![Q::ONE, Q::from(2)], vec![Q::ZERO, Q::ONE]]);
+    let e = M::from_rows(vec![vec![Q::ZERO, Q::ONE], vec![Q::from(3), Q::ZERO]]);
+    let g = M::from_rows(vec![vec![Q::from(4), Q::ZERO], vec![Q::ONE, Q::from(-1)]]);
+    assert_ne!(a.mul(&e), e.mul(&a));
+    let block = M::from_fn(4, 4, |i, j| match (i / 2, j / 2) {
+        (0, 1) => e.get(i, j - 2).clone(),
+        (1, 0) => Q::ZERO,
+        _ => a.get(i % 2, j % 2).clone(),
+    });
+    let slice = |m: &M| M::from_fn(2, 2, |i, j| m.get(i, j + 2).clone());
+    let q = poly(&[2, -1, 0, 2]);
+    for n in [0, 1, 2, 3, 7, 8, 9, 10, 15, 16, 17, 63, 64, 65, 127] {
+        let p = poly(&(0..n).map(|i| i % 7 - 2).collect::<Vec<_>>());
+        let (x, dx) = a.evaluate_polynomial_with_jvp(&p, &e).unwrap();
+        assert_eq!(x, a.evaluate_polynomial(&p).unwrap());
+        assert_eq!(dx, slice(&block.evaluate_polynomial(&p).unwrap()));
+        assert_eq!(
+            inner(&g, &dx),
+            inner(&a.polynomial_vjp(&p, &g).unwrap(), &e)
+        );
+        let (y, dy) = a.evaluate_rational_function_with_jvp(&p, &q, &e).unwrap();
+        assert_eq!(y, a.evaluate_rational_function(&p, &q).unwrap());
+        assert_eq!(
+            dy,
+            slice(&block.evaluate_rational_function(&p, &q).unwrap())
+        );
+        assert_eq!(
+            inner(&g, &dy),
+            inner(&a.rational_function_vjp(&p, &q, &g).unwrap(), &e)
+        );
+    }
+}
+
+#[test]
+fn derivatives_handle_scalars_poles_and_shape_failures() {
+    let p = poly(&[1, 2, 3]);
+    let q = poly(&[-1, 1]);
+    let a = M::identity(1);
+    let e = M::filled(Q::from(2), 1, 1);
+    let bad = M::zeros(1, 2);
+    assert_eq!(a.polynomial_jvp(&p, &e), Some(M::filled(Q::from(16), 1, 1)));
+    assert_eq!(a.polynomial_vjp(&Poly::zero(), &e), Some(M::zeros(1, 1)));
+    assert_eq!(a.rational_function_jvp(&q, &q, &e), None);
+    assert_eq!(a.rational_function_vjp(&q, &Poly::zero(), &e), None);
+    assert_eq!(a.polynomial_vjp(&p, &bad), None);
+    assert_eq!(bad.polynomial_jvp(&p, &bad), None);
+    assert_eq!(a.rational_function_jvp(&q, &p, &bad), None);
+    let empty = M::zeros(0, 0);
+    assert_eq!(empty.polynomial_jvp(&q, &empty), Some(empty.clone()));
+    assert_eq!(
+        empty.rational_function_jvp(&q, &p, &empty),
+        Some(empty.clone())
+    );
+}

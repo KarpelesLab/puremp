@@ -157,45 +157,104 @@ fn horner(a: &M, f: &Poly<Q>, b: &M) -> M {
     y
 }
 
+// A matrix and, optionally, its directional derivative. Keeping the
+// product rule here lets both evaluations use the same blocking scheme.
+struct Term {
+    value: M,
+    tangent: Option<M>,
+}
+
+impl Term {
+    fn mul(&self, other: &Self) -> Self {
+        Self {
+            value: self.value.mul(&other.value),
+            tangent: self
+                .tangent
+                .as_ref()
+                .zip(other.tangent.as_ref())
+                .map(|(dx, dy)| dx.mul(&other.value).add(&self.value.mul(dy))),
+        }
+    }
+
+    fn scaled(&self, c: &Q) -> Self {
+        Self {
+            value: self.value.scalar_mul(c),
+            tangent: self.tangent.as_ref().map(|d| d.scalar_mul(c)),
+        }
+    }
+
+    fn add_multiple(&mut self, other: &Self, c: &Q) {
+        add_scaled(&mut self.value, &other.value, c);
+        if let (Some(dx), Some(dy)) = (&mut self.tangent, &other.tangent) {
+            add_scaled(dx, dy, c);
+        }
+    }
+}
+
 // Paterson–Stockmeyer evaluation. Store A, ..., A^s and use a single
 // multiplication by A^s per further block. Bound extra matrix storage.
-fn evaluate(a: &M, f: &Poly<Q>) -> M {
+fn evaluate(a: &M, f: &Poly<Q>, direction: Option<&M>) -> Term {
     let n = a.rows;
+    let zero = || Term {
+        value: M::zeros(n, n),
+        tangent: direction.map(|_| M::zeros(n, n)),
+    };
     let Some(d) = f.degree() else {
-        return M::zeros(n, n);
+        return zero();
     };
     if n == 0 {
-        return a.clone();
+        return zero();
     }
     if n == 1 {
-        return M::new(1, 1, vec![f.eval(a.get(0, 0))]);
+        let x = a.get(0, 0);
+        return Term {
+            value: M::new(1, 1, vec![f.eval(x)]),
+            tangent: direction.map(|e| e.scalar_mul(&f.derivative().eval(x))),
+        };
     }
+    if d == 0 {
+        let mut out = zero();
+        for i in 0..n {
+            out.value.set(i, i, f.coeffs()[0].clone());
+        }
+        return out;
+    }
+    let budget = if direction.is_some() {
+        1 << 19
+    } else {
+        1 << 20
+    };
     let s = if d < 8 {
         1
     } else {
-        d.isqrt().min((1 << 20) / a.data.len()).max(1)
+        d.isqrt().min(budget / a.data.len()).max(1)
     };
-    let mut powers = vec![a.clone()];
+    let mut powers = vec![Term {
+        value: a.clone(),
+        tangent: direction.cloned(),
+    }];
     while powers.len() < s {
-        powers.push(a.mul(powers.last().unwrap()));
+        powers.push(powers[0].mul(powers.last().unwrap()));
     }
     // When the leading block would be a scalar, fold it directly
     // into the preceding block as a multiple of A^s.
-    let mut out = M::zeros(n, n);
     let mut coefficients = f.coeffs();
-    if d != 0 && d.is_multiple_of(s) {
-        out = powers[s - 1].scalar_mul(&coefficients[d]);
+    let mut out = if d.is_multiple_of(s) {
+        let lead = powers[s - 1].scaled(&coefficients[d]);
         coefficients = &coefficients[..d];
-    }
+        lead
+    } else {
+        zero()
+    };
     for (j, block) in coefficients.chunks(s).rev().enumerate() {
         if j != 0 {
             out = powers[s - 1].mul(&out);
         }
         for i in 0..n {
-            out.set(i, i, out.get(i, i).add(&block[0]));
+            out.value.set(i, i, out.value.get(i, i).add(&block[0]));
         }
         for (x, c) in powers.iter().zip(&block[1..]) {
-            add_scaled(&mut out, x, c);
+            out.add_multiple(x, c);
         }
     }
     out
@@ -227,7 +286,7 @@ impl M {
     /// Evaluate f(A) exactly for square A. A constant acts as a scalar
     /// times the identity. Higher degrees use blocks of matrix powers.
     pub fn evaluate_polynomial(&self, f: &Poly<Q>) -> Option<Self> {
-        self.is_square().then(|| evaluate(self, f))
+        self.is_square().then(|| evaluate(self, f, None).value)
     }
 
     /// Apply f(A) to the columns of B without forming f(A). Requires
@@ -243,6 +302,61 @@ impl M {
         if !self.is_square() || q.is_zero() {
             return None;
         }
-        evaluate(self, q).solve_columns(&evaluate(self, p))
+        evaluate(self, q, None)
+            .value
+            .solve_columns(&evaluate(self, p, None).value)
+    }
+
+    /// Evaluate f(A) and its Fréchet derivative Df(A)[E] together. A and
+    /// E must be square and of the same size. E need not commute with A.
+    pub fn evaluate_polynomial_with_jvp(&self, f: &Poly<Q>, e: &Self) -> Option<(Self, Self)> {
+        if !self.is_square() || self.rows != e.rows || self.cols != e.cols {
+            return None;
+        }
+        let out = evaluate(self, f, Some(e));
+        Some((out.value, out.tangent?))
+    }
+
+    /// Directional derivative of f(A) with respect to A.
+    pub fn polynomial_jvp(&self, f: &Poly<Q>, e: &Self) -> Option<Self> {
+        self.evaluate_polynomial_with_jvp(f, e).map(|(_, d)| d)
+    }
+
+    /// Adjoint derivative under the Frobenius inner product. For real
+    /// coefficients the adjoint takes G to Df(Aᵀ)[G].
+    pub fn polynomial_vjp(&self, f: &Poly<Q>, g: &Self) -> Option<Self> {
+        self.transpose().polynomial_jvp(f, g)
+    }
+
+    /// Evaluate X = p(A) / q(A) and its derivative in direction E.
+    /// Differentiating q(A) X = p(A) preserves the order of factors.
+    /// Returns `None` for invalid dimensions or a pole.
+    pub fn evaluate_rational_function_with_jvp(
+        &self,
+        p: &Poly<Q>,
+        q: &Poly<Q>,
+        e: &Self,
+    ) -> Option<(Self, Self)> {
+        if q.is_zero() {
+            return None;
+        }
+        let (den, dq) = self.evaluate_polynomial_with_jvp(q, e)?;
+        let inverse = den.inverse()?;
+        let (num, dp) = self.evaluate_polynomial_with_jvp(p, e)?;
+        let value = inverse.mul(&num);
+        let tangent = inverse.mul(&dp.sub(&dq.mul(&value)));
+        Some((value, tangent))
+    }
+
+    /// Directional derivative of the matrix function p(A) / q(A).
+    pub fn rational_function_jvp(&self, p: &Poly<Q>, q: &Poly<Q>, e: &Self) -> Option<Self> {
+        self.evaluate_rational_function_with_jvp(p, q, e)
+            .map(|(_, d)| d)
+    }
+
+    /// Adjoint derivative of the matrix function p(A) / q(A) under
+    /// the Frobenius inner product.
+    pub fn rational_function_vjp(&self, p: &Poly<Q>, q: &Poly<Q>, g: &Self) -> Option<Self> {
+        self.transpose().rational_function_jvp(p, q, g)
     }
 }

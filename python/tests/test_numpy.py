@@ -155,6 +155,8 @@ class NumPyTests(unittest.TestCase):
     def test_more_ufuncs(self):
         a = mp.array([[0], [1]], 96)
         b = mp.array([1, 2], 130)
+        self.assertEqual(mp.logsubexp(a, -b).shape, (2, 2))
+        self.assertEqual(mp.logsubexp(a, -b)[0, 0], mp.log1mexp(-b)[0])
         self.assertEqual(mp.logaddexp(a, b).shape, (2, 2))
         self.assertEqual(mp.logaddexp(a, b)[1, 0].precision, 130)
         self.assertEqual(mp.atan2pi(a, b)[1, 0], 0.25)

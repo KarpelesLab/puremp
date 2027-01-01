@@ -12,6 +12,7 @@ float_methods! {
     erfcx => erfcx: checked_erfcx;
     log1mexp => log1mexp: checked_log1mexp;
     logaddexp => logaddexp: checked_logaddexp, other;
+    logsubexp => logsubexp: checked_logsubexp, other;
     tanpi => tanpi: checked_tanpi;
     asinpi => asinpi: checked_asinpi;
     acospi => acospi: checked_acospi;

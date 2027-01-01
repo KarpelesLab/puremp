@@ -164,7 +164,7 @@ for _names, _arity, _rounded in (
     ("exprel expm1mx log1pmx cosm1 cospi_m1", 1, True),
     ("exp2m1 exp10m1 log2p1 log10p1 sinc sincpi", 1, True),
     ("log1mexp erfcx atanpi acospi asinpi tanpi dawson erfi", 1, True),
-    ("logaddexp remainder fmod atan2pi hypergeometric_0f1", 2, True),
+    ("logaddexp logsubexp remainder fmod atan2pi hypergeometric_0f1", 2, True),
     ("hypergeometric_1f1", 3, True),
     ("hypergeometric_2f1", 4, True),
     ("checked_round checked_sqrt checked_ln checked_exp checked_sin checked_cos checked_tan cbrt recip_sqrt log10 exp10", 1, True),
@@ -1283,6 +1283,10 @@ class Float(_Number, _ZetaFunctions):
     def erfi(self, precision=None, rounding=RoundingMode.NEAREST):
         """Imaginary error function, −i erf(i x)."""
         return self._math("erfi", (), precision, rounding)
+
+    def logsubexp(self, other, precision=None, rounding=RoundingMode.NEAREST):
+        """Return ln(exp(self) - exp(other)) for finite self > other."""
+        return self._math("logsubexp", (other,), precision, rounding)
 
     def logaddexp(self, other, precision=None, rounding=RoundingMode.NEAREST):
         return self._math("logaddexp", (other,), precision, rounding)

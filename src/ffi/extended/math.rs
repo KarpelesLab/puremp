@@ -66,6 +66,7 @@ rounded!(puremp_float_tanpi, checked_tanpi);
 rounded!(puremp_float_dawson, checked_dawson);
 rounded!(puremp_float_erfi, checked_erfi);
 rounded!(puremp_float_logaddexp, checked_logaddexp, arg0);
+rounded!(puremp_float_logsubexp, checked_logsubexp, arg0);
 rounded!(puremp_float_remainder, checked_remainder, arg0);
 rounded!(puremp_float_fmod, checked_fmod, arg0);
 rounded!(puremp_float_atan2pi, checked_atan2pi, arg0);

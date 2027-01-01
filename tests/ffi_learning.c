@@ -19,6 +19,8 @@ static void check(PurempFMatrix *m, size_t rows, size_t cols, const double *expe
 }
 
 static void scalar(const PurempFloat *z, const PurempFloat *u) {
+    assert(value(puremp_float_logsubexp(u, z, 53, 0)) == 0.5413248546129181);
+    assert(!puremp_float_logsubexp(z, u, 53, 0));
     assert(value(puremp_float_sigmoid_derivative(z, 53, 0)) == .25);
     double s[] = {value(puremp_float_silu(u, 53, 0)), value(puremp_float_silu_derivative(u, 53, 0))};
     double g[] = {value(puremp_float_gelu(u, 53, 0)), value(puremp_float_gelu_derivative(u, 53, 0))};

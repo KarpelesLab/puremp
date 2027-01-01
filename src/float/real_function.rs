@@ -215,6 +215,7 @@ functions! { |p, m|
     sqrt_ratio(x, y) => x.checked_sqrt_ratio(y, p, m);
     hypot(x, y) => x.checked_hypot(y, p, m);
     logaddexp(x, y) => x.checked_logaddexp(y, p, m);
+    logsubexp(x, y) => x.checked_logsubexp(y, p, m);
     pow(x, y) => x.checked_pow(y, p, m);
     powi(x, n) => x.checked_powi(integer(n)?, p, m);
     pow_ratio(x, n, d) => x.checked_pow_ratio(integer(n)?, integer(d)?, p, m);

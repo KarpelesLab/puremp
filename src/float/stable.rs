@@ -54,6 +54,17 @@ fn work(p: u64) -> Result<u64> {
     }
 }
 
+// For z < 0, ln(1-exp(z)) decreases with z. Use expm1 for
+// nearly coincident inputs and log1p for well separated inputs.
+fn log_complement(z: &Float, w: u64, mode: RoundingMode) -> Result<Float> {
+    let reverse = if mode == Down { Up } else { Down };
+    if z < &iflt(-1, 1) {
+        z.checked_exp(w, reverse)?.neg().checked_log1p(w, mode)
+    } else {
+        z.checked_expm1(w, reverse)?.neg().checked_ln(w, mode)
+    }
+}
+
 impl Float {
     /// Correctly rounded ln(1 − exp(x)) for finite x < 0. Uses expm1
     /// near zero and log1p in the negative tail.
@@ -63,18 +74,7 @@ impl Float {
         }
         let p = p.max(1);
         certify(work(p)?, p, m, |w| {
-            let range = if self < &iflt(-1, 1) {
-                B {
-                    lo: self.checked_exp(w, Up)?.neg().checked_log1p(w, Down)?,
-                    hi: self.checked_exp(w, Down)?.neg().checked_log1p(w, Up)?,
-                }
-            } else {
-                B {
-                    lo: self.checked_expm1(w, Up)?.neg().checked_ln(w, Down)?,
-                    hi: self.checked_expm1(w, Down)?.neg().checked_ln(w, Up)?,
-                }
-            };
-            Ok(Some(range))
+            Ok(Some(B::at(|mode| log_complement(self, w, mode))?))
         })
     }
 
@@ -114,6 +114,56 @@ impl Float {
         }
         self.checked_logaddexp(y, p, m)
             .expect("logaddexp evaluation failed")
+    }
+
+    /// Correctly rounded ln(exp(x) − exp(y)) for finite x > y.
+    /// This remains usable when the original exponentials overflow
+    /// or round to the same value. The result is rounded once.
+    pub fn checked_logsubexp(&self, y: &Self, p: u64, m: RoundingMode) -> Result<Self> {
+        if !self.is_finite() || !y.is_finite() || self <= y {
+            return Err(Error::Domain);
+        }
+        let p = p.max(1);
+        let base = work(p)?;
+        if self.is_zero() {
+            return y.checked_log1mexp(p, m);
+        }
+        // For a gap g >= 1 the strictly negative correction has
+        // magnitude -ln(1-exp(-g)) < 2 exp(-g) < 2^(1-g).
+        // A gap past this cutoff can only break a rounding tie.
+        let top = i128::from(self.exponent().unwrap()) + i128::from(self.precision());
+        let threshold = (i128::from(p.max(self.precision())) - top).max(0) + 8;
+        let cutoff = Float::from_int(&Int::from(threshold), 128, Up);
+        if (!self.is_sign_negative()
+            && y.is_sign_negative()
+            && (self >= &cutoff || y <= &cutoff.neg()))
+            || self.checked_sub(y, 128, Down).is_ok_and(|g| g >= cutoff)
+        {
+            return self.round_perturbed(true, p, m).map(|r| r.0);
+        }
+        certify(base, p, m, |w| {
+            let gap = B::at(|mode| y.checked_sub(self, w, mode))?;
+            Ok(Some(B {
+                lo: self.checked_add(&log_complement(&gap.hi, w, Down)?, w, Down)?,
+                hi: self.checked_add(&log_complement(&gap.lo, w, Up)?, w, Up)?,
+            }))
+        })
+    }
+
+    /// ln(exp(x) − exp(y)). Equal finite inputs give −∞.
+    /// A negative difference or ∞ minus ∞ gives NaN.
+    pub fn logsubexp(&self, y: &Self, p: u64, m: RoundingMode) -> Self {
+        if self.is_nan() || y.is_nan() || self < y || (y.is_infinite() && !y.is_sign_negative()) {
+            return Self::nan(p);
+        }
+        if self == y {
+            return Self::inf_signed(true, p);
+        }
+        if self.is_infinite() || y.is_infinite() {
+            return self.round(p, m);
+        }
+        self.checked_logsubexp(y, p, m)
+            .expect("logsubexp evaluation failed")
     }
 
     /// Correctly rounded natural logarithm of a sum of exponentials.
@@ -220,6 +270,38 @@ pub(super) fn shifted_exp(x: &Float, pivot: &Float, w: u64) -> Result<B> {
     }
 }
 
+// Compress low-cardinality logits before the first exponential. A
+// small sorted table suffices even when equal inputs are interleaved.
+// Give up early for mostly distinct inputs and stream the original
+// slice instead. Multiplicities always exclude the single pivot.
+fn repeated_terms(xs: &[impl Borrow<Float>], skip: usize) -> Option<Vec<(&Float, usize)>> {
+    let n = xs.len() - 1;
+    if n < 16 {
+        return None;
+    }
+    let mut groups = Vec::<(&Float, usize)>::new();
+    let mut i = 0;
+    let get = |i: usize| xs[i + usize::from(i >= skip)].borrow();
+    while i < n {
+        let a = get(i);
+        let start = i;
+        i += 1;
+        while i < n && get(i) == a {
+            i += 1
+        }
+        match groups.binary_search_by(|(b, _)| (*b).partial_cmp(a).unwrap()) {
+            Ok(k) => groups[k].1 += i - start,
+            Err(k) => {
+                if groups.len() == 256 || (groups.len() >= (n / 8).max(8) && i < 2 * groups.len()) {
+                    return None;
+                }
+                groups.insert(k, (a, i - start));
+            }
+        }
+    }
+    (2 * groups.len() <= n).then_some(groups)
+}
+
 pub(crate) fn log_sum<const PARALLEL: bool>(
     xs: &[impl Borrow<Float> + Sync],
     p: u64,
@@ -258,13 +340,20 @@ pub(crate) fn log_sum<const PARALLEL: bool>(
             return pivot.round_perturbed(false, p, m).map(|r| r.0);
         }
     }
+    let grouped = repeated_terms(xs, index);
     certify(work(p)?, p, m, |w| {
-        let count = xs.len() - 1;
+        let count = grouped.as_ref().map_or(xs.len() - 1, Vec::len);
         let accumulate = |range: core::ops::Range<usize>| -> Result<_> {
             let mut sum = super::reduce::BoundsSum::default();
-            for i in range {
-                let x = xs[i + usize::from(i >= index)].borrow();
-                sum.push(&shifted_exp(x, pivot, w)?)?;
+            if let Some(groups) = &grouped {
+                for &(x, n) in &groups[range] {
+                    sum.push_scaled(&shifted_exp(x, pivot, w)?, &Int::from(n))?;
+                }
+            } else {
+                for i in range {
+                    let x = xs[i + usize::from(i >= index)].borrow();
+                    sum.push(&shifted_exp(x, pivot, w)?)?;
+                }
             }
             Ok(sum)
         };

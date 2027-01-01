@@ -114,3 +114,93 @@ fn exponential_sums_avoid_oversized_intermediates() {
     assert!(z.log1mexp(53, Nearest).is_infinite());
     assert_eq!(z.erfcx(53, Nearest), Float::from_f64(1., 53, Nearest));
 }
+
+#[test]
+fn logarithm_of_a_difference() {
+    let f = |x| Float::from_f64(x, 53, Nearest);
+    let tiny = Float::from_int_exp(&Int::ONE, -200, 1, Nearest);
+    let one = f(1.);
+    let zero = f(0.);
+    let near = one.checked_sub(&tiny, 201, Nearest).unwrap();
+    for m in [
+        Nearest,
+        TowardZero,
+        TowardPositive,
+        TowardNegative,
+        AwayFromZero,
+    ] {
+        for (x, y, s) in [
+            (
+                f(1.),
+                f(0.),
+                "0.54132485461291810897835635493267029812302209330780585516500183420718579092258",
+            ),
+            (
+                f(-1.),
+                f(-2.),
+                "-1.45867514538708189102164364506732970187697790669219414483499816579281420907742",
+            ),
+            (
+                f(13.),
+                f(-20.),
+                "12.9999999999999953411138548965917832056979381590642726686923735718591759549813",
+            ),
+            (
+                f(1.),
+                near.clone(),
+                "-137.629436111989061883446424291635313615100026872051050824136002209829488286996",
+            ),
+        ] {
+            let reference = Float::eval(s, 224, Nearest).unwrap().round(113, m);
+            assert_eq!(x.checked_logsubexp(&y, 113, m), Ok(reference));
+        }
+        assert_eq!(
+            zero.checked_logsubexp(&f(-200.), 113, m),
+            f(-200.).checked_log1mexp(113, m)
+        );
+        let x = one.ldexp(1000);
+        let dir = if matches!(m, TowardNegative | TowardZero) {
+            x.next_down()
+        } else {
+            x.clone()
+        };
+        assert_eq!(x.checked_logsubexp(&zero, 53, m), Ok(dir));
+    }
+    // The tail decides a halfway tie even when exp(x) cannot be represented.
+    assert_eq!(f(1.75).checked_logsubexp(&f(-1e50), 2, Nearest), Ok(f(1.5)));
+    assert_eq!(one.checked_logsubexp(&one, 53, Nearest), Err(Error::Domain));
+    assert_eq!(
+        zero.checked_logsubexp(&one, 53, Nearest),
+        Err(Error::Domain)
+    );
+    assert!(one.logsubexp(&one, 53, Nearest).is_infinite());
+    assert!(zero.logsubexp(&one, 53, Nearest).is_nan());
+    let inf = f(f64::INFINITY);
+    assert!(inf.logsubexp(&inf, 53, Nearest).is_nan());
+    assert_eq!(one.logsubexp(&inf.neg(), 53, Nearest), one);
+    assert_eq!(inf.logsubexp(&one, 53, Nearest), inf);
+}
+
+#[test]
+fn repeated_log_sum_preserves_multiplicities() {
+    let f = |i: usize| Float::from_f64((i % 11) as f64 / 8., 53, Nearest);
+    let mut xs = (0..4096).map(f).collect::<Vec<_>>();
+    xs[1729] = Float::from_f64(2., 53, Nearest);
+    let expected = Float::checked_logsumexp(&xs, 300, Nearest).unwrap();
+    for m in [
+        Nearest,
+        TowardZero,
+        TowardPositive,
+        TowardNegative,
+        AwayFromZero,
+    ] {
+        for p in [3, 53, 113] {
+            let y = expected.round(p, m);
+            assert_eq!(Float::checked_logsumexp(&xs, p, m), Ok(y.clone()));
+            #[cfg(feature = "parallel")]
+            assert_eq!(Float::checked_logsumexp_parallel(&xs, p, m), Ok(y.clone()));
+            xs.reverse();
+            assert_eq!(Float::checked_logsumexp(&xs, p, m), Ok(y));
+        }
+    }
+}

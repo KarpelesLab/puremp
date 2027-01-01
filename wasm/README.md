@@ -235,7 +235,7 @@ precision while rounding up. `x.round(80)` changes precision to 80 bits.
 | Group | Methods |
 | --- | --- |
 | Arithmetic | `sqrt`, `cbrt`, `rootn(n)`, `recipSqrt`, `pow`, `powi(n)`, `powRatio(n, d)`, `hypot`, `agm`, `fma(multiplier, addend)` with one rounding |
-| Exponentials and logarithms | `exp`, `exp2`, `exp10`, `expm1`, `ln`, `log2`, `log10`, `log1p`, `log1mexp`, `logaddexp` |
+| Exponentials and logarithms | `exp`, `exp2`, `exp10`, `expm1`, `ln`, `log2`, `log10`, `log1p`, `log1mexp`, `logaddexp`, `logsubexp` |
 | Shifted functions | `exp2m1`, `exp10m1`, `log2p1`, `log10p1` |
 | Exponential ratio and remainders | `exprel` for (exp(x) − 1)/x with value 1 at zero, `expm1mx` for exp(x) − 1 − x, `log1pmx` for ln(1 + x) − x |
 | Cosine minus one | `cosm1` (radians), `cospiM1` (half turns) |

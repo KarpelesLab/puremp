@@ -48,6 +48,10 @@ class FloatUtilitiesTests(unittest.TestCase):
         self.assertEqual(Float.norm([], 80), 0)
         self.assertEqual(Float.weighted_sum([2, 3], [4, 5], 80), 23)
         self.assertEqual(Float.logsumexp([1000, 1000], 96), Float(1000).logaddexp(1000, 96))
+        self.assertEqual(Float(0).logsubexp(-1, 125), Float(-1).log1mexp(125))
+        self.assertAlmostEqual(float(Float(1000).logsubexp(999, 80)), 1000 + math.log1p(-math.exp(-1)))
+        with self.assertRaises(ValueError):
+            Float(1).logsubexp(1)
         self.assertAlmostEqual(float(Float(-0.25).log1mexp()), math.log1p(-math.exp(-0.25)))
         self.assertEqual(Float(0).erfcx(), 1)
         with self.assertRaises(ValueError):

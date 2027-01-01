@@ -261,6 +261,7 @@ PurempFloat *puremp_float_tanpi(const PurempFloat *x, uint64_t precision, int ro
 PurempFloat *puremp_float_dawson(const PurempFloat *x, uint64_t precision, int rounding);
 PurempFloat *puremp_float_erfi(const PurempFloat *x, uint64_t precision, int rounding);
 PurempFloat *puremp_float_logaddexp(const PurempFloat *x, const PurempFloat *other, uint64_t precision, int rounding);
+PurempFloat *puremp_float_logsubexp(const PurempFloat *x, const PurempFloat *other, uint64_t precision, int rounding);
 PurempFloat *puremp_float_remainder(const PurempFloat *x, const PurempFloat *other, uint64_t precision, int rounding);
 PurempFloat *puremp_float_fmod(const PurempFloat *x, const PurempFloat *other, uint64_t precision, int rounding);
 PurempFloat *puremp_float_atan2pi(const PurempFloat *y, const PurempFloat *x, uint64_t precision, int rounding);

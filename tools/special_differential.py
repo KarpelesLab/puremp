@@ -100,6 +100,8 @@ def fixed():
 
     yield "erfcx", 64, (), lambda: mp.exp(4096) * mp.erfc(64)
     yield "logaddexp", 1000, (999,), lambda: 1000 + mp.log1p(mp.exp(-1))
+    yield "logsubexp", 1000, (999,), lambda: 1000 + mp.log1p(-mp.exp(-1))
+    yield "logsubexp", 1, (1 - 2.0**-53,), lambda: 1 + mp.log(-mp.expm1(-mp.mpf(2)**-53))
     yield "log1mexp", -2.0**-100, (), lambda: mp.log(-mp.expm1(-mp.mpf(2)**-100))
     yield "dawson", 5, (), lambda: mp.sqrt(mp.pi) * mp.erfi(5) * mp.exp(-25) / 2
     yield "erfi", -32, (), lambda: mp.erfi(-32)

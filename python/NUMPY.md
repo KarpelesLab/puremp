@@ -44,7 +44,7 @@ object ufuncs support broadcasting and the `out` and `where` arguments.
 | Error functions | `erf`, `erfc`, `erf_inv`, `erfc_inv`, `erfi`, `erfcx`, `dawson` |
 | Special functions | `gamma`, `ln_gamma`, `digamma`, `zeta`, `airy_ai`, `airy_bi` |
 | Probability tails | `gamma_p`, `gamma_q`, `regularized_beta`, `regularized_beta_complement` |
-| Stable logarithms | `logaddexp`, `log1mexp` |
+| Stable logarithms | `logaddexp`, `logsubexp`, `log1mexp` |
 | Remainders | `fmod`, `remainder` |
 | Sine and cosine integrals | `si`, `ci`, `cin`, `si_ci`, `shi`, `chi`, `shi_chi` |
 | Other special functions | `lambert_w`, `lambert_wm1`, `fresnel_c`, `fresnel_s`, `hypergeometric_0f1`, `hypergeometric_1f1`, `hypergeometric_2f1` |

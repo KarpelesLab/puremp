@@ -11,7 +11,7 @@ refine an enclosure until both bounds round to the same value.
 | Shifted functions in bases 2 and 10 | `exp2m1`, `exp10m1`, `log2p1`, `log10p1` |
 | Exponential ratio and remainders | `exprel` for (exp(x) − 1)/x, `expm1mx` for exp(x) − 1 − x, `log1pmx` for ln(1 + x) − x |
 | Cosine minus one | `cosm1` for cos(x) − 1, `cospi_m1` for cos(πx) − 1 |
-| Sums and differences in the log domain | `logaddexp`, `logsumexp`, `log1mexp` |
+| Sums and differences in the log domain | `logaddexp`, `logsubexp`, `logsumexp`, `log1mexp` |
 | [Logistic functions](special.md#logistic-functions) | `sigmoid`, `sigmoid_derivative`, `log_sigmoid`, `softplus`, `logit` |
 | [Binary loss](machine_learning.md#binary-loss) | `binary_cross_entropy_with_logits` |
 | [Smooth activations](machine_learning.md#smooth-activations) | `silu`, `silu_derivative`, `gelu`, `gelu_derivative` |
@@ -83,6 +83,18 @@ overflow or a tiny weight would make 1 − t round to one. All
 arguments must be finite.
 
 In expressions use `lerp(a, b, t)` and `midpoint(a, b)`.
+
+## Calculating in log space
+
+Use `x.checked_logsubexp(&y, p, m)` for ln(exp(x) − exp(y)) when
+x > y. One use is the logarithm of an interval probability from two
+log cumulative probabilities. The computation treats the gap near zero
+with `expm1` and the far tail with `log1p`. This retains the sign of a
+tiny correction even when it only affects directed rounding.
+
+For positive sums, `Float::checked_logsumexp` shares the exponential
+of repeated values when a bounded table can compress the input.
+Every occurrence contributes, including ties for the maximum.
 
 ## Preserving small differences
 

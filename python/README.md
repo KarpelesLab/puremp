@@ -263,7 +263,8 @@ round once. They require a nonempty iterable of finite values. The
 default precision is the largest input precision. For small integers,
 pass an explicit precision to retain more than a few bits.
 `Float.logsumexp(values)` takes a nonempty iterable. Use `x.logaddexp(y)`
-for two terms, `x.log1mexp()` for ln(1 − exp(x)) at x < 0 and `erfcx()`
+for two terms, `x.logsubexp(y)` for ln(exp(x) − exp(y)) at x > y,
+`x.log1mexp()` for ln(1 − exp(x)) at x < 0 and `erfcx()`
 for the scaled complementary error function.
 
 `x.frexp()` gives a fraction and integer exponent for exact binary scaling.

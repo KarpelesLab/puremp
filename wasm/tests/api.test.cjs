@@ -684,6 +684,8 @@ test('half turns, stable logarithms, weighted sums and norms', () => {
     u.push(x);
     u.push(one);
     assert.equal(u.logsumexp(80).compare(x.logaddexp(one, 80)), 0);
+    assert.equal(f(0).logsubexp(f(-1), 100).compare(f(-1).log1mexp(100)), 0);
+    assert.throws(() => one.logsubexp(one, 80));
     assert.ok(Math.abs(f(-1).log1mexp().toNumber() - Math.log1p(-Math.exp(-1))) < 1e-15);
     for (const obj of [x, one, v, u]) obj.free();
 });

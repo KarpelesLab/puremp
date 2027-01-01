@@ -152,7 +152,12 @@ pub(super) fn centered_gradient(
 ) -> Result<Option<Vec<Float>>> {
     let mut result = Vec::with_capacity(gaps.len());
     for (gap, weight) in gaps.iter().zip(&mass.weights) {
-        let term = gap.sub(mean).mul(weight)?.div(&mass.total)?;
+        let w = gap.lo.precision();
+        let centered = B {
+            lo: gap.lo.checked_sub(&mean.hi, w, Down)?,
+            hi: gap.hi.checked_sub(&mean.lo, w, Up)?,
+        };
+        let term = centered.mul(weight)?.div(&mass.total)?;
         let Some(y) = round(&term, p, m)? else {
             return Ok(None);
         };

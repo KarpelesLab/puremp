@@ -6,7 +6,11 @@ use crate::float::stable::round_interval;
 // If the correction has a certified sign, a coincident endpoint is
 // strict even when the correction is millions of bits below the anchor.
 pub(super) fn corrected(base: &B, change: &B, p: u64, m: RoundingMode) -> Result<Option<Float>> {
-    let value = base.add(change);
+    let w = base.lo.precision();
+    let value = B {
+        lo: base.lo.checked_add(&change.lo, w, Down)?,
+        hi: base.hi.checked_add(&change.hi, w, Up)?,
+    };
     let zero = Float::zero(1);
     if value.lo.is_zero() && value.hi.is_zero() {
         return Ok(Some(Float::zero(p)));

@@ -566,36 +566,49 @@ fn jvp(xs: &[Float], v: &[Float], p: u64, m: RoundingMode, log: bool) -> Result<
         if w > p + 48 {
             tighten_mean(xs, &ds, &mut mean, w)?;
         }
+        if !log {
+            return jacobian(&mass, xs, &ds, &mean, p, m);
+        }
         let mut result = Vec::with_capacity(xs.len());
-        for (d, weight) in ds.iter().zip(&mass.weights) {
-            let b = B {
-                lo: d.lo.checked_sub(&mean.hi, w, Down)?,
-                hi: d.hi.checked_sub(&mean.lo, w, Up)?,
-            };
-            if log {
-                // The correction can be far smaller than one ulp,
-                // yet changes directed rounding at a breakpoint.
-                let lo = if mean.hi < Float::zero(1) && b.lo == d.lo && !d.lo.is_zero() {
-                    d.lo.round_perturbed(false, p, m)?.0
-                } else {
-                    b.lo.checked_round(p, m)?
-                };
-                let hi = if mean.lo > Float::zero(1) && b.hi == d.hi && !d.hi.is_zero() {
-                    d.hi.round_perturbed(true, p, m)?.0
-                } else {
-                    b.hi.checked_round(p, m)?
-                };
-                if lo != hi {
+        let mut split = None;
+        let change = mean.neg();
+        for d in &ds {
+            let Some(value) = tails::corrected(d, &change, p, m)? else {
+                if w <= p + 48 {
                     return Ok(None);
                 }
-                result.push(if lo.is_zero() { Float::zero(p) } else { lo });
-            } else {
-                let Some(value) = round(&b.mul(weight)?.div(&mass.total)?, p, m)? else {
+                if split.is_none() {
+                    split = Some(tails::Split::new(&mass, xs, &ds, w)?);
+                }
+                let s = split.as_ref().unwrap();
+                let Some(value) = tails::corrected(&d.sub(&s.center), &s.residual.neg(), p, m)?
+                else {
                     return Ok(None);
                 };
                 result.push(value);
-            }
+                continue;
+            };
+            result.push(value);
         }
         Ok(Some(result))
     })
+}
+
+// A tied leading group can give an exactly dyadic gradient up to an
+// exponentially small correction. Resolve that correction before
+// increasing precision again, as for the first KL gradient.
+fn jacobian(
+    a: &Mass,
+    xs: &[Float],
+    gaps: &[B],
+    mean: &B,
+    p: u64,
+    m: RoundingMode,
+) -> Result<Option<Vec<Float>>> {
+    let value = backward::centered_gradient(a, gaps, mean, p, m)?;
+    let w = a.total.lo.precision();
+    if value.is_some() || w <= p + 48 {
+        return Ok(value);
+    }
+    tails::Split::new(a, xs, gaps, w)?.gradient(a, xs, gaps, p, m)
 }

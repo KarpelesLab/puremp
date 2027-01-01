@@ -619,3 +619,24 @@ fn interleaved_classes_agree_with_contiguous_runs() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn tied_maxima_leave_second_order_directional_corrections() -> Result<()> {
+    // With t = exp(-100000), the last derivative is
+    // (1+t)/(2+t)^2 = 1/4 - t²/(4(2+t)^2).
+    let x = [f(0.), f(-100000.), f(0.)];
+    let v = [f(0.), f(0.), f(1.)];
+    let up = F::checked_softmax_jvp(&x, &v, 113, TowardPositive)?;
+    let down = F::checked_softmax_jvp(&x, &v, 113, TowardNegative)?;
+    assert_eq!(up[0], f(-0.25).next_up());
+    assert_eq!(down[0], f(-0.25));
+    assert_eq!(up[2], f(0.25));
+    assert_eq!(down[2], f(0.25).next_down());
+    let up = F::checked_log_softmax_jvp(&x, &v, 113, TowardPositive)?;
+    let down = F::checked_log_softmax_jvp(&x, &v, 113, TowardNegative)?;
+    assert_eq!(up[0], f(-0.5).next_up());
+    assert_eq!(down[0], f(-0.5));
+    assert_eq!(up[2], f(0.5).next_up());
+    assert_eq!(down[2], f(0.5));
+    Ok(())
+}

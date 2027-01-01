@@ -112,6 +112,35 @@ impl FloatVector {
         )?;
         Ok(LossGradient(Float::wrap(loss)?, vector(g)?))
     }
+    #[wasm_bindgen(js_name=softmaxWeightedCrossEntropy)]
+    pub fn weighted_loss(
+        &self,
+        weights: &FloatVector,
+        precision: f64,
+        mode: Option<String>,
+    ) -> JsResult<Float> {
+        Float::wrap(F::checked_softmax_weighted_cross_entropy(
+            &self.0,
+            &weights.0,
+            bits(precision)?,
+            rounding(mode)?,
+        )?)
+    }
+    #[wasm_bindgen(js_name=softmaxWeightedCrossEntropyWithGradient)]
+    pub fn weighted_gradient(
+        &self,
+        weights: &FloatVector,
+        precision: f64,
+        mode: Option<String>,
+    ) -> JsResult<LossGradient> {
+        let (loss, g) = F::checked_softmax_weighted_cross_entropy_with_gradient(
+            &self.0,
+            &weights.0,
+            bits(precision)?,
+            rounding(mode)?,
+        )?;
+        Ok(LossGradient(Float::wrap(loss)?, vector(g)?))
+    }
     #[wasm_bindgen(js_name=cosineSimilarity)]
     pub fn cosine(
         &self,

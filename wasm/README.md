@@ -360,7 +360,8 @@ the other arguments. Scalar methods default to the input precision.
   `softmaxKlDivergence(other, …)`, `softmaxCrossEntropy(target, …)` and
   `softmaxCrossEntropyWithGradient(target, …)`. Targets are zero-based
   indices. The combined result exposes independent `loss` and `gradient`
-  handles.
+  handles. For nonnegative class weights use `softmaxWeightedCrossEntropy`
+  or `softmaxWeightedCrossEntropyWithGradient` with a second vector.
 - Use `cosineSimilarity(other, …)`, `l2Normalize`, `layerNorm(epsilon, …)`
   and `rmsNorm(epsilon, …)` on vectors. For a directional derivative use
   `softmaxJvp`, `logSoftmaxJvp`, `l2NormalizeJvp`, `layerNormJvp` or

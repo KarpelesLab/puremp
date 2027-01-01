@@ -1154,6 +1154,10 @@ test('normalization and probability Jacobian products', () => {
     assert.equal(x.layerNormJvp(x, f(0), 53).norm(53).toNumber(), 0);
     assert.equal(x.rmsNormJvp(x, f(0), 53).norm(53).toNumber(), 0);
     assert.equal(same.softmaxJvp(v, 53).get(0).toNumber(), .25);
+    const mix = same.softmaxWeightedCrossEntropyWithGradient(x, 53);
+    assert.equal(mix.loss.compare(same.softmaxWeightedCrossEntropy(x, 53)), 0);
+    assert.equal(mix.gradient.get(0).toNumber(), 1/14);
+    assert.throws(() => x.softmaxWeightedCrossEntropy(same, 53));
     assert.equal(same.logSoftmaxJvp(v, 53).get(1).toNumber(), -.5);
     assert.throws(() => same.l2Normalize(53));
     assert.throws(() => x.layerNorm(f(-1), 53));

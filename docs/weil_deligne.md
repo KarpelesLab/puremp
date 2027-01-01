@@ -1,0 +1,59 @@
+## Local factors at ramified primes
+
+A local Euler denominator retains Frobenius only on the inertia-fixed
+part of the kernel of monodromy. At a bad prime, tensoring two such
+denominators can discard an entire factor.
+
+For example, split multiplicative reduction at 5 has Euler denominator
+1 − X. The full two-dimensional representation has Frobenius eigenvalues
+1 and 5. Its tensor square has two monodromy strings, one of length three
+starting at 1 and one of length one starting at 5. The denominator is
+(1 − X)(1 − 5X).
+
+### Conventions
+
+Use `WeilDeligne::block(p, kernel, m, inertia)` for m ≥ 1. Each parameter
+α of the supplied kernel factor starts a string with eigenvalues
+α, qα, …, q^(m−1)α. The operator N maps each term to the preceding term
+and kills the first, so F N F⁻¹ = q⁻¹ N. Initially q = p. After
+`base_change(f)`, Frobenius becomes F^f, q becomes q^f and the strings
+retain their lengths and inertia.
+
+The supported inertia actions split into characters of the units of
+the p-adic integers, also after restriction to an unramified extension.
+Give each character as a `DirichletCharacter` of conductor p^c, including
+1. This includes tame characters (c = 1) and wild characters (c > 1).
+The kernel polynomial on each such summand must have integer coefficients.
+Inertia types permuted by Frobenius and nonabelian inertia are outside
+this model.
+
+| Method | Space or quantity |
+| --- | --- |
+| `frobenius_factor()` | All of V |
+| `kernel_factor()` | ker N |
+| `euler_factor()` | (ker N)^I |
+| `local_degree()` | Dimension of (ker N)^I |
+| `monodromy_rank()` | Dimension of V minus dimension of ker N |
+| `swan_conductor()` | Sum of dim(block) max(c−1,0) |
+| `conductor_exponent()` | Dimension of V minus local degree plus Swan conductor |
+
+### Cancellation in a tensor product
+
+A tensor product combines inertia characters before taking invariants.
+Strings of lengths m and n contribute one string for each
+0 ≤ j < min(m,n), of length m+n−1−2j with starting parameter q^j αβ.
+Here two ramified factors at 2 each have conductor 8. Their product has
+conductor 4, and squaring either character restores a degree-one factor.
+
+```rust
+use puremp::{Int, lfunctions::{DirichletCharacter as Chi, EulerFactor, WeilDeligne}};
+
+let f = EulerFactor::from_parameters(&[Int::ONE])?;
+let a = WeilDeligne::block(2, f.clone(), 1, Chi::quadratic(8)?)?;
+let b = WeilDeligne::block(2, f.clone(), 1, Chi::quadratic(-8)?)?;
+assert_eq!(a.local_degree(), 0);
+assert_eq!(a.conductor_exponent(), 3);
+assert_eq!(a.tensor(&b)?.conductor_exponent(), 2);
+assert_eq!(a.tensor(&a)?.euler_factor()?, f);
+# Ok::<(), puremp::Error>(())
+```

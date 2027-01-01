@@ -19,6 +19,8 @@ mod schur;
 mod tensor;
 mod transforms;
 mod weil;
+mod weil_deligne;
+pub use weil_deligne::{WeilDeligne, WeilDeligneBlock};
 
 const MAX_DEGREE: usize = 4096;
 pub(super) const MAX_ORDER: usize = 1 << 20;

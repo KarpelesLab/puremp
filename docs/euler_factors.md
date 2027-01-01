@@ -105,8 +105,9 @@ assert_eq!(alt.polynomial().coeffs(), [Int::ONE, -Int::ONE]);
 
 These operations transform the given multisets. Use them as local
 representation formulas at unramified primes. At ramified primes the
-denominator alone can lose information about inertia. Supply the
-appropriate local factors separately there.
+denominator alone can lose information about inertia and monodromy.
+Use [Weil–Deligne parameters](weil_deligne.md) when those data are
+available, or supply the local factors separately.
 
 ### Tensor products and repeated factors
 

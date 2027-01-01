@@ -96,7 +96,7 @@ pub unsafe extern "C" fn puremp_matrix_weil_deligne_new(
         let f = &unsafe { f.as_ref() }?.0;
         let n = &unsafe { n.as_ref() }?.0;
         if count != group.generators().len()
-            || f.rows() > 48
+            || f.rows() > MatrixWeilDeligne::MAX_DIMENSION
             || !f.is_square()
             || n.rows() != f.rows()
             || !n.is_square()

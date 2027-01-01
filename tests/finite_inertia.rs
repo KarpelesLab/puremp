@@ -204,7 +204,7 @@ fn invalid_representations() -> Result<()> {
         Err(Error::Domain)
     );
     assert_eq!(
-        W::unramified(2, M::identity(49), M::zeros(49, 49)),
+        W::unramified(2, M::identity(257), M::zeros(257, 257)),
         Err(Error::ResourceLimit)
     );
     Ok(())
@@ -310,7 +310,7 @@ fn symmetric_and_alternating_squares_recover_tensor() -> Result<()> {
         assert_eq!(sum.conductor_exponent(), square.conductor_exponent());
         assert_eq!(v.symmetric_power(0)?, v.exterior_power(0)?);
         assert_eq!(v.exterior_power(v.dimension() + 1)?.dimension(), 0);
-        assert_eq!(v.symmetric_power(50), Err(Error::ResourceLimit));
+        assert_eq!(v.symmetric_power(257), Err(Error::ResourceLimit));
         let det = v.determinant()?;
         verify(&det);
         assert_eq!(det.frobenius().get(0, 0), &v.frobenius().determinant());
@@ -559,5 +559,121 @@ fn large_quotients_and_generator_verification() -> Result<()> {
         G::new(2, bad, (0..n).collect(), vec![(1, (0..n).collect())]),
         Err(Error::Domain)
     );
+    Ok(())
+}
+
+#[test]
+fn larger_parameters_and_dimension_budgets() -> Result<()> {
+    let n = W::MAX_DIMENSION;
+    let shift = M::from_fn(n, n, |i, j| if i == (j + 1) % n { Q::ONE } else { Q::ZERO });
+    let v = W::unramified(5, shift.clone(), M::zeros(n, n))?;
+    assert_eq!(v.local_degree(), n);
+    assert_eq!(v.conductor_exponent(), Q::ZERO);
+    assert_eq!(v.local_frobenius(), shift);
+    let mut den = vec![Q::ZERO; n + 1];
+    den[0] = Q::ONE;
+    den[n] = Q::MINUS_ONE;
+    assert_eq!(v.euler_denominator(), den);
+    assert_eq!(v.determinant()?.frobenius().get(0, 0), &Q::MINUS_ONE);
+    assert_eq!(v.exterior_power(n - 1)?.dimension(), n);
+    assert_eq!(v.exterior_power(2), Err(Error::ResourceLimit));
+    assert_eq!(v.direct_sum(&v), Err(Error::ResourceLimit));
+    assert_eq!(
+        v.pullback(G::tame(5, 17)?, &[0; 17]),
+        Err(Error::ResourceLimit)
+    );
+
+    let st = W::unramified(3, m([1, 0, 0, 3]), m([0, 1, 0, 0]))?;
+    let power = st.symmetric_power(n - 1)?;
+    assert_eq!(power.dimension(), n);
+    assert_eq!(power.monodromy_rank(), n - 1);
+    assert_eq!(power.local_degree(), 1);
+    assert_eq!(
+        power.monodromy().get(n - 2, n - 1),
+        &Q::from((n - 1) as i64)
+    );
+    assert_eq!(power.euler_denominator(), [Q::ONE, Q::MINUS_ONE]);
+    assert_eq!(st.symmetric_power(n), Err(Error::ResourceLimit));
+    let x = Q::from_integer(Int::from(2).pow(5000));
+    let big = W::unramified(3, M::new(1, 1, vec![x]), M::zeros(1, 1))?;
+    assert_eq!(big.symmetric_power(n), Err(Error::ResourceLimit));
+    Ok(())
+}
+
+#[test]
+fn binary_powers_obey_substitution_in_both_row_orders() -> Result<()> {
+    for a in [
+        m([0, -2, 1, 3]),
+        m([1, 1, 2, 3]),
+        m([-2, 1, 0, 5]),
+        m([0, 2, -1, 0]),
+    ] {
+        let a = a.scalar_mul(&Q::new(1.into(), 3.into()));
+        let v = W::unramified(5, a.clone(), M::zeros(2, 2))?;
+        for k in [2, 5, 14, 31] {
+            let p = v.symmetric_power(k)?;
+            for t in 0..=k {
+                let x = Q::from(t as i64 - 3);
+                let eval = |b: &M, j| {
+                    (0..b.rows())
+                        .rev()
+                        .fold(Q::ZERO, |y, i| y.mul(&x).add(b.get(i, j)))
+                };
+                let (l, r) = (eval(&a, 0), eval(&a, 1));
+                for j in 0..=k {
+                    assert_eq!(
+                        eval(p.frobenius(), j),
+                        l.pow((k - j) as i32).mul(&r.pow(j as i32))
+                    );
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn complementary_exterior_power_matches_all_minors_and_the_derivation() -> Result<()> {
+    for n in 3..=7 {
+        let g = M::from_fn(n, n, |i, j| if i == j { Q::from(2) } else { Q::ONE });
+        let gi = g.inverse().unwrap();
+        let conjugate = |m: &M| g.mul(m).mul(&gi);
+        let f = conjugate(&M::from_fn(n, n, |i, j| {
+            if i == j {
+                Q::from(3).pow(i as i32)
+            } else {
+                Q::ZERO
+            }
+        }));
+        let nil = conjugate(&M::from_fn(
+            n,
+            n,
+            |i, j| if i + 1 == j { Q::ONE } else { Q::ZERO },
+        ));
+        let v = W::unramified(3, f.clone(), nil.clone())?;
+        let e = v.exterior_power(n - 1)?;
+        verify(&e);
+        let omit = |i, j| (0..n).filter(move |&x| x != n - 1 - i).nth(j).unwrap();
+        for i in 0..n {
+            for j in 0..n {
+                let minor = |a: &M| {
+                    M::from_fn(n - 1, n - 1, |r, c| a.get(omit(i, r), omit(j, c)).clone())
+                        .determinant()
+                };
+                assert_eq!(e.frobenius().get(i, j), &minor(&f));
+                let mut d = Q::ZERO;
+                for k in 0..n {
+                    let mut b = M::identity(n);
+                    for r in 0..n {
+                        b.set(r, k, nil.get(r, k).clone());
+                    }
+                    if k != n - 1 - j {
+                        d = d.add(&minor(&b));
+                    }
+                }
+                assert_eq!(e.monodromy().get(i, j), &d);
+            }
+        }
+    }
     Ok(())
 }

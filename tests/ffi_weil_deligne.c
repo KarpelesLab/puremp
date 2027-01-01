@@ -120,6 +120,12 @@ static void matrix_monodromy(void) {
     assert(puremp_matrix_weil_deligne_prime(v) == 3);
     assert(puremp_matrix_weil_deligne_local_degree(v) == 1);
     assert(puremp_matrix_weil_deligne_monodromy_rank(v) == 1);
+    V *large = puremp_matrix_weil_deligne_symmetric_power(v, 63);
+    assert(large && puremp_matrix_weil_deligne_dimension(large) == 64);
+    assert(puremp_matrix_weil_deligne_monodromy_rank(large) == 63);
+    assert(puremp_matrix_weil_deligne_local_degree(large) == 1);
+    assert(!puremp_matrix_weil_deligne_symmetric_power(v, 256));
+    puremp_matrix_weil_deligne_free(large);
     V *t = puremp_matrix_weil_deligne_base_change(v, 2);
     assert(puremp_matrix_weil_deligne_residue_degree(t) == 2);
     assert(!puremp_matrix_weil_deligne_direct_sum(t, v));

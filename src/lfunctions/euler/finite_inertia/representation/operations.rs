@@ -53,7 +53,8 @@ impl W {
         check(&frobenius, n)?;
         check(&monodromy, n)?;
         let mut action = Vec::with_capacity(group.order());
-        for i in 0..group.order() {
+        action.push(M::identity(n));
+        for i in 1..group.order() {
             let a = at(i)?;
             check(&a, n)?;
             action.push(a);

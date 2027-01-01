@@ -78,6 +78,21 @@ or taking minors. Monodromy acts by the product rule in both bases.
 `determinant()` gives the top exterior power, retaining the inertia
 character even when the local degree is zero.
 
+A parameter can have dimension up to 256. Symmetric powers allow
+exponents up to 256, provided that the result fits. The two operators
+and one action per group element together may contain up to 2²⁰
+entries. A matrix with m entries has a combined numerator and
+denominator budget of max(2¹⁶, 128m) bits. Each integer in the fraction has at
+most 2¹⁶ bits. For a group of order g and
+dimension n, check n²(g+2) ≤ 2²⁰ before constructing large powers.
+
+For two variables, the columns of a symmetric power are the
+coefficients of Lᵏ⁻ʲRʲ, where L and R are the original linear forms.
+Dividing the previous column times R by L constructs the next one.
+For the penultimate exterior power, the complementary minors are
+entries of det(A) A⁻ᵀ up to basis signs and reversal. Both formulas
+also apply to nonintegral rational matrices.
+
 ### Input and checks
 
 Label the identity 0. Supply a multiplication table, a permutation φ

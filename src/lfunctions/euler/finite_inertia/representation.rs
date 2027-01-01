@@ -16,8 +16,10 @@ type M = Matrix<Q>;
 /// The group may be nonabelian, and Frobenius may permute inertia types.
 /// Equality compares the labelled group and matrices in the supplied basis.
 ///
-/// Up to 48 dimensions, 2¹⁸ matrix entries across the representation
-/// and 2¹⁶ numerator and denominator bits per matrix. The residue degree
+/// Up to 256 dimensions and 2²⁰ matrix entries across the representation.
+/// Each matrix has a total numerator and denominator bit budget of
+/// max(2¹⁶, 128 times its number of entries). An individual numerator
+/// or denominator has at most 2¹⁶ bits. The residue degree
 /// is at most 2²⁰. Invalid relations give [`Error::Domain`] and excessive
 /// dimensions or bit counts give [`Error::ResourceLimit`].
 #[doc = include_str!("../../../../docs/finite_inertia.md")]
@@ -31,7 +33,7 @@ pub struct MatrixWeilDeligne {
 }
 
 fn size(g: &InertiaGroup, n: usize) -> Result<()> {
-    if n > 48 || n * n * (g.order() + 2) > 1 << 18 {
+    if n > MatrixWeilDeligne::MAX_DIMENSION || n * n * (g.order() + 2) > 1 << 20 {
         return Err(Error::ResourceLimit);
     }
     Ok(())
@@ -44,10 +46,17 @@ fn check(a: &M, n: usize) -> Result<()> {
     check_bits(a)
 }
 
+fn bit_budget(entries: usize) -> usize {
+    (1 << 16).max(128 * entries)
+}
+
 fn check_bits(a: &M) -> Result<()> {
-    let mut budget = 1usize << 16;
+    let mut budget = bit_budget(a.as_slice().len());
     for x in a.as_slice() {
         for z in [x.numerator(), x.denominator()] {
+            if z.bit_len() > 1 << 16 {
+                return Err(Error::ResourceLimit);
+            }
             budget = budget
                 .checked_sub(z.bit_len() as usize)
                 .ok_or(Error::ResourceLimit)?;
@@ -57,6 +66,10 @@ fn check_bits(a: &M) -> Result<()> {
 }
 
 impl MatrixWeilDeligne {
+    /// Maximum dimension of a rational parameter. The total storage
+    /// bound can reduce this for large groups.
+    pub const MAX_DIMENSION: usize = 256;
+
     /// Construct over the prime field. Supply one matrix for each label
     /// in [`InertiaGroup::generators`], in that order. For trivial
     /// inertia pass an empty slice. Verifies invertibility of F, all
@@ -79,8 +92,9 @@ impl MatrixWeilDeligne {
             check(g, n)?;
         }
         let p = Q::from_integer(Int::from(group.prime));
+        let has_n = monodromy.as_slice().iter().any(|x| !x.is_zero());
         if frobenius.rank() != n
-            || frobenius.mul(&monodromy).scalar_mul(&p) != monodromy.mul(&frobenius)
+            || (has_n && frobenius.mul(&monodromy).scalar_mul(&p) != monodromy.mul(&frobenius))
         {
             return Err(Error::Domain);
         }
@@ -95,7 +109,11 @@ impl MatrixWeilDeligne {
             let i = queue[k];
             for (&j, g) in group.generators.iter().zip(generators) {
                 let target = *group.product.get(i, j);
-                let y = action[i].as_ref().expect("enqueued").mul(g);
+                let y = if i == 0 {
+                    g.clone()
+                } else {
+                    action[i].as_ref().expect("enqueued").mul(g)
+                };
                 if let Some(v) = &action[target] {
                     if y != *v {
                         return Err(Error::Domain);
@@ -113,7 +131,7 @@ impl MatrixWeilDeligne {
             .collect::<Option<_>>()
             .ok_or(Error::Domain)?;
         for (&i, g) in group.generators.iter().zip(generators) {
-            if monodromy.mul(g) != g.mul(&monodromy)
+            if (has_n && monodromy.mul(g) != g.mul(&monodromy))
                 || frobenius.mul(g) != action[group.frobenius[i]].mul(&frobenius)
             {
                 return Err(Error::Domain);
@@ -166,6 +184,10 @@ impl MatrixWeilDeligne {
     /// Action at the given label, or `None` for an invalid label.
     pub fn inertia(&self, label: usize) -> Option<&M> {
         self.action.get(label)
+    }
+
+    fn zero_monodromy(&self) -> bool {
+        self.monodromy.as_slice().iter().all(Q::is_zero)
     }
 
     /// Rank of the monodromy operator.
@@ -226,13 +248,20 @@ impl MatrixWeilDeligne {
     // space basis form an identity matrix, giving a coordinate map.
     fn constraints(&self, monodromy: bool) -> M {
         let n = self.dimension();
-        let rows = self.group.generators.len() + usize::from(monodromy);
+        let generators: Vec<_> = self
+            .group
+            .generators
+            .iter()
+            .map(|&i| &self.action[i])
+            .filter(|&g| g != &self.action[0])
+            .collect();
+        let rows = generators.len() + usize::from(monodromy && !self.zero_monodromy());
         M::from_fn(n * rows, n, |i, j| {
             let (block, r) = (i / n, i % n);
-            if block == self.group.generators.len() {
+            if block == generators.len() {
                 return self.monodromy.get(r, j).clone();
             }
-            let x = self.action[self.group.generators[block]].get(r, j);
+            let x = generators[block].get(r, j);
             if r == j { x.sub(&Q::ONE) } else { x.clone() }
         })
     }
@@ -249,12 +278,22 @@ impl MatrixWeilDeligne {
 
     /// Degree of the local Euler denominator.
     pub fn local_degree(&self) -> usize {
+        if self.zero_monodromy() {
+            return self.fixed_dimension(0);
+        }
+        if self.group.order() == 1 {
+            return self.dimension() - self.monodromy_rank();
+        }
         self.dimension() - self.constraints(true).rank()
     }
 
     /// Frobenius on the columns of [`Self::local_basis`].
     pub fn local_frobenius(&self) -> M {
-        let (basis, free) = self.constraints(true).kernel_with_free_rows();
+        let constraints = self.constraints(true);
+        if constraints.rows() == 0 {
+            return self.frobenius.clone();
+        }
+        let (basis, free) = constraints.kernel_with_free_rows();
         let rows = M::from_fn(free.len(), self.dimension(), |i, j| {
             self.frobenius.get(free[i], j).clone()
         });
@@ -263,6 +302,9 @@ impl MatrixWeilDeligne {
 
     /// Coefficients of det(1 − F T) on (ker N)ᴵ, in ascending powers of T.
     pub fn euler_denominator(&self) -> Vec<Q> {
+        if self.group.order() == 1 && self.zero_monodromy() {
+            return self.frobenius_denominator();
+        }
         denominator(&self.local_frobenius())
     }
 

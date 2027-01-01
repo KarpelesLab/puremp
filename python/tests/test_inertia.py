@@ -19,6 +19,18 @@ class InertiaTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             G.tame(3, 1025)
 
+    def test_larger_parameters(self):
+        d = 51
+        shift = [[int(i == (j + 1) % d) for j in range(d)] for i in range(d)]
+        v = W.unramified(3, shift)
+        self.assertEqual((v.dimension, v.local_degree), (d, d))
+        self.assertEqual(v.euler_denominator(), (Q(1),) + (Q(0),) * (d - 1) + (Q(-1),))
+        self.assertEqual(v.exterior_power(d - 1).dimension, d)
+        st = W.unramified(3, [[1, 0], [0, 3]], [[0, 1], [0, 0]])
+        w = st.symmetric_power(63)
+        self.assertEqual((w.dimension, w.monodromy_rank, w.local_degree), (64, 63, 1))
+        self.assertEqual(w.euler_denominator(), (Q(1), Q(-1)))
+
     def test_groups(self):
         g = pickle.loads(pickle.dumps(s3()))
         self.assertEqual((g.prime, g.order, g.generators), (3, 6, (1, 3)))

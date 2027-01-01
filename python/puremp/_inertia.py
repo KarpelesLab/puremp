@@ -196,8 +196,8 @@ class MatrixWeilDeligne(_Object):
     def __new__(cls, group, frobenius, monodromy=None, generators=()):
         _expect(group, InertiaGroup)
         f = Matrix(frobenius)
-        if f.rows > 48 or f.rows != f.cols:
-            raise ValueError("expected square Frobenius of dimension at most 48")
+        if f.rows > 256 or f.rows != f.cols:
+            raise ValueError("expected square Frobenius of dimension at most 256")
         n = Matrix([[0] * f.cols] * f.rows if monodromy is None else monodromy)
         count = len(group.generators)
         owners = tuple(Matrix(g) for g in _islice(generators, count + 1))

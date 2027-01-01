@@ -1,5 +1,5 @@
 //! Frobenius and inertia on the primitive quotients of monodromy.
-use super::{Error, M, MatrixWeilDeligne as W, Q, Result, check_bits};
+use super::{Error, M, MatrixWeilDeligne as W, Result, check_bits};
 use alloc::{vec, vec::Vec};
 
 impl W {
@@ -17,7 +17,7 @@ impl W {
         if n == 0 {
             return Ok(Vec::new());
         }
-        if self.monodromy.as_slice().iter().all(Q::is_zero) {
+        if self.zero_monodromy() {
             return Ok(vec![(1, self.clone())]);
         }
         let ends = self.monodromy.chain_ends(check_bits)?;

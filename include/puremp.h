@@ -1407,7 +1407,8 @@ size_t puremp_inertia_group_upper_order(const PurempInertiaGroup *g, const Purem
 size_t puremp_inertia_group_depth(const PurempInertiaGroup *g, size_t i);
 size_t puremp_inertia_group_product(const PurempInertiaGroup *g, size_t i, size_t j);
 /* Supply F, N and one matrix per generator in the order listed above.
- * Dimension <= 48. With no generators pass NULL and count 0. */
+ * Dimension <= 256, at most 2^20 entries across all matrices.
+ * With no generators pass NULL and count 0. */
 PurempMatrixWeilDeligne *puremp_matrix_weil_deligne_new(const PurempInertiaGroup *g,
     const PurempMatrix *f, const PurempMatrix *n, const PurempMatrix *const *generators, size_t count);
 void puremp_matrix_weil_deligne_free(PurempMatrixWeilDeligne *v);

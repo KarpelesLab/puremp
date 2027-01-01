@@ -13,6 +13,22 @@ else:
 
 @unittest.skipIf(np is None, "NumPy is optional")
 class NumPyTests(unittest.TestCase):
+    def test_activations(self):
+        x = mp.array([[-1], [0], [1]], 113)
+        for fn, deriv, both in [(mp.gelu, mp.gelu_derivative, mp.gelu_and_derivative),
+                                 (mp.silu, mp.silu_derivative, mp.silu_and_derivative)]:
+            y, d = both(x)
+            np.testing.assert_array_equal(y, fn(x))
+            np.testing.assert_array_equal(d, deriv(x))
+            self.assertEqual(d[0, 0].precision, 113)
+        self.assertEqual(mp.sigmoid_derivative(x)[1, 0], .25)
+        target = mp.array([0, .25, 1], 192)
+        loss, grad = mp.binary_cross_entropy_with_logits_and_gradient(x, target)
+        self.assertEqual(loss.shape, (3, 3))
+        np.testing.assert_array_equal(loss, mp.binary_cross_entropy_with_logits(x, target))
+        self.assertEqual(grad[1, 1], .25)
+        self.assertEqual(grad[2, 0].precision, 192)
+
     def test_conversion(self):
         wide = 2**125 + 3
         a = mp.array([wide, 0.25, "0.1"], 160)

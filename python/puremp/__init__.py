@@ -159,6 +159,8 @@ else:
 for _names, _arity, _rounded in (
     ("coshm1 sinhc tanhc asinhc", 1, True),
     ("sigmoid softplus log_sigmoid logit", 1, True),
+    ("sigmoid_derivative silu silu_derivative gelu gelu_derivative", 1, True),
+    ("binary_cross_entropy_with_logits", 2, True),
     ("exprel log1pmx cosm1 cospi_m1", 1, True),
     ("exp2m1 exp10m1 log2p1 log10p1 sinc sincpi", 1, True),
     ("log1mexp erfcx atanpi acospi asinpi tanpi dawson erfi", 1, True),
@@ -338,6 +340,10 @@ _qr, _svd, _eigen, _refined = (
 )
 _fm = _API("fmatrix", aggregate=True)
 _FM = _fm.ptr
+_fm.optional("columns", _FM, _FM, _Size, _Size)
+_f.optional("silu_and_derivative", _FM, _F, _U64, _CInt)
+_f.optional("gelu_and_derivative", _FM, _F, _U64, _CInt)
+_f.optional("binary_cross_entropy_with_logits_and_gradient", _FM, _F, _F, _U64, _CInt)
 _f.optional("hardy_z_and_derivative", _FM, _F, _U64, _CInt)
 for _name, _out in (("stieltjes", _F), ("stieltjes_constants", _FM)):
     _f.optional(_name, _out, _U64, _U64, _CInt)
@@ -1142,17 +1148,18 @@ class Float(_Number, _ZetaFunctions):
             raise NotImplementedError("Rebuild the puremp shared library to enable Float.tan()")
         return self._unary(_f.tan, precision, rounding)
 
-    def _math(self, name, args, precision, rounding):
-        operation = getattr(_f, name, None)
-        if operation is None:
-            raise NotImplementedError(f"Rebuild the puremp library to enable Float.{name}()")
+    def _math_result(self, name, args, precision, rounding):
+        operation = _f.require(name)
         bits = (_precision(precision) if precision is not None else
                 max([self.precision] + [x.precision for x in args if isinstance(x, Float)]))
         values = [self._coerce(arg) for arg in args]
         if any(x is NotImplemented for x in values):
             raise TypeError("expected Float, integer or native float operands")
         modes = () if rounding is None else (_mode(rounding, RoundingMode),)
-        return self._own(operation(self, *values, bits, *modes), ValueError)
+        return operation(self, *values, bits, *modes)
+
+    def _math(self, name, args, precision, rounding):
+        return self._own(self._math_result(name, args, precision, rounding), ValueError)
 
     def checked_round(self, precision=None, rounding=RoundingMode.NEAREST):
         return self._math("checked_round", (), precision, rounding)
@@ -1426,6 +1433,45 @@ class Float(_Number, _ZetaFunctions):
         """Return the logistic probability 1/(1 + exp(-x))."""
         return self._math("sigmoid", (), precision, rounding)
 
+    def sigmoid_derivative(self, precision=None, rounding=RoundingMode.NEAREST):
+        """Return the sigmoid derivative without rounding the probability first."""
+        return self._math("sigmoid_derivative", (), precision, rounding)
+
+    def silu(self, precision=None, rounding=RoundingMode.NEAREST):
+        """Return x times the logistic probability."""
+        return self._math("silu", (), precision, rounding)
+
+    def silu_derivative(self, precision=None, rounding=RoundingMode.NEAREST):
+        return self._math("silu_derivative", (), precision, rounding)
+
+    def silu_and_derivative(self, precision=None, rounding=RoundingMode.NEAREST):
+        """Return (SiLU, slope) using a shared sigmoid evaluation."""
+        return self._value_and_slope("silu_and_derivative", (), precision, rounding)
+
+    def gelu(self, precision=None, rounding=RoundingMode.NEAREST):
+        """Return x times the standard normal CDF."""
+        return self._math("gelu", (), precision, rounding)
+
+    def gelu_derivative(self, precision=None, rounding=RoundingMode.NEAREST):
+        return self._math("gelu_derivative", (), precision, rounding)
+
+    def gelu_and_derivative(self, precision=None, rounding=RoundingMode.NEAREST):
+        """Return (GELU, slope) using a shared Gaussian tail."""
+        return self._value_and_slope("gelu_and_derivative", (), precision, rounding)
+
+    def binary_cross_entropy_with_logits(self, target, precision=None, rounding=RoundingMode.NEAREST):
+        """Binary loss in nats for this logit and a target probability in [0, 1]."""
+        return self._math("binary_cross_entropy_with_logits", (target,), precision, rounding)
+
+    def binary_cross_entropy_with_logits_and_gradient(self, target, precision=None,
+                                                      rounding=RoundingMode.NEAREST):
+        """Return (binary loss, derivative with respect to this logit)."""
+        return self._value_and_slope("binary_cross_entropy_with_logits_and_gradient",
+                                     (target,), precision, rounding)
+
+    def _value_and_slope(self, name, args, precision, rounding):
+        return FloatMatrix._own(self._math_result(name, args, precision, rounding), ValueError)[0]
+
     def softplus(self, precision=None, rounding=RoundingMode.NEAREST):
         """Return ln(1 + exp(x))."""
         return self._math("softplus", (), precision, rounding)
@@ -1698,9 +1744,7 @@ class Float(_Number, _ZetaFunctions):
 
     def hardy_z_and_derivative(self, precision=None, rounding=RoundingMode.NEAREST):
         """Evaluate Hardy Z and its derivative with one shared sum."""
-        bits = self.precision if precision is None else _precision(precision)
-        ptr = _f.require("hardy_z_and_derivative")(self, bits, _mode(rounding, RoundingMode))
-        return FloatMatrix._own(ptr, ValueError)[0]
+        return self._value_and_slope("hardy_z_and_derivative", (), precision, rounding)
 
     def hardy_z(self, precision=None, rounding=RoundingMode.NEAREST):
         """Return the real Hardy function Z(t) on the critical line."""
@@ -2604,6 +2648,10 @@ class FloatMatrix(_MatrixBase):
 
     def _bits(self, precision):
         return (self.precision or 53) if precision is None else _precision(precision)
+
+    def columns(self, first, count):
+        """Copy count consecutive columns beginning at the zero-based index first."""
+        return self._own(_fm.require("columns")(self, _size(first), _size(count)), ValueError)
 
     def _binary(self, name, other, precision, rounding, threads=1):
         name, args = _thread_args(name, threads)

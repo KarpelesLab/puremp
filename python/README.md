@@ -19,7 +19,9 @@ For arbitrary-precision arrays, install the optional NumPy dependency
 with `python3 -m pip install './python[numpy]'`. The
 [NumPy guide](NUMPY.md) shows how to preserve input precision and use
 elementwise functions. The [Fourier guide](FFT.md) covers real and
-complex transforms, periodic resampling and linear filtering.
+complex transforms, periodic resampling and linear filtering. The
+[machine learning guide](MACHINE_LEARNING.md) covers activations,
+probabilities, gradients, normalization and attention.
 
 The loader checks `PUREMP_LIBRARY` first, then the packaged library, then
 the system library search path. Leave the variable unset when using the

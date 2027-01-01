@@ -5,6 +5,12 @@ are finite binary numbers. The checked methods round each output independently
 to the requested precision in one of five rounding modes. They return an error
 if they cannot certify the result. Losses and entropies use natural logarithms.
 
+Python users can follow the [Python guide](../python/MACHINE_LEARNING.md)
+for `puremp.ml`, scalar methods and NumPy support. The
+[C header](../include/puremp.h) documents `puremp_float_*` and
+`puremp_fmatrix_*` functions. In both bindings each matrix row is a
+separate example for the vector operations.
+
 ## Categorical probabilities and gradients
 
 Suppose the correct class has a logit of 1000 and the only other class has

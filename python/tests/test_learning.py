@@ -1,0 +1,136 @@
+"""High-precision machine learning functions and their batch layout."""
+import math
+import unittest
+
+from puremp import Float, FloatMatrix, RoundingMode, ml, parallel_threads
+
+
+class LearningTests(unittest.TestCase):
+    def test_activations(self):
+        x = Float(1, 113)
+        for mode in RoundingMode:
+            self.assertEqual(x.silu_and_derivative(20, mode),
+                             (x.silu(20, mode), x.silu_derivative(20, mode)))
+            self.assertEqual(x.gelu_and_derivative(37, mode),
+                             (x.gelu(37, mode), x.gelu_derivative(37, mode)))
+        self.assertEqual(float(x.silu()), 0.7310585786300049)
+        self.assertEqual(float(x.gelu()), 0.8413447460685429)
+        self.assertEqual(x.gelu_derivative().precision, 113)
+        self.assertEqual(Float(0).sigmoid_derivative(), .25)
+
+    def test_binary_loss(self):
+        x = Float(1000, 128)
+        y, dx = x.binary_cross_entropy_with_logits_and_gradient(1)
+        self.assertEqual(y, x.binary_cross_entropy_with_logits(1))
+        self.assertLess(dx, 0)
+        self.assertGreater(y, 0)
+        self.assertGreater(x.sigmoid_derivative(), 0)
+        self.assertEqual(x.sigmoid(), 1)
+        self.assertEqual((y, dx), (ml.softmax_cross_entropy([x, 0], 0),
+                                   ml.softmax_cross_entropy_with_gradient([x, 0], 0)[1][0]))
+        y, dx = Float(0).binary_cross_entropy_with_logits_and_gradient(Float(.75, 192))
+        self.assertEqual(dx, -.25)
+        self.assertEqual(y.precision, 192)
+        with self.assertRaises(ValueError):
+            x.binary_cross_entropy_with_logits(1.1)
+        with self.assertRaises(TypeError):
+            x.binary_cross_entropy_with_logits_and_gradient(None)
+
+    def test_categorical(self):
+        x, v = (3, 3), (1, -1)
+        self.assertEqual(ml.softmax(x), (.5, .5))
+        self.assertEqual(ml.log_softmax(x), (-math.log(2),) * 2)
+        self.assertEqual(ml.softmax_jvp(x, v), (.5, -.5))
+        self.assertEqual(ml.log_softmax_jvp(x, v), v)
+        self.assertEqual(ml.softmax_entropy(iter(x)), math.log(2))
+        self.assertEqual(ml.softmax_kl_divergence(x, [4, 4]), 0)
+        self.assertEqual(ml.softmax_cross_entropy_with_gradient(x, 1), (math.log(2), (.5, -.5)))
+        self.assertEqual(ml.softmax([2**300, 2**300 + 1], 53), ml.softmax([0, 1]))
+        self.assertEqual(ml.softmax([Float(1, 113), 0])[0].precision, 113)
+
+    def test_normalization(self):
+        x, y = (3, 4), (-4, 3)
+        self.assertEqual(ml.l2_normalize(x), (.6, .8))
+        self.assertEqual(ml.l2_normalize_jvp(x, x), (0, 0))
+        self.assertEqual(ml.rms_norm((1, -1)), (1, -1))
+        self.assertEqual(ml.rms_norm_jvp(x, x), (0, 0))
+        self.assertEqual(ml.layer_norm(x), (-1, 1))
+        self.assertEqual(ml.layer_norm_jvp(x, y), (0, 0))
+        self.assertEqual(ml.layer_norm([2, 2], epsilon=.5), (0, 0))
+        self.assertEqual(ml.cosine_similarity(x, y), 0)
+        self.assertEqual(ml.cosine_similarity_with_gradients(x, y),
+                         (0, (-.16, .12), (.12, .16)))
+
+    def test_batch(self):
+        x = FloatMatrix([[1, 2, 2], [-2, 1, 3]], 90)
+        v = FloatMatrix([[0, 1, 1], [3, 2, -2]], 140)
+        for mode in RoundingMode:
+            for op, args in [(ml.softmax, (x,)), (ml.log_softmax, (x,)),
+                             (ml.layer_norm, (x,)), (ml.rms_norm, (x,)),
+                             (ml.l2_normalize, (x,)), (ml.softmax_jvp, (x, v)),
+                             (ml.log_softmax_jvp, (x, v)), (ml.l2_normalize_jvp, (x, v)),
+                             (ml.layer_norm_jvp, (x, v)), (ml.rms_norm_jvp, (x, v))]:
+                batch = op(*args, rounding=mode)
+                self.assertEqual(batch.precision, max(a.precision for a in args))
+                for i in range(x.rows):
+                    self.assertEqual(batch[i], op(*(a[i] for a in args), rounding=mode))
+            losses, grad = ml.softmax_cross_entropy_with_gradient(x, [1, 2], 45, mode)
+            self.assertEqual(losses, ml.softmax_cross_entropy(x, [1, 2], 45, mode))
+            sim, dx, dy = ml.cosine_similarity_with_gradients(x, v, 49, mode)
+            self.assertEqual(sim, ml.cosine_similarity(x, v, 49, mode))
+            for i in range(x.rows):
+                self.assertEqual((losses[i, 0], grad[i]),
+                                 ml.softmax_cross_entropy_with_gradient(x[i], i + 1, 45, mode))
+                self.assertEqual((sim[i, 0], dx[i], dy[i]),
+                                 ml.cosine_similarity_with_gradients(x[i], v[i], 49, mode))
+                self.assertEqual(ml.softmax_entropy(x, 32, mode)[i, 0],
+                                 ml.softmax_entropy(x[i], 32, mode))
+                self.assertEqual(ml.softmax_kl_divergence(x, v, 32, mode)[i, 0],
+                                 ml.softmax_kl_divergence(x[i], v[i], 32, mode))
+        self.assertEqual(x.columns(1, 2), FloatMatrix([[2, 2], [1, 3]]))
+        self.assertEqual(x.columns(3, 0).shape, (2, 0))
+        with self.assertRaises(ValueError):
+            x.columns(2, 2)
+
+    def test_attention(self):
+        q = FloatMatrix([[0], [1]], 53)
+        k = FloatMatrix([[0], [0], [1]], 60)
+        v = FloatMatrix([[2, 3], [4, 7], [6, 11]], 92)
+        mask = [[True, False, True], [0, 1, 0]]
+        self.assertEqual(ml.attention_weights(q, k, mask=mask),
+                         FloatMatrix([[.5, 0, .5], [0, 1, 0]]))
+        self.assertEqual(ml.attention_weights(q, k, causal_offset=0),
+                         FloatMatrix([[1, 0, 0], [.5, .5, 0]]))
+        self.assertEqual(ml.attention_weights(q, k, causal_offset=1)[0], (.5, .5, 0))
+        self.assertEqual(ml.attention_weights(q, k, precision=53)[0], (1/3,) * 3)
+        for n in {0, 1, min(2, parallel_threads())}:
+            y = ml.scaled_dot_product_attention(q, k, v, mask=mask, threads=n)
+            self.assertEqual(y, FloatMatrix([[4, 7], [4, 7]]))
+            self.assertEqual(y.precision, 92)
+            self.assertEqual(ml.scaled_dot_product_attention(q, k, v, causal_offset=0, threads=n),
+                             FloatMatrix([[2, 3], [3, 5]]))
+
+    def test_errors(self):
+        x = FloatMatrix([[1, 2]])
+        for mask in ([], [[False]], [[256]], [[0, 0]], [[1, 1], [0, 1]]):
+            with self.assertRaises(ValueError):
+                ml.attention_weights(x, x, mask=mask)
+        with self.assertRaises(ValueError):
+            ml.attention_weights(x, x, mask=[[True]], causal_offset=0)
+        with self.assertRaises(OverflowError):
+            ml.attention_weights(x, x, causal_offset=-1)
+        with self.assertRaises(TypeError):
+            ml.scaled_dot_product_attention(x, x, None)
+        for f, args in [(ml.layer_norm, ([0],)), (ml.layer_norm, ([0], -1)),
+                        (ml.softmax, ([],)), (ml.l2_normalize, ([0],)),
+                        (ml.softmax_cross_entropy, (x, [0, 1])),
+                        (ml.softmax_cross_entropy, ([1], 1)),
+                        (ml.softmax_kl_divergence, ([1], [1, 2]))]:
+            with self.assertRaises(ValueError):
+                f(*args)
+        with self.assertRaises(TypeError):
+            ml.softmax_jvp(x, [1, 2])
+        with self.assertRaises(TypeError):
+            ml.rms_norm([1], None)
+        with self.assertRaises(TypeError):
+            ml.softmax([1], rounding=2)

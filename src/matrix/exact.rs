@@ -88,19 +88,49 @@ pub(crate) fn integers(a: &[Int], b: &[Int], inner: usize, cols: usize, out: &mu
 
 #[cfg(feature = "rational")]
 pub(super) fn scale<'a>(xs: impl Iterator<Item = &'a Q>) -> Option<Int> {
+    bounded_scale(xs, 512)
+}
+
+#[cfg(feature = "rational")]
+fn bounded_scale<'a>(xs: impl Iterator<Item = &'a Q>, limit: u32) -> Option<Int> {
     let mut d = Int::ONE;
     for x in xs.filter(|x| !x.is_integer()) {
-        // Bound the expansion of unrelated large denominators. The
-        // fallback cancels common factors after every scalar operation.
-        if x.denominator().bit_len() > 512 {
+        let b = x.denominator();
+        if b.bit_len() > limit {
             return None;
         }
-        d = d.lcm(x.denominator());
-        if d.bit_len() > 512 {
-            return None;
+        if d.is_one() {
+            d = b.clone();
+        } else if d != *b {
+            d = d.lcm(b);
+            if d.bit_len() > limit {
+                return None;
+            }
         }
     }
     Some(d)
+}
+
+// Solutions of linear systems often share a large determinant as a
+// denominator. Permit a larger LCM only when the total bit cost of
+// clearing nonzero entries stays close to the input denominator size.
+// Zero entries need no scaling and do not contribute to the budget.
+#[cfg(feature = "rational")]
+fn product_scale<'a>(xs: impl Iterator<Item = &'a Q> + Clone) -> Option<Int> {
+    if let Some(d) = scale(xs.clone()) {
+        return Some(d);
+    }
+    let (mut bits, mut count) = (0u64, 0u64);
+    for x in xs.clone().filter(|x| !x.is_zero()) {
+        bits = bits.saturating_add(u64::from(x.denominator().bit_len()));
+        count += 1;
+    }
+    let average = bits.checked_div(count)? as u32;
+    let limit = average.saturating_add(average / 4);
+    if limit <= 512 {
+        return None;
+    }
+    bounded_scale(xs, limit)
 }
 
 #[cfg(feature = "rational")]
@@ -118,10 +148,10 @@ pub(super) fn cleared(x: &Q, d: &Int) -> Int {
 fn scaled(a: &[Q], b: &[Q], inner: usize, cols: usize, out: &mut [Q]) -> Option<()> {
     let rows: Vec<_> = a
         .chunks_exact(inner)
-        .map(|r| scale(r.iter()))
+        .map(|r| product_scale(r.iter()))
         .collect::<Option<_>>()?;
     let columns: Vec<_> = (0..cols)
-        .map(|j| scale(b[j..].iter().step_by(cols)))
+        .map(|j| product_scale(b[j..].iter().step_by(cols)))
         .collect::<Option<_>>()?;
     let x: Vec<_> = a
         .chunks_exact(inner)

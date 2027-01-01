@@ -590,11 +590,12 @@ impl<T: Ring> Matrix<T> {
         // it is bit-identical to naive *only* when `+`/`−`/`×` are exact), only
         // once every dimension is comfortably above the crossover point, and only
         // when the entries are large enough that saving a multiply outweighs the
-        // extra additions (sampled cheaply on one entry; both operands are
-        // non-empty here).
+        // extra additions. Sample both sides, since a product with a
+        // small integer matrix is cheap even if the other entries are large.
         if T::REASSOCIATIVE
             && self.rows.min(self.cols).min(rhs.cols) > STRASSEN_THRESHOLD
             && self.data[0].multiply_cost_hint() >= STRASSEN_MIN_ENTRY_BITS
+            && rhs.data[0].multiply_cost_hint() >= STRASSEN_MIN_ENTRY_BITS
         {
             return self.strassen_mul(rhs);
         }
@@ -643,6 +644,7 @@ impl<T: Ring> Matrix<T> {
             if T::REASSOCIATIVE
                 && height.min(self.cols).min(rhs.cols) > STRASSEN_THRESHOLD
                 && self.data[0].multiply_cost_hint() >= STRASSEN_MIN_ENTRY_BITS
+                && rhs.data[0].multiply_cost_hint() >= STRASSEN_MIN_ENTRY_BITS
             {
                 let result = self.block(begin, 0, height, self.cols).mul(rhs);
                 for (to, from) in block.iter_mut().zip(result.data) {

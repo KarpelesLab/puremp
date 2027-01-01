@@ -96,8 +96,11 @@ in its square coefficient matrix.
 
 Dense products can clear denominators by row on the left and by
 column on the right. This reduces each output fraction once.
-If a common denominator grows beyond 512 bits the implementation
-uses ordinary fraction arithmetic. Compact integer blocks use signed
+A common denominator can exceed 512 bits if its bit length is at
+most 1.25 times the average denominator length of the nonzero entries
+in that row or column. This covers solutions whose denominators share
+a large determinant. Unrelated fractions that exceed this budget use
+ordinary fraction arithmetic. Compact integer blocks use signed
 64-bit or 128-bit accumulation when a bound on the sum of absolute
 products proves every partial sum fits. Larger entries retain
 multiprecision arithmetic.

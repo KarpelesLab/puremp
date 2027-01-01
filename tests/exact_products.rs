@@ -68,3 +68,35 @@ fn denominator_clearing_rectangles() {
     let x = Matrix::from_fn(29, 24, |i, j| Q::new(Int::from(i), Int::from(j + 1)));
     verify(&x, &x.transpose());
 }
+
+#[cfg(feature = "rational")]
+#[test]
+fn large_shared_denominators_and_mixed_scales() {
+    use puremp::Rational as Q;
+    let d = Int::ONE.mul_2k(1536).sub(&Int::ONE);
+    let a = Matrix::from_fn(6, 8, |i, j| {
+        if i == 0 || j == 4 {
+            return Q::ZERO;
+        }
+        let n = Int::from(i * 11 + j + 1);
+        Q::new(n, d.mul(&Int::from(i + j + 1)))
+    });
+    let b = Matrix::from_fn(8, 7, |i, j| {
+        let n = Int::from(i * 13 + j + 2);
+        if j == 1 {
+            return Q::ZERO;
+        }
+        Q::new(n, d.mul(&Int::from((i + j) % 3 + 1)))
+    });
+    verify(&a, &b);
+    verify(&b.transpose(), &a.transpose());
+    let c = Matrix::from_fn(8, 7, |i, j| Q::from((i + j) as i64 - 5));
+    verify(&a, &c);
+    verify(&c.transpose(), &a.transpose());
+
+    // Unrelated denominators force the scalar path for the whole block.
+    let varied = Matrix::from_fn(4, 6, |i, j| {
+        Q::new(Int::ONE, d.add(&Int::from(i * 6 + j + 2)))
+    });
+    verify(&varied, &varied.transpose());
+}

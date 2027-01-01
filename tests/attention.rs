@@ -639,3 +639,123 @@ fn cached_attention_derivatives() -> Result<()> {
     assert_eq!(c, Matrix::filled(f(0.), 7, 1));
     Ok(())
 }
+
+#[test]
+fn incremental_attention_prefixes_and_slices() -> Result<()> {
+    use puremp::AttentionPlan;
+    let k = matrix(
+        2,
+        &[
+            0., 0., 0., 0., 8., -4., 2., -2., 0.25, 0.5, 0.0625, 0., 2., 4.,
+        ],
+    );
+    let v = matrix(1, &[4., -6., 0., 0., 0., 0.125, -1.]);
+    let q = matrix(2, &[1., 0., -1., 0.]);
+    let g = matrix(1, &[0.25, 2.]);
+    let copy = |a: &Matrix<F>, i, n| Matrix::from_fn(n, a.cols(), |j, c| a.get(i + j, c).clone());
+    let fresh = |i, n| AttentionPlan::new(&copy(&k, i, n), &copy(&v, i, n));
+    let mut plan = fresh(0, 1)?;
+    let mut prefix = 1;
+    for count in [1, 2, 1, 2] {
+        let rows = copy(&k, prefix, count);
+        let values = copy(&v, prefix, count);
+        let fork = plan.extended(&rows, &values)?;
+        assert_eq!(plan.key_count(), prefix);
+        plan.append(&rows, &values)?;
+        prefix += count;
+        let expected = fresh(0, prefix)?;
+        for p in [&fork, &plan] {
+            assert_eq!(p.key_count(), prefix);
+            for mode in [
+                Nearest,
+                TowardPositive,
+                TowardNegative,
+                TowardZero,
+                AwayFromZero,
+            ] {
+                assert_eq!(
+                    p.apply(&q, Full, 53, mode)?,
+                    expected.apply(&q, Full, 53, mode)?
+                );
+                assert_eq!(
+                    p.weights_window(&q, prefix - 2, 2, 53, mode)?,
+                    expected.weights_window(&q, prefix - 2, 2, 53, mode)?
+                );
+                assert_eq!(
+                    p.vjp(&q, &g, Full, 53, mode)?,
+                    expected.vjp(&q, &g, Full, 53, mode)?
+                );
+                let dk = copy(&k, 0, prefix);
+                let dv = copy(&v, 0, prefix);
+                let dir = (&q, &dk, &dv);
+                assert_eq!(
+                    p.jvp(&q, dir, Full, 53, mode)?,
+                    expected.jvp(&q, dir, Full, 53, mode)?
+                );
+            }
+        }
+    }
+    for start in 0..prefix {
+        for count in 1..=prefix - start {
+            let mut slice = plan.slice(start, count)?;
+            let expected = fresh(start, count)?;
+            assert_eq!(
+                slice.apply(&q, Full, 80, Nearest)?,
+                expected.apply(&q, Full, 80, Nearest)?
+            );
+            let n = prefix - start - count;
+            slice.append(&copy(&k, start + count, n), &copy(&v, start + count, n))?;
+            assert_eq!(
+                slice.apply(&q, Full, 80, Nearest)?,
+                fresh(start, prefix - start)?.apply(&q, Full, 80, Nearest)?
+            );
+        }
+    }
+    assert!(matches!(plan.slice(0, 0), Err(Error::Domain)));
+    assert!(matches!(plan.slice(1, prefix), Err(Error::Domain)));
+    assert!(matches!(plan.slice(1, usize::MAX), Err(Error::Overflow)));
+    Ok(())
+}
+
+#[test]
+fn failed_append_leaves_both_matrices_intact() -> Result<()> {
+    use puremp::AttentionPlan;
+    let q = matrix(1, &[1., -1.]);
+    let one = matrix(1, &[1.]);
+    let zero = matrix(1, &[0.]);
+    let k = matrix(1, &[2., 1.]);
+    let v = matrix(1, &[4., 8.]);
+    let mut plan = AttentionPlan::new(&k, &v)?;
+    let before = plan.apply(&q, Full, 64, Nearest)?;
+    let tiny = Matrix::filled(f(1.).checked_ldexp(-(1 << 20))?, 1, 1);
+    let smaller = matrix(1, &[0.125]);
+    assert_eq!(plan.append(&smaller, &tiny), Err(Error::ResourceLimit));
+    assert_eq!(plan.append(&tiny, &smaller), Err(Error::ResourceLimit));
+    assert_eq!(plan.append(&one, &q), Err(Error::Domain));
+    assert_eq!(plan.append(&one, &matrix(2, &[1., 2.])), Err(Error::Domain));
+    assert_eq!(
+        plan.append(&one, &matrix(1, &[f64::INFINITY])),
+        Err(Error::Domain)
+    );
+    assert_eq!(plan.key_count(), 2);
+    assert_eq!(plan.apply(&q, Full, 64, Nearest)?, before);
+    plan.append(&one, &zero)?;
+    assert_eq!(plan.apply(&zero, Full, 53, Nearest)?, matrix(1, &[4.]));
+    // An all-zero prefix imposes no scale, in either direction.
+    let mut plan = AttentionPlan::new(&zero, &zero)?;
+    plan.append(&tiny, &tiny)?;
+    assert_eq!(plan.apply_window(&one, 1, 1, 53, Nearest)?, tiny);
+    let mut zeros = plan.slice(0, 1)?;
+    zeros.append(&one, &one)?;
+    assert_eq!(zeros.apply(&zero, Full, 53, Nearest)?, matrix(1, &[0.5]));
+    // A removed tiny value must no longer consume the alignment budget.
+    let edge = Matrix::filled(f(1.).checked_ldexp(1 - (1 << 20))?, 1, 1);
+    let mut current = AttentionPlan::new(&one, &one)?;
+    current.append(&edge, &edge)?;
+    let big = matrix(1, &[2.]);
+    assert_eq!(current.append(&big, &one), Err(Error::ResourceLimit));
+    let mut cropped = current.slice(0, 1)?;
+    cropped.append(&big, &big)?;
+    assert_eq!(cropped.apply(&zero, Full, 53, Nearest)?, matrix(1, &[1.5]));
+    Ok(())
+}

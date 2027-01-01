@@ -315,19 +315,7 @@ impl AttentionPlan {
         // Keep cached K in its original scale. A finer dK requires only
         // one shift per visible dot product, with the same alignment
         // limits as materializing the whole shifted matrix.
-        let nonzero = k.data.iter().any(|x| !x.is_zero());
-        let ke = scale(dk.as_slice(), nonzero.then_some(k.exponent))?;
-        let shift = if nonzero { k.exponent - ke } else { 0 };
-        if shift > 0 {
-            let mut bits = 0;
-            for x in k.data.iter().filter(|x| !x.is_zero()) {
-                let size = i128::from(x.bit_len()) + shift;
-                bits += size;
-                if size > super::super::normalization::MAX_BITS || bits > 1 << 29 {
-                    return Err(Error::ResourceLimit);
-                }
-            }
-        }
+        let (ke, shift) = self.key_scale(dk)?;
         let dk = Aligned {
             data: align(dk.as_slice(), ke)?,
             cols: d,
@@ -342,7 +330,7 @@ impl AttentionPlan {
             let scores = visibility.scores(&a, k, i)?;
             let tangent = Centered::new(&scores, e + ke, |j| {
                 let y = dot(&b, k.row(j));
-                let y = if shift > 0 { y.mul_2k(shift as u64) } else { y };
+                let y = if shift > 0 { y.mul_2k(shift) } else { y };
                 dot(&a, dk.row(j)).add(&y)
             })?;
             refine_batch(p, |w| {

@@ -41,6 +41,7 @@ impl AttentionMask<'_> {
     }
 }
 
+#[derive(Clone)]
 struct Aligned {
     data: Vec<Int>,
     cols: usize,

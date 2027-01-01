@@ -355,6 +355,36 @@ assert_eq!(tangent, out);
 # Ok::<(), puremp::Error>(())
 ```
 
+### Incremental decoding
+
+Save the current `key_count()` before appending a chunk. This is the
+offset for the new queries. For example, a two-row chunk after a
+three-row prefix has positions 3 and 4.
+
+```rust
+use puremp::{AttentionPlan, Float, Matrix, RoundingMode::Nearest};
+let f = |x| Float::from_f64(x, 53, Nearest);
+let keys = Matrix::filled(f(0.), 3, 1);
+let values = Matrix::new(3, 1, [1., 2., 3.].map(f).to_vec());
+let mut plan = AttentionPlan::new(&keys, &values)?;
+let prefix = plan.key_count();
+let q = Matrix::filled(f(0.), 2, 1);
+let next = Matrix::new(2, 1, [4., 5.].map(f).to_vec());
+plan.append(&q, &next)?;
+let y = plan.apply_window(&q, prefix, 2, 80, Nearest)?;
+assert_eq!(y.as_slice(), [f(3.5), f(4.5)]);
+let recent = plan.slice(3, 2)?;
+assert_eq!(recent.key_count(), 2);
+# Ok::<(), puremp::Error>(())
+```
+
+`append` checks both matrices and the combined alignment budgets before
+changing either matrix. It shifts existing integers only if the new
+chunk needs a finer binary scale. `extended` keeps the original prefix
+available and returns a separate plan. `slice(start, count)` copies a
+nonempty contiguous range, resets its positions to start at zero, and
+recomputes its alignment. Use the new length for subsequent offsets.
+
 ### Differentiating attention
 
 A plan accepts `jvp(&q, (&dq, &dk, &dv), mask, p, m)` and

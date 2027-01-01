@@ -1506,3 +1506,45 @@ test('ratio providers copy results, propagate exceptions and validate types', ()
     assert.deepEqual(terms(a.coefficients()), terms(b.coefficients()));
     assert.equal(a.summatory(10).toString(), '7');
 });
+
+test('primitive Hardy phases, values and signed contour counts', () => {
+    const chi = quartic();
+    const t = f(0);
+    const [z, derivative] = chi.hardyZAndDerivative(t, 53);
+    assert.equal(z.toNumber(), 0.793967590477195);
+    assert.equal(derivative.toNumber(), 0.0720372801388279);
+    const reflected = chi.conjugate();
+    for (const mode of ['nearest', 'down', 'up', 'zero', 'away']) {
+        const [v, d] = chi.hardyZAndDerivative(f(-4), 82, mode);
+        assert.equal(v.compare(chi.hardyZ(f(-4), 82, mode)), 0);
+        assert.equal(d.compare(chi.hardyZDerivative(f(-4), 82, mode)), 0);
+        assert.equal(v.compare(reflected.hardyZ(f(4), 82, mode)), 0);
+        assert.equal(chi.hardyThetaDerivative(f(-4), 82, mode).compare(
+            reflected.hardyThetaDerivative(f(4), 82, mode)), 0);
+    }
+    assert.equal(chi.hardyTheta(f(4)).toNumber(), -reflected.hardyTheta(f(-4)).toNumber());
+    const w = new Interval(f(-10), f(10));
+    const tol = f('1e-18');
+    const roots = chi.hardyZZeros(w, tol, 1024);
+    assert.deepEqual(roots.map(r => r.midpoint().toFixed(6)),
+        ['-9.442931', '-4.132904', '6.183578', '8.457229']);
+    assert.equal(chi.criticalStripZeroCount(w, 1024), roots.length);
+    assert.equal(f(30).zetaZeroCount(256), 3);
+    for (const r of roots) {
+        assert.equal(chi.hardyZInterval(r).containsZero(), true);
+        assert.equal(chi.hardyZDerivativeInterval(r).containsZero(), false);
+        r.free();
+    }
+    const root = chi.hardyZZero(new Interval(f(-4.2), f(-4)), tol, 128);
+    assert.equal(root.unique, true);
+    assert.throws(() => chi.hardyZZeros(w, tol, 1), /resource/);
+    assert.throws(() => chi.hardyZZeros(w, tol, 2.25), /budget/);
+    assert.throws(() => chi.criticalStripZeroCount(w, -1), /budget/);
+    assert.throws(() => chi.induce(15).hardyZ(t), /domain/);
+    assert.throws(() => chi.hardyZ(f(-65537)), /resource/);
+    assert.throws(() => f(65537).zetaZeroCount(128), /resource/);
+    chi.free();
+    const r = root.enclosure;
+    root.free();
+    assert.equal(r.midpoint().toFixed(6), '-4.132904');
+});

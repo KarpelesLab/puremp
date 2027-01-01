@@ -99,7 +99,7 @@ impl Interval {
 
 /// A bracket containing at least one zero.
 #[wasm_bindgen]
-pub struct CertifiedZero(puremp::CertifiedZero);
+pub struct CertifiedZero(pub(super) puremp::CertifiedZero);
 
 #[wasm_bindgen]
 impl CertifiedZero {

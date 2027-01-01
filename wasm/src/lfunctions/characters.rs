@@ -8,6 +8,7 @@ use puremp::lfunctions::DirichletCharacter as Character;
 use wasm_bindgen::prelude::*;
 
 mod family;
+mod hardy;
 
 /// A periodic Dirichlet character represented by exact roots of unity.
 #[wasm_bindgen]
@@ -236,6 +237,8 @@ impl DirichletCharacter {
 
 analytic_methods! {
     DirichletCharacter,
+    hardy_z => hardyZ: checked_hardy_z, Float;
+    hardy_z_derivative => hardyZDerivative: checked_hardy_z_derivative, Float;
     l => l: checked_l, Float;
     l_derivative => lDerivative: checked_l_derivative, Float;
     l_log_derivative => lLogDerivative: checked_l_log_derivative, Float;

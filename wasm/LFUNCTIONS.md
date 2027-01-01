@@ -284,6 +284,42 @@ hi.free();
 lo.free();
 ```
 
+### Signed critical lines
+
+On a primitive character, `hardyZ(t, bits?, mode?)`,
+`hardyZDerivative(t, bits?, mode?)` and `hardyZAndDerivative(t, bits?, mode?)`
+return the real value, its height derivative or both as an array of
+two `Float` handles. The pair shares the L-function sum.
+`hardyTheta` and `hardyThetaDerivative` take the same arguments and use
+the [continuous phase](../docs/dirichlet_l.md#hardy-z-on-the-critical-line).
+The height `t` is a `Float` with |t| ≤ 65,536.
+
+For an `Interval` of signed heights, use `hardyZInterval(window)` and
+`hardyZDerivativeInterval(window)` for bounds, or
+`hardyZZero(window, tolerance, budget)` and
+`hardyZZeros(window, tolerance, budget)` to isolate critical-line zeros.
+For nonreal characters the zeros can have different positive and
+negative heights. An imprimitive character requires an explicit call
+to `primitive()` to use its inducing character.
+
+```js
+const { DirichletCharacter, Float, Interval } = require('./pkg/lfunctions/puremp.js');
+const chi = DirichletCharacter.fromExponents(4, Float64Array.of(-1, 0, 1, 3, 2));
+const lo = new Float('-10', 96);
+const hi = new Float('10', 96);
+const tol = new Float('1e-18', 96);
+const window = new Interval(lo, hi);
+const roots = chi.hardyZZeros(window, tol, 1024);
+console.log(roots.length, chi.criticalStripZeroCount(window, 1024)); // 4 4
+for (const x of [...roots, window, lo, hi, tol, chi]) x.free();
+```
+
+`criticalStripZeroCount(window, budget)` counts zeros with multiplicity
+across the full strip, including any off the line. For zeta alone,
+`t.zetaZeroCount(budget)` counts positive ordinates up to 1 ≤ t ≤ 65,536.
+A successful count certifies that the horizontal boundaries contain
+no zeros. A search or count that exhausts its budget throws.
+
 ### Stieltjes constants
 
 The coefficients use the expansion

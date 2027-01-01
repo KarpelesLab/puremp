@@ -295,3 +295,16 @@ test('web rational Euler products use owned coefficient rows', () => {
     assert.equal(table.summatory(10).toString(), '7');
     table.free();
 });
+
+test('web signed Hardy searches return independently owned brackets', () => {
+    const chi = DirichletCharacter.quadratic(-4);
+    const w = new Interval(f(-7), f(7));
+    const zeros = chi.hardyZZeros(w, f('1e-16'), 512);
+    assert.equal(chi.criticalStripZeroCount(w, 512), zeros.length);
+    const [v, d] = chi.hardyZAndDerivative(f(6));
+    chi.free();
+    w.free();
+    assert.equal(v.toNumber() > 0 && d.toNumber() < 0, true);
+    assert.deepEqual(zeros.map(r => r.midpoint().toFixed(6)), ['-6.020949', '6.020949']);
+    for (const x of [...zeros, v, d]) x.free();
+});

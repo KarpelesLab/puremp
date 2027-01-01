@@ -315,7 +315,9 @@ The scale byte is the exponent plus 127. `to_bytes` writes this byte
 followed by the 32 element fields, starting at the least significant
 bit of the first data byte. Keep the format separately. This packing
 is specific to puremp. The block API rejects code 255 for the scale,
-nonfinite elements and incorrect lengths.
+nonfinite elements and incorrect lengths. For repeated writes, allocate
+`byte_len()` bytes once and pass the buffer to `write_bytes` on each
+block or matrix. A length error leaves the destination unchanged.
 
 ### Quantized linear layers
 

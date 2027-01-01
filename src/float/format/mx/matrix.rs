@@ -104,11 +104,22 @@ impl MxMatrix {
     /// Concatenated [`MxBlock::to_bytes`] in row-major order.
     /// Store the dimensions and element format separately.
     pub fn to_bytes(&self) -> Vec<u8> {
-        let mut data = Vec::with_capacity(self.byte_len());
-        for b in &self.blocks {
-            b.append_bytes(&mut data);
-        }
+        let mut data = alloc::vec![0; self.byte_len()];
+        self.write_bytes(&mut data).expect("exact byte length");
         data
+    }
+
+    /// Write successive packed blocks into an exact-size buffer. An
+    /// incorrect length leaves the destination unchanged.
+    pub fn write_bytes(&self, out: &mut [u8]) -> Result<()> {
+        if out.len() != self.byte_len() {
+            return Err(Error::Domain);
+        }
+        let stride = 1 + 4 * self.format.bit_width() as usize;
+        for (block, dst) in self.blocks.iter().zip(out.chunks_exact_mut(stride)) {
+            block.pack_block(dst);
+        }
+        Ok(())
     }
 
     /// Size of the packed payload, including scale bytes.

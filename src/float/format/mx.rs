@@ -4,6 +4,8 @@ mod matrix;
 #[cfg(feature = "matrix")]
 pub use matrix::MxMatrix;
 
+mod packing;
+
 use super::{Float, FloatFormat, FloatOverflow, RoundingMode};
 use crate::{Error, Nat, Result};
 use FloatFormat::*;
@@ -110,56 +112,6 @@ impl MxBlock {
             let x = self.format.decode(u64::from(b)).expect("validated element");
             x.ldexp(i64::from(self.scale) - 127)
         })
-    }
-
-    /// Pack the scale byte followed by 32 consecutive low-bit-first
-    /// element fields into 17, 25 or 33 bytes. The format is external.
-    pub fn to_bytes(&self) -> Vec<u8> {
-        let width = self.format.bit_width();
-        let mut bytes = Vec::with_capacity(1 + 4 * width as usize);
-        self.append_bytes(&mut bytes);
-        bytes
-    }
-
-    fn append_bytes(&self, bytes: &mut Vec<u8>) {
-        let width = self.format.bit_width();
-        bytes.push(self.scale);
-        let mut reservoir = 0u16;
-        let mut n = 0;
-        for b in self.codes {
-            reservoir |= u16::from(b) << n;
-            n += width;
-            if n >= 8 {
-                bytes.push(reservoir as u8);
-                reservoir >>= 8;
-                n -= 8;
-            }
-        }
-    }
-
-    /// Inverse of [`Self::to_bytes`] for the specified element format.
-    /// Rejects invalid lengths, nonfinite codes and unsupported formats.
-    pub fn from_bytes(format: FloatFormat, bytes: &[u8]) -> Result<Self> {
-        let (&scale, data) = bytes.split_first().ok_or(Error::Domain)?;
-        limits(format, scale)?;
-        let width = format.bit_width();
-        if data.len() != 4 * width as usize {
-            return Err(Error::Domain);
-        }
-        let mut codes = [0; 32];
-        let mut reservoir = 0u16;
-        let mut n = 0;
-        let mut bytes = data.iter();
-        for b in &mut codes {
-            if n < width {
-                reservoir |= u16::from(*bytes.next().ok_or(Error::Domain)?) << n;
-                n += 8;
-            }
-            *b = (reservoir & ((1 << width) - 1)) as u8;
-            reservoir >>= width;
-            n -= width;
-        }
-        Self::from_codes(format, scale, codes)
     }
 
     /// Dot product of two equal-length block sequences, with one rounding

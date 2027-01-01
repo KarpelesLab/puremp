@@ -25,6 +25,11 @@ fn mixed_linear_layers() -> Result<()> {
         assert_eq!(MxMatrix::quantize_with_scales(f, &scales, &xs, Nearest)?, x);
         let bytes = x.to_bytes();
         assert_eq!(bytes.len(), x.byte_len());
+        let mut out = vec![0xaa; bytes.len()];
+        assert_eq!(x.write_bytes(&mut out[1..]), Err(Error::Domain));
+        assert!(out.iter().all(|&b| b == 0xaa));
+        x.write_bytes(&mut out)?;
+        assert_eq!(out, bytes);
         assert_eq!(MxMatrix::from_bytes(f, 3, 96, &bytes)?, x);
         assert_eq!(
             x.decode()?.as_slice(),

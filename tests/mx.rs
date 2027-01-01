@@ -187,3 +187,38 @@ fn carries_across_bins_and_scale_extremes() -> Result<()> {
     let minus = MxBlock::from_codes(E2M1, 254, [15; 32])?;
     compare(&[big, tiny, minus], &[big, tiny, big])
 }
+
+#[test]
+fn packed_groups_match_individual_bits() -> Result<()> {
+    for fmt in FORMATS {
+        let width = fmt.bit_width() as usize;
+        let sign = 1 << (width - 1);
+        let span = fmt.max_finite_bits() as usize + 1;
+        for start in 0..2 * span {
+            let codes = core::array::from_fn(|j| {
+                let v = (start + 37 * j) % (2 * span);
+                (v % span + sign * (v / span)) as u8
+            });
+            let b = MxBlock::from_codes(fmt, (start % 255) as u8, codes)?;
+            let mut expected = vec![0; b.byte_len()];
+            expected[0] = b.scale_bits();
+            for (i, code) in codes.iter().enumerate() {
+                for k in 0..width {
+                    let bit = i * width + k;
+                    expected[1 + bit / 8] |= ((code >> k) & 1) << (bit % 8);
+                }
+            }
+            let mut out = vec![0xa5; b.byte_len()];
+            assert_eq!(b.write_bytes(&mut out[1..]), Err(Error::Domain));
+            assert!(out.iter().all(|&x| x == 0xa5));
+            b.write_bytes(&mut out)?;
+            assert_eq!(out, expected);
+            assert_eq!(MxBlock::from_bytes(fmt, &expected)?, b);
+        }
+    }
+    for fmt in [Binary16, BFloat16, Binary32, Binary64] {
+        let bytes = vec![0; 1 + 4 * fmt.bit_width() as usize];
+        assert_eq!(MxBlock::from_bytes(fmt, &bytes), Err(Error::Domain));
+    }
+    Ok(())
+}

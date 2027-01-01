@@ -125,7 +125,7 @@ impl<'a> DirichletZeroTable<'a> {
     // Re(F′/F)(2) = Σ Re(1/(2−ρ)). The real Hadamard constant
     // cancels by reflection, including for nonreal characters.
     // The completed principal function needs both polynomial factors.
-    fn mass(&self, w: u64) -> Result<B> {
+    pub(super) fn mass(&self, w: u64) -> Result<B> {
         let chi = self.character();
         let num = |x| B::integer(x, w);
         let two = num(2);

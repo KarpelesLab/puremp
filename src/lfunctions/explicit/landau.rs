@@ -172,7 +172,7 @@ impl ZetaZeroTable {
     /// must be positive and at least the last interval's upper endpoint.
     /// The real part estimates Λ(m) when the ordinates sample the positive
     /// zeros through T. The enclosure covers **only the finite expression**.
-    /// It gives no bound on the error of the asymptotic estimate.
+    /// For a bound on the target itself, see [`Self::mangoldt_plan`].
     pub fn checked_landau_sum(&self, m: u64, height: &Float) -> Result<Complex<Interval>> {
         self.spectrum().checked_landau_sum(m, height)
     }
@@ -232,7 +232,7 @@ impl DirichletZeroTable<'_> {
     /// Enclose −(π√m/T) Σ exp(iγ log m) for m ≥ 2 and T positive.
     /// The table must fit in [−T,T]. With a symmetric cutoff this is an
     /// asymptotic estimate of χ(m)Λ(m). The box encloses the finite sum
-    /// only and does not bound the error of coefficient recovery.
+    /// only. For the target itself, see [`Self::mangoldt_plan`].
     pub fn checked_landau_sum(&self, m: u64, height: &Float) -> Result<Complex<Interval>> {
         self.spectrum().checked_landau_sum(m, height)
     }

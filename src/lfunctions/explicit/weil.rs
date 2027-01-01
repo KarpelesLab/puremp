@@ -66,7 +66,7 @@ impl WeilComparison {
     }
 }
 
-fn pow(a: &B, n: u32) -> Result<B> {
+pub(super) fn pow(a: &B, n: u32) -> Result<B> {
     if n == 0 {
         return Ok(B::integer(1, a.lo.precision()));
     }
@@ -80,7 +80,7 @@ fn pow(a: &B, n: u32) -> Result<B> {
     Ok(v)
 }
 
-fn sqrt(x: &B, w: u64) -> Result<B> {
+pub(super) fn sqrt(x: &B, w: u64) -> Result<B> {
     Ok(B {
         lo: x.lo.checked_sqrt(w, super::Down)?,
         hi: x.hi.checked_sqrt(w, Up)?,
@@ -436,7 +436,7 @@ impl WeilKernel {
 }
 
 impl ZetaZeroTable {
-    fn mass(&self, w: u64) -> Result<B> {
+    pub(super) fn mass(&self, w: u64) -> Result<B> {
         let num = |x| B::integer(x, w);
         let gamma = B::at(|m| Float::checked_euler_gamma(w, m))?;
         let log = B::at(|m| Float::checked_pi(w, m)?.checked_ldexp(2)?.checked_ln(w, m))?;

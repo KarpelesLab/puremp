@@ -12,6 +12,8 @@ pub use count::zeta_zero_count;
 mod dirichlet;
 pub use dirichlet::{DirichletWeilComparison, DirichletZeroTable};
 mod landau;
+mod recovery;
+pub use recovery::{MangoldtPlan, MangoldtRecovery};
 mod weil;
 pub use weil::{WeilComparison, WeilKernel};
 

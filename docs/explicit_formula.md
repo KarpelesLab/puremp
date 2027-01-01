@@ -52,7 +52,9 @@ the real parts of A(m,1024) are approximately
 | 9 | 1.05313 | 1.09861 |
 
 The outward-rounded intervals enclose the middle column before decimal
-rounding. They need not contain the last column. For a custom weight on
+rounding. They need not contain the last column. For a certified
+enclosure of the last column use [individual coefficient recovery](coefficient_recovery.md).
+For a custom weight on
 positive ordinates use `checked_weighted_sum`. For a Fourier sample at a
 real frequency x use `checked_exponential_sum(x)`.
 

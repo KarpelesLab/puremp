@@ -1,0 +1,97 @@
+//! Individual terms in the explicit formula from a compact window.
+#![cfg(all(feature = "lfunctions", feature = "interval"))]
+use puremp::{
+    Error, Float, Interval, Result,
+    RoundingMode::Nearest,
+    lfunctions::{DirichletCharacter, DirichletZeroTable, ZetaZeroTable},
+};
+
+fn f(x: f64) -> Float {
+    Float::from_f64(x, 96, Nearest)
+}
+
+fn window(a: f64, b: f64) -> Interval {
+    Interval::new(f(a), f(b), 96)
+}
+
+#[test]
+fn isolate_one_term() -> Result<()> {
+    let mut z = ZetaZeroTable::isolate(&window(0., 128.), &f(1e-19), 4096)?;
+    let loose = z.mangoldt_plan()?.zero_tail_bound(2, 14)?;
+    assert!(z.certify_through(&f(128.), 512)?);
+    let plan = z.mangoldt_plan()?;
+    let tight = plan.zero_tail_bound(2, 14)?;
+    assert!(tight < loose && tight < f(0.000001));
+    let ln2 = f(2.).checked_ln(160, Nearest)?;
+    for (m, n) in [(2, 14), (4, 8), (8, 4)] {
+        let r = plan.recover(m, n)?;
+        assert!(r.value().re.contains(&ln2));
+        assert!(r.value().im.lower().is_zero() && r.value().im.upper().is_zero());
+        assert_eq!(r.zero_tail(), &plan.zero_tail_bound(m, n)?);
+        assert!(r.pole().lower() > &f(0.) && r.trivial_zeros().lower() > &f(0.));
+        assert!(r.zeros().im.lower().is_zero() && r.zeros().im.upper().is_zero());
+    }
+    let six = plan.recover(6, 6)?;
+    assert!(six.value().re.contains_zero());
+    assert!(six.value().re.width() < f(0.16));
+    // A finite Landau average can miss the target. Subtraction of
+    // the recovered interval bounds the discrepancy of that average.
+    let a = z.checked_landau_sum(2, &f(128.))?.re;
+    let error = a.sub(&plan.recover(2, 14)?.value().re);
+    assert!(error.contains(&a.midpoint().sub(&ln2, 160, Nearest)));
+    assert!(!error.contains_zero());
+    Ok(())
+}
+
+#[test]
+fn signed_characters_and_trivial_zeros() -> Result<()> {
+    let quartic =
+        DirichletCharacter::from_exponents(5, 4, &[None, Some(0), Some(1), Some(3), Some(2)])?;
+    let q = f(2.).checked_ln(160, Nearest)?;
+    for (chi, sign) in [
+        (quartic.clone(), 1),
+        (quartic.conjugate(), -1),
+        (DirichletCharacter::quadratic(5)?, 0),
+    ] {
+        let mut d = DirichletZeroTable::isolate(&chi, &window(-72., 72.), &f(1e-18), 8192)?;
+        assert!(d.certify_through(&f(72.), 512)?);
+        let plan = d.mangoldt_plan()?;
+        let terms = plan.recover(2, 10)?;
+        let b = terms.value();
+        assert!(terms.pole().upper().is_zero());
+        assert!(terms.trivial_zeros().lower() > &f(0.));
+        assert!(b.re.width() < f(0.01));
+        if sign == 0 {
+            assert!(b.re.contains(&q.neg()) && b.im.width().is_zero());
+        } else {
+            assert!(b.re.contains_zero());
+            assert!(b.im.contains(&q.mul(&f(f64::from(sign)), 160, Nearest)));
+        }
+        for m in [5, 6, 10, 12, 14, 15, 25] {
+            let r = plan.recover(m, 6)?;
+            assert!(r.value().re.contains_zero() && r.value().im.contains_zero());
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn gaps_small_cutoffs_and_large_indices() -> Result<()> {
+    let z = ZetaZeroTable::isolate(&window(0., 30.), &f(1e-18), 512)?;
+    let empty = ZetaZeroTable::isolate(&window(0., 1.), &f(1e-18), 512)?;
+    let mut gap = ZetaZeroTable::from_brackets(&z.ordinates()[1..])?;
+    assert!(!gap.certify_through(&f(30.), 512)?);
+    let ln3 = f(3.).checked_ln(160, Nearest)?;
+    for table in [&gap, &empty] {
+        let plan = table.mangoldt_plan()?;
+        for n in [2, 6, 12, 26, 128, 256] {
+            assert!(plan.recover(9, n)?.value().re.contains(&ln3));
+            assert!(plan.recover(u64::MAX, n)?.value().re.contains_zero());
+        }
+        for (m, n) in [(1, 4), (2, 0), (2, 3), (0, 2)] {
+            assert!(matches!(plan.recover(m, n), Err(Error::Domain)));
+        }
+        assert_eq!(plan.zero_tail_bound(3, 258), Err(Error::ResourceLimit));
+    }
+    Ok(())
+}

@@ -1,6 +1,6 @@
 //! A smooth one-sided test of the logarithmic derivative.
 //! Differentiating the Hadamard product at σ removes the linear term.
-use super::{B, Error, Float, Interval, Result, Up, ZetaZeroTable, bounds, finish, work};
+use super::{B, Error, Float, Interval, Result, Up, Vec, ZetaZeroTable, bounds, finish, vec, work};
 use crate::{complex::certified::mul, int_roots::primes_up_to, lfunctions::DirichletSeries};
 
 /// Test function h(x) = x^k exp(−(σ−1/2)x)/k! for x ≥ 0, zero for x < 0.
@@ -143,43 +143,83 @@ impl WeilKernel {
 
     /// Σ Λ(m) (log m)^k / (k! m^σ) for 1 ≤ m ≤ through ≤ 2²⁰.
     pub fn prime_sum(&self, through: usize, p: u64) -> Result<Interval> {
-        self.sum(through, None, p)
+        Ok(self.prime_sums(through, self.power, p)?.remove(0))
+    }
+
+    /// Finite prime sums for consecutive powers from this kernel's
+    /// power through `last_power` inclusive. Reuses every prime logarithm.
+    pub fn prime_sums(&self, through: usize, last_power: u32, p: u64) -> Result<Vec<Interval>> {
+        self.sums(through, None, last_power, p)
     }
 
     /// Finite sum with the same weight, replacing Λ(p^j) by
     /// b(p^j) log p from [`DirichletSeries::log_derivative_coefficients`].
     /// The zeta tail bound does not apply to arbitrary series.
     pub fn series_sum(&self, series: &DirichletSeries, p: u64) -> Result<Interval> {
+        Ok(self.series_sums(series, self.power, p)?.remove(0))
+    }
+
+    /// As [`Self::series_sum`] for each power through `last_power` inclusive.
+    /// The logarithmic derivative coefficients are computed once.
+    pub fn series_sums(
+        &self,
+        series: &DirichletSeries,
+        last_power: u32,
+        p: u64,
+    ) -> Result<Vec<Interval>> {
         work(p)?;
-        self.sum(
+        self.count(last_power)?;
+        self.sums(
             series.through(),
             Some(&series.log_derivative_coefficients()?),
+            last_power,
             p,
         )
     }
 
-    fn sum(&self, through: usize, coefficients: Option<&[crate::Int]>, p: u64) -> Result<Interval> {
-        let w = work(p)?;
-        let mut total = B::integer(0, w);
-        let factorial = self.terms(through, w, |x, mut weight| {
-            if let Some(b) = coefficients {
-                let value = &b[x - 1];
-                weight = weight.mul(&B::at(|m| Ok(Float::from_int(value, w, m)))?)?;
-            }
-            total = total.add(&weight);
-            Ok(())
-        })?;
-        Ok(finish(&total.div(&factorial)?, p))
+    pub(super) fn count(&self, last: u32) -> Result<usize> {
+        if last < self.power {
+            return Err(Error::Domain);
+        }
+        Self::new(self.sigma, last)?;
+        Ok((last - self.power + 1) as usize)
     }
 
-    // Supply unnormalized weights to the accumulator. Only the final
-    // sum needs division by k!, returned once for all components.
+    fn sums(
+        &self,
+        through: usize,
+        coefficients: Option<&[crate::Int]>,
+        last: u32,
+        p: u64,
+    ) -> Result<Vec<Interval>> {
+        let w = work(p)?;
+        let mut totals = vec![B::integer(0, w); self.count(last)?];
+        let factorials = self.terms(through, last, w, |j, x, weight| {
+            let total = &mut totals[j];
+            if let Some(b) = coefficients {
+                let value = &b[x - 1];
+                *total = total.add(&weight.mul(&B::at(|m| Ok(Float::from_int(value, w, m)))?)?);
+            } else {
+                *total = total.add(weight);
+            }
+            Ok(())
+        })?;
+        totals
+            .into_iter()
+            .zip(factorials)
+            .map(|(sum, f)| Ok(finish(&sum.div(&f)?, p)))
+            .collect()
+    }
+
+    // Supply unnormalized weights to the accumulators. Only the final
+    // sums need division by k!, returned once for each requested power.
     pub(super) fn terms(
         &self,
         through: usize,
+        last: u32,
         w: u64,
-        mut add: impl FnMut(usize, B) -> Result<()>,
-    ) -> Result<B> {
+        mut add: impl FnMut(usize, usize, &B) -> Result<()>,
+    ) -> Result<Vec<B>> {
         if through == 0 {
             return Err(Error::Domain);
         }
@@ -192,6 +232,10 @@ impl WeilKernel {
         for i in 2..=self.power {
             factorial = factorial.mul(&num(i as u64))?;
         }
+        let mut factorials = vec![factorial];
+        for i in self.power + 1..=last {
+            factorials.push(factorials.last().unwrap().mul(&num(i as u64))?);
+        }
         for prime in primes_up_to(n) {
             // Each prime needs one logarithm, including all its powers.
             let base = num(prime);
@@ -200,12 +244,24 @@ impl WeilKernel {
             let mut term = pow(&log, self.power + 1)?.mul(&step)?;
             let (mut j, mut x) = (1, prime);
             loop {
-                let weight = if j == 1 {
+                let mut weight = if j == 1 {
                     term.clone()
                 } else {
                     term.mul(&pow(&num(j), self.power)?)?
                 };
-                add(x as usize, weight)?;
+                add(0, x as usize, &weight)?;
+                if last > self.power {
+                    // Moving from k to k+1 multiplies by log(p^j).
+                    let step = if j == 1 {
+                        log.clone()
+                    } else {
+                        log.mul(&num(j))?
+                    };
+                    for i in 1..factorials.len() {
+                        weight = weight.mul(&step)?;
+                        add(i, x as usize, &weight)?;
+                    }
+                }
                 if x > n / prime {
                     break;
                 }
@@ -214,7 +270,7 @@ impl WeilKernel {
                 term = term.mul(&step)?;
             }
         }
-        Ok(factorial)
+        Ok(factorials)
     }
 
     /// Upper bound on the omitted nonnegative prime sum after through ≥ 1.
@@ -248,17 +304,32 @@ impl WeilKernel {
 
     /// Sum 2 Re(σ−1/2−iγ)^(−k−1) over stored positive ordinates γ.
     pub fn zero_sum(&self, table: &ZetaZeroTable) -> Result<Interval> {
-        let p = table.precision;
-        let sum = self.spectral_sum(&table.ordinates, p)?.0;
-        Ok(finish(&sum.add(&sum), p))
+        Ok(self.zero_sums(table, self.power)?.remove(0))
     }
 
-    pub(super) fn spectral_sum(&self, ordinates: &[Interval], p: u64) -> Result<(B, B)> {
+    /// Zero transforms for each power through `last_power` inclusive.
+    /// All transforms share the same complex reciprocal at each ordinate.
+    pub fn zero_sums(&self, table: &ZetaZeroTable, last_power: u32) -> Result<Vec<Interval>> {
+        let p = table.precision;
+        Ok(self
+            .spectral_sums(&table.ordinates, last_power, p)?
+            .into_iter()
+            .map(|(re, _)| finish(&re.add(&re), p))
+            .collect())
+    }
+
+    pub(super) fn spectral_sums(
+        &self,
+        ordinates: &[Interval],
+        last: u32,
+        p: u64,
+    ) -> Result<Vec<(B, B)>> {
+        let count = self.count(last)?;
         let n = self.power + 1;
-        let w = (work(p)? + u64::from(n) / 2).min(8192);
+        let w = (work(p)? + u64::from(last + 1) / 2).min(8192);
         let a = B::integer(2 * u64::from(self.sigma) - 1, w).div(&B::integer(2, w))?;
         let square = a.mul(&a)?;
-        let mut sum = (B::integer(0, w), B::integer(0, w));
+        let mut sums = vec![(B::integer(0, w), B::integer(0, w)); count];
         for t in ordinates {
             let b = bounds(t, w);
             let norm = square.add(&super::square(&b)?);
@@ -270,10 +341,26 @@ impl WeilKernel {
                     v = mul(&v, &z)?;
                 }
             }
-            sum.0 = sum.0.add(&v.0);
-            sum.1 = sum.1.add(&v.1);
+            sums[0].0 = sums[0].0.add(&v.0);
+            sums[0].1 = sums[0].1.add(&v.1);
+            if count > 1 {
+                // Track a disk about the lower corner. Multiplication
+                // by the true z scales the radius by |z|. The new
+                // rectangle's two widths bound the additional error.
+                let modulus = B::integer(1, w).div(&sqrt(&norm, w)?)?.hi;
+                let mut radius = Float::zero(w);
+                for sum in &mut sums[1..] {
+                    radius = radius
+                        .add(&v.0.hi.sub(&v.0.lo, w, Up), w, Up)
+                        .add(&v.1.hi.sub(&v.1.lo, w, Up), w, Up)
+                        .checked_mul(&modulus, w, Up)?;
+                    v = mul(&(B::point(&v.0.lo), B::point(&v.1.lo)), &z)?;
+                    sum.0 = sum.0.add(&v.0.widen(&radius));
+                    sum.1 = sum.1.add(&v.1.widen(&radius));
+                }
+            }
         }
-        Ok(sum)
+        Ok(sums)
     }
 
     /// Bound all remaining nontrivial zeros by 2 R^((k+1)/2), using
@@ -313,15 +400,38 @@ impl WeilKernel {
     /// Compare both sides of the zeta explicit formula. Each side
     /// encloses the infinite weighted von Mangoldt sum independently.
     pub fn compare(&self, table: &ZetaZeroTable, through: usize) -> Result<WeilComparison> {
+        Ok(self.compare_powers(table, through, self.power)?.remove(0))
+    }
+
+    /// Compare both sides for all powers from [`Self::power`] through
+    /// `last_power` inclusive, with one reciprocal-mass calculation.
+    pub fn compare_powers(
+        &self,
+        table: &ZetaZeroTable,
+        through: usize,
+        last_power: u32,
+    ) -> Result<Vec<WeilComparison>> {
         let p = table.precision;
-        Ok(WeilComparison {
-            primes: self.prime_sum(through, p)?,
-            prime_tail: self.prime_tail_bound(through, p)?,
-            poles: self.pole_term(p)?,
-            archimedean: self.archimedean_term(p)?,
-            zeros: self.zero_sum(table)?,
-            zero_tail: self.zero_tail_bound(table)?,
-        })
+        let primes = self.prime_sums(through, last_power, p)?;
+        let zeros = self.zero_sums(table, last_power)?;
+        let mass = B::point(&table.mass(work(p)?)?.hi);
+        (self.power..=last_power)
+            .zip(primes.into_iter().zip(zeros))
+            .map(|(power, (primes, zeros))| {
+                let kernel = Self { power, ..*self };
+                Ok(WeilComparison {
+                    primes,
+                    prime_tail: kernel.prime_tail_bound(through, p)?,
+                    poles: kernel.pole_term(p)?,
+                    archimedean: kernel.archimedean_term(p)?,
+                    zeros,
+                    zero_tail: kernel
+                        .tail(&mass, table.complete_through())?
+                        .checked_ldexp(1)?
+                        .round(p, Up),
+                })
+            })
+            .collect()
     }
 }
 

@@ -89,6 +89,31 @@ assert!(both.lower() > &f(0.00005849) && both.upper() < &f(0.00005850));
 # Ok::<(), puremp::Error>(())
 ```
 
+For a sweep over k, use `compare_powers` or `compare_character_powers`.
+The first kernel specifies σ and the initial power. The final power
+is inclusive and must be at most 256. The arithmetic sums reuse log p
+and multiply each unnormalized weight by log m to advance one degree.
+On the spectral side each ordinate needs one reciprocal. After each
+multiplication the old error radius scales by the modulus of that
+reciprocal. Adding the widths of the two new components bounds the
+additional rounding and input uncertainty.
+
+```rust
+use puremp::{Float, Interval, RoundingMode::Nearest};
+use puremp::lfunctions::{WeilKernel, ZetaZeroTable};
+let f = |x| Float::from_f64(x, 96, Nearest);
+let t = ZetaZeroTable::isolate(&Interval::new(f(0.), f(30.), 96), &f(1e-18), 512)?;
+let row = WeilKernel::new(3, 2)?.compare_powers(&t, 512, 8)?;
+assert_eq!(row.len(), 7);
+for terms in row {
+    terms.intersection()?;
+}
+# Ok::<(), puremp::Error>(())
+```
+
+Use `prime_sums`, `series_sums`, `zero_sums`, `character_prime_sums`
+or `character_zero_sums` to compute just the finite terms.
+
 `arithmetic()` adds a one-sided tail to the finite prime sum.
 Since Λ(m) ≤ log m, bound the tail after N by integrating
 (log x)^n / (k! x^σ) from N to infinity when σ log N ≥ n.

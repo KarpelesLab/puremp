@@ -232,20 +232,33 @@ impl WeilKernel {
         through: usize,
         p: u64,
     ) -> Result<Complex<Interval>> {
+        Ok(self
+            .character_prime_sums(chi, through, self.power(), p)?
+            .remove(0))
+    }
+
+    /// Character-weighted sums for every power through `last_power` inclusive.
+    pub fn character_prime_sums(
+        &self,
+        chi: &DirichletCharacter,
+        through: usize,
+        last_power: u32,
+        p: u64,
+    ) -> Result<Vec<Complex<Interval>>> {
         let w = work(p)?;
-        let mut re = B::integer(0, w);
-        let mut im = B::integer(0, w);
+        let mut totals = alloc::vec![(B::integer(0,w),B::integer(0,w));self.count(last_power)?];
         let cache = (0..chi.order().min(256))
             .map(|_| OnceCell::new())
             .collect::<Vec<_>>();
-        let factorial = self.terms(through, w, |n, weight| {
+        let factorials = self.terms(through, last_power, w, |j, n, weight| {
+            let (re, im) = &mut totals[j];
             let Some(e) = chi.exponent(n) else {
                 return Ok(());
             };
             if e == 0 {
-                re = re.add(&weight);
+                *re = re.add(weight);
             } else if e * 2 == chi.order() {
-                re = re.sub(&weight);
+                *re = re.sub(weight);
             } else {
                 let phase = || root_of_unity(e as u64, chi.order() as u64, w);
                 let uncached;
@@ -255,22 +268,40 @@ impl WeilKernel {
                     uncached = phase()?;
                     &uncached
                 };
-                re = re.add(&weight.mul(&v.0)?);
-                im = im.add(&weight.mul(&v.1)?);
+                *re = re.add(&weight.mul(&v.0)?);
+                *im = im.add(&weight.mul(&v.1)?);
             }
             Ok(())
         })?;
-        Ok(Complex::new(
-            finish(&re.div(&factorial)?, p),
-            finish(&im.div(&factorial)?, p),
-        ))
+        totals
+            .into_iter()
+            .zip(factorials)
+            .map(|((re, im), f)| {
+                Ok(Complex::new(
+                    finish(&re.div(&f)?, p),
+                    finish(&im.div(&f)?, p),
+                ))
+            })
+            .collect()
     }
 
     /// Transform of all stored signed ordinates. No automatic reflection.
     pub fn character_zero_sum(&self, table: &DirichletZeroTable<'_>) -> Result<Complex<Interval>> {
+        Ok(self.character_zero_sums(table, self.power())?.remove(0))
+    }
+
+    /// Signed transforms for consecutive powers through `last_power` inclusive.
+    pub fn character_zero_sums(
+        &self,
+        table: &DirichletZeroTable<'_>,
+        last_power: u32,
+    ) -> Result<Vec<Complex<Interval>>> {
         let p = table.precision;
-        let (re, im) = self.spectral_sum(&table.ordinates, p)?;
-        Ok(Complex::new(finish(&re, p), finish(&im, p)))
+        Ok(self
+            .spectral_sums(&table.ordinates, last_power, p)?
+            .into_iter()
+            .map(|(re, im)| Complex::new(finish(&re, p), finish(&im, p)))
+            .collect())
     }
 
     /// Compare Σ χ(m) Λ(m) (log m)^k / (k! m^σ) against the
@@ -281,23 +312,40 @@ impl WeilKernel {
         table: &DirichletZeroTable<'_>,
         through: usize,
     ) -> Result<DirichletWeilComparison> {
+        Ok(self
+            .compare_character_powers(table, through, self.power())?
+            .remove(0))
+    }
+
+    /// Signed comparisons from [`Self::power`] through `last_power` inclusive,
+    /// sharing the completed logarithmic derivative at 2 across all powers.
+    pub fn compare_character_powers(
+        &self,
+        table: &DirichletZeroTable<'_>,
+        through: usize,
+        last_power: u32,
+    ) -> Result<Vec<DirichletWeilComparison>> {
         let p = table.precision;
-        let w = work(p)?;
-        let primes = self.character_prime_sum(table.character(), through, p)?;
-        let mass = table.mass(w)?;
-        Ok(DirichletWeilComparison {
-            primes,
-            prime_tail: self.prime_tail_bound(through, p)?,
-            poles: if table.chi.modulus() == 1 {
-                self.pole_term(p)?
-            } else {
-                Interval::point(Float::zero(p))
-            },
-            archimedean: self.gamma_term(table.chi.parity(), p)?,
-            zeros: self.character_zero_sum(table)?,
-            zero_tail: self
-                .tail(&B::point(&mass.hi), table.complete_through())?
-                .round(p, Up),
-        })
+        let primes = self.character_prime_sums(table.character(), through, last_power, p)?;
+        let mass = B::point(&table.mass(work(p)?)?.hi);
+        let zeros = self.character_zero_sums(table, last_power)?;
+        (self.power()..=last_power)
+            .zip(primes.into_iter().zip(zeros))
+            .map(|(power, (primes, zeros))| {
+                let k = Self::new(self.sigma(), power)?;
+                Ok(DirichletWeilComparison {
+                    primes,
+                    prime_tail: k.prime_tail_bound(through, p)?,
+                    poles: if table.chi.modulus() == 1 {
+                        k.pole_term(p)?
+                    } else {
+                        Interval::point(Float::zero(p))
+                    },
+                    archimedean: k.gamma_term(table.chi.parity(), p)?,
+                    zeros,
+                    zero_tail: k.tail(&mass, table.complete_through())?.round(p, Up),
+                })
+            })
+            .collect()
     }
 }

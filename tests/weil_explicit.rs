@@ -162,3 +162,56 @@ fn character_prime_weights_and_trivial_character() -> puremp::Result<()> {
     assert!(a.zeros.im.contains_zero());
     Ok(())
 }
+
+#[test]
+fn consecutive_powers_share_work() -> puremp::Result<()> {
+    use puremp::lfunctions::{DirichletCharacter as C, DirichletZeroTable as D};
+    let mut t = zeros(30.)?;
+    assert!(t.certify_through(&f(30.), 512)?);
+    let chi = C::from_exponents(5, 4, &[None, Some(0), Some(1), Some(3), Some(2)])?;
+    let mut d = D::isolate(&chi, &Interval::new(f(-16.), f(16.), 96), &f(1e-20), 1024)?;
+    assert!(d.certify_through(&f(16.), 512)?);
+    let series = Series::zeta(128)?.pow(-1)?;
+    for (sigma, first, last) in [(2, 1, 12), (5, 7, 11), (17, 15, 15), (256, 253, 256)] {
+        let k = Kernel::new(sigma, first)?;
+        let z = k.compare_powers(&t, 128, last)?;
+        let complex = k.compare_character_powers(&d, 128, last)?;
+        let row = k.series_sums(&series, last, 96)?;
+        assert_eq!(z.len(), (last - first + 1) as usize);
+        assert_eq!(z.len(), complex.len());
+        assert_eq!(z.len(), row.len());
+        for ((i, x), y) in z.iter().enumerate().zip(complex) {
+            let one = Kernel::new(sigma, first + i as u32)?;
+            let a = one.compare(&t, 128)?;
+            let b = one.compare_character(&d, 128)?;
+            assert!(row[i].add(&x.primes).contains_zero());
+            assert!(x.primes.intersect(&a.primes).is_some());
+            assert!(x.zeros.intersect(&a.zeros).is_some());
+            assert_eq!(x.zero_tail, a.zero_tail);
+            assert_eq!(x.prime_tail, a.prime_tail);
+            assert!(x.intersection()?.intersect(&a.intersection()?).is_some());
+            assert_eq!(y.zero_tail, b.zero_tail);
+            assert_eq!(y.prime_tail, b.prime_tail);
+            for (u, v) in [
+                (&y.zeros, &b.zeros),
+                (&y.primes, &b.primes),
+                (&y.intersection()?, &b.intersection()?),
+            ] {
+                assert!(u.re.intersect(&v.re).is_some());
+                assert!(u.im.intersect(&v.im).is_some());
+            }
+        }
+    }
+    let k = Kernel::new(3, 5)?;
+    assert!(matches!(k.prime_sums(10, 4, 96), Err(Error::Domain)));
+    assert!(matches!(
+        k.compare_character_powers(&d, 16, 257),
+        Err(Error::ResourceLimit)
+    ));
+    assert!(matches!(
+        k.zero_sums(&t, u32::MAX),
+        Err(Error::ResourceLimit)
+    ));
+    assert!(matches!(k.series_sums(&series, 1, 96), Err(Error::Domain)));
+    Ok(())
+}

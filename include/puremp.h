@@ -1120,6 +1120,34 @@ PurempComplexIntervalList *puremp_zero_table_landau_coefficients(const PurempZer
 void puremp_complex_interval_list_free(PurempComplexIntervalList *v);
 size_t puremp_complex_interval_list_len(const PurempComplexIntervalList *v);
 PurempComplexInterval *puremp_complex_interval_list_get(const PurempComplexIntervalList *v, size_t index);
+/* Enclose chi(m) Lambda(m) with a compact spline of even order 2..256.
+ * m >= 2. Plans, results and all returned handles are independently owned.
+ * Suggested order and index return zero on error. */
+typedef struct PurempMangoldtPlan PurempMangoldtPlan;
+typedef struct PurempMangoldtRecovery PurempMangoldtRecovery;
+PurempMangoldtPlan *puremp_zero_table_mangoldt_plan(const PurempZeroTable *t);
+void puremp_mangoldt_plan_free(PurempMangoldtPlan *plan);
+uint32_t puremp_mangoldt_plan_suggested_order(const PurempMangoldtPlan *plan, uint64_t m);
+PurempFloat *puremp_mangoldt_plan_zero_tail_bound(const PurempMangoldtPlan *plan,
+    uint64_t m, uint32_t order);
+PurempMangoldtRecovery *puremp_mangoldt_plan_recover(const PurempMangoldtPlan *plan,
+    uint64_t m, uint32_t order);
+void puremp_mangoldt_recovery_free(PurempMangoldtRecovery *v);
+uint64_t puremp_mangoldt_recovery_index(const PurempMangoldtRecovery *v);
+PurempInterval *puremp_mangoldt_recovery_pole(const PurempMangoldtRecovery *v);
+PurempInterval *puremp_mangoldt_recovery_trivial_zeros(const PurempMangoldtRecovery *v);
+PurempComplexInterval *puremp_mangoldt_recovery_zeros(const PurempMangoldtRecovery *v);
+PurempFloat *puremp_mangoldt_recovery_zero_tail(const PurempMangoldtRecovery *v);
+PurempComplexInterval *puremp_mangoldt_recovery_value(const PurempMangoldtRecovery *v);
+/* 1 for a certified zero, 0 for inconclusive, -1 on error. */
+int32_t puremp_mangoldt_recovery_certifies_zero(const PurempMangoldtRecovery *v);
+/* For m = prime^j, j >= 1, divide by log(prime). */
+PurempComplexInterval *puremp_mangoldt_recovery_prime_power_coefficient(
+    const PurempMangoldtRecovery *v, uint64_t prime);
+/* 2 for exp(2 pi i exponent/order), 1 for zero, 0 for inconclusive, -1 on error.
+ * Writes the two distinct size_t outputs only on return 2. */
+int32_t puremp_mangoldt_recovery_identify_prime_power(const PurempMangoldtRecovery *v,
+    uint64_t prime, size_t *exponent, size_t *order);
 /* Smoothed formula with both remainders bounded. Use 2 <= sigma <= 256,
  * 1 <= power <= 256. through is the last integer in the finite prime sum.
  * The series variant alone computes a finite sum with no remainder. */

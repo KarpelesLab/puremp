@@ -6,6 +6,8 @@ use super::{
     work,
 };
 
+use alloc::borrow::Cow;
+
 mod identify;
 pub use identify::SpectralCoefficient;
 
@@ -63,7 +65,7 @@ impl MangoldtRecovery {
 #[doc = include_str!("../../../docs/coefficient_recovery.md")]
 #[derive(Clone, Debug)]
 pub struct MangoldtPlan<'a> {
-    ordinates: &'a [Interval],
+    ordinates: Cow<'a, [Interval]>,
     p: u64,
     mass: Float,
     height: Float,
@@ -78,7 +80,7 @@ impl ZetaZeroTable {
         let w = work(self.precision())?;
         let mass = self.mass(w)?;
         Ok(MangoldtPlan {
-            ordinates: self.ordinates(),
+            ordinates: Cow::Borrowed(self.ordinates()),
             p: self.precision(),
             mass: mass.hi.checked_ldexp(1)?,
             height: lower_height(self.complete_through(), w),
@@ -96,7 +98,7 @@ impl DirichletZeroTable<'_> {
         let w = work(self.precision())?;
         let chi = self.character();
         Ok(MangoldtPlan {
-            ordinates: self.ordinates(),
+            ordinates: Cow::Borrowed(self.ordinates()),
             p: self.precision(),
             mass: self.mass(w)?.hi,
             height: lower_height(self.complete_through(), w),
@@ -249,7 +251,7 @@ impl Window {
         let log = B::at(|m| self.m.lo.checked_ln(w, m))?;
         let zero = B::integer(0, w);
         let (mut re, mut im) = (zero.clone(), zero.clone());
-        for t in plan.ordinates {
+        for t in plan.ordinates.iter() {
             let t = bounds(t, w);
             let arg = self.u.mul(&t)?;
             // sinc(x) = integral_0^1 cos(tx) dt, so |sinc'| ≤ 1/2.
@@ -271,6 +273,20 @@ impl Window {
 }
 
 impl MangoldtPlan<'_> {
+    /// Detach the plan from its source table. Copies borrowed ordinates
+    /// once and moves the precomputed remainder bounds.
+    pub fn into_owned(self) -> MangoldtPlan<'static> {
+        MangoldtPlan {
+            ordinates: Cow::Owned(self.ordinates.into_owned()),
+            p: self.p,
+            mass: self.mass,
+            height: self.height,
+            reflect: self.reflect,
+            character_order: self.character_order,
+            first_trivial: self.first_trivial,
+        }
+    }
+
     /// Suggest an even order between 2 and 256. With a certified
     /// cutoff T, approximate the minimizer of (n / (T δ))^n at
     /// T δ / e, where δ = log(1 + 1/m). This heuristic affects

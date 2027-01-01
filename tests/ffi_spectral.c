@@ -85,6 +85,43 @@ static void verify(PurempZeroTable *t, int character, const PurempFloat *height,
     }
 }
 
+static void recover(const PurempFloat *zero, const PurempFloat *tol) {
+    PurempFloat *h = puremp_float_from_double(64, 80);
+    PurempInterval *window = puremp_interval_new(zero, h, 80);
+    PurempZeroTable *table = puremp_zeta_zero_table_isolate(window, tol, 2048);
+    PurempZeroTable *complete = puremp_zero_table_certified_through(table, h, 512);
+    PurempMangoldtPlan *plan = puremp_zero_table_mangoldt_plan(complete);
+    puremp_zero_table_free(complete);
+    puremp_zero_table_free(table);
+    puremp_interval_free(window);
+    puremp_float_free(h);
+    assert(plan && !puremp_mangoldt_plan_suggested_order(plan, 1));
+    assert(!puremp_mangoldt_plan_recover(plan, 2, 3));
+    uint32_t n = puremp_mangoldt_plan_suggested_order(plan, 2);
+    double bound = value(puremp_mangoldt_plan_zero_tail_bound(plan, 2, n));
+    PurempMangoldtRecovery *r = puremp_mangoldt_plan_recover(plan, 2, n);
+    PurempMangoldtRecovery *far = puremp_mangoldt_plan_recover(plan, 125, 2);
+    puremp_mangoldt_plan_free(plan);
+    assert(puremp_mangoldt_recovery_index(r) == 2);
+    assert(puremp_mangoldt_recovery_certifies_zero(r) == 0);
+    assert(puremp_mangoldt_recovery_certifies_zero(NULL) == -1);
+    assert(bound > 0 && value(puremp_mangoldt_recovery_zero_tail(r)) == bound);
+    assert(lower(puremp_mangoldt_recovery_pole(r)) > 0);
+    assert(lower(puremp_mangoldt_recovery_trivial_zeros(r)) > 0);
+    assert(component(puremp_mangoldt_recovery_zeros(r), 1) == 0);
+    assert(component(puremp_mangoldt_recovery_value(r), 0) > 0.68);
+    assert(component(puremp_mangoldt_recovery_prime_power_coefficient(r, 2), 0) > 0.98);
+    size_t e = 777, d = 888;
+    assert(puremp_mangoldt_recovery_identify_prime_power(far, 5, &e, &d) == 0);
+    assert(puremp_mangoldt_recovery_identify_prime_power(r, 3, &e, &d) == -1);
+    assert(puremp_mangoldt_recovery_identify_prime_power(r, 2, &e, NULL) == -1);
+    assert(e == 777 && d == 888);
+    assert(puremp_mangoldt_recovery_identify_prime_power(r, 2, &e, &d) == 2);
+    assert(e == 0 && d == 1);
+    puremp_mangoldt_recovery_free(r);
+    puremp_mangoldt_recovery_free(far);
+}
+
 int main(void) {
     PurempFloat *zero = puremp_float_from_double(0, 80);
     PurempFloat *h = puremp_float_from_double(16, 80);
@@ -121,6 +158,7 @@ int main(void) {
     puremp_interval_free(t);
     puremp_float_free(lo);
     puremp_float_free(h);
+    recover(zero, tol);
     puremp_float_free(tol);
     puremp_float_free(zero);
     return 0;

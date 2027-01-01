@@ -574,6 +574,23 @@ The Landau methods enclose finite sums. The smoothed comparison bounds
 both infinite remainders. See [Zeros and prime powers](../docs/explicit_formula.md)
 for the formulas and normalization.
 
+To [bound an individual coefficient](../docs/coefficient_recovery.md),
+cache the table's remaining mass once. The default spline order
+uses the certified height. At a prime power, `identify_prime_power`
+returns an exact phase, zero, or `None` when the enclosure is too wide.
+
+```pycon
+>>> t = ZeroTable.isolate(Interval(0, 128, 96), "1e-19", 4096)
+>>> plan = t.certified_through(128).mangoldt_plan()
+>>> plan.recover(4).identify_prime_power(2)
+RootOfUnity(exponent=0, order=1)
+>>> plan.recover(6).certifies_zero()
+True
+>>> plan.recover(2, 14).zero_tail < 1e-6
+True
+
+```
+
 ## Periodic Dirichlet series
 
 `PeriodicDirichletSeries` takes one period a(1), …, a(q) of an infinite

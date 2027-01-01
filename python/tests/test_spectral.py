@@ -37,6 +37,37 @@ class Tables(unittest.TestCase):
         self.assertEqual(x.real.lower, max(c.arithmetic().real.lower, c.spectral().real.lower))
         self.assertTrue(0.00005849 < x.real.lower <= x.real.upper < 0.00005850)
 
+    def test_recovery(self):
+        from puremp import MangoldtPlan, MangoldtRecovery, RootOfUnity
+        chi = DirichletCharacter.from_exponents(5, 4, [None, 0, 1, 3, 2])
+        t = ZeroTable.isolate(Interval(-128, 128, 96), "1e-17", 8192, character=chi)
+        plan = t.certified_through(128).mangoldt_plan()
+        self.assertIsInstance(plan, MangoldtPlan)
+        self.assertIsNone(t.mangoldt_plan().recover(125).identify_prime_power(5))
+        del t, chi
+        r = plan.recover(2)
+        self.assertIsInstance(r, MangoldtRecovery)
+        self.assertEqual(r.index, 2)
+        self.assertEqual(plan.suggested_order(2), 20)
+        self.assertEqual(r.zero_tail, plan.zero_tail_bound(2, 20))
+        self.assertEqual(r.pole.upper, 0)
+        self.assertGreater(r.trivial_zeros.lower, 0)
+        self.assertLess(r.zeros.imag.upper, 0)
+        self.assertFalse(r.certifies_zero())
+        self.assertTrue(plan.recover(6, 6).certifies_zero())
+        self.assertEqual(plan.recover(5).identify_prime_power(5), 0)
+        for m, n in [(0, 2), (1, None), (2, 3), (2, 258)]:
+            with self.assertRaises(ValueError):
+                plan.recover(m, n)
+        with self.assertRaises(OverflowError):
+            plan.recover(1 << 64)
+        del plan
+        self.assertIn(0, r.value.real)
+        self.assertIn(1, r.prime_power_coefficient(2).imag)
+        self.assertEqual(r.identify_prime_power(2), RootOfUnity(1, 4))
+        with self.assertRaises(ValueError):
+            r.identify_prime_power(3)
+
     def test_signed(self):
         chi = DirichletCharacter.from_exponents(5, 4, [None, 0, 1, 3, 2])
         t = ZeroTable.isolate(Interval(-10, 10, 90), 1e-16, character=chi)

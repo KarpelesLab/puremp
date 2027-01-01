@@ -276,3 +276,127 @@ operation! {
         WeilKernel::new(sigma,first).ok()?.series_sums(a,last,precision).ok()
     }
 }
+
+use crate::lfunctions::{MangoldtPlan, MangoldtRecovery, SpectralCoefficient};
+
+/// Prepared recovery, independent of the source table.
+pub struct PurempMangoldtPlan(MangoldtPlan<'static>);
+/// Certified terms of the compact explicit formula for one index.
+pub struct PurempMangoldtRecovery(MangoldtRecovery);
+aggregate::release!(puremp_mangoldt_plan_free, PurempMangoldtPlan);
+aggregate::release!(puremp_mangoldt_recovery_free, PurempMangoldtRecovery);
+
+operation! {
+    /// Cache the reciprocal mass and a copy of the verified ordinates.
+    fn puremp_zero_table_mangoldt_plan(t: PurempZeroTable) -> PurempMangoldtPlan {
+        Some(on_table!(t, mangoldt_plan()).ok()?.into_owned())
+    }
+}
+
+/// Suggested even order, or zero on error.
+///
+/// # Safety
+/// The plan must be null or live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn puremp_mangoldt_plan_suggested_order(
+    plan: *const PurempMangoldtPlan,
+    m: u64,
+) -> u32 {
+    catch_unwind(AssertUnwindSafe(|| {
+        unsafe { plan.as_ref() }?.0.suggested_order(m).ok()
+    }))
+    .ok()
+    .flatten()
+    .unwrap_or(0)
+}
+
+operation! {
+    /// Bound the omitted zero sum without evaluating stored terms.
+    fn puremp_mangoldt_plan_zero_tail_bound(plan: PurempMangoldtPlan; m:u64, order:u32) -> PurempFloat {
+        plan.zero_tail_bound(m,order).ok()
+    }
+}
+operation! {
+    /// Recover the term at m with a specified even order.
+    fn puremp_mangoldt_plan_recover(plan: PurempMangoldtPlan; m:u64, order:u32) -> PurempMangoldtRecovery {
+        plan.recover(m,order).ok()
+    }
+}
+inspect!(
+    puremp_mangoldt_recovery_index(v: PurempMangoldtRecovery) -> u64,
+    0,
+    v.index(),
+    "Index m, or zero on error."
+);
+inspect!(
+    puremp_mangoldt_recovery_certifies_zero(v: PurempMangoldtRecovery) -> i32,
+    -1,
+    i32::from(v.certifies_zero().ok()?),
+    "One for a certified zero, zero if undecided, or -1 on error."
+);
+
+macro_rules! recovery_field {
+    ($name:ident, $field:ident, $out:ident) => {
+        operation! {
+            #[doc=concat!("Copy the ", stringify!($field), " term of the recovery.")]
+            fn $name(v: PurempMangoldtRecovery) -> $out {
+                Some(v.$field().clone())
+            }
+        }
+    };
+}
+recovery_field!(puremp_mangoldt_recovery_pole, pole, PurempInterval);
+recovery_field!(
+    puremp_mangoldt_recovery_trivial_zeros,
+    trivial_zeros,
+    PurempInterval
+);
+recovery_field!(puremp_mangoldt_recovery_zeros, zeros, PurempComplexInterval);
+recovery_field!(puremp_mangoldt_recovery_zero_tail, zero_tail, PurempFloat);
+recovery_field!(puremp_mangoldt_recovery_value, value, PurempComplexInterval);
+
+operation! {
+    /// Divide by log p after verifying the index is a positive power of p.
+    fn puremp_mangoldt_recovery_prime_power_coefficient(v: PurempMangoldtRecovery; p:u64) -> PurempComplexInterval {
+        v.prime_power_coefficient(p).ok()
+    }
+}
+
+/// Return 2 for exp(2πi exponent/order), 1 for a certified zero,
+/// 0 for an inconclusive result, or -1 on error. Writes both outputs
+/// only for a root of unity.
+///
+/// # Safety
+/// The recovery must be null or live. Both outputs must be distinct
+/// writable locations or null.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn puremp_mangoldt_recovery_identify_prime_power(
+    v: *const PurempMangoldtRecovery,
+    p: u64,
+    exponent: *mut usize,
+    order: *mut usize,
+) -> i32 {
+    catch_unwind(AssertUnwindSafe(|| {
+        let v = &unsafe { v.as_ref() }?.0;
+        Some(match v.identify_prime_power(p).ok()? {
+            None => 0,
+            Some(SpectralCoefficient::Zero) => 1,
+            Some(SpectralCoefficient::RootOfUnity {
+                exponent: e,
+                order: n,
+            }) => {
+                if exponent.is_null() || order.is_null() || exponent == order {
+                    return None;
+                }
+                unsafe {
+                    exponent.write(e);
+                    order.write(n);
+                }
+                2
+            }
+        })
+    }))
+    .ok()
+    .flatten()
+    .unwrap_or(-1)
+}

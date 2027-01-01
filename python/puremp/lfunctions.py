@@ -18,6 +18,7 @@ __all__ = [
     "EisensteinSeries", "QExpansion", "ModularFormBasis", "LevelOneCuspForm", "ManinRelations", "CriticalPeriods",
     "HeckeEigenforms", "HeckeEmbeddings", "HeckePeriodRelations", "ComplexInterval",
     "WeilDeligne", "WeilDeligneBlock", "ZeroTable", "WeilComparison",
+    "MangoldtPlan", "MangoldtRecovery", "RootOfUnity",
 ]
 
 
@@ -2569,6 +2570,23 @@ for _name in ("primes", "zeros", "arithmetic", "spectral", "intersection"):
     _wc.optional(_name, _box.ptr, _WC)
 
 
+_mg_plan = _API("mangoldt_plan", aggregate=True)
+_mg = _API("mangoldt_recovery", aggregate=True)
+_zt.optional("mangoldt_plan", _mg_plan.ptr, _ZT)
+_mg_plan.optional("suggested_order", _U32, _mg_plan.ptr, _U64)
+_mg_plan.optional("zero_tail_bound", _F, _mg_plan.ptr, _U64, _U32)
+_mg_plan.optional("recover", _mg.ptr, _mg_plan.ptr, _U64, _U32)
+_mg.optional("index", _U64, _mg.ptr)
+_mg.optional("certifies_zero", _I32, _mg.ptr)
+_mg.optional("prime_power_coefficient", _box.ptr, _mg.ptr, _U64)
+_mg.optional("identify_prime_power", _I32, _mg.ptr, _U64, _ct.POINTER(_Size), _ct.POINTER(_Size))
+for _name in ("pole", "trivial_zeros"):
+    _mg.optional(_name, _V, _mg.ptr)
+for _name in ("zeros", "value"):
+    _mg.optional(_name, _box.ptr, _mg.ptr)
+_mg.optional("zero_tail", _F, _mg.ptr)
+
+
 class ZeroTable(_Object):
     """Immutable simple-zero brackets for zeta or a primitive character.
 
@@ -2665,6 +2683,10 @@ class ZeroTable(_Object):
         finally:
             _boxes.free(boxes)
 
+    def mangoldt_plan(self):
+        """Cache the spectral data for repeated single-coefficient recovery."""
+        return self._call("mangoldt_plan", self, result=MangoldtPlan)
+
     def compare_powers(self, sigma, first, last, through):
         """Compare both sides for every power from first through last inclusive."""
         row = _zt.require("compare_powers")(self, _integer(sigma, 32), _integer(first, 32),
@@ -2727,3 +2749,88 @@ class WeilComparison(_Object):
     def intersection(self):
         """Intersect both enclosures component by component."""
         return self._call("intersection", self, result=_Enclosure).intervals()
+
+
+RootOfUnity = _namedtuple("RootOfUnity", "exponent order")
+RootOfUnity.__doc__ = "Exact phase exp(2 pi i exponent/order)."
+
+
+class MangoldtPlan(_Object):
+    """Spectral data for recovering individual von Mangoldt coefficients."""
+
+    __slots__ = ()
+    _api = _mg_plan
+
+    def __new__(cls):
+        raise TypeError("use ZeroTable.mangoldt_plan")
+
+    def suggested_order(self, m):
+        """Choose an even spline order based on m and the certified height."""
+        return _checked(_mg_plan.require("suggested_order")(self, _integer(m, 64)), 0)
+
+    def zero_tail_bound(self, m, order=None):
+        """Bound missing zeros without summing over stored ordinates."""
+        if order is None:
+            order = self.suggested_order(m)
+        return self._call("zero_tail_bound", self, _integer(m, 64), _integer(order, 32),
+                          result=Float)
+
+    def recover(self, m, order=None):
+        """Enclose chi(m) Lambda(m) with a spline of even order from 2 to 256."""
+        if order is None:
+            order = self.suggested_order(m)
+        return self._call("recover", self, _integer(m, 64), _integer(order, 32),
+                          result=MangoldtRecovery)
+
+
+class MangoldtRecovery(_Object):
+    """Terms of an explicit formula that isolates a single coefficient."""
+
+    __slots__ = ()
+    _api = _mg
+
+    def __new__(cls):
+        raise TypeError("use MangoldtPlan.recover")
+
+    @property
+    def index(self):
+        return _checked(_mg.require("index")(self), 0)
+
+    @property
+    def pole(self):
+        return self._call("pole", self, result=Interval)
+
+    @property
+    def trivial_zeros(self):
+        return self._call("trivial_zeros", self, result=Interval)
+
+    @property
+    def zeros(self):
+        return self._call("zeros", self, result=_Enclosure).intervals()
+
+    @property
+    def zero_tail(self):
+        return self._call("zero_tail", self, result=Float)
+
+    @property
+    def value(self):
+        """Enclosure of the coefficient, including the truncation error."""
+        return self._call("value", self, result=_Enclosure).intervals()
+
+    def certifies_zero(self):
+        """True for a proven zero. False leaves the question open."""
+        return bool(_checked(_mg.require("certifies_zero")(self), -1))
+
+    def prime_power_coefficient(self, prime):
+        """Divide both components by log(prime) at a power of the given prime."""
+        return self._call("prime_power_coefficient", self, _integer(prime, 64),
+                          result=_Enclosure).intervals()
+
+    def identify_prime_power(self, prime):
+        """Return a RootOfUnity, 0 for a proven zero or None if inconclusive."""
+        exponent, order = _Size(), _Size()
+        status = _mg.require("identify_prime_power")(self, _integer(prime, 64),
+                                                     _ct.byref(exponent), _ct.byref(order))
+        if _checked(status, -1) == 2:
+            return RootOfUnity(exponent.value, order.value)
+        return 0 if status else None

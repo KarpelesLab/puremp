@@ -98,3 +98,21 @@ fn reject_unverified_data() -> puremp::Result<()> {
     ));
     Ok(())
 }
+
+#[test]
+fn asymmetric_bracket_and_mixed_precision() -> puremp::Result<()> {
+    let roots = small()?;
+    // Taylor remainder at the right endpoint exceeds its distance
+    // from zero. A direct endpoint check still certifies the bracket.
+    let hi = roots.ordinates()[0].upper().clone();
+    let first = Interval::new(f(14.13), hi, 96);
+    let second = Interval::new(f(21.02), f(21.03), 160);
+    let table = Table::from_brackets(&[first, second])?;
+    assert_eq!(table.precision(), 160);
+    assert_eq!(table.ordinates().len(), 2);
+    assert!(matches!(
+        Table::from_brackets(&[span(4096., 4097.)]),
+        Err(Error::ResourceLimit)
+    ));
+    Ok(())
+}

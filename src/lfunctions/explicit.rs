@@ -110,11 +110,8 @@ impl ZetaZeroTable {
         {
             return Err(Error::Domain);
         }
-        let precision = verify_brackets(
-            brackets,
-            Interval::checked_hardy_z,
-            Interval::checked_hardy_z_derivative,
-        )?;
+        let precision = bracket_precision(brackets)?;
+        Interval::verify_hardy_brackets(brackets, precision)?;
         Ok(Self {
             ordinates: brackets.to_vec(),
             precision,
@@ -158,11 +155,7 @@ fn weighted_sum(
     Ok(finish(&total, p))
 }
 
-fn verify_brackets(
-    brackets: &[Interval],
-    value: impl Fn(&Interval) -> Result<Interval>,
-    slope: impl Fn(&Interval) -> Result<Interval>,
-) -> Result<u64> {
+fn bracket_precision(brackets: &[Interval]) -> Result<u64> {
     if brackets.is_empty() {
         return Err(Error::Domain);
     }
@@ -177,18 +170,6 @@ fn verify_brackets(
             return Err(Error::Domain);
         }
         last = Some(t.upper());
-    }
-    for t in brackets {
-        let point = |x: &Float| value(&Interval::new(x.clone(), x.clone(), precision));
-        let a = point(t.lower())?;
-        let b = point(t.upper())?;
-        if a.contains_zero()
-            || b.contains_zero()
-            || a.lower().is_sign_negative() == b.lower().is_sign_negative()
-            || slope(t)?.contains_zero()
-        {
-            return Err(Error::NoConvergence);
-        }
     }
     Ok(precision)
 }

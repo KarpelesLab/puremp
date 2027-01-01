@@ -110,3 +110,42 @@ fn negative_cutoff_and_invalid_inputs() -> Result<()> {
     ));
     Ok(())
 }
+
+#[test]
+fn reload_reflected_and_uneven_tables() -> Result<()> {
+    let beta = C::quadratic(-4)?;
+    let tol = f(1e-20);
+    let z = D::isolate(&beta, &span(-16., 16.), &tol, 1024)?;
+    let t = z.ordinates();
+    assert_eq!(t.len(), 6);
+    let mut copy = D::from_brackets(&beta, t)?;
+    assert!(copy.certify_through(&f(16.), 512)?);
+    assert_eq!(D::from_brackets(&beta, &t[1..])?.ordinates().len(), 5);
+    let mut broken = t.to_vec();
+    let i = broken.len() - 1;
+    broken[i] = Interval::new(t[i].lower().clone(), t[i].lower().clone(), 96);
+    assert!(matches!(
+        D::from_brackets(&beta, &broken),
+        Err(Error::Domain)
+    ));
+    // Keep one reflected endpoint, with both endpoints now above the zero.
+    broken[i] = Interval::new(t[i].upper().clone(), f(16.), 96);
+    assert!(matches!(
+        D::from_brackets(&beta, &broken),
+        Err(Error::NoConvergence)
+    ));
+    let pair = [span(-4097., -4096.), span(4096., 4097.)];
+    assert!(matches!(
+        D::from_brackets(&beta, &pair),
+        Err(Error::ResourceLimit)
+    ));
+    // A nonreal character does not imply the reflected zero.
+    let chi = quartic();
+    let v = D::isolate(&chi, &span(-5., 0.), &tol, 512)?;
+    let first = &v.ordinates()[0];
+    assert!(matches!(
+        D::from_brackets(&chi, &[first.clone(), first.neg()]),
+        Err(Error::NoConvergence)
+    ));
+    Ok(())
+}

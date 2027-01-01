@@ -1,7 +1,7 @@
 //! Signed zero tables and both sides of the explicit formula for χ.
 use super::{
-    B, Complex, Error, Float, Interval, Result, Up, Vec, WeilKernel, bounds, finish, valid,
-    verify_brackets, work,
+    B, Complex, Error, Float, Interval, Result, Up, Vec, WeilKernel, bounds, bracket_precision,
+    finish, valid, work,
 };
 use crate::lfunctions::{DirichletCharacter, complex_l::root_of_unity};
 use alloc::borrow::Cow;
@@ -44,11 +44,8 @@ impl<'a> DirichletZeroTable<'a> {
     /// Each must certify a sign change and exclude zero from the derivative
     /// range. No assumption is made about gaps in the table.
     pub fn from_brackets(chi: &'a DirichletCharacter, brackets: &[Interval]) -> Result<Self> {
-        let precision = verify_brackets(
-            brackets,
-            |t| chi.checked_hardy_z_interval(t),
-            |t| chi.checked_hardy_z_derivative_interval(t),
-        )?;
+        let precision = bracket_precision(brackets)?;
+        chi.verify_hardy_brackets(brackets, precision)?;
         Ok(Self {
             chi: Cow::Borrowed(chi),
             ordinates: brackets.to_vec(),

@@ -18,6 +18,10 @@ impl<'a> Line<'a> {
             .precision()
             .max(t.lower().precision())
             .max(t.upper().precision());
+        Self::with_precision(chi, p)
+    }
+
+    fn with_precision(chi: &'a DirichletCharacter, p: u64) -> Result<Self> {
         Ok(Self {
             plan: DirichletHardyPlan::new(chi, p)?,
             bands: core::array::from_fn(|_| OnceCell::new()),
@@ -151,6 +155,13 @@ fn bounds(chi: &DirichletCharacter, h: u64) -> Result<[u64; 3]> {
 }
 
 impl DirichletCharacter {
+    pub(crate) fn verify_hardy_brackets(&self, brackets: &[Interval], p: u64) -> Result<()> {
+        if self.modulus() == 1 {
+            return Interval::verify_hardy_brackets(brackets, p);
+        }
+        Line::with_precision(self, p)?.verify(brackets, p)
+    }
+
     /// Enclose the real Hardy function throughout a finite height interval
     /// in [−4096,4096]. Requires a primitive character and at most 8160
     /// bits of input precision. Wide intervals may give coarse bounds.

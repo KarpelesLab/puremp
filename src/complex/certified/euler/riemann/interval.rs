@@ -19,6 +19,34 @@ pub(crate) trait HardyLine: Sized {
         range(self, t, derivative)
     }
 
+    #[cfg(feature = "lfunctions")]
+    fn verify(&self, brackets: &[Interval], p: u64) -> Result<()> {
+        for t in brackets {
+            validate(t)?;
+        }
+        let w = (p + 32).max(48);
+        for (i, t) in brackets.iter().enumerate() {
+            // An exact reflection has the same proof for an even function.
+            if self.even() && i >= brackets.len().div_ceil(2) {
+                let other = &brackets[brackets.len() - 1 - i];
+                if other.lower().neg() == *t.upper() && other.upper().neg() == *t.lower() {
+                    continue;
+                }
+            }
+            let dd = self.bounds(t)?[2];
+            if matches!(verify_pair(self, t, dd, w), Ok(true)) {
+                continue;
+            }
+            // A wide or very asymmetric bracket can need direct evaluations.
+            let a = self.sample(t.lower(), false, w)?;
+            let b = self.sample(t.upper(), false, w)?;
+            if !opposite(&a, &b) || self.range(t, true)?.contains_zero() {
+                return Err(Error::NoConvergence);
+            }
+        }
+        Ok(())
+    }
+
     fn zero(&self, t: &Interval, tolerance: &Float, budget: usize) -> Result<CertifiedZero> {
         validate(t)?;
         t.newton_root_joint(
@@ -32,6 +60,28 @@ pub(crate) trait HardyLine: Sized {
     fn zeros(&self, t: &Interval, tolerance: &Float, budget: usize) -> Result<Vec<Interval>> {
         isolate::zeros(self, t, tolerance, budget)
     }
+}
+
+#[cfg(feature = "lfunctions")]
+fn opposite(a: &B, b: &B) -> bool {
+    let zero = Float::zero(1);
+    (a.hi < zero && b.lo > zero) || (a.lo > zero && b.hi < zero)
+}
+
+// For a saved narrow bracket [a,b] a single joint evaluation often
+// suffices. With h=b−a and M ≥ |Z″|, the slope changes by at most Mh,
+// and Z(b) differs from Z(a)+h Z′(a) by at most Mh²/2.
+#[cfg(feature = "lfunctions")]
+fn verify_pair(line: &impl HardyLine, t: &Interval, dd: u64, w: u64) -> Result<bool> {
+    let (a, d) = line.pair(t.lower(), w)?;
+    let h = B::at(|mode| t.upper().checked_sub(t.lower(), w, mode))?;
+    let delta = h.hi.checked_mul(&B::integer(dd, w).hi, w, Up)?;
+    if d.lo <= delta && d.hi >= delta.neg() {
+        return Ok(false);
+    }
+    let err = delta.checked_mul(&h.hi, w, Up)?.checked_ldexp(-1)?;
+    let b = a.add(&d.mul(&h)?).widen(&err);
+    Ok(opposite(&a, &b))
 }
 
 struct Riemann;
@@ -192,6 +242,11 @@ fn range(line: &impl HardyLine, t: &Interval, derivative: bool) -> Result<Interv
 }
 
 impl Interval {
+    #[cfg(feature = "lfunctions")]
+    pub(crate) fn verify_hardy_brackets(brackets: &[Interval], p: u64) -> Result<()> {
+        Riemann.verify(brackets, p)
+    }
+
     /// Outward enclosure of Hardy Z over a finite interval in [−4096,4096].
     /// Uses a bound on |Z′| around the midpoint and, on short intervals,
     /// linear interpolation with a bound on |Z″|. Wide intervals may

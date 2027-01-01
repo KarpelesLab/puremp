@@ -707,8 +707,11 @@ fn word_series(r: &Int, w: u64, exp: bool) -> (Int, Int, u64) {
 
 // floor(x*y / 2^w) for x,y ≤ 2^w, w ≤ 126. Accumulate the middle
 // limbs separately so their sum and the carry fit in u128.
+// For 96 ≤ w ≤ 126 the last branch also accepts x,y < 2^127
+// and returns the low 128 bits. Both high halves are < 2^63,
+// so the two cross products plus carry remain below 2^128.
 #[inline]
-fn product_shift(x: u128, y: u128, w: u64) -> u128 {
+pub(crate) fn product_shift(x: u128, y: u128, w: u64) -> u128 {
     if w < 64 {
         return (x * y) >> w;
     }

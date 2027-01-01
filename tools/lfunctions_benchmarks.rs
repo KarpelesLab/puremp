@@ -42,6 +42,20 @@ fn main() -> puremp::Result<()> {
     );
     measure("quartic Hardy Z and derivative, 128 bits", pair);
 
+    let high = Float::from_f64(1023.875, 24, Nearest);
+    let short = DirichletHardyPlan::new(&chi, 53)?;
+    let high_pair = || {
+        short
+            .checked_value_and_derivative(black_box(&high), Nearest)
+            .unwrap()
+    };
+    let (v, d) = plan.checked_value_and_derivative(&high, Nearest)?;
+    assert_eq!(high_pair(), (v.round(53, Nearest), d.round(53, Nearest)));
+    measure(
+        "quartic Hardy Z and derivative near 1024, 53 bits",
+        high_pair,
+    );
+
     let tol = f(1.).ldexp(-112);
     let span = Interval::new(f(0.), f(30.), BITS);
     let isolate = || ZetaZeroTable::isolate(black_box(&span), &tol, 1024).unwrap();
@@ -67,6 +81,10 @@ fn main() -> puremp::Result<()> {
         DirichletZeroTable::isolate(&chi, &Interval::new(f(-10.), f(10.), BITS), &tol, 1024)?;
     assert_eq!(d.ordinates().len(), 4);
     assert!(d.certify_through(&f(10.), 512)?);
+    let reload = || DirichletZeroTable::from_brackets(&chi, black_box(d.ordinates())).unwrap();
+    assert_eq!(reload().ordinates().len(), 4);
+    measure("verify four saved quartic brackets", reload);
+
     let kernel = WeilKernel::new(3, 1)?;
     let real = || kernel.compare_powers(black_box(&z), 4096, 16).unwrap();
     let complex = || {

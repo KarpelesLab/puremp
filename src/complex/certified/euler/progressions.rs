@@ -9,6 +9,8 @@ use super::{
 use RoundingMode::{TowardNegative as Down, TowardPositive as Up};
 use alloc::{vec, vec::Vec};
 mod derivative;
+mod short;
+use short::Short;
 #[cfg(feature = "lfunctions")]
 mod principal;
 use derivative::Derivative;
@@ -24,7 +26,7 @@ struct Powers {
 }
 
 impl Powers {
-    fn new(n: usize, w: u64, derivative: bool) -> Self {
+    fn new(n: usize, w: u64, derivative: bool, short: bool) -> Self {
         let mut divisor = vec![0; n + 1];
         for p in 2..=n.isqrt() {
             if divisor[p] == 0 {
@@ -35,7 +37,11 @@ impl Powers {
         }
         // Target 16 MiB for cached values including four significands.
         let bytes = core::mem::size_of::<Option<Pair>>() + 32 * w.div_ceil(64) as usize;
-        let count = (n / 2 + 1).min((16 << 20) / bytes);
+        let count = if short {
+            0
+        } else {
+            (n / 2 + 1).min((16 << 20) / bytes)
+        };
         Self {
             divisor,
             values: vec![None; count],
@@ -403,6 +409,7 @@ pub(crate) struct Progressions {
     q: u64,
     s: Pair,
     powers: Powers,
+    short: Option<Short>,
     correction: Correction,
     reciprocal: Option<Pair>,
 }
@@ -481,12 +488,14 @@ impl Progressions {
         } else {
             0
         };
-        let powers = Powers::new(cache, w, derivative);
+        let short = Short::new(&s, cache);
+        let powers = Powers::new(cache, w, derivative, short.is_some());
         Ok(Self {
             m,
             q,
             s,
             powers,
+            short,
             correction,
             reciprocal,
         })
@@ -618,6 +627,13 @@ impl Progressions {
         let w = self.s.0.lo.precision();
         // An improper Hurwitz shift can start beyond the first period.
         debug_assert!(residue > 0);
+        if residue <= q
+            && let Some(short) = &mut self.short
+        {
+            let derivative = self.correction.derivative.is_some();
+            let (sum, v) = short.sum(&self.powers, residue, q, m, w, derivative)?;
+            return self.finish(sum, v, B::integer(residue + (m - 1) * q, w), regular);
+        }
         let mut sum = self.initial();
         for k in 0..m - 1 {
             let t = (residue + k * q) as usize;

@@ -16,6 +16,15 @@ exponent is below 1, the inequality exp(d) ≤ 1/(1−d) gives an upper
 bound from a single exponential evaluation. The two components still
 have to round unambiguously.
 
+On the critical line a short sum can use fixed-point arithmetic at
+up to 96 working bits. For integer bases through 32768 it stores
+123 fractional bits, reduces the phase modulo four quarter turns,
+and shares prime powers between residue classes. A bound on the
+absolute error of each prime term propagates through products and
+the two accumulators for value and derivative. The endpoint corrections
+and integral remainder use directed multiprecision arithmetic.
+Ambiguous rounding still triggers refinement.
+
 ```rust
 use puremp::{Complex, Float, Rational, RoundingMode::Nearest};
 
@@ -329,7 +338,7 @@ the chord with interpolation error at most Mh²/8. When strict
 monotonicity is certified, just the two endpoint enclosures suffice.
 
 The `verify_bounds` test checks bounds on each dyadic height band
-using directed arithmetic. On the full range |Z′| ≤ 69 and |Z″| ≤ 175.
+using directed arithmetic. On the full range |Z′| ≤ 174 and |Z″| ≤ 546.
 For k = 0, 1, 2 the magnitude of the kth derivative of Z is bounded
 by |(D+a)ᵏ ζ(1/2+it)| with D denoting differentiation in s and
 a = θ′(t) held fixed. The extra term i θ″ Z for k = 2 has zero
@@ -337,7 +346,7 @@ real part. The test applies this operator to Euler–Maclaurin through
 the B₄ term, bounding θ′ by its values at the band endpoints and
 integrating the remainder with up to two powers of the logarithm.
 
-To reproduce the full search over [−1024, 1024] at 96 bits with
+To reproduce the full search over [−4096, 4096] at 96 bits with
 absolute tolerance 2⁻⁷², run
 
 ```sh

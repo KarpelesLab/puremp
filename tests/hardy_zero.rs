@@ -242,14 +242,16 @@ fn short_ranges_resolve_the_sign_and_cover_interior_extrema() {
 #[ignore = "release check over the full supported height range"]
 fn all_supported_ordinates() {
     let f = |x| Float::from_f64(x, 96, Nearest);
-    let t = Interval::new(f(-1024.), f(1024.), 96);
+    let t = Interval::new(f(-4096.), f(4096.), 96);
     let tol = f(1.).checked_ldexp(-72).unwrap();
-    let roots = t.hardy_z_zeros(&tol, 50_000).unwrap();
-    assert_eq!(roots.len(), 1336);
+    let roots = t.hardy_z_zeros(&tol, 300_000).unwrap();
+    assert_eq!(roots.len(), 7146);
     assert!(roots.windows(2).all(|r| r[0].upper() < r[1].lower()));
     assert!(roots.iter().all(|r| r.width() <= tol && !r.contains_zero()));
-    assert!(roots[668].lower() > &f(14.) && roots[668].upper() < &f(15.));
-    assert!(roots[1335].lower() > &f(1022.) && roots[1335].upper() < &f(1023.));
+    let positive = &roots[3573..];
+    assert!(positive[0].lower() > &f(14.) && positive[0].upper() < &f(15.));
+    assert!(positive[667].lower() > &f(1022.) && positive[667].upper() < &f(1023.));
+    assert!(positive[3572].lower() > &f(4095.) && positive[3572].upper() < &f(4096.));
 }
 
 #[test]

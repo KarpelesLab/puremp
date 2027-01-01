@@ -61,6 +61,8 @@ mod arithmetic;
 mod certified;
 #[cfg(feature = "complex")]
 pub(crate) use crate::rational::bernoulli::bernoulli_coefficients;
+#[cfg(feature = "complex")]
+pub(crate) use certified::product_shift;
 mod expression;
 mod format;
 pub use format::{FloatFormat, FloatOverflow, MxBlock};

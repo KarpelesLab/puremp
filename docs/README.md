@@ -40,6 +40,7 @@ Use the [method tables](methods.md) to find an operation by task and the
 | Solve linear systems and fit models | [Dense](methods.md#dense-linear-algebra) and [sparse](methods.md#sparse-linear-algebra) matrices · [Pivoted QR](qr.md) · [Singular value decomposition](svd.md) |
 | Integrate or optimize | [Quadrature and differential equations](methods.md#integration-and-differential-equations) · [Optimization and nonlinear systems](methods.md#optimization-and-nonlinear-systems) |
 | Analyze data | [Probability, fitting and inference](stats.md) · [Statistics by task](methods.md#probability-and-statistics) |
+| Check neural network calculations | [Machine learning](machine_learning.md) |
 
 ## Number theory and L-functions
 

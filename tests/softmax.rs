@@ -1,0 +1,181 @@
+//! Accuracy and conditioning of categorical operations on logits.
+#![cfg(feature = "float")]
+use puremp::{Error, Float as F, Result, RoundingMode::*};
+
+fn f(x: f64) -> F {
+    F::from_f64(x, 113, Nearest)
+}
+
+#[test]
+fn three_classes() -> Result<()> {
+    let x = [f(1.), f(2.), f(3.)];
+    let p = F::checked_softmax(&x, 53, Nearest)?;
+    assert_eq!(
+        p.iter().map(F::to_f64).collect::<Vec<_>>(),
+        [0.09003057317038046, 0.24472847105479764, 0.6652409557748219,]
+    );
+    let log = F::checked_log_softmax(&x, 53, Nearest)?;
+    assert_eq!(
+        log.iter().map(F::to_f64).collect::<Vec<_>>(),
+        [-2.40760596444438, -1.4076059644443804, -0.4076059644443803,]
+    );
+    let (loss, grad) = F::checked_softmax_cross_entropy_with_gradient(&x, 2, 53, Nearest)?;
+    assert_eq!(loss, log[2].neg());
+    assert_eq!(&grad[..2], &p[..2]);
+    assert_eq!(grad[2].to_f64(), -0.3347590442251781);
+    assert_eq!(
+        F::checked_softmax_entropy(&x, 53, Nearest)?.to_f64(),
+        0.8323955818399389
+    );
+    let y = [f(3.), f(2.), f(1.)];
+    assert_eq!(
+        F::checked_softmax_kl_divergence(&x, &y, 53, Nearest)?.to_f64(),
+        1.150420765208883
+    );
+    Ok(())
+}
+
+#[test]
+fn binary_reductions_and_directed_tails() -> Result<()> {
+    for x in [0., 1., -3., -1e4, 1e4].map(f) {
+        let xs = [x.clone(), f(0.)];
+        for m in [
+            Nearest,
+            TowardZero,
+            TowardPositive,
+            TowardNegative,
+            AwayFromZero,
+        ] {
+            let probs = F::checked_softmax(&xs, 64, m)?;
+            let logs = F::checked_log_softmax(&xs, 64, m)?;
+            for (i, t) in [x.clone(), x.neg()].iter().enumerate() {
+                assert_eq!(probs[i], t.checked_sigmoid(64, m)?);
+                assert_eq!(logs[i], t.checked_log_sigmoid(64, m)?);
+                let (loss, grad) = F::checked_softmax_cross_entropy_with_gradient(&xs, i, 64, m)?;
+                assert_eq!(loss, t.neg().checked_softplus(64, m)?);
+                assert_eq!(grad[1 - i], probs[1 - i]);
+                assert!(grad[i] < f(0.));
+                assert_eq!(loss, F::checked_softmax_cross_entropy(&xs, i, 64, m)?);
+            }
+        }
+    }
+    let xs = [f(1e4), f(0.), f(1e4)];
+    for target in [0, 2] {
+        let (loss, grad) =
+            F::checked_softmax_cross_entropy_with_gradient(&xs, target, 53, TowardNegative)?;
+        assert_eq!(loss, f(2.).checked_ln(53, TowardNegative)?);
+        assert_eq!(grad[target], f(-0.5).round(53, Nearest).next_down());
+        assert_eq!(grad[2 - target], f(0.5).round(53, Nearest).next_down());
+    }
+    Ok(())
+}
+
+#[test]
+fn uniform_and_shift_invariance() -> Result<()> {
+    let h = f(1.).checked_ldexp(50000)?;
+    let xs = [h.clone(), h.clone(), h.clone(), h];
+    let y = [f(-4.); 1];
+    assert_eq!(
+        F::checked_softmax(&xs, 1, Nearest)?,
+        [f(0.25), f(0.25), f(0.25), f(0.25)]
+    );
+    assert_eq!(
+        F::checked_softmax_entropy(&xs, 97, Nearest)?,
+        f(4.).checked_ln(97, Nearest)?
+    );
+    assert_eq!(F::checked_softmax(&y, 4, Nearest)?, [f(1.)]);
+    assert_eq!(F::checked_log_softmax(&y, 9, TowardNegative)?, [f(0.)]);
+    let (loss, grad) = F::checked_softmax_cross_entropy_with_gradient(&y, 0, 53, TowardPositive)?;
+    assert_eq!(loss, f(0.));
+    assert_eq!(grad, [f(0.)]);
+    let x = [f(1.), f(2.), f(-4.)];
+    let offset = f(1.).checked_ldexp(500)?;
+    let z = x.clone().map(|v| v.add(&offset, 600, Nearest));
+    assert_eq!(
+        F::checked_log_softmax(&x, 137, Nearest)?,
+        F::checked_log_softmax(&z, 137, Nearest)?
+    );
+    assert_eq!(
+        F::checked_softmax(&x, 137, Nearest)?,
+        F::checked_softmax(&z, 137, Nearest)?
+    );
+    assert_eq!(
+        F::checked_softmax_kl_divergence(&x, &z, 113, Nearest)?,
+        f(0.)
+    );
+    Ok(())
+}
+
+#[test]
+fn jacobian_products() -> Result<()> {
+    let x = [f(0.), f(0.), f(0.)];
+    let v = [f(1.), f(2.), f(3.)];
+    let third = f(1.).checked_div(&f(3.), 83, Nearest)?;
+    assert_eq!(
+        F::checked_softmax_jvp(&x, &v, 83, Nearest)?,
+        [third.neg(), f(0.), third]
+    );
+    assert_eq!(
+        F::checked_log_softmax_jvp(&x, &v, 83, Nearest)?,
+        [f(-1.), f(0.), f(1.)]
+    );
+    let x = [f(15.), f(1.), f(-9.)];
+    assert_eq!(
+        F::checked_softmax_jvp(&x, &[f(3.), f(3.), f(3.)], 90, TowardNegative)?,
+        [f(0.), f(0.), f(0.)]
+    );
+    let v = [f(0.), f(1.), f(0.)];
+    let col = F::checked_log_softmax_jvp(&x, &v, 100, Nearest)?;
+    let p = F::checked_softmax(&x, 100, Nearest)?;
+    assert_eq!(col[0], p[1].neg());
+    assert_eq!(col[0], col[2]);
+    let (_, grad) = F::checked_softmax_cross_entropy_with_gradient(&x, 1, 100, Nearest)?;
+    assert_eq!(col[1], grad[1].neg());
+    Ok(())
+}
+
+#[test]
+fn jacobian_cancellation() -> Result<()> {
+    let x = [f(2.), f(1.), f(1.)];
+    let v = [f(0.), f(1.), f(-1.)];
+    for mode in [Nearest, TowardNegative, TowardPositive] {
+        assert_eq!(F::checked_log_softmax_jvp(&x, &v, 53, mode)?, v);
+        assert_eq!(F::checked_softmax_jvp(&x, &v, 53, mode)?[0], f(0.));
+    }
+    let x = [f(1e4), f(0.)];
+    let v = [f(0.), f(1.)];
+    let grad = F::checked_log_softmax_jvp(&x, &v, 53, TowardNegative)?;
+    assert_eq!(grad[1], f(1.).round(53, Nearest).next_down());
+    assert!(grad[0] < f(0.));
+    Ok(())
+}
+
+#[test]
+fn errors() {
+    let x = [f(1.)];
+    assert_eq!(F::checked_softmax(&[], 53, Nearest), Err(Error::Domain));
+    assert_eq!(
+        F::checked_softmax_jvp(&x, &[], 53, Nearest),
+        Err(Error::Domain)
+    );
+    assert_eq!(
+        F::checked_log_softmax(&[F::infinity(1)], 53, Nearest),
+        Err(Error::Domain)
+    );
+    assert_eq!(
+        F::checked_softmax_entropy(&[F::nan(1)], 53, Nearest),
+        Err(Error::Domain)
+    );
+    assert_eq!(
+        F::checked_softmax_cross_entropy(&x, 1, 53, Nearest),
+        Err(Error::Domain)
+    );
+    assert_eq!(
+        F::checked_softmax_kl_divergence(&x, &[], 53, Nearest),
+        Err(Error::Domain)
+    );
+    assert_eq!(
+        F::checked_softmax(&x, u64::MAX, Nearest),
+        Err(Error::ResourceLimit)
+    );
+}

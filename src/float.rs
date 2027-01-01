@@ -66,6 +66,7 @@ mod reduce;
 pub(crate) use reduce::Average;
 mod scaling;
 mod scratch;
+mod softmax;
 mod stable;
 pub use scratch::FloatScratch;
 #[cfg(feature = "ffi")]

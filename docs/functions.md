@@ -13,6 +13,7 @@ refine an enclosure until both bounds round to the same value.
 | Cosine minus one | `cosm1` for cos(x) − 1, `cospi_m1` for cos(πx) − 1 |
 | Sums and differences in the log domain | `logaddexp`, `logsumexp`, `log1mexp` |
 | [Logistic functions](special.md#logistic-functions) | `sigmoid`, `log_sigmoid`, `softplus`, `logit` |
+| [Categorical probabilities and losses](machine_learning.md) | `softmax`, `log_softmax`, `softmax_entropy`, `softmax_cross_entropy`, `softmax_kl_divergence` |
 | Error functions and related integrals | `erf`, `erfc`, `erfcx`, `erfi`, `erf_inv`, `erfc_inv`, `dawson` |
 | Hypergeometric series | `hypergeometric_0f1`, `hypergeometric_1f1`, `hypergeometric_2f1`, `hypergeometric_pfq` |
 | Orthogonal polynomials | `legendre`, `laguerre`, `hermite`, `chebyshev_t`, `chebyshev_u` |

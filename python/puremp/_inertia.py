@@ -3,7 +3,7 @@ import ctypes as _ct
 from collections import namedtuple as _namedtuple
 from itertools import islice as _islice
 
-from . import Matrix, Rational, _API, _M, _R, _Size, _size
+from . import Matrix, Rational, _API, _I64, _M, _R, _Size, _integer, _size
 from .lfunctions import EulerFactor, _E, _MAX_SIZE, _Object, _checked, _expect, _row
 
 _ig = _API("inertia_group", aggregate=True)
@@ -15,6 +15,7 @@ _ig.optional("cyclotomic", _G, _Size, _Size)
 _ig.optional("regular", _V, _G)
 for _name in ("permutation", "augmentation"):
     _ig.optional(_name, _V, _G, _Labels, _Size)
+_rep.optional("quadratic", _V, _Size, _I64)
 _rep.optional("special", _V, _Size, _Size)
 _ig.optional("new", _G, _Size, _Size, _Labels, _Labels, _Labels)
 for _name in ("prime", "order", "generator_count"):
@@ -235,6 +236,11 @@ class MatrixWeilDeligne(_Object):
             raise ValueError(f"expected matrices for generators {group.generators}")
         ptrs = (_M * count)(*(g._as_parameter_ for g in owners))
         return cls._call("new", group, f, n, ptrs, count)
+
+    @classmethod
+    def quadratic(cls, prime, d):
+        """Local quadratic character for a nonzero signed 64-bit radicand."""
+        return cls._call("quadratic", _size(prime), _integer(d, 64, signed=True))
 
     @classmethod
     def special(cls, prime, length):

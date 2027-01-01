@@ -185,6 +185,21 @@ static void canonical_actions(void) {
     V *sp = puremp_matrix_weil_deligne_special(3, 8);
     assert(puremp_matrix_weil_deligne_monodromy_rank(sp) == 7);
     puremp_matrix_weil_deligne_free(sp);
+    PurempCharacter *chi = puremp_character_from_exponents(5, 4,
+        (size_t[]){SIZE_MAX, 0, 1, 3, 2});
+    PurempQuadraticZeta *z = puremp_quadratic_zeta_new(-4);
+    V *orbit = puremp_character_matrix_weil_deligne(chi, 2);
+    V *field = puremp_quadratic_zeta_matrix_weil_deligne(z, 2);
+    V *line = puremp_matrix_weil_deligne_quadratic(2, -2);
+    puremp_character_free(chi);
+    puremp_quadratic_zeta_free(z);
+    assert(puremp_matrix_weil_deligne_dimension(orbit) == 2);
+    assert(puremp_matrix_weil_deligne_local_degree(field) == 1);
+    assert(rational(puremp_matrix_weil_deligne_conductor_exponent(line)) == 3);
+    assert(!puremp_matrix_weil_deligne_quadratic(5, 0));
+    puremp_matrix_weil_deligne_free(orbit);
+    puremp_matrix_weil_deligne_free(field);
+    puremp_matrix_weil_deligne_free(line);
 }
 
 int main(void) {

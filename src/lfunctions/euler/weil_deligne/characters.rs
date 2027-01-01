@@ -38,25 +38,13 @@ impl DirichletCharacter {
     /// or nonintegral Frobenius value. For an induced character use
     /// [`Self::primitive`] to select the primitive L-function.
     pub fn weil_deligne(&self, p: usize) -> Result<WeilDeligne> {
-        if !self.is_primitive() {
-            return Err(Error::Domain);
-        }
-        let (inertia, c) = self.split_at(p)?;
-        let complementary;
-        let alpha = if c == 1 {
+        let (inertia, phase) = self.local_data(p)?;
+        let alpha = if phase == 0 {
             1
+        } else if phase * 2 == self.order() {
+            -1
         } else {
-            let unramified = if c == self.modulus() {
-                self
-            } else {
-                complementary = self.local_character(c, self.modulus() / c);
-                &complementary
-            };
-            match unramified.exponent(p) {
-                Some(0) => 1,
-                Some(e) if e * 2 == unramified.order() => -1,
-                _ => return Err(Error::Domain),
-            }
+            return Err(Error::Domain);
         };
         WeilDeligne::block(
             p,
@@ -64,6 +52,24 @@ impl DirichletCharacter {
             1,
             inertia,
         )
+    }
+    // Keep the Frobenius phase in the original character's order.
+    pub(in crate::lfunctions) fn local_data(&self, p: usize) -> Result<(Self, usize)> {
+        if !self.is_primitive() {
+            return Err(Error::Domain);
+        }
+        let (inertia, c) = self.split_at(p)?;
+        let complement;
+        let unramified = if c == self.modulus() {
+            self
+        } else if c == 1 {
+            return Ok((inertia, 0));
+        } else {
+            complement = self.local_character(c, self.modulus() / c);
+            &complement
+        };
+        let phase = unramified.exponent(p).ok_or(Error::Domain)?;
+        Ok((inertia, phase * (self.order() / unramified.order())))
     }
 }
 

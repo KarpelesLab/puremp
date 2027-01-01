@@ -42,6 +42,47 @@ with Frobenius diagonal 1, p, …, p^(d−1). Its local denominator
 is 1 − T. Tensoring with a parameter with zero monodromy attaches a
 length-d chain to each basis vector.
 
+### Dirichlet characters and local square classes
+
+For a primitive character χ of order m,
+`chi.matrix_weil_deligne(p)` acts on the power basis of ℚ(ζₘ).
+Write χ = χₚ χ′, separating the p-primary component. A unit u acts
+by multiplication by χₚ(u). Frobenius multiplies by χ′(p).
+The dimension is φ(m), and the denominator is the product over
+the full Galois orbit, with multiplicities. Its conductor exponent
+is φ(m) times the p-adic valuation of the conductor of χ. For an
+induced character, call `primitive()` first to select the primitive
+L-function. The scalar `weil_deligne` API retains a single character
+and requires an integral Frobenius value.
+
+```rust
+use puremp::{Rational as Q, lfunctions::{DirichletCharacter, MatrixWeilDeligne}};
+let c = DirichletCharacter::from_exponents(5, 4, &[None, Some(0), Some(1), Some(3), Some(2)])?;
+// The two conjugate Frobenius eigenvalues at 2 are i and −i.
+let v = c.matrix_weil_deligne(2)?;
+assert_eq!(v.euler_denominator(), [Q::ONE, Q::ZERO, Q::ONE]);
+assert_eq!(c.matrix_weil_deligne(5)?.conductor_exponent(), Q::from(2));
+let a = MatrixWeilDeligne::quadratic(2, -1)?;
+let b = MatrixWeilDeligne::quadratic(2, 2)?;
+assert_eq!(a.tensor(&b)?.conductor_exponent(), Q::from(3));
+# Ok::<(), puremp::Error>(())
+```
+
+At an odd ramified prime the quotient is cyclic of order ord(χₚ).
+Label 1 corresponds to the smallest positive unit whose image has
+full order. If the tame part has order t, the lower breaks are t,
+t + tp, … . At 2 use the cyclotomic group for the local conductor
+with a minimum modulus of 8 for ramified characters. Thus all three
+ramified quadratic inertia types share labels. At unramified primes
+the group is trivial.
+
+`MatrixWeilDeligne::quadratic(p, d)` works directly with the local
+square class of any nonzero signed 64-bit radicand d. It needs only
+the valuation parity and unit part at p. At 2 the square classes of
+−1, 2 and 5 give the characters of conductor 4, conductor 8 and the
+unramified sign, respectively. `QuadraticZeta::matrix_weil_deligne`
+adds the trivial line to the discriminant character.
+
 ### Frobenius exchanges two tame characters
 
 Over the residue field of order 2, geometric Frobenius acts by

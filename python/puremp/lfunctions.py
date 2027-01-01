@@ -267,6 +267,10 @@ class DirichletCharacter(_Object):
         """Return a local parameter, requiring primitive data and integral Frobenius."""
         return self._call("weil_deligne", self, _size(p), result=WeilDeligne)
 
+    def matrix_weil_deligne(self, p):
+        """Rational action of all Galois conjugates of this primitive character."""
+        return self._call("matrix_weil_deligne", self, _size(p), result=MatrixWeilDeligne)
+
     def local_component(self, p):
         """Return the primitive local character of conductor a power of p."""
         return self._call("local_component", self, _size(p))
@@ -1447,6 +1451,10 @@ class QuadraticZeta(_Object):
     def weil_deligne(self, p):
         """Return the local parameter retaining both inertia characters."""
         return self._call("weil_deligne", self, _size(p), result=WeilDeligne)
+
+    def matrix_weil_deligne(self, p):
+        """Rational local parameter for the trivial and quadratic characters."""
+        return self._call("matrix_weil_deligne", self, _size(p), result=MatrixWeilDeligne)
 
     def coefficients(self, through):
         """Return a DirichletSeries counting ideals of each positive norm."""
@@ -2911,3 +2919,6 @@ class MangoldtRecovery(_Object):
 
 # This adapter shares the aggregate and Euler factor types defined above.
 from ._inertia import InertiaGroup, MatrixWeilDeligne, RamificationPiece
+
+_ch.optional("matrix_weil_deligne", MatrixWeilDeligne._api.ptr, _H, _Size)
+_k.optional("matrix_weil_deligne", MatrixWeilDeligne._api.ptr, _K, _Size)

@@ -1417,6 +1417,12 @@ PurempMatrixWeilDeligne *puremp_inertia_group_augmentation(
     const PurempInertiaGroup *g, const size_t *labels, size_t count);
 /* F = diag(1,p,...), N has ones on the superdiagonal. */
 PurempMatrixWeilDeligne *puremp_matrix_weil_deligne_special(size_t p, size_t length);
+/* The first parameter represents the full Galois orbit of a primitive
+ * character, with dimension phi(order). For the local square class d
+ * supply a nonzero radicand. The quadratic zeta parameter is 1 + chi_D. */
+PurempMatrixWeilDeligne *puremp_character_matrix_weil_deligne(const PurempCharacter *c, size_t p);
+PurempMatrixWeilDeligne *puremp_matrix_weil_deligne_quadratic(size_t p, int64_t d);
+PurempMatrixWeilDeligne *puremp_quadratic_zeta_matrix_weil_deligne(const PurempQuadraticZeta *z, size_t p);
 /* Supply F, N and one matrix per generator in the order listed above.
  * Dimension <= 256, at most 2^20 entries across all matrices.
  * With no generators pass NULL and count 0. */

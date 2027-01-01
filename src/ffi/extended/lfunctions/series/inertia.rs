@@ -5,7 +5,7 @@ use crate::lfunctions::{InertiaGroup, MatrixWeilDeligne};
 /// Labelled inertia quotient and lower filtration.
 pub struct PurempInertiaGroup(InertiaGroup);
 /// Rational Weil–Deligne representation, owning all input data.
-pub struct PurempMatrixWeilDeligne(MatrixWeilDeligne);
+pub struct PurempMatrixWeilDeligne(pub(super) MatrixWeilDeligne);
 aggregate::release!(puremp_inertia_group_free, PurempInertiaGroup);
 aggregate::release!(puremp_matrix_weil_deligne_free, PurempMatrixWeilDeligne);
 
@@ -26,6 +26,17 @@ operation! {
     /// Regular inertia representation with Frobenius permuting the basis.
     fn puremp_inertia_group_regular(g:PurempInertiaGroup)->PurempMatrixWeilDeligne{
         g.regular().ok()
+    }
+}
+
+constructor!(
+    puremp_matrix_weil_deligne_quadratic(p: usize, d: i64) -> PurempMatrixWeilDeligne,
+    MatrixWeilDeligne::quadratic
+);
+operation! {
+    /// Rational Galois orbit of a primitive Dirichlet character at p.
+    fn puremp_character_matrix_weil_deligne(c:PurempCharacter; p:usize)->PurempMatrixWeilDeligne{
+        c.matrix_weil_deligne(p).ok()
     }
 }
 

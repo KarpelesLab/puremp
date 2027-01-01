@@ -166,3 +166,10 @@ evaluate!(
     puremp_quadratic_zeta_xi_derivative(z: PurempQuadraticZeta, s: PurempComplex) -> PurempComplex,
     QuadraticZeta::checked_xi_derivative
 );
+
+operation! {
+    /// Rational inertia and Frobenius of the quadratic zeta function.
+    fn puremp_quadratic_zeta_matrix_weil_deligne(z:PurempQuadraticZeta; p:usize)->PurempMatrixWeilDeligne{
+        z.matrix_weil_deligne(p).ok()
+    }
+}

@@ -2,7 +2,7 @@
 import pickle
 import unittest
 
-from puremp import (EulerFactor, InertiaGroup as G, Matrix,
+from puremp import (DirichletCharacter, EulerFactor, InertiaGroup as G, Matrix, QuadraticZeta,
                     MatrixWeilDeligne as W, Rational as Q, WeilDeligne)
 
 
@@ -34,6 +34,18 @@ class InertiaTests(unittest.TestCase):
                 g.permutation(invalid)
         with self.assertRaises(ValueError):
             W.special(3, 0)
+
+    def test_rational_character_orbits(self):
+        chi = DirichletCharacter.from_exponents(5, 4, [None, 0, 1, 3, 2])
+        self.assertEqual(chi.matrix_weil_deligne(2).euler_denominator(), (1, 0, 1))
+        self.assertEqual(chi.matrix_weil_deligne(5).conductor_exponent, 2)
+        self.assertEqual(QuadraticZeta(-4).matrix_weil_deligne(2).local_degree, 1)
+        self.assertEqual(W.quadratic(2, -2).conductor_exponent, 3)
+        self.assertEqual(W.quadratic(3, 5).euler_denominator(), (1, 1))
+        with self.assertRaises(ValueError):
+            chi.induce(25).matrix_weil_deligne(2)
+        with self.assertRaises(ValueError):
+            W.quadratic(5, 0)
 
     def test_larger_parameters(self):
         d = 51

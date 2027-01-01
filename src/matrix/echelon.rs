@@ -12,6 +12,15 @@ impl Echelon {
     // Clear denominators row by row in [A | B]. When B is omitted,
     // append the requested number of columns from the identity.
     fn new(a: &Matrix<Q>, extra: usize, rhs: Option<&[Q]>) -> Self {
+        Self::eliminate(a, extra, rhs, None)
+    }
+
+    fn eliminate(
+        a: &Matrix<Q>,
+        extra: usize,
+        rhs: Option<&[Q]>,
+        mut row_indices: Option<&mut [usize]>,
+    ) -> Self {
         let (m, n) = (a.rows, a.cols);
         let width = n.checked_add(extra).expect("augmented width overflow");
         let mut data = Vec::with_capacity(m.checked_mul(width).expect("augmented size overflow"));
@@ -59,6 +68,9 @@ impl Echelon {
                 continue;
             };
             if pivot != k {
+                if let Some(indices) = row_indices.as_deref_mut() {
+                    indices.swap(k, pivot);
+                }
                 for j in col..width {
                     data.swap(k * width + j, pivot * width + j);
                 }
@@ -119,6 +131,22 @@ impl Echelon {
             x[i] = t.div_exact(self.data.get(i, pivot));
         }
         x.into_iter().map(|z| Q::new(z, d.clone())).collect()
+    }
+
+    fn reduced(&self, rows: usize, n: usize) -> Matrix<Q> {
+        let mut r = Matrix::zeros(rows, n);
+        if self.pivots.is_empty() {
+            return r;
+        }
+        for (i, &j) in self.pivots.iter().enumerate() {
+            r.set(i, j, Q::ONE);
+        }
+        for j in self.free_columns(n) {
+            for (i, x) in self.coordinates(j).into_iter().enumerate() {
+                r.set(i, j, x);
+            }
+        }
+        r
     }
 
     fn kernel(&self, n: usize) -> (Matrix<Q>, Vec<usize>) {
@@ -243,16 +271,39 @@ impl Matrix<Q> {
             return (self.clone(), Vec::new());
         }
         let e = Echelon::new(self, 0, None);
-        let mut r = Self::zeros(self.rows, self.cols);
-        for (i, &j) in e.pivots.iter().enumerate() {
-            r.set(i, j, Q::ONE);
+        (e.reduced(self.rows, self.cols), e.pivots)
+    }
+
+    /// Return (C, R) with A = C R, C the first r independent columns
+    /// of A and R the r nonzero rows of its reduced echelon form.
+    /// Both have rank r, including r = 0. Uses one elimination.
+    ///
+    /// ```
+    /// use puremp::{Matrix, Rational as Q};
+    /// let a = Matrix::new(2, 3, [1, 2, 3, 2, 4, 6].map(Q::from).to_vec());
+    /// let (c, r) = a.rank_factorization();
+    /// assert_eq!((c.cols(), r.rows()), (1, 1));
+    /// assert_eq!(c.mul(&r), a);
+    /// ```
+    pub fn rank_factorization(&self) -> (Self, Self) {
+        let e = Echelon::new(self, 0, None);
+        let r = e.pivots.len();
+        let c = Self::from_fn(self.rows, r, |i, j| self.get(i, e.pivots[j]).clone());
+        (c, e.reduced(r, self.cols))
+    }
+
+    /// Select zero-based row and column indices (I, J) for a nonsingular
+    /// minor with the same rank as A. The columns are in original order,
+    /// and the rows are in pivot order. The exact skeleton decomposition
+    /// is `A = A[:, J] A[I, J]⁻¹ A[I, :]`. A zero matrix gives two empty lists.
+    pub fn skeleton_indices(&self) -> (Vec<usize>, Vec<usize>) {
+        if self.data.is_empty() {
+            return (Vec::new(), Vec::new());
         }
-        for j in e.free_columns(self.cols) {
-            for (i, x) in e.coordinates(j).into_iter().enumerate() {
-                r.set(i, j, x);
-            }
-        }
-        (r, e.pivots)
+        let mut rows: Vec<_> = (0..self.rows).collect();
+        let e = Echelon::eliminate(self, 0, None, Some(&mut rows));
+        rows.truncate(e.pivots.len());
+        (rows, e.pivots)
     }
 
     /// Basis of the right kernel as columns, ordered by free variable.

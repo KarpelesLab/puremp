@@ -60,6 +60,16 @@ fn all_small_shapes_with_row_swaps_and_dependent_columns() {
                 assert_eq!(r.rref(), (r.clone(), p.clone()));
                 let c = a.image_basis();
                 assert_eq!(c.mul(&M::from_fn(rank, n, |i, j| r.get(i, j).clone())), a);
+                let (columns, coordinates) = a.rank_factorization();
+                assert_eq!(columns, c);
+                assert_eq!((coordinates.rows(), coordinates.cols()), (rank, n));
+                assert_eq!(columns.mul(&coordinates), a);
+                let (rows, cols) = a.skeleton_indices();
+                assert_eq!(cols, p);
+                assert_eq!(rows.len(), rank);
+                let u = M::from_fn(rank, rank, |i, j| a.get(rows[i], cols[j]).clone());
+                let selected = M::from_fn(rank, n, |i, j| a.get(rows[i], j).clone());
+                assert_eq!(u.solve_columns(&selected), Some(coordinates));
                 let (x, k) = a.solve_affine(&b).unwrap();
                 assert_eq!(a.mul(&x), b);
                 assert_eq!(a.mul(&k), M::zeros(m, n - rank));

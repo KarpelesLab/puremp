@@ -80,6 +80,17 @@ A common shift of either input leaves the answer unchanged. On refinement,
 equal exponential terms cancel before the normalizers are subtracted,
 so permuted logits can give exact zero components.
 
+When the teacher and student nearly agree, subtracting two log
+normalizers can demand thousands of extra bits. Choose a teacher
+maximum j and set dᵢ = (xᵢ − xⱼ) − (yᵢ − yⱼ). For small differences
+the implementation uses two quadratic remainders. With expectation
+under the teacher, set R = E[`expm1mx`(−d)] and z = R − E[d].
+Then 1 + z = E[exp(−d)] and D = R + `log1pmx`(z).
+This also gives the student gradient as
+pᵢ ((`expm1mx`(−dᵢ) − R) − (dᵢ − E[d])) / (1 + z).
+Both [remainder functions](functions.md) preserve their leading
+quadratic term near zero.
+
 All classes are active. To omit a class, remove its logit and the
 corresponding direction entry before calling these functions. Invalid
 indices, mismatched lengths and nonfinite inputs give `Error::Domain`.

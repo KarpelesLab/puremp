@@ -143,7 +143,7 @@ impl Float {
     }
 }
 
-fn centered_gradient(
+pub(super) fn centered_gradient(
     mass: &Mass,
     gaps: &[B],
     mean: &B,
@@ -247,11 +247,20 @@ pub(super) fn kl<const GRAD: bool>(
         }
         let a = Mass::new(xs, i, w)?;
         let retry = w > p + 48;
-        let b = (GRAD || retry).then(|| Mass::new(ys, j, w)).transpose()?;
         let mut mean = a.mean(&gaps, w)?;
         if retry {
             tighten_mean(xs, &gaps, &mut mean, w)?;
         }
+        let cutoff = B::integer(1, w)
+            .lo
+            .checked_ldexp(if retry { -2 } else { -14 })?;
+        let floor = cutoff.neg();
+        if gaps.iter().all(|d| d.lo >= floor && d.hi <= cutoff)
+            && let Some(value) = near::kl::<GRAD>(&a, &gaps, &mean, p, m)?
+        {
+            return Ok(Some(value));
+        }
+        let b = (GRAD || retry).then(|| Mass::new(ys, j, w)).transpose()?;
         let delta = if let Some(b) = &b
             && retry
         {

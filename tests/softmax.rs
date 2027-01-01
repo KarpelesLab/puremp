@@ -406,3 +406,36 @@ fn gradient_validation() {
         Err(Error::ResourceLimit)
     );
 }
+
+#[test]
+fn relative_entropy_of_nearly_identical_distributions() -> Result<()> {
+    let tiny = f(1.).ldexp(-20000);
+    for p in [1, 53, 144, 512] {
+        for m in MODES {
+            let x = [0.; 3].map(f);
+            let y = [f(0.), f(0.), tiny.clone()];
+            let (kl, dx, dy) = F::checked_softmax_kl_divergence_with_gradients(&x, &y, p, m)?;
+            assert_eq!(kl, F::checked_softmax_kl_divergence(&x, &y, p, m)?);
+            // D = t²/9 + O(t³), dy = −dx + O(t²). The non-dyadic
+            // leading terms are more than t/10 relative to a breakpoint.
+            assert_eq!(kl, tiny.ldexp(-20000).div(&f(9.), p, m));
+            let ninths = |a: f64| f(a).ldexp(-20000).div(&f(9.), p, m);
+            assert_eq!(dx, [1., 1., -2.].map(ninths));
+            assert_eq!(dy, [-1., -1., 2.].map(ninths));
+            // With two equal teacher logits the leading terms are
+            // exact breakpoints, approached from below in magnitude.
+            for t in [tiny.clone(), tiny.neg()] {
+                let y = [f(0.), t.clone()];
+                let (value, dx, dy) =
+                    F::checked_softmax_kl_divergence_with_gradients(&x[..2], &y, p, m)?;
+                let bound = f(1.).ldexp(-40003).round(p, Nearest);
+                let down = matches!(m, TowardZero | TowardNegative);
+                assert_eq!(value, if down { bound.next_down() } else { bound });
+                let z = t.ldexp(-2);
+                assert_eq!(dx, [z.clone(), z.neg()]);
+                assert_eq!(dy, [t.neg(), t].map(|u| u.ldexp(-1).tanh(p, m).ldexp(-1)));
+            }
+        }
+    }
+    Ok(())
+}

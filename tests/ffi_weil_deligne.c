@@ -103,7 +103,60 @@ static void finite_inertia(void) {
     puremp_matrix_free(a);
 }
 
+static void matrix_monodromy(void) {
+    typedef PurempMatrixWeilDeligne V;
+    PurempInertiaGroup *g = puremp_inertia_group_tame(3, 1);
+    assert(puremp_inertia_group_prime(g) == 3 && puremp_inertia_group_order(g) == 1);
+    PurempMatrix *f = puremp_matrix_from_i64(2, 2, (int64_t[]){1, 0, 0, 3}, 4);
+    PurempMatrix *n = puremp_matrix_from_i64(2, 2, (int64_t[]){0, 1, 0, 0}, 4);
+    V *v = puremp_matrix_weil_deligne_new(g, f, n, NULL, 0);
+    puremp_inertia_group_free(g);
+    puremp_matrix_free(f);
+    puremp_matrix_free(n);
+    assert(puremp_matrix_weil_deligne_prime(v) == 3);
+    assert(puremp_matrix_weil_deligne_local_degree(v) == 1);
+    assert(puremp_matrix_weil_deligne_monodromy_rank(v) == 1);
+    V *t = puremp_matrix_weil_deligne_base_change(v, 2);
+    assert(puremp_matrix_weil_deligne_residue_degree(t) == 2);
+    assert(!puremp_matrix_weil_deligne_direct_sum(t, v));
+    V *a = puremp_matrix_weil_deligne_exterior_power(v, 2);
+    V *b = puremp_matrix_weil_deligne_symmetric_power(v, 2);
+    V *s = puremp_matrix_weil_deligne_direct_sum(a, b);
+    V *det = puremp_matrix_weil_deligne_determinant(v);
+    PurempRat *half = puremp_rat_from_double(0.5);
+    V *twist = puremp_matrix_weil_deligne_unramified_twist(det, half);
+    puremp_rat_free(half);
+    PurempMatrix *full = puremp_matrix_weil_deligne_frobenius_denominator(twist);
+    PurempMatrix *invariants = puremp_matrix_weil_deligne_inertia_basis(s);
+    PurempMatrix *local = puremp_matrix_weil_deligne_local_basis(s);
+    PurempMatrix *lf = puremp_matrix_weil_deligne_local_frobenius(a);
+    f = puremp_matrix_weil_deligne_frobenius(t);
+    n = puremp_matrix_weil_deligne_monodromy(s);
+    PurempMonodromyPrimitives *p = puremp_matrix_weil_deligne_monodromy_primitives(s);
+    V *handles[] = {v, t, a, b, s, det, twist};
+    for (size_t i = 0; i < sizeof handles / sizeof *handles; ++i) {
+        assert(handles[i]);
+        puremp_matrix_weil_deligne_free(handles[i]);
+    }
+    assert(puremp_monodromy_primitives_len(p) == 2);
+    assert(puremp_monodromy_primitives_length(p, 0) == 1);
+    assert(puremp_monodromy_primitives_length(p, 1) == 3);
+    puremp_monodromy_primitives_free(p);
+    assert(puremp_matrix_cols(invariants) == 4 && puremp_matrix_cols(local) == 2);
+    assert(rational(puremp_matrix_get(lf, 0, 0)) == 3);
+    assert(rational(puremp_matrix_get(f, 1, 1)) == 9);
+    assert(puremp_matrix_rank(n) == 2);
+    assert(rational(puremp_matrix_get(full, 0, 1)) == -1.5);
+    puremp_matrix_free(f);
+    puremp_matrix_free(n);
+    puremp_matrix_free(lf);
+    puremp_matrix_free(invariants);
+    puremp_matrix_free(local);
+    puremp_matrix_free(full);
+}
+
 int main(void) {
+    matrix_monodromy();
     finite_inertia();
     WD *m = puremp_weil_deligne_multiplicative(2, 1);
     assert(m && !puremp_weil_deligne_multiplicative(2, 2));

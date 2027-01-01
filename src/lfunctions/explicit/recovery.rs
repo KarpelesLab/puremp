@@ -6,11 +6,16 @@ use super::{
     work,
 };
 
+mod identify;
+pub use identify::SpectralCoefficient;
+
 /// Enclosure of a single von Mangoldt coefficient recovered from zeros.
 /// The components are scaled so that the target is Λ(m) or χ(m)Λ(m).
 /// The trivial-zero contribution includes its own infinite remainder.
 #[derive(Clone, Debug)]
 pub struct MangoldtRecovery {
+    index: u64,
+    character_order: usize,
     pole: Interval,
     trivial: Interval,
     zeros: Complex<Interval>,
@@ -63,7 +68,7 @@ pub struct MangoldtPlan<'a> {
     mass: Float,
     height: Float,
     reflect: bool,
-    real: bool,
+    character_order: usize,
     first_trivial: u64,
 }
 
@@ -78,7 +83,7 @@ impl ZetaZeroTable {
             mass: mass.hi.checked_ldexp(1)?,
             height: lower_height(self.complete_through(), w),
             reflect: true,
-            real: true,
+            character_order: 1,
             first_trivial: 2,
         })
     }
@@ -96,7 +101,7 @@ impl DirichletZeroTable<'_> {
             mass: self.mass(w)?.hi,
             height: lower_height(self.complete_through(), w),
             reflect: false,
-            real: chi.is_real(),
+            character_order: chi.order(),
             first_trivial: if chi.modulus() == 1 {
                 2
             } else {
@@ -266,6 +271,26 @@ impl Window {
 }
 
 impl MangoldtPlan<'_> {
+    /// Suggest an even order between 2 and 256. With a certified
+    /// cutoff T, approximate the minimizer of (n / (T δ))^n at
+    /// T δ / e, where δ = log(1 + 1/m). This heuristic affects
+    /// sharpness and work only. Without a cutoff it returns 2.
+    pub fn suggested_order(&self, m: u64) -> Result<u32> {
+        if m < 2 {
+            return Err(Error::Domain);
+        }
+        let one = B::integer(1, 64);
+        let step = one.div(&B::integer(m, 64))?.lo;
+        let delta = step.checked_log1p(64, Down)?.to_f64();
+        let n = self.height.to_f64() * delta / core::f64::consts::E;
+        Ok(2 * (((n + 1.) * 0.5) as u32).clamp(1, 128))
+    }
+
+    /// Recover an individual coefficient at the suggested order.
+    pub fn recover_auto(&self, m: u64) -> Result<MangoldtRecovery> {
+        self.recover(m, self.suggested_order(m)?)
+    }
+
     /// Upper bound on the omitted nontrivial zeros for [`Self::recover`].
     /// Does not evaluate the transform on the stored ordinates.
     pub fn zero_tail_bound(&self, m: u64, order: u32) -> Result<Float> {
@@ -286,13 +311,15 @@ impl MangoldtPlan<'_> {
         let (re, im) = kernel.zeros(self)?;
         let value = Complex::new(
             finish(&pole.sub(&trivial).sub(&re).widen(&tail), p),
-            if self.real {
+            if self.character_order <= 2 {
                 Interval::point(Float::zero(p))
             } else {
                 finish(&im.neg().widen(&tail), p)
             },
         );
         Ok(MangoldtRecovery {
+            index: m,
+            character_order: self.character_order,
             pole: finish(&pole, p),
             trivial: finish(&trivial, p),
             zeros: Complex::new(finish(&re, p), finish(&im, p)),

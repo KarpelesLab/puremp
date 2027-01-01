@@ -95,3 +95,55 @@ fn gaps_small_cutoffs_and_large_indices() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn discrete_decisions() -> Result<()> {
+    use puremp::lfunctions::SpectralCoefficient::{RootOfUnity, Zero};
+    let empty = ZetaZeroTable::isolate(&window(0., 1.), &f(1e-16), 512)?;
+    let plan = empty.mangoldt_plan()?;
+    assert_eq!(plan.suggested_order(1), Err(Error::Domain));
+    assert_eq!(plan.suggested_order(2)?, 2);
+    assert_eq!(plan.recover_auto(2)?.identify_prime_power(2)?, None);
+    let chi =
+        DirichletCharacter::from_exponents(5, 4, &[None, Some(0), Some(1), Some(3), Some(2)])?;
+    let mut z = DirichletZeroTable::isolate(&chi, &window(-128., 128.), &f(1e-17), 8192)?;
+    assert!(z.certify_through(&f(128.), 512)?);
+    let plan = z.mangoldt_plan()?;
+    for (m, prime, expected) in [
+        (
+            2,
+            2,
+            RootOfUnity {
+                exponent: 1,
+                order: 4,
+            },
+        ),
+        (
+            3,
+            3,
+            RootOfUnity {
+                exponent: 3,
+                order: 4,
+            },
+        ),
+        (
+            4,
+            2,
+            RootOfUnity {
+                exponent: 2,
+                order: 4,
+            },
+        ),
+        (5, 5, Zero),
+    ] {
+        let a = plan.recover_auto(m)?;
+        assert_eq!(a.index(), m);
+        assert_eq!(a.certifies_zero()?, expected == Zero);
+        assert_eq!(a.identify_prime_power(prime)?, Some(expected));
+    }
+    let six = plan.recover_auto(6)?;
+    for p in [0, 1, 2, 3, 4, 5, 6] {
+        assert!(matches!(six.identify_prime_power(p), Err(Error::Domain)));
+    }
+    Ok(())
+}

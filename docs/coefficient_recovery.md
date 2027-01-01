@@ -17,7 +17,12 @@ assert!(two.value().re.width() < f(0.000002));
 let estimate = z.checked_landau_sum(2, &f(128.))?;
 let error = estimate.re.sub(&two.value().re);
 assert!(!error.contains_zero());
+use puremp::lfunctions::SpectralCoefficient::RootOfUnity;
+let four = plan.recover_auto(4)?;
+assert_eq!(four.identify_prime_power(2)?,
+           Some(RootOfUnity { exponent: 0, order: 1 }));
 let six = plan.recover(6, 6)?;
+assert!(six.certifies_zero()?);
 assert!(six.value().re.contains_zero());
 assert!(six.value().re.width() < f(0.16));
 # Ok::<(), puremp::Error>(())
@@ -28,7 +33,20 @@ The entire box for six lies strictly inside that radius, so the
 coefficient is exactly zero. A wide interval can be inconclusive.
 Check `zero_tail_bound(m, order)` to compare different even orders
 from 2 through 256 before evaluating the sums. Increasing the order
-can make the bound worse for a short table.
+can make the bound worse for a short table. With a certified height
+T, `recover_auto(m)` chooses an even order near T log(1+1/m)/e
+to minimize the leading factor of the tail estimate. This choice
+only affects the width and cost. Without a cutoff it uses order two.
+
+At a prime power m = pʲ, `prime_power_coefficient(p)` divides by
+log p, giving an enclosure for χ(p)ʲ. A wrong base is an error.
+`identify_prime_power(p)` intersects the enclosure with the possible
+values, zero and the roots of unity of the character's order. It
+uses the monotonicity of each coordinate within each quadrant to
+discard arcs of the circle. A single survivor certifies the exact
+answer. For example, exponent 3 with order 4 means −i. Multiple
+survivors yield `None`, including when rounding prevents separating
+two candidates. Neither decision consults the character at m.
 
 ### Why the arithmetic side has only one term
 

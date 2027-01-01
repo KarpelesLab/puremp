@@ -25,6 +25,9 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
   L-functions, finite Landau sums and smoothed explicit formulas with
   bounds for both the prime and zero tails. These operations and the
   local and analytic calculations above also have C and Python interfaces.
+- [Individual von Mangoldt coefficients](docs/coefficient_recovery.md)
+  from finite zero tables, with rigorous truncation bounds and exact
+  decisions for zero coefficients and prime-power character values.
 - [Machine learning calculations](docs/machine_learning.md) with directed
   rounding, including categorical and binary losses, soft labels, SiLU,
   GELU, normalization, cosine similarity and masked attention with

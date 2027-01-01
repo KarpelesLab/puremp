@@ -13,7 +13,7 @@ mod dirichlet;
 pub use dirichlet::{DirichletWeilComparison, DirichletZeroTable};
 mod landau;
 mod recovery;
-pub use recovery::{MangoldtPlan, MangoldtRecovery};
+pub use recovery::{MangoldtPlan, MangoldtRecovery, SpectralCoefficient};
 mod weil;
 pub use weil::{WeilComparison, WeilKernel};
 

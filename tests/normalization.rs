@@ -135,3 +135,26 @@ fn invalid() {
         Err(Error::ResourceLimit)
     );
 }
+
+#[test]
+fn aligned_dot_grows_past_a_signed_double_word() -> Result<()> {
+    let a = f(-1.).ldexp(63);
+    // The sum of the first two squares is 2^127. An odd entry
+    // prevents the common scale from removing that high bit.
+    let x = [a.clone(), a.clone(), a.clone(), a.clone(), f(1.)];
+    let y = [a.clone(), a.clone(), a.neg(), a.neg(), f(1.)];
+    let denominator = f(1.).ldexp(128).add(&f(1.), 129, Nearest);
+    for m in [
+        Nearest,
+        TowardNegative,
+        TowardPositive,
+        TowardZero,
+        AwayFromZero,
+    ] {
+        assert_eq!(
+            F::checked_cosine_similarity(&x, &y, 125, m)?,
+            f(1.).div(&denominator, 125, m)
+        );
+    }
+    Ok(())
+}

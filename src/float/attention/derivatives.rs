@@ -113,6 +113,14 @@ impl<'a> Covariance<'a> {
         let mut b = BoundsSum::default();
         let mut c = BoundsSum::default();
         for g in &self.dist.groups {
+            if self.r == 1
+                && let [(j, _)] = g.members
+            {
+                let delta = v.row(*j)[col].sub(&base);
+                b.push_scaled(&g.weight, &delta)?;
+                c.push_scaled(&g.weight, &self.x.data[*j].mul(&delta))?;
+                continue;
+            }
             let (mut y, mut xy) = (Int::ZERO, Int::ZERO);
             for (j, _) in g.members {
                 let delta = v.row(*j)[col].mul_u64(self.r).sub(&base);
@@ -149,7 +157,7 @@ impl<'a> Covariance<'a> {
             let b = self.dist.groups[0].sum(dv, col);
             let mut delta = BoundsSum::default();
             for g in &self.dist.groups[1..] {
-                let y = g.sum(dv, col).mul_u64(self.r).sub(&b.mul_u64(g.count()));
+                let y = g.delta(dv, col, self.r, &b);
                 delta.push_scaled(&g.weight, &y)?;
             }
             let cov = scaled(self.component(v, col)?, shift)?;

@@ -66,11 +66,23 @@ pub(super) fn align(xs: &[Float], e: i128) -> Result<Vec<Int>> {
 }
 
 pub(super) fn dot(a: &[Int], b: &[Int]) -> Int {
-    let mut s = Int::ZERO;
-    for (x, y) in a.iter().zip(b) {
-        s.addmul(x, y);
+    // Small aligned entries often have products wider than one
+    // limb. Stay in a signed double word until the sum outgrows it.
+    let mut partial = 0i128;
+    for (i, (x, y)) in a.iter().zip(b).enumerate() {
+        if let (Some(r), Some(t)) = (x.to_i64(), y.to_i64())
+            && let Some(sum) = partial.checked_add(i128::from(r) * i128::from(t))
+        {
+            partial = sum;
+        } else {
+            let mut s = Int::from_i128(partial);
+            for (x, y) in a[i..].iter().zip(&b[i..]) {
+                s.addmul(x, y);
+            }
+            return s;
+        }
     }
-    s
+    Int::from_i128(partial)
 }
 
 fn total(a: &[Int]) -> Int {

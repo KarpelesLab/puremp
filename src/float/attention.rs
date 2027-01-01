@@ -72,6 +72,15 @@ impl Group<'_> {
         self.members.len() as u64
     }
 
+    fn delta(&self, v: &Aligned, col: usize, r: u64, base: &Int) -> Int {
+        if r == 1
+            && let [(j, _)] = self.members
+        {
+            return v.row(*j)[col].sub(base);
+        }
+        self.sum(v, col).mul_u64(r).sub(&base.mul_u64(self.count()))
+    }
+
     fn sum(&self, v: &Aligned, col: usize) -> Int {
         let mut s = Int::ZERO;
         for (i, _) in self.members {
@@ -159,10 +168,7 @@ impl<'a> Distribution<'a> {
             let b = top.sum(v, col);
             let mut correction = BoundsSum::default();
             for group in &self.groups[1..] {
-                let delta = group
-                    .sum(v, col)
-                    .mul_u64(top.count())
-                    .sub(&b.mul_u64(group.count()));
+                let delta = group.delta(v, col, top.count(), &b);
                 correction.push_scaled(&group.weight, &delta)?;
             }
             let c = correction.finish(self.w)?.div(&self.total)?;

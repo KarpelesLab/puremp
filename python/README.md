@@ -1179,6 +1179,21 @@ True
 
 ```
 
+The [matrix equation solvers](../docs/exact_linear_algebra.md#sylvester-stein-and-lyapunov-equations)
+return exact solutions and raise `ValueError` when the solution is
+absent or nonunique. `solve_sylvester(b, c)` solves AX + XB = C and
+`solve_stein(b, c)` solves X − AXB = C. The Lyapunov methods use
+AX + XAᵀ + Q = 0 and X = AXAᵀ + Q, respectively.
+
+```pycon
+>>> a = Matrix([["1/2"]])
+>>> print(a.solve_continuous_lyapunov([[1]])[0, 0])
+-1
+>>> print(a.solve_discrete_lyapunov([[1]])[0, 0])
+4/3
+
+```
+
 [Matrix polynomials](../docs/exact_linear_algebra.md#matrix-polynomials-and-recurrences)
 use coefficients from the constant term up. `characteristic_polynomial()`
 requires a nonempty square matrix. `minimal_polynomial_on(rhs)` finds

@@ -7,6 +7,24 @@ from puremp import Matrix, Rational
 
 
 class ExactRegression(unittest.TestCase):
+    def test_matrix_equations(self):
+        a = Matrix([[1, 2], [-1, 1]])
+        c = Matrix([[4], [3]])
+        b = Matrix([[2]])
+        x = a.solve_sylvester(b, c)
+        self.assertEqual(a @ x + x @ b, c)
+        y = a.solve_stein([[2]], c)
+        self.assertEqual(y - a @ y @ b, c)
+        q = Matrix([[1, 0], [0, 1]])
+        x = a.solve_continuous_lyapunov(q)
+        self.assertEqual(a @ x + x @ a.T + q, q - q)
+        y = a.solve_discrete_lyapunov(q)
+        self.assertEqual(y, a @ y @ a.T + q)
+        self.assertRaises(ValueError, q.solve_discrete_lyapunov, q)
+        self.assertRaises(ValueError, q.solve_sylvester, [[-1]], c)
+        self.assertRaises(ValueError, a.solve_stein, b, q)
+        self.assertRaises(ValueError, c.solve_continuous_lyapunov, c)
+
     def test_polynomials_and_derivatives(self):
         a = Matrix([[1, 2], [0, 1]])
         e = Matrix([[1, 0], [3, 0]])

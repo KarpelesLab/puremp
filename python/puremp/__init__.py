@@ -340,6 +340,10 @@ if hasattr(_m, "free"):
     _m.optional("jordan_chains", _M, _M, _R, _ct.POINTER(_Size), _Size, _ct.POINTER(_Size))
     _m.optional("spectral_projector", _M, _M, _R)
     _m.optional("drazin_inverse", _M, _M, _ct.POINTER(_Size))
+    _m.optional("solve_sylvester", _M, _M, _M, _M)
+    _m.optional("solve_stein", _M, _M, _M, _M)
+    _m.optional("solve_continuous_lyapunov", _M, _M, _M)
+    _m.optional("solve_discrete_lyapunov", _M, _M, _M)
     _m.optional("characteristic_polynomial", _M, _M)
     _m.optional("minimal_polynomial", _M, _M)
     _m.optional("minimal_polynomial_on", _M, _M, _M)
@@ -2723,6 +2727,22 @@ class Matrix(_MatrixBase):
         index = _Size()
         ptr = _m.require("drazin_inverse")(self, _ct.byref(index))
         return self._own(ptr, ValueError), index.value
+
+    def solve_sylvester(self, b, c):
+        """Solve A X + X B = C. Require a unique solution."""
+        return self._own(_m.require("solve_sylvester")(self, Matrix(b), Matrix(c)), ValueError)
+
+    def solve_stein(self, b, c):
+        """Solve X − A X B = C. Require a unique solution."""
+        return self._own(_m.require("solve_stein")(self, Matrix(b), Matrix(c)), ValueError)
+
+    def solve_continuous_lyapunov(self, q):
+        """Solve A X + X Aᵀ + Q = 0. Require a unique solution."""
+        return self._own(_m.require("solve_continuous_lyapunov")(self, Matrix(q)), ValueError)
+
+    def solve_discrete_lyapunov(self, q):
+        """Solve X = A X Aᵀ + Q. Require a unique solution."""
+        return self._own(_m.require("solve_discrete_lyapunov")(self, Matrix(q)), ValueError)
 
     def characteristic_polynomial(self):
         """Coefficients of det(x I − A) for a nonempty square matrix. Coefficients start at degree zero."""

@@ -67,6 +67,11 @@ fn pair((a, b): (Matrix<Q>, Matrix<Q>)) -> Vec<RationalMatrix> {
     vec![RationalMatrix(a), RationalMatrix(b)]
 }
 
+fn unique(x: Option<Matrix<Q>>) -> JsResult<RationalMatrix> {
+    x.map(RationalMatrix)
+        .ok_or_else(|| JsError::new("invalid dimensions or no unique solution"))
+}
+
 fn invalid() -> JsError {
     JsError::new("invalid dimensions, weights or penalty")
 }
@@ -206,6 +211,30 @@ impl RationalMatrix {
             .ok_or_else(invalid)?
             .pop()
             .unwrap_or(0))
+    }
+
+    /// Solve AX + XB = C. Require a unique solution.
+    #[wasm_bindgen(js_name=solveSylvester)]
+    pub fn solve_sylvester(&self, b: &Self, c: &Self) -> JsResult<Self> {
+        unique(self.0.solve_sylvester(&b.0, &c.0))
+    }
+
+    /// Solve X − AXB = C. Require a unique solution.
+    #[wasm_bindgen(js_name=solveStein)]
+    pub fn solve_stein(&self, b: &Self, c: &Self) -> JsResult<Self> {
+        unique(self.0.solve_stein(&b.0, &c.0))
+    }
+
+    /// Solve AX + XAᵀ + Q = 0. Require a unique solution.
+    #[wasm_bindgen(js_name=solveContinuousLyapunov)]
+    pub fn solve_continuous_lyapunov(&self, q: &Self) -> JsResult<Self> {
+        unique(self.0.solve_continuous_lyapunov(&q.0))
+    }
+
+    /// Solve X = AXAᵀ + Q. Require a unique solution.
+    #[wasm_bindgen(js_name=solveDiscreteLyapunov)]
+    pub fn solve_discrete_lyapunov(&self, q: &Self) -> JsResult<Self> {
+        unique(self.0.solve_discrete_lyapunov(&q.0))
     }
 
     /// Coefficients of det(x I − A) for a nonempty square matrix.

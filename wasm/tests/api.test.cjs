@@ -1330,6 +1330,13 @@ test('rational matrices retain exact factors, projections and minimum-norm fits'
     const coeffs = v => Array.from({length:v.length}, (_,i) => v.get(i).toString());
     const x = exact(2,2,[1,2,0,1]), e = exact(2,2,[1,0,3,0]);
     const num = vector([0,0,1]), den = vector([0,1]), rhs = exact(2,1,[1,0]);
+    const half = exact(1,1,['1/2']), unit = exact(1,1,[1]);
+    assert.deepEqual(entries(x.solveSylvester(unit,rhs)), ['1/2','0']);
+    assert.deepEqual(entries(x.solveStein(half,rhs)), ['2','0']);
+    assert.deepEqual(entries(half.solveContinuousLyapunov(unit)), ['-1']);
+    assert.deepEqual(entries(half.solveDiscreteLyapunov(unit)), ['4/3']);
+    assert.throws(() => unit.solveDiscreteLyapunov(unit));
+    assert.throws(() => x.solveSylvester(unit,unit));
     assert.deepEqual(coeffs(x.characteristicPolynomial()), ['1','-2','1']);
     assert.deepEqual(coeffs(x.minimalPolynomial()), ['1','-2','1']);
     assert.deepEqual(coeffs(x.minimalPolynomialOn(rhs)), ['-1','1']);

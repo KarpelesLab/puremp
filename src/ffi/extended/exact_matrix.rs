@@ -237,6 +237,31 @@ operation! {
     fn puremp_matrix_group_inverse(a:PurempMatrix)->PurempMatrix {a.group_inverse()}
 }
 
+operation! {
+    /// Unique solution of AX + XB = C.
+    fn puremp_matrix_solve_sylvester(a: PurempMatrix, b: PurempMatrix, c: PurempMatrix) -> PurempMatrix {
+        a.solve_sylvester(b, c)
+    }
+}
+operation! {
+    /// Unique solution of X − AXB = C.
+    fn puremp_matrix_solve_stein(a: PurempMatrix, b: PurempMatrix, c: PurempMatrix) -> PurempMatrix {
+        a.solve_stein(b, c)
+    }
+}
+operation! {
+    /// Unique solution of AX + XAᵀ + Q = 0.
+    fn puremp_matrix_solve_continuous_lyapunov(a: PurempMatrix, q: PurempMatrix) -> PurempMatrix {
+        a.solve_continuous_lyapunov(q)
+    }
+}
+operation! {
+    /// Unique solution of X = AXAᵀ + Q.
+    fn puremp_matrix_solve_discrete_lyapunov(a: PurempMatrix, q: PurempMatrix) -> PurempMatrix {
+        a.solve_discrete_lyapunov(q)
+    }
+}
+
 fn polynomial(column: &M) -> Option<crate::Poly<Rational>> {
     (column.cols() == 1).then(|| crate::Poly::new(column.as_slice().to_vec()))
 }

@@ -49,6 +49,32 @@ static void jordan(void) {
     puremp_matrix_free(g);
 }
 
+static void equations(void) {
+    const int64_t data[] = {2}, one[] = {1}, rhs[] = {6};
+    PurempMatrix *a = puremp_matrix_from_i64(1, 1, data, 1);
+    PurempMatrix *b = puremp_matrix_from_i64(1, 1, one, 1);
+    PurempMatrix *c = puremp_matrix_from_i64(1, 1, rhs, 1);
+    PurempMatrix *s = puremp_matrix_solve_sylvester(a, b, c);
+    PurempMatrix *t = puremp_matrix_solve_stein(a, b, c);
+    PurempMatrix *x = puremp_matrix_solve_continuous_lyapunov(a, c);
+    PurempMatrix *y = puremp_matrix_solve_discrete_lyapunov(a, c);
+    assert(!puremp_matrix_solve_stein(b, b, a));
+    assert(!puremp_matrix_solve_discrete_lyapunov(b, a));
+    assert(!puremp_matrix_solve_sylvester(NULL, b, c));
+    assert(!puremp_matrix_solve_continuous_lyapunov(a, NULL));
+    puremp_matrix_free(a);
+    puremp_matrix_free(b);
+    puremp_matrix_free(c);
+    check(s, 0, 0, "2");
+    check(t, 0, 0, "-6");
+    check(x, 0, 0, "-3/2");
+    check(y, 0, 0, "-2");
+    puremp_matrix_free(s);
+    puremp_matrix_free(t);
+    puremp_matrix_free(x);
+    puremp_matrix_free(y);
+}
+
 static void polynomials(void) {
     const int64_t data[] = {1, 2, 0, 1}, direction[] = {1, 0, 3, 0};
     const int64_t numer[] = {0, 0, 1}, denom[] = {0, 1}, rhs[] = {1, 0};
@@ -101,6 +127,7 @@ static void polynomials(void) {
 
 int main(void) {
     polynomials();
+    equations();
     jordan();
     const int64_t data[] = {0, 0, 0, 1, 2, 1, 2, 4, 2};
     const int64_t rhs[] = {9, 2, 4};

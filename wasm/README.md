@@ -201,6 +201,10 @@ console.log(c.mul(r).get(0, 1).toString());  // 2
   lengths as a `Uint32Array`. `jordanBasis(x)` groups the columns by chain,
   eigenvector first. `spectralProjector(x)` gives the projection onto
   the full generalized eigenspace. See [Jordan chains](../docs/exact_linear_algebra.md#rational-jordan-chains).
+- `solveSylvester(B, C)`, `solveStein(B, C)`,
+  `solveContinuousLyapunov(Q)` and `solveDiscreteLyapunov(Q)` solve
+  [exact matrix equations](../docs/exact_linear_algebra.md#sylvester-stein-and-lyapunov-equations).
+  They throw when there is no unique solution.
 - `characteristicPolynomial()`, `minimalPolynomial()` and
   `minimalPolynomialOn(B)` give a `RationalVector` starting at the
   constant coefficient. The last method finds the shortest common

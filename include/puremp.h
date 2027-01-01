@@ -1845,6 +1845,15 @@ PurempMatrix *puremp_matrix_spectral_projector(const PurempMatrix *a, const Pure
 PurempMatrix *puremp_matrix_drazin_inverse(const PurempMatrix *a, size_t *index);
 PurempMatrix *puremp_matrix_group_inverse(const PurempMatrix *a); /* NULL for index > 1 */
 
+/* Unique solutions over the rationals. Return NULL for incompatible
+ * dimensions or a singular operator. A and B must be square.
+ * In order the equations are AX + XB = C, X - AXB = C,
+ * AX + X transpose(A) + Q = 0, and X = AX transpose(A) + Q. */
+PurempMatrix *puremp_matrix_solve_sylvester(const PurempMatrix *a, const PurempMatrix *b, const PurempMatrix *c);
+PurempMatrix *puremp_matrix_solve_stein(const PurempMatrix *a, const PurempMatrix *b, const PurempMatrix *c);
+PurempMatrix *puremp_matrix_solve_continuous_lyapunov(const PurempMatrix *a, const PurempMatrix *q);
+PurempMatrix *puremp_matrix_solve_discrete_lyapunov(const PurempMatrix *a, const PurempMatrix *q);
+
 /* Polynomial inputs and results are single columns in ascending order
  * of degree. An empty column represents zero. All require square A.
  * The characteristic polynomial also requires A to be nonempty.

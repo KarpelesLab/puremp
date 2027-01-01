@@ -27,6 +27,12 @@ operation! {
     }
 }
 operation! {
+    /// A local parameter retaining ramified characters.
+    fn puremp_quadratic_zeta_weil_deligne(z: PurempQuadraticZeta; p: usize) -> PurempWeilDeligne {
+        z.weil_deligne(p).ok()
+    }
+}
+operation! {
     /// Local Euler factor at the indicated prime.
     fn puremp_quadratic_zeta_euler_factor(z: PurempQuadraticZeta; p: usize) -> PurempEulerFactor {
         z.euler_factor(p).ok()

@@ -1,0 +1,79 @@
+/* Local invariants, ramified tensors and signed monodromy strings. */
+#include "puremp.h"
+#include <assert.h>
+#include <stdint.h>
+
+typedef PurempWeilDeligne WD;
+
+static void dimension(WD *v, size_t n) {
+    assert(v && puremp_weil_deligne_dimension(v) == n);
+    puremp_weil_deligne_free(v);
+}
+
+static void degree(PurempEulerFactor *f, size_t n) {
+    assert(f && puremp_euler_factor_degree(f) == n);
+    puremp_euler_factor_free(f);
+}
+
+int main(void) {
+    WD *m = puremp_weil_deligne_multiplicative(2, 1);
+    assert(m && !puremp_weil_deligne_multiplicative(2, 2));
+    assert(!puremp_weil_deligne_multiplicative(4, 0));
+    assert(puremp_weil_deligne_prime(m) == 2 && puremp_weil_deligne_residue_degree(m) == 1);
+    assert(puremp_weil_deligne_dimension(NULL) == SIZE_MAX);
+    PurempInt *q = puremp_weil_deligne_residue_cardinality(m);
+    PurempInt *two = puremp_int_from_i64(2);
+    assert(puremp_int_cmp(q, two) == 0);
+    puremp_int_free(two);
+    PurempCharacter *c = puremp_character_quadratic(8);
+    WD *t = puremp_character_weil_deligne(c, 2);
+    PurempEulerFactor *one = puremp_weil_deligne_kernel_factor(m);
+    degree(puremp_euler_factor_scaled_tensor_dual(one, one, q), 1);
+    dimension(puremp_weil_deligne_special(one, 2, 3), 3);
+    WD *a = puremp_weil_deligne_block(one, c, 2, 2);
+    assert(a && !puremp_weil_deligne_block(one, c, 5, 2));
+    assert(!puremp_weil_deligne_special(one, 2, 0));
+    puremp_euler_factor_free(one);
+    assert(puremp_weil_deligne_block_count(a) == 1);
+    assert(puremp_weil_deligne_block_length(a, 0) == 2);
+    assert(puremp_weil_deligne_block_inertia_exponent(a, 0) == 3);
+    assert(puremp_weil_deligne_block_length(a, 1) == SIZE_MAX);
+    assert(!puremp_weil_deligne_block_kernel(a, 1));
+    assert(!puremp_weil_deligne_block_inertia(NULL, 0));
+    assert(puremp_weil_deligne_kernel_dimension(a) == 1);
+    assert(puremp_weil_deligne_monodromy_rank(a) == 1);
+    assert(puremp_weil_deligne_inertia_invariants_dimension(a) == 0);
+    assert(puremp_weil_deligne_local_degree(a) == 0);
+    assert(puremp_weil_deligne_swan_conductor(a) == 4);
+    assert(puremp_weil_deligne_conductor_exponent(a) == 6);
+    degree(puremp_weil_deligne_euler_factor(a), 0);
+    degree(puremp_weil_deligne_frobenius_factor(a), 2);
+    degree(puremp_weil_deligne_tensor_euler_factor(a, t), 1);
+    assert(puremp_weil_deligne_tensor_conductor_exponent(a, t) == 1);
+    assert(puremp_weil_deligne_tensor_conductor_exponent(a, NULL) == SIZE_MAX);
+    dimension(puremp_weil_deligne_twist(a, c), 2);
+    dimension(puremp_weil_deligne_direct_sum(a, t), 3);
+    dimension(puremp_weil_deligne_tensor(a, t), 2);
+    dimension(puremp_weil_deligne_base_change(a, 3), 2);
+    dimension(puremp_weil_deligne_determinant(a), 1);
+    dimension(puremp_weil_deligne_symmetric_power(a, 3), 4);
+    dimension(puremp_weil_deligne_exterior_power(a, 3), 0);
+    dimension(puremp_weil_deligne_scaled_dual(a, q), 2);
+    dimension(puremp_weil_deligne_scaled_adjoint(a, q), 3);
+    dimension(puremp_weil_deligne_scaled_tensor_dual(a, a, q), 4);
+    assert(!puremp_weil_deligne_symmetric_power(a, SIZE_MAX));
+    PurempCharacter *copy = puremp_weil_deligne_block_inertia(a, 0);
+    PurempEulerFactor *kernel = puremp_weil_deligne_block_kernel(a, 0);
+    puremp_character_free(c);
+    puremp_int_free(q);
+    puremp_weil_deligne_free(a);
+    puremp_weil_deligne_free(t);
+    puremp_weil_deligne_free(m);
+    assert(puremp_character_conductor(copy) == 8);
+    puremp_character_free(copy);
+    degree(kernel, 1);
+    PurempQuadraticZeta *k = puremp_quadratic_zeta_new(8);
+    dimension(puremp_quadratic_zeta_weil_deligne(k, 2), 2);
+    puremp_quadratic_zeta_free(k);
+    return 0;
+}

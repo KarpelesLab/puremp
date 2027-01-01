@@ -596,6 +596,24 @@ True
 
 ## Euler factors and Dirichlet series
 
+Use [Weil–Deligne parameters](../docs/weil_deligne.md) for local
+operations involving ramification or monodromy. For instance, a
+quadratic character ramified at 2 has no invariant line there until
+it is tensored with itself.
+
+```pycon
+>>> from puremp import DirichletCharacter, WeilDeligne
+>>> v = DirichletCharacter.quadratic(8).weil_deligne(2)
+>>> v.conductor_exponent, v.local_degree, v.tensor(v).local_degree
+(3, 0, 1)
+>>> m = WeilDeligne.multiplicative(5)
+>>> m.symmetric_power(3).blocks[0].length
+4
+>>> m.exterior_power(2) == m.determinant()
+True
+
+```
+
 `EulerFactor([1, c1, ...])` represents the reciprocal of the polynomial
 1 + c1 X + … . You can also build one from integer parameters, a square
 matrix, a Hecke eigenvalue or a real character. Use `direct_sum`,

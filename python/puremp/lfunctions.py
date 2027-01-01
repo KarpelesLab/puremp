@@ -17,6 +17,7 @@ __all__ = [
     "PeriodicDirichletSeries", "QuadraticIdealPlan", "QuadraticZeta",
     "EisensteinSeries", "QExpansion", "ModularFormBasis", "LevelOneCuspForm", "ManinRelations", "CriticalPeriods",
     "HeckeEigenforms", "HeckeEmbeddings", "HeckePeriodRelations", "ComplexInterval",
+    "WeilDeligne", "WeilDeligneBlock",
 ]
 
 
@@ -259,6 +260,10 @@ class DirichletCharacter(_Object):
 
     def conjugate(self):
         return self._call("conjugate", self)
+
+    def weil_deligne(self, p):
+        """Return a local parameter, requiring primitive data and integral Frobenius."""
+        return self._call("weil_deligne", self, _size(p), result=WeilDeligne)
 
     def local_component(self, p):
         """Return the primitive local character of conductor a power of p."""
@@ -724,6 +729,10 @@ class EulerFactor(_Object):
     def scaled_adjoint(self, q):
         """Use all ratios q*a_i/a_j with one copy of q removed."""
         return self._call("scaled_adjoint", self, Int(q))
+
+    def scaled_tensor_dual(self, other, scale):
+        """Tensor with the scaled dual, allowing cancellation before division."""
+        return self._call("scaled_tensor_dual", self, _expect(other, EulerFactor), Int(scale))
 
     def scale_parameters_rational(self, scale):
         """Multiply parameters by a rational, requiring integral coefficients."""
@@ -1409,6 +1418,10 @@ class QuadraticZeta(_Object):
     def euler_factor(self, p):
         """Return the local Euler factor at a prime."""
         return self._call("euler_factor", self, _size(p), result=EulerFactor)
+
+    def weil_deligne(self, p):
+        """Return the local parameter retaining both inertia characters."""
+        return self._call("weil_deligne", self, _size(p), result=WeilDeligne)
 
     def coefficients(self, through):
         """Return a DirichletSeries counting ideals of each positive norm."""
@@ -2337,3 +2350,168 @@ class SturmSequence(_Object):
         """Round just the root at a zero-based index."""
         return self._call("real_root", self, self._root_index(index),
                           *_rounded(precision, rounding), result=Float)
+
+
+_wd = _API("weil_deligne", aggregate=True)
+_WD = _wd.ptr
+_ch.optional("weil_deligne", _WD, _H, _Size)
+_k.optional("weil_deligne", _WD, _K, _Size)
+_factor.optional("scaled_tensor_dual", _E, _E, _E, _I)
+_wd.optional("block", _WD, _E, _H, _Size, _Size)
+_wd.optional("special", _WD, _E, _Size, _Size)
+_wd.optional("multiplicative", _WD, _Size, _CInt)
+for _name in ("prime", "residue_degree", "dimension", "kernel_dimension", "monodromy_rank",
+              "inertia_invariants_dimension", "local_degree", "swan_conductor",
+              "conductor_exponent", "block_count"):
+    _wd.optional(_name, _Size, _WD)
+_wd.optional("residue_cardinality", _I, _WD)
+for _name, _ret in (("kernel", _E), ("length", _Size), ("inertia", _H), ("inertia_exponent", _Size)):
+    _wd.optional("block_" + _name, _ret, _WD, _Size)
+for _name in ("euler_factor", "kernel_factor", "frobenius_factor"):
+    _wd.optional(_name, _E, _WD)
+_wd.optional("determinant", _WD, _WD)
+for _name in ("base_change", "symmetric_power", "exterior_power"):
+    _wd.optional(_name, _WD, _WD, _Size)
+_wd.optional("twist", _WD, _WD, _H)
+for _name in ("direct_sum", "tensor"):
+    _wd.optional(_name, _WD, _WD, _WD)
+_wd.optional("tensor_euler_factor", _E, _WD, _WD)
+_wd.optional("tensor_conductor_exponent", _Size, _WD, _WD)
+for _name in ("scaled_dual", "scaled_adjoint"):
+    _wd.optional(_name, _WD, _WD, _I)
+_wd.optional("scaled_tensor_dual", _WD, _WD, _WD, _I)
+
+
+WeilDeligneBlock = _namedtuple("WeilDeligneBlock", "kernel length inertia inertia_exponent")
+
+
+class WeilDeligne(_Object):
+    """Integral local parameter with monodromy and scalar characters on local units.
+
+    Each parameter a of the kernel contributes a string a, qa, ..., q^(length-1)a.
+    Equality compares the ordered blocks and the residue field.
+    """
+
+    __slots__ = ()
+    _api = _wd
+
+    def __new__(cls, prime, kernel, length=1, inertia=None):
+        _expect(kernel, EulerFactor)
+        if inertia is None:
+            return cls._call("special", kernel, _size(prime), _size(length))
+        return cls._call("block", kernel, _expect(inertia, DirichletCharacter),
+                         _size(prime), _size(length))
+
+    @classmethod
+    def multiplicative(cls, prime, split=True):
+        """Length-two string with kernel parameter +1 or -1."""
+        return cls._call("multiplicative", _size(prime), int(_expect(split, bool)))
+
+    def __eq__(self, other):
+        if not isinstance(other, WeilDeligne):
+            return NotImplemented
+        return (self is other or (self.prime == other.prime and
+                                  self.residue_degree == other.residue_degree and
+                                  self.blocks == other.blocks))
+
+    @property
+    def prime(self):
+        return _checked(_wd.prime(self), _MAX_SIZE)
+
+    @property
+    def residue_degree(self):
+        return _checked(_wd.residue_degree(self), _MAX_SIZE)
+
+    @property
+    def dimension(self):
+        return _checked(_wd.dimension(self), _MAX_SIZE)
+
+    @property
+    def kernel_dimension(self):
+        return _checked(_wd.kernel_dimension(self), _MAX_SIZE)
+
+    @property
+    def monodromy_rank(self):
+        return _checked(_wd.monodromy_rank(self), _MAX_SIZE)
+
+    @property
+    def inertia_invariants_dimension(self):
+        return _checked(_wd.inertia_invariants_dimension(self), _MAX_SIZE)
+
+    @property
+    def local_degree(self):
+        return _checked(_wd.local_degree(self), _MAX_SIZE)
+
+    @property
+    def swan_conductor(self):
+        return _checked(_wd.swan_conductor(self), _MAX_SIZE)
+
+    @property
+    def conductor_exponent(self):
+        return _checked(_wd.conductor_exponent(self), _MAX_SIZE)
+
+    @property
+    def residue_cardinality(self):
+        """Prime raised to the residue degree."""
+        return self._call("residue_cardinality", self, result=Int)
+
+    @property
+    def blocks(self):
+        """Independent copies of the monodromy strings, grouped by kernel."""
+        return tuple(WeilDeligneBlock(
+            self._call("block_kernel", self, i, result=EulerFactor),
+            _checked(_wd.block_length(self, i), _MAX_SIZE),
+            self._call("block_inertia", self, i, result=DirichletCharacter),
+            _checked(_wd.block_inertia_exponent(self, i), _MAX_SIZE),
+        ) for i in range(_checked(_wd.block_count(self), _MAX_SIZE)))
+
+    def euler_factor(self):
+        """Frobenius on the inertia-invariant part of the kernel."""
+        return self._call("euler_factor", self, result=EulerFactor)
+
+    def kernel_factor(self):
+        """Frobenius on the full kernel before taking invariants."""
+        return self._call("kernel_factor", self, result=EulerFactor)
+
+    def frobenius_factor(self):
+        """Frobenius on all levels of all strings."""
+        return self._call("frobenius_factor", self, result=EulerFactor)
+
+    def determinant(self):
+        return self._call("determinant", self)
+
+    def base_change(self, degree):
+        """Restrict to an unramified extension of the given degree."""
+        return self._call("base_change", self, _size(degree))
+
+    def symmetric_power(self, k):
+        return self._call("symmetric_power", self, _size(k))
+
+    def exterior_power(self, k):
+        return self._call("exterior_power", self, _size(k))
+
+    def twist(self, character):
+        return self._call("twist", self, _expect(character, DirichletCharacter))
+
+    def direct_sum(self, other):
+        return self._call("direct_sum", self, _expect(other, WeilDeligne))
+
+    def tensor(self, other):
+        return self._call("tensor", self, _expect(other, WeilDeligne))
+
+    def tensor_euler_factor(self, other):
+        """Compute the tensor factor directly, skipping ramified summands."""
+        return self._call("tensor_euler_factor", self, _expect(other, WeilDeligne), result=EulerFactor)
+
+    def tensor_conductor_exponent(self, other):
+        """Conductor exponent without constructing the tensor product."""
+        return _checked(_wd.tensor_conductor_exponent(self, _expect(other, WeilDeligne)), _MAX_SIZE)
+
+    def scaled_dual(self, scale):
+        return self._call("scaled_dual", self, Int(scale))
+
+    def scaled_tensor_dual(self, other, scale):
+        return self._call("scaled_tensor_dual", self, _expect(other, WeilDeligne), Int(scale))
+
+    def scaled_adjoint(self, scale):
+        return self._call("scaled_adjoint", self, Int(scale))

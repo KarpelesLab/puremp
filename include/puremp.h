@@ -1120,6 +1120,8 @@ PurempInt *puremp_euler_factor_determinant(const PurempEulerFactor *f);
 PurempEulerFactor *puremp_euler_factor_exact_quotient(const PurempEulerFactor *f, const PurempEulerFactor *g);
 PurempEulerFactor *puremp_euler_factor_scale_parameters_rational(const PurempEulerFactor *f, const PurempRat *a);
 PurempEulerFactor *puremp_euler_factor_scaled_dual(const PurempEulerFactor *f, const PurempInt *q);
+PurempEulerFactor *puremp_euler_factor_scaled_tensor_dual(const PurempEulerFactor *f,
+    const PurempEulerFactor *g, const PurempInt *scale);
 PurempEulerFactor *puremp_euler_factor_scaled_adjoint(const PurempEulerFactor *f, const PurempInt *q);
 /* For positive q, transform P(X) = X^m H(1/X + qX) using one ascending
  * integer row of up to 513 coefficients for the monic polynomial H. */
@@ -1214,6 +1216,53 @@ void puremp_quadratic_zeta_free(PurempQuadraticZeta *z);
 int64_t puremp_quadratic_zeta_discriminant(const PurempQuadraticZeta *z);
 PurempCharacter *puremp_quadratic_zeta_character(const PurempQuadraticZeta *z);
 PurempEulerFactor *puremp_quadratic_zeta_euler_factor(const PurempQuadraticZeta *z, size_t p);
+
+/* Integral local Weil-Deligne parameters with scalar inertia. A length-m
+ * string has eigenvalues a, qa, ..., q^(m-1)a for each kernel parameter a.
+ * Operations preserve the full strings before taking inertia invariants.
+ * All handle results are independent. Sizes return SIZE_MAX on error.
+ * Character inputs use local prime-power conductor for block(), or
+ * primitive global characters for character_weil_deligne() and twist(). */
+typedef struct PurempWeilDeligne PurempWeilDeligne;
+PurempWeilDeligne *puremp_character_weil_deligne(const PurempCharacter *c, size_t p);
+PurempWeilDeligne *puremp_quadratic_zeta_weil_deligne(const PurempQuadraticZeta *z, size_t p);
+PurempWeilDeligne *puremp_weil_deligne_block(const PurempEulerFactor *kernel,
+    const PurempCharacter *inertia, size_t prime, size_t length);
+PurempWeilDeligne *puremp_weil_deligne_special(const PurempEulerFactor *kernel, size_t prime, size_t length);
+PurempWeilDeligne *puremp_weil_deligne_multiplicative(size_t prime, int split); /* split = 0 or 1 */
+void puremp_weil_deligne_free(PurempWeilDeligne *v);
+size_t puremp_weil_deligne_prime(const PurempWeilDeligne *v);
+size_t puremp_weil_deligne_residue_degree(const PurempWeilDeligne *v);
+size_t puremp_weil_deligne_dimension(const PurempWeilDeligne *v);
+size_t puremp_weil_deligne_kernel_dimension(const PurempWeilDeligne *v);
+size_t puremp_weil_deligne_monodromy_rank(const PurempWeilDeligne *v);
+size_t puremp_weil_deligne_inertia_invariants_dimension(const PurempWeilDeligne *v);
+size_t puremp_weil_deligne_local_degree(const PurempWeilDeligne *v);
+size_t puremp_weil_deligne_swan_conductor(const PurempWeilDeligne *v);
+size_t puremp_weil_deligne_conductor_exponent(const PurempWeilDeligne *v);
+PurempInt *puremp_weil_deligne_residue_cardinality(const PurempWeilDeligne *v);
+/* Blocks are indexed from zero. */
+size_t puremp_weil_deligne_block_count(const PurempWeilDeligne *v);
+size_t puremp_weil_deligne_block_length(const PurempWeilDeligne *v, size_t i);
+size_t puremp_weil_deligne_block_inertia_exponent(const PurempWeilDeligne *v, size_t i);
+PurempEulerFactor *puremp_weil_deligne_block_kernel(const PurempWeilDeligne *v, size_t i);
+PurempCharacter *puremp_weil_deligne_block_inertia(const PurempWeilDeligne *v, size_t i);
+PurempEulerFactor *puremp_weil_deligne_euler_factor(const PurempWeilDeligne *v);
+PurempEulerFactor *puremp_weil_deligne_kernel_factor(const PurempWeilDeligne *v);
+PurempEulerFactor *puremp_weil_deligne_frobenius_factor(const PurempWeilDeligne *v);
+PurempWeilDeligne *puremp_weil_deligne_determinant(const PurempWeilDeligne *v);
+PurempWeilDeligne *puremp_weil_deligne_base_change(const PurempWeilDeligne *v, size_t degree);
+PurempWeilDeligne *puremp_weil_deligne_symmetric_power(const PurempWeilDeligne *v, size_t k);
+PurempWeilDeligne *puremp_weil_deligne_exterior_power(const PurempWeilDeligne *v, size_t k);
+PurempWeilDeligne *puremp_weil_deligne_twist(const PurempWeilDeligne *v, const PurempCharacter *chi);
+PurempWeilDeligne *puremp_weil_deligne_direct_sum(const PurempWeilDeligne *v, const PurempWeilDeligne *w);
+PurempWeilDeligne *puremp_weil_deligne_tensor(const PurempWeilDeligne *v, const PurempWeilDeligne *w);
+PurempEulerFactor *puremp_weil_deligne_tensor_euler_factor(const PurempWeilDeligne *v, const PurempWeilDeligne *w);
+size_t puremp_weil_deligne_tensor_conductor_exponent(const PurempWeilDeligne *v, const PurempWeilDeligne *w);
+PurempWeilDeligne *puremp_weil_deligne_scaled_dual(const PurempWeilDeligne *v, const PurempInt *scale);
+PurempWeilDeligne *puremp_weil_deligne_scaled_adjoint(const PurempWeilDeligne *v, const PurempInt *scale);
+PurempWeilDeligne *puremp_weil_deligne_scaled_tensor_dual(const PurempWeilDeligne *v,
+    const PurempWeilDeligne *w, const PurempInt *scale);
 PurempDirichletSeries *puremp_quadratic_zeta_coefficients(const PurempQuadraticZeta *z, size_t through);
 /* Count ideals of one norm from count <= 2^20 borrowed prime/exponent
  * pairs. Primes must be strictly increasing and exponents positive.

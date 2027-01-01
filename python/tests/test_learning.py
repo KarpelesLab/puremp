@@ -110,6 +110,27 @@ class LearningTests(unittest.TestCase):
             self.assertEqual(ml.scaled_dot_product_attention(q, k, v, causal_offset=0, threads=n),
                              FloatMatrix([[2, 3], [3, 5]]))
 
+    def test_attention_derivatives(self):
+        q = FloatMatrix([[0], [1]], 70)
+        k = FloatMatrix([[0], [0], [1]], 60)
+        v = FloatMatrix([[2, 3], [4, 7], [6, 11]], 92)
+        mask = [[True, False, True], [0, 1, 0]]
+        ones = FloatMatrix([[1], [1]])
+        z = FloatMatrix([[0], [0], [0]])
+        zero = FloatMatrix([[0, 0]] * 3)
+        g = FloatMatrix([[1, 1], [0, 1]])
+        y = ml.scaled_dot_product_attention_jvp(q, k, v, ones, z, zero, mask=mask)
+        self.assertEqual(y, FloatMatrix([[1, 2], [0, 0]]))
+        dq, dk, dv = ml.scaled_dot_product_attention_vjp(q, k, v, g, mask=mask)
+        self.assertEqual(dq, FloatMatrix([[3], [0]]))
+        self.assertEqual(dk, z)
+        self.assertEqual(dv, FloatMatrix([[.5, .5], [0, 1], [.5, .5]]))
+        self.assertEqual([x.precision for x in (y, dq, dk, dv)], [92] * 4)
+        with self.assertRaises(ValueError):
+            ml.scaled_dot_product_attention_vjp(q, k, v, z)
+        with self.assertRaises(ValueError):
+            ml.scaled_dot_product_attention_jvp(q, k, v, ones, zero, zero)
+
     def test_errors(self):
         x = FloatMatrix([[1, 2]])
         for mask in ([], [[False]], [[256]], [[0, 0]], [[1, 1], [0, 1]]):

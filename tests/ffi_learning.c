@@ -81,6 +81,17 @@ static void attention(PurempFMatrix *x, PurempFMatrix *v) {
     assert(!puremp_fmatrix_scaled_dot_product_attention(x, v, v, (uint8_t[]){0, 0, 1, 1},
                                                        4, SIZE_MAX, 53, 0, 1));
     assert(!puremp_fmatrix_scaled_dot_product_attention(x, v, NULL, NULL, 0, SIZE_MAX, 53, 0, 1));
+    check(puremp_fmatrix_scaled_dot_product_attention_jvp(x, v, v, v, v, v, mask, 4, SIZE_MAX, 53, 0),
+          2, 2, (double[]){0, 1, 1, 0});
+    assert(!puremp_fmatrix_scaled_dot_product_attention_jvp(x, v, v, v, v, NULL, mask, 4, SIZE_MAX, 53, 0));
+    PurempFMatrix *dk = x, *dv = v;
+    assert(!puremp_fmatrix_scaled_dot_product_attention_vjp(x, v, v, v, mask, 3, SIZE_MAX, 53, 0, &dk, &dv));
+    assert(!puremp_fmatrix_scaled_dot_product_attention_vjp(x, v, v, v, NULL, 0, 0, 53, 0, NULL, &dv));
+    assert(dk == x && dv == v);
+    PurempFMatrix *dq = puremp_fmatrix_scaled_dot_product_attention_vjp(x, v, v, v, mask, 4, SIZE_MAX, 53, 0, &dk, &dv);
+    check(dq, 2, 2, (double[]){0, 0, 0, 0});
+    check(dk, 2, 2, (double[]){0, 0, 0, 0});
+    check(dv, 2, 2, (double[]){0, 1, 1, 0});
     PurempFMatrix *y = puremp_fmatrix_scaled_dot_product_attention(x, v, v, mask, 4, SIZE_MAX, 53, 0, 0);
     puremp_fmatrix_free(x);
     puremp_fmatrix_free(v);

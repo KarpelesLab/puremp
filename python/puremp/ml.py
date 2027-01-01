@@ -17,7 +17,8 @@ __all__ = [
     "softmax_jvp", "log_softmax_jvp", "layer_norm", "layer_norm_jvp",
     "rms_norm", "rms_norm_jvp", "l2_normalize", "l2_normalize_jvp",
     "cosine_similarity", "cosine_similarity_with_gradients",
-    "attention_weights", "scaled_dot_product_attention", "FloatFormat", "FloatOverflow", "MxMatrix",
+    "attention_weights", "scaled_dot_product_attention", "scaled_dot_product_attention_jvp",
+    "scaled_dot_product_attention_vjp", "FloatFormat", "FloatOverflow", "MxMatrix",
 ]
 
 for _name in ("softmax", "log_softmax", "softmax_entropy", "l2_normalize"):
@@ -33,6 +34,9 @@ for _name in ("softmax_cross_entropy", "softmax_cross_entropy_with_gradient"):
 _mask_args = (_ct.POINTER(_ct.c_uint8), _Size, _Size, _U64, _CInt)
 _fm.optional("attention_weights", _FM, _FM, _FM, *_mask_args)
 _fm.optional("scaled_dot_product_attention", _FM, _FM, _FM, _FM, *_mask_args, _Size)
+_fm.optional("scaled_dot_product_attention_jvp", _FM, _FM, _FM, _FM, _FM, _FM, _FM, *_mask_args)
+_fm.optional("scaled_dot_product_attention_vjp", _FM, _FM, _FM, _FM, _FM, *_mask_args,
+             _ct.POINTER(_FM), _ct.POINTER(_FM))
 
 
 def _vector(x):
@@ -206,6 +210,22 @@ def scaled_dot_product_attention(queries, keys, values, *, mask=None, causal_off
     """Single-head attention with one final rounding and optional causal or Boolean mask."""
     return _attention("scaled_dot_product_attention", (queries, keys, values), mask, causal_offset,
                       precision, rounding, (_size(threads),))
+
+
+def scaled_dot_product_attention_jvp(queries, keys, values, dq, dk, dv, *, mask=None,
+                                     causal_offset=None, precision=None, rounding=RoundingMode.NEAREST):
+    """Directional derivative with respect to queries, keys and values at fixed mask."""
+    return _attention("scaled_dot_product_attention_jvp", (queries, keys, values, dq, dk, dv),
+                      mask, causal_offset, precision, rounding)
+
+
+def scaled_dot_product_attention_vjp(queries, keys, values, upstream, *, mask=None,
+                                     causal_offset=None, precision=None, rounding=RoundingMode.NEAREST):
+    """Reverse-mode gradients (dQ, dK, dV) for a matrix shaped like the output."""
+    dk, dv = _FM(), _FM()
+    dq = _attention("scaled_dot_product_attention_vjp", (queries, keys, values, upstream),
+                    mask, causal_offset, precision, rounding, (_ct.byref(dk), _ct.byref(dv)))
+    return dq, FloatMatrix._own(dk), FloatMatrix._own(dv)
 
 
 _f.optional("encode", _CInt, _F, _CInt, _CInt, _CInt, _ct.POINTER(_U64))

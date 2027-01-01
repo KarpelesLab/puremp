@@ -114,6 +114,22 @@ pair. Each query needs at least one visible key. `threads=1` is serial,
 `threads=0` selects automatic scheduling and larger limits require a
 parallel build.
 
+Use the same mask for forward and reverse differentiation. A directional
+derivative takes three input directions. Reverse mode takes a matrix
+shaped like the output and returns gradients for the three inputs.
+
+```pycon
+>>> zero = FloatMatrix([[0], [0]])
+>>> ones = FloatMatrix([[1], [1]])
+>>> dy = ml.scaled_dot_product_attention_jvp(q, k, v, ones, zero, zero, causal_offset=0)
+>>> dy == FloatMatrix([[0], [-1]])
+True
+>>> dq, dk, dv = ml.scaled_dot_product_attention_vjp(q, k, v, ones, causal_offset=0)
+>>> dq == dy, dk == zero, dv == FloatMatrix([[1.5], [.5]])
+(True, True, True)
+
+```
+
 See the [mathematical guide](../docs/machine_learning.md) for the
 algorithms, domain restrictions and alignment limits.
 

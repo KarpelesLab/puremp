@@ -1803,6 +1803,19 @@ PurempFMatrix *puremp_fmatrix_scaled_dot_product_attention(const PurempFMatrix *
     const PurempFMatrix *keys, const PurempFMatrix *values, const uint8_t *mask, size_t count,
     size_t causal_offset, uint64_t precision, int rounding, size_t threads);
 
+/* Directional derivative at fixed mask. Each direction matches its input. */
+PurempFMatrix *puremp_fmatrix_scaled_dot_product_attention_jvp(const PurempFMatrix *queries,
+    const PurempFMatrix *keys, const PurempFMatrix *values, const PurempFMatrix *dq,
+    const PurempFMatrix *dk, const PurempFMatrix *dv, const uint8_t *mask, size_t count,
+    size_t causal_offset, uint64_t precision, int rounding);
+/* Reverse mode. upstream has the shape of the output. Returns dQ and writes
+ * dK and dV to two distinct, required output locations. All three results
+ * are owned. A NULL return leaves both output locations untouched. */
+PurempFMatrix *puremp_fmatrix_scaled_dot_product_attention_vjp(const PurempFMatrix *queries,
+    const PurempFMatrix *keys, const PurempFMatrix *values, const PurempFMatrix *upstream,
+    const uint8_t *mask, size_t count, size_t causal_offset, uint64_t precision, int rounding,
+    PurempFMatrix **dk, PurempFMatrix **dv);
+
 /* Matrix functions require square input. The principal real logarithm
  * excludes eigenvalues on the nonpositive real axis. max_steps limits
  * QR steps and square roots separately. A failed evaluation returns NULL. */

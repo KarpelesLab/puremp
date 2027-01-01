@@ -203,14 +203,14 @@ categorical!(puremp_fmatrix_softmax_cross_entropy_with_gradient, true);
 
 // Safety: a non-null pointer references count readable bytes. Convert to
 // owned Booleans before distributing any work across threads.
-unsafe fn with_mask(
+unsafe fn with_mask<T>(
     q: &M,
     k: &M,
     data: *const u8,
     count: usize,
     offset: usize,
-    f: impl FnOnce(AttentionMask<'_>) -> Option<M>,
-) -> Option<M> {
+    f: impl FnOnce(AttentionMask<'_>) -> Option<T>,
+) -> Option<T> {
     if data.is_null() {
         if count != 0 {
             return None;
@@ -308,5 +308,89 @@ pub unsafe extern "C" fn puremp_fmatrix_scaled_dot_product_attention(
         };
         let result = unsafe { with_mask(q, k, mask, count, causal_offset, f) }?;
         Some(Box::into_raw(Box::new(PurempFMatrix(result))))
+    })
+}
+
+/// Directional derivative with the mask held fixed.
+///
+/// # Safety
+/// Handles must be live or null. A non-null mask addresses count
+/// readable bytes in row-major order.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn puremp_fmatrix_scaled_dot_product_attention_jvp(
+    queries: *const PurempFMatrix,
+    keys: *const PurempFMatrix,
+    values: *const PurempFMatrix,
+    dq: *const PurempFMatrix,
+    dk: *const PurempFMatrix,
+    dv: *const PurempFMatrix,
+    mask: *const u8,
+    count: usize,
+    causal_offset: usize,
+    p: u64,
+    rounding: c_int,
+) -> *mut PurempFMatrix {
+    catch_pointer(|| {
+        let q = &unsafe { queries.as_ref() }?.0;
+        let k = &unsafe { keys.as_ref() }?.0;
+        let v = &unsafe { values.as_ref() }?.0;
+        let dq = &unsafe { dq.as_ref() }?.0;
+        let dk = &unsafe { dk.as_ref() }?.0;
+        let dv = &unsafe { dv.as_ref() }?.0;
+        let m = checked_mode(p, rounding)?;
+        let f = |mask: AttentionMask<'_>| {
+            q.checked_scaled_dot_product_attention_jvp(k, v, (dq, dk, dv), mask, p, m)
+                .ok()
+        };
+        let result = unsafe { with_mask(q, k, mask, count, causal_offset, f) }?;
+        Some(Box::into_raw(Box::new(PurempFMatrix(result))))
+    })
+}
+
+/// Return the query gradient and write the key and value gradients.
+/// Failure returns null and leaves both output locations untouched.
+///
+/// # Safety
+/// Handles must be live or null. A non-null mask addresses count
+/// readable bytes. Non-null output pointers must be writable and
+/// disjoint from each other and from all borrowed inputs.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn puremp_fmatrix_scaled_dot_product_attention_vjp(
+    queries: *const PurempFMatrix,
+    keys: *const PurempFMatrix,
+    values: *const PurempFMatrix,
+    upstream: *const PurempFMatrix,
+    mask: *const u8,
+    count: usize,
+    causal_offset: usize,
+    p: u64,
+    rounding: c_int,
+    dk: *mut *mut PurempFMatrix,
+    dv: *mut *mut PurempFMatrix,
+) -> *mut PurempFMatrix {
+    catch_pointer(|| {
+        if dk.is_null() || dv.is_null() || dk == dv {
+            return None;
+        }
+        let q = &unsafe { queries.as_ref() }?.0;
+        let k = &unsafe { keys.as_ref() }?.0;
+        let v = &unsafe { values.as_ref() }?.0;
+        let g = &unsafe { upstream.as_ref() }?.0;
+        let m = checked_mode(p, rounding)?;
+        let f = |mask: AttentionMask<'_>| {
+            q.checked_scaled_dot_product_attention_vjp(k, v, g, mask, p, m)
+                .ok()
+        };
+        let (a, b, c) = unsafe { with_mask(q, k, mask, count, causal_offset, f) }?;
+        let (a, b, c) = (
+            Box::new(PurempFMatrix(a)),
+            Box::new(PurempFMatrix(b)),
+            Box::new(PurempFMatrix(c)),
+        );
+        unsafe {
+            dk.write(Box::into_raw(b));
+            dv.write(Box::into_raw(c));
+        }
+        Some(Box::into_raw(a))
     })
 }

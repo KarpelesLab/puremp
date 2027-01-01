@@ -206,3 +206,62 @@ fn grouped_and_interleaved_logits() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn soft_labels_and_counts() -> Result<()> {
+    let x = [f(1.), f(0.), f(3.)];
+    let w = [f(0.), f(0.), f(9.)];
+    let mix = [f(1.), f(3.), f(0.)];
+    let uniform = [f(0.), f(0.), f(0.)];
+    for m in [
+        Nearest,
+        TowardNegative,
+        TowardPositive,
+        TowardZero,
+        AwayFromZero,
+    ] {
+        assert_eq!(
+            F::checked_softmax_weighted_cross_entropy_with_gradient(&x, &w, 53, m)?,
+            F::checked_softmax_cross_entropy_with_gradient(&x, 2, 53, m)?
+        );
+        let (loss, grad) =
+            F::checked_softmax_weighted_cross_entropy_with_gradient(&uniform, &mix, 53, m)?;
+        assert_eq!(loss, f(3.).checked_ln(53, m)?);
+        let expected = [1., -5., 4.].map(|y| f(y).checked_div(&f(12.), 53, m).unwrap());
+        assert_eq!(grad, expected);
+        let scale = mix.clone().map(|a| a.ldexp(50000));
+        assert_eq!(
+            F::checked_softmax_weighted_cross_entropy_with_gradient(&x, &mix, 53, m)?,
+            F::checked_softmax_weighted_cross_entropy_with_gradient(&x, &scale, 53, m)?
+        );
+    }
+    assert_eq!(
+        F::checked_softmax_weighted_cross_entropy(&x, &uniform, 53, Nearest),
+        Err(Error::Domain)
+    );
+    assert_eq!(
+        F::checked_softmax_weighted_cross_entropy(&x, &mix[..2], 53, Nearest),
+        Err(Error::Domain)
+    );
+    assert_eq!(
+        F::checked_softmax_weighted_cross_entropy(&x, &[f(1.), f(-1.), f(3.)], 53, Nearest),
+        Err(Error::Domain)
+    );
+    Ok(())
+}
+
+#[test]
+fn soft_targets_at_extreme_logits() -> Result<()> {
+    let x = [f(10000.), f(10000.), f(0.)];
+    let w = [f(2.), f(1.), f(1.)];
+    let (loss, g) =
+        F::checked_softmax_weighted_cross_entropy_with_gradient(&x, &w, 53, TowardNegative)?;
+    assert!(loss > f(2500.));
+    assert!(g[0] < f(0.) && g[0] > f(-1.).ldexp(-14000));
+    assert_eq!(g[1], f(0.25).round(53, Nearest).next_down());
+    assert_eq!(g[2], f(-0.25));
+    let y = F::checked_softmax_weighted_cross_entropy_with_gradient(&x, &w, 53, TowardPositive)?.1;
+    assert_eq!(y[1], f(0.25));
+    assert_eq!(y[2], f(-0.25).round(53, Nearest).next_up());
+    Ok(())
+}

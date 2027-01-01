@@ -60,6 +60,21 @@ corresponding direction entry before calling these functions. Invalid
 indices, mismatched lengths and nonfinite inputs give `Error::Domain`.
 A sum of independently rounded probabilities can differ from one.
 
+### Soft targets and label smoothing
+
+`checked_softmax_weighted_cross_entropy` accepts one nonnegative
+weight per logit. The weights can represent a distribution, class
+counts or a mixture of labels. The library forms qᵢ = wᵢ / Σ wⱼ
+exactly from the supplied binary inputs. The loss is −Σ qᵢ log pᵢ.
+Its `_with_gradient` variant also returns p − q. At least one weight
+must be positive. The alignment limits in the normalization section
+apply to each row of weights.
+
+For 10% label smoothing with three classes and class 1 as the target,
+use weights `[1, 28, 1]`. This gives the target probability 0.9 + 0.1/3
+without rounding any thirds. Scaling all weights by the same positive
+power of two preserves the result.
+
 ## Binary loss
 
 `x.checked_binary_cross_entropy_with_logits(&target, p, mode)` computes

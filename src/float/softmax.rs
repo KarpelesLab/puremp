@@ -4,6 +4,8 @@ use crate::{Error, Int, Result, special::bounds::Bounds as B};
 use RoundingMode::{TowardNegative as Down, TowardPositive as Up};
 use alloc::vec::Vec;
 
+mod targets;
+
 fn maximum(xs: &[Float]) -> Result<usize> {
     if xs.is_empty() || xs.iter().any(|x| !x.is_finite()) {
         return Err(Error::Domain);
@@ -132,6 +134,7 @@ impl Mass {
         let w = self.total.lo.precision();
         let one = B::integer(1, w);
         let minus_one = one.lo.neg();
+        let reciprocal = one.div(&self.total)?;
         let cap = if self.ties.is_power_of_two() && self.ties < self.weights.len() {
             Some(one.hi.checked_ldexp(-i64::from(self.ties.ilog2()))?)
         } else {
@@ -143,10 +146,10 @@ impl Mass {
                 if self.pivot == i && self.ties == 1 {
                     self.tail.div(&self.total)?.neg()
                 } else {
-                    weight.div(&self.total)?.sub(&one)
+                    weight.mul(&reciprocal)?.sub(&one)
                 }
             } else {
-                weight.div(&self.total)?
+                weight.mul(&reciprocal)?
             };
             // With k maxima and a nonempty tail, every probability
             // is strictly below 1/k. Target gradients are strictly

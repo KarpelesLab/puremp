@@ -307,7 +307,7 @@ impl M {
             .solve_columns(&evaluate(self, p, None).value)
     }
 
-    /// Evaluate f(A) and its Fréchet derivative Df(A)[E] together. A and
+    /// Evaluate f(A) and its Fréchet derivative `Df(A)[E]` together. A and
     /// E must be square and of the same size. E need not commute with A.
     pub fn evaluate_polynomial_with_jvp(&self, f: &Poly<Q>, e: &Self) -> Option<(Self, Self)> {
         if !self.is_square() || self.rows != e.rows || self.cols != e.cols {
@@ -323,7 +323,7 @@ impl M {
     }
 
     /// Adjoint derivative under the Frobenius inner product. For real
-    /// coefficients the adjoint takes G to Df(Aᵀ)[G].
+    /// coefficients the adjoint takes G to `Df(Aᵀ)[G]`.
     pub fn polynomial_vjp(&self, f: &Poly<Q>, g: &Self) -> Option<Self> {
         self.transpose().polynomial_jvp(f, g)
     }

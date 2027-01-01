@@ -88,8 +88,10 @@ the correction from the tail. If the correction has a certified
 sign, directed rounding can still distinguish the result from d
 even with a gap of thousands of bits. For tied maxima, equal
 exponentials share signed coefficients. A further test combines
-products with matching linear terms for up to 64 distinct lower
-teacher logits. Unresolved rounding still returns `ResourceLimit`.
+products of the 64 largest distinct lower teacher weights with
+matching linear terms. For wider rows it encloses all remaining
+products together, including cross terms. Unresolved rounding
+still returns `ResourceLimit`.
 
 When the teacher and student nearly agree, subtracting two log
 normalizers can demand thousands of extra bits. Choose a teacher

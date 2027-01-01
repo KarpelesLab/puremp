@@ -77,8 +77,22 @@ impl Split {
         let w = a.total.lo.precision();
         let mut counts = alloc::vec![Int::ZERO;self.groups.len()];
         let mut rest = BoundsSum::default();
-        for (i, (k, n, _)) in self.groups.iter().enumerate() {
-            for (j, (l, q, _)) in self.groups[..=i].iter().enumerate() {
+        // Expand only the largest weights. With h their sum and s
+        // the sum of all smaller weights, t² = h² + s(t+h). Sum s
+        // directly, since t−h can lose every significant bit.
+        let (small, large) = self.groups.split_at(self.groups.len().saturating_sub(64));
+        if !small.is_empty() {
+            let weight = |groups: &[(usize, usize, B)]| {
+                let mut sum = BoundsSum::default();
+                for (k, n, _) in groups {
+                    sum.push_scaled(&a.weights[*k], &Int::from(*n))?;
+                }
+                sum.finish(w)
+            };
+            rest.push(&weight(small)?.mul(&self.tail.add(&weight(large)?))?)?;
+        }
+        for (i, (k, n, _)) in large.iter().enumerate() {
+            for (j, (l, q, _)) in large[..=i].iter().enumerate() {
                 let mut count = Int::from(*n).mul(&Int::from(*q));
                 if i != j {
                     count = count.mul_u64(2);
@@ -141,9 +155,8 @@ impl Split {
                         .add(&self.tail.mul(&self.tail)?.mul(&diff)?);
                     let den = square.mul(&a.total)?.mul(&a.total)?;
                     let trial = corrected(&leading, &num.div(&den)?.neg(), p, m)?;
-                    // Only expand the square for a short list of
-                    // distinct exponents and an unresolved boundary.
-                    if trial.is_some() || self.groups.len() > 64 {
+                    // Only expand products for an unresolved boundary.
+                    if trial.is_some() {
                         trial
                     } else {
                         if products.is_none() {

@@ -476,13 +476,19 @@ fn kl_gradient_cancels_two_exponential_orders() -> Result<()> {
     // z = exp(-5000). The teacher partition is 2+4z+z²+5z³.
     // The derivative at class 2 is 1250 + 23750 z³ + O(z⁴).
     let at = |k: i32| f(-5000. * f64::from(k));
-    let x = [3, 2, 0, 1, 3, 1, 3, 1, 3, 3, 0, 1].map(at);
-    let y = [1, 0, 3, 3, 1, 3, 1, 3, 1, 0, 2, 3].map(at);
-    for m in MODES {
-        let (_, dx, _) = F::checked_softmax_kl_divergence_with_gradients(&x, &y, 53, m)?;
-        let bound = f(1250.).round(53, Nearest);
-        let up = matches!(m, TowardPositive | AwayFromZero);
-        assert_eq!(dx[2], if up { bound.next_up() } else { bound });
+    let mut x = [3, 2, 0, 1, 3, 1, 3, 1, 3, 3, 0, 1].map(at).to_vec();
+    let mut y = [1, 0, 3, 3, 1, 3, 1, 3, 1, 0, 2, 3].map(at).to_vec();
+    // Adding distinct terms of order z⁴ or smaller leaves the z³
+    // coefficient intact and exceeds the explicit product budget.
+    for extra in [0, 72] {
+        x.extend((0..extra).map(|i| f(-20000. - f64::from(i))));
+        y.extend((0..extra).map(|i| f(-20000. - f64::from(i))));
+        for m in MODES {
+            let (_, dx, _) = F::checked_softmax_kl_divergence_with_gradients(&x, &y, 53, m)?;
+            let bound = f(1250.).round(53, Nearest);
+            let up = matches!(m, TowardPositive | AwayFromZero);
+            assert_eq!(dx[2], if up { bound.next_up() } else { bound });
+        }
     }
     Ok(())
 }

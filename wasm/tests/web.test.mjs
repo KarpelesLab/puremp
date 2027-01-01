@@ -20,6 +20,12 @@ test('web module initializes from a Wasm response and evaluates expressions', as
     const design = new RationalMatrix(1, 2, row);
     row.free();
     assert.equal(design.pseudoinverse().get(1,0).toString(), '2/5');
+    const gram = design.transpose().mul(design);
+    assert.equal(gram.drazinIndex(), 1);
+    assert.equal(gram.drazinInverse().get(1,0).toString(), '2/25');
+    assert.equal(gram.spectralProjector(new Rational('5')).rank(), 1);
+    assert.deepEqual(Array.from(gram.jordanBlockLengths(new Rational('0'))), [1]);
+    gram.free();
     design.free();
     const generator = new IntVector();
     generator.push(new Int('5'));

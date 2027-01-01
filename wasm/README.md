@@ -196,6 +196,13 @@ console.log(c.mul(r).get(0, 1).toString());  // 2
   `mul`, `determinant()`, `inverse()`, `rank()` and `rref()`.
 - `skeletonIndices()` packs zero-based row and column pairs into a
   `Uint32Array`. `imageBasis()` and `rightKernelBasis()` give column bases.
+  `imageAndKernel()` computes the two bases together.
+- For a rational eigenvalue `x`, `jordanBlockLengths(x)` returns ascending
+  lengths as a `Uint32Array`. `jordanBasis(x)` groups the columns by chain,
+  eigenvector first. `spectralProjector(x)` gives the projection onto
+  the full generalized eigenspace. See [Jordan chains](../docs/exact_linear_algebra.md#rational-jordan-chains).
+- `drazinInverse()` inverts a square matrix on its stable image.
+  `groupInverse()` requires `drazinIndex()` to be zero or one.
 - `solveColumns(b)` requires a unique solution. `solveAffine(b)`
   returns `[p,k]` representing every solution `p.add(k.mul(z))`.
 - `leastSquares(b)`, `ridgeLeastSquares(b,lambda)`, `weightedLeastSquares(b,w)`

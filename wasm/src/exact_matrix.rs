@@ -156,6 +156,66 @@ impl RationalMatrix {
         pair(self.0.rank_factorization())
     }
 
+    /// Image and right kernel bases from a single elimination.
+    #[wasm_bindgen(js_name=imageAndKernel)]
+    pub fn image_and_kernel(&self) -> JsResult<Vec<RationalMatrix>> {
+        if shape(self.cols(), self.cols()).is_err() {
+            shape(self.cols(), self.cols() - self.rank())?;
+        }
+        Ok(pair(self.0.image_and_kernel()))
+    }
+
+    /// Block lengths in ascending order.
+    #[wasm_bindgen(js_name=jordanBlockLengths)]
+    pub fn jordan_block_lengths(&self, eigenvalue: &Rational) -> JsResult<Vec<u32>> {
+        Ok(self
+            .0
+            .jordan_block_lengths(&eigenvalue.0)
+            .ok_or_else(invalid)?
+            .into_iter()
+            .map(|k| k as u32)
+            .collect())
+    }
+
+    /// One column per chain element, eigenvector first.
+    #[wasm_bindgen(js_name=jordanBasis)]
+    pub fn jordan_basis(&self, eigenvalue: &Rational) -> JsResult<Self> {
+        Ok(Self(
+            self.0.jordan_chains(&eigenvalue.0).ok_or_else(invalid)?.0,
+        ))
+    }
+
+    #[wasm_bindgen(js_name=spectralProjector)]
+    pub fn spectral_projector(&self, eigenvalue: &Rational) -> JsResult<Self> {
+        self.0
+            .spectral_projector(&eigenvalue.0)
+            .map(Self)
+            .ok_or_else(invalid)
+    }
+
+    #[wasm_bindgen(js_name=drazinInverse)]
+    pub fn drazin_inverse(&self) -> JsResult<Self> {
+        Ok(Self(self.0.drazin_inverse().ok_or_else(invalid)?.0))
+    }
+
+    #[wasm_bindgen(js_name=drazinIndex)]
+    pub fn drazin_index(&self) -> JsResult<usize> {
+        Ok(self
+            .0
+            .jordan_block_lengths(&Q::ZERO)
+            .ok_or_else(invalid)?
+            .pop()
+            .unwrap_or(0))
+    }
+
+    #[wasm_bindgen(js_name=groupInverse)]
+    pub fn group_inverse(&self) -> JsResult<Self> {
+        self.0
+            .group_inverse()
+            .map(Self)
+            .ok_or_else(|| JsError::new("expected square matrix of index at most one"))
+    }
+
     #[wasm_bindgen(js_name=imageBasis)]
     pub fn image_basis(&self) -> Self {
         Self(self.0.image_basis())

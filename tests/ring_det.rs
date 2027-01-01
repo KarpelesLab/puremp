@@ -84,3 +84,49 @@ fn berkowitz_matches_bareiss_over_rational() {
     let m = Matrix::from_rows(vec![vec![r(1, 2), r(1, 3)], vec![r(1, 4), r(2, 3)]]);
     assert_eq!(RingMatrix::det(&m), m.determinant());
 }
+
+#[test]
+fn weighted_cycles_paths_and_triangular_blocks() {
+    // Two cycles with weights -6 and 20, one path to a cycle,
+    // one isolated vertex and a fixed point with weight -2.
+    let a = Matrix::from_fn(8, 8, |i, j| {
+        let (target, w) = [
+            (3, 3),
+            (7, 5),
+            (0, 7),
+            (0, -2),
+            (4, -2),
+            (5, 0),
+            (2, 1),
+            (1, 4),
+        ][i];
+        Int::from(if j == target { w } else { 0 })
+    });
+    // X³(X+2)(X²+6)(X²-20)
+    let expected = [0, 0, 0, -240, -120, -28, -14, 2, 1].map(Int::from);
+    assert_eq!(a.charpoly(), expected);
+    assert_eq!(a.transpose().charpoly(), expected);
+    let b = Matrix::from_fn(5, 5, |i, j| {
+        Int::from(if i == j {
+            i as i32 - 2
+        } else if j > i {
+            19
+        } else {
+            0
+        })
+    });
+    let expected = [0, 4, 0, -5, 0, 1].map(Int::from);
+    assert_eq!(b.charpoly(), expected);
+    assert_eq!(b.transpose().charpoly(), expected);
+    let m = Int::from(6);
+    let cycle = Matrix::from_fn(4, 4, |i, j| {
+        puremp::ModInt::new(
+            Int::from(if j == (i + 1) % 4 { [1, 2, 1, 3][i] } else { 0 }),
+            m.clone(),
+        )
+    });
+    assert_eq!(
+        cycle.charpoly(),
+        [0, 0, 0, 0, 1].map(|x| puremp::ModInt::new(x.into(), m.clone()))
+    );
+}

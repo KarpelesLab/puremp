@@ -229,6 +229,7 @@ impl<T: Clone + core::ops::Neg<Output = T>> Matrix<crate::Complex<T>> {
     }
 }
 
+mod characteristic;
 #[cfg(all(feature = "float", feature = "complex"))]
 mod complex;
 #[cfg(feature = "int")]
@@ -2041,6 +2042,8 @@ matrix_binop!(Mul, mul, MulAssign, mul_assign);
 /// For `Int`/`Rational` the inherent [`Matrix::determinant`] (Bareiss) is faster,
 /// and for a genuine field [`FieldMatrix::determinant`] (Gaussian) is faster;
 /// these are the universal fallback. Cost is `O(n⁴)` ring multiplications.
+/// Exact triangular matrices and those with at most one nonzero per
+/// row or per column use `O(n²)` operations via their diagonal or cycles.
 pub trait RingMatrix<T: Ring> {
     /// The characteristic polynomial `det(x·I − self)` as coefficients from the
     /// constant term up: `charpoly()[i]` is the coefficient of `xⁱ`, so
@@ -2069,6 +2072,12 @@ impl<T: Ring> RingMatrix<T> for Matrix<T> {
             n > 0,
             "RingMatrix::charpoly: 0×0 matrix has no ring context"
         );
+        if T::EXACT
+            && n >= 4
+            && let Some(c) = characteristic::structured(self)
+        {
+            return c;
+        }
         let one = self.get(0, 0).one();
         let zero = self.get(0, 0).zero();
         // `v` = characteristic polynomial of the leading r×r block, high-degree

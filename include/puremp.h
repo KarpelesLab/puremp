@@ -1786,6 +1786,13 @@ PurempFMatrix *puremp_fmatrix_softmax_cross_entropy(const PurempFMatrix *x,
     const size_t *targets, size_t count, uint64_t precision, int rounding);
 PurempFMatrix *puremp_fmatrix_softmax_cross_entropy_with_gradient(const PurempFMatrix *x,
     const size_t *targets, size_t count, uint64_t precision, int rounding);
+/* Soft labels. Nonnegative weights must match the logits in shape
+ * and have positive row sums. The gradient form appends one column
+ * per class after the loss column. */
+PurempFMatrix *puremp_fmatrix_softmax_weighted_cross_entropy(const PurempFMatrix *x,
+    const PurempFMatrix *weights, uint64_t precision, int rounding);
+PurempFMatrix *puremp_fmatrix_softmax_weighted_cross_entropy_with_gradient(const PurempFMatrix *x,
+    const PurempFMatrix *weights, uint64_t precision, int rounding);
 /* Nonnegative epsilon goes inside the square root. Every denominator must be positive. */
 PurempFMatrix *puremp_fmatrix_layer_norm(const PurempFMatrix *x, const PurempFloat *epsilon, uint64_t precision, int rounding);
 PurempFMatrix *puremp_fmatrix_layer_norm_jvp(const PurempFMatrix *x, const PurempFMatrix *v,

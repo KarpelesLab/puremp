@@ -14,6 +14,7 @@ from . import (Float, FloatMatrix, Int, RoundingMode, _CInt, _F, _FM, _Size,
 __all__ = [
     "softmax", "log_softmax", "softmax_entropy", "softmax_kl_divergence",
     "softmax_cross_entropy", "softmax_cross_entropy_with_gradient",
+    "softmax_weighted_cross_entropy", "softmax_weighted_cross_entropy_with_gradient",
     "softmax_jvp", "log_softmax_jvp", "layer_norm", "layer_norm_jvp",
     "rms_norm", "rms_norm_jvp", "l2_normalize", "l2_normalize_jvp",
     "cosine_similarity", "cosine_similarity_with_gradients",
@@ -24,6 +25,7 @@ __all__ = [
 for _name in ("softmax", "log_softmax", "softmax_entropy", "l2_normalize"):
     _fm.optional(_name, _FM, _FM, _U64, _CInt)
 for _name in ("softmax_jvp", "log_softmax_jvp", "softmax_kl_divergence",
+              "softmax_weighted_cross_entropy", "softmax_weighted_cross_entropy_with_gradient",
               "l2_normalize_jvp", "cosine_similarity", "cosine_similarity_with_gradients"):
     _fm.optional(_name, _FM, _FM, _FM, _U64, _CInt)
 for _name in ("layer_norm", "rms_norm"):
@@ -113,6 +115,20 @@ def softmax_cross_entropy(x, target, precision=None, rounding=RoundingMode.NEARE
 def softmax_cross_entropy_with_gradient(x, target, precision=None, rounding=RoundingMode.NEAREST):
     """Return (loss, gradient) with the logit gradient rounded directly."""
     return _loss(x, target, precision, rounding, True)
+
+
+def softmax_weighted_cross_entropy(x, weights, precision=None, rounding=RoundingMode.NEAREST):
+    """Cross-entropy for soft targets normalized by the sum of the supplied weights."""
+    return _rows("softmax_weighted_cross_entropy", x, precision, rounding, weights, scalar=True)
+
+
+def softmax_weighted_cross_entropy_with_gradient(x, weights, precision=None,
+                                                 rounding=RoundingMode.NEAREST):
+    """Soft-target loss and logit gradient for nonnegative counts or weights."""
+    result = _rows("softmax_weighted_cross_entropy_with_gradient", x, precision, rounding, weights)
+    if isinstance(result, FloatMatrix):
+        return result.columns(0, 1), result.columns(1, x.cols)
+    return result[0], result[1:]
 
 
 def softmax_jvp(x, v, precision=None, rounding=RoundingMode.NEAREST):

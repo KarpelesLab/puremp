@@ -148,6 +148,29 @@ operation! {
     }
 }
 
+operation! {
+    /// One loss per row for nonnegative weights normalized by their row sum.
+    fn puremp_fmatrix_softmax_weighted_cross_entropy(x:PurempFMatrix, weights:PurempFMatrix; p:u64, rounding:c_int) -> PurempFMatrix {
+        let m=checked_mode(p,rounding)?;
+        rows(x,Some(weights),1,|_,a,b,out|{
+            out.push(Float::checked_softmax_weighted_cross_entropy(a,b,p,m).ok()?);
+            Some(())
+        })
+    }
+}
+operation! {
+    /// Soft-label losses in the first column followed by the logit gradients.
+    fn puremp_fmatrix_softmax_weighted_cross_entropy_with_gradient(x:PurempFMatrix, weights:PurempFMatrix; p:u64, rounding:c_int) -> PurempFMatrix {
+        let m=checked_mode(p,rounding)?;
+        rows(x,Some(weights),x.cols().checked_add(1)?,|_,a,b,out|{
+            let(loss,g)=Float::checked_softmax_weighted_cross_entropy_with_gradient(a,b,p,m).ok()?;
+            out.push(loss);
+            out.extend(g);
+            Some(())
+        })
+    }
+}
+
 macro_rules! categorical {
     ($name:ident, $gradient:literal) => {
         /// One target index per row. The first result column holds losses

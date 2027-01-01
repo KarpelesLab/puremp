@@ -92,6 +92,20 @@ class LearningTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             x.columns(2, 2)
 
+    def test_soft_targets(self):
+        loss, g = ml.softmax_weighted_cross_entropy_with_gradient([0, 0], [1, 3], precision=80)
+        self.assertEqual(loss, ml.softmax_weighted_cross_entropy([0, 0], [2, 6], 80))
+        self.assertEqual(g, (.25, -.25))
+        x = FloatMatrix([[0, 0], [0, 0]], 80)
+        y = FloatMatrix([[1, 3], [3, 1]])
+        a, b = ml.softmax_weighted_cross_entropy_with_gradient(x, y)
+        self.assertEqual(a, ml.softmax_weighted_cross_entropy(x, y))
+        self.assertEqual(b, FloatMatrix([[.25, -.25], [-.25, .25]]))
+        with self.assertRaises(ValueError):
+            ml.softmax_weighted_cross_entropy(x, x)
+        with self.assertRaises(ValueError):
+            ml.softmax_weighted_cross_entropy([0, 0], [-1, 3])
+
     def test_attention(self):
         q = FloatMatrix([[0], [1]], 53)
         k = FloatMatrix([[0], [0], [1]], 60)

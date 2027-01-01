@@ -45,6 +45,10 @@ static void categorical(const PurempFMatrix *x, const PurempFMatrix *v) {
     check(puremp_fmatrix_softmax_cross_entropy(x, labels, 2, 53, 0), 2, 1, (double[]){h, h});
     check(puremp_fmatrix_softmax_cross_entropy_with_gradient(x, labels, 2, 53, 0),
           2, 3, (double[]){h, -.5, .5, h, .5, -.5});
+    check(puremp_fmatrix_softmax_weighted_cross_entropy(x, v, 53, 0), 2, 1, (double[]){h, h});
+    check(puremp_fmatrix_softmax_weighted_cross_entropy_with_gradient(x, v, 53, 0),
+          2, 3, (double[]){h, -.5, .5, h, .5, -.5});
+    assert(!puremp_fmatrix_softmax_weighted_cross_entropy(v, x, 53, 0));
     assert(!puremp_fmatrix_softmax_cross_entropy(x, NULL, 2, 53, 0));
     assert(!puremp_fmatrix_softmax_cross_entropy(x, labels, 1, 53, 0));
     assert(!puremp_fmatrix_softmax_cross_entropy_with_gradient(x, (size_t[]){0, 2}, 2, 53, 0));

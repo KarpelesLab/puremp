@@ -31,6 +31,19 @@ For binary loss, the target can be any probability in [0, 1].
 Use `x.binary_cross_entropy_with_logits(target)` for just the loss.
 The sigmoid derivative is the second derivative of this loss.
 
+For soft labels or class counts, supply one nonnegative weight per
+class. Weights are normalized by the row sum, which must be positive.
+Use `ml.softmax_weighted_cross_entropy` for just the loss.
+
+```pycon
+>>> loss, g = ml.softmax_weighted_cross_entropy_with_gradient([0, 0], [1, 3])
+>>> g == (0.25, -0.25)
+True
+>>> loss == ml.softmax_weighted_cross_entropy([0, 0], [2, 6])
+True
+
+```
+
 ## Vectors and batches
 
 Pass a flat iterable for one example. Vector results are tuples of

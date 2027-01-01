@@ -183,6 +183,18 @@ divergence!(
     softmax_bhattacharyya_distance => softmaxBhattacharyyaDistance: checked_softmax_bhattacharyya_distance,
     softmax_bhattacharyya_distance_with_gradients => softmaxBhattacharyyaDistanceWithGradients: checked_softmax_bhattacharyya_distance_with_gradients
 );
+divergence!(
+    softmax_bhattacharyya_coefficient => softmaxBhattacharyyaCoefficient: checked_softmax_bhattacharyya_coefficient,
+    softmax_bhattacharyya_coefficient_with_gradients => softmaxBhattacharyyaCoefficientWithGradients: checked_softmax_bhattacharyya_coefficient_with_gradients
+);
+divergence!(
+    softmax_triangular_discrimination => softmaxTriangularDiscrimination: checked_softmax_triangular_discrimination,
+    softmax_triangular_discrimination_with_gradients => softmaxTriangularDiscriminationWithGradients: checked_softmax_triangular_discrimination_with_gradients
+);
+divergence!(
+    softmax_total_variation_distance => softmaxTotalVariationDistance: checked_softmax_total_variation_distance,
+    softmax_total_variation_distance_with_gradients => softmaxTotalVariationDistanceWithGradients: checked_softmax_total_variation_distance_with_gradients
+);
 
 #[wasm_bindgen]
 impl FloatVector {

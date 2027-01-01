@@ -2053,7 +2053,8 @@ PurempFMatrix *puremp_fmatrix_softmax_kl_divergence_with_gradients(const PurempF
 /* Symmetric comparisons of softmax distributions. Each result row
  * holds the value, optionally followed by all dx and then all dy.
  * Jensen-Shannon divergence and Bhattacharyya distance use nats.
- * Squared Hellinger distance equals one minus the affinity. */
+ * Squared Hellinger distance equals one minus the coefficient.
+ * Total variation chooses zero for the derivative of abs at zero. */
 PurempFMatrix *puremp_fmatrix_softmax_jensen_shannon_divergence(const PurempFMatrix *x,
     const PurempFMatrix *y, uint64_t precision, int rounding);
 PurempFMatrix *puremp_fmatrix_softmax_jensen_shannon_divergence_with_gradients(const PurempFMatrix *x,
@@ -2065,6 +2066,18 @@ PurempFMatrix *puremp_fmatrix_softmax_squared_hellinger_distance_with_gradients(
 PurempFMatrix *puremp_fmatrix_softmax_bhattacharyya_distance(const PurempFMatrix *x,
     const PurempFMatrix *y, uint64_t precision, int rounding);
 PurempFMatrix *puremp_fmatrix_softmax_bhattacharyya_distance_with_gradients(const PurempFMatrix *x,
+    const PurempFMatrix *y, uint64_t precision, int rounding);
+PurempFMatrix *puremp_fmatrix_softmax_bhattacharyya_coefficient(const PurempFMatrix *x,
+    const PurempFMatrix *y, uint64_t precision, int rounding);
+PurempFMatrix *puremp_fmatrix_softmax_bhattacharyya_coefficient_with_gradients(const PurempFMatrix *x,
+    const PurempFMatrix *y, uint64_t precision, int rounding);
+PurempFMatrix *puremp_fmatrix_softmax_triangular_discrimination(const PurempFMatrix *x,
+    const PurempFMatrix *y, uint64_t precision, int rounding);
+PurempFMatrix *puremp_fmatrix_softmax_triangular_discrimination_with_gradients(const PurempFMatrix *x,
+    const PurempFMatrix *y, uint64_t precision, int rounding);
+PurempFMatrix *puremp_fmatrix_softmax_total_variation_distance(const PurempFMatrix *x,
+    const PurempFMatrix *y, uint64_t precision, int rounding);
+PurempFMatrix *puremp_fmatrix_softmax_total_variation_distance_with_gradients(const PurempFMatrix *x,
     const PurempFMatrix *y, uint64_t precision, int rounding);
 /* Supply one zero-based target per row. The gradient variant returns
  * [loss, dloss/dx_0, ..., dloss/dx_(n-1)] for each row. */

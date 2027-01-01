@@ -55,6 +55,15 @@ static void categorical(const PurempFMatrix *x, const PurempFMatrix *v) {
     check(puremp_fmatrix_softmax_squared_hellinger_distance_with_gradients(x, x, 53, 0), 2, 5, (double[10]){0});
     check(puremp_fmatrix_softmax_bhattacharyya_distance(x, x, 53, 0), 2, 1, (double[]){0, 0});
     check(puremp_fmatrix_softmax_bhattacharyya_distance_with_gradients(x, x, 53, 0), 2, 5, (double[10]){0});
+    check(puremp_fmatrix_softmax_bhattacharyya_coefficient(x, x, 53, 0), 2, 1, (double[]){1, 1});
+    check(puremp_fmatrix_softmax_bhattacharyya_coefficient_with_gradients(x, x, 53, 0), 2, 5,
+          (double[10]){1, 0, 0, 0, 0, 1, 0, 0, 0, 0});
+    check(puremp_fmatrix_softmax_triangular_discrimination(x, x, 53, 0), 2, 1, (double[]){0, 0});
+    check(puremp_fmatrix_softmax_triangular_discrimination_with_gradients(x, x, 53, 0), 2, 5,
+          (double[10]){0});
+    check(puremp_fmatrix_softmax_total_variation_distance(x, x, 53, 0), 2, 1, (double[]){0, 0});
+    check(puremp_fmatrix_softmax_total_variation_distance_with_gradients(x, x, 53, 0), 2, 5,
+          (double[10]){0});
     assert(!puremp_fmatrix_softmax_kl_divergence_with_gradients(x, NULL, 53, 0));
     check(puremp_fmatrix_softmax_kl_divergence(x, x, 53, 0), 2, 1, (double[]){0, 0});
     check(puremp_fmatrix_softmax_kl_divergence_with_gradients(v, v, 53, 0),

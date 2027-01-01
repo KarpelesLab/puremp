@@ -95,8 +95,12 @@ True
 Use `ml.softmax_jensen_shannon_divergence` for a symmetric loss bounded
 by ln 2. `ml.softmax_squared_hellinger_distance` ranges from zero to one.
 `ml.softmax_bhattacharyya_distance` returns the negative logarithm of
-the overlap. All take two logit vectors or two matching batches.
-Append `_with_gradients` for the two gradients in argument order.
+the overlap, while `ml.softmax_bhattacharyya_coefficient` gives the
+overlap directly. `ml.softmax_triangular_discrimination` sums
+(Pᵢ − Qᵢ)² / (Pᵢ + Qᵢ). `ml.softmax_total_variation_distance` gives
+half the sum of absolute differences and takes sign(0) = 0 for a tie.
+All take two logit vectors or two matching batches. Append
+`_with_gradients` for the two gradients in argument order.
 
 ```pycon
 >>> metric = ml.softmax_jensen_shannon_divergence_with_gradients

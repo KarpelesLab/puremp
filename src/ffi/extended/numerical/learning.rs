@@ -200,6 +200,24 @@ divergence!(
     checked_softmax_bhattacharyya_distance,
     checked_softmax_bhattacharyya_distance_with_gradients
 );
+divergence!(
+    puremp_fmatrix_softmax_bhattacharyya_coefficient,
+    puremp_fmatrix_softmax_bhattacharyya_coefficient_with_gradients,
+    checked_softmax_bhattacharyya_coefficient,
+    checked_softmax_bhattacharyya_coefficient_with_gradients
+);
+divergence!(
+    puremp_fmatrix_softmax_triangular_discrimination,
+    puremp_fmatrix_softmax_triangular_discrimination_with_gradients,
+    checked_softmax_triangular_discrimination,
+    checked_softmax_triangular_discrimination_with_gradients
+);
+divergence!(
+    puremp_fmatrix_softmax_total_variation_distance,
+    puremp_fmatrix_softmax_total_variation_distance_with_gradients,
+    checked_softmax_total_variation_distance,
+    checked_softmax_total_variation_distance_with_gradients
+);
 
 operation! {
     /// A column of cosine similarities, one per pair of rows.

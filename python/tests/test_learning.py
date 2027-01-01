@@ -152,7 +152,10 @@ class LearningTests(unittest.TestCase):
         y = FloatMatrix([[-2, 0], [9999, 0], [1, 1]], 113)
         for name, ref in (("softmax_jensen_shannon_divergence", 0.01830558979742836),
                           ("softmax_squared_hellinger_distance", 0.018508152336770982),
-                          ("softmax_bhattacharyya_distance", 0.018681571297845256)):
+                          ("softmax_bhattacharyya_distance", 0.018681571297845256),
+                          ("softmax_bhattacharyya_coefficient", 0.981491847663229),
+                          ("softmax_triangular_discrimination", 0.07167662362464736),
+                          ("softmax_total_variation_distance", 0.14973849934787757)):
             value = getattr(ml, name)
             both = getattr(ml, name + "_with_gradients")
             self.assertAlmostEqual(float(value(x[0], y[0])), ref)
@@ -162,7 +165,7 @@ class LearningTests(unittest.TestCase):
                 self.assertEqual((loss, b, a), both(y, x, 64, m))
                 self.assertEqual(loss, value(x, y, 64, m))
                 self.assertGreater(loss[1, 0], 0)
-                self.assertEqual(loss[2, 0], 0)
+                self.assertEqual(loss[2, 0], int(name == "softmax_bhattacharyya_coefficient"))
                 self.assertEqual(a[2], (0, 0))
                 for i in range(3):
                     self.assertEqual((loss[i, 0], a[i], b[i]), both(x[i], y[i], 64, m))

@@ -12,6 +12,9 @@ enum Metric {
     JensenShannon,
     HellingerSquared,
     Bhattacharyya,
+    Affinity,
+    Triangular,
+    Variation,
 }
 
 struct Class {
@@ -109,6 +112,146 @@ fn overlap(classes: &[Class], w: u64) -> Result<(B, B)> {
 struct Side<'a> {
     xs: &'a [Float],
     mass: &'a Mass,
+}
+
+// Finite logits give strictly positive probabilities. An analytic
+// strict bound can therefore settle the rounding of a saturated value.
+fn below(mut v: B, max: u64, p: u64, m: RoundingMode) -> Result<Option<Float>> {
+    let upper = B::integer(max, v.hi.precision()).hi;
+    let open = v.hi >= upper;
+    if open {
+        v.hi = upper;
+    }
+    round_interval(&v, p, m, false, open)
+}
+
+// Total variation is piecewise linear in the probabilities. At an
+// exact tie take the midpoint of the subdifferential. Equal shifted
+// logits permit an exact tie test by cancelling identical weights.
+fn variation<const GRAD: bool>(
+    x: Side<'_>,
+    y: Side<'_>,
+    classes: &[Class],
+    gaps: &[B],
+    p: u64,
+    m: RoundingMode,
+) -> Result<Option<LossGradients>> {
+    let w = x.mass.total.lo.precision();
+    let zero = Float::zero(w);
+    let mut change = None;
+    let mut total = BoundsSum::default();
+    let mut signs = Vec::with_capacity(if GRAD { classes.len() } else { 0 });
+    let unit = half(&B::integer(1, w))?.lo;
+    for (i, (class, gap)) in classes.iter().zip(gaps).enumerate() {
+        let mut delta = class.delta.clone();
+        if delta.lo <= zero && delta.hi >= zero && is_zero(gap) && !is_zero(&delta) {
+            if change.is_none() {
+                change = Some(backward::partition_change(
+                    x.xs, y.xs, x.mass, y.mass, w, None,
+                )?);
+            }
+            delta = x.mass.weights[i]
+                .mul(change.as_ref().unwrap())?
+                .div(&x.mass.total)?
+                .div(&y.mass.total)?;
+        }
+        let sign = if delta.lo > zero {
+            total.push(&delta)?;
+            unit.clone()
+        } else if delta.hi < zero {
+            total.push(&delta.neg())?;
+            unit.neg()
+        } else if is_zero(&delta) {
+            zero.clone()
+        } else {
+            return Ok(None);
+        };
+        if GRAD {
+            signs.push(sign);
+        }
+    }
+    let Some(value) = below(half(&total.finish(w)?)?, 1, p, m)? else {
+        return Ok(None);
+    };
+    if !GRAD {
+        return Ok(Some((value, Vec::new(), Vec::new())));
+    }
+    let derivative = |side: Side<'_>, signs: &[Float]| -> Result<_> {
+        let a = side.mass;
+        let gaps = signs
+            .iter()
+            .map(|s| difference(s, &signs[a.pivot], w))
+            .collect::<Result<Vec<_>>>()?;
+        let mean = a.mean(&gaps, w)?;
+        jacobian(a, side.xs, &gaps, &mean, p, m)
+    };
+    let Some(dx) = derivative(x, &signs)? else {
+        return Ok(None);
+    };
+    for v in &mut signs {
+        v.neg_assign();
+    }
+    let Some(dy) = derivative(y, &signs)? else {
+        return Ok(None);
+    };
+    Ok(Some((value, dx, dy)))
+}
+
+fn triangular(classes: &[Class], w: u64) -> Result<B> {
+    let mut total = BoundsSum::default();
+    for Class { a, b, delta } in classes {
+        total.push(&delta.mul(delta)?.div(&a.add(b))?)?;
+    }
+    total.finish(w)
+}
+
+// The derivative with respect to P is 1 - 4r² for r = Q/(P+Q).
+// Center at a maximum of P. Compute r_i-r_j from the change in log
+// odds to retain small differences, even when both round to one.
+fn triangular_gradient(
+    x: Side<'_>,
+    y: Side<'_>,
+    p: u64,
+    m: RoundingMode,
+) -> Result<Option<Vec<Float>>> {
+    let a = x.mass;
+    let b = y.mass;
+    let w = a.total.lo.precision();
+    let i = a.pivot;
+    let parts = |k: usize| -> Result<_> {
+        let u = a.weights[k].mul(&b.total)?;
+        let v = b.weights[k].mul(&a.total)?;
+        let sum = u.add(&v);
+        Ok((u.div(&sum)?, v.div(&sum)?))
+    };
+    let (s, r) = parts(i)?;
+    let one = B::integer(1, w).lo;
+    let mut terms = Vec::with_capacity(x.xs.len());
+    for j in 0..x.xs.len() {
+        let d = shifted_gap(&y.xs[j], &y.xs[i], &x.xs[j], &x.xs[i], w)?;
+        if is_zero(&d) {
+            terms.push(B::integer(0, w));
+            continue;
+        }
+        let (t, q) = parts(j)?;
+        let diff = if d.magnitude() <= one {
+            r.mul(&t)?.mul(&expm1(&d, w)?)?.neg()
+        } else {
+            r.mul(&t)?.sub(&s.mul(&q)?)
+        };
+        terms.push(diff.mul(&r.add(&q))?);
+    }
+    let mean = a.mean(&terms, w)?;
+    let four = B::integer(4, w);
+    let mut out = Vec::with_capacity(terms.len());
+    for (t, u) in terms.iter().zip(&a.weights) {
+        let v = t.sub(&mean).mul(u)?.mul(&four)?.div(&a.total)?;
+        let Some(z) = round(&v, p, m)? else {
+            return Ok(None);
+        };
+        out.push(z);
+    }
+    Ok(Some(out))
 }
 
 // The normalized geometric mean R is softmax((x+y)/2). In particular
@@ -286,23 +429,32 @@ impl Metric {
                 .collect::<Result<Vec<_>>>()?;
             if gaps.iter().all(is_zero) {
                 let zeros = || Float::zeros(if GRAD { xs.len() } else { 0 }, p);
-                return Ok(Some((Float::zero(p), zeros(), zeros())));
+                let value = if matches!(self, Self::Affinity) {
+                    B::integer(1, p).lo
+                } else {
+                    Float::zero(p)
+                };
+                return Ok(Some((value, zeros(), zeros())));
             }
             let (a, b) = (Mass::new(xs, i, w)?, Mass::new(ys, j, w)?);
             let classes = classes(&a, &b, &gaps, w)?;
+            let x = Side { xs, mass: &a };
+            let y = Side { xs: ys, mass: &b };
             let mut affinity = None;
             let loss = match self {
                 Self::JensenShannon => round(&jensen_shannon(&classes, w)?, p, m)?,
-                Self::HellingerSquared => {
-                    let (mut h, _) = overlap(&classes, w)?;
-                    // All input logits are finite. The distributions
-                    // have strictly positive overlap, hence H² < 1.
-                    let one = B::integer(1, w).lo;
-                    let open = h.hi >= one;
-                    if open {
-                        h.hi = one;
-                    }
-                    round_interval(&h, p, m, false, open)?
+                Self::Variation => return variation::<GRAD>(x, y, &classes, &gaps, p, m),
+                Self::Triangular => below(triangular(&classes, w)?, 2, p, m)?,
+                Self::HellingerSquared | Self::Affinity => {
+                    let (h, c) = overlap(&classes, w)?;
+                    // Since exact equality was excluded, 0 < C < 1.
+                    let value = if matches!(self, Self::Affinity) {
+                        c.clone()
+                    } else {
+                        h
+                    };
+                    affinity = Some(c);
+                    below(value, 1, p, m)?
                 }
                 Self::Bhattacharyya => {
                     let (h, c) = overlap(&classes, w)?;
@@ -322,18 +474,38 @@ impl Metric {
             if !GRAD {
                 return Ok(Some((loss, Vec::new(), Vec::new())));
             }
-            let x = Side { xs, mass: &a };
-            let y = Side { xs: ys, mass: &b };
             let gradient = |x, y| -> Result<Option<Vec<Float>>> {
-                let v = self.gradient(x, y, affinity.as_ref(), p, m)?;
-                if v.is_some() || matches!(self, Self::JensenShannon) {
-                    return Ok(v);
+                if matches!(self, Self::Triangular) {
+                    return triangular_gradient(x, y, p, m);
                 }
-                let scale = match self {
-                    Self::HellingerSquared => Some(overlap(&classes, w)?.1),
-                    _ => None,
+                // The affinity gradient is minus the Hellinger-squared
+                // gradient. Reverse directed rounding before negation.
+                let negate = matches!(self, Self::Affinity);
+                let m = match (negate, m) {
+                    (true, Down) => Up,
+                    (true, Up) => Down,
+                    _ => m,
                 };
-                geometric_gradient(x, y, scale.as_ref(), p, m)
+                let normalize = matches!(self, Self::Bhattacharyya);
+                let mut v =
+                    self.gradient(x, y, if normalize { affinity.as_ref() } else { None }, p, m)?;
+                if v.is_none() && !matches!(self, Self::JensenShannon) {
+                    v = geometric_gradient(
+                        x,
+                        y,
+                        if normalize { None } else { affinity.as_ref() },
+                        p,
+                        m,
+                    )?;
+                }
+                if negate && let Some(row) = &mut v {
+                    for z in row {
+                        if !z.is_zero() {
+                            z.neg_assign();
+                        }
+                    }
+                }
+                Ok(v)
             };
             let Some(dx) = gradient(x, y)? else {
                 return Ok(None);
@@ -425,5 +597,71 @@ impl Float {
         m: RoundingMode,
     ) -> Result<(Self, Vec<Self>, Vec<Self>)> {
         Metric::Bhattacharyya.evaluate::<true>(xs, ys, p, m)
+    }
+
+    /// Bhattacharyya coefficient Σ √(PᵢQᵢ) for two softmax distributions.
+    /// Inputs must be finite, nonempty and equally long.
+    pub fn checked_softmax_bhattacharyya_coefficient(
+        xs: &[Self],
+        ys: &[Self],
+        p: u64,
+        m: RoundingMode,
+    ) -> Result<Self> {
+        Ok(Metric::Affinity.evaluate::<false>(xs, ys, p, m)?.0)
+    }
+
+    /// [Bhattacharyya coefficient](Self::checked_softmax_bhattacharyya_coefficient)
+    /// and gradients for both logit vectors.
+    pub fn checked_softmax_bhattacharyya_coefficient_with_gradients(
+        xs: &[Self],
+        ys: &[Self],
+        p: u64,
+        m: RoundingMode,
+    ) -> Result<(Self, Vec<Self>, Vec<Self>)> {
+        Metric::Affinity.evaluate::<true>(xs, ys, p, m)
+    }
+
+    /// Triangular discrimination Σ (Pᵢ − Qᵢ)² / (Pᵢ + Qᵢ) for two softmax distributions.
+    /// Inputs must be finite, nonempty and equally long.
+    pub fn checked_softmax_triangular_discrimination(
+        xs: &[Self],
+        ys: &[Self],
+        p: u64,
+        m: RoundingMode,
+    ) -> Result<Self> {
+        Ok(Metric::Triangular.evaluate::<false>(xs, ys, p, m)?.0)
+    }
+
+    /// [Triangular discrimination](Self::checked_softmax_triangular_discrimination)
+    /// and gradients for both logit vectors.
+    pub fn checked_softmax_triangular_discrimination_with_gradients(
+        xs: &[Self],
+        ys: &[Self],
+        p: u64,
+        m: RoundingMode,
+    ) -> Result<(Self, Vec<Self>, Vec<Self>)> {
+        Metric::Triangular.evaluate::<true>(xs, ys, p, m)
+    }
+
+    /// Total variation distance ½ Σ |Pᵢ − Qᵢ| for two softmax distributions.
+    /// Inputs must be finite, nonempty and equally long.
+    pub fn checked_softmax_total_variation_distance(
+        xs: &[Self],
+        ys: &[Self],
+        p: u64,
+        m: RoundingMode,
+    ) -> Result<Self> {
+        Ok(Metric::Variation.evaluate::<false>(xs, ys, p, m)?.0)
+    }
+
+    /// [Total variation distance ½](Self::checked_softmax_total_variation_distance)
+    /// and gradients for both logit vectors. At ties Pᵢ = Qᵢ the absolute-value subgradient is zero.
+    pub fn checked_softmax_total_variation_distance_with_gradients(
+        xs: &[Self],
+        ys: &[Self],
+        p: u64,
+        m: RoundingMode,
+    ) -> Result<(Self, Vec<Self>, Vec<Self>)> {
+        Metric::Variation.evaluate::<true>(xs, ys, p, m)
     }
 }

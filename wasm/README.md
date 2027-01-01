@@ -437,7 +437,10 @@ the other arguments. Scalar methods default to the input precision.
   `rmsNormJvp`, passing the direction before any other arguments.
 
 Compare two logit vectors with `softmaxJensenShannonDivergence`,
-`softmaxSquaredHellingerDistance` or `softmaxBhattacharyyaDistance`.
+`softmaxSquaredHellingerDistance`, `softmaxBhattacharyyaDistance`,
+`softmaxBhattacharyyaCoefficient`, `softmaxTriangularDiscrimination`
+or `softmaxTotalVariationDistance`. Total variation uses the zero
+subgradient of the absolute value at equal probabilities.
 Pass the second vector, precision and optional rounding mode. Each
 method also has a `WithGradients` variant returning a `PairGradients`
 object with `value`, `dx` and `dy`.

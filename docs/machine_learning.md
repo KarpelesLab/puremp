@@ -114,6 +114,12 @@ corresponding direction entry before calling these functions. Invalid
 indices, mismatched lengths and nonfinite inputs give `Error::Domain`.
 A sum of independently rounded probabilities can differ from one.
 
+For softmax and log-softmax directional derivatives, tied maximum
+logits can give an exactly representable leading term. Refinement
+separates this term from the contribution of the remaining classes.
+The softmax derivative can also need the square of the tail when
+the first correction cancels.
+
 ### Symmetric comparisons
 
 For two logit vectors x and y, let P and Q denote their softmax
@@ -125,13 +131,25 @@ Bhattacharyya coefficient. Each method accepts `(&x, &y, p, mode)`.
 | `checked_softmax_jensen_shannon_divergence` | (KL(P ∥ M) + KL(Q ∥ M))/2 | [0, ln 2) |
 | `checked_softmax_squared_hellinger_distance` | ½ Σ (√Pᵢ − √Qᵢ)² | [0, 1) |
 | `checked_softmax_bhattacharyya_distance` | −ln C | [0, ∞) |
+| `checked_softmax_bhattacharyya_coefficient` | C | (0, 1] |
+| `checked_softmax_triangular_discrimination` | Σ (Pᵢ − Qᵢ)² / (Pᵢ + Qᵢ) | [0, 2) |
+| `checked_softmax_total_variation_distance` | ½ Σ abs(Pᵢ − Qᵢ) | [0, 1) |
 
 The `_with_gradients` variants return the value followed by gradients
 with respect to x and y. The Jensen–Shannon gradient with respect to x
 is half the softmax Jacobian applied to the vector ln(P/M). The
 Bhattacharyya gradient is (P − R)/2, where R is the softmax of (x+y)/2.
 Multiplying this gradient by C gives the squared Hellinger gradient.
-Exchange P and Q for the gradients with respect to y.
+The coefficient gradient has the opposite sign to that of squared
+Hellinger distance. Use the coefficient directly to retain tiny
+overlaps when the rounded squared Hellinger distance is one.
+
+For triangular discrimination, the derivative with respect to Pᵢ
+before applying the softmax Jacobian is 1 − 4(Qᵢ/(Pᵢ+Qᵢ))². For
+total variation it is sign(Pᵢ − Qᵢ)/2, using zero at an exact tie.
+The total variation gradient at a tie follows that subgradient
+convention and need not be a directional derivative. Exchange P and
+Q for the gradients with respect to y.
 
 When the distributions nearly coincide, the computation subtracts
 unnormalized weights using `expm1` and keeps the change in their sums.

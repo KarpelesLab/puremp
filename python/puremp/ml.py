@@ -17,6 +17,9 @@ __all__ = [
     "entmax15", "entmax15_jvp", "entmax15_loss", "entmax15_loss_with_gradient",
     "softmax", "log_softmax", "softmax_entropy", "softmax_kl_divergence",
     "softmax_bhattacharyya_distance", "softmax_bhattacharyya_distance_with_gradients",
+    "softmax_bhattacharyya_coefficient", "softmax_bhattacharyya_coefficient_with_gradients",
+    "softmax_triangular_discrimination", "softmax_triangular_discrimination_with_gradients",
+    "softmax_total_variation_distance", "softmax_total_variation_distance_with_gradients",
     "softmax_squared_hellinger_distance", "softmax_squared_hellinger_distance_with_gradients",
     "softmax_jensen_shannon_divergence", "softmax_jensen_shannon_divergence_with_gradients",
     "softmax_entropy_with_gradient", "softmax_kl_divergence_with_gradients", "log_softmax_vjp",
@@ -35,6 +38,9 @@ for _name in ("sparsemax", "entmax15", "softmax", "log_softmax", "softmax_entrop
 for _name in ("sparsemax_jvp", "sparsemax_directional_derivative", "entmax15_jvp",
               "softmax_jvp", "log_softmax_jvp", "log_softmax_vjp",
               "softmax_bhattacharyya_distance", "softmax_bhattacharyya_distance_with_gradients",
+              "softmax_bhattacharyya_coefficient", "softmax_bhattacharyya_coefficient_with_gradients",
+              "softmax_triangular_discrimination", "softmax_triangular_discrimination_with_gradients",
+              "softmax_total_variation_distance", "softmax_total_variation_distance_with_gradients",
               "softmax_squared_hellinger_distance", "softmax_squared_hellinger_distance_with_gradients",
               "softmax_jensen_shannon_divergence", "softmax_jensen_shannon_divergence_with_gradients",
               "softmax_kl_divergence", "softmax_kl_divergence_with_gradients",
@@ -165,6 +171,39 @@ def softmax_bhattacharyya_distance_with_gradients(x, y, precision=None, rounding
     """Return (value, dx, dy) for the Bhattacharyya distance."""
     return _split_gradients(
         _rows("softmax_bhattacharyya_distance_with_gradients", x, precision, rounding, y))
+
+
+def softmax_bhattacharyya_coefficient(x, y, precision=None, rounding=RoundingMode.NEAREST):
+    """Bhattacharyya coefficient between the two softmax distributions."""
+    return _rows("softmax_bhattacharyya_coefficient", x, precision, rounding, y, scalar=True)
+
+
+def softmax_bhattacharyya_coefficient_with_gradients(x, y, precision=None, rounding=RoundingMode.NEAREST):
+    """Return (value, dx, dy) for the Bhattacharyya coefficient."""
+    return _split_gradients(
+        _rows("softmax_bhattacharyya_coefficient_with_gradients", x, precision, rounding, y))
+
+
+def softmax_triangular_discrimination(x, y, precision=None, rounding=RoundingMode.NEAREST):
+    """Triangular discrimination between the two softmax distributions."""
+    return _rows("softmax_triangular_discrimination", x, precision, rounding, y, scalar=True)
+
+
+def softmax_triangular_discrimination_with_gradients(x, y, precision=None, rounding=RoundingMode.NEAREST):
+    """Return (value, dx, dy) for the triangular discrimination."""
+    return _split_gradients(
+        _rows("softmax_triangular_discrimination_with_gradients", x, precision, rounding, y))
+
+
+def softmax_total_variation_distance(x, y, precision=None, rounding=RoundingMode.NEAREST):
+    """Total variation distance between the two softmax distributions."""
+    return _rows("softmax_total_variation_distance", x, precision, rounding, y, scalar=True)
+
+
+def softmax_total_variation_distance_with_gradients(x, y, precision=None, rounding=RoundingMode.NEAREST):
+    """Return (value, dx, dy) for total variation, using sign(0) = 0."""
+    return _split_gradients(
+        _rows("softmax_total_variation_distance_with_gradients", x, precision, rounding, y))
 
 
 def softmax_kl_divergence_with_gradients(x, y, precision=None, rounding=RoundingMode.NEAREST):

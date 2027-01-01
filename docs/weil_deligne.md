@@ -24,8 +24,8 @@ the p-adic integers, also after restriction to an unramified extension.
 Give each character as a `DirichletCharacter` of conductor p^c, including
 1. This includes tame characters (c = 1) and wild characters (c > 1).
 The kernel polynomial on each such summand must have integer coefficients.
-Inertia types permuted by Frobenius and nonabelian inertia are outside
-this model.
+For inertia types permuted by Frobenius or nonabelian inertia, use
+[finite inertia matrices](finite_inertia.md) on a rational basis.
 
 | Method | Space or quantity |
 | --- | --- |

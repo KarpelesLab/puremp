@@ -11,7 +11,7 @@ mod dual;
 #[cfg(test)]
 mod exterior_tests;
 mod finite_inertia;
-pub use finite_inertia::InertiaGroup;
+pub use finite_inertia::{InertiaGroup, MatrixWeilDeligne};
 mod isolated;
 mod quadratic;
 mod ratio;

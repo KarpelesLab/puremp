@@ -4,6 +4,8 @@
 
 use super::Complex;
 mod euler;
+#[cfg(all(feature = "lfunctions", feature = "interval"))]
+pub(crate) use euler::HardyLine;
 mod inverse;
 mod lambert;
 mod power;

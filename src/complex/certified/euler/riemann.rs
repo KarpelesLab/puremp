@@ -10,6 +10,8 @@ use RoundingMode::TowardPositive as Up;
 mod gram;
 #[cfg(feature = "interval")]
 mod interval;
+#[cfg(all(feature = "lfunctions", feature = "interval"))]
+pub(crate) use interval::HardyLine;
 
 fn half(w: u64) -> Float {
     Float::from_f64(0.5, w, Nearest)

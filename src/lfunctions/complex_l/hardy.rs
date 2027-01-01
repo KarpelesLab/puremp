@@ -5,6 +5,9 @@ use super::{
 };
 use crate::complex::certified::{digamma_bounds, log_gamma};
 
+#[cfg(feature = "interval")]
+mod interval;
+
 /// Real Hardy function for a primitive character, with cached conductor
 /// and root-number phases at a fixed output precision.
 ///

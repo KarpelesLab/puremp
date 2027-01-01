@@ -554,6 +554,37 @@ All four quantities support |t| ≤ 1024 with 8192 working bits including
 guards. An imprimitive character gives `Error::Domain`. Calling
 `primitive()` first selects the inducing L-function.
 
+With `interval` enabled, a sign change gives a bracket for
+`hardy_z_zero`. To find all zeros on a closed line segment, including
+two crossings between endpoints of the same sign, use `hardy_z_zeros`.
+
+```rust
+# #[cfg(feature = "interval")] {
+use puremp::{Float, Interval, RoundingMode::Nearest, lfunctions::DirichletCharacter};
+
+let beta = DirichletCharacter::quadratic(-4)?;
+let f = |x| Float::from_f64(x, 96, Nearest);
+let t = Interval::new(f(0.), f(16.), 96);
+let zeros = beta.hardy_z_zeros(&t, &f(1e-18), 1024)?;
+assert_eq!(zeros.len(), 3);
+assert!(zeros[0].lower() > &f(6.) && zeros[0].upper() < &f(6.1));
+# }
+# Ok::<(), puremp::Error>(())
+```
+
+On success each returned interval contains exactly one simple zero.
+The search excludes zeros on the rest of that segment. It does not
+count zeros off the critical line. If the budget runs out, the search
+returns an error without a partial list.
+
+The methods `checked_hardy_z_interval` and
+`checked_hardy_z_derivative_interval` use the same bounds as the
+search. For primitive χ with q > 1, summing Euler–Maclaurin expansions
+over the residue classes cancels the integral term. The implementation
+bounds the remaining finite sums, boundary terms and integral remainder
+through two height derivatives. It caches those bounds on dyadic
+height ranges during subdivision. Only real characters use even symmetry.
+
 ### How rounding is certified
 
 For a real character, `checked_l(s, p, mode)` evaluates the analytic

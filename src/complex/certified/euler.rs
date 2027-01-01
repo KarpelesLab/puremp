@@ -198,6 +198,8 @@ pub(crate) fn digamma_bounds(x: &C, w: u64) -> Result<Pair> {
 mod progressions;
 mod riemann;
 pub(crate) use progressions::Progressions;
+#[cfg(all(feature = "lfunctions", feature = "interval"))]
+pub(crate) use riemann::HardyLine;
 
 impl C {
     /// Componentwise correctly rounded Γ(z). Returns [`Error::Domain`] at

@@ -1,5 +1,5 @@
 //! Cover an interval with certified zero-free or strictly monotone pieces.
-use super::{Down, Error, Float, Interval, Result, bounds, threshold, validate};
+use super::{Down, Error, Float, HardyLine, Interval, Result, threshold, validate};
 use alloc::{vec, vec::Vec};
 
 struct Sample {
@@ -8,9 +8,9 @@ struct Sample {
 }
 
 impl Sample {
-    fn new(x: Float, p: u64, remaining: &mut usize) -> Result<Self> {
+    fn new(line: &impl HardyLine, x: Float, p: u64, remaining: &mut usize) -> Result<Self> {
         *remaining = remaining.checked_sub(1).ok_or(Error::ResourceLimit)?;
-        let z = Interval::new(x.clone(), x.clone(), p).checked_hardy_z()?;
+        let z = line.range(&Interval::new(x.clone(), x.clone(), p), false)?;
         if z.contains_zero() {
             return Err(Error::NoConvergence);
         }
@@ -35,9 +35,15 @@ impl Sample {
 // u of the width the interpolation error is at most M h² u(1−u)/2.
 // The chord is ≥ A(1−u)² + B u² + (A+B)u(1−u). The first two terms
 // contribute at least 2 min(A,B) u(1−u), giving a zero exclusion test.
-fn resolved(t: &Interval, a: &Sample, b: &Sample, crossing: bool) -> Result<bool> {
+fn resolved(
+    line: &impl HardyLine,
+    t: &Interval,
+    a: &Sample,
+    b: &Sample,
+    crossing: bool,
+) -> Result<bool> {
     let w = (t.precision() + 32).max(48);
-    let limit = threshold(t, bounds(t)[2], w)?;
+    let limit = threshold(t, line.bounds(t)?[2], w)?;
     let (x, y) = (a.magnitude_lower(), b.magnitude_lower());
     let mut lower = x.add(&y, w, Down);
     if !crossing {
@@ -51,6 +57,7 @@ fn resolved(t: &Interval, a: &Sample, b: &Sample, crossing: bool) -> Result<bool
 // already narrower than the tolerance. Reuse the two endpoint calls
 // charged by Sample::new and pay only for new Newton evaluations.
 fn refine(
+    line: &impl HardyLine,
     t: &Interval,
     a: &Sample,
     b: &Sample,
@@ -64,10 +71,10 @@ fn refine(
             } else if x.lower() == &b.x && x.upper() == &b.x {
                 Ok(b.z.clone())
             } else {
-                x.checked_hardy_z()
+                line.range(x, false)
             }
         },
-        Interval::checked_hardy_z_derivative,
+        |x| line.range(x, true),
         tolerance,
         remaining.saturating_add(2),
     )?;
@@ -101,54 +108,69 @@ impl Interval {
     /// # Ok::<(), puremp::Error>(())
     /// ```
     pub fn hardy_z_zeros(&self, tolerance: &Float, budget: usize) -> Result<Vec<Self>> {
-        let p = validate(self)?;
-        if !tolerance.is_finite() || tolerance.is_zero() || tolerance.is_sign_negative() {
-            return Err(Error::Domain);
-        }
-        let mut remaining = budget;
-        let mut roots = Vec::new();
-        // Z is even. For a symmetric interval a single search proves
-        // both halves. No crossing piece can touch 0 since Z′(0)=0
-        // and the proof requires a strict derivative sign throughout.
-        let reflect = self.lower().neg() == *self.upper();
-        let start = if reflect {
-            Float::zero(p)
-        } else {
-            self.lower().clone()
-        };
-        let mut left = Sample::new(start, p, &mut remaining)?;
-        if self.lower() == self.upper() {
-            return Ok(roots);
-        }
-        let mut pending = vec![Sample::new(self.upper().clone(), p, &mut remaining)?];
-        // Process the left child first. Every split point is sampled only
-        // once and becomes the shared endpoint of its two children.
-        while let Some(right) = pending.pop() {
-            let t = Self::new(left.x.clone(), right.x.clone(), p);
-            let crossing = left.z.lower().is_sign_negative() != right.z.lower().is_sign_negative();
-            if !resolved(&t, &left, &right, crossing)? {
-                let mid = t.midpoint();
-                if mid <= left.x || mid >= right.x {
-                    return Err(Error::NoConvergence);
-                }
-                pending.push(right);
-                pending.push(Sample::new(mid, p, &mut remaining)?);
-                continue;
-            }
-            if crossing {
-                // Two crossing pieces cannot share an endpoint. Their
-                // strict derivative signs there would have to disagree.
-                roots.push(refine(&t, &left, &right, tolerance, &mut remaining)?);
-            }
-            left = right;
-        }
-        if reflect {
-            debug_assert!(roots.first().is_none_or(|r| r.lower() > &Float::zero(p)));
-            let mut all = Vec::with_capacity(2 * roots.len());
-            all.extend(roots.iter().rev().map(Self::neg));
-            all.extend(roots);
-            return Ok(all);
-        }
-        Ok(roots)
+        super::Riemann.zeros(self, tolerance, budget)
     }
+}
+
+pub(super) fn zeros(
+    line: &impl HardyLine,
+    window: &Interval,
+    tolerance: &Float,
+    budget: usize,
+) -> Result<Vec<Interval>> {
+    let p = validate(window)?;
+
+    if !tolerance.is_finite() || tolerance.is_zero() || tolerance.is_sign_negative() {
+        return Err(Error::Domain);
+    }
+    let mut remaining = budget;
+    let mut roots = Vec::new();
+    // If Z is even, a single search on a symmetric interval proves
+    // both halves. No crossing piece can touch 0 since Z′(0)=0
+    // and the proof requires a strict derivative sign throughout.
+    let reflect = line.even() && window.lower().neg() == *window.upper();
+    let start = if reflect {
+        Float::zero(p)
+    } else {
+        window.lower().clone()
+    };
+    let mut left = Sample::new(line, start, p, &mut remaining)?;
+    if window.lower() == window.upper() {
+        return Ok(roots);
+    }
+    let mut pending = vec![Sample::new(
+        line,
+        window.upper().clone(),
+        p,
+        &mut remaining,
+    )?];
+    // Process the left child first. Every split point is sampled only
+    // once and becomes the shared endpoint of its two children.
+    while let Some(right) = pending.pop() {
+        let t = Interval::new(left.x.clone(), right.x.clone(), p);
+        let crossing = left.z.lower().is_sign_negative() != right.z.lower().is_sign_negative();
+        if !resolved(line, &t, &left, &right, crossing)? {
+            let mid = t.midpoint();
+            if mid <= left.x || mid >= right.x {
+                return Err(Error::NoConvergence);
+            }
+            pending.push(right);
+            pending.push(Sample::new(line, mid, p, &mut remaining)?);
+            continue;
+        }
+        if crossing {
+            // Two crossing pieces cannot share an endpoint. Their
+            // strict derivative signs there would have to disagree.
+            roots.push(refine(line, &t, &left, &right, tolerance, &mut remaining)?);
+        }
+        left = right;
+    }
+    if reflect {
+        debug_assert!(roots.first().is_none_or(|r| r.lower() > &Float::zero(p)));
+        let mut all = Vec::with_capacity(2 * roots.len());
+        all.extend(roots.iter().rev().map(Interval::neg));
+        all.extend(roots);
+        return Ok(all);
+    }
+    Ok(roots)
 }

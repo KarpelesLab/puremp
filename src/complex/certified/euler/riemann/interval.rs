@@ -5,7 +5,54 @@ use RoundingMode::TowardNegative as Down;
 
 mod bounds;
 mod isolate;
-use bounds::bounds;
+use alloc::vec::Vec;
+
+/// Point enclosures and uniform bounds on |Z|, |Z′| and |Z″| suffice
+/// for the same interpolation and zero isolation proof on each line.
+pub(crate) trait HardyLine: Sized {
+    fn sample(&self, t: &Float, derivative: bool, w: u64) -> Result<B>;
+    fn bounds(&self, t: &Interval) -> Result<[u64; 3]>;
+    fn even(&self) -> bool;
+
+    fn range(&self, t: &Interval, derivative: bool) -> Result<Interval> {
+        range(self, t, derivative)
+    }
+
+    fn zero(&self, t: &Interval, tolerance: &Float, budget: usize) -> Result<CertifiedZero> {
+        validate(t)?;
+        t.newton_root(
+            |x| self.range(x, false),
+            |x| self.range(x, true),
+            tolerance,
+            budget,
+        )
+    }
+
+    fn zeros(&self, t: &Interval, tolerance: &Float, budget: usize) -> Result<Vec<Interval>> {
+        isolate::zeros(self, t, tolerance, budget)
+    }
+}
+
+struct Riemann;
+
+impl HardyLine for Riemann {
+    fn sample(&self, t: &Float, derivative: bool, w: u64) -> Result<B> {
+        let kind = if derivative {
+            Critical::Derivative
+        } else {
+            Critical::Hardy
+        };
+        critical_bounds(t, kind, w)
+    }
+
+    fn bounds(&self, t: &Interval) -> Result<[u64; 3]> {
+        Ok(bounds::bounds(t))
+    }
+
+    fn even(&self) -> bool {
+        true
+    }
+}
 
 fn validate(t: &Interval) -> Result<u64> {
     let (a, b) = (t.lower(), t.upper());
@@ -34,9 +81,9 @@ fn threshold(t: &Interval, m: u64, w: u64) -> Result<Float> {
         .checked_ldexp(-1)
 }
 
-fn chord(t: &Interval, limit: &Float, w: u64) -> Result<B> {
-    let mut a = critical_bounds(t.lower(), Critical::Hardy, w)?;
-    let mut b = critical_bounds(t.upper(), Critical::Hardy, w)?;
+fn chord(line: &impl HardyLine, t: &Interval, limit: &Float, w: u64) -> Result<B> {
+    let mut a = line.sample(t.lower(), false, w)?;
+    let mut b = line.sample(t.upper(), false, w)?;
     if a.lo > b.lo {
         core::mem::swap(&mut a, &mut b);
     }
@@ -51,28 +98,27 @@ fn chord(t: &Interval, limit: &Float, w: u64) -> Result<B> {
     Ok(hull.widen(&limit.checked_ldexp(-2)?))
 }
 
-fn range(t: &Interval, derivative: bool) -> Result<Interval> {
+fn range(line: &impl HardyLine, t: &Interval, derivative: bool) -> Result<Interval> {
     let p = validate(t)?;
     let w = (p + 32).max(48);
+    if t.lower() == t.upper() {
+        let x = line.sample(t.lower(), derivative, w)?;
+        return Ok(Interval::new(x.lo.round(p, Down), x.hi.round(p, Up), p));
+    }
     let mid = t.midpoint_at(p);
     let radius = B {
         lo: t.lower().sub(&mid, w, Down),
         hi: t.upper().sub(&mid, w, Up),
     }
     .magnitude();
-    let [z, d, dd] = bounds(t);
+    let [z, d, dd] = line.bounds(t)?;
     let (height, slope) = if derivative { (d, dd) } else { (z, d) };
     let max = B::integer(height, w).hi;
     let error = radius.checked_mul(&B::integer(slope, w).hi, w, Up)?;
     let (lo, hi) = if error >= max {
         (max.neg(), max)
     } else {
-        let kind = if derivative {
-            Critical::Derivative
-        } else {
-            Critical::Hardy
-        };
-        let mut value = critical_bounds(&mid, kind, w)?.widen(&error);
+        let mut value = line.sample(&mid, derivative, w)?.widen(&error);
         if !derivative
             && !radius.is_zero()
             && let limit = threshold(t, dd, w)?
@@ -80,7 +126,7 @@ fn range(t: &Interval, derivative: bool) -> Result<Interval> {
         {
             // On short intervals the interpolation error is quadratic
             // in the width. Keep the better bound at each end.
-            let linear = chord(t, &limit, w)?;
+            let linear = chord(line, t, &limit, w)?;
             if linear.lo > value.lo {
                 value.lo = linear.lo;
             }
@@ -107,13 +153,13 @@ impl Interval {
     /// give conservative enclosures. Requires `interval` and `complex`
     /// with at most 8160 bits of input precision.
     pub fn checked_hardy_z(&self) -> Result<Self> {
-        range(self, false)
+        Riemann.range(self, false)
     }
 
     /// Outward enclosure of Hardy Z′ over the interval, using a bound
     /// on |Z″|. See [`Self::checked_hardy_z`] for the work limits.
     pub fn checked_hardy_z_derivative(&self) -> Result<Self> {
-        range(self, true)
+        Riemann.range(self, true)
     }
 
     /// Certify at least one ordinate t with ζ(1/2+it)=0, starting from
@@ -138,12 +184,6 @@ impl Interval {
     /// # Ok::<(), puremp::Error>(())
     /// ```
     pub fn hardy_z_zero(&self, tolerance: &Float, budget: usize) -> Result<CertifiedZero> {
-        validate(self)?;
-        self.newton_root(
-            Self::checked_hardy_z,
-            Self::checked_hardy_z_derivative,
-            tolerance,
-            budget,
-        )
+        Riemann.zero(self, tolerance, budget)
     }
 }

@@ -302,14 +302,30 @@ class FloatFormat(_IntEnum):
 _mx = _API("mxmatrix", aggregate=True)
 _MX = _mx.ptr
 _Bytes = _ct.POINTER(_ct.c_uint8)
-_mx.optional("quantize", _MX, _FM, _CInt, _Bytes, _Size, _CInt)
+for _name in ("quantize", "quantize_padded"):
+    _mx.optional(_name, _MX, _FM, _CInt, _Bytes, _Size, _CInt)
+_mx.optional("from_planes", _MX, _CInt, _Size, _Size, _CInt, _Bytes, _Size, _Bytes, _Size)
+_mx.optional("element_byte_len", _Size, _MX, _CInt)
+_mx.optional("write_elements", _CInt, _MX, _CInt, _Bytes, _Size)
+_mx.optional("write_scales", _CInt, _MX, _Bytes, _Size)
 _mx.optional("from_bytes", _MX, _CInt, _Size, _Size, _Bytes, _Size)
 _mx.optional("to_bytes", _CInt, _MX, _Bytes, _Size)
-for _name in ("rows", "cols", "byte_len"):
+for _name in ("rows", "cols", "byte_len", "blocks_per_row"):
     _mx.optional(_name, _Size, _MX)
 _mx.optional("format", _CInt, _MX)
 _mx.optional("decode", _FM, _MX)
 _mx.optional("matmul_transposed", _FM, _MX, _MX, _U64, _CInt, _Size)
+
+
+def _packing(packed):
+    if not isinstance(packed, bool):
+        raise TypeError("packed must be a bool")
+    return 0 if packed else 1
+
+
+def _plane(data):
+    buf = memoryview(data).tobytes()
+    return (_ct.c_uint8 * len(buf)).from_buffer_copy(buf)
 
 
 class MxMatrix(_Handle):
@@ -318,20 +334,62 @@ class MxMatrix(_Handle):
     __slots__ = ()
     _api = _mx
 
-    def __new__(cls, matrix, format, *, scales=None, rounding=RoundingMode.NEAREST):
-        """Quantize a FloatMatrix with automatic or explicit row-major scale bytes."""
+    def __new__(cls, matrix, format, *, scales=None, rounding=RoundingMode.NEAREST, pad=False):
+        """Quantize a FloatMatrix. Pass pad=True to allow a partial block per row."""
+        if not isinstance(pad, bool):
+            raise TypeError("pad must be a bool")
         if not isinstance(matrix, FloatMatrix):
             raise TypeError("expected a FloatMatrix")
         raw, length = None, 0
         if scales is not None:
             data = bytes(_op.index(s) for s in scales)
             length = len(data)
-            if length * 32 != matrix.rows * matrix.cols:
+            if length != matrix.rows * ((matrix.cols + 31) // 32):
                 raise ValueError("expected one scale per block of 32 entries")
             raw = (_ct.c_uint8 * length).from_buffer_copy(data)
-        ptr = _mx.require("quantize")(matrix, _mode(format, FloatFormat), raw, length,
-                                      _mode(rounding, RoundingMode))
+        quantize = _mx.require("quantize_padded" if pad else "quantize")
+        ptr = quantize(matrix, _mode(format, FloatFormat), raw, length, _mode(rounding, RoundingMode))
         return cls._own(ptr, ValueError)
+
+    @classmethod
+    def from_planes(cls, format, rows, cols, elements, scales, *, packed=True):
+        """Import separate element and E8M0 tensors. Use packed=False for byte codes."""
+        layout = _packing(packed)
+        codes, scale = _plane(elements), _plane(scales)
+        ptr = _mx.require("from_planes")(_mode(format, FloatFormat), _size(rows), _size(cols),
+                                         layout, codes, len(codes), scale, len(scale))
+        return cls._own(ptr, ValueError)
+
+    def to_planes(self, *, packed=True):
+        """Return (elements, scales) as row-major bytes, without row padding."""
+        layout = _packing(packed)
+        n = _mx.require("element_byte_len")(self, layout)
+        elements = (_ct.c_uint8 * n)()
+        if not _mx.require("write_elements")(self, layout, elements, n):
+            raise ValueError("element plane could not be packed")
+        return bytes(elements), self.scales
+
+    def to_numpy_planes(self):
+        """Return two NumPy arrays in their native ml_dtypes formats."""
+        from ._mx_tensors import to_numpy
+        return to_numpy(self)
+
+    @classmethod
+    def from_numpy_planes(cls, elements, scales):
+        """Import a pair of 2-D ml_dtypes arrays without rounding."""
+        from ._mx_tensors import from_numpy
+        return from_numpy(cls, elements, scales)
+
+    def to_onnx(self, element_name="elements", scale_name="scales"):
+        """Return two ONNX TensorProto objects with inline raw data."""
+        from ._mx_tensors import to_onnx
+        return to_onnx(self, element_name, scale_name)
+
+    @classmethod
+    def from_onnx(cls, elements, scales):
+        """Import inline element and scale TensorProto objects."""
+        from ._mx_tensors import from_onnx
+        return from_onnx(cls, elements, scales)
 
     @classmethod
     def from_bytes(cls, format, rows, cols, data):
@@ -372,7 +430,18 @@ class MxMatrix(_Handle):
     @property
     def scales(self):
         """E8M0 codes in block order. The scale multiplier is 2**(code-127)."""
-        return self.to_bytes()[::1 + 4 * self.format.bit_width]
+        if not hasattr(_mx, "write_scales"):
+            return self.to_bytes()[::1 + 4 * self.format.bit_width]
+        n = self.rows * self.blocks_per_row
+        raw = (_ct.c_uint8 * n)()
+        if not _mx.write_scales(self, raw, n):
+            raise ValueError("scale plane could not be written")
+        return bytes(raw)
+
+    @property
+    def blocks_per_row(self):
+        """Width of the E8M0 scale tensor."""
+        return (self.cols + 31) // 32
 
     def decode(self):
         """Return a FloatMatrix of the exact scaled elements."""

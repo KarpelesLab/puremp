@@ -223,7 +223,8 @@ True
 ```
 
 Use `MxMatrix` to experiment with a shared power-of-two scale for every
-32 columns of each row. The width must be a positive multiple of 32.
+32 columns of each row. For widths other than a positive multiple of 32,
+use `pad=True` to allow a short final block. Width zero is invalid.
 Inputs and weights can use different formats. Their dot products are
 exact until the single rounding of each output entry.
 
@@ -244,3 +245,35 @@ True
 Supply `scales=` with one E8M0 code per block to override the automatic
 choice. Code 127 means unit scale. Each block saturates outliers.
 Packed bytes exclude dimensions and format, so store all three together.
+
+### Exchange with NumPy and ONNX
+
+Use separate row-major tensors for elements and E8M0 scales.
+The elements have the original shape and the scales have shape
+`(rows, ceil(cols / 32))`. There is no padding between rows.
+The [packing table](../docs/machine_learning.md#separate-element-and-scale-tensors)
+lists the element types.
+
+```pycon
+>>> w = MxMatrix(FloatMatrix([[1, 2, 3]] * 2), F.E2M1, scales=[127, 127], pad=True)
+>>> e, s = w.to_planes()
+>>> e.hex(), s.hex()
+('422554', '7f7f')
+>>> MxMatrix.from_planes(w.format, *w.shape, e, s).to_bytes() == w.to_bytes()
+True
+>>> list(w.to_planes(packed=False)[0])
+[2, 4, 5, 2, 4, 5]
+
+```
+
+With NumPy and `ml_dtypes` installed, `w.to_numpy_planes()` gives
+two read-only arrays with native element and scale dtypes.
+`MxMatrix.from_numpy_planes(elements, scales)` accepts strided inputs
+and preserves the codes, including signed zeros.
+
+With ONNX installed, `elements, scales = w.to_onnx("W", "W_scale")`
+returns two `TensorProto` objects ready to use as initializers.
+`MxMatrix.from_onnx(elements, scales)` accepts inline `raw_data`
+and `int32_data`. Load any external data first. FP6 needs ONNX IR 14.
+These methods exchange tensor data. The graph must apply the E8M0
+scale to each block along the last axis.

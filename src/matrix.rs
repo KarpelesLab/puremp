@@ -8,6 +8,7 @@
 //! - [`Matrix<Int>`](Matrix): a fraction-free (Bareiss) integer determinant.
 //! - [`Matrix<Rational>`](Matrix): fraction-free elimination for determinants,
 //!   inverses, rectangular systems, rank, echelon form and kernel bases.
+//!   Exact least squares and pseudoinverses support all ranks.
 //!
 //! For an *arbitrary* [`Field`] component — the finite
 //! fields `GF(p)` / `GF(pᵏ)`, `Float`, … — the same operations are provided
@@ -1765,6 +1766,8 @@ impl Matrix<crate::rational::Rational> {
 
 #[cfg(feature = "rational")]
 mod echelon;
+#[cfg(feature = "rational")]
+mod regression;
 
 /// Generic exact linear algebra over an arbitrary [`Field`], by **Gaussian
 /// elimination with partial pivoting**.

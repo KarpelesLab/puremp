@@ -12,6 +12,10 @@ and browser builds. The
 `puremp_fmatrix_*` functions. In C and Python each matrix row is a separate example
 for the vector operations.
 
+For exact references on small linear models, see
+[rank-deficient regression and projections](exact_linear_algebra.md#regression-and-projections).
+These use rational entries, including the weights and ridge parameter.
+
 ## Categorical probabilities and gradients
 
 Suppose the correct class has a logit of 1000 and the only other class has

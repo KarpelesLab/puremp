@@ -183,7 +183,7 @@ impl Echelon {
 // minor. A failed test proves nothing and always falls back to Bareiss.
 // Multiply each row by the product of its denominators via prefix and
 // suffix products, so even multiples of the prime require no inverses.
-fn full_rank_minor(a: &Matrix<Q>) -> bool {
+pub(super) fn full_rank_minor(a: &Matrix<Q>) -> bool {
     const P: u64 = 65521;
     fn reduce(x: &Int) -> u64 {
         let r = x.limbs().iter().rev().fold(0, |r, &w| {

@@ -44,7 +44,7 @@ impl Product {
 impl DirichletCharacter {
     // For q = h c with h and c coprime and c > 1, the residues
     // 1 + k c (0 ≤ k < h) lift Z/hZ with all other components 1.
-    fn local_character(&self, h: usize, c: usize) -> Self {
+    pub(in crate::lfunctions) fn local_character(&self, h: usize, c: usize) -> Self {
         let mut exponents = vec![Phase::ZERO; h];
         let mut common = self.order();
         for x in (1..self.modulus()).step_by(c) {

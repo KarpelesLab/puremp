@@ -57,3 +57,30 @@ assert_eq!(a.tensor(&b)?.conductor_exponent(), 2);
 assert_eq!(a.tensor(&a)?.euler_factor()?, f);
 # Ok::<(), puremp::Error>(())
 ```
+
+### Character twists and quadratic fields
+
+For a primitive Dirichlet character, `chi.weil_deligne(p)` splits off
+the character on the p-adic units. The value at p of the complementary
+character supplies the Frobenius parameter. It must be ±1. To extract
+just the character on the local units, use `chi.local_component(p)`.
+For a quadratic number field, `field.weil_deligne(p)` takes the direct
+sum of the trivial parameter and the discriminant character.
+
+```rust
+use puremp::lfunctions::QuadraticZeta;
+let field = QuadraticZeta::new(12)?;
+let v = field.weil_deligne(2)?;
+assert_eq!(v.conductor_exponent(), 2);
+assert_eq!(v.euler_factor()?, field.euler_factor(2)?);
+let twist = v.twist(field.character())?;
+assert_eq!(twist.euler_factor()?, v.euler_factor()?);
+# Ok::<(), puremp::Error>(())
+```
+
+For only the factor or the conductor of a tensor product use
+`a.tensor_euler_factor(&b)` or `a.tensor_conductor_exponent(&b)`.
+The former skips pairs whose inertia characters do not cancel and
+forms the surviving q-scaled factors by repeated doubling. The latter
+needs no polynomial products. Both work even when the dimension of the
+full tensor would exceed 4096, subject to the local degree and work limits.

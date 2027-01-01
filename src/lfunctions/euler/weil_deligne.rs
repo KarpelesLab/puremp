@@ -3,6 +3,9 @@ use super::{EulerFactor, MAX_DEGREE, MAX_LIMBS, MAX_ORDER, MAX_PRODUCTS, charge}
 use crate::{Error, Int, Limits, Result, lfunctions::DirichletCharacter};
 use alloc::{vec, vec::Vec};
 
+mod characters;
+mod projections;
+
 const SCALAR: Limits = Limits::new(0, 1 << 24, 0);
 
 /// A family of equally long monodromy strings with common scalar inertia.

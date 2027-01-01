@@ -13,13 +13,6 @@ fn same_shape(x: &M, dx: &M) -> bool {
     (x.rows(), x.cols()) == (dx.rows(), dx.cols())
 }
 
-fn weighted(sum: &mut BoundsSum, weight: &B, term: &Int) -> Result<()> {
-    if !term.is_zero() {
-        sum.push(&weight.mul(&B::point(&exact(term)))?)?;
-    }
-    Ok(())
-}
-
 fn scaled(mut b: B, shift: i128) -> Result<B> {
     b.lo.checked_ldexp_assign(shift)?;
     b.hi.checked_ldexp_assign(shift)?;
@@ -77,7 +70,7 @@ impl Centered {
             for (j, _) in g.members {
                 s += &self.data[*j];
             }
-            weighted(&mut total, &g.weight, &s)?;
+            total.push_scaled(&g.weight, &s)?;
         }
         total.finish(dist.w)
     }
@@ -126,8 +119,8 @@ impl<'a> Covariance<'a> {
                 xy.addmul(&self.x.data[*j], &delta);
                 y += &delta;
             }
-            weighted(&mut b, &g.weight, &y)?;
-            weighted(&mut c, &g.weight, &xy)?;
+            b.push_scaled(&g.weight, &y)?;
+            c.push_scaled(&g.weight, &xy)?;
         }
         let w = self.dist.w;
         let z = self
@@ -157,7 +150,7 @@ impl<'a> Covariance<'a> {
             let mut delta = BoundsSum::default();
             for g in &self.dist.groups[1..] {
                 let y = g.sum(dv, col).mul_u64(self.r).sub(&b.mul_u64(g.count()));
-                weighted(&mut delta, &g.weight, &y)?;
+                delta.push_scaled(&g.weight, &y)?;
             }
             let cov = scaled(self.component(v, col)?, shift)?;
             let correction = cov.add(&self.rs.mul(&delta.finish(w)?)?);

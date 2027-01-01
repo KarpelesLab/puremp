@@ -319,3 +319,41 @@ fn reverse_mask_and_saturation() -> Result<()> {
     assert!(b.as_slice().iter().chain(c.as_slice()).all(F::is_zero));
     Ok(())
 }
+
+#[test]
+fn wide_integer_weights_and_sparse_exponents() -> Result<()> {
+    let q = matrix(1, &[1.]);
+    let k = matrix(1, &[0., -1., -10000.]);
+    let large = f(1.).ldexp(258).add(&f(17.), 300, Nearest);
+    let small = f(-1.).ldexp(-321);
+    let v = Matrix::new(
+        3,
+        2,
+        vec![
+            f(0.),
+            f(0.),
+            large.neg(),
+            large.clone(),
+            small.clone(),
+            small.neg(),
+        ],
+    );
+    let w = q.checked_attention_weights(&k, Full, 960, Nearest)?;
+    for p in [1, 53, 129, 512] {
+        for m in [
+            Nearest,
+            TowardNegative,
+            TowardPositive,
+            TowardZero,
+            AwayFromZero,
+        ] {
+            let y = q.checked_scaled_dot_product_attention(&k, &v, Full, p, m)?;
+            for j in 0..2 {
+                let col = (0..3).map(|i| v.get(i, j).clone()).collect::<Vec<_>>();
+                let expected = F::checked_dot(w.as_slice(), &col, p, m)?;
+                assert_eq!(y.get(0, j), &expected);
+            }
+        }
+    }
+    Ok(())
+}

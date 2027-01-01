@@ -46,6 +46,15 @@ impl Entry {
 
     fn round(&self, root: Option<&B>, p: u64, m: RoundingMode) -> Result<Option<Float>> {
         let w = self.rest.lo.precision();
+        if self.base.is_zero() {
+            if self.rest.lo.is_zero() && self.rest.hi.is_zero() {
+                return Ok(Some(Float::zero(p)));
+            }
+            return match root {
+                Some(r) => round_interval(&self.rest.div(r)?, p, m, false, false),
+                None => round_interval(&self.rest, p, m, false, false),
+            };
+        }
         let b = B::at(|mode| Ok(Float::from_rational(&self.base, w, mode)))?;
         let value = self.rest.add(&b);
         let y = match root {
@@ -211,7 +220,7 @@ impl Covariance<'_> {
         let uniform = dist.groups.len() == 1;
         let mut tail = BoundsSum::default();
         for group in &dist.groups[1..] {
-            weighted(&mut tail, &group.weight, &Int::from(group.count()))?;
+            tail.push_scaled(&group.weight, &Int::from(group.count()))?;
         }
         let top_correction = tail.finish(dist.w)?.neg().div(&self.rs)?;
         for (index, group) in dist.groups.iter().enumerate() {

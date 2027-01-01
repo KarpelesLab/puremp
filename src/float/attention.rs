@@ -115,7 +115,11 @@ impl<'a> Distribution<'a> {
                 }
             };
             let group = Group { members, weight };
-            sum.push(&group.weight.mul(&B::integer(group.count(), w))?)?;
+            if group.count() == 1 {
+                sum.push(&group.weight)?;
+            } else {
+                sum.push_scaled(&group.weight, &Int::from(group.count()))?;
+            }
             groups.push(group);
         }
         Ok(Self {
@@ -159,9 +163,7 @@ impl<'a> Distribution<'a> {
                     .sum(v, col)
                     .mul_u64(top.count())
                     .sub(&b.mul_u64(group.count()));
-                if !delta.is_zero() {
-                    correction.push(&group.weight.mul(&B::point(&exact(&delta)))?)?;
-                }
+                correction.push_scaled(&group.weight, &delta)?;
             }
             let c = correction.finish(self.w)?.div(&self.total)?;
             let base = exact(&b);

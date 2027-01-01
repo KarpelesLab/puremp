@@ -38,6 +38,39 @@ impl BoundsSum {
         Ok(())
     }
 
+    // Exact interval times integer. Deposit each product directly, so
+    // there is no intermediate Float allocation or rounding per term.
+    #[cfg(feature = "matrix")]
+    pub(super) fn push_scaled(
+        &mut self,
+        x: &crate::special::bounds::Bounds,
+        y: &crate::Int,
+    ) -> Result<()> {
+        if y.is_zero() {
+            return Ok(());
+        }
+        let neg = y.is_negative();
+        let (lo, hi) = if neg { (&x.hi, &x.lo) } else { (&x.lo, &x.hi) };
+        let mut product = Product::default();
+        for (sum, term) in [(&mut self.lo, lo), (&mut self.hi, hi)] {
+            match &term.repr {
+                Repr::Normal { sig, exp, .. } => {
+                    let sign = term.is_sign_negative() ^ neg;
+                    let scale = i128::from(*exp);
+                    if let Some(n) = y.to_i64()
+                        && Product::small(sum, sign, sig.as_limbs(), &[n.unsigned_abs()], scale)
+                    {
+                        continue;
+                    }
+                    product.add_to(sum, sign, sig, &y.magnitude_ref(), scale);
+                }
+                Repr::Zero(_) => (),
+                _ => return Err(Error::Domain),
+            }
+        }
+        Ok(())
+    }
+
     #[cfg(feature = "parallel")]
     pub(super) fn merge(&mut self, rhs: Self) {
         self.lo.merge(rhs.lo);

@@ -322,7 +322,7 @@ impl AttentionPlan {
             exponent: ke,
         };
         let dv = Aligned::new(dv)?;
-        collect_rows::<PAR>(rows, v.cols, out, |i| {
+        collect_rows::<PAR>(rows, v.cols, out, visibility.grain(n, p), |i| {
             let a = &q.as_slice()[i * d..(i + 1) * d];
             let b = &dq.as_slice()[i * d..(i + 1) * d];
             let e = pair_scale(a, b)?;

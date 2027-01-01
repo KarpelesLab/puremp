@@ -183,15 +183,49 @@ impl Adjoints {
         Ok(())
     }
 
-    fn reduce(&mut self, pass: &Backward<'_>, w: u64) -> Result<()> {
-        for (key, terms) in self.columns.iter().enumerate() {
+    fn reduce<const PAR: bool>(&mut self, pass: &Backward<'_>, w: u64) -> Result<()> {
+        #[cfg(feature = "parallel")]
+        if PAR && !self.columns.is_empty() {
+            let n = self.columns.len();
+            let pairs = self.columns.iter().map(Vec::len).sum::<usize>();
+            let grain = if crate::parallel::pooled() { 256 } else { 1024 };
+            let workers = crate::parallel::workers(pairs, grain).min(n);
+            if workers > 1 {
+                // Transposed columns are disjoint. Preserve the order of
+                // terms inside every exact dot product and report errors
+                // in key order independently of worker scheduling.
+                let size = n.div_ceil(workers);
+                let mut blocks = self
+                    .columns
+                    .chunks(size)
+                    .zip(self.keys.chunks_mut(size * pass.q.cols))
+                    .zip(self.values.chunks_mut(size * pass.g.cols))
+                    .map(|((terms, keys), values)| (terms, keys, values, Ok(())))
+                    .collect::<Vec<_>>();
+                crate::parallel::for_each_chunk_mut(&mut blocks, 1, |_, chunk| {
+                    let (cols, k, v, ok) = &mut chunk[0];
+                    *ok = Self::reduce_block(pass, w, cols, k, v);
+                });
+                return blocks.into_iter().try_for_each(|b| b.3);
+            }
+        }
+        Self::reduce_block(pass, w, &self.columns, &mut self.keys, &mut self.values)
+    }
+
+    fn reduce_block(
+        pass: &Backward<'_>,
+        w: u64,
+        columns: &[Vec<Contribution>],
+        keys: &mut [Entry],
+        values: &mut [Entry],
+    ) -> Result<()> {
+        for (key, terms) in columns.iter().enumerate() {
             if terms.is_empty() {
                 continue;
             }
-            for (is_key, data, entries) in [
-                (true, pass.q, &mut self.keys),
-                (false, pass.g, &mut self.values),
-            ] {
+            for (is_key, data, entries) in
+                [(true, pass.q, &mut *keys), (false, pass.g, &mut *values)]
+            {
                 for col in 0..data.cols {
                     let mut sum = BoundsSum::default();
                     for term in terms {
@@ -252,7 +286,9 @@ impl Backward<'_> {
         let rows = self.q.data.len() / self.q.cols;
         let mut root = None;
         #[cfg(feature = "parallel")]
-        if PAR && crate::parallel::workers(rows, 1) > 1 {
+        let grain = self.visibility.grain(self.k.data.len() / self.k.cols, p);
+        #[cfg(feature = "parallel")]
+        if PAR && crate::parallel::workers(rows, grain) > 1 {
             // Keep bounded batches, including for streaming heads. The
             // extra 128 bits cover both the dot product and centering
             // sums (each count fits in 63 bits). Batching never changes
@@ -264,9 +300,9 @@ impl Backward<'_> {
                 bits(&self.g.data) + bits(&self.v.data[first..first + out.values.len()]) + 128;
             let width = self.visibility.width.unwrap_or(active).min(active);
             let batch = ((1 << 16).min((1 << 25) / w.max(centered)) as usize / width).min(rows);
-            if batch >= 2 {
+            if batch >= 2 * grain {
                 for first in (0..rows).step_by(batch) {
-                    let block = crate::parallel::map_indices(batch.min(rows - first), 1, |i| {
+                    let block = crate::parallel::map_indices(batch.min(rows - first), grain, |i| {
                         let mut part = Vec::with_capacity(self.q.cols);
                         let mut pairs = Vec::new();
                         let root = self.row(first + i, &mut part, w, p, m, |j, top, pair| {
@@ -613,7 +649,7 @@ impl AttentionPlan {
             let Some(root) = reverse.queries::<PAR>(&mut out, &mut dq, w, p, m)? else {
                 return Ok(None);
             };
-            out.reduce(&reverse, w)?;
+            out.reduce::<PAR>(&reverse, w)?;
             let Some(dk) = reverse.finish(
                 &out.keys,
                 Some(&root),

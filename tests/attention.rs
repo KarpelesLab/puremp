@@ -759,3 +759,35 @@ fn failed_append_leaves_both_matrices_intact() -> Result<()> {
     assert_eq!(cropped.apply(&zero, Full, 53, Nearest)?, matrix(1, &[1.5]));
     Ok(())
 }
+
+#[cfg(feature = "parallel")]
+#[test]
+fn independent_key_reductions_match_serial_gradients() -> Result<()> {
+    use puremp::{AttentionPlan, parallel};
+    // More than 2048 active pairs exercise both parallel phases,
+    // with a mixture of uniform and nonuniform probability rows.
+    let data = |rows, cols, seed: usize| {
+        Matrix::from_fn(rows, cols, |i, j| {
+            f((((i + seed) * 37 + j * 13) % 101) as f64 / 64. - 0.75)
+        })
+    };
+    let q = Matrix::from_fn(37, 2, |i, j| {
+        if i % 8 == 0 {
+            f(0.)
+        } else {
+            f((i + 3 * j + 1) as f64 / 16.)
+        }
+    });
+    let (k, v, g) = (data(64, 2, 1), data(64, 3, 2), data(37, 3, 3));
+    let plan = AttentionPlan::new(&k, &v)?;
+    let expected = plan.vjp(&q, &g, Full, 64, Nearest)?;
+    let compare = || -> Result<()> {
+        let result = plan.vjp_parallel(&q, &g, Full, 64, Nearest)?;
+        assert_eq!(result, expected);
+        Ok(())
+    };
+    parallel::with_threads(4, compare)?;
+    #[cfg(feature = "parallel-pool")]
+    parallel::ThreadPool::new(3)?.install(compare)?;
+    Ok(())
+}

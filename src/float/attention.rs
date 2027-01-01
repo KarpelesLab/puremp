@@ -309,6 +309,22 @@ impl<'a> Visibility<'a> {
         }
     }
 
+    // Parallel work is dominated by the visible scores. Small jobs
+    // rarely recover scoped thread startup costs. A reusable pool has
+    // a lower crossover, and larger precision makes each pair costlier.
+    fn grain(self, n: usize, p: u64) -> usize {
+        #[cfg(feature = "parallel")]
+        let pairs = if crate::parallel::pooled() {
+            64usize
+        } else {
+            256usize
+        };
+        #[cfg(not(feature = "parallel"))]
+        let pairs = 256usize;
+        let width = self.width.unwrap_or(n).min(n);
+        pairs.div_ceil(width).div_ceil(p.div_ceil(128) as usize)
+    }
+
     fn visible(self, i: usize, j: usize) -> bool {
         j >= self.first(i) && self.mask.visible(i, j)
     }
@@ -381,7 +397,7 @@ fn prepared<const PAR: bool>(
     let mut out = Vec::new();
     out.try_reserve_exact(rows.checked_mul(cols).ok_or(Error::Overflow)?)
         .map_err(|_| Error::ResourceLimit)?;
-    collect_rows::<PAR>(rows, cols, out, |i| {
+    collect_rows::<PAR>(rows, cols, out, visibility.grain(n, p), |i| {
         let q = &queries.as_slice()[i * d..(i + 1) * d];
         let e = scale(q, None)?;
         let a = align(q, e)?;
@@ -401,11 +417,12 @@ fn collect_rows<const PAR: bool>(
     rows: usize,
     cols: usize,
     mut out: Vec<Float>,
+    _grain: usize,
     row: impl Fn(usize) -> Result<Vec<Float>> + Sync,
 ) -> Result<M> {
     #[cfg(feature = "parallel")]
-    if PAR && crate::parallel::workers(rows, 1) > 1 {
-        for part in crate::parallel::chunks(rows, 1, |indices| -> Result<Vec<Float>> {
+    if PAR && crate::parallel::workers(rows, _grain) > 1 {
+        for part in crate::parallel::chunks(rows, _grain, |indices| -> Result<Vec<Float>> {
             let mut part = Vec::new();
             for i in indices {
                 part.extend(row(i)?);

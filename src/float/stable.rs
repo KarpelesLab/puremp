@@ -273,9 +273,13 @@ pub(super) fn shifted_exp(x: &Float, pivot: &Float, w: u64) -> Result<B> {
 // Compress low-cardinality logits before the first exponential. A
 // small sorted table suffices even when equal inputs are interleaved.
 // Give up early for mostly distinct inputs and stream the original
-// slice instead. Multiplicities always exclude the single pivot.
-fn repeated_terms(xs: &[impl Borrow<Float>], skip: usize) -> Option<Vec<(&Float, usize)>> {
-    let n = xs.len() - 1;
+// slice instead. Omit a single pivot or target when requested.
+pub(super) fn repeated_terms(
+    xs: &[impl Borrow<Float>],
+    skip: Option<usize>,
+) -> Option<Vec<(&Float, usize)>> {
+    let n = xs.len() - usize::from(skip.is_some());
+    let skip = skip.unwrap_or(xs.len());
     if n < 16 {
         return None;
     }
@@ -340,7 +344,7 @@ pub(crate) fn log_sum<const PARALLEL: bool>(
             return pivot.round_perturbed(false, p, m).map(|r| r.0);
         }
     }
-    let grouped = repeated_terms(xs, index);
+    let grouped = repeated_terms(xs, Some(index));
     certify(work(p)?, p, m, |w| {
         let count = grouped.as_ref().map_or(xs.len() - 1, Vec::len);
         let accumulate = |range: core::ops::Range<usize>| -> Result<_> {

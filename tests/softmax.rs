@@ -566,3 +566,56 @@ fn kl_shared_maximum_cancels_mixed_weight_products() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn interleaved_classes_agree_with_contiguous_runs() -> Result<()> {
+    // Include unique and tied maxima, with the target both inside and
+    // outside the top level. Test non-adjacent copies of the target.
+    for maxima in [1, 2, 3, 4, 9] {
+        let mut xs = (0..256)
+            .map(|i| f(-1. - (i % 7) as f64))
+            .collect::<Vec<_>>();
+        for i in 0..maxima {
+            xs[1 + 27 * i] = f(if maxima == 3 { 1.25 } else { 8000. });
+        }
+        let mut order = (0..xs.len()).collect::<Vec<_>>();
+        order.sort_unstable_by(|&i, &j| xs[i].partial_cmp(&xs[j]).unwrap());
+        let sorted = order.iter().map(|&i| xs[i].clone()).collect::<Vec<_>>();
+        let compare = |a: Vec<F>, b: Vec<F>| {
+            assert_eq!(a.len(), xs.len());
+            assert_eq!(b.len(), xs.len());
+            for (i, &j) in order.iter().enumerate() {
+                assert_eq!(a[j], b[i]);
+            }
+        };
+        for (p, m) in [
+            (3, Nearest),
+            (53, TowardNegative),
+            (64, TowardPositive),
+            (80, AwayFromZero),
+            (113, TowardZero),
+        ] {
+            compare(
+                F::checked_softmax(&xs, p, m)?,
+                F::checked_softmax(&sorted, p, m)?,
+            );
+            compare(
+                F::checked_log_softmax(&xs, p, m)?,
+                F::checked_log_softmax(&sorted, p, m)?,
+            );
+            assert_eq!(
+                F::checked_softmax_entropy(&xs, p, m)?,
+                F::checked_softmax_entropy(&sorted, p, m)?
+            );
+            for target in [1, 28, 101, 255] {
+                let t = order.iter().position(|&j| j == target).unwrap();
+                let (a, da) = F::checked_softmax_cross_entropy_with_gradient(&xs, target, p, m)?;
+                let (b, db) = F::checked_softmax_cross_entropy_with_gradient(&sorted, t, p, m)?;
+                assert_eq!(a, b);
+                assert_eq!(a, F::checked_softmax_cross_entropy(&xs, target, p, m)?);
+                compare(da, db);
+            }
+        }
+    }
+    Ok(())
+}

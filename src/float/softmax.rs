@@ -41,30 +41,67 @@ fn log_tail(tail: &B, w: u64) -> Result<B> {
     })
 }
 
+// A compact index is useful when values repeat across separate runs.
+// Keep the direct run traversal for already clustered inputs.
+fn levels(xs: &[Float], target: Option<usize>) -> Option<Vec<(&Float, usize)>> {
+    if xs.len() < 64
+        || [0, (xs.len() - 8) / 2, xs.len() - 8]
+            .into_iter()
+            .all(|i| xs[i..i + 8].windows(2).filter(|p| p[0] == p[1]).count() >= 5)
+    {
+        return None;
+    }
+    super::stable::repeated_terms(xs, target)
+}
+
+fn slot(groups: &[(&Float, usize)], x: &Float) -> usize {
+    groups
+        .binary_search_by(|(v, _)| (*v).partial_cmp(x).unwrap())
+        .unwrap()
+}
+
 // Scalar losses need no stored weights. Combine adjacent equal logits
 // (e.g. padding) and evaluate the entropy moment in the same pass.
 fn partition<const ENTROPY: bool>(xs: &[Float], pivot: usize, w: u64) -> Result<B> {
+    partition_terms::<ENTROPY>(xs, pivot, w, levels(xs, None).as_deref())
+}
+
+fn partition_terms<const ENTROPY: bool>(
+    xs: &[Float],
+    pivot: usize,
+    w: u64,
+    levels: Option<&[(&Float, usize)]>,
+) -> Result<B> {
     let mut tail = BoundsSum::default();
     let mut moment = BoundsSum::default();
     let mut maxima = 0u64;
     let high = &xs[pivot];
-    for group in xs.chunk_by(|a, b| a == b) {
-        let x = &group[0];
+    let mut push = |x: &Float, count: usize| -> Result<()> {
         if x == high {
-            maxima += group.len() as u64;
-            continue;
+            maxima += count as u64;
+            return Ok(());
         }
         let weight = super::stable::shifted_exp(x, high, w)?;
         let add = |sum: &mut BoundsSum, term: &B| {
-            if group.len() == 1 {
+            if count == 1 {
                 sum.push(term)
             } else {
-                sum.push_scaled(term, &Int::from(group.len()))
+                sum.push_scaled(term, &Int::from(count))
             }
         };
         add(&mut tail, &weight)?;
         if ENTROPY {
             add(&mut moment, &weight.mul(&difference(high, x, w)?)?)?;
+        }
+        Ok(())
+    };
+    if let Some(groups) = levels {
+        for &(x, count) in groups {
+            push(x, count)?;
+        }
+    } else {
+        for group in xs.chunk_by(|a, b| a == b) {
+            push(&group[0], group.len())?;
         }
     }
     if maxima > 1 {
@@ -98,19 +135,40 @@ struct Mass {
     total: B,
 }
 
+// In indexed rows a possible target is always the final singleton.
+// Its gradient differs from every other occurrence of the same logit.
+enum Layout {
+    Dense,
+    Runs(Vec<usize>),
+    Indexed(Vec<usize>),
+}
+
 impl Mass {
     fn new(xs: &[Float], pivot: usize, w: u64) -> Result<Self> {
-        let mut weights = Vec::with_capacity(xs.len());
+        Self::from_terms(xs, pivot, w, xs.iter().map(|x| (x, 1)))
+    }
+
+    fn from_terms<'a>(
+        xs: &[Float],
+        pivot: usize,
+        w: u64,
+        terms: impl Iterator<Item = (&'a Float, usize)>,
+    ) -> Result<Self> {
+        let mut weights = Vec::with_capacity(terms.size_hint().0);
         let one = B::integer(1, w);
         let mut ties = 0;
         let mut tail = BoundsSum::default();
-        for x in xs {
+        for (x, n) in terms {
             if x == &xs[pivot] {
-                ties += 1;
+                ties += n;
                 weights.push(one.clone());
             } else {
                 let weight = super::stable::shifted_exp(x, &xs[pivot], w)?;
-                tail.push(&weight)?;
+                if n == 1 {
+                    tail.push(&weight)?;
+                } else {
+                    tail.push_scaled(&weight, &Int::from(n))?;
+                }
                 weights.push(weight);
             }
         }
@@ -136,63 +194,51 @@ impl Mass {
         pivot: usize,
         target: Option<usize>,
         w: u64,
-    ) -> Result<(Self, Vec<usize>)> {
-        if !has_runs(xs) {
-            return Ok((Self::new(xs, pivot, w)?, Vec::new()));
-        }
-        let one = B::integer(1, w);
-        let mut counts = Vec::new();
-        let mut weights = Vec::new();
-        let mut start = 0;
-        let mut ties = 0;
-        let mut tail = BoundsSum::default();
-        for group in xs.chunk_by(|a, b| a == b) {
-            let x = &group[0];
-            let weight = if x == &xs[pivot] {
-                ties += group.len();
-                one.clone()
-            } else {
-                let weight = super::stable::shifted_exp(x, &xs[pivot], w)?;
-                if group.len() == 1 {
-                    tail.push(&weight)?;
+    ) -> Result<(Self, Layout)> {
+        if let Some(groups) = levels(xs, target) {
+            let mut indices = Vec::with_capacity(xs.len());
+            for (i, x) in xs.iter().enumerate() {
+                indices.push(if target == Some(i) {
+                    groups.len()
                 } else {
-                    tail.push_scaled(&weight, &Int::from(group.len()))?;
-                }
-                weight
-            };
-            let end = start + group.len();
-            if let Some(i) = target.filter(|i| (start..end).contains(i)) {
-                if start < i {
-                    counts.push(i - start);
-                    weights.push(weight.clone());
-                }
-                counts.push(1);
-                weights.push(weight.clone());
-                if i + 1 < end {
-                    counts.push(end - i - 1);
-                    weights.push(weight);
-                }
-            } else {
-                counts.push(group.len());
-                weights.push(weight);
+                    slot(&groups, x)
+                });
             }
-            start = end;
+            let terms = groups.into_iter().chain(target.map(|i| (&xs[i], 1)));
+            return Ok((
+                Self::from_terms(xs, pivot, w, terms)?,
+                Layout::Indexed(indices),
+            ));
         }
-        if ties > 1 {
-            tail.push(&B::integer((ties - 1) as u64, w.max(64)))?;
+        if !has_runs(xs) {
+            return Ok((Self::new(xs, pivot, w)?, Layout::Dense));
         }
-        let tail = tail.finish(w)?;
-        let total = one.add(&tail);
-        Ok((
-            Self {
-                pivot,
-                ties,
-                weights,
-                tail,
-                total,
-            },
-            counts,
-        ))
+        let mut counts = Vec::new();
+        let terms = xs.chunk_by(|a, b| a == b).map(|group| {
+            counts.push(group.len());
+            (&group[0], group.len())
+        });
+        let mut mass = Self::from_terms(xs, pivot, w, terms)?;
+        // Split only the output copies. The normalizer has already
+        // counted the entire run with a single exponential.
+        if let Some(i) = target {
+            let mut start = 0;
+            for j in 0..counts.len() {
+                let end = start + counts[j];
+                if i < end {
+                    counts[j] = 1;
+                    for (at, n) in [(j + 1, end - i - 1), (j, i - start)] {
+                        if n > 0 {
+                            counts.insert(at, n);
+                            mass.weights.insert(at, mass.weights[j].clone());
+                        }
+                    }
+                    break;
+                }
+                start = end;
+            }
+        }
+        Ok((mass, Layout::Runs(counts)))
     }
 
     // Average the differences from a reference component. This keeps
@@ -227,16 +273,20 @@ impl Mass {
     fn probabilities(
         &self,
         target: Option<usize>,
-        counts: &[usize],
+        layout: &Layout,
         p: u64,
         m: RoundingMode,
     ) -> Result<Option<Vec<Float>>> {
-        let len = if counts.is_empty() {
+        let len = match layout {
+            Layout::Dense => self.weights.len(),
+            Layout::Runs(counts) => counts.iter().sum(),
+            Layout::Indexed(indices) => indices.len(),
+        };
+        let mut row = Vec::with_capacity(if matches!(layout, Layout::Indexed(_)) {
             self.weights.len()
         } else {
-            counts.iter().sum()
-        };
-        let mut row = Vec::with_capacity(len);
+            len
+        });
         let w = self.total.lo.precision();
         let one = B::integer(1, w);
         let minus_one = one.lo.neg();
@@ -248,9 +298,12 @@ impl Mass {
         };
         for (index, weight) in self.weights.iter().enumerate() {
             let i = row.len();
-            let is_target = target == Some(i);
+            let is_target = match layout {
+                Layout::Indexed(_) => target.is_some() && index + 1 == self.weights.len(),
+                _ => target == Some(i),
+            };
             let b = if is_target {
-                if self.pivot == i && self.ties == 1 {
+                if Some(self.pivot) == target && self.ties == 1 {
                     self.tail.div(&self.total)?.neg()
                 } else {
                     weight.mul(&reciprocal)?.sub(&one)
@@ -285,11 +338,14 @@ impl Mass {
                 return Ok(None);
             }
             let value = if lo.is_zero() { Float::zero(p) } else { lo };
-            if counts.is_empty() {
-                row.push(value);
-            } else {
+            if let Layout::Runs(counts) = layout {
                 row.resize(i + counts[index], value);
+            } else {
+                row.push(value);
             }
+        }
+        if let Layout::Indexed(indices) = layout {
+            row = indices.iter().map(|&j| row[j].clone()).collect();
         }
         Ok(Some(row))
     }
@@ -320,8 +376,8 @@ impl Float {
         let i = maximum(xs)?;
         let p = p.max(1);
         certify(p, |w| {
-            let (mass, counts) = Mass::categorical(xs, i, None, w)?;
-            mass.probabilities(None, &counts, p, m)
+            let (mass, layout) = Mass::categorical(xs, i, None, w)?;
+            mass.probabilities(None, &layout, p, m)
         })
     }
 
@@ -331,10 +387,23 @@ impl Float {
     pub fn checked_log_softmax(xs: &[Self], p: u64, m: RoundingMode) -> Result<Vec<Self>> {
         let i = maximum(xs)?;
         let p = p.max(1);
+        let groups = levels(xs, None);
         certify(p, |w| {
-            let log_total = partition::<false>(xs, i, w)?;
-            let mut row = Vec::with_capacity(xs.len());
+            let log_total = partition_terms::<false>(xs, i, w, groups.as_deref())?;
             let evaluate = |x| loss(&difference(&xs[i], x, w)?, &log_total, p, m, true);
+            if let Some(groups) = &groups {
+                let mut values = Vec::with_capacity(groups.len());
+                for &(x, _) in groups {
+                    let Some(v) = evaluate(x)? else {
+                        return Ok(None);
+                    };
+                    values.push(v);
+                }
+                return Ok(Some(
+                    xs.iter().map(|x| values[slot(groups, x)].clone()).collect(),
+                ));
+            }
+            let mut row = Vec::with_capacity(xs.len());
             if has_runs(xs) {
                 for group in xs.chunk_by(|a, b| a == b) {
                     let Some(value) = evaluate(&group[0])? else {
@@ -394,13 +463,13 @@ impl Float {
         let x = xs.get(target).ok_or(Error::Domain)?;
         let p = p.max(1);
         certify(p, |w| {
-            let (mass, counts) = Mass::categorical(xs, i, Some(target), w)?;
+            let (mass, layout) = Mass::categorical(xs, i, Some(target), w)?;
             let gap = difference(&xs[i], x, w)?;
             let Some(loss) = loss(&gap, &mass.log_total(w)?, p, m, false)? else {
                 return Ok(None);
             };
             Ok(mass
-                .probabilities(Some(target), &counts, p, m)?
+                .probabilities(Some(target), &layout, p, m)?
                 .map(|gradient| (loss, gradient)))
         })
     }

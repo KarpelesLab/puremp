@@ -46,8 +46,10 @@ An ambiguous rounding triggers more working precision.
 
 For rows with runs of equal logits, the probability and log-probability
 kernels can evaluate one exponential per run and reuse the rounded result.
-The categorical gradient keeps the target class separate even in a run
-of equal maxima. Each occurrence contributes to the normalizer.
+When a small set of logits occurs in separate positions, a bounded table
+can share that work across the row. Entropy and categorical loss use the
+same multiplicities. Each occurrence contributes to the normalizer.
+The target gradient is computed separately even for ties at the maximum.
 
 | `Float` method | Result for logits x |
 | --- | --- |

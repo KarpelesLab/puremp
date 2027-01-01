@@ -204,3 +204,41 @@ fn repeated_log_sum_preserves_multiplicities() {
         }
     }
 }
+
+#[test]
+fn second_log1p_and_expm1_terms_land_on_breakpoints() -> puremp::Result<()> {
+    // The cubic term is nonzero, points away from zero and falls well
+    // below the last bit of the exact two-term sum.
+    for n in [-13, -1, 1, 23] {
+        let p = 16497;
+        let x = Float::from_int_exp(&Int::from(n), -12005, p, Nearest);
+        let half_square = x.checked_mul(&x, p, Nearest)?.checked_ldexp(-1)?;
+        for exp in [false, true] {
+            let truncation = if exp {
+                x.checked_add(&half_square, p, Nearest)?
+            } else {
+                x.checked_sub(&half_square, p, Nearest)?
+            };
+            for m in [
+                Nearest,
+                TowardNegative,
+                TowardPositive,
+                TowardZero,
+                AwayFromZero,
+            ] {
+                let expected = match (m, n < 0) {
+                    (AwayFromZero | TowardNegative, true) => truncation.next_down(),
+                    (AwayFromZero | TowardPositive, false) => truncation.next_up(),
+                    _ => truncation.clone(),
+                };
+                let answer = if exp {
+                    x.checked_expm1_with_limit(p, m, p)?
+                } else {
+                    x.checked_log1p_with_limit(p, m, p)?
+                };
+                assert_eq!(answer, expected);
+            }
+        }
+    }
+    Ok(())
+}

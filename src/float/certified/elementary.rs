@@ -94,11 +94,52 @@ impl Float {
 
 // The true result lies strictly on the indicated side of x with error
 // less than x². Only a rounding breakpoint can then need correction.
-fn quadratic(x: &Float, exp: bool, p: u64, mode: RoundingMode) -> Option<Result<Float>> {
+fn quadratic(
+    x: &Float,
+    exp: bool,
+    p: u64,
+    mode: RoundingMode,
+    limit: u64,
+) -> Option<Result<Float>> {
     let e = top(x);
-    let bits = x.precision() - x.significand().unwrap().trailing_zeros();
+    if e >= -1 {
+        return None;
+    }
+    let sig = x.significand().unwrap();
+    let tz = sig.trailing_zeros();
+    let bits = x.precision() - tz;
     let grid = e - i128::from(bits.max(p + 2)) + 1;
-    (e < -1 && 2 * (e + 1) <= grid).then(|| perturb(x, exp != x.is_sign_negative(), p, mode))
+    let add = exp != x.is_sign_negative();
+    if 2 * (e + 1) <= grid {
+        return Some(perturb(x, add, p, mode));
+    }
+
+    // For t=|x|<1/2 the magnitude after two terms is t ± t²/2.
+    // In both series the omitted tail increases the magnitude by
+    // strictly less than t³ (bound by t³/(3(1−t))). With t=M·2^−b
+    // the dyadic grid has step 2^(−2b−1). Also allow for rounding
+    // breakpoints one binade below t when the second term is negative.
+    let b = i128::from(bits) - 1 - e;
+    let scale = -2 * b - 1;
+    if e - scale > i128::from(limit) || 3 * (e + 1) > scale.min(e - i128::from(p) - 2) {
+        return None;
+    }
+    let m = sig.shr(tz);
+    let mut mag = m.shl((b + 1) as u64);
+    let square = m.square();
+    if add {
+        mag.add_assign_limbs(square.as_limbs());
+    } else {
+        mag.sub_assign_limbs(square.as_limbs());
+    }
+    Some(perturb_sig(
+        x.is_sign_negative(),
+        &mag,
+        scale,
+        true,
+        p,
+        mode,
+    ))
 }
 
 // For |x| < 1/4 evaluate expm1(x)/x or log1p(x)/x. Their integral
@@ -240,7 +281,7 @@ pub(super) fn logs(
         if x <= &iflt(-1, 1) {
             return Err(Error::Domain);
         }
-        if let Some(answer) = quadratic(x, false, p, mode) {
+        if let Some(answer) = quadratic(x, false, p, mode, limit) {
             return answer;
         }
     } else {
@@ -257,7 +298,7 @@ pub(super) fn logs(
             if top(&d) < -32 {
                 if op == Function::Ln
                     && exact == core::cmp::Ordering::Equal
-                    && let Some(answer) = quadratic(&d, false, p, mode)
+                    && let Some(answer) = quadratic(&d, false, p, mode, limit)
                 {
                     return answer;
                 }
@@ -317,7 +358,7 @@ pub(super) fn exps(
     let binary = op == Function::Exp2;
     let minus_one = op == Function::Expm1;
     if minus_one {
-        if let Some(answer) = quadratic(x, true, p, mode) {
+        if let Some(answer) = quadratic(x, true, p, mode, limit) {
             return answer;
         }
         // exp(x) < 2^x for x < 0. Avoid shifting by an enormous

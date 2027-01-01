@@ -160,7 +160,7 @@ g bound |sinhc|² and let b bound y² |sinhc|². The expression above
 is then at most (d g + b/u²) g^(n/2−1). Globally b ≤ 1+r and we
 can use g = 1+r, or g = (1+r)/x² for x > 1.
 
-On [x,π] for 1 < x < π, sinc² y and r/y² are decreasing, so
+For 1 < x ≤ y ≤ π, sinc² y and r/y² are decreasing, so
 g = (sin² x + r)/x² suffices. If x ≥ π/2 then b = sin² x + r
 also suffices on this interval.
 

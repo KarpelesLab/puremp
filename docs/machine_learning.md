@@ -319,6 +319,31 @@ nonfinite elements and incorrect lengths. For repeated writes, allocate
 `byte_len()` bytes once and pass the buffer to `write_bytes` on each
 block or matrix. A length error leaves the destination unchanged.
 
+### Separate element and scale tensors
+
+With `matrix` enabled, use `MxMatrix::to_planes` and `from_planes`
+to exchange two row-major tensors. The element tensor has the
+logical matrix shape. The E8M0 tensor has one column per block.
+
+| Format | ONNX element type | `ml_dtypes` element dtype |
+| --- | --- | --- |
+| `E2M1` | `FLOAT4E2M1` | `float4_e2m1fn` |
+| `E2M3` | `FLOAT6E2M3` | `float6_e2m3fn` |
+| `E3M2` | `FLOAT6E3M2` | `float6_e3m2fn` |
+| `E4M3Fn` | `FLOAT8E4M3FN` | `float8_e4m3fn` |
+| `E5M2` | `FLOAT8E5M2` | `float8_e5m2` |
+| shared scale | `FLOAT8E8M0` | `float8_e8m0fnu` |
+
+Use `MxPacking::Packed` for ONNX
+[TensorProto.raw_data](https://github.com/onnx/onnx/blob/v1.24.0/onnx/onnx.proto).
+FP4 stores the earlier element in the low nibble. FP6 stores four
+successive codes in three bytes, least significant bits first.
+FP8 uses one byte per element. FP6 requires ONNX IR 14.
+Use `MxPacking::Bytes` for `ml_dtypes`, with one byte per element and
+the unused high bits clear. The scale tensor is identical for both.
+The pairing and choice of block axis are conventions of this API.
+Keep the two tensor names, shapes and types alongside the payloads.
+
 ### Quantized linear layers
 
 With `matrix` enabled, `MxMatrix` stores feature vectors in rows.

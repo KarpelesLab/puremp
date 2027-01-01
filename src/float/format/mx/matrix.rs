@@ -3,6 +3,9 @@ use super::{Float, FloatFormat, MxBlock, RoundingMode, limits};
 use crate::{Error, Matrix, Result};
 use alloc::vec::Vec;
 
+mod planes;
+pub use planes::MxPacking;
+
 /// A row-major matrix with one [`MxBlock`] per 32 consecutive columns.
 /// All blocks share an element format and have independent scales.
 /// Rows store complete feature vectors, so a linear layer can use

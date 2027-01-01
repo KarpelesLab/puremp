@@ -2,7 +2,7 @@
 mod mx;
 pub use mx::MxBlock;
 #[cfg(feature = "matrix")]
-pub use mx::MxMatrix;
+pub use mx::{MxMatrix, MxPacking};
 
 use super::{Float, Nat, Repr, RoundingMode};
 use crate::{

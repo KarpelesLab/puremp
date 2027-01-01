@@ -2,7 +2,7 @@
 #[cfg(feature = "matrix")]
 mod matrix;
 #[cfg(feature = "matrix")]
-pub use matrix::MxMatrix;
+pub use matrix::{MxMatrix, MxPacking};
 
 mod packing;
 

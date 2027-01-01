@@ -155,6 +155,11 @@ def _reduce(operation, inputs, axis, keepdims, precision, rounding):
 
     out = _result(remaining, compute)
     if keepdims:
+        # A signed logarithm is one object, even when it is a tuple.
+        if not remaining and isinstance(out, tuple):
+            scalar = np.empty((), dtype=object)
+            scalar[()] = out
+            out = scalar
         reduced = {i % len(shape) for i in axes}
         return np.asarray(out, dtype=object).reshape(
             tuple(1 if i in reduced else n for i, n in enumerate(shape)))
@@ -189,6 +194,18 @@ def root_mean_square(x, axis=None, *, keepdims=False, precision=None, rounding=R
 def logsumexp(x, axis=None, *, keepdims=False, precision=None, rounding=RoundingMode.NEAREST):
     """Log of a nonempty sum of exponentials over the selected axes."""
     return _reduce(Float.logsumexp, (x,), axis, keepdims, precision, rounding)
+
+
+def signed_logsumexp(x, weights, axis=None, *, keepdims=False, precision=None,
+                     rounding=RoundingMode.NEAREST):
+    """Broadcast weights and return (log magnitude, sign) or None per reduced slice."""
+    return _reduce(Float.signed_logsumexp, (x, weights), axis, keepdims, precision, rounding)
+
+
+def weighted_logsumexp(x, weights, axis=None, *, keepdims=False, precision=None,
+                       rounding=RoundingMode.NEAREST):
+    """Logarithm of a positive weighted exponential sum per reduced slice."""
+    return _reduce(Float.weighted_logsumexp, (x, weights), axis, keepdims, precision, rounding)
 
 
 def weighted_sum(x, weights, axis=None, *, keepdims=False, precision=None,

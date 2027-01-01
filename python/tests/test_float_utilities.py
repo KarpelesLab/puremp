@@ -6,6 +6,23 @@ from puremp import Float, FloatMatrix, RoundingMode
 
 
 class FloatUtilitiesTests(unittest.TestCase):
+    def test_signed_logsumexp(self):
+        for rounding in RoundingMode:
+            x = Float(2, 97)
+            logits = [10000, x, 10000]
+            v, sign = Float.signed_logsumexp(iter(logits), [1, -1, -1], rounding=rounding)
+            self.assertEqual((v, v.precision, sign), (2, 97, -1))
+            self.assertIsNone(Float.signed_logsumexp([x, x], [2, -2], threads=0))
+            self.assertEqual(Float.weighted_logsumexp([x, 1], [1, -1], 80, rounding),
+                             x.logsubexp(1, 80, rounding))
+        self.assertIsNone(Float.signed_logsumexp([], []))
+        for w in ([-1, 1], [-2, -1], [1], [1, math.inf]):
+            with self.assertRaises(ValueError):
+                Float.weighted_logsumexp([1, 1], w)
+        xs = list(range(128))
+        w = [(-1) ** i for i in xs]
+        self.assertEqual(Float.signed_logsumexp(xs, w), Float.signed_logsumexp(xs, w, threads=0))
+
     def test_binary_scaling(self):
         v = Float(-12, 128)
         x, n = v.frexp()

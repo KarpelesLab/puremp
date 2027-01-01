@@ -1381,3 +1381,29 @@ test('rational matrices retain exact factors, projections and minimum-norm fits'
     assert.equal(pinv.get(0,2).toString(), '1/15');
     assert.equal(r.get(0,1).toString(), '2');
 });
+
+test('signed weighted log-sum-exp preserves cancellation and independent ownership', () => {
+    const v = new FloatVector(), w = new FloatVector();
+    assert.equal(v.signedLogsumexp(w, 64), undefined);
+    for (const i of [1, -1]) {
+        v.push(f(10000));
+        w.push(f(i));
+    }
+    assert.equal(v.signedLogsumexp(w, 64), undefined);
+    assert.throws(() => v.weightedLogsumexp(w, 64), /domain/);
+    v.push(f(2));
+    assert.throws(() => v.signedLogsumexp(w, 64), /domain/);
+    w.push(f(-1));
+    const r = v.signedLogsumexp(w, 80, 'down');
+    assert.equal(r.sign, -1);
+    assert.throws(() => v.weightedLogsumexp(w, 80), /domain/);
+    v.push(f(2));
+    w.push(f(2));
+    assert.equal(v.weightedLogsumexp(w, 80).toNumber(), 2);
+    v.free();
+    w.free();
+    const value = r.logAbs;
+    r.free();
+    assert.equal(value.toNumber(), 2);
+    value.free();
+});

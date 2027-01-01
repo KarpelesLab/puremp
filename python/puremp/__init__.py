@@ -249,6 +249,11 @@ for _name, _arity in (("sum", 1), ("dot", 2), ("norm", 1), ("logsumexp", 1), ("w
         _f.bind(_name + "_parallel", _F, *([_ct.POINTER(_F)] * _arity),
                 _Size, _U64, _CInt, _Size)
 
+_f.optional("signed_logsumexp", _CInt, _ct.POINTER(_F), _ct.POINTER(_F),
+            _Size, _U64, _CInt, _ct.POINTER(_F))
+_f.optional("signed_logsumexp_parallel", _CInt, _ct.POINTER(_F), _ct.POINTER(_F),
+            _Size, _U64, _CInt, _Size, _ct.POINTER(_F))
+
 _c, _v, _m = (_API(name, aggregate=True) for name in ("complex", "interval", "matrix"))
 _C, _V, _M = _c.ptr, _v.ptr, _m.ptr
 _i.optional("euler_number", _I, _U64)
@@ -1241,13 +1246,20 @@ class Float(_Number, _ZetaFunctions):
         values = [[cls._coerce(x) for x in vector] for vector in vectors]
         n = len(values[0])
         if any(len(v) != n for v in values):
-            raise ValueError("dot product requires equal lengths")
+            raise ValueError("reduction requires equal lengths")
         if any(x is NotImplemented for v in values for x in v):
             raise TypeError("expected Float, integer or native float operands")
         bits = (_precision(precision) if precision is not None else
                 max((x.precision for v in values for x in v), default=53))
         arrays = [(_F * n)(*(x._as_parameter_ for x in v)) for v in values]
-        return cls._own(operation(*arrays, n, bits, _mode(rounding, RoundingMode), *args), ValueError)
+        mode = _mode(rounding, RoundingMode)
+        if name in ("signed_logsumexp", "signed_logsumexp_parallel"):
+            log_abs = _F()
+            sign = operation(*arrays, n, bits, mode, *args, _ct.byref(log_abs))
+            if sign == -2:
+                raise ValueError("invalid signed log-sum-exp or work limit exceeded")
+            return (cls._own(log_abs, ValueError), sign) if sign else None
+        return cls._own(operation(*arrays, n, bits, mode, *args), ValueError)
 
     @classmethod
     def sum(cls, values, precision=None, rounding=RoundingMode.NEAREST, *, threads=1):
@@ -1379,6 +1391,21 @@ class Float(_Number, _ZetaFunctions):
     def logsumexp(cls, values, precision=None, rounding=RoundingMode.NEAREST, *, threads=1):
         """Natural logarithm of a nonempty sum of exponentials."""
         return cls._reduce("logsumexp", (values,), precision, rounding, threads)
+
+    @classmethod
+    def signed_logsumexp(cls, values, weights, precision=None, rounding=RoundingMode.NEAREST,
+                         *, threads=1):
+        """Return (log(abs(S)), sign) for S = sum(w*exp(x)), or None for exact zero."""
+        return cls._reduce("signed_logsumexp", (values, weights), precision, rounding, threads)
+
+    @classmethod
+    def weighted_logsumexp(cls, values, weights, precision=None, rounding=RoundingMode.NEAREST,
+                           *, threads=1):
+        """Log of a positive weighted sum of exponentials, allowing signed weights."""
+        result = cls.signed_logsumexp(values, weights, precision, rounding, threads=threads)
+        if result is None or result[1] < 0:
+            raise ValueError("expected a positive weighted sum of exponentials")
+        return result[0]
 
     def frexp(self):
         """Return a normalized fraction and a Python integer exponent."""

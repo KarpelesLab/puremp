@@ -372,7 +372,11 @@ uses the same rule. For Euclidean length call `norm(bits, mode?)`.
 On a nonempty vector, `mean`, `meanSquare` and `rootMeanSquare` take the
 same arguments and round once after averaging.
 `logsumexp(bits, mode?)` takes a nonempty vector and returns the logarithm
-of the sum of the exponentials. Free the vector after use.
+of the sum of the exponentials. For signed weights in a second vector,
+`weightedLogsumexp(weights, bits, mode?)` returns the log of a positive
+sum. `signedLogsumexp(weights, bits, mode?)` returns `undefined` for
+an exact zero or a `SignedLog` with a numeric `sign` of ±1 and an
+independently owned `logAbs` Float. Free each handle after use.
 
 ```js
 const { Float, FloatVector } = require('.');

@@ -47,7 +47,7 @@ custom target directory.
 
 Wheels enable the Rust `parallel` feature. The keyword-only `threads` setting
 applies to `Float.sum`, `dot`, `weighted_sum`, `norm`, `logsumexp`,
-`mean`, `mean_square`, `root_mean_square`,
+`weighted_logsumexp`, `signed_logsumexp`, `mean`, `mean_square`, `root_mean_square`,
 `FloatMatrix.matmul`, `stats.bootstrap_mean_interval` and all
 [`lattice` operations](#integer-lattices). The default of
 one uses the serial path. Zero chooses automatically. Larger limits include
@@ -266,6 +266,21 @@ pass an explicit precision to retain more than a few bits.
 for two terms, `x.logsubexp(y)` for ln(exp(x) − exp(y)) at x > y,
 `x.log1mexp()` for ln(1 − exp(x)) at x < 0 and `erfcx()`
 for the scaled complementary error function.
+
+For S = Σ wᵢ exp(xᵢ), `Float.weighted_logsumexp(values, weights)`
+returns ln S for S > 0. `Float.signed_logsumexp(values, weights)`
+returns `(ln_abs, sign)` for either sign and `None` for exact cancellation.
+The weights may be negative. Both iterables must have the same length.
+
+```pycon
+>>> from puremp import Float
+>>> v, sign = Float.signed_logsumexp([10000, 2, 10000], [1, -1, -1], 96)
+>>> v == 2 and sign == -1
+True
+>>> Float.signed_logsumexp([1, 1], [1, -1]) is None
+True
+
+```
 
 `x.frexp()` gives a fraction and integer exponent for exact binary scaling.
 `fmod` uses the truncated quotient, while `remainder` uses the nearest

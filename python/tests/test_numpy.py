@@ -126,6 +126,20 @@ class NumPyTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             mp.logsumexp([])
 
+    def test_signed_weighted_logarithms(self):
+        data = [[10000, 10000], [2, 1], [1, 2]]
+        row = mp.signed_logsumexp(data, [1, -1], axis=1, precision=96)
+        d = Float(2).logsubexp(1, 96)
+        self.assertEqual(row.tolist(), [None, (d, 1), (d, -1)])
+        x = mp.signed_logsumexp([[2, 1]], [1, -1], keepdims=True, precision=96)
+        self.assertEqual(x.shape, (1, 1))
+        self.assertEqual(x[0, 0], (d, 1))
+        self.assertEqual(mp.weighted_logsumexp([2, 1], [1, -1], precision=96), d)
+        self.assertEqual(mp.weighted_logsumexp(data, [1, 0], axis=-1, precision=96).tolist(),
+                         [10000, 2, 1])
+        with self.assertRaises(ValueError):
+            mp.weighted_logsumexp(data, [1, -1], axis=1)
+
     def test_products(self):
         a = np.arange(12).reshape(2, 2, 3)
         b = np.arange(12).reshape(2, 3, 2)

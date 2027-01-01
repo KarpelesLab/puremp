@@ -310,6 +310,10 @@ PurempFloat *puremp_float_mean_square(const PurempFloat *const *xs, size_t len, 
 PurempFloat *puremp_float_root_mean_square(const PurempFloat *const *xs, size_t len, uint64_t precision, int rounding);
 /* Stable log(sum(exp(xs))). Requires a nonempty array of finite values. */
 PurempFloat *puremp_float_logsumexp(const PurempFloat *const *xs, size_t len, uint64_t precision, int rounding);
+/* Signed weighted sum S = sum(weights[i] * exp(xs[i])). Return -1 or +1
+ * and write an owned log(abs(S)) to *log_abs. For S == 0 return 0 and
+ * write NULL. On error return -2 and leave the output unchanged. */
+int puremp_float_signed_logsumexp(const PurempFloat *const *xs, const PurempFloat *const *weights, size_t len, uint64_t precision, int rounding, PurempFloat **log_abs);
 
 /* Thread limits include the caller. 0 selects automatic scheduling, 1 forces
  * serial execution, higher limits require the parallel feature. Each function
@@ -324,6 +328,7 @@ PurempFloat *puremp_float_mean_parallel(const PurempFloat *const *xs, size_t len
 PurempFloat *puremp_float_mean_square_parallel(const PurempFloat *const *xs, size_t len, uint64_t precision, int rounding, size_t threads);
 PurempFloat *puremp_float_root_mean_square_parallel(const PurempFloat *const *xs, size_t len, uint64_t precision, int rounding, size_t threads);
 PurempFloat *puremp_float_logsumexp_parallel(const PurempFloat *const *xs, size_t len, uint64_t precision, int rounding, size_t threads);
+int puremp_float_signed_logsumexp_parallel(const PurempFloat *const *xs, const PurempFloat *const *weights, size_t len, uint64_t precision, int rounding, size_t threads, PurempFloat **log_abs);
 
 PurempFloat *puremp_float_exp2(const PurempFloat *a, uint64_t precision, int rounding);
 PurempFloat *puremp_float_expm1(const PurempFloat *a, uint64_t precision, int rounding);

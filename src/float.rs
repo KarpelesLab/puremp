@@ -84,7 +84,7 @@ mod sparsemax;
 mod stable;
 pub use scratch::FloatScratch;
 #[cfg(feature = "ffi")]
-pub(crate) use stable::log_sum;
+pub(crate) use {signed_log::signed_log_sum, stable::log_sum};
 
 use core::cmp::Ordering;
 use core::fmt;

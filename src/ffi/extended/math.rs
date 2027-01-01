@@ -399,6 +399,70 @@ pub unsafe extern "C" fn puremp_float_logsumexp(
     unsafe { reduce_handles(xs, Reduction::LogSumExp, len, p, rounding, 1) }
 }
 
+/// Return the sign of Σ wᵢ exp(xᵢ) and write an owned log magnitude.
+/// Exact cancellation writes a null pointer. Errors return −2 and leave
+/// the output location unchanged.
+///
+/// # Safety
+/// Each non-null array must contain `len` pointers to null or live floats.
+/// A non-null `log_abs` must be writable and disjoint from the inputs.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn puremp_float_signed_logsumexp(
+    xs: *const *const PurempFloat,
+    weights: *const *const PurempFloat,
+    len: usize,
+    p: u64,
+    rounding: c_int,
+    log_abs: *mut *mut PurempFloat,
+) -> c_int {
+    unsafe { puremp_float_signed_logsumexp_parallel(xs, weights, len, p, rounding, 1, log_abs) }
+}
+
+/// As [`puremp_float_signed_logsumexp`] with a per-call worker limit.
+/// Zero selects automatic scheduling.
+///
+/// # Safety
+/// Both arrays and the output follow [`puremp_float_signed_logsumexp`].
+/// Inputs must remain immutable for this synchronous call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn puremp_float_signed_logsumexp_parallel(
+    xs: *const *const PurempFloat,
+    weights: *const *const PurempFloat,
+    len: usize,
+    p: u64,
+    rounding: c_int,
+    threads: usize,
+    log_abs: *mut *mut PurempFloat,
+) -> c_int {
+    catch_unwind(AssertUnwindSafe(|| {
+        let out = unsafe { log_abs.as_mut() }?;
+        let mode = checked_mode(p, rounding)?;
+        let x = unsafe { float_refs(xs, len) }?;
+        let b = unsafe { float_refs(weights, len) }?;
+        #[cfg(feature = "parallel")]
+        let value = crate::parallel::with_threads(threads, || {
+            crate::float::signed_log_sum::<true>(&x, &b, p, mode)
+        })
+        .ok()?;
+        #[cfg(not(feature = "parallel"))]
+        let value = {
+            if threads > 1 {
+                return None;
+            }
+            crate::float::signed_log_sum::<false>(&x, &b, p, mode).ok()?
+        };
+        let (v, sign) = match value {
+            Some((log, sign)) => (flt_handle(log), c_int::from(sign)),
+            None => (ptr::null_mut(), 0),
+        };
+        *out = v;
+        Some(sign)
+    }))
+    .ok()
+    .flatten()
+    .unwrap_or(-2)
+}
+
 macro_rules! threaded_reduction {
     ($name:ident, $op:expr $(, $y:ident)?) => {
         /// Finite reduction with a per-call thread limit. Zero selects

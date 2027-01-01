@@ -67,7 +67,12 @@ an `axis` or tuple of axes, or omit it to reduce the entire array.
 `keepdims=True` leaves length-one axes in the result. Weights broadcast
 before reduction. `mp.mean`, `mp.mean_square` and `mp.root_mean_square`
 also round once and require nonempty slices. `mp.logsumexp` takes the
-same options and requires nonempty slices. `mp.dot` uses NumPy's dot contraction rules and
+same options and requires nonempty slices. `mp.weighted_logsumexp`
+and `mp.signed_logsumexp` broadcast weights before summing. The former
+requires a positive sum. The latter returns a `(log_magnitude, sign)`
+tuple per slice or `None` for an exact zero. A tuple occupies one
+element in an object array, including with `keepdims=True`.
+`mp.dot` uses NumPy's dot contraction rules and
 `mp.matmul` broadcasts matrix batches. Both sum exact products before
 rounding each entry.
 

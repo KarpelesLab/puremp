@@ -760,3 +760,53 @@ impl FloatVector {
         self.dot(weights, precision, mode)
     }
 }
+
+/// Log magnitude and sign of a nonzero weighted sum of exponentials.
+#[wasm_bindgen]
+pub struct SignedLog(Float, i8);
+
+#[wasm_bindgen]
+impl SignedLog {
+    #[wasm_bindgen(getter, js_name=logAbs)]
+    pub fn log_abs(&self) -> Float {
+        self.0.copy()
+    }
+
+    /// Either +1 or −1, the sign before taking the logarithm.
+    #[wasm_bindgen(getter)]
+    pub fn sign(&self) -> i8 {
+        self.1
+    }
+}
+
+#[wasm_bindgen]
+impl FloatVector {
+    /// Log of a positive weighted sum of exponentials.
+    #[wasm_bindgen(js_name=weightedLogsumexp)]
+    pub fn weighted_logsumexp(
+        &self,
+        weights: &FloatVector,
+        precision: f64,
+        mode: Option<String>,
+    ) -> JsResult<Float> {
+        Float::wrap(F::checked_weighted_logsumexp(
+            &self.0,
+            &weights.0,
+            bits(precision)?,
+            rounding(mode)?,
+        )?)
+    }
+
+    /// Return undefined only for exact cancellation or empty input.
+    #[wasm_bindgen(js_name=signedLogsumexp)]
+    pub fn signed_logsumexp(
+        &self,
+        weights: &FloatVector,
+        precision: f64,
+        mode: Option<String>,
+    ) -> JsResult<Option<SignedLog>> {
+        F::checked_signed_logsumexp(&self.0, &weights.0, bits(precision)?, rounding(mode)?)?
+            .map(|(v, s)| Ok(SignedLog(Float::wrap(v)?, s)))
+            .transpose()
+    }
+}

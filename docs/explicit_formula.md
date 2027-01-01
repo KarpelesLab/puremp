@@ -7,7 +7,7 @@ to verify individual saved brackets. A list with gaps is valid for
 finite sums. Neither constructor assumes the Riemann hypothesis.
 
 Reloading verifies each sign change and proves strict monotonicity.
-For a narrow bracket [a,b], write h = b − a. With M ≥ |Z″| on
+For a narrow bracket `[a,b]`, write h = b − a. With M ≥ |Z″| on
 the bracket, Z′ stays within Mh of Z′(a), and Z(b) differs from
 Z(a) + h Z′(a) by at most Mh²/2. A single joint evaluation often
 settles both tests. If it cannot, the verifier evaluates the endpoints

@@ -134,7 +134,12 @@ class NumPyTests(unittest.TestCase):
                      (np.empty((2, 0)), np.empty((0, 3)))]:
             for op, ref in [(mp.matmul, np.matmul), (mp.dot, np.dot)]:
                 out = op(x, y, precision=128)
-                expected = ref(x, y)
+                # NumPy 2.6 deprecates this high-rank dot layout.
+                # tensordot keeps the original axis order explicitly.
+                if ref is np.dot and np.ndim(x) >= 2 and np.ndim(y) > 2:
+                    expected = np.tensordot(x, y, axes=([-1], [-2]))
+                else:
+                    expected = ref(x, y)
                 self.assertEqual(np.shape(out), np.shape(expected))
                 self.assertEqual(np.asarray(out).tolist(), expected.tolist())
         self.assertEqual(mp.dot(3, [1, 2]).tolist(), [3, 6])

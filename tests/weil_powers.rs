@@ -117,3 +117,26 @@ fn dimensions_and_limits() -> Result<()> {
     assert_eq!(a.exterior_power(2)?.dimension(), 4095);
     Ok(())
 }
+
+#[test]
+fn large_rectangles_and_hermite_reciprocity() -> Result<()> {
+    // Sym^k(Sym^m V) and Sym^m(Sym^k V) agree for dim V=2.
+    let v = W::multiplicative(2, true)?;
+    for (k, m, d) in [(80, 2, 3321), (26, 3, 3654), (8, 6, 3003), (7, 7, 3432)] {
+        let a = v.symmetric_power(m)?.symmetric_power(k)?;
+        let b = v.symmetric_power(k)?.symmetric_power(m)?;
+        assert_eq!(a, b);
+        assert_eq!(a.dimension(), d);
+        // Subtracting the staircase on the exterior side gives the
+        // same lengths, with all eigenvalues shifted by k(k-1)/2.
+        let ext = v.symmetric_power(k + m - 1)?.exterior_power(k)?;
+        assert_eq!(ext.dimension(), d);
+        let shift = Int::ONE.mul_2k((k * (k - 1) / 2) as u64);
+        assert_eq!(a.blocks().len(), ext.blocks().len());
+        for (x, y) in a.blocks().iter().zip(ext.blocks()) {
+            assert_eq!(x.length(), y.length());
+            assert_eq!(x.kernel().scale_parameters(&shift)?, *y.kernel());
+        }
+    }
+    Ok(())
+}

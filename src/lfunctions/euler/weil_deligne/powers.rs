@@ -34,6 +34,31 @@ fn power(f: &EulerFactor, k: usize, exterior: bool) -> Result<EulerFactor> {
     }
 }
 
+// In a single string every choice at weight r has the same eigenvalue.
+// The lower half of the Gaussian binomial counts partitions in an a by b
+// rectangle. Each partial polynomial counts a smaller rectangle, so its
+// coefficients are bounded by the final dimension (at most 4096).
+fn multiplicities(a: usize, b: usize) -> Vec<usize> {
+    let mut counts = vec![0usize; a * b / 2 + 1];
+    counts[0] = 1;
+    for i in 1..=a.min(b) {
+        // Multiply by (1 - t^(max(a,b)+i))/(1 - t^i). Divide first
+        // so no signed intermediate coefficients are needed.
+        for j in i..counts.len() {
+            counts[j] += counts[j - i];
+        }
+        let shift = a.max(b) + i;
+        for j in (shift..counts.len()).rev() {
+            counts[j] -= counts[j - shift];
+        }
+    }
+    // Remove the contributions from strings which began earlier.
+    for j in (1..counts.len()).rev() {
+        counts[j] -= counts[j - 1];
+    }
+    counts
+}
+
 // For a length-m family U of strings, choose c_j factors at level j.
 // This contributes the tensor product of Sym^c_j(U) or wedge^c_j(U)
 // to weight sum(j*c_j), after removing that power of q. Only the lower
@@ -210,6 +235,22 @@ impl WeilDeligne {
                         odd.clone()
                     },
                 )?;
+            }
+            return Ok(());
+        }
+        if d == 1 {
+            // For an exterior power, subtract the staircase 0,...,k-1
+            // from increasing indices to obtain nondecreasing indices.
+            let (width, start) = if exterior {
+                (m - k, k * (k - 1) / 2)
+            } else {
+                (m - 1, 0)
+            };
+            let base = b.kernel.symmetric_power(k)?;
+            for (i, copies) in multiplicities(k, width).into_iter().enumerate() {
+                if copies != 0 {
+                    emit(start + i, base.direct_sum_power(copies)?)?;
+                }
             }
             return Ok(());
         }

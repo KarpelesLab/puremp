@@ -189,6 +189,29 @@ only the output. The fused call works one query at a time. With the
 `parallel` feature, `checked_scaled_dot_product_attention_parallel`
 processes independent query rows concurrently.
 
+### Differentiating attention
+
+Pass the three directions together to
+`checked_scaled_dot_product_attention_jvp`. For fixed visibility, let
+T = dQ Kᵀ + Q dKᵀ. The output direction in each row is the weighted
+mean of dV plus the weighted covariance of T and V divided by √d.
+Both terms use the original attention distribution. Centering on
+the highest scores retains small derivatives at saturation.
+
+```rust
+use puremp::{AttentionMask, Float, Matrix, RoundingMode::Nearest};
+let f = |x| Float::from_f64(x, 80, Nearest);
+let q = Matrix::filled(f(0.), 1, 1);
+let k = Matrix::new(2, 1, vec![f(2.), f(1.)]);
+let v = Matrix::new(2, 1, vec![f(4.), f(8.)]);
+let dq = Matrix::filled(f(1.), 1, 1);
+let zero = Matrix::filled(f(0.), 2, 1);
+let dy = q.checked_scaled_dot_product_attention_jvp(
+    &k, &v, (&dq, &zero, &zero), AttentionMask::Full, 80, Nearest)?;
+assert_eq!(dy.get(0, 0), &f(-1.));
+# Ok::<(), puremp::Error>(())
+```
+
 ## Low-precision interchange formats
 
 Use `FloatFormat::encode` to round an arbitrary-precision value directly

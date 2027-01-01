@@ -169,3 +169,59 @@ fn same_across_worker_counts() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn simultaneous_direction() -> Result<()> {
+    // At a zero query P=(1/2,1/2), dP=(1/4,-1/4). At a
+    // nonzero query the key direction also enters the score.
+    let q = matrix(1, &[0., 1.]);
+    let k = matrix(1, &[2., 1.]);
+    let v = matrix(2, &[4., -3., 8., 1.]);
+    let dq = matrix(1, &[1., -1.]);
+    let dk = matrix(1, &[1., 0.]);
+    let dv = matrix(2, &[1., 2., 3., 4.]);
+    let visible = Matrix::from_fn(2, 2, |i, j| j <= i);
+    let jvp =
+        |mask, m| q.checked_scaled_dot_product_attention_jvp(&k, &v, (&dq, &dk, &dv), mask, 53, m);
+    for m in [
+        Nearest,
+        TowardNegative,
+        TowardPositive,
+        TowardZero,
+        AwayFromZero,
+    ] {
+        let y = jvp(Full, m)?;
+        assert_eq!(y.get(0, 0), &f(1.));
+        assert_eq!(y.get(0, 1), &f(2.));
+        let base = q.checked_scaled_dot_product_attention(&k, &dv, Full, 53, m)?;
+        assert_eq!(&y.as_slice()[2..], &base.as_slice()[2..]);
+        let causal = jvp(Causal { offset: 0 }, m)?;
+        assert_eq!(&causal.as_slice()[..2], &dv.as_slice()[..2]);
+        assert_eq!(causal, jvp(Explicit(&visible), m)?);
+    }
+    assert_eq!(
+        q.checked_scaled_dot_product_attention_jvp(&k, &v, (&k, &dk, &dk), Full, 53, Nearest),
+        Err(Error::Domain)
+    );
+    Ok(())
+}
+
+#[test]
+fn derivative_at_saturation_and_constant_columns() -> Result<()> {
+    let q = matrix(1, &[1.]);
+    let k = matrix(1, &[0., 10000.]);
+    let v = matrix(1, &[1., 0.]);
+    let dk = matrix(1, &[0., 0.]);
+    let ones = matrix(1, &[1., 1.]);
+    let apply =
+        |v, dv, m| q.checked_scaled_dot_product_attention_jvp(&k, v, (&q, &dk, dv), Full, 53, m);
+    let tiny = apply(&v, &dk, Nearest)?;
+    assert!(tiny.get(0, 0) < &f(0.) && tiny.get(0, 0) > &f(-1.).ldexp(-14000));
+    assert_eq!(
+        apply(&v, &ones, TowardNegative)?.get(0, 0),
+        &f(1.).next_down()
+    );
+    assert_eq!(apply(&v, &ones, TowardPositive)?.get(0, 0), &f(1.));
+    assert_eq!(apply(&ones, &ones, TowardNegative)?, q);
+    Ok(())
+}

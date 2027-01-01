@@ -11,6 +11,8 @@ use alloc::vec::Vec;
 
 type M = Matrix<Float>;
 
+mod derivatives;
+
 /// Which keys participate in each row of scaled dot-product attention.
 /// At least one key must be visible to each query.
 #[derive(Clone, Copy, Debug)]
@@ -182,14 +184,13 @@ impl<'a> Distribution<'a> {
     }
 }
 
-fn attention<const PAR: bool>(
+fn validate(
     queries: &M,
     keys: &M,
     values: Option<&M>,
     mask: AttentionMask<'_>,
     p: u64,
-    m: RoundingMode,
-) -> Result<M> {
+) -> Result<()> {
     let (rows, d, n) = (queries.rows(), queries.cols(), keys.rows());
     if p == 0
         || d == 0
@@ -203,6 +204,40 @@ fn attention<const PAR: bool>(
     if p > (1 << 24) - 48 {
         return Err(Error::ResourceLimit);
     }
+    Ok(())
+}
+
+fn scores(a: &[Int], k: &Aligned, mask: AttentionMask<'_>, i: usize) -> Result<Vec<(usize, Int)>> {
+    let n = k.data.len() / k.cols;
+    let mut scores = Vec::new();
+    let mut bits = 0u64;
+    for j in 0..n {
+        if mask.visible(i, j) {
+            let s = dot(a, k.row(j));
+            bits += u64::from(s.bit_len());
+            if bits > 1 << 29 {
+                return Err(Error::ResourceLimit);
+            }
+            scores.push((j, s));
+        }
+    }
+    if scores.is_empty() {
+        return Err(Error::Domain);
+    }
+    scores.sort_unstable_by(|a, b| b.1.cmp(&a.1));
+    Ok(scores)
+}
+
+fn attention<const PAR: bool>(
+    queries: &M,
+    keys: &M,
+    values: Option<&M>,
+    mask: AttentionMask<'_>,
+    p: u64,
+    m: RoundingMode,
+) -> Result<M> {
+    let (rows, d, n) = (queries.rows(), queries.cols(), keys.rows());
+    validate(queries, keys, values, mask, p)?;
     let cols = values.map_or(n, M::cols);
     let mut out = Vec::new();
     out.try_reserve_exact(rows.checked_mul(cols).ok_or(Error::Overflow)?)
@@ -213,22 +248,7 @@ fn attention<const PAR: bool>(
         let q = &queries.as_slice()[i * d..(i + 1) * d];
         let e = scale(q, None)?;
         let a = align(q, e)?;
-        let mut scores = Vec::new();
-        let mut bits = 0u64;
-        for j in 0..n {
-            if mask.visible(i, j) {
-                let s = dot(&a, k.row(j));
-                bits += u64::from(s.bit_len());
-                if bits > 1 << 29 {
-                    return Err(Error::ResourceLimit);
-                }
-                scores.push((j, s));
-            }
-        }
-        if scores.is_empty() {
-            return Err(Error::Domain);
-        }
-        scores.sort_unstable_by(|a, b| b.1.cmp(&a.1));
+        let scores = scores(&a, &k, mask, i)?;
         refine_batch(p, |w| {
             let dist = Distribution::new(&scores, d, e + k.exponent, w.max(64))?;
             match &v {

@@ -479,7 +479,7 @@ fn kl_gradient_cancels_two_exponential_orders() -> Result<()> {
     let mut x = [3, 2, 0, 1, 3, 1, 3, 1, 3, 3, 0, 1].map(at).to_vec();
     let mut y = [1, 0, 3, 3, 1, 3, 1, 3, 1, 0, 2, 3].map(at).to_vec();
     // Adding distinct terms of order z⁴ or smaller leaves the z³
-    // coefficient intact and exceeds the explicit product budget.
+    // coefficient intact and exercises the grouped tail enclosure.
     for extra in [0, 72] {
         x.extend((0..extra).map(|i| f(-20000. - f64::from(i))));
         y.extend((0..extra).map(|i| f(-20000. - f64::from(i))));
@@ -509,6 +509,60 @@ fn kl_cancels_mean_against_partition_change() -> Result<()> {
         let (kl, _, _) = F::checked_softmax_kl_divergence_with_gradients(&x, &y, 53, m)?;
         assert_eq!(kl, expected);
         assert_eq!(F::checked_softmax_kl_divergence(&x, &y, 53, m)?, expected);
+    }
+    Ok(())
+}
+
+#[test]
+fn kl_teacher_tail_beyond_the_first_64_groups() -> Result<()> {
+    // z=exp(-5000), with r=2 and K=8 at index 1. Choose the
+    // centered gaps so the linear coefficient at z^j cancels
+    // 8 times its multiplicity in t². The first surviving term
+    // has positive coefficient in the numerator subtracted from 2.
+    for irregular in [false, true] {
+        let mut x = vec![f(0.), f(0.)];
+        let mut y = vec![f(0.), f(-8.)];
+        let count = |i| if irregular && i % 3 == 0 { 2 } else { 1 };
+        for j in 1..=72 {
+            let pairs: i32 = (1..j).map(|i| count(i) * count(j - i)).sum();
+            for m in 0..count(j) {
+                let v = -5000. * f64::from(j);
+                x.push(f(v));
+                y.push(f(if m == 0 { v + 2. * f64::from(pairs) } else { v }));
+            }
+        }
+        let two = f(2.).round(53, Nearest);
+        for m in MODES {
+            let (v, dx, _) = F::checked_softmax_kl_divergence_with_gradients(&x, &y, 53, m)?;
+            assert_eq!(v, F::checked_softmax_kl_divergence(&x, &y, 53, m)?);
+            let down = matches!(m, TowardZero | TowardNegative);
+            assert_eq!(dx[1], if down { two.next_down() } else { two.clone() });
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn kl_shared_maximum_cancels_mixed_weight_products() -> Result<()> {
+    // r=1, s=2. For t=z+4k z^(k+2), u=4(z+...+z^k),
+    // 4t−u+tu starts with +4 z^(k+1). The derivative at
+    // the shared maximum is just above −1/2. Include offsets
+    // so matches require comparing the shifted exponents.
+    for k in [2, 73] {
+        let mut x = vec![f(23.), f(23. - 5000.)];
+        let mut y = vec![f(-47.), f(-47.)];
+        for i in 1..=k {
+            for _ in 0..4 {
+                x.push(f(23. - 5000. * f64::from(k + 2)));
+                y.push(f(-47. - 5000. * f64::from(i)));
+            }
+        }
+        let bound = f(-0.5).round(53, Nearest);
+        for m in MODES {
+            let (_, _, dy) = F::checked_softmax_kl_divergence_with_gradients(&x, &y, 53, m)?;
+            let up = matches!(m, TowardPositive | TowardZero);
+            assert_eq!(dy[0], if up { bound.next_up() } else { bound.clone() });
+        }
     }
     Ok(())
 }

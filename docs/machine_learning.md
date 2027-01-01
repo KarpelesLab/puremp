@@ -87,11 +87,14 @@ separates the contribution from the maximal logits and bounds
 the correction from the tail. If the correction has a certified
 sign, directed rounding can still distinguish the result from d
 even with a gap of thousands of bits. For tied maxima, equal
-exponentials share signed coefficients. A further test combines
-products of the 64 largest distinct lower teacher weights with
-matching linear terms. For wider rows it encloses all remaining
-products together, including cross terms. Unresolved rounding
-still returns `ResourceLimit`.
+exponentials share signed coefficients. If a leading correction cancels,
+the gradient can combine products of two teacher weights or a teacher
+and student weight with the matching linear terms. Equal spacing and
+multiplicities give a geometric square with triangular coefficients
+in linear time. For irregular tails, successively larger groups of
+products are expanded, keeping an enclosure for the entire remainder.
+An unresolved boundary after the precision and work budgets (up to
+2²⁰ candidate pairs in an irregular expansion) gives `ResourceLimit`.
 
 When the teacher and student nearly agree, subtracting two log
 normalizers can demand thousands of extra bits. Choose a teacher

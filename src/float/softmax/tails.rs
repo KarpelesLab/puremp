@@ -1,5 +1,6 @@
 //! Rounding relative entropy and its gradients at a saturated prediction.
 use super::*;
+mod products;
 use crate::float::stable::round_interval;
 
 // If the correction has a certified sign, a coincident endpoint is
@@ -70,49 +71,6 @@ impl Split {
         })
     }
 
-    // Split t² into multiples of known exponentials and a nonnegative
-    // remainder. Products with exponent x_i+x_j−2 max can cancel a
-    // linear term at x_k−max. Compare the dyadic arguments exactly.
-    fn products(&self, a: &Mass, xs: &[Float]) -> Result<(Vec<Int>, B)> {
-        let w = a.total.lo.precision();
-        let mut counts = alloc::vec![Int::ZERO;self.groups.len()];
-        let mut rest = BoundsSum::default();
-        // Expand only the largest weights. With h their sum and s
-        // the sum of all smaller weights, t² = h² + s(t+h). Sum s
-        // directly, since t−h can lose every significant bit.
-        let (small, large) = self.groups.split_at(self.groups.len().saturating_sub(64));
-        if !small.is_empty() {
-            let weight = |groups: &[(usize, usize, B)]| {
-                let mut sum = BoundsSum::default();
-                for (k, n, _) in groups {
-                    sum.push_scaled(&a.weights[*k], &Int::from(*n))?;
-                }
-                sum.finish(w)
-            };
-            rest.push(&weight(small)?.mul(&self.tail.add(&weight(large)?))?)?;
-        }
-        for (i, (k, n, _)) in large.iter().enumerate() {
-            for (j, (l, q, _)) in large[..=i].iter().enumerate() {
-                let mut count = Int::from(*n).mul(&Int::from(*q));
-                if i != j {
-                    count = count.mul_u64(2);
-                }
-                let args = [xs[*k].clone(), xs[*l].clone(), xs[a.pivot].neg()];
-                let key = B::at(|m| Float::checked_sum(&args, w, m))?;
-                if key.lo == key.hi
-                    && let Ok(pos) = self
-                        .groups
-                        .binary_search_by(|(t, _, _)| xs[*t].partial_cmp(&key.lo).unwrap())
-                {
-                    counts[pos] += &count;
-                } else {
-                    rest.push_scaled(&a.weights[*k].mul(&a.weights[*l])?, &count)?;
-                }
-            }
-        }
-        Ok((counts, rest.finish(w)?))
-    }
-
     pub(super) fn gradient(
         &self,
         a: &Mass,
@@ -122,7 +80,6 @@ impl Split {
         m: RoundingMode,
     ) -> Result<Option<Vec<Float>>> {
         let mut out = Vec::with_capacity(xs.len());
-        let mut products = None;
         let square = self.count.mul(&self.count)?;
         for ((x, d), u) in xs.iter().zip(gaps).zip(&a.weights) {
             let diff = d.mul(&self.count)?.sub(&self.sum);
@@ -159,20 +116,23 @@ impl Split {
                     if trial.is_some() {
                         trial
                     } else {
-                        if products.is_none() {
-                            products = Some(self.products(a, xs)?);
-                        }
-                        let (counts, rest) = products.as_ref().unwrap();
-                        let mut total = BoundsSum::default();
-                        total.push(&rest.mul(&diff)?)?;
                         let r = Int::from(a.ties);
-                        for ((k, n, c), q) in self.groups.iter().zip(counts) {
-                            let mut term = BoundsSum::default();
-                            term.push_scaled(c, &r)?;
-                            term.push_scaled(&diff, &r.mul(&Int::from(*n)).add(q))?;
-                            total.push(&term.finish(w)?.mul(&a.weights[*k])?)?;
+                        let mut terms = Vec::with_capacity(self.groups.len());
+                        for (k, n, c) in self.groups.iter().rev() {
+                            let mut linear = BoundsSum::default();
+                            linear.push_scaled(c, &r)?;
+                            linear.push_scaled(&diff, &r.mul_u64(*n as u64))?;
+                            terms.push(products::Term {
+                                key: xs[*k].clone(),
+                                weight: &a.weights[*k],
+                                left: *n,
+                                right: *n,
+                                linear: linear.finish(w)?,
+                            });
                         }
-                        corrected(&leading, &total.finish(w)?.div(&den)?.neg(), p, m)?
+                        products::resolve(&terms, &xs[a.pivot], &diff, true, |num| {
+                            corrected(&leading, &num.div(&den)?.neg(), p, m)
+                        })?
                     }
                 }
             } else {
@@ -217,6 +177,13 @@ pub(super) fn shared_max(
         .mul(&s)?
         .sub(&u.mul(&r)?.mul(&r)?)
         .sub(&t.mul(&u)?.mul(&diff)?);
-    let correction = rem.div(&a.total.mul(&b.total)?.mul(&rs)?)?;
-    corrected(&base, &correction, p, m)
+    let den = a.total.mul(&b.total)?.mul(&rs)?;
+    let test = |num: &B| corrected(&base, &num.div(&den)?, p, m);
+    if let Some(y) = test(&rem)? {
+        return Ok(Some(y));
+    }
+    let Some(terms) = products::shared(xs, a, ys, b, w)? else {
+        return Ok(None);
+    };
+    products::resolve(&terms, &Float::zero(w), &diff.neg(), false, test)
 }

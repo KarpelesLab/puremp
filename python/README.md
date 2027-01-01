@@ -1114,6 +1114,42 @@ accepts negative indices. Use `+` and `-` for matrices of equal shape
 and `@` for matrix multiplication. Incompatible dimensions and singular
 inverses raise `ValueError`.
 
+For rectangular systems, `solve_columns(rhs)` requires a unique solution.
+`solve_affine(rhs)` gives a particular solution and a kernel basis.
+An inconsistent equation raises `ValueError`. Both accept a flat sequence
+for one column or a `Matrix` for multiple right-hand sides.
+
+```pycon
+>>> a = Matrix([[1, 2, 0], [0, 1, 1]])
+>>> p, k = a.solve_affine([1, 1])
+>>> a @ p == Matrix([[1], [1]]) and a @ k == Matrix([[0], [0]])
+True
+>>> a.rref()[1], a.skeleton_indices()
+((0, 1), ((0, 1), (0, 1)))
+>>> c, r = a.rank_factorization()
+>>> c @ r == a and c == a.image_basis() and k == a.right_kernel_basis()
+True
+
+```
+
+The [exact regression guide](../docs/exact_linear_algebra.md) covers the
+Moore–Penrose inverse, orthogonal projectors and leverage scores. For
+dependent features `least_squares` chooses the minimum-norm coefficients.
+`ridge_least_squares(rhs, lambda_)` adds λ² times their squared norm.
+Both accept nonnegative `weights=` multiplying squared residuals per row.
+
+```pycon
+>>> a = Matrix([[1, 1], [2, 2], [0, 0]])
+>>> x = a.least_squares([2, 4, 7])
+>>> x == Matrix([[1], [1]]) and x == a.pseudoinverse() @ Matrix([[2], [4], [7]])
+True
+>>> [str(h) for h in a.leverage_scores()]
+['1/5', '4/5', '0']
+>>> print(a.ridge_least_squares([2, 4, 7], 1, weights=[1, 0, 0])[0, 0])
+2/3
+
+```
+
 Older shared libraries without a requested aggregate type raise
 `NotImplementedError` when constructing that type. Install a matching wheel
 or rebuild the library to enable it.

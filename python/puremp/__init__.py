@@ -327,6 +327,18 @@ if hasattr(_m, "free"):
         _m.bind(_name, _Size, _M)
     for _name in ("transpose", "inverse"):
         _m.bind(_name, _M, _M)
+    _m.optional("rref", _M, _M, _ct.POINTER(_Size), _Size, _ct.POINTER(_Size))
+    _m.optional("skeleton_indices", _Size, _M, _ct.POINTER(_Size), _ct.POINTER(_Size), _Size)
+    _m.optional("rank_factorization", _M, _M, _ct.POINTER(_M))
+    _m.optional("solve_affine", _M, _M, _M, _ct.POINTER(_M))
+    for _name in ("image_basis", "right_kernel_basis", "pseudoinverse", "column_projector",
+                  "row_projector", "leverage_scores"):
+        _m.optional(_name, _M, _M)
+    _m.optional("solve_columns", _M, _M, _M)
+    _m.optional("least_squares", _M, _M, _M)
+    _m.optional("ridge_least_squares", _M, _M, _M, _R)
+    _m.optional("weighted_least_squares", _M, _M, _M, _M)
+    _m.optional("weighted_ridge_least_squares", _M, _M, _M, _M, _R)
 for _api in (_c, _v, _m):
     if hasattr(_api, "free"):
         for _name in ("add", "sub", "mul"):
@@ -2604,6 +2616,101 @@ class Matrix(_MatrixBase):
 
     def inverse(self):
         return self._own(_m.inverse(self), ValueError)
+
+    def rref(self):
+        """Return the reduced row echelon form and zero-based pivot columns."""
+        capacity = min(self.shape)
+        indices = (_Size * capacity)()
+        rank = _Size()
+        ptr = _m.require("rref")(self, indices, capacity, _ct.byref(rank))
+        return self._own(ptr, ValueError), tuple(indices[:rank.value])
+
+    def skeleton_indices(self):
+        """Select a nonsingular maximal minor, returning row and column indices."""
+        capacity = min(self.shape)
+        rows, cols = (_Size * capacity)(), (_Size * capacity)()
+        rank = _m.require("skeleton_indices")(self, rows, cols, capacity)
+        if rank > capacity:
+            raise ValueError("could not select a maximal minor")
+        return tuple(rows[:rank]), tuple(cols[:rank])
+
+    def _pair(self, name, *args):
+        second = _M()
+        first = _m.require(name)(self, *args, _ct.byref(second))
+        return self._own(first, ValueError), self._own(second, ValueError)
+
+    def rank_factorization(self):
+        """Return independent columns C and their coordinates R with C @ R == self."""
+        return self._pair("rank_factorization")
+
+    def image_basis(self):
+        """The first linearly independent columns, in their original order."""
+        return self._own(_m.require("image_basis")(self), ValueError)
+
+    def right_kernel_basis(self):
+        """Columns spanning the right kernel in free-variable order."""
+        return self._own(_m.require("right_kernel_basis")(self), ValueError)
+
+    @staticmethod
+    def _rhs(values):
+        if isinstance(values, Matrix):
+            return values
+        if isinstance(values, (str, bytes)):
+            raise TypeError("expected a matrix or a sequence of entries")
+        # A flat empty sequence still represents one observation column.
+        return Matrix([values]).T
+
+    def solve_columns(self, rhs):
+        """Solve A X = B. Inconsistent or nonunique systems raise ValueError."""
+        return self._own(_m.require("solve_columns")(self, self._rhs(rhs)), ValueError)
+
+    def solve_affine(self, rhs):
+        """Return P, K giving all solutions P + K @ Z. Inconsistency raises ValueError."""
+        return self._pair("solve_affine", self._rhs(rhs))
+
+    def pseudoinverse(self):
+        """Exact Moore–Penrose inverse for any rank."""
+        return self._own(_m.require("pseudoinverse")(self), ValueError)
+
+    def column_projector(self):
+        """Orthogonal projection onto the column space."""
+        return self._own(_m.require("column_projector")(self), ValueError)
+
+    def row_projector(self):
+        """Orthogonal projection onto the row space."""
+        return self._own(_m.require("row_projector")(self), ValueError)
+
+    def leverage_scores(self):
+        """Return a tuple of diagonal entries of the column projector."""
+        h = self._own(_m.require("leverage_scores")(self), ValueError)
+        return tuple(x for x, in h)
+
+    def least_squares(self, rhs, *, weights=None):
+        """Minimum-norm fit to one sequence or a matrix of observation columns.
+
+        Nonnegative weights multiply squared residuals. Zero drops a row.
+        """
+        rhs = self._rhs(rhs)
+        if weights is None:
+            result = _m.require("least_squares")(self, rhs)
+        else:
+            result = _m.require("weighted_least_squares")(self, rhs, self._rhs(weights))
+        return self._own(result, ValueError)
+
+    def ridge_least_squares(self, rhs, lambda_, *, weights=None):
+        """Penalize the squared norm of each column of coefficients by lambda_².
+
+        A zero penalty gives least_squares. The penalty and optional
+        observation weights must be nonnegative.
+        """
+        rhs = self._rhs(rhs)
+        penalty = Rational(lambda_)
+        if weights is None:
+            result = _m.require("ridge_least_squares")(self, rhs, penalty)
+        else:
+            operation = _m.require("weighted_ridge_least_squares")
+            result = operation(self, rhs, self._rhs(weights), penalty)
+        return self._own(result, ValueError)
 
 
 RefinedSolution = _namedtuple(

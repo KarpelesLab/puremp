@@ -6,14 +6,12 @@ use super::{
     signed, unsigned,
 };
 use crate::{
-    Float, FloatVector, Int, JsResult, Q, Rational, bits, bounded,
+    Float, FloatVector, Int, JsResult, Rational, bits, bounded,
+    exact_matrix::RationalMatrix,
     lattice::{IntMatrix, IntVector},
     rounding,
 };
-use puremp::{
-    Matrix,
-    lfunctions::{self, ModularFormBasis as Basis, QExpansion as Expansion},
-};
+use puremp::lfunctions::{self, ModularFormBasis as Basis, QExpansion as Expansion};
 use wasm_bindgen::prelude::*;
 
 mod eigenforms;
@@ -284,31 +282,6 @@ impl ModularFormBasis {
     #[wasm_bindgen(js_name=heckeMatrix)]
     pub fn hecke_matrix(&self, m: f64) -> JsResult<RationalMatrix> {
         Ok(RationalMatrix(self.0.hecke_matrix(unsigned(m, "index")?)?))
-    }
-}
-
-/// An exact matrix with zero-based entry access.
-#[wasm_bindgen]
-pub struct RationalMatrix(Matrix<Q>);
-
-#[wasm_bindgen]
-impl RationalMatrix {
-    #[wasm_bindgen(getter)]
-    pub fn rows(&self) -> usize {
-        self.0.rows()
-    }
-
-    #[wasm_bindgen(getter)]
-    pub fn cols(&self) -> usize {
-        self.0.cols()
-    }
-
-    pub fn get(&self, i: f64, j: f64) -> JsResult<Rational> {
-        self.0
-            .try_get(unsigned(i, "row")?, unsigned(j, "column")?)
-            .cloned()
-            .map(Rational)
-            .ok_or_else(|| JsError::new("index out of bounds"))
     }
 }
 

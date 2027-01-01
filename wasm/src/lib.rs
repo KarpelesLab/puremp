@@ -24,6 +24,7 @@ macro_rules! float_methods {
 
 mod approximation;
 mod complex;
+mod exact_matrix;
 mod fourier;
 mod lattice;
 mod learning;

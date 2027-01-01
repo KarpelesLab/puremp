@@ -1,0 +1,248 @@
+//! Exact linear systems, projections and regression in JavaScript.
+use crate::{
+    JsResult, Q, Rational, bounded,
+    matrix::{MAX_ENTRIES, index, shape},
+};
+use puremp::Matrix;
+use wasm_bindgen::prelude::*;
+
+/// An owned sequence of exact rational coefficients.
+#[wasm_bindgen]
+#[derive(Default)]
+pub struct RationalVector(pub(crate) Vec<Q>);
+
+#[wasm_bindgen]
+impl RationalVector {
+    #[wasm_bindgen(constructor)]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Append a copy.
+    pub fn push(&mut self, x: &Rational) {
+        self.0.push(x.0.clone());
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn length(&self) -> usize {
+        self.0.len()
+    }
+
+    /// Copy a coefficient at a zero-based index.
+    pub fn get(&self, i: f64) -> JsResult<Rational> {
+        self.0
+            .get(index(i)?)
+            .cloned()
+            .map(Rational)
+            .ok_or_else(|| JsError::new("index out of bounds"))
+    }
+}
+
+/// An exact matrix with zero-based entry access.
+#[wasm_bindgen]
+pub struct RationalMatrix(pub(crate) Matrix<Q>);
+
+#[wasm_bindgen]
+impl RationalMatrix {
+    #[wasm_bindgen(getter)]
+    pub fn rows(&self) -> usize {
+        self.0.rows()
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn cols(&self) -> usize {
+        self.0.cols()
+    }
+
+    pub fn get(&self, i: f64, j: f64) -> JsResult<Rational> {
+        self.0
+            .try_get(index(i)?, index(j)?)
+            .cloned()
+            .map(Rational)
+            .ok_or_else(|| JsError::new("index out of bounds"))
+    }
+}
+
+fn pair((a, b): (Matrix<Q>, Matrix<Q>)) -> Vec<RationalMatrix> {
+    vec![RationalMatrix(a), RationalMatrix(b)]
+}
+
+fn invalid() -> JsError {
+    JsError::new("invalid dimensions, weights or penalty")
+}
+
+#[wasm_bindgen]
+impl RationalMatrix {
+    /// Copy a flat row-major vector.
+    #[wasm_bindgen(constructor)]
+    pub fn new(rows: f64, cols: f64, data: &RationalVector) -> JsResult<RationalMatrix> {
+        let m = bounded(rows, 0, MAX_ENTRIES, "rows")? as usize;
+        let n = bounded(cols, 0, MAX_ENTRIES, "columns")? as usize;
+        if shape(m, n)? != data.0.len() {
+            return Err(invalid());
+        }
+        Ok(Self(Matrix::new(m, n, data.0.clone())))
+    }
+
+    pub fn copy(&self) -> Self {
+        Self(self.0.clone())
+    }
+
+    pub fn transpose(&self) -> Self {
+        Self(self.0.transpose())
+    }
+
+    pub fn add(&self, other: &Self) -> JsResult<Self> {
+        if self.rows() != other.rows() || self.cols() != other.cols() {
+            return Err(invalid());
+        }
+        Ok(Self(self.0.add(&other.0)))
+    }
+
+    pub fn sub(&self, other: &Self) -> JsResult<Self> {
+        if self.rows() != other.rows() || self.cols() != other.cols() {
+            return Err(invalid());
+        }
+        Ok(Self(self.0.sub(&other.0)))
+    }
+
+    pub fn mul(&self, other: &Self) -> JsResult<Self> {
+        if self.cols() != other.rows() {
+            return Err(invalid());
+        }
+        shape(self.rows(), other.cols())?;
+        Ok(Self(self.0.mul(&other.0)))
+    }
+
+    pub fn determinant(&self) -> JsResult<Rational> {
+        if !self.0.is_square() {
+            return Err(invalid());
+        }
+        Ok(Rational(self.0.determinant()))
+    }
+
+    pub fn inverse(&self) -> JsResult<Self> {
+        if !self.0.is_square() {
+            return Err(invalid());
+        }
+        self.0
+            .inverse()
+            .map(Self)
+            .ok_or_else(|| JsError::new("singular matrix"))
+    }
+
+    pub fn rank(&self) -> usize {
+        self.0.rank()
+    }
+
+    /// Reduced row echelon form.
+    pub fn rref(&self) -> Self {
+        Self(self.0.rref().0)
+    }
+
+    /// Zero-based (row, column) pairs selecting a maximal minor.
+    #[wasm_bindgen(js_name=skeletonIndices)]
+    pub fn skeleton_indices(&self) -> Vec<u32> {
+        let (rows, cols) = self.0.skeleton_indices();
+        rows.into_iter()
+            .zip(cols)
+            .flat_map(|(i, j)| [i as u32, j as u32])
+            .collect()
+    }
+
+    /// [C, R] with A = C R and C the first independent columns.
+    #[wasm_bindgen(js_name=rankFactorization)]
+    pub fn rank_factorization(&self) -> Vec<RationalMatrix> {
+        pair(self.0.rank_factorization())
+    }
+
+    #[wasm_bindgen(js_name=imageBasis)]
+    pub fn image_basis(&self) -> Self {
+        Self(self.0.image_basis())
+    }
+
+    #[wasm_bindgen(js_name=rightKernelBasis)]
+    pub fn right_kernel_basis(&self) -> JsResult<Self> {
+        shape(self.cols(), self.cols() - self.rank())?;
+        Ok(Self(self.0.right_kernel_basis()))
+    }
+
+    #[wasm_bindgen(js_name=solveColumns)]
+    pub fn solve_columns(&self, rhs: &Self) -> JsResult<Self> {
+        shape(self.cols(), rhs.cols())?;
+        self.0
+            .solve_columns(&rhs.0)
+            .map(Self)
+            .ok_or_else(|| JsError::new("no unique solution"))
+    }
+
+    /// [P, K] representing every solution as P + K Z.
+    #[wasm_bindgen(js_name=solveAffine)]
+    pub fn solve_affine(&self, rhs: &Self) -> JsResult<Vec<RationalMatrix>> {
+        shape(self.cols(), rhs.cols())?;
+        shape(self.cols(), self.cols() - self.rank())?;
+        self.0
+            .solve_affine(&rhs.0)
+            .map(pair)
+            .ok_or_else(|| JsError::new("inconsistent system"))
+    }
+
+    pub fn pseudoinverse(&self) -> Self {
+        Self(self.0.pseudoinverse())
+    }
+
+    #[wasm_bindgen(js_name=columnProjector)]
+    pub fn column_projector(&self) -> JsResult<Self> {
+        shape(self.rows(), self.rows())?;
+        Ok(Self(self.0.column_projector()))
+    }
+
+    #[wasm_bindgen(js_name=rowProjector)]
+    pub fn row_projector(&self) -> JsResult<Self> {
+        shape(self.cols(), self.cols())?;
+        Ok(Self(self.0.row_projector()))
+    }
+
+    #[wasm_bindgen(js_name=leverageScores)]
+    pub fn leverage_scores(&self) -> RationalVector {
+        RationalVector(self.0.leverage_scores())
+    }
+
+    #[wasm_bindgen(js_name=leastSquares)]
+    pub fn least_squares(&self, rhs: &Self) -> JsResult<Self> {
+        shape(self.cols(), rhs.cols())?;
+        self.0.least_squares(&rhs.0).map(Self).ok_or_else(invalid)
+    }
+
+    #[wasm_bindgen(js_name=ridgeLeastSquares)]
+    pub fn ridge_least_squares(&self, rhs: &Self, lambda: &Rational) -> JsResult<Self> {
+        shape(self.cols(), rhs.cols())?;
+        self.0
+            .ridge_least_squares(&rhs.0, &lambda.0)
+            .map(Self)
+            .ok_or_else(invalid)
+    }
+
+    #[wasm_bindgen(js_name=weightedLeastSquares)]
+    pub fn weighted_least_squares(&self, rhs: &Self, weights: &RationalVector) -> JsResult<Self> {
+        shape(self.cols(), rhs.cols())?;
+        self.0
+            .weighted_least_squares(&rhs.0, &weights.0)
+            .map(Self)
+            .ok_or_else(invalid)
+    }
+
+    #[wasm_bindgen(js_name=weightedRidgeLeastSquares)]
+    pub fn weighted_ridge_least_squares(
+        &self,
+        rhs: &Self,
+        weights: &RationalVector,
+        lambda: &Rational,
+    ) -> JsResult<Self> {
+        shape(self.cols(), rhs.cols())?;
+        self.0
+            .weighted_ridge_least_squares(&rhs.0, &weights.0, &lambda.0)
+            .map(Self)
+            .ok_or_else(invalid)
+    }
+}

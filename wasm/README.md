@@ -173,6 +173,40 @@ accepts two Int values and normalizes the sign. `numerator` and
 - `toFloat(bits, mode?)` rounds once from the exact fraction. `toFixed(places)`
   returns decimal text with ties rounded away from zero.
 
+### RationalVector and RationalMatrix
+
+`new RationalMatrix(rows, cols, vector)` copies a row-major
+`RationalVector`. Both classes are available in the default build and
+the L-functions build. Entries and results are separately owned.
+
+```js
+const { Rational, RationalVector, RationalMatrix } = require('./pkg/puremp.js');
+const row = new RationalVector();
+row.push(new Rational('1'));
+row.push(new Rational('2'));
+const a = new RationalMatrix(1, 2, row);
+row.free();
+const p = a.pseudoinverse();
+console.log(p.get(1, 0).toString());  // 2/5
+const [c, r] = a.rankFactorization();
+console.log(c.mul(r).get(0, 1).toString());  // 2
+```
+
+- Use `rows`, `cols`, `get(i,j)`, `copy()`, `transpose()`, `add`, `sub`,
+  `mul`, `determinant()`, `inverse()`, `rank()` and `rref()`.
+- `skeletonIndices()` packs zero-based row and column pairs into a
+  `Uint32Array`. `imageBasis()` and `rightKernelBasis()` give column bases.
+- `solveColumns(b)` requires a unique solution. `solveAffine(b)`
+  returns `[p,k]` representing every solution `p.add(k.mul(z))`.
+- `leastSquares(b)`, `ridgeLeastSquares(b,lambda)`, `weightedLeastSquares(b,w)`
+  and `weightedRidgeLeastSquares(b,w,lambda)` take a matrix of responses.
+  The weights are a `RationalVector` and the penalty parameter is a
+  `Rational`. See [exact regression](../docs/exact_linear_algebra.md).
+- `columnProjector()` and `rowProjector()` give the orthogonal projections.
+  `leverageScores()` returns the column projector diagonal as a `RationalVector`.
+
+The same 2²⁰ entry limit as `FloatMatrix` applies to inputs and outputs.
+
 ### Float
 
 `new Float(text, bits, mode?)` rounds from the same exact input syntax as Rational.

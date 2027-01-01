@@ -8,12 +8,19 @@ test('web module initializes from a Wasm response and evaluates expressions', as
     const module = await readFile(new URL('../pkg/web/puremp.js', import.meta.url));
     const bytes = await readFile(new URL('../pkg/web/puremp_bg.wasm', import.meta.url));
     const { default: init, Float, FloatVector, ComplexValue, ComplexVector, FftPlan, FloatMatrix, Empirical, Distribution, Int, Rational, integrate,
-        IntVector, IntMatrix, CvpPlan, verifyMachin, bestPi, bestRational } =
+        IntVector, IntMatrix, RationalVector, RationalMatrix, CvpPlan, verifyMachin, bestPi, bestRational } =
         await import('data:text/javascript;base64,' + module.toString('base64'));
     await init({
         module_or_path: new Response(bytes, { headers: { 'Content-Type': 'application/wasm' } })
     });
     assert.equal(new Int('10').pow(60).toString(), '1' + '0'.repeat(60));
+    const row = new RationalVector();
+    row.push(new Rational('1'));
+    row.push(new Rational('2'));
+    const design = new RationalMatrix(1, 2, row);
+    row.free();
+    assert.equal(design.pseudoinverse().get(1,0).toString(), '2/5');
+    design.free();
     const generator = new IntVector();
     generator.push(new Int('5'));
     const basis = new IntMatrix(1, 1, generator);

@@ -1225,3 +1225,56 @@ test('direct rounding, finite decoding, and packed scaled products', () => {
     assert.throws(() => MxMatrix.fromPlanes(fp4, 2, 3, small.elements(), Uint8Array.of(127)));
     assert.equal(MxMatrix.quantizePadded(fp8, matrix(1, 1, [1])).cols, 1);
 });
+
+test('rational matrices retain exact factors, projections and minimum-norm fits', () => {
+    const { RationalMatrix, RationalVector } = require('..');
+    const vector = values => {
+        const v = new RationalVector();
+        for (const x of values) v.push(q(x));
+        return v;
+    };
+    const exact = (m,n,data) => {
+        const v = vector(data);
+        const a = new RationalMatrix(m,n,v);
+        v.free();
+        return a;
+    };
+    const entries = a => Array.from({length:a.rows * a.cols},
+        (_, k) => a.get(Math.floor(k / a.cols), k % a.cols).toString());
+    const a = exact(3,3,[0,0,0, 1,2,1, 2,4,2]);
+    const b = exact(3,1,[9,2,4]);
+    assert.equal(a.rank(), 1);
+    assert.equal(a.determinant().toString(), '0');
+    assert.throws(() => a.inverse());
+    assert.throws(() => a.solveColumns(b));
+    assert.throws(() => a.solveAffine(b));
+    assert.deepEqual(Array.from(a.skeletonIndices()), [1,0]);
+    const [c,r] = a.rankFactorization();
+    assert.deepEqual(entries(c.mul(r)), entries(a));
+    assert.deepEqual(entries(c), entries(a.imageBasis()));
+    assert.deepEqual(entries(c.solveColumns(a)), entries(r));
+    assert.deepEqual(entries(a.rref()), ['1','2','1','0','0','0','0','0','0']);
+    const [p,k] = a.solveAffine(a);
+    assert.deepEqual(entries(a.mul(p)), entries(a));
+    assert.deepEqual(entries(k), entries(a.rightKernelBasis()));
+    assert.equal(a.mul(k).rank(), 0);
+    const pinv = a.pseudoinverse();
+    assert.deepEqual(entries(a.mul(pinv)), entries(a.columnProjector()));
+    assert.deepEqual(entries(pinv.mul(a)), entries(a.rowProjector()));
+    assert.equal(a.leverageScores().get(2).toString(), '4/5');
+    assert.deepEqual(entries(a.leastSquares(b)), entries(pinv.mul(b)));
+    const w = vector([0,1,0]);
+    assert.equal(a.weightedLeastSquares(b,w).get(1,0).toString(), '2/3');
+    assert.equal(a.weightedRidgeLeastSquares(b,w,q(2)).get(0,0).toString(), '1/5');
+    assert.equal(a.ridgeLeastSquares(b,q(2)).get(0,0).toString(), '5/17');
+    assert.throws(() => a.weightedLeastSquares(b,vector([0,-1,1])));
+    assert.throws(() => a.leastSquares(c.transpose()));
+    assert.throws(() => exact(1.5,2,[1,2,3]));
+    assert.throws(() => exact(2,2,[1,2,3]));
+    assert.throws(() => exact(0,1025,[]).rightKernelBasis());
+    assert.throws(() => exact(1025,0,[]).columnProjector());
+    assert.equal(exact(0,2,[]).rightKernelBasis().rank(), 2);
+    a.free();
+    assert.equal(pinv.get(0,2).toString(), '1/15');
+    assert.equal(r.get(0,1).toString(), '2');
+});

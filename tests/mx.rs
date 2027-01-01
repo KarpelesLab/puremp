@@ -169,3 +169,21 @@ fn mixed_formats_and_signed_cancellation() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn carries_across_bins_and_scale_extremes() -> Result<()> {
+    let mut left = Vec::new();
+    let mut right = Vec::new();
+    for shift in [0, 1, 31, 62, 63, 64, 65, 127, 128, 191, 192, 253, 254] {
+        let x = MxBlock::from_codes(E5M2, shift, [0x7b; 32])?;
+        let y = MxBlock::from_codes(E5M2, 0, [0xfb; 32])?;
+        left.push(x);
+        right.push(y);
+        compare(&[x], &[y])?;
+    }
+    compare(&left, &right)?;
+    let tiny = MxBlock::from_codes(E5M2, 0, [1; 32])?;
+    let big = MxBlock::from_codes(E2M1, 254, [7; 32])?;
+    let minus = MxBlock::from_codes(E2M1, 254, [15; 32])?;
+    compare(&[big, tiny, minus], &[big, tiny, big])
+}

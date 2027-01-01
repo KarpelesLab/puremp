@@ -1,6 +1,6 @@
 //! Finite 32-element blocks with a shared E8M0 scale.
 use super::{Float, FloatFormat, FloatOverflow, RoundingMode};
-use crate::{Error, Int, Result};
+use crate::{Error, Nat, Result};
 use FloatFormat::*;
 use alloc::vec::Vec;
 
@@ -171,11 +171,12 @@ impl MxBlock {
         if p > 1 << 24 {
             return Err(Error::ResourceLimit);
         }
-        // A block's unscaled integer contribution is smaller than 2^69.
-        // Group adjacent equal shifts before extending to arbitrary precision.
-        let mut total = Int::ZERO;
-        let mut pending = 0i128;
-        let mut shift = 0;
+        // Each integer element is below 2^32 in magnitude. A block
+        // sum is below 2^69 and is shifted by at most 538 places.
+        // Even 2^58 blocks (more than fit in a slice) need only
+        // 665 magnitude bits. Split each contribution over two bins
+        // so both signed accumulators fit in i128, including carries.
+        let mut bins = [0i128; 11];
         for (a, b) in xs.iter().zip(ys) {
             let (x, e) = table(a);
             let (y, f) = table(b);
@@ -183,23 +184,29 @@ impl MxBlock {
             for (&i, &j) in a.codes.iter().zip(&b.codes) {
                 sum += i128::from(x[i as usize]) * i128::from(y[j as usize]);
             }
-            if sum == 0 {
-                continue;
-            }
-            let next = e + f;
-            if next != shift || pending.checked_add(sum).is_none() {
-                if pending != 0 {
-                    total += Int::from_i128(pending).mul_2k(shift);
-                }
-                shift = next;
-                pending = 0;
-            }
-            pending += sum;
+            let shift = (e + f) as usize;
+            let (index, offset) = (shift / 64, shift % 64);
+            bins[index] += i128::from((sum << offset) as u64);
+            bins[index + 1] += sum >> (64 - offset);
         }
-        if pending != 0 {
-            total += Int::from_i128(pending).mul_2k(shift);
+        // Propagate carries once. Convert a negative two's complement
+        // result to the magnitude expected by the rounding kernel.
+        let mut limbs = [0u64; 11];
+        let mut carry = 0i128;
+        for (limb, bin) in limbs.iter_mut().zip(bins) {
+            let n = bin + carry;
+            *limb = n as u64;
+            carry = n >> 64;
         }
-        if total.is_zero() {
+        let negative = carry < 0;
+        if negative {
+            let mut one = true;
+            for limb in &mut limbs {
+                (*limb, one) = (!*limb).overflowing_add(u64::from(one));
+            }
+        }
+        let magnitude = Nat::from_limbs(&limbs);
+        if magnitude.is_zero() {
             let mut pos = false;
             let mut neg = false;
             for (a, b) in xs.iter().zip(ys) {
@@ -219,7 +226,7 @@ impl MxBlock {
                 p,
             ));
         }
-        Float::from_int(&total, p, mode).checked_ldexp(-286)
+        Ok(Float::round_raw(negative, magnitude, -286, p, mode).0)
     }
 }
 

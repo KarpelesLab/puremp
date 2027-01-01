@@ -38,6 +38,7 @@ Use the [method tables](methods.md) to find an operation by task and the
 | Calculate derivatives and series | [Automatic differentiation](methods.md#derivatives-and-series) · [Taylor expansions and Padé approximants](series.md) |
 | Transform and interpolate data | [Fourier, sine and cosine transforms](fft.md) · [Chebyshev interpolation](fft.md#chebyshev-interpolation) · [Splines](numerics.md#cubic-splines) |
 | Solve linear systems and fit models | [Dense](methods.md#dense-linear-algebra) and [sparse](methods.md#sparse-linear-algebra) matrices · [Pivoted QR](qr.md) · [Singular value decomposition](svd.md) |
+| Work with exact matrices | [Rank, kernels and least squares](exact_linear_algebra.md) · [Jordan chains](exact_linear_algebra.md#rational-jordan-chains) · [Drazin inverses](exact_linear_algebra.md#spectral-projectors-and-singular-dynamics) |
 | Integrate or optimize | [Quadrature and differential equations](methods.md#integration-and-differential-equations) · [Optimization and nonlinear systems](methods.md#optimization-and-nonlinear-systems) |
 | Analyze data | [Probability, fitting and inference](stats.md) · [Statistics by task](methods.md#probability-and-statistics) |
 | Check neural network calculations | [Machine learning](machine_learning.md) · [Check a backward pass in Python](../python/MACHINE_LEARNING.md#checking-a-backward-pass-with-finite-differences) · [JavaScript](../wasm/README.md#machine-learning) |
@@ -50,9 +51,11 @@ for examples and a table of common calculations.
 - **Exact coefficients** · [Bernoulli and Euler numbers](bernoulli.md) ·
   [Euler factors](euler_factors.md) · [Rational Euler factors](euler_ratios.md) ·
   [Dirichlet series](dirichlet_series.md) · [Logarithmic derivatives](log_derivative.md)
-- **Local representations** · [Weil–Deligne parameters, inertia and monodromy](weil_deligne.md)
+- **Local representations** · [Weil–Deligne parameters, inertia and monodromy](weil_deligne.md) ·
+  [Finite inertia and ramification breaks](finite_inertia.md)
 - **Zeros and prime powers** · [Hardy Z for characters](dirichlet_l.md#hardy-z-on-the-critical-line) ·
-  [Zero counts, Landau sums and explicit formulas](explicit_formula.md)
+  [Zero counts, Landau sums and explicit formulas](explicit_formula.md) ·
+  [Recover individual coefficients](coefficient_recovery.md)
 - **Evaluation** · [Dirichlet characters](dirichlet_l.md) ·
   [Periodic Dirichlet series](periodic_dirichlet.md) ·
   [Rounding near zero](finite_rounding.md) · [Complex L-values](complex_l.md)

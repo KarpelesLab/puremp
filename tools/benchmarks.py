@@ -21,6 +21,7 @@ SUITES = {
     "numerics_benchmarks.rs": (
         "Numerical", ["std", "fft", "series", "linalg", "sparse", "numerics", "stats"],
     ),
+    "exact_matrix_benchmarks.rs": ("Exact matrix", ["std", "rational", "matrix"]),
     "learning_benchmarks.rs": ("Machine learning", ["std", "float", "matrix"]),
     "lfunctions_benchmarks.rs": ("L-function", ["std", "lfunctions", "interval"]),
 }
@@ -138,6 +139,8 @@ def main():
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--numerics", action="store_const", dest="suite", const="numerics_benchmarks.rs",
                        help="compare transforms, series, quadrature, regression and linear algebra")
+    group.add_argument("--exact-matrix", action="store_const", dest="suite", const="exact_matrix_benchmarks.rs",
+                       help="compare integer and rational products, ranks, solves and inverses")
     group.add_argument("--learning", action="store_const", dest="suite", const="learning_benchmarks.rs",
                        help="compare loss, normalization, attention and mixed-precision products")
     group.add_argument("--lfunctions", action="store_const", dest="suite", const="lfunctions_benchmarks.rs",

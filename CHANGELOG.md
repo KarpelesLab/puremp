@@ -52,8 +52,8 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
   and [WebAssembly](wasm/README.md#machine-learning).
 - Separate element and scale tensors for padded microscaled rows,
   with optional [NumPy and ONNX adapters](python/MACHINE_LEARNING.md#exchange-with-numpy-and-onnx).
-- [Paired benchmark suites](docs/benchmarks.md#machine-learning-and-l-functions)
-  for machine learning and L-functions.
+- [Paired benchmark suites](docs/benchmarks.md#exact-matrices)
+  for exact matrices, machine learning and L-functions.
 
 ### Performance
 

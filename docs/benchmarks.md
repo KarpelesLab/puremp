@@ -118,6 +118,24 @@ The output includes the raw paired samples and the feature list. These
 cases measure specific signal sizes, coefficient patterns and spectra.
 Change the inputs in the Rust driver to study other regimes.
 
+## Exact matrices
+
+Run the [exact matrix suite](../tools/exact_matrix_benchmarks.rs) with
+two revisions that support rational rank, solve and inverse.
+
+```sh
+python3 tools/benchmarks.py --exact-matrix --base 52fe04a --head HEAD \
+    --output target/benchmarks/exact-matrix
+```
+
+The suite forms 32 × 32 Gram matrices over the integers with three
+operand widths and over rationals with denominators up to 29. A scalar
+sum checks every entry. For a 16 × 16 Hilbert matrix and a permuted
+diagonally dominant rational system, the driver verifies the rank, an
+all-ones solution and the product with the inverse. Repeating the first
+column in place of the last tests rank deficiency separately. Setup
+and verification are outside each timed loop.
+
 ## Machine learning and L-functions
 
 To compare recent revisions, choose one of these optional suites. Both

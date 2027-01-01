@@ -94,19 +94,26 @@ impl Accumulator {
     }
 
     // Keep expansion and sparse fallback out of the dense inner loop.
-    // The fixed sizes of stack products let the compiler unroll deposits.
     #[inline(always)]
-    fn add(&mut self, negative: bool, words: &[u64], exp: i128) {
+    fn dense_bins(&mut self, exp: i128, len: usize) -> Option<&mut [i128]> {
         let pos = exp >> 6;
         let mut offset = pos - self.base;
-        if offset < 0 || offset + words.len() as i128 >= self.dense.len() as i128 {
-            if !self.make_room(pos, words.len()) {
-                return self.add_sparse(negative, words, exp);
+        if offset < 0 || offset + len as i128 >= self.dense.len() as i128 {
+            if !self.make_room(pos, len) {
+                return None;
             }
             offset = pos - self.base;
         }
         let start = offset as usize;
-        let bins = &mut self.dense[start..=start + words.len()];
+        Some(&mut self.dense[start..=start + len])
+    }
+
+    // The fixed sizes of stack products let the compiler unroll deposits.
+    #[inline(always)]
+    fn add(&mut self, negative: bool, words: &[u64], exp: i128) {
+        let Some(bins) = self.dense_bins(exp, words.len()) else {
+            return self.add_sparse(negative, words, exp);
+        };
         let shift = (exp & 63) as u32;
         let sign = if negative { -1 } else { 1 };
         let mut carry = 0;
@@ -517,6 +524,41 @@ impl Product {
         acc.add(negative, self.value.as_limbs(), exp);
     }
 
+    // One ordinary word times a wider significand occurs in exact
+    // sums with integer weights. Feed the unnormalized product to
+    // the bins directly. Even (2^64−1)² plus a carry fits in u128.
+    #[inline(never)]
+    fn word(
+        acc: &mut Accumulator,
+        negative: bool,
+        words: &[u64],
+        multiplier: u64,
+        scale: i128,
+    ) -> bool {
+        // Let the general path compact padded inputs and handle
+        // sparse exponents. Reserve all bins before the first write.
+        if words.first() == Some(&0) {
+            return false;
+        }
+        let Some(bins) = acc.dense_bins(scale, words.len() + 1) else {
+            return false;
+        };
+        let shift = (scale & 63) as u32;
+        let sign = if negative { -1 } else { 1 };
+        let (mut carry, mut bits) = (0, 0);
+        for (out, &a) in bins.iter_mut().zip(words) {
+            let t = u128::from(a) * u128::from(multiplier) + carry;
+            carry = t >> 64;
+            let wide = (u128::from(t as u64) << shift) | bits;
+            *out += sign * i128::from(wide as u64);
+            bits = wide >> 64;
+        }
+        let last = (carry << shift) | bits;
+        bins[words.len()] += sign * i128::from(last as u64);
+        bins[words.len() + 1] += sign * ((last >> 64) as i128);
+        true
+    }
+
     #[inline(always)]
     fn small(
         acc: &mut Accumulator,
@@ -550,6 +592,7 @@ impl Product {
                     scale,
                 );
             }
+            (words, &[m]) | (&[m], words) => return Self::word(acc, negative, words, m, scale),
             _ => return false,
         }
         true

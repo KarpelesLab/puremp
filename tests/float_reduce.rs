@@ -360,3 +360,34 @@ fn empty_low_limbs_and_mixed_word_products_preserve_scale() {
         }
     }
 }
+
+#[test]
+fn single_word_products_propagate_multiply_and_shift_carries() {
+    let word = Float::from_int(&Int::from_u64(u64::MAX), 64, Nearest);
+    for p in [129, 191, 193, 512, 1024, 1088, 4096, 16384] {
+        let all = Int::ONE.mul_2k(p).sub_u64(1);
+        let wide = Float::from_int(&all, p, Nearest);
+        for shift in [0, 1, 31, 63, 64, 65] {
+            let x = wide.ldexp(shift);
+            let y = x.neg().next_up();
+            let a = [x, y, word.clone()];
+            let b = [word.clone(), word.clone(), wide.ldexp(-8193)];
+            let exact = a.iter().zip(&b).fold(Rational::ZERO, |sum, (x, y)| {
+                sum + x.to_rational().unwrap() * y.to_rational().unwrap()
+            });
+            for mode in [
+                Nearest,
+                TowardNegative,
+                TowardPositive,
+                TowardZero,
+                AwayFromZero,
+            ] {
+                for bits in [1, 53, p + 1] {
+                    let r = Float::from_rational_ternary(&exact, bits, mode);
+                    assert_eq!(Float::dot_ternary(&a, &b, bits, mode), r);
+                    assert_eq!(Float::dot_ternary(&b, &a, bits, mode), r);
+                }
+            }
+        }
+    }
+}

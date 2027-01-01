@@ -1,0 +1,206 @@
+//! Rational matrix decompositions and least-squares fits.
+use super::*;
+use crate::Matrix;
+type M = Matrix<Rational>;
+
+// Empty input dimensions can be very large without needing storage.
+// Check new output shapes before invoking dense operations.
+fn fits(rows: usize, cols: usize) -> Option<()> {
+    (rows.checked_mul(cols)? <= isize::MAX as usize / size_of::<Rational>()).then_some(())
+}
+
+fn fit_shape(a: &M, b: &M) -> Option<()> {
+    (a.rows() == b.rows()).then_some(())?;
+    fits(a.cols(), b.cols())
+}
+
+/// Reduced echelon form with optional pivot columns and rank. On error
+/// returns null and leaves the outputs untouched.
+///
+/// # Safety
+/// The input must be a live handle or null. Non-null output pointers
+/// must be writable for `capacity` indices and one rank respectively
+/// and must not overlap each other or the input.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn puremp_matrix_rref(
+    a: *const PurempMatrix,
+    pivots: *mut usize,
+    capacity: usize,
+    rank: *mut usize,
+) -> *mut PurempMatrix {
+    catch_pointer(|| {
+        let (reduced, indices) = unsafe { a.as_ref() }?.0.rref();
+        if !pivots.is_null() && indices.len() > capacity {
+            return None;
+        }
+        let result = Box::new(PurempMatrix(reduced));
+        if !pivots.is_null() && !indices.is_empty() {
+            unsafe { ptr::copy_nonoverlapping(indices.as_ptr(), pivots, indices.len()) };
+        }
+        if !rank.is_null() {
+            unsafe { rank.write(indices.len()) };
+        }
+        Some(Box::into_raw(result))
+    })
+}
+
+/// Return the rank and copy the row and column indices of a nonsingular
+/// maximal minor into the two buffers. Null buffers are skipped.
+/// Returns `SIZE_MAX` on error without writing any indices.
+///
+/// # Safety
+/// The input must be null or a live handle. Non-null output buffers
+/// must be writable for `capacity` indices and must not overlap each
+/// other or the input.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn puremp_matrix_skeleton_indices(
+    a: *const PurempMatrix,
+    rows: *mut usize,
+    cols: *mut usize,
+    capacity: usize,
+) -> usize {
+    catch_unwind(AssertUnwindSafe(|| {
+        let (r, c) = unsafe { a.as_ref() }?.0.skeleton_indices();
+        if r.len() > capacity && (!rows.is_null() || !cols.is_null()) {
+            return None;
+        }
+        for (dst, values) in [(rows, &r), (cols, &c)] {
+            if !dst.is_null() && !values.is_empty() {
+                unsafe { ptr::copy_nonoverlapping(values.as_ptr(), dst, values.len()) };
+            }
+        }
+        Some(r.len())
+    }))
+    .ok()
+    .flatten()
+    .unwrap_or(usize::MAX)
+}
+
+// SAFETY: second is a writable output slot. Allocate both handles
+// before transferring ownership to the caller.
+unsafe fn pair((a, b): (M, M), second: *mut *mut PurempMatrix) -> *mut PurempMatrix {
+    let a = Box::new(PurempMatrix(a));
+    let b = Box::new(PurempMatrix(b));
+    unsafe { second.write(Box::into_raw(b)) };
+    Box::into_raw(a)
+}
+
+/// Return the independent columns C and write the row coordinates R
+/// such that A = C R. On failure leaves the second output untouched.
+///
+/// # Safety
+/// The input must be null or a live handle. The output must be null
+/// or a writable pointer slot disjoint from the input.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn puremp_matrix_rank_factorization(
+    a: *const PurempMatrix,
+    coordinates: *mut *mut PurempMatrix,
+) -> *mut PurempMatrix {
+    catch_pointer(|| {
+        if coordinates.is_null() {
+            return None;
+        }
+        let factors = unsafe { a.as_ref() }?.0.rank_factorization();
+        Some(unsafe { pair(factors, coordinates) })
+    })
+}
+
+/// Return a particular solution P and write a kernel basis K. The
+/// solutions are P + K Z. Returns null and leaves the kernel output
+/// untouched for invalid or inconsistent equations.
+///
+/// # Safety
+/// Inputs must be null or live handles. The output must be null or
+/// a writable pointer slot disjoint from the inputs.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn puremp_matrix_solve_affine(
+    a: *const PurempMatrix,
+    b: *const PurempMatrix,
+    kernel: *mut *mut PurempMatrix,
+) -> *mut PurempMatrix {
+    catch_pointer(|| {
+        if kernel.is_null() {
+            return None;
+        }
+        let a = &unsafe { a.as_ref() }?.0;
+        let b = &unsafe { b.as_ref() }?.0;
+        fit_shape(a, b)?;
+        fits(a.cols(), a.cols())?;
+        let solution = a.solve_affine(b)?;
+        Some(unsafe { pair(solution, kernel) })
+    })
+}
+
+operation! {
+    /// Return a basis of the right kernel as columns.
+    fn puremp_matrix_right_kernel_basis(a: PurempMatrix) -> PurempMatrix {
+        fits(a.cols(), a.cols())?;
+        Some(a.right_kernel_basis())
+    }
+}
+operation! {
+    /// Return the first independent columns.
+    fn puremp_matrix_image_basis(a: PurempMatrix) -> PurempMatrix { Some(a.image_basis()) }
+}
+operation! {
+    /// Return the unique solution of A X = B, or null otherwise.
+    fn puremp_matrix_solve_columns(a: PurempMatrix,b: PurempMatrix) -> PurempMatrix {
+        fit_shape(a,b)?;
+        a.solve_columns(b)
+    }
+}
+operation! {
+    /// Exact Moore–Penrose inverse.
+    fn puremp_matrix_pseudoinverse(a: PurempMatrix) -> PurempMatrix { Some(a.pseudoinverse()) }
+}
+operation! {
+    /// Orthogonal projector onto the column space.
+    fn puremp_matrix_column_projector(a: PurempMatrix) -> PurempMatrix {
+        fits(a.rows(), a.rows())?;
+        Some(a.column_projector())
+    }
+}
+operation! {
+    /// Orthogonal projector onto the row space.
+    fn puremp_matrix_row_projector(a: PurempMatrix) -> PurempMatrix {
+        fits(a.cols(), a.cols())?;
+        Some(a.row_projector())
+    }
+}
+operation! {
+    /// Column vector of diagonal entries of the column projector.
+    fn puremp_matrix_leverage_scores(a: PurempMatrix) -> PurempMatrix {
+        fits(a.rows(),1)?;
+        M::try_new(a.rows(), 1, a.leverage_scores())
+    }
+}
+operation! {
+    /// Minimum-norm least-squares solution for each column of B.
+    fn puremp_matrix_least_squares(a: PurempMatrix,b: PurempMatrix) -> PurempMatrix {
+        fit_shape(a,b)?;
+        a.least_squares(b)
+    }
+}
+operation! {
+    /// Least squares with nonnegative penalty parameter λ.
+    fn puremp_matrix_ridge_least_squares(a: PurempMatrix,b: PurempMatrix,lambda: PurempRat) -> PurempMatrix {
+        fit_shape(a,b)?;
+        a.ridge_least_squares(b,lambda)
+    }
+}
+operation! {
+    /// Minimum-norm weighted fit. Weights form a nonnegative column.
+    fn puremp_matrix_weighted_least_squares(a: PurempMatrix,b: PurempMatrix,w: PurempMatrix) -> PurempMatrix {
+        fit_shape(a,b)?;
+        (w.cols()==1).then_some(())?;
+        a.weighted_least_squares(b,w.as_slice())
+    }
+}
+operation! {
+    /// Weighted fit with nonnegative penalty parameter λ.
+    fn puremp_matrix_weighted_ridge_least_squares(a: PurempMatrix,b: PurempMatrix,w: PurempMatrix,lambda: PurempRat) -> PurempMatrix {
+        fit_shape(a,b)?;
+        (w.cols()==1).then_some(())?;
+        a.weighted_ridge_least_squares(b,w.as_slice(),lambda)
+    }
+}

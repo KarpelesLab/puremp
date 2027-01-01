@@ -406,6 +406,8 @@ operation! {
 
 mod aggregate;
 pub use aggregate::*;
+mod exact_matrix;
+pub use exact_matrix::*;
 
 mod complex_arithmetic;
 pub use complex_arithmetic::*;

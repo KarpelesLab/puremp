@@ -1,0 +1,92 @@
+/* Dense rational decompositions, rank loss, weights, output ownership. */
+#include "puremp.h"
+#include <assert.h>
+#include <stdint.h>
+
+static void check(const PurempMatrix *m, size_t i, size_t j, const char *expected) {
+    PurempRat *v = puremp_matrix_get(m, i, j);
+    PurempRat *e = puremp_rat_from_str(expected);
+    assert(v && e && puremp_rat_cmp(v, e) == 0);
+    puremp_rat_free(v);
+    puremp_rat_free(e);
+}
+
+int main(void) {
+    const int64_t data[] = {0, 0, 0, 1, 2, 1, 2, 4, 2};
+    const int64_t rhs[] = {9, 2, 4};
+    const int64_t weights[] = {0, 1, 0};
+    PurempMatrix *a = puremp_matrix_from_i64(3, 3, data, 9);
+    PurempMatrix *b = puremp_matrix_from_i64(3, 1, rhs, 3);
+    PurempMatrix *w = puremp_matrix_from_i64(3, 1, weights, 3);
+    PurempRat *lambda = puremp_rat_from_str("2");
+    size_t i = 80, j = 90, r = 18;
+    assert(!puremp_matrix_rref(a, &j, 0, &r));
+    assert(j == 90 && r == 18);
+    assert(puremp_matrix_skeleton_indices(a, &i, &j, 0) == SIZE_MAX);
+    assert(i == 80 && j == 90);
+    assert(puremp_matrix_skeleton_indices(NULL, NULL, NULL, 0) == SIZE_MAX);
+    assert(puremp_matrix_skeleton_indices(a, NULL, NULL, 0) == 1);
+    assert(puremp_matrix_skeleton_indices(a, &i, &j, 1) == 1);
+    assert(i == 1 && j == 0);
+    PurempMatrix *rr = puremp_matrix_rref(a, &j, 1, &r);
+    assert(rr && r == 1 && j == 0);
+    PurempMatrix *second = a;
+    assert(!puremp_matrix_solve_affine(a, b, &second) && second == a);
+    assert(!puremp_matrix_solve_affine(a, a, NULL));
+    assert(!puremp_matrix_rank_factorization(NULL, &second) && second == a);
+    assert(!puremp_matrix_rank_factorization(a, NULL));
+    assert(!puremp_matrix_solve_columns(a, a));
+    assert(!puremp_matrix_weighted_least_squares(a, b, a));
+    assert(!puremp_matrix_weighted_ridge_least_squares(a, b, w, NULL));
+    assert(!puremp_matrix_least_squares(NULL, b));
+    PurempMatrix *c = puremp_matrix_rank_factorization(a, &second);
+    PurempMatrix *kernel = NULL;
+    PurempMatrix *p = puremp_matrix_solve_affine(a, a, &kernel);
+    PurempMatrix *basis = puremp_matrix_right_kernel_basis(a);
+    PurempMatrix *image = puremp_matrix_image_basis(a);
+    PurempMatrix *pinv = puremp_matrix_pseudoinverse(a);
+    PurempMatrix *col = puremp_matrix_column_projector(a);
+    PurempMatrix *row = puremp_matrix_row_projector(a);
+    PurempMatrix *h = puremp_matrix_leverage_scores(a);
+    PurempMatrix *x = puremp_matrix_least_squares(a, b);
+    PurempMatrix *y = puremp_matrix_ridge_least_squares(a, b, lambda);
+    PurempMatrix *u = puremp_matrix_weighted_least_squares(a, b, w);
+    PurempMatrix *v = puremp_matrix_weighted_ridge_least_squares(a, b, w, lambda);
+    puremp_matrix_free(a);
+    puremp_matrix_free(b);
+    puremp_matrix_free(w);
+    puremp_rat_free(lambda);
+
+    PurempMatrix *original = puremp_matrix_mul(c, second);
+    PurempMatrix *coords = puremp_matrix_solve_columns(image, original);
+    check(original, 2, 1, "4");
+    check(coords, 0, 1, "2");
+    check(p, 0, 1, "2");
+    check(rr, 0, 2, "1");
+    check(kernel, 0, 0, "-2");
+    check(basis, 0, 1, "-1");
+    check(pinv, 0, 2, "1/15");
+    check(col, 2, 2, "4/5");
+    check(row, 0, 1, "1/3");
+    check(h, 1, 0, "1/5");
+    check(x, 0, 0, "1/3");
+    check(y, 0, 0, "5/17");
+    check(u, 1, 0, "2/3");
+    check(v, 0, 0, "1/5");
+    PurempMatrix *results[] = {rr, c, second, p, kernel, basis, image, pinv, col,
+                               row, h, x, y, u, v, original, coords};
+    for (size_t k = 0; k < sizeof results / sizeof *results; ++k) {
+        puremp_matrix_free(results[k]);
+    }
+
+    PurempMatrix *empty = puremp_matrix_new(0, 3, NULL, 0);
+    PurempMatrix *zero = puremp_matrix_rref(empty, NULL, 0, &r);
+    assert(zero && r == 0 && puremp_matrix_cols(zero) == 3);
+    puremp_matrix_free(zero);
+    puremp_matrix_free(empty);
+    empty = puremp_matrix_new(0, SIZE_MAX, NULL, 0);
+    assert(empty && !puremp_matrix_row_projector(empty));
+    assert(!puremp_matrix_right_kernel_basis(empty));
+    puremp_matrix_free(empty);
+    return 0;
+}

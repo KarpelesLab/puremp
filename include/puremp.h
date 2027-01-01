@@ -1732,6 +1732,43 @@ PurempMatrix *puremp_matrix_add(const PurempMatrix *a, const PurempMatrix *b);
 PurempMatrix *puremp_matrix_sub(const PurempMatrix *a, const PurempMatrix *b);
 PurempMatrix *puremp_matrix_mul(const PurempMatrix *a, const PurempMatrix *b);
 
+/* Exact rectangular systems. Each successful matrix output is owned
+ * separately and freed with puremp_matrix_free. Errors return NULL
+ * (SIZE_MAX for skeleton_indices) and leave output slots untouched.
+ * Optional index buffers have capacity entries each. Allocate at least
+ * min(rows, cols) to accommodate any rank. Index buffers and output
+ * slots must be disjoint from each other and the inputs. */
+PurempMatrix *puremp_matrix_rref(const PurempMatrix *a, size_t *pivots,
+                                 size_t capacity, size_t *rank); /* both outputs optional */
+/* Copy the original row and column indices of a nonsingular maximal
+ * minor. Either buffer may be NULL. Returns the rank. */
+size_t puremp_matrix_skeleton_indices(const PurempMatrix *a, size_t *rows,
+                                      size_t *cols, size_t capacity);
+PurempMatrix *puremp_matrix_image_basis(const PurempMatrix *a);
+PurempMatrix *puremp_matrix_right_kernel_basis(const PurempMatrix *a);
+/* A = C R. Returns C and writes R to the required coordinates slot. */
+PurempMatrix *puremp_matrix_rank_factorization(const PurempMatrix *a, PurempMatrix **coordinates);
+/* Return the unique solution of A X = B, or NULL otherwise. */
+PurempMatrix *puremp_matrix_solve_columns(const PurempMatrix *a, const PurempMatrix *b);
+/* Return P and write K to the required kernel slot. X = P + K Z. */
+PurempMatrix *puremp_matrix_solve_affine(const PurempMatrix *a, const PurempMatrix *b, PurempMatrix **kernel);
+
+/* Exact minimum-norm fits with any number of observation columns.
+ * Weights form a nonnegative column of length rows(A). They multiply
+ * squared residuals directly. The penalty is lambda^2 times the squared
+ * Frobenius norm of X, with lambda >= 0. */
+PurempMatrix *puremp_matrix_pseudoinverse(const PurempMatrix *a);
+PurempMatrix *puremp_matrix_column_projector(const PurempMatrix *a);
+PurempMatrix *puremp_matrix_row_projector(const PurempMatrix *a);
+PurempMatrix *puremp_matrix_leverage_scores(const PurempMatrix *a); /* rows(A) x 1 */
+PurempMatrix *puremp_matrix_least_squares(const PurempMatrix *a, const PurempMatrix *b);
+PurempMatrix *puremp_matrix_ridge_least_squares(const PurempMatrix *a, const PurempMatrix *b,
+                                                const PurempRat *lambda);
+PurempMatrix *puremp_matrix_weighted_least_squares(const PurempMatrix *a, const PurempMatrix *b,
+                                                   const PurempMatrix *weights);
+PurempMatrix *puremp_matrix_weighted_ridge_least_squares(const PurempMatrix *a, const PurempMatrix *b,
+                                                         const PurempMatrix *weights, const PurempRat *lambda);
+
 /* Integer lattice operations. Each row is one generator or target. Supply
  * rows*cols integer handles in row-major order. Coordinates start at zero.
  * Dimension queries return SIZE_MAX on NULL. All outputs own their data.

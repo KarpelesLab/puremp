@@ -177,10 +177,22 @@ impl MxBlock {
         for (a, b) in xs.iter().zip(ys) {
             let (x, e) = table(a);
             let (y, f) = table(b);
-            let mut sum = 0i128;
-            for (&i, &j) in a.codes.iter().zip(&b.codes) {
-                sum += i128::from(x[i as usize]) * i128::from(y[j as usize]);
-            }
+            // Only E5M2 needs more than 18 magnitude bits in the
+            // tables below. With at most one such operand the sum of
+            // absolute products is below 32 × 2^32 × 2^18 = 2^55.
+            let sum = if a.format == E5M2 && b.format == E5M2 {
+                let mut sum = 0i128;
+                for (&i, &j) in a.codes.iter().zip(&b.codes) {
+                    sum += i128::from(x[i as usize]) * i128::from(y[j as usize]);
+                }
+                sum
+            } else {
+                let mut sum = 0i64;
+                for (&i, &j) in a.codes.iter().zip(&b.codes) {
+                    sum += x[i as usize] * y[j as usize];
+                }
+                i128::from(sum)
+            };
             let shift = (e + f) as usize;
             let (index, offset) = (shift / 64, shift % 64);
             bins[index] += i128::from((sum << offset) as u64);

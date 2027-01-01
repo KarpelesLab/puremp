@@ -76,6 +76,7 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
   matrix products operate on packed values with one rounding per output.
   Uniform attention rows use an exact mean. Dot products reuse aligned
   significands. FP4, FP6 and FP8 packing processes several elements at a time.
+  Microscaled products use 64-bit block sums when either format permits it.
 
 ## [0.3.15](https://github.com/KarpelesLab/puremp/compare/v0.3.14...v0.3.15) - 2026-12-30
 

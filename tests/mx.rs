@@ -171,6 +171,25 @@ fn mixed_formats_and_signed_cancellation() -> Result<()> {
 }
 
 #[test]
+fn maximum_magnitude_block_products() -> Result<()> {
+    let block = |fmt: FloatFormat, negative: bool| {
+        let sign = u8::from(negative) << (fmt.bit_width() - 1);
+        MxBlock::from_codes(fmt, 254, [fmt.max_finite_bits() as u8 | sign; 32])
+    };
+    for a in FORMATS {
+        for b in FORMATS {
+            let x = block(a, false)?;
+            let y = block(b, false)?;
+            let neg = block(b, true)?;
+            compare(&[x], &[y])?;
+            compare(&[x], &[neg])?;
+            compare(&[x, x], &[y, neg])?;
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn carries_across_bins_and_scale_extremes() -> Result<()> {
     let mut left = Vec::new();
     let mut right = Vec::new();

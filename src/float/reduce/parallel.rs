@@ -5,7 +5,7 @@ use crate::parallel;
 impl Accumulator {
     // No carry propagation or rounding here. Each merged bin is bounded
     // by the same total number of input limbs as in serial accumulation.
-    fn merge(&mut self, mut other: Self) {
+    pub(super) fn merge(&mut self, mut other: Self) {
         self.positive_zero |= other.positive_zero;
         self.negative_zero |= other.negative_zero;
         if self.dense.is_empty() {

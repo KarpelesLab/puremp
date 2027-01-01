@@ -1,5 +1,5 @@
 //! Categorical probabilities and losses from finite logits.
-use super::{Float, RoundingMode};
+use super::{Float, RoundingMode, reduce::BoundsSum};
 use crate::{Error, Result, special::bounds::Bounds as B};
 use RoundingMode::{TowardNegative as Down, TowardPositive as Up};
 use alloc::vec::Vec;
@@ -37,18 +37,11 @@ fn difference(a: &Float, b: &Float, w: u64) -> Result<B> {
 }
 
 fn sum(bs: &[B], w: u64) -> Result<B> {
-    let mut terms = Vec::with_capacity(bs.len());
-    B::at(|mode| {
-        terms.clear();
-        terms.extend(bs.iter().map(|x| {
-            if mode == Down {
-                x.lo.clone()
-            } else {
-                x.hi.clone()
-            }
-        }));
-        Float::checked_sum(&terms, w, mode)
-    })
+    let mut sum = BoundsSum::default();
+    for b in bs {
+        sum.push(b)?;
+    }
+    sum.finish(w)
 }
 
 // Keep the pivot term 1 out of the tail. In particular, a tiny
@@ -70,21 +63,8 @@ impl Mass {
             if i == pivot {
                 continue;
             }
-            if x == &xs[pivot] {
-                ties += 1;
-                weights.push(one.clone());
-            } else {
-                let shift = difference(x, &xs[pivot], w)?;
-                weights.push(if shift.lo == shift.hi {
-                    // One directed exponential and its successor enclose
-                    // the value at an exactly representable difference.
-                    let lo = shift.lo.checked_exp(w, Down)?;
-                    let hi = lo.next_up();
-                    B { lo, hi }
-                } else {
-                    shift.exp()?
-                });
-            }
+            ties += usize::from(x == &xs[pivot]);
+            weights.push(super::stable::shifted_exp(x, &xs[pivot], w)?);
         }
         let tail = sum(&weights, w)?;
         let total = one.add(&tail);
@@ -101,11 +81,11 @@ impl Mass {
     // Average the differences from a reference component. This keeps
     // the derivative of a nearly certain class from cancelling to zero.
     fn mean(&self, differences: &[B], w: u64) -> Result<B> {
-        let mut terms = Vec::with_capacity(differences.len());
+        let mut terms = BoundsSum::default();
         for (x, weight) in differences.iter().zip(&self.weights) {
-            terms.push(weight.mul(x)?);
+            terms.push(&weight.mul(x)?)?;
         }
-        sum(&terms, w)?.div(&self.total)
+        terms.finish(w)?.div(&self.total)
     }
 
     fn log_total(&self, w: u64) -> Result<B> {

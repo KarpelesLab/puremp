@@ -75,3 +75,34 @@ fn directed_logsumexp() {
     );
     assert!(F::logsumexp_parallel(&[], 32, Nearest).is_infinite());
 }
+
+#[test]
+fn logsumexp_with_sparse_exponents_and_ties() {
+    let mut xs = vec![F::zero(130); 193];
+    let epsilon = F::from_int_exp(&Int::ONE, -250, 130, Nearest);
+    for (i, x) in xs.iter_mut().enumerate() {
+        *x = match i % 4 {
+            0 => F::zero(130),
+            1 => F::from_f64(-12500. - i as f64, 130, Nearest),
+            2 => F::from_f64(-1., 130, Nearest).add(&epsilon, 300, Nearest),
+            _ => F::from_f64(-2.375, 130, Nearest),
+        };
+    }
+    for m in [
+        Nearest,
+        TowardNegative,
+        TowardPositive,
+        TowardZero,
+        AwayFromZero,
+    ] {
+        let expected = F::checked_logsumexp(&xs, 256, m).unwrap().round(80, m);
+        for threads in [1, 2, 7] {
+            with_threads(threads, || {
+                assert_eq!(
+                    F::checked_logsumexp_parallel(&xs, 80, m),
+                    Ok(expected.clone())
+                );
+            });
+        }
+    }
+}

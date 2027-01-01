@@ -7,6 +7,7 @@ use crate::{
 };
 use RoundingMode::{TowardNegative as Down, TowardPositive as Up};
 use alloc::vec::Vec;
+use core::borrow::Borrow;
 
 fn work(p: u64) -> Result<u64> {
     if p > (1 << 24) - 64 {
@@ -82,14 +83,14 @@ impl Float {
     /// The slice must be nonempty and finite. One maximum term is kept
     /// separate so the other terms are summed before calling log1p.
     pub fn checked_logsumexp(xs: &[Self], p: u64, m: RoundingMode) -> Result<Self> {
-        log_sum::<false>(&xs.iter().collect::<Vec<_>>(), p.max(1), m)
+        log_sum::<false>(xs, p.max(1), m)
     }
 
     /// Evaluate the exponentials of [`Self::checked_logsumexp`] in parallel.
     /// Directed bounds and the final rounding are independent of worker count.
     #[cfg(feature = "parallel")]
     pub fn checked_logsumexp_parallel(xs: &[Self], p: u64, m: RoundingMode) -> Result<Self> {
-        log_sum::<true>(&xs.iter().collect::<Vec<_>>(), p.max(1), m)
+        log_sum::<true>(xs, p.max(1), m)
     }
 
     /// Parallel [`Self::logsumexp`], including empty and nonfinite inputs.
@@ -165,24 +166,41 @@ impl Float {
     }
 }
 
+// For x ≤ pivot, enclose exp(x−pivot). When the difference is
+// exactly representable, one downward exponential and its successor
+// enclose the value. Equal logits have the exact weight one.
+pub(super) fn shifted_exp(x: &Float, pivot: &Float, w: u64) -> Result<B> {
+    if x == pivot {
+        return Ok(B::integer(1, w));
+    }
+    let shift = B::at(|m| x.checked_sub(pivot, w, m))?;
+    if shift.lo == shift.hi {
+        let lo = shift.lo.checked_exp(w, Down)?;
+        let hi = lo.next_up();
+        Ok(B { lo, hi })
+    } else {
+        shift.exp()
+    }
+}
+
 pub(crate) fn log_sum<const PARALLEL: bool>(
-    xs: &[&Float],
+    xs: &[impl Borrow<Float> + Sync],
     p: u64,
     m: RoundingMode,
 ) -> Result<Float> {
-    if xs.is_empty() || xs.iter().any(|x| !x.is_finite()) {
+    if xs.is_empty() || xs.iter().any(|x| !x.borrow().is_finite()) {
         return Err(Error::Domain);
     }
     if xs.len() == 1 {
-        return xs[0].checked_round(p, m);
+        return xs[0].borrow().checked_round(p, m);
     }
     let mut index = 0;
     for i in 1..xs.len() {
-        if xs[i] > xs[index] {
+        if xs[i].borrow() > xs[index].borrow() {
             index = i;
         }
     }
-    let pivot = xs[index];
+    let pivot = xs[index].borrow();
     // If every positive correction together is strictly smaller than
     // the distance between grid points, only an exact tie can change.
     if !pivot.is_zero() {
@@ -197,39 +215,39 @@ pub(crate) fn log_sum<const PARALLEL: bool>(
         if xs.iter().enumerate().all(|(i, x)| {
             i == index
                 || pivot
-                    .checked_sub(x, 128, Down)
+                    .checked_sub(x.borrow(), 128, Down)
                     .is_ok_and(|gap| gap >= cutoff)
         }) {
             return pivot.round_perturbed(false, p, m).map(|r| r.0);
         }
     }
     certify(work(p)?, p, m, |w| {
-        let mut terms = Vec::with_capacity(xs.len() - 1);
-        let range = B::at(|d| {
-            terms.clear();
-            let count = xs.len() - 1;
-            let term = |i: usize| {
-                let x = xs[i + usize::from(i >= index)];
-                x.checked_sub(pivot, w, d)?.checked_exp(w, d)
-            };
-            #[cfg(feature = "parallel")]
-            if PARALLEL && crate::parallel::workers(count, 16) > 1 {
-                for value in crate::parallel::map_indices(count, 16, term) {
-                    terms.push(value?);
-                }
-            } else {
-                for i in 0..count {
-                    terms.push(term(i)?);
-                }
+        let count = xs.len() - 1;
+        let accumulate = |range: core::ops::Range<usize>| -> Result<_> {
+            let mut sum = super::reduce::BoundsSum::default();
+            for i in range {
+                let x = xs[i + usize::from(i >= index)].borrow();
+                sum.push(&shifted_exp(x, pivot, w)?)?;
             }
-            #[cfg(not(feature = "parallel"))]
-            for i in 0..count {
-                terms.push(term(i)?);
+            Ok(sum)
+        };
+        #[cfg(feature = "parallel")]
+        let sum = if PARALLEL && crate::parallel::workers(count, 16) > 1 {
+            let mut sum = super::reduce::BoundsSum::default();
+            for part in crate::parallel::chunks(count, 16, accumulate) {
+                sum.merge(part?);
             }
-            let correction = Float::checked_sum(&terms, w, d)?.checked_log1p(w, d)?;
-            pivot.checked_add(&correction, w, d)
-        })?;
-        Ok(Some(range))
+            sum
+        } else {
+            accumulate(0..count)?
+        };
+        #[cfg(not(feature = "parallel"))]
+        let sum = accumulate(0..count)?;
+        let terms = sum.finish(w)?;
+        Ok(Some(B {
+            lo: pivot.checked_add(&terms.lo.checked_log1p(w, Down)?, w, Down)?,
+            hi: pivot.checked_add(&terms.hi.checked_log1p(w, Up)?, w, Up)?,
+        }))
     })
 }
 

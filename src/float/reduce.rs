@@ -19,6 +19,39 @@ struct Accumulator {
     negative_zero: bool,
 }
 
+// Accumulate lower and upper endpoints separately without storing
+// the intermediate terms. Callers add at most one pair per slice entry.
+#[derive(Default)]
+pub(super) struct BoundsSum {
+    lo: Accumulator,
+    hi: Accumulator,
+}
+
+impl BoundsSum {
+    pub(super) fn push(&mut self, x: &crate::special::bounds::Bounds) -> Result<()> {
+        for (sum, term) in [(&mut self.lo, &x.lo), (&mut self.hi, &x.hi)] {
+            if !term.is_finite() {
+                return Err(Error::Domain);
+            }
+            Product::default().accumulate_finite(sum, term, None, term.is_sign_negative());
+        }
+        Ok(())
+    }
+
+    #[cfg(feature = "parallel")]
+    pub(super) fn merge(&mut self, rhs: Self) {
+        self.lo.merge(rhs.lo);
+        self.hi.merge(rhs.hi);
+    }
+
+    pub(super) fn finish(self, w: u64) -> Result<crate::special::bounds::Bounds> {
+        Ok(crate::special::bounds::Bounds {
+            lo: self.lo.finish(w, RoundingMode::TowardNegative, false)?.0,
+            hi: self.hi.finish(w, RoundingMode::TowardPositive, false)?.0,
+        })
+    }
+}
+
 impl Accumulator {
     fn zero(&mut self, negative: bool) {
         if negative {

@@ -315,6 +315,14 @@ of the width the interpolation error is at most Mh²u(1−u)/2,
 while the chord magnitude is at least (A+B+2 min(A,B))u(1−u).
 The search bisects any piece that fails its test.
 
+The point method `checked_hardy_z_and_derivative` shares a single
+progression sum and phase. The interval Newton search uses the same
+joint calculation. It starts with lower precision on wide brackets,
+bounds the effect of any midpoint displacement on both results, and
+increases precision as the bracket contracts. For subdivision signs,
+an exactly representable shorter input can use a low-precision
+enclosure first. Any ambiguous sign triggers a full-precision check.
+
 The interval evaluations of Z and Z′ widen a midpoint enclosure
 with derivative bounds. On short intervals the Z range also uses
 the chord with interpolation error at most Mh²/8. When strict

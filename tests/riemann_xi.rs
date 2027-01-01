@@ -382,3 +382,33 @@ fn derivative_at_tiny_displacements() {
         }
     }
 }
+
+#[test]
+fn joint_hardy_values() -> puremp::Result<()> {
+    for t in [-123.25, -0., 0., 14.134725141734695, 700.] {
+        let t = f(t);
+        for mode in [
+            Nearest,
+            TowardPositive,
+            TowardNegative,
+            AwayFromZero,
+            TowardZero,
+        ] {
+            let (z, d) = t.checked_hardy_z_and_derivative(80, mode)?;
+            assert_eq!(z, t.checked_hardy_z(80, mode)?);
+            assert_eq!(d, t.checked_hardy_z_derivative(80, mode)?);
+            if t.is_zero() {
+                assert_eq!(d.is_sign_negative(), t.is_sign_negative());
+            }
+        }
+    }
+    assert_eq!(
+        f(1025.).checked_hardy_z_and_derivative(53, Nearest),
+        Err(Error::ResourceLimit)
+    );
+    assert_eq!(
+        f(0.).checked_hardy_z_and_derivative(0, Nearest),
+        Err(Error::Domain)
+    );
+    Ok(())
+}

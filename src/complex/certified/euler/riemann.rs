@@ -69,7 +69,23 @@ fn critical_bounds(t: &Float, request: Critical, w: u64) -> Result<B> {
     }
 }
 
-fn critical(t: &Float, p: u64, mode: RoundingMode, request: Critical) -> Result<Float> {
+fn hardy_pair(t: &Float, w: u64) -> Result<Pair> {
+    if w > 8192 {
+        return Err(Error::ResourceLimit);
+    }
+    let s = C::new(half(1), t.clone());
+    let (v, d) = Progressions::derivative(&s, 1, w)?.pair(1, false)?;
+    if t.is_zero() {
+        return Ok((v.0, B::integer(0, w)));
+    }
+    let (c, h) = exp_bounds(&B::integer(0, w), &theta(t, w)?)?;
+    Ok((
+        c.mul(&v.0)?.sub(&h.mul(&v.1)?),
+        c.mul(&d.1)?.add(&h.mul(&d.0)?).neg(),
+    ))
+}
+
+fn critical_work(t: &Float, p: u64, request: Critical) -> Result<u64> {
     let s = C::new(half(1), t.clone());
     let base = start(&s, p)?.max(48);
     let limit = if matches!(request, Critical::Theta | Critical::ThetaDerivative) {
@@ -83,9 +99,14 @@ fn critical(t: &Float, p: u64, mode: RoundingMode, request: Critical) -> Result<
     {
         return Err(Error::ResourceLimit);
     }
+    Ok(base)
+}
+
+fn critical(t: &Float, p: u64, mode: RoundingMode, request: Critical) -> Result<Float> {
+    let base = critical_work(t, p, request)?;
     if t.is_zero() && request != Critical::ThetaDerivative {
         return if request == Critical::Hardy {
-            s.re.checked_riemann_zeta(p, mode)
+            half(1).checked_riemann_zeta(p, mode)
         } else {
             Ok(t.round(p, mode))
         };
@@ -331,6 +352,22 @@ impl Float {
     /// [`Self::checked_riemann_siegel_theta`] apply with |t| ≤ 1024.
     pub fn checked_hardy_z(&self, p: u64, mode: RoundingMode) -> Result<Self> {
         critical(self, p, mode, Critical::Hardy)
+    }
+
+    /// Correctly rounded Hardy Z(t) and Z′(t) from one progression sum
+    /// and one rotation. See [`Self::checked_hardy_z`] for limits. The
+    /// derivative preserves the sign of a zero input.
+    pub fn checked_hardy_z_and_derivative(
+        &self,
+        p: u64,
+        mode: RoundingMode,
+    ) -> Result<(Self, Self)> {
+        let base = critical_work(self, p, Critical::Hardy)?;
+        if self.is_zero() {
+            return Ok((half(1).checked_riemann_zeta(p, mode)?, self.round(p, mode)));
+        }
+        let pair = refine(base, p, mode, |w| hardy_pair(self, w))?;
+        Ok((pair.re, pair.im))
     }
 
     /// Correctly rounded first derivative of Hardy Z with respect to

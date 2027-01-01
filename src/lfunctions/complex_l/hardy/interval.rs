@@ -38,6 +38,17 @@ impl HardyLine for Line<'_> {
         }
     }
 
+    fn pair(&self, t: &Float, w: u64) -> Result<(B, B)> {
+        let s = C::new(Float::from_f64(0.5, 1, Nearest), t.clone());
+        if t.is_zero() && self.even() {
+            return Ok((
+                super::super::l_real(self.plan.chi, &s.re, w)?,
+                B::integer(0, w),
+            ));
+        }
+        self.plan.bounds(&s, Request::Both, w)
+    }
+
     fn even(&self) -> bool {
         self.plan.chi.is_real()
     }

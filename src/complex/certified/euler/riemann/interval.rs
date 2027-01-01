@@ -11,6 +11,7 @@ use alloc::vec::Vec;
 /// for the same interpolation and zero isolation proof on each line.
 pub(crate) trait HardyLine: Sized {
     fn sample(&self, t: &Float, derivative: bool, w: u64) -> Result<B>;
+    fn pair(&self, t: &Float, w: u64) -> Result<(B, B)>;
     fn bounds(&self, t: &Interval) -> Result<[u64; 3]>;
     fn even(&self) -> bool;
 
@@ -20,9 +21,9 @@ pub(crate) trait HardyLine: Sized {
 
     fn zero(&self, t: &Interval, tolerance: &Float, budget: usize) -> Result<CertifiedZero> {
         validate(t)?;
-        t.newton_root(
+        t.newton_root_joint(
             |x| self.range(x, false),
-            |x| self.range(x, true),
+            |mid, bracket| step(self, mid.lower(), bracket),
             tolerance,
             budget,
         )
@@ -45,6 +46,10 @@ impl HardyLine for Riemann {
         critical_bounds(t, kind, w)
     }
 
+    fn pair(&self, t: &Float, w: u64) -> Result<(B, B)> {
+        super::hardy_pair(t, w)
+    }
+
     fn bounds(&self, t: &Interval) -> Result<[u64; 3]> {
         Ok(bounds::bounds(t))
     }
@@ -52,6 +57,45 @@ impl HardyLine for Riemann {
     fn even(&self) -> bool {
         true
     }
+}
+
+// A Newton contraction is at best quadratic in the current width.
+// Aim at twice the available absolute bits plus guards. Rounding the
+// midpoint to this precision is safe if we account for the displacement
+// in the value and the entire bracket in the slope.
+fn step(line: &impl HardyLine, mid: &Float, t: &Interval) -> Result<(Interval, Interval)> {
+    let p = validate(t)?;
+    let full = (p + 32).max(48);
+    let h = t.width();
+    let bits = -(h.exponent().unwrap_or(0) + h.precision() as i64);
+    let small = (48 + 2 * bits.max(0) as u64).max(64).min(full);
+    let [_, d, dd] = line.bounds(t)?;
+    let compute = |w: u64| -> Result<(Interval, Interval)> {
+        let x = mid.round(w, Nearest);
+        if x < *t.lower() || x > *t.upper() {
+            return Err(Error::NoConvergence);
+        }
+        let delta = B::point(&x).sub(&B::point(mid)).magnitude();
+        let radius = B {
+            lo: x.sub(t.upper(), w, Down),
+            hi: x.sub(t.lower(), w, Up),
+        }
+        .magnitude();
+        let (v, slope) = line.pair(&x, w)?;
+        let enclose = |z: B, r: Float, m| -> Result<Interval> {
+            let e = r.checked_mul(&B::integer(m, w).hi, w, Up)?;
+            let b = z.widen(&e);
+            Ok(Interval::new(b.lo.round(p, Down), b.hi.round(p, Up), p))
+        };
+        Ok((enclose(v, delta, d)?, enclose(slope, radius, dd)?))
+    };
+    if small < full
+        && let Ok(pair) = compute(small)
+        && (!pair.0.contains_zero() || !pair.1.contains_zero())
+    {
+        return Ok(pair);
+    }
+    compute(full)
 }
 
 fn validate(t: &Interval) -> Result<u64> {

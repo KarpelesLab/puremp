@@ -105,7 +105,7 @@ impl<'a> DirichletHardyPlan<'a> {
         }
         let zero = B::integer(0, w);
         let x = half_shift(s, self.chi.parity(), w)?;
-        let cached = w == self.log_scale.lo.precision();
+        let cached = w <= self.log_scale.lo.precision();
         let scale = if cached {
             &self.log_scale
         } else {

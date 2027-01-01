@@ -10,6 +10,20 @@ struct Sample {
 impl Sample {
     fn new(line: &impl HardyLine, x: Float, p: u64, remaining: &mut usize) -> Result<Self> {
         *remaining = remaining.checked_sub(1).ok_or(Error::ResourceLimit)?;
+        // A directed low-precision sign and magnitude bound usually
+        // suffice for subdivision. Shorten only exactly representable
+        // heights and fall back if the sign is ambiguous.
+        if p > 32 {
+            let short = x.round(32, super::Nearest);
+            if short == x
+                && let Ok(v) = line.sample(&short, false, 64)
+            {
+                let z = Interval::new(v.lo, v.hi, 64);
+                if !z.contains_zero() {
+                    return Ok(Self { x, z });
+                }
+            }
+        }
         let z = line.range(&Interval::new(x.clone(), x.clone(), p), false)?;
         if z.contains_zero() {
             return Err(Error::NoConvergence);
@@ -64,7 +78,7 @@ fn refine(
     tolerance: &Float,
     remaining: &mut usize,
 ) -> Result<Interval> {
-    let root = t.newton_root(
+    let root = t.newton_root_joint(
         |x| {
             if x.lower() == &a.x && x.upper() == &a.x {
                 Ok(a.z.clone())
@@ -74,7 +88,7 @@ fn refine(
                 line.range(x, false)
             }
         },
-        |x| line.range(x, true),
+        |mid, bracket| super::step(line, mid.lower(), bracket),
         tolerance,
         remaining.saturating_add(2),
     )?;

@@ -89,3 +89,37 @@ fn fallback_endpoints_and_failure_modes() {
         Err(Error::Domain)
     ));
 }
+
+#[test]
+fn joint_newton_evaluations() -> puremp::Result<()> {
+    let x = span(1., 2.);
+    let two = Interval::point(f(2.));
+    let value = |m: &Interval| Ok(m.square().sub(&two));
+    let tol = f(1e-26);
+    let separate = x.newton_root(value, |b| Ok(two.mul(b)), &tol, 64)?;
+    let mut pairs = 0;
+    let joint = x.newton_root_joint(
+        value,
+        |m, b| {
+            pairs += 1;
+            assert!(b.contains(m.lower()) && m.lower() == m.upper());
+            Ok((value(m)?, two.mul(b)))
+        },
+        &tol,
+        64,
+    )?;
+    assert!(joint.unique);
+    assert_eq!(joint.evaluations, 2 * pairs + 2);
+    assert_eq!(joint.evaluations, separate.evaluations);
+    assert_eq!(joint.enclosure.lower(), separate.enclosure.lower());
+    assert_eq!(joint.enclosure.upper(), separate.enclosure.upper());
+    assert!(matches!(
+        x.newton_root_joint(value, |_, _| panic!(), &tol, 3),
+        Err(Error::ResourceLimit)
+    ));
+    assert!(matches!(
+        x.newton_root_joint(value, |m, _| Ok((value(m)?, span(1., 0.))), &tol, 8),
+        Err(Error::Domain)
+    ));
+    Ok(())
+}

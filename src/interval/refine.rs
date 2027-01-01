@@ -91,6 +91,7 @@ fn validate(x: &Interval) -> Result<()> {
     Ok(())
 }
 
+type Joint<'a> = dyn FnMut(&Interval, &Interval) -> Result<(Interval, Interval)> + 'a;
 type Extension<'a> = dyn FnMut(&Interval) -> Result<Interval> + 'a;
 impl Interval {
     /// Bisects a closed bracket for a continuous function. Each callback
@@ -109,7 +110,7 @@ impl Interval {
         tolerance: &Float,
         budget: usize,
     ) -> Result<CertifiedZero> {
-        self.refine_zero(&mut f, None, tolerance, budget)
+        self.refine_zero(&mut f, None, None, tolerance, budget)
     }
 
     /// Intersects a bracket with the interval Newton image
@@ -136,13 +137,32 @@ impl Interval {
         tolerance: &Float,
         budget: usize,
     ) -> Result<CertifiedZero> {
-        self.refine_zero(&mut f, Some(&mut derivative), tolerance, budget)
+        self.refine_zero(&mut f, Some(&mut derivative), None, tolerance, budget)
+    }
+
+    /// Interval Newton iteration with a shared evaluation of the
+    /// midpoint value and derivative range. The first callback encloses
+    /// f at the original endpoints. The second receives a midpoint
+    /// singleton and its full bracket, and must return enclosures of
+    /// f at that point and f′ **throughout the bracket**, respectively.
+    ///
+    /// Each joint call counts as two evaluations, even at an exact zero.
+    /// All other guarantees and limits are as for [`Self::newton_root`].
+    pub fn newton_root_joint(
+        &self,
+        mut endpoint: impl FnMut(&Self) -> Result<Self>,
+        mut pair: impl FnMut(&Self, &Self) -> Result<(Self, Self)>,
+        tolerance: &Float,
+        budget: usize,
+    ) -> Result<CertifiedZero> {
+        self.refine_zero(&mut endpoint, None, Some(&mut pair), tolerance, budget)
     }
 
     fn refine_zero(
         &self,
         f: &mut Extension<'_>,
         mut derivative: Option<&mut Extension<'_>>,
+        mut joint: Option<&mut Joint<'_>>,
         tolerance: &Float,
         budget: usize,
     ) -> Result<CertifiedZero> {
@@ -196,7 +216,18 @@ impl Interval {
                 return Err(Error::NoConvergence);
             }
             let point = Self::point(mid.clone());
-            let y = eval(f, &point, &mut evaluations)?;
+            let (y, mut slope) = if let Some(both) = joint.as_deref_mut() {
+                if budget - evaluations < 2 {
+                    return Err(Error::ResourceLimit);
+                }
+                evaluations += 2;
+                let (value, range) = both(&point, &bracket)?;
+                validate(&value)?;
+                validate(&range)?;
+                (value, Some(range))
+            } else {
+                (eval(f, &point, &mut evaluations)?, None)
+            };
             if y.lo.is_zero() && y.hi.is_zero() {
                 return Ok(CertifiedZero {
                     enclosure: point,
@@ -205,14 +236,16 @@ impl Interval {
                 });
             }
             if let Some(df) = derivative.as_deref_mut() {
-                let slope = eval(df, &bracket, &mut evaluations)?;
-                if let Some(step) = y.checked_div(&slope) {
-                    unique = true;
-                    let next = bracket.intersect(&point.sub(&step)).ok_or(Error::Domain)?;
-                    if next.lo > bracket.lo || next.hi < bracket.hi {
-                        bracket = next;
-                        continue;
-                    }
+                slope = Some(eval(df, &bracket, &mut evaluations)?);
+            }
+            if let Some(slope) = slope
+                && let Some(step) = y.checked_div(&slope)
+            {
+                unique = true;
+                let next = bracket.intersect(&point.sub(&step)).ok_or(Error::Domain)?;
+                if next.lo > bracket.lo || next.hi < bracket.hi {
+                    bracket = next;
+                    continue;
                 }
             }
             if y.contains_zero() {

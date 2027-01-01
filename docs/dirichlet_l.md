@@ -516,6 +516,44 @@ The precision must be positive and at most 8160 bits, reserving
 at least 32 guard bits. Ambiguous rounding at the working limit returns
 `Error::ResourceLimit`.
 
+### Hardy Z on the critical line
+
+For a primitive character of parity a, take the continuous phase
+
+```text
+θ(t) = Im log Γ((1/2 + a + it)/2) + (t/2) log(q/π) − Arg ε(χ)/2
+Z(t) = exp(i θ(t)) L(1/2 + it, χ).
+```
+
+The logarithm of Γ is real on the positive axis and −π < Arg ε ≤ π.
+The functional equation makes Z real even when χ takes complex values.
+In that case Z need not be even. The derivative is
+−Im(exp(iθ) L′), since the remaining term iθ′Z is purely imaginary.
+The sign and zeros of Z can therefore be studied with real arithmetic.
+
+```rust
+use puremp::{Float, RoundingMode::Nearest};
+use puremp::lfunctions::{DirichletCharacter, DirichletHardyPlan};
+
+let beta = DirichletCharacter::quadratic(-4)?;
+let plan = DirichletHardyPlan::new(&beta, 96)?;
+let height = |x| Float::from_f64(x, 53, Nearest);
+let (z, slope) = plan.checked_value_and_derivative(&height(6.), Nearest)?;
+assert!(z > height(0.) && slope < height(0.));
+assert!(plan.checked_value(&height(6.1), Nearest)? < height(0.));
+# Ok::<(), puremp::Error>(())
+```
+
+For one evaluation use `chi.checked_hardy_z(t, p, mode)`,
+`checked_hardy_z_derivative` or `checked_hardy_z_and_derivative`.
+The plan caches the conductor and root-number terms and exposes
+`checked_theta` and `checked_theta_derivative`. The paired method
+shares both the rotation and the progression sums. For q = 1 this
+agrees with [the Riemann zeta functions](complex_zeta.md).
+All four quantities support |t| ≤ 1024 with 8192 working bits including
+guards. An imprimitive character gives `Error::Domain`. Calling
+`primitive()` first selects the inducing L-function.
+
 ### How rounding is certified
 
 For a real character, `checked_l(s, p, mode)` evaluates the analytic

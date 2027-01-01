@@ -15,7 +15,7 @@ use crate::{
 use inverse::{acos, acosh, asin, asinh, atan, atanh};
 #[cfg(feature = "lfunctions")]
 pub(crate) use {
-    euler::{LogDerivative, Progressions, digamma_bounds, exp_gamma, strict_final},
+    euler::{LogDerivative, Progressions, digamma_bounds, exp_gamma, log_gamma, strict_final},
     power::exp_bounds,
     special::{finish, mul},
 };

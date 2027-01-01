@@ -54,7 +54,7 @@ impl MangoldtRecovery {
         let w = work(p)?;
         let base = B::integer(prime, w);
         let log = B::at(|m| base.lo.checked_ln(w, m))?;
-        let divide = |x: &Interval| Ok(finish(&bounds(x, w).div(&log)?, p));
+        let divide = |x: &Interval| -> Result<Interval> { Ok(finish(&bounds(x, w).div(&log)?, p)) };
         Ok(Complex::new(
             divide(&self.value.re)?,
             divide(&self.value.im)?,

@@ -1203,7 +1203,7 @@ test('normalization and probability Jacobian products', () => {
 });
 
 test('masked attention and both differentiation modes', () => {
-    const { AttentionMask } = require('..');
+    const { AttentionMask, AttentionPlan } = require('..');
     const q = matrix(2, 1, [1, 0]), k = matrix(2, 1, [2, 1]), v = matrix(2, 1, [4, 8]);
     const ones = matrix(2, 1, [1, 1]), zero = matrix(2, 1, [0, 0]);
     const causal = AttentionMask.causal(0);
@@ -1222,6 +1222,16 @@ test('masked attention and both differentiation modes', () => {
     assert.throws(() => AttentionMask.causal(-1));
     assert.throws(() => AttentionMask.explicit(1, 1, Uint8Array.of(2)));
     assert.throws(() => q.attentionWeights(k, AttentionMask.explicit(2, 2, new Uint8Array(4)), 53));
+    const plan = new AttentionPlan(k, v);
+    k.free();
+    v.free();
+    assert.equal(plan.weights(q, visible, 64).get(0, 1).toNumber(), 0);
+    assert.equal(plan.apply(q, causal, 64).get(1, 0).toNumber(), 6);
+    assert.equal(plan.applyWindow(q, 0, 1, 128).get(1, 0).toNumber(), 8);
+    assert.throws(() => plan.applyWindow(q, 0, 0, 80));
+    assert.throws(() => plan.applyWindow(q, -1, 1, 80));
+    assert.throws(() => plan.applyWindow(q, 0, 1.5, 80));
+    plan.free();
 });
 
 test('direct rounding, finite decoding, and packed scaled products', () => {

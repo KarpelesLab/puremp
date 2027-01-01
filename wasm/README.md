@@ -418,6 +418,12 @@ the other arguments. Scalar methods default to the input precision.
   `softmaxJvp`, `logSoftmaxJvp`, `l2NormalizeJvp`, `layerNormJvp` or
   `rmsNormJvp`, passing the direction before any other arguments.
 
+For repeated queries, `new AttentionPlan(k, v)` copies and aligns
+the keys and values once. Use `plan.apply(q, mask, 96)` and
+`plan.weights(q, mask, 96)` with the masks below.
+`plan.applyWindow(q, offset, width, 96)` takes a positive causal
+width including the current key and uses no explicit mask.
+
 For a single attention head, construct `AttentionMask.full()`,
 `AttentionMask.causal(offset)` or `AttentionMask.explicit(rows, cols, bytes)`.
 The latter takes a row-major `Uint8Array` with 1 for visible and 0 for

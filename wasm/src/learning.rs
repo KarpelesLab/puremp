@@ -385,3 +385,64 @@ impl FloatMatrix {
         ))
     }
 }
+
+/// Aligned key and value matrices for repeated attention queries.
+#[wasm_bindgen]
+pub struct AttentionPlan(puremp::AttentionPlan);
+
+#[wasm_bindgen]
+impl AttentionPlan {
+    /// Copy and align the key and value matrices.
+    #[wasm_bindgen(constructor)]
+    pub fn new(keys: &FloatMatrix, values: &FloatMatrix) -> JsResult<AttentionPlan> {
+        Ok(Self(puremp::AttentionPlan::new(&keys.0, &values.0)?))
+    }
+
+    pub fn apply(
+        &self,
+        q: &FloatMatrix,
+        mask: &AttentionMask,
+        precision: f64,
+        mode: Option<String>,
+    ) -> JsResult<FloatMatrix> {
+        shape(q.rows(), self.0.value_width())?;
+        FloatMatrix::wrap(
+            self.0
+                .apply(&q.0, mask.mask(), bits(precision)?, rounding(mode)?)?,
+        )
+    }
+
+    pub fn weights(
+        &self,
+        q: &FloatMatrix,
+        mask: &AttentionMask,
+        precision: f64,
+        mode: Option<String>,
+    ) -> JsResult<FloatMatrix> {
+        shape(q.rows(), self.0.key_count())?;
+        FloatMatrix::wrap(
+            self.0
+                .weights(&q.0, mask.mask(), bits(precision)?, rounding(mode)?)?,
+        )
+    }
+
+    /// A positive causal width including the query's own position.
+    #[wasm_bindgen(js_name=applyWindow)]
+    pub fn apply_window(
+        &self,
+        q: &FloatMatrix,
+        offset: f64,
+        width: f64,
+        precision: f64,
+        mode: Option<String>,
+    ) -> JsResult<FloatMatrix> {
+        shape(q.rows(), self.0.value_width())?;
+        FloatMatrix::wrap(self.0.apply_window(
+            &q.0,
+            index(offset)?,
+            index(width)?,
+            bits(precision)?,
+            rounding(mode)?,
+        )?)
+    }
+}

@@ -125,6 +125,26 @@ fn main() {
             .collect(),
     );
     measure("rational determinant", || black_box(&m).determinant());
+
+    let n = 32;
+    let dense = Matrix::from_fn(n, n, |i, j| Int::from(((i * 17 + j * 7) % 31) as i64 - 15));
+    let fraction = Matrix::from_fn(n, n, |i, j| {
+        Rational::new(dense.get(i, j).clone(), Int::from(1 + (i * 5 + j) % 29))
+    });
+    let check = fraction.mul(&fraction);
+    for (i, j) in [(0, 0), (5, 20), (31, 31)] {
+        let mut sum = Rational::ZERO;
+        for k in 0..n {
+            sum.addmul(fraction.get(i, k), fraction.get(k, j));
+        }
+        assert_eq!(&sum, check.get(i, j));
+    }
+    measure("integer matrix product 32x32", || {
+        black_box(&dense).mul(&dense)
+    });
+    measure("rational matrix product 32x32", || {
+        black_box(&fraction).mul(&fraction)
+    });
 }
 
 // Keep setup and checks outside the timed region. Each case is also

@@ -95,6 +95,23 @@ pub trait Ring:
         None
     }
 
+    /// Optional dense product for a block of complete rows. The slices
+    /// hold row-major matrices A, B, and the zero-initialized output.
+    /// A has `inner` columns, B has `inner` rows and `cols` columns.
+    /// All dimensions must be positive and lengths must match the shapes.
+    /// Return `true` after filling every output entry, or `false` to
+    /// leave the buffer unchanged and use the generic product.
+    #[cfg(feature = "matrix")]
+    fn matrix_mul_rows(
+        _a: &[Self],
+        _b: &[Self],
+        _inner: usize,
+        _cols: usize,
+        _out: &mut [Self],
+    ) -> bool {
+        false
+    }
+
     /// A cheap proxy for the *cost of multiplying two ring elements of roughly
     /// `self`'s magnitude* — for the arbitrary-precision integers/rationals, the
     /// operand's bit length.
@@ -112,6 +129,18 @@ pub trait Ring:
 
 #[cfg(feature = "int")]
 impl Ring for crate::int::Int {
+    #[cfg(feature = "matrix")]
+    fn matrix_mul_rows(
+        a: &[Self],
+        b: &[Self],
+        inner: usize,
+        cols: usize,
+        out: &mut [Self],
+    ) -> bool {
+        crate::matrix::exact::integers(a, b, inner, cols, out);
+        true
+    }
+
     fn canonical_zero() -> Option<Self> {
         Some(Self::ZERO)
     }
@@ -143,6 +172,18 @@ impl Ring for crate::int::Int {
 
 #[cfg(feature = "rational")]
 impl Ring for crate::rational::Rational {
+    #[cfg(feature = "matrix")]
+    fn matrix_mul_rows(
+        a: &[Self],
+        b: &[Self],
+        inner: usize,
+        cols: usize,
+        out: &mut [Self],
+    ) -> bool {
+        crate::matrix::exact::rationals(a, b, inner, cols, out);
+        true
+    }
+
     fn canonical_zero() -> Option<Self> {
         Some(Self::ZERO)
     }

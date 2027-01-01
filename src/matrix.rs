@@ -230,6 +230,8 @@ impl<T: Clone + core::ops::Neg<Output = T>> Matrix<crate::Complex<T>> {
 
 #[cfg(all(feature = "float", feature = "complex"))]
 mod complex;
+#[cfg(feature = "int")]
+pub(crate) mod exact;
 
 #[cfg(feature = "float")]
 mod packed;
@@ -573,9 +575,11 @@ impl<T: Ring> Matrix<T> {
     /// For component rings whose arithmetic is exact and associative
     /// ([`Ring::REASSOCIATIVE`]) the product is computed by the recursive
     /// **Strassen–Winograd** algorithm above a size threshold (7 recursive block
-    /// products instead of 8), falling back to the naive triple loop below the
-    /// threshold and for small or awkward shapes. The visible result is always
-    /// **bit-identical** to the naive product.
+    /// products instead of 8). The base case uses a classical product. For
+    /// compact integers a bound on every partial sum selects signed 64-bit
+    /// or 128-bit accumulation. Rational products can clear row and column
+    /// denominators first, reducing each output once. The visible result
+    /// is always **bit-identical** to the naive product.
     pub fn mul(&self, rhs: &Matrix<T>) -> Matrix<T> {
         assert_eq!(self.cols, rhs.rows, "Matrix::mul: inner dimension mismatch");
         // Fast path: only for exact rings (Strassen re-associates arithmetic, so
@@ -672,6 +676,13 @@ impl<T: Ring> Matrix<T> {
     fn multiply_range(&self, rhs: &Self, begin: usize, mut data: &mut [T]) {
         let mut i = begin / rhs.cols;
         let mut j = begin % rhs.cols;
+        if j == 0 && data.len().is_multiple_of(rhs.cols) {
+            let end = i + data.len() / rhs.cols;
+            let block = &self.data[i * self.cols..end * self.cols];
+            if T::matrix_mul_rows(block, &rhs.data, self.cols, rhs.cols, data) {
+                return;
+            }
+        }
         while !data.is_empty() {
             let take = data.len().min(rhs.cols - j);
             let (row, rest) = data.split_at_mut(take);

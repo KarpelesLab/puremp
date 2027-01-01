@@ -140,6 +140,23 @@ pub(crate) fn characteristic(
     None
 }
 
+// Shoup's fixed-multiplier reduction. With b = floor(2^64 a/p)
+// and 0 <= x < 2p, floor(b x / 2^64) underestimates floor(a x / p)
+// by at most one. Thus the difference in the low word is in [0,2p)
+// since 2p < 2^62. Keep this redundant range through the inner loops,
+// adding and subtracting modulo 2p. Both 0 and p represent zero.
+// Only the returned coefficients need canonical representatives.
+fn multiplier(a: u64, p: u64) -> impl Fn(u64) -> u64 {
+    // A scale produced by an earlier multiplication may be in
+    // [p,2p). Reduce it once so the precomputed quotient fits in u64.
+    let a = if a >= p { a - p } else { a };
+    let b = ((u128::from(a) << 64) / u128::from(p)) as u64;
+    move |x| {
+        let q = ((u128::from(b) * u128::from(x)) >> 64) as u64;
+        a.wrapping_mul(x).wrapping_sub(q.wrapping_mul(p))
+    }
+}
+
 // Similarity transformations reduce to upper Hessenberg form in O(d³).
 // Row operations on the left are paired with inverse column operations.
 fn hessenberg(a: &[Int], d: usize, scales: &[Int], p: u64) -> Option<Vec<u64>> {
@@ -150,14 +167,18 @@ fn hessenberg(a: &[Int], d: usize, scales: &[Int], p: u64) -> Option<Vec<u64>> {
             return None;
         }
         if denominator != 1 {
-            let inverse = power(denominator, p - 2, p);
+            let scale = multiplier(power(denominator, p - 2, p), p);
             for x in row {
-                *x = mul(*x, inverse, p);
+                *x = scale(*x);
             }
         }
     }
+    let range = 2 * p;
     for j in 1..d {
-        let Some(pivot) = (j..d).find(|&r| h[r * d + j - 1] != 0) else {
+        let Some(pivot) = (j..d).find(|&r| {
+            let x = h[r * d + j - 1];
+            x != 0 && x != p
+        }) else {
             continue;
         };
         if pivot != j {
@@ -168,20 +189,21 @@ fn hessenberg(a: &[Int], d: usize, scales: &[Int], p: u64) -> Option<Vec<u64>> {
                 h.swap(j * d + col, pivot * d + col);
             }
         }
-        let inv = power(h[j * d + j - 1], p - 2, p);
+        let inv = multiplier(power(h[j * d + j - 1], p - 2, p), p);
         for r in j + 1..d {
-            let scale = mul(h[r * d + j - 1], inv, p);
-            if scale == 0 {
+            let scale = inv(h[r * d + j - 1]);
+            if scale == 0 || scale == p {
                 continue;
             }
+            let product = multiplier(scale, p);
             h[r * d + j - 1] = 0;
             for c in j..d {
-                let x = h[r * d + c] + p - mul(scale, h[j * d + c], p);
-                h[r * d + c] = if x >= p { x - p } else { x };
+                let x = h[r * d + c] + range - product(h[j * d + c]);
+                h[r * d + c] = if x >= range { x - range } else { x };
             }
             for row in h.chunks_exact_mut(d) {
-                let x = row[j] + mul(scale, row[r], p);
-                row[j] = if x >= p { x - p } else { x };
+                let x = row[j] + product(row[r]);
+                row[j] = if x >= range { x - range } else { x };
             }
         }
     }
@@ -197,9 +219,10 @@ fn hessenberg(a: &[Int], d: usize, scales: &[Int], p: u64) -> Option<Vec<u64>> {
         for i in (0..n).rev() {
             let scale = mul(h[i * d + n - 1], sub, p);
             if scale != 0 {
+                let product = multiplier(scale, p);
                 for (x, &y) in next.iter_mut().zip(&polys[i]) {
-                    let t = *x + p - mul(scale, y, p);
-                    *x = if t >= p { t - p } else { t };
+                    let t = *x + range - product(y);
+                    *x = if t >= range { t - range } else { t };
                 }
             }
             if i > 0 {
@@ -211,12 +234,52 @@ fn hessenberg(a: &[Int], d: usize, scales: &[Int], p: u64) -> Option<Vec<u64>> {
         }
         polys.push(next);
     }
-    polys.pop()
+    let mut out = polys.pop()?;
+    for x in &mut out {
+        if *x >= p {
+            *x -= p
+        }
+    }
+    Some(out)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn repeated_scaling_matches_wide_remainders() {
+        for p in [2, 3, 97, 65537].into_iter().chain(primes().take(12)) {
+            for a in [0, 1, p / 3, p / 2, p - 1, p, 2 * p - 1] {
+                let scale = multiplier(a, p);
+                for i in 0..257_u64 {
+                    let x = i.wrapping_mul(0x9e3779b97f4a7c15) % (2 * p);
+                    assert!(scale(x) < 2 * p);
+                    assert_eq!(scale(x) % p, mul(a, x, p));
+                }
+                assert_eq!(scale(2 * p - 1) % p, mul(a, 2 * p - 1, p));
+            }
+        }
+    }
+
+    #[test]
+    fn elimination_accepts_both_zero_representatives() {
+        // In small characteristic the redundant representative p
+        // occurs frequently after subtracting a multiple of a row.
+        for d in 2..=9 {
+            for seed in 0..9 {
+                let a = Matrix::from_fn(d, d, |i, j| {
+                    let v = ((seed + 3) * (i + 1) * (j + 2) + i * i + j + 17) % 29;
+                    Int::from(v as i64 - 13)
+                });
+                let c = a.charpoly_berkowitz();
+                for p in [2, 3, 5, 7, 11, 17, 19, 23] {
+                    let expected: Vec<_> = c.iter().map(|x| residue(x, p)).collect();
+                    assert_eq!(hessenberg(a.as_slice(), d, &[], p).unwrap(), expected);
+                }
+            }
+        }
+    }
 
     #[test]
     fn hessenberg_pivoting_and_singular_blocks() {

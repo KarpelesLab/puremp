@@ -173,3 +173,66 @@ fn invalid_inputs_and_limits() {
         assert_eq!(op(&x, 1, 53, Nearest), Err(Error::Domain));
     }
 }
+
+#[test]
+fn wide_cutoffs_keep_exact_boundary_ties() -> Result<()> {
+    // Equalities in both candidate cutoffs. Every zero is a threshold
+    // tie, including the entry carrying the positive direction.
+    let mut x = vec![f(0.); 4096];
+    for i in (0..4096).step_by(64) {
+        x[i] = f(1. / 64.);
+    }
+    let mut v = vec![f(0.); 4096];
+    v[4095] = f(65.);
+    assert_eq!(F::checked_sparsemax(&x, 64, Nearest)?, x);
+    assert_eq!(
+        F::checked_sparsemax_jvp(&x, &v, 64, Nearest),
+        Err(Error::Domain)
+    );
+    let d = F::checked_sparsemax_directional_derivative(&x, &v, 64, Nearest)?;
+    assert_eq!(d[4095], f(64.));
+    for (i, t) in d[..4095].iter().enumerate() {
+        assert_eq!(t, &f(if i % 64 == 0 { -1. } else { 0. }));
+    }
+    for i in (0..4096).step_by(16) {
+        x[i] = f(1. / 8.);
+    }
+    let (_, g) = F::checked_entmax15_loss_with_gradient(&x, 32, 80, Nearest)?;
+    for (i, t) in g.iter().enumerate() {
+        let prob = if i % 16 == 0 { 1. / 256. } else { 0. };
+        assert_eq!(t, &f(if i == 32 { prob - 1. } else { prob }));
+    }
+    assert_eq!(
+        F::checked_entmax15_jvp(&x, &v, 80, Nearest)?,
+        vec![f(0.); 4096]
+    );
+    Ok(())
+}
+
+#[test]
+fn wide_dense_probe_and_fallback() -> Result<()> {
+    let mut x = vec![f(1.); 256];
+    for m in MODES {
+        let p = f(1. / 256.);
+        for (_, g) in [
+            F::checked_sparsemax_loss_with_gradient(&x, 17, 80, m)?,
+            F::checked_entmax15_loss_with_gradient(&x, 17, 80, m)?,
+        ] {
+            assert_eq!(g[17], f(-255. / 256.));
+            assert_eq!(g.iter().filter(|&y| y == &p).count(), 255);
+        }
+    }
+    // The range is narrow but the smallest coordinate is inactive.
+    for (gap, entmax) in [(1. / 128., false), (3. / 16., true)] {
+        x[17] = f(1. - gap);
+        let y = if entmax {
+            F::checked_entmax15(&x, 80, Nearest)?
+        } else {
+            F::checked_sparsemax(&x, 80, Nearest)?
+        };
+        assert!(y[17].is_zero());
+        assert_eq!(y[0], f(1.).checked_div(&f(255.), 80, Nearest)?);
+        assert_eq!(y[0], y[255]);
+    }
+    Ok(())
+}

@@ -11,6 +11,7 @@ mod entmax;
 #[derive(Clone, Copy)]
 enum Kind {
     Sparsemax,
+    SparsemaxLoss,
     Entmax15,
 }
 
@@ -32,46 +33,129 @@ impl Support {
         if e <= -(1 << 20) {
             return Err(Error::ResourceLimit);
         }
-        let u = Int::ONE.mul_2k((-e) as u64);
-        let x = align(xs, e)?;
-        let mut order: Vec<_> = (0..x.len()).collect();
-        order.sort_unstable_by(|&i, &j| x[j].cmp(&x[i]));
-        let mut sum = Int::ZERO;
-        let mut squares = Int::ZERO;
-        let mut len = 0;
-        let limit = match kind {
-            Kind::Sparsemax => u.clone(),
-            Kind::Entmax15 => u.square().mul_u64(4),
+        let mut s = Self {
+            x: align(xs, e)?,
+            u: Int::ONE.mul_2k((-e) as u64),
+            order: Vec::new(),
+            sum: Int::ZERO,
+            squares: Int::ZERO,
+            len: 0,
         };
-        for (i, &j) in order.iter().enumerate() {
-            let g = x[order[0]].sub(&x[j]);
-            // At the candidate threshold g, compare the mass of
-            // previous entries to one. Equality means zero weight.
-            let mass = match kind {
-                Kind::Sparsemax => g.mul_u64(i as u64).sub(&sum),
-                Kind::Entmax15 => g
-                    .mul(&g.mul_u64(i as u64).sub(&sum.mul_u64(2)))
-                    .add(&squares),
-            };
-            if mass >= limit {
+        let limit = match kind {
+            Kind::Entmax15 => s.u.square().mul_u64(4),
+            _ => s.u.clone(),
+        };
+        if s.x.len() < 64 {
+            s.order = (0..s.x.len()).collect();
+        } else if s.prune(kind, &limit) {
+            return Ok(s);
+        }
+        s.order.sort_unstable_by(|&i, &j| s.x[j].cmp(&s.x[i]));
+        s.accumulate(kind, Some(&limit));
+        Ok(s)
+    }
+
+    // Eliminate provably inactive entries, retaining every possible
+    // threshold tie. Return true if we already have the exact support.
+    fn prune(&mut self, kind: Kind, limit: &Int) -> bool {
+        let peak = (0..self.x.len())
+            .max_by_key(|&i| &self.x[i])
+            .expect("nonempty");
+        let cutoff = match kind {
+            Kind::Entmax15 => self.x[peak].sub(&self.u.mul_u64(2)),
+            _ => self.x[peak].sub(&self.u),
+        };
+        self.order = (0..self.x.len()).filter(|&i| self.x[i] >= cutoff).collect();
+        let n = self.order.len();
+        if n < 128 {
+            return false;
+        }
+        let least = *self
+            .order
+            .iter()
+            .min_by_key(|&&i| &self.x[i])
+            .expect("peak retained");
+        let span = self.x[peak].sub(&self.x[least]);
+        // For a narrow range, try the entire set without a sort.
+        // Only the exact strict mass test below can accept this guess.
+        let narrow = match kind {
+            Kind::Entmax15 => span.square().mul_u64(n as u64) <= limit.mul_u64(3),
+            _ => span.mul_u64(n as u64) <= limit.mul_u64(2),
+        };
+        if narrow {
+            let pos = self.order.iter().position(|&i| i == peak).unwrap();
+            self.order.swap(0, pos);
+            self.accumulate(kind, None);
+            if self.mass(kind, &span) < *limit {
+                return true;
+            }
+            self.len = 0;
+            self.sum = Int::ZERO;
+            self.squares = Int::ZERO;
+        }
+        // If k logits reach t then τ ≥ t−1/k for sparsemax or
+        // τ ≥ t−2/√k for entmax. Pick k near √n or n^(2/3)
+        // respectively. Powers of two and four make the floor
+        // of the gap on the integer lattice a single shift.
+        let log = n.ilog2() as u64;
+        let (k, gap) = match kind {
+            Kind::Entmax15 => (1usize << (2 * (log / 3)), self.u.div_2k_trunc(log / 3 - 1)),
+            _ => (1usize << (log / 2), self.u.div_2k_trunc(log / 2)),
+        };
+        let (_, pivot, _) = self
+            .order
+            .select_nth_unstable_by(k - 1, |&i, &j| self.x[j].cmp(&self.x[i]));
+        let bound = self.x[*pivot].sub(&gap);
+        if bound > cutoff {
+            self.order.retain(|&i| self.x[i] >= bound);
+        }
+        false
+    }
+
+    fn mass(&self, kind: Kind, gap: &Int) -> Int {
+        match kind {
+            Kind::Sparsemax | Kind::SparsemaxLoss => gap.mul_u64(self.k()).sub(&self.sum),
+            Kind::Entmax15 => gap
+                .mul(&gap.mul_u64(self.k()).sub(&self.sum.mul_u64(2)))
+                .add(&self.squares),
+        }
+    }
+
+    // With a limit, process sorted candidates until reaching a zero
+    // weight. Without one, accumulate all moments for the dense test.
+    fn accumulate(&mut self, kind: Kind, limit: Option<&Int>) {
+        for run in self.order.chunk_by(|&i, &j| self.x[i] == self.x[j]) {
+            let g = self.gap(run[0]);
+            if let Some(bound) = limit
+                && self.mass(kind, &g) >= *bound
+            {
                 break;
             }
-            sum += &g;
-            squares += &g.square();
-            len += 1;
+            if run.len() == 1 {
+                self.sum += &g;
+                if !matches!(kind, Kind::Sparsemax) {
+                    self.squares += &g.square();
+                }
+            } else {
+                let total = g.mul_u64(run.len() as u64);
+                self.sum += &total;
+                if !matches!(kind, Kind::Sparsemax) {
+                    self.squares.addmul(&g, &total);
+                }
+            }
+            self.len += run.len();
         }
-        Ok(Self {
-            x,
-            order,
-            len,
-            u,
-            sum,
-            squares,
-        })
     }
 
     fn active(&self) -> &[usize] {
         &self.order[..self.len]
+    }
+
+    // The target has its own numerator even for identical logits.
+    fn groups(&self, target: Option<usize>) -> impl Iterator<Item = &[usize]> {
+        self.active().chunk_by(move |&i, &j| {
+            target != Some(i) && target != Some(j) && self.x[i] == self.x[j]
+        })
     }
 
     fn gap(&self, i: usize) -> Int {
@@ -90,12 +174,16 @@ impl Support {
         let threshold = self.sum.add(&self.u);
         let den = self.u.mul_u64(self.k());
         let d = exact(&den);
-        for &i in self.active() {
+        for group in self.groups(target) {
+            let i = group[0];
             let mut n = threshold.sub(&self.gap(i).mul_u64(self.k()));
             if target == Some(i) {
                 n -= &den;
             }
             out[i] = exact(&n).checked_div(&d, p, m)?;
+            for &j in &group[1..] {
+                out[j] = out[i].clone();
+            }
         }
         Ok(out)
     }
@@ -225,7 +313,7 @@ impl Float {
         m: RoundingMode,
     ) -> Result<Self> {
         let p = precision(p)?;
-        for_target(xs, target, Kind::Sparsemax)?.loss(target, p, m)
+        for_target(xs, target, Kind::SparsemaxLoss)?.loss(target, p, m)
     }
 
     /// Sparsemax loss and its logit gradient sparsemax(xs) − e_target.
@@ -237,7 +325,7 @@ impl Float {
         m: RoundingMode,
     ) -> Result<(Self, Vec<Self>)> {
         let p = precision(p)?;
-        let s = for_target(xs, target, Kind::Sparsemax)?;
+        let s = for_target(xs, target, Kind::SparsemaxLoss)?;
         Ok((s.loss(target, p, m)?, s.probabilities(Some(target), p, m)?))
     }
 }

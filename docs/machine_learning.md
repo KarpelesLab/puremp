@@ -155,7 +155,12 @@ defined at the boundary.
 
 The inputs must be nonempty and finite. The alignment limits below
 apply to logits together with 1, and to the direction separately.
-Sorting the logits takes O(n log n) comparisons. Each candidate
+For wide rows the largest scores give an exact lower bound on τ.
+If at least k scores reach t, the bound is t − 1/k for sparsemax
+or t − 2/√k for entmax. Scores strictly below the bound can be
+discarded while retaining every possible tie. A separate test at
+the smallest remaining score can certify the full support without
+sorting. The worst case takes O(n log n) comparisons. Each candidate
 threshold is tested by integer arithmetic. For 1.5-entmax the
 probabilities, losses and derivatives share a single square root.
 When two neighboring rounded values are possible, comparing integer

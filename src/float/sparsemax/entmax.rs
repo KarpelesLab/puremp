@@ -167,11 +167,16 @@ impl Support {
                 out[j] = Float::from_int(&Int::MINUS_ONE, p, m);
             }
             let mut cubes = Int::ZERO;
-            for &i in self.active() {
+            for group in self.groups(target) {
+                let i = group[0];
                 let a = self.a(i);
                 let square = a.square();
                 if target.is_some() {
-                    cubes.addmul(&a, &square);
+                    if group.len() == 1 {
+                        cubes.addmul(&a, &square);
+                    } else {
+                        cubes.addmul(&a.mul_u64(group.len() as u64), &square);
+                    }
                 }
                 if output {
                     // pᵢ = (aᵢ + √D)²/(2ku)². Subtract the target
@@ -184,6 +189,9 @@ impl Support {
                         return Ok(None);
                     };
                     out[i] = value;
+                    for &j in &group[1..] {
+                        out[j] = out[i].clone();
+                    }
                 }
             }
             let loss = if let Some(j) = target {

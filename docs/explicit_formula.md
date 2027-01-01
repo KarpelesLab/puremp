@@ -140,8 +140,9 @@ N(T) = 1 + θ(T)/π + arg ζ(1/2+iT)/π.
 
 On the vertical segment the real part of ζ is positive. On each
 horizontal piece, a cubic Hermite interpolant uses ζ and ζ′ at the
-endpoints. A uniform bound on the fourth derivative gives an error
-below 8192 times the fourth power of the piece length. The code proves
+endpoints. A bound M on the fourth derivative, chosen for the height,
+gives an error of at most M times the fourth power of the piece length
+divided by 384. The code proves
 that all four control points, including this error, lie in one open
 half-plane or subdivides again. Consecutive half-planes share a
 nonzero endpoint, so their centers track the continuous argument in

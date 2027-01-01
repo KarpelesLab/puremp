@@ -8,7 +8,11 @@ use alloc::vec::Vec;
 
 // The value and slope use the same Euler–Maclaurin plan. In the
 // nonreal case each character phase is also evaluated only once.
-pub(super) fn primitive_pair(chi: &DirichletCharacter, s: &C, w: u64) -> Result<(Pair, Pair)> {
+pub(in crate::lfunctions) fn primitive_pair(
+    chi: &DirichletCharacter,
+    s: &C,
+    w: u64,
+) -> Result<(Pair, Pair)> {
     let mut plan = Progressions::derivative(s, chi.modulus() as u64, w)?;
     let (mut value, mut slope) = (zero(w), zero(w));
     for a in 1..=chi.modulus() {

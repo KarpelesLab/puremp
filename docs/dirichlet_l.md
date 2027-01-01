@@ -585,6 +585,32 @@ bounds the remaining finite sums, boundary terms and integral remainder
 through two height derivatives. It caches those bounds on dyadic
 height ranges during subdivision. Only real characters use even symmetry.
 
+To count zeros in the entire critical strip, including any off the line,
+call `chi.critical_strip_zero_count(&t, budget)`. This independent check
+takes the change of argument of the completed L-function around the
+rectangle. It shares the contour algorithm described in
+[the zeta zero count](explicit_formula.md#counting-the-whole-critical-strip).
+For a nonprincipal primitive character, periodic partial sums bounded
+by q give the fourth-derivative estimate used by interpolation. A
+successful count certifies that the horizontal boundaries are zero-free.
+
+```rust
+# #[cfg(feature = "interval")] {
+use puremp::{Float, Interval, RoundingMode::Nearest, lfunctions::DirichletCharacter};
+let f = |x| Float::from_f64(x, 80, Nearest);
+let beta = DirichletCharacter::quadratic(-4)?;
+let t = Interval::new(f(0.), f(16.), 80);
+let all = beta.critical_strip_zero_count(&t, 512)?;
+let on_line = beta.hardy_z_zeros(&t, &f(1e-15), 1024)?;
+assert_eq!(all, on_line.len());
+# }
+# Ok::<(), puremp::Error>(())
+```
+
+For a nonreal character the counts at positive and negative heights
+can differ. For the quartic character modulo 5 with χ(2) = i, the
+strip count between 0 and 1024 is 929. Between −1024 and 0 it is 930.
+
 ### How rounding is certified
 
 For a real character, `checked_l(s, p, mode)` evaluates the analytic

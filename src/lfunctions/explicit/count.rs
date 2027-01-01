@@ -1,7 +1,12 @@
 //! Count all zeros below a nonzero horizontal boundary by the argument
 //! principle. The contour test is independent of critical-line isolation.
 use super::{B, Complex, Error, Float, Int, Result, ZetaZeroTable, vec, work};
-use crate::{RoundingMode::Nearest, complex::certified::Progressions};
+use crate::{
+    Interval,
+    RoundingMode::Nearest,
+    complex::certified::Progressions,
+    lfunctions::{DirichletCharacter, DirichletHardyPlan, complex_l::primitive_pair},
+};
 
 struct Sample {
     x: Float,
@@ -10,32 +15,65 @@ struct Sample {
 }
 
 impl Sample {
-    fn new(x: Float, t: &Float, w: u64, remaining: &mut usize) -> Result<Self> {
+    fn new(
+        x: Float,
+        t: &Float,
+        w: u64,
+        remaining: &mut usize,
+        chi: Option<&DirichletCharacter>,
+    ) -> Result<Self> {
         *remaining = remaining.checked_sub(1).ok_or(Error::ResourceLimit)?;
         let s = Complex::new(x.clone(), t.clone());
-        let (value, slope) = Progressions::derivative(&s, 1, w)?.sum_with_derivative(1)?;
+        let (value, slope) = match chi {
+            Some(c) => primitive_pair(c, &s, w)?,
+            None => Progressions::derivative(&s, 1, w)?.sum_with_derivative(1)?,
+        };
         Ok(Self { x, value, slope })
     }
 }
 
-// For 1/2 ≤ Re s ≤ 2, 1 ≤ T ≤ 1024, |ζ^(4)(s)| < 2^21.
-// Apply Euler summation at N=2048, L=log N<8, sqrt(N)<46. After
-// four derivatives the finite sum (including a half endpoint) costs
-// ≤ 2 sqrt(N) L^4. The term N^(1−s)/(s−1) costs ≤ sqrt(N)·7128,
-// since |s−1|≥1 and 8^4+4·8^3+12·8²+24·8+24=7128.
-// For the remainder −s ∫ B₁({x}) x^(−s−1) dx, use |B₁|≤1/2.
-// Integrating x^(−3/2) log^j(x) from N gives at most 2/sqrt(N)
-// times 13184 for j=4 and 1136 for j=3. Hence altogether at most
-// 46·(2·4096+7128) + (1026·13184+4·1136)/45 < 2^21.
+// Bound the fourth derivative on the segment. Put H ≥ |s|,
+// N = qH, L ≥ log N and R ≥ sqrt(N). The initial sum through
+// N contributes at most 2R L^4. For j = 3,4 use
+// ∫_N^∞ log^j(x) x^(−3/2) dx ≤ 2/sqrt(N) I_j, where
+// I_j = L^j + 2j I_{j−1}, I_0 = 1.
 //
-// For either real component the cubic Hermite interpolation error
-// on a segment of length h is at most 2^21 h^4 /384 < 2^13 h^4.
+// For a nonprincipal character, the rest is s ∫ A(x)x^(−s−1) dx.
+// A(x) sums χ after N and |A| ≤ q. Differentiating four times costs
+// ≤ 2 q/sqrt(N) (H I_4 + 4 I_3) ≤ 2R (I_4 + 2 I_3).
+// For ζ, Euler summation has the same integral with |A| ≤ 1/2,
+// a half endpoint already covered above and N^(1−s)/(s−1).
+// Since |s−1| ≥ 1, the latter costs ≤ R times
+// L^4 + 4 L³ + 12 L² + 24 L + 24.
+fn interpolation_bound(t: &Float, chi: Option<&DirichletCharacter>, w: u64) -> Result<B> {
+    let h = t
+        .abs()
+        .ceil()
+        .and_then(|x| x.to_u64())
+        .ok_or(Error::ResourceLimit)?
+        + 2;
+    let n = chi.map_or(1, |c| c.modulus() as u64) * h;
+    let bits = (n - 1).ilog2() + 1;
+    let l = u64::from((7 * bits).div_ceil(10)); // log 2 < 7/10
+    let r = 1u64 << bits.div_ceil(2);
+    let i3 = l.pow(3) + 6 * l * l + 24 * l + 48;
+    let i4 = l.pow(4) + 8 * i3;
+    let tail = if chi.is_some() {
+        2 * (i4 + 2 * i3)
+    } else {
+        i4 + 2 * i3 + l.pow(4) + 4 * l.pow(3) + 12 * l * l + 24 * l + 24
+    };
+    B::integer(r * (2 * l.pow(4) + tail), w).div(&B::integer(384, w))
+}
+
+// For either real component, the cubic Hermite interpolation error
+// on a segment of length h is at most max |f^(4)| times h^4 /384.
 // Each cubic stays in the convex hull of its four Bézier controls.
 // Return the center of an open half-plane, in quarter turns.
-fn half_plane(left: &Sample, right: &Sample, w: u64) -> Result<Option<i64>> {
+fn half_plane(left: &Sample, right: &Sample, w: u64, bound: &B) -> Result<Option<i64>> {
     let h = B::point(&right.x).sub(&B::point(&left.x));
     let square = h.mul(&h)?;
-    let error = square.mul(&square)?.hi.checked_ldexp(13)?;
+    let error = square.mul(&square)?.mul(bound)?.hi;
     let step = h.div(&B::integer(3, w))?;
     let axis = |a: &B, b: &B, da: &B, db: &B| -> Result<Option<i64>> {
         let positive = a.lo > error && b.lo > error;
@@ -82,19 +120,31 @@ pub fn zeta_zero_count(height: &Float, budget: usize) -> Result<usize> {
     if height > &Float::from_f64(1024., 1, Nearest) || height.precision() > 8160 {
         return Err(Error::ResourceLimit);
     }
+    let mut remaining = budget;
+    let total = boundary(None, height, &mut remaining)?;
+    usize::try_from(total).map_err(|_| Error::NoConvergence)
+}
+
+// For nonprincipal χ this is the integer (θχ(T) + arg L(1/2+iT,χ))/π.
+// For ζ take the upper half strip and include the contribution of s(s−1).
+fn boundary(
+    chi: Option<&DirichletCharacter>,
+    height: &Float,
+    remaining: &mut usize,
+) -> Result<i64> {
     let short = height.round(64, Nearest);
     let t = if short == *height { &short } else { height };
     let w = work(t.precision())?;
-    let mut remaining = budget;
-    let mut right = Sample::new(B::integer(2, w).lo, t, w, &mut remaining)?;
-    let left = Sample::new(Float::from_f64(0.5, w, Nearest), t, w, &mut remaining)?;
+    let bound = interpolation_bound(t, chi, w)?;
+    let mut right = Sample::new(B::integer(2, w).lo, t, w, remaining, chi)?;
+    let left = Sample::new(Float::from_f64(0.5, w, Nearest), t, w, remaining, chi)?;
     let mut pending = vec![left];
-    // On Re s = 2, |ζ(s)−1| ≤ ζ(2)−1 < 1. Start in the right
+    // On Re s = 2, |L(s,χ)−1| ≤ ζ(2)−1 < 1. Start in the right
     // half-plane. Adjacent certified half-planes share a nonzero
     // endpoint, hence differ by at most a quarter turn.
     let mut turns = 0i64;
     while let Some(left) = pending.pop() {
-        if let Some(axis) = half_plane(&left, &right, w)? {
+        if let Some(axis) = half_plane(&left, &right, w, &bound)? {
             turns += match (axis - turns).rem_euclid(4) {
                 0 => 0,
                 1 => 1,
@@ -108,23 +158,27 @@ pub fn zeta_zero_count(height: &Float, budget: usize) -> Result<usize> {
                 return Err(Error::NoConvergence);
             }
             pending.push(left);
-            pending.push(Sample::new(mid, t, w, &mut remaining)?);
+            pending.push(Sample::new(mid, t, w, remaining, chi)?);
         }
     }
-    // The argument principle for ξ, reflected across Re s=1/2,
-    // gives N(T)=1+θ(T)/π+arg ζ(1/2+iT)/π. The last argument is
-    // strictly within π/2 of turns·π/2, so nearest integer suffices.
-    let theta = B::at(|m| t.checked_riemann_siegel_theta(w - 32, m))?;
+    // The argument is strictly within π/2 of turns·π/2,
+    // so nearest integer suffices. The extra π for ζ is the
+    // argument of s(s−1) on the positive critical half-line.
+    let theta = if let Some(c) = chi {
+        let plan = DirichletHardyPlan::new(c, w - 32)?;
+        B::at(|m| plan.checked_theta(t, m))?
+    } else {
+        turns += 2;
+        B::at(|m| t.checked_riemann_siegel_theta(w - 32, m))?
+    };
     let pi = B::at(|m| Float::checked_pi(w, m))?;
-    let offset = Float::from_int(&Int::from(turns + 2), w, Nearest).checked_ldexp(-1)?;
+    let offset = Float::from_int(&Int::from(turns), w, Nearest).checked_ldexp(-1)?;
     let center = B::point(&offset).add(&theta.div(&pi)?);
     let n = center.lo.round_to_int().ok_or(Error::NoConvergence)?;
     if center.hi.round_to_int() != Some(n.clone()) {
         return Err(Error::NoConvergence);
     }
-    n.to_u64()
-        .and_then(|x| usize::try_from(x).ok())
-        .ok_or(Error::NoConvergence)
+    n.to_i64().ok_or(Error::NoConvergence)
 }
 
 impl ZetaZeroTable {
@@ -152,5 +206,59 @@ impl ZetaZeroTable {
     /// Greatest height certified by [`Self::certify_through`], if any.
     pub fn complete_through(&self) -> Option<&Float> {
         self.complete_through.as_ref()
+    }
+}
+
+impl DirichletCharacter {
+    /// Count all nontrivial zeros in a closed height interval, with
+    /// multiplicity, by the argument principle. Requires a primitive
+    /// character. On success both horizontal edges are zero-free.
+    ///
+    /// This counts zeros across the entire critical strip. Compare
+    /// with [`Self::hardy_z_zeros`] on the same interval to test whether
+    /// all of them are simple and on the critical line. The budget
+    /// counts joint evaluations of L and L′ across both edges.
+    /// The height limits and errors are as for [`Self::checked_hardy_z_interval`].
+    /// An unresolved contour can give [`Error::NoConvergence`].
+    pub fn critical_strip_zero_count(&self, window: &Interval, budget: usize) -> Result<usize> {
+        super::valid(window)?;
+        if !self.is_primitive() {
+            return Err(Error::Domain);
+        }
+        let (a, b) = (window.lower(), window.upper());
+        if [a, b].iter().any(|t| {
+            t.abs() > Float::from_f64(1024., 1, Nearest) || t.exponent().is_some_and(|e| e < -65536)
+        }) {
+            return Err(Error::ResourceLimit);
+        }
+        let mut remaining = budget;
+        let mut index = |t: &Float| -> Result<i64> {
+            if self.modulus() != 1 {
+                return boundary(Some(self), t, &mut remaining);
+            }
+            let one = Float::from_f64(1., 1, Nearest);
+            if t.abs() < one {
+                // Avoid a contour passing through the pole at s=1.
+                if boundary(None, &one, &mut remaining)? != 0 {
+                    return Err(Error::NoConvergence);
+                }
+                return Ok(0);
+            }
+            let n = boundary(None, &t.abs(), &mut remaining)?;
+            Ok(if t.is_sign_negative() { -n } else { n })
+        };
+        // The completed L-function rotated by exp(−i Arg ε / 2)
+        // is real on the line, with conjugate values at points
+        // reflected across it. Doubling the change of argument on
+        // the right half of the rectangle counts the whole strip.
+        let bottom = index(a)?;
+        let top = if a == b {
+            bottom
+        } else if self.is_real() && a.neg() == *b {
+            -bottom
+        } else {
+            index(b)?
+        };
+        usize::try_from(top - bottom).map_err(|_| Error::NoConvergence)
     }
 }

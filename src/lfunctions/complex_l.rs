@@ -17,6 +17,8 @@ pub use arch_derivative::{checked_gamma_c_derivative, checked_gamma_r_derivative
 mod completed_derivative;
 pub use completed_derivative::checked_completed_zeta_derivative;
 mod derivative;
+#[cfg(feature = "interval")]
+pub(super) use derivative::primitive_pair;
 mod finite;
 mod hardy;
 pub use hardy::DirichletHardyPlan;

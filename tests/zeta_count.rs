@@ -66,3 +66,44 @@ fn invalid_or_inconclusive() {
     assert_eq!(count(&f(1025.), 64), Err(Error::ResourceLimit));
     assert_eq!(count(&f(15.), 1), Err(Error::ResourceLimit));
 }
+
+#[test]
+fn count_dirichlet_zeros_across_entire_strip() -> puremp::Result<()> {
+    use puremp::lfunctions::DirichletCharacter as Chi;
+    let window = |x, y| Interval::new(f(x), f(y), 96);
+    let beta = Chi::quadratic(-4)?;
+    let quartic = Chi::from_exponents(5, 4, &[None, Some(0), Some(1), Some(3), Some(2)])?;
+    for c in [
+        Chi::principal(1)?,
+        beta.clone(),
+        quartic.clone(),
+        quartic.conjugate(),
+    ] {
+        for t in [
+            window(-10., 10.),
+            window(-16., 0.),
+            window(0., 16.),
+            window(-7., 9.),
+        ] {
+            let n = c.critical_strip_zero_count(&t, 512)?;
+            assert_eq!(n, c.hardy_z_zeros(&t, &f(1e-14), 2048)?.len());
+        }
+    }
+    assert_eq!(quartic.critical_strip_zero_count(&window(-5., 0.), 512)?, 1);
+    assert_eq!(quartic.critical_strip_zero_count(&window(0., 5.), 512)?, 0);
+    assert_eq!(beta.critical_strip_zero_count(&window(6., 6.), 256)?, 0);
+    assert_eq!(
+        beta.induce(12)?
+            .critical_strip_zero_count(&window(0., 10.), 256),
+        Err(Error::Domain)
+    );
+    assert_eq!(
+        beta.critical_strip_zero_count(&window(-1., 1025.), 256),
+        Err(Error::ResourceLimit)
+    );
+    assert_eq!(
+        beta.critical_strip_zero_count(&window(0., 12.), 1),
+        Err(Error::ResourceLimit)
+    );
+    Ok(())
+}

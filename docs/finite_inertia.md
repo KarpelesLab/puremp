@@ -83,8 +83,15 @@ character even when the local degree is zero.
 Label the identity 0. Supply a multiplication table, a permutation φ
 and pairs `(last_index, members)` for nontrivial wild groups, starting
 with G₁. A pair gives a constant run through its last index inclusive.
-The library checks associativity, identity, inverses and the
-automorphism. The wild groups must be nested, normal and φ-stable.
+The group may have up to 1024 elements. The library checks identity,
+inverses, associativity and the automorphism. Every label is reached
+from the identity by right multiplication by generators. To check
+(xy)z = x(yz), it suffices to use each generator for z. Induction
+on word length extends the identity to all z. Each new generator
+at least doubles the generated subgroup, so the test requires at
+most O(n² log n) table lookups for n labels.
+
+The wild groups must be nested, normal and φ-stable.
 G₁ is a p-group. Commutators satisfy `[Gᵢ,Gⱼ] ⊆ Gᵢ₊ⱼ` and taking p-th
 powers descends at least one level for i ≥ 1. The tame quotient is
 cyclic of order prime to p with φ(g)ᵖ = g in the quotient.

@@ -29,7 +29,7 @@ pub unsafe extern "C" fn puremp_inertia_group_new(
     depths: *const usize,
 ) -> *mut PurempInertiaGroup {
     catch_pointer(|| {
-        if !(1..=128).contains(&n) {
+        if !(1..=InertiaGroup::MAX_ORDER).contains(&n) {
             return None;
         }
         let products = unsafe { borrow_nonempty(table, n * n) }?;

@@ -13,6 +13,12 @@ def s3():
 
 
 class InertiaTests(unittest.TestCase):
+    def test_large_cyclic(self):
+        g = G.cyclic(3, 256, 171)
+        self.assertEqual((g.order, g.generators, g.frobenius[1]), (256, (1,), 171))
+        with self.assertRaises(ValueError):
+            G.tame(3, 1025)
+
     def test_groups(self):
         g = pickle.loads(pickle.dumps(s3()))
         self.assertEqual((g.prime, g.order, g.generators), (3, 6, (1, 3)))

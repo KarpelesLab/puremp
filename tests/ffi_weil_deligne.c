@@ -32,6 +32,10 @@ static void finite_inertia(void) {
             table[i * 6 + j] = (i + k) % 3 + 3 * ((i / 3 + j / 3) % 2);
         }
     }
+    PurempInertiaGroup *large = puremp_inertia_group_tame(3, 256);
+    assert(puremp_inertia_group_order(large) == 256);
+    assert(puremp_inertia_group_frobenius(large, 1) == 171);
+    puremp_inertia_group_free(large);
     assert(!puremp_inertia_group_new(3, 6, table, phi, NULL));
     assert(!puremp_inertia_group_new(3, 6, NULL, phi, depths));
     PurempInertiaGroup *g = puremp_inertia_group_new(3, 6, table, phi, depths);

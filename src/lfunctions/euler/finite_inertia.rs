@@ -6,7 +6,6 @@ mod numbering;
 mod representation;
 pub use representation::{MatrixWeilDeligne, RamificationPiece};
 
-const MAX_GROUP: usize = 128;
 const MAX_BREAK: usize = 1 << 20;
 
 /// A labelled finite inertia group with a geometric Frobenius automorphism
@@ -36,12 +35,15 @@ pub struct InertiaGroup {
 }
 
 impl InertiaGroup {
+    /// Largest order supported by the explicit multiplication table.
+    pub const MAX_ORDER: usize = 1024;
+
     /// Specify all products, the permutation induced by geometric Frobenius
     /// and the successive nontrivial wild groups. Use one pair `(end, G)`
     /// for each constant run of Gᵢ, starting with i = 1 and including end.
     /// List each member once, including zero. The trivial tail is implicit.
     ///
-    /// The order is at most 128 and the last lower break at most 2²⁰.
+    /// The order is at most 1024 and the last lower break at most 2²⁰.
     /// Invalid data give [`Error::Domain`]. Exceeding a size bound gives
     /// [`Error::ResourceLimit`].
     pub fn new(
@@ -51,7 +53,7 @@ impl InertiaGroup {
         mut wild: Vec<(usize, Vec<usize>)>,
     ) -> Result<Self> {
         let n = product.rows();
-        if n > MAX_GROUP || wild.len() > MAX_GROUP {
+        if n > Self::MAX_ORDER || wild.len() > Self::MAX_ORDER {
             return Err(Error::ResourceLimit);
         }
         if n == 0
@@ -75,11 +77,17 @@ impl InertiaGroup {
                 .find(|&j| op(i, j) == 0 && op(j, i) == 0)
                 .ok_or(Error::Domain)?;
         }
+        // Every label is a left-associated word in the generators.
+        // If (xy)z = x(yz) holds for all x,y, the generator checks
+        // give (xy)(zg) = ((xy)z)g = (x(yz))g = x((yz)g) = x(y(zg)).
+        // Start with z=1. This proves associativity even though the
+        // words were constructed before the table was verified.
+        let generators = generators(&product)?;
         for i in 0..n {
             for j in 0..n {
                 let ij = op(i, j);
                 if frobenius[ij] != op(frobenius[i], frobenius[j])
-                    || (0..n).any(|k| op(ij, k) != op(i, op(j, k)))
+                    || generators.iter().any(|&k| op(ij, k) != op(i, op(j, k)))
                 {
                     return Err(Error::Domain);
                 }
@@ -109,7 +117,6 @@ impl InertiaGroup {
             start = *end;
         }
         depths[0] = usize::MAX;
-        let generators = generators(&product);
         let result = Self {
             prime,
             product,
@@ -190,7 +197,7 @@ impl InertiaGroup {
     /// denotes the i-th power of a generator. Frobenius sends that
     /// generator to its inverse-p power.
     pub fn tame(prime: usize, order: usize) -> Result<Self> {
-        if order > MAX_GROUP {
+        if order > Self::MAX_ORDER {
             return Err(Error::ResourceLimit);
         }
         if order == 0 {
@@ -212,7 +219,7 @@ impl InertiaGroup {
         image: usize,
         wild: &[(usize, usize)],
     ) -> Result<Self> {
-        if order > MAX_GROUP || wild.len() > MAX_GROUP {
+        if order > Self::MAX_ORDER || wild.len() > Self::MAX_ORDER {
             return Err(Error::ResourceLimit);
         }
         if image >= order {
@@ -277,7 +284,7 @@ impl InertiaGroup {
 
 // Adjoin the smallest missing element and close under right
 // multiplication by the generators chosen so far.
-fn generators(product: &Matrix<usize>) -> Vec<usize> {
+fn generators(product: &Matrix<usize>) -> Result<Vec<usize>> {
     let n = product.rows();
     let mut seen = vec![false; n];
     seen[0] = true;
@@ -287,6 +294,7 @@ fn generators(product: &Matrix<usize>) -> Vec<usize> {
         if seen[i] {
             continue;
         }
+        let previous = queue.len();
         gen_set.push(i);
         let mut j = 0;
         while j < queue.len() {
@@ -299,6 +307,12 @@ fn generators(product: &Matrix<usize>) -> Vec<usize> {
             }
             j += 1;
         }
+        // A strictly larger subgroup has at least twice as many
+        // elements. Reject impossible growth even on malformed input
+        // to keep the generator count bounded by floor(log2 n).
+        if queue.len() < 2 * previous || !n.is_multiple_of(queue.len()) {
+            return Err(Error::Domain);
+        }
     }
-    gen_set
+    Ok(gen_set)
 }

@@ -75,10 +75,10 @@ class InertiaGroup(_Object):
     _api = _ig
 
     def __new__(cls, prime, multiplication, frobenius, depths=None):
-        table = tuple(_islice(multiplication, 129))
+        table = tuple(_islice(multiplication, 1025))
         n = len(table)
-        if not 1 <= n <= 128:
-            raise ValueError("group order must be between 1 and 128")
+        if not 1 <= n <= 1024:
+            raise ValueError("group order must be between 1 and 1024")
         rows = (_labels(row, n) for row in table)
         data = (_Size * (n*n))(*(i for row in rows for i in row))
         levels = None if depths is None else _labels(depths, n)
@@ -93,7 +93,7 @@ class InertiaGroup(_Object):
     def cyclic(cls, prime, order, image, wild=()):
         """Cyclic inertia with pairs of (last lower index, subgroup order)."""
         n, image = _size(order), _size(image)
-        if not 1 <= n <= 128 or image >= n:
+        if not 1 <= n <= 1024 or image >= n:
             raise ValueError("invalid group order or generator image")
         depths = [0] * n
         last, previous = 0, n + 1

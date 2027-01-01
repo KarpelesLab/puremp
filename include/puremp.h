@@ -1386,7 +1386,7 @@ PurempWeilDeligne *puremp_weil_deligne_scaled_tensor_dual(const PurempWeilDelign
 /* Rational finite inertia data. Label 0 is the identity. table is an
  * n by n row-major multiplication table and phi is geometric Frobenius.
  * A nonidentity element has depth i if it belongs to G_i but not G_(i+1).
- * Set depths[0] to zero or pass NULL for all depths zero. 1 <= n <= 128.
+ * Set depths[0] to zero or pass NULL for all depths zero. 1 <= n <= 1024.
  * Each handle is independently owned. Scalar getters return SIZE_MAX on error. */
 typedef struct PurempInertiaGroup PurempInertiaGroup;
 typedef struct PurempMatrixWeilDeligne PurempMatrixWeilDeligne;

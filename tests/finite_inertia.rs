@@ -534,3 +534,30 @@ fn monodromy_grading_with_nonsplit_frobenius() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn large_quotients_and_generator_verification() -> Result<()> {
+    let t = G::tame(3, G::MAX_ORDER)?;
+    assert_eq!(t.generators(), [1]);
+    assert_eq!(t.frobenius()[1], 683);
+    assert_eq!(G::tame(3, G::MAX_ORDER + 1), Err(Error::ResourceLimit));
+    // Elementary abelian wild inertia uses log₂(n) independent generators.
+    let n = 256;
+    let table = Matrix::from_fn(n, n, |x, y| x ^ y);
+    let g = G::new(
+        2,
+        table.clone(),
+        (0..n).collect(),
+        vec![(1, (0..n).collect())],
+    )?;
+    assert_eq!(g.generators(), [1, 2, 4, 8, 16, 32, 64, 128]);
+    // A single altered nongenerator product preserves inverses, the
+    // generator list and the identity Frobenius, but breaks associativity.
+    let mut bad = table;
+    bad.set(253, 254, 5);
+    assert_eq!(
+        G::new(2, bad, (0..n).collect(), vec![(1, (0..n).collect())]),
+        Err(Error::Domain)
+    );
+    Ok(())
+}

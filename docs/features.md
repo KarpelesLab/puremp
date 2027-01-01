@@ -41,7 +41,7 @@ by another layer.
 | `fft` | ✔ | [Fourier, sine and cosine transforms](fft.md), convolution and correlation. Add `matrix` for 2D transforms or `poly` for polynomial products (implies `complex` and `float`) |
 | `linalg` | ✔ | LU, Cholesky, QR, SVD, real Schur form, matrix functions and Fréchet derivatives, verified linear solves, least squares and condition numbers. Add `complex` for general eigenpairs and complex factorizations (implies `matrix` and `float`) |
 | `series` | ✔ | [Taylor series, reversion and Padé approximants](series.md) (implies `rational`) |
-| `lfunctions` | ✔ | [Euler factors, Dirichlet series, modular forms and L-functions](lfunctions.md) (implies `poly`, `matrix`, `complex` and `float`) |
+| `lfunctions` | ✔ | [Euler factors, Dirichlet series, modular forms and L-functions](lfunctions.md) (implies `poly`, `matrix`, `complex` and `float`). Add `interval` for [zero counts and explicit formulas](explicit_formula.md) |
 | `symbolic` | ✔ | Exact polynomial expressions (implies `multivariate`) |
 | `units` | ✔ | SI dimensions and exact quantities (implies `rational`) |
 | `lattice` | ✔ | Exact LLL, certified floating-point LLL, BKZ transforms and statistics, membership, [bounded search](parallel.md#bounded-search), shortest and closest vectors, [reusable closest-vector plans](parallel.md#closest-vector-queries) and sieving (implies `rational`) |
@@ -53,7 +53,7 @@ by another layer.
 | `numberfield` | ✔ | Algebraic number fields `ℚ(θ)` — embeddings, generated subfields, composita, relative norms and traces, ring of integers, ideals and prime factorization, unit group, regulator and class group (implies `rational`, `poly`, `matrix`, `complex`, `float` and `lattice`) |
 | `identify` | ✔ | Inverse symbolic calculator (`identify`, `machin_like`) via PSLQ (implies `lattice` + `float`) |
 | `primality` | ✔ | Primality proving with auditable certificates — Pocklington + BLS `n∓1`, and Atkin–Morain **ECPP** for the general case (implies `int` + `poly`) |
-| `float` | ✔ | `Float` and `FixedFloat` (implies `rational` and `int`) |
+| `float` | ✔ | `Float`, `FixedFloat` and [machine learning](machine_learning.md) (implies `rational` and `int`). Add `matrix` for attention and quantized linear layers |
 | `dlog` | | Discrete logarithm — BSGS, Pollard rho, Pohlig–Hellman, index calculus in `𝔽_p*` (implies `int`) |
 | `gnfs` | | General Number Field Sieve integer factorization (implies `numberfield`) |
 | `num-traits` | | Ecosystem numeric traits and primitive conversions for enabled types |

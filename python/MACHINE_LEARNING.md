@@ -146,6 +146,60 @@ True
 See the [mathematical guide](../docs/machine_learning.md) for the
 algorithms, domain restrictions and alignment limits.
 
+### Checking a backward pass with finite differences
+
+This example uses a cached key, two queries and three classes. The output
+of attention goes through RMSNorm and then a cross-entropy loss with 10%
+label smoothing. Sum the two losses, so each row of the loss gradient
+enters the backward pass without a batch-size factor.
+
+```pycon
+>>> q = FloatMatrix([[1, 2], [0, -1]], 192)
+>>> k = FloatMatrix([[1, 0], [-1, 1], [2, -1]], 192)
+>>> v = FloatMatrix([[2, 1, 0], [1, -2, 3], [1, 1, -1]], 192)
+>>> labels = FloatMatrix([[28, 1, 1], [1, 1, 28]])
+>>> def forward(q, k, v):
+...     a = ml.scaled_dot_product_attention(q, k, v, causal_offset=1)
+...     logits = ml.rms_norm(a, epsilon=1/64)
+...     return a, logits
+>>> a, logits = forward(q, k, v)
+>>> losses, g = ml.softmax_weighted_cross_entropy_with_gradient(logits, labels)
+>>> upstream = ml.rms_norm_jvp(a, g, epsilon=1/64)
+>>> gradients = ml.scaled_dot_product_attention_vjp(q, k, v, upstream, causal_offset=1)
+>>> [grad.shape for grad in gradients]
+[(2, 2), (3, 2), (3, 3)]
+
+```
+
+Perturb each of the 19 input entries separately. A centered difference
+has truncation error of order h², while the subtraction and division can
+amplify rounding errors by a factor of 1/h. Here 192 bits leave room for
+a step of 2⁻⁶⁰. Keep the operands as `Float` throughout the calculation.
+Converting the perturbed inputs to binary64 would erase the step at 1.
+
+```pycon
+>>> h = Float(2.**-60, 192)
+>>> def difference(which, i, j):
+...     def shifted(step):
+...         args = [q, k, v]
+...         rows = [list(row) for row in args[which]]
+...         rows[i][j] += step
+...         args[which] = FloatMatrix(rows)
+...         _, logits = forward(*args)
+...         losses = ml.softmax_weighted_cross_entropy(logits, labels)
+...         return Float.sum(row[0] for row in losses)
+...     return (shifted(h) - shifted(-h)) / (2*h)
+>>> errors = [abs(difference(which, i, j) - grad[i, j])
+...           for which, grad in enumerate(gradients)
+...           for i in range(grad.rows) for j in range(grad.cols)]
+>>> len(errors), max(errors) < 2.**-110
+(19, True)
+
+```
+
+The tolerance applies to this example. Each operation rounds its own
+outputs, so a composition also carries the errors of earlier operations.
+
 ## Low-precision experiments
 
 `FloatFormat` rounds directly from a `Float`, preserving tiny differences

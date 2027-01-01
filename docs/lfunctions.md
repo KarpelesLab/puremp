@@ -29,6 +29,9 @@ The [example](../examples/lfunctions.rs) works with just `std,lfunctions,interva
 |---|---|
 | Compute exact special values and power sums | [Bernoulli and Euler numbers and polynomials](bernoulli.md) with `rational`. Add `poly` for reusable polynomials. |
 | Change local parameters or recover a denominator from traces | [`EulerFactor`](euler_factors.md) for tensor products, symmetric and exterior powers, [Schur functors](euler_factors.md#schur-functors) and unramified base change |
+| Compute local factors at bad primes | [Weil–Deligne parameters](weil_deligne.md) for ramification, twists, conductors and powers |
+| Expand around a pole | [Laurent coefficients](dirichlet_l.md#laurent-coefficients) or [periodic series](periodic_dirichlet.md#laurent-expansions) |
+| Compare prime and spectral sums | [Certified zero tables, finite Landau sums and smoothed explicit formulas](explicit_formula.md) with `interval` |
 | Compute one distant local coefficient or trace | [`EulerFactor::coefficient` and `power_sum`](euler_factors.md#one-coefficient-at-a-large-index) accept a 64-bit exponent and avoid constructing the whole table |
 | Work with rational local factors | [`EulerRatio`](euler_ratios.md) for quotients, signed traces, tensors and exact reconstruction from a prefix |
 | Test local purity | [Real Weil polynomials](euler_factors.md#exact-local-purity-and-real-weil-polynomials) and [duals and adjoints](euler_factors.md#removing-summands-duals-and-adjoints) |

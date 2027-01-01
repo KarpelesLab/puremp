@@ -6,6 +6,60 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html) from `1.0.0`
 onward (pre-`1.0`, minor versions may contain breaking changes).
 
 ## [Unreleased]
+
+### Added
+
+- [Signed and weighted log-sum-exp](docs/functions.md), including
+  cancellation of repeated terms, and `logsubexp` for two log inputs.
+- [Symmetric softmax comparisons](docs/machine_learning.md#symmetric-comparisons)
+  with gradients for both inputs. These include Jensen–Shannon divergence,
+  squared Hellinger distance, the Bhattacharyya distance and coefficient,
+  triangular discrimination and total variation.
+- [Incremental attention](docs/machine_learning.md#incremental-decoding)
+  with independent prefixes and slices, cached forward and reverse
+  derivatives, and parallel window calculations.
+- [Minimal polynomials and recurrences](docs/exact_linear_algebra.md#matrix-polynomials-and-recurrences),
+  exact polynomial and rational matrix functions, and their forward
+  and reverse derivatives over the rationals.
+- [Exact Sylvester, Stein and Lyapunov equations](docs/exact_linear_algebra.md#sylvester-stein-and-lyapunov-equations).
+  The new matrix and machine learning operations have C, Python and
+  WebAssembly bindings.
+- [Finite inertia constructors](docs/finite_inertia.md) for cyclotomic
+  groups, permutation and augmentation actions, monodromy strings,
+  local quadratic square classes and Galois orbits of Dirichlet characters.
+- [Exact von Mangoldt coefficients](docs/coefficient_recovery.md#getting-an-exact-result)
+  for positive 64-bit indices. Recovery from a finite zero table can
+  report an inconclusive decision or return an exact result with its source.
+- The optional [WebAssembly L-function package](wasm/README.md)
+  supports signed Hardy functions, critical-line zeros, strip counts,
+  verified zero tables, Landau sums and coefficient recovery.
+
+### Changed
+
+- [Complex L-functions](docs/complex_l.md), critical-line searches
+  and strip counts now support absolute heights through 65,536.
+- Finite inertia groups support order 1,024. Rational Weil–Deligne
+  parameters support dimension 256 and 2²⁰ total matrix entries.
+
+### Fixed
+
+- Directed rounding for `log1p` and `expm1` near quadratic rounding
+  boundaries and for softmax, log-softmax and KL derivatives when
+  leading contributions cancel in a long tail.
+
+### Performance
+
+- Reuse prime logarithms and amplitudes on the critical line. Tighter
+  zero-tail bounds can certify more coefficients from the same table.
+- Verify finite group multiplication on generators. Use structured
+  products for local parameters and exact matrix invariants.
+- Exact characteristic polynomials use triangular and weighted-cycle
+  formulas or bounded modular reconstruction with optional parallelism.
+  Matrix products can clear large shared rational denominators.
+- Reuse exponentials across interleaved equal logits. Restrict sliding
+  attention gradients to visible keys and combine parallel contributions
+  in a deterministic order.
+
 ## [0.3.16](https://github.com/KarpelesLab/puremp/compare/v0.3.15...v0.3.16) - 2027-01-01
 
 ### Added

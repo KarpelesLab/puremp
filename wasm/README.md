@@ -2,7 +2,7 @@
 
 This directory builds a local JavaScript package with a WebAssembly module
 and TypeScript declarations. It imports the parent Rust library with the
-`float`, `stats`, `linalg`, `complex`, `numerics` and `lattice` features and their
+`float`, `poly`, `fft`, `stats`, `linalg`, `complex`, `numerics` and `lattice` features and their
 dependencies. The bindings use a separate Cargo workspace.
 
 ## Build and test

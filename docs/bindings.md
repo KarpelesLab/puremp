@@ -42,7 +42,10 @@ constructor or arithmetic operation that returns a pointer gives `NULL`.
 The free functions accept `NULL`.
 
 `PurempComplex`, `PurempInterval`, `PurempMatrix` and `PurempFMatrix` copy their inputs.
-`PurempMatrix` uses exact rationals. `PurempFMatrix` works with binary
+`PurempMatrix` uses exact rationals. Its [matrix polynomial](exact_linear_algebra.md#matrix-polynomials-and-recurrences)
+functions take and return coefficients in single columns with the
+constant term first. The [matrix equation solvers](exact_linear_algebra.md#sylvester-stein-and-lyapunov-equations)
+return `NULL` unless the solution is unique. `PurempFMatrix` works with binary
 floats and provides numerical solvers and descriptive statistics.
 Accessors return owned handles that remain valid after the original is freed.
 See the [C examples](../tests/ffi_smoke.c) for cleanup and error handling.
@@ -111,6 +114,10 @@ error bounds. For spectral diagnostics use `singular_values`. Fit several column
 at once with `least_squares` or `ridge_least_squares`. Other methods
 include `solve`, `cholesky`, `pseudoinverse`,
 `condition_number`, `exp`, `log`, `sqrt`, `powi`, `pow` and `solve_sylvester`.
+For exact solutions use `Matrix`. It also provides
+[polynomial and rational matrix functions](exact_linear_algebra.md#differentiating-matrix-functions)
+with forward and reverse derivatives. See the [machine learning guide](../python/MACHINE_LEARNING.md)
+for softmax losses, signed sums and attention plans.
 Both Python matrix types support `from_numpy`
 and `to_numpy`. The default object arrays preserve arbitrary precision.
 The optional [NumPy module](../python/NUMPY.md) provides array conversion
@@ -129,6 +136,10 @@ workspace keeps wasm-bindgen out of the Rust library's dependencies.
 Use `FloatVector` to round a sum, dot product, Euclidean norm, arithmetic
 mean, mean square or root mean square once.
 `FloatMatrix` supports arithmetic, decompositions and linear solves.
+`RationalMatrix` has [exact methods](exact_linear_algebra.md) for
+recurrences, matrix functions and two-sided equations. The optional
+L-function package also supports [verified zero tables](explicit_formula.md)
+and [coefficient recovery](coefficient_recovery.md).
 `Distribution` and `DiscreteDistribution` expose direct and logarithmic tails.
 Both support likelihood fits, as does `Multinomial`. Pass synchronous
 JavaScript callbacks to `integrate` and `solveIVP` for scalar problems.

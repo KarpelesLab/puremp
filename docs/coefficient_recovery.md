@@ -155,14 +155,27 @@ and imaginary parts of sinh give two bounds,
 |sinhc(a+iy)|² ≤ min(1+r, (sin² y + r)/y²).
 ```
 
-The first covers y through 1. In the second bound, replacing |sin y|
-by a constant gives a decreasing majorant for the whole expression
-since n ≥ 2. Evaluate it at max(1,uT), with T the certified height or
-zero. If uT lies near π, use |sin y| ≤ π−uT up to π. From π to π+1,
-((y−π)²+r)/y² has its maximum at π+1 since r < 1/50 and its only
-stationary point is a minimum. The bound from π+1 onward uses
-|sin y| ≤ 1. This refinement is useful when the first zero of the
-spline transform falls just above the last observed ordinate.
+Set x = uT, with T the certified height or zero. For y ≥ x let
+g bound |sinhc|² and let b bound y² |sinhc|². The expression above
+is then at most (d g + b/u²) g^(n/2−1). Globally b ≤ 1+r and we
+can use g = 1+r, or g = (1+r)/x² for x > 1.
+
+On [x,π] for 1 < x < π, sinc² y and r/y² are decreasing, so
+g = (sin² x + r)/x² suffices. If x ≥ π/2 then b = sin² x + r
+also suffices on this interval.
+
+For y ≥ π, use the smaller of the global bound on g and
+
+```text
+g = 1/(1 + 4.48²) + r/π².
+```
+
+Indeed, every nonzero extremum of sinc past π solves tan y = y
+and has squared value 1/(1+y²). The first such y exceeds 4.48.
+On (π,3π/2) the difference tan y − y is increasing and
+tan(3π/2 − 4.48) > 0.23 > 1/4.48. Since sinc tends to zero,
+this covers every later lobe. Take the larger bound from the
+two intervals when both are present.
 
 The plan uses no prime sum at the target. For a character it uses
 the completed logarithmic derivative at 2 to compute R.

@@ -31,11 +31,16 @@ fn isolate_one_term() -> Result<()> {
         assert!(r.pole().lower() > &f(0.) && r.trivial_zeros().lower() > &f(0.));
         assert!(r.zeros().im.lower().is_zero() && r.zeros().im.upper().is_zero());
     }
+    // Exercise both halves of the first lobe and the next extremum.
+    // The corresponding cutoffs uT are about 1.30, 2.25 and 3.71.
+    for (m, n, bound) in [(16, 6, 9.34), (9, 6, 0.091), (2, 14, 3.25e-8)] {
+        assert!(plan.zero_tail_bound(m, n)? < f(bound));
+    }
     // At order eight, uT lies just below π. The bound after the
     // first zero of sinc now controls the error.
     let near = plan.recover(6, 8)?;
     assert!(near.value().re.contains_zero());
-    assert!(near.zero_tail() < &f(0.00151));
+    assert!(near.zero_tail() < &f(0.00081));
     let six = plan.recover(6, 6)?;
     assert!(six.value().re.contains_zero());
     assert!(six.value().re.width() < f(0.16));

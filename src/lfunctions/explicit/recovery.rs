@@ -187,37 +187,64 @@ impl Window {
     // Bound (d+(y/u)²) |sinhc|^n for all omitted ordinates.
     fn envelope(&self, plan: &MangoldtPlan<'_>) -> Result<Float> {
         let w = self.m.lo.precision();
-        let one = B::integer(1, w);
+        let num = |v| B::integer(v, w);
+        let one = num(1);
         let u2 = self.u.mul(&self.u)?;
-        let r = u2.div(&B::integer(4, w).sub(&u2))?;
-        let d = B::integer(plan.d, w);
+        let r = u2.div(&num(4).sub(&u2))?;
+        let d = num(plan.d);
         let lower = self.u.mul(&B::point(&plan.height))?.lo;
-        let x = if lower > one.lo {
-            B::point(&lower)
-        } else {
-            one.clone()
+        let full = one.add(&r);
+
+        // If |sinhc|² ≤ g and y² |sinhc|² ≤ b, the desired
+        // majorant is (d g + b/u²) g^(n/2−1), also for n = 2.
+        let at = |g: &B, b: &B| -> Result<Float> {
+            Ok(d.mul(g)?
+                .add(&b.div(&u2)?)
+                .mul(&pow(g, self.n / 2 - 1)?)?
+                .hi)
         };
-        // For fixed b ≥ |sin y| and y ≥ x ≥ 1 the bound decreases
-        // with y since n ≥ 2. The value for b=x=1 covers y ≤ 1 too.
-        let at = |y: &B, b: &B| -> Result<Float> {
-            let square = y.mul(y)?;
-            let factor = b.mul(b)?.add(&r).div(&square)?;
-            Ok(d.add(&square.div(&u2)?).mul(&pow(&factor, self.n / 2)?)?.hi)
-        };
-        let pi = B::at(|m| Float::checked_pi(w, m))?;
-        let delta = pi.sub(&x);
-        if delta.hi >= one.lo || x.lo >= pi.add(&one).hi {
-            return at(&x, &one);
+        if lower <= one.lo {
+            return at(&full, &full);
         }
-        // Before π use |sin y| ≤ π−x. Between π and π+1,
-        // ((y−π)²+r)/y² has its maximum at π+1 (the unique
-        // stationary point is a minimum and r < 1/50).
-        // From π+1 on the decreasing bound with b=1 applies.
-        let later = at(&pi.add(&one), &one)?;
-        if delta.hi <= Float::zero(1) {
+        let x = B::point(&lower);
+        let x2 = x.mul(&x)?;
+        let generic = full.div(&x2)?;
+        if lower >= num(5).lo {
+            return at(&generic, &full);
+        }
+
+        // From π onward, |sinc y|² ≤ 1/(1+4.48²). Each extremum
+        // solves tan y = y and has square 1/(1+y²). The first is
+        // past 4.48 since tan(3π/2−4.48) > 0.23 > 1/4.48.
+        let pi = B::at(|m| Float::checked_pi(w, m))?;
+        let side = num(625).div(&num(13169))?.add(&r.div(&pi.mul(&pi)?)?);
+        let later = at(
+            if side.hi < generic.hi {
+                &side
+            } else {
+                &generic
+            },
+            &full,
+        )?;
+        if lower >= pi.hi {
             return Ok(later);
         }
-        let first = at(&x, &B::point(&delta.hi))?;
+
+        // On [x,π], sinc² y and r/y² decrease. After π/2 we can
+        // bound sin² y by sin² x in the second factor as well.
+        let s = if lower <= pi.lo {
+            lower.checked_sin(w, Up)?
+        } else {
+            pi.hi.sub(&lower, w, Up)
+        };
+        let s = B::point(&s);
+        let peak = s.mul(&s)?.add(&r);
+        let b = if lower >= pi.hi.checked_ldexp(-1)? {
+            &peak
+        } else {
+            &full
+        };
+        let first = at(&peak.div(&x2)?, b)?;
         Ok(if first > later { first } else { later })
     }
 

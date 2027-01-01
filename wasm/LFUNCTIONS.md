@@ -320,6 +320,66 @@ across the full strip, including any off the line. For zeta alone,
 A successful count certifies that the horizontal boundaries contain
 no zeros. A search or count that exhausts its budget throws.
 
+### Zero tables and von Mangoldt coefficients
+
+Use `ZetaZeroTable.isolate(window, tolerance, budget)` for nonnegative
+heights and `DirichletZeroTable.isolate(chi, window, tolerance, budget)`
+for signed heights. To verify saved brackets supply a `FloatVector`
+with consecutive lower and upper endpoints to
+`ZetaZeroTable.fromBrackets(endpoints)` or
+`DirichletZeroTable.fromBrackets(chi, endpoints)`. Brackets must be
+strictly increasing and disjoint. Both tables have `length`,
+`precision` and `get(i)`. A signed table also has a `character` getter.
+
+`certifyThrough(t, budget)` compares the stored brackets with the
+full-strip count through height t, including negative heights down to
+−t for signed tables. It returns a boolean. `completeThrough` is the
+highest certified height or `undefined`. A `mangoldtPlan()` takes a
+snapshot, so certify the table before creating the plan.
+
+```js
+const { Float, Interval, ZetaZeroTable } = require('./pkg/lfunctions/puremp.js');
+const lo = new Float('0', 96);
+const hi = new Float('128', 96);
+const tol = new Float('1e-18', 96);
+const range = new Interval(lo, hi);
+const table = ZetaZeroTable.isolate(range, tol, 4096);
+if (!table.certifyThrough(hi, 512)) throw new Error('incomplete table');
+const plan = table.mangoldtPlan();
+table.free();
+const result = plan.recover(2n, 14);
+const c = result.identify();
+if (c) {
+    console.log(c.source, c.prime, c.power); // spectral 2n 1
+    c.free();
+}
+for (const x of [result, plan, range, lo, hi, tol]) x.free();
+```
+
+- `recover(m, order?)` encloses Λ(m) or χ(m)Λ(m) for m ≥ 2. Order
+  defaults to `suggestedOrder(m)`, an even integer from 2 through 256.
+  `zeroTailBound(m, order?)` bounds the omitted zeros without evaluating
+  the sum. The recovery exposes `index`, `pole`, `trivialZeros`, `zeros`,
+  `zeroTail` and the final `ComplexInterval` named `value`.
+- `identify()` uses the enclosure alone and returns `undefined` when
+  inconclusive. `certifiesZero()` gives a sufficient test for vanishing.
+  `primePowerCoefficient(p)` divides the box by log p after verifying
+  that m is a positive power of the prime p.
+- `plan.resolve(m)` falls back to arithmetic when necessary. The free
+  function `vonMangoldt(m)` and `chi.vonMangoldt(m)` always use direct
+  arithmetic. These three operations accept m ≥ 1. Use a safe integer
+  or unsigned 64-bit `bigint` for the coefficient index.
+- A `MangoldtCoefficient` has `index` and optional `prime` as `bigint`,
+  numeric `power` and a `source` of `'spectral'` or `'arithmetic'`.
+  Its value is exp(2πi `exponent` / `order`) times log `prime`.
+  When `isZero()` is true, `power` is zero and `prime`, `exponent`
+  and `order` are `undefined`. `enclosure(bits)` gives outward bounds.
+- `exponentialSum(x)`, `landauSum(m, t)` and
+  `landauCoefficients(prime, through, t)` enclose finite sums only.
+  `remainingReciprocalMass()` bounds the missing reciprocal mass.
+  See the [explicit formula](../docs/explicit_formula.md) and
+  [coefficient recovery](../docs/coefficient_recovery.md) guides.
+
 ### Stieltjes constants
 
 The coefficients use the expansion

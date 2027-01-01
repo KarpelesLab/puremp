@@ -9,6 +9,7 @@ const bytes = await readFile(new URL('../pkg/web/lfunctions/puremp_bg.wasm', imp
 const {
     CharacterFamily, PeriodicDirichletSeries, PowerFreePlan,
     default: init, Float, Int, Rational, ComplexValue, Interval, DirichletCharacter,
+    ZetaZeroTable, vonMangoldt,
     DirichletSeries, EulerFactor, EulerRatio, EulerProductPlan, QuadraticZeta, QuadraticIdealPlan, MertensPlan,
     QExpansion, ModularFormBasis, HeckePeriodRelations, EisensteinSeries,
     RationalVector, SturmSequence,
@@ -307,4 +308,23 @@ test('web signed Hardy searches return independently owned brackets', () => {
     assert.equal(v.toNumber() > 0 && d.toNumber() < 0, true);
     assert.deepEqual(zeros.map(r => r.midpoint().toFixed(6)), ['-6.020949', '6.020949']);
     for (const x of [...zeros, v, d]) x.free();
+});
+
+test('web Mangoldt plans and direct coefficients own all returned enclosures', () => {
+    const table = ZetaZeroTable.isolate(new Interval(f(0), f(64)), f('1e-16'), 2048);
+    assert.equal(table.certifyThrough(f(64), 512), true);
+    const plan = table.mangoldtPlan();
+    table.free();
+    const recovered = plan.recover(2);
+    plan.free();
+    const c = recovered.identify();
+    recovered.free();
+    assert.deepEqual([c.prime, c.source], [2n, 'spectral']);
+    const value = c.enclosure(72);
+    const direct = vonMangoldt(1n << 63n);
+    c.free();
+    assert.equal(value.real.contains(f(2).ln()), true);
+    assert.equal(direct.power, 63);
+    direct.free();
+    value.free();
 });

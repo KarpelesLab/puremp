@@ -17,6 +17,7 @@ macro_rules! analytic_methods {
 
 mod bernoulli;
 mod characters;
+mod explicit;
 mod interval;
 mod modular;
 mod periodic;

@@ -15,12 +15,39 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
 - [Laurent expansions at one](docs/dirichlet_l.md#laurent-coefficients)
   for real and complex Dirichlet characters, periodic series and
   quadratic Dedekind zeta functions.
+- [Weil–Deligne parameters](docs/weil_deligne.md) for scalar inertia
+  characters and integral kernel factors, including ramified tensor
+  products, conductors, twists, duals, symmetric and exterior powers.
+- [Hardy Z for primitive Dirichlet characters](docs/dirichlet_l.md#hardy-z-on-the-critical-line),
+  derivatives, signed zero isolation and full-strip counts through
+  height 1,024.
+- [Verified zero tables](docs/explicit_formula.md) for zeta and Dirichlet
+  L-functions, finite Landau sums and smoothed explicit formulas with
+  bounds for both the prime and zero tails. These operations and the
+  local and analytic calculations above also have C and Python interfaces.
+- [Machine learning calculations](docs/machine_learning.md) with directed
+  rounding, including categorical and binary losses, soft labels, SiLU,
+  GELU, normalization, cosine similarity and masked attention with
+  forward and reverse derivatives.
+- [Low-precision formats and microscaling](docs/machine_learning.md#low-precision-interchange-formats)
+  from binary64 down to FP4, with mixed-format dot products and
+  quantized linear layers. Machine learning and format operations are
+  available in [Python](python/MACHINE_LEARNING.md), [C](include/puremp.h)
+  and [WebAssembly](wasm/README.md#machine-learning).
+- [Paired benchmark suites](docs/benchmarks.md#machine-learning-and-l-functions)
+  for machine learning and L-functions.
 
 ### Performance
 
 - Periodic series for principal characters evaluate regularized values
   and derivatives with one zeta sum and the distinct primes dividing the
   period. The finite part at one needs only Euler’s constant and logarithms.
+- Zero searches share function and derivative evaluations and adapt
+  working precision to the distance from a zero. Consecutive explicit
+  formula comparisons reuse prime logarithms and zero transforms.
+- Log-sum-exp and scalar softmax losses stream their exponential sums.
+  Attention derivatives accumulate products directly, and microscaled
+  matrix products operate on packed values with one rounding per output.
 
 ## [0.3.15](https://github.com/KarpelesLab/puremp/compare/v0.3.14...v0.3.15) - 2026-12-30
 

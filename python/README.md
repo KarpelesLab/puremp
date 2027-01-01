@@ -551,6 +551,27 @@ True
 
 ```
 
+Use `ZeroTable` for repeated spectral sums. Zeta uses positive heights.
+Pass `character=chi` to either constructor for signed ordinates of
+a primitive character. `from_brackets` verifies each saved interval
+and `certified_through` checks completeness with a separate strip count.
+
+```pycon
+>>> from puremp import ZeroTable
+>>> table = ZeroTable.isolate(Interval(0, 30, 96), "1e-18")
+>>> verified = ZeroTable.from_brackets(table).certified_through(30)
+>>> len(verified), len(verified.landau_coefficients(2, 4, 30))
+(3, 4)
+>>> terms = verified.compare(sigma=6, power=5, through=512)
+>>> 0.00005849 < terms.intersection().real.lower < 0.00005850
+True
+
+```
+
+The Landau methods enclose finite sums. The smoothed comparison bounds
+both infinite remainders. See [Zeros and prime powers](../docs/explicit_formula.md)
+for the formulas and normalization.
+
 ## Periodic Dirichlet series
 
 `PeriodicDirichletSeries` takes one period a(1), …, a(q) of an infinite

@@ -1,0 +1,74 @@
+"""Verified tables, signed Landau sums and both explicit-formula remainders."""
+import unittest
+
+from puremp import (ComplexInterval, DirichletCharacter, DirichletSeries, Float,
+                    Interval, WeilComparison, ZeroTable)
+
+
+class Tables(unittest.TestCase):
+    def test_positive(self):
+        t = ZeroTable.isolate(Interval(0, 30, 96), "1e-20")
+        self.assertEqual((len(t), t.precision), (3, 96))
+        self.assertEqual(tuple(t), t[:])
+        self.assertEqual(t[-1], t[2])
+        for j in (-4, 3):
+            with self.assertRaises(IndexError):
+                _ = t[j]
+        reloaded = ZeroTable.from_brackets(x for x in t)
+        complete = reloaded.certified_through(Float(30, 90))
+        self.assertEqual(tuple(t), tuple(complete))
+        self.assertIsNone(reloaded.complete_through)
+        self.assertEqual(complete.complete_through, 30)
+        self.assertGreater(complete.remaining_reciprocal_mass().lower, 0)
+        self.assertEqual(complete.exponential_sum(0).real, Interval(3))
+        self.assertTrue(0.38 < complete.landau_sum(2, 30).real.lower < 0.39)
+        row = complete.landau_coefficients(2, 4, 30)
+        self.assertEqual(len(row), 4)
+        self.assertTrue(all(x.imag == Interval(0) for x in row))
+        c = complete.compare(6, 5, 512)
+        self.assertIsInstance(c, WeilComparison)
+        self.assertGreater(c.poles.lower, c.archimedean.upper)
+        self.assertEqual(c.primes.real, DirichletSeries.zeta(512).weil_sum(6, 5, 96))
+        self.assertEqual(c.zeros.imag, Interval(0))
+        self.assertGreater(c.prime_tail, 0)
+        self.assertLess(c.zero_tail, t.compare(6, 5, 512).zero_tail)
+        x = c.intersection()
+        self.assertIsInstance(x, ComplexInterval)
+        self.assertEqual(x.real.lower, max(c.arithmetic().real.lower, c.spectral().real.lower))
+        self.assertTrue(0.00005849 < x.real.lower <= x.real.upper < 0.00005850)
+
+    def test_signed(self):
+        chi = DirichletCharacter.from_exponents(5, 4, [None, 0, 1, 3, 2])
+        t = ZeroTable.isolate(Interval(-10, 10, 90), 1e-16, character=chi)
+        self.assertEqual(len(t), 4)
+        with self.assertRaises(ValueError):
+            ZeroTable.from_brackets(t[1:], character=chi).certified_through(10)
+        v = ZeroTable.from_brackets(t, character=chi).certified_through(10)
+        del chi
+        self.assertGreater(v.landau_sum(2, 10).imag.lower, 0)
+        self.assertGreater(v.landau_coefficients(2, 4, 10)[0].imag.lower, 0)
+        self.assertEqual(v.landau_coefficients(2, 0, 10), ())
+        c = v.compare(3, 4, 512)
+        self.assertLess(c.intersection().imag.upper, 0)
+        self.assertEqual(c.poles, Interval(0))
+
+    def test_errors(self):
+        t = ZeroTable.isolate(Interval(0, 10), 1e-12)
+        self.assertEqual(len(t), 0)
+        for brackets in ((), (Interval(1),), [Interval(1)] * 1025):
+            with self.assertRaises(ValueError):
+                ZeroTable.from_brackets(brackets)
+        with self.assertRaises(TypeError):
+            ZeroTable.from_brackets([1])
+        with self.assertRaises(TypeError):
+            ZeroTable.isolate(Interval(1), 1e-12, character=1)
+        with self.assertRaises(OverflowError):
+            t.landau_sum(1 << 64, 1)
+        with self.assertRaises(ValueError):
+            t.landau_coefficients(6, 1, 1)
+        with self.assertRaises(ValueError):
+            t.compare(1, 2, 16)
+        with self.assertRaises(ValueError):
+            t.certified_through(16)
+        with self.assertRaises(ValueError):
+            ZeroTable.isolate(Interval(-2, 2), 1e-12)

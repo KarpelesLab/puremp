@@ -3,7 +3,9 @@ use super::*;
 use crate::lfunctions::{DirichletSeries, QExpansion, ramanujan_tau};
 
 mod enclosure;
+mod spectral;
 pub use enclosure::*;
+pub use spectral::*;
 
 /// Integer coefficients a(1), …, a(N) of a finite Dirichlet series.
 pub struct PurempDirichletSeries(DirichletSeries);

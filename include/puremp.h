@@ -1082,6 +1082,62 @@ void puremp_complex_interval_free(PurempComplexInterval *z);
 PurempInterval *puremp_complex_interval_real(const PurempComplexInterval *z);
 PurempInterval *puremp_complex_interval_imag(const PurempComplexInterval *z);
 
+/* --- Verified zero tables and smoothed explicit formulas ---
+ * Zeta uses positive heights. Primitive characters use signed heights.
+ * Bracket arrays contain 1..1024 (zeta) or 1..8192 (character) disjoint
+ * intervals in ascending order. Tables own all their data and are immutable.
+ * The accessors return independent handles. Indexes start at zero.
+ * Length functions return SIZE_MAX on error and precision returns zero. */
+typedef struct PurempZeroTable PurempZeroTable;
+typedef struct PurempWeilComparison PurempWeilComparison;
+typedef struct PurempComplexIntervalList PurempComplexIntervalList;
+PurempZeroTable *puremp_zeta_zero_table_isolate(const PurempInterval *t,
+    const PurempFloat *tolerance, size_t budget);
+PurempZeroTable *puremp_character_zero_table_isolate(const PurempCharacter *c,
+    const PurempInterval *t, const PurempFloat *tolerance, size_t budget);
+PurempZeroTable *puremp_zeta_zero_table_from_brackets(const PurempInterval *const *brackets, size_t count);
+PurempZeroTable *puremp_character_zero_table_from_brackets(const PurempCharacter *c,
+    const PurempInterval *const *brackets, size_t count);
+void puremp_zero_table_free(PurempZeroTable *t);
+size_t puremp_zero_table_len(const PurempZeroTable *t);
+uint64_t puremp_zero_table_precision(const PurempZeroTable *t);
+PurempInterval *puremp_zero_table_get(const PurempZeroTable *t, size_t index);
+/* Return a certified copy or NULL for a mismatch or inconclusive count.
+ * The cutoff is symmetric for character tables. complete_through returns
+ * NULL if no completeness certificate is present. */
+PurempZeroTable *puremp_zero_table_certified_through(const PurempZeroTable *t,
+    const PurempFloat *height, size_t budget);
+PurempFloat *puremp_zero_table_complete_through(const PurempZeroTable *t);
+PurempInterval *puremp_zero_table_remaining_reciprocal_mass(const PurempZeroTable *t);
+PurempComplexInterval *puremp_zero_table_exponential_sum(const PurempZeroTable *t, const PurempFloat *x);
+/* Enclosures of finite sums only, with no bound on coefficient recovery.
+ * For prime powers through exponent 256, divide by log(prime) and keep
+ * just the real part for zeta. */
+PurempComplexInterval *puremp_zero_table_landau_sum(const PurempZeroTable *t,
+    const PurempFloat *height, uint64_t m);
+PurempComplexIntervalList *puremp_zero_table_landau_coefficients(const PurempZeroTable *t,
+    const PurempFloat *height, size_t prime, size_t through);
+void puremp_complex_interval_list_free(PurempComplexIntervalList *v);
+size_t puremp_complex_interval_list_len(const PurempComplexIntervalList *v);
+PurempComplexInterval *puremp_complex_interval_list_get(const PurempComplexIntervalList *v, size_t index);
+/* Smoothed formula with both remainders bounded. Use 2 <= sigma <= 256,
+ * 1 <= power <= 256. through is the last integer in the finite prime sum.
+ * The series variant alone computes a finite sum with no remainder. */
+PurempInterval *puremp_dirichlet_series_weil_sum(const PurempDirichletSeries *a,
+    uint32_t sigma, uint32_t power, uint64_t precision);
+PurempWeilComparison *puremp_zero_table_compare(const PurempZeroTable *t,
+    uint32_t sigma, uint32_t power, size_t through);
+void puremp_weil_comparison_free(PurempWeilComparison *c);
+PurempInterval *puremp_weil_comparison_poles(const PurempWeilComparison *c);
+PurempInterval *puremp_weil_comparison_archimedean(const PurempWeilComparison *c);
+PurempFloat *puremp_weil_comparison_prime_tail(const PurempWeilComparison *c);
+PurempFloat *puremp_weil_comparison_zero_tail(const PurempWeilComparison *c);
+PurempComplexInterval *puremp_weil_comparison_primes(const PurempWeilComparison *c);
+PurempComplexInterval *puremp_weil_comparison_zeros(const PurempWeilComparison *c);
+PurempComplexInterval *puremp_weil_comparison_arithmetic(const PurempWeilComparison *c);
+PurempComplexInterval *puremp_weil_comparison_spectral(const PurempWeilComparison *c);
+PurempComplexInterval *puremp_weil_comparison_intersection(const PurempWeilComparison *c);
+
 /* --- Local Euler factors ---
  *
  * A factor is 1/P(X) with integral coefficients and P(0) = 1.

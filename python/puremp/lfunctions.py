@@ -17,7 +17,7 @@ __all__ = [
     "PeriodicDirichletSeries", "QuadraticIdealPlan", "QuadraticZeta",
     "EisensteinSeries", "QExpansion", "ModularFormBasis", "LevelOneCuspForm", "ManinRelations", "CriticalPeriods",
     "HeckeEigenforms", "HeckeEmbeddings", "HeckePeriodRelations", "ComplexInterval",
-    "WeilDeligne", "WeilDeligneBlock",
+    "WeilDeligne", "WeilDeligneBlock", "ZeroTable", "WeilComparison",
 ]
 
 
@@ -603,6 +603,7 @@ _factor.optional("scale_parameters", _E, _E, _I)
 _factor.optional("twist", _E, _E, _H, _Size)
 
 _series.optional("new", _S, _M)
+_series.optional("weil_sum", _V, _S, _U32, _U32, _U64)
 for _name in ("unit", "zeta", "ramanujan_tau"):
     _series.optional(_name, _S, _Size)
 _series.optional("from_character", _S, _H, _Size)
@@ -961,6 +962,11 @@ class DirichletSeries(_Object):
 
     __slots__ = ()
     _api = _series
+
+    def weil_sum(self, sigma, power, precision=53):
+        """Finite smoothed sum of logarithmic derivative coefficients over this prefix."""
+        return self._call("weil_sum", self, _integer(sigma, 32), _integer(power, 32),
+                          _precision(precision), result=Interval)
 
     def __new__(cls, coefficients):
         return cls._call("new", Matrix([coefficients]))
@@ -2515,3 +2521,180 @@ class WeilDeligne(_Object):
 
     def scaled_adjoint(self, scale):
         return self._call("scaled_adjoint", self, Int(scale))
+
+
+_zt = _API("zero_table", aggregate=True)
+_zeta_tables = _API("zeta_zero_table", aggregate=True)
+_wc = _API("weil_comparison", aggregate=True)
+_boxes = _API("complex_interval_list", aggregate=True)
+_ZT, _WC = _zt.ptr, _wc.ptr
+_zeta_tables.optional("isolate", _ZT, _V, _F, _Size)
+_zeta_tables.optional("from_brackets", _ZT, _ct.POINTER(_V), _Size)
+_ch.optional("zero_table_isolate", _ZT, _H, _V, _F, _Size)
+_ch.optional("zero_table_from_brackets", _ZT, _H, _ct.POINTER(_V), _Size)
+_zt.optional("len", _Size, _ZT)
+_zt.optional("precision", _U64, _ZT)
+_zt.optional("get", _V, _ZT, _Size)
+_zt.optional("complete_through", _F, _ZT)
+_zt.optional("certified_through", _ZT, _ZT, _F, _Size)
+_zt.optional("remaining_reciprocal_mass", _V, _ZT)
+_zt.optional("exponential_sum", _box.ptr, _ZT, _F)
+_zt.optional("landau_sum", _box.ptr, _ZT, _F, _U64)
+_zt.optional("landau_coefficients", _boxes.ptr, _ZT, _F, _Size, _Size)
+_zt.optional("compare", _WC, _ZT, _U32, _U32, _Size)
+_boxes.optional("len", _Size, _boxes.ptr)
+_boxes.optional("get", _box.ptr, _boxes.ptr, _Size)
+for _name in ("poles", "archimedean"):
+    _wc.optional(_name, _V, _WC)
+for _name in ("prime_tail", "zero_tail"):
+    _wc.optional(_name, _F, _WC)
+for _name in ("primes", "zeros", "arithmetic", "spectral", "intersection"):
+    _wc.optional(_name, _box.ptr, _WC)
+
+
+class ZeroTable(_Object):
+    """Immutable simple-zero brackets for zeta or a primitive character.
+
+    Use isolate or from_brackets. Zeta uses positive heights. With a
+    character, pass signed heights and include both signs for a symmetric
+    cutoff. Brackets are independent of the lifetimes of the original inputs.
+    """
+
+    __slots__ = ()
+    _api = _zt
+
+    def __new__(cls):
+        raise TypeError("use ZeroTable.isolate or ZeroTable.from_brackets")
+
+    @classmethod
+    def _construct(cls, name, character, *args):
+        if character is None:
+            ptr = _zeta_tables.require(name)(*args)
+        else:
+            _expect(character, DirichletCharacter)
+            ptr = _ch.require("zero_table_" + name)(character, *args)
+        return cls._own(ptr, ValueError)
+
+    @classmethod
+    def isolate(cls, window, tolerance, budget=1024, *, character=None):
+        """Isolate all critical-line zeros in an Interval."""
+        _expect(window, Interval)
+        if not isinstance(tolerance, Float):
+            tolerance = Float(tolerance, window.precision, RoundingMode.TOWARD_NEGATIVE)
+        return cls._construct("isolate", character, window, tolerance, _size(budget))
+
+    @classmethod
+    def from_brackets(cls, brackets, *, character=None):
+        """Verify a nonempty sequence of disjoint brackets in increasing order."""
+        limit = 1024 if character is None else 8192
+        owners = tuple(_expect(x, Interval) for x in _islice(brackets, limit + 1))
+        if not 1 <= len(owners) <= limit:
+            raise ValueError(f"expected between 1 and {limit} brackets")
+        ptrs = (_V * len(owners))(*(x._as_parameter_ for x in owners))
+        return cls._construct("from_brackets", character, ptrs, len(owners))
+
+    def __len__(self):
+        return _checked(_zt.len(self), _MAX_SIZE)
+
+    def __getitem__(self, index):
+        if isinstance(index, slice):
+            return tuple(self[j] for j in range(*index.indices(len(self))))
+        index = _index(index)
+        if index < 0:
+            index += len(self)
+        if not 0 <= index < len(self):
+            raise IndexError("zero table index out of range")
+        return self._call("get", self, index, result=Interval)
+
+    @property
+    def precision(self):
+        return _checked(_zt.precision(self), 0)
+
+    def _real(self, x):
+        return x if isinstance(x, Float) else Float(x, self.precision)
+
+    @property
+    def complete_through(self):
+        """Highest certified cutoff or None if there is no certificate."""
+        ptr = _zt.require("complete_through")(self)
+        return Float._own(ptr) if ptr else None
+
+    def certified_through(self, height, budget=1024):
+        """Return a certified copy or raise ValueError if the count fails to match."""
+        return self._call("certified_through", self, self._real(height), _size(budget))
+
+    def remaining_reciprocal_mass(self):
+        """Return an interval for the omitted mass used to bound the spectral tail."""
+        return self._call("remaining_reciprocal_mass", self, result=Interval)
+
+    def exponential_sum(self, x):
+        """Enclose the sum of exp(i gamma x) over all stored ordinates."""
+        return self._call("exponential_sum", self, self._real(x), result=_Enclosure).intervals()
+
+    def landau_sum(self, m, height):
+        """Enclose the finite Landau sum at m, without an asymptotic error bound."""
+        return self._call("landau_sum", self, self._real(height), _integer(m, 64),
+                          result=_Enclosure).intervals()
+
+    def landau_coefficients(self, prime, through, height):
+        """Finite prime-power estimates divided by log(prime), real for zeta."""
+        boxes = _zt.require("landau_coefficients")(self, self._real(height),
+                                                   _size(prime), _size(through))
+        if not boxes:
+            raise ValueError("failed to compute Landau coefficients")
+        try:
+            return tuple(_Enclosure._own(_boxes.get(boxes, i)).intervals()
+                         for i in range(_checked(_boxes.len(boxes), _MAX_SIZE)))
+        finally:
+            _boxes.free(boxes)
+
+    def compare(self, sigma, power, through):
+        """Compare the smoothed prime sum through an integer cutoff with the zero sum."""
+        return self._call("compare", self, _integer(sigma, 32), _integer(power, 32),
+                          _size(through), result=WeilComparison)
+
+
+class WeilComparison(_Object):
+    """Terms of a smoothed explicit formula, as returned by ZeroTable.compare."""
+
+    __slots__ = ()
+    _api = _wc
+
+    def __new__(cls):
+        raise TypeError("use ZeroTable.compare")
+
+    @property
+    def poles(self):
+        return self._call("poles", self, result=Interval)
+
+    @property
+    def archimedean(self):
+        return self._call("archimedean", self, result=Interval)
+
+    @property
+    def prime_tail(self):
+        return self._call("prime_tail", self, result=Float)
+
+    @property
+    def zero_tail(self):
+        return self._call("zero_tail", self, result=Float)
+
+    @property
+    def primes(self):
+        return self._call("primes", self, result=_Enclosure).intervals()
+
+    @property
+    def zeros(self):
+        return self._call("zeros", self, result=_Enclosure).intervals()
+
+    def arithmetic(self):
+        """Enclose the infinite sum using the prime-power remainder."""
+        return self._call("arithmetic", self, result=_Enclosure).intervals()
+
+    def spectral(self):
+        """Enclose the infinite sum using the bound for all missing zeros."""
+        return self._call("spectral", self, result=_Enclosure).intervals()
+
+    def intersection(self):
+        """Intersect both enclosures component by component."""
+        return self._call("intersection", self, result=_Enclosure).intervals()

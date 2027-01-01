@@ -1,0 +1,245 @@
+//! Reusable verified zero tables and explicit formulas.
+use super::*;
+use crate::{
+    Interval,
+    lfunctions::{
+        DirichletWeilComparison, DirichletZeroTable, WeilComparison, WeilKernel, ZetaZeroTable,
+    },
+};
+
+#[derive(Clone)]
+enum Table {
+    Zeta(ZetaZeroTable),
+    Character(DirichletZeroTable<'static>),
+}
+// The opaque handle already boxes each result. Indirection inside it
+// would add a second allocation to both variants.
+#[allow(clippy::large_enum_variant)]
+enum Comparison {
+    Zeta(WeilComparison),
+    Character(DirichletWeilComparison),
+}
+
+/// An immutable table. Character tables retain an independent character.
+pub struct PurempZeroTable(Table);
+/// Arithmetic and spectral enclosures including both error bounds.
+pub struct PurempWeilComparison(Comparison);
+/// A list of complex enclosures, in increasing prime-power order.
+pub struct PurempComplexIntervalList(Vec<Complex<Interval>>);
+aggregate::release!(puremp_zero_table_free, PurempZeroTable);
+aggregate::release!(puremp_weil_comparison_free, PurempWeilComparison);
+aggregate::release!(puremp_complex_interval_list_free, PurempComplexIntervalList);
+
+macro_rules! on_table {
+    ($t:expr, $method:ident($($arg:expr),*)) => {
+        match $t {
+            Table::Zeta(v) => v.$method($($arg),*),
+            Table::Character(v) => v.$method($($arg),*),
+        }
+    };
+}
+
+operation! {
+    /// Isolate the positive zeta ordinates in a nonnegative window.
+    fn puremp_zeta_zero_table_isolate(t: PurempInterval, tolerance: PurempFloat; budget: usize) -> PurempZeroTable {
+        ZetaZeroTable::isolate(t, tolerance, budget).ok().map(Table::Zeta)
+    }
+}
+operation! {
+    /// Isolate signed ordinates for a primitive character.
+    fn puremp_character_zero_table_isolate(c: PurempCharacter, t: PurempInterval, tolerance: PurempFloat; budget: usize) -> PurempZeroTable {
+        Some(Table::Character(DirichletZeroTable::isolate(c, t, tolerance, budget).ok()?.into_owned()))
+    }
+}
+
+// Safety: The input array must meet the requirements of handle_refs.
+unsafe fn brackets(
+    ptr: *const *const PurempInterval,
+    count: usize,
+    limit: usize,
+) -> Option<Vec<Interval>> {
+    if count == 0 || count > limit {
+        return None;
+    }
+    let items = unsafe { handle_refs(ptr, count, |x| &x.0) }?;
+    Some(items.into_iter().cloned().collect())
+}
+
+/// Reverify up to 1024 positive zeta brackets. Returns null on error.
+///
+/// # Safety
+/// A non-null array must hold count pointers to live intervals or null.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn puremp_zeta_zero_table_from_brackets(
+    ptr: *const *const PurempInterval,
+    count: usize,
+) -> *mut PurempZeroTable {
+    catch_pointer(|| {
+        let items = unsafe { brackets(ptr, count, 1024) }?;
+        let table = ZetaZeroTable::from_brackets(&items).ok()?;
+        Some(Box::into_raw(Box::new(PurempZeroTable(Table::Zeta(table)))))
+    })
+}
+
+/// Reverify up to 8192 signed brackets. Returns null on error.
+///
+/// # Safety
+/// The character must be live or null. A non-null array must hold
+/// count pointers to live intervals or null.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn puremp_character_zero_table_from_brackets(
+    c: *const PurempCharacter,
+    ptr: *const *const PurempInterval,
+    count: usize,
+) -> *mut PurempZeroTable {
+    catch_pointer(|| {
+        let c = &unsafe { c.as_ref() }?.0;
+        let items = unsafe { brackets(ptr, count, 8192) }?;
+        let table = DirichletZeroTable::from_brackets(c, &items)
+            .ok()?
+            .into_owned();
+        Some(Box::into_raw(Box::new(PurempZeroTable(Table::Character(
+            table,
+        )))))
+    })
+}
+inspect!(
+    puremp_zero_table_len(t: PurempZeroTable) -> usize,
+    usize::MAX,
+    on_table!(t, ordinates()).len(),
+    "Number of ordinates, or SIZE_MAX on error."
+);
+inspect!(
+    puremp_zero_table_precision(t: PurempZeroTable) -> u64,
+    0,
+    on_table!(t, precision()),
+    "Output precision, or zero on error."
+);
+operation! {
+    /// Copy the bracket at a zero-based index.
+    fn puremp_zero_table_get(t: PurempZeroTable; index: usize) -> PurempInterval {
+        on_table!(t,ordinates()).get(index).cloned()
+    }
+}
+operation! {
+    /// Copy the table and certify its completeness through height h.
+    /// Returns null on a mismatch or an inconclusive count.
+    fn puremp_zero_table_certified_through(t: PurempZeroTable, h: PurempFloat; budget: usize) -> PurempZeroTable {
+        let mut copy = t.clone();
+        on_table!(&mut copy,certify_through(h,budget)).ok()?.then_some(copy)
+    }
+}
+operation! {
+    /// Highest successful cutoff, or null if none has been certified.
+    fn puremp_zero_table_complete_through(t: PurempZeroTable) -> PurempFloat {
+        on_table!(t,complete_through()).cloned()
+    }
+}
+operation! {
+    /// Remaining reciprocal mass used by the spectral remainder bound.
+    fn puremp_zero_table_remaining_reciprocal_mass(t: PurempZeroTable) -> PurempInterval {
+        on_table!(t,remaining_reciprocal_mass()).ok()
+    }
+}
+operation! {
+    /// Sum exp(i gamma x) over the stored ordinates.
+    fn puremp_zero_table_exponential_sum(t: PurempZeroTable, x: PurempFloat) -> PurempComplexInterval {
+        on_table!(t,checked_exponential_sum(x)).ok()
+    }
+}
+operation! {
+    /// Enclose the finite Landau sum only.
+    fn puremp_zero_table_landau_sum(t: PurempZeroTable, h: PurempFloat; m: u64) -> PurempComplexInterval {
+        on_table!(t,checked_landau_sum(m,h)).ok()
+    }
+}
+
+fn real(x: Interval) -> Complex<Interval> {
+    let zero = Interval::point(Float::zero(x.precision()));
+    Complex::new(x, zero)
+}
+
+operation! {
+    /// Enclose finite prime-power estimates divided by log p. For zeta
+    /// only the real part of the sum enters the estimate.
+    fn puremp_zero_table_landau_coefficients(t: PurempZeroTable, h: PurempFloat; prime: usize, through: usize) -> PurempComplexIntervalList {
+        match t {
+            Table::Zeta(v) => Some(v.checked_landau_coefficients(prime, through, h).ok()?.into_iter().map(real).collect()),
+            Table::Character(v) => v.checked_landau_coefficients(prime, through, h).ok(),
+        }
+    }
+}
+inspect!(
+    puremp_complex_interval_list_len(v: PurempComplexIntervalList) -> usize,
+    usize::MAX,
+    v.len(),
+    "Number of complex intervals, or SIZE_MAX on error."
+);
+operation! {
+    /// Independent copy of one complex interval.
+    fn puremp_complex_interval_list_get(v: PurempComplexIntervalList; index: usize) -> PurempComplexInterval {
+        v.get(index).cloned()
+    }
+}
+
+operation! {
+    /// Compare the smoothed prime sum with the spectral formula.
+    fn puremp_zero_table_compare(t: PurempZeroTable; sigma: u32, power: u32, through: usize) -> PurempWeilComparison {
+        let kernel = WeilKernel::new(sigma, power).ok()?;
+        match t {
+            Table::Zeta(v) => kernel.compare(v, through).ok().map(Comparison::Zeta),
+            Table::Character(v) => kernel.compare_character(v, through).ok().map(Comparison::Character),
+        }
+    }
+}
+operation! {
+    /// Weighted logarithmic derivative sum through the given series prefix.
+    fn puremp_dirichlet_series_weil_sum(a: PurempDirichletSeries; sigma: u32, power: u32, precision: u64) -> PurempInterval {
+        WeilKernel::new(sigma,power).ok()?.series_sum(a,precision).ok()
+    }
+}
+
+macro_rules! field {
+    ($name:ident, $field:ident, $out:ident) => {
+        operation! {
+            #[doc=concat!("Copy the ", stringify!($field), " term of the explicit formula.")]
+            fn $name(c: PurempWeilComparison) -> $out {
+                Some(match c {
+                    Comparison::Zeta(v) => v.$field.clone(),
+                    Comparison::Character(v) => v.$field.clone(),
+                })
+            }
+        }
+    };
+}
+field!(puremp_weil_comparison_poles, poles, PurempInterval);
+field!(
+    puremp_weil_comparison_archimedean,
+    archimedean,
+    PurempInterval
+);
+field!(puremp_weil_comparison_prime_tail, prime_tail, PurempFloat);
+field!(puremp_weil_comparison_zero_tail, zero_tail, PurempFloat);
+
+macro_rules! enclosure {
+    ($name:ident, $v:ident, $body:expr) => {
+        operation! {
+            #[doc=concat!("Independent complex enclosure returned by ", stringify!($name), ".")]
+            fn $name(c: PurempWeilComparison) -> PurempComplexInterval {
+                Some(match c {
+                    Comparison::Zeta($v) => real($body),
+                    Comparison::Character($v) => $body,
+                })
+            }
+        }
+    };
+}
+enclosure!(puremp_weil_comparison_primes, v, v.primes.clone());
+enclosure!(puremp_weil_comparison_zeros, v, v.zeros.clone());
+enclosure!(puremp_weil_comparison_arithmetic, v, v.arithmetic());
+enclosure!(puremp_weil_comparison_spectral, v, v.spectral());
+enclosure!(
+    puremp_weil_comparison_intersection,
+    v,
+    v.intersection().ok()?
+);

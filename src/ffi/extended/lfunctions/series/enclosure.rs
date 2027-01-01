@@ -3,7 +3,7 @@ use super::*;
 use crate::Interval;
 
 /// A rectangular enclosure with independent real and imaginary intervals.
-pub struct PurempComplexInterval(Complex<Interval>);
+pub struct PurempComplexInterval(pub(super) Complex<Interval>);
 aggregate::release!(puremp_complex_interval_free, PurempComplexInterval);
 
 operation! {

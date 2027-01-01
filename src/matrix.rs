@@ -1796,6 +1796,8 @@ impl Matrix<crate::rational::Rational> {
 mod echelon;
 #[cfg(feature = "rational")]
 mod jordan;
+#[cfg(all(feature = "rational", feature = "poly"))]
+mod polynomial;
 #[cfg(feature = "rational")]
 mod regression;
 

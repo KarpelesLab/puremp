@@ -179,12 +179,14 @@ impl Echelon {
     }
 }
 
+pub(super) const RANK_PRIME: u64 = 65521;
+
 // Each pivot over a small prime field certifies a nonzero integer
 // minor. Continue past missing pivots when a lower bound is useful.
 // Multiply each row by the product of its denominators via prefix and
 // suffix products, so even multiples of the prime require no inverses.
 fn modular_rank<const FULL_ONLY: bool>(a: &Matrix<Q>) -> usize {
-    const P: u64 = 65521;
+    const P: u64 = RANK_PRIME;
     fn reduce(x: &Int) -> u64 {
         let r = x.limbs().iter().rev().fold(0, |r, &w| {
             (r * ((1u128 << 64) % P as u128) as u64 + w % P) % P
@@ -214,10 +216,20 @@ fn modular_rank<const FULL_ONLY: bool>(a: &Matrix<Q>) -> usize {
             }
         }
     }
+    rank_mod_prime::<FULL_ONLY>(&mut values, a.rows, n)
+}
+
+// Row-major entries reduced modulo RANK_PRIME.
+pub(super) fn rank_mod_prime<const FULL_ONLY: bool>(
+    values: &mut [u64],
+    height: usize,
+    n: usize,
+) -> usize {
+    const P: u64 = RANK_PRIME;
     let mut r = 0;
     for col in 0..n {
-        let Some(i) = (r..a.rows).find(|&i| values[i * n + col] != 0) else {
-            if FULL_ONLY && n - col - 1 < a.rows.min(n) - r {
+        let Some(i) = (r..height).find(|&i| values[i * n + col] != 0) else {
+            if FULL_ONLY && n - col - 1 < height.min(n) - r {
                 return r;
             }
             continue;
@@ -238,7 +250,7 @@ fn modular_rank<const FULL_ONLY: bool>(a: &Matrix<Q>) -> usize {
             }
         }
         r += 1;
-        if r == a.rows {
+        if r == height {
             break;
         }
     }
@@ -383,6 +395,30 @@ impl Matrix<Q> {
             return (basis, free);
         }
         Echelon::new(self, 0, None).kernel(self.cols)
+    }
+
+    // Return just the first monic relation. A long Krylov block can
+    // have many further dependent columns whose relations are unused.
+    #[cfg(feature = "poly")]
+    pub(super) fn first_column_relation(&self) -> Option<Vec<Q>> {
+        let e = Echelon::new(self, 0, None);
+        let degree = e
+            .pivots
+            .iter()
+            .enumerate()
+            .take_while(|(i, j)| *i == **j)
+            .count();
+        if degree == self.cols {
+            return None;
+        }
+        let mut c: Vec<_> = e
+            .coordinates(degree)
+            .iter()
+            .take(degree)
+            .map(Q::neg)
+            .collect();
+        c.push(Q::ONE);
+        Some(c)
     }
 
     // During a Jordan chain calculation, retain the original column

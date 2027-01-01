@@ -102,6 +102,35 @@ uses ordinary fraction arithmetic. Compact integer blocks use signed
 products proves every partial sum fits. Larger entries retain
 multiprecision arithmetic.
 
+## Matrix polynomials and recurrences
+
+Enable `poly` in addition to `matrix` and `rational`. Coefficients
+are in ascending order. For square A, `minimal_polynomial()` gives
+the monic polynomial of least degree with f(A) = 0. It divides
+`characteristic_polynomial()`. The minimal polynomial of an empty
+matrix is one. Rectangular inputs give `None`.
+
+Use `minimal_polynomial_on(&b)` for the shortest common recurrence
+of the columns of B, AB, A²B, … . If the coefficients are
+c₀, …, cₖ₋₁, 1, then AᵏB = −Σ cᵢ AⁱB. A column can see only part
+of a Jordan chain, so the recurrence may be shorter than for A itself.
+The zero input has polynomial one.
+
+The implementation first checks diagonal structure. A full-rank
+Krylov matrix modulo a small prime certifies that the minimal and
+characteristic polynomials coincide. An inconclusive reduction leads
+to exact fraction-free elimination. After finding the least common
+annihilator f for some columns, the next column v only requires a
+relation g for f(A)v. Every common annihilator must be divisible by f,
+so f g is again minimal. No eigenvalue factorization is required.
+
+`evaluate_polynomial(&f)` uses blocks of matrix powers for higher
+degrees. For a narrow input B, `apply_polynomial(&f, &b)` evaluates
+f(A)B by Horner's rule without constructing f(A).
+`evaluate_rational_function(&p, &q)` solves q(A) X = p(A) and
+returns `None` if the denominator is singular, including removable
+poles in the expression as supplied.
+
 ## Rational Jordan chains
 
 For a supplied rational eigenvalue λ, `jordan_block_lengths(&lambda)`

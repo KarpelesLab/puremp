@@ -230,7 +230,7 @@ precision while rounding up. `x.round(80)` changes precision to 80 bits.
 | Arithmetic | `sqrt`, `cbrt`, `rootn(n)`, `recipSqrt`, `pow`, `powi(n)`, `powRatio(n, d)`, `hypot`, `agm`, `fma(multiplier, addend)` with one rounding |
 | Exponentials and logarithms | `exp`, `exp2`, `exp10`, `expm1`, `ln`, `log2`, `log10`, `log1p`, `log1mexp`, `logaddexp` |
 | Shifted functions | `exp2m1`, `exp10m1`, `log2p1`, `log10p1` |
-| Exponential ratio and log remainder | `exprel` for (exp(x) − 1)/x with value 1 at zero, `log1pmx` for ln(1 + x) − x |
+| Exponential ratio and remainders | `exprel` for (exp(x) − 1)/x with value 1 at zero, `expm1mx` for exp(x) − 1 − x, `log1pmx` for ln(1 + x) − x |
 | Cosine minus one | `cosm1` (radians), `cospiM1` (half turns) |
 | Probability transforms | `sigmoid`, `softplus`, `logSigmoid`, `logit` for inputs strictly between 0 and 1 |
 | Cardinal sines | `sinc` for sin(x)/x, `sincpi` for sin(πx)/(πx), both 1 at zero |
@@ -396,6 +396,11 @@ the other arguments. Scalar methods default to the input precision.
   indices. The combined result exposes independent `loss` and `gradient`
   handles. For nonnegative class weights use `softmaxWeightedCrossEntropy`
   or `softmaxWeightedCrossEntropyWithGradient` with a second vector.
+- `softmaxEntropyWithGradient` exposes `loss` (entropy) and `gradient`.
+  `softmaxKlDivergenceWithGradients(other, …)` and
+  `cosineSimilarityWithGradients(other, …)` return `value` and independent
+  gradient vectors `dx` and `dy` in input order. For the reverse derivative
+  of log probabilities use `logSoftmaxVjp(upstream, …)`.
 - Use `cosineSimilarity(other, …)`, `l2Normalize`, `layerNorm(epsilon, …)`
   and `rmsNorm(epsilon, …)` on vectors. For a directional derivative use
   `softmaxJvp`, `logSoftmaxJvp`, `l2NormalizeJvp`, `layerNormJvp` or

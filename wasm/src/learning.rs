@@ -35,6 +35,7 @@ vectors! {
     log_softmax => logSoftmax: checked_log_softmax;
     softmax_jvp => softmaxJvp: checked_softmax_jvp, direction:FloatVector;
     log_softmax_jvp => logSoftmaxJvp: checked_log_softmax_jvp, direction:FloatVector;
+    log_softmax_vjp => logSoftmaxVjp: checked_log_softmax_vjp, upstream:FloatVector;
     l2_normalize => l2Normalize: checked_l2_normalize;
     l2_normalize_jvp => l2NormalizeJvp: checked_l2_normalize_jvp, direction:FloatVector;
     layer_norm => layerNorm: checked_layer_norm, epsilon:Float;
@@ -59,8 +60,68 @@ impl LossGradient {
     }
 }
 
+/// A scalar and its two gradients, in input order.
+#[wasm_bindgen]
+pub struct PairGradients(Float, FloatVector, FloatVector);
+
+impl PairGradients {
+    fn wrap((value, dx, dy): (F, Vec<F>, Vec<F>)) -> JsResult<Self> {
+        Ok(Self(Float::wrap(value)?, vector(dx)?, vector(dy)?))
+    }
+}
+
+#[wasm_bindgen]
+impl PairGradients {
+    #[wasm_bindgen(getter)]
+    pub fn value(&self) -> JsResult<Float> {
+        Float::wrap(self.0.0.clone())
+    }
+    #[wasm_bindgen(getter)]
+    pub fn dx(&self) -> FloatVector {
+        self.1.copy()
+    }
+    #[wasm_bindgen(getter)]
+    pub fn dy(&self) -> FloatVector {
+        self.2.copy()
+    }
+}
+
 #[wasm_bindgen]
 impl FloatVector {
+    #[wasm_bindgen(js_name=softmaxEntropyWithGradient)]
+    pub fn entropy_gradient(&self, precision: f64, mode: Option<String>) -> JsResult<LossGradient> {
+        let (h, g) =
+            F::checked_softmax_entropy_with_gradient(&self.0, bits(precision)?, rounding(mode)?)?;
+        Ok(LossGradient(Float::wrap(h)?, vector(g)?))
+    }
+    #[wasm_bindgen(js_name=softmaxKlDivergenceWithGradients)]
+    pub fn kl_gradients(
+        &self,
+        other: &FloatVector,
+        precision: f64,
+        mode: Option<String>,
+    ) -> JsResult<PairGradients> {
+        PairGradients::wrap(F::checked_softmax_kl_divergence_with_gradients(
+            &self.0,
+            &other.0,
+            bits(precision)?,
+            rounding(mode)?,
+        )?)
+    }
+    #[wasm_bindgen(js_name=cosineSimilarityWithGradients)]
+    pub fn cosine_gradients(
+        &self,
+        other: &FloatVector,
+        precision: f64,
+        mode: Option<String>,
+    ) -> JsResult<PairGradients> {
+        PairGradients::wrap(F::checked_cosine_similarity_with_gradients(
+            &self.0,
+            &other.0,
+            bits(precision)?,
+            rounding(mode)?,
+        )?)
+    }
     #[wasm_bindgen(js_name=softmaxEntropy)]
     pub fn softmax_entropy(&self, precision: f64, mode: Option<String>) -> JsResult<Float> {
         Float::wrap(F::checked_softmax_entropy(

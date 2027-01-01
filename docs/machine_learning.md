@@ -319,7 +319,8 @@ processes independent query rows concurrently.
 fixed head. It owns the data, so callers can drop the input matrices.
 Use `apply` for the weighted values or `weights` for probabilities,
 passing the queries, mask, precision and rounding mode on each call.
-`apply_parallel` distributes query rows with the `parallel` feature.
+`apply_parallel` and `weights_parallel` distribute query rows with the
+`parallel` feature.
 
 For a query chunk starting at absolute position `offset`,
 `apply_window(&q, offset, width, p, m)` visits only the last `width`
@@ -344,10 +345,29 @@ let out = plan.apply_window(&q, 2, 2, 80, Nearest)?;
 assert_eq!(out.as_slice(), [f(4.), f(6.)]);
 let w = plan.weights_window(&q, 0, 2, 80, Nearest)?;
 assert_eq!(w.as_slice(), [f(1.), f(0.), f(0.5), f(0.5)]);
+let g = Matrix::filled(f(1.), 2, 1);
+let (dq, dk, dv) = plan.vjp_window(&q, &g, 2, 2, 80, Nearest)?;
+assert_eq!(dq, q);
+assert_eq!(dk, keys);
+assert_eq!(dv.as_slice(), [f(0.), f(0.5), f(1.), f(0.5)]);
+let tangent = plan.jvp_window(&q, (&q, &keys, &values), 2, 2, 80, Nearest)?;
+assert_eq!(tangent, out);
 # Ok::<(), puremp::Error>(())
 ```
 
 ### Differentiating attention
+
+A plan accepts `jvp(&q, (&dq, &dk, &dv), mask, p, m)` and
+`vjp(&q, &upstream, mask, p, m)`. Replace `mask` with `offset, width`
+in `jvp_window` and `vjp_window` to avoid allocating an explicit mask.
+All directions and gradients have the full shapes of their inputs.
+Keys outside every window receive exact zero gradients. Temporary
+score and tangent arrays use one entry per visible key.
+
+All four methods have `_parallel` variants. Reverse mode computes
+query contributions in bounded batches. It combines them in query
+order before rounding, so the thread count does not change results.
+Calls with very large individual rows can fall back to serial evaluation.
 
 Pass the three directions together to
 `checked_scaled_dot_product_attention_jvp`. For fixed visibility, let

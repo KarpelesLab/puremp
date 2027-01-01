@@ -417,6 +417,17 @@ fn streaming_and_transposed_reverse_reductions_agree() -> Result<()> {
     for m in [Nearest, TowardNegative, TowardPositive] {
         let (q, k, v) = run(1, m)?;
         let (dq, dk, dv) = run(256, m)?;
+        #[cfg(feature = "parallel")]
+        {
+            let repeated = Matrix::from_fn(256, 2, |_, c| f(1. + c as f64));
+            let g = Matrix::filled(f(-3.), 256, 1);
+            let mask = Matrix::from_fn(256, n, |_, j| j == 0 || j == n - 1);
+            let plan = puremp::AttentionPlan::new(&keys, &values)?;
+            let (a, b, c) = puremp::parallel::with_threads(3, || {
+                plan.vjp_parallel(&repeated, &g, Explicit(&mask), 53, m)
+            })?;
+            assert_eq!((&a, &b, &c), (&dq, &dk, &dv));
+        }
         for row in dq.as_slice().as_chunks::<2>().0 {
             assert_eq!(row, q.as_slice());
         }
@@ -583,6 +594,11 @@ fn cached_attention_derivatives() -> Result<()> {
                         forward
                     );
                     assert_eq!(plan.jvp_parallel(&q, dir, mask, p, m)?, forward);
+                    assert_eq!(
+                        plan.vjp_window_parallel(&q, &g, offset, width, p, m)?,
+                        reverse
+                    );
+                    assert_eq!(plan.vjp_parallel(&q, &g, mask, p, m)?, reverse);
                 }
             }
         }

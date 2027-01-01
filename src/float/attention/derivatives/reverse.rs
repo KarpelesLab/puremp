@@ -99,6 +99,13 @@ struct Contribution {
     value: B,
 }
 
+// One pair before multiplication by the query or upstream vector.
+// Uniform rows stay rational even when queries run on separate workers.
+enum Pair {
+    Uniform(Int),
+    Weighted { key: B, value: B },
+}
+
 struct Adjoints {
     keys: Vec<Entry>,
     values: Vec<Entry>,
@@ -133,6 +140,47 @@ impl Adjoints {
             values: Entry::zeros(active * pass.v.cols, w)?,
             columns,
         })
+    }
+
+    fn record(
+        &mut self,
+        pass: &Backward<'_>,
+        query: usize,
+        j: usize,
+        top: Option<u64>,
+        pair: Pair,
+    ) -> Result<()> {
+        let q = pass.q.row(query);
+        let g = pass.g.row(query);
+        let j = j - pass.visibility.first(0);
+        let keys = &mut self.keys[j * q.len()..(j + 1) * q.len()];
+        let values = &mut self.values[j * g.len()..(j + 1) * g.len()];
+        match pair {
+            Pair::Uniform(x) => {
+                let rr = Int::from(top.expect("uniform weights are maximal")).square();
+                for (y, a) in keys.iter_mut().zip(q) {
+                    y.rational(x.mul(a), &rr)?;
+                }
+            }
+            Pair::Weighted { key, value } if self.columns.is_empty() => {
+                for (y, a) in keys.iter_mut().zip(q) {
+                    y.add(&key, a)?;
+                }
+                for (y, a) in values.iter_mut().zip(g) {
+                    y.add(&value, a)?;
+                }
+            }
+            Pair::Weighted { key, value } => {
+                self.columns[j].push(Contribution { query, key, value })
+            }
+        }
+        if let Some(r) = top {
+            let r = Int::from(r);
+            for (y, a) in values.iter_mut().zip(g) {
+                y.rational(a.clone(), &r)?;
+            }
+        }
+        Ok(())
     }
 
     fn reduce(&mut self, pass: &Backward<'_>, w: u64) -> Result<()> {
@@ -171,6 +219,88 @@ struct Backward<'a> {
 }
 
 impl Backward<'_> {
+    fn row(
+        &self,
+        i: usize,
+        dq: &mut Vec<Float>,
+        w: u64,
+        p: u64,
+        m: RoundingMode,
+        emit: impl FnMut(usize, Option<u64>, Pair) -> Result<()>,
+    ) -> Result<Option<B>> {
+        let scores = self.visibility.scores(self.q.row(i), self.k, i)?;
+        let x = Centered::new(&scores, self.g.exponent + self.v.exponent, |j| {
+            dot(self.g.row(i), self.v.row(j))
+        })?;
+        let dist = Distribution::new(&scores, self.k.cols, self.q.exponent + self.k.exponent, w)?;
+        let cov = Covariance::new(&dist, &x, self.k.cols)?;
+        if !cov.query(self.k, p, m, dq)? {
+            return Ok(None);
+        }
+        cov.coefficients(emit)?;
+        Ok(Some(cov.root))
+    }
+
+    fn queries<const PAR: bool>(
+        &self,
+        out: &mut Adjoints,
+        dq: &mut Vec<Float>,
+        w: u64,
+        p: u64,
+        m: RoundingMode,
+    ) -> Result<Option<B>> {
+        let rows = self.q.data.len() / self.q.cols;
+        let mut root = None;
+        #[cfg(feature = "parallel")]
+        if PAR && crate::parallel::workers(rows, 1) > 1 {
+            // Keep bounded batches, including for streaming heads. The
+            // extra 128 bits cover both the dot product and centering
+            // sums (each count fits in 63 bits). Batching never changes
+            // the order of the floating-point or rational reductions.
+            let active = out.values.len() / self.v.cols;
+            let first = self.visibility.first(0) * self.v.cols;
+            let bits = |data: &[Int]| data.iter().map(Int::bit_len).max().unwrap_or(0) as u64;
+            let centered =
+                bits(&self.g.data) + bits(&self.v.data[first..first + out.values.len()]) + 128;
+            let width = self.visibility.width.unwrap_or(active).min(active);
+            let batch = ((1 << 16).min((1 << 25) / w.max(centered)) as usize / width).min(rows);
+            if batch >= 2 {
+                for first in (0..rows).step_by(batch) {
+                    let block = crate::parallel::map_indices(batch.min(rows - first), 1, |i| {
+                        let mut part = Vec::with_capacity(self.q.cols);
+                        let mut pairs = Vec::new();
+                        let root = self.row(first + i, &mut part, w, p, m, |j, top, pair| {
+                            pairs.push((j, top, pair));
+                            Ok(())
+                        })?;
+                        Ok::<_, Error>((part, pairs, root))
+                    });
+                    for (i, result) in block.into_iter().enumerate() {
+                        let (part, pairs, r) = result?;
+                        if r.is_none() {
+                            return Ok(None);
+                        }
+                        root = r;
+                        dq.extend(part);
+                        for (j, top, pair) in pairs {
+                            out.record(self, first + i, j, top, pair)?;
+                        }
+                    }
+                }
+                return Ok(root);
+            }
+        }
+        for i in 0..rows {
+            root = self.row(i, dq, w, p, m, |j, top, pair| {
+                out.record(self, i, j, top, pair)
+            })?;
+            if root.is_none() {
+                return Ok(None);
+            }
+        }
+        Ok(root)
+    }
+
     fn cancellation(&self, key: bool, j: usize, col: usize, entry: &Entry) -> Option<Rational> {
         use alloc::collections::BTreeMap;
         let rows = self.q.data.len() / self.q.cols;
@@ -307,15 +437,19 @@ impl Covariance<'_> {
         Ok(true)
     }
 
-    fn accumulate(&self, pass: &Backward<'_>, query: usize, out: &mut Adjoints) -> Result<()> {
-        let q = pass.q.row(query);
-        let g = pass.g.row(query);
+    fn coefficients(
+        &self,
+        mut emit: impl FnMut(usize, Option<u64>, Pair) -> Result<()>,
+    ) -> Result<()> {
         let dist = self.dist;
-        let r = Int::from(self.r);
-        let rr = r.square();
+        if let [group] = &dist.groups[..] {
+            for ((j, _), x) in group.members.iter().zip(self.x.group(group)) {
+                emit(*j, Some(self.r), Pair::Uniform(x.clone()))?;
+            }
+            return Ok(());
+        }
         let s = &dist.total;
         let rs2 = self.rs.mul(s)?;
-        let uniform = dist.groups.len() == 1;
         let mut tail = BoundsSum::default();
         for group in &dist.groups[1..] {
             tail.push_scaled(&group.weight, &Int::from(group.count()))?;
@@ -330,37 +464,17 @@ impl Covariance<'_> {
             };
             let factor = group.weight.div(&rs2)?;
             for ((j, _), x) in group.members.iter().zip(self.x.group(group)) {
-                let j = *j - pass.visibility.first(0);
-                let keys = &mut out.keys[j * q.len()..(j + 1) * q.len()];
-                let values = &mut out.values[j * g.len()..(j + 1) * g.len()];
-                if uniform {
-                    for (y, a) in keys.iter_mut().zip(q) {
-                        y.rational(x.mul(a), &rr)?;
-                    }
-                } else {
-                    // w_j (S x_j − A) / (r S²) before the common √d.
-                    let centered = s.mul(&B::point(&exact(x)))?.sub(&self.a);
-                    let coeff = factor.mul(&centered)?;
-                    if out.columns.is_empty() {
-                        for (y, a) in keys.iter_mut().zip(q) {
-                            y.add(&coeff, a)?;
-                        }
-                        for (y, a) in values.iter_mut().zip(g) {
-                            y.add(&prob, a)?;
-                        }
-                    } else {
-                        out.columns[j].push(Contribution {
-                            query,
-                            key: coeff,
-                            value: prob.clone(),
-                        });
-                    }
-                }
-                if index == 0 {
-                    for (y, a) in values.iter_mut().zip(g) {
-                        y.rational(a.clone(), &r)?;
-                    }
-                }
+                // w_j (S x_j − A) / (r S²) before the common √d.
+                let centered = s.mul(&B::point(&exact(x)))?.sub(&self.a);
+                let key = factor.mul(&centered)?;
+                emit(
+                    *j,
+                    (index == 0).then_some(self.r),
+                    Pair::Weighted {
+                        key,
+                        value: prob.clone(),
+                    },
+                )?;
             }
         }
         Ok(())
@@ -404,7 +518,7 @@ impl AttentionPlan {
         p: u64,
         m: RoundingMode,
     ) -> Result<(M, M, M)> {
-        self.reverse(q, upstream, Visibility::masked(mask), p, m)
+        self.reverse::<false>(q, upstream, Visibility::masked(mask), p, m)
     }
 
     /// Reverse-mode gradients of [`Self::apply_window`]. The key and
@@ -419,7 +533,7 @@ impl AttentionPlan {
         p: u64,
         m: RoundingMode,
     ) -> Result<(M, M, M)> {
-        self.reverse(
+        self.reverse::<false>(
             q,
             upstream,
             Visibility::window(q.rows(), offset, width)?,
@@ -428,7 +542,41 @@ impl AttentionPlan {
         )
     }
 
-    fn reverse(
+    /// Compute [reverse gradients](Self::vjp) in parallel by query.
+    /// Worker results are accumulated in query order.
+    #[cfg(feature = "parallel")]
+    pub fn vjp_parallel(
+        &self,
+        q: &M,
+        upstream: &M,
+        mask: AttentionMask<'_>,
+        p: u64,
+        m: RoundingMode,
+    ) -> Result<(M, M, M)> {
+        self.reverse::<true>(q, upstream, Visibility::masked(mask), p, m)
+    }
+
+    /// Compute [window gradients](Self::vjp_window) in parallel by query.
+    #[cfg(feature = "parallel")]
+    pub fn vjp_window_parallel(
+        &self,
+        q: &M,
+        upstream: &M,
+        offset: usize,
+        width: usize,
+        p: u64,
+        m: RoundingMode,
+    ) -> Result<(M, M, M)> {
+        self.reverse::<true>(
+            q,
+            upstream,
+            Visibility::window(q.rows(), offset, width)?,
+            p,
+            m,
+        )
+    }
+
+    fn reverse<const PAR: bool>(
         &self,
         queries: &M,
         upstream: &M,
@@ -462,24 +610,13 @@ impl AttentionPlan {
             let w = w.max(64);
             let mut dq = Vec::with_capacity(q.data.len());
             let mut out = Adjoints::new(&reverse, w)?;
-            let mut root = None;
-            for i in 0..rows {
-                let scores = visibility.scores(q.row(i), k, i)?;
-                let x = Centered::new(&scores, g.exponent + v.exponent, |j| {
-                    dot(g.row(i), v.row(j))
-                })?;
-                let dist = Distribution::new(&scores, d, q.exponent + k.exponent, w)?;
-                let cov = Covariance::new(&dist, &x, d)?;
-                if !cov.query(k, p, m, &mut dq)? {
-                    return Ok(None);
-                }
-                cov.accumulate(&reverse, i, &mut out)?;
-                root = Some(cov.root);
-            }
+            let Some(root) = reverse.queries::<PAR>(&mut out, &mut dq, w, p, m)? else {
+                return Ok(None);
+            };
             out.reduce(&reverse, w)?;
             let Some(dk) = reverse.finish(
                 &out.keys,
-                root.as_ref(),
+                Some(&root),
                 q.exponent + g.exponent + v.exponent,
                 p,
                 m,

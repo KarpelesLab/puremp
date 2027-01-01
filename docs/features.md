@@ -137,6 +137,8 @@ Beyond the base types, `Int`/`Rational` provide a number-theory toolkit —
   weighted permutations use their diagonal and cycle factors. Choose
   `charpoly_berkowitz` for the division-free recurrence or
   `characteristic_polynomial` for a `Poly<T>` result with `poly` enabled.
+  With `parallel`, `charpoly_parallel` on `Int` and `Rational` matrices
+  distributes independent prime images across the thread budget.
   `Matrix::try_new`, `try_get`, and `try_get_mut` provide fallible construction
   and element access. `get` and `set` panic on an out-of-bounds coordinate.
 

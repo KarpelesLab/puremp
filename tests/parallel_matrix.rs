@@ -227,3 +227,28 @@ fn fraction_free_determinant_tracks_pivot_sign_and_rank() {
     assert_eq!(Matrix::new(n, n, data).determinant_parallel(), Int::ZERO);
     assert_eq!(Matrix::<Int>::identity(0).determinant_parallel(), Int::ONE);
 }
+
+#[test]
+fn parallel_characteristic_reconstructs_signed_coefficients() {
+    use puremp::{Int, Matrix, RingMatrix, parallel::with_threads};
+    for n in [1, 8, 17, 32, 64] {
+        let a = Matrix::from_fn(n, n, |i, j| {
+            let v = ((i + 1) * (j + 5) * (i + j + 2) % 97) as i64 - 48;
+            Int::from(v) * Int::from(2).pow((i % 3 * 19) as u64)
+        });
+        let expected = a.charpoly();
+        for threads in [1, 2, 4] {
+            assert_eq!(with_threads(threads, || a.charpoly_parallel()), expected);
+        }
+        #[cfg(feature = "rational")]
+        {
+            use puremp::Rational as Q;
+            let b = Matrix::from_fn(n, n, |i, j| {
+                Q::new(a.get(i, j).clone(), Int::from(1 + (i ^ j) % 11))
+            });
+            assert_eq!(with_threads(3, || b.charpoly_parallel()), b.charpoly());
+        }
+    }
+    let shift = Matrix::from_fn(128, 128, |i, j| Int::from(usize::from(i == (j + 1) % 128)));
+    assert_eq!(shift.charpoly_parallel(), shift.charpoly());
+}

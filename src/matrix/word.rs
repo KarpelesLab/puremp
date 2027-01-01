@@ -61,17 +61,20 @@ fn height(a: &[Int], n: usize, scales: &[Int]) -> Option<u32> {
     Some(bits)
 }
 
-pub(crate) fn integers(a: &Matrix<Int>) -> Option<Vec<Int>> {
+pub(crate) fn integers(a: &Matrix<Int>, parallel: bool) -> Option<Vec<Int>> {
     let n = a.rows();
     if n < 6 || !a.is_square() {
         return None;
     }
     let bits = height(a.as_slice(), n, &[])?;
-    characteristic(a.as_slice(), n, &[], Int::ONE, |_| bits)
+    dense(a.as_slice(), n, &[], Int::ONE, bits, parallel)
 }
 
 #[cfg(feature = "rational")]
-pub(crate) fn rationals(a: &Matrix<crate::Rational>) -> Option<Vec<crate::Rational>> {
+pub(crate) fn rationals(
+    a: &Matrix<crate::Rational>,
+    parallel: bool,
+) -> Option<Vec<crate::Rational>> {
     use super::exact::{cleared, scale};
     use crate::Rational;
     let n = a.rows();
@@ -91,12 +94,86 @@ pub(crate) fn rationals(a: &Matrix<crate::Rational>) -> Option<Vec<crate::Ration
         .collect();
     let bits = height(&data, n, &scales)?;
     let leading = scales.iter().fold(Int::ONE, |d, x| d.mul(x));
-    let poly = characteristic(&data, n, &scales, leading.clone(), |_| bits)?;
+    let poly = dense(&data, n, &scales, leading.clone(), bits, parallel)?;
     Some(
         poly.into_iter()
             .map(|x| Rational::new(x, leading.clone()))
             .collect(),
     )
+}
+
+#[cfg(feature = "parallel")]
+macro_rules! parallel_characteristic {
+    ($ty:ty, $dense:ident) => {
+        impl Matrix<$ty> {
+            /// Characteristic polynomial in ascending coefficient order.
+            /// Evaluates independent prime images in parallel for large
+            /// problems. Uses the same exact bounds and reconstruction as
+            /// [`RingMatrix::charpoly`](crate::RingMatrix::charpoly).
+            /// Requires a nonempty square matrix.
+            pub fn charpoly_parallel(&self) -> Vec<$ty> {
+                assert!(
+                    self.is_square() && self.rows() > 0,
+                    "expected a nonempty square matrix"
+                );
+                if self.rows() >= 4
+                    && let Some(c) = super::characteristic::structured(self)
+                {
+                    return c;
+                }
+                $dense(self, true).unwrap_or_else(|| self.charpoly_berkowitz())
+            }
+        }
+    };
+}
+
+#[cfg(feature = "parallel")]
+parallel_characteristic!(Int, integers);
+#[cfg(all(feature = "parallel", feature = "rational"))]
+parallel_characteristic!(crate::Rational, rationals);
+
+fn dense(
+    a: &[Int],
+    n: usize,
+    scales: &[Int],
+    leading: Int,
+    bits: u32,
+    _parallel: bool,
+) -> Option<Vec<Int>> {
+    #[cfg(feature = "parallel")]
+    if _parallel && n >= 64 && crate::parallel::threads() > 1 {
+        // Every selected prime supplies at least 60 bits of modulus.
+        // Limit concurrent O(n²) workspaces and stored O(n) images.
+        let count = (bits + 1).div_ceil(60) as usize;
+        let max_workers = (1 << 22) / a.len();
+        let min_per_worker = if n < 96 {
+            4
+        } else if n < 128 {
+            2
+        } else {
+            1
+        };
+        if max_workers >= 2 && count >= 2 * min_per_worker && count <= (1 << 20) / n {
+            let ps: Vec<_> = primes()
+                .take_while(|&p| p > 1 << 60)
+                .filter(|&p| residue(&leading, p) != 0)
+                .take(count)
+                .collect();
+            if ps.len() == count {
+                let images = crate::parallel::with_threads(max_workers, || {
+                    crate::parallel::map_indices(ps.len(), min_per_worker, |i| {
+                        let p = ps[i];
+                        (
+                            p,
+                            hessenberg(a, n, scales, p).expect("row denominators are units"),
+                        )
+                    })
+                });
+                return reconstruct(n, leading, |_| bits, images);
+            }
+        }
+    }
+    characteristic(a, n, scales, leading, |_| bits)
 }
 
 // Reconstruct det(X diag(s) − A). The caller supplies ∏ sᵢ and
@@ -109,14 +186,21 @@ pub(crate) fn characteristic(
     leading: Int,
     bits: impl Fn(usize) -> u32,
 ) -> Option<Vec<Int>> {
+    let images = primes().filter_map(|p| Some((p, hessenberg(a, d, scales, p)?)));
+    reconstruct(d, leading, bits, images)
+}
+
+fn reconstruct(
+    d: usize,
+    leading: Int,
+    bits: impl Fn(usize) -> u32,
+    images: impl IntoIterator<Item = (u64, Vec<u64>)>,
+) -> Option<Vec<Int>> {
     let mut modulus = Int::ONE;
     let mut out = vec![Int::ZERO; d + 1];
     out[d] = leading;
     let mut active = d;
-    for p in primes() {
-        let Some(residues) = hessenberg(a, d, scales, p) else {
-            continue;
-        };
+    for (p, residues) in images {
         let lead = residue(&out[d], p);
         let inverse = power(residue(&modulus, p), p - 2, p);
         for (x, &y) in out[..active].iter_mut().zip(&residues) {
@@ -320,6 +404,6 @@ mod tests {
                 },
             )
         });
-        assert_eq!(rationals(&a).unwrap(), a.charpoly_berkowitz());
+        assert_eq!(rationals(&a, false).unwrap(), a.charpoly_berkowitz());
     }
 }

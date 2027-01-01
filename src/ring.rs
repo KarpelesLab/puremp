@@ -139,7 +139,7 @@ pub trait Ring:
 impl Ring for crate::int::Int {
     #[cfg(feature = "matrix")]
     fn matrix_charpoly(a: &crate::Matrix<Self>) -> Option<alloc::vec::Vec<Self>> {
-        crate::matrix::word::integers(a)
+        crate::matrix::word::integers(a, false)
     }
 
     #[cfg(feature = "matrix")]
@@ -187,7 +187,7 @@ impl Ring for crate::int::Int {
 impl Ring for crate::rational::Rational {
     #[cfg(feature = "matrix")]
     fn matrix_charpoly(a: &crate::Matrix<Self>) -> Option<alloc::vec::Vec<Self>> {
-        crate::matrix::word::rationals(a)
+        crate::matrix::word::rationals(a, false)
     }
 
     #[cfg(feature = "matrix")]

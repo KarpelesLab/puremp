@@ -225,3 +225,97 @@ fn derivative_at_saturation_and_constant_columns() -> Result<()> {
     assert_eq!(apply(&ones, &ones, TowardNegative)?, q);
     Ok(())
 }
+
+#[test]
+fn reverse_agrees_with_direction() -> Result<()> {
+    let q = matrix(2, &[1., -1., 2., 1., 0., 0.]);
+    let k = matrix(2, &[1., 0., 0., 0., -1., 0.]);
+    let v = matrix(2, &[1., -3., 4., -5., 9., 0.]);
+    let dq = matrix(2, &[3., -1., -1., 1., 2., 1.]);
+    let dk = matrix(2, &[0., 0., 2., -1., 3., 1.]);
+    let dv = matrix(2, &[4., 0., 1., 0., -1., 2.]);
+    let g = matrix(2, &[2., 3., 1., 1., 4., -2.]);
+    let visible = Matrix::from_fn(3, 3, |i, j| j != i);
+    let dot =
+        |x: &Matrix<F>, y: &Matrix<F>| F::checked_dot(x.as_slice(), y.as_slice(), 160, Nearest);
+    for mask in [Full, Causal { offset: 0 }, Explicit(&visible)] {
+        let dy = q.checked_scaled_dot_product_attention_jvp(
+            &k,
+            &v,
+            (&dq, &dk, &dv),
+            mask,
+            128,
+            Nearest,
+        )?;
+        let (a, b, c) =
+            q.checked_scaled_dot_product_attention_vjp(&k, &v, &g, mask, 128, Nearest)?;
+        let lhs = dot(&dy, &g)?;
+        let rhs = dot(&a, &dq)?
+            .add(&dot(&b, &dk)?, 160, Nearest)
+            .add(&dot(&c, &dv)?, 160, Nearest);
+        assert!(lhs.sub(&rhs, 160, Nearest).abs() < f(1.).ldexp(-119));
+    }
+    assert_eq!(
+        q.checked_scaled_dot_product_attention_vjp(&k, &v, &q.transpose(), Full, 80, Nearest),
+        Err(Error::Domain)
+    );
+    Ok(())
+}
+
+#[test]
+fn reverse_symmetry_and_exact_rational_sums() -> Result<()> {
+    // Complementary softmax rows for opposite queries and two keys.
+    let q = matrix(1, &[1., -1.]);
+    let k = matrix(1, &[3., -4.]);
+    let v = matrix(1, &[7., -2.]);
+    let g = matrix(1, &[1., 1.]);
+    let zeros = matrix(1, &[0., 0.]);
+    for m in [
+        Nearest,
+        TowardNegative,
+        TowardPositive,
+        TowardZero,
+        AwayFromZero,
+    ] {
+        let (a, b, c) = q.checked_scaled_dot_product_attention_vjp(&k, &v, &g, Full, 53, m)?;
+        assert_eq!(a.get(0, 0), a.get(1, 0));
+        assert_eq!(b, zeros);
+        assert_eq!(c, g);
+        // Three exact thirds per value row. Several non-dyadic
+        // addends can sum to an exact rounding boundary.
+        let uniform = matrix(1, &[1., 1., 1.]);
+        let values = matrix(1, &[1., 0., -1.]);
+        let (a, b, c) = uniform
+            .checked_scaled_dot_product_attention_vjp(&uniform, &values, &uniform, Full, 3, m)?;
+        assert!(a.as_slice().iter().all(F::is_zero));
+        assert_eq!(b, values);
+        assert_eq!(c, uniform);
+    }
+    Ok(())
+}
+
+#[test]
+fn reverse_mask_and_saturation() -> Result<()> {
+    let q = matrix(1, &[1.]);
+    let k = matrix(1, &[0., 10000., 10001.]);
+    let v = matrix(1, &[1., 0., 3.]);
+    let visible = Matrix::new(1, 3, vec![true, true, false]);
+    let (a, b, c) = q.checked_scaled_dot_product_attention_vjp(
+        &k,
+        &v,
+        &q,
+        Explicit(&visible),
+        53,
+        TowardNegative,
+    )?;
+    assert!(a.get(0, 0) < &f(0.));
+    assert!(b.get(0, 0) > &f(0.) && b.get(1, 0) < &f(0.));
+    assert_eq!(c.get(1, 0), &f(1.).next_down());
+    assert!(b.get(2, 0).is_zero() && c.get(2, 0).is_zero());
+    let empty = Matrix::new(0, 1, vec![]);
+    let (a, b, c) =
+        empty.checked_scaled_dot_product_attention_vjp(&k, &v, &empty, Full, 53, Nearest)?;
+    assert_eq!(a.rows(), 0);
+    assert!(b.as_slice().iter().chain(c.as_slice()).all(F::is_zero));
+    Ok(())
+}

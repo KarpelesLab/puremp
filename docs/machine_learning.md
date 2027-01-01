@@ -212,6 +212,22 @@ assert_eq!(dy.get(0, 0), &f(-1.));
 # Ok::<(), puremp::Error>(())
 ```
 
+For reverse mode use `checked_scaled_dot_product_attention_vjp` with an
+upstream matrix G of the same shape as the output. It returns gradients
+for Q, K and V, in that order. If P is the attention matrix, U = G Vᵀ
+and Hᵢⱼ = Pᵢⱼ (Uᵢⱼ − Σₖ Pᵢₖ Uᵢₖ), the three gradients are
+
+```text
+dQ = H K / √d       dK = Hᵀ Q / √d       dV = Pᵀ G.
+```
+
+Both derivative calls use the exact scores and fixed visibility.
+The reverse pass aligns each complete matrix separately and accumulates
+uniform-row contributions as rational numbers. A small ambiguous result
+can trigger an exact check for cancellation between rows whose sorted
+score differences coincide. If the available precision and exact checks
+cannot settle a rounding decision, the method returns a resource error.
+
 ## Low-precision interchange formats
 
 Use `FloatFormat::encode` to round an arbitrary-precision value directly

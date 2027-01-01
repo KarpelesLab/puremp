@@ -2,6 +2,8 @@
 use super::*;
 use alloc::vec;
 
+mod reverse;
+
 fn pair_scale(x: &[Float], dx: &[Float]) -> Result<i128> {
     let e = scale(x, None)?;
     scale(dx, x.iter().any(|v| !v.is_zero()).then_some(e))

@@ -58,6 +58,7 @@ mod certified;
 pub(crate) use crate::rational::bernoulli::bernoulli_coefficients;
 mod expression;
 mod more;
+mod normalization;
 mod pi_digits;
 mod real_function;
 pub use real_function::RealFunction;

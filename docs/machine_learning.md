@@ -53,3 +53,51 @@ All classes are active. To omit a class, remove its logit and the
 corresponding direction entry before calling these functions. Invalid
 indices, mismatched lengths and nonfinite inputs give `Error::Domain`.
 A sum of independently rounded probabilities can differ from one.
+
+## Normalization and cosine similarity
+
+The following functions use exact integer reductions of the supplied
+binary floats. Each quotient involving a square root is rounded only at
+the end. This preserves small centered differences even in the presence
+of a large offset.
+
+| `Float` method | Formula or result |
+| --- | --- |
+| `checked_layer_norm` | (xᵢ − mean(x)) / √(population variance + ε) |
+| `checked_rms_norm` | xᵢ / √(mean(x²) + ε) |
+| `checked_l2_normalize` | xᵢ / ‖x‖₂ |
+| `checked_cosine_similarity` | x·y / (‖x‖₂ ‖y‖₂) |
+| `checked_cosine_similarity_with_gradients` | Similarity, gradient in x, gradient in y |
+
+Each of the three normalization methods also has a `_jvp` variant
+with the direction vector immediately after x. The Jacobians are
+symmetric, so the same call handles reverse-mode derivatives.
+These methods exclude learned gains and biases. Apply such a gain
+to an upstream gradient before passing it to the JVP.
+
+```rust
+use puremp::{Float, RoundingMode::Nearest};
+
+let f = |v| Float::from_f64(v, 80, Nearest);
+let x = [f(3.), f(4.)];
+let v = [f(-4.), f(3.)];
+let (cos, dx, dy) = Float::checked_cosine_similarity_with_gradients(
+    &x, &v, 80, Nearest)?;
+assert!(cos.is_zero());
+assert_eq!(dx[0].to_f64(), -0.16);
+assert_eq!(dy[1].to_f64(), 0.16);
+let radial = Float::checked_l2_normalize_jvp(&x, &x, 80, Nearest)?;
+assert!(radial.iter().all(Float::is_zero));
+# Ok::<(), puremp::Error>(())
+```
+
+Inputs must be finite and have matching nonzero lengths. The denominator
+must be positive. A nonnegative ε is added inside the square root, so a
+positive ε makes LayerNorm defined even on a constant vector. Zero
+vectors have undefined cosine similarity.
+
+For these operations the alignment limit is 2²⁰ occupied or intervening
+bits per component and 2²⁹ aligned bits per vector. The common scale is
+chosen independently for each vector. An extreme common exponent is
+inexpensive, while very different exponents in one vector can exhaust
+the alignment budget.

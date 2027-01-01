@@ -92,27 +92,41 @@ The trivial zeros have a positive transform. Since sinhc(x) ≤ exp(|x|),
 the tail beginning at −b is at most
 C exp(δ/2) r^b / (1−r²) with r = exp(δ)/m < 1.
 
-For a nontrivial zero ρ = β+iγ, 0 < β < 1, both the integral for
-sinhc and its exponential form give
+Pair each missing nontrivial zero ρ = β+iγ with 1−conj(ρ), using the
+functional equation and conjugation. This works even for nonreal χ.
+The zeros removed from the sum lie on the line, so this symmetry
+persists after removing them. Count each remaining zero on the line
+as half a pair.
+
+The two absolute sinhc factors agree and m^β + m^(1−β) ≤ m+1 by
+convexity. Use the [remaining reciprocal mass](explicit_formula.md)
+R of the table. For zeta, the pair contributes at least 1/(1+γ²)
+to R. In the character formula it contributes at least 3/(4+γ²),
+since the numerators of the real parts of 1/(2−ρ) sum to 3.
+Hence the total missing contribution is bounded by C (m+1) times
+R for zeta or R/3 for a character, times a common upper bound for
 
 ```text
-|H(ρ)| ≤ C m exp(δ/2) min(1, (1/(u |γ|))^n).
+(d + (y/u)²) |sinhc(a+iy)|^n,
 ```
 
-Use the [remaining reciprocal mass](explicit_formula.md) R of the
-table. For zeta the sum of 1/(1+γ²) over missing zeros is at most 2R
-by reflection. For a signed character table the sum of 1/(4+γ²)
-is at most R, since each term is bounded by Re(1/(2−ρ)).
-For d equal to 1 or 4 the function
+where y = u|γ|, |a| ≤ u/2 and d is 1 for zeta or 4 for a character.
+With r = u²/(4−u²), the inequality sinh(x) ≤ x cosh(x) for x ≥ 0
+gives sinh²(a) ≤ r. The integral formula for sinhc and the real
+and imaginary parts of sinh give two bounds,
 
 ```text
-(d+x²) min(1, (1/(u x))^n)
+|sinhc(a+iy)|² ≤ min(1+r, (sin² y + r)/y²).
 ```
 
-increases up to 1/u and then decreases. On x ≥ T it attains its
-maximum at max(T, 1/u). Multiplying that maximum by the appropriate
-mass bound and C m exp(δ/2) bounds the entire missing contribution.
-Here T is the certified height or zero when completeness is unknown.
-This accounts for gaps and any zeros off the critical line.
+The first covers y through 1. In the second bound, replacing |sin y|
+by a constant gives a decreasing majorant for the whole expression
+since n ≥ 2. Evaluate it at max(1,uT), with T the certified height or
+zero. If uT lies near π, use |sin y| ≤ π−uT up to π. From π to π+1,
+((y−π)²+r)/y² has its maximum at π+1 since r < 1/50 and its only
+stationary point is a minimum. The bound from π+1 onward uses
+|sin y| ≤ 1. This refinement is useful when the first zero of the
+spline transform falls just above the last observed ordinate.
+
 The plan uses no prime sum at the target. For a character it uses
 the completed logarithmic derivative at 2 to compute R.

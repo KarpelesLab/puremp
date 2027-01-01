@@ -31,6 +31,11 @@ fn isolate_one_term() -> Result<()> {
         assert!(r.pole().lower() > &f(0.) && r.trivial_zeros().lower() > &f(0.));
         assert!(r.zeros().im.lower().is_zero() && r.zeros().im.upper().is_zero());
     }
+    // At order eight, uT lies just below π. The bound after the
+    // first zero of sinc now controls the error.
+    let near = plan.recover(6, 8)?;
+    assert!(near.value().re.contains_zero());
+    assert!(near.zero_tail() < &f(0.00151));
     let six = plan.recover(6, 6)?;
     assert!(six.value().re.contains_zero());
     assert!(six.value().re.width() < f(0.16));
@@ -156,6 +161,9 @@ fn paired_transform_and_one_sided_table() -> Result<()> {
     let z = ZetaZeroTable::from_brackets(half)?;
     let side = DirichletZeroTable::from_brackets(&chi, half)?;
     let paired = d.mangoldt_plan()?.into_owned().recover(2, 8)?;
+    // The reciprocal mass at 2 is the same type for both tables.
+    // Reflection of the stored ordinates never changes its denominator.
+    assert!(paired.zero_tail() < side.mangoldt_plan()?.recover(2, 8)?.zero_tail());
     let positive = side.mangoldt_plan()?.recover(2, 8)?;
     let expected = z.mangoldt_plan()?.recover(2, 8)?;
     assert_eq!(paired.zeros().re.lower(), expected.zeros().re.lower());

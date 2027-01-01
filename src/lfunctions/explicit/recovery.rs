@@ -67,7 +67,10 @@ impl MangoldtRecovery {
 pub struct MangoldtPlan<'a> {
     ordinates: Cow<'a, [Interval]>,
     p: u64,
+    // R and d=1 for zeta, R/3 and d=4 for the logarithmic
+    // derivative at 2. Independent of pairing the stored ordinates.
     mass: Float,
+    d: u64,
     height: Float,
     reflect: bool,
     character_order: usize,
@@ -82,7 +85,8 @@ impl ZetaZeroTable {
         Ok(MangoldtPlan {
             ordinates: Cow::Borrowed(self.ordinates()),
             p: self.precision(),
-            mass: mass.hi.checked_ldexp(1)?,
+            mass: mass.hi,
+            d: 1,
             height: lower_height(self.complete_through(), w),
             reflect: true,
             character_order: 1,
@@ -101,7 +105,8 @@ impl DirichletZeroTable<'_> {
         Ok(MangoldtPlan {
             ordinates: Cow::Borrowed(ordinates),
             p: self.precision(),
-            mass: self.mass(w)?.hi,
+            mass: self.mass(w)?.div(&B::integer(3, w))?.hi,
+            d: 4,
             height: lower_height(self.complete_through(), w),
             reflect,
             character_order: chi.order(),
@@ -173,23 +178,58 @@ impl Window {
         })
     }
 
-    // On 0 ≤ Re ρ ≤ 1, the modulus of the scaled transform is
-    // ≤ m C exp(nu/2) min(1, (1/(u |γ|))^n). For x ≥ 0 the product
-    // of min(1,(b/x)^n) with (a+x²) increases through b, then decreases.
-    fn tail(&self, plan: &MangoldtPlan<'_>) -> Result<Float> {
+    // Put y = u |γ|, z = u/2. For |a| ≤ z we have
+    // sinh²(a) ≤ z²/(1−z²) = r, by sinh(z) ≤ z cosh(z).
+    // Thus |sinhc(a+iy)|² ≤ min(1+r, (sin²(y)+r)/y²).
+    // Bound (d+(y/u)²) |sinhc|^n for all omitted ordinates.
+    fn envelope(&self, plan: &MangoldtPlan<'_>) -> Result<Float> {
         let w = self.m.lo.precision();
-        let b = B::integer(1, w).div(&self.u)?.hi;
-        let a = B::integer(if plan.reflect { 1 } else { 4 }, w);
-        let h = B::point(if plan.height > b { &plan.height } else { &b });
-        let envelope = a
-            .add(&h.mul(&h)?)
-            .mul(&pow(&B::point(&b).div(&h)?, self.n)?)?;
+        let one = B::integer(1, w);
+        let u2 = self.u.mul(&self.u)?;
+        let r = u2.div(&B::integer(4, w).sub(&u2))?;
+        let d = B::integer(plan.d, w);
+        let lower = self.u.mul(&B::point(&plan.height))?.lo;
+        let x = if lower > one.lo {
+            B::point(&lower)
+        } else {
+            one.clone()
+        };
+        // For fixed b ≥ |sin y| and y ≥ x ≥ 1 the bound decreases
+        // with y since n ≥ 2. The value for b=x=1 covers y ≤ 1 too.
+        let at = |y: &B, b: &B| -> Result<Float> {
+            let square = y.mul(y)?;
+            let factor = b.mul(b)?.add(&r).div(&square)?;
+            Ok(d.add(&square.div(&u2)?).mul(&pow(&factor, self.n / 2)?)?.hi)
+        };
+        let pi = B::at(|m| Float::checked_pi(w, m))?;
+        let delta = pi.sub(&x);
+        if delta.hi >= one.lo || x.lo >= pi.add(&one).hi {
+            return at(&x, &one);
+        }
+        // Before π use |sin y| ≤ π−x. Between π and π+1,
+        // ((y−π)²+r)/y² has its maximum at π+1 (the unique
+        // stationary point is a minimum and r < 1/50).
+        // From π+1 on the decreasing bound with b=1 applies.
+        let later = at(&pi.add(&one), &one)?;
+        if delta.hi <= Float::zero(1) {
+            return Ok(later);
+        }
+        let first = at(&x, &B::point(&delta.hi))?;
+        Ok(if first > later { first } else { later })
+    }
+
+    // Pair ρ=β+iγ with 1−conj(ρ), giving identical absolute
+    // sinhc factors and m^β + m^(1−β) ≤ m+1. The two reciprocal
+    // masses add to at least 1/(1+γ²) for zeta or 3/(4+γ²)
+    // for the character sum. A zero on the line counts half a pair.
+    fn tail(&self, plan: &MangoldtPlan<'_>) -> Result<Float> {
+        let one = B::integer(1, self.m.lo.precision());
         Ok(self
             .m
+            .add(&one)
             .mul(&self.area)?
-            .mul(&sqrt(&self.spread, w)?)?
             .mul(&B::point(&plan.mass))?
-            .mul(&envelope)?
+            .mul(&B::point(&self.envelope(plan)?))?
             .hi)
     }
 
@@ -281,6 +321,7 @@ impl MangoldtPlan<'_> {
             ordinates: Cow::Owned(self.ordinates.into_owned()),
             p: self.p,
             mass: self.mass,
+            d: self.d,
             height: self.height,
             reflect: self.reflect,
             character_order: self.character_order,

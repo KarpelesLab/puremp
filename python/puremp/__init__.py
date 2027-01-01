@@ -330,6 +330,12 @@ if hasattr(_m, "free"):
     _m.optional("rref", _M, _M, _ct.POINTER(_Size), _Size, _ct.POINTER(_Size))
     _m.optional("skeleton_indices", _Size, _M, _ct.POINTER(_Size), _ct.POINTER(_Size), _Size)
     _m.optional("rank_factorization", _M, _M, _ct.POINTER(_M))
+    _m.optional("image_and_kernel", _M, _M, _ct.POINTER(_M))
+    _m.optional("jordan_block_lengths", _Size, _M, _R, _ct.POINTER(_Size), _Size)
+    _m.optional("jordan_chains", _M, _M, _R, _ct.POINTER(_Size), _Size, _ct.POINTER(_Size))
+    _m.optional("spectral_projector", _M, _M, _R)
+    _m.optional("drazin_inverse", _M, _M, _ct.POINTER(_Size))
+    _m.optional("group_inverse", _M, _M)
     _m.optional("solve_affine", _M, _M, _M, _ct.POINTER(_M))
     for _name in ("image_basis", "right_kernel_basis", "pseudoinverse", "column_projector",
                   "row_projector", "leverage_scores"):
@@ -2646,6 +2652,40 @@ class Matrix(_MatrixBase):
     def rank_factorization(self):
         """Return independent columns C and their coordinates R with C @ R == self."""
         return self._pair("rank_factorization")
+
+    def image_and_kernel(self):
+        """Bases of the image and kernel from one elimination."""
+        return self._pair("image_and_kernel")
+
+    def jordan_block_lengths(self, eigenvalue=0):
+        """Ascending block lengths at a given rational eigenvalue."""
+        n = min(self.shape)
+        lengths = (_Size * n)()
+        count = _m.require("jordan_block_lengths")(self, Rational(eigenvalue), lengths, n)
+        if count > n:
+            raise ValueError("expected a square matrix")
+        return tuple(lengths[:count])
+
+    def jordan_chains(self, eigenvalue=0):
+        """Generalized eigenvectors as columns and their chain lengths."""
+        n = min(self.shape)
+        lengths, count = (_Size * n)(), _Size()
+        ptr = _m.require("jordan_chains")(self, Rational(eigenvalue), lengths, n, _ct.byref(count))
+        return self._own(ptr, ValueError), tuple(lengths[:count.value])
+
+    def spectral_projector(self, eigenvalue=0):
+        """Project onto a full generalized eigenspace along the other components."""
+        return self._own(_m.require("spectral_projector")(self, Rational(eigenvalue)), ValueError)
+
+    def drazin_inverse(self):
+        """Return the Drazin inverse and its index."""
+        index = _Size()
+        ptr = _m.require("drazin_inverse")(self, _ct.byref(index))
+        return self._own(ptr, ValueError), index.value
+
+    def group_inverse(self):
+        """Drazin inverse for index zero or one, otherwise raise ValueError."""
+        return self._own(_m.require("group_inverse")(self), ValueError)
 
     def image_basis(self):
         """The first linearly independent columns, in their original order."""

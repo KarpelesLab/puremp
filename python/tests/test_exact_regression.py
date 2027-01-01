@@ -7,6 +7,28 @@ from puremp import Matrix, Rational
 
 
 class ExactRegression(unittest.TestCase):
+    def test_singular_dynamics(self):
+        a = Matrix([[0, 2, 0], [0, 0, 0], [0, 0, 5]])
+        self.assertEqual(a.image_and_kernel(), (a.image_basis(), a.right_kernel_basis()))
+        self.assertEqual(a.jordan_block_lengths(5), (1,))
+        b, lengths = a.jordan_chains()
+        self.assertEqual(lengths, (2,))
+        self.assertEqual(a @ b, b @ Matrix([[0, 1], [0, 0]]))
+        self.assertEqual(a.jordan_chains(10)[0].shape, (3, 0))
+        self.assertEqual(a.jordan_block_lengths(10), ())
+        d, index = a.drazin_inverse()
+        self.assertEqual(index, 2)
+        self.assertEqual(d[2, 2], Rational(1, 5))
+        self.assertEqual(a @ d, a.spectral_projector(5))
+        with self.assertRaises(ValueError):
+            a.group_inverse()
+        self.assertEqual(d.group_inverse()[2, 2], 5)
+        m = Matrix([[0, 1]])
+        for f in (m.group_inverse, m.jordan_chains, m.jordan_block_lengths,
+                  m.drazin_inverse, m.spectral_projector):
+            with self.assertRaises(ValueError):
+                f()
+
     def test_factorizations_and_ownership(self):
         a = Matrix([[0, 0, 2, 4], [0, 1, 2, 3], [0, 2, 4, 6]])
         r, pivots = a.rref()

@@ -57,6 +57,14 @@ class InertiaTests(unittest.TestCase):
         self.assertEqual(z.break_profile(), ())
         self.assertEqual(z.break_decomposition(), ())
 
+    def test_monodromy_quotients(self):
+        v = W.unramified(3, [[1, 0], [0, 3]], [[0, 1], [0, 0]])
+        parts = v.tensor(v).monodromy_primitives()
+        del v
+        self.assertEqual([(k, w.frobenius_denominator()) for k, w in parts],
+                         [(1, (1, -3)), (3, (1, -1))])
+        self.assertTrue(all(w.monodromy_rank == 0 for _, w in parts))
+
     def test_tensor(self):
         g = s3()
         r, s = Matrix([[0, -1], [1, -1]]), Matrix([[1, -1], [0, -1]])

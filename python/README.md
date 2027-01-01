@@ -682,6 +682,9 @@ takes a multiplication table, a permutation, and the last lower
 ramification index of each nonidentity element. Label the identity
 zero and give it depth zero. The result of `euler_denominator()`
 can be fractional. Use `euler_factor()` when it is integral.
+`monodromy_primitives()` gives pairs of Jordan length and
+[quotient action](../docs/finite_inertia.md#monodromy-by-jordan-length)
+on the kernel ends of chains of that length.
 
 `EulerFactor([1, c1, ...])` represents the reciprocal of the polynomial
 1 + c1 X + … . You can also build one from integer parameters, a square
@@ -1136,6 +1139,22 @@ True
 >>> c, r = a.rank_factorization()
 >>> c @ r == a and c == a.image_basis() and k == a.right_kernel_basis()
 True
+
+```
+
+For a square matrix, `jordan_chains(x)` returns a basis at a rational
+eigenvalue x and a tuple of chain lengths. `spectral_projector(x)`
+projects onto that generalized eigenspace. Both default to zero.
+`drazin_inverse()` also returns the index. When the index is at most
+one, `group_inverse()` gives the same inverse.
+
+```pycon
+>>> a = Matrix([[0, 1, 0], [0, 0, 0], [0, 0, 2]])
+>>> a.jordan_block_lengths()
+(2,)
+>>> d, k = a.drazin_inverse()
+>>> k, a @ d == a.spectral_projector(2)
+(2, True)
 
 ```
 

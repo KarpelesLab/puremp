@@ -20,6 +20,12 @@ _ig.optional("product", _Size, _G, _Size, _Size)
 for _name in ("upper_index", "lower_index"):
     _ig.optional(_name, _R, _G, _R)
 _ig.optional("upper_order", _Size, _G, _R)
+_primitives = _API("monodromy_primitives", aggregate=True)
+_U = _primitives.ptr
+_rep.optional("monodromy_primitives", _U, _V)
+_primitives.optional("len", _Size, _U)
+_primitives.optional("length", _Size, _U, _Size)
+_primitives.optional("parameter", _V, _U, _Size)
 _parts = _API("ramification_pieces", aggregate=True)
 _P = _parts.ptr
 _rep.optional("break_decomposition", _P, _V)
@@ -158,6 +164,16 @@ class RamificationPiece(_namedtuple("RamificationPiece", "upper basis coordinate
         return self.basis @ self.coordinates
 
 
+class _Primitives(_Object):
+    __slots__ = ()
+    _api = _primitives
+
+    def unpack(self):
+        return tuple((_checked(_primitives.require("length")(self, i), _MAX_SIZE),
+                      self._call("parameter", self, i, result=MatrixWeilDeligne))
+                     for i in range(_checked(_primitives.require("len")(self), _MAX_SIZE)))
+
+
 class _Pieces(_Object):
     __slots__ = ()
     _api = _parts
@@ -241,6 +257,10 @@ class MatrixWeilDeligne(_Object):
     @property
     def conductor_exponent(self):
         return self._call("conductor_exponent", self, result=Rational)
+
+    def monodromy_primitives(self):
+        """Pairs of Jordan length and quotient action at the kernel end."""
+        return self._call("monodromy_primitives", self, result=_Primitives).unpack()
 
     def break_profile(self):
         """Pairs of upper break and dimension, with -1 for finite inertia invariants."""

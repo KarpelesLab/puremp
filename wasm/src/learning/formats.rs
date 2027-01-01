@@ -1,6 +1,14 @@
 //! Direct rounding to low-precision formats and packed block products.
 use super::*;
-use puremp::{FloatFormat as Format, FloatOverflow, MxMatrix as Packed};
+use puremp::{FloatFormat as Format, FloatOverflow, MxMatrix as Packed, MxPacking};
+
+fn packing(packed: Option<bool>) -> MxPacking {
+    if packed.unwrap_or(true) {
+        MxPacking::Packed
+    } else {
+        MxPacking::Bytes
+    }
+}
 
 fn overflow(name: Option<String>) -> JsResult<FloatOverflow> {
     match name.as_deref().unwrap_or("native") {
@@ -96,6 +104,65 @@ impl MxMatrix {
             rounding(mode)?,
         )?))
     }
+    /// Quantize rows of any positive width. Omit scales for automatic scaling.
+    #[wasm_bindgen(js_name=quantizePadded)]
+    pub fn quantize_padded(
+        format: &FloatFormat,
+        x: &FloatMatrix,
+        scales: Option<Vec<u8>>,
+        mode: Option<String>,
+    ) -> JsResult<MxMatrix> {
+        Ok(Self(Packed::quantize_padded(
+            format.0,
+            &x.0,
+            scales.as_deref(),
+            rounding(mode)?,
+        )?))
+    }
+
+    /// Two separate row-major planes. Omit packed for low-bit-first encoding.
+    #[wasm_bindgen(js_name=fromPlanes)]
+    pub fn from_planes(
+        format: &FloatFormat,
+        rows: f64,
+        cols: f64,
+        elements: &[u8],
+        scales: &[u8],
+        packed: Option<bool>,
+    ) -> JsResult<MxMatrix> {
+        let rows = bounded(rows, 0, MAX_ENTRIES, "rows")? as usize;
+        let cols = bounded(cols, 1, MAX_ENTRIES, "columns")? as usize;
+        shape(rows, cols)?;
+        Ok(Self(Packed::from_planes(
+            format.0,
+            rows,
+            cols,
+            packing(packed),
+            elements,
+            scales,
+        )?))
+    }
+
+    #[wasm_bindgen(getter, js_name=blocksPerRow)]
+    pub fn blocks_per_row(&self) -> usize {
+        self.0.blocks_per_row()
+    }
+
+    /// Return the element plane. Pass false for one code per byte.
+    pub fn elements(&self, packed: Option<bool>) -> Vec<u8> {
+        let layout = packing(packed);
+        let mut out = vec![0; self.0.element_byte_len(layout)];
+        self.0
+            .write_elements(layout, &mut out)
+            .expect("exact length");
+        out
+    }
+
+    /// Return one E8M0 byte per block.
+    pub fn scales(&self) -> Vec<u8> {
+        self.0.blocks().iter().map(|b| b.scale_bits()).collect()
+    }
+
     #[wasm_bindgen(js_name=fromBytes)]
     pub fn from_bytes(
         format: &FloatFormat,

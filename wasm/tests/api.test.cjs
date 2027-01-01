@@ -1212,4 +1212,16 @@ test('direct rounding, finite decoding, and packed scaled products', () => {
     assert.equal(a.matmulTransposed(copy, 53, 'up').get(0, 1).toNumber(), 64);
     assert.throws(() => MxMatrix.fromBytes(fp4, 2, 32, data.slice(1)));
     assert.throws(() => new MxMatrix(fp8, matrix(1, 1, [2])));
+    const small = MxMatrix.quantizePadded(fp4, matrix(2, 3, [1, 2, 3, 1, 2, 3]),
+                                         Uint8Array.of(127, 127));
+    assert.equal(small.blocksPerRow, 1);
+    assert.deepEqual(small.scales(), Uint8Array.of(127, 127));
+    assert.deepEqual(small.elements(false), Uint8Array.of(2, 4, 5, 2, 4, 5));
+    assert.deepEqual(small.elements(), Uint8Array.of(0x42, 0x25, 0x54));
+    for (const packed of [false, true]) {
+        const m = MxMatrix.fromPlanes(fp4, 2, 3, small.elements(packed), small.scales(), packed);
+        assert.deepEqual(m.toBytes(), small.toBytes());
+    }
+    assert.throws(() => MxMatrix.fromPlanes(fp4, 2, 3, small.elements(), Uint8Array.of(127)));
+    assert.equal(MxMatrix.quantizePadded(fp8, matrix(1, 1, [1])).cols, 1);
 });

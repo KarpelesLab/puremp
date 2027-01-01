@@ -399,6 +399,15 @@ and `MxMatrix.fromBytes(format, rows, cols, bytes)` to exchange the
 packed representation. `a.matmulTransposed(b, precision, mode?)`
 rounds each dot product once. Use `decode()` to inspect the inputs.
 
+For a partial block at the end of each row, use
+`MxMatrix.quantizePadded(format, matrix, scales?, mode?)`.
+`elements()` and `scales()` return separate row-major `Uint8Array`
+buffers. Their logical shapes are `[rows, cols]` and
+`[rows, blocksPerRow]`. The [element packing](../docs/machine_learning.md#separate-element-and-scale-tensors)
+matches ONNX raw tensor data. Use `elements(false)` for byte codes.
+`MxMatrix.fromPlanes(format, rows, cols, elements, scales, packed?)`
+takes the same buffers, with `packed` defaulting to true.
+
 ### Fourier transforms
 
 Create a `new FftPlan(length, bits)` for repeated transforms. The plan

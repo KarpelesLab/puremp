@@ -1,4 +1,4 @@
-//! Timing loop shared by the arithmetic and numerical benchmark drivers.
+//! Timing loop shared by the paired benchmark drivers.
 
 use std::hint::black_box;
 use std::time::{Duration, Instant};

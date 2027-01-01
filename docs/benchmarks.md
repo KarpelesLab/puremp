@@ -118,6 +118,37 @@ The output includes the raw paired samples and the feature list. These
 cases measure specific signal sizes, coefficient patterns and spectra.
 Change the inputs in the Rust driver to study other regimes.
 
+## Machine learning and L-functions
+
+To compare recent revisions, choose one of these optional suites. Both
+sides of the comparison must have the required APIs. The following base
+revisions are the earliest tested with each driver.
+
+```sh
+python3 tools/benchmarks.py --learning --base 2bfd5c4 --head HEAD \
+    --output target/benchmarks/learning
+python3 tools/benchmarks.py --lfunctions --base 39619e7 --head HEAD \
+    --output target/benchmarks/lfunctions
+```
+
+The [machine learning driver](../tools/learning_benchmarks.rs) measures
+cross-entropy with its gradient, entropy and a LayerNorm directional
+derivative on 4,096 entries at 53 and 128 bits. The attention tests use
+two queries, 128 keys and width 32. They check the forward pass with
+wider probabilities and compare the forward and reverse derivatives
+using the adjoint identity. The mixed FP8 and FP4 linear layer uses
+8 inputs, 1,024 features and 32 outputs. Quantization and the check
+against decoded dot products happen outside the timed loop.
+
+The [L-function driver](../tools/lfunctions_benchmarks.rs) measures a
+3,654-dimensional symmetric power, a quartic Hardy function and its
+derivative, isolation of the first three zeta zeros and strip counts
+on either side of the first zero. It also compares prime and spectral
+sums for 16 consecutive powers at σ = 3, using both zeta and a quartic
+character modulo 5. It checks that the two enclosures intersect for
+every power. The Hardy plan and certified zero tables are built before
+timing the calls that reuse them.
+
 ## Repeating a comparison locally
 
 Use Python 3.12 or later, Git, and the Rust toolchain required by both revisions.

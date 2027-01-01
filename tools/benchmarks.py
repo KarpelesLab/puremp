@@ -14,7 +14,16 @@ import tarfile
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-FEATURES = ["std", "rational", "float", "decimal", "poly", "matrix", "ball", "linalg", "stats"]
+SUITES = {
+    "benchmarks.rs": (
+        "Arithmetic", ["std", "rational", "float", "decimal", "poly", "matrix", "ball", "linalg", "stats"],
+    ),
+    "numerics_benchmarks.rs": (
+        "Numerical", ["std", "fft", "series", "linalg", "sparse", "numerics", "stats"],
+    ),
+    "learning_benchmarks.rs": ("Machine learning", ["std", "float", "matrix"]),
+    "lfunctions_benchmarks.rs": ("L-function", ["std", "lfunctions", "interval"]),
+}
 
 
 def output(*args):
@@ -106,7 +115,7 @@ def report(base, head, pairs, dest, suite, features):
         metadata["cpu"] = next((line.split(":", 1)[1].strip() for line in
             cpuinfo.read_text().splitlines() if line.startswith("model name")), "")
     summary = [
-        "## Numerical benchmarks" if suite == "numerics_benchmarks.rs" else "## Arithmetic benchmarks", "",
+        f"## {SUITES[suite][0]} benchmarks", "",
         f"Compared `{base[:12]}` with `{head[:12]}` on the same runner. "
         f"Flagged **{regressions}** potential regressions.", "",
         "| Operation | Base ns | Current ns | Paired change | Result |",
@@ -126,8 +135,14 @@ def report(base, head, pairs, dest, suite, features):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--numerics", action="store_true",
-                        help="compare transforms, series, quadrature, regression and linear algebra")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--numerics", action="store_const", dest="suite", const="numerics_benchmarks.rs",
+                       help="compare transforms, series, quadrature, regression and linear algebra")
+    group.add_argument("--learning", action="store_const", dest="suite", const="learning_benchmarks.rs",
+                       help="compare loss, normalization, attention and mixed-precision products")
+    group.add_argument("--lfunctions", action="store_const", dest="suite", const="lfunctions_benchmarks.rs",
+                       help="compare local factors, Hardy functions, zeros and explicit formulas")
+    parser.set_defaults(suite="benchmarks.rs")
     parser.add_argument("--base", default="HEAD", help="baseline git revision")
     parser.add_argument("--head", default=".", help="candidate git revision or . for working tree")
     parser.add_argument("--pairs", type=int, default=7)
@@ -136,11 +151,8 @@ def main():
     args = parser.parse_args()
     if args.pairs < 3:
         parser.error("--pairs must be at least 3")
-    if args.numerics:
-        suite = "numerics_benchmarks.rs"
-        features = ["std", "fft", "series", "linalg", "sparse", "numerics", "stats"]
-    else:
-        suite, features = "benchmarks.rs", FEATURES
+    suite = args.suite
+    features = SUITES[suite][1]
     with tempfile.TemporaryDirectory() as temp:
         a, base = build(args.base, Path(temp) / "before", suite, features)
         b, head = build(args.head, Path(temp) / "after", suite, features)

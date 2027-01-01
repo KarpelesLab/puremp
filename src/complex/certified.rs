@@ -5,7 +5,7 @@
 use super::Complex;
 mod euler;
 #[cfg(all(feature = "lfunctions", feature = "interval"))]
-pub(crate) use euler::HardyLine;
+pub(crate) use {euler::HardyLine, power::phase_bounds};
 mod inverse;
 mod lambert;
 mod power;

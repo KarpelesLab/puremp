@@ -2,7 +2,7 @@
 use crate::{
     Complex, Error, Float, Int, Interval, Result,
     RoundingMode::{TowardNegative as Down, TowardPositive as Up},
-    complex::certified::exp_bounds,
+    complex::certified::phase_bounds,
     special::bounds::Bounds as B,
 };
 use alloc::{vec, vec::Vec};

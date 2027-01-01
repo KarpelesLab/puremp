@@ -1,7 +1,7 @@
 //! Finite exponential sums and Landau's asymptotic coefficient recovery.
 use super::{
     B, Complex, DirichletZeroTable, Error, Float, Int, Interval, Result, Up, Vec, ZetaZeroTable,
-    bounds, exp_bounds, finish, vec, work,
+    bounds, finish, phase_bounds, vec, work,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -22,7 +22,7 @@ impl Spectrum<'_> {
         let zero = B::integer(0, w);
         let (mut c, mut s) = (zero.clone(), zero.clone());
         for t in self.ordinates {
-            let (re, im) = exp_bounds(&zero, &bounds(t, w).mul(x)?)?;
+            let (re, im) = phase_bounds(&bounds(t, w).mul(x)?, w)?;
             c = c.add(&re);
             s = s.add(&im);
         }
@@ -118,7 +118,7 @@ impl Spectrum<'_> {
         }
         for t in self.ordinates {
             let phase = bounds(t, w).mul(&log)?;
-            let (c, s) = exp_bounds(&zero, &phase)?;
+            let (c, s) = phase_bounds(&phase, w)?;
             // Use point rotations. The exact multiplier has norm one,
             // so the previous error propagates unchanged. Add the new
             // interval widths after each rotation as an l1 error bound.

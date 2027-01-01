@@ -56,7 +56,12 @@ pub(crate) fn exp_bounds(real: &B, phase: &B) -> Result<Pair> {
 }
 
 pub(super) fn polar(amplitude: &B, phase: &B) -> Result<Pair> {
-    let w = amplitude.lo.precision();
+    let (c, s) = phase_bounds(phase, amplitude.lo.precision())?;
+    Ok((amplitude.mul(&c)?, amplitude.mul(&s)?))
+}
+
+// exp(iθ). Spectral sums use unit amplitudes at every ordinate.
+pub(crate) fn phase_bounds(phase: &B, w: u64) -> Result<Pair> {
     let (mut s, mut c) = sin_cos(&phase.lo, w)?;
     // Both derivatives have magnitude ≤ 1, so adding the phase
     // uncertainty is valid even across extrema and whole periods.
@@ -65,7 +70,7 @@ pub(super) fn polar(amplitude: &B, phase: &B) -> Result<Pair> {
         s = s.widen(&delta);
         c = c.widen(&delta);
     }
-    Ok((amplitude.mul(&c)?, amplitude.mul(&s)?))
+    Ok((c, s))
 }
 
 impl C {

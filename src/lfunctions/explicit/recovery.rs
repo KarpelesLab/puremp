@@ -1,7 +1,7 @@
 //! Isolate a single term in the explicit formula with a compact spline.
 use super::{
     B, Complex, DirichletZeroTable, Down, Error, Float, Int, Interval, Result, Up, ZetaZeroTable,
-    bounds, exp_bounds, finish,
+    bounds, finish, phase_bounds,
     weil::{pow, sqrt},
     work,
 };
@@ -300,9 +300,17 @@ impl Window {
             let arg = self.u.mul(&t)?;
             // sinc(x) = integral_0^1 cos(tx) dt, so |sinc'| ≤ 1/2.
             let radius = arg.hi.sub(&arg.lo, w, Up).checked_ldexp(-1)?;
-            let sinc = B::at(|m| arg.lo.checked_sinc(w, m))?.widen(&radius);
+            // The successor of the downward rounding encloses the point
+            // value. Only one argument reduction is needed per zero.
+            let lo = arg.lo.checked_sinc(w, Down)?;
+            let hi = if arg.lo.is_zero() {
+                lo.clone()
+            } else {
+                lo.next_up()
+            };
+            let sinc = B { lo, hi }.widen(&radius);
             let weight = pow(&sinc, self.n)?;
-            let (c, s) = exp_bounds(&zero, &t.mul(&log)?)?;
+            let (c, s) = phase_bounds(&t.mul(&log)?, w)?;
             re = re.add(&c.mul(&weight)?);
             if !plan.reflect {
                 im = im.add(&s.mul(&weight)?);

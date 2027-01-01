@@ -269,6 +269,7 @@ for _api in (_c, _f):
         _api.optional(_name + "_rational", _api.ptr, _api.ptr, _R, _U64, _CInt)
 _f.optional("powi", _F, _F, _I64, _U64, _CInt)
 _f.optional("pow_ratio", _F, _F, _I64, _U32, _U64, _CInt)
+_f.optional("zeta_zero_count", _Size, _F, _Size)
 _f.optional("gram_point", _F, _I64, _U64, _CInt)
 for _name in ("riemann_siegel_theta", "riemann_siegel_theta_derivative",
               "hardy_z", "hardy_z_derivative"):
@@ -337,6 +338,7 @@ _qr, _svd, _eigen, _refined = (
 )
 _fm = _API("fmatrix", aggregate=True)
 _FM = _fm.ptr
+_f.optional("hardy_z_and_derivative", _FM, _F, _U64, _CInt)
 for _name, _out in (("stieltjes", _F), ("stieltjes_constants", _FM)):
     _f.optional(_name, _out, _U64, _U64, _CInt)
     _f.optional("generalized_" + _name, _out, _F, _U64, _U64, _CInt)
@@ -1687,6 +1689,19 @@ class Float(_Number, _ZetaFunctions):
         return cls._own(op(_integer(n, 64, signed=True), _precision(precision),
                            _mode(rounding, RoundingMode)), ValueError)
 
+    def zeta_zero_count(self, budget=1024):
+        """Count nontrivial zeros with positive height through this height in [1, 1024]."""
+        n = _f.require("zeta_zero_count")(self, _size(budget))
+        if n == _Size(-1).value:
+            raise ValueError("could not certify the zeta zero count")
+        return n
+
+    def hardy_z_and_derivative(self, precision=None, rounding=RoundingMode.NEAREST):
+        """Evaluate Hardy Z and its derivative with one shared sum."""
+        bits = self.precision if precision is None else _precision(precision)
+        ptr = _f.require("hardy_z_and_derivative")(self, bits, _mode(rounding, RoundingMode))
+        return FloatMatrix._own(ptr, ValueError)[0]
+
     def hardy_z(self, precision=None, rounding=RoundingMode.NEAREST):
         """Return the real Hardy function Z(t) on the critical line."""
         return self._special("hardy_z", precision, rounding)
@@ -2308,11 +2323,13 @@ class Interval(_Pair):
         The tolerance is an absolute width. The unique flag concerns the
         returned enclosure only. The budget includes derivative evaluations.
         """
+        return self._hardy_zero(_v.require("hardy_z_zero"), tolerance, budget)
+
+    def _hardy_zero(self, op, tolerance, budget, *args):
         if not isinstance(tolerance, Float):
             tolerance = Float(tolerance, self.precision, RoundingMode.TOWARD_NEGATIVE)
         unique, evaluations = _CInt(), _Size()
-        ptr = _v.require("hardy_z_zero")(self, tolerance, _size(budget),
-                                         _ct.byref(unique), _ct.byref(evaluations))
+        ptr = op(*args, self, tolerance, _size(budget), _ct.byref(unique), _ct.byref(evaluations))
         return CertifiedZero(self._own(ptr, ValueError), bool(unique.value), evaluations.value)
 
     def hardy_z_zeros(self, tolerance, budget=1024):
@@ -2322,9 +2339,12 @@ class Interval(_Pair):
         The budget covers all Z and derivative evaluations. A failed search
         raises ValueError without returning partial results.
         """
+        return self._hardy_zeros(_v.require("hardy_z_zeros"), tolerance, budget)
+
+    def _hardy_zeros(self, op, tolerance, budget, *args):
         if not isinstance(tolerance, Float):
             tolerance = Float(tolerance, self.precision, RoundingMode.TOWARD_NEGATIVE)
-        roots = _v.require("hardy_z_zeros")(self, tolerance, _size(budget))
+        roots = op(*args, self, tolerance, _size(budget))
         if not roots:
             raise ValueError("Hardy Z zero isolation failed")
         try:

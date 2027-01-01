@@ -6,6 +6,9 @@ use crate::lfunctions::{QuadraticIdealPlan, QuadraticZeta};
 pub struct PurempQuadraticZeta(QuadraticZeta);
 aggregate::release!(puremp_quadratic_zeta_free, PurempQuadraticZeta);
 
+evaluate!(puremp_quadratic_zeta_laurent(z: PurempQuadraticZeta; n: usize) -> PurempFMatrix,
+    QuadraticZeta::checked_laurent);
+
 constructor!(
     puremp_quadratic_zeta_new(discriminant: i64) -> PurempQuadraticZeta,
     QuadraticZeta::new

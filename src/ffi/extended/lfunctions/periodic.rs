@@ -136,6 +136,18 @@ evaluate!(
     PeriodicDirichletSeries::checked_complex_regularized_derivative
 );
 
+evaluate!(puremp_periodic_dirichlet_series_laurent(f: PurempPeriodicDirichletSeries; n: usize) -> PurempFMatrix,
+    PeriodicDirichletSeries::checked_laurent);
+operation! {
+    /// Regular coefficients at one, with real and imaginary rows.
+    fn puremp_periodic_dirichlet_series_complex_laurent(
+        f: PurempPeriodicDirichletSeries; n: usize, precision: u64, rounding: c_int
+    ) -> PurempFMatrix {
+        let mode = checked_mode(precision, rounding)?;
+        analytic::complex_columns(f.checked_complex_laurent(n, precision, mode).ok()?)
+    }
+}
+
 fn pair((value, derivative): (C, C)) -> Option<Matrix<Float>> {
     let a = aggregate::complex(value)?;
     let b = aggregate::complex(derivative)?;

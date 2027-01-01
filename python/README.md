@@ -513,6 +513,42 @@ True
 
 ```
 
+### Pole subtraction and certified zeros
+
+`l_residue()` is exact. `l_laurent(n)` returns the regular coefficients
+of powers zero through n of s−1, so the first two entries give the finite
+part and the derivative after pole subtraction. Periodic series and
+quadratic zeta functions expose these coefficients as `laurent(n)`.
+
+```pycon
+>>> principal = DirichletCharacter.principal(6)
+>>> str(principal.l_residue())
+'1/3'
+>>> principal.l_laurent(1) == (principal.l_regularized(1), principal.l_regularized_derivative(1))
+True
+
+```
+
+For a primitive character, `hardy_z_and_derivative(t)` shares the sum for
+the real Hardy function and its height derivative. Use `hardy_z_zeros`
+to isolate all simple zeros on the line in a window within [−1024, 1024].
+The independent count across the full strip includes multiplicities.
+When the counts agree, the brackets account for all nontrivial zeros
+in that window. An unresolved search raises `ValueError`.
+
+```pycon
+>>> from puremp import Interval
+>>> window = Interval(0, 16, 90)
+>>> roots = beta.hardy_z_zeros(window, 1e-18)
+>>> len(roots), beta.critical_strip_zero_count(window)
+(3, 3)
+>>> 0 in beta.hardy_z_interval(roots[0])
+True
+>>> Float(16).zeta_zero_count()
+1
+
+```
+
 ## Periodic Dirichlet series
 
 `PeriodicDirichletSeries` takes one period a(1), …, a(q) of an infinite

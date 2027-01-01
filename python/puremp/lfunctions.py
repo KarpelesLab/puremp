@@ -8,7 +8,7 @@ from operator import index as _index
 from . import (
     Complex, Float, FloatMatrix, Int, Interval, Matrix, Rational, RoundingMode,
     _API, _C, _CInt, _F, _FM, _Handle, _I, _I64, _M, _R, _Size, _U32, _U64, _V,
-    _integer, _mode, _precision, _size,
+    _integer, _interval_list, _mode, _precision, _size,
 )
 
 __all__ = [
@@ -74,6 +74,15 @@ class _Object(_Handle):
         return self._call(name, self, s, *args, result=result)
 
 
+def _laurent(obj, name, n, precision, rounding, *, real):
+    if not real:
+        name = "complex_" + name
+    row = obj._call(name, obj, _size(n), *_rounded(precision, rounding), result=FloatMatrix)
+    if real:
+        return row[0]
+    return tuple(Complex(x, y) for x, y in zip(row[0], row[1]))
+
+
 _ch = _API("character", aggregate=True)
 _H = _ch.ptr
 _MAX_SIZE = _Size(-1).value
@@ -88,6 +97,21 @@ for _name in ("exponent", "real_value"):
     _ch.optional(_name, _CInt, _H, _Size)
 for _name in ("primitive", "conjugate"):
     _ch.optional(_name, _H, _H)
+_ch.optional("local_component", _H, _H, _Size)
+_ch.optional("l_residue", _R, _H)
+_ch.optional("l_finite_part", _F, _H, _U64, _CInt)
+_ch.optional("complex_l_finite_part", _C, _H, _U64, _CInt)
+_ch.optional("euler_kronecker", _F, _H, _U64, _CInt)
+for _name in ("l_laurent", "complex_l_laurent"):
+    _ch.optional(_name, _FM, _H, _Size, _U64, _CInt)
+for _name in ("theta", "theta_derivative", "hardy_z", "hardy_z_derivative"):
+    _ch.optional(_name, _F, _H, _F, _U64, _CInt)
+_ch.optional("hardy_z_and_derivative", _FM, _H, _F, _U64, _CInt)
+_ch.optional("hardy_z_interval", _V, _H, _V)
+_ch.optional("hardy_z_derivative_interval", _V, _H, _V)
+_ch.optional("hardy_z_zero", _V, _H, _V, _F, _Size, _ct.POINTER(_CInt), _ct.POINTER(_Size))
+_ch.optional("hardy_z_zeros", _interval_list.ptr, _H, _V, _F, _Size)
+_ch.optional("critical_strip_zero_count", _Size, _H, _V, _Size)
 _ch.optional("induce", _H, _H, _Size)
 _ch.optional("pow", _H, _H, _U64)
 _ch.optional("mul", _H, _H, _H)
@@ -100,7 +124,7 @@ _ch.optional("power_sum", _I, _H, _I, _U64)
 _ch.optional("power_sum_coefficients", _M, _H, _I, _U64)
 _ch.optional("complex_summatory", _C, _H, _I, _U64, _CInt)
 _ch.optional("value", _C, _H, _Size, _U64, _CInt)
-for _name in ("l", "l_derivative", "l_log_derivative"):
+for _name in ("l", "l_derivative", "l_log_derivative", "l_regularized", "l_regularized_derivative"):
     _ch.optional(_name, _F, _H, _F, _U64, _CInt)
     _ch.optional("complex_" + _name, _C, _H, _C, _U64, _CInt)
 for _name in ("completed_l", "completed_l_derivative"):
@@ -236,6 +260,10 @@ class DirichletCharacter(_Object):
     def conjugate(self):
         return self._call("conjugate", self)
 
+    def local_component(self, p):
+        """Return the primitive local character of conductor a power of p."""
+        return self._call("local_component", self, _size(p))
+
     def induce(self, modulus):
         """Induce to a multiple of this character's modulus."""
         return self._call("induce", self, _size(modulus))
@@ -261,6 +289,78 @@ class DirichletCharacter(_Object):
     def jacobi_sum_coefficients(self, other):
         """Return coefficients in the common order for characters of equal modulus."""
         return _row(_ch.require("jacobi_sum_coefficients")(self, _expect(other, DirichletCharacter)))
+
+    def l_residue(self):
+        """Return the exact residue at one, zero for a nonprincipal character."""
+        return self._call("l_residue", self, result=Rational)
+
+    def l_finite_part(self, precision=53, rounding=RoundingMode.NEAREST):
+        """Return the constant term of L at one."""
+        name, result = ("l_finite_part", Float) if self.is_real else ("complex_l_finite_part", Complex)
+        return self._call(name, self, *_rounded(precision, rounding), result=result)
+
+    def euler_kronecker(self, precision=53, rounding=RoundingMode.NEAREST):
+        """For a principal character, return the finite part divided by the residue."""
+        return self._call("euler_kronecker", self, *_rounded(precision, rounding), result=Float)
+
+    def l_laurent(self, n, precision=53, rounding=RoundingMode.NEAREST):
+        """Return regular coefficients of (s-1)^0 through (s-1)^n, excluding the residue."""
+        return _laurent(self, "l_laurent", n, precision, rounding, real=self.is_real)
+
+    def l_regularized(self, s, precision=None, rounding=RoundingMode.NEAREST):
+        """Evaluate L(s) minus residue/(s-1), continued through one."""
+        return self._evaluate("l_regularized", s, precision, rounding, real=self.is_real)
+
+    def l_regularized_derivative(self, s, precision=None, rounding=RoundingMode.NEAREST):
+        """Evaluate the derivative after pole subtraction."""
+        return self._evaluate("l_regularized_derivative", s, precision, rounding, real=self.is_real)
+
+    def _height(self, name, t, precision, rounding, result=Float):
+        t, precision = _argument(t, precision)
+        return self._call(name, self, _expect(t, Float), *_rounded(precision, rounding), result=result)
+
+    def theta(self, t, precision=None, rounding=RoundingMode.NEAREST):
+        """Continuous phase on the critical line of a primitive character."""
+        return self._height("theta", t, precision, rounding)
+
+    def theta_derivative(self, t, precision=None, rounding=RoundingMode.NEAREST):
+        """Height derivative of the continuous phase."""
+        return self._height("theta_derivative", t, precision, rounding)
+
+    def hardy_z(self, t, precision=None, rounding=RoundingMode.NEAREST):
+        """Real Hardy function for a primitive character at absolute height at most 1024."""
+        return self._height("hardy_z", t, precision, rounding)
+
+    def hardy_z_derivative(self, t, precision=None, rounding=RoundingMode.NEAREST):
+        """Height derivative of the real Hardy function."""
+        return self._height("hardy_z_derivative", t, precision, rounding)
+
+    def hardy_z_and_derivative(self, t, precision=None, rounding=RoundingMode.NEAREST):
+        """Evaluate Hardy Z and its height derivative with one shared sum."""
+        return self._height("hardy_z_and_derivative", t, precision, rounding, FloatMatrix)[0]
+
+    def hardy_z_interval(self, window):
+        """Enclose Hardy Z over an Interval of heights."""
+        return self._call("hardy_z_interval", self, _expect(window, Interval), result=Interval)
+
+    def hardy_z_derivative_interval(self, window):
+        """Enclose the height derivative of Hardy Z over an Interval."""
+        return self._call("hardy_z_derivative_interval", self, _expect(window, Interval), result=Interval)
+
+    def hardy_z_zero(self, window, tolerance, budget=96):
+        """Refine a sign-changing Interval to a CertifiedZero of Hardy Z."""
+        op = _ch.require("hardy_z_zero")
+        return _expect(window, Interval)._hardy_zero(op, tolerance, budget, self)
+
+    def hardy_z_zeros(self, window, tolerance, budget=1024):
+        """Isolate all line zeros in the window as ordered, disjoint intervals."""
+        op = _ch.require("hardy_z_zeros")
+        return _expect(window, Interval)._hardy_zeros(op, tolerance, budget, self)
+
+    def critical_strip_zero_count(self, window, budget=1024):
+        """Count all strip zeros with multiplicity in a signed height interval."""
+        op = _ch.require("critical_strip_zero_count")
+        return _checked(op(self, _expect(window, Interval), _size(budget)), _MAX_SIZE)
 
     def l(self, s, precision=None, rounding=RoundingMode.NEAREST):
         """Return L(s,chi), as a Float when both arguments are real."""
@@ -311,6 +411,8 @@ _periodic.optional("period", _Size, _PD)
 _periodic.optional("is_real", _CInt, _PD)
 _periodic.optional("coefficient", _M, _PD, _Size)
 _periodic.optional("coefficients", _M, _PD)
+for _name in ("laurent", "complex_laurent"):
+    _periodic.optional(_name, _FM, _PD, _Size, _U64, _CInt)
 _periodic.optional("residue", _M, _PD)
 _periodic.optional("value_at_nonpositive", _M, _PD, _U64)
 for _name in ("value", "derivative", "regularized", "regularized_derivative"):
@@ -415,6 +517,10 @@ class PeriodicDirichletSeries(_Object):
     def derivative(self, s, precision=None, rounding=RoundingMode.NEAREST):
         """Evaluate the derivative of F with respect to s."""
         return self._evaluate("derivative", s, precision, rounding, real=self.is_real)
+
+    def laurent(self, n, precision=53, rounding=RoundingMode.NEAREST):
+        """Return regular coefficients c_0 through c_n at one, excluding the residue."""
+        return _laurent(self, "laurent", n, precision, rounding, real=self.is_real)
 
     def regularized(self, s, precision=None, rounding=RoundingMode.NEAREST):
         """Evaluate G(s) = F(s) - residue/(s-1), including the finite part at 1."""
@@ -1258,6 +1364,7 @@ _k = _API("quadratic_zeta", aggregate=True)
 _K = _k.ptr
 _k.optional("new", _K, _I64)
 _k.optional("discriminant", _I64, _K)
+_k.optional("laurent", _FM, _K, _Size, _U64, _CInt)
 _k.optional("character", _H, _K)
 _k.optional("euler_factor", _E, _K, _Size)
 _k.optional("coefficients", _S, _K, _Size)
@@ -1330,6 +1437,10 @@ class QuadraticZeta(_Object):
     def zeta_at_nonpositive(self, n):
         """Return exact zeta_K(-n) as a Rational."""
         return self._call("at_nonpositive", self, _integer(n, 64), result=Rational)
+
+    def laurent(self, n, precision=53, rounding=RoundingMode.NEAREST):
+        """Return regular coefficients c_0 through c_n at one, with n <= 255."""
+        return _laurent(self, "laurent", n, precision, rounding, real=True)
 
     def residue(self, precision=53, rounding=RoundingMode.NEAREST):
         """Return the residue at s=1."""

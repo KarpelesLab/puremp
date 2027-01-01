@@ -575,6 +575,8 @@ evaluate!(
     Float::checked_hardy_z_derivative
 );
 
+mod analytic;
+pub use analytic::*;
 mod periodic;
 pub use periodic::*;
 mod series;

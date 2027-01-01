@@ -235,19 +235,29 @@ pub unsafe extern "C" fn puremp_interval_hardy_z_zero(
         let t = &unsafe { t.as_ref() }?.0;
         let tolerance = &unsafe { tolerance.as_ref() }?.0;
         let zero = t.hardy_z_zero(tolerance, budget).ok()?;
-        let output = Box::new(PurempInterval(interval(zero.enclosure)?));
-        if !unique.is_null() {
-            unsafe { unique.write(c_int::from(zero.unique)) };
-        }
-        if !evaluations.is_null() {
-            unsafe { evaluations.write(zero.evaluations) };
-        }
-        Some(Box::into_raw(output))
+        unsafe { zero_handle(zero, unique, evaluations) }
     })
 }
 
+// Safety: the optional output locations must be writable, independent
+// of each other and disjoint from all borrowed handles.
+pub(super) unsafe fn zero_handle(
+    zero: crate::CertifiedZero,
+    unique: *mut c_int,
+    evaluations: *mut usize,
+) -> Option<*mut PurempInterval> {
+    let output = Box::new(PurempInterval(interval(zero.enclosure)?));
+    if !unique.is_null() {
+        unsafe { unique.write(c_int::from(zero.unique)) };
+    }
+    if !evaluations.is_null() {
+        unsafe { evaluations.write(zero.evaluations) };
+    }
+    Some(Box::into_raw(output))
+}
+
 /// An owned list of certified real intervals.
-pub struct PurempIntervalList(Vec<Interval>);
+pub struct PurempIntervalList(pub(super) Vec<Interval>);
 release!(puremp_interval_list_free, PurempIntervalList);
 
 operation! {

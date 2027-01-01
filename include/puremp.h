@@ -718,6 +718,9 @@ PurempRat *puremp_character_l_at_nonpositive(const PurempCharacter *c, uint64_t 
 PurempMatrix *puremp_character_l_at_nonpositive_coefficients(const PurempCharacter *c, uint64_t n);
 PurempMatrix *puremp_character_jacobi_sum_coefficients(const PurempCharacter *a, const PurempCharacter *b);
 
+PurempCharacter *puremp_character_local_component(const PurempCharacter *c, size_t p);
+PurempRat *puremp_character_l_residue(const PurempCharacter *c);
+
 /* All rounded functions below take precision > 0 in bits and rounding
  * code 0 through 4. Components are rounded independently. Poles, domain
  * errors and unresolved rounding at the work limit give NULL. */
@@ -725,6 +728,20 @@ PurempComplex *puremp_character_value(const PurempCharacter *c, size_t n, uint64
 PurempComplex *puremp_character_complex_summatory(const PurempCharacter *c, const PurempInt *end, uint64_t precision, int rounding);
 PurempFloat *puremp_character_l(const PurempCharacter *c, const PurempFloat *s, uint64_t precision, int rounding);
 PurempComplex *puremp_character_complex_l(const PurempCharacter *c, const PurempComplex *s, uint64_t precision, int rounding);
+/* Subtract the residue divided by (s-1), including the removable value at one.
+ * The Euler-Kronecker constant is the finite part divided by the residue
+ * and requires a principal character. Laurent matrices contain the regular
+ * coefficients c_0,...,c_n as columns, excluding the residue. Real results
+ * have one row. Complex results have real and imaginary rows. */
+PurempFloat *puremp_character_l_finite_part(const PurempCharacter *c, uint64_t precision, int rounding);
+PurempComplex *puremp_character_complex_l_finite_part(const PurempCharacter *c, uint64_t precision, int rounding);
+PurempFloat *puremp_character_euler_kronecker(const PurempCharacter *c, uint64_t precision, int rounding);
+PurempFMatrix *puremp_character_l_laurent(const PurempCharacter *c, size_t n, uint64_t precision, int rounding);
+PurempFMatrix *puremp_character_complex_l_laurent(const PurempCharacter *c, size_t n, uint64_t precision, int rounding);
+PurempFloat *puremp_character_l_regularized(const PurempCharacter *c, const PurempFloat *s, uint64_t precision, int rounding);
+PurempComplex *puremp_character_complex_l_regularized(const PurempCharacter *c, const PurempComplex *s, uint64_t precision, int rounding);
+PurempFloat *puremp_character_l_regularized_derivative(const PurempCharacter *c, const PurempFloat *s, uint64_t precision, int rounding);
+PurempComplex *puremp_character_complex_l_regularized_derivative(const PurempCharacter *c, const PurempComplex *s, uint64_t precision, int rounding);
 /* The first derivative is taken with respect to s. */
 PurempFloat *puremp_character_l_derivative(const PurempCharacter *c, const PurempFloat *s, uint64_t precision, int rounding);
 PurempComplex *puremp_character_complex_l_derivative(const PurempCharacter *c, const PurempComplex *s, uint64_t precision, int rounding);
@@ -780,6 +797,19 @@ PurempFloat *puremp_float_riemann_siegel_theta_derivative(const PurempFloat *t, 
 PurempFloat *puremp_float_gram_point(int64_t n, uint64_t precision, int rounding);
 PurempFloat *puremp_float_hardy_z(const PurempFloat *t, uint64_t precision, int rounding);
 PurempFloat *puremp_float_hardy_z_derivative(const PurempFloat *t, uint64_t precision, int rounding);
+PurempFMatrix *puremp_float_hardy_z_and_derivative(const PurempFloat *t, uint64_t precision, int rounding);
+/* Critical-line methods require a primitive character and |t| <= 1024.
+ * Paired evaluations return a single row [Z(t), Z'(t)]. */
+PurempFloat *puremp_character_theta(const PurempCharacter *c, const PurempFloat *t, uint64_t precision, int rounding);
+PurempFloat *puremp_character_theta_derivative(const PurempCharacter *c, const PurempFloat *t, uint64_t precision, int rounding);
+PurempFloat *puremp_character_hardy_z(const PurempCharacter *c, const PurempFloat *t, uint64_t precision, int rounding);
+PurempFloat *puremp_character_hardy_z_derivative(const PurempCharacter *c, const PurempFloat *t, uint64_t precision, int rounding);
+PurempFMatrix *puremp_character_hardy_z_and_derivative(const PurempCharacter *c, const PurempFloat *t, uint64_t precision, int rounding);
+/* Full-strip counts include multiplicities. A failed count returns SIZE_MAX.
+ * Zeta counts positive heights through t (1 <= t <= 1024). Character counts
+ * cover both endpoints of a signed interval. */
+size_t puremp_float_zeta_zero_count(const PurempFloat *t, size_t budget);
+size_t puremp_character_critical_strip_zero_count(const PurempCharacter *c, const PurempInterval *t, size_t budget);
 
 /* The regularized functions subtract 1/(s-1) and continue through s=1.
  * Derivatives are first derivatives in s, after regularization when requested.
@@ -842,6 +872,9 @@ int puremp_periodic_dirichlet_series_is_real(const PurempPeriodicDirichletSeries
  * residue returns the mean R. value_at_nonpositive gives F(-n), n <= 512. */
 PurempMatrix *puremp_periodic_dirichlet_series_coefficient(const PurempPeriodicDirichletSeries *f, size_t n);
 PurempMatrix *puremp_periodic_dirichlet_series_coefficients(const PurempPeriodicDirichletSeries *f);
+/* Regular coefficients at one, in the same layout as puremp_character_l_laurent. */
+PurempFMatrix *puremp_periodic_dirichlet_series_laurent(const PurempPeriodicDirichletSeries *f, size_t n, uint64_t precision, int rounding);
+PurempFMatrix *puremp_periodic_dirichlet_series_complex_laurent(const PurempPeriodicDirichletSeries *f, size_t n, uint64_t precision, int rounding);
 PurempMatrix *puremp_periodic_dirichlet_series_residue(const PurempPeriodicDirichletSeries *f);
 PurempMatrix *puremp_periodic_dirichlet_series_value_at_nonpositive(const PurempPeriodicDirichletSeries *f, uint64_t n);
 
@@ -1197,6 +1230,8 @@ PurempInt *puremp_quadratic_ideal_plan_summatory(const PurempQuadraticIdealPlan 
  * for D > 0 or Gamma_C(s) for D < 0. Its poles are at 0 and 1.
  * Xi multiplies the completion by s*(s-1)/2 and is entire. Both
  * derivatives are purely imaginary on the critical line. */
+/* One row of the regular coefficients c_0,...,c_n at one (n <= 255). */
+PurempFMatrix *puremp_quadratic_zeta_laurent(const PurempQuadraticZeta *z, size_t n, uint64_t precision, int rounding);
 PurempFloat *puremp_quadratic_zeta_residue(const PurempQuadraticZeta *z, uint64_t precision, int rounding);
 PurempFloat *puremp_quadratic_zeta_finite_part(const PurempQuadraticZeta *z, uint64_t precision, int rounding);
 PurempFloat *puremp_quadratic_zeta_euler_kronecker(const PurempQuadraticZeta *z, uint64_t precision, int rounding);
@@ -1448,6 +1483,14 @@ PurempInterval *puremp_interval_hardy_z_zero(const PurempInterval *t, const Pure
  * valid after freeing the list. Free each copy with puremp_interval_free. */
 PurempIntervalList *puremp_interval_hardy_z_zeros(const PurempInterval *t,
     const PurempFloat *tolerance, size_t budget);
+/* The character variants use the same budgets and output conventions as
+ * the corresponding interval methods. */
+PurempInterval *puremp_character_hardy_z_interval(const PurempCharacter *c, const PurempInterval *t);
+PurempInterval *puremp_character_hardy_z_derivative_interval(const PurempCharacter *c, const PurempInterval *t);
+PurempInterval *puremp_character_hardy_z_zero(const PurempCharacter *c, const PurempInterval *t, const PurempFloat *tolerance,
+                                             size_t budget, int *unique, size_t *evaluations);
+PurempIntervalList *puremp_character_hardy_z_zeros(const PurempCharacter *c, const PurempInterval *t,
+                                                  const PurempFloat *tolerance, size_t budget);
 size_t puremp_interval_list_len(const PurempIntervalList *list); /* SIZE_MAX for NULL */
 PurempInterval *puremp_interval_list_get(const PurempIntervalList *list, size_t index); /* NULL on error */
 void puremp_interval_list_free(PurempIntervalList *list);

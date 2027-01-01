@@ -113,3 +113,48 @@ contribution is at least 2/(1+γ²). Since |σ−ρ|² ≥ 1+γ², the sum of
 the omitted inverse squares is at most 2R and each is at most R.
 Consequently the absolute error for exponent n is at most 2 R^(n/2).
 This covers gaps in the table and possible zeros off the line.
+
+### Counting the whole critical strip
+
+`zeta_zero_count(T, budget)` uses the argument principle for ξ to count
+all nontrivial zeros at positive heights through T, with multiplicities.
+The result is independent of any supplied brackets.
+
+```rust
+use puremp::{Float, Interval, RoundingMode::Nearest};
+use puremp::lfunctions::{ZetaZeroTable, zeta_zero_count};
+let f = |x| Float::from_f64(x, 96, Nearest);
+let mut table = ZetaZeroTable::isolate(&Interval::new(f(0.), f(30.), 96),
+                                       &f(1e-18), 512)?;
+assert_eq!(zeta_zero_count(&f(30.), 256)?, 3);
+assert!(table.certify_through(&f(30.), 256)?);
+# Ok::<(), puremp::Error>(())
+```
+
+The contour starts at 2, goes up to 2+iT, then left to 1/2+iT.
+Reflection in the critical line gives
+
+```text
+N(T) = 1 + θ(T)/π + arg ζ(1/2+iT)/π.
+```
+
+On the vertical segment the real part of ζ is positive. On each
+horizontal piece, a cubic Hermite interpolant uses ζ and ζ′ at the
+endpoints. A uniform bound on the fourth derivative gives an error
+below 8192 times the fourth power of the piece length. The code proves
+that all four control points, including this error, lie in one open
+half-plane or subdivides again. Consecutive half-planes share a
+nonzero endpoint, so their centers track the continuous argument in
+quarter turns. The final half-plane bounds the argument to within
+π/2 of its center. The exact count is an integer, so nearest-integer
+rounding with directed bounds suffices.
+
+`certify_through` compares this count with the number of verified
+brackets entirely below T. Equality certifies completeness through T.
+For example, the count at 1024 is 668 and agrees with the 668 simple
+positive zeros isolated on the line. This is a finite statement.
+A smaller number of brackets may simply mean the table has gaps.
+
+After successful certification, each omitted inverse square is bounded
+by C = min(R, 1/(1+T²)), which improves the error to 2 R C^((n−2)/2).
+The table keeps its highest successful cutoff.

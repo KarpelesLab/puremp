@@ -7,6 +7,8 @@ use crate::{
 };
 use alloc::{vec, vec::Vec};
 
+mod count;
+pub use count::zeta_zero_count;
 mod landau;
 mod weil;
 pub use weil::{WeilComparison, WeilKernel};
@@ -67,6 +69,7 @@ fn valid(t: &Interval) -> Result<u64> {
 pub struct ZetaZeroTable {
     ordinates: Vec<Interval>,
     precision: u64,
+    complete_through: Option<Float>,
 }
 
 impl ZetaZeroTable {
@@ -82,6 +85,7 @@ impl ZetaZeroTable {
         Ok(Self {
             ordinates,
             precision,
+            complete_through: None,
         })
     }
 
@@ -121,6 +125,7 @@ impl ZetaZeroTable {
         Ok(Self {
             ordinates: brackets.to_vec(),
             precision,
+            complete_through: None,
         })
     }
 

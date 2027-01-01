@@ -251,16 +251,27 @@ impl WeilKernel {
 
     /// Bound all remaining nontrivial zeros by 2 R^((k+1)/2), using
     /// [`ZetaZeroTable::remaining_reciprocal_mass`]. This also covers
-    /// gaps, possible off-line zeros and multiplicities.
+    /// gaps, possible off-line zeros and multiplicities. A successful
+    /// [`ZetaZeroTable::certify_through`] can tighten this further.
     pub fn zero_tail_bound(&self, table: &ZetaZeroTable) -> Result<Float> {
         let p = table.precision;
         let w = work(p)?;
         let n = self.power + 1;
         let mass = table.mass(w)?;
         let r = B::point(&mass.hi);
-        let mut v = pow(&r, n / 2)?;
+        let mut cap = r.clone();
+        if let Some(t) = table.complete_through() {
+            // Each omitted ordinate exceeds t, hence |σ−ρ|² ≥ 1+t².
+            let one = B::integer(1, w);
+            let h = B::point(t);
+            let limit = one.div(&one.add(&h.mul(&h)?))?;
+            if limit.hi < cap.hi {
+                cap = B::point(&limit.hi);
+            }
+        }
+        let mut v = r.mul(&pow(&cap, (n - 2) / 2)?)?;
         if n % 2 == 1 {
-            v = v.mul(&sqrt(&r, w)?)?;
+            v = v.mul(&sqrt(&cap, w)?)?;
         }
         Ok(v.hi.checked_ldexp(1)?.round(p, Up))
     }

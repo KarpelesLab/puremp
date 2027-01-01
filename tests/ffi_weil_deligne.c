@@ -165,8 +165,31 @@ static void matrix_monodromy(void) {
     puremp_matrix_free(full);
 }
 
+static void canonical_actions(void) {
+    PurempInertiaGroup *g = puremp_inertia_group_cyclotomic(2, 3);
+    assert(g && puremp_inertia_group_order(g) == 4);
+    typedef PurempMatrixWeilDeligne V;
+    size_t h[] = {0, 2};
+    V *reg = puremp_inertia_group_regular(g);
+    V *perm = puremp_inertia_group_permutation(g, h, 2);
+    V *aug = puremp_inertia_group_augmentation(g, h, 2);
+    assert(!puremp_inertia_group_permutation(g, NULL, 1));
+    assert(!puremp_inertia_group_augmentation(g, h, SIZE_MAX));
+    puremp_inertia_group_free(g);
+    assert(rational(puremp_matrix_weil_deligne_conductor_exponent(reg)) == 8);
+    assert(puremp_matrix_weil_deligne_dimension(perm) == 2);
+    assert(puremp_matrix_weil_deligne_dimension(aug) == 1);
+    puremp_matrix_weil_deligne_free(reg);
+    puremp_matrix_weil_deligne_free(perm);
+    puremp_matrix_weil_deligne_free(aug);
+    V *sp = puremp_matrix_weil_deligne_special(3, 8);
+    assert(puremp_matrix_weil_deligne_monodromy_rank(sp) == 7);
+    puremp_matrix_weil_deligne_free(sp);
+}
+
 int main(void) {
     matrix_monodromy();
+    canonical_actions();
     finite_inertia();
     WD *m = puremp_weil_deligne_multiplicative(2, 1);
     assert(m && !puremp_weil_deligne_multiplicative(2, 2));

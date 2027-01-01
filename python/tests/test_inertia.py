@@ -19,6 +19,22 @@ class InertiaTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             G.tame(3, 1025)
 
+    def test_local_constructions(self):
+        g = G.cyclotomic(2, 3)
+        self.assertEqual(g.depths, (0, 1, 3, 1))
+        self.assertEqual(g.regular().conductor_exponent, 8)
+        self.assertEqual(g.augmentation().local_degree, 0)
+        v = s3().permutation(iter([3, 0]))
+        self.assertEqual((v.dimension, v.local_degree, v.conductor_exponent), (3, 1, 3))
+        self.assertEqual(s3().augmentation([3, 0]).dimension, 2)
+        w = W.special(3, 12)
+        self.assertEqual((w.dimension, w.monodromy_rank, w.local_degree), (12, 11, 1))
+        for invalid in ([], [1, 2], [0, 0], [0, 4, 5]):
+            with self.assertRaises(ValueError):
+                g.permutation(invalid)
+        with self.assertRaises(ValueError):
+            W.special(3, 0)
+
     def test_larger_parameters(self):
         d = 51
         shift = [[int(i == (j + 1) % d) for j in range(d)] for i in range(d)]

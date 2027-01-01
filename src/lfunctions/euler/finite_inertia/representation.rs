@@ -4,6 +4,7 @@ use crate::{Error, Int, Matrix, Rational as Q, Result, RingMatrix, lfunctions::E
 use alloc::{vec, vec::Vec};
 
 mod breaks;
+mod constructions;
 pub use breaks::RamificationPiece;
 mod monodromy;
 mod operations;

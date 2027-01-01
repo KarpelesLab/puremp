@@ -14,6 +14,48 @@ constructor!(
     InertiaGroup::tame
 );
 
+constructor!(
+    puremp_inertia_group_cyclotomic(p: usize, level: usize) -> PurempInertiaGroup,
+    InertiaGroup::cyclotomic
+);
+constructor!(
+    puremp_matrix_weil_deligne_special(p: usize, length: usize) -> PurempMatrixWeilDeligne,
+    MatrixWeilDeligne::special
+);
+operation! {
+    /// Regular inertia representation with Frobenius permuting the basis.
+    fn puremp_inertia_group_regular(g:PurempInertiaGroup)->PurempMatrixWeilDeligne{
+        g.regular().ok()
+    }
+}
+
+macro_rules! cosets {
+    ($name:ident,$method:ident) => {
+        /// Coset action for the specified Frobenius-stable subgroup.
+        ///
+        /// # Safety
+        /// The group must be null or live. A non-null array must contain count labels.
+        #[unsafe(no_mangle)]
+        pub unsafe extern "C" fn $name(
+            g: *const PurempInertiaGroup,
+            labels: *const usize,
+            count: usize,
+        ) -> *mut PurempMatrixWeilDeligne {
+            catch_pointer(|| {
+                let group = &unsafe { g.as_ref() }?.0;
+                if count == 0 || count > group.order() {
+                    return None;
+                }
+                let subgroup = unsafe { borrow_nonempty(labels, count) }?;
+                let y = group.$method(subgroup).ok()?;
+                Some(Box::into_raw(Box::new(PurempMatrixWeilDeligne(y))))
+            })
+        }
+    };
+}
+cosets!(puremp_inertia_group_permutation, permutation);
+cosets!(puremp_inertia_group_augmentation, augmentation);
+
 /// Supply the n² products in row order, the n images under geometric
 /// Frobenius and the last lower index of each nonidentity element.
 /// Identity label 0 takes depth 0. Null depths denote tame inertia.

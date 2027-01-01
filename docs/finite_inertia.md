@@ -6,6 +6,42 @@ finite quotient of inertia with its filtration and matrices on a
 chosen rational basis. For large sums of scalar characters, the
 [block model](weil_deligne.md) remains more economical.
 
+### Cyclotomic fields and permutation actions
+
+`InertiaGroup::cyclotomic(p, k)` builds the group for adjoining the
+pᵏ-th roots of unity to ℚₚ. Label the units in increasing order,
+starting with label zero for 1. A lift of Frobenius fixes these roots.
+For a unit u other than 1, its last lower ramification index is
+p^vₚ(u−1) − 1. Indeed, the difference between the uniformizer ζ − 1
+and its image is a unit times ζ^(u−1) − 1. Level zero is trivial.
+
+The regular representation has one basis vector per group element.
+For a Frobenius-stable subgroup H, `permutation` acts on the left
+cosets of H in order of least label. The `augmentation` subspace has
+basis eᵢ − e₀ for i > 0. These actions have zero monodromy.
+For example, the conductor of the regular representation on the
+eighth roots is the discriminant exponent 8.
+
+```rust
+use puremp::{Rational as Q, lfunctions::{InertiaGroup, MatrixWeilDeligne}};
+let g = InertiaGroup::cyclotomic(2, 3)?;
+assert_eq!(g.wild_groups(), [(1, vec![0, 1, 2, 3]), (3, vec![0, 2])]);
+assert_eq!(g.regular()?.conductor_exponent(), Q::from(8));
+// Quotient by {1, 5}, the subgroup fixing the fourth roots.
+let chi = g.augmentation(&[0, 2])?;
+assert_eq!(chi.dimension(), 1);
+assert_eq!(chi.conductor_exponent(), Q::from(2));
+let sp = MatrixWeilDeligne::special(2, 4)?;
+assert_eq!(sp.monodromy_rank(), 3);
+assert_eq!(sp.tensor(&chi)?.conductor_exponent(), Q::from(8));
+# Ok::<(), puremp::Error>(())
+```
+
+`MatrixWeilDeligne::special(p, d)` gives a single length-d chain
+with Frobenius diagonal 1, p, …, p^(d−1). Its local denominator
+is 1 − T. Tensoring with a parameter with zero monodromy attaches a
+length-d chain to each basis vector.
+
 ### Frobenius exchanges two tame characters
 
 Over the residue field of order 2, geometric Frobenius acts by

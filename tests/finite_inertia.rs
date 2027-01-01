@@ -677,3 +677,102 @@ fn complementary_exterior_power_matches_all_minors_and_the_derivation() -> Resul
     }
     Ok(())
 }
+
+#[test]
+fn cyclotomic_filtrations_and_discriminants() -> Result<()> {
+    assert_eq!(G::cyclotomic(9, 1), Err(Error::Domain));
+    assert_eq!(G::cyclotomic(2, usize::MAX), Err(Error::ResourceLimit));
+    assert_eq!(G::cyclotomic(1031, 1), Err(Error::ResourceLimit));
+    assert_eq!(G::cyclotomic(3, 0)?, G::trivial(3)?);
+    assert_eq!(G::cyclotomic(2, 1)?, G::trivial(2)?);
+    for p in [2_usize, 3, 5, 7, 11] {
+        for k in 1..=7 {
+            let modulus = p.pow(k as u32);
+            if modulus > 256 {
+                break;
+            }
+            let g = G::cyclotomic(p, k)?;
+            let units = (1..modulus).filter(|x| x % p != 0).collect::<Vec<_>>();
+            assert_eq!(g.order(), units.len());
+            for i in 0..units.len() {
+                assert_eq!(g.frobenius()[i], i);
+                for j in 0..units.len() {
+                    assert_eq!(
+                        units[*g.multiplication().get(i, j)],
+                        units[i] * units[j] % modulus
+                    );
+                }
+            }
+            for t in 1..k {
+                let end = p.pow(t as u32) - 1;
+                assert_eq!(g.lower_order(end), modulus / (end + 1));
+                assert_eq!(g.lower_order(end + 1), modulus / (p * (end + 1)));
+                assert_eq!(g.upper_index(&Q::from(end as i64))?, Q::from(t as i64));
+            }
+            if g.order() <= 64 {
+                let reg = g.regular()?;
+                let aug = g.augmentation(&[0])?;
+                let disc = modulus / p * (k * p - k - 1);
+                assert_eq!(reg.conductor_exponent(), Q::from(disc as i64));
+                assert_eq!(reg.euler_denominator(), [Q::ONE, Q::MINUS_ONE]);
+                assert_eq!(aug.conductor_exponent(), reg.conductor_exponent());
+                assert_eq!(aug.euler_denominator(), [Q::ONE]);
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn coset_actions_include_non_normal_stabilizers() -> Result<()> {
+    let g = wild()?.group().clone();
+    let v = g.permutation(&[3, 0])?;
+    let a = g.augmentation(&[0, 3])?;
+    assert_eq!(a.dimension(), 2);
+    assert_eq!(v.dimension(), 3);
+    verify(&v);
+    verify(&a);
+    assert_eq!(v.swan_conductor(), Q::ONE);
+    assert_eq!(v.conductor_exponent(), Q::from(3));
+    assert_eq!(a.conductor_exponent(), v.conductor_exponent());
+    let b = Matrix::new(3, 2, [-1, -1, 1, 0, 0, 1].map(Q::from).to_vec());
+    for i in 0..g.order() {
+        assert_eq!(v.inertia(i).unwrap().mul(&b), b.mul(a.inertia(i).unwrap()));
+    }
+    let t = G::tame(2, 7)?;
+    verify(&t.regular()?);
+    verify(&t.augmentation(&[0])?);
+    assert_eq!(g.augmentation(&(0..6).collect::<Vec<_>>())?.dimension(), 0);
+    for bad in [&[][..], &[0, 0], &[0, 7], &[3], &[0, 1], &[0, 1, 3]] {
+        assert_eq!(g.permutation(bad), Err(Error::Domain));
+    }
+    let x = G::new(
+        2,
+        Matrix::from_fn(4, 4, |i, j| i ^ j),
+        vec![0, 2, 1, 3],
+        vec![(1, vec![0, 1, 2, 3])],
+    )?;
+    assert_eq!(x.permutation(&[0, 1]), Err(Error::Domain));
+    assert!(x.permutation(&[0, 3]).is_ok());
+    assert_eq!(G::tame(3, 128)?.regular(), Err(Error::ResourceLimit));
+    Ok(())
+}
+
+#[test]
+fn special_strings_agree_with_symmetric_powers_after_basis_change() -> Result<()> {
+    assert_eq!(W::special(5, 0), Err(Error::Domain));
+    assert_eq!(W::special(5, 257), Err(Error::ResourceLimit));
+    assert_eq!(W::special(9, 2), Err(Error::Domain));
+    let v = W::special(3, 2)?;
+    for d in 1..=12 {
+        let a = v.symmetric_power(d - 1)?;
+        let b = W::special(3, d)?;
+        assert_eq!(a.frobenius(), b.frobenius());
+        assert_eq!(b.monodromy_rank(), d - 1);
+        assert_eq!(a.euler_denominator(), b.euler_denominator());
+        assert_eq!(b.conductor_exponent(), Q::from((d - 1) as i64));
+        let blocks = b.monodromy_primitives()?;
+        assert_eq!(blocks, [(d, W::special(3, 1)?)]);
+    }
+    Ok(())
+}

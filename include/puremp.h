@@ -1406,6 +1406,17 @@ PurempRat *puremp_inertia_group_lower_index(const PurempInertiaGroup *g, const P
 size_t puremp_inertia_group_upper_order(const PurempInertiaGroup *g, const PurempRat *upper);
 size_t puremp_inertia_group_depth(const PurempInertiaGroup *g, size_t i);
 size_t puremp_inertia_group_product(const PurempInertiaGroup *g, size_t i, size_t j);
+/* Units modulo p^level in increasing order with their lower ramification groups. */
+PurempInertiaGroup *puremp_inertia_group_cyclotomic(size_t p, size_t level);
+/* Permutation action on left cosets and its sum-zero subspace.
+ * List all elements of the Frobenius-stable stabilizer exactly once. */
+PurempMatrixWeilDeligne *puremp_inertia_group_regular(const PurempInertiaGroup *g);
+PurempMatrixWeilDeligne *puremp_inertia_group_permutation(
+    const PurempInertiaGroup *g, const size_t *labels, size_t count);
+PurempMatrixWeilDeligne *puremp_inertia_group_augmentation(
+    const PurempInertiaGroup *g, const size_t *labels, size_t count);
+/* F = diag(1,p,...), N has ones on the superdiagonal. */
+PurempMatrixWeilDeligne *puremp_matrix_weil_deligne_special(size_t p, size_t length);
 /* Supply F, N and one matrix per generator in the order listed above.
  * Dimension <= 256, at most 2^20 entries across all matrices.
  * With no generators pass NULL and count 0. */

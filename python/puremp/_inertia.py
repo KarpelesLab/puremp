@@ -11,6 +11,11 @@ _rep = _API("matrix_weil_deligne", aggregate=True)
 _G, _V = _ig.ptr, _rep.ptr
 _Labels = _ct.POINTER(_Size)
 _ig.optional("tame", _G, _Size, _Size)
+_ig.optional("cyclotomic", _G, _Size, _Size)
+_ig.optional("regular", _V, _G)
+for _name in ("permutation", "augmentation"):
+    _ig.optional(_name, _V, _G, _Labels, _Size)
+_rep.optional("special", _V, _Size, _Size)
 _ig.optional("new", _G, _Size, _Size, _Labels, _Labels, _Labels)
 for _name in ("prime", "order", "generator_count"):
     _ig.optional(_name, _Size, _G)
@@ -88,6 +93,31 @@ class InertiaGroup(_Object):
     def tame(cls, prime, order):
         """Cyclic tame inertia with the inverse-p action on exponents."""
         return cls._call("tame", _size(prime), _size(order))
+
+    @classmethod
+    def cyclotomic(cls, prime, level):
+        """Inertia on roots of unity of order prime ** level, in unit order."""
+        return cls._call("cyclotomic", _size(prime), _size(level))
+
+    def regular(self):
+        """Regular representation with Frobenius permuting the basis."""
+        return self._call("regular", self, result=MatrixWeilDeligne)
+
+    def _cosets(self, name, subgroup):
+        n = self.order
+        labels = tuple(_islice(subgroup, n + 1))
+        if not 1 <= len(labels) <= n:
+            raise ValueError("invalid subgroup order")
+        return self._call(name, self, _labels(labels, len(labels)), len(labels),
+                          result=MatrixWeilDeligne)
+
+    def permutation(self, subgroup):
+        """Left action on cosets of a Frobenius-stable subgroup."""
+        return self._cosets("permutation", subgroup)
+
+    def augmentation(self, subgroup=(0,)):
+        """Sum-zero part of the coset action, in the basis e_i - e_0."""
+        return self._cosets("augmentation", subgroup)
 
     @classmethod
     def cyclic(cls, prime, order, image, wild=()):
@@ -205,6 +235,11 @@ class MatrixWeilDeligne(_Object):
             raise ValueError(f"expected matrices for generators {group.generators}")
         ptrs = (_M * count)(*(g._as_parameter_ for g in owners))
         return cls._call("new", group, f, n, ptrs, count)
+
+    @classmethod
+    def special(cls, prime, length):
+        """Trivial inertia with a single monodromy chain and local root one."""
+        return cls._call("special", _size(prime), _size(length))
 
     @classmethod
     def unramified(cls, prime, frobenius, monodromy=None):

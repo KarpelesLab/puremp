@@ -654,6 +654,28 @@ True
 
 ```
 
+For [finite inertia matrices](../docs/finite_inertia.md), give one
+matrix for each label in `group.generators`. Here geometric
+Frobenius exchanges the two nontrivial characters of a tame group
+of order three. Omitting the monodromy matrix sets it to zero.
+
+```pycon
+>>> from puremp import InertiaGroup, MatrixWeilDeligne
+>>> group = InertiaGroup.tame(2, 3)
+>>> group.generators, group.frobenius
+((1,), (0, 2, 1))
+>>> v = MatrixWeilDeligne(group, [[1, -1], [0, -1]], generators=[[[0, -1], [1, -1]]])
+>>> v.local_degree, v.tensor(v).euler_denominator()
+(0, (Rational('1'), Rational('0'), Rational('-1')))
+
+```
+
+For a nonabelian group, `InertiaGroup(p, table, frobenius, depths)`
+takes a multiplication table, a permutation, and the last lower
+ramification index of each nonidentity element. Label the identity
+zero and give it depth zero. The result of `euler_denominator()`
+can be fractional. Use `euler_factor()` when it is integral.
+
 `EulerFactor([1, c1, ...])` represents the reciprocal of the polynomial
 1 + c1 X + … . You can also build one from integer parameters, a square
 matrix, a Hecke eigenvalue or a real character. Use `direct_sum`,

@@ -17,7 +17,8 @@ __all__ = [
     "PeriodicDirichletSeries", "QuadraticIdealPlan", "QuadraticZeta",
     "EisensteinSeries", "QExpansion", "ModularFormBasis", "LevelOneCuspForm", "ManinRelations", "CriticalPeriods",
     "HeckeEigenforms", "HeckeEmbeddings", "HeckePeriodRelations", "ComplexInterval",
-    "WeilDeligne", "WeilDeligneBlock", "ZeroTable", "WeilComparison",
+    "WeilDeligne", "WeilDeligneBlock", "InertiaGroup", "MatrixWeilDeligne",
+    "ZeroTable", "WeilComparison",
     "MangoldtPlan", "MangoldtRecovery", "RootOfUnity",
 ]
 
@@ -2834,3 +2835,7 @@ class MangoldtRecovery(_Object):
         if _checked(status, -1) == 2:
             return RootOfUnity(exponent.value, order.value)
         return 0 if status else None
+
+
+# This adapter shares the aggregate and Euler factor types defined above.
+from ._inertia import InertiaGroup, MatrixWeilDeligne

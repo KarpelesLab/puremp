@@ -34,12 +34,24 @@ impl Progressions {
     // part A F + R b. Differentiate this analytic part directly.
     pub(crate) fn principal(s: &C, primes: &[usize], derivative: bool, w: u64) -> Result<Pair> {
         let mut plan = Self::build(s, 1, w, derivative)?;
+        let (value, slope, residue) = plan.principal_regular(primes)?;
+        plan.restore_pole(slope.unwrap_or(value), Some(&residue), derivative)
+    }
+
+    // Call only on a modulus-one plan close enough to the pole
+    // that |(s−1) log p|₁ ≤ 1/2 for every omitted prime.
+    pub(crate) fn principal_regular(
+        &mut self,
+        primes: &[usize],
+    ) -> Result<(Pair, Option<Pair>, B)> {
+        let w = self.s.0.lo.precision();
+        debug_assert_eq!(self.q, 1);
         let one = B::integer(1, w);
-        let delta = (plan.s.0.sub(&one), plan.s.1.clone());
+        let delta = (self.s.0.sub(&one), self.s.1.clone());
         let super::Sum {
             mut value,
             mut slope,
-        } = plan.integer_sum(1, true)?;
+        } = self.integer_sum(1, true)?;
         let mut residue = one.clone();
         for &prime in primes {
             // b(s) = (ln p / p) exprel(−δ ln p).
@@ -60,6 +72,6 @@ impl Progressions {
             value = add(&mul(&value, &factor)?, &scale(&b, &residue)?);
             residue = residue.mul(&f0)?;
         }
-        plan.restore_pole(slope.unwrap_or(value), Some(&residue), derivative)
+        Ok((value, slope, residue))
     }
 }

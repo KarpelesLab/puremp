@@ -102,6 +102,17 @@ assert_eq!(DirichletCharacter::principal(1)?.checked_euler_kronecker(100, Neares
 # Ok::<(), puremp::Error>(())
 ```
 
+Use `checked_l_regularized` and `checked_l_regularized_derivative`
+for L(s,χ)−R/(s−1) and its derivative on the real axis, including
+s = 1. The complex counterparts are `checked_complex_l_regularized`
+and `checked_complex_l_regularized_derivative`. Nonprincipal characters
+have R = 0. For a principal character write δ = s−1 and decompose
+each deleted factor as F(s) = F(1) + δ b(s). Multiplying R/δ + A(s)
+by F changes the analytic part to A(s) F(s) + R b(s). Near the pole
+`exprel` evaluates b and its derivative without subtracting nearly equal
+values. The same calculation handles principal periods in
+`PeriodicDirichletSeries` with only one Euler–Maclaurin sum.
+
 ### Laurent coefficients
 
 `checked_l_laurent(n, p, mode)` returns the regular coefficients c₀

@@ -3,7 +3,7 @@ use super::super::{
     B, C, Error, Float, Int, Nearest, Pair, Progressions, Rational, Result, RoundingMode, add, mul,
     work, zero,
 };
-use super::{PeriodicDirichletSeries, Q, divide};
+use super::{DirichletCharacter, PeriodicDirichletSeries, Q, divide, primes};
 use crate::complex::certified::{finish, rounded};
 
 #[derive(Copy, Clone, PartialEq)]
@@ -35,6 +35,35 @@ fn weight(a: &Q, z: &Pair, w: u64) -> Result<Pair> {
     mul(z, &(bounds(&a.re, w)?, bounds(&a.im, w)?))
 }
 
+// A principal period needs a single zeta sum. Near one the
+// correction from each deleted factor must enter before restoring
+// the pole. Away from one use the ordinary product rule.
+fn principal_sum(q: usize, s: &C, w: u64, slope: bool) -> Result<(Pair, Pair, bool)> {
+    use super::super::{
+        derivative::{log_integer, product},
+        omitted_factor,
+    };
+    let mut plan = Progressions::periodic(s, 1, 1, w, slope)?;
+    let factors = primes(q);
+    if plan.near_pole() {
+        // |δ|₁ ≤ 1/32 and log p < 12, so exprel is in range.
+        let (v, d, _) = plan.principal_regular(&factors)?;
+        return Ok((v, d.unwrap_or_else(|| zero(w)), true));
+    }
+    let (v, d) = plan.periodic_sum(1, false)?;
+    let mut pair = (v, d.unwrap_or_else(|| zero(w)));
+    for prime in factors {
+        let (factor, t) = omitted_factor(s, prime, 0, 1, w)?;
+        if slope {
+            let log = log_integer(prime, w)?;
+            pair = product(pair, (factor, (t.0.mul(&log)?, t.1.mul(&log)?)))?;
+        } else {
+            pair.0 = mul(&pair.0, &factor)?;
+        }
+    }
+    Ok((pair.0, pair.1, false))
+}
+
 // Return R/(s−1) or −R/(s−1)² exactly. The rational arithmetic
 // detects exact component cancellations on diagonals even if neither
 // the residue nor the reciprocal is representable on its own.
@@ -47,6 +76,24 @@ fn pole(residue: &Q, s: &C, slope: bool) -> Result<Q> {
     );
     let lead = residue.div(&d);
     Ok(if slope { lead.div(&d).neg() } else { lead })
+}
+
+fn correct_pole(
+    sum: Pair,
+    residue: &Q,
+    s: &C,
+    derivative: bool,
+    regular: bool,
+    w: u64,
+) -> Result<Pair> {
+    let mut lead = pole(residue, s, derivative)?;
+    if regular {
+        lead = lead.neg();
+    }
+    Ok((
+        finish(&bounds(&lead.re, w)?, &sum.0)?,
+        finish(&bounds(&lead.im, w)?, &sum.1)?,
+    ))
 }
 
 impl PeriodicDirichletSeries {
@@ -133,34 +180,37 @@ impl PeriodicDirichletSeries {
                 }
             }
             let w = base + extra;
-            let mut plan =
-                Progressions::periodic(s, self.period(), self.active.len(), w, slope.is_none())?;
-            let near = plan.near_pole();
-            let mut total = zero(w);
-            let mut derivative = zero(w);
-            for &a in &self.active {
-                let coefficient = &self.coefficients[a - 1];
-                let (v, d) = plan.periodic_sum(a, near)?;
-                if value.is_none() {
-                    total = add(&total, &weight(coefficient, &v, w)?);
+            let (total, derivative, near) = if self.principal {
+                principal_sum(self.period(), s, w, slope.is_none())?
+            } else {
+                let mut plan = Progressions::periodic(
+                    s,
+                    self.period(),
+                    self.active.len(),
+                    w,
+                    slope.is_none(),
+                )?;
+                let near = plan.near_pole();
+                let mut total = zero(w);
+                let mut derivative = zero(w);
+                for &a in &self.active {
+                    let coefficient = &self.coefficients[a - 1];
+                    let (v, d) = plan.periodic_sum(a, near)?;
+                    if value.is_none() {
+                        total = add(&total, &weight(coefficient, &v, w)?);
+                    }
+                    if let Some(d) = d {
+                        derivative = add(&derivative, &weight(coefficient, &d, w)?);
+                    }
                 }
-                if let Some(d) = d {
-                    derivative = add(&derivative, &weight(coefficient, &d, w)?);
-                }
-            }
+                (total, derivative, near)
+            };
             let complete = |mut sum: Pair, derivative: bool| -> Result<Option<C>> {
                 // Near one every class uses its analytic part. Farther
                 // away the ordinary integral avoids introducing a large
                 // artificial term which the sum would have to cancel.
                 if near != regular && !self.residue.is_zero() {
-                    let mut lead = pole(&self.residue, s, derivative)?;
-                    if regular {
-                        lead = lead.neg();
-                    }
-                    sum = (
-                        finish(&bounds(&lead.re, w)?, &sum.0)?,
-                        finish(&bounds(&lead.im, w)?, &sum.1)?,
-                    );
+                    sum = correct_pole(sum, &self.residue, s, derivative, regular, w)?;
                 }
                 if real {
                     sum.1 = B::integer(0, w);
@@ -346,5 +396,91 @@ impl PeriodicDirichletSeries {
             .into_iter()
             .map(|x| x.re)
             .collect())
+    }
+}
+
+impl DirichletCharacter {
+    fn regular_l(&self, s: &C, p: u64, m: RoundingMode, slope: bool) -> Result<C> {
+        if !self.is_principal() {
+            return if slope {
+                self.checked_complex_l_derivative(s, p, m)
+            } else {
+                self.checked_complex_l(s, p, m)
+            };
+        }
+        let base = work(s, p)?;
+        if s.im.is_zero() {
+            if s.re == Float::from_f64(1., 1, Nearest) {
+                let n = usize::from(slope);
+                let row = super::super::laurent::principal(self.modulus(), n, p, m)?;
+                return Ok(C::new(row[n].clone(), Float::zero(p)));
+            }
+            // Exact nonpositive values and derivatives at multiple
+            // zeros need exact tests at rounding boundaries.
+            if s.re <= Float::zero(1)
+                && s.re == Float::from_int(&s.re.trunc().unwrap(), 16, Nearest)
+            {
+                let series = PeriodicDirichletSeries::from_character(self)?;
+                return if slope {
+                    series.checked_complex_regularized_derivative(s, p, m)
+                } else {
+                    series.checked_complex_regularized(s, p, m)
+                };
+            }
+        }
+        let residue = Q::from_real(self.l_residue());
+        crate::complex::certified::refine(base, p, m, |w| {
+            let (v, d, near) = principal_sum(self.modulus(), s, w, slope)?;
+            let mut result = if slope { d } else { v };
+            if !near {
+                result = correct_pole(result, &residue, s, slope, true, w)?;
+            }
+            if s.im.is_zero() {
+                result.1 = B::integer(0, w);
+            }
+            Ok(result)
+        })
+    }
+
+    /// L(s,χ) − R/(s−1) with the exact [residue](Self::l_residue)
+    /// removed, including the finite value at one.
+    pub fn checked_complex_l_regularized(&self, s: &C, p: u64, m: RoundingMode) -> Result<C> {
+        self.regular_l(s, p, m, false)
+    }
+
+    /// Derivative of [`Self::checked_complex_l_regularized`]. The
+    /// double pole cancels before evaluation near one.
+    pub fn checked_complex_l_regularized_derivative(
+        &self,
+        s: &C,
+        p: u64,
+        m: RoundingMode,
+    ) -> Result<C> {
+        self.regular_l(s, p, m, true)
+    }
+
+    /// Regularized L-value for a real character on the real axis.
+    pub fn checked_l_regularized(&self, s: &Float, p: u64, m: RoundingMode) -> Result<Float> {
+        if !self.is_real() {
+            return Err(Error::Domain);
+        }
+        Ok(self
+            .regular_l(&C::new(s.clone(), Float::zero(1)), p, m, false)?
+            .re)
+    }
+
+    /// Derivative of the regularized real L-function, including at one.
+    pub fn checked_l_regularized_derivative(
+        &self,
+        s: &Float,
+        p: u64,
+        m: RoundingMode,
+    ) -> Result<Float> {
+        if !self.is_real() {
+            return Err(Error::Domain);
+        }
+        Ok(self
+            .regular_l(&C::new(s.clone(), Float::zero(1)), p, m, true)?
+            .re)
     }
 }

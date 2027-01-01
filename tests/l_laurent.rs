@@ -146,3 +146,58 @@ fn factorials_and_quadratic_fields() -> puremp::Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn regularized_principal_values_and_slopes() -> puremp::Result<()> {
+    let f = |n: i32| Float::from_int(&Int::from(n), 128, Nearest);
+    let one = f(1);
+    let zeta = Chi::principal(1)?;
+    let chi = Chi::principal(30)?;
+    let beta = Chi::quadratic(-4)?;
+    let p = 100;
+    let terms = chi.checked_l_laurent(1, p, Nearest)?;
+    assert_eq!(chi.checked_l_regularized(&one, p, Nearest)?, terms[0]);
+    assert_eq!(
+        chi.checked_l_regularized_derivative(&one, p, Nearest)?,
+        terms[1]
+    );
+    assert_eq!(
+        chi.checked_l_regularized(&f(0), p, Nearest)?,
+        Float::from_rational(&chi.l_residue(), p, Nearest)
+    );
+    assert_eq!(
+        chi.checked_l_regularized_derivative(&f(0), p, Nearest)?,
+        Float::from_rational(&chi.l_residue(), p, Nearest)
+    );
+    for m in MODES {
+        let s = Complex::new(one.clone(), one.ldexp(-2048));
+        assert_eq!(
+            zeta.checked_complex_l_regularized(&s, p, m)?,
+            s.checked_zeta_regularized(p, m)?
+        );
+        assert_eq!(
+            zeta.checked_complex_l_regularized_derivative(&s, p, m)?,
+            s.checked_zeta_regularized_derivative(p, m)?
+        );
+        assert_eq!(
+            beta.checked_complex_l_regularized(&s, p, m)?,
+            beta.checked_complex_l(&s, p, m)?
+        );
+        let x = f(3);
+        let r = Float::from_rational(&chi.l_residue(), 256, Nearest);
+        assert_eq!(
+            chi.checked_l_regularized(&x, p, m)?,
+            (chi.checked_l(&x, 256, Nearest)? - r.ldexp(-1)).round(p, m)
+        );
+        assert_eq!(
+            chi.checked_l_regularized_derivative(&x, p, m)?,
+            (chi.checked_l_derivative(&x, 256, Nearest)? + r.ldexp(-2)).round(p, m)
+        );
+    }
+    // A period this large would exhaust a full residue class expansion.
+    let big = Chi::principal(65521)?;
+    let period = Series::from_character(&big)?;
+    let value = period.checked_value(&f(2), p, Nearest)?;
+    assert_eq!(value, big.checked_l(&f(2), p, Nearest)?);
+    Ok(())
+}

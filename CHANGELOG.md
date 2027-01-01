@@ -9,8 +9,9 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
 
 ### Added
 
-- [Dirichlet L-function residues and finite parts](docs/dirichlet_l.md#finite-parts-at-one)
-  and Euler–Kronecker constants for principal characters.
+- [Dirichlet L-function residues and finite parts](docs/dirichlet_l.md#finite-parts-at-one),
+  regularized values and derivatives, and Euler–Kronecker constants
+  for principal characters.
 - [Laurent expansions at one](docs/dirichlet_l.md#laurent-coefficients)
   for real and complex Dirichlet characters, periodic series and
   quadratic Dedekind zeta functions.
@@ -18,7 +19,8 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
 ### Performance
 
 - Periodic series for principal characters evaluate regularized values
-  and derivatives at one using only the distinct primes dividing the period.
+  and derivatives with one zeta sum and the distinct primes dividing the
+  period. The finite part at one needs only Euler’s constant and logarithms.
 
 ## [0.3.15](https://github.com/KarpelesLab/puremp/compare/v0.3.14...v0.3.15) - 2026-12-30
 

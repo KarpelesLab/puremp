@@ -6,7 +6,7 @@ use alloc::vec::Vec;
 
 const MAX_BITS: i128 = 1 << 20;
 
-fn precision(p: u64) -> Result<u64> {
+pub(super) fn precision(p: u64) -> Result<u64> {
     if p > 1 << 24 {
         return Err(Error::ResourceLimit);
     }

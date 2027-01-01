@@ -111,6 +111,56 @@ use weights `[1, 28, 1]`. This gives the target probability 0.9 + 0.1/3
 without rounding any thirds. Scaling all weights by the same positive
 power of two preserves the result.
 
+## Sparse class probabilities
+
+Use [sparsemax](https://proceedings.mlr.press/v48/martins16.html)
+or [1.5-entmax](https://aclanthology.org/P19-1146/) for a distribution
+that can give an exact zero to a class with a finite logit. The
+threshold τ makes the probabilities sum to one before rounding.
+The support consists of the classes with xᵢ > τ.
+
+| Transform | Probability pᵢ | Regularizer Ω(p) |
+| --- | --- | --- |
+| `checked_sparsemax` | max(xᵢ − τ, 0) | (Σ pᵢ² − 1)/2 |
+| `checked_entmax15` | max((xᵢ − τ)/2, 0)² | 4(Σ pᵢ^(3/2) − 1)/3 |
+
+For each transform the `_loss` method computes the Fenchel–Young loss
+x·p − xᵧ − Ω(p) for a zero-based target y. It stays finite even when
+pᵧ = 0. The `_loss_with_gradient` method also returns the logit
+gradient p − eᵧ. Both outputs are evaluated before rounding.
+
+```rust
+use puremp::{Float, RoundingMode::Nearest};
+
+let f = |x| Float::from_f64(x, 80, Nearest);
+let logits = [f(1.), f(0.5), f(-2.)];
+assert_eq!(Float::checked_sparsemax(&logits, 80, Nearest)?,
+           [f(0.75), f(0.25), f(0.)]);
+let (loss, grad) = Float::checked_sparsemax_loss_with_gradient(
+    &logits, 2, 80, Nearest)?;
+assert_eq!(loss, f(3.0625));
+assert_eq!(grad, [f(0.75), f(0.25), f(-1.)]);
+# Ok::<(), puremp::Error>(())
+```
+
+Both Jacobians are symmetric, so each `_jvp` also evaluates the
+reverse derivative. For sparsemax, subtract the mean of the active
+directions from each active entry and set the rest to zero.
+At xᵢ = τ the Jacobian is undefined and `checked_sparsemax_jvp`
+returns `Error::Domain`. Use `checked_sparsemax_directional_derivative`
+for the right derivative of sparsemax(x + t v) at t = 0. It includes
+tied entries whose direction exceeds the new active mean.
+The entmax Jacobian diag(s) − s sᵀ/Σ sᵢ with sᵢ = √pᵢ remains
+defined at the boundary.
+
+The inputs must be nonempty and finite. The alignment limits below
+apply to logits together with 1, and to the direction separately.
+Sorting the logits takes O(n log n) comparisons. Each candidate
+threshold is tested by integer arithmetic. For 1.5-entmax the
+probabilities, losses and derivatives share a single square root.
+When two neighboring rounded values are possible, comparing integer
+squares locates the exact result relative to the rounding boundary.
+
 ## Binary loss
 
 `x.checked_binary_cross_entropy_with_logits(&target, p, mode)` computes

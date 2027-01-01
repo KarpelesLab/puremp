@@ -130,6 +130,18 @@ impl ZetaZeroTable {
         })
     }
 
+    /// Combine two verified tables in linear time without reevaluating Z.
+    /// The brackets must be pairwise disjoint, including their endpoints.
+    /// Keeps the higher output precision and the largest certified cutoff.
+    /// The result is subject to [`Self::MAX_BRACKETS`].
+    pub fn merged(&self, other: &Self) -> Result<Self> {
+        Ok(Self {
+            ordinates: merge_ordinates(&self.ordinates, &other.ordinates, Self::MAX_BRACKETS)?,
+            precision: self.precision.max(other.precision),
+            complete_through: higher_cutoff(self.complete_through(), other.complete_through()),
+        })
+    }
+
     /// Positive ordinates, each included once.
     pub fn ordinates(&self) -> &[Interval] {
         &self.ordinates
@@ -149,6 +161,37 @@ impl ZetaZeroTable {
     ) -> Result<Interval> {
         weighted_sum(self.ordinates(), self.precision, weight)
     }
+}
+
+// Each input already proves simplicity and strict ordering. Comparing the
+// two front brackets rules out double counting without any Hardy evaluations.
+fn merge_ordinates(mut a: &[Interval], mut b: &[Interval], limit: usize) -> Result<Vec<Interval>> {
+    let len = a
+        .len()
+        .checked_add(b.len())
+        .filter(|&n| n <= limit)
+        .ok_or(Error::ResourceLimit)?;
+    let mut out = Vec::with_capacity(len);
+    while let ([x, xs @ ..], [y, ys @ ..]) = (a, b) {
+        if x.upper() < y.lower() {
+            out.push(x.clone());
+            a = xs;
+        } else if y.upper() < x.lower() {
+            out.push(y.clone());
+            b = ys;
+        } else {
+            return Err(Error::Domain);
+        }
+    }
+    out.extend_from_slice(a);
+    out.extend_from_slice(b);
+    Ok(out)
+}
+
+// Adding disjoint, certified zeros cannot invalidate a full-strip count.
+// No new completeness claim follows merely from having a larger table.
+fn higher_cutoff(a: Option<&Float>, b: Option<&Float>) -> Option<Float> {
+    if a >= b { a.cloned() } else { b.cloned() }
 }
 
 fn weighted_sum(

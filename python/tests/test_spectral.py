@@ -97,13 +97,29 @@ class Tables(unittest.TestCase):
         with self.assertRaises(ValueError):
             r.identify_prime_power(3)
 
+    def test_merge(self):
+        t = ZeroTable.isolate(Interval(0, 30, 96), "1e-20")
+        subset = ZeroTable.from_brackets(t[::2]).certified_through(16)
+        remaining = ZeroTable.from_brackets(t[1::2])
+        both = remaining.merged(subset)
+        self.assertEqual(tuple(both), tuple(t))
+        self.assertEqual(both.complete_through, 16)
+        self.assertEqual(both.certified_through(30).complete_through, 30)
+        self.assertIsNone(remaining.complete_through)
+        self.assertRaises(ValueError, t.merged, subset)
+        self.assertRaises(TypeError, t.merged, None)
+
     def test_signed(self):
         chi = DirichletCharacter.from_exponents(5, 4, [None, 0, 1, 3, 2])
         t = ZeroTable.isolate(Interval(-10, 10, 90), 1e-16, character=chi)
         self.assertEqual(len(t), 4)
         with self.assertRaises(ValueError):
             ZeroTable.from_brackets(t[1:], character=chi).certified_through(10)
-        v = ZeroTable.from_brackets(t, character=chi).certified_through(10)
+        left = ZeroTable.from_brackets(t[:2], character=chi)
+        right = ZeroTable.from_brackets(t[2:], character=chi)
+        self.assertRaises(ValueError, left.merged, ZeroTable.isolate(Interval(0, 1, 80), 1e-12))
+        v = right.merged(left).certified_through(10)
+        self.assertEqual(tuple(v), tuple(t))
         del chi
         self.assertGreater(v.landau_sum(2, 10).imag.lower, 0)
         self.assertGreater(v.landau_coefficients(2, 4, 10)[0].imag.lower, 0)

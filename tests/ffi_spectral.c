@@ -159,6 +159,8 @@ int main(void) {
     assert(!puremp_zeta_zero_table_from_brackets(brackets, 2));
     z = puremp_zeta_zero_table_from_brackets(brackets, 1);
     puremp_interval_free(r);
+    assert(!puremp_zero_table_merged(z, NULL));
+    assert(!puremp_zero_table_merged(z, z));
     verify(z, 0, h, zero);
     puremp_float_free(h);
 
@@ -172,6 +174,11 @@ int main(void) {
     brackets[0] = r;
     PurempZeroTable *partial = puremp_character_zero_table_from_brackets(c, brackets, 1);
     puremp_interval_free(r);
+    brackets[0] = r = puremp_zero_table_get(z, 1);
+    PurempZeroTable *second = puremp_character_zero_table_from_brackets(c, brackets, 1);
+    puremp_interval_free(r);
+    PurempZeroTable *joined = puremp_zero_table_merged(second, partial);
+    puremp_zero_table_free(second);
     PurempMangoldtCoefficient *x = puremp_character_von_mangoldt(c, 8);
     puremp_character_free(c);
     assert(puremp_mangoldt_coefficient_exponent(x) == 3);
@@ -181,6 +188,9 @@ int main(void) {
     assert(puremp_zero_table_len(partial) == 1);
     assert(!puremp_zero_table_certified_through(partial, h, 512));
     puremp_zero_table_free(partial);
+    assert(puremp_zero_table_len(joined) == 2);
+    assert(!puremp_zero_table_merged(joined, z));
+    puremp_zero_table_free(joined);
     verify(z, 1, h, zero);
     puremp_interval_free(t);
     puremp_float_free(lo);

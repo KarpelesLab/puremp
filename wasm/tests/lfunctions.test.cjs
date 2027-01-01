@@ -1602,6 +1602,13 @@ test('certified zeta tables, snapshots, finite Landau sums and coefficient decis
     assert.equal(partial.certifyThrough(f(16), 512), true);
     assert.equal(partial.certifyThrough(t, 512), false);
     assert.equal(partial.completeThrough.compare(f(16)), 0);
+    const next = ZetaZeroTable.isolate(new Interval(f(16), f(30)), f('1e-18'), 1024);
+    const joined = next.merged(partial);
+    assert.equal(joined.length, 3);
+    assert.equal(joined.completeThrough.compare(f(16)), 0);
+    assert.equal(joined.certifyThrough(f(30), 512), true);
+    assert.equal(next.completeThrough, undefined);
+    assert.throws(() => partial.merged(table), /domain/);
     row.push(first.lower);
     row.push(first.upper);
     assert.throws(() => ZetaZeroTable.fromBrackets(row), /domain/);
@@ -1654,6 +1661,11 @@ test('signed zero tables retain the character and certify nonreal coefficients',
     row.push(first.lower);
     row.push(first.upper);
     const single = DirichletZeroTable.fromBrackets(chi, row);
+    const next = new FloatVector();
+    next.push(table.get(1).lower);
+    next.push(table.get(1).upper);
+    assert.equal(single.merged(DirichletZeroTable.fromBrackets(chi, next)).length, 2);
+    assert.throws(() => single.merged(table), /domain/);
     chi.free();
     assert.equal(single.length, 1);
     assert.equal(single.character.exponent(2), 1);

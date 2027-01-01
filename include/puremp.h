@@ -1109,6 +1109,9 @@ void puremp_zero_table_free(PurempZeroTable *t);
 size_t puremp_zero_table_len(const PurempZeroTable *t);
 uint64_t puremp_zero_table_precision(const PurempZeroTable *t);
 PurempInterval *puremp_zero_table_get(const PurempZeroTable *t, size_t index);
+/* Combine disjoint verified brackets, preserving the larger certified cutoff.
+ * Returns a new table or NULL on overlap, different kinds or characters, or error. */
+PurempZeroTable *puremp_zero_table_merged(const PurempZeroTable *a, const PurempZeroTable *b);
 /* Return a certified copy or NULL for a mismatch or inconclusive count.
  * The cutoff is symmetric for character tables. complete_through returns
  * NULL if no completeness certificate is present. */

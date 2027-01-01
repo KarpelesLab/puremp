@@ -571,6 +571,8 @@ Use `ZeroTable` for repeated spectral sums. Zeta uses positive heights.
 Pass `character=chi` to either constructor for signed ordinates of
 a primitive character. `from_brackets` verifies each saved interval
 and `certified_through` checks completeness with a separate strip count.
+Use `a.merged(b)` to [combine disjoint verified ranges](../docs/explicit_formula.md#combining-verified-ranges)
+for the same function. The returned table retains the larger certified cutoff.
 
 ```pycon
 >>> from puremp import ZeroTable

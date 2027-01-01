@@ -20,6 +20,34 @@ The verifier checks ordering across the entire input, then gives disjoint
 groups to workers under the [thread budget](parallel.md). Each worker
 constructs its own evaluation plan. A failure discards the entire result.
 
+### Combining verified ranges
+
+Use `merged` to combine two tables in memory. It copies the brackets in
+increasing order in linear time, reusing their proofs. The brackets can
+interleave. Overlaps, including shared endpoints and duplicates, are errors.
+Signed tables must use the same character. The result uses the higher
+output precision, keeps each bracket unchanged and obeys the same size
+limit as `from_brackets`.
+
+```rust
+use puremp::{Float, Interval, RoundingMode::Nearest, lfunctions::ZetaZeroTable};
+let f = |x| Float::from_f64(x, 96, Nearest);
+let segment = |a, b| ZetaZeroTable::isolate(&Interval::new(f(a), f(b), 96),
+                                            &f(1e-18), 512);
+let mut first = segment(0., 16.)?;
+assert!(first.certify_through(&f(16.), 512)?);
+let mut both = first.merged(&segment(16., 30.)?)?;
+assert_eq!(both.ordinates().len(), 3);
+assert_eq!(both.complete_through(), Some(&f(16.)));
+assert!(both.certify_through(&f(30.), 512)?);
+# Ok::<(), puremp::Error>(())
+```
+
+Each certified cutoff remains valid because the result contains every
+bracket from the original tables. The larger cutoff is retained. A new
+full-strip count is needed to extend it. Saved endpoint lists still need
+verification on reload.
+
 ### Landau's sum
 
 For integer m ≥ 2 and a positive cutoff T, consider

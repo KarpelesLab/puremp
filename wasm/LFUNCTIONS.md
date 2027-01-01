@@ -331,6 +331,10 @@ with consecutive lower and upper endpoints to
 strictly increasing and disjoint. Both tables have `length`,
 `precision` and `get(i)`. A signed table also has a `character` getter.
 
+Use `a.merged(b)` to [combine disjoint verified ranges](../docs/explicit_formula.md#combining-verified-ranges)
+for the same function. It returns a new table with the higher precision
+and largest certified cutoff. Overlapping brackets throw.
+
 `certifyThrough(t, budget)` compares the stored brackets with the
 full-strip count through height t, including negative heights down to
 −t for signed tables. It returns a boolean. `completeThrough` is the

@@ -121,6 +121,11 @@ macro_rules! table {
                     .ok_or_else(|| JsError::new("index out of bounds"))
             }
 
+            /// Combine disjoint verified tables, keeping the higher certified cutoff.
+            pub fn merged(&self, other: &$name) -> JsResult<Self> {
+                Ok(Self(self.0.merged(&other.0)?))
+            }
+
             /// Compare the known zeros with a full-strip contour count.
             #[wasm_bindgen(js_name=certifyThrough)]
             pub fn certify_through(&mut self, t: &Float, budget: f64) -> JsResult<bool> {

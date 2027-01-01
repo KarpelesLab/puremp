@@ -2562,6 +2562,7 @@ _ch.optional("zero_table_from_brackets", _ZT, _H, _ct.POINTER(_V), _Size)
 _zt.optional("len", _Size, _ZT)
 _zt.optional("precision", _U64, _ZT)
 _zt.optional("get", _V, _ZT, _Size)
+_zt.optional("merged", _ZT, _ZT, _ZT)
 _zt.optional("complete_through", _F, _ZT)
 _zt.optional("certified_through", _ZT, _ZT, _F, _Size)
 _zt.optional("remaining_reciprocal_mass", _V, _ZT)
@@ -2678,6 +2679,10 @@ class ZeroTable(_Object):
         """Highest certified cutoff or None if there is no certificate."""
         ptr = _zt.require("complete_through")(self)
         return Float._own(ptr) if ptr else None
+
+    def merged(self, other):
+        """Combine disjoint tables for the same function, keeping the higher cutoff."""
+        return self._call("merged", self, _expect(other, ZeroTable))
 
     def certified_through(self, height, budget=1024):
         """Return a certified copy or raise ValueError if the count fails to match."""

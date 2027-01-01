@@ -30,6 +30,9 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
 - [Exact von Mangoldt coefficients](docs/coefficient_recovery.md#getting-an-exact-result)
   for positive 64-bit indices. Recovery from a finite zero table can
   report an inconclusive decision or return an exact result with its source.
+- [Merge verified zero tables](docs/explicit_formula.md#combining-verified-ranges)
+  without reevaluating Hardy functions. Rust, C, Python and WebAssembly
+  retain existing completeness certificates when combining disjoint tables.
 - The optional [WebAssembly L-function package](wasm/README.md)
   supports signed Hardy functions, critical-line zeros, strip counts,
   verified zero tables, Landau sums and coefficient recovery.

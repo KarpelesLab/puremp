@@ -126,6 +126,17 @@ operation! {
     }
 }
 operation! {
+    /// Combine disjoint tables of the same kind and character, keeping
+    /// the higher certified cutoff. The inputs remain independent.
+    fn puremp_zero_table_merged(a: PurempZeroTable, b: PurempZeroTable) -> PurempZeroTable {
+        match (a, b) {
+            (Table::Zeta(x), Table::Zeta(y)) => x.merged(y).ok().map(Table::Zeta),
+            (Table::Character(x), Table::Character(y)) => x.merged(y).ok().map(Table::Character),
+            _ => None,
+        }
+    }
+}
+operation! {
     /// Copy the table and certify its completeness through height h.
     /// Returns null on a mismatch or an inconclusive count.
     fn puremp_zero_table_certified_through(t: PurempZeroTable, h: PurempFloat; budget: usize) -> PurempZeroTable {

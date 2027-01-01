@@ -51,6 +51,31 @@ fn signed_normalization_and_exact_reflection() -> Result<()> {
 }
 
 #[test]
+fn merge_signed_segments() -> Result<()> {
+    let negative = D::isolate(&quartic(), &span(-10., 0.), &f(1e-18), 512)?.into_owned();
+    let mut joined = {
+        let chi = quartic();
+        let positive = D::isolate(&chi, &span(0., 10.), &f(1e-18), 512)?;
+        assert!(matches!(positive.merged(&positive), Err(Error::Domain)));
+        let different = D::isolate(&chi.conjugate(), &span(0., 10.), &f(1e-18), 512)?.into_owned();
+        assert!(matches!(negative.merged(&different), Err(Error::Domain)));
+        negative.merged(&positive)?
+    };
+    assert!(joined.complete_through().is_none());
+    assert!(joined.certify_through(&f(10.), 1024)?);
+    let next = D::isolate(&quartic(), &span(10., 16.), &f(1e-18), 512)?.into_owned();
+    let extended = next.merged(&joined)?;
+    assert_eq!(extended.complete_through(), Some(&f(10.)));
+    assert!(
+        extended
+            .ordinates()
+            .windows(2)
+            .all(|w| w[0].upper() < w[1].lower())
+    );
+    Ok(())
+}
+
+#[test]
 fn phase_and_conjugate() -> Result<()> {
     let mut z = D::isolate(&quartic(), &span(-16., 16.), &f(1e-20), 1024)?.into_owned();
     assert!(z.certify_through(&f(16.), 1024)?);

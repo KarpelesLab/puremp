@@ -72,6 +72,29 @@ impl<'a> DirichletZeroTable<'a> {
         })
     }
 
+    /// Combine disjoint signed brackets for the same character in linear
+    /// time. As for [`super::ZetaZeroTable::merged`], no zeros are rechecked.
+    /// The result borrows no data from `other` and retains the greater
+    /// precision and the largest certified cutoff of the two inputs.
+    pub fn merged(&self, other: &DirichletZeroTable<'_>) -> Result<Self> {
+        if self.character() != other.character() {
+            return Err(Error::Domain);
+        }
+        Ok(Self {
+            chi: self.chi.clone(),
+            ordinates: super::merge_ordinates(
+                &self.ordinates,
+                &other.ordinates,
+                Self::MAX_BRACKETS,
+            )?,
+            precision: self.precision.max(other.precision),
+            complete_through: super::higher_cutoff(
+                self.complete_through(),
+                other.complete_through(),
+            ),
+        })
+    }
+
     /// Character whose zeros were certified.
     pub fn character(&self) -> &DirichletCharacter {
         &self.chi

@@ -36,6 +36,33 @@ fn certify_and_weight() -> puremp::Result<()> {
 }
 
 #[test]
+fn merge_interleaved_certificates() -> puremp::Result<()> {
+    let all = small()?;
+    let roots = all.ordinates();
+    let mut outer = Table::from_brackets(&[roots[0].clone(), roots[2].clone()])?;
+    let inner = Table::from_brackets(&roots[1..2])?;
+    assert!(outer.certify_through(&f(16.), 512)?);
+    for mut merged in [outer.merged(&inner)?, inner.merged(&outer)?] {
+        assert_eq!(merged.complete_through(), Some(&f(16.)));
+        assert_eq!(merged.ordinates().len(), 3);
+        for (x, y) in merged.ordinates().iter().zip(roots) {
+            assert_eq!((x.lower(), x.upper()), (y.lower(), y.upper()));
+        }
+        assert!(merged.certify_through(&f(30.), 512)?);
+    }
+    assert!(matches!(inner.merged(&all), Err(Error::Domain)));
+    assert!(inner.complete_through().is_none());
+    assert_eq!(outer.complete_through(), Some(&f(16.)));
+    let mut empty = Table::isolate(&Interval::new(f(0.), f(10.), 128), &f(1e-12), 128)?;
+    assert!(empty.certify_through(&f(10.), 512)?);
+    let joined = empty.merged(&outer)?;
+    assert_eq!(joined.precision(), 128);
+    assert_eq!(joined.complete_through(), Some(&f(16.)));
+    assert!(empty.merged(&empty)?.ordinates().is_empty());
+    Ok(())
+}
+
+#[test]
 fn landau_finite_terms() -> puremp::Result<()> {
     let table = small()?;
     let h = f(30.);

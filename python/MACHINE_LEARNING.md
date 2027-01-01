@@ -90,6 +90,34 @@ True
 
 ```
 
+## Sparse class probabilities
+
+`ml.sparsemax` projects onto the probability simplex. `ml.entmax15`
+uses the 1.5-entmax transformation. Both select the support exactly
+and accept either a vector or a batch. The associated losses stay
+finite for a class with zero probability.
+
+```pycon
+>>> x = [1, .5, -2]
+>>> ml.sparsemax(x) == (.75, .25, 0)
+True
+>>> ml.sparsemax_loss_with_gradient(x, 2) == (3.0625, (.75, .25, -1))
+True
+>>> ml.entmax15(x)[2] == 0
+True
+>>> ml.entmax15_loss_with_gradient(x, 2)[1][2] == -1
+True
+
+```
+
+Use `ml.sparsemax_loss` or `ml.entmax15_loss` for the value alone.
+Both Jacobians are symmetric, so `ml.entmax15_jvp` and
+`ml.sparsemax_jvp` work in either direction. The latter raises
+`ValueError` at support changes. Use
+`ml.sparsemax_directional_derivative(x, v)` to differentiate from the
+right even at those points. The [formulas and alignment limits](../docs/machine_learning.md#sparse-class-probabilities)
+also apply to matrix rows.
+
 ## Normalization and activations
 
 `layer_norm` uses population variance. `rms_norm` uses the mean square.

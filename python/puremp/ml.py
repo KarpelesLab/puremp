@@ -12,6 +12,9 @@ from . import (Float, FloatMatrix, Int, RoundingMode, _CInt, _F, _FM, _Size,
                _U64, _API, _Handle, _f, _fm, _integer, _mode, _precision, _size)
 
 __all__ = [
+    "sparsemax", "sparsemax_jvp", "sparsemax_directional_derivative",
+    "sparsemax_loss", "sparsemax_loss_with_gradient",
+    "entmax15", "entmax15_jvp", "entmax15_loss", "entmax15_loss_with_gradient",
     "softmax", "log_softmax", "softmax_entropy", "softmax_kl_divergence",
     "softmax_entropy_with_gradient", "softmax_kl_divergence_with_gradients", "log_softmax_vjp",
     "softmax_cross_entropy", "softmax_cross_entropy_with_gradient",
@@ -23,10 +26,11 @@ __all__ = [
     "scaled_dot_product_attention_vjp", "FloatFormat", "FloatOverflow", "MxMatrix",
 ]
 
-for _name in ("softmax", "log_softmax", "softmax_entropy",
+for _name in ("sparsemax", "entmax15", "softmax", "log_softmax", "softmax_entropy",
               "softmax_entropy_with_gradient", "l2_normalize"):
     _fm.optional(_name, _FM, _FM, _U64, _CInt)
-for _name in ("softmax_jvp", "log_softmax_jvp", "log_softmax_vjp",
+for _name in ("sparsemax_jvp", "sparsemax_directional_derivative", "entmax15_jvp",
+              "softmax_jvp", "log_softmax_jvp", "log_softmax_vjp",
               "softmax_kl_divergence", "softmax_kl_divergence_with_gradients",
               "softmax_weighted_cross_entropy", "softmax_weighted_cross_entropy_with_gradient",
               "l2_normalize_jvp", "cosine_similarity", "cosine_similarity_with_gradients"):
@@ -34,7 +38,9 @@ for _name in ("softmax_jvp", "log_softmax_jvp", "log_softmax_vjp",
 for _name in ("layer_norm", "rms_norm"):
     _fm.optional(_name, _FM, _FM, _F, _U64, _CInt)
     _fm.optional(_name + "_jvp", _FM, _FM, _FM, _F, _U64, _CInt)
-for _name in ("softmax_cross_entropy", "softmax_cross_entropy_with_gradient"):
+for _name in ("sparsemax_loss", "sparsemax_loss_with_gradient",
+              "entmax15_loss", "entmax15_loss_with_gradient",
+              "softmax_cross_entropy", "softmax_cross_entropy_with_gradient"):
     _fm.optional(_name, _FM, _FM, _ct.POINTER(_Size), _Size, _U64, _CInt)
 _mask_args = (_ct.POINTER(_ct.c_uint8), _Size, _Size, _U64, _CInt)
 _fm.optional("attention_weights", _FM, _FM, _FM, *_mask_args)
@@ -118,28 +124,74 @@ def softmax_kl_divergence(x, y, precision=None, rounding=RoundingMode.NEAREST):
     return _rows("softmax_kl_divergence", x, precision, rounding, y, scalar=True)
 
 
-def _loss(x, target, precision, rounding, gradient):
+def _loss(name, x, target, precision, rounding, gradient):
     batch = isinstance(x, FloatMatrix)
     a = _vector(x)
     indices = tuple(_size(k) for k in target) if batch else (_size(target),)
     if len(indices) != a.rows or any(i >= a.cols for i in indices):
         raise ValueError("expected one valid class index per row")
     labels = (_Size * len(indices))(*indices)
-    name = "softmax_cross_entropy" + ("_with_gradient" if gradient else "")
+    if gradient:
+        name += "_with_gradient"
     y = _call(name, (a,), precision, rounding, before=(labels, len(indices)))
     if not gradient:
         return y if batch else y[0, 0]
     return _split_gradient(y if batch else y[0])
 
 
+def sparsemax(x, precision=None, rounding=RoundingMode.NEAREST):
+    """Project each row of logits onto the probability simplex."""
+    return _rows("sparsemax", x, precision, rounding)
+
+
+def sparsemax_jvp(x, v, precision=None, rounding=RoundingMode.NEAREST):
+    """Sparsemax Jacobian product. Raises ValueError at changes of support."""
+    return _rows("sparsemax_jvp", x, precision, rounding, v)
+
+
+def sparsemax_directional_derivative(x, v, precision=None, rounding=RoundingMode.NEAREST):
+    """Derivative of sparsemax(x + t v) from the right at zero."""
+    return _rows("sparsemax_directional_derivative", x, precision, rounding, v)
+
+
+def sparsemax_loss(x, target, precision=None, rounding=RoundingMode.NEAREST):
+    """Sparsemax Fenchel-Young loss for zero-based target indices."""
+    return _loss("sparsemax_loss", x, target, precision, rounding, False)
+
+
+def sparsemax_loss_with_gradient(x, target, precision=None, rounding=RoundingMode.NEAREST):
+    """Return sparsemax loss and its gradient with respect to the logits."""
+    return _loss("sparsemax_loss", x, target, precision, rounding, True)
+
+
+def entmax15(x, precision=None, rounding=RoundingMode.NEAREST):
+    """Return 1.5-entmax probabilities, selecting the support before rounding."""
+    return _rows("entmax15", x, precision, rounding)
+
+
+def entmax15_jvp(x, v, precision=None, rounding=RoundingMode.NEAREST):
+    """Apply the 1.5-entmax Jacobian to a direction or upstream gradient."""
+    return _rows("entmax15_jvp", x, precision, rounding, v)
+
+
+def entmax15_loss(x, target, precision=None, rounding=RoundingMode.NEAREST):
+    """1.5-entmax Fenchel-Young loss for zero-based target indices."""
+    return _loss("entmax15_loss", x, target, precision, rounding, False)
+
+
+def entmax15_loss_with_gradient(x, target, precision=None, rounding=RoundingMode.NEAREST):
+    """Return 1.5-entmax loss and its gradient with respect to the logits."""
+    return _loss("entmax15_loss", x, target, precision, rounding, True)
+
+
 def softmax_cross_entropy(x, target, precision=None, rounding=RoundingMode.NEAREST):
     """Loss for a zero-based class index or one index per batch row."""
-    return _loss(x, target, precision, rounding, False)
+    return _loss("softmax_cross_entropy", x, target, precision, rounding, False)
 
 
 def softmax_cross_entropy_with_gradient(x, target, precision=None, rounding=RoundingMode.NEAREST):
     """Return (loss, gradient) with the logit gradient rounded directly."""
-    return _loss(x, target, precision, rounding, True)
+    return _loss("softmax_cross_entropy", x, target, precision, rounding, True)
 
 
 def softmax_weighted_cross_entropy(x, weights, precision=None, rounding=RoundingMode.NEAREST):

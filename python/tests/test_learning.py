@@ -48,6 +48,36 @@ class LearningTests(unittest.TestCase):
         self.assertEqual(ml.softmax([2**300, 2**300 + 1], 53), ml.softmax([0, 1]))
         self.assertEqual(ml.softmax([Float(1, 113), 0])[0].precision, 113)
 
+    def test_sparse_distributions(self):
+        v = [0, 1, 0]
+        boundary = [1, 0, 0]
+        with self.assertRaises(ValueError):
+            ml.sparsemax_jvp(boundary, v)
+        self.assertEqual(ml.sparsemax_directional_derivative(boundary, v), (-.5, .5, 0))
+        self.assertEqual(ml.sparsemax_jvp([1, .5, -5], v), (-.5, .5, 0))
+        self.assertEqual(ml.entmax15_jvp([2, 0, 0], v), (0, 0, 0))
+        logits = FloatMatrix([[1, .5, -5], [0, 2, 0]], 128)
+        dirs = FloatMatrix([[0, 1, 0], [-1, 0, 1]], 64)
+        for name in ("entmax15", "sparsemax"):
+            op = getattr(ml, name)
+            loss = getattr(ml, name + "_loss")
+            grad = getattr(ml, name + "_loss_with_gradient")
+            jvp = getattr(ml, name + "_jvp")
+            with self.assertRaises(ValueError):
+                grad(logits, [1, 3])
+            for m in RoundingMode:
+                p = op(logits, 57, m)
+                a, g = grad(logits, [2, 1], 57, m)
+                self.assertEqual(a, loss(logits, [2, 1], 57, m))
+                self.assertEqual(g[0, 2], -1)
+                self.assertEqual(a[1, 0], 0)
+                self.assertEqual(g[1], (0, 0, 0))
+                for i in range(2):
+                    self.assertEqual(p[i], op(iter(logits[i]), 57, m))
+                    self.assertEqual((a[i, 0], g[i]), grad(logits[i], 2-i, 57, m))
+                    self.assertEqual(jvp(logits, dirs, 57, m)[i],
+                                     jvp(logits[i], dirs[i], 57, m))
+
     def test_logit_pullbacks(self):
         x = [10000, 0]
         for mode in RoundingMode:

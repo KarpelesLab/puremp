@@ -109,16 +109,28 @@ impl Adjoints {
     fn new(pass: &Backward<'_>, w: u64) -> Result<Self> {
         let n = pass.k.data.len() / pass.k.cols;
         let rows = pass.q.data.len() / pass.q.cols;
+        // Never allocate interval and rational accumulators for the
+        // two regions outside all causal windows. Restore their exact
+        // zeros in the final gradients.
+        let first = pass.visibility.first(0);
+        if pass.visibility.first(rows - 1) >= n {
+            return Err(Error::Domain);
+        }
+        let last = match pass.visibility.mask {
+            AttentionMask::Causal { offset } => n.min(offset.saturating_add(rows)),
+            _ => n,
+        };
+        let active = last - first;
         // Bound both the number of intervals and their combined
         // significands. Larger heads stream one query at a time.
         let mut columns = Vec::new();
-        let pairs = rows.saturating_mul(n);
+        let pairs = rows.saturating_mul(pass.visibility.width.unwrap_or(active).min(active));
         if pairs <= 1 << 16 && pairs as u64 * w <= 1 << 25 {
-            columns.resize_with(n, Vec::new);
+            columns.resize_with(active, Vec::new);
         }
         Ok(Self {
-            keys: Entry::zeros(pass.k.data.len(), w)?,
-            values: Entry::zeros(pass.v.data.len(), w)?,
+            keys: Entry::zeros(active * pass.k.cols, w)?,
+            values: Entry::zeros(active * pass.v.cols, w)?,
             columns,
         })
     }
@@ -155,7 +167,7 @@ struct Backward<'a> {
     k: &'a Aligned,
     v: &'a Aligned,
     g: &'a Aligned,
-    mask: AttentionMask<'a>,
+    visibility: Visibility<'a>,
 }
 
 impl Backward<'_> {
@@ -163,13 +175,13 @@ impl Backward<'_> {
         use alloc::collections::BTreeMap;
         let rows = self.q.data.len() / self.q.cols;
         let n = self.k.data.len() / self.k.cols;
-        if rows.checked_mul(n)? > 4096 {
+        if rows.checked_mul(self.visibility.width.unwrap_or(n).min(n))? > 4096 {
             return None;
         }
         let mut groups = BTreeMap::<Vec<Int>, BTreeMap<Int, Int>>::new();
         let mut budget = 1usize << 24;
         for i in 0..rows {
-            if !self.mask.visible(i, j) {
+            if !self.visibility.visible(i, j) {
                 continue;
             }
             let q = self.q.row(i);
@@ -178,7 +190,7 @@ impl Backward<'_> {
             if multiplier.is_zero() {
                 continue;
             }
-            let scores = scores(q, self.k, self.mask, i).ok()?;
+            let scores = self.visibility.scores(q, self.k, i).ok()?;
             let top = &scores[0].1;
             if key && scores.last()?.1 == *top {
                 // Already included exactly in the rational part of dK.
@@ -251,11 +263,18 @@ impl Backward<'_> {
             .transpose()?;
         let scaling = root.zip(inverse.as_ref());
         let cols = if key { self.k.cols } else { self.v.cols };
-        let mut out = Vec::with_capacity(entries.len());
+        let total = if key {
+            self.k.data.len()
+        } else {
+            self.v.data.len()
+        };
+        let mut out = Vec::with_capacity(total);
+        let first = self.visibility.first(0);
+        out.resize_with(first * cols, || Float::zero(p));
         for (idx, x) in entries.iter().enumerate() {
             let y = if let Some(y) = x.round(scaling, p, m)? {
                 y
-            } else if let Some(r) = self.cancellation(key, idx / cols, idx % cols, x) {
+            } else if let Some(r) = self.cancellation(key, first + idx / cols, idx % cols, x) {
                 if key {
                     let d = r.denominator().square().mul_u64(cols as u64);
                     ratio(r.numerator(), &exact(&d), 0, p, m)?
@@ -267,6 +286,7 @@ impl Backward<'_> {
             };
             out.push(y.checked_ldexp(shift)?);
         }
+        out.resize_with(total, || Float::zero(p));
         Ok(Some(M::new(out.len() / cols, cols, out)))
     }
 }
@@ -309,10 +329,10 @@ impl Covariance<'_> {
                 group.weight.div(s)?
             };
             let factor = group.weight.div(&rs2)?;
-            for (j, _) in group.members {
+            for ((j, _), x) in group.members.iter().zip(self.x.group(group)) {
+                let j = *j - pass.visibility.first(0);
                 let keys = &mut out.keys[j * q.len()..(j + 1) * q.len()];
                 let values = &mut out.values[j * g.len()..(j + 1) * g.len()];
-                let x = &self.x.data[*j];
                 if uniform {
                     for (y, a) in keys.iter_mut().zip(q) {
                         y.rational(x.mul(a), &rr)?;
@@ -329,7 +349,7 @@ impl Covariance<'_> {
                             y.add(&prob, a)?;
                         }
                     } else {
-                        out.columns[*j].push(Contribution {
+                        out.columns[j].push(Contribution {
                             query,
                             key: coeff,
                             value: prob.clone(),
@@ -369,12 +389,59 @@ impl Matrix<Float> {
         m: RoundingMode,
     ) -> Result<(Self, Self, Self)> {
         validate(self, keys, Some(values), mask, p)?;
-        if self.rows() != upstream.rows() || values.cols() != upstream.cols() {
+        AttentionPlan::new(keys, values)?.vjp(self, upstream, mask, p, m)
+    }
+}
+
+impl AttentionPlan {
+    /// Reverse-mode gradients (dQ, dK, dV) using the cached head and
+    /// a fixed mask. The upstream matrix has the output shape.
+    pub fn vjp(
+        &self,
+        q: &M,
+        upstream: &M,
+        mask: AttentionMask<'_>,
+        p: u64,
+        m: RoundingMode,
+    ) -> Result<(M, M, M)> {
+        self.reverse(q, upstream, Visibility::masked(mask), p, m)
+    }
+
+    /// Reverse-mode gradients of [`Self::apply_window`]. The key and
+    /// value gradients have the full cached shapes, with zeros for keys
+    /// hidden from every query.
+    pub fn vjp_window(
+        &self,
+        q: &M,
+        upstream: &M,
+        offset: usize,
+        width: usize,
+        p: u64,
+        m: RoundingMode,
+    ) -> Result<(M, M, M)> {
+        self.reverse(
+            q,
+            upstream,
+            Visibility::window(q.rows(), offset, width)?,
+            p,
+            m,
+        )
+    }
+
+    fn reverse(
+        &self,
+        queries: &M,
+        upstream: &M,
+        visibility: Visibility<'_>,
+        p: u64,
+        m: RoundingMode,
+    ) -> Result<(M, M, M)> {
+        let (k, v) = (&self.keys, &self.values);
+        let (rows, n, d) = (queries.rows(), self.key_count(), self.key_width());
+        validate_queries(queries, n, d, visibility.mask, p)?;
+        if rows != upstream.rows() || v.cols != upstream.cols() {
             return Err(Error::Domain);
         }
-        let (rows, n, d) = (self.rows(), keys.rows(), self.cols());
-        let k = Aligned::new(keys)?;
-        let v = Aligned::new(values)?;
         if rows == 0 {
             return Ok((
                 M::new(0, d, Vec::new()),
@@ -382,14 +449,14 @@ impl Matrix<Float> {
                 M::zeros_with_precision(n, v.cols, p),
             ));
         }
-        let q = Aligned::new(self)?;
+        let q = Aligned::new(queries)?;
         let g = Aligned::new(upstream)?;
         let reverse = Backward {
             q: &q,
-            k: &k,
-            v: &v,
+            k,
+            v,
             g: &g,
-            mask,
+            visibility,
         };
         refine_batch(p, |w| {
             let w = w.max(64);
@@ -397,13 +464,13 @@ impl Matrix<Float> {
             let mut out = Adjoints::new(&reverse, w)?;
             let mut root = None;
             for i in 0..rows {
-                let scores = scores(q.row(i), &k, mask, i)?;
-                let x = Centered::new(&scores, n, g.exponent + v.exponent, |j| {
+                let scores = visibility.scores(q.row(i), k, i)?;
+                let x = Centered::new(&scores, g.exponent + v.exponent, |j| {
                     dot(g.row(i), v.row(j))
                 })?;
                 let dist = Distribution::new(&scores, d, q.exponent + k.exponent, w)?;
                 let cov = Covariance::new(&dist, &x, d)?;
-                if !cov.query(&k, p, m, &mut dq)? {
+                if !cov.query(k, p, m, &mut dq)? {
                     return Ok(None);
                 }
                 cov.accumulate(&reverse, i, &mut out)?;

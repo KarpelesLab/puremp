@@ -4,7 +4,7 @@ use crate::{Error, Int, Result};
 use RoundingMode::{Nearest, TowardNegative as Down, TowardPositive as Up};
 use alloc::vec::Vec;
 
-const MAX_BITS: i128 = 1 << 20;
+pub(super) const MAX_BITS: i128 = 1 << 20;
 
 pub(super) fn precision(p: u64) -> Result<u64> {
     if p > 1 << 24 {

@@ -530,3 +530,96 @@ fn cached_attention_and_sliding_windows() -> Result<()> {
     ));
     Ok(())
 }
+
+#[test]
+fn cached_attention_derivatives() -> Result<()> {
+    use puremp::AttentionPlan;
+    let q = matrix(2, &[1., 0., -1., 0., 0., 0.]);
+    let k = matrix(
+        2,
+        &[0., 2., 4., 6., 0., 4., -2., 0., 2., 4., 2., 4., 0., 2.],
+    );
+    let v = matrix(1, &[1., 3., 5., -2., -2., 0., 4.]);
+    let dq = matrix(2, &[0.25, 2., 0., -1., 3., 1.]);
+    let dk = Matrix::from_fn(k.rows(), 2, |i, j| f((i + 2 * j) as f64 / 32.));
+    let dv = matrix(1, &[0., 0.5, 1., -2., 3., 2., -1.]);
+    let g = matrix(1, &[1., -0.25, 2.]);
+    let dir = (&dq, &dk, &dv);
+    for keys in [&k, &Matrix::filled(f(0.), k.rows(), 2)] {
+        let plan = AttentionPlan::new(keys, &v)?;
+        for (p, m) in [
+            (3, Nearest),
+            (53, TowardPositive),
+            (113, AwayFromZero),
+            (24, TowardNegative),
+            (64, TowardZero),
+        ] {
+            for (offset, width) in [(0, 1), (0, 3), (3, 2), (5, 3), (1, usize::MAX)] {
+                let visible = Matrix::from_fn(q.rows(), k.rows(), |i, j| {
+                    j <= offset + i && offset + i - j < width
+                });
+                let mask = Explicit(&visible);
+                let forward =
+                    q.checked_scaled_dot_product_attention_jvp(keys, &v, dir, mask, p, m)?;
+                let reverse =
+                    q.checked_scaled_dot_product_attention_vjp(keys, &v, &g, mask, p, m)?;
+                assert_eq!(plan.jvp_window(&q, dir, offset, width, p, m)?, forward);
+                assert_eq!(plan.vjp_window(&q, &g, offset, width, p, m)?, reverse);
+                for j in 0..keys.rows() {
+                    if (0..q.rows()).all(|i| !visible.get(i, j)) {
+                        assert!((0..keys.cols()).all(|c| reverse.1.get(j, c).is_zero()));
+                        assert!(reverse.2.get(j, 0).is_zero());
+                        assert_eq!(reverse.2.get(j, 0).precision(), p);
+                    }
+                }
+                #[cfg(feature = "parallel")]
+                {
+                    assert_eq!(
+                        plan.weights_parallel(&q, mask, p, m)?,
+                        plan.weights(&q, mask, p, m)?
+                    );
+                    assert_eq!(
+                        plan.jvp_window_parallel(&q, dir, offset, width, p, m)?,
+                        forward
+                    );
+                    assert_eq!(plan.jvp_parallel(&q, dir, mask, p, m)?, forward);
+                }
+            }
+        }
+    }
+    let plan = AttentionPlan::new(&k, &v)?;
+    assert_eq!(
+        plan.jvp_window(&q, dir, 7, 1, 53, Nearest),
+        Err(Error::Domain)
+    );
+    assert_eq!(
+        plan.vjp_window(&q, &g, 7, 1, 53, Nearest),
+        Err(Error::Domain)
+    );
+    assert_eq!(
+        plan.jvp_window(&q, dir, 0, 0, 53, Nearest),
+        Err(Error::Domain)
+    );
+    assert_eq!(
+        plan.vjp_window(&q, &g, usize::MAX, 1, 53, Nearest),
+        Err(Error::Overflow)
+    );
+    assert_eq!(
+        plan.jvp(&q, (&dq, &q, &dv), Full, 53, Nearest),
+        Err(Error::Domain)
+    );
+    assert_eq!(plan.vjp(&q, &v, Full, 53, Nearest), Err(Error::Domain));
+    let tiny = Matrix::filled(f(1.).checked_ldexp(-(1 << 20))?, 7, 2);
+    assert_eq!(
+        plan.jvp(&q, (&dq, &tiny, &dv), Full, 53, Nearest),
+        Err(Error::ResourceLimit)
+    );
+    let e = Matrix::new(0, 2, vec![]);
+    let eg = Matrix::new(0, 1, vec![]);
+    assert_eq!(plan.jvp_window(&e, (&e, &dk, &dv), 1, 1, 53, Nearest)?, eg);
+    let (a, b, c) = plan.vjp_window(&e, &eg, 1, 1, 53, Nearest)?;
+    assert_eq!(a, e);
+    assert_eq!(b, Matrix::filled(f(0.), 7, 2));
+    assert_eq!(c, Matrix::filled(f(0.), 7, 1));
+    Ok(())
+}

@@ -65,6 +65,7 @@ impl Aligned {
 // Equal dot products share an exponential. Summing the associated
 // values exactly also detects cancellation within a group.
 struct Group<'a> {
+    start: usize,
     members: &'a [(usize, Int)],
     weight: B,
 }
@@ -115,6 +116,7 @@ impl<'a> Distribution<'a> {
         let dimension = exact(&Int::from(d));
         let max = &scores[0].1;
         let zero = Float::zero(1);
+        let mut start = 0;
         for members in scores.chunk_by(|a, b| a.1 == b.1) {
             let gap = members[0].1.sub(max);
             let weight = if gap.is_zero() {
@@ -135,7 +137,12 @@ impl<'a> Distribution<'a> {
                     x.exp()?
                 }
             };
-            let group = Group { members, weight };
+            let group = Group {
+                start,
+                members,
+                weight,
+            };
+            start += members.len();
             if group.count() == 1 {
                 sum.push(&group.weight)?;
             } else {
@@ -268,8 +275,46 @@ fn validate_queries(
     Ok(())
 }
 
-fn scores(a: &[Int], k: &Aligned, mask: AttentionMask<'_>, i: usize) -> Result<Vec<(usize, Int)>> {
-    scores_from(a, k, mask, i, 0)
+// The offset plus the number of query rows is checked when
+// constructing a window. Ordinary causal masks allow saturation.
+#[derive(Clone, Copy)]
+struct Visibility<'a> {
+    mask: AttentionMask<'a>,
+    width: Option<usize>,
+}
+
+impl<'a> Visibility<'a> {
+    fn masked(mask: AttentionMask<'a>) -> Self {
+        Self { mask, width: None }
+    }
+
+    fn window(rows: usize, offset: usize, width: usize) -> Result<Self> {
+        if width == 0 {
+            return Err(Error::Domain);
+        }
+        offset.checked_add(rows).ok_or(Error::Overflow)?;
+        Ok(Self {
+            mask: AttentionMask::Causal { offset },
+            width: Some(width),
+        })
+    }
+
+    fn first(self, i: usize) -> usize {
+        match (self.mask, self.width) {
+            (AttentionMask::Causal { offset }, Some(width)) => {
+                (offset + i + 1).saturating_sub(width)
+            }
+            _ => 0,
+        }
+    }
+
+    fn visible(self, i: usize, j: usize) -> bool {
+        j >= self.first(i) && self.mask.visible(i, j)
+    }
+
+    fn scores(self, a: &[Int], k: &Aligned, i: usize) -> Result<Vec<(usize, Int)>> {
+        scores_from(a, k, self.mask, i, self.first(i))
+    }
 }
 
 fn scores_from(
@@ -319,34 +364,28 @@ fn attention<const PAR: bool>(
     validate(queries, keys, values, mask, p)?;
     let k = Aligned::new(keys)?;
     let v = values.map(Aligned::new).transpose()?;
-    prepared::<PAR>(queries, &k, v.as_ref(), mask, None, p, m)
+    prepared::<PAR>(queries, &k, v.as_ref(), Visibility::masked(mask), p, m)
 }
 
 fn prepared<const PAR: bool>(
     queries: &M,
     k: &Aligned,
     v: Option<&Aligned>,
-    mask: AttentionMask<'_>,
-    window: Option<usize>,
+    visibility: Visibility<'_>,
     p: u64,
     m: RoundingMode,
 ) -> Result<M> {
     let (rows, d, n) = (queries.rows(), queries.cols(), k.data.len() / k.cols);
-    let cols = v.map_or(window.unwrap_or(n).min(n), |x| x.cols);
+    let cols = v.map_or(visibility.width.unwrap_or(n).min(n), |x| x.cols);
     let mut out = Vec::new();
     out.try_reserve_exact(rows.checked_mul(cols).ok_or(Error::Overflow)?)
         .map_err(|_| Error::ResourceLimit)?;
-    let row = |i: usize| -> Result<Vec<Float>> {
+    collect_rows::<PAR>(rows, cols, out, |i| {
         let q = &queries.as_slice()[i * d..(i + 1) * d];
         let e = scale(q, None)?;
         let a = align(q, e)?;
-        let first = match (mask, window) {
-            (AttentionMask::Causal { offset }, Some(width)) => {
-                (offset + i + 1).saturating_sub(width)
-            }
-            _ => 0,
-        };
-        let scores = scores_from(&a, k, mask, i, first)?;
+        let first = visibility.first(i);
+        let scores = visibility.scores(&a, k, i)?;
         refine_batch(p, |w| {
             let dist = Distribution::new(&scores, d, e + k.exponent, w.max(64))?;
             match v {
@@ -354,7 +393,15 @@ fn prepared<const PAR: bool>(
                 Some(values) => dist.apply(values, p, m),
             }
         })
-    };
+    })
+}
+
+fn collect_rows<const PAR: bool>(
+    rows: usize,
+    cols: usize,
+    mut out: Vec<Float>,
+    row: impl Fn(usize) -> Result<Vec<Float>> + Sync,
+) -> Result<M> {
     #[cfg(feature = "parallel")]
     if PAR && crate::parallel::workers(rows, 1) > 1 {
         for part in crate::parallel::chunks(rows, 1, |indices| -> Result<Vec<Float>> {

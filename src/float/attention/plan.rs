@@ -16,8 +16,8 @@ use super::*;
 /// # Ok::<(),puremp::Error>(())
 /// ```
 pub struct AttentionPlan {
-    keys: Aligned,
-    values: Aligned,
+    pub(super) keys: Aligned,
+    pub(super) values: Aligned,
 }
 
 impl AttentionPlan {
@@ -54,13 +54,20 @@ impl AttentionPlan {
     /// Apply attention without materializing or pre-rounding probabilities.
     pub fn apply(&self, q: &M, mask: AttentionMask<'_>, p: u64, m: RoundingMode) -> Result<M> {
         validate_queries(q, self.key_count(), self.key_width(), mask, p)?;
-        prepared::<false>(q, &self.keys, Some(&self.values), mask, None, p, m)
+        prepared::<false>(
+            q,
+            &self.keys,
+            Some(&self.values),
+            Visibility::masked(mask),
+            p,
+            m,
+        )
     }
 
     /// Return the query-by-key matrix of probabilities.
     pub fn weights(&self, q: &M, mask: AttentionMask<'_>, p: u64, m: RoundingMode) -> Result<M> {
         validate_queries(q, self.key_count(), self.key_width(), mask, p)?;
-        prepared::<false>(q, &self.keys, None, mask, None, p, m)
+        prepared::<false>(q, &self.keys, None, Visibility::masked(mask), p, m)
     }
 
     /// Attend to a causal window without building a Boolean mask.
@@ -129,13 +136,9 @@ impl AttentionPlan {
         p: u64,
         m: RoundingMode,
     ) -> Result<M> {
-        if width == 0 {
-            return Err(Error::Domain);
-        }
-        offset.checked_add(q.rows()).ok_or(Error::Overflow)?;
-        let mask = AttentionMask::Causal { offset };
-        validate_queries(q, self.key_count(), self.key_width(), mask, p)?;
-        prepared::<PAR>(q, &self.keys, v, mask, Some(width), p, m)
+        let visibility = Visibility::window(q.rows(), offset, width)?;
+        validate_queries(q, self.key_count(), self.key_width(), visibility.mask, p)?;
+        prepared::<PAR>(q, &self.keys, v, visibility, p, m)
     }
 
     /// Evaluate independent query rows using the configured workers.
@@ -148,6 +151,26 @@ impl AttentionPlan {
         m: RoundingMode,
     ) -> Result<M> {
         validate_queries(q, self.key_count(), self.key_width(), mask, p)?;
-        prepared::<true>(q, &self.keys, Some(&self.values), mask, None, p, m)
+        prepared::<true>(
+            q,
+            &self.keys,
+            Some(&self.values),
+            Visibility::masked(mask),
+            p,
+            m,
+        )
+    }
+
+    /// Evaluate independent probability rows using the configured workers.
+    #[cfg(feature = "parallel")]
+    pub fn weights_parallel(
+        &self,
+        q: &M,
+        mask: AttentionMask<'_>,
+        p: u64,
+        m: RoundingMode,
+    ) -> Result<M> {
+        validate_queries(q, self.key_count(), self.key_width(), mask, p)?;
+        prepared::<true>(q, &self.keys, None, Visibility::masked(mask), p, m)
     }
 }

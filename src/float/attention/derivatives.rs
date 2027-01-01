@@ -1,6 +1,5 @@
 //! Directional derivatives of a masked attention head.
 use super::*;
-use alloc::vec;
 
 mod reverse;
 
@@ -31,11 +30,10 @@ struct Centered {
 impl Centered {
     fn new(
         scores: &[(usize, Int)],
-        n: usize,
         exponent: i128,
         mut get: impl FnMut(usize) -> Int,
     ) -> Result<Self> {
-        let mut data = vec![Int::ZERO; n];
+        let mut data = Vec::with_capacity(scores.len());
         let mut sum = Int::ZERO;
         let mut count = 0;
         let mut bits = 0u64;
@@ -49,26 +47,32 @@ impl Centered {
             if bits > 1 << 29 {
                 return Err(Error::ResourceLimit);
             }
-            data[*j] = x;
+            data.push(x);
         }
         let mut bits = 0u64;
-        for (j, _) in scores {
-            let x = data[*j].mul_u64(count).sub(&sum);
+        for value in &mut data {
+            let x = value.mul_u64(count).sub(&sum);
             bits += u64::from(x.bit_len());
             if bits > 1 << 29 {
                 return Err(Error::ResourceLimit);
             }
-            data[*j] = x;
+            *value = x;
         }
         Ok(Self { data, exponent })
+    }
+
+    // The centered array follows sorted score order, so sparse masks
+    // and narrow windows allocate only one integer per visible key.
+    fn group(&self, g: &Group<'_>) -> &[Int] {
+        &self.data[g.start..g.start + g.members.len()]
     }
 
     fn sum(&self, dist: &Distribution<'_>) -> Result<B> {
         let mut total = BoundsSum::default();
         for g in &dist.groups[1..] {
             let mut s = Int::ZERO;
-            for (j, _) in g.members {
-                s += &self.data[*j];
+            for x in self.group(g) {
+                s += x;
             }
             total.push_scaled(&g.weight, &s)?;
         }
@@ -118,13 +122,13 @@ impl<'a> Covariance<'a> {
             {
                 let delta = v.row(*j)[col].sub(&base);
                 b.push_scaled(&g.weight, &delta)?;
-                c.push_scaled(&g.weight, &self.x.data[*j].mul(&delta))?;
+                c.push_scaled(&g.weight, &self.x.group(g)[0].mul(&delta))?;
                 continue;
             }
             let (mut y, mut xy) = (Int::ZERO, Int::ZERO);
-            for (j, _) in g.members {
+            for ((j, _), x) in g.members.iter().zip(self.x.group(g)) {
                 let delta = v.row(*j)[col].mul_u64(self.r).sub(&base);
-                xy.addmul(&self.x.data[*j], &delta);
+                xy.addmul(x, &delta);
                 y += &delta;
             }
             b.push_scaled(&g.weight, &y)?;
@@ -214,43 +218,137 @@ impl Matrix<Float> {
         p: u64,
         m: RoundingMode,
     ) -> Result<Self> {
-        let (dq, dk, dv) = direction;
         validate(self, keys, Some(values), mask, p)?;
-        if !same_shape(self, dq) || !same_shape(keys, dk) || !same_shape(values, dv) {
+        AttentionPlan::new(keys, values)?.jvp(self, direction, mask, p, m)
+    }
+}
+
+impl AttentionPlan {
+    /// Differentiate [attention](Self::apply) along (dQ, dK, dV).
+    /// Uses the joint alignment limits of
+    /// [the matrix method](Matrix::checked_scaled_dot_product_attention_jvp).
+    pub fn jvp(
+        &self,
+        q: &M,
+        direction: (&M, &M, &M),
+        mask: AttentionMask<'_>,
+        p: u64,
+        m: RoundingMode,
+    ) -> Result<M> {
+        self.forward_tangent::<false>(q, direction, Visibility::masked(mask), p, m)
+    }
+
+    /// Differentiate [window attention](Self::apply_window) along
+    /// (dQ, dK, dV). Directions have the full input shapes.
+    pub fn jvp_window(
+        &self,
+        q: &M,
+        direction: (&M, &M, &M),
+        offset: usize,
+        width: usize,
+        p: u64,
+        m: RoundingMode,
+    ) -> Result<M> {
+        self.forward_tangent::<false>(
+            q,
+            direction,
+            Visibility::window(q.rows(), offset, width)?,
+            p,
+            m,
+        )
+    }
+
+    /// Evaluate independent rows of [the directional derivative](Self::jvp) in parallel.
+    #[cfg(feature = "parallel")]
+    pub fn jvp_parallel(
+        &self,
+        q: &M,
+        direction: (&M, &M, &M),
+        mask: AttentionMask<'_>,
+        p: u64,
+        m: RoundingMode,
+    ) -> Result<M> {
+        self.forward_tangent::<true>(q, direction, Visibility::masked(mask), p, m)
+    }
+
+    /// Evaluate independent rows of [the window derivative](Self::jvp_window) in parallel.
+    #[cfg(feature = "parallel")]
+    pub fn jvp_window_parallel(
+        &self,
+        q: &M,
+        direction: (&M, &M, &M),
+        offset: usize,
+        width: usize,
+        p: u64,
+        m: RoundingMode,
+    ) -> Result<M> {
+        self.forward_tangent::<true>(
+            q,
+            direction,
+            Visibility::window(q.rows(), offset, width)?,
+            p,
+            m,
+        )
+    }
+
+    fn forward_tangent<const PAR: bool>(
+        &self,
+        q: &M,
+        direction: (&M, &M, &M),
+        visibility: Visibility<'_>,
+        p: u64,
+        m: RoundingMode,
+    ) -> Result<M> {
+        let (dq, dk, dv) = direction;
+        let (k, v) = (&self.keys, &self.values);
+        let (rows, d, n) = (q.rows(), k.cols, self.key_count());
+        validate_queries(q, n, d, visibility.mask, p)?;
+        if !same_shape(q, dq)
+            || (dk.rows(), dk.cols()) != (n, d)
+            || (dv.rows(), dv.cols()) != (n, v.cols)
+        {
             return Err(Error::Domain);
         }
-        let (rows, d, n) = (self.rows(), self.cols(), keys.rows());
         let mut out = Vec::new();
-        out.try_reserve_exact(rows.checked_mul(values.cols()).ok_or(Error::Overflow)?)
+        out.try_reserve_exact(rows.checked_mul(v.cols).ok_or(Error::Overflow)?)
             .map_err(|_| Error::ResourceLimit)?;
-        let ke = pair_scale(keys.as_slice(), dk.as_slice())?;
-        let k = Aligned {
-            data: align(keys.as_slice(), ke)?,
-            cols: d,
-            exponent: ke,
-        };
+        // Keep cached K in its original scale. A finer dK requires only
+        // one shift per visible dot product, with the same alignment
+        // limits as materializing the whole shifted matrix.
+        let nonzero = k.data.iter().any(|x| !x.is_zero());
+        let ke = scale(dk.as_slice(), nonzero.then_some(k.exponent))?;
+        let shift = if nonzero { k.exponent - ke } else { 0 };
+        if shift > 0 {
+            let mut bits = 0;
+            for x in k.data.iter().filter(|x| !x.is_zero()) {
+                let size = i128::from(x.bit_len()) + shift;
+                bits += size;
+                if size > super::super::normalization::MAX_BITS || bits > 1 << 29 {
+                    return Err(Error::ResourceLimit);
+                }
+            }
+        }
         let dk = Aligned {
             data: align(dk.as_slice(), ke)?,
             cols: d,
             exponent: ke,
         };
-        let v = Aligned::new(values)?;
         let dv = Aligned::new(dv)?;
-        for i in 0..rows {
-            let a = &self.as_slice()[i * d..(i + 1) * d];
+        collect_rows::<PAR>(rows, v.cols, out, |i| {
+            let a = &q.as_slice()[i * d..(i + 1) * d];
             let b = &dq.as_slice()[i * d..(i + 1) * d];
             let e = pair_scale(a, b)?;
             let (a, b) = (align(a, e)?, align(b, e)?);
-            let scores = scores(&a, &k, mask, i)?;
-            let tangent = Centered::new(&scores, n, e + ke, |j| {
-                dot(&a, dk.row(j)).add(&dot(&b, k.row(j)))
+            let scores = visibility.scores(&a, k, i)?;
+            let tangent = Centered::new(&scores, e + ke, |j| {
+                let y = dot(&b, k.row(j));
+                let y = if shift > 0 { y.mul_2k(shift as u64) } else { y };
+                dot(&a, dk.row(j)).add(&y)
             })?;
-            let y = refine_batch(p, |w| {
-                let dist = Distribution::new(&scores, d, e + ke, w.max(64))?;
-                Covariance::new(&dist, &tangent, d)?.jvp(&v, &dv, p, m)
-            })?;
-            out.extend(y);
-        }
-        Ok(Matrix::new(rows, v.cols, out))
+            refine_batch(p, |w| {
+                let dist = Distribution::new(&scores, d, e + k.exponent, w.max(64))?;
+                Covariance::new(&dist, &tangent, d)?.jvp(v, &dv, p, m)
+            })
+        })
     }
 }

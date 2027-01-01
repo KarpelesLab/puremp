@@ -87,6 +87,16 @@ impl PeriodicDirichletSeries {
         }
         // An unrequested component never needs summation or refinement.
         let blank = || C::new(Float::zero(p), Float::zero(p));
+        if regular && self.principal && s.im.is_zero() && s.re == Float::from_f64(1., 1, Nearest) {
+            let n = usize::from(request != Request::Value);
+            let mut row = super::super::laurent::principal(self.period(), n, p, mode)?;
+            let slope = if n == 1 {
+                C::new(row.pop().unwrap(), Float::zero(p))
+            } else {
+                blank()
+            };
+            return Ok((C::new(row.pop().unwrap(), Float::zero(p)), slope));
+        }
         let mut value = if request == Request::Slope || self.active.is_empty() {
             Some(blank())
         } else {

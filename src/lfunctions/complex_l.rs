@@ -18,6 +18,7 @@ mod completed_derivative;
 pub use completed_derivative::checked_completed_zeta_derivative;
 mod derivative;
 mod finite;
+mod laurent;
 mod log_derivative;
 mod periodic;
 pub use periodic::PeriodicDirichletSeries;

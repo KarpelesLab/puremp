@@ -70,6 +70,38 @@ precision w satisfying w+16 ≤ 8s. Off the real axis, |Re(s)| ≤ 256 and
 32 guard bits for numerical evaluation. Larger inputs, extreme exponents
 and unresolved rounding can return `Error::ResourceLimit`.
 
+### Finite parts at one
+
+Write L(1+z,χ) = R/z + C + O(z). The exact rational `l_residue()`
+is zero for nonprincipal characters. In that case the finite part
+`checked_complex_l_finite_part` is just L(1,χ). For a principal character
+modulo q the distinct primes dividing q give
+
+```text
+R = φ(q)/q
+C = R (γ + ∑_{p|q} log(p)/(p−1)).
+```
+
+The generalized Euler constant C is the constant term of the ordinary
+L-function. Its normalized value C/R is the Euler–Kronecker constant
+returned by `checked_euler_kronecker` for principal characters.
+Both methods round after incorporating every missing Euler factor.
+At q = 1 both give Euler's constant. The pole still gives
+`Error::Domain` when evaluating L itself.
+
+```rust
+use puremp::{Float, RoundingMode::Nearest, lfunctions::DirichletCharacter};
+
+let chi = DirichletCharacter::principal(9)?;
+assert_eq!(chi.l_residue(), "2/3".parse()?);
+let deleted = DirichletCharacter::principal(3)?;
+assert_eq!(chi.checked_l_finite_part(100, Nearest)?,
+           deleted.checked_l_finite_part(100, Nearest)?);
+assert_eq!(DirichletCharacter::principal(1)?.checked_euler_kronecker(100, Nearest)?,
+           Float::checked_euler_gamma(100, Nearest)?);
+# Ok::<(), puremp::Error>(())
+```
+
 ### Logarithmic derivatives of L-functions
 
 Use `checked_complex_l_log_derivative` for L′(s,χ)/L(s,χ).

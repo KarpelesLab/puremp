@@ -62,6 +62,11 @@ assert_eq!(f.checked_regularized_derivative(&one, 96, Nearest)?,
 # Ok::<(), puremp::Error>(())
 ```
 
+For a principal character period, evaluation at 1 uses the
+[finite product over missing primes](dirichlet_l.md#finite-parts-at-one).
+The derivative uses the quadratic term of z F(1+z). Both paths avoid
+a separate Hurwitz sum for each active residue.
+
 The Euler–Maclaurin computation works with integer bases r+kq.
 Near 1, each class subtracts 1/(q(s−1)) from its integral using the
 analytic function (exp(u)−1)/u. The common pole cancels exactly for

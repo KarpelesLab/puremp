@@ -6,6 +6,17 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html) from `1.0.0`
 onward (pre-`1.0`, minor versions may contain breaking changes).
 
 ## [Unreleased]
+
+### Added
+
+- [Dirichlet L-function residues and finite parts](docs/dirichlet_l.md#finite-parts-at-one)
+  and Euler–Kronecker constants for principal characters.
+
+### Performance
+
+- Periodic series for principal characters evaluate regularized values
+  and derivatives at one using only the distinct primes dividing the period.
+
 ## [0.3.15](https://github.com/KarpelesLab/puremp/compare/v0.3.14...v0.3.15) - 2026-12-30
 
 ### Added

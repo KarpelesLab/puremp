@@ -19,6 +19,7 @@ pub struct PeriodicDirichletSeries {
     coefficients: Vec<Q>,
     active: Vec<usize>,
     residue: Q,
+    principal: bool,
 }
 
 // A sum with many unrelated denominators is cheaper in a balanced tree.
@@ -92,7 +93,17 @@ impl PeriodicDirichletSeries {
             .collect();
         let total = sum(&active, &|j| coefficients[j - 1].clone());
         let residue = divide(total, Int::from(coefficients.len()));
+        // A principal period is the indicator of the units. Check
+        // both the support and every value, including complex phases.
+        let q = coefficients.len();
+        let factors = primes(q);
+        let principal = active.len() == super::laurent::totient(q, &factors)
+            && active.iter().all(|&i| {
+                let z = &coefficients[i - 1];
+                z.re.is_one() && z.im.is_zero() && factors.iter().all(|p| i % p != 0)
+            });
         Ok(Self {
+            principal,
             coefficients,
             active,
             residue,

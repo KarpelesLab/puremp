@@ -51,6 +51,10 @@
 //! core contract, and lives behind the `float` feature.
 
 mod activation;
+#[cfg(feature = "matrix")]
+mod attention;
+#[cfg(feature = "matrix")]
+pub use attention::AttentionMask;
 mod approximation;
 pub use approximation::RationalApproximation;
 mod arithmetic;

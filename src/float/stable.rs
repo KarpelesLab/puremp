@@ -24,6 +24,28 @@ pub(super) fn refine_batch<T>(p: u64, mut f: impl FnMut(u64) -> Result<Option<T>
     Err(Error::ResourceLimit)
 }
 
+// If a known strict bound lands exactly on a breakpoint, approach
+// it from the interior. Do not weaken a directed result to nearest.
+pub(super) fn round_interval(
+    b: &B,
+    p: u64,
+    m: RoundingMode,
+    open_low: bool,
+    open_high: bool,
+) -> Result<Option<Float>> {
+    let lo = if open_low && !b.lo.is_zero() {
+        b.lo.round_perturbed(false, p, m)?.0
+    } else {
+        b.lo.checked_round(p, m)?
+    };
+    let hi = if open_high && !b.hi.is_zero() {
+        b.hi.round_perturbed(true, p, m)?.0
+    } else {
+        b.hi.checked_round(p, m)?
+    };
+    Ok((lo == hi && lo.is_sign_negative() == hi.is_sign_negative()).then_some(lo))
+}
+
 fn work(p: u64) -> Result<u64> {
     if p > (1 << 24) - 64 {
         Err(Error::ResourceLimit)

@@ -15,7 +15,7 @@ fn precision(p: u64) -> Result<u64> {
 
 // Find the smallest occupied bit, ignoring trailing zeros and zero
 // entries. Exponents of the common scale itself need not fit in i64.
-fn scale(xs: &[Float], mut low: Option<i128>) -> Result<i128> {
+pub(super) fn scale(xs: &[Float], mut low: Option<i128>) -> Result<i128> {
     if xs.is_empty() {
         return Err(Error::Domain);
     }
@@ -51,7 +51,7 @@ fn integer(x: &Float, e: i128) -> Result<Int> {
     Ok(Int::from_sign_magnitude(x.sign(), mag))
 }
 
-fn align(xs: &[Float], e: i128) -> Result<Vec<Int>> {
+pub(super) fn align(xs: &[Float], e: i128) -> Result<Vec<Int>> {
     let mut bits = 0u64;
     xs.iter()
         .map(|x| {
@@ -65,7 +65,7 @@ fn align(xs: &[Float], e: i128) -> Result<Vec<Int>> {
         .collect()
 }
 
-fn dot(a: &[Int], b: &[Int]) -> Int {
+pub(super) fn dot(a: &[Int], b: &[Int]) -> Int {
     let mut s = Int::ZERO;
     for (x, y) in a.iter().zip(b) {
         s.addmul(x, y);
@@ -80,13 +80,13 @@ fn total(a: &[Int]) -> Int {
     })
 }
 
-fn exact(x: &Int) -> Float {
+pub(super) fn exact(x: &Int) -> Float {
     Float::from_int(x, u64::from(x.bit_len()).max(1), Nearest)
 }
 
 // Compute x·2^shift / sqrt(d) by taking one square root of an exact
 // quotient. Reversing the directed modes handles a negative numerator.
-fn ratio(x: &Int, d: &Float, shift: i128, p: u64, m: RoundingMode) -> Result<Float> {
+pub(super) fn ratio(x: &Int, d: &Float, shift: i128, p: u64, m: RoundingMode) -> Result<Float> {
     if x.is_zero() {
         return Ok(Float::zero(p));
     }

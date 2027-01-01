@@ -1,0 +1,171 @@
+//! Fused softmax(Q Kᵀ / √d) V without a rounded weight matrix.
+#![cfg(all(feature = "matrix", feature = "float"))]
+use puremp::{AttentionMask::*, Error, Float as F, Matrix, Result, RoundingMode::*};
+fn f(x: f64) -> F {
+    F::from_f64(x, 53, Nearest)
+}
+fn matrix(cols: usize, data: &[f64]) -> Matrix<F> {
+    Matrix::new(
+        data.len() / cols,
+        cols,
+        data.iter().copied().map(f).collect(),
+    )
+}
+
+#[test]
+fn scaled_scores_and_masks() -> Result<()> {
+    let q = matrix(2, &[1., 0., -1., 0., 0., 0.]);
+    let k = matrix(2, &[1., 0., 2., 1., -3., 4.]);
+    let v = matrix(2, &[1., -4., 0., 1., 4., 2.]);
+    let w = q.checked_attention_weights(&k, Full, 53, Nearest)?;
+    assert_eq!(
+        w,
+        matrix(
+            3,
+            &[
+                0.3239159386507471,
+                0.6569387679719837,
+                0.01914529337726922,
+                0.05431270769692245,
+                0.026779895710253722,
+                0.9189073965928238,
+                1. / 3.,
+                1. / 3.,
+                1. / 3.
+            ]
+        )
+    );
+    let y = q.checked_scaled_dot_product_attention(&k, &v, Full, 53, Nearest)?;
+    assert_eq!(
+        y,
+        matrix(
+            2,
+            &[
+                0.400497112159824,
+                -0.6004343998764662,
+                3.7299422940682176,
+                1.6473438581082116,
+                5. / 3.,
+                -1. / 3.
+            ]
+        )
+    );
+    let explicit = Matrix::from_fn(3, 3, |i, j| j <= i);
+    for m in [
+        Nearest,
+        TowardNegative,
+        TowardPositive,
+        TowardZero,
+        AwayFromZero,
+    ] {
+        let masked = q.checked_scaled_dot_product_attention(&k, &v, Causal { offset: 0 }, 91, m)?;
+        assert_eq!(
+            masked,
+            q.checked_scaled_dot_product_attention(&k, &v, Explicit(&explicit), 91, m)?
+        );
+        assert_eq!(masked.get(0, 0), v.get(0, 0));
+        assert_eq!(masked.get(0, 1), v.get(0, 1));
+        let cached = q.checked_attention_weights(&k, Causal { offset: 1 }, 80, m)?;
+        assert!(cached.get(0, 2).is_zero());
+        assert!(cached.get(1, 2) > &f(0.));
+    }
+    Ok(())
+}
+
+#[test]
+fn common_offset_and_cancellation() -> Result<()> {
+    let q = matrix(2, &[1., 1.]);
+    let v = matrix(2, &[1., -4., 0., 1., 4., 2.]);
+    // A dot product first rounded even to 8192 bits would lose every
+    // differing bit. The exact differences have size at most five.
+    let h = f(1.).ldexp(12000);
+    let k = Matrix::new(3, 2, vec![h.clone(), f(1.), h.clone(), f(2.), h, f(-3.)]);
+    let y = q.checked_scaled_dot_product_attention(&k, &v, Full, 53, Nearest)?;
+    assert_eq!(y, matrix(2, &[0.400497112159824, -0.6004343998764662]));
+    let keys = matrix(2, &[2., 1., 3., 0., -1., 0., 1., -2.]);
+    let values = matrix(2, &[1., 8., -1., -7., 4., 1., -4., 0.]);
+    for m in [
+        Nearest,
+        TowardNegative,
+        TowardPositive,
+        TowardZero,
+        AwayFromZero,
+    ] {
+        let y = q.checked_scaled_dot_product_attention(&keys, &values, Full, 1, m)?;
+        assert_eq!(y, matrix(2, &[0., 0.5]));
+    }
+    Ok(())
+}
+
+#[test]
+fn extreme_corrections() -> Result<()> {
+    let q = matrix(1, &[1.]);
+    let k = matrix(1, &[0., 10000., 10000.]);
+    let v = matrix(2, &[0., 2., 1., 0., 1., 0.]);
+    let w = q.checked_attention_weights(&k, Full, 53, TowardNegative)?;
+    assert_eq!(w.get(0, 1), &f(0.5).next_down());
+    assert_eq!(w.get(0, 1), w.get(0, 2));
+    let y = q.checked_scaled_dot_product_attention(&k, &v, Full, 53, TowardNegative)?;
+    assert_eq!(y.get(0, 0), &f(1.).next_down());
+    assert!(y.get(0, 1) > &f(0.));
+    assert_eq!(y.get(0, 1), &w.get(0, 0).ldexp(1));
+    Ok(())
+}
+
+#[test]
+fn invalid_data() -> Result<()> {
+    let q = matrix(1, &[1., 2.]);
+    let k = matrix(1, &[2., -1.]);
+    let v = matrix(1, &[4., 3.]);
+    let mask = Matrix::filled(false, 2, 2);
+    assert_eq!(
+        q.checked_attention_weights(&k, Explicit(&mask), 53, Nearest),
+        Err(Error::Domain)
+    );
+    assert_eq!(
+        q.checked_attention_weights(&k, Full, 0, Nearest),
+        Err(Error::Domain)
+    );
+    assert_eq!(
+        q.checked_attention_weights(&k, Full, u64::MAX, Nearest),
+        Err(Error::ResourceLimit)
+    );
+    assert_eq!(
+        q.checked_attention_weights(&k.transpose(), Full, 53, Nearest),
+        Err(Error::Domain)
+    );
+    assert_eq!(
+        q.checked_scaled_dot_product_attention(&k, &v.transpose(), Full, 53, Nearest),
+        Err(Error::Domain)
+    );
+    let bad = Matrix::new(2, 1, vec![f(0.), F::nan(1)]);
+    assert_eq!(
+        q.checked_scaled_dot_product_attention(&k, &bad, Full, 53, Nearest),
+        Err(Error::Domain)
+    );
+    let empty = Matrix::new(0, 1, vec![]);
+    assert_eq!(
+        empty
+            .checked_scaled_dot_product_attention(&k, &v, Full, 53, Nearest)?
+            .rows(),
+        0
+    );
+    Ok(())
+}
+
+#[cfg(feature = "parallel")]
+#[test]
+fn same_across_worker_counts() -> Result<()> {
+    use puremp::parallel::with_threads;
+    let q = Matrix::from_fn(31, 5, |i, j| f(((i * 17 + j * 7) % 9) as f64));
+    let v = Matrix::from_fn(31, 3, |i, j| f(((i * 23 + j * 31) % 19) as f64));
+    let mask = Causal { offset: 0 };
+    let y = q.checked_scaled_dot_product_attention(&q, &v, mask, 81, TowardNegative)?;
+    for n in [1, 2, 5] {
+        let actual = with_threads(n, || {
+            q.checked_scaled_dot_product_attention_parallel(&q, &v, mask, 81, TowardNegative)
+        })?;
+        assert_eq!(actual, y);
+    }
+    Ok(())
+}

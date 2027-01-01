@@ -716,6 +716,8 @@ pub use numberfield_units::UnitGroup;
 
 #[cfg(feature = "float")]
 pub use fixed_float::FixedFloat;
+#[cfg(all(feature = "float", feature = "matrix"))]
+pub use float::AttentionMask;
 #[cfg(feature = "float")]
 pub use float::{Float, FloatScratch, RationalApproximation, RealFunction, RoundingMode};
 

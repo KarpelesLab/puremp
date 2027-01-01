@@ -122,3 +122,43 @@ assert_eq!(y.to_f64(), 0.8413447460685429);
 assert_eq!(slope.to_f64(), 1.0833154705876864);
 # Ok::<(), puremp::Error>(())
 ```
+
+## Scaled dot-product attention
+
+With the `matrix` and `float` features, use
+`queries.checked_scaled_dot_product_attention(&keys, &values, mask, p, mode)`
+for a single head. Queries and keys have width d. Each key has a value
+row of any positive width. The result has one row per query and the
+same width as the values.
+
+```rust
+use puremp::{AttentionMask, Float, Matrix, RoundingMode::Nearest};
+let f = |x| Float::from_f64(x, 80, Nearest);
+let q = Matrix::new(2, 1, vec![f(1.), f(0.)]);
+let k = Matrix::new(2, 1, vec![f(2.), f(1.)]);
+let v = Matrix::new(2, 1, vec![f(4.), f(8.)]);
+let mask = AttentionMask::Causal { offset: 0 };
+let y = q.checked_scaled_dot_product_attention(&k, &v, mask, 80, Nearest)?;
+assert_eq!(y.as_slice(), [f(4.), f(6.)]);
+# Ok::<(), puremp::Error>(())
+```
+
+Use `AttentionMask::Full` for all keys, `Causal { offset }` to include a
+cached prefix of the given length, or `Explicit(&mask)` with a Boolean
+matrix of shape (queries, keys). A true entry makes the key visible.
+Every query must see at least one key. All data entries must be finite.
+
+For each query, the implementation takes exact differences of the
+dot products before division by √d. Equal scores share an exponential.
+The value sum is centered at the exact mean of the highest-scoring
+group, which preserves small corrections even in highly concentrated
+attention. The alignment limits above apply separately to each query,
+to the keys and to the values. There is also a 2²⁹-bit limit on integer
+scores per query.
+
+Use `checked_attention_weights` to inspect the probabilities, with
+zeros in masked positions. Multiplying these rounded weights by the
+values can give different results from the fused call, which rounds
+only the output. The fused call works one query at a time. With the
+`parallel` feature, `checked_scaled_dot_product_attention_parallel`
+processes independent query rows concurrently.

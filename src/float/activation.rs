@@ -1,5 +1,8 @@
 //! Smooth activation functions and their first derivatives.
-use super::{Float, RoundingMode, stable::refine_batch};
+use super::{
+    Float, RoundingMode,
+    stable::{refine_batch, round_interval as finish},
+};
 use crate::{Error, Result, special::bounds::Bounds as B};
 use RoundingMode::{Nearest, TowardNegative as Down, TowardPositive as Up};
 
@@ -44,28 +47,6 @@ fn tail(a: &Float, w: u64, kind: Kind, slope: bool) -> Result<(B, Option<B>)> {
             Ok((t, density))
         }
     }
-}
-
-// If a known strict bound lands exactly on a breakpoint, approach
-// it from the interior. Do not weaken a directed result to nearest.
-fn finish(
-    b: &B,
-    p: u64,
-    m: RoundingMode,
-    open_low: bool,
-    open_high: bool,
-) -> Result<Option<Float>> {
-    let lo = if open_low && !b.lo.is_zero() {
-        b.lo.round_perturbed(false, p, m)?.0
-    } else {
-        b.lo.checked_round(p, m)?
-    };
-    let hi = if open_high && !b.hi.is_zero() {
-        b.hi.round_perturbed(true, p, m)?.0
-    } else {
-        b.hi.checked_round(p, m)?
-    };
-    Ok((lo == hi && lo.is_sign_negative() == hi.is_sign_negative()).then_some(lo))
 }
 
 fn activation<const VALUE: bool, const SLOPE: bool>(

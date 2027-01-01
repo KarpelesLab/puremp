@@ -130,3 +130,68 @@ fn weighted_cycles_paths_and_triangular_blocks() {
         [0, 0, 0, 0, 1].map(|x| puremp::ModInt::new(x.into(), m.clone()))
     );
 }
+
+#[test]
+fn dense_integer_polynomials_match_fraction_free_determinants() {
+    for n in [6, 9, 13] {
+        let a = Matrix::from_fn(n, n, |i, j| {
+            // Force a row and column swap and a multi-prime signed lift.
+            if i == 1 && j == 0 {
+                return Int::ZERO;
+            }
+            let v = ((i + 4) * (j + 7) * (i + j + 5) % 97) as i64 - 48;
+            if i == n - 1 {
+                Int::from(v) * Int::from(2).pow(138)
+            } else {
+                Int::from(v)
+            }
+        });
+        let c = a.charpoly();
+        assert_eq!(c, a.charpoly_berkowitz());
+        #[cfg(feature = "poly")]
+        assert_eq!(c, a.characteristic_polynomial().coeffs());
+        for offset in 0..=n {
+            let t = Int::from(offset as i64 - 5);
+            let value = c.iter().rev().fold(Int::ZERO, |acc, x| acc.mul(&t) + x);
+            let m = Matrix::from_fn(n, n, |i, j| {
+                if i == j {
+                    &t - a.get(i, j)
+                } else {
+                    -a.get(i, j)
+                }
+            });
+            assert_eq!(m.determinant(), value);
+        }
+    }
+}
+
+#[test]
+#[cfg(feature = "rational")]
+fn dense_rational_polynomials_clear_rows_and_fall_back_for_large_denominators() {
+    use puremp::Rational as Q;
+    for n in [5, 8, 11] {
+        let a = Matrix::from_fn(n, n, |i, j| {
+            let x = ((i + 1) * (j + 9) * (i + j + 7) % 43) as i64 - 21;
+            Q::new(Int::from(x), Int::from(1 + (i * j + 1) % 11))
+        });
+        let c = a.charpoly();
+        assert_eq!(c, a.charpoly_berkowitz());
+        for offset in 0..=n {
+            let t = Q::from(offset as i64 - 3);
+            let value = c.iter().rev().fold(Q::ZERO, |acc, x| acc.mul(&t).add(x));
+            let m = Matrix::from_fn(n, n, |i, j| {
+                if i == j {
+                    t.sub(a.get(i, j))
+                } else {
+                    a.get(i, j).neg()
+                }
+            });
+            assert_eq!(m.determinant(), value);
+        }
+        if n == 5 {
+            let mut big = a;
+            big.set(1, 0, Q::new(Int::ONE, Int::from(2).pow(513)));
+            assert_eq!(big.charpoly(), big.charpoly_berkowitz());
+        }
+    }
+}

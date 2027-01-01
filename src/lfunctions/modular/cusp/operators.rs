@@ -14,7 +14,7 @@ mod coefficients;
 mod eigenforms;
 mod polynomial;
 mod trace;
-mod word;
+use crate::matrix::word;
 pub use eigenforms::{HeckeEigenforms, HeckeEmbeddings};
 use trace::TraceFormula;
 

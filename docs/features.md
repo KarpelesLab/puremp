@@ -131,9 +131,12 @@ Beyond the base types, `Int`/`Rational` provide a number-theory toolkit —
   matrices over finite fields and modular integers work, not just over `Int`/`Rational`.
   Over a `Field`, `FieldMatrix` gives `determinant`/`inverse`/`solve`/`rank` by
   Gaussian elimination, `FactorOverField` factors polynomials over a finite
-  field (Cantor–Zassenhaus), and `RingMatrix` gives a division-free determinant
-  and characteristic polynomial (Samuelson–Berkowitz) over *any* commutative ring
-  — including non-fields like ℤ/nℤ (composite `n`) or `Matrix<Poly<Int>>`.
+  field (Cantor–Zassenhaus), and `RingMatrix` gives a determinant and
+  characteristic polynomial over any commutative ring. Integer and rational
+  matrices support exact modular reconstruction. Triangular matrices and
+  weighted permutations use their diagonal and cycle factors. Choose
+  `charpoly_berkowitz` for the division-free recurrence or
+  `characteristic_polynomial` for a `Poly<T>` result with `poly` enabled.
   `Matrix::try_new`, `try_get`, and `try_get_mut` provide fallible construction
   and element access. `get` and `set` panic on an out-of-bounds coordinate.
 

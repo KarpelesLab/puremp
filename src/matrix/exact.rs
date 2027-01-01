@@ -87,7 +87,7 @@ pub(crate) fn integers(a: &[Int], b: &[Int], inner: usize, cols: usize, out: &mu
 }
 
 #[cfg(feature = "rational")]
-fn scale<'a>(xs: impl Iterator<Item = &'a Q>) -> Option<Int> {
+pub(super) fn scale<'a>(xs: impl Iterator<Item = &'a Q>) -> Option<Int> {
     let mut d = Int::ONE;
     for x in xs.filter(|x| !x.is_integer()) {
         // Bound the expansion of unrelated large denominators. The
@@ -104,7 +104,7 @@ fn scale<'a>(xs: impl Iterator<Item = &'a Q>) -> Option<Int> {
 }
 
 #[cfg(feature = "rational")]
-fn cleared(x: &Q, d: &Int) -> Int {
+pub(super) fn cleared(x: &Q, d: &Int) -> Int {
     if x.is_zero() || x.denominator() == d {
         x.numerator().clone()
     } else {

@@ -502,7 +502,7 @@ assert_eq!(local.power_sums(1)?[1], b.cusp_hecke_trace(2)?);
 # Ok::<(), puremp::Error>(())
 ```
 
-Small spaces use the division-free characteristic polynomial algorithm
+Small spaces use the general characteristic polynomial routine
 for integer matrices. Larger spaces use similarity reduction to upper
 Hessenberg form modulo distinct word-sized primes, then expand leading
 principal determinants along the last column. Chinese remaindering

@@ -95,6 +95,14 @@ pub trait Ring:
         None
     }
 
+    /// Optional fast characteristic polynomial in ascending order.
+    /// Called for nonempty square matrices. Return `None` to use
+    /// the division-free Samuelson–Berkowitz algorithm.
+    #[cfg(feature = "matrix")]
+    fn matrix_charpoly(_a: &crate::Matrix<Self>) -> Option<alloc::vec::Vec<Self>> {
+        None
+    }
+
     /// Optional dense product for a block of complete rows. The slices
     /// hold row-major matrices A, B, and the zero-initialized output.
     /// A has `inner` columns, B has `inner` rows and `cols` columns.
@@ -129,6 +137,11 @@ pub trait Ring:
 
 #[cfg(feature = "int")]
 impl Ring for crate::int::Int {
+    #[cfg(feature = "matrix")]
+    fn matrix_charpoly(a: &crate::Matrix<Self>) -> Option<alloc::vec::Vec<Self>> {
+        crate::matrix::word::integers(a)
+    }
+
     #[cfg(feature = "matrix")]
     fn matrix_mul_rows(
         a: &[Self],
@@ -172,6 +185,11 @@ impl Ring for crate::int::Int {
 
 #[cfg(feature = "rational")]
 impl Ring for crate::rational::Rational {
+    #[cfg(feature = "matrix")]
+    fn matrix_charpoly(a: &crate::Matrix<Self>) -> Option<alloc::vec::Vec<Self>> {
+        crate::matrix::word::rationals(a)
+    }
+
     #[cfg(feature = "matrix")]
     fn matrix_mul_rows(
         a: &[Self],

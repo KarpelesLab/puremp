@@ -264,25 +264,26 @@ fn local_factors_match_block_matrix_and_prime_power_traces() {
 
 #[test]
 fn characteristic_polynomial_matches_ring_algorithm() {
-    use puremp::RingMatrix;
     for (k, m) in [(24, 1), (120, 6), (240, 1), (240, 2), (252, 3)] {
         let b = ModularFormBasis::new(k, 64).unwrap();
         let a = b.cusp_hecke_matrix(m).unwrap();
-        assert_eq!(b.cusp_hecke_polynomial(m).unwrap().coeffs(), a.charpoly());
+        assert_eq!(
+            b.cusp_hecke_polynomial(m).unwrap().coeffs(),
+            a.charpoly_berkowitz()
+        );
     }
 }
 
 #[test]
 #[ignore = "manual check against the integer ring algorithm at maximum index"]
 fn cusp_polynomial_limits() {
-    use puremp::RingMatrix;
     use std::time::Instant;
     let b = ModularFormBasis::new(512, 84).unwrap();
     let start = Instant::now();
     let polynomial = b.cusp_hecke_polynomial(65536).unwrap();
     println!("weight 512 T_65536 polynomial in {:?}", start.elapsed());
     let start = Instant::now();
-    let reference = b.cusp_hecke_matrix(65536).unwrap().charpoly();
+    let reference = b.cusp_hecke_matrix(65536).unwrap().charpoly_berkowitz();
     println!(
         "weight 512 T_65536 via ring algorithm in {:?}",
         start.elapsed()

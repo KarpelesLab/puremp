@@ -234,6 +234,8 @@ mod characteristic;
 mod complex;
 #[cfg(feature = "int")]
 pub(crate) mod exact;
+#[cfg(feature = "int")]
+pub(crate) mod word;
 
 #[cfg(feature = "float")]
 mod packed;
@@ -2032,16 +2034,15 @@ matrix_binop!(Add, add, AddAssign, add_assign);
 matrix_binop!(Sub, sub, SubAssign, sub_assign);
 matrix_binop!(Mul, mul, MulAssign, mul_assign);
 
-/// Division-free linear algebra over any commutative [`Ring`] — the
-/// characteristic polynomial and determinant by the **Samuelson–Berkowitz**
-/// algorithm, which uses only ring `+`/`−`/`×` (no division at all). This works
-/// over rings that are not fields or integral domains — `ModInt` with a composite
-/// modulus, `Matrix<Poly<Int>>`, and the like — where Gaussian elimination and
-/// fraction-free Bareiss cannot be applied.
+/// Characteristic polynomials and determinants over a commutative [`Ring`].
+/// The division-free Samuelson–Berkowitz algorithm uses `O(n⁴)` ring
+/// multiplications and works even for a composite modulus or polynomial
+/// entries. [`Matrix::charpoly_berkowitz`] selects it explicitly.
 ///
-/// For `Int`/`Rational` the inherent [`Matrix::determinant`] (Bareiss) is faster,
-/// and for a genuine field [`FieldMatrix::determinant`] (Gaussian) is faster;
-/// these are the universal fallback. Cost is `O(n⁴)` ring multiplications.
+/// Integers and rationals can use modular Hessenberg reduction and exact
+/// reconstruction in `O(n³)` operations per prime. For a determinant alone,
+/// prefer the inherent `Matrix::determinant` (Bareiss) on these types or
+/// [`FieldMatrix::determinant`] (Gaussian elimination) on fields.
 /// Exact triangular matrices and those with at most one nonzero per
 /// row or per column use `O(n²)` operations via their diagonal or cycles.
 pub trait RingMatrix<T: Ring> {
@@ -2053,7 +2054,7 @@ pub trait RingMatrix<T: Ring> {
     /// If the matrix is not square, or is `0×0` (no element to source the ring).
     fn charpoly(&self) -> alloc::vec::Vec<T>;
 
-    /// The determinant of `self`, computed division-free.
+    /// The determinant of `self`, computed from its characteristic polynomial.
     ///
     /// # Panics
     /// If the matrix is not square, or is `0×0`.
@@ -2061,7 +2062,6 @@ pub trait RingMatrix<T: Ring> {
 }
 
 impl<T: Ring> RingMatrix<T> for Matrix<T> {
-    #[allow(clippy::needless_range_loop)] // `j` is the power in S·Mʲ⁻²·R, not just an index
     fn charpoly(&self) -> alloc::vec::Vec<T> {
         assert!(
             self.is_square(),
@@ -2078,6 +2078,46 @@ impl<T: Ring> RingMatrix<T> for Matrix<T> {
         {
             return c;
         }
+        if let Some(c) = T::matrix_charpoly(self) {
+            return c;
+        }
+        self.charpoly_berkowitz()
+    }
+
+    fn det(&self) -> T {
+        let c = self.charpoly();
+        // det = (−1)ⁿ · constant term.
+        if self.rows().is_multiple_of(2) {
+            c[0].clone()
+        } else {
+            -c[0].clone()
+        }
+    }
+}
+
+impl<T: Ring> Matrix<T> {
+    /// The characteristic polynomial `det(x·I − A)`, with coefficients
+    /// in ascending order. Requires a nonempty square matrix.
+    #[cfg(feature = "poly")]
+    pub fn characteristic_polynomial(&self) -> crate::poly::Poly<T> {
+        crate::poly::Poly::new(self.charpoly())
+    }
+
+    /// Evaluate the Samuelson–Berkowitz recurrence using only ring
+    /// additions, subtractions and products. Returns coefficients in
+    /// ascending order as in [`RingMatrix::charpoly`]. Requires a
+    /// nonempty square matrix.
+    #[allow(clippy::needless_range_loop)] // `j` is the power in S·Mʲ⁻²·R, not just an index
+    pub fn charpoly_berkowitz(&self) -> Vec<T> {
+        assert!(
+            self.is_square(),
+            "RingMatrix::charpoly: matrix must be square"
+        );
+        let n = self.rows();
+        assert!(
+            n > 0,
+            "RingMatrix::charpoly: 0×0 matrix has no ring context"
+        );
         let one = self.get(0, 0).one();
         let zero = self.get(0, 0).zero();
         // `v` = characteristic polynomial of the leading r×r block, high-degree
@@ -2130,25 +2170,13 @@ impl<T: Ring> RingMatrix<T> for Matrix<T> {
         v.reverse(); // high-to-low → low-to-high (index = power of x)
         v
     }
-
-    fn det(&self) -> T {
-        let c = self.charpoly();
-        // det = (−1)ⁿ · constant term.
-        if self.rows().is_multiple_of(2) {
-            c[0].clone()
-        } else {
-            -c[0].clone()
-        }
-    }
 }
 
 // ---- exact eigenvalues of a rational matrix ----
 
 /// Exact eigenvalues of a rational matrix, as real algebraic numbers.
 ///
-/// These methods compose the two exact building blocks the crate already
-/// provides: the division-free [`RingMatrix::charpoly`] (Samuelson–Berkowitz)
-/// gives the monic characteristic polynomial `det(x·I − A)` over ℚ, and
+/// [`RingMatrix::charpoly`] gives the monic characteristic polynomial `det(x·I − A)` over ℚ, and
 /// [`Algebraic::real_roots_of`](crate::algebraic::Algebraic::real_roots_of)
 /// isolates its real roots exactly (Sturm sequences + bisection). Every returned
 /// eigenvalue is therefore an exact [`Algebraic`](crate::algebraic::Algebraic) —
@@ -2164,21 +2192,11 @@ impl<T: Ring> RingMatrix<T> for Matrix<T> {
 ///
 /// # Cost
 ///
-/// The characteristic polynomial costs `O(n⁴)` rational multiplications
-/// (Samuelson–Berkowitz), and real-root isolation runs Sturm sequences and
+/// Real-root isolation runs Sturm sequences and
 /// polynomial GCDs by the subresultant PRS on the degree-`n` char poly. Both are
 /// exact but grow quickly with `n`; this is intended for modest matrix sizes.
 #[cfg(feature = "algebraic")]
 impl Matrix<crate::rational::Rational> {
-    /// Returns the characteristic polynomial `det(x·I − A)` over ℚ, monic and in
-    /// low-to-high coefficient order (`coeffs()[i]` is the coefficient of `xⁱ`).
-    ///
-    /// Computed division-free via [`RingMatrix::charpoly`]. Panics if the matrix
-    /// is not square (or is `0×0`, which has no ring context).
-    pub fn characteristic_polynomial(&self) -> crate::poly::Poly<crate::rational::Rational> {
-        crate::poly::Poly::new(RingMatrix::charpoly(self))
-    }
-
     /// Returns the **distinct real eigenvalues** as exact algebraic numbers, in
     /// increasing order.
     ///

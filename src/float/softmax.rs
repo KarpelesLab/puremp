@@ -1,6 +1,6 @@
 //! Categorical probabilities and losses from finite logits.
 use super::{Float, RoundingMode, reduce::BoundsSum, stable::refine_batch as certify};
-use crate::{Error, Result, special::bounds::Bounds as B};
+use crate::{Error, Int, Result, special::bounds::Bounds as B};
 use RoundingMode::{TowardNegative as Down, TowardPositive as Up};
 use alloc::vec::Vec;
 
@@ -27,6 +27,51 @@ fn sum(bs: &[B], w: u64) -> Result<B> {
         sum.push(b)?;
     }
     sum.finish(w)
+}
+
+fn log_tail(tail: &B, w: u64) -> Result<B> {
+    Ok(B {
+        lo: tail.lo.checked_log1p(w, Down)?,
+        hi: tail.hi.checked_log1p(w, Up)?,
+    })
+}
+
+// Scalar losses need no stored weights. Combine adjacent equal logits
+// (e.g. padding) and evaluate the entropy moment in the same pass.
+fn partition<const ENTROPY: bool>(xs: &[Float], pivot: usize, w: u64) -> Result<B> {
+    let mut tail = BoundsSum::default();
+    let mut moment = BoundsSum::default();
+    let mut maxima = 0u64;
+    let high = &xs[pivot];
+    for group in xs.chunk_by(|a, b| a == b) {
+        let x = &group[0];
+        if x == high {
+            maxima += group.len() as u64;
+            continue;
+        }
+        let weight = super::stable::shifted_exp(x, high, w)?;
+        let add = |sum: &mut BoundsSum, term: &B| {
+            if group.len() == 1 {
+                sum.push(term)
+            } else {
+                sum.push_scaled(term, &Int::from(group.len()))
+            }
+        };
+        add(&mut tail, &weight)?;
+        if ENTROPY {
+            add(&mut moment, &weight.mul(&difference(high, x, w)?)?)?;
+        }
+    }
+    if maxima > 1 {
+        tail.push(&B::integer(maxima - 1, w.max(64)))?;
+    }
+    let tail = tail.finish(w)?;
+    let log = log_tail(&tail, w)?;
+    if ENTROPY {
+        let mean = moment.finish(w)?.div(&B::integer(1, w).add(&tail))?;
+        return Ok(log.add(&mean));
+    }
+    Ok(log)
 }
 
 // Keep the pivot term 1 out of the tail. In particular, a tiny
@@ -74,10 +119,7 @@ impl Mass {
     }
 
     fn log_total(&self, w: u64) -> Result<B> {
-        Ok(B {
-            lo: self.tail.lo.checked_log1p(w, Down)?,
-            hi: self.tail.hi.checked_log1p(w, Up)?,
-        })
+        log_tail(&self.tail, w)
     }
 
     fn probabilities(
@@ -172,7 +214,7 @@ impl Float {
         let i = maximum(xs)?;
         let p = p.max(1);
         certify(p, |w| {
-            let log_total = Mass::new(xs, i, w)?.log_total(w)?;
+            let log_total = partition::<false>(xs, i, w)?;
             let mut row = Vec::with_capacity(xs.len());
             for x in xs {
                 let gap = difference(&xs[i], x, w)?;
@@ -197,7 +239,7 @@ impl Float {
         let x = xs.get(target).ok_or(Error::Domain)?;
         let p = p.max(1);
         certify(p, |w| {
-            let log_total = Mass::new(xs, i, w)?.log_total(w)?;
+            let log_total = partition::<false>(xs, i, w)?;
             loss(&difference(&xs[i], x, w)?, &log_total, p, m, false)
         })
     }
@@ -240,15 +282,7 @@ impl Float {
     pub fn checked_softmax_entropy(xs: &[Self], p: u64, m: RoundingMode) -> Result<Self> {
         let i = maximum(xs)?;
         let p = p.max(1);
-        certify(p, |w| {
-            let mass = Mass::new(xs, i, w)?;
-            let gaps = xs
-                .iter()
-                .map(|x| difference(&xs[i], x, w))
-                .collect::<Result<Vec<_>>>()?;
-            let mean = mass.mean(&gaps, w)?;
-            round(&mass.log_total(w)?.add(&mean), p, m)
-        })
+        certify(p, |w| round(&partition::<true>(xs, i, w)?, p, m))
     }
 
     /// Correctly rounded Jacobian-vector product for softmax. Evaluates
@@ -303,7 +337,7 @@ impl Float {
                 return Ok(Some(Self::zero(p)));
             }
             let a = Mass::new(xs, i, w)?;
-            let log_b = Mass::new(ys, j, w)?.log_total(w)?;
+            let log_b = partition::<false>(ys, j, w)?;
             let mean = a.mean(&gaps, w)?;
             round(&mean.add(&log_b.sub(&a.log_total(w)?)), p, m)
         })

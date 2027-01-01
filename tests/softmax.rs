@@ -179,3 +179,30 @@ fn errors() {
         Err(Error::ResourceLimit)
     );
 }
+
+#[test]
+fn grouped_and_interleaved_logits() -> Result<()> {
+    let grouped = [1., 1., 1., 3., 3., -1., -1., -1.].map(f);
+    let shuffled = [3., 1., -1., 1., -1., 3., -1., 1.].map(f);
+    for m in [
+        Nearest,
+        TowardNegative,
+        TowardPositive,
+        TowardZero,
+        AwayFromZero,
+    ] {
+        for p in [1, 53, 128] {
+            let e = F::checked_softmax_entropy(&grouped, p, m)?;
+            assert_eq!(e, F::checked_softmax_entropy(&shuffled, p, m)?);
+            let ce = F::checked_softmax_cross_entropy(&grouped, 1, p, m)?;
+            assert_eq!(ce, F::checked_softmax_cross_entropy(&shuffled, 1, p, m)?);
+            assert_eq!(
+                ce,
+                F::checked_softmax_cross_entropy_with_gradient(&grouped, 1, p, m)?.0
+            );
+            let log = F::checked_log_softmax(&grouped, p, m)?;
+            assert_eq!(log[7], F::checked_log_softmax(&shuffled, p, m)?[2]);
+        }
+    }
+    Ok(())
+}

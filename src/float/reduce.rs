@@ -40,7 +40,6 @@ impl BoundsSum {
 
     // Exact interval times integer. Deposit each product directly, so
     // there is no intermediate Float allocation or rounding per term.
-    #[cfg(feature = "matrix")]
     pub(super) fn push_scaled(
         &mut self,
         x: &crate::special::bounds::Bounds,

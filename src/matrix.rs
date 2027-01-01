@@ -6,8 +6,8 @@
 //! concrete component types:
 //!
 //! - [`Matrix<Int>`](Matrix): a fraction-free (Bareiss) integer determinant.
-//! - [`Matrix<Rational>`](Matrix): determinant, inverse, linear solve, and rank
-//!   by exact Gaussian elimination over the rationals.
+//! - [`Matrix<Rational>`](Matrix): fraction-free elimination for determinants,
+//!   inverses, rectangular systems, rank, echelon form and kernel bases.
 //!
 //! For an *arbitrary* [`Field`] component — the finite
 //! fields `GF(p)` / `GF(pᵏ)`, `Float`, … — the same operations are provided
@@ -567,7 +567,8 @@ impl<T: Ring> Matrix<T> {
     }
 
     /// Returns the matrix product `self · rhs`. Panics if the inner dimensions
-    /// disagree.
+    /// disagree or if a nonempty product with inner dimension zero
+    /// requires a ring without a [`Ring::canonical_zero`].
     ///
     /// For component rings whose arithmetic is exact and associative
     /// ([`Ring::REASSOCIATIVE`]) the product is computed by the recursive
@@ -656,15 +657,12 @@ impl<T: Ring> Matrix<T> {
         if out_len == 0 {
             return Matrix::new(self.rows, rhs.cols, Vec::new());
         }
-        // Accumulator zeros come from a sample cell (the ring's zero). The only
-        // way both operands are empty yet a cell is needed is the degenerate
-        // `m×0 · 0×n` product, whose ring cannot be inferred.
-        let sample = self
-            .data
-            .first()
-            .or_else(|| rhs.data.first())
-            .expect("Matrix::mul: cannot infer the ring's zero from empty operands");
-        let mut out = Self::zeros_like(sample, self.rows, rhs.cols);
+        if self.cols == 0 {
+            let zero = T::canonical_zero()
+                .expect("Matrix::mul: cannot infer the ring's zero from empty operands");
+            return Self::filled(zero, self.rows, rhs.cols);
+        }
+        let mut out = Self::zeros_like(&self.data[0], self.rows, rhs.cols);
         self.multiply_range(rhs, 0, &mut out.data);
         out
     }
@@ -1721,57 +1719,6 @@ impl Matrix<crate::rational::Rational> {
         m
     }
 
-    /// Row-reduces an augmented `n × (n + extra)` copy to reduced row echelon
-    /// form, returning the number of pivots found and, when full-rank, the
-    /// accumulated determinant of the left block. Works in place on `data`.
-    fn eliminate(
-        data: &mut [crate::rational::Rational],
-        n: usize,
-        width: usize,
-    ) -> (usize, crate::rational::Rational) {
-        use crate::rational::Rational;
-        let mut det = Rational::ONE;
-        let mut pivots = 0;
-        for col in 0..n {
-            let piv = (pivots..n).find(|&r| !data[r * width + col].is_zero());
-            let piv = match piv {
-                Some(p) => p,
-                None => {
-                    det = Rational::ZERO;
-                    continue;
-                }
-            };
-            if piv != pivots {
-                for c in 0..width {
-                    data.swap(pivots * width + c, piv * width + c);
-                }
-                det = Rational::neg(&det);
-            }
-            let pivot = data[pivots * width + col].clone();
-            det = Rational::mul(&det, &pivot);
-            // Normalize the pivot row.
-            for c in 0..width {
-                data[pivots * width + c] = Rational::div(&data[pivots * width + c], &pivot);
-            }
-            // Eliminate the column from all other rows.
-            for r in 0..n {
-                if r == pivots {
-                    continue;
-                }
-                let factor = data[r * width + col].clone();
-                if factor.is_zero() {
-                    continue;
-                }
-                for c in 0..width {
-                    let prod = Rational::mul(&factor, &data[pivots * width + c]);
-                    data[r * width + c] = Rational::sub(&data[r * width + c], &prod);
-                }
-            }
-            pivots += 1;
-        }
-        (pivots, det)
-    }
-
     /// Returns the exact determinant. Panics if the matrix is not square.
     pub fn determinant(&self) -> crate::rational::Rational {
         use crate::int::Int;
@@ -1803,181 +1750,10 @@ impl Matrix<crate::rational::Rational> {
         let int_det = Matrix::<Int>::new(n, n, int_data).determinant();
         Rational::new(int_det, scale)
     }
-
-    /// Returns the rank (number of linearly independent rows).
-    pub fn rank(&self) -> usize {
-        use crate::rational::Rational;
-        if self.rows == 0 || self.cols == 0 {
-            return 0;
-        }
-        // Eliminate over min(rows, cols) pivot columns using a padded copy.
-        let n = self.rows;
-        let width = self.cols;
-        let mut data = self.data.clone();
-        let mut pivots = 0;
-        for col in 0..self.cols {
-            if pivots == n {
-                break;
-            }
-            let piv = (pivots..n).find(|&r| !data[r * width + col].is_zero());
-            let piv = match piv {
-                Some(p) => p,
-                None => continue,
-            };
-            if piv != pivots {
-                for c in 0..width {
-                    data.swap(pivots * width + c, piv * width + c);
-                }
-            }
-            let pivot = data[pivots * width + col].clone();
-            for r in pivots + 1..n {
-                let factor = Rational::div(&data[r * width + col], &pivot);
-                for c in col..width {
-                    let prod = Rational::mul(&factor, &data[pivots * width + c]);
-                    data[r * width + c] = Rational::sub(&data[r * width + c], &prod);
-                }
-            }
-            pivots += 1;
-        }
-        pivots
-    }
-
-    /// Returns the inverse, or `None` if the matrix is singular. Panics if not
-    /// square.
-    pub fn inverse(&self) -> Option<Matrix<crate::rational::Rational>> {
-        use crate::rational::Rational;
-        assert!(self.is_square(), "inverse: matrix must be square");
-        let n = self.rows;
-        let width = 2 * n;
-        // Augmented [A | I].
-        let mut data = alloc::vec![Rational::ZERO; n * width];
-        for i in 0..n {
-            for j in 0..n {
-                data[i * width + j] = self.data[i * n + j].clone();
-            }
-            data[i * width + n + i] = Rational::ONE;
-        }
-        // Fraction-free path (fast); fall back to rational Gauss-Jordan only if a
-        // zero pivot forces a row swap.
-        if let Some(sol) = fraction_free_solve(&data, n, n) {
-            let mut inv = Matrix::zeros(n, n);
-            for i in 0..n {
-                for j in 0..n {
-                    inv.set(i, j, sol[i * n + j].clone());
-                }
-            }
-            return Some(inv);
-        }
-        let (pivots, _) = Self::eliminate(&mut data, n, width);
-        if pivots < n {
-            return None; // singular
-        }
-        let mut inv = Matrix::zeros(n, n);
-        for i in 0..n {
-            for j in 0..n {
-                inv.set(i, j, data[i * width + n + j].clone());
-            }
-        }
-        Some(inv)
-    }
-
-    /// Solves `self · x = b`, returning `x`, or `None` if there is no unique
-    /// solution. Panics if `self` is not square or `b` has the wrong length.
-    pub fn solve(&self, b: &[crate::rational::Rational]) -> Option<Vec<crate::rational::Rational>> {
-        use crate::rational::Rational;
-        assert!(self.is_square(), "solve: matrix must be square");
-        let n = self.rows;
-        assert_eq!(b.len(), n, "solve: right-hand side length mismatch");
-        let width = n + 1;
-        let mut data = alloc::vec![Rational::ZERO; n * width];
-        for i in 0..n {
-            for j in 0..n {
-                data[i * width + j] = self.data[i * n + j].clone();
-            }
-            data[i * width + n] = b[i].clone();
-        }
-        if let Some(sol) = fraction_free_solve(&data, n, 1) {
-            return Some(sol); // already n×1, row-major
-        }
-        let (pivots, _) = Self::eliminate(&mut data, n, width);
-        if pivots < n {
-            return None;
-        }
-        Some((0..n).map(|i| data[i * width + n].clone()).collect())
-    }
 }
 
-/// Solves the augmented rational system `[A | R]` (A in columns `0..n`, the
-/// `extra` right-hand sides in columns `n..n+extra`) fraction-free: clear each
-/// row's denominators to integers, run Bareiss forward elimination (exact
-/// division by the previous pivot keeps intermediate entries Hadamard-bounded
-/// instead of blowing up like rational Gaussian elimination), then
-/// back-substitute in the rationals. Returns the `n × extra` solution row-major,
-/// or `None` if a zero pivot is hit (singular, or would need a row swap) — the
-/// caller falls back to the exact rational path in that case.
 #[cfg(feature = "rational")]
-fn fraction_free_solve(
-    aug: &[crate::rational::Rational],
-    n: usize,
-    extra: usize,
-) -> Option<alloc::vec::Vec<crate::rational::Rational>> {
-    use crate::int::Int;
-    use crate::rational::Rational;
-    let width = n + extra;
-
-    // Clear each row's denominators (including its right-hand sides) → integers.
-    let mut m: alloc::vec::Vec<Int> = alloc::vec::Vec::with_capacity(n * width);
-    for i in 0..n {
-        let mut s = Int::ONE;
-        for j in 0..width {
-            s = s.lcm(aug[i * width + j].denominator());
-        }
-        for j in 0..width {
-            let e = &aug[i * width + j];
-            m.push(e.numerator().mul(&s.div_exact(e.denominator())));
-        }
-    }
-
-    // Bareiss forward elimination (no row swaps — bail to the caller on a zero
-    // pivot so correctness never depends on fraction-free pivoting subtleties).
-    let mut prev = Int::ONE;
-    for k in 0..n {
-        if m[k * width + k].is_zero() {
-            return None;
-        }
-        let mkk = m[k * width + k].clone();
-        for i in k + 1..n {
-            let mik = m[i * width + k].clone();
-            for j in k + 1..width {
-                let num = Int::sub(
-                    &Int::mul(&mkk, &m[i * width + j]),
-                    &Int::mul(&mik, &m[k * width + j]),
-                );
-                m[i * width + j] = num.div_exact(&prev); // exact by the Bareiss identity
-            }
-            m[i * width + k] = Int::ZERO;
-        }
-        prev = mkk;
-    }
-
-    // Rational back-substitution of each right-hand column.
-    let mut x = alloc::vec![Rational::ZERO; n * extra];
-    for c in 0..extra {
-        for i in (0..n).rev() {
-            let mut acc = Rational::from_integer(m[i * width + n + c].clone());
-            for j in i + 1..n {
-                let term = Rational::mul(
-                    &Rational::from_integer(m[i * width + j].clone()),
-                    &x[j * extra + c],
-                );
-                acc = Rational::sub(&acc, &term);
-            }
-            x[i * extra + c] =
-                Rational::div(&acc, &Rational::from_integer(m[i * width + i].clone()));
-        }
-    }
-    Some(x)
-}
+mod echelon;
 
 /// Generic exact linear algebra over an arbitrary [`Field`], by **Gaussian
 /// elimination with partial pivoting**.

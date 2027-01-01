@@ -46,6 +46,14 @@ pub trait Ring:
 {
     /// The additive identity of the *same* ring as `self` (same modulus/field).
     fn zero(&self) -> Self;
+
+    /// Return an additive identity when the type alone determines it.
+    /// This makes products with an empty inner dimension possible for
+    /// rings such as the integers and rationals. Leave this unset for
+    /// types whose values carry a modulus, precision or other context.
+    fn canonical_zero() -> Option<Self> {
+        None
+    }
     /// The multiplicative identity of the same ring as `self`.
     fn one(&self) -> Self;
     /// Whether `self` is the additive identity.
@@ -104,6 +112,10 @@ pub trait Ring:
 
 #[cfg(feature = "int")]
 impl Ring for crate::int::Int {
+    fn canonical_zero() -> Option<Self> {
+        Some(Self::ZERO)
+    }
+
     // Arbitrary-precision integer arithmetic is exact and associative.
     const REASSOCIATIVE: bool = true;
     const EXACT: bool = true;
@@ -131,6 +143,10 @@ impl Ring for crate::int::Int {
 
 #[cfg(feature = "rational")]
 impl Ring for crate::rational::Rational {
+    fn canonical_zero() -> Option<Self> {
+        Some(Self::ZERO)
+    }
+
     // Exact reduced fractions: addition and multiplication are exact/associative.
     const REASSOCIATIVE: bool = true;
     const EXACT: bool = true;
@@ -262,6 +278,11 @@ impl Ring for crate::galois::GfElement {
 
 #[cfg(feature = "complex")]
 impl<T: Ring> Ring for crate::complex::Complex<T> {
+    fn canonical_zero() -> Option<Self> {
+        let zero = T::canonical_zero()?;
+        Some(Self::new(zero.clone(), zero))
+    }
+
     // Exact exactly when the component ring is exact.
     const EXACT: bool = T::EXACT;
     /// Componentwise zero (`0 + 0·i`), each component in the same ring as

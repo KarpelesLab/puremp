@@ -85,8 +85,7 @@ fn rational_inverse_solve_rank() {
 
 #[test]
 fn fraction_free_inverse_solve_with_pivots() {
-    // Zero leading pivot forces the fraction-free path to bail to the exact
-    // rational fallback — result must still be correct.
+    // A zero leading pivot needs a row exchange during Bareiss elimination.
     let m = mr(3, 3, &[0, 1, 2, 1, 0, 3, 4, 5, 0]);
     let inv = m.inverse().expect("nonsingular");
     assert_eq!(&m * &inv, Matrix::<Rational>::identity(3));

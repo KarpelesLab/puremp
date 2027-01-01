@@ -1,0 +1,320 @@
+//! Fraction-free elimination over the rationals, with row and column gaps.
+use super::Matrix;
+use crate::{Int, Rational as Q};
+use alloc::{vec, vec::Vec};
+
+struct Echelon {
+    data: Matrix<Int>,
+    pivots: Vec<usize>,
+}
+
+impl Echelon {
+    // Clear denominators row by row in [A | B]. When B is omitted,
+    // append the requested number of columns from the identity.
+    fn new(a: &Matrix<Q>, extra: usize, rhs: Option<&[Q]>) -> Self {
+        let (m, n) = (a.rows, a.cols);
+        let width = n.checked_add(extra).expect("augmented width overflow");
+        let mut data = Vec::with_capacity(m.checked_mul(width).expect("augmented size overflow"));
+        if m == 0 || width == 0 {
+            return Self {
+                data: Matrix::new(m, width, data),
+                pivots: Vec::new(),
+            };
+        }
+        for i in 0..m {
+            let left = &a.data[i * n..(i + 1) * n];
+            let right = rhs.map_or(&[][..], |b| &b[i * extra..(i + 1) * extra]);
+            let row = left.iter().chain(right);
+            let mut scale = Int::ONE;
+            for x in row.clone().filter(|x| !x.is_integer()) {
+                scale = scale.lcm(x.denominator());
+            }
+            if scale.is_one() {
+                data.extend(row.map(|x| x.numerator().clone()));
+            } else {
+                data.extend(row.map(|x| {
+                    if x.is_zero() {
+                        return Int::ZERO;
+                    }
+                    x.numerator().mul(&scale.div_exact(x.denominator()))
+                }));
+            }
+            if rhs.is_none() && extra != 0 {
+                data.resize(data.len() + extra, Int::ZERO);
+                data[i * width + n + i] = scale;
+            }
+        }
+
+        // Each active entry is a minor bordered by the chosen rows and
+        // columns. A row swap only changes which row borders the previous
+        // minor, so the Bareiss division remains exact after pivoting.
+        let mut pivots = Vec::with_capacity(m.min(n));
+        let mut prev = Int::ONE;
+        for col in 0..n {
+            let k = pivots.len();
+            if k == m {
+                break;
+            }
+            let Some(pivot) = (k..m).find(|&i| !data[i * width + col].is_zero()) else {
+                continue;
+            };
+            if pivot != k {
+                for j in col..width {
+                    data.swap(k * width + j, pivot * width + j);
+                }
+            }
+            pivots.push(col);
+            let (top, rest) = data.split_at_mut((k + 1) * width);
+            let row = &top[k * width..];
+            let p = &row[col];
+            for dst in rest.chunks_exact_mut(width) {
+                let f = core::mem::replace(&mut dst[col], Int::ZERO);
+                if f.is_zero() && *p == prev {
+                    continue;
+                }
+                for j in col + 1..width {
+                    if dst[j].is_zero() && (f.is_zero() || row[j].is_zero()) {
+                        continue;
+                    }
+                    let mut t = p.mul(&dst[j]);
+                    if !f.is_zero() && !row[j].is_zero() {
+                        t.submul(&f, &row[j]);
+                    }
+                    dst[j] = if prev.is_one() { t } else { t.div_exact(&prev) };
+                }
+            }
+            prev = p.clone();
+        }
+        Self {
+            data: Matrix::new(m, width, data),
+            pivots,
+        }
+    }
+
+    fn free_columns(&self, n: usize) -> Vec<usize> {
+        let mut pivots = self.pivots.iter().copied().peekable();
+        (0..n).filter(|j| pivots.next_if_eq(j).is_none()).collect()
+    }
+
+    // Solve one column against the nonsingular pivot minor. Multiplying
+    // the solution by its determinant d makes every entry an integer
+    // (Cramer's rule). Normalize each output only once.
+    fn coordinates(&self, col: usize) -> Vec<Q> {
+        let r = self.pivots.len();
+        if r == 0 {
+            return Vec::new();
+        }
+        let d = self.data.get(r - 1, self.pivots[r - 1]);
+        let mut x = vec![Int::ZERO; r];
+        for (i, &pivot) in self.pivots.iter().enumerate().rev() {
+            if pivot > col {
+                continue;
+            }
+            let mut t = d.mul(self.data.get(i, col));
+            for (&j, z) in self.pivots[i + 1..].iter().zip(&x[i + 1..]) {
+                if !z.is_zero() && !self.data.get(i, j).is_zero() {
+                    t.submul(self.data.get(i, j), z);
+                }
+            }
+            x[i] = t.div_exact(self.data.get(i, pivot));
+        }
+        x.into_iter().map(|z| Q::new(z, d.clone())).collect()
+    }
+
+    fn kernel(&self, n: usize) -> (Matrix<Q>, Vec<usize>) {
+        let free = self.free_columns(n);
+        let mut basis = Matrix::zeros(n, free.len());
+        for (k, &col) in free.iter().enumerate() {
+            basis.set(col, k, Q::ONE);
+            for (&i, x) in self.pivots.iter().zip(self.coordinates(col)) {
+                basis.set(i, k, x.neg());
+            }
+        }
+        (basis, free)
+    }
+
+    fn particular(&self, n: usize) -> Option<Matrix<Q>> {
+        let extra = self.data.cols - n;
+        if extra > 0
+            && (self.pivots.len()..self.data.rows)
+                .any(|i| (n..n + extra).any(|j| !self.data.get(i, j).is_zero()))
+        {
+            return None;
+        }
+        let mut x = Matrix::zeros(n, extra);
+        for col in 0..extra {
+            for (&i, z) in self.pivots.iter().zip(self.coordinates(n + col)) {
+                x.set(i, col, z);
+            }
+        }
+        Some(x)
+    }
+}
+
+// Full rank over a small prime field certifies a nonzero integer
+// minor. A failed test proves nothing and always falls back to Bareiss.
+// Multiply each row by the product of its denominators via prefix and
+// suffix products, so even multiples of the prime require no inverses.
+fn full_rank_minor(a: &Matrix<Q>) -> bool {
+    const P: u64 = 65521;
+    fn reduce(x: &Int) -> u64 {
+        let r = x.limbs().iter().rev().fold(0, |r, &w| {
+            (r * ((1u128 << 64) % P as u128) as u64 + w % P) % P
+        });
+        if r != 0 && x.is_negative() { P - r } else { r }
+    }
+    let n = a.cols;
+    let mut values = Vec::with_capacity(a.data.len());
+    for row in a.data.chunks_exact(n) {
+        let offset = values.len();
+        let mut prefix = 1;
+        let mut integral = true;
+        for x in row {
+            values.push(reduce(x.numerator()) * prefix % P);
+            if !x.is_integer() {
+                integral = false;
+                prefix = prefix * reduce(x.denominator()) % P;
+            }
+        }
+        if !integral {
+            let mut suffix = 1;
+            for (x, v) in row.iter().zip(&mut values[offset..]).rev() {
+                *v = *v * suffix % P;
+                if !x.is_integer() {
+                    suffix = suffix * reduce(x.denominator()) % P;
+                }
+            }
+        }
+    }
+    let mut r = 0;
+    for col in 0..n {
+        let Some(i) = (r..a.rows).find(|&i| values[i * n + col] != 0) else {
+            if n - col - 1 < a.rows.min(n) - r {
+                return false;
+            }
+            continue;
+        };
+        if i != r {
+            for j in col..n {
+                values.swap(r * n + j, i * n + j);
+            }
+        }
+        let (rows, rest) = values.split_at_mut((r + 1) * n);
+        let row = &rows[r * n..];
+        for dst in rest.chunks_exact_mut(n) {
+            let f = dst[col];
+            if f != 0 {
+                for j in col + 1..n {
+                    dst[j] = (row[col] * dst[j] + (P - f) * row[j]) % P;
+                }
+            }
+        }
+        r += 1;
+        if r == a.rows {
+            return true;
+        }
+    }
+    r == n
+}
+
+impl Matrix<Q> {
+    /// Rank over the rationals. A nonzero maximal minor can certify
+    /// full rank immediately. Otherwise use fraction-free elimination.
+    pub fn rank(&self) -> usize {
+        let bound = self.rows.min(self.cols);
+        if bound >= 6 && full_rank_minor(self) {
+            return bound;
+        }
+        Echelon::new(self, 0, None).pivots.len()
+    }
+
+    /// Return the reduced row echelon form and zero-based pivot columns.
+    ///
+    /// ```
+    /// use puremp::{Matrix, Rational as Q};
+    /// let a = Matrix::new(2,3,vec![Q::ZERO,Q::ONE,Q::ONE,Q::ONE,Q::ONE,Q::ZERO]);
+    /// let (r, pivots) = a.rref();
+    /// assert_eq!(pivots,[0,1]);
+    /// assert_eq!(r.get(0,2),&Q::MINUS_ONE);
+    /// assert_eq!(a.right_kernel_basis().as_slice(),[Q::ONE,Q::MINUS_ONE,Q::ONE]);
+    /// ```
+    pub fn rref(&self) -> (Self, Vec<usize>) {
+        if self.data.is_empty() {
+            return (self.clone(), Vec::new());
+        }
+        let e = Echelon::new(self, 0, None);
+        let mut r = Self::zeros(self.rows, self.cols);
+        for (i, &j) in e.pivots.iter().enumerate() {
+            r.set(i, j, Q::ONE);
+        }
+        for j in e.free_columns(self.cols) {
+            for (i, x) in e.coordinates(j).into_iter().enumerate() {
+                r.set(i, j, x);
+            }
+        }
+        (r, e.pivots)
+    }
+
+    /// Basis of the right kernel as columns, ordered by free variable.
+    /// A matrix of full column rank gives an n × 0 basis.
+    pub fn right_kernel_basis(&self) -> Self {
+        self.kernel_with_free_rows().0
+    }
+
+    pub(crate) fn kernel_with_free_rows(&self) -> (Self, Vec<usize>) {
+        Echelon::new(self, 0, None).kernel(self.cols)
+    }
+
+    /// Basis of the image, choosing the first linearly independent columns.
+    pub fn image_basis(&self) -> Self {
+        let e = Echelon::new(self, 0, None);
+        Self::from_fn(self.rows, e.pivots.len(), |i, j| {
+            self.get(i, e.pivots[j]).clone()
+        })
+    }
+
+    /// Solve A X = B with multiple right-hand sides. Returns the unique
+    /// solution, or `None` for incompatible shapes, an inconsistent
+    /// equation or a nontrivial kernel. A may be rectangular.
+    pub fn solve_columns(&self, b: &Self) -> Option<Self> {
+        if self.rows != b.rows || self.rows < self.cols {
+            return None;
+        }
+        let e = Echelon::new(self, b.cols, Some(&b.data));
+        if e.pivots.len() != self.cols {
+            return None;
+        }
+        e.particular(self.cols)
+    }
+
+    /// All solutions of A X = B. For `Some((P, K))` the solutions
+    /// are P + K Z for arbitrary Z of compatible shape. The columns of
+    /// K are a kernel basis. Returns `None` on a row count mismatch or
+    /// an inconsistent system.
+    pub fn solve_affine(&self, b: &Self) -> Option<(Self, Self)> {
+        if self.rows != b.rows {
+            return None;
+        }
+        let e = Echelon::new(self, b.cols, Some(&b.data));
+        Some((e.particular(self.cols)?, e.kernel(self.cols).0))
+    }
+
+    /// Returns the inverse, or `None` if the matrix is singular. Panics if not square.
+    pub fn inverse(&self) -> Option<Self> {
+        assert!(self.is_square(), "inverse: matrix must be square");
+        let e = Echelon::new(self, self.cols, None);
+        if e.pivots.len() != self.cols {
+            return None;
+        }
+        e.particular(self.cols)
+    }
+
+    /// Solves `self · x = b`, returning `x`, or `None` if there is no unique
+    /// solution. Panics if `self` is not square or `b` has the wrong length.
+    pub fn solve(&self, b: &[Q]) -> Option<Vec<Q>> {
+        assert!(self.is_square(), "solve: matrix must be square");
+        assert_eq!(b.len(), self.rows, "solve: right-hand side length mismatch");
+        let e = Echelon::new(self, 1, Some(b));
+        (e.pivots.len() == self.cols).then(|| e.coordinates(self.cols))
+    }
+}

@@ -63,7 +63,7 @@ mod certified;
 pub(crate) use crate::rational::bernoulli::bernoulli_coefficients;
 mod expression;
 mod format;
-pub use format::{FloatFormat, FloatOverflow};
+pub use format::{FloatFormat, FloatOverflow, MxBlock};
 mod more;
 mod normalization;
 mod pi_digits;

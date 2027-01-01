@@ -227,3 +227,37 @@ assert_eq!(E4M3Fn.encode(&x, Nearest, Native)?, 0x39);
 assert_eq!(E4M3Fn.quantize(&x, Nearest, Native)?.to_f64(), 1.125);
 # Ok::<(), puremp::Error>(())
 ```
+
+## Microscaling and exact dot products
+
+`MxBlock` represents 32 FP4, FP6 or FP8 numbers with a shared E8M0
+power-of-two scale. The default scale exponent is the difference
+between the leading exponent of the largest magnitude and the largest
+finite element exponent. It is clamped to [−127, 127]. An all-zero
+block uses unit scale. Rounding may saturate the largest elements.
+Use `quantize_with_scale` to compare alternative scaling policies.
+
+```rust
+use puremp::{Float, FloatFormat::{E2M1, E4M3Fn}, MxBlock, RoundingMode::Nearest};
+let x = (0..32).map(|i| Float::from_f64(i as f64, 53, Nearest)).collect::<Vec<_>>();
+let a = MxBlock::quantize(E2M1, &x, Nearest)?;
+let b = MxBlock::quantize(E4M3Fn, &x, Nearest)?;
+let dot = MxBlock::checked_dot(&[a], &[b], 80, Nearest)?;
+assert_eq!(dot, Float::checked_dot(&a.decode(), &b.decode(), 80, Nearest)?);
+assert_eq!(a.to_bytes().len(), 17);
+assert_eq!(MxBlock::from_bytes(E2M1, &a.to_bytes())?, a);
+# Ok::<(), puremp::Error>(())
+```
+
+A dot product accepts equal numbers of blocks. Formats and scales can
+vary independently on each side. Each element becomes an integer
+multiple of its least subnormal. Products and block sums are exact,
+with one rounding at the end of the whole vector. This separates
+the effects of quantizing the inputs from those of a low-precision
+accumulator.
+
+The scale byte is the exponent plus 127. `to_bytes` writes this byte
+followed by the 32 element fields, starting at the least significant
+bit of the first data byte. Keep the format separately. This packing
+is specific to puremp. The block API rejects code 255 for the scale,
+nonfinite elements and incorrect lengths.

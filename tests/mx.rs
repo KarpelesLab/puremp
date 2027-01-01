@@ -1,0 +1,171 @@
+//! Finite microscaling blocks and exact reductions over mixed scales.
+#![cfg(feature = "float")]
+use puremp::{
+    Error, Float,
+    FloatFormat::{self, *},
+    FloatOverflow::Saturate,
+    MxBlock, Result,
+    RoundingMode::*,
+};
+
+const FORMATS: [FloatFormat; 5] = [E2M1, E2M3, E3M2, E4M3Fn, E5M2];
+
+fn f(x: f64) -> Float {
+    Float::from_f64(x, 93, Nearest)
+}
+
+#[test]
+fn scale_selection_and_clipping() -> Result<()> {
+    let mut x = Float::zeros(32, 93);
+    x[0] = Float::neg_zero(93);
+    for fmt in FORMATS {
+        let b = MxBlock::quantize(fmt, &x, Nearest)?;
+        assert_eq!(b.scale_bits(), 127);
+        assert!(b.decode()[0].is_sign_negative());
+    }
+    x[1] = f(1.);
+    x[2] = f(15.);
+    x[3] = f(-7.);
+    let b = MxBlock::quantize(E2M1, &x, Nearest)?;
+    assert_eq!(b.scale_bits(), 128);
+    assert_eq!(&b.codes()[..4], &[8, 1, 7, 14]);
+    assert_eq!(&b.decode()[1..4], &[f(1.), f(12.), f(-8.)]);
+    for fmt in FORMATS {
+        for scale in [0, 1, 127, 253, 254] {
+            for mode in [
+                Nearest,
+                TowardPositive,
+                TowardNegative,
+                TowardZero,
+                AwayFromZero,
+            ] {
+                let z = MxBlock::quantize_with_scale(fmt, scale, &x, mode)?;
+                for (&code, v) in z.codes().iter().zip(&x) {
+                    assert_eq!(
+                        u64::from(code),
+                        fmt.encode(&v.ldexp(127 - i64::from(scale)), mode, Saturate)?
+                    );
+                }
+            }
+        }
+        let tiny = Float::zero(65).next_up();
+        let large = Float::infinity(65).next_down();
+        let b = MxBlock::quantize(fmt, &vec![tiny; 32], TowardPositive)?;
+        assert_eq!(b.scale_bits(), 0);
+        assert_eq!(b.codes(), &[1; 32]);
+        let b = MxBlock::quantize(fmt, &vec![large; 32], Nearest)?;
+        assert_eq!(b.scale_bits(), 254);
+        assert_eq!(b.codes(), &[fmt.max_finite_bits() as u8; 32]);
+    }
+    Ok(())
+}
+
+#[test]
+fn packing_and_validation() -> Result<()> {
+    for fmt in FORMATS {
+        let codes = core::array::from_fn(|i| (i & ((1 << fmt.bit_width()) - 1)) as u8);
+        let block = MxBlock::from_codes(fmt, 17, codes)?;
+        let mut data = block.to_bytes();
+        assert_eq!(data.len(), 1 + 4 * fmt.bit_width() as usize);
+        assert_eq!(data[0], 17);
+        match fmt.bit_width() {
+            4 => assert_eq!(&data[1..3], &[0x10, 0x32]),
+            6 => assert_eq!(&data[1..4], &[0x40, 0x20, 0x0c]),
+            8 => assert_eq!(&data[1..5], &[0, 1, 2, 3]),
+            _ => unreachable!(),
+        }
+        assert_eq!(MxBlock::from_bytes(fmt, &data)?, block);
+        assert_eq!(MxBlock::from_bytes(fmt, &data[1..]), Err(Error::Domain));
+        data[0] = 255;
+        assert_eq!(MxBlock::from_bytes(fmt, &data), Err(Error::Domain));
+        let bad = if fmt.bit_width() == 8 {
+            0xff
+        } else {
+            1 << fmt.bit_width()
+        };
+        assert_eq!(MxBlock::from_codes(fmt, 0, [bad; 32]), Err(Error::Domain));
+    }
+    assert_eq!(
+        MxBlock::from_codes(Binary16, 127, [0; 32]),
+        Err(Error::Domain)
+    );
+    assert_eq!(
+        MxBlock::from_codes(E5M2, 127, [0xfc; 32]),
+        Err(Error::Domain)
+    );
+    assert_eq!(MxBlock::quantize(E2M1, &[], Nearest), Err(Error::Domain));
+    assert_eq!(
+        MxBlock::quantize(E2M1, &vec![Float::nan(1); 32], Nearest),
+        Err(Error::Domain)
+    );
+    assert_eq!(
+        MxBlock::quantize(E2M1, &vec![Float::infinity(1); 32], Nearest),
+        Err(Error::Domain)
+    );
+    Ok(())
+}
+
+fn compare(x: &[MxBlock], y: &[MxBlock]) -> Result<()> {
+    let decode = |blocks: &[MxBlock]| blocks.iter().flat_map(MxBlock::decode).collect::<Vec<_>>();
+    let a = decode(x);
+    let b = decode(y);
+    for p in [1, 8, 24, 53, 127, 700] {
+        for mode in [
+            Nearest,
+            TowardZero,
+            TowardNegative,
+            TowardPositive,
+            AwayFromZero,
+        ] {
+            let actual = MxBlock::checked_dot(x, y, p, mode)?;
+            let expected = Float::checked_dot(&a, &b, p, mode)?;
+            assert_eq!(actual, expected);
+            assert_eq!(actual.is_sign_negative(), expected.is_sign_negative());
+            assert_eq!(actual.precision(), p);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn mixed_formats_and_signed_cancellation() -> Result<()> {
+    let mut x = Vec::new();
+    let mut y = Vec::new();
+    let mut state = 929u64;
+    let mut block = |fmt: FloatFormat, scale| {
+        let sign = 1 << (fmt.bit_width() - 1);
+        let max = fmt.max_finite_bits() as u8;
+        let codes = core::array::from_fn(|_| {
+            state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+            ((state >> 56) as u8 & sign) | ((state >> 44) as u8 % (max + 1))
+        });
+        MxBlock::from_codes(fmt, scale, codes)
+    };
+    for a in FORMATS {
+        for b in FORMATS {
+            for scale in [0, 1, 125, 126, 127, 128, 253, 254] {
+                x.push(block(a, scale)?);
+                y.push(block(b, scale)?);
+            }
+        }
+    }
+    compare(&x, &y)?;
+    let neg = MxBlock::from_codes(E5M2, 254, [0xfb; 32])?;
+    let pos = MxBlock::from_codes(E5M2, 254, [0x7b; 32])?;
+    let tiny = MxBlock::from_codes(E5M2, 0, [1; 32])?;
+    let zero = MxBlock::from_codes(E2M1, 0, [0; 32])?;
+    compare(&[pos, tiny, neg], &[pos, tiny, pos])?;
+    compare(&[pos, neg], &[neg, neg])?;
+    compare(&[neg], &[zero])?;
+    compare(&[pos, neg], &[zero, zero])?;
+    compare(&[], &[])?;
+    assert_eq!(
+        MxBlock::checked_dot(&[], &[pos], 53, Nearest),
+        Err(Error::Domain)
+    );
+    assert_eq!(
+        MxBlock::checked_dot(&[], &[], u64::MAX, Nearest),
+        Err(Error::ResourceLimit)
+    );
+    Ok(())
+}

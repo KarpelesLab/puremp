@@ -1,4 +1,7 @@
 //! Fixed binary interchange formats for mixed-precision computations.
+mod mx;
+pub use mx::MxBlock;
+
 use super::{Float, Nat, Repr, RoundingMode};
 use crate::{
     Error, Result,
@@ -52,7 +55,7 @@ enum Specials {
 }
 
 impl FloatFormat {
-    fn layout(self) -> (Format, Specials) {
+    const fn layout(self) -> (Format, Specials) {
         use FloatFormat::*;
         match self {
             Binary64 => (F64, Specials::Ieee),
@@ -141,6 +144,16 @@ impl FloatFormat {
     /// # Ok::<(), puremp::Error>(())
     /// ```
     pub fn encode(self, x: &Float, mode: RoundingMode, overflow: FloatOverflow) -> Result<u64> {
+        self.encode_shifted(x, mode, overflow, 0)
+    }
+
+    fn encode_shifted(
+        self,
+        x: &Float,
+        mode: RoundingMode,
+        overflow: FloatOverflow,
+        shift: i64,
+    ) -> Result<u64> {
         let (fmt, special) = self.layout();
         let max = self.max_finite_bits();
         let mag = match &x.repr {
@@ -153,9 +166,12 @@ impl FloatFormat {
                     Specials::None => Err(Error::Domain),
                 };
             }
-            Repr::Normal { neg, sig, exp } => {
-                fmt.pack_max(sig.as_limbs(), *exp, Direction::for_sign(mode, *neg), max)
-            }
+            Repr::Normal { neg, sig, exp } => fmt.pack_max(
+                sig.as_limbs(),
+                exp.saturating_add(shift),
+                Direction::for_sign(mode, *neg),
+                max,
+            ),
         };
         let sign = if x.is_sign_negative() { self.sign() } else { 0 };
         if mag <= max {

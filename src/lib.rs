@@ -720,7 +720,7 @@ pub use fixed_float::FixedFloat;
 pub use float::AttentionMask;
 #[cfg(feature = "float")]
 pub use float::{
-    Float, FloatFormat, FloatOverflow, FloatScratch, RationalApproximation, RealFunction,
+    Float, FloatFormat, FloatOverflow, FloatScratch, MxBlock, RationalApproximation, RealFunction,
     RoundingMode,
 };
 

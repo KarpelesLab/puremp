@@ -332,9 +332,10 @@ PurempFloat *puremp_float_log2(const PurempFloat *a, uint64_t precision, int rou
 PurempFloat *puremp_float_log1p(const PurempFloat *a, uint64_t precision, int rounding);
 PurempFloat *puremp_float_log2p1(const PurempFloat *a, uint64_t precision, int rounding);
 PurempFloat *puremp_float_log10p1(const PurempFloat *a, uint64_t precision, int rounding);
-/* (exp(x)-1)/x with value 1 at zero, log(1+x)-x for x > -1,
+/* (exp(x)-1)/x with value 1 at zero, exp(x)-1-x, log(1+x)-x for x > -1,
  * cos(x)-1 in radians, and cos(pi*x)-1 in half turns. */
 PurempFloat *puremp_float_exprel(const PurempFloat *a, uint64_t precision, int rounding);
+PurempFloat *puremp_float_expm1mx(const PurempFloat *a, uint64_t precision, int rounding);
 PurempFloat *puremp_float_log1pmx(const PurempFloat *a, uint64_t precision, int rounding);
 PurempFloat *puremp_float_cosm1(const PurempFloat *a, uint64_t precision, int rounding);
 PurempFloat *puremp_float_cospi_m1(const PurempFloat *a, uint64_t precision, int rounding);
@@ -1922,8 +1923,16 @@ PurempFMatrix *puremp_fmatrix_softmax(const PurempFMatrix *x, uint64_t precision
 PurempFMatrix *puremp_fmatrix_log_softmax(const PurempFMatrix *x, uint64_t precision, int rounding);
 PurempFMatrix *puremp_fmatrix_softmax_jvp(const PurempFMatrix *x, const PurempFMatrix *v, uint64_t precision, int rounding);
 PurempFMatrix *puremp_fmatrix_log_softmax_jvp(const PurempFMatrix *x, const PurempFMatrix *v, uint64_t precision, int rounding);
+/* Apply the transposed log-softmax Jacobian to upstream derivatives. */
+PurempFMatrix *puremp_fmatrix_log_softmax_vjp(const PurempFMatrix *x, const PurempFMatrix *v, uint64_t precision, int rounding);
 PurempFMatrix *puremp_fmatrix_softmax_entropy(const PurempFMatrix *x, uint64_t precision, int rounding);
 PurempFMatrix *puremp_fmatrix_softmax_kl_divergence(const PurempFMatrix *x, const PurempFMatrix *y, uint64_t precision, int rounding);
+/* The first column holds entropy or KL divergence. The remaining
+ * columns hold the gradient with respect to x, then y if present. */
+PurempFMatrix *puremp_fmatrix_softmax_entropy_with_gradient(const PurempFMatrix *x,
+    uint64_t precision, int rounding);
+PurempFMatrix *puremp_fmatrix_softmax_kl_divergence_with_gradients(const PurempFMatrix *x,
+    const PurempFMatrix *y, uint64_t precision, int rounding);
 /* Supply one zero-based target per row. The gradient variant returns
  * [loss, dloss/dx_0, ..., dloss/dx_(n-1)] for each row. */
 PurempFMatrix *puremp_fmatrix_softmax_cross_entropy(const PurempFMatrix *x,

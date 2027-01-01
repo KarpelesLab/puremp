@@ -87,6 +87,7 @@ int main(void) {
     expect(puremp_float_tanhc(tiny, 3, 3), 0.875);
     expect(puremp_float_asinhc(zero, 80, 0), 1);
     expect(puremp_float_cosm1(tiny, 80, 0), -0x1p-401);
+    expect(puremp_float_expm1mx(tiny, 80, 0), 0x1p-401);
     expect(puremp_float_log1pmx(tiny, 80, 0), -0x1p-401);
     expect(puremp_float_exprel(tiny, 3, 2), 1.25);
     expect(puremp_float_cin(tiny, 80, 0), 0x1p-402);

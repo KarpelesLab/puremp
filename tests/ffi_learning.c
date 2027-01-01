@@ -40,7 +40,14 @@ static void categorical(const PurempFMatrix *x, const PurempFMatrix *v) {
     check(puremp_fmatrix_log_softmax(x, 53, 0), 2, 2, (double[]){-h, -h, -h, -h});
     check(puremp_fmatrix_softmax_jvp(x, v, 53, 0), 2, 2, (double[]){.25, -.25, -.25, .25});
     check(puremp_fmatrix_log_softmax_jvp(x, v, 53, 0), 2, 2, (double[]){.5, -.5, -.5, .5});
+    check(puremp_fmatrix_log_softmax_vjp(x, v, 53, 0), 2, 2, (double[]){.5, -.5, -.5, .5});
     check(puremp_fmatrix_softmax_entropy(x, 53, 0), 2, 1, (double[]){h, h});
+    check(puremp_fmatrix_softmax_entropy_with_gradient(x, 53, 0), 2, 3,
+          (double[]){h, 0, 0, h, 0, 0});
+    check(puremp_fmatrix_softmax_kl_divergence_with_gradients(x, v, 53, 0), 2, 5,
+          (double[]){0.12011450695827752, -.25, .25, 0.23105857863000487, -0.23105857863000487,
+                     0.12011450695827752, .25, -.25, -0.23105857863000487, 0.23105857863000487});
+    assert(!puremp_fmatrix_softmax_kl_divergence_with_gradients(x, NULL, 53, 0));
     check(puremp_fmatrix_softmax_kl_divergence(x, x, 53, 0), 2, 1, (double[]){0, 0});
     check(puremp_fmatrix_softmax_cross_entropy(x, labels, 2, 53, 0), 2, 1, (double[]){h, h});
     check(puremp_fmatrix_softmax_cross_entropy_with_gradient(x, labels, 2, 53, 0),

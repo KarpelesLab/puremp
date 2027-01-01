@@ -472,6 +472,7 @@ rounded!(puremp_float_log1p, checked_log1p);
 rounded!(puremp_float_log2p1, checked_log2p1);
 rounded!(puremp_float_log10p1, checked_log10p1);
 rounded!(puremp_float_exprel, checked_exprel);
+rounded!(puremp_float_expm1mx, checked_expm1mx);
 rounded!(puremp_float_log1pmx, checked_log1pmx);
 rounded!(puremp_float_cosm1, checked_cosm1);
 rounded!(puremp_float_cospi_m1, checked_cospi_m1);

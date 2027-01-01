@@ -178,19 +178,19 @@ impl Float {
 
 // Shift each vector by a reference logit before comparing. This single
 // dyadic reduction preserves differences despite large common offsets.
-fn shifted_gap(x: &Float, a: &Float, y: &Float, b: &Float, w: u64) -> Result<B> {
+pub(super) fn shifted_gap(x: &Float, a: &Float, y: &Float, b: &Float, w: u64) -> Result<B> {
     let terms = [x.clone(), a.neg(), b.clone(), y.neg()];
     B::at(|r| Float::checked_sum(&terms, w, r))
 }
 
-fn is_zero(b: &B) -> bool {
+pub(super) fn is_zero(b: &B) -> bool {
     b.lo.is_zero() && b.hi.is_zero()
 }
 
 // Cancel identical weights before subtracting normalizers. When a
 // centered moment is supplied, combine its coefficient with the
 // normalizer change before evaluating the weighted sum.
-fn partition_change(
+pub(super) fn partition_change(
     xs: &[Float],
     ys: &[Float],
     a: &Mass,

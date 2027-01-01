@@ -49,6 +49,12 @@ static void categorical(const PurempFMatrix *x, const PurempFMatrix *v) {
     check(puremp_fmatrix_softmax_kl_divergence_with_gradients(x, v, 53, 0), 2, 5,
           (double[]){0.12011450695827752, -.25, .25, 0.23105857863000487, -0.23105857863000487,
                      0.12011450695827752, .25, -.25, -0.23105857863000487, 0.23105857863000487});
+    check(puremp_fmatrix_softmax_jensen_shannon_divergence(x, x, 53, 0), 2, 1, (double[]){0, 0});
+    check(puremp_fmatrix_softmax_jensen_shannon_divergence_with_gradients(x, x, 53, 0), 2, 5, (double[10]){0});
+    check(puremp_fmatrix_softmax_squared_hellinger_distance(x, x, 53, 0), 2, 1, (double[]){0, 0});
+    check(puremp_fmatrix_softmax_squared_hellinger_distance_with_gradients(x, x, 53, 0), 2, 5, (double[10]){0});
+    check(puremp_fmatrix_softmax_bhattacharyya_distance(x, x, 53, 0), 2, 1, (double[]){0, 0});
+    check(puremp_fmatrix_softmax_bhattacharyya_distance_with_gradients(x, x, 53, 0), 2, 5, (double[10]){0});
     assert(!puremp_fmatrix_softmax_kl_divergence_with_gradients(x, NULL, 53, 0));
     check(puremp_fmatrix_softmax_kl_divergence(x, x, 53, 0), 2, 1, (double[]){0, 0});
     check(puremp_fmatrix_softmax_kl_divergence_with_gradients(v, v, 53, 0),

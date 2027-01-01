@@ -16,6 +16,9 @@ __all__ = [
     "sparsemax_loss", "sparsemax_loss_with_gradient",
     "entmax15", "entmax15_jvp", "entmax15_loss", "entmax15_loss_with_gradient",
     "softmax", "log_softmax", "softmax_entropy", "softmax_kl_divergence",
+    "softmax_bhattacharyya_distance", "softmax_bhattacharyya_distance_with_gradients",
+    "softmax_squared_hellinger_distance", "softmax_squared_hellinger_distance_with_gradients",
+    "softmax_jensen_shannon_divergence", "softmax_jensen_shannon_divergence_with_gradients",
     "softmax_entropy_with_gradient", "softmax_kl_divergence_with_gradients", "log_softmax_vjp",
     "softmax_cross_entropy", "softmax_cross_entropy_with_gradient",
     "softmax_weighted_cross_entropy", "softmax_weighted_cross_entropy_with_gradient",
@@ -31,6 +34,9 @@ for _name in ("sparsemax", "entmax15", "softmax", "log_softmax", "softmax_entrop
     _fm.optional(_name, _FM, _FM, _U64, _CInt)
 for _name in ("sparsemax_jvp", "sparsemax_directional_derivative", "entmax15_jvp",
               "softmax_jvp", "log_softmax_jvp", "log_softmax_vjp",
+              "softmax_bhattacharyya_distance", "softmax_bhattacharyya_distance_with_gradients",
+              "softmax_squared_hellinger_distance", "softmax_squared_hellinger_distance_with_gradients",
+              "softmax_jensen_shannon_divergence", "softmax_jensen_shannon_divergence_with_gradients",
               "softmax_kl_divergence", "softmax_kl_divergence_with_gradients",
               "softmax_weighted_cross_entropy", "softmax_weighted_cross_entropy_with_gradient",
               "l2_normalize_jvp", "cosine_similarity", "cosine_similarity_with_gradients"):
@@ -126,6 +132,39 @@ def _split_gradients(packed):
 def softmax_entropy_with_gradient(x, precision=None, rounding=RoundingMode.NEAREST):
     """Return Shannon entropy in nats and its gradient with respect to logits."""
     return _split_gradient(_rows("softmax_entropy_with_gradient", x, precision, rounding))
+
+
+def softmax_jensen_shannon_divergence(x, y, precision=None, rounding=RoundingMode.NEAREST):
+    """Jensen–Shannon divergence between the two softmax distributions."""
+    return _rows("softmax_jensen_shannon_divergence", x, precision, rounding, y, scalar=True)
+
+
+def softmax_jensen_shannon_divergence_with_gradients(x, y, precision=None, rounding=RoundingMode.NEAREST):
+    """Return (value, dx, dy) for the Jensen–Shannon divergence."""
+    return _split_gradients(
+        _rows("softmax_jensen_shannon_divergence_with_gradients", x, precision, rounding, y))
+
+
+def softmax_squared_hellinger_distance(x, y, precision=None, rounding=RoundingMode.NEAREST):
+    """Squared Hellinger distance between the two softmax distributions."""
+    return _rows("softmax_squared_hellinger_distance", x, precision, rounding, y, scalar=True)
+
+
+def softmax_squared_hellinger_distance_with_gradients(x, y, precision=None, rounding=RoundingMode.NEAREST):
+    """Return (value, dx, dy) for the squared Hellinger distance."""
+    return _split_gradients(
+        _rows("softmax_squared_hellinger_distance_with_gradients", x, precision, rounding, y))
+
+
+def softmax_bhattacharyya_distance(x, y, precision=None, rounding=RoundingMode.NEAREST):
+    """Bhattacharyya distance between the two softmax distributions."""
+    return _rows("softmax_bhattacharyya_distance", x, precision, rounding, y, scalar=True)
+
+
+def softmax_bhattacharyya_distance_with_gradients(x, y, precision=None, rounding=RoundingMode.NEAREST):
+    """Return (value, dx, dy) for the Bhattacharyya distance."""
+    return _split_gradients(
+        _rows("softmax_bhattacharyya_distance_with_gradients", x, precision, rounding, y))
 
 
 def softmax_kl_divergence_with_gradients(x, y, precision=None, rounding=RoundingMode.NEAREST):

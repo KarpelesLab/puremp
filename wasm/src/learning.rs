@@ -136,6 +136,54 @@ impl PairGradients {
     }
 }
 
+macro_rules! divergence {
+    ($value:ident=>$js:ident:$method:ident, $both:ident=>$grad:ident:$gradient:ident) => {
+        #[wasm_bindgen]
+        impl FloatVector {
+            #[wasm_bindgen(js_name=$js)]
+            pub fn $value(
+                &self,
+                other: &FloatVector,
+                precision: f64,
+                mode: Option<String>,
+            ) -> JsResult<Float> {
+                Float::wrap(F::$method(
+                    &self.0,
+                    &other.0,
+                    bits(precision)?,
+                    rounding(mode)?,
+                )?)
+            }
+            #[wasm_bindgen(js_name=$grad)]
+            pub fn $both(
+                &self,
+                other: &FloatVector,
+                precision: f64,
+                mode: Option<String>,
+            ) -> JsResult<PairGradients> {
+                PairGradients::wrap(F::$gradient(
+                    &self.0,
+                    &other.0,
+                    bits(precision)?,
+                    rounding(mode)?,
+                )?)
+            }
+        }
+    };
+}
+divergence!(
+    softmax_jensen_shannon_divergence => softmaxJensenShannonDivergence: checked_softmax_jensen_shannon_divergence,
+    softmax_jensen_shannon_divergence_with_gradients => softmaxJensenShannonDivergenceWithGradients: checked_softmax_jensen_shannon_divergence_with_gradients
+);
+divergence!(
+    softmax_squared_hellinger_distance => softmaxSquaredHellingerDistance: checked_softmax_squared_hellinger_distance,
+    softmax_squared_hellinger_distance_with_gradients => softmaxSquaredHellingerDistanceWithGradients: checked_softmax_squared_hellinger_distance_with_gradients
+);
+divergence!(
+    softmax_bhattacharyya_distance => softmaxBhattacharyyaDistance: checked_softmax_bhattacharyya_distance,
+    softmax_bhattacharyya_distance_with_gradients => softmaxBhattacharyyaDistanceWithGradients: checked_softmax_bhattacharyya_distance_with_gradients
+);
+
 #[wasm_bindgen]
 impl FloatVector {
     #[wasm_bindgen(js_name=softmaxEntropyWithGradient)]

@@ -1146,6 +1146,16 @@ test('Gaussian and logistic activations and stable categorical gradients', () =>
     const h = x.softmaxEntropyWithGradient(53);
     assert.equal(h.loss.compare(x.softmaxEntropy(53)), 0);
     assert.ok(h.gradient.get(0).compare(f(0)) < 0);
+    for (const key of ['softmaxJensenShannonDivergence', 'softmaxSquaredHellingerDistance',
+                       'softmaxBhattacharyyaDistance']) {
+        const result = x[key + 'WithGradients'](v, 96);
+        assert.equal(result.value.compare(v[key](x, 96)), 0);
+        assert.equal(x[key](x, 64).toNumber(), 0);
+        const gradient = result.dy;
+        result.free();
+        assert.equal(gradient.get(0).compare(v[key + 'WithGradients'](x, 96).dx.get(0)), 0);
+        gradient.free();
+    }
     const d = x.softmaxKlDivergenceWithGradients(v, 53);
     assert.equal(d.value.compare(x.softmaxKlDivergence(v, 53)), 0);
     const dx = d.dx, dy = d.dy;

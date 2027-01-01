@@ -2020,6 +2020,22 @@ PurempFMatrix *puremp_fmatrix_softmax_entropy_with_gradient(const PurempFMatrix 
     uint64_t precision, int rounding);
 PurempFMatrix *puremp_fmatrix_softmax_kl_divergence_with_gradients(const PurempFMatrix *x,
     const PurempFMatrix *y, uint64_t precision, int rounding);
+/* Symmetric comparisons of softmax distributions. Each result row
+ * holds the value, optionally followed by all dx and then all dy.
+ * Jensen-Shannon divergence and Bhattacharyya distance use nats.
+ * Squared Hellinger distance equals one minus the affinity. */
+PurempFMatrix *puremp_fmatrix_softmax_jensen_shannon_divergence(const PurempFMatrix *x,
+    const PurempFMatrix *y, uint64_t precision, int rounding);
+PurempFMatrix *puremp_fmatrix_softmax_jensen_shannon_divergence_with_gradients(const PurempFMatrix *x,
+    const PurempFMatrix *y, uint64_t precision, int rounding);
+PurempFMatrix *puremp_fmatrix_softmax_squared_hellinger_distance(const PurempFMatrix *x,
+    const PurempFMatrix *y, uint64_t precision, int rounding);
+PurempFMatrix *puremp_fmatrix_softmax_squared_hellinger_distance_with_gradients(const PurempFMatrix *x,
+    const PurempFMatrix *y, uint64_t precision, int rounding);
+PurempFMatrix *puremp_fmatrix_softmax_bhattacharyya_distance(const PurempFMatrix *x,
+    const PurempFMatrix *y, uint64_t precision, int rounding);
+PurempFMatrix *puremp_fmatrix_softmax_bhattacharyya_distance_with_gradients(const PurempFMatrix *x,
+    const PurempFMatrix *y, uint64_t precision, int rounding);
 /* Supply one zero-based target per row. The gradient variant returns
  * [loss, dloss/dx_0, ..., dloss/dx_(n-1)] for each row. */
 PurempFMatrix *puremp_fmatrix_softmax_cross_entropy(const PurempFMatrix *x,

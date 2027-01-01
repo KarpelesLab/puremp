@@ -5,6 +5,7 @@ use RoundingMode::{TowardNegative as Down, TowardPositive as Up};
 use alloc::vec::Vec;
 
 mod backward;
+mod divergence;
 mod near;
 mod tails;
 mod targets;

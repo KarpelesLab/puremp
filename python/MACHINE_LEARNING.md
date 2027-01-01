@@ -90,6 +90,24 @@ True
 
 ```
 
+### Symmetric comparisons
+
+Use `ml.softmax_jensen_shannon_divergence` for a symmetric loss bounded
+by ln 2. `ml.softmax_squared_hellinger_distance` ranges from zero to one.
+`ml.softmax_bhattacharyya_distance` returns the negative logarithm of
+the overlap. All take two logit vectors or two matching batches.
+Append `_with_gradients` for the two gradients in argument order.
+
+```pycon
+>>> metric = ml.softmax_jensen_shannon_divergence_with_gradients
+>>> value, dx, dy = metric([0, 1], [-2, 0], precision=113)
+>>> metric([-2, 0], [0, 1], precision=113) == (value, dy, dx)
+True
+>>> 0 < value < 1 and dx[0] > 0 and dy[0] < 0
+True
+
+```
+
 ## Sparse class probabilities
 
 `ml.sparsemax` projects onto the probability simplex. `ml.entmax15`

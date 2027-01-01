@@ -418,6 +418,12 @@ the other arguments. Scalar methods default to the input precision.
   `softmaxJvp`, `logSoftmaxJvp`, `l2NormalizeJvp`, `layerNormJvp` or
   `rmsNormJvp`, passing the direction before any other arguments.
 
+Compare two logit vectors with `softmaxJensenShannonDivergence`,
+`softmaxSquaredHellingerDistance` or `softmaxBhattacharyyaDistance`.
+Pass the second vector, precision and optional rounding mode. Each
+method also has a `WithGradients` variant returning a `PairGradients`
+object with `value`, `dx` and `dy`.
+
 For repeated queries, `new AttentionPlan(k, v)` copies and aligns
 the keys and values once. Use `plan.apply(q, mask, 96)` and
 `plan.weights(q, mask, 96)` with the masks below.

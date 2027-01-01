@@ -147,6 +147,30 @@ class LearningTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             x.columns(2, 2)
 
+    def test_symmetric_distances(self):
+        x = FloatMatrix([[0, 1], [10000, 0], [0, 0]], 80)
+        y = FloatMatrix([[-2, 0], [9999, 0], [1, 1]], 113)
+        for name, ref in (("softmax_jensen_shannon_divergence", 0.01830558979742836),
+                          ("softmax_squared_hellinger_distance", 0.018508152336770982),
+                          ("softmax_bhattacharyya_distance", 0.018681571297845256)):
+            value = getattr(ml, name)
+            both = getattr(ml, name + "_with_gradients")
+            self.assertAlmostEqual(float(value(x[0], y[0])), ref)
+            self.assertEqual(value(x, y).precision, 113)
+            for m in RoundingMode:
+                loss, a, b = both(x, y, 64, m)
+                self.assertEqual((loss, b, a), both(y, x, 64, m))
+                self.assertEqual(loss, value(x, y, 64, m))
+                self.assertGreater(loss[1, 0], 0)
+                self.assertEqual(loss[2, 0], 0)
+                self.assertEqual(a[2], (0, 0))
+                for i in range(3):
+                    self.assertEqual((loss[i, 0], a[i], b[i]), both(x[i], y[i], 64, m))
+            with self.assertRaises(ValueError):
+                value([1, 2], [1])
+            with self.assertRaises(TypeError):
+                both(x, [1, 2])
+
     def test_soft_targets(self):
         loss, g = ml.softmax_weighted_cross_entropy_with_gradient([0, 0], [1, 3], precision=80)
         self.assertEqual(loss, ml.softmax_weighted_cross_entropy([0, 0], [2, 6], 80))

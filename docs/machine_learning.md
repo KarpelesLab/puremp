@@ -114,6 +114,44 @@ corresponding direction entry before calling these functions. Invalid
 indices, mismatched lengths and nonfinite inputs give `Error::Domain`.
 A sum of independently rounded probabilities can differ from one.
 
+### Symmetric comparisons
+
+For two logit vectors x and y, let P and Q denote their softmax
+distributions, M their arithmetic mean, and C = Σ √(Pᵢ Qᵢ) their
+Bhattacharyya coefficient. Each method accepts `(&x, &y, p, mode)`.
+
+| `Float` method | Value | Range before rounding |
+| --- | --- | --- |
+| `checked_softmax_jensen_shannon_divergence` | (KL(P ∥ M) + KL(Q ∥ M))/2 | [0, ln 2) |
+| `checked_softmax_squared_hellinger_distance` | ½ Σ (√Pᵢ − √Qᵢ)² | [0, 1) |
+| `checked_softmax_bhattacharyya_distance` | −ln C | [0, ∞) |
+
+The `_with_gradients` variants return the value followed by gradients
+with respect to x and y. The Jensen–Shannon gradient with respect to x
+is half the softmax Jacobian applied to the vector ln(P/M). The
+Bhattacharyya gradient is (P − R)/2, where R is the softmax of (x+y)/2.
+Multiplying this gradient by C gives the squared Hellinger gradient.
+Exchange P and Q for the gradients with respect to y.
+
+When the distributions nearly coincide, the computation subtracts
+unnormalized weights using `expm1` and keeps the change in their sums.
+For example, the difference of square roots is computed as
+(Pᵢ − Qᵢ)/(√Pᵢ + √Qᵢ). Near disjointness it sums the overlap directly.
+A final refinement can use 16,384 extra bits when the working precision
+times the class count fits in 2²² bits. Unresolved rounding returns
+`Error::ResourceLimit`.
+
+```rust
+use puremp::{Float, RoundingMode::Nearest};
+let f = |x| Float::from_f64(x, 80, Nearest);
+let x = [f(10000.), f(0.)];
+let y = [f(9999.), f(0.)];
+let (h, dx, dy) = Float::checked_softmax_squared_hellinger_distance_with_gradients(
+    &x, &y, 80, Nearest)?;
+assert!(h > f(0.) && dx[0] > f(0.) && dy[0] < f(0.));
+# Ok::<(), puremp::Error>(())
+```
+
 ### Soft targets and label smoothing
 
 `checked_softmax_weighted_cross_entropy` accepts one nonnegative

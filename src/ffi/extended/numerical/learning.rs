@@ -136,16 +136,6 @@ operation! {
     }
 }
 operation! {
-    /// A column of KL divergences in nats, one per pair of logit rows.
-    fn puremp_fmatrix_softmax_kl_divergence(x:PurempFMatrix, y:PurempFMatrix; p:u64, rounding:c_int) -> PurempFMatrix {
-        let m = checked_mode(p, rounding)?;
-        rows(x, Some(y), 1, |_, a, b, out| {
-            out.push(Float::checked_softmax_kl_divergence(a, b, p, m).ok()?);
-            Some(())
-        })
-    }
-}
-operation! {
     /// Entropy followed by its gradient with respect to each logit.
     fn puremp_fmatrix_softmax_entropy_with_gradient(x:PurempFMatrix; p:u64, rounding:c_int) -> PurempFMatrix {
         let m = checked_mode(p, rounding)?;
@@ -157,20 +147,60 @@ operation! {
         })
     }
 }
-operation! {
-    /// KL divergence followed by its gradients with respect to x and y.
-    fn puremp_fmatrix_softmax_kl_divergence_with_gradients(x:PurempFMatrix, y:PurempFMatrix; p:u64, rounding:c_int) -> PurempFMatrix {
-        let m = checked_mode(p, rounding)?;
-        let width = x.cols().checked_mul(2)?.checked_add(1)?;
-        rows(x, Some(y), width, |_, a, b, out| {
-            let (loss, dx, dy) = Float::checked_softmax_kl_divergence_with_gradients(a, b, p, m).ok()?;
-            out.push(loss);
-            out.extend(dx);
-            out.extend(dy);
-            Some(())
-        })
-    }
+
+macro_rules! divergence {
+    ($name:ident, $grad:ident, $value:ident, $both:ident) => {
+        operation!{
+            #[doc=concat!("One column of [`Float::",stringify!($value),"`] values.")]
+            fn $name(x:PurempFMatrix,y:PurempFMatrix;p:u64,rounding:c_int)->PurempFMatrix{
+                let m=checked_mode(p,rounding)?;
+                rows(x,Some(y),1,|_,a,b,out|{
+                    out.push(Float::$value(a,b,p,m).ok()?);
+                    Some(())
+                })
+            }
+        }
+        operation!{
+            #[doc=concat!("Rows of [`Float::",stringify!($both),"`], each holding a loss, dx, then dy.")]
+            fn $grad(x:PurempFMatrix,y:PurempFMatrix;p:u64,rounding:c_int)->PurempFMatrix{
+                let m=checked_mode(p,rounding)?;
+                let width=x.cols().checked_mul(2)?.checked_add(1)?;
+                rows(x,Some(y),width,|_,a,b,out|{
+                    let (loss,dx,dy)=Float::$both(a,b,p,m).ok()?;
+                    out.push(loss);
+                    out.extend(dx);
+                    out.extend(dy);
+                    Some(())
+                })
+            }
+        }
+    };
 }
+divergence!(
+    puremp_fmatrix_softmax_kl_divergence,
+    puremp_fmatrix_softmax_kl_divergence_with_gradients,
+    checked_softmax_kl_divergence,
+    checked_softmax_kl_divergence_with_gradients
+);
+divergence!(
+    puremp_fmatrix_softmax_jensen_shannon_divergence,
+    puremp_fmatrix_softmax_jensen_shannon_divergence_with_gradients,
+    checked_softmax_jensen_shannon_divergence,
+    checked_softmax_jensen_shannon_divergence_with_gradients
+);
+divergence!(
+    puremp_fmatrix_softmax_squared_hellinger_distance,
+    puremp_fmatrix_softmax_squared_hellinger_distance_with_gradients,
+    checked_softmax_squared_hellinger_distance,
+    checked_softmax_squared_hellinger_distance_with_gradients
+);
+divergence!(
+    puremp_fmatrix_softmax_bhattacharyya_distance,
+    puremp_fmatrix_softmax_bhattacharyya_distance_with_gradients,
+    checked_softmax_bhattacharyya_distance,
+    checked_softmax_bhattacharyya_distance_with_gradients
+);
+
 operation! {
     /// A column of cosine similarities, one per pair of rows.
     fn puremp_fmatrix_cosine_similarity(x:PurempFMatrix, y:PurempFMatrix; p:u64, rounding:c_int) -> PurempFMatrix {

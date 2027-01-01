@@ -6,6 +6,7 @@ use alloc::vec::Vec;
 
 mod backward;
 mod near;
+mod tails;
 mod targets;
 
 fn maximum(xs: &[Float]) -> Result<usize> {

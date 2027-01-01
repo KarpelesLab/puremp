@@ -187,34 +187,52 @@ fn is_zero(b: &B) -> bool {
     b.lo.is_zero() && b.hi.is_zero()
 }
 
-// On refinement, cancel identical terms before subtracting normalizers.
-// In particular, permutations have identical sums even if many classes
-// share the same probability.
-fn partition_change(xs: &[Float], ys: &[Float], a: &Mass, b: &Mass, w: u64) -> Result<B> {
+// Cancel identical weights before subtracting normalizers. When a
+// centered moment is supplied, combine its coefficient with the
+// normalizer change before evaluating the weighted sum.
+fn partition_change(
+    xs: &[Float],
+    ys: &[Float],
+    a: &Mass,
+    b: &Mass,
+    w: u64,
+    moment: Option<(&[B], &B)>,
+) -> Result<B> {
     let order = |v: &[Float]| {
         let mut idx: Vec<_> = (0..v.len()).collect();
         idx.sort_unstable_by(|&i, &j| v[i].partial_cmp(&v[j]).unwrap());
         idx
     };
     let (left, right) = (order(xs), order(ys));
-    let (mut i, mut j) = (0, 0);
     let mut sum = BoundsSum::default();
-    while i < left.len() && j < right.len() {
-        let (k, l) = (left[i], right[j]);
-        let d = shifted_gap(&xs[k], &xs[a.pivot], &ys[l], &ys[b.pivot], w)?;
-        if is_zero(&d) {
-            i += 1;
-            j += 1;
-        } else if d.hi.is_sign_negative() {
-            sum.push(&a.weights[k].neg())?;
-            i += 1;
-        } else {
-            sum.push(&b.weights[l])?;
+    let mut j = 0;
+    for group in left.chunk_by(|&i, &j| xs[i] == xs[j]) {
+        let k = group[0];
+        let mut matches = 0usize;
+        while j < right.len() {
+            let l = right[j];
+            let d = shifted_gap(&xs[k], &xs[a.pivot], &ys[l], &ys[b.pivot], w)?;
+            if is_zero(&d) {
+                matches += 1;
+            } else if d.hi.is_sign_negative() {
+                break;
+            } else {
+                sum.push(&b.weights[l])?;
+            }
             j += 1;
         }
-    }
-    for &k in &left[i..] {
-        sum.push(&a.weights[k].neg())?;
+        let count = Int::from(matches).sub(&Int::from(group.len()));
+        if let Some((gaps, center)) = moment {
+            let mut coefficient = BoundsSum::default();
+            for &i in group {
+                coefficient.push(&gaps[i])?;
+            }
+            coefficient.push_scaled(center, &Int::from(group.len()).neg())?;
+            coefficient.push_scaled(&B::integer(1, w), &count)?;
+            sum.push(&coefficient.finish(w)?.mul(&a.weights[k])?)?;
+        } else {
+            sum.push_scaled(&a.weights[k], &count)?;
+        }
     }
     for &l in &right[j..] {
         sum.push(&b.weights[l])?;
@@ -264,7 +282,7 @@ pub(super) fn kl<const GRAD: bool>(
         let delta = if let Some(b) = &b
             && retry
         {
-            Some(partition_change(xs, ys, &a, b, w)?.div(&a.total)?)
+            Some(partition_change(xs, ys, &a, b, w, None)?.div(&a.total)?)
         } else {
             None
         };
@@ -279,17 +297,55 @@ pub(super) fn kl<const GRAD: bool>(
             };
             log_b.sub(&a.log_total(w)?)
         };
-        let value = sum(
-            &[mean.clone(), difference(&ys[j], &ys[i], w)?, log_ratio],
-            w,
-        )?;
-        let Some(loss) = round(&value, p, m)? else {
+        let anchor = difference(&ys[j], &ys[i], w)?;
+        let value = sum(&[mean.clone(), anchor.clone(), log_ratio.clone()], w)?;
+        let mut split = None;
+        let loss = if let Some(loss) = round(&value, p, m)? {
+            loss
+        } else if a.ties == 1 && !retry {
+            let Some(loss) = tails::corrected(&anchor, &mean.add(&log_ratio), p, m)? else {
+                return Ok(None);
+            };
+            loss
+        } else if retry {
+            let s = tails::Split::new(&a, xs, &gaps, w)?;
+            let base = anchor.add(&s.center);
+            let mut trial = tails::corrected(&base, &s.residual.add(&log_ratio), p, m)?;
+            if trial.is_none()
+                && let (Some(b), Some(d)) = (&b, &delta)
+                && d.magnitude() <= cutoff
+            {
+                // D − base = (E[dᵢ] − C + δ) + log1pmx(δ),
+                // with δ = (B−A)/A. The leading exponentials in
+                // the first parenthesis may cancel identically.
+                let linear =
+                    partition_change(xs, ys, &a, b, w, Some((&gaps, &s.center)))?.div(&a.total)?;
+                let change = linear.sub(&near::remainder::<false>(d, w)?);
+                trial = tails::corrected(&base, &change, p, m)?;
+            }
+            let Some(loss) = trial else {
+                return Ok(None);
+            };
+            split = Some(s);
+            loss
+        } else {
             return Ok(None);
         };
         if !GRAD {
             return Ok(Some((loss, Vec::new(), Vec::new())));
         }
-        let Some(dx) = centered_gradient(&a, &gaps, &mean, p, m)? else {
+        let dx = if let Some(dx) = centered_gradient(&a, &gaps, &mean, p, m)? {
+            dx
+        } else if retry {
+            let s = match split {
+                Some(s) => s,
+                None => tails::Split::new(&a, xs, &gaps, w)?,
+            };
+            let Some(dx) = s.gradient(&a, xs, &gaps, p, m)? else {
+                return Ok(None);
+            };
+            dx
+        } else {
             return Ok(None);
         };
         let b = b.unwrap();
@@ -299,6 +355,7 @@ pub(super) fn kl<const GRAD: bool>(
             .neg()
             .checked_div(&exact(&Int::from(a.ties)), w, Down)?;
         let hi = one.hi.checked_div(&exact(&Int::from(b.ties)), w, Up)?;
+        let mut common = None;
         let mut dy = Vec::with_capacity(xs.len());
         for (k, (u, v)) in a.weights.iter().zip(&b.weights).enumerate() {
             let mut term = if let Some(d) = &delta {
@@ -326,10 +383,19 @@ pub(super) fn kl<const GRAD: bool>(
             if open_high {
                 term.hi = hi.clone();
             }
-            let Some(y) = round_interval(&term, p, m, open_low, open_high)? else {
+            if let Some(y) = round_interval(&term, p, m, open_low, open_high)? {
+                dy.push(y);
+            } else if retry && xs[k] == xs[i] && ys[k] == ys[j] {
+                if common.is_none() {
+                    common = tails::shared_max(&a, &b, xs, ys, p, m)?;
+                }
+                let Some(y) = &common else {
+                    return Ok(None);
+                };
+                dy.push(y.clone());
+            } else {
                 return Ok(None);
-            };
-            dy.push(y);
+            }
         }
         Ok(Some((loss, dx, dy)))
     })

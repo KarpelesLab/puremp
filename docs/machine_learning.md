@@ -80,6 +80,17 @@ A common shift of either input leaves the answer unchanged. On refinement,
 equal exponential terms cancel before the normalizers are subtracted,
 so permuted logits can give exact zero components.
 
+With very confident predictions the result can be almost dyadic.
+For example, the divergence between `[d, 0]` and `[0, d]` is
+d tanh(d/2), strictly less than d for d > 0. The implementation
+separates the contribution from the maximal logits and bounds
+the correction from the tail. If the correction has a certified
+sign, directed rounding can still distinguish the result from d
+even with a gap of thousands of bits. For tied maxima, equal
+exponentials share signed coefficients. A further test combines
+products with matching linear terms for up to 64 distinct lower
+teacher logits. Unresolved rounding still returns `ResourceLimit`.
+
 When the teacher and student nearly agree, subtracting two log
 normalizers can demand thousands of extra bits. Choose a teacher
 maximum j and set dᵢ = (xᵢ − xⱼ) − (yᵢ − yⱼ). For small differences

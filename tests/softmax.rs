@@ -439,3 +439,70 @@ fn relative_entropy_of_nearly_identical_distributions() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn kl_rounds_from_the_correct_side_at_saturation() -> Result<()> {
+    let x = [10000., 0.].map(f);
+    let y = [0., 10000.].map(f);
+    for p in [53, 127, 512] {
+        for m in MODES {
+            let (kl, dx, dy) = F::checked_softmax_kl_divergence_with_gradients(&x, &y, p, m)?;
+            let d = f(10000.).round(p, Nearest);
+            // D = d tanh(d/2), and the second student derivative
+            // equals tanh(d/2). Both approach the limit from below.
+            let down = matches!(m, TowardNegative | TowardZero);
+            assert_eq!(kl, if down { d.next_down() } else { d });
+            assert_eq!(kl, F::checked_softmax_kl_divergence(&x, &y, p, m)?);
+            let one = f(1.).round(p, Nearest);
+            assert_eq!(dy[1], if down { one.next_down() } else { one });
+            assert!(dx[0] > f(0.) && dx[1] < f(0.));
+
+            // The leading student difference 1/12−1/3 is dyadic
+            // although neither probability is.
+            let mut u = [0.; 12].map(f);
+            u[..3].fill(f(10000.));
+            let (_, _, dy) =
+                F::checked_softmax_kl_divergence_with_gradients(&u, &[0.; 12].map(f), p, m)?;
+            let bound = f(-0.25).round(p, Nearest);
+            let up = matches!(m, TowardPositive | TowardZero);
+            assert_eq!(dy[0], if up { bound.next_up() } else { bound });
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn kl_gradient_cancels_two_exponential_orders() -> Result<()> {
+    // z = exp(-5000). The teacher partition is 2+4z+z²+5z³.
+    // The derivative at class 2 is 1250 + 23750 z³ + O(z⁴).
+    let at = |k: i32| f(-5000. * f64::from(k));
+    let x = [3, 2, 0, 1, 3, 1, 3, 1, 3, 3, 0, 1].map(at);
+    let y = [1, 0, 3, 3, 1, 3, 1, 3, 1, 0, 2, 3].map(at);
+    for m in MODES {
+        let (_, dx, _) = F::checked_softmax_kl_divergence_with_gradients(&x, &y, 53, m)?;
+        let bound = f(1250.).round(53, Nearest);
+        let up = matches!(m, TowardPositive | AwayFromZero);
+        assert_eq!(dx[2], if up { bound.next_up() } else { bound });
+    }
+    Ok(())
+}
+
+#[test]
+fn kl_cancels_mean_against_partition_change() -> Result<()> {
+    let x = [0., -10000., -20000.].map(f);
+    let y = [-20000., -30001., 0.].map(f);
+    // With z=exp(-10000), the order-z correction cancels and
+    // D=20000−40000.5 z²+O(z³).
+    for m in MODES {
+        let d = f(20000.).round(53, Nearest);
+        let expected = if matches!(m, TowardNegative | TowardZero) {
+            d.next_down()
+        } else {
+            d
+        };
+        let (kl, _, _) = F::checked_softmax_kl_divergence_with_gradients(&x, &y, 53, m)?;
+        assert_eq!(kl, expected);
+        assert_eq!(F::checked_softmax_kl_divergence(&x, &y, 53, m)?, expected);
+    }
+    Ok(())
+}

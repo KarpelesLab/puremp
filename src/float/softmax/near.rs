@@ -6,7 +6,7 @@ type LossGradients = (Float, Vec<Float>, Vec<Float>);
 
 // Both f(d) = exp(−d) − 1 + d and h(d) = d − ln(1+d) attain
 // their minimum at zero and increase away from it on either side.
-fn remainder<const EXP: bool>(d: &B, w: u64) -> Result<B> {
+pub(super) fn remainder<const EXP: bool>(d: &B, w: u64) -> Result<B> {
     let eval = |x: &Float, m| {
         if EXP {
             x.neg().checked_expm1mx(w, m)

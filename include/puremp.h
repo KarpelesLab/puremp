@@ -1770,11 +1770,15 @@ PurempFloat *puremp_float_decode(int format, uint64_t bits);
 PurempFloat *puremp_float_quantize(const PurempFloat *x, int format, int rounding, int overflow);
 
 /* Microscaling matrices store 32 finite FP4, FP6 or FP8 values per
- * block. The column count must be a positive multiple of 32. Supply
+ * block. The original quantize requires a positive multiple of 32 columns. Supply
  * one E8M0 byte per block (0..254), or NULL, 0 for automatic scales.
  * Each scale byte represents 2^(byte-127). Quantization saturates. */
 typedef struct PurempMxMatrix PurempMxMatrix;
 PurempMxMatrix *puremp_mxmatrix_quantize(const PurempFMatrix *x, int format,
+    const uint8_t *scales, size_t count, int rounding);
+/* Any positive column count. A short final block in each row takes a
+ * separate scale. The interleaved format pads unused codes with zeros. */
+PurempMxMatrix *puremp_mxmatrix_quantize_padded(const PurempFMatrix *x, int format,
     const uint8_t *scales, size_t count, int rounding);
 void puremp_mxmatrix_free(PurempMxMatrix *x);
 size_t puremp_mxmatrix_rows(const PurempMxMatrix *x); /* SIZE_MAX on NULL */
@@ -1787,6 +1791,17 @@ int puremp_mxmatrix_format(const PurempMxMatrix *x); /* -1 on NULL */
 PurempMxMatrix *puremp_mxmatrix_from_bytes(int format, size_t rows, size_t cols,
     const uint8_t *data, size_t len);
 int puremp_mxmatrix_to_bytes(const PurempMxMatrix *x, uint8_t *out, size_t len);
+/* Separate row-major elements [rows,cols] and E8M0 scales [rows,ceil(cols/32)].
+ * Packed codes form a single low-bit-first stream with zero final padding.
+ * Bytes uses one byte per element with unused high bits zero. Writers
+ * require the exact length and return 1 on success or 0 without writing. */
+enum PurempMxPacking { PUREMP_MX_PACKED = 0, PUREMP_MX_BYTES = 1 };
+PurempMxMatrix *puremp_mxmatrix_from_planes(int format, size_t rows, size_t cols, int packing,
+    const uint8_t *elements, size_t len, const uint8_t *scales, size_t count);
+size_t puremp_mxmatrix_blocks_per_row(const PurempMxMatrix *x); /* SIZE_MAX on NULL */
+size_t puremp_mxmatrix_element_byte_len(const PurempMxMatrix *x, int packing); /* SIZE_MAX on error */
+int puremp_mxmatrix_write_elements(const PurempMxMatrix *x, int packing, uint8_t *out, size_t len);
+int puremp_mxmatrix_write_scales(const PurempMxMatrix *x, uint8_t *out, size_t len);
 PurempFMatrix *puremp_mxmatrix_decode(const PurempMxMatrix *x);
 /* X W^T, one rounding per result. Thread limits follow puremp_fmatrix_mul_parallel. */
 PurempFMatrix *puremp_mxmatrix_matmul_transposed(const PurempMxMatrix *x,

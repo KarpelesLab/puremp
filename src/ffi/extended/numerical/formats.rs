@@ -1,6 +1,6 @@
 //! Fixed-width float conversions and finite microscaling matrices.
 use super::*;
-use crate::{FloatFormat, FloatOverflow, MxMatrix};
+use crate::{FloatFormat, FloatOverflow, MxMatrix, MxPacking};
 
 const FORMATS: [FloatFormat; 9] = {
     use FloatFormat::*;
@@ -96,29 +96,62 @@ pub unsafe extern "C" fn puremp_mxmatrix_quantize(
     count: usize,
     rounding: c_int,
 ) -> *mut PurempMxMatrix {
+    unsafe { quantize(x, fmt, scales, count, rounding, false) }
+}
+
+/// Quantize rows of any positive width, padding partial blocks internally.
+///
+/// # Safety
+/// Same pointer requirements as [`puremp_mxmatrix_quantize`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn puremp_mxmatrix_quantize_padded(
+    x: *const PurempFMatrix,
+    fmt: c_int,
+    scales: *const u8,
+    count: usize,
+    rounding: c_int,
+) -> *mut PurempMxMatrix {
+    unsafe { quantize(x, fmt, scales, count, rounding, true) }
+}
+
+unsafe fn quantize(
+    x: *const PurempFMatrix,
+    fmt: c_int,
+    scales: *const u8,
+    count: usize,
+    rounding: c_int,
+    padded: bool,
+) -> *mut PurempMxMatrix {
     catch_pointer(|| {
         let x = &unsafe { x.as_ref() }?.0;
+        if !padded && !x.cols().is_multiple_of(32) {
+            return None;
+        }
         let f = format(fmt)?;
         let m = checked_mode(1, rounding)?;
-        let y = if scales.is_null() {
+        let data = if scales.is_null() {
             if count != 0 {
                 return None;
             }
-            MxMatrix::quantize(f, x, m)
+            None
         } else {
-            if x.as_slice().len() / 32 != count {
+            if x.rows().checked_mul(x.cols().div_ceil(32))? != count {
                 return None;
             }
-            let data = if count == 0 {
-                &[][..]
-            } else {
-                unsafe { borrow_nonempty(scales, count) }?
-            };
-            MxMatrix::quantize_with_scales(f, data, x, m)
-        }
-        .ok()?;
+            Some(unsafe { input(scales, count) }?)
+        };
+        let y = MxMatrix::quantize_padded(f, x, data, m).ok()?;
         Some(Box::into_raw(Box::new(PurempMxMatrix(y))))
     })
+}
+
+// Safety: Nonempty inputs must meet the requirements of borrow_nonempty.
+unsafe fn input<'a>(data: *const u8, len: usize) -> Option<&'a [u8]> {
+    if len == 0 {
+        Some(&[])
+    } else {
+        unsafe { borrow_nonempty(data, len) }
+    }
 }
 
 /// Read a matrix packed in row-major block order.
@@ -134,11 +167,7 @@ pub unsafe extern "C" fn puremp_mxmatrix_from_bytes(
     len: usize,
 ) -> *mut PurempMxMatrix {
     catch_pointer(|| {
-        let bytes = if len == 0 {
-            &[][..]
-        } else {
-            unsafe { borrow_nonempty(data, len) }?
-        };
+        let bytes = unsafe { input(data, len) }?;
         let x = MxMatrix::from_bytes(format(fmt)?, rows, cols, bytes).ok()?;
         Some(Box::into_raw(Box::new(PurempMxMatrix(x))))
     })
@@ -158,16 +187,8 @@ pub unsafe extern "C" fn puremp_mxmatrix_to_bytes(
 ) -> c_int {
     catch_unwind(AssertUnwindSafe(|| {
         let x = &unsafe { x.as_ref() }?.0;
-        if len != x.byte_len() {
-            return None;
-        }
-        if len != 0 {
-            if out.is_null() {
-                return None;
-            }
-            let bytes = x.to_bytes();
-            unsafe { ptr::copy_nonoverlapping(bytes.as_ptr(), out, len) };
-        }
+        let dst = unsafe { output(out, len, x.byte_len()) }?;
+        x.write_bytes(dst).ok()?;
         Some(1)
     }))
     .ok()
@@ -220,4 +241,120 @@ operation! {
             { None }
         }
     }
+}
+
+fn packing(code: c_int) -> Option<MxPacking> {
+    match code {
+        0 => Some(MxPacking::Packed),
+        1 => Some(MxPacking::Bytes),
+        _ => None,
+    }
+}
+
+// Safety: A non-null pointer must be writable and exclusive for len bytes.
+unsafe fn output<'a>(out: *mut u8, len: usize, expected: usize) -> Option<&'a mut [u8]> {
+    if len != expected || len > isize::MAX as usize {
+        return None;
+    }
+    if len == 0 {
+        return Some(&mut []);
+    }
+    if out.is_null() {
+        return None;
+    }
+    // The C caller may provide uninitialized storage.
+    unsafe {
+        out.write_bytes(0, len);
+        Some(core::slice::from_raw_parts_mut(out, len))
+    }
+}
+
+/// Read separate row-major element and scale planes.
+///
+/// # Safety
+/// Non-null input pointers must be readable for the given byte counts.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn puremp_mxmatrix_from_planes(
+    fmt: c_int,
+    rows: usize,
+    cols: usize,
+    layout: c_int,
+    elements: *const u8,
+    len: usize,
+    scales: *const u8,
+    count: usize,
+) -> *mut PurempMxMatrix {
+    catch_pointer(|| {
+        let x = MxMatrix::from_planes(
+            format(fmt)?,
+            rows,
+            cols,
+            packing(layout)?,
+            unsafe { input(elements, len) }?,
+            unsafe { input(scales, count) }?,
+        )
+        .ok()?;
+        Some(Box::into_raw(Box::new(PurempMxMatrix(x))))
+    })
+}
+
+/// Number of element bytes for this packing, or SIZE_MAX on error.
+///
+/// # Safety
+/// The input must be live or null.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn puremp_mxmatrix_element_byte_len(
+    x: *const PurempMxMatrix,
+    layout: c_int,
+) -> usize {
+    match (unsafe { x.as_ref() }, packing(layout)) {
+        (Some(x), Some(p)) => x.0.element_byte_len(p),
+        _ => usize::MAX,
+    }
+}
+
+property!(puremp_mxmatrix_blocks_per_row, blocks_per_row);
+
+/// Write the element plane into an exact-size buffer. Returns 1 on success.
+///
+/// # Safety
+/// Same pointer requirements as [`puremp_mxmatrix_to_bytes`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn puremp_mxmatrix_write_elements(
+    x: *const PurempMxMatrix,
+    layout: c_int,
+    out: *mut u8,
+    len: usize,
+) -> c_int {
+    catch_unwind(AssertUnwindSafe(|| {
+        let x = &unsafe { x.as_ref() }?.0;
+        let p = packing(layout)?;
+        let dst = unsafe { output(out, len, x.element_byte_len(p)) }?;
+        x.write_elements(p, dst).ok()?;
+        Some(1)
+    }))
+    .ok()
+    .flatten()
+    .unwrap_or(0)
+}
+
+/// Write one scale per block into an exact-size buffer. Returns 1 on success.
+///
+/// # Safety
+/// Same pointer requirements as [`puremp_mxmatrix_to_bytes`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn puremp_mxmatrix_write_scales(
+    x: *const PurempMxMatrix,
+    out: *mut u8,
+    len: usize,
+) -> c_int {
+    catch_unwind(AssertUnwindSafe(|| {
+        let x = &unsafe { x.as_ref() }?.0;
+        let dst = unsafe { output(out, len, x.blocks().len()) }?;
+        x.write_scales(dst).ok()?;
+        Some(1)
+    }))
+    .ok()
+    .flatten()
+    .unwrap_or(0)
 }

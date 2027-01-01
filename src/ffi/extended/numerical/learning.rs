@@ -504,6 +504,36 @@ operation! {
     }
 }
 
+macro_rules! window {
+    ($name:ident, $serial:ident, $parallel:ident) => {
+        operation! {
+            #[doc=concat!("Causal window via [`crate::AttentionPlan::",stringify!($serial),"`] with a thread limit.")]
+            fn $name(plan:PurempAttentionPlan,q:PurempFMatrix;
+                offset:usize,width:usize,p:u64,rounding:c_int,threads:usize)->PurempFMatrix{
+                let m = checked_mode(p, rounding)?;
+                if threads == 1 || (!cfg!(feature = "parallel") && threads == 0) {
+                    plan.$serial(q,offset,width,p,m).ok()
+                } else {
+                    #[cfg(feature = "parallel")]
+                    { crate::parallel::with_threads(threads, || plan.$parallel(q,offset,width,p,m).ok()) }
+                    #[cfg(not(feature = "parallel"))]
+                    { None }
+                }
+            }
+        }
+    };
+}
+window!(
+    puremp_attention_plan_apply_window_parallel,
+    apply_window,
+    apply_window_parallel
+);
+window!(
+    puremp_attention_plan_weights_window,
+    weights_window,
+    weights_window_parallel
+);
+
 /// Query-by-key probabilities with an optional explicit or causal mask.
 ///
 /// # Safety

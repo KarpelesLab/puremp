@@ -2049,6 +2049,14 @@ PurempFMatrix *puremp_attention_plan_apply(const PurempAttentionPlan *plan,
     uint64_t precision, int rounding, size_t threads);
 PurempFMatrix *puremp_attention_plan_apply_window(const PurempAttentionPlan *plan,
     const PurempFMatrix *queries, size_t offset, size_t width, uint64_t precision, int rounding);
+PurempFMatrix *puremp_attention_plan_apply_window_parallel(const PurempAttentionPlan *plan,
+    const PurempFMatrix *queries, size_t offset, size_t width, uint64_t precision, int rounding,
+    size_t threads);
+/* One row of min(width, key_count) probabilities per query, starting at
+ * its oldest visible key and padded on the right with zeros. */
+PurempFMatrix *puremp_attention_plan_weights_window(const PurempAttentionPlan *plan,
+    const PurempFMatrix *queries, size_t offset, size_t width, uint64_t precision, int rounding,
+    size_t threads);
 
 /* Directional derivative at fixed mask. Each direction matches its input. */
 PurempFMatrix *puremp_fmatrix_scaled_dot_product_attention_jvp(const PurempFMatrix *queries,

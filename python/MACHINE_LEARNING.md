@@ -176,12 +176,17 @@ parallel build.
 For repeated queries with fixed keys and values, `ml.AttentionPlan`
 aligns and stores the data once. `apply_window` visits the last
 `width` keys through the current position without building a mask.
+`weights_window` lists probabilities from the oldest visible key,
+padding on the right with zeros to `min(width, plan.key_count)` columns.
+Both window methods accept `threads`.
 
 ```pycon
 >>> plan = ml.AttentionPlan(k, v)
 >>> plan.apply(q, causal_offset=0) == out
 True
 >>> plan.apply_window(q, offset=0, width=1) == v
+True
+>>> plan.weights_window(q, offset=0, width=2) == FloatMatrix([[1, 0], [.5, .5]])
 True
 
 ```

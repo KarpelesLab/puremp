@@ -193,7 +193,15 @@ class LearningTests(unittest.TestCase):
         self.assertEqual(plan.weights(q).precision, 60)
         for n in {0, 1, min(2, parallel_threads())}:
             self.assertEqual(plan.apply(q, mask=mask, threads=n), expected)
-        self.assertEqual(plan.apply_window(q, 1, 2), expected)
+            self.assertEqual(plan.apply_window(q, 1, 2, threads=n), expected)
+            compact = plan.weights_window(q, 1, 2, threads=n)
+            self.assertEqual(compact.precision, 60)
+            self.assertEqual(compact[0], weights[0][:2])
+            self.assertEqual(compact[1], weights[1][1:])
+        self.assertEqual(plan.weights_window(q, 0, 2), FloatMatrix([[1, 0], [.5, .5]]))
+        self.assertEqual(plan.weights_window(q, 1, 1), FloatMatrix([[1], [1]]))
+        with self.assertRaises(ValueError):
+            plan.weights_window(q, 0, 0)
         self.assertEqual(plan.apply_window(q, 0, 1), FloatMatrix([[2, 3], [4, 7]]))
         self.assertEqual(plan.apply(q, causal_offset=0, precision=111).precision, 111)
         with self.assertRaises(ValueError):

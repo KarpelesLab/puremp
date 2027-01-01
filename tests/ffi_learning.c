@@ -130,6 +130,13 @@ static void attention(PurempFMatrix *x, PurempFMatrix *v) {
           2, 2, (double[]){1, 0, .5, .5});
     check(puremp_attention_plan_apply(plan, x, mask, 4, SIZE_MAX, 53, 0, 0),
           2, 2, (double[]){0, 1, 1, 0});
+    check(puremp_attention_plan_apply_window_parallel(plan, x, 0, 1, 53, 0, 0),
+          2, 2, (double[]){1, 0, 0, 1});
+    check(puremp_attention_plan_weights_window(plan, x, 0, 1, 53, 0, 1),
+          2, 1, (double[]){1, 1});
+    check(puremp_attention_plan_weights_window(plan, x, 0, 2, 53, 0, 0),
+          2, 2, (double[]){1, 0, .5, .5});
+    assert(!puremp_attention_plan_weights_window(plan, x, 0, 0, 53, 0, 0));
     PurempFMatrix *window = puremp_attention_plan_apply_window(plan, x, 0, 1, 53, 0);
     puremp_attention_plan_free(plan);
     puremp_fmatrix_free(x);

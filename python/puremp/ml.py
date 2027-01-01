@@ -49,6 +49,8 @@ _plan.optional("new", _AP, _FM, _FM)
 _plan.optional("apply", _FM, _AP, _FM, *_mask_args, _Size)
 _plan.optional("weights", _FM, _AP, _FM, *_mask_args)
 _plan.optional("apply_window", _FM, _AP, _FM, _Size, _Size, _U64, _CInt)
+for _name in ("apply_window_parallel", "weights_window"):
+    _plan.optional(_name, _FM, _AP, _FM, _Size, _Size, _U64, _CInt, _Size)
 _fm.optional("attention_weights", _FM, _FM, _FM, *_mask_args)
 _fm.optional("scaled_dot_product_attention", _FM, _FM, _FM, _FM, *_mask_args, _Size)
 _fm.optional("scaled_dot_product_attention_jvp", _FM, _FM, _FM, _FM, _FM, _FM, _FM, *_mask_args)
@@ -320,11 +322,11 @@ class AttentionPlan(_Handle):
     def _query(self, name, q, precision, rounding, *, mask=None, offset=None, width=None, after=()):
         if not isinstance(q, FloatMatrix):
             raise TypeError("expected FloatMatrix queries")
-        if name == "apply_window":
+        if name in ("apply_window", "apply_window_parallel", "weights_window"):
             args = _size(offset), _size(width)
         else:
             args = _mask_data(q.rows, self.key_count, mask, offset)
-        default = self._key_bits if name == "weights" else self._bits
+        default = self._key_bits if name in ("weights", "weights_window") else self._bits
         p = max(q.precision, default) if precision is None else _precision(precision)
         ptr = _plan.require(name)(self, q, *args, p, _mode(rounding, RoundingMode), *after)
         return FloatMatrix._own(ptr, ValueError)
@@ -340,9 +342,20 @@ class AttentionPlan(_Handle):
         """Query-by-key attention probabilities."""
         return self._query("weights", queries, precision, rounding, mask=mask, offset=causal_offset)
 
-    def apply_window(self, queries, offset, width, *, precision=None, rounding=RoundingMode.NEAREST):
+    def apply_window(self, queries, offset, width, *, precision=None, rounding=RoundingMode.NEAREST,
+                     threads=1):
         """Use a positive causal width ending at position offset + query index."""
-        return self._query("apply_window", queries, precision, rounding, offset=offset, width=width)
+        threads = _size(threads)
+        if threads == 1:
+            return self._query("apply_window", queries, precision, rounding, offset=offset, width=width)
+        return self._query("apply_window_parallel", queries, precision, rounding, offset=offset,
+                           width=width, after=(threads,))
+
+    def weights_window(self, queries, offset, width, *, precision=None, rounding=RoundingMode.NEAREST,
+                       threads=1):
+        """Window probabilities in increasing key order, with zero padding on the right."""
+        return self._query("weights_window", queries, precision, rounding, offset=offset, width=width,
+                           after=(_size(threads),))
 
 
 def attention_weights(queries, keys, *, mask=None, causal_offset=None, precision=None,

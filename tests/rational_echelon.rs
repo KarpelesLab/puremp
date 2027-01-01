@@ -75,6 +75,7 @@ fn all_small_shapes_with_row_swaps_and_dependent_columns() {
                 assert_eq!(a.mul(&k), M::zeros(m, n - rank));
                 assert_eq!(FieldMatrix::rank(&k), n - rank);
                 assert_eq!(k, a.right_kernel_basis());
+                assert_eq!(a.image_and_kernel(), (c, k));
                 assert_eq!(a.solve_columns(&b), (rank == n).then_some(y));
                 if m == n {
                     assert_eq!(a.inverse(), FieldMatrix::inverse(&a));

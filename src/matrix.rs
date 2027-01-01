@@ -1767,6 +1767,8 @@ impl Matrix<crate::rational::Rational> {
 #[cfg(feature = "rational")]
 mod echelon;
 #[cfg(feature = "rational")]
+mod jordan;
+#[cfg(feature = "rational")]
 mod regression;
 
 /// Generic exact linear algebra over an arbitrary [`Field`], by **Gaussian

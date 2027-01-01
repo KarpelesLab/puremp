@@ -99,3 +99,29 @@ uses ordinary fraction arithmetic. Compact integer blocks use signed
 64-bit or 128-bit accumulation when a bound on the sum of absolute
 products proves every partial sum fits. Larger entries retain
 multiprecision arithmetic.
+
+## Rational Jordan chains
+
+For a supplied rational eigenvalue λ, `jordan_block_lengths(&lambda)`
+gives the block sizes in ascending order, with repetitions. For a basis
+as well, `jordan_chains(&lambda)` returns a pair (B, lengths). Within
+each block the first column is an eigenvector, and applying A − λI
+moves each subsequent column one place to the left. Thus A B = B J
+with ones directly above the diagonal of each Jordan block J. Both
+operations work even if other eigenvalues are irrational or complex.
+An absent eigenvalue gives no columns. A nonsquare matrix gives `None`.
+
+```rust
+use puremp::{Matrix, Rational as Q};
+let a = Matrix::new(3, 3, [2, 3, 0, 0, 2, 0, 0, 0, 5].map(Q::from).to_vec());
+let (b, blocks) = a.jordan_chains(&Q::from(2)).unwrap();
+assert_eq!(blocks, [2]);
+let j = Matrix::new(2, 2, [2, 1, 0, 2].map(Q::from).to_vec());
+assert_eq!(a.mul(&b), b.mul(&j));
+```
+
+With N = A − λI, the rank drop from Nᵏ⁻¹ to Nᵏ counts chains of
+length at least k. The implementation tracks independent columns
+of each power and their original indices. This gives preimages for
+vectors in ker N ∩ im Nᵏ⁻¹ and avoids solving for each lift separately.
+`image_and_kernel()` also exposes the two bases from one elimination.

@@ -316,12 +316,32 @@ impl Matrix<Q> {
         Echelon::new(self, 0, None).kernel(self.cols)
     }
 
+    // During a Jordan chain calculation, retain the original column
+    // labels of the image basis to lift vectors back through a power.
+    pub(super) fn image_kernel_indices(&self) -> (Vec<usize>, Self) {
+        let e = Echelon::new(self, 0, None);
+        let kernel = e.kernel(self.cols).0;
+        (e.pivots, kernel)
+    }
+
+    /// Bases of the image and right kernel as columns, in that order.
+    /// Shares one elimination between [`Self::image_basis`] and
+    /// [`Self::right_kernel_basis`].
+    pub fn image_and_kernel(&self) -> (Self, Self) {
+        let (indices, kernel) = self.image_kernel_indices();
+        (self.select_columns(&indices), kernel)
+    }
+
+    pub(super) fn select_columns(&self, indices: &[usize]) -> Self {
+        Self::from_fn(self.rows, indices.len(), |i, j| {
+            self.get(i, indices[j]).clone()
+        })
+    }
+
     /// Basis of the image, choosing the first linearly independent columns.
     pub fn image_basis(&self) -> Self {
         let e = Echelon::new(self, 0, None);
-        Self::from_fn(self.rows, e.pivots.len(), |i, j| {
-            self.get(i, e.pivots[j]).clone()
-        })
+        self.select_columns(&e.pivots)
     }
 
     /// Solve A X = B with multiple right-hand sides. Returns the unique

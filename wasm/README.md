@@ -201,6 +201,16 @@ console.log(c.mul(r).get(0, 1).toString());  // 2
   lengths as a `Uint32Array`. `jordanBasis(x)` groups the columns by chain,
   eigenvector first. `spectralProjector(x)` gives the projection onto
   the full generalized eigenspace. See [Jordan chains](../docs/exact_linear_algebra.md#rational-jordan-chains).
+- `characteristicPolynomial()`, `minimalPolynomial()` and
+  `minimalPolynomialOn(B)` give a `RationalVector` starting at the
+  constant coefficient. The last method finds the shortest common
+  recurrence of the columns of B, AB, A²B, and so on.
+- `evaluatePolynomial(p)`, `applyPolynomial(p, B)` and
+  `evaluateRationalFunction(p, q)` take coefficients in the same format.
+  A singular q(A) throws. Use `polynomialJvp(p, E)` or `polynomialVjp(p, G)`
+  for [matrix derivatives](../docs/exact_linear_algebra.md#differentiating-matrix-functions).
+  `rationalFunctionJvp(p, q, E)` and `rationalFunctionVjp(p, q, G)`
+  give the corresponding derivatives of the quotient.
 - `drazinInverse()` inverts a square matrix on its stable image.
   `groupInverse()` requires `drazinIndex()` to be zero or one.
 - `solveColumns(b)` requires a unique solution. `solveAffine(b)`

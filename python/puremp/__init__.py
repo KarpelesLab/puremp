@@ -340,6 +340,16 @@ if hasattr(_m, "free"):
     _m.optional("jordan_chains", _M, _M, _R, _ct.POINTER(_Size), _Size, _ct.POINTER(_Size))
     _m.optional("spectral_projector", _M, _M, _R)
     _m.optional("drazin_inverse", _M, _M, _ct.POINTER(_Size))
+    _m.optional("characteristic_polynomial", _M, _M)
+    _m.optional("minimal_polynomial", _M, _M)
+    _m.optional("minimal_polynomial_on", _M, _M, _M)
+    _m.optional("evaluate_polynomial", _M, _M, _M)
+    _m.optional("apply_polynomial", _M, _M, _M, _M)
+    _m.optional("evaluate_rational_function", _M, _M, _M, _M)
+    _m.optional("polynomial_jvp", _M, _M, _M, _M)
+    _m.optional("polynomial_vjp", _M, _M, _M, _M)
+    _m.optional("rational_function_jvp", _M, _M, _M, _M, _M)
+    _m.optional("rational_function_vjp", _M, _M, _M, _M, _M)
     _m.optional("group_inverse", _M, _M)
     _m.optional("solve_affine", _M, _M, _M, _ct.POINTER(_M))
     for _name in ("image_basis", "right_kernel_basis", "pseudoinverse", "column_projector",
@@ -2713,6 +2723,52 @@ class Matrix(_MatrixBase):
         index = _Size()
         ptr = _m.require("drazin_inverse")(self, _ct.byref(index))
         return self._own(ptr, ValueError), index.value
+
+    def characteristic_polynomial(self):
+        """Coefficients of det(x I − A) for a nonempty square matrix. Coefficients start at degree zero."""
+        column = self._own(_m.require("characteristic_polynomial")(self), ValueError)
+        return tuple(x for x, in column)
+
+    def minimal_polynomial(self):
+        """Monic polynomial of least degree annihilating A. Coefficients start at degree zero."""
+        column = self._own(_m.require("minimal_polynomial")(self), ValueError)
+        return tuple(x for x, in column)
+
+    def minimal_polynomial_on(self, rhs):
+        """Shortest common recurrence of B, AB, A²B, … . Coefficients start at degree zero."""
+        column = self._own(_m.require("minimal_polynomial_on")(self, self._rhs(rhs)), ValueError)
+        return tuple(x for x, in column)
+
+    def evaluate_polynomial(self, p):
+        """Evaluate p(A), with constants acting as scalar matrices."""
+        return self._own(_m.require("evaluate_polynomial")(self, self._rhs(p)), ValueError)
+
+    def apply_polynomial(self, p, rhs):
+        """Apply p(A) to B without forming p(A)."""
+        return self._own(_m.require("apply_polynomial")(self, self._rhs(p), self._rhs(rhs)), ValueError)
+
+    def evaluate_rational_function(self, p, q):
+        """Solve q(A) X = p(A). A singular q(A) is an error."""
+        operation = _m.require("evaluate_rational_function")
+        return self._own(operation(self, self._rhs(p), self._rhs(q)), ValueError)
+
+    def polynomial_jvp(self, p, direction):
+        """Directional derivative of p(A) in direction E."""
+        return self._own(_m.require("polynomial_jvp")(self, self._rhs(p), self._rhs(direction)), ValueError)
+
+    def polynomial_vjp(self, p, upstream):
+        """Frobenius adjoint of the derivative of p(A) applied to G."""
+        return self._own(_m.require("polynomial_vjp")(self, self._rhs(p), self._rhs(upstream)), ValueError)
+
+    def rational_function_jvp(self, p, q, direction):
+        """Directional derivative of p(A) / q(A) in direction E."""
+        operation = _m.require("rational_function_jvp")
+        return self._own(operation(self, self._rhs(p), self._rhs(q), self._rhs(direction)), ValueError)
+
+    def rational_function_vjp(self, p, q, upstream):
+        """Frobenius adjoint of the derivative of p(A) / q(A) applied to G."""
+        operation = _m.require("rational_function_vjp")
+        return self._own(operation(self, self._rhs(p), self._rhs(q), self._rhs(upstream)), ValueError)
 
     def group_inverse(self):
         """Drazin inverse for index zero or one, otherwise raise ValueError."""

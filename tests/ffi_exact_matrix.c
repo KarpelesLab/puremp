@@ -49,7 +49,58 @@ static void jordan(void) {
     puremp_matrix_free(g);
 }
 
+static void polynomials(void) {
+    const int64_t data[] = {1, 2, 0, 1}, direction[] = {1, 0, 3, 0};
+    const int64_t numer[] = {0, 0, 1}, denom[] = {0, 1}, rhs[] = {1, 0};
+    PurempMatrix *a = puremp_matrix_from_i64(2, 2, data, 4);
+    PurempMatrix *e = puremp_matrix_from_i64(2, 2, direction, 4);
+    PurempMatrix *p = puremp_matrix_from_i64(3, 1, numer, 3);
+    PurempMatrix *q = puremp_matrix_from_i64(2, 1, denom, 2);
+    PurempMatrix *b = puremp_matrix_from_i64(2, 1, rhs, 2);
+    PurempMatrix *zero = puremp_matrix_new(0, 1, NULL, 0);
+    PurempMatrix *empty = puremp_matrix_new(0, 0, NULL, 0);
+    PurempMatrix *f = puremp_matrix_characteristic_polynomial(a);
+    PurempMatrix *g = puremp_matrix_minimal_polynomial(a);
+    PurempMatrix *h = puremp_matrix_minimal_polynomial_on(a, b);
+    PurempMatrix *square = puremp_matrix_evaluate_polynomial(a, p);
+    PurempMatrix *v = puremp_matrix_apply_polynomial(a, h, b);
+    PurempMatrix *r = puremp_matrix_evaluate_rational_function(a, p, q);
+    PurempMatrix *j = puremp_matrix_polynomial_jvp(a, p, e);
+    PurempMatrix *t = puremp_matrix_polynomial_vjp(a, p, e);
+    PurempMatrix *u = puremp_matrix_rational_function_jvp(a, p, q, e);
+    PurempMatrix *w = puremp_matrix_rational_function_vjp(a, p, q, e);
+    PurempMatrix *z = puremp_matrix_evaluate_polynomial(a, zero);
+    assert(!puremp_matrix_characteristic_polynomial(empty));
+    assert(!puremp_matrix_characteristic_polynomial(b));
+    assert(!puremp_matrix_minimal_polynomial(NULL));
+    assert(!puremp_matrix_minimal_polynomial_on(a, p));
+    assert(!puremp_matrix_evaluate_polynomial(a, a));
+    assert(!puremp_matrix_evaluate_rational_function(a, f, f));
+    assert(!puremp_matrix_polynomial_vjp(a, p, b));
+    assert(!puremp_matrix_rational_function_jvp(a, p, zero, e));
+    assert(!puremp_matrix_rational_function_vjp(a, p, q, NULL));
+    puremp_matrix_free(a);
+    puremp_matrix_free(e);
+    assert(puremp_matrix_rows(f) == 3 && puremp_matrix_cols(f) == 1);
+    check(f, 1, 0, "-2");
+    check(g, 2, 0, "1");
+    check(h, 0, 0, "-1");
+    check(square, 0, 1, "4");
+    check(v, 0, 0, "0");
+    check(r, 0, 1, "2");
+    check(j, 0, 1, "2");
+    check(t, 1, 0, "8");
+    check(u, 1, 0, "3");
+    check(w, 0, 0, "1");
+    check(z, 1, 1, "0");
+    PurempMatrix *all[] = {p, q, b, zero, empty, f, g, h, square, v, r, j, t, u, w, z};
+    for (size_t k = 0; k < sizeof all / sizeof *all; ++k) {
+        puremp_matrix_free(all[k]);
+    }
+}
+
 int main(void) {
+    polynomials();
     jordan();
     const int64_t data[] = {0, 0, 0, 1, 2, 1, 2, 4, 2};
     const int64_t rhs[] = {9, 2, 4};

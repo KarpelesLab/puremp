@@ -7,6 +7,31 @@ from puremp import Matrix, Rational
 
 
 class ExactRegression(unittest.TestCase):
+    def test_polynomials_and_derivatives(self):
+        a = Matrix([[1, 2], [0, 1]])
+        e = Matrix([[1, 0], [3, 0]])
+        p, q = (0, 0, 1), [0, 1]
+        self.assertEqual(a.characteristic_polynomial(), (1, -2, 1))
+        self.assertEqual(a.minimal_polynomial(), (1, -2, 1))
+        self.assertEqual(a.minimal_polynomial_on([1, 0]), (-1, 1))
+        self.assertEqual(a.minimal_polynomial_on(e), a.minimal_polynomial())
+        self.assertEqual(a.evaluate_polynomial(iter(p)), a @ a)
+        self.assertEqual(a.evaluate_polynomial([]), a - a)
+        self.assertEqual(a.apply_polynomial(p, [1, 2]), Matrix([[9], [2]]))
+        self.assertEqual(a.evaluate_rational_function(p, q), a)
+        self.assertEqual(a.polynomial_jvp(p, e), a @ e + e @ a)
+        self.assertEqual(a.polynomial_vjp(p, e), a.T @ e + e @ a.T)
+        self.assertEqual(a.rational_function_jvp(p, q, e), e)
+        self.assertEqual(a.rational_function_vjp(p, q, e), e)
+        self.assertEqual(Matrix([]).minimal_polynomial(), (1,))
+        self.assertRaises(ValueError, Matrix([]).characteristic_polynomial)
+        self.assertRaises(ValueError, a.evaluate_polynomial, e)
+        self.assertRaises(ValueError, a.minimal_polynomial_on, [1])
+        self.assertRaises(ValueError, a.evaluate_rational_function, p, [-1, 1])
+        self.assertRaises(ValueError, a.polynomial_jvp, p, Matrix([[1, 2]]))
+        self.assertRaises(ValueError, a.rational_function_vjp, p, [], e)
+        self.assertRaises(TypeError, a.evaluate_polynomial, '123')
+
     def test_singular_dynamics(self):
         a = Matrix([[0, 2, 0], [0, 0, 0], [0, 0, 5]])
         self.assertEqual(a.image_and_kernel(), (a.image_basis(), a.right_kernel_basis()))

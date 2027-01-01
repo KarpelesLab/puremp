@@ -1327,6 +1327,24 @@ test('rational matrices retain exact factors, projections and minimum-norm fits'
     };
     const entries = a => Array.from({length:a.rows * a.cols},
         (_, k) => a.get(Math.floor(k / a.cols), k % a.cols).toString());
+    const coeffs = v => Array.from({length:v.length}, (_,i) => v.get(i).toString());
+    const x = exact(2,2,[1,2,0,1]), e = exact(2,2,[1,0,3,0]);
+    const num = vector([0,0,1]), den = vector([0,1]), rhs = exact(2,1,[1,0]);
+    assert.deepEqual(coeffs(x.characteristicPolynomial()), ['1','-2','1']);
+    assert.deepEqual(coeffs(x.minimalPolynomial()), ['1','-2','1']);
+    assert.deepEqual(coeffs(x.minimalPolynomialOn(rhs)), ['-1','1']);
+    assert.deepEqual(entries(x.evaluatePolynomial(num)), entries(x.mul(x)));
+    assert.deepEqual(entries(x.applyPolynomial(num,rhs)), ['1','0']);
+    assert.deepEqual(entries(x.evaluateRationalFunction(num,den)), entries(x));
+    assert.deepEqual(entries(x.polynomialJvp(num,e)), ['8','2','6','6']);
+    assert.deepEqual(entries(x.polynomialVjp(num,e)), ['2','0','8','0']);
+    assert.deepEqual(entries(x.rationalFunctionJvp(num,den,e)), entries(e));
+    assert.deepEqual(entries(x.rationalFunctionVjp(num,den,e)), entries(e));
+    assert.throws(() => exact(0,0,[]).characteristicPolynomial());
+    assert.throws(() => rhs.minimalPolynomial());
+    assert.throws(() => x.evaluateRationalFunction(num,x.minimalPolynomial()));
+    assert.throws(() => x.polynomialJvp(num,rhs));
+    assert.throws(() => x.rationalFunctionVjp(num,vector([]),e));
     const a = exact(3,3,[0,0,0, 1,2,1, 2,4,2]);
     const b = exact(3,1,[9,2,4]);
     assert.equal(a.rank(), 1);

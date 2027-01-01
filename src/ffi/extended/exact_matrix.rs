@@ -237,6 +237,76 @@ operation! {
     fn puremp_matrix_group_inverse(a:PurempMatrix)->PurempMatrix {a.group_inverse()}
 }
 
+fn polynomial(column: &M) -> Option<crate::Poly<Rational>> {
+    (column.cols() == 1).then(|| crate::Poly::new(column.as_slice().to_vec()))
+}
+
+fn coefficients(p: crate::Poly<Rational>) -> Option<M> {
+    M::try_new(p.coeffs().len(), 1, p.into_coeffs())
+}
+
+operation! {
+    /// Coefficients of det(x I − A) for a nonempty square matrix.
+    fn puremp_matrix_characteristic_polynomial(a: PurempMatrix) -> PurempMatrix {
+        (a.is_square() && a.rows() > 0).then_some(())?;
+        coefficients(a.characteristic_polynomial())
+    }
+}
+operation! {
+    /// Monic polynomial of least degree annihilating A.
+    fn puremp_matrix_minimal_polynomial(a: PurempMatrix) -> PurempMatrix {
+        coefficients(a.minimal_polynomial()?)
+    }
+}
+operation! {
+    /// Shortest common recurrence of B, AB, A²B, … .
+    fn puremp_matrix_minimal_polynomial_on(a: PurempMatrix, b: PurempMatrix) -> PurempMatrix {
+        coefficients(a.minimal_polynomial_on(b)?)
+    }
+}
+operation! {
+    /// Evaluate p(A), with constants acting as scalar matrices.
+    fn puremp_matrix_evaluate_polynomial(a: PurempMatrix, p: PurempMatrix) -> PurempMatrix {
+        a.evaluate_polynomial(&polynomial(p)?)
+    }
+}
+operation! {
+    /// Apply p(A) to B without forming p(A).
+    fn puremp_matrix_apply_polynomial(a: PurempMatrix, p: PurempMatrix, b: PurempMatrix) -> PurempMatrix {
+        a.apply_polynomial(&polynomial(p)?, b)
+    }
+}
+operation! {
+    /// Solve q(A) X = p(A). A singular q(A) is an error.
+    fn puremp_matrix_evaluate_rational_function(a: PurempMatrix, p: PurempMatrix, q: PurempMatrix) -> PurempMatrix {
+        a.evaluate_rational_function(&polynomial(p)?, &polynomial(q)?)
+    }
+}
+operation! {
+    /// Directional derivative of p(A) in direction E.
+    fn puremp_matrix_polynomial_jvp(a: PurempMatrix, p: PurempMatrix, e: PurempMatrix) -> PurempMatrix {
+        a.polynomial_jvp(&polynomial(p)?, e)
+    }
+}
+operation! {
+    /// Frobenius adjoint of the derivative of p(A) applied to G.
+    fn puremp_matrix_polynomial_vjp(a: PurempMatrix, p: PurempMatrix, g: PurempMatrix) -> PurempMatrix {
+        a.polynomial_vjp(&polynomial(p)?, g)
+    }
+}
+operation! {
+    /// Directional derivative of p(A) / q(A) in direction E.
+    fn puremp_matrix_rational_function_jvp(a: PurempMatrix, p: PurempMatrix, q: PurempMatrix, e: PurempMatrix) -> PurempMatrix {
+        a.rational_function_jvp(&polynomial(p)?, &polynomial(q)?, e)
+    }
+}
+operation! {
+    /// Frobenius adjoint of the derivative of p(A) / q(A) applied to G.
+    fn puremp_matrix_rational_function_vjp(a: PurempMatrix, p: PurempMatrix, q: PurempMatrix, g: PurempMatrix) -> PurempMatrix {
+        a.rational_function_vjp(&polynomial(p)?, &polynomial(q)?, g)
+    }
+}
+
 /// Drazin inverse, optionally writing the index on success.
 ///
 /// # Safety

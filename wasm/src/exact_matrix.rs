@@ -3,7 +3,7 @@ use crate::{
     JsResult, Q, Rational, bounded,
     matrix::{MAX_ENTRIES, index, shape},
 };
-use puremp::Matrix;
+use puremp::{Matrix, Poly};
 use wasm_bindgen::prelude::*;
 
 /// An owned sequence of exact rational coefficients.
@@ -206,6 +206,116 @@ impl RationalMatrix {
             .ok_or_else(invalid)?
             .pop()
             .unwrap_or(0))
+    }
+
+    /// Coefficients of det(x I − A) for a nonempty square matrix.
+    #[wasm_bindgen(js_name=characteristicPolynomial)]
+    pub fn characteristic_polynomial(&self) -> JsResult<RationalVector> {
+        if !self.0.is_square() || self.rows() == 0 {
+            return Err(invalid());
+        }
+        Ok(RationalVector(
+            self.0.characteristic_polynomial().into_coeffs(),
+        ))
+    }
+
+    /// Monic polynomial of least degree annihilating A.
+    #[wasm_bindgen(js_name=minimalPolynomial)]
+    pub fn minimal_polynomial(&self) -> JsResult<RationalVector> {
+        Ok(RationalVector(
+            self.0
+                .minimal_polynomial()
+                .ok_or_else(invalid)?
+                .into_coeffs(),
+        ))
+    }
+
+    /// Shortest common recurrence of B, AB, A²B, … .
+    #[wasm_bindgen(js_name=minimalPolynomialOn)]
+    pub fn minimal_polynomial_on(&self, b: &Self) -> JsResult<RationalVector> {
+        Ok(RationalVector(
+            self.0
+                .minimal_polynomial_on(&b.0)
+                .ok_or_else(invalid)?
+                .into_coeffs(),
+        ))
+    }
+
+    /// Evaluate p(A), with constants acting as scalar matrices.
+    #[wasm_bindgen(js_name=evaluatePolynomial)]
+    pub fn evaluate_polynomial(&self, p: &RationalVector) -> JsResult<Self> {
+        self.0
+            .evaluate_polynomial(&Poly::new(p.0.clone()))
+            .map(Self)
+            .ok_or_else(invalid)
+    }
+
+    /// Apply p(A) to B without forming p(A).
+    #[wasm_bindgen(js_name=applyPolynomial)]
+    pub fn apply_polynomial(&self, p: &RationalVector, b: &Self) -> JsResult<Self> {
+        self.0
+            .apply_polynomial(&Poly::new(p.0.clone()), &b.0)
+            .map(Self)
+            .ok_or_else(invalid)
+    }
+
+    /// Solve q(A) X = p(A). A singular q(A) is an error.
+    #[wasm_bindgen(js_name=evaluateRationalFunction)]
+    pub fn evaluate_rational_function(
+        &self,
+        p: &RationalVector,
+        q: &RationalVector,
+    ) -> JsResult<Self> {
+        self.0
+            .evaluate_rational_function(&Poly::new(p.0.clone()), &Poly::new(q.0.clone()))
+            .map(Self)
+            .ok_or_else(|| JsError::new("invalid dimensions or singular denominator"))
+    }
+
+    /// Directional derivative of p(A) in direction E.
+    #[wasm_bindgen(js_name=polynomialJvp)]
+    pub fn polynomial_jvp(&self, p: &RationalVector, e: &Self) -> JsResult<Self> {
+        self.0
+            .polynomial_jvp(&Poly::new(p.0.clone()), &e.0)
+            .map(Self)
+            .ok_or_else(invalid)
+    }
+
+    /// Frobenius adjoint of the derivative of p(A) applied to G.
+    #[wasm_bindgen(js_name=polynomialVjp)]
+    pub fn polynomial_vjp(&self, p: &RationalVector, g: &Self) -> JsResult<Self> {
+        self.0
+            .polynomial_vjp(&Poly::new(p.0.clone()), &g.0)
+            .map(Self)
+            .ok_or_else(invalid)
+    }
+
+    /// Directional derivative of p(A) / q(A) in direction E.
+    #[wasm_bindgen(js_name=rationalFunctionJvp)]
+    pub fn rational_function_jvp(
+        &self,
+        p: &RationalVector,
+        q: &RationalVector,
+        e: &Self,
+    ) -> JsResult<Self> {
+        self.0
+            .rational_function_jvp(&Poly::new(p.0.clone()), &Poly::new(q.0.clone()), &e.0)
+            .map(Self)
+            .ok_or_else(|| JsError::new("invalid dimensions or singular denominator"))
+    }
+
+    /// Frobenius adjoint of the derivative of p(A) / q(A) applied to G.
+    #[wasm_bindgen(js_name=rationalFunctionVjp)]
+    pub fn rational_function_vjp(
+        &self,
+        p: &RationalVector,
+        q: &RationalVector,
+        g: &Self,
+    ) -> JsResult<Self> {
+        self.0
+            .rational_function_vjp(&Poly::new(p.0.clone()), &Poly::new(q.0.clone()), &g.0)
+            .map(Self)
+            .ok_or_else(|| JsError::new("invalid dimensions or singular denominator"))
     }
 
     #[wasm_bindgen(js_name=groupInverse)]

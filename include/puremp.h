@@ -1845,6 +1845,22 @@ PurempMatrix *puremp_matrix_spectral_projector(const PurempMatrix *a, const Pure
 PurempMatrix *puremp_matrix_drazin_inverse(const PurempMatrix *a, size_t *index);
 PurempMatrix *puremp_matrix_group_inverse(const PurempMatrix *a); /* NULL for index > 1 */
 
+/* Polynomial inputs and results are single columns in ascending order
+ * of degree. An empty column represents zero. All require square A.
+ * The characteristic polynomial also requires A to be nonempty.
+ * A singular q(A) returns NULL, even for a removable singularity.
+ * E and G have the shape of A. Derivatives hold coefficients fixed. */
+PurempMatrix *puremp_matrix_characteristic_polynomial(const PurempMatrix *a);
+PurempMatrix *puremp_matrix_minimal_polynomial(const PurempMatrix *a);
+PurempMatrix *puremp_matrix_minimal_polynomial_on(const PurempMatrix *a, const PurempMatrix *b);
+PurempMatrix *puremp_matrix_evaluate_polynomial(const PurempMatrix *a, const PurempMatrix *p);
+PurempMatrix *puremp_matrix_apply_polynomial(const PurempMatrix *a, const PurempMatrix *p, const PurempMatrix *b);
+PurempMatrix *puremp_matrix_evaluate_rational_function(const PurempMatrix *a, const PurempMatrix *p, const PurempMatrix *q);
+PurempMatrix *puremp_matrix_polynomial_jvp(const PurempMatrix *a, const PurempMatrix *p, const PurempMatrix *e);
+PurempMatrix *puremp_matrix_polynomial_vjp(const PurempMatrix *a, const PurempMatrix *p, const PurempMatrix *g);
+PurempMatrix *puremp_matrix_rational_function_jvp(const PurempMatrix *a, const PurempMatrix *p, const PurempMatrix *q, const PurempMatrix *e);
+PurempMatrix *puremp_matrix_rational_function_vjp(const PurempMatrix *a, const PurempMatrix *p, const PurempMatrix *q, const PurempMatrix *g);
+
 /* Exact minimum-norm fits with any number of observation columns.
  * Weights form a nonnegative column of length rows(A). They multiply
  * squared residuals directly. The penalty is lambda^2 times the squared

@@ -1179,6 +1179,32 @@ True
 
 ```
 
+[Matrix polynomials](../docs/exact_linear_algebra.md#matrix-polynomials-and-recurrences)
+use coefficients from the constant term up. `characteristic_polynomial()`
+requires a nonempty square matrix. `minimal_polynomial_on(rhs)` finds
+the shortest recurrence for a vector or a set of columns.
+
+```pycon
+>>> a = Matrix([[1, 2], [0, 1]])
+>>> a.minimal_polynomial() == (1, -2, 1)
+True
+>>> a.minimal_polynomial_on([1, 0]) == (-1, 1)
+True
+>>> a.apply_polynomial([0, 0, 1], [1, 2]) == Matrix([[9], [2]])
+True
+>>> a.evaluate_polynomial([0, 0, 1]) == a @ a
+True
+>>> a.evaluate_rational_function([0, 0, 1], [0, 1]) == a
+True
+
+```
+
+Use `polynomial_jvp(p, direction)` and `polynomial_vjp(p, upstream)`
+for forward and reverse derivatives with respect to the matrix.
+`rational_function_jvp` and `rational_function_vjp` take p and q
+before the direction or upstream gradient. A singular q(A) raises
+`ValueError` even when numerator and denominator share a factor.
+
 For a square matrix, `jordan_chains(x)` returns a basis at a rational
 eigenvalue x and a tuple of chain lengths. `spectral_projector(x)`
 projects onto that generalized eigenspace. Both default to zero.

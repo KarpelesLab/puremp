@@ -242,7 +242,7 @@ pub(super) fn kl<const GRAD: bool>(
             .map(|(x, y)| shifted_gap(x, &xs[i], y, &ys[i], w))
             .collect::<Result<Vec<_>>>()?;
         if gaps.iter().all(is_zero) {
-            let zeros = || alloc::vec![Float::zero(p); if GRAD {xs.len()} else {0}];
+            let zeros = || Float::zeros(if GRAD { xs.len() } else { 0 }, p);
             return Ok(Some((Float::zero(p), zeros(), zeros())));
         }
         let a = Mass::new(xs, i, w)?;

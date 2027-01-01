@@ -159,7 +159,7 @@ impl Support {
         let den = ku.square().mul_u64(4);
         root.evaluate(p, m, |eval| {
             let mut out = if output {
-                vec![Float::zero(p); self.x.len()]
+                Float::zeros(self.x.len(), p)
             } else {
                 Vec::new()
             };
@@ -221,7 +221,7 @@ impl Support {
         }
         let c = self.u.mul(&root.d).mul_u64(k).mul_u64(k).mul_u64(2);
         root.evaluate(p, m, |eval| {
-            let mut out = vec![Float::zero(p); self.x.len()];
+            let mut out = Float::zeros(self.x.len(), p);
             for &i in self.active() {
                 // With sᵢ = √pᵢ the Jacobian is diag(s) − s sᵀ/Σs.
                 // Rationalize the denominator using Σs = √D/(2u).

@@ -49,12 +49,29 @@ static void categorical(const PurempFMatrix *x, const PurempFMatrix *v) {
                      0.12011450695827752, .25, -.25, -0.23105857863000487, 0.23105857863000487});
     assert(!puremp_fmatrix_softmax_kl_divergence_with_gradients(x, NULL, 53, 0));
     check(puremp_fmatrix_softmax_kl_divergence(x, x, 53, 0), 2, 1, (double[]){0, 0});
+    check(puremp_fmatrix_softmax_kl_divergence_with_gradients(v, v, 53, 0),
+          2, 5, (double[10]){0});
     check(puremp_fmatrix_softmax_cross_entropy(x, labels, 2, 53, 0), 2, 1, (double[]){h, h});
     check(puremp_fmatrix_softmax_cross_entropy_with_gradient(x, labels, 2, 53, 0),
           2, 3, (double[]){h, -.5, .5, h, .5, -.5});
     check(puremp_fmatrix_softmax_weighted_cross_entropy(x, v, 53, 0), 2, 1, (double[]){h, h});
     check(puremp_fmatrix_softmax_weighted_cross_entropy_with_gradient(x, v, 53, 0),
           2, 3, (double[]){h, -.5, .5, h, .5, -.5});
+    check(puremp_fmatrix_sparsemax(x, 53, 0), 2, 2, (double[]){.5, .5, .5, .5});
+    check(puremp_fmatrix_sparsemax_jvp(x, v, 53, 0), 2, 2, (double[]){.5, -.5, -.5, .5});
+    assert(!puremp_fmatrix_sparsemax_jvp(v, v, 53, 0));
+    check(puremp_fmatrix_sparsemax_directional_derivative(v, v, 53, 0),
+          2, 2, (double[]){0, 0, 0, 0});
+    check(puremp_fmatrix_sparsemax_loss(x, labels, 2, 53, 0), 2, 1, (double[]){.25, .25});
+    check(puremp_fmatrix_sparsemax_loss_with_gradient(x, labels, 2, 53, 0),
+          2, 3, (double[]){.25, -.5, .5, .25, .5, -.5});
+    check(puremp_fmatrix_entmax15(x, 53, 0), 2, 2, (double[]){.5, .5, .5, .5});
+    const double a = .3535533905932738, b = .39052429175126996;
+    check(puremp_fmatrix_entmax15_jvp(x, v, 53, 0), 2, 2, (double[]){a, -a, -a, a});
+    check(puremp_fmatrix_entmax15_loss(x, labels, 2, 53, 0), 2, 1, (double[]){b, b});
+    check(puremp_fmatrix_entmax15_loss_with_gradient(x, labels, 2, 53, 0),
+          2, 3, (double[]){b, -.5, .5, b, .5, -.5});
+    assert(!puremp_fmatrix_entmax15_loss(x, NULL, 2, 53, 0));
     assert(!puremp_fmatrix_softmax_weighted_cross_entropy(v, x, 53, 0));
     assert(!puremp_fmatrix_softmax_cross_entropy(x, NULL, 2, 53, 0));
     assert(!puremp_fmatrix_softmax_cross_entropy(x, labels, 1, 53, 0));

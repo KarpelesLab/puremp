@@ -1917,7 +1917,8 @@ PurempFMatrix *puremp_float_binary_cross_entropy_with_logits_and_gradient(
 
 /* Each row is an independent nonempty vector. Paired inputs must have
  * the same shape. JVP applies the Jacobian to a direction v. Reductions
- * return one column. All probabilities use logits and losses are in nats.
+ * return one column. All probabilities use logits. Logarithmic losses
+ * are in nats.
  * Errors (including an uncertified result) return NULL. */
 PurempFMatrix *puremp_fmatrix_softmax(const PurempFMatrix *x, uint64_t precision, int rounding);
 PurempFMatrix *puremp_fmatrix_log_softmax(const PurempFMatrix *x, uint64_t precision, int rounding);
@@ -1938,6 +1939,23 @@ PurempFMatrix *puremp_fmatrix_softmax_kl_divergence_with_gradients(const PurempF
 PurempFMatrix *puremp_fmatrix_softmax_cross_entropy(const PurempFMatrix *x,
     const size_t *targets, size_t count, uint64_t precision, int rounding);
 PurempFMatrix *puremp_fmatrix_softmax_cross_entropy_with_gradient(const PurempFMatrix *x,
+    const size_t *targets, size_t count, uint64_t precision, int rounding);
+/* Sparse probability transforms and their Fenchel-Young losses.
+ * Each loss uses the same target and gradient layout as cross-entropy.
+ * At a support boundary sparsemax_jvp returns NULL. The directional
+ * derivative from the right remains defined. */
+PurempFMatrix *puremp_fmatrix_sparsemax(const PurempFMatrix *x, uint64_t precision, int rounding);
+PurempFMatrix *puremp_fmatrix_sparsemax_jvp(const PurempFMatrix *x, const PurempFMatrix *v, uint64_t precision, int rounding);
+PurempFMatrix *puremp_fmatrix_sparsemax_directional_derivative(const PurempFMatrix *x, const PurempFMatrix *v, uint64_t precision, int rounding);
+PurempFMatrix *puremp_fmatrix_entmax15(const PurempFMatrix *x, uint64_t precision, int rounding);
+PurempFMatrix *puremp_fmatrix_entmax15_jvp(const PurempFMatrix *x, const PurempFMatrix *v, uint64_t precision, int rounding);
+PurempFMatrix *puremp_fmatrix_sparsemax_loss(const PurempFMatrix *x,
+    const size_t *targets, size_t count, uint64_t precision, int rounding);
+PurempFMatrix *puremp_fmatrix_sparsemax_loss_with_gradient(const PurempFMatrix *x,
+    const size_t *targets, size_t count, uint64_t precision, int rounding);
+PurempFMatrix *puremp_fmatrix_entmax15_loss(const PurempFMatrix *x,
+    const size_t *targets, size_t count, uint64_t precision, int rounding);
+PurempFMatrix *puremp_fmatrix_entmax15_loss_with_gradient(const PurempFMatrix *x,
     const size_t *targets, size_t count, uint64_t precision, int rounding);
 /* Soft labels. Nonnegative weights must match the logits in shape
  * and have positive row sums. The gradient form appends one column

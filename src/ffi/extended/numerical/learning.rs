@@ -66,6 +66,23 @@ macro_rules! vectors {
     (@dir $ignore:ident, $b:ident) => { $b };
 }
 
+vectors!(puremp_fmatrix_sparsemax, checked_sparsemax);
+vectors!(
+    puremp_fmatrix_sparsemax_jvp,
+    checked_sparsemax_jvp,
+    direction = v
+);
+vectors!(
+    puremp_fmatrix_sparsemax_directional_derivative,
+    checked_sparsemax_directional_derivative,
+    direction = v
+);
+vectors!(puremp_fmatrix_entmax15, checked_entmax15);
+vectors!(
+    puremp_fmatrix_entmax15_jvp,
+    checked_entmax15_jvp,
+    direction = v
+);
 vectors!(puremp_fmatrix_softmax, checked_softmax);
 vectors!(puremp_fmatrix_log_softmax, checked_log_softmax);
 vectors!(
@@ -203,9 +220,13 @@ operation! {
 }
 
 macro_rules! categorical {
-    ($name:ident, $gradient:literal) => {
+    ($value:ident, $pair:ident, $method:ident, $both:ident) => {
+        categorical!(@op $value, $method, $both, false);
+        categorical!(@op $pair, $method, $both, true);
+    };
+    (@op $name:ident, $method:ident, $both:ident, $gradient:literal) => {
         /// One target index per row. The first result column holds losses
-        /// in nats. With gradients the remaining columns hold derivatives.
+        /// and the remaining columns hold derivatives when requested.
         ///
         /// # Safety
         /// The matrix is null or live. A non-null targets pointer must
@@ -238,12 +259,12 @@ macro_rules! categorical {
                 let result = rows(x, None, width, |i, a, _, out| {
                     if $gradient {
                         let (loss, grad) =
-                            Float::checked_softmax_cross_entropy_with_gradient(a, labels[i], p, m)
+                            Float::$both(a, labels[i], p, m)
                                 .ok()?;
                         out.push(loss);
                         out.extend(grad);
                     } else {
-                        out.push(Float::checked_softmax_cross_entropy(a, labels[i], p, m).ok()?);
+                        out.push(Float::$method(a, labels[i], p, m).ok()?);
                     }
                     Some(())
                 })?;
@@ -252,8 +273,24 @@ macro_rules! categorical {
         }
     };
 }
-categorical!(puremp_fmatrix_softmax_cross_entropy, false);
-categorical!(puremp_fmatrix_softmax_cross_entropy_with_gradient, true);
+categorical!(
+    puremp_fmatrix_softmax_cross_entropy,
+    puremp_fmatrix_softmax_cross_entropy_with_gradient,
+    checked_softmax_cross_entropy,
+    checked_softmax_cross_entropy_with_gradient
+);
+categorical!(
+    puremp_fmatrix_sparsemax_loss,
+    puremp_fmatrix_sparsemax_loss_with_gradient,
+    checked_sparsemax_loss,
+    checked_sparsemax_loss_with_gradient
+);
+categorical!(
+    puremp_fmatrix_entmax15_loss,
+    puremp_fmatrix_entmax15_loss_with_gradient,
+    checked_entmax15_loss,
+    checked_entmax15_loss_with_gradient
+);
 
 // Safety: a non-null pointer references count readable bytes. Convert to
 // owned Booleans before distributing any work across threads.

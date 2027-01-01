@@ -4,7 +4,7 @@ use super::{
     normalization::{align, exact, precision, scale},
 };
 use crate::{Error, Int, Result};
-use alloc::{vec, vec::Vec};
+use alloc::vec::Vec;
 
 mod entmax;
 
@@ -83,7 +83,7 @@ impl Support {
     }
 
     fn probabilities(&self, target: Option<usize>, p: u64, m: RoundingMode) -> Result<Vec<Float>> {
-        let mut out = vec![Float::zero(p); self.x.len()];
+        let mut out = Float::zeros(self.x.len(), p);
         if let Some(j) = target {
             out[j] = Float::from_int(&Int::MINUS_ONE, p, m);
         }
@@ -154,7 +154,7 @@ impl Support {
             n += 1;
         }
         let d = exact(&Int::from(n));
-        let mut out = vec![Float::zero(p); self.x.len()];
+        let mut out = Float::zeros(self.x.len(), p);
         for &i in self.active().iter().chain(&ties).take(n as usize) {
             let a = v[i].mul_u64(n).sub(&sum);
             out[i] = exact(&a).checked_div(&d, p, m)?.checked_ldexp(e)?;

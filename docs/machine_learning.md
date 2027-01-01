@@ -323,7 +323,11 @@ block or matrix. A length error leaves the destination unchanged.
 
 With `matrix` enabled, use `MxMatrix::to_planes` and `from_planes`
 to exchange two row-major tensors. The element tensor has the
-logical matrix shape. The E8M0 tensor has one column per block.
+logical matrix shape. The E8M0 tensor has shape
+`[rows, ceil(cols/32)]`. A short final block in a row has one
+scale. Its elements run directly into the next row's elements,
+even when the next row starts inside a byte. Only the unused high
+bits of the final byte are zero-padded.
 
 | Format | ONNX element type | `ml_dtypes` element dtype |
 | --- | --- | --- |
@@ -347,9 +351,13 @@ Keep the two tensor names, shapes and types alongside the payloads.
 ### Quantized linear layers
 
 With `matrix` enabled, `MxMatrix` stores feature vectors in rows.
-The width is a positive multiple of 32. Each block has its own scale.
-Use `quantize_with_scales` to supply the codes in row-major order.
-The packed representation concatenates the bytes of successive blocks.
+`quantize` and `quantize_with_scales` require a positive multiple
+of 32 columns. For any positive width use `quantize_padded`, with
+either `None` or an explicit row-major scale tensor. The local
+`to_bytes` representation always writes complete blocks. It fills
+the unused codes with positive zeros, which `from_bytes` checks
+when reading a partial row. Decoding, signed-zero handling and
+matrix products use only the logical columns.
 
 ```rust
 use puremp::{Float, FloatFormat::{E2M1, E4M3Fn}, Matrix, MxMatrix, RoundingMode::Nearest};

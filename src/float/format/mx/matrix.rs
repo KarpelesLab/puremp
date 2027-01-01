@@ -20,10 +20,11 @@ pub struct MxMatrix {
 
 fn block_count(format: FloatFormat, rows: usize, cols: usize) -> Result<usize> {
     limits(format, 127)?;
-    if cols == 0 || !cols.is_multiple_of(32) {
+    if cols == 0 {
         return Err(Error::Domain);
     }
-    Ok(rows.checked_mul(cols).ok_or(Error::Overflow)? / 32)
+    rows.checked_mul(cols).ok_or(Error::Overflow)?;
+    Ok(rows * cols.div_ceil(32))
 }
 
 impl MxMatrix {
@@ -50,6 +51,22 @@ impl MxMatrix {
         scales: Option<&[u8]>,
         mode: RoundingMode,
     ) -> Result<Self> {
+        if !x.cols().is_multiple_of(32) {
+            return Err(Error::Domain);
+        }
+        Self::quantize_padded(format, x, scales, mode)
+    }
+
+    /// Quantize rows of any positive width, padding the last block
+    /// in each row with positive zeros. Decoding and multiplication
+    /// use the original width. Supply one E8M0 scale per block or
+    /// `None` to select each scale from the active values.
+    pub fn quantize_padded(
+        format: FloatFormat,
+        x: &Matrix<Float>,
+        scales: Option<&[u8]>,
+        mode: RoundingMode,
+    ) -> Result<Self> {
         let (rows, cols) = (x.rows(), x.cols());
         let count = block_count(format, rows, cols)?;
         if scales.is_some_and(|s| s.len() != count) {
@@ -59,11 +76,11 @@ impl MxMatrix {
         blocks
             .try_reserve_exact(count)
             .map_err(|_| Error::ResourceLimit)?;
-        for (i, chunk) in x.as_slice().as_chunks::<32>().0.iter().enumerate() {
-            blocks.push(match scales {
-                None => MxBlock::quantize(format, chunk, mode)?,
-                Some(s) => MxBlock::quantize_with_scale(format, s[i], chunk, mode)?,
-            });
+        for row in x.as_slice().chunks_exact(cols) {
+            for chunk in row.chunks(32) {
+                let scale = scales.map(|s| s[blocks.len()]);
+                blocks.push(MxBlock::quantize_chunk(format, scale, chunk, mode)?);
+            }
         }
         Ok(Self {
             format,
@@ -88,7 +105,13 @@ impl MxMatrix {
         self.format
     }
 
-    /// Consecutive blocks in row-major order.
+    /// Width of the E8M0 scale tensor.
+    pub fn blocks_per_row(&self) -> usize {
+        self.cols.div_ceil(32)
+    }
+
+    /// Consecutive blocks in row-major order. The unused lanes of a
+    /// partial block are positive zeros.
     pub fn blocks(&self) -> &[MxBlock] {
         &self.blocks
     }
@@ -98,8 +121,8 @@ impl MxMatrix {
         let mut data = Vec::new();
         data.try_reserve_exact(self.rows * self.cols)
             .map_err(|_| Error::ResourceLimit)?;
-        for b in &self.blocks {
-            data.extend(b.values());
+        for row in self.blocks.chunks_exact(self.blocks_per_row()) {
+            data.extend(row.iter().flat_map(MxBlock::values).take(self.cols));
         }
         Ok(Matrix::new(self.rows, self.cols, data))
     }
@@ -132,6 +155,7 @@ impl MxMatrix {
 
     /// Read exactly one packed matrix. Reject trailing or missing bytes,
     /// unsupported element formats and nonfinite scales or elements.
+    /// A partial row ends with a full block whose unused codes must be zero.
     pub fn from_bytes(format: FloatFormat, rows: usize, cols: usize, data: &[u8]) -> Result<Self> {
         let count = block_count(format, rows, cols)?;
         let stride = 1 + 4 * format.bit_width() as usize;
@@ -145,6 +169,14 @@ impl MxMatrix {
         for bytes in data.chunks_exact(stride) {
             blocks.push(MxBlock::from_bytes(format, bytes)?);
         }
+        let tail = cols % 32;
+        if tail != 0
+            && blocks
+                .chunks_exact(cols.div_ceil(32))
+                .any(|row| row[row.len() - 1].codes()[tail..].iter().any(|&b| b != 0))
+        {
+            return Err(Error::Domain);
+        }
         Ok(Self {
             format,
             rows,
@@ -154,7 +186,7 @@ impl MxMatrix {
     }
 
     fn row(&self, i: usize) -> &[MxBlock] {
-        let w = self.cols / 32;
+        let w = self.blocks_per_row();
         &self.blocks[i * w..(i + 1) * w]
     }
 
@@ -209,7 +241,8 @@ impl MxMatrix {
         out.try_reserve_exact(len)
             .map_err(|_| Error::ResourceLimit)?;
         let symmetric = core::ptr::eq(self, weights);
-        let dot = |i, j| MxBlock::checked_dot(self.row(i), weights.row(j), p, mode);
+        let padding = self.cols.wrapping_neg() % 32;
+        let dot = |i, j| MxBlock::dot_active(self.row(i), weights.row(j), padding, p, mode);
         #[cfg(feature = "parallel")]
         if PAR {
             // Split by entries to support a single query with many weights.

@@ -84,3 +84,91 @@ fn bad_planes() {
         Err(Error::Overflow)
     );
 }
+
+#[test]
+fn partial_blocks_preserve_logical_shape_and_bit_order() -> Result<()> {
+    for f in [E2M1, E2M3, E3M2, E4M3Fn, E5M2] {
+        for n in 1..=97 {
+            let c = codes(f, 3 * n);
+            let s = (0..3 * n.div_ceil(32))
+                .map(|j| 120 + j as u8)
+                .collect::<Vec<_>>();
+            let x = MxMatrix::from_planes(f, 3, n, Bytes, &c, &s)?;
+            assert_eq!(x.blocks_per_row(), n.div_ceil(32));
+            assert_eq!(x.to_planes(Bytes), (c.clone(), s.clone()));
+            let width = f.bit_width() as usize;
+            let mut expected = vec![0; (3 * n * width).div_ceil(8)];
+            for (i, code) in c.iter().enumerate() {
+                for k in 0..width {
+                    let bit = i * width + k;
+                    expected[bit / 8] |= ((code >> k) & 1) << (bit % 8);
+                }
+            }
+            assert_eq!(x.to_planes(Packed), (expected.clone(), s.clone()));
+            assert_eq!(MxMatrix::from_planes(f, 3, n, Packed, &expected, &s)?, x);
+            if !(3 * n * width).is_multiple_of(8) {
+                *expected.last_mut().unwrap() |= 128;
+                assert_eq!(
+                    MxMatrix::from_planes(f, 3, n, Packed, &expected, &s),
+                    Err(Error::Domain)
+                );
+            }
+            let mut raw = x.to_bytes();
+            assert_eq!(MxMatrix::from_bytes(f, 3, n, &raw)?, x);
+            if !n.is_multiple_of(32) {
+                raw[x.byte_len() / 3 - 1] |= 128;
+                assert_eq!(MxMatrix::from_bytes(f, 3, n, &raw), Err(Error::Domain));
+            }
+            let values = x.decode()?;
+            assert_eq!((values.rows(), values.cols()), (3, n));
+            assert_eq!(
+                MxMatrix::quantize_padded(f, &values, Some(&s), puremp::RoundingMode::Nearest)?,
+                x
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn padding_does_not_change_signed_zeros_or_products() -> Result<()> {
+    use puremp::{Float, Matrix, RoundingMode::*};
+    for n in [1, 7, 31, 33, 65] {
+        let a = Matrix::from_fn(2, n, |i, j| {
+            if i == 0 {
+                Float::neg_zero(53)
+            } else {
+                Float::from_f64((j % 11) as f64 - 2., 53, Nearest)
+            }
+        });
+        let b = Matrix::from_fn(2, n, |i, j| {
+            Float::from_f64((i * j + 1) as f64, 53, Nearest)
+        });
+        let x = MxMatrix::quantize_padded(E3M2, &a, None, Nearest)?;
+        let y = MxMatrix::quantize_padded(E4M3Fn, &b, None, Nearest)?;
+        let (u, v) = (x.decode()?, y.decode()?);
+        for mode in [
+            Nearest,
+            TowardZero,
+            TowardPositive,
+            TowardNegative,
+            AwayFromZero,
+        ] {
+            let z = x.checked_matmul_transposed(&y, 13, mode)?;
+            assert!(z.get(0, 0).is_sign_negative());
+            for i in 0..2 {
+                for j in 0..2 {
+                    let d = Float::checked_dot(
+                        &u.as_slice()[i * n..(i + 1) * n],
+                        &v.as_slice()[j * n..(j + 1) * n],
+                        13,
+                        mode,
+                    )?;
+                    assert_eq!(z.get(i, j), &d);
+                    assert_eq!(z.get(i, j).is_sign_negative(), d.is_sign_negative());
+                }
+            }
+        }
+    }
+    Ok(())
+}

@@ -46,10 +46,25 @@ impl MxBlock {
     /// finite element exponent, clamped to [−127, 127]. An all-zero
     /// block uses unit scale. Preserves both signs of zero.
     pub fn quantize(format: FloatFormat, xs: &[Float], mode: RoundingMode) -> Result<Self> {
-        let (_, max) = limits(format, 127)?;
         if xs.len() != 32 {
             return Err(Error::Domain);
         }
+        Self::quantize_chunk(format, None, xs, mode)
+    }
+
+    // Partial matrix blocks fill unused lanes with positive zero.
+    fn quantize_chunk(
+        format: FloatFormat,
+        scale: Option<u8>,
+        xs: &[Float],
+        mode: RoundingMode,
+    ) -> Result<Self> {
+        debug_assert!((1..=32).contains(&xs.len()));
+        if let Some(s) = scale {
+            limits(format, s)?;
+            return Self::encode_chunk(format, s, xs, mode);
+        }
+        let (_, max) = limits(format, 127)?;
         let leading = xs
             .iter()
             .filter_map(|x| Some(i128::from(x.exponent()?) + i128::from(x.precision()) - 1))
@@ -57,7 +72,7 @@ impl MxBlock {
         let fmt = format.layout().0;
         let emax = i64::from(max >> fmt.frac) - fmt.bias;
         let scale = leading.map_or(127, |e| (e - i128::from(emax) + 127).clamp(0, 254) as u8);
-        Self::quantize_with_scale(format, scale, xs, mode)
+        Self::encode_chunk(format, scale, xs, mode)
     }
 
     /// Divide by the supplied E8M0 scale before rounding, saturating
@@ -68,10 +83,18 @@ impl MxBlock {
         xs: &[Float],
         mode: RoundingMode,
     ) -> Result<Self> {
-        limits(format, scale)?;
         if xs.len() != 32 {
             return Err(Error::Domain);
         }
+        Self::quantize_chunk(format, Some(scale), xs, mode)
+    }
+
+    fn encode_chunk(
+        format: FloatFormat,
+        scale: u8,
+        xs: &[Float],
+        mode: RoundingMode,
+    ) -> Result<Self> {
         let mut codes = [0; 32];
         for (b, x) in codes.iter_mut().zip(xs) {
             if !x.is_finite() {
@@ -128,6 +151,17 @@ impl MxBlock {
     /// # Ok::<(), puremp::Error>(())
     /// ```
     pub fn checked_dot(xs: &[Self], ys: &[Self], p: u64, mode: RoundingMode) -> Result<Float> {
+        Self::dot_active(xs, ys, 0, p, mode)
+    }
+
+    // Padding products vanish, but their signs must not affect a zero sum.
+    fn dot_active(
+        xs: &[Self],
+        ys: &[Self],
+        padding: usize,
+        p: u64,
+        mode: RoundingMode,
+    ) -> Result<Float> {
         if xs.len() != ys.len() {
             return Err(Error::Domain);
         }
@@ -172,10 +206,11 @@ impl MxBlock {
         if magnitude.is_zero() {
             let mut pos = false;
             let mut neg = false;
-            for (a, b) in xs.iter().zip(ys) {
+            for (k, (a, b)) in xs.iter().zip(ys).enumerate() {
+                let end = if k + 1 == xs.len() { 32 - padding } else { 32 };
                 let s = a.format.bit_width() - 1;
                 let t = b.format.bit_width() - 1;
-                for (&i, &j) in a.codes.iter().zip(&b.codes) {
+                for (&i, &j) in a.codes[..end].iter().zip(&b.codes) {
                     let minus = i >> s != j >> t;
                     pos |= !minus;
                     neg |= minus;

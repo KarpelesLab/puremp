@@ -18,6 +18,9 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
 - [Weil–Deligne parameters](docs/weil_deligne.md) for scalar inertia
   characters and integral kernel factors, including ramified tensor
   products, conductors, twists, duals, symmetric and exterior powers.
+- [Finite inertia in a rational basis](docs/finite_inertia.md) for
+  Weil–Deligne parameters, including nonabelian actions, upper and
+  lower ramification breaks and monodromy by Jordan length.
 - [Hardy Z for primitive Dirichlet characters](docs/dirichlet_l.md#hardy-z-on-the-critical-line),
   derivatives, signed zero isolation and full-strip counts through
   height 4,096.
@@ -28,15 +31,27 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
 - [Individual von Mangoldt coefficients](docs/coefficient_recovery.md)
   from finite zero tables, with rigorous truncation bounds and exact
   decisions for zero coefficients and prime-power character values.
+- [Exact linear algebra](docs/exact_linear_algebra.md) with rank
+  factorizations, pseudoinverses, weighted and ridge regression, rational
+  Jordan chains, spectral projectors and Drazin inverses.
+- [`expm1mx`](docs/functions.md#preserving-small-differences) evaluates
+  `exp(x) - 1 - x` near zero, including interval bounds.
 - [Machine learning calculations](docs/machine_learning.md) with directed
   rounding, including categorical and binary losses, soft labels, SiLU,
   GELU, normalization, cosine similarity and masked attention with
   forward and reverse derivatives.
+- [Sparsemax and 1.5-entmax](docs/machine_learning.md#sparse-class-probabilities)
+  with their losses and derivatives, plus gradients for log-softmax,
+  entropy and KL divergence.
+- [Attention plans](docs/machine_learning.md#reusing-keys-and-values)
+  reuse fixed keys and values for new queries and sliding causal windows.
 - [Low-precision formats and microscaling](docs/machine_learning.md#low-precision-interchange-formats)
   from binary64 down to FP4, with mixed-format dot products and
   quantized linear layers. Machine learning and format operations are
   available in [Python](python/MACHINE_LEARNING.md), [C](include/puremp.h)
   and [WebAssembly](wasm/README.md#machine-learning).
+- Separate element and scale tensors for padded microscaled rows,
+  with optional [NumPy and ONNX adapters](python/MACHINE_LEARNING.md#exchange-with-numpy-and-onnx).
 - [Paired benchmark suites](docs/benchmarks.md#machine-learning-and-l-functions)
   for machine learning and L-functions.
 
@@ -48,9 +63,17 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
 - Zero searches share function and derivative evaluations and adapt
   working precision to the distance from a zero. Consecutive explicit
   formula comparisons reuse prime logarithms and zero transforms.
+- Parallel searches split zero brackets across workers. Loading a
+  verified table shares Taylor expansions across nearby endpoints.
+- Rational matrices use fraction-free elimination and compact integer
+  products when the cleared denominators fit.
+- Softmax reuses exponentials for adjacent equal logits. Sparsemax and
+  entmax discard provably inactive classes before sorting.
 - Log-sum-exp and scalar softmax losses stream their exponential sums.
   Attention derivatives accumulate products directly, and microscaled
   matrix products operate on packed values with one rounding per output.
+  Dot products reuse aligned significands and FP4, FP6 and FP8 packing
+  processes several elements at a time.
 
 ## [0.3.15](https://github.com/KarpelesLab/puremp/compare/v0.3.14...v0.3.15) - 2026-12-30
 

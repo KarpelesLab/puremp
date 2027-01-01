@@ -145,6 +145,8 @@ revisions are the earliest tested with each driver.
 ```sh
 python3 tools/benchmarks.py --learning --base 2bfd5c4 --head HEAD \
     --output target/benchmarks/learning
+python3 tools/benchmarks.py --attention --base 5f8aee4 --head HEAD \
+    --output target/benchmarks/attention
 python3 tools/benchmarks.py --lfunctions --base 39619e7 --head HEAD \
     --output target/benchmarks/lfunctions
 ```
@@ -157,6 +159,18 @@ wider probabilities and compare the forward and reverse derivatives
 using the adjoint identity. The mixed FP8 and FP4 linear layer uses
 8 inputs, 1,024 features and 32 outputs. Quantization and the check
 against decoded dot products happen outside the timed loop.
+
+The [attention driver](../tools/attention_benchmarks.rs) times plan
+construction separately from inference on 1,024 keys of width 64 and
+values of width 16. It checks full attention, 32-key windows and
+single-key selection against one-shot calls. Compact probabilities
+must equal the corresponding entries of the full masked matrix. The
+explicit Boolean masks are built outside the timing loop.
+
+For N equal-size batches with fixed keys and values, estimate total
+plan time as setup + N × prepared time. Compare this with N × one-shot
+time from the same column of the report. The paired change column
+compares revisions for each operation separately.
 
 The [L-function driver](../tools/lfunctions_benchmarks.rs) measures a
 3,654-dimensional symmetric power, a quartic Hardy function and its

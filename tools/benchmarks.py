@@ -22,6 +22,7 @@ SUITES = {
         "Numerical", ["std", "fft", "series", "linalg", "sparse", "numerics", "stats"],
     ),
     "exact_matrix_benchmarks.rs": ("Exact matrix", ["std", "rational", "matrix"]),
+    "attention_benchmarks.rs": ("Attention", ["std", "float", "matrix"]),
     "learning_benchmarks.rs": ("Machine learning", ["std", "float", "matrix"]),
     "lfunctions_benchmarks.rs": ("L-function", ["std", "lfunctions", "interval"]),
 }
@@ -141,6 +142,8 @@ def main():
                        help="compare transforms, series, quadrature, regression and linear algebra")
     group.add_argument("--exact-matrix", action="store_const", dest="suite", const="exact_matrix_benchmarks.rs",
                        help="compare integer and rational products, ranks, solves and inverses")
+    group.add_argument("--attention", action="store_const", dest="suite", const="attention_benchmarks.rs",
+                       help="compare attention setup, repeated queries and compact causal windows")
     group.add_argument("--learning", action="store_const", dest="suite", const="learning_benchmarks.rs",
                        help="compare loss, normalization, attention and mixed-precision products")
     group.add_argument("--lfunctions", action="store_const", dest="suite", const="lfunctions_benchmarks.rs",

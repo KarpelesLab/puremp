@@ -97,12 +97,13 @@ impl DirichletZeroTable<'_> {
     pub fn mangoldt_plan(&self) -> Result<MangoldtPlan<'_>> {
         let w = work(self.precision())?;
         let chi = self.character();
+        let (ordinates, reflect) = super::paired(self.ordinates(), chi.is_real());
         Ok(MangoldtPlan {
-            ordinates: Cow::Borrowed(self.ordinates()),
+            ordinates: Cow::Borrowed(ordinates),
             p: self.precision(),
             mass: self.mass(w)?.hi,
             height: lower_height(self.complete_through(), w),
-            reflect: false,
+            reflect,
             character_order: chi.order(),
             first_trivial: if chi.modulus() == 1 {
                 2

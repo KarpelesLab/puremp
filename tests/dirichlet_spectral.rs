@@ -149,3 +149,40 @@ fn reload_reflected_and_uneven_tables() -> Result<()> {
     ));
     Ok(())
 }
+
+#[cfg(feature = "parallel")]
+#[test]
+fn parallel_reload_checks_the_whole_list() -> Result<()> {
+    puremp::parallel::with_threads(3, || -> Result<()> {
+        let z = Z::isolate(&span(0., 64.), &f(1e-17), 1024)?;
+        let t = z.ordinates();
+        let other = Z::from_brackets_parallel(t)?;
+        assert_eq!(other.ordinates().len(), t.len());
+        assert!(other.complete_through().is_none());
+        let mut repeated = t.to_vec();
+        repeated[t.len().div_ceil(3)] = t[t.len().div_ceil(3) - 1].clone();
+        assert!(matches!(
+            Z::from_brackets_parallel(&repeated),
+            Err(Error::Domain)
+        ));
+
+        for chi in [C::quadratic(-4)?, quartic()] {
+            let table = D::isolate(&chi, &span(-24., 24.), &f(1e-17), 2048)?;
+            let saved = table.ordinates();
+            let mut copy = D::from_brackets_parallel(&chi, saved)?;
+            assert!(copy.certify_through(&f(24.), 1024)?);
+            for (x, y) in saved.iter().zip(copy.ordinates()) {
+                assert_eq!(x.lower(), y.lower());
+                assert_eq!(x.upper(), y.upper());
+            }
+            let mut damaged = saved.to_vec();
+            let i = damaged.len() - 1;
+            damaged[i] = span(25., 25.00001);
+            assert!(matches!(
+                D::from_brackets_parallel(&chi, &damaged),
+                Err(Error::NoConvergence)
+            ));
+        }
+        Ok(())
+    })
+}

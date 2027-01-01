@@ -201,19 +201,11 @@ impl ZetaZeroTable {
 
 impl DirichletZeroTable<'_> {
     fn spectrum(&self) -> Spectrum<'_> {
-        let all = self.ordinates();
-        let (left, right) = all.split_at(all.len() / 2);
-        let paired = self.character().is_real()
-            && left.len() == right.len()
-            && left
-                .iter()
-                .rev()
-                .zip(right)
-                .all(|(a, b)| a.lower().neg() == *b.upper() && a.upper().neg() == *b.lower());
-        let (ordinates, sample) = if paired {
-            (right, Sample::Paired)
+        let (ordinates, paired) = super::paired(self.ordinates(), self.character().is_real());
+        let sample = if paired {
+            Sample::Paired
         } else {
-            (all, Sample::Signed)
+            Sample::Signed
         };
         Spectrum {
             ordinates,

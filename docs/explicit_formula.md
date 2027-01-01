@@ -15,6 +15,11 @@ and a derivative enclosure directly. A reflected bracket for an even
 function can reuse the original proof. Reloading never assumes the
 saved list is complete. Use `certify_through` to check for omissions.
 
+With the `parallel` feature both table types offer `from_brackets_parallel`.
+The verifier checks ordering across the entire input, then gives disjoint
+groups to workers under the [thread budget](parallel.md). Each worker
+constructs its own evaluation plan. A failure discards the entire result.
+
 ### Landau's sum
 
 For integer m ≥ 2 and a positive cutoff T, consider

@@ -147,3 +147,28 @@ fn discrete_decisions() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn paired_transform_and_one_sided_table() -> Result<()> {
+    let chi = DirichletCharacter::principal(1)?;
+    let d = DirichletZeroTable::isolate(&chi, &window(-30., 30.), &f(1e-18), 1024)?;
+    let half = &d.ordinates()[3..];
+    let z = ZetaZeroTable::from_brackets(half)?;
+    let side = DirichletZeroTable::from_brackets(&chi, half)?;
+    let paired = d.mangoldt_plan()?.into_owned().recover(2, 8)?;
+    let positive = side.mangoldt_plan()?.recover(2, 8)?;
+    let expected = z.mangoldt_plan()?.recover(2, 8)?;
+    assert_eq!(paired.zeros().re.lower(), expected.zeros().re.lower());
+    assert_eq!(paired.zeros().re.upper(), expected.zeros().re.upper());
+    assert!(paired.zeros().im.width().is_zero());
+    assert!(!positive.zeros().im.contains_zero());
+    assert!(
+        positive
+            .zeros()
+            .re
+            .add(&positive.zeros().re)
+            .intersect(&paired.zeros().re)
+            .is_some()
+    );
+    Ok(())
+}

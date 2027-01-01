@@ -1,7 +1,7 @@
 //! Signed zero tables and both sides of the explicit formula for χ.
 use super::{
-    B, Complex, Error, Float, Interval, Result, Up, Vec, WeilKernel, bounds, bracket_precision,
-    finish, valid, work,
+    B, Complex, Error, Float, Interval, Result, Up, Vec, WeilKernel, bounds, finish, valid,
+    verify_brackets, work,
 };
 use crate::lfunctions::{DirichletCharacter, complex_l::root_of_unity};
 use alloc::borrow::Cow;
@@ -44,8 +44,26 @@ impl<'a> DirichletZeroTable<'a> {
     /// Each must certify a sign change and exclude zero from the derivative
     /// range. No assumption is made about gaps in the table.
     pub fn from_brackets(chi: &'a DirichletCharacter, brackets: &[Interval]) -> Result<Self> {
-        let precision = bracket_precision(brackets)?;
-        chi.verify_hardy_brackets(brackets, precision)?;
+        Self::reload::<false>(chi, brackets)
+    }
+
+    /// As [`Self::from_brackets`], using the `parallel` thread budget.
+    /// Each worker has its own phase and derivative caches.
+    #[cfg(feature = "parallel")]
+    pub fn from_brackets_parallel(
+        chi: &'a DirichletCharacter,
+        brackets: &[Interval],
+    ) -> Result<Self> {
+        Self::reload::<true>(chi, brackets)
+    }
+
+    fn reload<const PARALLEL: bool>(
+        chi: &'a DirichletCharacter,
+        brackets: &[Interval],
+    ) -> Result<Self> {
+        let precision = verify_brackets::<PARALLEL>(brackets, chi.is_real(), |t, p| {
+            chi.verify_hardy_brackets(t, p)
+        })?;
         Ok(Self {
             chi: Cow::Borrowed(chi),
             ordinates: brackets.to_vec(),

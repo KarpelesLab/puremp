@@ -101,6 +101,17 @@ impl ZetaZeroTable {
     /// Each must certify a sign change and exclude zero from the derivative
     /// range. An inconclusive bracket gives [`Error::NoConvergence`].
     pub fn from_brackets(brackets: &[Interval]) -> Result<Self> {
+        Self::reload::<false>(brackets)
+    }
+
+    /// As [`Self::from_brackets`], using the `parallel` thread budget
+    /// to check disjoint groups after validating the entire list.
+    #[cfg(feature = "parallel")]
+    pub fn from_brackets_parallel(brackets: &[Interval]) -> Result<Self> {
+        Self::reload::<true>(brackets)
+    }
+
+    fn reload<const PARALLEL: bool>(brackets: &[Interval]) -> Result<Self> {
         if brackets.len() > Self::MAX_BRACKETS {
             return Err(Error::ResourceLimit);
         }
@@ -110,8 +121,8 @@ impl ZetaZeroTable {
         {
             return Err(Error::Domain);
         }
-        let precision = bracket_precision(brackets)?;
-        Interval::verify_hardy_brackets(brackets, precision)?;
+        let precision =
+            verify_brackets::<PARALLEL>(brackets, false, Interval::verify_hardy_brackets)?;
         Ok(Self {
             ordinates: brackets.to_vec(),
             precision,
@@ -155,7 +166,29 @@ fn weighted_sum(
     Ok(finish(&total, p))
 }
 
-fn bracket_precision(brackets: &[Interval]) -> Result<u64> {
+// For an even Hardy function, exact reflection preserves sign changes
+// and exclusion of zero from the derivative range. This also lets us
+// pair conjugate contributions to transforms with real coefficients.
+fn paired(brackets: &[Interval], even: bool) -> (&[Interval], bool) {
+    if even && brackets.len().is_multiple_of(2) {
+        let (left, right) = brackets.split_at(brackets.len() / 2);
+        if left
+            .iter()
+            .rev()
+            .zip(right)
+            .all(|(a, b)| a.lower().neg() == *b.upper() && a.upper().neg() == *b.lower())
+        {
+            return (right, true);
+        }
+    }
+    (brackets, false)
+}
+
+fn verify_brackets<const PARALLEL: bool>(
+    brackets: &[Interval],
+    even: bool,
+    check: impl Fn(&[Interval], u64) -> Result<()> + Sync,
+) -> Result<u64> {
     if brackets.is_empty() {
         return Err(Error::Domain);
     }
@@ -165,12 +198,21 @@ fn bracket_precision(brackets: &[Interval]) -> Result<u64> {
     let mut precision = 1;
     let mut last = None;
     for t in brackets {
-        precision = precision.max(valid(t)?);
+        precision = precision.max(t.hardy_precision()?);
         if last.is_some_and(|prev| t.lower() <= prev) || t.lower() == t.upper() {
             return Err(Error::Domain);
         }
         last = Some(t.upper());
     }
+    let (unique, _) = paired(brackets, even);
+    #[cfg(feature = "parallel")]
+    if PARALLEL {
+        for result in crate::parallel::chunks(unique.len(), 2, |r| check(&unique[r], precision)) {
+            result?;
+        }
+        return Ok(precision);
+    }
+    check(unique, precision)?;
     Ok(precision)
 }
 

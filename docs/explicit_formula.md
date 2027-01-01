@@ -189,8 +189,9 @@ rounding with directed bounds suffices.
 
 `certify_through` compares this count with the number of verified
 brackets entirely below T. Equality certifies completeness through T.
-For example, the count at 1024 is 668 and agrees with the 668 simple
-positive zeros isolated on the line. This is a finite statement.
+For example, at heights 1024, 2048 and 4096 the counts are 668, 1561
+and 3573. Each agrees with the number of simple positive zeros
+isolated on the line. This is a finite statement.
 A smaller number of brackets may simply mean the table has gaps.
 
 After successful certification, each omitted inverse square is bounded

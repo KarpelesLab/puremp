@@ -223,7 +223,7 @@ impl C {
         let base = start(self, p)?.max(48);
         if base > 8192
             || self.re.abs() > Float::from_f64(256., 1, Nearest)
-            || self.im.abs() > Float::from_f64(1024., 1, Nearest)
+            || self.im.abs() > crate::complex::certified::zeta_height_limit()
             || [&self.re, &self.im]
                 .iter()
                 .any(|x| x.exponent().is_some_and(|e| e < -65536))

@@ -137,7 +137,7 @@ fn domains_and_signed_zeros() {
         f(2.).checked_zeta_log_derivative(0, Nearest),
         Err(Error::Domain)
     );
-    for (s, p) in [(z(1., 1025.), 53), (z(-257., 1.), 53), (z(0., 1.), 8161)] {
+    for (s, p) in [(z(1., 4097.), 53), (z(-257., 1.), 53), (z(0., 1.), 8161)] {
         assert_eq!(
             s.checked_zeta_log_derivative(p, Nearest),
             Err(Error::ResourceLimit)

@@ -206,7 +206,7 @@ lower lip. Poles return `Error::Domain`. Real values on the real axis
 use the scalar implementation. The complex algorithms allow up to 8192
 working bits, including guard bits. Gamma and log gamma require real
 part ≥ −1024 and component magnitudes ≤ 2³⁰. Zeta requires |Re(z)| ≤ 256
-and |Im(z)| ≤ 1024. Lambert W bounds the leading binary exponent of
+and |Im(z)| ≤ 4096. Lambert W bounds the leading binary exponent of
 each nonzero component by ±65536. Excessive exponents or unresolved
 rounding can give `Error::ResourceLimit` even within these ranges.
 

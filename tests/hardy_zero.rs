@@ -158,7 +158,7 @@ fn isolation_limits_and_shared_budget() {
         assert!(matches!(t.hardy_z_zeros(&f(tol), 64), Err(Error::Domain)));
     }
     assert!(matches!(
-        bracket(-1025., 0.).hardy_z_zeros(&f(1.), 64),
+        bracket(-4097., 0.).hardy_z_zeros(&f(1.), 64),
         Err(Error::ResourceLimit)
     ));
     for budget in [0, 1, 2, 16] {
@@ -274,7 +274,7 @@ fn invalid_brackets_and_budget() {
         Err(Error::ResourceLimit)
     ));
     assert!(matches!(
-        bracket(1024., 1025.).hardy_z_zero(&tol, 96),
+        bracket(4096., 4097.).hardy_z_zero(&tol, 96),
         Err(Error::ResourceLimit)
     ));
     assert!(matches!(

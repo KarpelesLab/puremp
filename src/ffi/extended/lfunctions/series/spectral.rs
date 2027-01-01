@@ -69,7 +69,7 @@ unsafe fn brackets(
     Some(items.into_iter().cloned().collect())
 }
 
-/// Reverify up to 1024 positive zeta brackets. Returns null on error.
+/// Reverify up to 4096 positive zeta brackets. Returns null on error.
 ///
 /// # Safety
 /// A non-null array must hold count pointers to live intervals or null.
@@ -79,13 +79,13 @@ pub unsafe extern "C" fn puremp_zeta_zero_table_from_brackets(
     count: usize,
 ) -> *mut PurempZeroTable {
     catch_pointer(|| {
-        let items = unsafe { brackets(ptr, count, 1024) }?;
+        let items = unsafe { brackets(ptr, count, ZetaZeroTable::MAX_BRACKETS) }?;
         let table = ZetaZeroTable::from_brackets(&items).ok()?;
         Some(Box::into_raw(Box::new(PurempZeroTable(Table::Zeta(table)))))
     })
 }
 
-/// Reverify up to 8192 signed brackets. Returns null on error.
+/// Reverify up to 32768 signed brackets. Returns null on error.
 ///
 /// # Safety
 /// The character must be live or null. A non-null array must hold
@@ -98,7 +98,7 @@ pub unsafe extern "C" fn puremp_character_zero_table_from_brackets(
 ) -> *mut PurempZeroTable {
     catch_pointer(|| {
         let c = &unsafe { c.as_ref() }?.0;
-        let items = unsafe { brackets(ptr, count, 8192) }?;
+        let items = unsafe { brackets(ptr, count, DirichletZeroTable::MAX_BRACKETS) }?;
         let table = DirichletZeroTable::from_brackets(c, &items)
             .ok()?
             .into_owned();

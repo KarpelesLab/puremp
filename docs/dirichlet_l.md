@@ -66,7 +66,7 @@ zero is preserved. Values and derivatives extend down to −256. Exact
 values include negative integers through −512. For real s > 256,
 derivatives support s ≤ 2⁴⁸ and use up to 512 terms, with a working
 precision w satisfying w+16 ≤ 8s. Off the real axis, |Re(s)| ≤ 256 and
-|Im(s)| ≤ 1024. Computations allow at most 8192 working bits, including
+|Im(s)| ≤ 4096. Computations allow at most 8192 working bits, including
 32 guard bits for numerical evaluation. Larger inputs, extreme exponents
 and unresolved rounding can return `Error::ResourceLimit`.
 
@@ -550,7 +550,7 @@ The plan caches the conductor and root-number terms and exposes
 `checked_theta` and `checked_theta_derivative`. The paired method
 shares both the rotation and the progression sums. For q = 1 this
 agrees with [the Riemann zeta functions](complex_zeta.md).
-All four quantities support |t| ≤ 1024 with 8192 working bits including
+All four quantities support |t| ≤ 4096 with 8192 working bits including
 guards. An imprimitive character gives `Error::Domain`. Calling
 `primitive()` first selects the inducing L-function.
 

@@ -334,7 +334,7 @@ fn completed_domains() {
         Err(Error::ResourceLimit)
     );
     assert_eq!(
-        checked_completed_zeta_derivative(&z(0.5, 1025.), 73, Nearest),
+        checked_completed_zeta_derivative(&z(0.5, 4097.), 73, Nearest),
         Err(Error::ResourceLimit)
     );
 }

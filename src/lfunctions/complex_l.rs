@@ -50,7 +50,7 @@ fn work(s: &C, p: u64) -> Result<u64> {
     let w = start(s, p)?.max(48);
     if w > 8192
         || s.re.abs() > Float::from_f64(256., 1, Nearest)
-        || s.im.abs() > Float::from_f64(1024., 1, Nearest)
+        || s.im.abs() > crate::complex::certified::zeta_height_limit()
         || [&s.re, &s.im]
             .iter()
             .any(|v| v.exponent().is_some_and(|e| e < -65536))

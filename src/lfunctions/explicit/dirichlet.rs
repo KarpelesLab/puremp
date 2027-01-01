@@ -37,7 +37,10 @@ impl<'a> DirichletZeroTable<'a> {
         })
     }
 
-    /// Verify a nonempty, sorted list of up to 8192 disjoint brackets.
+    /// Largest number of signed brackets accepted by [`Self::from_brackets`].
+    pub const MAX_BRACKETS: usize = 32768;
+
+    /// Verify a nonempty, sorted list of up to 32768 disjoint brackets.
     /// Each must certify a sign change and exclude zero from the derivative
     /// range. No assumption is made about gaps in the table.
     pub fn from_brackets(chi: &'a DirichletCharacter, brackets: &[Interval]) -> Result<Self> {

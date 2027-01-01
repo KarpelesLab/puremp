@@ -23,6 +23,22 @@ pub(crate) use {
 };
 
 use crate::special::bounds::Bounds as B;
+// This limit is a power of two. The interval proof supplies one
+// derivative-bound row for every band up to and including this height.
+pub(crate) const MAX_ZETA_HEIGHT: u32 = 4096;
+pub(crate) fn zeta_height_limit() -> Float {
+    Float::from_f64(f64::from(MAX_ZETA_HEIGHT), 1, Nearest)
+}
+#[cfg(feature = "interval")]
+pub(crate) const HARDY_BANDS: usize = MAX_ZETA_HEIGHT.ilog2() as usize + 1;
+
+#[cfg(feature = "interval")]
+pub(crate) fn hardy_band(x: &Float) -> usize {
+    x.exponent().map_or(0, |e| {
+        (e + x.precision() as i64).clamp(0, HARDY_BANDS as i64 - 1) as usize
+    })
+}
+
 type C = Complex<Float>;
 type Pair = (B, B);
 

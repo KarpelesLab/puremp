@@ -20,7 +20,7 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
   products, conductors, twists, duals, symmetric and exterior powers.
 - [Hardy Z for primitive Dirichlet characters](docs/dirichlet_l.md#hardy-z-on-the-critical-line),
   derivatives, signed zero isolation and full-strip counts through
-  height 1,024.
+  height 4,096.
 - [Verified zero tables](docs/explicit_formula.md) for zeta and Dirichlet
   L-functions, finite Landau sums and smoothed explicit formulas with
   bounds for both the prime and zero tails. These operations and the

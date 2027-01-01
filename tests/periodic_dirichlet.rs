@@ -311,7 +311,7 @@ fn sparse_periods_and_work_limits() {
         Err(Error::Domain)
     );
     assert_eq!(
-        row.checked_complex_value(&z(0., 1025.), p, Nearest),
+        row.checked_complex_value(&z(0., 4097.), p, Nearest),
         Err(Error::ResourceLimit)
     );
 }

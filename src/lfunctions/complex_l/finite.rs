@@ -229,7 +229,7 @@ impl DirichletSeries {
     }
 
     /// Correctly rounded finite Dirichlet polynomial, component by component.
-    /// Supports |Re(s)| ≤ 256, |Im(s)| ≤ 1024 and at most 8192 working
+    /// Supports |Re(s)| ≤ 256, |Im(s)| ≤ 4096 and at most 8192 working
     /// bits, including 32 guard bits above the largest input or output
     /// precision. Each nonzero component of `s` needs a stored exponent
     /// of at least −65536. Exceeding these limits or failing to certify

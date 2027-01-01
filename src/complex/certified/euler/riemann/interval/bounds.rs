@@ -1,9 +1,12 @@
 //! Absolute bounds on Z, Z′ and Z″ on [0,1], [1,2], [2,4], …,
-//! [512,1024] and their reflections. The test below proves each row
+//! [2048,4096] and their reflections. The test below proves each row
 //! with directed arithmetic on an Euler–Maclaurin expansion.
-use crate::{Float, Interval};
+use crate::{
+    Interval,
+    complex::certified::{HARDY_BANDS, hardy_band as band},
+};
 
-const BOUNDS: [[u64; 3]; 11] = [
+const BOUNDS: [[u64; 3]; HARDY_BANDS] = [
     [4, 19, 106],
     [4, 7, 14],
     [5, 6, 7],
@@ -15,13 +18,9 @@ const BOUNDS: [[u64; 3]; 11] = [
     [16, 26, 52],
     [23, 43, 97],
     [33, 69, 175],
+    [47, 110, 312],
+    [66, 174, 546],
 ];
-
-fn band(x: &Float) -> usize {
-    // The significand of a nonzero float has exactly precision() bits.
-    x.exponent()
-        .map_or(0, |e| (e + x.precision() as i64).clamp(0, 10) as usize)
-}
 
 pub(super) fn bounds(t: &Interval) -> [u64; 3] {
     let (a, b) = (band(t.lower()), band(t.upper()));
@@ -51,6 +50,7 @@ pub(super) fn bounds(t: &Interval) -> [u64; 3] {
 // bounds the first two moments needed under that integral.
 #[test]
 fn verify_bounds() -> crate::Result<()> {
+    use crate::Float;
     use crate::RoundingMode::{Nearest, TowardNegative as Down, TowardPositive as Up};
 
     let p = 80;

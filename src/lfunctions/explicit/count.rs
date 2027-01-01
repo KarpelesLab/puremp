@@ -114,7 +114,7 @@ fn half_plane(left: &Sample, right: &Sample, w: u64, bound: &B) -> Result<Option
 
 /// Number of nontrivial Riemann zeta zeros with 0 < Im ρ ≤ height,
 /// with multiplicities, including any zeros off the critical line.
-/// Supports 1 ≤ height ≤ 1024 and at most 8160 input bits. Requires
+/// Supports 1 ≤ height ≤ 4096 and at most 8160 input bits. Requires
 /// the `lfunctions` and `interval` features.
 ///
 /// The budget counts joint evaluations of ζ and ζ′ on the horizontal
@@ -132,7 +132,7 @@ pub fn zeta_zero_count(height: &Float, budget: usize) -> Result<usize> {
     if !height.is_finite() || height < &Float::from_f64(1., 1, Nearest) {
         return Err(Error::Domain);
     }
-    if height > &Float::from_f64(1024., 1, Nearest) || height.precision() > 8160 {
+    if height > &crate::complex::certified::zeta_height_limit() || height.precision() > 8160 {
         return Err(Error::ResourceLimit);
     }
     let mut remaining = budget;
@@ -226,10 +226,12 @@ fn boundary(
         turns += 2;
         B::at(|m| t.checked_riemann_siegel_theta(w - 32, m))?
     };
-    // With z=(1/2+a+it)/2, |z| ≤ 513 and Re z ≥ 1/4. The series
-    // ψ(z)=−γ−1/z+Σ z/(n(n+z)) gives |ψ(z)| ≤ 1+4+513·2.
-    // Since |log(q/π)| < 12, |θ′| < 1024 throughout the range.
-    let theta = theta.widen(&delta.checked_ldexp(10)?);
+    // With z=(1/2+a+it)/2, |z| ≤ 2049 and Re z ≥ 1/4. In the
+    // series ψ(z)=−γ−1/z+Σ z/(n(n+z)) each summand is bounded
+    // by min(1/n,2049/n²). Through 2048 the sum is < 9, and the
+    // tail is < 2. Thus |ψ(z)| < 16 and |log(q/π)| < 12 gives
+    // |θ′| < 16 throughout the range.
+    let theta = theta.widen(&delta.checked_ldexp(4)?);
     let pi = B::at(|m| Float::checked_pi(w, m))?;
     let offset = Float::from_int(&Int::from(turns), w, Nearest).checked_ldexp(-1)?;
     let center = B::point(&offset).add(&theta.div(&pi)?);
@@ -286,7 +288,8 @@ impl DirichletCharacter {
         }
         let (a, b) = (window.lower(), window.upper());
         if [a, b].iter().any(|t| {
-            t.abs() > Float::from_f64(1024., 1, Nearest) || t.exponent().is_some_and(|e| e < -65536)
+            t.abs() > crate::complex::certified::zeta_height_limit()
+                || t.exponent().is_some_and(|e| e < -65536)
         }) {
             return Err(Error::ResourceLimit);
         }

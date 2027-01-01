@@ -91,7 +91,7 @@ fn critical_work(t: &Float, p: u64, request: Critical) -> Result<u64> {
     let limit = if matches!(request, Critical::Theta | Critical::ThetaDerivative) {
         1073741824.
     } else {
-        1024.
+        f64::from(crate::complex::certified::MAX_ZETA_HEIGHT)
     };
     if base > 8192
         || t.abs() > Float::from_f64(limit, 1, Nearest)
@@ -267,7 +267,7 @@ impl C {
     /// The imaginary part is exactly zero on the real axis and critical line.
     ///
     /// Requires finite arguments and positive precision. Supports
-    /// |Re(s)| ≤ 256, |Im(s)| ≤ 1024 and 8192 working bits. Extreme
+    /// |Re(s)| ≤ 256, |Im(s)| ≤ 4096 and 8192 working bits. Extreme
     /// exponents and inconclusive rounding give [`Error::ResourceLimit`].
     pub fn checked_riemann_xi(&self, p: u64, mode: RoundingMode) -> Result<Self> {
         self.xi(false, p, mode)
@@ -285,7 +285,7 @@ impl C {
         let base = start(self, p)?.max(48);
         if base > 8192
             || self.re.abs() > Float::from_f64(256., 1, Nearest)
-            || self.im.abs() > Float::from_f64(1024., 1, Nearest)
+            || self.im.abs() > crate::complex::certified::zeta_height_limit()
             || [&self.re, &self.im]
                 .iter()
                 .any(|v| v.exponent().is_some_and(|e| e < -65536))
@@ -349,7 +349,7 @@ impl Float {
     /// Correctly rounded Hardy Z(t) = exp(i θ(t)) ζ(1/2 + it).
     /// This real, even function has the sign fixed by Z(0) = ζ(1/2) < 0.
     /// Requires the `complex` feature. The work limits of
-    /// [`Self::checked_riemann_siegel_theta`] apply with |t| ≤ 1024.
+    /// [`Self::checked_riemann_siegel_theta`] apply with |t| ≤ 4096.
     pub fn checked_hardy_z(&self, p: u64, mode: RoundingMode) -> Result<Self> {
         critical(self, p, mode, Critical::Hardy)
     }

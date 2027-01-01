@@ -156,7 +156,7 @@ Stieltjes constants, Riemann xi, the Riemann–Siegel theta function,
 [Gram points](complex_zeta.md#gram-points) and Hardy Z.
 With `interval`, use `Interval::hardy_z_zeros` to
 [isolate every critical-line zero in a range](complex_zeta.md#isolating-all-zeros)
-within [−1024, 1024]. A successful search certifies one simple zero
+within [−4096, 4096]. A successful search certifies one simple zero
 per bracket and excludes zeros in the gaps. It can find two zeros
 between consecutive Gram points even when both endpoint signs agree.
 

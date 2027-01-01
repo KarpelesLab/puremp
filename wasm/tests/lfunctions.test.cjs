@@ -722,7 +722,7 @@ test('interval endpoints round outwards and invalid brackets fail', () => {
     assert.throws(() => bracket.hardyZZero(f(0), 96), /domain/);
     assert.throws(() => bracket.hardyZZero(f('1e-8'), 2.5), /integer/);
     assert.throws(() => bracket.hardyZZero(f('1e-8'), 2), /resource/);
-    assert.throws(() => new Interval(f(1024), f(1025)).hardyZDerivative(), /resource/);
+    assert.throws(() => new Interval(f(4096), f(4097)).hardyZDerivative(), /resource/);
 });
 
 test('quadratic zeta coefficients, splitting, ideal counts and special values', () => {

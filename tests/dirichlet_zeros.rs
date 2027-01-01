@@ -72,6 +72,8 @@ fn encloses_samples_across_height_bands() -> puremp::Result<()> {
     for chi in [Chi::principal(1)?, Chi::quadratic(5)?, quartic()] {
         for (a, b) in [
             (-1024., -1023.9999),
+            (-2048.001, -2047.999),
+            (4095.9999, 4096.),
             (-8.1, -7.9),
             (-0.1, 0.2),
             (0., 0.),
@@ -102,7 +104,7 @@ fn errors_do_not_return_a_partial_list() -> puremp::Result<()> {
     assert_eq!(search(&chi, &t, &f(0.), 96), Err(Error::Domain));
     assert_eq!(search(&chi, &window(1., 0.), &tol, 96), Err(Error::Domain));
     assert_eq!(
-        search(&chi, &window(1., 1025.), &tol, 96),
+        search(&chi, &window(1., 4097.), &tol, 96),
         Err(Error::ResourceLimit)
     );
     assert_eq!(search(&chi.induce(12)?, &t, &tol, 96), Err(Error::Domain));

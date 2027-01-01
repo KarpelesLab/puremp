@@ -106,7 +106,8 @@ fn validate(t: &Interval) -> Result<u64> {
     let p = t.precision().max(a.precision()).max(b.precision());
     if p > 8160
         || [a, b].iter().any(|x| {
-            x.abs() > Float::from_f64(1024., 1, Nearest) || x.exponent().is_some_and(|e| e < -65536)
+            x.abs() > crate::complex::certified::zeta_height_limit()
+                || x.exponent().is_some_and(|e| e < -65536)
         })
     {
         return Err(Error::ResourceLimit);
@@ -191,7 +192,7 @@ fn range(line: &impl HardyLine, t: &Interval, derivative: bool) -> Result<Interv
 }
 
 impl Interval {
-    /// Outward enclosure of Hardy Z over a finite interval in [−1024,1024].
+    /// Outward enclosure of Hardy Z over a finite interval in [−4096,4096].
     /// Uses a bound on |Z′| around the midpoint and, on short intervals,
     /// linear interpolation with a bound on |Z″|. Wide intervals may
     /// give conservative enclosures. Requires `interval` and `complex`

@@ -1,12 +1,15 @@
 //! Enclose Zχ on a compact interval, including the search for all its zeros.
 use super::{B, C, DirichletCharacter, DirichletHardyPlan, Error, Float, Nearest, Request, Result};
-use crate::{CertifiedZero, Interval, complex::certified::HardyLine};
+use crate::{
+    CertifiedZero, Interval,
+    complex::certified::{HARDY_BANDS, HardyLine, hardy_band as band},
+};
 use alloc::vec::Vec;
 use core::cell::OnceCell;
 
 struct Line<'a> {
     plan: DirichletHardyPlan<'a>,
-    bands: [OnceCell<[u64; 3]>; 11],
+    bands: [OnceCell<[u64; 3]>; HARDY_BANDS],
 }
 
 impl<'a> Line<'a> {
@@ -54,10 +57,6 @@ impl HardyLine for Line<'_> {
     }
 
     fn bounds(&self, t: &Interval) -> Result<[u64; 3]> {
-        let band = |x: &Float| {
-            x.exponent()
-                .map_or(0, |e| (e + x.precision() as i64).clamp(0, 10) as usize)
-        };
         let (a, b) = (band(t.lower()), band(t.upper()));
         let first = if t.contains_zero() { 0 } else { a.min(b) };
         let mut out = [0; 3];
@@ -153,7 +152,7 @@ fn bounds(chi: &DirichletCharacter, h: u64) -> Result<[u64; 3]> {
 
 impl DirichletCharacter {
     /// Enclose the real Hardy function throughout a finite height interval
-    /// in [−1024,1024]. Requires a primitive character and at most 8160
+    /// in [−4096,4096]. Requires a primitive character and at most 8160
     /// bits of input precision. Wide intervals may give coarse bounds.
     pub fn checked_hardy_z_interval(&self, t: &Interval) -> Result<Interval> {
         if self.modulus() == 1 {

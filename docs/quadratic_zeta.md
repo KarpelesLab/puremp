@@ -228,7 +228,7 @@ Run these comparisons, plus higher precision and larger heights, with
 cargo test --release --no-default-features --features lfunctions --test quadratic_derivative_benchmark -- --ignored --nocapture
 ```
 
-Numerical arguments require |Re(s)| ≤ 256 and |Im(s)| ≤ 1024. The
+Numerical arguments require |Re(s)| ≤ 256 and |Im(s)| ≤ 4096. The
 working budget allows 8192 bits including guard bits and 2¹⁹ progression
 terms per refinement. The finite residue formulas avoid the progression
 limit. Exact generalized Bernoulli sums require q(n+1)² ≤ 2²⁵.

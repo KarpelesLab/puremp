@@ -190,6 +190,21 @@ fn eta_near_the_removable_singularity() {
 }
 
 #[test]
+fn upper_height() -> puremp::Result<()> {
+    // mpmath at 80 decimal digits, rounded to binary64.
+    let s = Complex::new(f(0.5), f(4096.));
+    assert_eq!(
+        s.checked_dirichlet_eta(53, Nearest)?,
+        Complex::new(f(-2.4233191437942776), f(-3.7729678182862187))
+    );
+    assert_eq!(
+        s.checked_dirichlet_beta(53, Nearest)?,
+        Complex::new(f(2.609479814470215), f(-1.6641970210161856))
+    );
+    Ok(())
+}
+
+#[test]
 fn domains_and_work_limits() {
     for op in [Float::checked_dirichlet_eta, Float::checked_dirichlet_beta] {
         for (x, p, e) in [
@@ -212,7 +227,7 @@ fn domains_and_work_limits() {
             Err(Error::Domain)
         );
         assert_eq!(
-            op(&Complex::new(f(1.), f(1025.)), 53, Nearest),
+            op(&Complex::new(f(1.), f(4097.)), 53, Nearest),
             Err(Error::ResourceLimit)
         );
     }

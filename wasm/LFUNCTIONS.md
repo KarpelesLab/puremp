@@ -200,7 +200,7 @@ For a real argument t, `riemannSiegelTheta()` and
 `riemannSiegelThetaDerivative()` return the continuous phase θ(t)
 and its derivative for |t| ≤ 2³⁰.
 Use `hardyZ()` and `hardyZDerivative()` for the real Hardy Z function
-and its derivative through |t| ≤ 1024. See
+and its derivative through |t| ≤ 4096. See
 [complex zeta](../docs/complex_zeta.md) for the conventions.
 
 The static method `Float.gramPoint(n, bits, mode?)` solves θ(t) = nπ
@@ -233,7 +233,7 @@ Use `contains(x)`, `containsZero()`, `width()` and `midpoint()` to
 inspect the result. The method `uniqueRounding(bits, mode?)` returns
 a `Float` if both endpoints round identically, otherwise `undefined`.
 
-On an interval within [−1024, 1024] with up to 8160 bits of precision,
+On an interval within [−4096, 4096] with up to 8160 bits of precision,
 `hardyZ()` and `hardyZDerivative()` enclose the full range of values.
 With opposite signs of Z at the endpoints, `hardyZZero(tolerance, budget)`
 certifies a zero of ζ(1/2 + it). Its `CertifiedZero` result gives an

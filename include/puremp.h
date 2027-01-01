@@ -806,7 +806,7 @@ PurempFloat *puremp_float_gram_point(int64_t n, uint64_t precision, int rounding
 PurempFloat *puremp_float_hardy_z(const PurempFloat *t, uint64_t precision, int rounding);
 PurempFloat *puremp_float_hardy_z_derivative(const PurempFloat *t, uint64_t precision, int rounding);
 PurempFMatrix *puremp_float_hardy_z_and_derivative(const PurempFloat *t, uint64_t precision, int rounding);
-/* Critical-line methods require a primitive character and |t| <= 1024.
+/* Critical-line methods require a primitive character and |t| <= 4096.
  * Paired evaluations return a single row [Z(t), Z'(t)]. */
 PurempFloat *puremp_character_theta(const PurempCharacter *c, const PurempFloat *t, uint64_t precision, int rounding);
 PurempFloat *puremp_character_theta_derivative(const PurempCharacter *c, const PurempFloat *t, uint64_t precision, int rounding);
@@ -814,7 +814,7 @@ PurempFloat *puremp_character_hardy_z(const PurempCharacter *c, const PurempFloa
 PurempFloat *puremp_character_hardy_z_derivative(const PurempCharacter *c, const PurempFloat *t, uint64_t precision, int rounding);
 PurempFMatrix *puremp_character_hardy_z_and_derivative(const PurempCharacter *c, const PurempFloat *t, uint64_t precision, int rounding);
 /* Full-strip counts include multiplicities. A failed count returns SIZE_MAX.
- * Zeta counts positive heights through t (1 <= t <= 1024). Character counts
+ * Zeta counts positive heights through t (1 <= t <= 4096). Character counts
  * cover both endpoints of a signed interval. */
 size_t puremp_float_zeta_zero_count(const PurempFloat *t, size_t budget);
 size_t puremp_character_critical_strip_zero_count(const PurempCharacter *c, const PurempInterval *t, size_t budget);
@@ -1009,7 +1009,7 @@ PurempMatrix *puremp_character_family_twisted_second_moment_by_parity(const Pure
 /* Finite sum of a(n) n^(-x) through N, with no tail estimate.
  * At integer x the exact rational sum allows up to 2^24 bits of index
  * powers, counted as |x| times each active index bit length for n > 1.
- * Numerical evaluation requires |Re(x)| <= 256 and |Im(x)| <= 1024. */
+ * Numerical evaluation requires |Re(x)| <= 256 and |Im(x)| <= 4096. */
 PurempRat *puremp_dirichlet_series_partial_sum_at_integer(const PurempDirichletSeries *s, int32_t x);
 PurempFloat *puremp_dirichlet_series_partial_sum(const PurempDirichletSeries *s, const PurempFloat *x, uint64_t precision, int rounding);
 PurempComplex *puremp_dirichlet_series_complex_partial_sum(const PurempDirichletSeries *s, const PurempComplex *x, uint64_t precision, int rounding);
@@ -1084,7 +1084,7 @@ PurempInterval *puremp_complex_interval_imag(const PurempComplexInterval *z);
 
 /* --- Verified zero tables and smoothed explicit formulas ---
  * Zeta uses positive heights. Primitive characters use signed heights.
- * Bracket arrays contain 1..1024 (zeta) or 1..8192 (character) disjoint
+ * Bracket arrays contain 1..4096 (zeta) or 1..32768 (character) disjoint
  * intervals in ascending order. Tables own all their data and are immutable.
  * The accessors return independent handles. Indexes start at zero.
  * Length functions return SIZE_MAX on error and precision returns zero. */
@@ -1676,7 +1676,7 @@ PurempInterval *puremp_interval_sin(const PurempInterval *a);
 PurempInterval *puremp_interval_cos(const PurempInterval *a);
 PurempInterval *puremp_interval_tan(const PurempInterval *a); /* NULL across a pole */
 
-/* Enclose Hardy Z or its derivative on a height interval in [-1024,1024].
+/* Enclose Hardy Z or its derivative on a height interval in [-4096,4096].
  * For a certified critical-line zero, supply a sign-changing bracket and
  * a positive absolute tolerance. The returned interval contains at least
  * one zero and has width at most the tolerance. On success unique is 1 if

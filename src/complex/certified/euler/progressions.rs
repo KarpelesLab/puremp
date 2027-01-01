@@ -437,7 +437,7 @@ impl Progressions {
             || w < s.re.precision().max(s.im.precision())
             // The completed L-function can reflect −256 to 257.
             || s.re.abs() > Float::from_f64(257., 9, Nearest)
-            || s.im.abs() > Float::from_f64(1024., 1, Nearest)
+            || s.im.abs() > crate::complex::certified::zeta_height_limit()
         {
             return Err(Error::ResourceLimit);
         }

@@ -92,7 +92,7 @@ fn evaluate(
     }
     if base > 8192
         || s.re.abs() > Float::from_f64(256., 1, Nearest)
-        || s.im.abs() > Float::from_f64(1024., 1, Nearest)
+        || s.im.abs() > crate::complex::certified::zeta_height_limit()
         || [&s.re, &s.im]
             .iter()
             .any(|v| v.exponent().is_some_and(|e| e.unsigned_abs() > 65536))

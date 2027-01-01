@@ -77,6 +77,9 @@ pub struct ZetaZeroTable {
 }
 
 impl ZetaZeroTable {
+    /// Largest number of positive brackets accepted by [`Self::from_brackets`].
+    pub const MAX_BRACKETS: usize = 4096;
+
     /// Certify all zeros on a critical-line segment of nonnegative
     /// heights. See [`Interval::hardy_z_zeros`] for limits, including
     /// the shared evaluation budget. A zero-free segment gives an empty table.
@@ -94,11 +97,11 @@ impl ZetaZeroTable {
     }
 
     /// Verify individual brackets, for example after loading saved data.
-    /// Requires 1 to 1024 disjoint, strictly increasing, positive brackets.
+    /// Requires 1 to 4096 disjoint, strictly increasing, positive brackets.
     /// Each must certify a sign change and exclude zero from the derivative
     /// range. An inconclusive bracket gives [`Error::NoConvergence`].
     pub fn from_brackets(brackets: &[Interval]) -> Result<Self> {
-        if brackets.len() > 1024 {
+        if brackets.len() > Self::MAX_BRACKETS {
             return Err(Error::ResourceLimit);
         }
         if brackets
@@ -163,7 +166,7 @@ fn verify_brackets(
     if brackets.is_empty() {
         return Err(Error::Domain);
     }
-    if brackets.len() > 8192 {
+    if brackets.len() > DirichletZeroTable::MAX_BRACKETS {
         return Err(Error::ResourceLimit);
     }
     let mut precision = 1;

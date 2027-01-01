@@ -21,6 +21,11 @@ fn horizontal_contours() -> puremp::Result<()> {
         (282., 126),
         (284., 128),
         (1024., 668),
+        (1536., 1101),
+        (2048., 1561),
+        (3072., 2539),
+        (4095., 3572),
+        (4096., 3573),
     ] {
         assert_eq!(count(&f(t), 256)?, n);
     }
@@ -79,7 +84,7 @@ fn complete_and_incomplete_samples() -> puremp::Result<()> {
 fn invalid_or_inconclusive() {
     assert_eq!(count(&f(0.), 64), Err(Error::Domain));
     assert_eq!(count(&Float::nan(32), 64), Err(Error::Domain));
-    assert_eq!(count(&f(1025.), 64), Err(Error::ResourceLimit));
+    assert_eq!(count(&f(4097.), 64), Err(Error::ResourceLimit));
     assert_eq!(count(&f(15.), 1), Err(Error::ResourceLimit));
 }
 
@@ -114,7 +119,7 @@ fn count_dirichlet_zeros_across_entire_strip() -> puremp::Result<()> {
         Err(Error::Domain)
     );
     assert_eq!(
-        beta.critical_strip_zero_count(&window(-1., 1025.), 256),
+        beta.critical_strip_zero_count(&window(-1., 4097.), 256),
         Err(Error::ResourceLimit)
     );
     assert_eq!(

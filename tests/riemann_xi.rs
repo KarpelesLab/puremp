@@ -213,7 +213,7 @@ fn limits() {
         Err(Error::ResourceLimit)
     );
     assert_eq!(
-        f(1025.).checked_hardy_z(53, Nearest),
+        f(4097.).checked_hardy_z(53, Nearest),
         Err(Error::ResourceLimit)
     );
     assert_eq!(
@@ -403,12 +403,43 @@ fn joint_hardy_values() -> puremp::Result<()> {
         }
     }
     assert_eq!(
-        f(1025.).checked_hardy_z_and_derivative(53, Nearest),
+        f(4097.).checked_hardy_z_and_derivative(53, Nearest),
         Err(Error::ResourceLimit)
     );
     assert_eq!(
         f(0.).checked_hardy_z_and_derivative(0, Nearest),
         Err(Error::Domain)
     );
+    Ok(())
+}
+
+#[test]
+fn upper_hardy_band() -> puremp::Result<()> {
+    let p = 120;
+    for mode in [
+        Nearest,
+        TowardPositive,
+        TowardNegative,
+        TowardZero,
+        AwayFromZero,
+    ] {
+        let (z, d) = f(4096.).checked_hardy_z_and_derivative(p, mode)?;
+        assert_eq!(
+            z,
+            reference(
+                "4.13890964925169321951829347933196886812282378288756042511415",
+                p,
+                mode
+            )
+        );
+        assert_eq!(
+            d,
+            reference(
+                "-5.838101425543326827944464627654110866325383815794202673878275",
+                p,
+                mode
+            )
+        );
+    }
     Ok(())
 }

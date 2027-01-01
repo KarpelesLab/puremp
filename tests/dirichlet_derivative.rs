@@ -143,7 +143,7 @@ fn poles_and_limits() {
         Err(Error::Domain)
     );
     assert_eq!(
-        quartic().checked_complex_l_derivative(&z(1., 1025.), 71, Nearest),
+        quartic().checked_complex_l_derivative(&z(1., 4097.), 71, Nearest),
         Err(Error::ResourceLimit)
     );
     let s = z(0.5, 3.);

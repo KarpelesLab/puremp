@@ -3,6 +3,8 @@ use super::InertiaGroup;
 use crate::{Error, Int, Matrix, Rational as Q, Result, RingMatrix, lfunctions::EulerFactor};
 use alloc::{vec, vec::Vec};
 
+mod operations;
+
 type M = Matrix<Q>;
 
 /// Matrices over the rationals for a finite inertia quotient, geometric

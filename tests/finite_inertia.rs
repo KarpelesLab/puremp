@@ -209,3 +209,89 @@ fn invalid_representations() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn tensor_restores_dropped_factors() -> Result<()> {
+    let t = tame()?;
+    let tt = t.tensor(&t)?;
+    verify(&tt);
+    assert_eq!(tt.local_degree(), 2);
+    assert_eq!(tt.euler_denominator(), [Q::ONE, Q::ZERO, Q::MINUS_ONE]);
+    assert_eq!(tt.conductor_exponent(), Q::from(2));
+    let w = wild()?;
+    let ww = w.tensor(&w)?;
+    verify(&ww);
+    assert_eq!(ww.fixed_dimension(1), 2);
+    assert_eq!(ww.local_degree(), 1);
+    assert_eq!(ww.euler_denominator(), [Q::ONE, Q::from(-4)]);
+    assert_eq!(ww.conductor_exponent(), Q::from(4));
+    let end = w.tensor(&w.dual()?)?;
+    assert_eq!(end.euler_denominator(), [Q::ONE, Q::MINUS_ONE]);
+    assert_eq!(w.dual()?.dual()?, w);
+    assert_eq!(w.tensor(&t), Err(Error::Domain));
+    Ok(())
+}
+
+#[test]
+fn compatible_maps_and_residue_degrees() -> Result<()> {
+    let t = tame()?;
+    let e = t.base_change(2)?;
+    verify(&e);
+    assert_eq!(e.residue_degree(), 2);
+    assert_eq!(e.frobenius(), &M::identity(2));
+    assert_eq!(e.base_change(3)?, t.base_change(6)?);
+    assert_eq!(e.tensor(&t), Err(Error::Domain));
+    assert_eq!(e.base_change(0), Err(Error::Domain));
+    assert_eq!(e.base_change(1 << 20), Err(Error::ResourceLimit));
+    let w = wild()?;
+    let sign = W::from_generators(
+        G::tame(3, 2)?,
+        M::identity(1),
+        M::zeros(1, 1),
+        &[M::filled(Q::MINUS_ONE, 1, 1)],
+    )?;
+    assert_eq!(w.tensor(&sign), Err(Error::Domain));
+    let g = w.group().clone();
+    assert_eq!(
+        sign.pullback(g.clone(), &[0, 1, 0, 0, 1, 1]),
+        Err(Error::Domain)
+    );
+    let eps = sign.pullback(g, &[0, 0, 0, 1, 1, 1])?;
+    assert_eq!(eps.fixed_dimension(1), 1);
+    assert_eq!(eps.conductor_exponent(), Q::ONE);
+    verify(&w.tensor(&eps)?);
+    assert_eq!(eps.tensor(&eps)?.local_degree(), 1);
+    let x = w.direct_sum(&eps)?.unramified_twist(&Q::from(3))?;
+    verify(&x);
+    assert_eq!(x.conductor_exponent(), Q::from(4));
+    assert_eq!(x.unramified_twist(&Q::ZERO), Err(Error::Domain));
+    Ok(())
+}
+
+#[test]
+fn tensor_monodromy_and_inertia_commute() -> Result<()> {
+    let st = W::unramified(3, m([1, 0, 0, 3]), m([0, 1, 0, 0]))?;
+    let x = st.tensor(&wild()?)?;
+    verify(&x);
+    assert_eq!(x.monodromy_rank(), 2);
+    assert_eq!(x.conductor_exponent(), Q::from(6));
+    let end = x.tensor(&x.dual()?)?;
+    verify(&end);
+    assert_eq!(end.local_degree(), 2);
+    assert_eq!(end.fixed_dimension(0), 4);
+    assert_eq!(end.fixed_dimension(1), 8);
+    assert_eq!(end.conductor_exponent(), Q::from(18));
+    let third = Q::new(Int::ONE, Int::from(3));
+    assert_eq!(
+        end.euler_denominator(),
+        [Q::ONE, Q::ONE.add(&third).neg(), third]
+    );
+    let ss = st.tensor(&st)?;
+    assert_eq!(
+        ss.euler_factor()?,
+        WeilDeligne::multiplicative(3, true)?
+            .tensor(&WeilDeligne::multiplicative(3, true)?)?
+            .euler_factor()?
+    );
+    Ok(())
+}

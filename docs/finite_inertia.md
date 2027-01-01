@@ -51,8 +51,25 @@ assert_eq!(v.fixed_dimension(1), 0);
 assert_eq!(v.fixed_dimension(2), 2);
 assert_eq!(v.swan_conductor(), Q::ONE);
 assert_eq!(v.conductor_exponent(), Q::from(3));
+let square = v.tensor(&v)?;
+assert_eq!(v.local_degree(), 0);
+assert_eq!(square.euler_denominator(), [Q::ONE, Q::from(-4)]);
+assert_eq!(square.conductor_exponent(), Q::from(4));
 # Ok::<(), puremp::Error>(())
 ```
+
+The tensor square recovers a factor that is invisible in either
+local denominator. `tensor` uses the diagonal inertia action and
+N₁ ⊗ I + I ⊗ N₂. Both `tensor` and `direct_sum` require the same
+prime, residue degree and labelled group, allowing a trivial
+quotient on either side. If the actions use different groups, use
+`pullback` with a common group and explicit homomorphisms. This
+recomputes conductors from the specified common filtration.
+
+`dual` uses inverse transposes and −Nᵀ. `unramified_twist` scales
+F by a nonzero rational number. With `base_change(k)`, Frobenius
+becomes Fᵏ and acts on inertia through the k-th power of its
+previous permutation. The original group labels and φ are retained.
 
 ### Input and checks
 

@@ -19,6 +19,7 @@ mod complex_l;
 mod euler;
 #[cfg(feature = "interval")]
 mod explicit;
+mod mangoldt;
 mod modular;
 mod quadratic;
 
@@ -28,5 +29,6 @@ pub use complex_l::*;
 pub use euler::*;
 #[cfg(feature = "interval")]
 pub use explicit::*;
+pub use mangoldt::*;
 pub use modular::*;
 pub use quadratic::{QuadraticIdealPlan, QuadraticZeta};

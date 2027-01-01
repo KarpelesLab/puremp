@@ -4,18 +4,25 @@ use super::{
 };
 use crate::lfunctions::complex_l::root_of_unity;
 
-/// The exact logarithmic derivative coefficient at a prime power.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum SpectralCoefficient {
-    /// Zero, for example at a prime dividing the conductor.
-    Zero,
-    /// exp(2πi exponent/order), using the character's order as denominator.
-    RootOfUnity {
-        /// Phase numerator in 0..order.
-        exponent: usize,
-        /// Order of the character, or one for zeta.
-        order: usize,
-    },
+use crate::lfunctions::{MangoldtCoefficient, SpectralCoefficient, mangoldt::reduce};
+
+impl MangoldtCoefficient {
+    /// Enclose the exact symbolic coefficient with outward rounding.
+    /// Requires 1 through 8160 output bits.
+    pub fn enclosure(&self, precision: u64) -> Result<Complex<Interval>> {
+        let w = work(precision)?;
+        let SpectralCoefficient::RootOfUnity { exponent, order } = self.phase() else {
+            let zero = Interval::point(crate::Float::zero(precision));
+            return Ok(Complex::new(zero.clone(), zero));
+        };
+        let (re, im) = root_of_unity(exponent as u64, order as u64, w)?;
+        let base = B::integer(self.prime().expect("nonzero coefficient"), w);
+        let log = B::at(|m| base.lo.checked_ln(w, m))?;
+        Ok(Complex::new(
+            finish(&re.mul(&log)?, precision),
+            finish(&im.mul(&log)?, precision),
+        ))
+    }
 }
 
 impl MangoldtRecovery {
@@ -24,8 +31,20 @@ impl MangoldtRecovery {
         self.index
     }
 
-    /// Certify a zero coefficient without needing a prime-power
-    /// decomposition. Any nonzero value has magnitude at least log 2.
+    /// Identify the full coefficient from its enclosure without testing
+    /// primality or looking up χ(m). Exact integer roots give m = bʲ
+    /// with j maximal. A nonzero coefficient would require b to be
+    /// prime, so its magnitude would be log b. Returns `None` when
+    /// several candidates survive.
+    pub fn identify(&self) -> Result<Option<MangoldtCoefficient>> {
+        let (base, power) = reduce(self.index);
+        let v = self.normalized(base)?;
+        Ok(identify(&v, self.character_order)?
+            .map(|phase| MangoldtCoefficient::spectral(self.index, base, power, phase)))
+    }
+
+    /// Certify a zero coefficient by comparing the magnitude to log 2
+    /// or the stronger threshold log b from [`Self::identify`].
     /// A false result leaves open whether the value is zero.
     pub fn certifies_zero(&self) -> Result<bool> {
         let a = bounds(&self.value.re, 64).magnitude();
@@ -34,7 +53,12 @@ impl MangoldtRecovery {
         let norm = a
             .checked_mul(&a, 64, Up)?
             .add(&b.checked_mul(&b, 64, Up)?, 64, Up);
-        Ok(norm < threshold.checked_mul(&threshold, 64, Down)?)
+        if norm < threshold.checked_mul(&threshold, 64, Down)? {
+            return Ok(true);
+        }
+        let base = reduce(self.index).0;
+        let log = B::integer(base, 64).lo.checked_ln(64, Down)?;
+        Ok(norm < log.checked_mul(&log, 64, Down)?)
     }
 
     /// Divide by log p at m = p^j, j ≥ 1. The result encloses χ(p)^j
@@ -50,6 +74,10 @@ impl MangoldtRecovery {
         if n != 1 {
             return Err(Error::Domain);
         }
+        self.normalized(prime)
+    }
+
+    fn normalized(&self, prime: u64) -> Result<Complex<Interval>> {
         let p = self.value.re.precision();
         let w = work(p)?;
         let base = B::integer(prime, w);

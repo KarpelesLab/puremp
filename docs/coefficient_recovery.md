@@ -30,7 +30,12 @@ assert!(six.value().re.width() < f(0.16));
 
 A nonzero von Mangoldt coefficient has magnitude at least log 2.
 The entire box for six lies strictly inside that radius, so the
-coefficient is exactly zero. A wide interval can be inconclusive.
+coefficient is exactly zero. An even stronger test uses the unique
+expression m = bʲ with j maximal. If the coefficient is nonzero, b
+must be prime and the coefficient has magnitude log b. Extracting
+exact integer roots suffices to find b. This step needs no test of
+primality. A wide interval can still be inconclusive.
+
 Check `zero_tail_bound(m, order)` to compare different even orders
 from 2 through 256 before evaluating the sums. Increasing the order
 can make the bound worse for a short table. With a certified height
@@ -47,6 +52,37 @@ discard arcs of the circle. A single survivor certifies the exact
 answer. For example, exponent 3 with order 4 means −i. Multiple
 survivors yield `None`, including when rounding prevents separating
 two candidates. Neither decision consults the character at m.
+
+### Getting an exact result
+
+Use `identify()` to find the full coefficient from the enclosure.
+It checks zero and each possible phase after dividing by log b.
+If the box isolates a nonzero value it also proves that b is prime.
+An inconclusive result is `None`.
+
+When an exact answer is required even with a short or incomplete
+table, `plan.resolve(m)` uses a direct calculation if the spectral
+test is inconclusive or reaches a resource limit. Use `source()` to
+distinguish the two cases. For a direct calculation on its own, use
+`von_mangoldt(m)` or `chi.von_mangoldt(m)`. These arithmetic methods
+accept any positive 64-bit index, including one, and need only the
+`lfunctions` feature. The character may be imprimitive.
+
+```rust
+use puremp::{Float, Interval, RoundingMode::Nearest,
+    lfunctions::{MangoldtSource, ZetaZeroTable, von_mangoldt}};
+let f = |x| Float::from_f64(x, 96, Nearest);
+let empty = ZetaZeroTable::isolate(&Interval::new(f(0.), f(1.), 96),
+                                   &f(1e-15), 32)?;
+let plan = empty.mangoldt_plan()?;
+assert!(plan.recover_auto(8)?.identify()?.is_none());
+let c = plan.resolve(8)?;
+assert_eq!(c.source(), MangoldtSource::Arithmetic);
+assert_eq!((c.prime(), c.power()), (Some(2), 3));
+assert!(c.enclosure(96)?.re.contains(&f(2.).checked_ln(144, Nearest)?));
+assert!(von_mangoldt(36)?.is_zero());
+# Ok::<(), puremp::Error>(())
+```
 
 ### Why the arithmetic side has only one term
 

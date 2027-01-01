@@ -180,3 +180,55 @@ fn paired_transform_and_one_sided_table() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn exact_or_spectral_decisions() -> Result<()> {
+    use puremp::lfunctions::{MangoldtSource::*, SpectralCoefficient::*, von_mangoldt};
+    let chi =
+        DirichletCharacter::from_exponents(5, 4, &[None, Some(0), Some(1), Some(3), Some(2)])?;
+    let plan = {
+        let mut z = DirichletZeroTable::isolate(&chi, &window(-128., 128.), &f(1e-17), 8192)?;
+        assert!(z.certify_through(&f(128.), 512)?);
+        z.mangoldt_plan()?.into_owned()
+    };
+    for index in [2, 3, 4, 5, 6] {
+        let v = plan.recover_auto(index)?;
+        let c = v.identify()?.unwrap();
+        assert_eq!(c, plan.resolve(index)?);
+        assert_eq!(c.source(), Spectral);
+        let direct = chi.von_mangoldt(index)?;
+        assert_eq!(direct.source(), Arithmetic);
+        assert_eq!(c.index(), index);
+        assert_eq!(
+            (c.prime(), c.power(), c.phase()),
+            (direct.prime(), direct.power(), direct.phase())
+        );
+        let exact = c.enclosure(176)?;
+        assert!(exact.re.intersect(&v.value().re).is_some());
+        assert!(exact.im.intersect(&v.value().im).is_some());
+    }
+    assert_eq!(plan.resolve(0), Err(Error::Domain));
+    assert!(plan.resolve(1)?.is_zero());
+    let first = plan.resolve(2)?;
+    assert_eq!(
+        first.phase(),
+        RootOfUnity {
+            exponent: 1,
+            order: 4
+        }
+    );
+    assert!(matches!(first.enclosure(0), Err(Error::Domain)));
+    assert!(matches!(first.enclosure(8161), Err(Error::ResourceLimit)));
+    let empty = ZetaZeroTable::isolate(&window(0., 1.), &f(1e-12), 32)?;
+    let plan = empty.mangoldt_plan()?;
+    assert_eq!(plan.recover_auto(2)?.identify()?, None);
+    for index in [1, 2, 27, 36, 81, 121, 1 << 63, u64::MAX - 58, u64::MAX] {
+        assert_eq!(plan.resolve(index)?, von_mangoldt(index)?);
+    }
+    let partial = DirichletZeroTable::isolate(&chi, &window(0., 1.), &f(1e-12), 32)?;
+    let plan = partial.mangoldt_plan()?.into_owned();
+    for index in [5, 6, 9, 25, 81, 1 << 63, u64::MAX - 58, u64::MAX] {
+        assert_eq!(plan.resolve(index)?, chi.von_mangoldt(index)?);
+    }
+    Ok(())
+}

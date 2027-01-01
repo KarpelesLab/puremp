@@ -9,7 +9,7 @@ use super::{
 use alloc::borrow::Cow;
 
 mod identify;
-pub use identify::SpectralCoefficient;
+use crate::lfunctions::{DirichletCharacter, MangoldtCoefficient, von_mangoldt};
 
 /// Enclosure of a single von Mangoldt coefficient recovered from zeros.
 /// The components are scaled so that the target is Λ(m) or χ(m)Λ(m).
@@ -65,6 +65,7 @@ impl MangoldtRecovery {
 #[doc = include_str!("../../../docs/coefficient_recovery.md")]
 #[derive(Clone, Debug)]
 pub struct MangoldtPlan<'a> {
+    character: Option<Cow<'a, DirichletCharacter>>,
     ordinates: Cow<'a, [Interval]>,
     p: u64,
     // R and d=1 for zeta, R/3 and d=4 for the logarithmic
@@ -83,6 +84,7 @@ impl ZetaZeroTable {
         let w = work(self.precision())?;
         let mass = self.mass(w)?;
         Ok(MangoldtPlan {
+            character: None,
             ordinates: Cow::Borrowed(self.ordinates()),
             p: self.precision(),
             mass: mass.hi,
@@ -103,6 +105,7 @@ impl DirichletZeroTable<'_> {
         let chi = self.character();
         let (ordinates, reflect) = super::paired(self.ordinates(), chi.is_real());
         Ok(MangoldtPlan {
+            character: Some(Cow::Borrowed(chi)),
             ordinates: Cow::Borrowed(ordinates),
             p: self.precision(),
             mass: self.mass(w)?.div(&B::integer(3, w))?.hi,
@@ -318,6 +321,7 @@ impl MangoldtPlan<'_> {
     /// once and moves the precomputed remainder bounds.
     pub fn into_owned(self) -> MangoldtPlan<'static> {
         MangoldtPlan {
+            character: self.character.map(|chi| Cow::Owned(chi.into_owned())),
             ordinates: Cow::Owned(self.ordinates.into_owned()),
             p: self.p,
             mass: self.mass,
@@ -347,6 +351,24 @@ impl MangoldtPlan<'_> {
     /// Recover an individual coefficient at the suggested order.
     pub fn recover_auto(&self, m: u64) -> Result<MangoldtRecovery> {
         self.recover(m, self.suggested_order(m)?)
+    }
+
+    /// Find the exact coefficient, using direct arithmetic when the
+    /// spectral enclosure cannot decide. [`MangoldtCoefficient::source`]
+    /// records which method established the answer. For a purely
+    /// spectral decision use [`MangoldtRecovery::identify`] instead.
+    /// Accepts m ≥ 1. The value at one is determined arithmetically.
+    pub fn resolve(&self, m: u64) -> Result<MangoldtCoefficient> {
+        if m >= 2 {
+            match self.recover_auto(m).and_then(|v| v.identify()) {
+                Ok(Some(c)) => return Ok(c),
+                Ok(None) | Err(Error::ResourceLimit) => {}
+                Err(e) => return Err(e),
+            }
+        }
+        self.character
+            .as_deref()
+            .map_or_else(|| von_mangoldt(m), |c| c.von_mangoldt(m))
     }
 
     /// Upper bound on the omitted nontrivial zeros for [`Self::recover`].

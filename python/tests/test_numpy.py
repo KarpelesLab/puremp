@@ -77,7 +77,7 @@ class NumPyTests(unittest.TestCase):
         s, c = mp.sinh_cosh(a)
         self.assertEqual(s.tolist(), np.sinh(a).tolist())
         self.assertEqual(c.tolist(), np.cosh(a).tolist())
-        for name in ("exprel", "cosm1", "log1pmx", "coshm1", "sinhc", "asinhc", "tanhc"):
+        for name in ("exprel", "expm1mx", "cosm1", "log1pmx", "coshm1", "sinhc", "asinhc", "tanhc"):
             self.assertEqual(getattr(mp, name)(b).tolist(), [getattr(x, name)() for x in b])
         self.assertEqual(mp.sincpi(a).tolist(), [[1], [0]])
         self.assertEqual(mp.sinc(a)[1, 0], a[1, 0].sin())

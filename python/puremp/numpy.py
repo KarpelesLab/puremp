@@ -48,6 +48,7 @@ def _ufunc(method, arity, outputs=1):
 # True object ufuncs support broadcasting, out= and where=, without
 # converting the results to native floats.
 exprel = _ufunc(Float.exprel, 1)
+expm1mx = _ufunc(Float.expm1mx, 1)
 log1pmx = _ufunc(Float.log1pmx, 1)
 coshm1 = _ufunc(Float.coshm1, 1)
 sinhc = _ufunc(Float.sinhc, 1)

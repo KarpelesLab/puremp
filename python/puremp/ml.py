@@ -13,6 +13,7 @@ from . import (Float, FloatMatrix, Int, RoundingMode, _CInt, _F, _FM, _Size,
 
 __all__ = [
     "softmax", "log_softmax", "softmax_entropy", "softmax_kl_divergence",
+    "softmax_entropy_with_gradient", "softmax_kl_divergence_with_gradients", "log_softmax_vjp",
     "softmax_cross_entropy", "softmax_cross_entropy_with_gradient",
     "softmax_weighted_cross_entropy", "softmax_weighted_cross_entropy_with_gradient",
     "softmax_jvp", "log_softmax_jvp", "layer_norm", "layer_norm_jvp",
@@ -22,9 +23,11 @@ __all__ = [
     "scaled_dot_product_attention_vjp", "FloatFormat", "FloatOverflow", "MxMatrix",
 ]
 
-for _name in ("softmax", "log_softmax", "softmax_entropy", "l2_normalize"):
+for _name in ("softmax", "log_softmax", "softmax_entropy",
+              "softmax_entropy_with_gradient", "l2_normalize"):
     _fm.optional(_name, _FM, _FM, _U64, _CInt)
-for _name in ("softmax_jvp", "log_softmax_jvp", "softmax_kl_divergence",
+for _name in ("softmax_jvp", "log_softmax_jvp", "log_softmax_vjp",
+              "softmax_kl_divergence", "softmax_kl_divergence_with_gradients",
               "softmax_weighted_cross_entropy", "softmax_weighted_cross_entropy_with_gradient",
               "l2_normalize_jvp", "cosine_similarity", "cosine_similarity_with_gradients"):
     _fm.optional(_name, _FM, _FM, _FM, _U64, _CInt)
@@ -85,6 +88,31 @@ def softmax_entropy(x, precision=None, rounding=RoundingMode.NEAREST):
     return _rows("softmax_entropy", x, precision, rounding, scalar=True)
 
 
+def _split_gradient(packed):
+    if isinstance(packed, FloatMatrix):
+        return packed.columns(0, 1), packed.columns(1, packed.cols - 1)
+    return packed[0], packed[1:]
+
+
+def _split_gradients(packed):
+    if isinstance(packed, FloatMatrix):
+        n = packed.cols // 2
+        return packed.columns(0, 1), packed.columns(1, n), packed.columns(1 + n, n)
+    n = len(packed) // 2
+    return packed[0], packed[1:1+n], packed[1+n:]
+
+
+def softmax_entropy_with_gradient(x, precision=None, rounding=RoundingMode.NEAREST):
+    """Return Shannon entropy in nats and its gradient with respect to logits."""
+    return _split_gradient(_rows("softmax_entropy_with_gradient", x, precision, rounding))
+
+
+def softmax_kl_divergence_with_gradients(x, y, precision=None, rounding=RoundingMode.NEAREST):
+    """Return KL(softmax(x) || softmax(y)), its x gradient and its y gradient."""
+    return _split_gradients(
+        _rows("softmax_kl_divergence_with_gradients", x, precision, rounding, y))
+
+
 def softmax_kl_divergence(x, y, precision=None, rounding=RoundingMode.NEAREST):
     """KL(softmax(x) || softmax(y)) in nats."""
     return _rows("softmax_kl_divergence", x, precision, rounding, y, scalar=True)
@@ -101,10 +129,7 @@ def _loss(x, target, precision, rounding, gradient):
     y = _call(name, (a,), precision, rounding, before=(labels, len(indices)))
     if not gradient:
         return y if batch else y[0, 0]
-    if batch:
-        return y.columns(0, 1), y.columns(1, a.cols)
-    row = y[0]
-    return row[0], row[1:]
+    return _split_gradient(y if batch else y[0])
 
 
 def softmax_cross_entropy(x, target, precision=None, rounding=RoundingMode.NEAREST):
@@ -125,10 +150,8 @@ def softmax_weighted_cross_entropy(x, weights, precision=None, rounding=Rounding
 def softmax_weighted_cross_entropy_with_gradient(x, weights, precision=None,
                                                  rounding=RoundingMode.NEAREST):
     """Soft-target loss and logit gradient for nonnegative counts or weights."""
-    result = _rows("softmax_weighted_cross_entropy_with_gradient", x, precision, rounding, weights)
-    if isinstance(result, FloatMatrix):
-        return result.columns(0, 1), result.columns(1, x.cols)
-    return result[0], result[1:]
+    return _split_gradient(
+        _rows("softmax_weighted_cross_entropy_with_gradient", x, precision, rounding, weights))
 
 
 def softmax_jvp(x, v, precision=None, rounding=RoundingMode.NEAREST):
@@ -139,6 +162,11 @@ def softmax_jvp(x, v, precision=None, rounding=RoundingMode.NEAREST):
 def log_softmax_jvp(x, v, precision=None, rounding=RoundingMode.NEAREST):
     """Apply the log-softmax Jacobian to v."""
     return _rows("log_softmax_jvp", x, precision, rounding, v)
+
+
+def log_softmax_vjp(x, upstream, precision=None, rounding=RoundingMode.NEAREST):
+    """Apply the transpose of the log-softmax Jacobian to upstream derivatives."""
+    return _rows("log_softmax_vjp", x, precision, rounding, upstream)
 
 
 def layer_norm(x, epsilon=0, precision=None, rounding=RoundingMode.NEAREST):
@@ -178,12 +206,8 @@ def cosine_similarity(x, y, precision=None, rounding=RoundingMode.NEAREST):
 
 def cosine_similarity_with_gradients(x, y, precision=None, rounding=RoundingMode.NEAREST):
     """Return (cosine similarity, x gradient, y gradient)."""
-    packed = _rows("cosine_similarity_with_gradients", x, precision, rounding, y)
-    if isinstance(packed, FloatMatrix):
-        n = x.cols
-        return packed.columns(0, 1), packed.columns(1, n), packed.columns(1 + n, n)
-    n = len(packed) // 2
-    return packed[0], packed[1:1+n], packed[1+n:]
+    return _split_gradients(
+        _rows("cosine_similarity_with_gradients", x, precision, rounding, y))
 
 
 def _attention(name, inputs, mask, causal_offset, precision, rounding, after=()):

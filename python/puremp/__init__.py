@@ -161,7 +161,7 @@ for _names, _arity, _rounded in (
     ("sigmoid softplus log_sigmoid logit", 1, True),
     ("sigmoid_derivative silu silu_derivative gelu gelu_derivative", 1, True),
     ("binary_cross_entropy_with_logits", 2, True),
-    ("exprel log1pmx cosm1 cospi_m1", 1, True),
+    ("exprel expm1mx log1pmx cosm1 cospi_m1", 1, True),
     ("exp2m1 exp10m1 log2p1 log10p1 sinc sincpi", 1, True),
     ("log1mexp erfcx atanpi acospi asinpi tanpi dawson erfi", 1, True),
     ("logaddexp remainder fmod atan2pi hypergeometric_0f1", 2, True),
@@ -1428,6 +1428,10 @@ class Float(_Number, _ZetaFunctions):
     def exprel(self, precision=None, rounding=RoundingMode.NEAREST):
         """Return (exp(x) - 1)/x, extended by 1 at zero."""
         return self._math("exprel", (), precision, rounding)
+
+    def expm1mx(self, precision=None, rounding=RoundingMode.NEAREST):
+        """Return exp(x) - 1 - x, preserving the quadratic term near zero."""
+        return self._math("expm1mx", (), precision, rounding)
 
     def log1pmx(self, precision=None, rounding=RoundingMode.NEAREST):
         """Return ln(1 + x) - x for x > -1."""

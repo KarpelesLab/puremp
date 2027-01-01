@@ -34,7 +34,7 @@ object ufuncs support broadcasting and the `out` and `where` arguments.
 | Group | Functions in puremp.numpy |
 | --- | --- |
 | Fused arithmetic | `fma(x, y, z)` |
-| Exponential ratio and log remainder | `exprel`, `log1pmx` |
+| Exponential ratio and remainders | `exprel`, `expm1mx`, `log1pmx` |
 | Cosine minus one | `cosm1` (radians), `cospi_m1` (half turns) |
 | Hyperbolic functions | `coshm1`, `sinhc`, `tanhc`, `asinhc`, `sinh_cosh` |
 | Probability transforms | `sigmoid`, `softplus`, `log_sigmoid`, `logit` |

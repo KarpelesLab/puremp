@@ -48,6 +48,7 @@ class ScalarTests(unittest.TestCase):
         x = Float(1, 96).ldexp(-2000)
         leading = Float(-1, 96).ldexp(-4001)
         self.assertEqual(x.log1pmx(), leading)
+        self.assertEqual(x.expm1mx(), -leading)
         self.assertEqual(x.cosm1(), leading)
         self.assertEqual(x.exprel(), 1)
         self.assertGreater(x.exprel(rounding=RoundingMode.TOWARD_POSITIVE), 1)

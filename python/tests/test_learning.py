@@ -48,6 +48,24 @@ class LearningTests(unittest.TestCase):
         self.assertEqual(ml.softmax([2**300, 2**300 + 1], 53), ml.softmax([0, 1]))
         self.assertEqual(ml.softmax([Float(1, 113), 0])[0].precision, 113)
 
+    def test_logit_pullbacks(self):
+        x = [10000, 0]
+        for mode in RoundingMode:
+            g = ml.log_softmax_vjp(x, [-1, 0], 72, mode)
+            self.assertEqual(g, ml.softmax_cross_entropy_with_gradient(x, 0, 72, mode)[1])
+            self.assertLess(g[0], 0)
+            h, dh = ml.softmax_entropy_with_gradient(x, 72, mode)
+            self.assertEqual(h, ml.softmax_entropy(x, 72, mode))
+            self.assertLess(dh[0], 0)
+            value, dx, dy = ml.softmax_kl_divergence_with_gradients(x, [9999, 0], 72, mode)
+            self.assertGreater(value, 0)
+            self.assertGreater(dx[0], 0)
+            self.assertLess(dy[0], 0)
+        with self.assertRaises(ValueError):
+            ml.log_softmax_vjp(x, [1])
+        with self.assertRaises(TypeError):
+            ml.softmax_kl_divergence_with_gradients(x, FloatMatrix([x]))
+
     def test_normalization(self):
         x, y = (3, 4), (-4, 3)
         self.assertEqual(ml.l2_normalize(x), (.6, .8))
@@ -68,12 +86,19 @@ class LearningTests(unittest.TestCase):
             for op, args in [(ml.softmax, (x,)), (ml.log_softmax, (x,)),
                              (ml.layer_norm, (x,)), (ml.rms_norm, (x,)),
                              (ml.l2_normalize, (x,)), (ml.softmax_jvp, (x, v)),
-                             (ml.log_softmax_jvp, (x, v)), (ml.l2_normalize_jvp, (x, v)),
+                             (ml.log_softmax_jvp, (x, v)), (ml.log_softmax_vjp, (x, v)),
+                             (ml.l2_normalize_jvp, (x, v)),
                              (ml.layer_norm_jvp, (x, v)), (ml.rms_norm_jvp, (x, v))]:
                 batch = op(*args, rounding=mode)
                 self.assertEqual(batch.precision, max(a.precision for a in args))
                 for i in range(x.rows):
                     self.assertEqual(batch[i], op(*(a[i] for a in args), rounding=mode))
+            h, dh = ml.softmax_entropy_with_gradient(x, 72, mode)
+            kl, da, db = ml.softmax_kl_divergence_with_gradients(x, v, 61, mode)
+            for i in range(x.rows):
+                self.assertEqual((h[i, 0], dh[i]), ml.softmax_entropy_with_gradient(x[i], 72, mode))
+                self.assertEqual((kl[i, 0], da[i], db[i]),
+                                 ml.softmax_kl_divergence_with_gradients(x[i], v[i], 61, mode))
             losses, grad = ml.softmax_cross_entropy_with_gradient(x, [1, 2], 45, mode)
             self.assertEqual(losses, ml.softmax_cross_entropy(x, [1, 2], 45, mode))
             sim, dx, dy = ml.cosine_similarity_with_gradients(x, v, 49, mode)

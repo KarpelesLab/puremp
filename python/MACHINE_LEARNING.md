@@ -71,6 +71,24 @@ for KL divergence between the distributions given by two logit vectors.
 `ml.softmax_jvp(x, v)` computes both the softmax Jacobian applied to v
 and the categorical cross-entropy Hessian applied to v. The analogous
 forward product for log probabilities is `ml.log_softmax_jvp(x, v)`.
+For a backward pass use `ml.log_softmax_vjp(x, upstream)`. The two
+log-softmax products generally give different answers.
+
+Use `ml.softmax_entropy_with_gradient(x)` for an entropy regularizer.
+For distillation, the last output of
+`ml.softmax_kl_divergence_with_gradients(teacher, student)` is the
+gradient with respect to the student logits. All three outputs below
+remain nonzero even when the leading probabilities round to one.
+
+```pycon
+>>> teacher, student = [10000, 0], [9999, 0]
+>>> loss, dt, ds = ml.softmax_kl_divergence_with_gradients(teacher, student)
+>>> loss > 0 and dt[0] > 0 and ds[0] < 0
+True
+>>> ml.log_softmax_vjp(teacher, [-1, 0]) == ml.softmax_cross_entropy_with_gradient(teacher, 0)[1]
+True
+
+```
 
 ## Normalization and activations
 

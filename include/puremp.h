@@ -1376,6 +1376,10 @@ size_t puremp_inertia_group_generator_count(const PurempInertiaGroup *g);
 size_t puremp_inertia_group_generator(const PurempInertiaGroup *g, size_t i);
 size_t puremp_inertia_group_frobenius(const PurempInertiaGroup *g, size_t i);
 size_t puremp_inertia_group_lower_order(const PurempInertiaGroup *g, size_t i);
+/* Herbrand conversion and group order at nonnegative rational indices. */
+PurempRat *puremp_inertia_group_upper_index(const PurempInertiaGroup *g, const PurempRat *lower);
+PurempRat *puremp_inertia_group_lower_index(const PurempInertiaGroup *g, const PurempRat *upper);
+size_t puremp_inertia_group_upper_order(const PurempInertiaGroup *g, const PurempRat *upper);
 size_t puremp_inertia_group_depth(const PurempInertiaGroup *g, size_t i);
 size_t puremp_inertia_group_product(const PurempInertiaGroup *g, size_t i, size_t j);
 /* Supply F, N and one matrix per generator in the order listed above.
@@ -1389,6 +1393,21 @@ size_t puremp_matrix_weil_deligne_residue_degree(const PurempMatrixWeilDeligne *
 size_t puremp_matrix_weil_deligne_local_degree(const PurempMatrixWeilDeligne *v);
 size_t puremp_matrix_weil_deligne_monodromy_rank(const PurempMatrixWeilDeligne *v);
 size_t puremp_matrix_weil_deligne_fixed_dimension(const PurempMatrixWeilDeligne *v, size_t i);
+/* Rows (upper break, dimension) in increasing order. Label -1 denotes
+ * finite inertia invariants, 0 the complementary tame summand. */
+PurempMatrix *puremp_matrix_weil_deligne_break_profile(const PurempMatrixWeilDeligne *v);
+/* Independently owned decomposition and independently owned accessors.
+ * For piece i the projector is basis(i) times coordinates(i). */
+typedef struct PurempRamificationPieces PurempRamificationPieces;
+PurempRamificationPieces *puremp_matrix_weil_deligne_break_decomposition(
+    const PurempMatrixWeilDeligne *v);
+void puremp_ramification_pieces_free(PurempRamificationPieces *v);
+size_t puremp_ramification_pieces_len(const PurempRamificationPieces *v);
+PurempRat *puremp_ramification_pieces_upper(const PurempRamificationPieces *v, size_t i);
+PurempMatrix *puremp_ramification_pieces_basis(const PurempRamificationPieces *v, size_t i);
+PurempMatrix *puremp_ramification_pieces_coordinates(const PurempRamificationPieces *v, size_t i);
+PurempMatrixWeilDeligne *puremp_ramification_pieces_parameter(
+    const PurempRamificationPieces *v, size_t i);
 PurempInertiaGroup *puremp_matrix_weil_deligne_group(const PurempMatrixWeilDeligne *v);
 PurempMatrix *puremp_matrix_weil_deligne_frobenius(const PurempMatrixWeilDeligne *v);
 PurempMatrix *puremp_matrix_weil_deligne_monodromy(const PurempMatrixWeilDeligne *v);

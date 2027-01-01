@@ -1,5 +1,6 @@
 """Exact finite inertia and rational matrices for local factors."""
 import ctypes as _ct
+from collections import namedtuple as _namedtuple
 from itertools import islice as _islice
 
 from . import Matrix, Rational, _API, _M, _R, _Size, _size
@@ -16,6 +17,18 @@ for _name in ("prime", "order", "generator_count"):
 for _name in ("frobenius", "depth", "generator", "lower_order"):
     _ig.optional(_name, _Size, _G, _Size)
 _ig.optional("product", _Size, _G, _Size, _Size)
+for _name in ("upper_index", "lower_index"):
+    _ig.optional(_name, _R, _G, _R)
+_ig.optional("upper_order", _Size, _G, _R)
+_parts = _API("ramification_pieces", aggregate=True)
+_P = _parts.ptr
+_rep.optional("break_decomposition", _P, _V)
+_rep.optional("break_profile", _M, _V)
+_parts.optional("len", _Size, _P)
+_parts.optional("upper", _R, _P, _Size)
+_parts.optional("basis", _M, _P, _Size)
+_parts.optional("coordinates", _M, _P, _Size)
+_parts.optional("parameter", _V, _P, _Size)
 _rep.optional("new", _V, _G, _M, _M, _ct.POINTER(_M), _Size)
 for _name in ("prime", "dimension", "residue_degree", "local_degree", "monodromy_rank"):
     _rep.optional(_name, _Size, _V)
@@ -119,8 +132,43 @@ class InertiaGroup(_Object):
     def lower_order(self, index):
         return _checked(_ig.lower_order(self, _size(index)), _MAX_SIZE)
 
+    def upper_index(self, lower):
+        """Herbrand's function at a nonnegative rational lower index."""
+        return self._call("upper_index", self, Rational(lower), result=Rational)
+
+    def lower_index(self, upper):
+        """Inverse Herbrand at a nonnegative rational upper index."""
+        return self._call("lower_index", self, Rational(upper), result=Rational)
+
+    def upper_order(self, upper):
+        """Order in upper numbering, using the left limit at breaks."""
+        return _checked(_ig.require("upper_order")(self, Rational(upper)), _MAX_SIZE)
+
     def __reduce__(self):
         return type(self), (self.prime, self.multiplication, self.frobenius, self.depths)
+
+
+class RamificationPiece(_namedtuple("RamificationPiece", "upper basis coordinates parameter")):
+    """A rational break space with inclusion and coordinate matrices."""
+
+    __slots__ = ()
+
+    def projector(self):
+        """Idempotent on the ambient space with image this summand."""
+        return self.basis @ self.coordinates
+
+
+class _Pieces(_Object):
+    __slots__ = ()
+    _api = _parts
+
+    def unpack(self):
+        return tuple(RamificationPiece(
+            self._call("upper", self, i, result=Rational),
+            self._call("basis", self, i, result=Matrix),
+            self._call("coordinates", self, i, result=Matrix),
+            self._call("parameter", self, i, result=MatrixWeilDeligne))
+            for i in range(_checked(_parts.require("len")(self), _MAX_SIZE)))
 
 
 class MatrixWeilDeligne(_Object):
@@ -193,6 +241,15 @@ class MatrixWeilDeligne(_Object):
     @property
     def conductor_exponent(self):
         return self._call("conductor_exponent", self, result=Rational)
+
+    def break_profile(self):
+        """Pairs of upper break and dimension, with -1 for finite inertia invariants."""
+        rows = self._call("break_profile", self, result=Matrix)
+        return tuple((u, int(d.numerator)) for u, d in rows)
+
+    def break_decomposition(self):
+        """Return RamificationPiece objects in increasing break order."""
+        return self._call("break_decomposition", self, result=_Pieces).unpack()
 
     def inertia_basis(self):
         return self._call("inertia_basis", self, result=Matrix)

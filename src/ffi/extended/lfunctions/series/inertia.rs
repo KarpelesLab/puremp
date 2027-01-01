@@ -294,3 +294,78 @@ pub unsafe extern "C" fn puremp_matrix_weil_deligne_pullback(
         Some(Box::into_raw(Box::new(PurempMatrixWeilDeligne(y))))
     })
 }
+
+operation! {
+    /// Apply Herbrand's function at a nonnegative rational lower index.
+    fn puremp_inertia_group_upper_index(g:PurempInertiaGroup,t:PurempRat)->PurempRat{
+        g.upper_index(t).ok()
+    }
+}
+operation! {
+    /// Apply inverse Herbrand at a nonnegative rational upper index.
+    fn puremp_inertia_group_lower_index(g:PurempInertiaGroup,u:PurempRat)->PurempRat{
+        g.lower_index(u).ok()
+    }
+}
+
+/// Upper ramification group order or SIZE_MAX for an invalid index.
+///
+/// # Safety
+/// Both handles must be null or live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn puremp_inertia_group_upper_order(
+    g: *const PurempInertiaGroup,
+    u: *const PurempRat,
+) -> usize {
+    catch_unwind(AssertUnwindSafe(|| {
+        let g = &unsafe { g.as_ref() }?.0;
+        g.upper_order(&unsafe { u.as_ref() }?.0).ok()
+    }))
+    .ok()
+    .flatten()
+    .unwrap_or(usize::MAX)
+}
+
+operation! {
+    /// Two columns, upper break and dimension, in increasing break order.
+    fn puremp_matrix_weil_deligne_break_profile(v:PurempMatrixWeilDeligne)->PurempMatrix {
+        let p = v.break_profile();
+        Some(Matrix::new(p.len(), 2, p.into_iter().flat_map(|(u,d)| [u,(d as i64).into()]).collect()))
+    }
+}
+
+/// Ordered list of nonzero ramification summands.
+pub struct PurempRamificationPieces(Vec<crate::lfunctions::RamificationPiece>);
+aggregate::release!(puremp_ramification_pieces_free, PurempRamificationPieces);
+operation! {
+    /// Compute all ramification summands with coordinate maps.
+    fn puremp_matrix_weil_deligne_break_decomposition(v:PurempMatrixWeilDeligne)->PurempRamificationPieces {
+        v.break_decomposition().ok()
+    }
+}
+inspect!(
+    puremp_ramification_pieces_len(v: PurempRamificationPieces) -> usize,
+    usize::MAX,
+    v.len(),
+    "Number of ramification summands, or SIZE_MAX on error."
+);
+macro_rules! piece {
+    ($name:ident, $field:ident, $out:ident) => {
+        operation! {
+            #[doc=concat!("Copy the ",stringify!($field)," of the zero-based ramification summand.")]
+            fn $name(v:PurempRamificationPieces;i:usize)->$out{Some(v.get(i)?.$field.clone())}
+        }
+    };
+}
+piece!(puremp_ramification_pieces_upper, upper, PurempRat);
+piece!(puremp_ramification_pieces_basis, basis, PurempMatrix);
+piece!(
+    puremp_ramification_pieces_coordinates,
+    coordinates,
+    PurempMatrix
+);
+piece!(
+    puremp_ramification_pieces_parameter,
+    parameter,
+    PurempMatrixWeilDeligne
+);

@@ -667,6 +667,13 @@ of order three. Omitting the monodromy matrix sets it to zero.
 >>> v = MatrixWeilDeligne(group, [[1, -1], [0, -1]], generators=[[[0, -1], [1, -1]]])
 >>> v.local_degree, v.tensor(v).euler_denominator()
 (0, (Rational('1'), Rational('0'), Rational('-1')))
+>>> v.tensor(v).break_profile()
+((Rational('-1'), 2), (Rational('0'), 2))
+>>> invariants, tame = v.tensor(v).break_decomposition()
+>>> invariants.parameter.euler_denominator() == v.tensor(v).euler_denominator()
+True
+>>> (tame.projector() @ invariants.basis).rank() == 0
+True
 
 ```
 

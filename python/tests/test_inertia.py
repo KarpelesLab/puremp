@@ -30,6 +30,33 @@ class InertiaTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             G(3, g.multiplication, g.frobenius, [0, 1, 0, 1, 0, 0])
 
+    def test_breaks(self):
+        g = s3()
+        half = Q(1, 2)
+        self.assertEqual(g.upper_index(1), half)
+        self.assertEqual(g.lower_index(half), 1)
+        self.assertEqual((g.upper_order(0), g.upper_order(half), g.upper_order(1)), (6, 3, 1))
+        for fn in (g.upper_order, g.upper_index, g.lower_index):
+            with self.assertRaises(ValueError):
+                fn(-1)
+        w = W(g, [[2, 0], [0, 2]], generators=([[0, -1], [1, -1]], [[1, -1], [0, -1]]))
+        self.assertEqual(w.break_profile(), ((half, 2),))
+        v = w.tensor(w).base_change(3)
+        self.assertEqual(v.break_profile(), ((-1, 1), (0, 1), (half, 2)))
+        pieces = v.break_decomposition()
+        del v
+        self.assertEqual(tuple(part.upper for part in pieces), (-1, 0, half))
+        self.assertEqual(pieces[2].parameter.residue_degree, 3)
+        self.assertEqual(pieces[2].parameter.swan_conductor, 1)
+        for x in pieces:
+            self.assertEqual(x.projector() @ x.basis, x.basis)
+            for y in pieces:
+                if x is not y:
+                    self.assertEqual((x.coordinates @ y.basis).rank(), 0)
+        z = w.exterior_power(3)
+        self.assertEqual(z.break_profile(), ())
+        self.assertEqual(z.break_decomposition(), ())
+
     def test_tensor(self):
         g = s3()
         r, s = Matrix([[0, -1], [1, -1]]), Matrix([[1, -1], [0, -1]])

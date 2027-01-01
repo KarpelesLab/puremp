@@ -297,7 +297,9 @@ For each query, the implementation takes exact differences of the
 dot products before division by √d. Equal scores share an exponential.
 The value sum is centered at the exact mean of the highest-scoring
 group, which preserves small corrections even in highly concentrated
-attention. The alignment limits above apply separately to each query,
+attention. If all visible scores agree, the output is the exact
+arithmetic mean of the visible values rounded once per column.
+The alignment limits above apply separately to each query,
 to the keys and to the values. There is also a 2²⁹-bit limit on integer
 scores per query.
 

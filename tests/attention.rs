@@ -98,6 +98,49 @@ fn common_offset_and_cancellation() -> Result<()> {
 }
 
 #[test]
+fn uniform_attention_is_an_exact_mean() -> Result<()> {
+    let q = matrix(1, &[0., 1.]);
+    let large = f(1.).ldexp(500);
+    let one = f(1.);
+    let tiny = one.ldexp(-700);
+    for n in [3, 4, 7, 8] {
+        let keys = Matrix::filled(f(-3.), n, 1);
+        let v = Matrix::from_fn(n, 2, |i, j| match (i, j) {
+            (0, 0) => tiny.clone(),
+            (1, 0) => large.clone(),
+            (2, 0) => large.neg(),
+            (0, 1) => f(-7.),
+            _ => f(0.),
+        });
+        for m in [
+            Nearest,
+            TowardNegative,
+            TowardPositive,
+            TowardZero,
+            AwayFromZero,
+        ] {
+            for p in [1, 53, 177] {
+                let mean = |x: &F| x.div(&f(n as f64), p, m);
+                let y = q.checked_scaled_dot_product_attention(&keys, &v, Full, p, m)?;
+                assert_eq!(
+                    y,
+                    Matrix::from_fn(2, 2, |_, j| if j == 0 {
+                        mean(&tiny)
+                    } else {
+                        mean(&f(-7.))
+                    })
+                );
+                assert_eq!(
+                    q.checked_attention_weights(&keys, Full, p, m)?,
+                    Matrix::filled(mean(&one), 2, n)
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn extreme_corrections() -> Result<()> {
     let q = matrix(1, &[1.]);
     let k = matrix(1, &[0., 10000., 10000.]);

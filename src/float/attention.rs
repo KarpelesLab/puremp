@@ -84,11 +84,21 @@ impl Group<'_> {
     }
 
     fn sum(&self, v: &Aligned, col: usize) -> Int {
-        let mut s = Int::ZERO;
-        for (i, _) in self.members {
-            s += &v.row(*i)[col];
+        // A slice contains fewer than 2^63 entries. If every value
+        // fits a signed word then every partial sum fits i128.
+        let mut small = 0i128;
+        for (j, (i, _)) in self.members.iter().enumerate() {
+            if let Some(x) = v.row(*i)[col].to_i64() {
+                small += i128::from(x);
+            } else {
+                let mut s = Int::from_i128(small);
+                for (i, _) in &self.members[j..] {
+                    s += &v.row(*i)[col];
+                }
+                return s;
+            }
         }
-        s
+        Int::from_i128(small)
     }
 }
 
@@ -147,8 +157,12 @@ impl<'a> Distribution<'a> {
         p: u64,
         m: RoundingMode,
     ) -> Result<Option<Vec<Float>>> {
-        let mut row = Float::zeros(n, p);
         let r = B::integer(self.groups[0].count(), self.w);
+        if self.groups.len() == 1 && self.groups[0].members.len() == n {
+            let prob = Float::from_int(&Int::ONE, 1, m).checked_div(&r.lo, p, m)?;
+            return Ok(Some(alloc::vec![prob; n]));
+        }
+        let mut row = Float::zeros(n, p);
         for group in &self.groups {
             let b = group.weight.div(&self.total)?;
             // With another group present, even a maximum has weight < 1/r.
@@ -168,6 +182,25 @@ impl<'a> Distribution<'a> {
         let mut row = Vec::with_capacity(v.cols);
         let top = &self.groups[0];
         let r = B::integer(top.count(), self.w);
+        // With one score group the answer is an exact arithmetic
+        // mean. Divide the exact sum directly, rounding only once.
+        if self.groups.len() == 1 {
+            let shift = top
+                .count()
+                .is_power_of_two()
+                .then(|| i128::from(top.count().ilog2()));
+            for col in 0..v.cols {
+                let b = top.sum(v, col);
+                let mut value = if shift.is_some() {
+                    Float::from_int(&b, p, m)
+                } else {
+                    exact(&b).checked_div(&r.lo, p, m)?
+                };
+                value.checked_ldexp_assign(v.exponent - shift.unwrap_or(0))?;
+                row.push(value);
+            }
+            return Ok(Some(row));
+        }
         let zero = Float::zero(1);
         for col in 0..v.cols {
             // Subtract the leading group's exact mean b/r. The answer
@@ -253,9 +286,14 @@ fn scores_from(
     };
     let mut scores = Vec::new();
     let mut bits = 0u64;
+    let zero_query = a.iter().all(Int::is_zero);
     for j in start..stop {
         if mask.visible(i, j) {
-            let s = dot(a, k.row(j));
+            let s = if zero_query {
+                Int::ZERO
+            } else {
+                dot(a, k.row(j))
+            };
             bits += u64::from(s.bit_len());
             if bits > 1 << 29 {
                 return Err(Error::ResourceLimit);

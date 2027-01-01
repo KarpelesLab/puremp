@@ -45,6 +45,7 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
   entropy and KL divergence.
 - [Attention plans](docs/machine_learning.md#reusing-keys-and-values)
   reuse fixed keys and values for new queries and sliding causal windows.
+  Probability matrices for a sliding window use at most its width in columns.
 - [Low-precision formats and microscaling](docs/machine_learning.md#low-precision-interchange-formats)
   from binary64 down to FP4, with mixed-format dot products and
   quantized linear layers. Machine learning and format operations are
@@ -66,14 +67,15 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
 - Parallel searches split zero brackets across workers. Loading a
   verified table shares Taylor expansions across nearby endpoints.
 - Rational matrices use fraction-free elimination and compact integer
-  products when the cleared denominators fit.
+  products when the cleared denominators fit. Exact duplicate checks can
+  certify ranks of designs with repeated observations or features.
 - Softmax reuses exponentials for adjacent equal logits. Sparsemax and
   entmax discard provably inactive classes before sorting.
 - Log-sum-exp and scalar softmax losses stream their exponential sums.
   Attention derivatives accumulate products directly, and microscaled
   matrix products operate on packed values with one rounding per output.
-  Dot products reuse aligned significands and FP4, FP6 and FP8 packing
-  processes several elements at a time.
+  Uniform attention rows use an exact mean. Dot products reuse aligned
+  significands. FP4, FP6 and FP8 packing processes several elements at a time.
 
 ## [0.3.15](https://github.com/KarpelesLab/puremp/compare/v0.3.14...v0.3.15) - 2026-12-30
 

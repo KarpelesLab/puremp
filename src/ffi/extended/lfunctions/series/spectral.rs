@@ -69,7 +69,7 @@ unsafe fn brackets(
     Some(items.into_iter().cloned().collect())
 }
 
-/// Reverify up to 4096 positive zeta brackets. Returns null on error.
+/// Reverify up to 131072 positive zeta brackets. Returns null on error.
 ///
 /// # Safety
 /// A non-null array must hold count pointers to live intervals or null.
@@ -85,7 +85,7 @@ pub unsafe extern "C" fn puremp_zeta_zero_table_from_brackets(
     })
 }
 
-/// Reverify up to 32768 signed brackets. Returns null on error.
+/// Reverify up to 524288 signed brackets. Returns null on error.
 ///
 /// # Safety
 /// The character must be live or null. A non-null array must hold

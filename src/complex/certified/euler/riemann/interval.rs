@@ -243,7 +243,7 @@ impl Interval {
         Riemann.verify(brackets, p)
     }
 
-    /// Outward enclosure of Hardy Z over a finite interval in [−4096,4096].
+    /// Outward enclosure of Hardy Z over a finite interval in [−65536,65536].
     /// Uses a bound on |Z′| around the midpoint and, on short intervals,
     /// linear interpolation with a bound on |Z″|. Wide intervals may
     /// give conservative enclosures. Requires `interval` and `complex`

@@ -158,7 +158,7 @@ fn axes_and_poles() {
             .is_sign_negative()
     );
     assert_eq!(
-        z(0., 4097.).checked_zeta(32, Nearest),
+        z(0., 65537.).checked_zeta(32, Nearest),
         Err(Error::ResourceLimit)
     );
     assert_eq!(z(1., 2.).checked_gamma(0, Nearest), Err(Error::Domain));

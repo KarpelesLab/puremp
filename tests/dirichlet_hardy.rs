@@ -70,6 +70,9 @@ fn nonreal_character() -> puremp::Result<()> {
     let (z, d) = chi.checked_hardy_z_and_derivative(&height(4096.), 53, Nearest)?;
     assert_eq!(z.to_f64(), 0.4065068811952113);
     assert_eq!(d.to_f64(), 3.590712675296363);
+    let (z, d) = chi.checked_hardy_z_and_derivative(&height(-65536.), 53, Nearest)?;
+    assert_eq!(z.to_f64(), 8.121523360069318);
+    assert_eq!(d.to_f64(), -15.213010853398503);
     for t in [height(0.), height(2.5), height(17.75).round(153, Nearest)] {
         let (z, d) = a.checked_value_and_derivative(&t, TowardPositive)?;
         assert_eq!(chi.checked_hardy_z(&t, p, TowardPositive)?, z);
@@ -107,7 +110,7 @@ fn primitive_character_required() -> puremp::Result<()> {
         Err(Error::Domain)
     );
     assert_eq!(
-        plan.checked_derivative(&height(-4097.), Nearest),
+        plan.checked_derivative(&height(-65537.), Nearest),
         Err(Error::ResourceLimit)
     );
     assert_eq!(

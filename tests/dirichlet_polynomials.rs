@@ -141,7 +141,7 @@ fn precision_and_order_limits() {
         Err(Error::Domain)
     );
     assert_eq!(
-        a.checked_complex_partial_sum(&z(1., 4097.), 1, Nearest),
+        a.checked_complex_partial_sum(&z(1., 65537.), 1, Nearest),
         Err(Error::ResourceLimit)
     );
     assert_eq!(

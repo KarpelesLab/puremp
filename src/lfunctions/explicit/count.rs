@@ -114,7 +114,7 @@ fn half_plane(left: &Sample, right: &Sample, w: u64, bound: &B) -> Result<Option
 
 /// Number of nontrivial Riemann zeta zeros with 0 < Im ρ ≤ height,
 /// with multiplicities, including any zeros off the critical line.
-/// Supports 1 ≤ height ≤ 4096 and at most 8160 input bits. Requires
+/// Supports 1 ≤ height ≤ 65536 and at most 8160 input bits. Requires
 /// the `lfunctions` and `interval` features.
 ///
 /// The budget counts joint evaluations of ζ and ζ′ on the horizontal

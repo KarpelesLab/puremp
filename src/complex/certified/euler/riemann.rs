@@ -267,7 +267,7 @@ impl C {
     /// The imaginary part is exactly zero on the real axis and critical line.
     ///
     /// Requires finite arguments and positive precision. Supports
-    /// |Re(s)| ≤ 256, |Im(s)| ≤ 4096 and 8192 working bits. Extreme
+    /// |Re(s)| ≤ 256, |Im(s)| ≤ 65536 and 8192 working bits. Extreme
     /// exponents and inconclusive rounding give [`Error::ResourceLimit`].
     pub fn checked_riemann_xi(&self, p: u64, mode: RoundingMode) -> Result<Self> {
         self.xi(false, p, mode)
@@ -349,7 +349,7 @@ impl Float {
     /// Correctly rounded Hardy Z(t) = exp(i θ(t)) ζ(1/2 + it).
     /// This real, even function has the sign fixed by Z(0) = ζ(1/2) < 0.
     /// Requires the `complex` feature. The work limits of
-    /// [`Self::checked_riemann_siegel_theta`] apply with |t| ≤ 4096.
+    /// [`Self::checked_riemann_siegel_theta`] apply with |t| ≤ 65536.
     pub fn checked_hardy_z(&self, p: u64, mode: RoundingMode) -> Result<Self> {
         critical(self, p, mode, Critical::Hardy)
     }

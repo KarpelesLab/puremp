@@ -299,7 +299,7 @@ fn invalid_arguments_and_work_limits() {
         Err(Error::ResourceLimit)
     );
     assert_eq!(
-        quartic().checked_complex_l(&z(0., 4097.), 53, Nearest),
+        quartic().checked_complex_l(&z(0., 65537.), 53, Nearest),
         Err(Error::ResourceLimit)
     );
 }

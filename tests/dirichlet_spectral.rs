@@ -134,7 +134,7 @@ fn reload_reflected_and_uneven_tables() -> Result<()> {
         D::from_brackets(&beta, &broken),
         Err(Error::NoConvergence)
     ));
-    let pair = [span(-4097., -4096.), span(4096., 4097.)];
+    let pair = [span(-65537., -65536.), span(65536., 65537.)];
     assert!(matches!(
         D::from_brackets(&beta, &pair),
         Err(Error::ResourceLimit)

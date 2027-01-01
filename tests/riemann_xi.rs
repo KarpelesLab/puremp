@@ -213,7 +213,7 @@ fn limits() {
         Err(Error::ResourceLimit)
     );
     assert_eq!(
-        f(4097.).checked_hardy_z(53, Nearest),
+        f(65537.).checked_hardy_z(53, Nearest),
         Err(Error::ResourceLimit)
     );
     assert_eq!(
@@ -403,7 +403,7 @@ fn joint_hardy_values() -> puremp::Result<()> {
         }
     }
     assert_eq!(
-        f(4097.).checked_hardy_z_and_derivative(53, Nearest),
+        f(65537.).checked_hardy_z_and_derivative(53, Nearest),
         Err(Error::ResourceLimit)
     );
     assert_eq!(

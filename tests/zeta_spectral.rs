@@ -111,7 +111,7 @@ fn asymmetric_bracket_and_mixed_precision() -> puremp::Result<()> {
     assert_eq!(table.precision(), 160);
     assert_eq!(table.ordinates().len(), 2);
     assert!(matches!(
-        Table::from_brackets(&[span(4096., 4097.)]),
+        Table::from_brackets(&[span(65536., 65537.)]),
         Err(Error::ResourceLimit)
     ));
     Ok(())

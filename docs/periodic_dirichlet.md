@@ -90,7 +90,7 @@ F(s) = (1 − 4·2^(−s))² ζ(s), so both F(2) and F′(2) are exactly zero.
 
 A nonfinite argument, zero precision or an ordinary evaluation at a
 pole gives `Error::Domain`. Numerical continuation supports |Re(s)| ≤ 256,
-|Im(s)| ≤ 4096, up to 8192 working bits and at most 2¹⁹ terms per
+|Im(s)| ≤ 65536, up to 8192 working bits and at most 2¹⁹ terms per
 refinement, counting only active classes. Exact nonpositive values
 also use the bounds of `value_at_nonpositive`. Extreme exponents,
 excessive work or inconclusive rounding give `Error::ResourceLimit`.

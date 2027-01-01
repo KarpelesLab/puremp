@@ -18,7 +18,7 @@ mod interval;
 /// zeros on that line. This makes no assumption about other zeros.
 ///
 /// The methods round to the requested precision in the supplied mode.
-/// They require finite |t| ≤ 4096 and at most 8192 working bits, including
+/// They require finite |t| ≤ 65536 and at most 8192 working bits, including
 /// the input precision and guards. A nonfinite input gives [`Error::Domain`].
 /// Size or refinement limits give [`Error::ResourceLimit`].
 ///

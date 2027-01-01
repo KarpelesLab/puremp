@@ -163,7 +163,7 @@ impl DirichletCharacter {
     }
 
     /// Enclose the real Hardy function throughout a finite height interval
-    /// in [−4096,4096]. Requires a primitive character and at most 8160
+    /// in [−65536,65536]. Requires a primitive character and at most 8160
     /// bits of input precision. Wide intervals may give coarse bounds.
     pub fn checked_hardy_z_interval(&self, t: &Interval) -> Result<Interval> {
         if self.modulus() == 1 {

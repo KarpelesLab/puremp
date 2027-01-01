@@ -1,5 +1,5 @@
 //! Absolute bounds on Z, Z′ and Z″ on [0,1], [1,2], [2,4], …,
-//! [2048,4096] and their reflections. The test below proves each row
+//! [32768,65536] and their reflections. The test below proves each row
 //! with directed arithmetic on an Euler–Maclaurin expansion.
 use crate::{
     Interval,
@@ -20,6 +20,10 @@ const BOUNDS: [[u64; 3]; HARDY_BANDS] = [
     [33, 69, 175],
     [47, 110, 312],
     [66, 174, 546],
+    [94, 274, 940],
+    [134, 427, 1595],
+    [189, 661, 2671],
+    [268, 1018, 4425],
 ];
 
 pub(super) fn bounds(t: &Interval) -> [u64; 3] {

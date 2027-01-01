@@ -290,7 +290,7 @@ fn endpoints_and_symmetry() {
         assert_eq!(k.checked_finite_part(0, Nearest), Err(Error::Domain));
         assert_eq!(k.checked_residue(8192, Nearest), Err(Error::ResourceLimit));
         assert_eq!(
-            k.checked_complex_zeta(&z(1., 4097.), P, Nearest),
+            k.checked_complex_zeta(&z(1., 65537.), P, Nearest),
             Err(Error::ResourceLimit)
         );
     }

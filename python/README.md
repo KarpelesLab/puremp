@@ -533,7 +533,7 @@ True
 
 For a primitive character, `hardy_z_and_derivative(t)` shares the sum for
 the real Hardy function and its height derivative. Use `hardy_z_zeros`
-to isolate all simple zeros on the line in a window within [−4096, 4096].
+to isolate all simple zeros on the line in a window within [−65536, 65536].
 The independent count across the full strip includes multiplicities.
 When the counts agree, the brackets account for all nontrivial zeros
 in that window. An unresolved search raises `ValueError`.
@@ -1087,7 +1087,7 @@ the interval, even when the endpoint signs agree. It returns a tuple
 of strictly disjoint intervals in increasing order. Each encloses
 exactly one simple zero and has width at most the positive, finite
 tolerance. An empty tuple proves there are no zeros. Both searches
-require endpoints in [−4096, 4096] and at most 8160 bits of precision.
+require endpoints in [−65536, 65536] and at most 8160 bits of precision.
 The plural method shares the evaluation budget across all subdivisions
 and refinements. If it cannot certify the entire interval it raises
 `ValueError` without returning partial results.

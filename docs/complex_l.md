@@ -121,7 +121,7 @@ each vanishing factor as `u exprel(−u)` with u = s ln p. This keeps
 the small real component on the imaginary axis and the correct order
 of vanishing when several primes divide q.
 
-The complex numerical path supports |Re(s)| ≤ 256 and |Im(s)| ≤ 4096,
+The complex numerical path supports |Re(s)| ≤ 256 and |Im(s)| ≤ 65536,
 up to 8192 working bits including guard bits, and 2¹⁹ progression
 terms per refinement. Nonpositive integer sums also require
 q (1−s)² ≤ 2²⁵. Real characters at real arguments in

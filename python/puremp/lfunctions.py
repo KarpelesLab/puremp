@@ -335,7 +335,7 @@ class DirichletCharacter(_Object):
         return self._height("theta_derivative", t, precision, rounding)
 
     def hardy_z(self, t, precision=None, rounding=RoundingMode.NEAREST):
-        """Real Hardy function for a primitive character at absolute height at most 4096."""
+        """Real Hardy function for a primitive character at absolute height at most 65536."""
         return self._height("hardy_z", t, precision, rounding)
 
     def hardy_z_derivative(self, t, precision=None, rounding=RoundingMode.NEAREST):
@@ -2622,7 +2622,7 @@ class ZeroTable(_Object):
     @classmethod
     def from_brackets(cls, brackets, *, character=None):
         """Verify a nonempty sequence of disjoint brackets in increasing order."""
-        limit = 4096 if character is None else 32768
+        limit = 131072 if character is None else 524288
         owners = tuple(_expect(x, Interval) for x in _islice(brackets, limit + 1))
         if not 1 <= len(owners) <= limit:
             raise ValueError(f"expected between 1 and {limit} brackets")

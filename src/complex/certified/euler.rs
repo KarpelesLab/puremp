@@ -228,7 +228,7 @@ impl C {
     /// Componentwise correctly rounded Riemann zeta. At 1 returns
     /// [`Error::Domain`]. The real axis uses [`Float::checked_riemann_zeta`].
     /// Off-axis Euler–Maclaurin summation supports |Re(s)| ≤ 256,
-    /// |Im(s)| ≤ 4096 and 8192 working bits. Extreme exponents or an
+    /// |Im(s)| ≤ 65536 and 8192 working bits. Extreme exponents or an
     /// unresolved decision can give [`Error::ResourceLimit`].
     pub fn checked_riemann_zeta(&self, p: u64, m: RoundingMode) -> Result<Self> {
         let base = start(self, p)?;

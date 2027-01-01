@@ -25,7 +25,7 @@ pub(crate) use {
 use crate::special::bounds::Bounds as B;
 // This limit is a power of two. The interval proof supplies one
 // derivative-bound row for every band up to and including this height.
-pub(crate) const MAX_ZETA_HEIGHT: u32 = 4096;
+pub(crate) const MAX_ZETA_HEIGHT: u32 = 65536;
 pub(crate) fn zeta_height_limit() -> Float {
     Float::from_f64(f64::from(MAX_ZETA_HEIGHT), 1, Nearest)
 }

@@ -472,7 +472,7 @@ For example, at s = 1/2 the two terms 2^(−s) and −2·8^(−s) cancel.
 For derivatives, expand ln n as ∑ vₚ(n) ln p and accumulate exact
 weights for each pair (r,p). If all vanish, the derivative is zero.
 
-The numerical methods require |Re(s)| ≤ 256, |Im(s)| ≤ 4096 and
+The numerical methods require |Re(s)| ≤ 256, |Im(s)| ≤ 65536 and
 8192 working bits including guards. Each component is rounded once.
 Unresolved rounding or extreme exponents give `Error::ResourceLimit`.
 The exact method `partial_sum_at_integer(s)` limits |s| times the

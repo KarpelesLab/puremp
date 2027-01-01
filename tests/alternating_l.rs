@@ -227,7 +227,7 @@ fn domains_and_work_limits() {
             Err(Error::Domain)
         );
         assert_eq!(
-            op(&Complex::new(f(1.), f(4097.)), 53, Nearest),
+            op(&Complex::new(f(1.), f(65537.)), 53, Nearest),
             Err(Error::ResourceLimit)
         );
     }

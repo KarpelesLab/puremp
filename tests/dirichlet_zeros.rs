@@ -104,7 +104,7 @@ fn errors_do_not_return_a_partial_list() -> puremp::Result<()> {
     assert_eq!(search(&chi, &t, &f(0.), 96), Err(Error::Domain));
     assert_eq!(search(&chi, &window(1., 0.), &tol, 96), Err(Error::Domain));
     assert_eq!(
-        search(&chi, &window(1., 4097.), &tol, 96),
+        search(&chi, &window(1., 65537.), &tol, 96),
         Err(Error::ResourceLimit)
     );
     assert_eq!(search(&chi.induce(12)?, &t, &tol, 96), Err(Error::Domain));

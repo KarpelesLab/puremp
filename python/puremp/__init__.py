@@ -1758,7 +1758,7 @@ class Float(_Number, _ZetaFunctions):
                            _mode(rounding, RoundingMode)), ValueError)
 
     def zeta_zero_count(self, budget=1024):
-        """Count nontrivial zeros with positive height through this height in [1, 4096]."""
+        """Count nontrivial zeros with positive height through this height in [1, 65536]."""
         n = _f.require("zeta_zero_count")(self, _size(budget))
         if n == _Size(-1).value:
             raise ValueError("could not certify the zeta zero count")
@@ -2376,7 +2376,7 @@ class Interval(_Pair):
                             _integer(denominator, 32)), ValueError)
 
     def hardy_z(self):
-        """Enclose Hardy Z throughout this interval within [-4096, 4096]."""
+        """Enclose Hardy Z throughout this interval within [-65536, 65536]."""
         return self._own(_v.require("hardy_z")(self), ValueError)
 
     def hardy_z_derivative(self):

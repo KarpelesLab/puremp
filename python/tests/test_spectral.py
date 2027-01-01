@@ -101,7 +101,7 @@ class Tables(unittest.TestCase):
     def test_errors(self):
         t = ZeroTable.isolate(Interval(0, 10), 1e-12)
         self.assertEqual(len(t), 0)
-        for brackets in ((), (Interval(1),), [Interval(1)] * 4097):
+        for brackets in ((), (Interval(1),), [Interval(1)] * 131073):
             with self.assertRaises(ValueError):
                 ZeroTable.from_brackets(brackets)
         with self.assertRaises(TypeError):

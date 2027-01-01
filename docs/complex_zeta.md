@@ -17,7 +17,7 @@ bound from a single exponential evaluation. The two components still
 have to round unambiguously.
 
 On the critical line a short sum can use fixed-point arithmetic at
-up to 96 working bits. For integer bases through 32768 it stores
+up to 96 working bits. For integer bases through 524288 it stores
 123 fractional bits, reduces the phase modulo four quarter turns,
 and shares prime powers between residue classes. A bound on the
 absolute error of each prime term propagates through products and
@@ -150,7 +150,7 @@ exp(−2π |Im(z)|) and bounds the error by the first omitted term.
 
 ### Limits
 
-The complex summation supports |Re(s)| ≤ 256, |Im(s)| ≤ 4096
+The complex summation supports |Re(s)| ≤ 256, |Im(s)| ≤ 65536
 and 8192 working bits including guards. Each rational component
 can have up to 131,072 bits. For values at s = −n, the product of (n+1)
 and the larger component bit length is limited to 262,144.
@@ -204,7 +204,7 @@ assert!(z(14.25)? > Float::zero(100));
 # Ok::<(), puremp::Error>(())
 ```
 
-Xi uses the complex zeta work limits. Hardy Z supports |t| ≤ 4096.
+Xi uses the complex zeta work limits. Hardy Z supports |t| ≤ 65536.
 Theta and its derivative support |t| ≤ 2³⁰. All use at most
 8192 working bits.
 
@@ -250,7 +250,7 @@ assert!(hi.checked_riemann_siegel_theta(128, TowardNegative)? > Float::zero(128)
 
 Gram points locate arguments where the phase factor is ±1. A Gram
 interval can contain zero, one or several zeros of Hardy Z. Its
-height limit of 4096 falls between g₃₅₇₂ and g₃₅₇₃.
+height limit of 65536 falls between g₈₆₀₇₆ and g₈₆₀₇₇.
 
 For z = 1/4 + it/2 the trigamma series gives
 θ″(t) = −Im ∑(k+z)⁻² / 4 > 0 for t > 0, summing from k = 0.
@@ -287,7 +287,7 @@ i θ′ Z, whose real part is zero.
 
 With `interval` and `complex`, call
 `bracket.hardy_z_zero(&tolerance, budget)` on a finite interval
-within [−4096, 4096] whose endpoints give opposite signs. Interval
+within [−65536, 65536] whose endpoints give opposite signs. Interval
 Newton iteration narrows the bracket, using bisection where the
 derivative may vanish. A successful result proves the existence
 of a zero in `result.enclosure`. When `result.unique` is true the
@@ -338,7 +338,7 @@ the chord with interpolation error at most Mh²/8. When strict
 monotonicity is certified, just the two endpoint enclosures suffice.
 
 The `verify_bounds` test checks bounds on each dyadic height band
-using directed arithmetic. On the full range |Z′| ≤ 174 and |Z″| ≤ 546.
+using directed arithmetic. On the full range |Z′| ≤ 1018 and |Z″| ≤ 4425.
 For k = 0, 1, 2 the magnitude of the kth derivative of Z is bounded
 by |(D+a)ᵏ ζ(1/2+it)| with D denoting differentiation in s and
 a = θ′(t) held fixed. The extra term i θ″ Z for k = 2 has zero

@@ -170,7 +170,7 @@ fn precision_and_height_limits() -> Result<()> {
         Err(Error::Domain)
     );
     assert_eq!(
-        a.checked_complex_partial_sum_derivative(&point(0., 4097.), 20, Nearest),
+        a.checked_complex_partial_sum_derivative(&point(0., 65537.), 20, Nearest),
         Err(Error::ResourceLimit)
     );
     assert_eq!(

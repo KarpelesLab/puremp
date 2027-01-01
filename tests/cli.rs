@@ -30,6 +30,18 @@ fn run(args: &[&str], input: &str) -> String {
     String::from_utf8(out.stdout).unwrap()
 }
 
+#[cfg(feature = "float")]
+#[test]
+fn binary_loss_and_curvature() {
+    assert_eq!(
+        run(
+            &["--approx", "6"],
+            "binary_cross_entropy_with_logits(2, 3/4)\nsigmoid_derivative(0)\n"
+        ),
+        "0.626928\n0.250000\n"
+    );
+}
+
 #[test]
 fn exact_arithmetic_and_precedence() {
     let input = "1/3+1/6\n-2**2\n2**-2\n2**3**2\n1.5e-3+2E-3\n.5\n0xff+0o10+0b11\n-7%3\n";

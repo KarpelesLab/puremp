@@ -310,7 +310,8 @@ the following real functions, among others.
 | Hyperbolic differences and ratios | `coshm1`, `sinhc`, `tanhc`, `asinhc` |
 | Sine and cosine integrals | `si`, `ci`, `cin`, `shi`, `chi` |
 | Exponential and Fresnel integrals | `ei`, `e1`, `fresnel_c`, `fresnel_s` |
-| Probability transforms | `sigmoid`, `softplus`, `log_sigmoid`, `logit` |
+| Probability transforms | `sigmoid`, `sigmoid_derivative`, `softplus`, `log_sigmoid`, `logit` |
+| Binary loss | `binary_cross_entropy_with_logits(x, target)` |
 | Neural network activations | `silu`, `silu_derivative`, `gelu`, `gelu_derivative` |
 | Gamma and derivatives | `gamma(x)`, `ln_gamma(x)`, `digamma(x)`, `polygamma(n, x)` |
 | Zeta and polylogarithms | `zeta(s)`, `hurwitz_zeta(s, a)`, `polylog(n, x)` |
@@ -409,9 +410,14 @@ $ puremp --approx 6 --eval 'atanh(1 - 1e-200)'
 exact rational differences near 1/2 and 1 before rounding. For a log
 probability use `log_sigmoid(x)`, which retains the tail even if
 `sigmoid(x)` rounds to 1. The related function `softplus(x)` returns
-ln(1 + exp(x)).
+ln(1 + exp(x)). Use `binary_cross_entropy_with_logits(x, target)` for
+the loss at logit x with a target probability between zero and one.
+The first and second derivatives in x are `sigmoid(x) - target` and
+`sigmoid_derivative(x)`.
 
 ```console
+$ puremp --approx 6 --eval 'binary_cross_entropy_with_logits(2, 3/4)'
+0.626928
 $ puremp --approx 6 --eval 'logit(1 - 1e-200)'
 460.517019
 $ puremp --approx 6 --eval 'log_sigmoid(1000) * exp(1000)'

@@ -326,6 +326,7 @@ fn print_help() {
         println!("                        coshm1 sinhc tanhc asinhc");
         println!("                        sigmoid softplus log_sigmoid logit");
         println!("                        silu silu_derivative gelu gelu_derivative");
+        println!("                        sigmoid_derivative binary_cross_entropy_with_logits");
     }
     println!("  :exact                return to exact rational output");
     println!("  :base <n>             set the integer output radix (2..=62)");

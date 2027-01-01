@@ -114,3 +114,92 @@ fn expressions() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn binary_loss_and_logistic_derivative() -> Result<()> {
+    let zero = f(0.);
+    let one = f(1.);
+    for m in [
+        Nearest,
+        TowardNegative,
+        TowardPositive,
+        TowardZero,
+        AwayFromZero,
+    ] {
+        for x in [-10000., -2., 0., 1., 10000.].map(f) {
+            for (label, index) in [(zero.clone(), 1), (one.clone(), 0)] {
+                let (loss, g) =
+                    x.checked_binary_cross_entropy_with_logits_and_gradient(&label, 64, m)?;
+                let (l, row) = F::checked_softmax_cross_entropy_with_gradient(
+                    &[x.clone(), zero.clone()],
+                    index,
+                    64,
+                    m,
+                )?;
+                assert_eq!(loss, l);
+                assert_eq!(g, row[0]);
+            }
+            let (l, g) =
+                x.checked_binary_cross_entropy_with_logits_and_gradient(&f(0.25), 53, m)?;
+            assert_eq!(
+                l,
+                x.checked_binary_cross_entropy_with_logits(&f(0.25), 53, m)?
+            );
+            assert_eq!(
+                l,
+                x.neg()
+                    .checked_binary_cross_entropy_with_logits(&f(0.75), 53, m)?
+            );
+            if m == Nearest {
+                let (_, h) = x
+                    .neg()
+                    .checked_binary_cross_entropy_with_logits_and_gradient(&f(0.75), 53, m)?;
+                assert_eq!(g, h.neg());
+            }
+            assert_eq!(
+                x.checked_sigmoid_derivative(53, m)?,
+                x.neg().checked_sigmoid_derivative(53, m)?
+            );
+        }
+    }
+    assert_eq!(f(0.).checked_sigmoid_derivative(1, Nearest)?, f(0.25));
+    assert!(f(10000.).checked_sigmoid_derivative(53, Nearest)? > zero);
+    assert_eq!(
+        f(1.).checked_sigmoid_derivative(53, Nearest)?,
+        f(0.19661193324148185)
+    );
+    let tiny = one.ldexp(-10000);
+    assert_eq!(
+        tiny.checked_sigmoid_derivative(53, TowardNegative)?,
+        f(0.25).next_down()
+    );
+    assert_eq!(
+        tiny.checked_binary_cross_entropy_with_logits_and_gradient(&f(0.5), 53, Nearest)?
+            .1,
+        tiny.ldexp(-2)
+    );
+    assert_eq!(
+        tiny.checked_binary_cross_entropy_with_logits_and_gradient(&f(0.25), 53, TowardPositive)?
+            .1,
+        f(0.25).next_up()
+    );
+    assert_eq!(
+        f(10000.).checked_binary_cross_entropy_with_logits_and_gradient(
+            &f(0.5),
+            53,
+            TowardNegative
+        )?,
+        (f(5000.), f(0.5).next_down())
+    );
+    assert_eq!(
+        F::eval("binary_cross_entropy_with_logits(0, 0.25)", 53, Nearest)?,
+        f(2.).checked_ln(53, Nearest)?
+    );
+    for bad in [F::nan(1), f(-0.1), f(2.)] {
+        assert_eq!(
+            one.checked_binary_cross_entropy_with_logits(&bad, 53, Nearest),
+            Err(Error::Domain)
+        );
+    }
+    Ok(())
+}

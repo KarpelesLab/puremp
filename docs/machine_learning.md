@@ -54,6 +54,26 @@ corresponding direction entry before calling these functions. Invalid
 indices, mismatched lengths and nonfinite inputs give `Error::Domain`.
 A sum of independently rounded probabilities can differ from one.
 
+## Binary loss
+
+`x.checked_binary_cross_entropy_with_logits(&target, p, mode)` computes
+the loss softplus(x) − target × x for a finite logit and a probability
+in [0, 1]. The `_and_gradient` variant returns the loss together with
+σ(x) − target, including for fractional targets. Use
+`x.checked_sigmoid_derivative(p, mode)` for the curvature σ(x) σ(−x).
+
+```rust
+use puremp::{Float, RoundingMode::Nearest};
+let x = Float::from_f64(1000., 80, Nearest);
+let y = Float::from_f64(1., 80, Nearest);
+let (loss, gradient) = x.checked_binary_cross_entropy_with_logits_and_gradient(
+    &y, 80, Nearest)?;
+assert!(loss > Float::zero(80));
+assert!(gradient < Float::zero(80));
+assert!(x.checked_sigmoid_derivative(80, Nearest)? > Float::zero(80));
+# Ok::<(), puremp::Error>(())
+```
+
 ## Normalization and cosine similarity
 
 The following functions use exact integer reductions of the supplied

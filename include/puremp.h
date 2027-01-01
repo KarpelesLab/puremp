@@ -1408,6 +1408,16 @@ PurempMatrix *puremp_ramification_pieces_basis(const PurempRamificationPieces *v
 PurempMatrix *puremp_ramification_pieces_coordinates(const PurempRamificationPieces *v, size_t i);
 PurempMatrixWeilDeligne *puremp_ramification_pieces_parameter(
     const PurempRamificationPieces *v, size_t i);
+/* One primitive quotient for each distinct Jordan length. Indices
+ * are zero-based. The returned parameters are independently owned. */
+typedef struct PurempMonodromyPrimitives PurempMonodromyPrimitives;
+PurempMonodromyPrimitives *puremp_matrix_weil_deligne_monodromy_primitives(
+    const PurempMatrixWeilDeligne *v);
+void puremp_monodromy_primitives_free(PurempMonodromyPrimitives *v);
+size_t puremp_monodromy_primitives_len(const PurempMonodromyPrimitives *v);
+size_t puremp_monodromy_primitives_length(const PurempMonodromyPrimitives *v, size_t i);
+PurempMatrixWeilDeligne *puremp_monodromy_primitives_parameter(
+    const PurempMonodromyPrimitives *v, size_t i);
 PurempInertiaGroup *puremp_matrix_weil_deligne_group(const PurempMatrixWeilDeligne *v);
 PurempMatrix *puremp_matrix_weil_deligne_frobenius(const PurempMatrixWeilDeligne *v);
 PurempMatrix *puremp_matrix_weil_deligne_monodromy(const PurempMatrixWeilDeligne *v);
@@ -1768,10 +1778,24 @@ PurempMatrix *puremp_matrix_image_basis(const PurempMatrix *a);
 PurempMatrix *puremp_matrix_right_kernel_basis(const PurempMatrix *a);
 /* A = C R. Returns C and writes R to the required coordinates slot. */
 PurempMatrix *puremp_matrix_rank_factorization(const PurempMatrix *a, PurempMatrix **coordinates);
+/* Return the image basis and write a right kernel basis to the required slot. */
+PurempMatrix *puremp_matrix_image_and_kernel(const PurempMatrix *a, PurempMatrix **kernel);
 /* Return the unique solution of A X = B, or NULL otherwise. */
 PurempMatrix *puremp_matrix_solve_columns(const PurempMatrix *a, const PurempMatrix *b);
 /* Return P and write K to the required kernel slot. X = P + K Z. */
 PurempMatrix *puremp_matrix_solve_affine(const PurempMatrix *a, const PurempMatrix *b, PurempMatrix **kernel);
+
+/* Spectral operations on square matrices. Lengths are ascending.
+ * Non-null output buffers must be disjoint from inputs and each other.
+ * Capacity equal to the dimension always suffices. Output slots are
+ * optional and are left untouched on failure. */
+size_t puremp_matrix_jordan_block_lengths(const PurempMatrix *a, const PurempRat *eigenvalue,
+                                          size_t *lengths, size_t capacity); /* count or SIZE_MAX */
+PurempMatrix *puremp_matrix_jordan_chains(const PurempMatrix *a, const PurempRat *eigenvalue,
+                                         size_t *lengths, size_t capacity, size_t *count);
+PurempMatrix *puremp_matrix_spectral_projector(const PurempMatrix *a, const PurempRat *eigenvalue);
+PurempMatrix *puremp_matrix_drazin_inverse(const PurempMatrix *a, size_t *index);
+PurempMatrix *puremp_matrix_group_inverse(const PurempMatrix *a); /* NULL for index > 1 */
 
 /* Exact minimum-norm fits with any number of observation columns.
  * Weights form a nonnegative column of length rows(A). They multiply

@@ -369,3 +369,31 @@ piece!(
     parameter,
     PurempMatrixWeilDeligne
 );
+
+/// Nonzero monodromy quotients ordered by increasing Jordan length.
+pub struct PurempMonodromyPrimitives(Vec<(usize, MatrixWeilDeligne)>);
+aggregate::release!(puremp_monodromy_primitives_free, PurempMonodromyPrimitives);
+operation! {
+    /// Primitive quotients at the kernel ends of monodromy chains.
+    fn puremp_matrix_weil_deligne_monodromy_primitives(v:PurempMatrixWeilDeligne)->PurempMonodromyPrimitives {
+        v.monodromy_primitives().ok()
+    }
+}
+inspect!(
+    puremp_monodromy_primitives_len(v: PurempMonodromyPrimitives) -> usize,
+    usize::MAX,
+    v.len(),
+    "Number of distinct chain lengths, or SIZE_MAX on error."
+);
+inspect!(
+    puremp_monodromy_primitives_length(v: PurempMonodromyPrimitives, i) -> usize,
+    usize::MAX,
+    v.get(i)?.0,
+    "Chain length at the given index, or SIZE_MAX on error."
+);
+operation! {
+    /// Independent copy of the quotient parameter.
+    fn puremp_monodromy_primitives_parameter(v:PurempMonodromyPrimitives;i:usize)->PurempMatrixWeilDeligne {
+        Some(v.get(i)?.1.clone())
+    }
+}

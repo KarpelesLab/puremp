@@ -88,7 +88,16 @@ static void finite_inertia(void) {
     puremp_inertia_group_free(g);
     degree(puremp_matrix_weil_deligne_euler_factor(w), 1);
     PurempMatrix *a = puremp_matrix_weil_deligne_euler_denominator(w);
+    PurempMonodromyPrimitives *mp = puremp_matrix_weil_deligne_monodromy_primitives(w);
+    assert(puremp_monodromy_primitives_len(mp) == 1);
+    assert(puremp_monodromy_primitives_length(mp, 0) == 1);
+    assert(puremp_monodromy_primitives_length(mp, 1) == SIZE_MAX);
+    assert(!puremp_monodromy_primitives_parameter(mp, 1));
+    V *piece = puremp_monodromy_primitives_parameter(mp, 0);
+    puremp_monodromy_primitives_free(mp);
     puremp_matrix_weil_deligne_free(w);
+    assert(puremp_matrix_weil_deligne_dimension(piece) == 4);
+    puremp_matrix_weil_deligne_free(piece);
     puremp_matrix_weil_deligne_free(d);
     assert(rational(puremp_matrix_get(a, 0, 1)) == -4);
     puremp_matrix_free(a);

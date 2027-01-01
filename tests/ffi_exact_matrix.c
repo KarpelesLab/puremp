@@ -11,7 +11,46 @@ static void check(const PurempMatrix *m, size_t i, size_t j, const char *expecte
     puremp_rat_free(e);
 }
 
+static void jordan(void) {
+    const int64_t data[] = {0, 2, 0, 0, 0, 0, 0, 0, 5};
+    PurempMatrix *a = puremp_matrix_from_i64(3, 3, data, 9);
+    PurempRat *zero = puremp_rat_from_double(0);
+    size_t length = 17, count = 91;
+    assert(!puremp_matrix_jordan_chains(a, zero, &length, 0, &count));
+    assert(!puremp_matrix_jordan_chains(NULL, zero, NULL, 0, NULL));
+    assert(puremp_matrix_jordan_block_lengths(a, zero, &length, 0) == SIZE_MAX);
+    assert(puremp_matrix_jordan_block_lengths(a, NULL, &length, 1) == SIZE_MAX);
+    assert(!puremp_matrix_drazin_inverse(NULL, &count));
+    assert(length == 17 && count == 91);
+    assert(puremp_matrix_jordan_block_lengths(a, zero, NULL, 0) == 1);
+    assert(puremp_matrix_jordan_block_lengths(a, zero, &length, 1) == 1 && length == 2);
+    length = 0;
+    PurempMatrix *b = puremp_matrix_jordan_chains(a, zero, &length, 1, &count);
+    assert(length == 2 && count == 1 && puremp_matrix_cols(b) == 2);
+    PurempMatrix *p = puremp_matrix_spectral_projector(a, zero);
+    PurempMatrix *d = puremp_matrix_drazin_inverse(a, &count);
+    assert(count == 2 && !puremp_matrix_group_inverse(a));
+    PurempMatrix *g = puremp_matrix_group_inverse(p);
+    PurempMatrix *k = NULL;
+    PurempMatrix *c = puremp_matrix_image_and_kernel(a, &k);
+    assert(!puremp_matrix_image_and_kernel(a, NULL));
+    puremp_matrix_free(a);
+    puremp_rat_free(zero);
+    check(d, 2, 2, "1/5");
+    check(p, 0, 0, "1");
+    check(p, 2, 2, "0");
+    check(g, 1, 1, "1");
+    assert(puremp_matrix_cols(c) == 2 && puremp_matrix_cols(k) == 1);
+    puremp_matrix_free(b);
+    puremp_matrix_free(c);
+    puremp_matrix_free(k);
+    puremp_matrix_free(d);
+    puremp_matrix_free(p);
+    puremp_matrix_free(g);
+}
+
 int main(void) {
+    jordan();
     const int64_t data[] = {0, 0, 0, 1, 2, 1, 2, 4, 2};
     const int64_t rhs[] = {9, 2, 4};
     const int64_t weights[] = {0, 1, 0};

@@ -204,3 +204,115 @@ operation! {
         a.weighted_ridge_least_squares(b,w.as_slice(),lambda)
     }
 }
+
+/// Return the image basis and write the right kernel basis from a
+/// shared elimination. Failure leaves the kernel slot untouched.
+///
+/// # Safety
+/// The input is null or live. The output is null or a writable pointer
+/// slot disjoint from the input.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn puremp_matrix_image_and_kernel(
+    a: *const PurempMatrix,
+    kernel: *mut *mut PurempMatrix,
+) -> *mut PurempMatrix {
+    catch_pointer(|| {
+        let a = &unsafe { a.as_ref() }?.0;
+        if kernel.is_null() {
+            return None;
+        }
+        fits(a.cols(), a.cols())?;
+        Some(unsafe { pair(a.image_and_kernel(), kernel) })
+    })
+}
+
+operation! {
+    /// Project onto the full generalized eigenspace.
+    fn puremp_matrix_spectral_projector(a:PurempMatrix, eigenvalue:PurempRat)->PurempMatrix {
+        a.spectral_projector(eigenvalue)
+    }
+}
+operation! {
+    /// Group inverse of a square matrix of index at most one.
+    fn puremp_matrix_group_inverse(a:PurempMatrix)->PurempMatrix {a.group_inverse()}
+}
+
+/// Drazin inverse, optionally writing the index on success.
+///
+/// # Safety
+/// Input is null or live. Index is null or a writable slot disjoint
+/// from the input.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn puremp_matrix_drazin_inverse(
+    a: *const PurempMatrix,
+    index: *mut usize,
+) -> *mut PurempMatrix {
+    catch_pointer(|| {
+        let (d, k) = unsafe { a.as_ref() }?.0.drazin_inverse()?;
+        let result = Box::new(PurempMatrix(d));
+        if !index.is_null() {
+            unsafe { index.write(k) };
+        }
+        Some(Box::into_raw(result))
+    })
+}
+
+/// Jordan chain basis at one eigenvalue. Optionally write the ascending
+/// lengths and their count. Returns null on error with outputs unchanged.
+///
+/// # Safety
+/// Inputs are null or live. Non-null outputs must be writable for
+/// capacity lengths or a single count, disjoint from inputs and each other.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn puremp_matrix_jordan_chains(
+    a: *const PurempMatrix,
+    eigenvalue: *const PurempRat,
+    lengths: *mut usize,
+    capacity: usize,
+    count: *mut usize,
+) -> *mut PurempMatrix {
+    catch_pointer(|| {
+        let x = &unsafe { eigenvalue.as_ref() }?.0;
+        let (b, sizes) = unsafe { a.as_ref() }?.0.jordan_chains(x)?;
+        if !lengths.is_null() && sizes.len() > capacity {
+            return None;
+        }
+        let result = Box::new(PurempMatrix(b));
+        if !lengths.is_null() && !sizes.is_empty() {
+            unsafe { ptr::copy_nonoverlapping(sizes.as_ptr(), lengths, sizes.len()) };
+        }
+        if !count.is_null() {
+            unsafe { count.write(sizes.len()) };
+        }
+        Some(Box::into_raw(result))
+    })
+}
+
+/// Return the block count at one eigenvalue and optionally copy the
+/// ascending lengths. SIZE_MAX on error, leaving outputs untouched.
+///
+/// # Safety
+/// Inputs must be null or live. A non-null output must be writable for
+/// capacity lengths and disjoint from the inputs.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn puremp_matrix_jordan_block_lengths(
+    a: *const PurempMatrix,
+    eigenvalue: *const PurempRat,
+    lengths: *mut usize,
+    capacity: usize,
+) -> usize {
+    catch_unwind(AssertUnwindSafe(|| {
+        let x = &unsafe { eigenvalue.as_ref() }?.0;
+        let sizes = unsafe { a.as_ref() }?.0.jordan_block_lengths(x)?;
+        if !lengths.is_null() && !sizes.is_empty() {
+            if sizes.len() > capacity {
+                return None;
+            }
+            unsafe { ptr::copy_nonoverlapping(sizes.as_ptr(), lengths, sizes.len()) };
+        }
+        Some(sizes.len())
+    }))
+    .ok()
+    .flatten()
+    .unwrap_or(usize::MAX)
+}

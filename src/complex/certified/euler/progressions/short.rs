@@ -74,6 +74,38 @@ fn rotation(t: u128, log: u128) -> (i128, i128) {
     }
 }
 
+// These two directed floors depend only on the integer base. In
+// repeated sign tests only the rotation changes with the height.
+fn compute_constants(j: usize) -> Result<(u128, i128)> {
+    let x = Float::from_f64(j as f64, 20, Down);
+    let log = fixed(&x.checked_ln(127, Down)?, 123);
+    let amp = fixed(&x.checked_recip_sqrt(123, Down)?, 123) as i128;
+    Ok((log, amp))
+}
+
+fn constants(j: usize) -> Result<(u128, i128)> {
+    // Lazily allocate blocks of 128 odd bases, reserving slot 0 for 2.
+    // Bound the shared cache at 32768 entries, even for long periods.
+    // No lock is held while evaluating the real functions.
+    #[cfg(feature = "std")]
+    if j < 65536 {
+        use std::sync::OnceLock;
+        type Slot = OnceLock<(u128, i128)>;
+        static TABLE: [OnceLock<Vec<Slot>>; 256] = [const { OnceLock::new() }; 256];
+        debug_assert!(j == 2 || j % 2 == 1);
+        let i = (j - 1) / 2;
+        let block = TABLE[i / 128].get_or_init(|| vec![Slot::new(); 128]);
+        let slot = &block[i % 128];
+        if let Some(&v) = slot.get() {
+            return Ok(v);
+        }
+        let v = compute_constants(j)?;
+        let _ = slot.set(v);
+        return Ok(v);
+    }
+    compute_constants(j)
+}
+
 #[derive(Clone, Copy, Default)]
 struct Term {
     re: i128,
@@ -137,9 +169,7 @@ impl Short {
                 log: a.log + b.log,
             }
         } else {
-            let x = Float::from_f64(j as f64, 20, Down);
-            let log = fixed(&x.checked_ln(127, Down)?, 123);
-            let amp = fixed(&x.checked_recip_sqrt(123, Down)?, 123) as i128;
+            let (log, amp) = constants(j)?;
             let (c, h) = rotation(self.height, log);
             Term {
                 re: mul(c, amp),
@@ -231,6 +261,16 @@ mod tests {
                     );
                 }
             }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn reusable_constants_at_block_boundaries() -> Result<()> {
+        for j in [2, 3, 5, 251, 257, 263, 509, 521, 65521, 65537, 524287] {
+            let direct = compute_constants(j)?;
+            assert_eq!(constants(j)?, direct);
+            assert_eq!(constants(j)?, direct);
         }
         Ok(())
     }

@@ -1,6 +1,8 @@
 //! Fixed binary interchange formats for mixed-precision computations.
 mod mx;
 pub use mx::MxBlock;
+#[cfg(feature = "matrix")]
+pub use mx::MxMatrix;
 
 use super::{Float, Nat, Repr, RoundingMode};
 use crate::{

@@ -63,6 +63,8 @@ mod certified;
 pub(crate) use crate::rational::bernoulli::bernoulli_coefficients;
 mod expression;
 mod format;
+#[cfg(feature = "matrix")]
+pub use format::MxMatrix;
 pub use format::{FloatFormat, FloatOverflow, MxBlock};
 mod more;
 mod normalization;

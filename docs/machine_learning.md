@@ -261,3 +261,28 @@ followed by the 32 element fields, starting at the least significant
 bit of the first data byte. Keep the format separately. This packing
 is specific to puremp. The block API rejects code 255 for the scale,
 nonfinite elements and incorrect lengths.
+
+### Quantized linear layers
+
+With `matrix` enabled, `MxMatrix` stores feature vectors in rows.
+The width is a positive multiple of 32. Each block has its own scale.
+Use `quantize_with_scales` to supply the codes in row-major order.
+The packed representation concatenates the bytes of successive blocks.
+
+```rust
+use puremp::{Float, FloatFormat::{E2M1, E4M3Fn}, Matrix, MxMatrix, RoundingMode::Nearest};
+let inputs = Matrix::filled(Float::from_f64(1., 53, Nearest), 3, 64);
+let weights = Matrix::filled(Float::from_f64(2., 53, Nearest), 5, 64);
+let x = MxMatrix::quantize(E4M3Fn, &inputs, Nearest)?;
+let w = MxMatrix::quantize(E2M1, &weights, Nearest)?;
+let y = x.checked_matmul_transposed(&w, 53, Nearest)?;
+assert_eq!((y.rows(), y.cols()), (3, 5));
+assert_eq!(y.get(0, 0).to_f64(), 128.);
+# Ok::<(), puremp::Error>(())
+```
+
+The product X Wᵀ works on the codes directly, with a single rounding
+per output entry. Passing the same matrix as both operands builds its
+Gram matrix and uses symmetry to skip duplicate dot products.
+`checked_matmul_transposed_parallel` splits the output across workers,
+including for a single input row.

@@ -1,4 +1,9 @@
 //! Finite 32-element blocks with a shared E8M0 scale.
+#[cfg(feature = "matrix")]
+mod matrix;
+#[cfg(feature = "matrix")]
+pub use matrix::MxMatrix;
+
 use super::{Float, FloatFormat, FloatOverflow, RoundingMode};
 use crate::{Error, Nat, Result};
 use FloatFormat::*;
@@ -97,13 +102,14 @@ impl MxBlock {
 
     /// Recover each scaled value exactly at the element precision.
     pub fn decode(&self) -> Vec<Float> {
-        self.codes
-            .iter()
-            .map(|&b| {
-                let x = self.format.decode(u64::from(b)).expect("validated element");
-                x.ldexp(i64::from(self.scale) - 127)
-            })
-            .collect()
+        self.values().collect()
+    }
+
+    fn values(&self) -> impl Iterator<Item = Float> {
+        self.codes.iter().map(|&b| {
+            let x = self.format.decode(u64::from(b)).expect("validated element");
+            x.ldexp(i64::from(self.scale) - 127)
+        })
     }
 
     /// Pack the scale byte followed by 32 consecutive low-bit-first
@@ -111,6 +117,12 @@ impl MxBlock {
     pub fn to_bytes(&self) -> Vec<u8> {
         let width = self.format.bit_width();
         let mut bytes = Vec::with_capacity(1 + 4 * width as usize);
+        self.append_bytes(&mut bytes);
+        bytes
+    }
+
+    fn append_bytes(&self, bytes: &mut Vec<u8>) {
+        let width = self.format.bit_width();
         bytes.push(self.scale);
         let mut reservoir = 0u16;
         let mut n = 0;
@@ -123,7 +135,6 @@ impl MxBlock {
                 n -= 8;
             }
         }
-        bytes
     }
 
     /// Inverse of [`Self::to_bytes`] for the specified element format.

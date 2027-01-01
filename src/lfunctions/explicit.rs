@@ -8,6 +8,8 @@ use crate::{
 use alloc::{vec, vec::Vec};
 
 mod landau;
+mod weil;
+pub use weil::{WeilComparison, WeilKernel};
 
 fn work(p: u64) -> Result<u64> {
     match p {

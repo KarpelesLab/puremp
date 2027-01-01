@@ -1,0 +1,313 @@
+//! A smooth one-sided test of the logarithmic derivative.
+//! Differentiating the Hadamard product at σ removes the linear term.
+use super::{B, Error, Float, Interval, Result, Up, ZetaZeroTable, bounds, finish, work};
+use crate::{complex::certified::mul, int_roots::primes_up_to, lfunctions::DirichletSeries};
+
+/// Test function h(x) = x^k exp(−(σ−1/2)x)/k! for x ≥ 0, zero for x < 0.
+/// Its transform at a zero ρ is (σ−ρ)^(−k−1). Use [`Self::compare`] to
+/// enclose the same infinite sum from primes and from zeros.
+///
+/// Requires `interval` and `lfunctions`. All precision arguments are in
+/// bits, from 1 through 8160. Invalid parameters give [`Error::Domain`]
+/// and size limits give [`Error::ResourceLimit`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct WeilKernel {
+    sigma: u32,
+    power: u32,
+}
+
+/// Components of the zeta explicit formula for a [`WeilKernel`].
+/// The two infinite-sum enclosures use independent remainder bounds.
+#[derive(Clone, Debug)]
+pub struct WeilComparison {
+    /// Contribution of the poles of the completed zeta function at 0 and 1.
+    pub poles: Interval,
+    /// Positive contribution of the gamma factor, subtracted from the poles.
+    pub archimedean: Interval,
+    /// Weighted von Mangoldt sum through the chosen cutoff.
+    pub primes: Interval,
+    /// Upper bound for the nonnegative omitted prime-power sum.
+    pub prime_tail: Float,
+    /// Contribution of the supplied zeros and their conjugates.
+    pub zeros: Interval,
+    /// Absolute bound for the remaining zeros, including possible off-line zeros.
+    pub zero_tail: Float,
+}
+
+impl WeilComparison {
+    /// Enclosure of the infinite prime sum using the arithmetic remainder.
+    pub fn arithmetic(&self) -> Interval {
+        let p = self.primes.precision();
+        Interval::new(
+            self.primes.lower().clone(),
+            self.primes.upper().add(&self.prime_tail, p, Up),
+            p,
+        )
+    }
+
+    /// Enclosure of the same quantity from the poles, gamma factor and zeros.
+    pub fn spectral(&self) -> Interval {
+        self.poles
+            .sub(&self.archimedean)
+            .sub(&self.zeros)
+            .add(&Interval::new(
+                self.zero_tail.neg(),
+                self.zero_tail.clone(),
+                self.zeros.precision(),
+            ))
+    }
+
+    /// Intersection of the two enclosures. Disjoint results would signal
+    /// an inconsistency and give [`Error::NoConvergence`].
+    pub fn intersection(&self) -> Result<Interval> {
+        self.arithmetic()
+            .intersect(&self.spectral())
+            .ok_or(Error::NoConvergence)
+    }
+}
+
+fn pow(a: &B, n: u32) -> Result<B> {
+    if n == 0 {
+        return Ok(B::integer(1, a.lo.precision()));
+    }
+    let mut v = a.clone();
+    for j in (0..n.ilog2()).rev() {
+        v = v.mul(&v)?;
+        if n >> j & 1 != 0 {
+            v = v.mul(a)?;
+        }
+    }
+    Ok(v)
+}
+
+fn sqrt(x: &B, w: u64) -> Result<B> {
+    Ok(B {
+        lo: x.lo.checked_sqrt(w, super::Down)?,
+        hi: x.hi.checked_sqrt(w, Up)?,
+    })
+}
+
+impl WeilKernel {
+    /// Integer σ in 2..=256 and power k in 1..=256. The zero sum is
+    /// absolutely convergent for every supported pair.
+    pub fn new(sigma: u32, power: u32) -> Result<Self> {
+        if sigma < 2 || power == 0 {
+            return Err(Error::Domain);
+        }
+        if sigma > 256 || power > 256 {
+            return Err(Error::ResourceLimit);
+        }
+        Ok(Self { sigma, power })
+    }
+
+    /// Real evaluation point σ.
+    pub fn sigma(&self) -> u32 {
+        self.sigma
+    }
+
+    /// Polynomial degree k of the test function.
+    pub fn power(&self) -> u32 {
+        self.power
+    }
+
+    /// σ^(−n) + (σ−1)^(−n), where n = k+1.
+    pub fn pole_term(&self, p: u64) -> Result<Interval> {
+        let w = work(p)?;
+        let one = B::integer(1, w);
+        let term = |x| one.div(&pow(&B::integer(x, w), self.power + 1)?);
+        Ok(finish(
+            &term(self.sigma as u64)?.add(&term(self.sigma as u64 - 1)?),
+            p,
+        ))
+    }
+
+    /// Gamma-factor contribution Σ_{j≥0} (σ+2j)^(−k−1).
+    pub fn archimedean_term(&self, p: u64) -> Result<Interval> {
+        let w = work(p)?;
+        let n = self.power + 1;
+        let exponent = B::integer(n as u64, w).lo;
+        let shift = B::integer(self.sigma as u64, w).lo.checked_ldexp(-1)?;
+        let sum = B::at(|m| {
+            exponent
+                .checked_hurwitz_zeta(&shift, w, m)?
+                .checked_ldexp(-i64::from(n))
+        })?;
+        Ok(finish(&sum, p))
+    }
+
+    /// Σ Λ(m) (log m)^k / (k! m^σ) for 1 ≤ m ≤ through ≤ 2²⁰.
+    pub fn prime_sum(&self, through: usize, p: u64) -> Result<Interval> {
+        self.sum(through, None, p)
+    }
+
+    /// Finite sum with the same weight, replacing Λ(p^j) by
+    /// b(p^j) log p from [`DirichletSeries::log_derivative_coefficients`].
+    /// The zeta tail bound does not apply to arbitrary series.
+    pub fn series_sum(&self, series: &DirichletSeries, p: u64) -> Result<Interval> {
+        work(p)?;
+        self.sum(
+            series.through(),
+            Some(&series.log_derivative_coefficients()?),
+            p,
+        )
+    }
+
+    fn sum(&self, through: usize, coefficients: Option<&[crate::Int]>, p: u64) -> Result<Interval> {
+        let w = work(p)?;
+        if through == 0 {
+            return Err(Error::Domain);
+        }
+        if through > 1 << 20 {
+            return Err(Error::ResourceLimit);
+        }
+        let n = through as u64;
+        let num = |x| B::integer(x, w);
+        let mut factorial = num(1);
+        for i in 2..=self.power {
+            factorial = factorial.mul(&num(i as u64))?;
+        }
+        let mut total = num(0);
+        for prime in primes_up_to(n) {
+            // Each prime needs one logarithm, including all its powers.
+            let base = num(prime);
+            let log = B::at(|m| base.lo.checked_ln(w, m))?;
+            let step = num(1).div(&pow(&base, self.sigma)?)?;
+            let mut term = pow(&log, self.power + 1)?.mul(&step)?;
+            let (mut j, mut x) = (1, prime);
+            loop {
+                let mut weight = if j == 1 {
+                    term.clone()
+                } else {
+                    term.mul(&pow(&num(j), self.power)?)?
+                };
+                if let Some(b) = coefficients {
+                    let value = &b[x as usize - 1];
+                    weight = weight.mul(&B::at(|m| Ok(Float::from_int(value, w, m)))?)?;
+                }
+                total = total.add(&weight);
+                if x > n / prime {
+                    break;
+                }
+                x *= prime;
+                j += 1;
+                term = term.mul(&step)?;
+            }
+        }
+        Ok(finish(&total.div(&factorial)?, p))
+    }
+
+    /// Upper bound on the omitted nonnegative prime sum after through ≥ 1.
+    /// Uses Λ(m) ≤ log m and integrates the majorant on each unit interval.
+    pub fn prime_tail_bound(&self, through: usize, p: u64) -> Result<Float> {
+        let w = work(p)?;
+        if through == 0 {
+            return Err(Error::Domain);
+        }
+        if through > 1 << 20 {
+            return Err(Error::ResourceLimit);
+        }
+        let num = |x| B::integer(x, w);
+        let n = self.power + 1;
+        let a = num(self.sigma as u64 - 1);
+        let t = num(through as u64);
+        let mut log = B::at(|m| t.lo.checked_ln(w, m))?;
+        if log.mul(&num(self.sigma as u64))?.lo < num(n as u64).lo {
+            // Before the peak, log x + log(1+1/N) ≥ log m on
+            // [m−1,m] for m>N. Otherwise the unshifted weight decreases.
+            log = B::at(|m| num(through as u64 + 1).lo.checked_ln(w, m))?;
+        }
+        let d = log.mul(&a)?;
+        let mut poly = num(1);
+        for j in (1..=n).rev() {
+            poly = num(1).add(&poly.mul(&d)?.div(&num(j as u64))?);
+        }
+        let denominator = pow(&a, n + 1)?.mul(&pow(&t, self.sigma - 1)?)?;
+        Ok(poly.mul(&num(n as u64))?.div(&denominator)?.hi.round(p, Up))
+    }
+
+    /// Sum 2 Re(σ−1/2−iγ)^(−k−1) over stored positive ordinates γ.
+    pub fn zero_sum(&self, table: &ZetaZeroTable) -> Result<Interval> {
+        let p = table.precision;
+        let n = self.power + 1;
+        let w = (work(p)? + u64::from(n) / 2).min(8192);
+        let a = B::integer(2 * u64::from(self.sigma) - 1, w).div(&B::integer(2, w))?;
+        let square = a.mul(&a)?;
+        let mut sum = B::integer(0, w);
+        for t in &table.ordinates {
+            let b = bounds(t, w);
+            let norm = square.add(&b.mul(&b)?);
+            let z = (a.div(&norm)?, b.div(&norm)?);
+            let mut v = z.clone();
+            for j in (0..n.ilog2()).rev() {
+                v = mul(&v, &v)?;
+                if n >> j & 1 != 0 {
+                    v = mul(&v, &z)?;
+                }
+            }
+            sum = sum.add(&v.0);
+        }
+        Ok(finish(&sum.add(&sum), p))
+    }
+
+    /// Bound all remaining nontrivial zeros by 2 R^((k+1)/2), using
+    /// [`ZetaZeroTable::remaining_reciprocal_mass`]. This also covers
+    /// gaps, possible off-line zeros and multiplicities.
+    pub fn zero_tail_bound(&self, table: &ZetaZeroTable) -> Result<Float> {
+        let p = table.precision;
+        let w = work(p)?;
+        let n = self.power + 1;
+        let mass = table.mass(w)?;
+        let r = B::point(&mass.hi);
+        let mut v = pow(&r, n / 2)?;
+        if n % 2 == 1 {
+            v = v.mul(&sqrt(&r, w)?)?;
+        }
+        Ok(v.hi.checked_ldexp(1)?.round(p, Up))
+    }
+
+    /// Compare both sides of the zeta explicit formula. Each side
+    /// encloses the infinite weighted von Mangoldt sum independently.
+    pub fn compare(&self, table: &ZetaZeroTable, through: usize) -> Result<WeilComparison> {
+        let p = table.precision;
+        Ok(WeilComparison {
+            primes: self.prime_sum(through, p)?,
+            prime_tail: self.prime_tail_bound(through, p)?,
+            poles: self.pole_term(p)?,
+            archimedean: self.archimedean_term(p)?,
+            zeros: self.zero_sum(table)?,
+            zero_tail: self.zero_tail_bound(table)?,
+        })
+    }
+}
+
+impl ZetaZeroTable {
+    fn mass(&self, w: u64) -> Result<B> {
+        let num = |x| B::integer(x, w);
+        let gamma = B::at(|m| Float::checked_euler_gamma(w, m))?;
+        let log = B::at(|m| Float::checked_pi(w, m)?.checked_ldexp(2)?.checked_ln(w, m))?;
+        let mut r = num(1).add(&gamma.sub(&log).div(&num(2))?);
+        let quarter = num(1).div(&num(4))?;
+        for t in &self.ordinates {
+            let x = bounds(t, w);
+            r = r.sub(&num(1).div(&quarter.add(&x.mul(&x)?))?);
+        }
+        if r.hi.is_sign_negative() {
+            return Err(Error::NoConvergence);
+        }
+        if r.lo.is_sign_negative() {
+            r.lo = Float::zero(w);
+        }
+        Ok(r)
+    }
+
+    /// Remaining sum R of Re(1/ρ) over nontrivial zeta zeros after
+    /// removing the stored conjugate pairs. The full sum equals ξ′(1)/ξ(1).
+    ///
+    /// By symmetry, each omitted conjugate pair on the line contributes
+    /// ≥ 1/(1+γ²), and a quartet off the line contributes ≥ 2/(1+γ²).
+    /// For σ ≥ 2, |σ−ρ|² ≥ 1+γ². Thus the sum of |σ−ρ|^(−2) over
+    /// omitted zeros is ≤ 2R and each inverse square is ≤ R.
+    pub fn remaining_reciprocal_mass(&self) -> Result<Interval> {
+        Ok(finish(&self.mass(work(self.precision)?)?, self.precision))
+    }
+}

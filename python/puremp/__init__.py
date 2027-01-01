@@ -3041,7 +3041,7 @@ from .lfunctions import (
     CharacterFamily, PowerFreePlan, QuadraticIdealPlan, SturmSequence,
     DirichletCharacter, DirichletSeries, EulerFactor, EulerRatio, EulerProductPlan, MertensPlan, QuadraticZeta,
     WeilDeligne, WeilDeligneBlock, InertiaGroup, MatrixWeilDeligne, RamificationPiece, ZeroTable, WeilComparison,
-    MangoldtPlan, MangoldtRecovery, RootOfUnity,
+    MangoldtPlan, MangoldtRecovery, RootOfUnity, MangoldtCoefficient, von_mangoldt,
     ComplexInterval, CriticalPeriods, EisensteinSeries, HeckeEigenforms, HeckeEmbeddings, HeckePeriodRelations,
     LevelOneCuspForm, ManinRelations, ModularFormBasis, PeriodicDirichletSeries, QExpansion,
 )

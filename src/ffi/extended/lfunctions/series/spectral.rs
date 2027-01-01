@@ -400,3 +400,108 @@ pub unsafe extern "C" fn puremp_mangoldt_recovery_identify_prime_power(
     .flatten()
     .unwrap_or(-1)
 }
+
+use crate::lfunctions::{MangoldtCoefficient, MangoldtSource, von_mangoldt};
+
+/// An exact symbolic coefficient with the origin of the decision.
+pub struct PurempMangoldtCoefficient(MangoldtCoefficient);
+aggregate::release!(puremp_mangoldt_coefficient_free, PurempMangoldtCoefficient);
+
+/// Evaluate Λ(m) arithmetically. A zero index gives null.
+#[unsafe(no_mangle)]
+pub extern "C" fn puremp_mangoldt_coefficient_new(m: u64) -> *mut PurempMangoldtCoefficient {
+    catch_pointer(|| {
+        Some(Box::into_raw(Box::new(PurempMangoldtCoefficient(
+            von_mangoldt(m).ok()?,
+        ))))
+    })
+}
+operation! {
+    /// Evaluate χ(m)Λ(m) arithmetically, including imprimitive characters.
+    fn puremp_character_von_mangoldt(c: PurempCharacter; m:u64) -> PurempMangoldtCoefficient {
+        c.von_mangoldt(m).ok()
+    }
+}
+operation! {
+    /// Use a spectral decision when available, with direct arithmetic as fallback.
+    fn puremp_mangoldt_plan_resolve(v: PurempMangoldtPlan; m:u64) -> PurempMangoldtCoefficient {
+        v.resolve(m).ok()
+    }
+}
+operation! {
+    /// Enclose the exact coefficient using 1 through 8160 bits.
+    fn puremp_mangoldt_coefficient_enclosure(v: PurempMangoldtCoefficient; p:u64) -> PurempComplexInterval {
+        v.enclosure(p).ok()
+    }
+}
+
+/// Return 1 and write a new coefficient on success. Return 0 when
+/// inconclusive and -1 for an error, leaving the output unchanged.
+///
+/// # Safety
+/// The recovery must be live or null. The output must be a distinct
+/// writable pointer slot or null.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn puremp_mangoldt_recovery_identify(
+    v: *const PurempMangoldtRecovery,
+    out: *mut *mut PurempMangoldtCoefficient,
+) -> i32 {
+    catch_unwind(AssertUnwindSafe(|| {
+        let v = &unsafe { v.as_ref() }?.0;
+        if out.is_null() {
+            return None;
+        }
+        let Some(c) = v.identify().ok()? else {
+            return Some(0);
+        };
+        let value = Box::into_raw(Box::new(PurempMangoldtCoefficient(c)));
+        unsafe { out.write(value) };
+        Some(1)
+    }))
+    .ok()
+    .flatten()
+    .unwrap_or(-1)
+}
+
+inspect!(
+    puremp_mangoldt_coefficient_index(v: PurempMangoldtCoefficient) -> u64,
+    0,
+    v.index(),
+    "Index m, or zero on error."
+);
+inspect!(
+    puremp_mangoldt_coefficient_prime(v: PurempMangoldtCoefficient) -> u64,
+    0,
+    v.prime().unwrap_or(0),
+    "Base prime, or zero for a vanishing coefficient or error."
+);
+inspect!(
+    puremp_mangoldt_coefficient_power(v: PurempMangoldtCoefficient) -> u32,
+    0,
+    v.power(),
+    "Power of the prime, or zero for a vanishing coefficient or error."
+);
+inspect!(
+    puremp_mangoldt_coefficient_is_spectral(v: PurempMangoldtCoefficient) -> i32,
+    -1,
+    i32::from(v.source() == MangoldtSource::Spectral),
+    "One for a spectral decision, zero for arithmetic, or -1 on error."
+);
+inspect!(
+    puremp_mangoldt_coefficient_exponent(v: PurempMangoldtCoefficient) -> usize,
+    usize::MAX,
+    match v.phase() {
+        SpectralCoefficient::RootOfUnity { exponent, .. } => exponent,
+        SpectralCoefficient::Zero => 0,
+    },
+    "Phase numerator, zero for a vanishing coefficient or SIZE_MAX on error."
+);
+inspect!(
+    puremp_mangoldt_coefficient_order(v: PurempMangoldtCoefficient) -> usize,
+    usize::MAX,
+    match v.phase() {
+        SpectralCoefficient::RootOfUnity { order, .. } => order,
+        SpectralCoefficient::Zero => 0,
+    },
+    "Phase denominator, zero for a vanishing coefficient or SIZE_MAX on error."
+);

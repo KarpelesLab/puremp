@@ -19,7 +19,7 @@ __all__ = [
     "HeckeEigenforms", "HeckeEmbeddings", "HeckePeriodRelations", "ComplexInterval",
     "WeilDeligne", "WeilDeligneBlock", "InertiaGroup", "MatrixWeilDeligne", "RamificationPiece",
     "ZeroTable", "WeilComparison",
-    "MangoldtPlan", "MangoldtRecovery", "RootOfUnity",
+    "MangoldtPlan", "MangoldtRecovery", "RootOfUnity", "MangoldtCoefficient", "von_mangoldt",
 ]
 
 
@@ -333,6 +333,10 @@ class DirichletCharacter(_Object):
     def theta_derivative(self, t, precision=None, rounding=RoundingMode.NEAREST):
         """Height derivative of the continuous phase."""
         return self._height("theta_derivative", t, precision, rounding)
+
+    def von_mangoldt(self, m):
+        """Exact character-weighted von Mangoldt coefficient at a positive index."""
+        return self._call("von_mangoldt", self, _integer(m, 64), result=MangoldtCoefficient)
 
     def hardy_z(self, t, precision=None, rounding=RoundingMode.NEAREST):
         """Real Hardy function for a primitive character at absolute height at most 65536."""
@@ -2573,6 +2577,18 @@ for _name in ("primes", "zeros", "arithmetic", "spectral", "intersection"):
 
 _mg_plan = _API("mangoldt_plan", aggregate=True)
 _mg = _API("mangoldt_recovery", aggregate=True)
+_mc = _API("mangoldt_coefficient", aggregate=True)
+_mc.optional("new", _mc.ptr, _U64)
+_ch.optional("von_mangoldt", _mc.ptr, _H, _U64)
+_mg_plan.optional("resolve", _mc.ptr, _mg_plan.ptr, _U64)
+_mg.optional("identify", _I32, _mg.ptr, _ct.POINTER(_mc.ptr))
+_mc.optional("index", _U64, _mc.ptr)
+_mc.optional("prime", _U64, _mc.ptr)
+_mc.optional("power", _U32, _mc.ptr)
+_mc.optional("is_spectral", _I32, _mc.ptr)
+_mc.optional("exponent", _Size, _mc.ptr)
+_mc.optional("order", _Size, _mc.ptr)
+_mc.optional("enclosure", _box.ptr, _mc.ptr, _U64)
 _zt.optional("mangoldt_plan", _mg_plan.ptr, _ZT)
 _mg_plan.optional("suggested_order", _U32, _mg_plan.ptr, _U64)
 _mg_plan.optional("zero_tail_bound", _F, _mg_plan.ptr, _U64, _U32)
@@ -2756,6 +2772,52 @@ RootOfUnity = _namedtuple("RootOfUnity", "exponent order")
 RootOfUnity.__doc__ = "Exact phase exp(2 pi i exponent/order)."
 
 
+def von_mangoldt(m):
+    """Exact von Mangoldt coefficient at a positive 64-bit index."""
+    return MangoldtCoefficient._call("new", _integer(m, 64))
+
+
+class MangoldtCoefficient(_Object):
+    """A root of unity times log(prime), or zero."""
+
+    __slots__ = ()
+    _api = _mc
+
+    def __new__(cls):
+        raise TypeError("use von_mangoldt, MangoldtPlan.resolve or MangoldtRecovery.identify")
+
+    @property
+    def index(self):
+        return _checked(_mc.require("index")(self), 0)
+
+    @property
+    def prime(self):
+        """Base prime, or None when the coefficient is zero."""
+        return _mc.require("prime")(self) or None
+
+    @property
+    def power(self):
+        """Exponent of the base prime, or zero for a vanishing coefficient."""
+        return _mc.require("power")(self)
+
+    @property
+    def phase(self):
+        """A RootOfUnity for a nonzero coefficient, otherwise 0."""
+        order = _checked(_mc.require("order")(self), _MAX_SIZE)
+        if not order:
+            return 0
+        return RootOfUnity(_checked(_mc.require("exponent")(self), _MAX_SIZE), order)
+
+    @property
+    def source(self):
+        """Whether the coefficient came from zeros or direct arithmetic."""
+        return "spectral" if _checked(_mc.require("is_spectral")(self), -1) else "arithmetic"
+
+    def enclosure(self, precision=128):
+        """Outward-rounded complex enclosure at 1 through 8160 bits."""
+        return self._call("enclosure", self, _precision(precision), result=_Enclosure).intervals()
+
+
 class MangoldtPlan(_Object):
     """Spectral data for recovering individual von Mangoldt coefficients."""
 
@@ -2764,6 +2826,10 @@ class MangoldtPlan(_Object):
 
     def __new__(cls):
         raise TypeError("use ZeroTable.mangoldt_plan")
+
+    def resolve(self, m):
+        """Use spectral identification with a direct arithmetic fallback."""
+        return self._call("resolve", self, _integer(m, 64), result=MangoldtCoefficient)
 
     def suggested_order(self, m):
         """Choose an even spline order based on m and the certified height."""
@@ -2826,6 +2892,12 @@ class MangoldtRecovery(_Object):
         """Divide both components by log(prime) at a power of the given prime."""
         return self._call("prime_power_coefficient", self, _integer(prime, 64),
                           result=_Enclosure).intervals()
+
+    def identify(self):
+        """Identify the full coefficient from the enclosure, or return None."""
+        out = _mc.ptr()
+        status = _checked(_mg.require("identify")(self, _ct.byref(out)), -1)
+        return MangoldtCoefficient._own(out) if status else None
 
     def identify_prime_power(self, prime):
         """Return a RootOfUnity, 0 for a proven zero or None if inconclusive."""

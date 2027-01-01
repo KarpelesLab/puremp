@@ -1126,6 +1126,30 @@ PurempComplexInterval *puremp_complex_interval_list_get(const PurempComplexInter
  * Suggested order and index return zero on error. */
 typedef struct PurempMangoldtPlan PurempMangoldtPlan;
 typedef struct PurempMangoldtRecovery PurempMangoldtRecovery;
+typedef struct PurempMangoldtCoefficient PurempMangoldtCoefficient;
+
+/* Exact coefficients at positive indices. The first two constructors
+ * use direct arithmetic. Resolve tries spectral identification first.
+ * Identify returns 1 and writes an owned coefficient, or leaves *out
+ * unchanged and returns 0 if inconclusive or -1 on error. */
+PurempMangoldtCoefficient *puremp_mangoldt_coefficient_new(uint64_t m);
+PurempMangoldtCoefficient *puremp_character_von_mangoldt(const PurempCharacter *c, uint64_t m);
+PurempMangoldtCoefficient *puremp_mangoldt_plan_resolve(const PurempMangoldtPlan *v, uint64_t m);
+int32_t puremp_mangoldt_recovery_identify(const PurempMangoldtRecovery *v,
+                                         PurempMangoldtCoefficient **out);
+void puremp_mangoldt_coefficient_free(PurempMangoldtCoefficient *v);
+/* A nonzero value is exp(2 pi i exponent/order) times log(prime).
+ * Prime, power, exponent and order are all zero for a zero coefficient.
+ * Index, prime and power return 0 on error, phase accessors SIZE_MAX.
+ * is_spectral returns 1 for spectral, 0 for arithmetic, -1 on error. */
+uint64_t puremp_mangoldt_coefficient_index(const PurempMangoldtCoefficient *v);
+uint64_t puremp_mangoldt_coefficient_prime(const PurempMangoldtCoefficient *v);
+uint32_t puremp_mangoldt_coefficient_power(const PurempMangoldtCoefficient *v);
+size_t puremp_mangoldt_coefficient_exponent(const PurempMangoldtCoefficient *v);
+size_t puremp_mangoldt_coefficient_order(const PurempMangoldtCoefficient *v);
+int32_t puremp_mangoldt_coefficient_is_spectral(const PurempMangoldtCoefficient *v);
+PurempComplexInterval *puremp_mangoldt_coefficient_enclosure(
+    const PurempMangoldtCoefficient *v, uint64_t precision);
 PurempMangoldtPlan *puremp_zero_table_mangoldt_plan(const PurempZeroTable *t);
 void puremp_mangoldt_plan_free(PurempMangoldtPlan *plan);
 uint32_t puremp_mangoldt_plan_suggested_order(const PurempMangoldtPlan *plan, uint64_t m);

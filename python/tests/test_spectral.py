@@ -37,6 +37,32 @@ class Tables(unittest.TestCase):
         self.assertEqual(x.real.lower, max(c.arithmetic().real.lower, c.spectral().real.lower))
         self.assertTrue(0.00005849 < x.real.lower <= x.real.upper < 0.00005850)
 
+    def test_exact_coefficient(self):
+        from puremp import von_mangoldt, MangoldtCoefficient, RootOfUnity
+        c = von_mangoldt(2 ** 63)
+        self.assertIsInstance(c, MangoldtCoefficient)
+        self.assertEqual((c.index, c.prime, c.power), (2 ** 63, 2, 63))
+        self.assertEqual((c.phase, c.source), (RootOfUnity(0, 1), "arithmetic"))
+        self.assertTrue(0.6931 < c.enclosure().real.lower < 0.6932)
+        x = von_mangoldt(36)
+        self.assertEqual((x.prime, x.power, x.phase), (None, 0, 0))
+        self.assertEqual(x.enclosure().real, Interval(0))
+        with self.assertRaises(ValueError):
+            von_mangoldt(0)
+        with self.assertRaises(OverflowError):
+            von_mangoldt(2 ** 64)
+        with self.assertRaises(ValueError):
+            x.enclosure(8161)
+        chi = DirichletCharacter.from_exponents(5, 4, [None, 0, 1, 3, 2])
+        self.assertEqual(chi.von_mangoldt(8).phase, RootOfUnity(3, 4))
+        plan = ZeroTable.isolate(Interval(0, 1, 96), "1e-12", character=chi).mangoldt_plan()
+        del chi
+        self.assertIsNone(plan.recover(8).identify())
+        c = plan.resolve(8)
+        del plan
+        self.assertEqual((c.source, c.phase), ("arithmetic", RootOfUnity(3, 4)))
+        self.assertLess(c.enclosure(70).imag.upper, -0.6931)
+
     def test_recovery(self):
         from puremp import MangoldtPlan, MangoldtRecovery, RootOfUnity
         chi = DirichletCharacter.from_exponents(5, 4, [None, 0, 1, 3, 2])
@@ -49,6 +75,9 @@ class Tables(unittest.TestCase):
         self.assertIsInstance(r, MangoldtRecovery)
         self.assertEqual(r.index, 2)
         self.assertEqual(plan.suggested_order(2), 20)
+        self.assertEqual(plan.resolve(2).source, "spectral")
+        self.assertEqual(plan.recover(6).identify().phase, 0)
+        self.assertEqual(r.identify().phase, RootOfUnity(1, 4))
         self.assertEqual(r.zero_tail, plan.zero_tail_bound(2, 20))
         self.assertEqual(r.pole.upper, 0)
         self.assertGreater(r.trivial_zeros.lower, 0)

@@ -591,6 +591,27 @@ True
 
 ```
 
+Use `identify()` when the prime is unknown. The result is `None`
+if the enclosure leaves several possibilities. For a guaranteed
+decision use `resolve`, which falls back to arithmetic and records
+the source. To skip the spectral calculation use `von_mangoldt(m)`
+or `chi.von_mangoldt(m)` directly.
+
+```pycon
+>>> from puremp import von_mangoldt
+>>> v = plan.recover(4).identify()
+>>> v.source, v.prime, v.power
+('spectral', 2, 2)
+>>> v = plan.resolve(729)
+>>> v.source, v.prime, v.power
+('arithmetic', 3, 6)
+>>> v.enclosure(96).real.upper < 1.099
+True
+>>> von_mangoldt(36).phase
+0
+
+```
+
 ## Periodic Dirichlet series
 
 `PeriodicDirichletSeries` takes one period a(1), …, a(q) of an infinite

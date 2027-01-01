@@ -4,6 +4,7 @@ use super::{
     verify_brackets, work,
 };
 use crate::lfunctions::{DirichletCharacter, complex_l::root_of_unity};
+use alloc::borrow::Cow;
 use core::cell::OnceCell;
 
 /// Certified critical-line ordinates of a primitive Dirichlet character.
@@ -11,7 +12,7 @@ use core::cell::OnceCell;
 /// once. In general χ and its conjugate have different positive zeros.
 #[derive(Clone, Debug)]
 pub struct DirichletZeroTable<'a> {
-    chi: &'a DirichletCharacter,
+    chi: Cow<'a, DirichletCharacter>,
     ordinates: Vec<Interval>,
     precision: u64,
     complete_through: Option<Float>,
@@ -29,7 +30,7 @@ impl<'a> DirichletZeroTable<'a> {
         let precision = valid(window)?;
         let ordinates = chi.hardy_z_zeros(window, tolerance, budget)?;
         Ok(Self {
-            chi,
+            chi: Cow::Borrowed(chi),
             ordinates,
             precision,
             complete_through: None,
@@ -46,7 +47,7 @@ impl<'a> DirichletZeroTable<'a> {
             |t| chi.checked_hardy_z_derivative_interval(t),
         )?;
         Ok(Self {
-            chi,
+            chi: Cow::Borrowed(chi),
             ordinates: brackets.to_vec(),
             precision,
             complete_through: None,
@@ -54,8 +55,28 @@ impl<'a> DirichletZeroTable<'a> {
     }
 
     /// Character whose zeros were certified.
-    pub fn character(&self) -> &'a DirichletCharacter {
-        self.chi
+    pub fn character(&self) -> &DirichletCharacter {
+        &self.chi
+    }
+
+    /// Keep the certificates independently of the original character.
+    /// The ordinate buffer is moved without copying or recertification.
+    pub fn into_owned(self) -> DirichletZeroTable<'static> {
+        DirichletZeroTable {
+            chi: Cow::Owned(self.chi.into_owned()),
+            ordinates: self.ordinates,
+            precision: self.precision,
+            complete_through: self.complete_through,
+        }
+    }
+
+    /// Sum a real weight over the stored signed ordinates, each once.
+    /// The callback must enclose the weight on the whole bracket.
+    pub fn checked_weighted_sum(
+        &self,
+        weight: impl FnMut(&Interval) -> Result<Interval>,
+    ) -> Result<Interval> {
+        super::weighted_sum(self.ordinates(), self.precision, weight)
     }
 
     /// Enclosures in increasing order, with both signs of height allowed.
@@ -105,7 +126,7 @@ impl<'a> DirichletZeroTable<'a> {
     // cancels by reflection, including for nonreal characters.
     // The completed principal function needs both polynomial factors.
     fn mass(&self, w: u64) -> Result<B> {
-        let chi = self.chi;
+        let chi = self.character();
         let num = |x| B::integer(x, w);
         let two = num(2);
         let s = Complex::new(B::integer(2, 2).lo, Float::zero(1));
@@ -262,7 +283,7 @@ impl WeilKernel {
     ) -> Result<DirichletWeilComparison> {
         let p = table.precision;
         let w = work(p)?;
-        let primes = self.character_prime_sum(table.chi, through, p)?;
+        let primes = self.character_prime_sum(table.character(), through, p)?;
         let mass = table.mass(w)?;
         Ok(DirichletWeilComparison {
             primes,

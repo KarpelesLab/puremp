@@ -187,13 +187,30 @@ let t = Interval::new(f(-10.), f(10.), 96);
 let mut table = DirichletZeroTable::isolate(&chi, &t, &f(1e-18), 1024)?;
 assert_eq!(table.ordinates().len(), 4);
 assert!(table.certify_through(&f(10.), 512)?);
+let row = table.checked_landau_coefficients(2, 4, &f(10.))?;
+assert_eq!(row.len(), 4);
 let test = WeilKernel::new(3, 4)?;
 let both = test.compare_character(&table, 512)?.intersection()?;
 assert!(both.re.upper() < &f(0.) && both.im.upper() < &f(0.));
 # Ok::<(), puremp::Error>(())
 ```
 
-The prime sum now includes χ(m). Its absolute tail has the same
+For a signed sample the Landau normalization changes to
+
+```text
+Aχ(m,T) = −(π √m / T) Σ exp(i γ log m).
+```
+
+The complex target is χ(m)Λ(m). For example, using the 1,859 signed
+ordinates through |γ| ≤ 1024 for the character above gives
+Aχ(2,1024) ≈ 0.00547 + 0.69148i, close to i log 2.
+`checked_landau_coefficients` divides by log p to estimate χ(p)^j.
+The boxes enclose only the finite sums, even after a successful
+completeness check. With a real character, exactly reflected brackets
+give a zero imaginary part. `checked_exponential_sum` and
+`checked_weighted_sum` also use each signed ordinate once.
+
+In the smoothed formula the prime sum now includes χ(m). Its absolute tail has the same
 majorant as for ζ, since |χ(m)| ≤ 1. For a nonprincipal character
 the pole term vanishes and the gamma term uses σ+a in place of σ,
 with a the parity. The transform (σ−ρ)^(−k−1) is evaluated at each

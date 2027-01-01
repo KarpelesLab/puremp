@@ -132,17 +132,25 @@ impl ZetaZeroTable {
     /// normalization or estimate of omitted terms is applied.
     pub fn checked_weighted_sum(
         &self,
-        mut weight: impl FnMut(&Interval) -> Result<Interval>,
+        weight: impl FnMut(&Interval) -> Result<Interval>,
     ) -> Result<Interval> {
-        let w = work(self.precision)?;
-        let mut total = B::integer(0, w);
-        for t in &self.ordinates {
-            let y = weight(t)?;
-            valid(&y)?;
-            total = total.add(&bounds(&y, w));
-        }
-        Ok(finish(&total, self.precision))
+        weighted_sum(self.ordinates(), self.precision, weight)
     }
+}
+
+fn weighted_sum(
+    ordinates: &[Interval],
+    p: u64,
+    mut weight: impl FnMut(&Interval) -> Result<Interval>,
+) -> Result<Interval> {
+    let w = work(p)?;
+    let mut total = B::integer(0, w);
+    for t in ordinates {
+        let y = weight(t)?;
+        valid(&y)?;
+        total = total.add(&bounds(&y, w));
+    }
+    Ok(finish(&total, p))
 }
 
 fn verify_brackets(

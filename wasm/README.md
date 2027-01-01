@@ -425,6 +425,14 @@ the keys and values once. Use `plan.apply(q, mask, 96)` and
 width including the current key and uses no explicit mask.
 `plan.weightsWindow(q, offset, width, 96)` returns `min(width, keyCount)`
 columns, ordered from the oldest visible key with zero padding on the right.
+Save `plan.keyCount` before calling `plan.append(keys, values)` and use the
+saved length as the next causal offset. `plan.slice(start, count)` copies
+a nonempty range into a new plan with positions numbered from zero.
+
+Differentiate with `plan.jvp(q, dq, dk, dv, mask, 96)` and
+`plan.vjp(q, upstream, mask, 96)`. For `jvpWindow` and `vjpWindow` replace
+the mask with `offset, width`. Gradients and directions have the full
+input shapes.
 
 For a single attention head, construct `AttentionMask.full()`,
 `AttentionMask.causal(offset)` or `AttentionMask.explicit(rows, cols, bytes)`.

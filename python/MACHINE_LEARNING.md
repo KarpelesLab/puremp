@@ -194,6 +194,21 @@ True
 
 ```
 
+Python plans are immutable. `extended` returns a copy with additional
+rows and `slice(start, count)` makes a separate plan for a nonempty range.
+A slice retains the default precision and restarts positions at zero.
+
+```pycon
+>>> longer = plan.extended(k, v)
+>>> plan.key_count, longer.key_count
+(2, 4)
+>>> longer.apply_window(q, offset=plan.key_count, width=1) == v
+True
+>>> longer.slice(2, 2).apply(q) == plan.apply(q)
+True
+
+```
+
 Use the same mask for forward and reverse differentiation. A directional
 derivative takes three input directions. Reverse mode takes a matrix
 shaped like the output and returns gradients for the three inputs.

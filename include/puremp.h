@@ -2083,6 +2083,13 @@ PurempFMatrix *puremp_fmatrix_scaled_dot_product_attention(const PurempFMatrix *
 typedef struct PurempAttentionPlan PurempAttentionPlan;
 PurempAttentionPlan *puremp_attention_plan_new(const PurempFMatrix *keys, const PurempFMatrix *values);
 void puremp_attention_plan_free(PurempAttentionPlan *plan);
+/* Both operations return a separate owned plan. Extension appends rows
+ * of matching widths. A slice starts at a zero-based index, contains
+ * count > 0 rows and numbers those positions from zero. */
+PurempAttentionPlan *puremp_attention_plan_extended(const PurempAttentionPlan *plan,
+    const PurempFMatrix *keys, const PurempFMatrix *values);
+PurempAttentionPlan *puremp_attention_plan_slice(const PurempAttentionPlan *plan,
+    size_t start, size_t count);
 PurempFMatrix *puremp_attention_plan_weights(const PurempAttentionPlan *plan,
     const PurempFMatrix *queries, const uint8_t *mask, size_t count, size_t causal_offset,
     uint64_t precision, int rounding);

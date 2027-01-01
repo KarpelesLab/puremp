@@ -466,4 +466,115 @@ impl AttentionPlan {
             rounding(mode)?,
         )?)
     }
+
+    /// Current number of cached keys.
+    #[wasm_bindgen(getter, js_name=keyCount)]
+    pub fn key_count(&self) -> usize {
+        self.0.key_count()
+    }
+
+    /// Add rows for a new chunk, retaining the original data on error.
+    pub fn append(&mut self, keys: &FloatMatrix, values: &FloatMatrix) -> JsResult<()> {
+        let n = self.key_count().saturating_add(keys.rows());
+        shape(n, self.0.key_width())?;
+        shape(n, self.0.value_width())?;
+        Ok(self.0.append(&keys.0, &values.0)?)
+    }
+
+    /// Copy a nonempty range into a separate plan with positions starting at zero.
+    pub fn slice(&self, start: f64, count: f64) -> JsResult<AttentionPlan> {
+        Ok(Self(self.0.slice(index(start)?, index(count)?)?))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn jvp(
+        &self,
+        q: &FloatMatrix,
+        dq: &FloatMatrix,
+        dk: &FloatMatrix,
+        dv: &FloatMatrix,
+        mask: &AttentionMask,
+        precision: f64,
+        mode: Option<String>,
+    ) -> JsResult<FloatMatrix> {
+        shape(q.rows(), self.0.value_width())?;
+        FloatMatrix::wrap(self.0.jvp(
+            &q.0,
+            (&dq.0, &dk.0, &dv.0),
+            mask.mask(),
+            bits(precision)?,
+            rounding(mode)?,
+        )?)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[wasm_bindgen(js_name=jvpWindow)]
+    pub fn jvp_window(
+        &self,
+        q: &FloatMatrix,
+        dq: &FloatMatrix,
+        dk: &FloatMatrix,
+        dv: &FloatMatrix,
+        offset: f64,
+        width: f64,
+        precision: f64,
+        mode: Option<String>,
+    ) -> JsResult<FloatMatrix> {
+        shape(q.rows(), self.0.value_width())?;
+        FloatMatrix::wrap(self.0.jvp_window(
+            &q.0,
+            (&dq.0, &dk.0, &dv.0),
+            index(offset)?,
+            index(width)?,
+            bits(precision)?,
+            rounding(mode)?,
+        )?)
+    }
+
+    pub fn vjp(
+        &self,
+        q: &FloatMatrix,
+        upstream: &FloatMatrix,
+        mask: &AttentionMask,
+        precision: f64,
+        mode: Option<String>,
+    ) -> JsResult<AttentionGradients> {
+        let (q, k, v) = self.0.vjp(
+            &q.0,
+            &upstream.0,
+            mask.mask(),
+            bits(precision)?,
+            rounding(mode)?,
+        )?;
+        Ok(AttentionGradients(
+            FloatMatrix::wrap(q)?,
+            FloatMatrix::wrap(k)?,
+            FloatMatrix::wrap(v)?,
+        ))
+    }
+
+    #[wasm_bindgen(js_name=vjpWindow)]
+    pub fn vjp_window(
+        &self,
+        q: &FloatMatrix,
+        upstream: &FloatMatrix,
+        offset: f64,
+        width: f64,
+        precision: f64,
+        mode: Option<String>,
+    ) -> JsResult<AttentionGradients> {
+        let (q, k, v) = self.0.vjp_window(
+            &q.0,
+            &upstream.0,
+            index(offset)?,
+            index(width)?,
+            bits(precision)?,
+            rounding(mode)?,
+        )?;
+        Ok(AttentionGradients(
+            FloatMatrix::wrap(q)?,
+            FloatMatrix::wrap(k)?,
+            FloatMatrix::wrap(v)?,
+        ))
+    }
 }

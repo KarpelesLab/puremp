@@ -1239,6 +1239,23 @@ test('masked attention and both differentiation modes', () => {
     assert.throws(() => plan.applyWindow(q, 0, 0, 80));
     assert.throws(() => plan.applyWindow(q, -1, 1, 80));
     assert.throws(() => plan.applyWindow(q, 0, 1.5, 80));
+    assert.equal(plan.jvp(q, ones, zero, zero, visible, 53).get(1, 0).toNumber(), -1);
+    assert.equal(plan.jvpWindow(q, ones, zero, zero, 0, 2, 53).get(1, 0).toNumber(), -1);
+    assert.equal(plan.vjp(q, ones, causal, 53).values.get(0, 0).toNumber(), 1.5);
+    assert.equal(plan.vjpWindow(q, ones, 0, 2, 53).queries.get(1, 0).toNumber(), -1);
+    assert.throws(() => plan.vjpWindow(q, ones, 0, 0, 80));
+    assert.equal(plan.keyCount, 2);
+    assert.throws(() => plan.append(q, matrix(1, 1, [0])));
+    assert.equal(plan.keyCount, 2);
+    plan.append(zero, ones);
+    assert.equal(plan.keyCount, 4);
+    assert.equal(plan.applyWindow(q, 2, 1, 80).get(1, 0).toNumber(), 1);
+    const prefix = plan.slice(0, 2);
+    assert.equal(prefix.keyCount, 2);
+    assert.equal(prefix.apply(q, causal, 64).get(1, 0).toNumber(), 6);
+    assert.throws(() => plan.slice(0, 0));
+    assert.throws(() => plan.slice(3, 2));
+    prefix.free();
     plan.free();
 });
 

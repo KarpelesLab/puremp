@@ -46,6 +46,8 @@ _mask_args = (_ct.POINTER(_ct.c_uint8), _Size, _Size, _U64, _CInt)
 _plan = _API("attention_plan", aggregate=True)
 _AP = _plan.ptr
 _plan.optional("new", _AP, _FM, _FM)
+_plan.optional("extended", _AP, _AP, _FM, _FM)
+_plan.optional("slice", _AP, _AP, _Size, _Size)
 _plan.optional("apply", _FM, _AP, _FM, *_mask_args, _Size)
 _plan.optional("weights", _FM, _AP, _FM, *_mask_args)
 _plan.optional("weights_parallel", _FM, _AP, _FM, *_mask_args, _Size)
@@ -316,13 +318,34 @@ class AttentionPlan(_Handle):
     def __new__(cls, keys, values):
         if not isinstance(keys, FloatMatrix) or not isinstance(values, FloatMatrix):
             raise TypeError("expected FloatMatrix keys and values")
-        obj = cls._own(_plan.require("new")(keys, values), ValueError)
-        object.__setattr__(obj, "key_count", keys.rows)
-        object.__setattr__(obj, "key_width", keys.cols)
-        object.__setattr__(obj, "value_width", values.cols)
-        object.__setattr__(obj, "_key_bits", keys.precision)
-        object.__setattr__(obj, "_bits", max(keys.precision, values.precision))
+        ptr = _plan.require("new")(keys, values)
+        return cls._from_plan(ptr, keys.rows, keys.cols, values.cols, keys.precision,
+                              max(keys.precision, values.precision))
+
+    @classmethod
+    def _from_plan(cls, ptr, count, key_width, value_width, key_bits, bits):
+        obj = cls._own(ptr, ValueError)
+        object.__setattr__(obj, "key_count", count)
+        object.__setattr__(obj, "key_width", key_width)
+        object.__setattr__(obj, "value_width", value_width)
+        object.__setattr__(obj, "_key_bits", key_bits)
+        object.__setattr__(obj, "_bits", bits)
         return obj
+
+    def extended(self, keys, values):
+        """Copy this prefix into a new plan and append matching key and value rows."""
+        if not isinstance(keys, FloatMatrix) or not isinstance(values, FloatMatrix):
+            raise TypeError("expected FloatMatrix keys and values")
+        ptr = _plan.require("extended")(self, keys, values)
+        return self._from_plan(ptr, self.key_count + keys.rows, self.key_width, self.value_width,
+                               max(self._key_bits, keys.precision),
+                               max(self._bits, keys.precision, values.precision))
+
+    def slice(self, start, count):
+        """Copy count rows starting at start. Positions restart at zero, precision is retained."""
+        count = _size(count)
+        ptr = _plan.require("slice")(self, _size(start), count)
+        return self._from_plan(ptr, count, self.key_width, self.value_width, self._key_bits, self._bits)
 
     def _query(self, name, q, precision, rounding, *, mask=None, offset=None, width=None,
                operands=(), after=()):

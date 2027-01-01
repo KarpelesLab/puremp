@@ -507,6 +507,18 @@ operation! {
     }
 }
 operation! {
+    /// Copy the original prefix and append another chunk.
+    fn puremp_attention_plan_extended(plan:PurempAttentionPlan,k:PurempFMatrix,v:PurempFMatrix)->PurempAttentionPlan{
+        plan.extended(k,v).ok()
+    }
+}
+operation! {
+    /// Copy a nonempty contiguous range to a new zero-based plan.
+    fn puremp_attention_plan_slice(plan:PurempAttentionPlan;start:usize,count:usize)->PurempAttentionPlan{
+        plan.slice(start,count).ok()
+    }
+}
+operation! {
     /// Attend to the last width keys up to the current query position.
     fn puremp_attention_plan_apply_window(plan:PurempAttentionPlan,q:PurempFMatrix;
         offset:usize,width:usize,p:u64,rounding:c_int)->PurempFMatrix{

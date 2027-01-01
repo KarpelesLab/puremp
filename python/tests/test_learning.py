@@ -211,6 +211,30 @@ class LearningTests(unittest.TestCase):
         with self.assertRaises(TypeError):
             plan.weights([[]])
 
+    def test_attention_prefixes(self):
+        q = FloatMatrix([[1], [0]], 53)
+        original = ml.AttentionPlan(q, q)
+        extra = FloatMatrix([[1.5], [2]], 78)
+        values = FloatMatrix([[7], [-1]], 113)
+        plan = original.extended(extra, values)
+        self.assertEqual((original.key_count, plan.key_count), (2, 4))
+        self.assertEqual(plan.weights(q).precision, 78)
+        self.assertEqual(plan.apply_window(q, original.key_count, 1), values)
+        self.assertEqual(plan.apply(q).precision, 113)
+        self.assertEqual(plan.slice(0, 2).apply_window(q, 0, 1), q)
+        self.assertEqual(plan.slice(0, 2).apply(q).precision, 113)
+        last = plan.slice(2, 2)
+        del original, plan
+        self.assertEqual(last.apply(q), ml.AttentionPlan(extra, values).apply(q))
+        with self.assertRaises(ValueError):
+            last.slice(0, 0)
+        with self.assertRaises(ValueError):
+            last.slice(1, 2)
+        with self.assertRaises(ValueError):
+            last.extended(extra, FloatMatrix([[1]]))
+        with self.assertRaises(TypeError):
+            last.extended(extra, [])
+
     def test_cached_attention_gradients(self):
         q = FloatMatrix([[0], [1]], 53)
         k = FloatMatrix([[0], [0], [1]], 58)

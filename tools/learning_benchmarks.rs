@@ -59,6 +59,43 @@ fn rows(p: u64) {
         grouped,
     );
 
+    // Preserve the same multiset of logits but put equal values far
+    // apart. The target at index 15 in grouped order moves to 15*128.
+    let interleaved: Vec<_> = (0..4096).map(|i| x[i % 128].clone()).collect();
+    let ce = || {
+        Float::checked_softmax_cross_entropy_with_gradient(
+            black_box(&interleaved),
+            15 * 128,
+            p,
+            Nearest,
+        )
+        .unwrap()
+    };
+    let (z, dy) = ce();
+    assert_eq!(loss, z);
+    for (i, v) in gradient.iter().enumerate() {
+        assert_eq!(v, &dy[(i % 32) * 128 + i / 32]);
+    }
+    measure(
+        &format!("cross-entropy and gradient, 128 interleaved levels, {p} bits"),
+        ce,
+    );
+    let lse = || Float::checked_logsumexp(black_box(&interleaved), p, Nearest).unwrap();
+    assert_eq!(
+        lse(),
+        Float::checked_logsumexp(&repeated, p, Nearest).unwrap()
+    );
+    measure(
+        &format!("log-sum-exp, 128 interleaved levels, {p} bits"),
+        lse,
+    );
+    let ent = || Float::checked_softmax_entropy(black_box(&interleaved), p, Nearest).unwrap();
+    assert_eq!(
+        ent(),
+        Float::checked_softmax_entropy(&repeated, p, Nearest).unwrap()
+    );
+    measure(&format!("entropy, 128 interleaved levels, {p} bits"), ent);
+
     let entropy = || Float::checked_softmax_entropy(black_box(&x), p, Nearest).unwrap();
     let weights = Float::checked_softmax(&x, p, Nearest).unwrap();
     let logs = Float::checked_log_softmax(&x, p, Nearest).unwrap();

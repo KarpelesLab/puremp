@@ -130,7 +130,11 @@ python3 tools/benchmarks.py --exact-matrix --base 52fe04a --head HEAD \
 
 The suite forms 32 × 32 Gram matrices over the integers with three
 operand widths and over rationals with denominators up to 29. A scalar
-sum checks every entry. For a 16 × 16 Hilbert matrix and a permuted
+sum checks every entry. A 16 × 16 rational Gram product uses a shared
+1,536-bit denominator. The characteristic polynomial cases use a dense
+18 × 18 rational matrix and a 32 × 32 weighted cycle. For each monic
+polynomial of degree n the driver compares n distinct evaluations with
+independent determinants. For a 16 × 16 Hilbert matrix and a permuted
 diagonally dominant rational system, the driver verifies the rank, an
 all-ones solution and the product with the inverse. Repeating the first
 column in place of the last tests rank deficiency separately. Setup
@@ -153,7 +157,10 @@ python3 tools/benchmarks.py --lfunctions --base 39619e7 --head HEAD \
 
 The [machine learning driver](../tools/learning_benchmarks.rs) measures
 cross-entropy with its gradient, entropy and a LayerNorm directional
-derivative on 4,096 entries at 53 and 128 bits. The attention tests use
+derivative on 4,096 entries at 53 and 128 bits. For 128 repeated logits
+it compares adjacent and interleaved occurrences and checks the permutation
+of every gradient entry. The interleaved rows are also timed for entropy
+and log-sum-exp. The attention tests use
 two queries, 128 keys and width 32. They check the forward pass with
 wider probabilities and compare the forward and reverse derivatives
 using the adjoint identity. The mixed FP8 and FP4 linear layer uses

@@ -1,5 +1,5 @@
 //! Paired workloads for tools/benchmarks.py --exact-matrix.
-use puremp::{Int, Matrix, Rational as Q, Ring};
+use puremp::{Int, Matrix, Rational as Q, Ring, RingMatrix};
 use std::hint::black_box;
 mod benchmark_measure;
 use benchmark_measure::measure;
@@ -38,6 +38,22 @@ fn system(name: &str, a: &Matrix<Q>) {
     measure(&format!("rank, {name}, repeated column"), singular_rank);
 }
 
+fn characteristic(name: &str, a: &Matrix<Q>) {
+    let n = a.rows();
+    let run = || black_box(a).charpoly();
+    let c = run();
+    assert_eq!(c.len(), n + 1);
+    assert_eq!(c[n], Q::ONE);
+    // A monic polynomial of degree n is determined by n evaluations.
+    for i in 0..n {
+        let t = Q::from(i as i64);
+        let value = c.iter().rev().fold(Q::ZERO, |y, b| y.mul(&t).add(b));
+        let shifted = Matrix::<Q>::identity(n).scalar_mul(&t).sub(a);
+        assert_eq!(value, shifted.determinant());
+    }
+    measure(&format!("characteristic polynomial, {name}"), run);
+}
+
 fn main() {
     let mut seed = 23_u64;
     let a = Matrix::from_fn(32, 32, |_, _| {
@@ -56,6 +72,24 @@ fn main() {
         Q::new(a.get(i, j).clone(), Int::from(1 + (i * 19 + j * 11) % 29))
     });
     product("rational Gram product, 32 by 32, small denominators", &q);
+
+    let d = Int::ONE.mul_2k(1536).sub(&Int::ONE);
+    let wide = Matrix::from_fn(16, 16, |i, j| Q::new(a.get(i, j).clone(), d.clone()));
+    product(
+        "rational Gram product, 16 by 16, shared 1536-bit denominator",
+        &wide,
+    );
+
+    let dense = Matrix::from_fn(18, 18, |i, j| q.get(i, j).clone());
+    characteristic("dense rational 18 by 18", &dense);
+    let cycle = Matrix::from_fn(32, 32, |i, j| {
+        if (i + 1) % 32 == j {
+            Q::new(Int::from(i + 1), Int::from(i + 2))
+        } else {
+            Q::ZERO
+        }
+    });
+    characteristic("weighted cycle 32 by 32", &cycle);
 
     let h = Matrix::from_fn(16, 16, |i, j| Q::new(Int::ONE, Int::from(1 + i + j)));
     system("Hilbert 16 by 16", &h);

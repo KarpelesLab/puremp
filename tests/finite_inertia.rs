@@ -295,3 +295,37 @@ fn tensor_monodromy_and_inertia_commute() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn symmetric_and_alternating_squares_recover_tensor() -> Result<()> {
+    let st = W::unramified(3, m([1, 0, 0, 3]), m([0, 1, 0, 0]))?;
+    let s3 = wild()?;
+    let x = st.tensor(&s3)?;
+    for v in [tame()?, s3, st.clone(), x] {
+        let square = v.tensor(&v)?;
+        let sum = v.symmetric_power(2)?.direct_sum(&v.exterior_power(2)?)?;
+        verify(&sum);
+        assert_eq!(sum.frobenius_denominator(), square.frobenius_denominator());
+        assert_eq!(sum.euler_denominator(), square.euler_denominator());
+        assert_eq!(sum.conductor_exponent(), square.conductor_exponent());
+        assert_eq!(v.symmetric_power(0)?, v.exterior_power(0)?);
+        assert_eq!(v.exterior_power(v.dimension() + 1)?.dimension(), 0);
+        assert_eq!(v.symmetric_power(50), Err(Error::ResourceLimit));
+        let det = v.determinant()?;
+        verify(&det);
+        assert_eq!(det.frobenius().get(0, 0), &v.frobenius().determinant());
+        assert_eq!(det.monodromy_rank(), 0);
+    }
+    assert_eq!(tame()?.determinant()?.euler_denominator(), [Q::ONE, Q::ONE]);
+    assert_eq!(wild()?.determinant()?.local_degree(), 0);
+    let scalar = WeilDeligne::multiplicative(3, true)?;
+    for k in 0..=9 {
+        let a = st.symmetric_power(k)?;
+        let b = scalar.symmetric_power(k)?;
+        assert_eq!(a.dimension(), b.dimension());
+        assert_eq!(a.euler_factor()?, b.euler_factor()?);
+        assert_eq!(a.monodromy_rank(), b.monodromy_rank());
+        verify(&a);
+    }
+    Ok(())
+}

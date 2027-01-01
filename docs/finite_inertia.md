@@ -71,6 +71,13 @@ F by a nonzero rational number. With `base_change(k)`, Frobenius
 becomes Fᵏ and acts on inertia through the k-th power of its
 previous permutation. The original group labels and φ are retained.
 
+`symmetric_power(k)` and `exterior_power(k)` use nondecreasing and
+strictly increasing tuples of basis indices, respectively, in
+lexicographic order. Matrix entries come from multiplying monomials
+or taking minors. Monodromy acts by the product rule in both bases.
+`determinant()` gives the top exterior power, retaining the inertia
+character even when the local degree is zero.
+
 ### Input and checks
 
 Label the identity 0. Supply a multiplication table, a permutation φ

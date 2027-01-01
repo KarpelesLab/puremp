@@ -137,3 +137,53 @@ fn floating_zero_and_identity_workspaces() {
     );
     assert!(std::panic::catch_unwind(|| Matrix::zeros_with_precision(usize::MAX, 2, 53)).is_err());
 }
+
+#[test]
+fn coordinate_rows_allow_gaps_repetitions_and_signed_cycles() {
+    use puremp::{Rational as Q, RingMatrix};
+    for n in 4..=22 {
+        for k in 0..n {
+            let a = Matrix::from_fn(n, n, |i, j| {
+                if i == (j + k) % n {
+                    Q::new(Int::from(j + 3), Int::from(i + 7))
+                } else {
+                    Q::ZERO
+                }
+            });
+            let inv = a.inverse().unwrap();
+            assert_eq!(a.mul(&inv), Matrix::<Q>::identity(n));
+            assert_eq!(a.rank(), n);
+            assert_eq!(a.determinant(), a.det());
+            assert_eq!(a.right_kernel_basis(), Matrix::zeros(n, 0));
+        }
+    }
+    let b = Matrix::from_fn(8, 8, |i, j| {
+        if i != 5 && j == 2 * (i % 3) {
+            Q::from(i as i64 + 1)
+        } else {
+            Q::ZERO
+        }
+    });
+    assert_eq!(b.rank(), 3);
+    assert!(b.inverse().is_none());
+    assert_eq!(b.determinant(), Q::ZERO);
+    for n in [6, 8, 11] {
+        let rectangular = Matrix::from_fn(
+            8,
+            n,
+            |i, j| if j < 8 { b.get(i, j).clone() } else { Q::ZERO },
+        );
+        let kernel = rectangular.right_kernel_basis();
+        assert_eq!(kernel.cols(), n - 3);
+        assert_eq!(kernel.rank(), n - 3);
+        assert_eq!(rectangular.mul(&kernel), Matrix::zeros(8, n - 3));
+        assert_eq!(
+            kernel,
+            Matrix::from_fn(n, n - 3, |i, j| if i == [1, 3, 5, 6, 7, 8, 9, 10][j] {
+                Q::ONE
+            } else {
+                Q::ZERO
+            })
+        );
+    }
+}

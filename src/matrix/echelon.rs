@@ -274,11 +274,38 @@ fn distinct_nonzero<const COLUMNS: bool>(a: &Matrix<Q>) -> usize {
 }
 
 impl Matrix<Q> {
+    // When each nonzero row constrains a single coordinate, record
+    // one witness row per pivot column. Missing columns have sentinel
+    // self.rows. For a nonsingular square matrix this gives the
+    // permutation j -> i in A e_j = a_ij e_i.
+    pub(crate) fn coordinate_rows(&self) -> Option<Vec<usize>> {
+        let mut rows = vec![self.rows; self.cols];
+        if self.cols != 0 {
+            for (i, row) in self.data.chunks_exact(self.cols).enumerate() {
+                let mut occupied = false;
+                for (j, x) in row.iter().enumerate() {
+                    if x.is_zero() {
+                        continue;
+                    }
+                    if occupied {
+                        return None;
+                    }
+                    rows[j] = i;
+                    occupied = true;
+                }
+            }
+        }
+        Some(rows)
+    }
+
     /// Rank over the rationals. If a nonzero minor matches an exact upper
     /// bound, return its size. Otherwise use fraction-free elimination.
     pub fn rank(&self) -> usize {
         let bound = self.rows.min(self.cols);
         if bound >= 6 {
+            if let Some(pivots) = self.coordinate_rows() {
+                return pivots.into_iter().filter(|&r| r != self.rows).count();
+            }
             let r = modular_rank::<false>(self);
             if r == bound
                 || (self.cols == bound && distinct_nonzero::<true>(self) == r)
@@ -347,6 +374,14 @@ impl Matrix<Q> {
     }
 
     pub(crate) fn kernel_with_free_rows(&self) -> (Self, Vec<usize>) {
+        if let Some(pivots) = self.coordinate_rows() {
+            let free: Vec<_> = (0..self.cols).filter(|&j| pivots[j] == self.rows).collect();
+            let mut basis = Self::zeros(self.cols, free.len());
+            for (j, &i) in free.iter().enumerate() {
+                basis.set(i, j, Q::ONE);
+            }
+            return (basis, free);
+        }
         Echelon::new(self, 0, None).kernel(self.cols)
     }
 
@@ -407,6 +442,18 @@ impl Matrix<Q> {
     /// Returns the inverse, or `None` if the matrix is singular. Panics if not square.
     pub fn inverse(&self) -> Option<Self> {
         assert!(self.is_square(), "inverse: matrix must be square");
+        if self.rows >= 4
+            && let Some(pivots) = self.coordinate_rows()
+        {
+            if pivots.contains(&self.rows) {
+                return None;
+            }
+            let mut inv = Self::zeros(self.rows, self.cols);
+            for (j, i) in pivots.into_iter().enumerate() {
+                inv.set(j, i, self.get(i, j).recip());
+            }
+            return Some(inv);
+        }
         let e = Echelon::new(self, self.cols, None);
         if e.pivots.len() != self.cols {
             return None;

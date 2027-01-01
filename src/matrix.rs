@@ -1743,6 +1743,31 @@ impl Matrix<crate::rational::Rational> {
         if n == 0 {
             return Rational::ONE;
         }
+        if n >= 4
+            && let Some(pivots) = self.coordinate_rows()
+        {
+            if pivots.contains(&n) {
+                return Rational::ZERO;
+            }
+            // Each cycle of length k has sign (-1)^(k-1).
+            let mut seen = alloc::vec![false;n];
+            let mut det = Rational::ONE;
+            for j in 0..n {
+                if !seen[j] {
+                    let mut i = j;
+                    while !seen[i] {
+                        seen[i] = true;
+                        let next = pivots[i];
+                        det = det.mul(self.get(next, i));
+                        if i != j {
+                            det = det.neg();
+                        }
+                        i = next;
+                    }
+                }
+            }
+            return det;
+        }
         // Clear denominators row by row into an integer matrix (scaling row i by
         // sᵢ = lcm of its denominators multiplies the determinant by sᵢ), then use
         // the fraction-free integer Bareiss determinant — whose intermediate

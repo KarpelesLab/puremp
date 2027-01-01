@@ -4,6 +4,7 @@ use crate::{Error, Int, Limits, Result, lfunctions::DirichletCharacter};
 use alloc::{vec, vec::Vec};
 
 mod characters;
+mod dual;
 mod projections;
 
 const SCALAR: Limits = Limits::new(0, 1 << 24, 0);
@@ -342,36 +343,53 @@ impl WeilDeligne {
     /// of lengths m,n gives lengths m+n−1−2j with kernel scaled by q^j,
     /// for 0 ≤ j < min(m,n). Characters multiply on the local units.
     pub fn tensor(&self, rhs: &Self) -> Result<Self> {
+        self.tensor_with(rhs, false, |a, b| a.kernel.tensor(&b.kernel))
+    }
+
+    fn tensor_with(
+        &self,
+        rhs: &Self,
+        conjugate: bool,
+        kernel: impl Fn(&WeilDeligneBlock, &WeilDeligneBlock) -> Result<EulerFactor>,
+    ) -> Result<Self> {
         self.compatible(rhs)?;
         if self.dimension() * rhs.dimension() > MAX_DEGREE {
             return Err(Error::ResourceLimit);
         }
         let mut out = Builder::default();
+        let mut q = None;
         for a in &self.blocks {
             for b in &rhs.blocks {
+                let inverse;
+                let right = if conjugate && b.exponent != 0 {
+                    inverse = b.inertia.conjugate();
+                    &inverse
+                } else {
+                    &b.inertia
+                };
                 let inertia = if a.exponent == 0 {
-                    b.inertia.clone()
+                    right.clone()
                 } else if b.exponent == 0 {
                     a.inertia.clone()
                 } else {
-                    a.inertia.checked_mul(&b.inertia)?.primitive()
+                    a.inertia.checked_mul(right)?.primitive()
                 };
                 let exponent = inertia.modulus().ilog(self.prime) as usize;
                 let count = a.length.min(b.length);
-                let length = a.length + b.length - 1;
-                let kernel = a.kernel.tensor(&b.kernel)?;
                 let mut block = WeilDeligneBlock {
-                    kernel,
-                    length,
+                    kernel: kernel(a, b)?,
+                    length: a.length + b.length - 1,
                     inertia,
                     exponent,
                 };
                 if count > 1 {
-                    let q = self.residue_cardinality()?;
+                    let q = match &q {
+                        Some(v) => v,
+                        None => q.insert(self.residue_cardinality()?),
+                    };
                     for _ in 1..count {
-                        let next = block.kernel.scale_parameters(&q)?;
                         let shorter = WeilDeligneBlock {
-                            kernel: next,
+                            kernel: block.kernel.scale_parameters(q)?,
                             length: block.length - 2,
                             inertia: block.inertia.clone(),
                             exponent,

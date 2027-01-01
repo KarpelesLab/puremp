@@ -84,3 +84,30 @@ The former skips pairs whose inertia characters do not cancel and
 forms the surviving q-scaled factors by repeated doubling. The latter
 needs no polynomial products. Both work even when the dimension of the
 full tensor would exceed 4096, subject to the local degree and work limits.
+
+### Determinants and duals
+
+The determinant of a length-m string is α^m q^(m(m−1)/2) with inertia
+character χ^m. Its scaled dual reverses the string, so its new kernel
+starts at s/(q^(m−1) α) and has inverse inertia. Use a nonzero integer
+scale s. An ordinary dual uses s = 1.
+
+`a.scaled_tensor_dual(&b, &s)` only needs integral kernels in the
+result. In particular, `scaled_adjoint` can succeed when the dual
+alone has fractional parameters. The adjoint removes one scalar line
+from the endomorphisms before taking local invariants.
+
+```rust
+use puremp::{Int, lfunctions::{EulerFactor, WeilDeligne}};
+
+let v = WeilDeligne::multiplicative(5, false)?;
+let p = Int::from(5);
+assert_eq!(v.scaled_dual(&p)?, v);
+let line = EulerFactor::from_parameters(&[p.clone()])?;
+assert_eq!(v.determinant()?.euler_factor()?, line);
+let ad = v.scaled_adjoint(&p)?;
+assert_eq!(ad.dimension(), 3);
+assert_eq!(ad.conductor_exponent(), 2);
+assert_eq!(ad.kernel_dimension(), 1);
+# Ok::<(), puremp::Error>(())
+```

@@ -384,6 +384,11 @@ assert_eq!(adjoint, f.symmetric_power(2)?);
 # Ok::<(), puremp::Error>(())
 ```
 
+Use `f.scaled_tensor_dual(&g, &q)` for all ratios q αᵢ/βⱼ.
+This allows cancellation between the two sets of parameters before
+checking integrality. For instance, a parameter 6 paired with 3 gives
+the integer parameter 2 at scale one.
+
 The scaled adjoint contains the ratios q αᵢ/αⱼ with one copy of q
 removed. It requires positive input degree. For example, with parameters
 2 and 6 and q = 3, the scaled dual has nonintegral coefficients but the

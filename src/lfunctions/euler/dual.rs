@@ -121,6 +121,39 @@ impl EulerFactor {
         Self::new(out)
     }
 
+    /// Tensor with a scaled dual, with parameters scale·αᵢ/βⱼ. Only
+    /// the resulting polynomial must be integral. This can succeed
+    /// even when the scaled dual of `rhs` has fractional coefficients.
+    /// A zero scale drops all parameters.
+    pub fn scaled_tensor_dual(&self, rhs: &Self, scale: &Int) -> Result<Self> {
+        self.tensor_dual_ratio(rhs, &Rational::from(scale.clone()))
+    }
+
+    pub(super) fn tensor_dual_ratio(&self, rhs: &Self, scale: &Rational) -> Result<Self> {
+        if self.degree() == 0 || rhs.degree() == 0 || scale.is_zero() {
+            return Self::new(vec![Int::ONE]);
+        }
+        if self.degree() * rhs.degree() > MAX_DEGREE {
+            return Err(Error::ResourceLimit);
+        }
+        if scale.is_integer() {
+            match rhs.scaled_dual(scale.numerator()) {
+                Ok(dual) => return self.tensor(&dual),
+                Err(Error::Domain) => {}
+                Err(e) => return Err(e),
+            }
+        }
+        // The parameters of the complementary power are det(B)/βⱼ.
+        // Delay division until after tensoring, when common factors
+        // across the two inputs can cancel.
+        let ratio = LIMIT.mul_rational(scale, &Rational::new(Int::ONE, rhs.determinant()))?;
+        if rhs.degree() == 1 {
+            return self.scale_parameters_rational(&ratio);
+        }
+        self.tensor(&rhs.exterior_power(rhs.degree() - 1)?)?
+            .scale_parameters_rational(&ratio)
+    }
+
     /// The trace-zero adjoint with parameters q αᵢ/αⱼ after removing
     /// one copy of q. Requires positive degree. The output must be
     /// integral, even when the scaled dual on its own is nonintegral.

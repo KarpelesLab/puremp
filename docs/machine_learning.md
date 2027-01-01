@@ -322,6 +322,12 @@ keys through each query's position. Width includes the current key.
 This avoids allocating the rectangular Boolean mask. Width must be
 positive and every query must see an existing key.
 
+`weights_window` returns only `min(width, key_count)` probabilities
+per row. Row i starts at key max(0, offset + i + 1 − width), lists
+visible keys in order and fills unused columns on the right with zeros.
+The `parallel` feature adds `apply_window_parallel` and
+`weights_window_parallel` for batches of queries.
+
 ```rust
 use puremp::{AttentionPlan, Float, Matrix, RoundingMode::Nearest};
 let f = |x| Float::from_f64(x, 53, Nearest);
@@ -331,6 +337,8 @@ let plan = AttentionPlan::new(&keys, &values)?;
 let q = Matrix::filled(f(0.), 2, 1);
 let out = plan.apply_window(&q, 2, 2, 80, Nearest)?;
 assert_eq!(out.as_slice(), [f(4.), f(6.)]);
+let w = plan.weights_window(&q, 0, 2, 80, Nearest)?;
+assert_eq!(w.as_slice(), [f(1.), f(0.), f(0.5), f(0.5)]);
 # Ok::<(), puremp::Error>(())
 ```
 

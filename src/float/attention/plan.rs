@@ -75,13 +75,67 @@ impl AttentionPlan {
         p: u64,
         m: RoundingMode,
     ) -> Result<M> {
+        self.window::<false>(q, Some(&self.values), offset, width, p, m)
+    }
+
+    /// Probabilities for the same causal window as [`Self::apply_window`].
+    /// Each row has `min(width, key_count)` entries, starting with the
+    /// oldest visible key and padded on the right with zeros. Column j
+    /// in row i refers to key `(offset + i + 1).saturating_sub(width) + j`
+    /// when that key exists and is visible.
+    pub fn weights_window(
+        &self,
+        q: &M,
+        offset: usize,
+        width: usize,
+        p: u64,
+        m: RoundingMode,
+    ) -> Result<M> {
+        self.window::<false>(q, None, offset, width, p, m)
+    }
+
+    /// Evaluate [`Self::apply_window`] on independent query rows in parallel.
+    #[cfg(feature = "parallel")]
+    pub fn apply_window_parallel(
+        &self,
+        q: &M,
+        offset: usize,
+        width: usize,
+        p: u64,
+        m: RoundingMode,
+    ) -> Result<M> {
+        self.window::<true>(q, Some(&self.values), offset, width, p, m)
+    }
+
+    /// Evaluate [`Self::weights_window`] on independent query rows in parallel.
+    #[cfg(feature = "parallel")]
+    pub fn weights_window_parallel(
+        &self,
+        q: &M,
+        offset: usize,
+        width: usize,
+        p: u64,
+        m: RoundingMode,
+    ) -> Result<M> {
+        self.window::<true>(q, None, offset, width, p, m)
+    }
+
+    fn window<const PAR: bool>(
+        &self,
+        q: &M,
+        v: Option<&Aligned>,
+        offset: usize,
+        width: usize,
+        p: u64,
+        m: RoundingMode,
+    ) -> Result<M> {
         if width == 0 {
             return Err(Error::Domain);
         }
         offset.checked_add(q.rows()).ok_or(Error::Overflow)?;
         let mask = AttentionMask::Causal { offset };
         validate_queries(q, self.key_count(), self.key_width(), mask, p)?;
-        prepared::<false>(q, &self.keys, Some(&self.values), mask, Some(width), p, m)
+        prepared::<PAR>(q, &self.keys, v, mask, Some(width), p, m)
     }
 
     /// Evaluate independent query rows using the configured workers.

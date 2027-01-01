@@ -140,7 +140,13 @@ impl<'a> Distribution<'a> {
         })
     }
 
-    fn weights(&self, n: usize, p: u64, m: RoundingMode) -> Result<Option<Vec<Float>>> {
+    fn weights(
+        &self,
+        n: usize,
+        first: usize,
+        p: u64,
+        m: RoundingMode,
+    ) -> Result<Option<Vec<Float>>> {
         let mut row = Float::zeros(n, p);
         let r = B::integer(self.groups[0].count(), self.w);
         for group in &self.groups {
@@ -152,7 +158,7 @@ impl<'a> Distribution<'a> {
                 return Ok(None);
             };
             for (i, _) in group.members {
-                row[*i] = prob.clone();
+                row[*i - first] = prob.clone();
             }
         }
         Ok(Some(row))
@@ -288,7 +294,7 @@ fn prepared<const PAR: bool>(
     m: RoundingMode,
 ) -> Result<M> {
     let (rows, d, n) = (queries.rows(), queries.cols(), k.data.len() / k.cols);
-    let cols = v.map_or(n, |x| x.cols);
+    let cols = v.map_or(window.unwrap_or(n).min(n), |x| x.cols);
     let mut out = Vec::new();
     out.try_reserve_exact(rows.checked_mul(cols).ok_or(Error::Overflow)?)
         .map_err(|_| Error::ResourceLimit)?;
@@ -306,7 +312,7 @@ fn prepared<const PAR: bool>(
         refine_batch(p, |w| {
             let dist = Distribution::new(&scores, d, e + k.exponent, w.max(64))?;
             match v {
-                None => dist.weights(n, p, m),
+                None => dist.weights(cols, first, p, m),
                 Some(values) => dist.apply(values, p, m),
             }
         })

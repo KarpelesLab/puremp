@@ -416,10 +416,29 @@ fn cached_attention_and_sliding_windows() -> Result<()> {
                 let expected = q.checked_scaled_dot_product_attention(&k, &v, mask, p, m)?;
                 assert_eq!(plan.apply_window(&q, offset, width, p, m)?, expected);
                 assert_eq!(plan.apply(&q, mask, p, m)?, expected);
-                assert_eq!(
-                    plan.weights(&q, mask, p, m)?,
-                    q.checked_attention_weights(&k, mask, p, m)?
-                );
+                let dense = q.checked_attention_weights(&k, mask, p, m)?;
+                assert_eq!(plan.weights(&q, mask, p, m)?, dense);
+                let compact = plan.weights_window(&q, offset, width, p, m)?;
+                let expected_weights = Matrix::from_fn(q.rows(), width.min(k.rows()), |i, j| {
+                    let key = (i + offset + 1).saturating_sub(width) + j;
+                    if key >= k.rows() {
+                        F::zero(p)
+                    } else {
+                        dense.get(i, key).clone()
+                    }
+                });
+                assert_eq!(compact, expected_weights);
+                #[cfg(feature = "parallel")]
+                {
+                    assert_eq!(
+                        plan.apply_window_parallel(&q, offset, width, p, m)?,
+                        expected
+                    );
+                    assert_eq!(
+                        plan.weights_window_parallel(&q, offset, width, p, m)?,
+                        compact
+                    );
+                }
                 if width >= 5 {
                     assert_eq!(plan.apply(&q, Causal { offset }, p, m)?, expected);
                     #[cfg(feature = "parallel")]
@@ -440,6 +459,19 @@ fn cached_attention_and_sliding_windows() -> Result<()> {
         Err(Error::Overflow)
     );
     assert_eq!(plan.apply_window(&q, 5, 1, 64, Nearest), Err(Error::Domain));
+    // Past the end of the key table a window can shrink at the right edge.
+    let end = plan.weights_window(&q, 4, 3, 64, Nearest)?;
+    assert_eq!(end.get(2, 0), &f(1.));
+    assert_eq!(end.get(2, 1), &f(0.));
+    assert_eq!(end.get(2, 2), &f(0.));
+    assert_eq!(
+        plan.weights_window(&q, 5, 1, 64, Nearest),
+        Err(Error::Domain)
+    );
+    assert_eq!(
+        plan.weights_window(&q, 0, 0, 64, Nearest),
+        Err(Error::Domain)
+    );
     assert_eq!(plan.apply_window(&q, 0, 0, 64, Nearest), Err(Error::Domain));
     assert_eq!(plan.apply(&q, Full, 0, Nearest), Err(Error::Domain));
     assert_eq!(

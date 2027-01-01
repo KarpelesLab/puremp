@@ -81,8 +81,10 @@ dimensions give `None`.
 Elimination clears denominators per row and updates integer minors
 by the Bareiss recurrence with row swaps. Back substitution scales
 the solution by the pivot minor. A maximal minor that remains nonzero
-after reduction modulo a small prime certifies full rank. An inconclusive
-test falls back to exact elimination.
+after reduction modulo a small prime certifies full rank. A smaller
+minor also certifies the rank when its size equals the number of
+distinct nonzero columns or rows. Equality is checked on the original
+rational entries. An inconclusive test falls back to exact elimination.
 
 For positive weights W = diag(wᵢ), tall designs use the normal equations
 (Aᵀ W A + λ² I) X = Aᵀ W B. Wide designs use the smaller system

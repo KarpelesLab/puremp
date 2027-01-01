@@ -179,11 +179,11 @@ impl Echelon {
     }
 }
 
-// Full rank over a small prime field certifies a nonzero integer
-// minor. A failed test proves nothing and always falls back to Bareiss.
+// Each pivot over a small prime field certifies a nonzero integer
+// minor. Continue past missing pivots when a lower bound is useful.
 // Multiply each row by the product of its denominators via prefix and
 // suffix products, so even multiples of the prime require no inverses.
-pub(super) fn full_rank_minor(a: &Matrix<Q>) -> bool {
+fn modular_rank<const FULL_ONLY: bool>(a: &Matrix<Q>) -> usize {
     const P: u64 = 65521;
     fn reduce(x: &Int) -> u64 {
         let r = x.limbs().iter().rev().fold(0, |r, &w| {
@@ -217,8 +217,8 @@ pub(super) fn full_rank_minor(a: &Matrix<Q>) -> bool {
     let mut r = 0;
     for col in 0..n {
         let Some(i) = (r..a.rows).find(|&i| values[i * n + col] != 0) else {
-            if n - col - 1 < a.rows.min(n) - r {
-                return false;
+            if FULL_ONLY && n - col - 1 < a.rows.min(n) - r {
+                return r;
             }
             continue;
         };
@@ -239,19 +239,53 @@ pub(super) fn full_rank_minor(a: &Matrix<Q>) -> bool {
         }
         r += 1;
         if r == a.rows {
-            return true;
+            break;
         }
     }
-    r == n
+    r
+}
+
+pub(super) fn full_rank_minor(a: &Matrix<Q>) -> bool {
+    modular_rank::<true>(a) == a.rows.min(a.cols)
+}
+
+// Repeated features or observations can account for the entire rank
+// deficit. Compare canonical numerator/denominator pairs directly, so
+// this upper bound needs no cross products or rational arithmetic.
+fn distinct_nonzero<const COLUMNS: bool>(a: &Matrix<Q>) -> usize {
+    let (n, width) = if COLUMNS {
+        (a.cols, a.rows)
+    } else {
+        (a.rows, a.cols)
+    };
+    let entry = |i, j| if COLUMNS { a.get(j, i) } else { a.get(i, j) };
+    let key = |i| {
+        (0..width).map(move |j| {
+            let x = entry(i, j);
+            (x.numerator(), x.denominator())
+        })
+    };
+    let mut indices: Vec<_> = (0..n)
+        .filter(|&i| (0..width).any(|j| !entry(i, j).is_zero()))
+        .collect();
+    indices.sort_unstable_by(|&i, &j| key(i).cmp(key(j)));
+    indices.dedup_by(|i, j| key(*i).eq(key(*j)));
+    indices.len()
 }
 
 impl Matrix<Q> {
-    /// Rank over the rationals. A nonzero maximal minor can certify
-    /// full rank immediately. Otherwise use fraction-free elimination.
+    /// Rank over the rationals. If a nonzero minor matches an exact upper
+    /// bound, return its size. Otherwise use fraction-free elimination.
     pub fn rank(&self) -> usize {
         let bound = self.rows.min(self.cols);
-        if bound >= 6 && full_rank_minor(self) {
-            return bound;
+        if bound >= 6 {
+            let r = modular_rank::<false>(self);
+            if r == bound
+                || (self.cols == bound && distinct_nonzero::<true>(self) == r)
+                || (self.rows == bound && distinct_nonzero::<false>(self) == r)
+            {
+                return r;
+            }
         }
         Echelon::new(self, 0, None).pivots.len()
     }

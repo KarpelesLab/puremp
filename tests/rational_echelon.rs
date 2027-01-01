@@ -124,3 +124,27 @@ fn a_vanishing_minor_after_reduction_is_inconclusive() {
     assert_eq!(b.rank(), 8);
     assert_eq!(b.transpose().rank(), 8);
 }
+
+#[test]
+fn repeated_features_observations_and_zero_columns() {
+    for m in [11, 17] {
+        let mut a = M::from_fn(m, 11, |i, j| {
+            let j = [3, 2, 5, 0, 2, 1, 5, 4, 6, 0, 4][j];
+            if j == 6 {
+                return Q::ZERO;
+            }
+            Q::new(Int::ONE, Int::from(1usize + i + j))
+        });
+        let check = |a: &M, expected| {
+            assert_eq!(a.rank(), expected);
+            assert_eq!(a.transpose().rank(), expected);
+            assert_eq!(FieldMatrix::rank(a), expected);
+        };
+        check(&a, 6);
+        // Duplicates modulo the test prime can be independent over Q.
+        a.set(6, 4, a.get(6, 4).add(&Q::from(65521)));
+        check(&a, 7);
+        a.set(7, 8, Q::from(65521));
+        check(&a, 8);
+    }
+}

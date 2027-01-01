@@ -147,6 +147,49 @@ Both derivatives treat the coefficients as fixed. All these operations
 are exact over the rationals and require the perturbation or upstream
 gradient to have the same shape as the square input.
 
+## Sylvester, Stein and Lyapunov equations
+
+With `poly`, `matrix` and `rational` you can solve for the unknown
+X over the rationals. The sign of Q follows the equations below.
+
+| Method on A | Equation |
+| --- | --- |
+| `solve_sylvester(&b, &c)` | AX + XB = C |
+| `solve_stein(&b, &c)` | X − AXB = C |
+| `solve_continuous_lyapunov(&q)` | AX + XAᵀ + Q = 0 |
+| `solve_discrete_lyapunov(&q)` | X = AXAᵀ + Q |
+
+A and B are square. For A of size m and B of size n, C and X
+are m × n. The Lyapunov equations require Q to have the shape of A.
+All four methods return `None` for a shape error or a nonunique
+or nonexistent solution. In the Sylvester equation uniqueness fails
+when an eigenvalue of A and one of B sum to zero. In the Stein
+equation it fails when a pair has product one.
+
+For example, a stable linear update with independent centered noise
+of covariance Q has stationary covariance X. The solver checks
+uniqueness, leaving stability and the covariance assumptions to the
+caller.
+
+```rust
+use puremp::{Matrix, Rational as Q};
+let half = Q::new(1.into(), 2.into());
+let a = Matrix::new(2, 2, vec![half.clone(), Q::ONE, Q::ZERO, half]);
+let q = Matrix::<Q>::identity(2);
+let x = a.solve_discrete_lyapunov(&q).unwrap();
+assert_eq!(x, x.transpose());
+assert_eq!(x, a.mul(&x).mul(&a.transpose()).add(&q));
+```
+
+When both factors are triangular, substitution visits the entries
+in dependency order. Otherwise, a recurrence from the characteristic
+polynomial of the smaller factor eliminates one side. The remaining
+linear solve has order max(m, n). This avoids storing an mn × mn
+matrix of coefficients. For example, put T = −B in the Sylvester
+equation and let f be its characteristic polynomial. The upper-right
+block of f([[A, C], [0, T]]) equals f(A)X − Xf(T) = f(A)X. The
+recurrence evaluates that block directly.
+
 ## Rational Jordan chains
 
 For a supplied rational eigenvalue λ, `jordan_block_lengths(&lambda)`

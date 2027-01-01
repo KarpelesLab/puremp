@@ -127,7 +127,7 @@ fn minimum(a: &M, b: Option<&M>) -> Poly<Q> {
     f
 }
 
-fn add_scaled(dst: &mut M, b: &M, c: &Q) {
+pub(super) fn add_scaled(dst: &mut M, b: &M, c: &Q) {
     if c.is_zero() {
         return;
     }

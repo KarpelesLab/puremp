@@ -62,6 +62,8 @@ mod certified;
 #[cfg(feature = "complex")]
 pub(crate) use crate::rational::bernoulli::bernoulli_coefficients;
 mod expression;
+mod format;
+pub use format::{FloatFormat, FloatOverflow};
 mod more;
 mod normalization;
 mod pi_digits;

@@ -188,3 +188,42 @@ values can give different results from the fused call, which rounds
 only the output. The fused call works one query at a time. With the
 `parallel` feature, `checked_scaled_dot_product_attention_parallel`
 processes independent query rows concurrently.
+
+## Low-precision interchange formats
+
+Use `FloatFormat::encode` to round an arbitrary-precision value directly
+to its bit pattern. `decode` recovers the value at the format's precision.
+`quantize` combines both operations. Signed zeros and subnormals are
+preserved. NaNs use a canonical encoding where available.
+
+| Format | Width | Precision | Smallest positive | Largest finite |
+| --- | ---: | ---: | ---: | ---: |
+| `Binary16` | 16 | 11 | 2⁻²⁴ | 65504 |
+| `BFloat16` | 16 | 8 | 2⁻¹³³ | 255 × 2¹²⁰ |
+| `E5M2` | 8 | 3 | 2⁻¹⁶ | 57344 |
+| `E4M3Fn` | 8 | 4 | 2⁻⁹ | 448 |
+| `E3M2` | 6 | 3 | 2⁻⁴ | 28 |
+| `E2M3` | 6 | 4 | 2⁻³ | 7.5 |
+| `E2M1` | 4 | 2 | 2⁻¹ | 6 |
+
+`Binary32` and `Binary64` are also available. Use `FloatOverflow::Saturate`
+to clamp overflow and infinities to the largest finite magnitude.
+`FloatOverflow::Native` produces infinity for IEEE formats and E5M2,
+NaN for E4M3Fn, and an overflow error for FP4 and FP6. Directed
+rounding toward the smaller magnitude maps finite inputs above the
+range to the finite endpoint in either policy. NaN inputs to FP4 or
+FP6 give a domain error.
+
+A value immediately above the midpoint between 1 and 1.125 illustrates
+why a single rounding matters.
+
+```rust
+use puremp::{Float, FloatFormat::E4M3Fn, FloatOverflow::Native, RoundingMode::Nearest};
+let tie = Float::from_f64(1.0625, 128, Nearest);
+let x = tie.next_up();
+assert_eq!(tie.to_f64(), x.to_f64());
+assert_eq!(E4M3Fn.encode(&tie, Nearest, Native)?, 0x38);
+assert_eq!(E4M3Fn.encode(&x, Nearest, Native)?, 0x39);
+assert_eq!(E4M3Fn.quantize(&x, Nearest, Native)?.to_f64(), 1.125);
+# Ok::<(), puremp::Error>(())
+```

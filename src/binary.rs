@@ -100,8 +100,8 @@ pub(crate) fn increment(
 /// IEEE binary format. The largest normal exponent equals the exponent bias.
 #[derive(Clone, Copy)]
 pub(crate) struct Format {
-    frac: u32,
-    bias: i64,
+    pub(crate) frac: u32,
+    pub(crate) bias: i64,
 }
 
 pub(crate) const F64: Format = Format {
@@ -122,13 +122,22 @@ impl Format {
     /// intermediate floating-point rounding or allocation. Returns unsigned bits.
     #[inline]
     pub(crate) fn pack(self, limbs: &[u64], exp: i64, dir: Direction) -> u64 {
+        self.pack_max(limbs, exp, dir, self.infinity() - 1)
+    }
+
+    /// Like pack, with an explicit largest finite code. Several narrow
+    /// formats reuse some or all of the all-ones exponent for finite values.
+    /// A result of max + 1 signals overflow away from zero or to nearest.
+    #[inline]
+    pub(crate) fn pack_max(self, limbs: &[u64], exp: i64, dir: Direction, max: u64) -> u64 {
         let Some(&top) = limbs.last() else {
             return 0;
         };
         let bits = limbs.len() as u64 * 64 - u64::from(top.leading_zeros());
         let leading = exp.saturating_add((bits - 1) as i64);
-        if leading > self.bias {
-            return self.infinity() - u64::from(dir == Direction::Down);
+        let upper = max + u64::from(dir != Direction::Down);
+        if leading > (max >> self.frac) as i64 - self.bias {
+            return upper;
         }
         // Subnormals use the same step as the smallest normal.
         let normal = leading.max(1 - self.bias);
@@ -149,7 +158,8 @@ impl Format {
         // Add the leading bit into the exponent field. This also handles
         // a carry into the next binade, including from subnormal to normal
         // and from the largest finite value to infinity.
-        (((normal + self.bias - 1) as u64) << self.frac) + mant
+        let bits = (((normal + self.bias - 1) as u64) << self.frac) + mant;
+        bits.min(upper)
     }
 
     /// Nearest unsigned bits for a nonzero ratio. The denominator is positive.

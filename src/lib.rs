@@ -719,7 +719,10 @@ pub use fixed_float::FixedFloat;
 #[cfg(all(feature = "float", feature = "matrix"))]
 pub use float::AttentionMask;
 #[cfg(feature = "float")]
-pub use float::{Float, FloatScratch, RationalApproximation, RealFunction, RoundingMode};
+pub use float::{
+    Float, FloatFormat, FloatOverflow, FloatScratch, RationalApproximation, RealFunction,
+    RoundingMode,
+};
 
 #[cfg(feature = "ball")]
 pub use ball::Ball;

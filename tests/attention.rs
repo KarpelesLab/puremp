@@ -385,3 +385,73 @@ fn streaming_and_transposed_reverse_reductions_agree() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn cached_attention_and_sliding_windows() -> Result<()> {
+    use puremp::AttentionPlan;
+    let q = matrix(2, &[1., 0., -1., 0., 0., 0.]);
+    let k = matrix(2, &[1., 0., 2., 1., -3., 4., 5., 6., 0., -2.]);
+    let v = matrix(
+        3,
+        &[1., -4., 0., 1., 4., 2., 0., 9., 1., 3., 2., 7., -1., 2., 0.],
+    );
+    let plan = AttentionPlan::new(&k, &v)?;
+    assert_eq!(
+        (plan.key_count(), plan.key_width(), plan.value_width()),
+        (5, 2, 3)
+    );
+    for (p, m) in [
+        (1, Nearest),
+        (53, TowardPositive),
+        (113, AwayFromZero),
+        (256, TowardNegative),
+        (80, TowardZero),
+    ] {
+        for offset in 0..=2 {
+            for width in [1, 2, 3, 5, usize::MAX] {
+                let visible = Matrix::from_fn(q.rows(), k.rows(), |i, j| {
+                    j <= offset + i && offset + i - j < width
+                });
+                let mask = Explicit(&visible);
+                let expected = q.checked_scaled_dot_product_attention(&k, &v, mask, p, m)?;
+                assert_eq!(plan.apply_window(&q, offset, width, p, m)?, expected);
+                assert_eq!(plan.apply(&q, mask, p, m)?, expected);
+                assert_eq!(
+                    plan.weights(&q, mask, p, m)?,
+                    q.checked_attention_weights(&k, mask, p, m)?
+                );
+                if width >= 5 {
+                    assert_eq!(plan.apply(&q, Causal { offset }, p, m)?, expected);
+                    #[cfg(feature = "parallel")]
+                    assert_eq!(plan.apply_parallel(&q, Causal { offset }, p, m)?, expected);
+                }
+            }
+        }
+    }
+    let expected = q.checked_scaled_dot_product_attention(&k, &v, Full, 64, Nearest)?;
+    drop((k, v));
+    assert_eq!(plan.apply(&q, Full, 64, Nearest)?, expected);
+    assert_eq!(
+        plan.apply(&q, Causal { offset: usize::MAX }, 64, Nearest)?,
+        expected
+    );
+    assert_eq!(
+        plan.apply_window(&q, usize::MAX, 1, 64, Nearest),
+        Err(Error::Overflow)
+    );
+    assert_eq!(plan.apply_window(&q, 5, 1, 64, Nearest), Err(Error::Domain));
+    assert_eq!(plan.apply_window(&q, 0, 0, 64, Nearest), Err(Error::Domain));
+    assert_eq!(plan.apply(&q, Full, 0, Nearest), Err(Error::Domain));
+    assert_eq!(
+        plan.weights(&q, Explicit(&Matrix::filled(true, 2, 2)), 64, Nearest),
+        Err(Error::Domain)
+    );
+    let empty = Matrix::new(0, 2, vec![]);
+    assert_eq!(plan.apply_window(&empty, 0, 1, 64, Nearest)?.cols(), 3);
+    assert!(matches!(AttentionPlan::new(&q, &empty), Err(Error::Domain)));
+    assert!(matches!(
+        AttentionPlan::new(&empty, &empty),
+        Err(Error::Domain)
+    ));
+    Ok(())
+}

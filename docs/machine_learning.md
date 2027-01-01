@@ -306,6 +306,32 @@ only the output. The fused call works one query at a time. With the
 `parallel` feature, `checked_scaled_dot_product_attention_parallel`
 processes independent query rows concurrently.
 
+### Reusing keys and values
+
+`AttentionPlan::new(&keys, &values)` stores the aligned integers for a
+fixed head. It owns the data, so callers can drop the input matrices.
+Use `apply` for the weighted values or `weights` for probabilities,
+passing the queries, mask, precision and rounding mode on each call.
+`apply_parallel` distributes query rows with the `parallel` feature.
+
+For a query chunk starting at absolute position `offset`,
+`apply_window(&q, offset, width, p, m)` visits only the last `width`
+keys through each query's position. Width includes the current key.
+This avoids allocating the rectangular Boolean mask. Width must be
+positive and every query must see an existing key.
+
+```rust
+use puremp::{AttentionPlan, Float, Matrix, RoundingMode::Nearest};
+let f = |x| Float::from_f64(x, 53, Nearest);
+let keys = Matrix::filled(f(0.), 4, 1);
+let values = Matrix::new(4, 1, [1., 3., 5., 7.].map(f).to_vec());
+let plan = AttentionPlan::new(&keys, &values)?;
+let q = Matrix::filled(f(0.), 2, 1);
+let out = plan.apply_window(&q, 2, 2, 80, Nearest)?;
+assert_eq!(out.as_slice(), [f(4.), f(6.)]);
+# Ok::<(), puremp::Error>(())
+```
+
 ### Differentiating attention
 
 Pass the three directions together to

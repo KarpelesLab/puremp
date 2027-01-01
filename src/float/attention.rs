@@ -12,6 +12,8 @@ use alloc::vec::Vec;
 type M = Matrix<Float>;
 
 mod derivatives;
+mod plan;
+pub use plan::AttentionPlan;
 
 /// Which keys participate in each row of scaled dot-product attention.
 /// At least one key must be visible to each query.
@@ -199,12 +201,24 @@ fn validate(
     mask: AttentionMask<'_>,
     p: u64,
 ) -> Result<()> {
-    let (rows, d, n) = (queries.rows(), queries.cols(), keys.rows());
+    if values.is_some_and(|v| v.rows() != keys.rows() || v.cols() == 0) {
+        return Err(Error::Domain);
+    }
+    validate_queries(queries, keys.rows(), keys.cols(), mask, p)
+}
+
+fn validate_queries(
+    queries: &M,
+    n: usize,
+    d: usize,
+    mask: AttentionMask<'_>,
+    p: u64,
+) -> Result<()> {
+    let rows = queries.rows();
     if p == 0
         || d == 0
         || n == 0
-        || keys.cols() != d
-        || values.is_some_and(|v| v.rows() != n || v.cols() == 0)
+        || queries.cols() != d
         || matches!(mask,AttentionMask::Explicit(v) if v.rows()!=rows || v.cols()!=n)
     {
         return Err(Error::Domain);
@@ -216,10 +230,24 @@ fn validate(
 }
 
 fn scores(a: &[Int], k: &Aligned, mask: AttentionMask<'_>, i: usize) -> Result<Vec<(usize, Int)>> {
+    scores_from(a, k, mask, i, 0)
+}
+
+fn scores_from(
+    a: &[Int],
+    k: &Aligned,
+    mask: AttentionMask<'_>,
+    i: usize,
+    start: usize,
+) -> Result<Vec<(usize, Int)>> {
     let n = k.data.len() / k.cols;
+    let stop = match mask {
+        AttentionMask::Causal { offset } => n.min(i.saturating_add(offset).saturating_add(1)),
+        _ => n,
+    };
     let mut scores = Vec::new();
     let mut bits = 0u64;
-    for j in 0..n {
+    for j in start..stop {
         if mask.visible(i, j) {
             let s = dot(a, k.row(j));
             bits += u64::from(s.bit_len());
@@ -244,22 +272,40 @@ fn attention<const PAR: bool>(
     p: u64,
     m: RoundingMode,
 ) -> Result<M> {
-    let (rows, d, n) = (queries.rows(), queries.cols(), keys.rows());
     validate(queries, keys, values, mask, p)?;
-    let cols = values.map_or(n, M::cols);
+    let k = Aligned::new(keys)?;
+    let v = values.map(Aligned::new).transpose()?;
+    prepared::<PAR>(queries, &k, v.as_ref(), mask, None, p, m)
+}
+
+fn prepared<const PAR: bool>(
+    queries: &M,
+    k: &Aligned,
+    v: Option<&Aligned>,
+    mask: AttentionMask<'_>,
+    window: Option<usize>,
+    p: u64,
+    m: RoundingMode,
+) -> Result<M> {
+    let (rows, d, n) = (queries.rows(), queries.cols(), k.data.len() / k.cols);
+    let cols = v.map_or(n, |x| x.cols);
     let mut out = Vec::new();
     out.try_reserve_exact(rows.checked_mul(cols).ok_or(Error::Overflow)?)
         .map_err(|_| Error::ResourceLimit)?;
-    let k = Aligned::new(keys)?;
-    let v = values.map(Aligned::new).transpose()?;
     let row = |i: usize| -> Result<Vec<Float>> {
         let q = &queries.as_slice()[i * d..(i + 1) * d];
         let e = scale(q, None)?;
         let a = align(q, e)?;
-        let scores = scores(&a, &k, mask, i)?;
+        let first = match (mask, window) {
+            (AttentionMask::Causal { offset }, Some(width)) => {
+                (offset + i + 1).saturating_sub(width)
+            }
+            _ => 0,
+        };
+        let scores = scores_from(&a, k, mask, i, first)?;
         refine_batch(p, |w| {
             let dist = Distribution::new(&scores, d, e + k.exponent, w.max(64))?;
-            match &v {
+            match v {
                 None => dist.weights(n, p, m),
                 Some(values) => dist.apply(values, p, m),
             }

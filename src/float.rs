@@ -54,7 +54,7 @@ mod activation;
 #[cfg(feature = "matrix")]
 mod attention;
 #[cfg(feature = "matrix")]
-pub use attention::AttentionMask;
+pub use attention::{AttentionMask, AttentionPlan};
 mod approximation;
 pub use approximation::RationalApproximation;
 mod arithmetic;

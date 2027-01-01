@@ -717,7 +717,7 @@ pub use numberfield_units::UnitGroup;
 #[cfg(feature = "float")]
 pub use fixed_float::FixedFloat;
 #[cfg(all(feature = "float", feature = "matrix"))]
-pub use float::{AttentionMask, MxMatrix, MxPacking};
+pub use float::{AttentionMask, AttentionPlan, MxMatrix, MxPacking};
 #[cfg(feature = "float")]
 pub use float::{
     Float, FloatFormat, FloatOverflow, FloatScratch, MxBlock, RationalApproximation, RealFunction,

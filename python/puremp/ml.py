@@ -22,7 +22,7 @@ __all__ = [
     "softmax_jvp", "log_softmax_jvp", "layer_norm", "layer_norm_jvp",
     "rms_norm", "rms_norm_jvp", "l2_normalize", "l2_normalize_jvp",
     "cosine_similarity", "cosine_similarity_with_gradients",
-    "attention_weights", "scaled_dot_product_attention", "scaled_dot_product_attention_jvp",
+    "AttentionPlan", "attention_weights", "scaled_dot_product_attention", "scaled_dot_product_attention_jvp",
     "scaled_dot_product_attention_vjp", "FloatFormat", "FloatOverflow", "MxMatrix",
 ]
 
@@ -43,6 +43,12 @@ for _name in ("sparsemax_loss", "sparsemax_loss_with_gradient",
               "softmax_cross_entropy", "softmax_cross_entropy_with_gradient"):
     _fm.optional(_name, _FM, _FM, _ct.POINTER(_Size), _Size, _U64, _CInt)
 _mask_args = (_ct.POINTER(_ct.c_uint8), _Size, _Size, _U64, _CInt)
+_plan = _API("attention_plan", aggregate=True)
+_AP = _plan.ptr
+_plan.optional("new", _AP, _FM, _FM)
+_plan.optional("apply", _FM, _AP, _FM, *_mask_args, _Size)
+_plan.optional("weights", _FM, _AP, _FM, *_mask_args)
+_plan.optional("apply_window", _FM, _AP, _FM, _Size, _Size, _U64, _CInt)
 _fm.optional("attention_weights", _FM, _FM, _FM, *_mask_args)
 _fm.optional("scaled_dot_product_attention", _FM, _FM, _FM, _FM, *_mask_args, _Size)
 _fm.optional("scaled_dot_product_attention_jvp", _FM, _FM, _FM, _FM, _FM, _FM, _FM, *_mask_args)
@@ -262,9 +268,7 @@ def cosine_similarity_with_gradients(x, y, precision=None, rounding=RoundingMode
         _rows("cosine_similarity_with_gradients", x, precision, rounding, y))
 
 
-def _attention(name, inputs, mask, causal_offset, precision, rounding, after=()):
-    if not all(isinstance(x, FloatMatrix) for x in inputs):
-        raise TypeError("attention requires FloatMatrix operands")
+def _mask_data(rows, cols, mask, causal_offset):
     full = _Size(-1).value
     data, count, offset = None, 0, full
     if causal_offset is not None:
@@ -274,8 +278,6 @@ def _attention(name, inputs, mask, causal_offset, precision, rounding, after=())
     if mask is not None:
         if causal_offset is not None:
             raise ValueError("a causal offset and an explicit mask cannot be combined")
-        q, k = inputs[:2]
-        rows, cols = q.rows, k.rows
         flat = []
         height = 0
         for row in mask:
@@ -288,7 +290,59 @@ def _attention(name, inputs, mask, causal_offset, precision, rounding, after=())
             raise ValueError("expected one mask row per query")
         count = len(flat)
         data = (_ct.c_uint8 * count)(*flat)
-    return _call(name, inputs, precision, rounding, before=(data, count, offset), after=after)
+    return data, count, offset
+
+
+def _attention(name, inputs, mask, causal_offset, precision, rounding, after=()):
+    if not all(isinstance(x, FloatMatrix) for x in inputs):
+        raise TypeError("attention requires FloatMatrix operands")
+    before = _mask_data(inputs[0].rows, inputs[1].rows, mask, causal_offset)
+    return _call(name, inputs, precision, rounding, before=before, after=after)
+
+
+class AttentionPlan(_Handle):
+    """Immutable, aligned keys and values for repeated attention queries."""
+
+    __slots__ = ("key_count", "key_width", "value_width", "_bits", "_key_bits")
+    _api = _plan
+
+    def __new__(cls, keys, values):
+        if not isinstance(keys, FloatMatrix) or not isinstance(values, FloatMatrix):
+            raise TypeError("expected FloatMatrix keys and values")
+        obj = cls._own(_plan.require("new")(keys, values), ValueError)
+        object.__setattr__(obj, "key_count", keys.rows)
+        object.__setattr__(obj, "key_width", keys.cols)
+        object.__setattr__(obj, "value_width", values.cols)
+        object.__setattr__(obj, "_key_bits", keys.precision)
+        object.__setattr__(obj, "_bits", max(keys.precision, values.precision))
+        return obj
+
+    def _query(self, name, q, precision, rounding, *, mask=None, offset=None, width=None, after=()):
+        if not isinstance(q, FloatMatrix):
+            raise TypeError("expected FloatMatrix queries")
+        if name == "apply_window":
+            args = _size(offset), _size(width)
+        else:
+            args = _mask_data(q.rows, self.key_count, mask, offset)
+        default = self._key_bits if name == "weights" else self._bits
+        p = max(q.precision, default) if precision is None else _precision(precision)
+        ptr = _plan.require(name)(self, q, *args, p, _mode(rounding, RoundingMode), *after)
+        return FloatMatrix._own(ptr, ValueError)
+
+    def apply(self, queries, *, mask=None, causal_offset=None, precision=None,
+              rounding=RoundingMode.NEAREST, threads=1):
+        """Compute the weighted values with a single final rounding."""
+        return self._query("apply", queries, precision, rounding, mask=mask,
+                           offset=causal_offset, after=(_size(threads),))
+
+    def weights(self, queries, *, mask=None, causal_offset=None, precision=None,
+                rounding=RoundingMode.NEAREST):
+        """Query-by-key attention probabilities."""
+        return self._query("weights", queries, precision, rounding, mask=mask, offset=causal_offset)
+
+    def apply_window(self, queries, offset, width, *, precision=None, rounding=RoundingMode.NEAREST):
+        """Use a positive causal width ending at position offset + query index."""
+        return self._query("apply_window", queries, precision, rounding, offset=offset, width=width)
 
 
 def attention_weights(queries, keys, *, mask=None, causal_offset=None, precision=None,

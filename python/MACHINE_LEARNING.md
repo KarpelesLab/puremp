@@ -173,6 +173,19 @@ pair. Each query needs at least one visible key. `threads=1` is serial,
 `threads=0` selects automatic scheduling and larger limits require a
 parallel build.
 
+For repeated queries with fixed keys and values, `ml.AttentionPlan`
+aligns and stores the data once. `apply_window` visits the last
+`width` keys through the current position without building a mask.
+
+```pycon
+>>> plan = ml.AttentionPlan(k, v)
+>>> plan.apply(q, causal_offset=0) == out
+True
+>>> plan.apply_window(q, offset=0, width=1) == v
+True
+
+```
+
 Use the same mask for forward and reverse differentiation. A directional
 derivative takes three input directions. Reverse mode takes a matrix
 shaped like the output and returns gradients for the three inputs.

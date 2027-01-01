@@ -179,6 +179,30 @@ class LearningTests(unittest.TestCase):
             self.assertEqual(ml.scaled_dot_product_attention(q, k, v, causal_offset=0, threads=n),
                              FloatMatrix([[2, 3], [3, 5]]))
 
+    def test_attention_plan(self):
+        q = FloatMatrix([[0], [1]], 53)
+        k = FloatMatrix([[0], [0], [1]], 60)
+        v = FloatMatrix([[2, 3], [4, 7], [6, 11]], 92)
+        plan = ml.AttentionPlan(k, v)
+        mask = [[1, 1, 0], [0, 1, 1]]
+        expected = ml.scaled_dot_product_attention(q, k, v, mask=mask)
+        weights = ml.attention_weights(q, k, mask=mask)
+        del k, v
+        self.assertEqual((plan.key_count, plan.key_width, plan.value_width), (3, 1, 2))
+        self.assertEqual(plan.weights(q, mask=mask), weights)
+        self.assertEqual(plan.weights(q).precision, 60)
+        for n in {0, 1, min(2, parallel_threads())}:
+            self.assertEqual(plan.apply(q, mask=mask, threads=n), expected)
+        self.assertEqual(plan.apply_window(q, 1, 2), expected)
+        self.assertEqual(plan.apply_window(q, 0, 1), FloatMatrix([[2, 3], [4, 7]]))
+        self.assertEqual(plan.apply(q, causal_offset=0, precision=111).precision, 111)
+        with self.assertRaises(ValueError):
+            plan.apply_window(q, 0, 0)
+        with self.assertRaises(ValueError):
+            plan.apply(q, causal_offset=0, mask=mask)
+        with self.assertRaises(TypeError):
+            plan.weights([[]])
+
     def test_attention_derivatives(self):
         q = FloatMatrix([[0], [1]], 70)
         k = FloatMatrix([[0], [0], [1]], 60)

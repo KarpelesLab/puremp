@@ -2034,6 +2034,22 @@ PurempFMatrix *puremp_fmatrix_scaled_dot_product_attention(const PurempFMatrix *
     const PurempFMatrix *keys, const PurempFMatrix *values, const uint8_t *mask, size_t count,
     size_t causal_offset, uint64_t precision, int rounding, size_t threads);
 
+/* Reusable, immutable keys and values. The inputs can be released
+ * after construction. Mask and thread arguments follow the same rules
+ * as above. A causal window includes the current position and at most
+ * width-1 previous positions. Zero width is invalid. */
+typedef struct PurempAttentionPlan PurempAttentionPlan;
+PurempAttentionPlan *puremp_attention_plan_new(const PurempFMatrix *keys, const PurempFMatrix *values);
+void puremp_attention_plan_free(PurempAttentionPlan *plan);
+PurempFMatrix *puremp_attention_plan_weights(const PurempAttentionPlan *plan,
+    const PurempFMatrix *queries, const uint8_t *mask, size_t count, size_t causal_offset,
+    uint64_t precision, int rounding);
+PurempFMatrix *puremp_attention_plan_apply(const PurempAttentionPlan *plan,
+    const PurempFMatrix *queries, const uint8_t *mask, size_t count, size_t causal_offset,
+    uint64_t precision, int rounding, size_t threads);
+PurempFMatrix *puremp_attention_plan_apply_window(const PurempAttentionPlan *plan,
+    const PurempFMatrix *queries, size_t offset, size_t width, uint64_t precision, int rounding);
+
 /* Directional derivative at fixed mask. Each direction matches its input. */
 PurempFMatrix *puremp_fmatrix_scaled_dot_product_attention_jvp(const PurempFMatrix *queries,
     const PurempFMatrix *keys, const PurempFMatrix *values, const PurempFMatrix *dq,

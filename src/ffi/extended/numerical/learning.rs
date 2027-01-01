@@ -296,7 +296,7 @@ categorical!(
 // owned Booleans before distributing any work across threads.
 unsafe fn with_mask<T>(
     q: &M,
-    k: &M,
+    key_count: usize,
     data: *const u8,
     count: usize,
     offset: usize,
@@ -312,7 +312,7 @@ unsafe fn with_mask<T>(
             AttentionMask::Causal { offset }
         });
     }
-    if offset != usize::MAX || count != q.rows().checked_mul(k.rows())? {
+    if offset != usize::MAX || count != q.rows().checked_mul(key_count)? {
         return None;
     }
     let mut v = Vec::new();
@@ -327,7 +327,7 @@ unsafe fn with_mask<T>(
     }
     f(AttentionMask::Explicit(&Matrix::try_new(
         q.rows(),
-        k.rows(),
+        key_count,
         v,
     )?))
 }
@@ -352,7 +352,7 @@ pub unsafe extern "C" fn puremp_fmatrix_attention_weights(
         let k = &unsafe { keys.as_ref() }?.0;
         let m = checked_mode(p, rounding)?;
         let f = |mask: AttentionMask<'_>| q.checked_attention_weights(k, mask, p, m).ok();
-        let result = unsafe { with_mask(q, k, mask, count, causal_offset, f) }?;
+        let result = unsafe { with_mask(q, k.rows(), mask, count, causal_offset, f) }?;
         Some(Box::into_raw(Box::new(PurempFMatrix(result))))
     })
 }
@@ -397,7 +397,7 @@ pub unsafe extern "C" fn puremp_fmatrix_scaled_dot_product_attention(
                 None
             }
         };
-        let result = unsafe { with_mask(q, k, mask, count, causal_offset, f) }?;
+        let result = unsafe { with_mask(q, k.rows(), mask, count, causal_offset, f) }?;
         Some(Box::into_raw(Box::new(PurempFMatrix(result))))
     })
 }
@@ -433,7 +433,7 @@ pub unsafe extern "C" fn puremp_fmatrix_scaled_dot_product_attention_jvp(
             q.checked_scaled_dot_product_attention_jvp(k, v, (dq, dk, dv), mask, p, m)
                 .ok()
         };
-        let result = unsafe { with_mask(q, k, mask, count, causal_offset, f) }?;
+        let result = unsafe { with_mask(q, k.rows(), mask, count, causal_offset, f) }?;
         Some(Box::into_raw(Box::new(PurempFMatrix(result))))
     })
 }
@@ -472,7 +472,7 @@ pub unsafe extern "C" fn puremp_fmatrix_scaled_dot_product_attention_vjp(
             q.checked_scaled_dot_product_attention_vjp(k, v, g, mask, p, m)
                 .ok()
         };
-        let (a, b, c) = unsafe { with_mask(q, k, mask, count, causal_offset, f) }?;
+        let (a, b, c) = unsafe { with_mask(q, k.rows(), mask, count, causal_offset, f) }?;
         let (a, b, c) = (
             Box::new(PurempFMatrix(a)),
             Box::new(PurempFMatrix(b)),
@@ -483,5 +483,86 @@ pub unsafe extern "C" fn puremp_fmatrix_scaled_dot_product_attention_vjp(
             dv.write(Box::into_raw(c));
         }
         Some(Box::into_raw(a))
+    })
+}
+
+/// Aligned keys and values for repeated queries.
+pub struct PurempAttentionPlan(crate::AttentionPlan);
+aggregate::release!(puremp_attention_plan_free, PurempAttentionPlan);
+
+operation! {
+    /// Copy finite keys and values into an immutable attention plan.
+    fn puremp_attention_plan_new(k:PurempFMatrix,v:PurempFMatrix)->PurempAttentionPlan{
+        crate::AttentionPlan::new(k,v).ok()
+    }
+}
+operation! {
+    /// Attend to the last width keys up to the current query position.
+    fn puremp_attention_plan_apply_window(plan:PurempAttentionPlan,q:PurempFMatrix;
+        offset:usize,width:usize,p:u64,rounding:c_int)->PurempFMatrix{
+        plan.apply_window(q,offset,width,p,checked_mode(p,rounding)?).ok()
+    }
+}
+
+/// Query-by-key probabilities with an optional explicit or causal mask.
+///
+/// # Safety
+/// Handles must be live or null. A non-null mask must have count readable
+/// bytes, one per query/key pair, in row-major order.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn puremp_attention_plan_weights(
+    plan: *const PurempAttentionPlan,
+    queries: *const PurempFMatrix,
+    mask: *const u8,
+    count: usize,
+    causal_offset: usize,
+    p: u64,
+    rounding: c_int,
+) -> *mut PurempFMatrix {
+    catch_pointer(|| {
+        let plan = &unsafe { plan.as_ref() }?.0;
+        let q = &unsafe { queries.as_ref() }?.0;
+        let m = checked_mode(p, rounding)?;
+        let f = |mask: AttentionMask<'_>| plan.weights(q, mask, p, m).ok();
+        let result = unsafe { with_mask(q, plan.key_count(), mask, count, causal_offset, f) }?;
+        Some(Box::into_raw(Box::new(PurempFMatrix(result))))
+    })
+}
+
+/// Apply aligned keys and values with an optional explicit or causal mask.
+///
+/// # Safety
+/// Handles must be live or null. A non-null mask must have count readable
+/// bytes, one per query/key pair, in row-major order.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn puremp_attention_plan_apply(
+    plan: *const PurempAttentionPlan,
+    queries: *const PurempFMatrix,
+    mask: *const u8,
+    count: usize,
+    causal_offset: usize,
+    p: u64,
+    rounding: c_int,
+    threads: usize,
+) -> *mut PurempFMatrix {
+    catch_pointer(|| {
+        let plan = &unsafe { plan.as_ref() }?.0;
+        let q = &unsafe { queries.as_ref() }?.0;
+        let m = checked_mode(p, rounding)?;
+        let f = |mask: AttentionMask<'_>| {
+            if threads == 1 || (!cfg!(feature = "parallel") && threads == 0) {
+                return plan.apply(q, mask, p, m).ok();
+            }
+            #[cfg(feature = "parallel")]
+            {
+                crate::parallel::with_threads(threads, || plan.apply_parallel(q, mask, p, m).ok())
+            }
+            #[cfg(not(feature = "parallel"))]
+            {
+                None
+            }
+        };
+        let result = unsafe { with_mask(q, plan.key_count(), mask, count, causal_offset, f) }?;
+        Some(Box::into_raw(Box::new(PurempFMatrix(result))))
     })
 }

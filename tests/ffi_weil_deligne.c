@@ -15,7 +15,64 @@ static void degree(PurempEulerFactor *f, size_t n) {
     puremp_euler_factor_free(f);
 }
 
+static double rational(PurempRat *x) {
+    assert(x);
+    double v = puremp_rat_to_double(x);
+    puremp_rat_free(x);
+    return v;
+}
+
+static void finite_inertia(void) {
+    typedef PurempMatrixWeilDeligne V;
+    size_t table[36], phi[6], depths[] = {0, 1, 1, 0, 0, 0};
+    for (size_t i = 0; i < 6; ++i) {
+        phi[i] = i;
+        for (size_t j = 0; j < 6; ++j) {
+            size_t k = i < 3 ? j % 3 : 3 - j % 3;
+            table[i * 6 + j] = (i + k) % 3 + 3 * ((i / 3 + j / 3) % 2);
+        }
+    }
+    assert(!puremp_inertia_group_new(3, 6, table, phi, NULL));
+    assert(!puremp_inertia_group_new(3, 6, NULL, phi, depths));
+    PurempInertiaGroup *g = puremp_inertia_group_new(3, 6, table, phi, depths);
+    assert(g && puremp_inertia_group_generator_count(g) == 2);
+    assert(puremp_inertia_group_generator(g, 0) == 1 && puremp_inertia_group_generator(g, 1) == 3);
+    assert(puremp_inertia_group_product(g, 3, 1) == 5 && puremp_inertia_group_depth(g, 2) == 1);
+    assert(puremp_inertia_group_frobenius(g, 6) == SIZE_MAX);
+    PurempMatrix *f = puremp_matrix_from_i64(2, 2, (int64_t[]){2, 0, 0, 2}, 4);
+    PurempMatrix *n = puremp_matrix_from_i64(2, 2, (int64_t[]){0, 0, 0, 0}, 4);
+    PurempMatrix *r = puremp_matrix_from_i64(2, 2, (int64_t[]){0, -1, 1, -1}, 4);
+    PurempMatrix *s = puremp_matrix_from_i64(2, 2, (int64_t[]){1, -1, 0, -1}, 4);
+    const PurempMatrix *generators[] = {r, s};
+    assert(!puremp_matrix_weil_deligne_new(g, f, n, NULL, 2));
+    assert(!puremp_matrix_weil_deligne_new(g, f, n, generators, 1));
+    V *v = puremp_matrix_weil_deligne_new(g, f, n, generators, 2);
+    puremp_matrix_free(f);
+    puremp_matrix_free(n);
+    puremp_matrix_free(r);
+    puremp_matrix_free(s);
+    puremp_inertia_group_free(g);
+    assert(puremp_matrix_weil_deligne_fixed_dimension(v, 1) == 0);
+    assert(rational(puremp_matrix_weil_deligne_conductor_exponent(v)) == 3);
+    assert(rational(puremp_matrix_weil_deligne_swan_conductor(v)) == 1);
+    V *w = puremp_matrix_weil_deligne_tensor(v, v);
+    V *d = puremp_matrix_weil_deligne_dual(v);
+    assert(w && d && !puremp_matrix_weil_deligne_inertia(v, 6));
+    g = puremp_matrix_weil_deligne_group(v);
+    puremp_matrix_weil_deligne_free(v);
+    assert(puremp_inertia_group_lower_order(g, 1) == 3);
+    assert(!puremp_matrix_weil_deligne_pullback(w, g, NULL, 6));
+    puremp_inertia_group_free(g);
+    degree(puremp_matrix_weil_deligne_euler_factor(w), 1);
+    PurempMatrix *a = puremp_matrix_weil_deligne_euler_denominator(w);
+    puremp_matrix_weil_deligne_free(w);
+    puremp_matrix_weil_deligne_free(d);
+    assert(rational(puremp_matrix_get(a, 0, 1)) == -4);
+    puremp_matrix_free(a);
+}
+
 int main(void) {
+    finite_inertia();
     WD *m = puremp_weil_deligne_multiplicative(2, 1);
     assert(m && !puremp_weil_deligne_multiplicative(2, 2));
     assert(!puremp_weil_deligne_multiplicative(4, 0));

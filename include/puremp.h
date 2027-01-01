@@ -1357,6 +1357,70 @@ PurempWeilDeligne *puremp_weil_deligne_scaled_dual(const PurempWeilDeligne *v, c
 PurempWeilDeligne *puremp_weil_deligne_scaled_adjoint(const PurempWeilDeligne *v, const PurempInt *scale);
 PurempWeilDeligne *puremp_weil_deligne_scaled_tensor_dual(const PurempWeilDeligne *v,
     const PurempWeilDeligne *w, const PurempInt *scale);
+
+/* Rational finite inertia data. Label 0 is the identity. table is an
+ * n by n row-major multiplication table and phi is geometric Frobenius.
+ * A nonidentity element has depth i if it belongs to G_i but not G_(i+1).
+ * Set depths[0] to zero or pass NULL for all depths zero. 1 <= n <= 128.
+ * Each handle is independently owned. Scalar getters return SIZE_MAX on error. */
+typedef struct PurempInertiaGroup PurempInertiaGroup;
+typedef struct PurempMatrixWeilDeligne PurempMatrixWeilDeligne;
+PurempInertiaGroup *puremp_inertia_group_tame(size_t p, size_t n);
+PurempInertiaGroup *puremp_inertia_group_new(size_t p, size_t n, const size_t *table,
+    const size_t *phi, const size_t *depths);
+void puremp_inertia_group_free(PurempInertiaGroup *g);
+size_t puremp_inertia_group_prime(const PurempInertiaGroup *g);
+size_t puremp_inertia_group_order(const PurempInertiaGroup *g);
+size_t puremp_inertia_group_generator_count(const PurempInertiaGroup *g);
+size_t puremp_inertia_group_generator(const PurempInertiaGroup *g, size_t i);
+size_t puremp_inertia_group_frobenius(const PurempInertiaGroup *g, size_t i);
+size_t puremp_inertia_group_lower_order(const PurempInertiaGroup *g, size_t i);
+size_t puremp_inertia_group_depth(const PurempInertiaGroup *g, size_t i);
+size_t puremp_inertia_group_product(const PurempInertiaGroup *g, size_t i, size_t j);
+/* Supply F, N and one matrix per generator in the order listed above.
+ * Dimension <= 48. With no generators pass NULL and count 0. */
+PurempMatrixWeilDeligne *puremp_matrix_weil_deligne_new(const PurempInertiaGroup *g,
+    const PurempMatrix *f, const PurempMatrix *n, const PurempMatrix *const *generators, size_t count);
+void puremp_matrix_weil_deligne_free(PurempMatrixWeilDeligne *v);
+size_t puremp_matrix_weil_deligne_prime(const PurempMatrixWeilDeligne *v);
+size_t puremp_matrix_weil_deligne_dimension(const PurempMatrixWeilDeligne *v);
+size_t puremp_matrix_weil_deligne_residue_degree(const PurempMatrixWeilDeligne *v);
+size_t puremp_matrix_weil_deligne_local_degree(const PurempMatrixWeilDeligne *v);
+size_t puremp_matrix_weil_deligne_monodromy_rank(const PurempMatrixWeilDeligne *v);
+size_t puremp_matrix_weil_deligne_fixed_dimension(const PurempMatrixWeilDeligne *v, size_t i);
+PurempInertiaGroup *puremp_matrix_weil_deligne_group(const PurempMatrixWeilDeligne *v);
+PurempMatrix *puremp_matrix_weil_deligne_frobenius(const PurempMatrixWeilDeligne *v);
+PurempMatrix *puremp_matrix_weil_deligne_monodromy(const PurempMatrixWeilDeligne *v);
+PurempMatrix *puremp_matrix_weil_deligne_inertia(const PurempMatrixWeilDeligne *v, size_t i);
+PurempMatrix *puremp_matrix_weil_deligne_inertia_basis(const PurempMatrixWeilDeligne *v);
+PurempMatrix *puremp_matrix_weil_deligne_local_basis(const PurempMatrixWeilDeligne *v);
+PurempMatrix *puremp_matrix_weil_deligne_local_frobenius(const PurempMatrixWeilDeligne *v);
+/* Both denominators are single rows in ascending powers of T. */
+PurempMatrix *puremp_matrix_weil_deligne_euler_denominator(const PurempMatrixWeilDeligne *v);
+PurempMatrix *puremp_matrix_weil_deligne_frobenius_denominator(const PurempMatrixWeilDeligne *v);
+PurempRat *puremp_matrix_weil_deligne_conductor_exponent(const PurempMatrixWeilDeligne *v);
+PurempRat *puremp_matrix_weil_deligne_swan_conductor(const PurempMatrixWeilDeligne *v);
+PurempEulerFactor *puremp_matrix_weil_deligne_euler_factor(const PurempMatrixWeilDeligne *v);
+PurempMatrixWeilDeligne *puremp_matrix_weil_deligne_dual(
+    const PurempMatrixWeilDeligne *v);
+PurempMatrixWeilDeligne *puremp_matrix_weil_deligne_determinant(
+    const PurempMatrixWeilDeligne *v);
+PurempMatrixWeilDeligne *puremp_matrix_weil_deligne_base_change(
+    const PurempMatrixWeilDeligne *v, size_t k);
+PurempMatrixWeilDeligne *puremp_matrix_weil_deligne_symmetric_power(
+    const PurempMatrixWeilDeligne *v, size_t k);
+PurempMatrixWeilDeligne *puremp_matrix_weil_deligne_exterior_power(
+    const PurempMatrixWeilDeligne *v, size_t k);
+PurempMatrixWeilDeligne *puremp_matrix_weil_deligne_unramified_twist(
+    const PurempMatrixWeilDeligne *v, const PurempRat *scale);
+PurempMatrixWeilDeligne *puremp_matrix_weil_deligne_direct_sum(
+    const PurempMatrixWeilDeligne *v, const PurempMatrixWeilDeligne *w);
+PurempMatrixWeilDeligne *puremp_matrix_weil_deligne_tensor(
+    const PurempMatrixWeilDeligne *v, const PurempMatrixWeilDeligne *w);
+PurempMatrixWeilDeligne *puremp_matrix_weil_deligne_pullback(
+    const PurempMatrixWeilDeligne *v, const PurempInertiaGroup *g,
+    const size_t *labels, size_t count);
+
 PurempDirichletSeries *puremp_quadratic_zeta_coefficients(const PurempQuadraticZeta *z, size_t through);
 /* Count ideals of one norm from count <= 2^20 borrowed prime/exponent
  * pairs. Primes must be strictly increasing and exponents positive.

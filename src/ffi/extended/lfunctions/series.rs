@@ -369,11 +369,13 @@ operation! {
 
 mod family;
 mod forms;
+mod inertia;
 mod quadratic;
 mod summatory;
 mod weil_deligne;
 pub use family::*;
 pub use forms::*;
+pub use inertia::*;
 pub use quadratic::*;
 pub use summatory::*;
 pub use weil_deligne::*;

@@ -352,6 +352,8 @@ pub unsafe extern "C" fn puremp_refined_iterations(a: *const PurempRefined) -> u
     unsafe { a.as_ref() }.map_or(usize::MAX, |a| a.0.iterations)
 }
 
+mod formats;
+pub use formats::*;
 mod learning;
 pub use learning::*;
 mod systems;

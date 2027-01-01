@@ -1611,6 +1611,44 @@ PurempFMatrix *puremp_fmatrix_sub(const PurempFMatrix *a, const PurempFMatrix *b
 PurempFMatrix *puremp_fmatrix_mul(const PurempFMatrix *a, const PurempFMatrix *b, uint64_t precision, int rounding);
 /* Same thread limits as puremp_float_dot_parallel. */
 PurempFMatrix *puremp_fmatrix_mul_parallel(const PurempFMatrix *a, const PurempFMatrix *b, uint64_t precision, int rounding, size_t threads);
+/* Binary interchange. The small formats preserve signed zeros and
+ * subnormals. Native overflow gives infinity in IEEE formats and E5M2,
+ * NaN in E4M3FN, and an error in FP6 and FP4. Saturation clamps to
+ * the largest finite magnitude. FP4 and FP6 reject all NaN inputs. */
+enum PurempFloatFormat {
+    PUREMP_BINARY64 = 0, PUREMP_BINARY32 = 1, PUREMP_BINARY16 = 2, PUREMP_BFLOAT16 = 3,
+    PUREMP_E5M2 = 4, PUREMP_E4M3FN = 5, PUREMP_E3M2 = 6, PUREMP_E2M3 = 7, PUREMP_E2M1 = 8
+};
+enum PurempFloatOverflow { PUREMP_OVERFLOW_NATIVE = 0, PUREMP_OVERFLOW_SATURATE = 1 };
+/* Encode writes one pattern on success (1), leaving bits untouched on failure (0).
+ * Decode rejects excess bits. Quantize returns a decoded value at the target precision. */
+int puremp_float_encode(const PurempFloat *x, int format, int rounding, int overflow, uint64_t *bits);
+PurempFloat *puremp_float_decode(int format, uint64_t bits);
+PurempFloat *puremp_float_quantize(const PurempFloat *x, int format, int rounding, int overflow);
+
+/* Microscaling matrices store 32 finite FP4, FP6 or FP8 values per
+ * block. The column count must be a positive multiple of 32. Supply
+ * one E8M0 byte per block (0..254), or NULL, 0 for automatic scales.
+ * Each scale byte represents 2^(byte-127). Quantization saturates. */
+typedef struct PurempMxMatrix PurempMxMatrix;
+PurempMxMatrix *puremp_mxmatrix_quantize(const PurempFMatrix *x, int format,
+    const uint8_t *scales, size_t count, int rounding);
+void puremp_mxmatrix_free(PurempMxMatrix *x);
+size_t puremp_mxmatrix_rows(const PurempMxMatrix *x); /* SIZE_MAX on NULL */
+size_t puremp_mxmatrix_cols(const PurempMxMatrix *x); /* scalar columns, SIZE_MAX on NULL */
+size_t puremp_mxmatrix_byte_len(const PurempMxMatrix *x); /* SIZE_MAX on NULL */
+int puremp_mxmatrix_format(const PurempMxMatrix *x); /* -1 on NULL */
+/* Concatenate blocks in row-major order. Each is a scale byte then 32
+ * fields packed least significant bit first. Length must match exactly.
+ * Writing returns 1 on success or 0 on error with the output untouched. */
+PurempMxMatrix *puremp_mxmatrix_from_bytes(int format, size_t rows, size_t cols,
+    const uint8_t *data, size_t len);
+int puremp_mxmatrix_to_bytes(const PurempMxMatrix *x, uint8_t *out, size_t len);
+PurempFMatrix *puremp_mxmatrix_decode(const PurempMxMatrix *x);
+/* X W^T, one rounding per result. Thread limits follow puremp_fmatrix_mul_parallel. */
+PurempFMatrix *puremp_mxmatrix_matmul_transposed(const PurempMxMatrix *x,
+    const PurempMxMatrix *weights, uint64_t precision, int rounding, size_t threads);
+
 /* Joint scalar evaluations return one row [value, derivative]. */
 PurempFMatrix *puremp_float_silu_and_derivative(const PurempFloat *x, uint64_t precision, int rounding);
 PurempFMatrix *puremp_float_gelu_and_derivative(const PurempFloat *x, uint64_t precision, int rounding);

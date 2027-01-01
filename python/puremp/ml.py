@@ -2,13 +2,14 @@
 
 A vector is a flat iterable. For batches use a FloatMatrix with one
 example per row. Scalar outputs become one-column matrices for batches.
-All inputs are finite, logarithms are natural, and indices start at zero.
+Vector inputs are finite, logarithms are natural, and indices start at zero.
 """
 import ctypes as _ct
 import operator as _op
+from enum import IntEnum as _IntEnum
 
 from . import (Float, FloatMatrix, Int, RoundingMode, _CInt, _F, _FM, _Size,
-               _U64, _fm, _mode, _precision, _size)
+               _U64, _API, _Handle, _f, _fm, _integer, _mode, _precision, _size)
 
 __all__ = [
     "softmax", "log_softmax", "softmax_entropy", "softmax_kl_divergence",
@@ -16,7 +17,7 @@ __all__ = [
     "softmax_jvp", "log_softmax_jvp", "layer_norm", "layer_norm_jvp",
     "rms_norm", "rms_norm_jvp", "l2_normalize", "l2_normalize_jvp",
     "cosine_similarity", "cosine_similarity_with_gradients",
-    "attention_weights", "scaled_dot_product_attention",
+    "attention_weights", "scaled_dot_product_attention", "FloatFormat", "FloatOverflow", "MxMatrix",
 ]
 
 for _name in ("softmax", "log_softmax", "softmax_entropy", "l2_normalize"):
@@ -38,8 +39,7 @@ def _vector(x):
     if isinstance(x, FloatMatrix):
         return x
     # Preserve integers wider than binary64 and existing Float precisions.
-    return FloatMatrix(([Float(v, max(53, int(v).bit_length())) if isinstance(v, (Int, int))
-                         else Float(v) for v in x],))
+    return FloatMatrix(([_input_float(v) for v in x],))
 
 
 def _call(name, inputs, precision, rounding, *, before=(), after=()):
@@ -206,3 +206,146 @@ def scaled_dot_product_attention(queries, keys, values, *, mask=None, causal_off
     """Single-head attention with one final rounding and optional causal or Boolean mask."""
     return _attention("scaled_dot_product_attention", (queries, keys, values), mask, causal_offset,
                       precision, rounding, (_size(threads),))
+
+
+_f.optional("encode", _CInt, _F, _CInt, _CInt, _CInt, _ct.POINTER(_U64))
+_f.optional("decode", _F, _CInt, _U64)
+_f.optional("quantize", _F, _F, _CInt, _CInt, _CInt)
+
+
+class FloatOverflow(_IntEnum):
+    """Native overflow behavior or clamping to finite endpoints."""
+
+    NATIVE = 0
+    SATURATE = 1
+
+
+def _input_float(x):
+    if isinstance(x, (int, Int)):
+        return Float(x, max(53, int(x).bit_length()))
+    return Float(x)
+
+
+class FloatFormat(_IntEnum):
+    """Fixed binary formats with direct rounding from arbitrary-precision Float."""
+
+    BINARY64 = 0
+    BINARY32 = 1
+    BINARY16 = 2
+    BFLOAT16 = 3
+    E5M2 = 4
+    E4M3FN = 5
+    E3M2 = 6
+    E2M3 = 7
+    E2M1 = 8
+
+    @property
+    def bit_width(self):
+        """Total element width, including sign."""
+        return (64, 32, 16, 16, 8, 8, 6, 6, 4)[self]
+
+    def encode(self, x, rounding=RoundingMode.NEAREST, overflow=FloatOverflow.NATIVE):
+        """Return the unsigned integer bit pattern."""
+        bits = _U64()
+        if not _f.require("encode")(_input_float(x), self, _mode(rounding, RoundingMode),
+                                     _mode(overflow, FloatOverflow), _ct.byref(bits)):
+            raise ValueError("value cannot be encoded in this format")
+        return bits.value
+
+    def decode(self, bits):
+        """Recover a value exactly, discarding NaN payload and sign."""
+        return Float._own(_f.require("decode")(self, _integer(bits, 64)), ValueError)
+
+    def quantize(self, x, rounding=RoundingMode.NEAREST, overflow=FloatOverflow.NATIVE):
+        """Round to this format and return the corresponding Float."""
+        ptr = _f.require("quantize")(_input_float(x), self, _mode(rounding, RoundingMode),
+                                     _mode(overflow, FloatOverflow))
+        return Float._own(ptr, ValueError)
+
+
+_mx = _API("mxmatrix", aggregate=True)
+_MX = _mx.ptr
+_Bytes = _ct.POINTER(_ct.c_uint8)
+_mx.optional("quantize", _MX, _FM, _CInt, _Bytes, _Size, _CInt)
+_mx.optional("from_bytes", _MX, _CInt, _Size, _Size, _Bytes, _Size)
+_mx.optional("to_bytes", _CInt, _MX, _Bytes, _Size)
+for _name in ("rows", "cols", "byte_len"):
+    _mx.optional(_name, _Size, _MX)
+_mx.optional("format", _CInt, _MX)
+_mx.optional("decode", _FM, _MX)
+_mx.optional("matmul_transposed", _FM, _MX, _MX, _U64, _CInt, _Size)
+
+
+class MxMatrix(_Handle):
+    """Immutable 32-element microscaling blocks, grouped along matrix rows."""
+
+    __slots__ = ()
+    _api = _mx
+
+    def __new__(cls, matrix, format, *, scales=None, rounding=RoundingMode.NEAREST):
+        """Quantize a FloatMatrix with automatic or explicit row-major scale bytes."""
+        if not isinstance(matrix, FloatMatrix):
+            raise TypeError("expected a FloatMatrix")
+        raw, length = None, 0
+        if scales is not None:
+            data = bytes(_op.index(s) for s in scales)
+            length = len(data)
+            if length * 32 != matrix.rows * matrix.cols:
+                raise ValueError("expected one scale per block of 32 entries")
+            raw = (_ct.c_uint8 * length).from_buffer_copy(data)
+        ptr = _mx.require("quantize")(matrix, _mode(format, FloatFormat), raw, length,
+                                      _mode(rounding, RoundingMode))
+        return cls._own(ptr, ValueError)
+
+    @classmethod
+    def from_bytes(cls, format, rows, cols, data):
+        """Read the scale and packed element bytes for each block in row order."""
+        data = memoryview(data).tobytes()
+        raw = (_ct.c_uint8 * len(data)).from_buffer_copy(data)
+        ptr = _mx.require("from_bytes")(_mode(format, FloatFormat), _size(rows), _size(cols),
+                                        raw, len(data))
+        return cls._own(ptr, ValueError)
+
+    @property
+    def format(self):
+        return FloatFormat(_mx.format(self))
+
+    @property
+    def rows(self):
+        return _mx.rows(self)
+
+    @property
+    def cols(self):
+        return _mx.cols(self)
+
+    @property
+    def shape(self):
+        return self.rows, self.cols
+
+    def to_bytes(self):
+        """Packed bytes, omitting the dimensions and format."""
+        n = _mx.byte_len(self)
+        raw = (_ct.c_uint8 * n)()
+        if not _mx.to_bytes(self, raw, n):
+            raise ValueError("matrix could not be packed")
+        return bytes(raw)
+
+    def __reduce__(self):
+        return type(self).from_bytes, (self.format, self.rows, self.cols, self.to_bytes())
+
+    @property
+    def scales(self):
+        """E8M0 codes in block order. The scale multiplier is 2**(code-127)."""
+        return self.to_bytes()[::1 + 4 * self.format.bit_width]
+
+    def decode(self):
+        """Return a FloatMatrix of the exact scaled elements."""
+        return FloatMatrix._own(_mx.decode(self), ValueError)
+
+    def matmul_transposed(self, weights, precision=53, rounding=RoundingMode.NEAREST, *, threads=1):
+        """Return X W^T with one rounding per output, allowing mixed formats."""
+        if not isinstance(weights, MxMatrix):
+            raise TypeError("expected MxMatrix weights")
+        ptr = _mx.matmul_transposed(self, weights, _precision(precision),
+                                    _mode(rounding, RoundingMode), _size(threads))
+        return FloatMatrix._own(ptr, ValueError)

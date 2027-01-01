@@ -116,3 +116,48 @@ parallel build.
 
 See the [mathematical guide](../docs/machine_learning.md) for the
 algorithms, domain restrictions and alignment limits.
+
+## Low-precision experiments
+
+`FloatFormat` rounds directly from a `Float`, preserving tiny differences
+at rounding boundaries. Choose binary16, bfloat16, FP8 (E5M2 or
+E4M3FN), FP6 (E2M3 or E3M2) or FP4 (E2M1). Binary32 and binary64 are
+available as reference formats.
+
+```pycon
+>>> from puremp.ml import FloatFormat as F, FloatOverflow, MxMatrix
+>>> tie = Float("1.0625", 128)
+>>> above = tie + Float(2.**-100, 128)
+>>> float(above) == float(tie)
+True
+>>> hex(F.E4M3FN.encode(tie)), hex(F.E4M3FN.encode(above))
+('0x38', '0x39')
+>>> F.E4M3FN.decode(0x39) == 1.125
+True
+>>> F.E4M3FN.quantize(500, overflow=FloatOverflow.SATURATE) == 448
+True
+
+```
+
+Use `MxMatrix` to experiment with a shared power-of-two scale for every
+32 columns of each row. The width must be a positive multiple of 32.
+Inputs and weights can use different formats. Their dot products are
+exact until the single rounding of each output entry.
+
+```pycon
+>>> x = MxMatrix(FloatMatrix([[1]*64, [2]*64]), F.E4M3FN)
+>>> w = MxMatrix(FloatMatrix([[3]*64]), F.E2M1)
+>>> x.matmul_transposed(w, 80) == FloatMatrix([[192], [384]])
+True
+>>> saved = w.to_bytes()
+>>> len(saved), list(w.scales)
+(34, [126, 126])
+>>> restored = MxMatrix.from_bytes(w.format, *w.shape, saved)
+>>> restored.decode() == w.decode()
+True
+
+```
+
+Supply `scales=` with one E8M0 code per block to override the automatic
+choice. Code 127 means unit scale. Each block saturates outliers.
+Packed bytes exclude dimensions and format, so store all three together.

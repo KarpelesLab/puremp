@@ -10,6 +10,8 @@ use alloc::{vec, vec::Vec};
 mod dual;
 #[cfg(test)]
 mod exterior_tests;
+mod finite_inertia;
+pub use finite_inertia::InertiaGroup;
 mod isolated;
 mod quadratic;
 mod ratio;

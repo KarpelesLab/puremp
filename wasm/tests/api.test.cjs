@@ -1228,6 +1228,14 @@ test('masked attention and both differentiation modes', () => {
     assert.equal(plan.weights(q, visible, 64).get(0, 1).toNumber(), 0);
     assert.equal(plan.apply(q, causal, 64).get(1, 0).toNumber(), 6);
     assert.equal(plan.applyWindow(q, 0, 1, 128).get(1, 0).toNumber(), 8);
+    const compact = plan.weightsWindow(q, 0, 1, 80);
+    assert.equal(compact.cols, 1);
+    assert.equal(compact.get(1, 0).toNumber(), 1);
+    const wide = plan.weightsWindow(q, 0, 4, 80);
+    assert.equal(wide.cols, 2);
+    assert.equal(wide.get(0, 1).toNumber(), 0);
+    assert.equal(wide.get(1, 0).toNumber(), .5);
+    assert.throws(() => plan.weightsWindow(q, 0, 0, 80));
     assert.throws(() => plan.applyWindow(q, 0, 0, 80));
     assert.throws(() => plan.applyWindow(q, -1, 1, 80));
     assert.throws(() => plan.applyWindow(q, 0, 1.5, 80));

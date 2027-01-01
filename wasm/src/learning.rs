@@ -426,6 +426,27 @@ impl AttentionPlan {
         )
     }
 
+    /// Compact probabilities from the oldest visible key, with zeros on the right.
+    #[wasm_bindgen(js_name=weightsWindow)]
+    pub fn weights_window(
+        &self,
+        q: &FloatMatrix,
+        offset: f64,
+        width: f64,
+        precision: f64,
+        mode: Option<String>,
+    ) -> JsResult<FloatMatrix> {
+        let width = index(width)?;
+        shape(q.rows(), self.0.key_count().min(width))?;
+        FloatMatrix::wrap(self.0.weights_window(
+            &q.0,
+            index(offset)?,
+            width,
+            bits(precision)?,
+            rounding(mode)?,
+        )?)
+    }
+
     /// A positive causal width including the query's own position.
     #[wasm_bindgen(js_name=applyWindow)]
     pub fn apply_window(

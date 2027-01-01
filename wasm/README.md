@@ -423,6 +423,8 @@ the keys and values once. Use `plan.apply(q, mask, 96)` and
 `plan.weights(q, mask, 96)` with the masks below.
 `plan.applyWindow(q, offset, width, 96)` takes a positive causal
 width including the current key and uses no explicit mask.
+`plan.weightsWindow(q, offset, width, 96)` returns `min(width, keyCount)`
+columns, ordered from the oldest visible key with zero padding on the right.
 
 For a single attention head, construct `AttentionMask.full()`,
 `AttentionMask.causal(offset)` or `AttentionMask.explicit(rows, cols, bytes)`.

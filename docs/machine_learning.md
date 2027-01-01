@@ -274,7 +274,10 @@ dQ = H K / √d       dK = Hᵀ Q / √d       dV = Pᵀ G.
 
 Both derivative calls use the exact scores and fixed visibility.
 The reverse pass aligns each complete matrix separately and accumulates
-uniform-row contributions as rational numbers. A small ambiguous result
+uniform-row contributions as rational numbers. For small attention
+matrices it groups the other coefficients by key and accumulates the
+products for dK and dV exactly between directed bounds. Large inputs
+stream one query at a time to bound storage. A small ambiguous result
 can trigger an exact check for cancellation between rows whose sorted
 score differences coincide. If the available precision and exact checks
 cannot settle a rounding decision, the method returns a resource error.

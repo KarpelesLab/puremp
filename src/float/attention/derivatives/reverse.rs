@@ -28,7 +28,12 @@ impl Entry {
 
     fn rational(&mut self, x: Int, den: &Int) -> Result<()> {
         if !x.is_zero() {
-            self.base = self.base.add(&Rational::new(x, den.clone()));
+            let term = Rational::new(x, den.clone());
+            self.base = if self.base.is_zero() {
+                term
+            } else {
+                self.base.add(&term)
+            };
             if self.base.denominator().bit_len() > 1 << 20 {
                 return Err(Error::ResourceLimit);
             }
@@ -44,21 +49,31 @@ impl Entry {
         Ok(())
     }
 
-    fn round(&self, root: Option<&B>, p: u64, m: RoundingMode) -> Result<Option<Float>> {
+    fn round(&self, root: Option<(&B, &B)>, p: u64, m: RoundingMode) -> Result<Option<Float>> {
         let w = self.rest.lo.precision();
         if self.base.is_zero() {
             if self.rest.lo.is_zero() && self.rest.hi.is_zero() {
                 return Ok(Some(Float::zero(p)));
             }
             return match root {
-                Some(r) => round_interval(&self.rest.div(r)?, p, m, false, false),
+                Some((r, inverse)) => {
+                    // A shared reciprocal suffices for the non-rational
+                    // terms. Divide point values directly to preserve
+                    // exact quotients by an odd integral square root.
+                    let value = if self.rest.lo == self.rest.hi {
+                        self.rest.div(r)?
+                    } else {
+                        self.rest.mul(inverse)?
+                    };
+                    round_interval(&value, p, m, false, false)
+                }
                 None => round_interval(&self.rest, p, m, false, false),
             };
         }
         let b = B::at(|mode| Ok(Float::from_rational(&self.base, w, mode)))?;
         let value = self.rest.add(&b);
         let y = match root {
-            Some(r) => value.div(r)?,
+            Some((r, _)) => value.div(r)?,
             None => value,
         };
         if y.lo.is_zero() && y.hi.is_zero() {
@@ -71,6 +86,63 @@ impl Entry {
         let lo = root.is_none() && self.rest.lo > zero && y.lo == b.lo;
         let hi = root.is_none() && self.rest.hi < zero && y.hi == b.hi;
         round_interval(&y, p, m, lo, hi)
+    }
+}
+
+// A reverse pass contributes two outer products per query. When the
+// coefficient table fits, transpose it by key. Each output then needs
+// just one exact dyadic reduction over the visible queries. Uniform
+// rows and leading 1/r terms stay in the separate rational accumulator.
+struct Contribution {
+    query: usize,
+    key: B,
+    value: B,
+}
+
+struct Adjoints {
+    keys: Vec<Entry>,
+    values: Vec<Entry>,
+    columns: Vec<Vec<Contribution>>,
+}
+
+impl Adjoints {
+    fn new(pass: &Backward<'_>, w: u64) -> Result<Self> {
+        let n = pass.k.data.len() / pass.k.cols;
+        let rows = pass.q.data.len() / pass.q.cols;
+        // Bound both the number of intervals and their combined
+        // significands. Larger heads stream one query at a time.
+        let mut columns = Vec::new();
+        let pairs = rows.saturating_mul(n);
+        if pairs <= 1 << 16 && pairs as u64 * w <= 1 << 25 {
+            columns.resize_with(n, Vec::new);
+        }
+        Ok(Self {
+            keys: Entry::zeros(pass.k.data.len(), w)?,
+            values: Entry::zeros(pass.v.data.len(), w)?,
+            columns,
+        })
+    }
+
+    fn reduce(&mut self, pass: &Backward<'_>, w: u64) -> Result<()> {
+        for (key, terms) in self.columns.iter().enumerate() {
+            if terms.is_empty() {
+                continue;
+            }
+            for (is_key, data, entries) in [
+                (true, pass.q, &mut self.keys),
+                (false, pass.g, &mut self.values),
+            ] {
+                for col in 0..data.cols {
+                    let mut sum = BoundsSum::default();
+                    for term in terms {
+                        let factor = if is_key { &term.key } else { &term.value };
+                        sum.push_scaled(factor, &data.row(term.query)[col])?;
+                    }
+                    entries[key * data.cols + col].rest = sum.finish(w)?;
+                }
+            }
+        }
+        Ok(())
     }
 }
 
@@ -174,10 +246,14 @@ impl Backward<'_> {
         m: RoundingMode,
     ) -> Result<Option<M>> {
         let key = root.is_some();
+        let inverse = root
+            .map(|r| B::integer(1, r.lo.precision()).div(r))
+            .transpose()?;
+        let scaling = root.zip(inverse.as_ref());
         let cols = if key { self.k.cols } else { self.v.cols };
         let mut out = Vec::with_capacity(entries.len());
         for (idx, x) in entries.iter().enumerate() {
-            let y = if let Some(y) = x.round(root, p, m)? {
+            let y = if let Some(y) = x.round(scaling, p, m)? {
                 y
             } else if let Some(r) = self.cancellation(key, idx / cols, idx % cols, x) {
                 if key {
@@ -211,7 +287,9 @@ impl Covariance<'_> {
         Ok(true)
     }
 
-    fn accumulate(&self, q: &[Int], g: &[Int], dk: &mut [Entry], dv: &mut [Entry]) -> Result<()> {
+    fn accumulate(&self, pass: &Backward<'_>, query: usize, out: &mut Adjoints) -> Result<()> {
+        let q = pass.q.row(query);
+        let g = pass.g.row(query);
         let dist = self.dist;
         let r = Int::from(self.r);
         let rr = r.square();
@@ -232,8 +310,8 @@ impl Covariance<'_> {
             };
             let factor = group.weight.div(&rs2)?;
             for (j, _) in group.members {
-                let keys = &mut dk[j * q.len()..(j + 1) * q.len()];
-                let values = &mut dv[j * g.len()..(j + 1) * g.len()];
+                let keys = &mut out.keys[j * q.len()..(j + 1) * q.len()];
+                let values = &mut out.values[j * g.len()..(j + 1) * g.len()];
                 let x = &self.x.data[*j];
                 if uniform {
                     for (y, a) in keys.iter_mut().zip(q) {
@@ -243,16 +321,24 @@ impl Covariance<'_> {
                     // w_j (S x_j − A) / (r S²) before the common √d.
                     let centered = s.mul(&B::point(&exact(x)))?.sub(&self.a);
                     let coeff = factor.mul(&centered)?;
-                    for (y, a) in keys.iter_mut().zip(q) {
-                        y.add(&coeff, a)?;
+                    if out.columns.is_empty() {
+                        for (y, a) in keys.iter_mut().zip(q) {
+                            y.add(&coeff, a)?;
+                        }
+                        for (y, a) in values.iter_mut().zip(g) {
+                            y.add(&prob, a)?;
+                        }
+                    } else {
+                        out.columns[*j].push(Contribution {
+                            query,
+                            key: coeff,
+                            value: prob.clone(),
+                        });
                     }
                 }
-                for (y, a) in values.iter_mut().zip(g) {
-                    if index == 0 {
+                if index == 0 {
+                    for (y, a) in values.iter_mut().zip(g) {
                         y.rational(a.clone(), &r)?;
-                    }
-                    if !uniform {
-                        y.add(&prob, a)?;
                     }
                 }
             }
@@ -308,8 +394,7 @@ impl Matrix<Float> {
         refine_batch(p, |w| {
             let w = w.max(64);
             let mut dq = Vec::with_capacity(q.data.len());
-            let mut dk = Entry::zeros(k.data.len(), w)?;
-            let mut dv = Entry::zeros(v.data.len(), w)?;
+            let mut out = Adjoints::new(&reverse, w)?;
             let mut root = None;
             for i in 0..rows {
                 let scores = scores(q.row(i), &k, mask, i)?;
@@ -321,11 +406,12 @@ impl Matrix<Float> {
                 if !cov.query(&k, p, m, &mut dq)? {
                     return Ok(None);
                 }
-                cov.accumulate(q.row(i), g.row(i), &mut dk, &mut dv)?;
+                cov.accumulate(&reverse, i, &mut out)?;
                 root = Some(cov.root);
             }
+            out.reduce(&reverse, w)?;
             let Some(dk) = reverse.finish(
-                &dk,
+                &out.keys,
                 root.as_ref(),
                 q.exponent + g.exponent + v.exponent,
                 p,
@@ -334,7 +420,7 @@ impl Matrix<Float> {
             else {
                 return Ok(None);
             };
-            let Some(dv) = reverse.finish(&dv, None, g.exponent, p, m)? else {
+            let Some(dv) = reverse.finish(&out.values, None, g.exponent, p, m)? else {
                 return Ok(None);
             };
             Ok(Some((M::new(rows, d, dq), dk, dv)))

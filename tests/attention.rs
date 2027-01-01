@@ -357,3 +357,31 @@ fn wide_integer_weights_and_sparse_exponents() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn streaming_and_transposed_reverse_reductions_agree() -> Result<()> {
+    // Repeating the query and upstream direction 256 times crosses
+    // the coefficient storage limit. Only two keys are visible.
+    let n = 257;
+    let keys = Matrix::from_fn(n, 2, |j, c| f((j + c) as f64 / 128.));
+    let values = Matrix::from_fn(n, 1, |j, _| f(j as f64));
+    let run = |r, m| {
+        let q = Matrix::from_fn(r, 2, |_, c| f(1. + c as f64));
+        let g = Matrix::filled(f(-3.), r, 1);
+        let mask = Matrix::from_fn(r, n, |_, j| j == 0 || j == n - 1);
+        q.checked_scaled_dot_product_attention_vjp(&keys, &values, &g, Explicit(&mask), 53, m)
+    };
+    for m in [Nearest, TowardNegative, TowardPositive] {
+        let (q, k, v) = run(1, m)?;
+        let (dq, dk, dv) = run(256, m)?;
+        for row in dq.as_slice().as_chunks::<2>().0 {
+            assert_eq!(row, q.as_slice());
+        }
+        for (a, b) in [(k, dk), (v, dv)] {
+            for (x, y) in a.as_slice().iter().zip(b.as_slice()) {
+                assert_eq!(&x.ldexp(8), y);
+            }
+        }
+    }
+    Ok(())
+}

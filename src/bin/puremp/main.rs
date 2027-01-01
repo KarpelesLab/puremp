@@ -317,7 +317,9 @@ fn print_help() {
         println!("                        e() ln2() euler_gamma() catalan() golden_ratio()");
         println!("                        apery() glaisher() khinchin()");
         println!("  Real functions        sqrt hypot exp exp2 exp10");
-        println!("                        pow powi pow_ratio rootn expm1 exp2m1 exp10m1 exprel");
+        println!(
+            "                        pow powi pow_ratio rootn expm1 expm1mx exp2m1 exp10m1 exprel"
+        );
         println!("                        ln log2 log10 log1p log2p1 log10p1 log1pmx");
         println!("                        sin cos tan asin acos atan atan2 sinc cosm1 (radians)");
         println!("                        sinpi cospi sincpi cospi_m1 (half turns)");

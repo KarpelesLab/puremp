@@ -39,14 +39,14 @@ static void emit(const char *name, unary f, mpfr_srcptr x, mpfr_prec_t precision
 /* For functions without a direct MPFR equivalent, refine both
  * directed bounds until every rounding is decided. */
 enum composed_op {
-    SINC, SINCPI, EXPREL, LOG1PMX, COSM1, COSPI_M1,
+    SINC, SINCPI, EXPREL, EXPM1MX, LOG1PMX, COSM1, COSPI_M1,
     COSHM1, SINHC, TANHC, ASINHC,
     SIGMOID, SOFTPLUS, LOG_SIGMOID, LOGIT
 };
 
 static void composed(mpfr_srcptr x, mpfr_prec_t p, enum composed_op op) {
     static const char *names[] = {
-        "sinc", "sincpi", "exprel", "log1pmx", "cosm1", "cospi_m1",
+        "sinc", "sincpi", "exprel", "expm1mx", "log1pmx", "cosm1", "cospi_m1",
         "coshm1", "sinhc", "tanhc", "asinhc",
         "sigmoid", "softplus", "log_sigmoid", "logit"
     };
@@ -108,8 +108,8 @@ static void composed(mpfr_srcptr x, mpfr_prec_t p, enum composed_op op) {
                 int upper_num = upper != (mpfr_sgn(x) < 0);
                 mpfr_expm1(b, x, upper_num ? MPFR_RNDU : MPFR_RNDD);
                 mpfr_div(b, b, x, d);
-            } else if (op == LOG1PMX) {
-                mpfr_log1p(b, x, d);
+            } else if (op == LOG1PMX || op == EXPM1MX) {
+                (op == LOG1PMX ? mpfr_log1p : mpfr_expm1)(b, x, d);
                 mpfr_sub(b, b, x, d);
             } else if (op == SINCPI && mpfr_integer_p(a)) {
                 mpfr_set_zero(b, 1);
@@ -266,6 +266,7 @@ static void cases(mpfr_srcptr x, mpfr_prec_t p) {
         emit("exp10", mpfr_exp10, x, p);
         emit("expm1", mpfr_expm1, x, p);
         composed(x, p, EXPREL);
+        composed(x, p, EXPM1MX);
         composed(x, p, SIGMOID);
         composed(x, p, SOFTPLUS);
         composed(x, p, LOG_SIGMOID);
@@ -582,6 +583,7 @@ int main(int argc, char **argv) {
         composed(x, 113, COSPI_M1);
         mpfr_set_si_2exp(x, sign, -20000, MPFR_RNDN);
         composed(x, 113, EXPREL);
+        composed(x, 113, EXPM1MX);
         composed(x, 113, LOG1PMX);
         emit("exp2m1", mpfr_exp2m1, x, 113);
         emit("exp10m1", mpfr_exp10m1, x, 113);

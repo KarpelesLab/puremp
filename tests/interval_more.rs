@@ -151,6 +151,14 @@ fn relative_exponential_and_log_remainder_ranges() {
     let r = x.exprel();
     assert_eq!(r.lower(), &one.next_down());
     assert_eq!(r.upper(), &one.next_up());
+    let r = x.expm1mx();
+    assert!(r.lower().is_zero());
+    assert_eq!(r.upper(), &tiny.expm1mx(80, TowardPositive));
+    for (a, b) in [(0.5, 1.), (-0.5, -1.)] {
+        let r = iv(f64::min(a, b), f64::max(a, b)).expm1mx();
+        assert_eq!(r.lower(), &f(a).expm1mx(80, TowardNegative));
+        assert_eq!(r.upper(), &f(b).expm1mx(80, TowardPositive));
+    }
     let r = x.log1pmx();
     assert_eq!(r.lower(), &tiny.neg().log1pmx(80, TowardNegative));
     assert_eq!(r.upper(), &f(0.));

@@ -12,6 +12,12 @@ impl Float {
         "Correctly rounded (exp(x) − 1)/x for finite x, extended by 1 at zero."
     );
     checked_function!(
+        checked_expm1mx,
+        checked_expm1mx_with_limit,
+        Expm1mx,
+        "Correctly rounded exp(x) − 1 − x for finite x."
+    );
+    checked_function!(
         checked_log1pmx,
         checked_log1pmx_with_limit,
         Log1pmx,
@@ -27,6 +33,27 @@ impl Float {
         }
         self.checked_exprel_with_limit(p, mode, p.saturating_add(CERTIFICATION_GUARD))
             .expect("exprel evaluation failed")
+    }
+
+    /// Returns exp(x) − 1 − x. Preserves the leading quadratic term
+    /// for tiny x. Either signed zero gives +0 and either infinity gives
+    /// +∞. See [`Self::checked_expm1mx`] for fallible evaluation.
+    ///
+    /// ```
+    /// use puremp::{Float, Int, RoundingMode::Nearest};
+    /// let x = Float::from_int_exp(&Int::ONE, -500, 1, Nearest);
+    /// assert_eq!(x.expm1mx(64, Nearest),
+    ///            Float::from_int_exp(&Int::ONE, -1001, 64, Nearest));
+    /// ```
+    pub fn expm1mx(&self, p: u64, mode: RoundingMode) -> Float {
+        if self.is_infinite() {
+            return Self::infinity(p);
+        }
+        if self.is_nan() {
+            return Self::nan(p);
+        }
+        self.checked_expm1mx_with_limit(p, mode, p.saturating_add(CERTIFICATION_GUARD))
+            .expect("expm1mx evaluation failed")
     }
 
     /// Returns ln(1 + x) − x without losing the leading quadratic term
@@ -63,6 +90,7 @@ pub(super) fn half_square(
 ) -> Option<Result<Float>> {
     let (order, outward) = match op {
         Function::Log1pmx => (3, x.is_sign_negative()),
+        Function::Expm1mx => (3, !x.is_sign_negative()),
         Function::Cosm1 => (4, false),
         Function::Coshm1 => (4, true),
         _ => unreachable!(),
@@ -75,7 +103,7 @@ pub(super) fn half_square(
     (order * (e + 1) <= grid).then(|| {
         let square = sig.shr(tz).square();
         perturb_sig(
-            op != Function::Coshm1,
+            matches!(op, Function::Log1pmx | Function::Cosm1),
             &square,
             2 * e - 2 * m + 1,
             outward,
@@ -171,17 +199,7 @@ pub(super) fn log1pmx(x: &Float, p: u64, mode: RoundingMode, limit: u64) -> Resu
         if let Some(answer) = half_square(x, Function::Log1pmx, p, mode) {
             return answer;
         }
-        return refine(p, limit, |w| {
-            let m = shifted_magnitude(sig, i128::from(w + 1) - i128::from(x.precision()))?;
-            let r = m.shr((-e) as u64);
-            let (sum, k) = elementary::small_series(&r, neg, false, 2, w);
-            // Truncating |x|/2^e before squaring costs <4 units.
-            // Two final floors cost <2, and m² multiplies the
-            // integral's error by at most four.
-            let mid = m.square().shr(w).mul(&sum).shr(w);
-            let radius = Int::from_u64(4 * (3 * k + 5) + 6);
-            agree(-Int::from(mid), radius, 2 * e - i128::from(w), p, mode)
-        });
+        return small_remainder(x, false, p, mode, limit);
     }
     if e > 0 {
         let bits = x.precision() - sig.trailing_zeros();
@@ -203,5 +221,96 @@ pub(super) fn log1pmx(x: &Float, p: u64, mode: RoundingMode, limit: u64) -> Resu
         let mid = mid.div_2k_trunc(scale as u64).sub(&t);
         let radius = radius.div_2k_trunc(scale as u64).add_u64(3);
         agree(mid, radius, scale - i128::from(w), p, mode)
+    })
+}
+
+// Factor out x² from either quadratic remainder. On |x| < 1/4,
+// ∫₀¹ (1−t) exp(tx) dt and ∫₀¹ t/(1+tx) dt are both below one
+// and differ from 1/2 by less than |x|.
+fn small_remainder(x: &Float, exp: bool, p: u64, mode: RoundingMode, limit: u64) -> Result<Float> {
+    let e = top(x);
+    let sig = x.significand().unwrap();
+    refine(p, limit, |w| {
+        let m = shifted_magnitude(sig, i128::from(w + 1) - i128::from(x.precision()))?;
+        let r = m.shr((-e) as u64);
+        let (sum, k) = elementary::small_series(&r, x.is_sign_negative(), exp, 2, w);
+        // Truncating |x|/2^e before squaring costs <4 units.
+        // Two final floors cost <2, and m² multiplies the
+        // integral's error by at most four.
+        let mid = m.square().shr(w).mul(&sum).shr(w);
+        let radius = Int::from_u64(4 * (3 * k + 5) + 6);
+        agree(
+            Int::from_sign_magnitude(sign_of(!exp), mid),
+            radius,
+            2 * e - i128::from(w),
+            p,
+            mode,
+        )
+    })
+}
+
+pub(super) fn expm1mx(x: &Float, p: u64, mode: RoundingMode, limit: u64) -> Result<Float> {
+    let e = top(x);
+    let neg = x.is_sign_negative();
+    if e < -32 || (e < -2 && p < 192) {
+        if let Some(answer) = half_square(x, Function::Expm1mx, p, mode) {
+            return answer;
+        }
+        return small_remainder(x, true, p, mode, limit);
+    }
+    if !neg && e >= 63 {
+        return Err(Error::Overflow);
+    }
+    let sig = x.significand().unwrap();
+    if neg && e >= i128::from((x.precision() - sig.trailing_zeros()).max(p + 2)) {
+        // 0 < 1−exp(x) < 1, below the grid shared by |x| and
+        // rounding breakpoints even just below a power of two.
+        return perturb(&x.abs(), false, p, mode);
+    }
+    let extra = e.clamp(0, 63) as u64;
+    let j = halvings(p, extra, limit, true);
+    let guard = 2 * (-e).max(0) as u64;
+    refine((p + extra + 2 * j + guard).min(limit), limit, |w| {
+        if neg && x < &iflt(-(w as i64), 64) {
+            // Keep the strictly positive correction exp(x) < 2^-w
+            // even if |x|−1 is itself a rounding breakpoint.
+            use RoundingMode::{TowardNegative as Down, TowardPositive as Up};
+            let a = x.abs();
+            let one = iflt(1, 1);
+            let lo = a.checked_sub(&one, w, Down)?;
+            let hi = a.checked_sub(&one, w, Up)?.checked_add(
+                &one.checked_ldexp(-i128::from(w))?,
+                w,
+                Up,
+            )?;
+            return crate::float::stable::round_interval(
+                &crate::special::bounds::Bounds { lo, hi },
+                p,
+                mode,
+                true,
+                true,
+            );
+        }
+        if w <= extra + 2 * j {
+            return Ok(None);
+        }
+        let Some((lo, hi, exp)) = elementary::exp_bounds(x, false, w, extra, j)? else {
+            return Ok(None);
+        };
+        let (lo, hi) = elementary::minus_one_bounds(lo, hi, exp);
+        // Enclose x on the exponential's grid. For very large
+        // positive x the entire linear term can lie below one unit.
+        let shift = i128::from(x.exponent().unwrap()) - exp;
+        let term = Int::from_sign_magnitude(sign_of(neg), shifted_magnitude(sig, shift)?);
+        let mut lo = lo.sub(&term);
+        let mut hi = hi.sub(&term);
+        if shift < -i128::from(sig.trailing_zeros()) {
+            if neg {
+                hi = hi.add_u64(1);
+            } else {
+                lo = lo.sub_u64(1);
+            }
+        }
+        agree_bounds(lo, hi, exp, p, mode)
     })
 }

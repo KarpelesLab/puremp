@@ -81,6 +81,34 @@ impl Interval {
     monotone!(erfc, checked_erfc, true);
     monotone!(erfcx, checked_erfcx, true);
 
+    /// Encloses exp(x) − 1 − x. Its derivative exp(x) − 1 changes
+    /// sign at zero, where the minimum is exactly zero.
+    pub fn checked_expm1mx(&self) -> Result<Self> {
+        let p = self.finite_precision()?;
+        let zero = Float::zero(p);
+        let (a, b) = if self.hi <= zero {
+            (&self.hi, &self.lo)
+        } else if self.lo >= zero {
+            (&self.lo, &self.hi)
+        } else {
+            let hi = fmax(
+                self.lo.checked_expm1mx(p, UP)?,
+                self.hi.checked_expm1mx(p, UP)?,
+            );
+            return Ok(Self::new(zero, hi, p));
+        };
+        Ok(Self::new(
+            a.checked_expm1mx(p, DOWN)?,
+            b.checked_expm1mx(p, UP)?,
+            p,
+        ))
+    }
+
+    /// Exponential remainder. See [`Self::checked_expm1mx`].
+    pub fn expm1mx(&self) -> Self {
+        self.checked_expm1mx().expect("invalid expm1mx interval")
+    }
+
     /// Encloses ln(1 + x) − x on a finite interval above −1, including
     /// its interior maximum of zero if the interval straddles the origin.
     pub fn checked_log1pmx(&self) -> Result<Self> {

@@ -25,6 +25,8 @@ fn domains_and_working_precision() {
             assert!(r.is_zero() && !r.is_sign_negative());
             assert_eq!(r.precision(), 1);
             assert_eq!(z.exprel(0, mode), one);
+            let r = z.expm1mx(0, mode);
+            assert!(r.is_zero() && !r.is_sign_negative());
         }
     }
     assert_eq!(Float::neg_infinity(1).exprel(8, Nearest), Float::zero(8));
@@ -40,6 +42,7 @@ fn domains_and_working_precision() {
     }
     for f in [
         Float::checked_exprel_with_limit,
+        Float::checked_expm1mx_with_limit,
         Float::checked_log1pmx_with_limit,
     ] {
         for x in [Float::nan(1), Float::infinity(1), Float::neg_infinity(1)] {
@@ -64,6 +67,10 @@ fn first_correction_controls_ties_and_directed_rounding() {
             let up = matches!(mode, TowardPositive | AwayFromZero);
             let down = matches!(mode, TowardNegative | TowardZero);
             let exprel = |x: &Float| x.checked_exprel_with_limit(p, mode, p).unwrap();
+            let rem = |x: &Float| x.checked_expm1mx_with_limit(p, mode, p).unwrap();
+            let h = half_square.neg();
+            assert_eq!(rem(&tiny), if up { h.next_up() } else { h.clone() });
+            assert_eq!(rem(&tiny.neg()), if down { h.next_down() } else { h });
             let log1pmx = |x: &Float| x.checked_log1pmx_with_limit(p, mode, p).unwrap();
             assert_eq!(exprel(&tiny), if up { one.next_up() } else { one.clone() });
             assert_eq!(
@@ -102,6 +109,10 @@ fn first_correction_controls_ties_and_directed_rounding() {
 fn extreme_exponents_only_check_the_final_result() {
     let huge = pow2(i64::MAX);
     let tiny = pow2(i64::MIN);
+    assert_eq!(tiny.checked_expm1mx(1, Nearest), Err(Error::Overflow));
+    assert_eq!(huge.checked_expm1mx(1, Nearest), Err(Error::Overflow));
+    assert_eq!(huge.neg().expm1mx(1, Nearest), huge);
+    assert_eq!(huge.neg().expm1mx(1, TowardZero), huge.next_down());
     assert_eq!(tiny.exprel(1, Nearest), pow2(0));
     assert_eq!(tiny.checked_log1pmx(1, Nearest), Err(Error::Overflow));
     assert_eq!(huge.checked_exprel(1, TowardZero), Err(Error::Overflow));
@@ -152,6 +163,14 @@ fn independent_bounds_across_series_crossovers() {
         pow2(7),
     ] {
         for x in [&x, &x.neg()] {
+            let a = x.expm1(w, TowardNegative).sub(x, w, TowardNegative);
+            let b = x.expm1(w, TowardPositive).sub(x, w, TowardPositive);
+            for p in [1, 2, 53, 102, 103, 191, 192, 512, 1024] {
+                for m in MODES {
+                    assert_eq!(a.round(p, m), b.round(p, m));
+                    assert_eq!(x.checked_expm1mx(p, m).unwrap(), a.round(p, m));
+                }
+            }
             for log in [false, true] {
                 if log && x <= &pow2(0).neg() {
                     continue;

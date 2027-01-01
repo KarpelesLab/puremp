@@ -20,6 +20,7 @@ fn precedence_and_functions() {
         ("sinc(0)", 1.),
         ("sincpi(3)", 0.),
         ("exprel(0)", 1.),
+        ("expm1mx(-0)", 0.),
         ("log1pmx(-0)", 0.),
         ("cosm1(0)", 0.),
         ("cospi_m1(1 / 2)", -1.),
@@ -155,6 +156,7 @@ fn small_differences_respect_the_expression_rounding_mode() {
         assert_eq!(eval("log_sigmoid(2^-20000)"), x.log_sigmoid(53, mode));
         assert_eq!(eval("logit(2^-20000)"), x.logit(53, mode));
         assert_eq!(eval("exprel(2^-20000)"), x.exprel(53, mode));
+        assert_eq!(eval("expm1mx(2^-20000)"), x.expm1mx(53, mode));
         assert_eq!(eval("log1pmx(-2^-20000)"), x.neg().log1pmx(53, mode));
         assert_eq!(eval("cosm1(2^-20000)"), x.cosm1(53, mode));
         assert_eq!(eval("cospi_m1(2^-20000)"), x.cospi_m1(53, mode));

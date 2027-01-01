@@ -77,7 +77,7 @@ through 32,768 bits. With MPFR 4.2 or newer it checks `sinpi`, `cospi`,
 arguments near multiples of a half turn. It also compares `exp2m1`,
 `exp10m1`, `log2p1` and `log10p1` directly with MPFR 4.2 or newer.
 For `sigmoid`, `softplus`, `log_sigmoid`, `logit`, `sinc`, `sincpi`,
-`coshm1`, `sinhc`, `tanhc`, `asinhc`, `exprel`, `log1pmx`, `cosm1` and `cospi_m1` the
+`coshm1`, `sinhc`, `tanhc`, `asinhc`, `exprel`, `expm1mx`, `log1pmx`, `cosm1` and `cospi_m1` the
 reference program computes directed MPFR bounds on the full expression.
 It increases precision until both endpoints round identically in all
 five modes. A reference still undecided after 65,536 extra bits fails

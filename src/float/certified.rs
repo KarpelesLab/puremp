@@ -15,6 +15,7 @@ enum Function {
     Exp,
     Exp2,
     Expm1,
+    Expm1mx,
     Exprel,
     Exp2m1,
     Exp10m1,
@@ -499,7 +500,9 @@ fn evaluate(x: &Float, op: Function, p: u64, mode: RoundingMode, limit: u64) -> 
     }
     if x.is_zero() {
         return Ok(match op {
-            Function::Log1pmx | Function::Cosm1 | Function::CospiM1 => Float::zero(p),
+            Function::Expm1mx | Function::Log1pmx | Function::Cosm1 | Function::CospiM1 => {
+                Float::zero(p)
+            }
             Function::Exp
             | Function::Exprel
             | Function::Exp2
@@ -518,6 +521,7 @@ fn evaluate(x: &Float, op: Function, p: u64, mode: RoundingMode, limit: u64) -> 
         Function::Exp | Function::Exp2 | Function::Expm1 => {
             return elementary::exps(x, op, p, mode, limit);
         }
+        Function::Expm1mx => return relative::expm1mx(x, p, mode, limit),
         Function::Exprel => return relative::exprel(x, p, mode, limit),
         Function::Log1pmx => return relative::log1pmx(x, p, mode, limit),
         Function::Exp2m1 | Function::Exp10m1 => {

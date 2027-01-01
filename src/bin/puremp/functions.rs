@@ -676,14 +676,14 @@ fn floating(name: &str, args: &[Rational], places: Option<u32>) -> Result<Ration
             | "tau" | "sqrt_pi" | "inv_pi" | "golden_ratio" | "apery" | "glaisher" | "khinchin" => {
                 0
             }
-            "sqrt" | "exp" | "exp2" | "exp10" | "expm1" | "exp2m1" | "exp10m1" | "exprel"
-            | "ln" | "log2" | "log10" | "log1p" | "log2p1" | "log10p1" | "log1pmx" | "sin"
-            | "cos" | "tan" | "sinpi" | "cospi" | "sinc" | "sincpi" | "cosm1" | "cospi_m1"
-            | "asin" | "acos" | "atan" | "sinh" | "cosh" | "tanh" | "asinh" | "acosh" | "atanh"
-            | "coshm1" | "sinhc" | "tanhc" | "asinhc" | "sigmoid" | "softplus" | "log_sigmoid"
-            | "sigmoid_derivative" | "silu" | "silu_derivative" | "gelu" | "gelu_derivative"
-            | "logit" | "si" | "ci" | "cin" | "shi" | "chi" | "ei" | "e1" | "fresnel_c"
-            | "fresnel_s" => 1,
+            "sqrt" | "exp" | "exp2" | "exp10" | "expm1" | "expm1mx" | "exp2m1" | "exp10m1"
+            | "exprel" | "ln" | "log2" | "log10" | "log1p" | "log2p1" | "log10p1" | "log1pmx"
+            | "sin" | "cos" | "tan" | "sinpi" | "cospi" | "sinc" | "sincpi" | "cosm1"
+            | "cospi_m1" | "asin" | "acos" | "atan" | "sinh" | "cosh" | "tanh" | "asinh"
+            | "acosh" | "atanh" | "coshm1" | "sinhc" | "tanhc" | "asinhc" | "sigmoid"
+            | "softplus" | "log_sigmoid" | "sigmoid_derivative" | "silu" | "silu_derivative"
+            | "gelu" | "gelu_derivative" | "logit" | "si" | "ci" | "cin" | "shi" | "chi" | "ei"
+            | "e1" | "fresnel_c" | "fresnel_s" => 1,
             "binary_cross_entropy_with_logits"
             | "atan2"
             | "hypot"

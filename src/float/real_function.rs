@@ -133,6 +133,7 @@ functions! { |p, m|
     exp(x) => x.checked_exp(p, m);
     exp2(x) => x.checked_exp2(p, m);
     expm1(x) => x.checked_expm1(p, m);
+    expm1mx(x) => x.checked_expm1mx(p, m);
     exp2m1(x) => x.checked_exp2m1(p, m);
     exp10m1(x) => x.checked_exp10m1(p, m);
     exprel(x) => x.checked_exprel(p, m);

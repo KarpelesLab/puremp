@@ -135,7 +135,7 @@ pub(super) fn small_parts(m: Nat, e: i128, negative: bool, exp: bool, w: u64) ->
     (mid, Int::from_u64(6 * k + 24), e)
 }
 
-// ∑ x^k/(k+1)! for exp or ∑ (−x)^k/(k+offset) with offset 1
+// ∑ x^k/(k+offset)! for exp or ∑ (−x)^k/(k+offset) with offset 1
 // or 2 for the log remainders. |x|<1/4. For S=2^w, r=floor(S·|x|)
 // gives <2 units of input error by the integral derivative bounds.
 // At each step, multiplication contracts the previous error by ≥4,
@@ -149,11 +149,14 @@ pub(super) fn small_series(r: &Nat, negative: bool, exp: bool, offset: u64, w: u
         let r = r.to_u128().unwrap();
         let mut term = 1u128 << w;
         let mut sum = term >> (offset - 1);
+        if exp {
+            term = sum;
+        }
         loop {
             k += 1;
             term = product_shift(term, r, w);
             if exp {
-                term /= u128::from(k + 1);
+                term /= u128::from(k + offset);
             }
             if term == 0 {
                 return (Nat::from_u128(sum), k);
@@ -173,6 +176,9 @@ pub(super) fn small_series(r: &Nat, negative: bool, exp: bool, offset: u64, w: u
 
     let mut term = Nat::one().shl(w);
     let mut sum = term.shr(offset - 1);
+    if exp && offset == 2 {
+        term.clone_from(&sum);
+    }
     let mut scratch = crate::ArithmeticScratch::new();
     let mut product = Nat::zero();
     let mut divided = Nat::zero();
@@ -180,7 +186,7 @@ pub(super) fn small_series(r: &Nat, negative: bool, exp: bool, offset: u64, w: u
         k += 1;
         scratch.mul_shr_into(&mut product, &term, r, w);
         if exp {
-            term.assign_div_word(&product, k + 1);
+            term.assign_div_word(&product, k + offset);
         } else {
             core::mem::swap(&mut term, &mut product);
         }

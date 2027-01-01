@@ -9,7 +9,7 @@ refine an enclosure until both bounds round to the same value.
 | Roots and arithmetic–geometric mean | `sqrt`, `sqrt_ratio`, `sqrt_rational`, `cbrt`, `rootn`, `recip_sqrt`, `agm` |
 | Exponentials, powers and logarithms | `exp`, `expm1`, `exp2`, `exp10`, `pow`, `powi`, `pow_ratio`, `ln`, `log1p`, `log2`, `log10` |
 | Shifted functions in bases 2 and 10 | `exp2m1`, `exp10m1`, `log2p1`, `log10p1` |
-| Exponential ratio and logarithmic remainder | `exprel` for (exp(x) − 1)/x, `log1pmx` for ln(1 + x) − x |
+| Exponential ratio and remainders | `exprel` for (exp(x) − 1)/x, `expm1mx` for exp(x) − 1 − x, `log1pmx` for ln(1 + x) − x |
 | Cosine minus one | `cosm1` for cos(x) − 1, `cospi_m1` for cos(πx) − 1 |
 | Sums and differences in the log domain | `logaddexp`, `logsumexp`, `log1mexp` |
 | [Logistic functions](special.md#logistic-functions) | `sigmoid`, `sigmoid_derivative`, `log_sigmoid`, `softplus`, `logit` |
@@ -93,10 +93,10 @@ For negative x, `checked_log1mexp` gives ln(1 − exp(x)) even when exp(x)
 would round to one. Use `checked_logsumexp` for a nonempty slice of finite
 logarithms. It shifts by the largest input before exponentiation.
 
-Near zero, `exprel` approaches one and returns one at zero. Both
-`log1pmx` and `cosm1` start at −x²/2. Use them directly to preserve
-small results. The four functions `exprel`, `log1pmx`, `cosm1` and
-`cospi_m1` also support outward-rounded intervals.
+Near zero, `exprel` approaches one and returns one at zero.
+`expm1mx` starts at x²/2, while `log1pmx` and `cosm1` start at −x²/2.
+Use these functions directly to preserve small results. All four
+and `cospi_m1` also support outward-rounded intervals.
 
 ```rust
 use puremp::{Float, RoundingMode::Nearest};
@@ -105,6 +105,7 @@ let x = Float::from_f64(1., 96, Nearest).ldexp(-2000);
 let leading = Float::from_f64(-1., 96, Nearest).ldexp(-4001);
 assert_eq!(x.cosm1(96, Nearest), leading);
 assert_eq!(x.log1pmx(96, Nearest), leading);
+assert_eq!(x.expm1mx(96, Nearest), leading.neg());
 assert_eq!(x.coshm1(96, Nearest), -leading);
 ```
 

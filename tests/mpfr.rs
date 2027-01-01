@@ -162,6 +162,7 @@ fn compare_with_mpfr() {
                     "softplus" => (Float::softplus, Some(Float::checked_softplus)),
                     "log_sigmoid" => (Float::log_sigmoid, Some(Float::checked_log_sigmoid)),
                     "logit" => (Float::logit, Some(Float::checked_logit)),
+                    "expm1mx" => (Float::expm1mx, Some(Float::checked_expm1mx)),
                     "exprel" => (Float::exprel, Some(Float::checked_exprel)),
                     "log1pmx" => (Float::log1pmx, Some(Float::checked_log1pmx)),
                     "expm1" => (Float::expm1, Some(Float::checked_expm1)),

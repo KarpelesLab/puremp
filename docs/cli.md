@@ -302,7 +302,7 @@ the following real functions, among others.
 | Other constants | `e()`, `ln2()`, `euler_gamma()`, `catalan()`, `golden_ratio()`, `apery()`, `glaisher()`, `khinchin()` |
 | Roots and lengths | `sqrt(x)`, `hypot(x,y)` |
 | Powers and roots | `pow(x,y)`, `powi(x,n)`, `pow_ratio(x,n,d)`, `rootn(x,n)`, `cbrt(x)` |
-| Exponentials | `exp`, `exp2`, `exp10`, `expm1`, `exp2m1`, `exp10m1`, `exprel` |
+| Exponentials | `exp`, `exp2`, `exp10`, `expm1`, `expm1mx`, `exp2m1`, `exp10m1`, `exprel` |
 | Logarithms | `ln`, `log2`, `log10`, `log1p`, `log2p1`, `log10p1`, `log1pmx` |
 | Radians | `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2(y,x)`, `sinc`, `cosm1` |
 | Half turns | `sinpi`, `cospi`, `sincpi`, `cospi_m1` |
@@ -382,7 +382,8 @@ For small arguments use `exp2m1(x)` for 2ˣ − 1 and `log2p1(x)` for log₂(1 +
 The natural and base-ten variants work the same way. The cardinal sines
 `sinc(x)` and `sincpi(x)` return sin(x)/x and sin(πx)/(πx), with value 1 at zero.
 
-`exprel(x)` returns (exp(x) − 1)/x with value 1 at zero. Use `log1pmx(x)`
+`exprel(x)` returns (exp(x) − 1)/x with value 1 at zero.
+`expm1mx(x)` returns exp(x) − 1 − x. Use `log1pmx(x)`
 for ln(1 + x) − x when x > −1, `cosm1(x)` for cos(x) − 1 and `cospi_m1(x)`
 for cos(πx) − 1. Each function preserves the small difference before
 rounding. For example, scaling the result makes its leading term visible.

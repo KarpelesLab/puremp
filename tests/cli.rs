@@ -312,13 +312,13 @@ fn stable_exponentials_and_cardinal_sines() {
 #[cfg(feature = "float")]
 #[test]
 fn relative_functions_and_small_cosine_differences() {
-    let input = "exprel(0)\nexprel(1)\nlog1pmx(1e-200)*1e400\ncosm1(1e-200)*1e400\ncospi_m1(1e-200)*1e400\ncospi_m1(1/2)\n";
+    let input = "exprel(0)\nexprel(1)\nexpm1mx(1e-200)*1e400\nlog1pmx(1e-200)*1e400\ncosm1(1e-200)*1e400\ncospi_m1(1e-200)*1e400\ncospi_m1(1/2)\n";
     assert_eq!(
         run(&["--approx", "6"], input),
-        "1.000000\n1.718282\n-0.500000\n-0.500000\n-4.934802\n-1.000000\n"
+        "1.000000\n1.718282\n0.500000\n-0.500000\n-0.500000\n-4.934802\n-1.000000\n"
     );
     let help = run(&["--help"], "");
-    for name in ["exprel", "log1pmx", "cosm1", "cospi_m1"] {
+    for name in ["exprel", "expm1mx", "log1pmx", "cosm1", "cospi_m1"] {
         assert!(help.contains(name));
         assert!(run(&[], &format!("{name}(0)\n")).contains("requires approximate mode"));
     }

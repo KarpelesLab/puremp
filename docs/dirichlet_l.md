@@ -102,6 +102,32 @@ assert_eq!(DirichletCharacter::principal(1)?.checked_euler_kronecker(100, Neares
 # Ok::<(), puremp::Error>(())
 ```
 
+### Laurent coefficients
+
+`checked_l_laurent(n, p, mode)` returns the regular coefficients c₀
+through cₙ at 1. For nonreal characters use `checked_complex_l_laurent`.
+For example, the series for the character modulo one starts with γ,
+−γ₁ and γ₂/2, where γⱼ are the Stieltjes constants.
+
+```rust
+use puremp::{Float, RoundingMode::Nearest, lfunctions::DirichletCharacter};
+
+let beta = DirichletCharacter::quadratic(-4)?;
+let row = beta.checked_l_laurent(4, 100, Nearest)?;
+let one = Float::from_f64(1., 53, Nearest);
+assert_eq!(row[0], beta.checked_l(&one, 100, Nearest)?);
+assert_eq!(row[1], beta.checked_l_derivative(&one, 100, Nearest)?);
+# Ok::<(), puremp::Error>(())
+```
+
+The coefficient of zʲ in L(1+z,χ)−R/z is the jth derivative of
+the regular part divided by j!. For primitive nonprincipal χ we
+combine [Hurwitz series](periodic_dirichlet.md#laurent-expansions)
+in the conductor. For induced characters, each extra Euler factor
+1−χ*(p) exp(−z log p)/p multiplies this row before rounding. For
+principal characters start with z ζ(1+z) so the residue participates
+in every product.
+
 ### Logarithmic derivatives of L-functions
 
 Use `checked_complex_l_log_derivative` for L′(s,χ)/L(s,χ).

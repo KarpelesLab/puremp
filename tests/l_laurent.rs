@@ -81,3 +81,68 @@ fn missing_primes_and_nonprincipal_periods() -> puremp::Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn regular_rows_and_induction() -> puremp::Result<()> {
+    let one = Float::from_f64(1., 53, Nearest);
+    let p = 97;
+    let chi = Chi::from_exponents(5, 4, &[None, Some(0), Some(1), Some(3), Some(2)])?;
+    for ch in [
+        chi.clone(),
+        chi.induce(30)?,
+        Chi::quadratic(-4)?.induce(12)?,
+    ] {
+        let period = Series::from_character(&ch)?;
+        let z = Complex::new(one.clone(), Float::zero(1));
+        let row = ch.checked_complex_l_laurent(5, p, Nearest)?;
+        assert_eq!(row.len(), 6);
+        assert_eq!(row, period.checked_complex_laurent(5, p, Nearest)?);
+        assert_eq!(row[0], ch.checked_complex_l(&z, p, Nearest)?);
+        assert_eq!(row[1], ch.checked_complex_l_derivative(&z, p, Nearest)?);
+        let reflected = ch.conjugate().checked_complex_l_laurent(5, p, Nearest)?;
+        for (x, y) in row.iter().zip(&reflected) {
+            assert_eq!(&x.conj(), y);
+        }
+    }
+    assert_eq!(chi.checked_l_laurent(3, p, Nearest), Err(Error::Domain));
+    let a = Series::new(vec![Int::from(2), Int::from(-1), Int::ONE])?;
+    let row = a.checked_laurent(4, p, TowardNegative)?;
+    assert_eq!(row[0], a.checked_regularized(&one, p, TowardNegative)?);
+    assert_eq!(
+        row[1],
+        a.checked_regularized_derivative(&one, p, TowardNegative)?
+    );
+    assert_eq!(
+        a.checked_laurent(usize::MAX, p, Nearest),
+        Err(Error::ResourceLimit)
+    );
+    assert_eq!(a.checked_laurent(0, 0, Nearest), Err(Error::Domain));
+    Ok(())
+}
+
+#[test]
+fn factorials_and_quadratic_fields() -> puremp::Result<()> {
+    use puremp::lfunctions::QuadraticZeta;
+    let zeta = Chi::principal(1)?;
+    let row = zeta.checked_l_laurent(18, 80, Nearest)?;
+    for (j, v) in row.iter().enumerate() {
+        let x = Float::checked_stieltjes(j as u64, 180, Nearest)?;
+        let d = Float::from_int(&Int::factorial(j as u64), 180, Nearest);
+        let y = if j % 2 == 0 { x } else { -x };
+        assert_eq!(v, &y.div(&d, 80, Nearest));
+    }
+    let k = QuadraticZeta::new(-4)?;
+    assert_eq!(
+        k.checked_laurent(4, 97, Nearest)?[0],
+        k.checked_finite_part(97, Nearest)?
+    );
+    assert_eq!(
+        k.checked_laurent(256, 64, Nearest),
+        Err(Error::ResourceLimit)
+    );
+    assert_eq!(
+        zeta.checked_l_laurent(257, 64, Nearest),
+        Err(Error::ResourceLimit)
+    );
+    Ok(())
+}

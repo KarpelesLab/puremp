@@ -124,6 +124,12 @@ direction. For real quadratic fields every negative even integer is
 a double zero. Use `zeta_at_nonpositive(n)` for the exact rational
 value at −n, with 0 ≤ n ≤ 512.
 
+For the regular coefficients through degree n at 1, use
+`checked_laurent(n, p, mode)`. This multiplies the coefficients
+of z ζ(1+z) by the character series through degree n+1 and omits
+the residue. Orders through 255 use the [same work bounds](periodic_dirichlet.md#laurent-expansions)
+as periodic series for the extra character coefficient.
+
 At s = 1 the Laurent expansion is R/(s−1) + C + O(s−1). The residue
 R = L(1,χ), the finite part C = γR + L′(1,χ) and the Euler–Kronecker
 constant C/R are available separately.

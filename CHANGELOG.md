@@ -11,6 +11,9 @@ onward (pre-`1.0`, minor versions may contain breaking changes).
 
 - [Dirichlet L-function residues and finite parts](docs/dirichlet_l.md#finite-parts-at-one)
   and Euler–Kronecker constants for principal characters.
+- [Laurent expansions at one](docs/dirichlet_l.md#laurent-coefficients)
+  for real and complex Dirichlet characters, periodic series and
+  quadratic Dedekind zeta functions.
 
 ### Performance
 

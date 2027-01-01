@@ -6,6 +6,8 @@ use super::{
 };
 use crate::lfunctions::characters::primes;
 use alloc::{vec, vec::Vec};
+mod series;
+pub(super) use series::{batch, periodic};
 
 pub(super) fn totient(q: usize, factors: &[usize]) -> usize {
     factors.iter().fold(q, |n, p| n - n / p)

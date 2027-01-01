@@ -273,3 +273,78 @@ impl PeriodicDirichletSeries {
             .re)
     }
 }
+
+impl PeriodicDirichletSeries {
+    /// Coefficients of F(1+z) − R/z in ascending powers through zⁿ.
+    /// The exact [residue](Self::residue) is separate. Each component
+    /// rounds independently. Orders through 256 are supported.
+    pub fn checked_complex_laurent(
+        &self,
+        n: usize,
+        p: u64,
+        m: RoundingMode,
+    ) -> Result<alloc::vec::Vec<C>> {
+        use super::super::laurent;
+        if self.principal {
+            return Ok(laurent::principal(self.period(), n, p, m)?
+                .into_iter()
+                .map(|x| C::new(x, Float::zero(p)))
+                .collect());
+        }
+        let real = self.is_real();
+        let imaginary = self.coefficients.iter().all(|z| z.re.is_zero());
+        let mut known = None;
+        let mut first = true;
+        laurent::batch(n, p, m, |w| {
+            let weight = |a: &Q| -> Result<Pair> { Ok((bounds(&a.re, w)?, bounds(&a.im, w)?)) };
+            let mut row = laurent::periodic(
+                self.period(),
+                n,
+                w,
+                weight(self.residue())?,
+                self.active.iter().copied(),
+                |r| weight(&self.coefficients[r - 1]),
+            )?;
+            // Exact zeros can defeat the rounding test. Reuse the same
+            // divisor identities as the scalar regularized methods.
+            if !first && known.is_none() {
+                known = Some(self.exact_zeros(1, true, p, m));
+            }
+            first = false;
+            for (j, z) in row.iter_mut().enumerate() {
+                if imaginary {
+                    z.0 = B::integer(0, w);
+                }
+                if real {
+                    z.1 = B::integer(0, w);
+                }
+                if let Some(pair) = known.as_ref().and_then(|x| x.get(j)) {
+                    if let Some(x) = &pair[0] {
+                        z.0 = B::point(x);
+                    }
+                    if let Some(x) = &pair[1] {
+                        z.1 = B::point(x);
+                    }
+                }
+            }
+            Ok(row)
+        })
+    }
+
+    /// Real form of [`Self::checked_complex_laurent`].
+    pub fn checked_laurent(
+        &self,
+        n: usize,
+        p: u64,
+        m: RoundingMode,
+    ) -> Result<alloc::vec::Vec<Float>> {
+        if !self.is_real() {
+            return Err(Error::Domain);
+        }
+        Ok(self
+            .checked_complex_laurent(n, p, m)?
+            .into_iter()
+            .map(|x| x.re)
+            .collect())
+    }
+}

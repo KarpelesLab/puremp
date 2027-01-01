@@ -96,6 +96,28 @@ also use the bounds of `value_at_nonpositive`. Extreme exponents,
 excessive work or inconclusive rounding give `Error::ResourceLimit`.
 This can occur for exact cancellations outside the recognized cases.
 
+### Laurent expansions
+
+`checked_complex_laurent(n, p, mode)` returns n+1 independently
+rounded coefficients of F(1+z) − R/z from degree zero through n.
+Use `checked_laurent` for real periods. In the identity
+
+```text
+z F(1+z) = exp(−z log q) / q · ∑ a(r) z ζ(1+z,r/q)
+```
+
+the implementation sums the generalized Stieltjes constants by
+order before multiplying by the common exponential. It uses the
+exact mean of the period for the pole. The same methods for a
+[Dirichlet character](dirichlet_l.md#laurent-coefficients) also
+support higher-order complex roots of unity.
+
+Orders through 256 and output precisions through 8,160 bits are
+supported. Each refinement allows 2²⁶ units of work, charging
+(n+1)(⌊w/6⌋ + n + 16) per active Hurwitz series at w working bits.
+An unresolved rounding decision, including an unrecognized exact
+zero, can give `Error::ResourceLimit`.
+
 ### When to evaluate the pair together
 
 All active classes share the Bernoulli corrections and a cache of

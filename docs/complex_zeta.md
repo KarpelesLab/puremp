@@ -288,6 +288,9 @@ zeros, including zeros of even multiplicity.
 
 ### Isolating all zeros
 
+With `lfunctions` and `interval`, [finite spectral sums](explicit_formula.md)
+can use a certified table of positive zero ordinates.
+
 Use `interval.hardy_z_zeros(&tolerance, budget)` to certify all
 zeros even when the endpoints have the same sign. At the first
 failure of Gram's law, Z is negative at both g₁₂₆ and g₁₂₇. Searching

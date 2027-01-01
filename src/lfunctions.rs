@@ -17,6 +17,8 @@ mod arithmetic;
 mod characters;
 mod complex_l;
 mod euler;
+#[cfg(feature = "interval")]
+mod explicit;
 mod modular;
 mod quadratic;
 
@@ -24,5 +26,7 @@ pub use arithmetic::*;
 pub use characters::*;
 pub use complex_l::*;
 pub use euler::*;
+#[cfg(feature = "interval")]
+pub use explicit::*;
 pub use modular::*;
 pub use quadratic::{QuadraticIdealPlan, QuadraticZeta};

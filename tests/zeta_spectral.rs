@@ -1,0 +1,100 @@
+//! Certified positive zero tables and finite Landau sums.
+#![cfg(all(feature = "lfunctions", feature = "interval"))]
+use puremp::{Error, Float, Interval, RoundingMode::Nearest, lfunctions::ZetaZeroTable as Table};
+
+fn f(x: f64) -> Float {
+    Float::from_f64(x, 96, Nearest)
+}
+fn span(a: f64, b: f64) -> Interval {
+    Interval::new(f(a), f(b), 96)
+}
+fn small() -> puremp::Result<Table> {
+    Table::isolate(&span(0., 30.), &f(1e-20), 512)
+}
+
+#[test]
+fn certify_and_weight() -> puremp::Result<()> {
+    let table = small()?;
+    let zeros = table.ordinates();
+    assert_eq!(zeros.len(), 3);
+    assert_eq!(table.precision(), 96);
+    let subset = Table::from_brackets(&[zeros[0].clone(), zeros[2].clone()])?;
+    let count = subset.checked_exponential_sum(&f(0.))?;
+    assert_eq!(count.re.lower(), &f(2.));
+    assert_eq!(count.re.upper(), &f(2.));
+    assert!(count.im.contains_zero());
+    let a = table.checked_exponential_sum(&f(1.25))?;
+    let b = table.checked_exponential_sum(&f(-1.25))?;
+    assert!(a.re.intersect(&b.re).is_some());
+    assert!(a.im.intersect(&b.im.neg()).is_some());
+    let sum = table.checked_weighted_sum(|t| t.mul(&Interval::point(f(1.25))).checked_cos())?;
+    assert!(sum.intersect(&a.re).is_some());
+    let empty = Table::isolate(&span(0., 10.), &f(1e-9), 256)?;
+    assert!(empty.ordinates().is_empty());
+    assert!(empty.checked_weighted_sum(|_| panic!())?.upper().is_zero());
+    Ok(())
+}
+
+#[test]
+fn landau_finite_terms() -> puremp::Result<()> {
+    let table = small()?;
+    let h = f(30.);
+    let z = table.checked_landau_sum(2, &h)?;
+    // Direct evaluation using 110-digit ordinates.
+    assert_eq!(z.re.midpoint().to_f64(), 0.3834595052077103);
+    assert_eq!(z.im.midpoint().to_f64(), 0.13483983382480924);
+    for prime in [2, 3, 11] {
+        let log = Interval::point(f(prime as f64)).checked_ln()?;
+        let row = table.checked_landau_coefficients(prime, 12, &h)?;
+        assert_eq!(row.len(), 12);
+        for (k, x) in row.iter().enumerate() {
+            let m = (prime as u64).pow(1 + k as u32);
+            let direct = table.checked_landau_sum(m, &h)?;
+            assert!(x.mul(&log).intersect(&direct.re).is_some());
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn reject_unverified_data() -> puremp::Result<()> {
+    let table = small()?;
+    assert!(matches!(Table::from_brackets(&[]), Err(Error::Domain)));
+    assert!(matches!(
+        Table::from_brackets(&[span(10., 11.)]),
+        Err(Error::NoConvergence)
+    ));
+    assert!(matches!(
+        Table::from_brackets(&[span(14., 15.), span(14.5, 16.)]),
+        Err(Error::Domain)
+    ));
+    assert!(matches!(
+        Table::isolate(&span(-1., 4.), &f(1.), 32),
+        Err(Error::Domain)
+    ));
+    assert!(matches!(
+        table.checked_exponential_sum(&Float::nan(32)),
+        Err(Error::Domain)
+    ));
+    assert!(matches!(
+        table.checked_weighted_sum(|_| Ok(span(2., 1.))),
+        Err(Error::Domain)
+    ));
+    assert!(matches!(
+        table.checked_landau_sum(1, &f(30.)),
+        Err(Error::Domain)
+    ));
+    assert!(matches!(
+        table.checked_landau_sum(2, &f(24.)),
+        Err(Error::Domain)
+    ));
+    assert!(matches!(
+        table.checked_landau_coefficients(4, 3, &f(30.)),
+        Err(Error::Domain)
+    ));
+    assert!(matches!(
+        table.checked_landau_coefficients(7, 257, &f(30.)),
+        Err(Error::ResourceLimit)
+    ));
+    Ok(())
+}

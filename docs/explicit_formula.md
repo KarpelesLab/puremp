@@ -159,3 +159,41 @@ A smaller number of brackets may simply mean the table has gaps.
 After successful certification, each omitted inverse square is bounded
 by C = min(R, 1/(1+T²)), which improves the error to 2 R C^((n−2)/2).
 The table keeps its highest successful cutoff.
+
+### Signed sums for Dirichlet characters
+
+Use `DirichletZeroTable` to keep ordinates of either sign for one
+primitive character. For a complex character the negative ordinates
+are the reflections of the positive ordinates of its conjugate.
+The following example includes both sides of the critical line in height.
+
+```rust
+use puremp::{Float, Interval, RoundingMode::Nearest};
+use puremp::lfunctions::{DirichletCharacter, DirichletZeroTable, WeilKernel};
+let chi = DirichletCharacter::from_exponents(
+    5, 4, &[None, Some(0), Some(1), Some(3), Some(2)])?;
+let f = |x| Float::from_f64(x, 96, Nearest);
+let t = Interval::new(f(-10.), f(10.), 96);
+let mut table = DirichletZeroTable::isolate(&chi, &t, &f(1e-18), 1024)?;
+assert_eq!(table.ordinates().len(), 4);
+assert!(table.certify_through(&f(10.), 512)?);
+let test = WeilKernel::new(3, 4)?;
+let both = test.compare_character(&table, 512)?.intersection()?;
+assert!(both.re.upper() < &f(0.) && both.im.upper() < &f(0.));
+# Ok::<(), puremp::Error>(())
+```
+
+The prime sum now includes χ(m). Its absolute tail has the same
+majorant as for ζ, since |χ(m)| ≤ 1. For a nonprincipal character
+the pole term vanishes and the gamma term uses σ+a in place of σ,
+with a the parity. The transform (σ−ρ)^(−k−1) is evaluated at each
+stored ordinate exactly once. The real and imaginary parts are
+enclosed separately.
+
+The omitted-zero bound uses the real part of the logarithmic
+derivative of the entire completed function at 2. By reflection
+across the critical line this is the sum of Re(1/(2−ρ)) over the
+nontrivial zeros. Each term dominates |σ−ρ|^(−2) for σ ≥ 2. Removing
+the stored terms leaves a nonnegative mass R. Use the bound
+R C^((k−1)/2), with C = R or, after successful certification through
+height T, C = min(R, 1/(1+T²)).

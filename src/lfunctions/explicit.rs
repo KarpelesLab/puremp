@@ -9,6 +9,8 @@ use alloc::{vec, vec::Vec};
 
 mod count;
 pub use count::zeta_zero_count;
+mod dirichlet;
+pub use dirichlet::{DirichletWeilComparison, DirichletZeroTable};
 mod landau;
 mod weil;
 pub use weil::{WeilComparison, WeilKernel};
@@ -94,34 +96,20 @@ impl ZetaZeroTable {
     /// Each must certify a sign change and exclude zero from the derivative
     /// range. An inconclusive bracket gives [`Error::NoConvergence`].
     pub fn from_brackets(brackets: &[Interval]) -> Result<Self> {
-        if brackets.is_empty() {
-            return Err(Error::Domain);
-        }
         if brackets.len() > 1024 {
             return Err(Error::ResourceLimit);
         }
-        let mut precision = 1;
-        let mut last = &Float::zero(1);
-        for t in brackets {
-            precision = precision.max(valid(t)?);
-            if t.lower() <= last || t.lower() == t.upper() {
-                return Err(Error::Domain);
-            }
-            last = t.upper();
+        if brackets
+            .first()
+            .is_some_and(|x| x.lower() <= &Float::zero(1))
+        {
+            return Err(Error::Domain);
         }
-        for t in brackets {
-            let point =
-                |x: &Float| Interval::new(x.clone(), x.clone(), precision).checked_hardy_z();
-            let a = point(t.lower())?;
-            let b = point(t.upper())?;
-            if a.contains_zero()
-                || b.contains_zero()
-                || a.lower().is_sign_negative() == b.lower().is_sign_negative()
-                || t.checked_hardy_z_derivative()?.contains_zero()
-            {
-                return Err(Error::NoConvergence);
-            }
-        }
+        let precision = verify_brackets(
+            brackets,
+            Interval::checked_hardy_z,
+            Interval::checked_hardy_z_derivative,
+        )?;
         Ok(Self {
             ordinates: brackets.to_vec(),
             precision,
@@ -155,4 +143,47 @@ impl ZetaZeroTable {
         }
         Ok(finish(&total, self.precision))
     }
+}
+
+fn verify_brackets(
+    brackets: &[Interval],
+    value: impl Fn(&Interval) -> Result<Interval>,
+    slope: impl Fn(&Interval) -> Result<Interval>,
+) -> Result<u64> {
+    if brackets.is_empty() {
+        return Err(Error::Domain);
+    }
+    if brackets.len() > 8192 {
+        return Err(Error::ResourceLimit);
+    }
+    let mut precision = 1;
+    let mut last = None;
+    for t in brackets {
+        precision = precision.max(valid(t)?);
+        if last.is_some_and(|prev| t.lower() <= prev) || t.lower() == t.upper() {
+            return Err(Error::Domain);
+        }
+        last = Some(t.upper());
+    }
+    for t in brackets {
+        let point = |x: &Float| value(&Interval::new(x.clone(), x.clone(), precision));
+        let a = point(t.lower())?;
+        let b = point(t.upper())?;
+        if a.contains_zero()
+            || b.contains_zero()
+            || a.lower().is_sign_negative() == b.lower().is_sign_negative()
+            || slope(t)?.contains_zero()
+        {
+            return Err(Error::NoConvergence);
+        }
+    }
+    Ok(precision)
+}
+
+fn square(x: &B) -> Result<B> {
+    let mut y = x.mul(x)?;
+    if y.lo.is_sign_negative() {
+        y.lo = Float::zero(x.lo.precision());
+    }
+    Ok(y)
 }

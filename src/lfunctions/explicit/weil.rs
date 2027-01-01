@@ -123,10 +123,16 @@ impl WeilKernel {
 
     /// Gamma-factor contribution Σ_{j≥0} (σ+2j)^(−k−1).
     pub fn archimedean_term(&self, p: u64) -> Result<Interval> {
+        self.gamma_term(0, p)
+    }
+
+    pub(super) fn gamma_term(&self, parity: usize, p: u64) -> Result<Interval> {
         let w = work(p)?;
         let n = self.power + 1;
         let exponent = B::integer(n as u64, w).lo;
-        let shift = B::integer(self.sigma as u64, w).lo.checked_ldexp(-1)?;
+        let shift = B::integer(self.sigma as u64 + parity as u64, w)
+            .lo
+            .checked_ldexp(-1)?;
         let sum = B::at(|m| {
             exponent
                 .checked_hurwitz_zeta(&shift, w, m)?
@@ -154,6 +160,26 @@ impl WeilKernel {
 
     fn sum(&self, through: usize, coefficients: Option<&[crate::Int]>, p: u64) -> Result<Interval> {
         let w = work(p)?;
+        let mut total = B::integer(0, w);
+        let factorial = self.terms(through, w, |x, mut weight| {
+            if let Some(b) = coefficients {
+                let value = &b[x - 1];
+                weight = weight.mul(&B::at(|m| Ok(Float::from_int(value, w, m)))?)?;
+            }
+            total = total.add(&weight);
+            Ok(())
+        })?;
+        Ok(finish(&total.div(&factorial)?, p))
+    }
+
+    // Supply unnormalized weights to the accumulator. Only the final
+    // sum needs division by k!, returned once for all components.
+    pub(super) fn terms(
+        &self,
+        through: usize,
+        w: u64,
+        mut add: impl FnMut(usize, B) -> Result<()>,
+    ) -> Result<B> {
         if through == 0 {
             return Err(Error::Domain);
         }
@@ -166,7 +192,6 @@ impl WeilKernel {
         for i in 2..=self.power {
             factorial = factorial.mul(&num(i as u64))?;
         }
-        let mut total = num(0);
         for prime in primes_up_to(n) {
             // Each prime needs one logarithm, including all its powers.
             let base = num(prime);
@@ -175,16 +200,12 @@ impl WeilKernel {
             let mut term = pow(&log, self.power + 1)?.mul(&step)?;
             let (mut j, mut x) = (1, prime);
             loop {
-                let mut weight = if j == 1 {
+                let weight = if j == 1 {
                     term.clone()
                 } else {
                     term.mul(&pow(&num(j), self.power)?)?
                 };
-                if let Some(b) = coefficients {
-                    let value = &b[x as usize - 1];
-                    weight = weight.mul(&B::at(|m| Ok(Float::from_int(value, w, m)))?)?;
-                }
-                total = total.add(&weight);
+                add(x as usize, weight)?;
                 if x > n / prime {
                     break;
                 }
@@ -193,7 +214,7 @@ impl WeilKernel {
                 term = term.mul(&step)?;
             }
         }
-        Ok(finish(&total.div(&factorial)?, p))
+        Ok(factorial)
     }
 
     /// Upper bound on the omitted nonnegative prime sum after through ≥ 1.
@@ -228,14 +249,19 @@ impl WeilKernel {
     /// Sum 2 Re(σ−1/2−iγ)^(−k−1) over stored positive ordinates γ.
     pub fn zero_sum(&self, table: &ZetaZeroTable) -> Result<Interval> {
         let p = table.precision;
+        let sum = self.spectral_sum(&table.ordinates, p)?.0;
+        Ok(finish(&sum.add(&sum), p))
+    }
+
+    pub(super) fn spectral_sum(&self, ordinates: &[Interval], p: u64) -> Result<(B, B)> {
         let n = self.power + 1;
         let w = (work(p)? + u64::from(n) / 2).min(8192);
         let a = B::integer(2 * u64::from(self.sigma) - 1, w).div(&B::integer(2, w))?;
         let square = a.mul(&a)?;
-        let mut sum = B::integer(0, w);
-        for t in &table.ordinates {
+        let mut sum = (B::integer(0, w), B::integer(0, w));
+        for t in ordinates {
             let b = bounds(t, w);
-            let norm = square.add(&b.mul(&b)?);
+            let norm = square.add(&super::square(&b)?);
             let z = (a.div(&norm)?, b.div(&norm)?);
             let mut v = z.clone();
             for j in (0..n.ilog2()).rev() {
@@ -244,9 +270,10 @@ impl WeilKernel {
                     v = mul(&v, &z)?;
                 }
             }
-            sum = sum.add(&v.0);
+            sum.0 = sum.0.add(&v.0);
+            sum.1 = sum.1.add(&v.1);
         }
-        Ok(finish(&sum.add(&sum), p))
+        Ok(sum)
     }
 
     /// Bound all remaining nontrivial zeros by 2 R^((k+1)/2), using
@@ -256,11 +283,18 @@ impl WeilKernel {
     pub fn zero_tail_bound(&self, table: &ZetaZeroTable) -> Result<Float> {
         let p = table.precision;
         let w = work(p)?;
+        let r = B::point(&table.mass(w)?.hi);
+        Ok(self
+            .tail(&r, table.complete_through())?
+            .checked_ldexp(1)?
+            .round(p, Up))
+    }
+
+    pub(super) fn tail(&self, r: &B, complete: Option<&Float>) -> Result<Float> {
+        let w = r.lo.precision();
         let n = self.power + 1;
-        let mass = table.mass(w)?;
-        let r = B::point(&mass.hi);
         let mut cap = r.clone();
-        if let Some(t) = table.complete_through() {
+        if let Some(t) = complete {
             // Each omitted ordinate exceeds t, hence |σ−ρ|² ≥ 1+t².
             let one = B::integer(1, w);
             let h = B::point(t);
@@ -273,7 +307,7 @@ impl WeilKernel {
         if n % 2 == 1 {
             v = v.mul(&sqrt(&cap, w)?)?;
         }
-        Ok(v.hi.checked_ldexp(1)?.round(p, Up))
+        Ok(v.hi)
     }
 
     /// Compare both sides of the zeta explicit formula. Each side

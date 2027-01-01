@@ -39,6 +39,26 @@ fn rows(p: u64) {
         ce,
     );
 
+    let repeated: Vec<_> = x
+        .iter()
+        .take(128)
+        .flat_map(|v| std::iter::repeat_n(v.clone(), 32))
+        .collect();
+    let grouped = || {
+        Float::checked_softmax_cross_entropy_with_gradient(black_box(&repeated), 15, p, Nearest)
+            .unwrap()
+    };
+    let (loss, gradient) = grouped();
+    assert_eq!(
+        loss,
+        Float::checked_softmax_cross_entropy(&repeated, 15, p, Nearest).unwrap()
+    );
+    assert!(Float::sum(&gradient, p, Nearest).abs() < tolerance);
+    measure(
+        &format!("cross-entropy and gradient, 128 groups of 32, {p} bits"),
+        grouped,
+    );
+
     let entropy = || Float::checked_softmax_entropy(black_box(&x), p, Nearest).unwrap();
     let weights = Float::checked_softmax(&x, p, Nearest).unwrap();
     let logs = Float::checked_log_softmax(&x, p, Nearest).unwrap();

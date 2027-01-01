@@ -44,6 +44,11 @@ respect to xⱼ is −r/(1+r). The log of the normalizer never needs the
 large common offset. Each pass encloses the result with directed bounds.
 An ambiguous rounding triggers more working precision.
 
+For rows with runs of equal logits, the probability and log-probability
+kernels can evaluate one exponential per run and reuse the rounded result.
+The categorical gradient keeps the target class separate even in a run
+of equal maxima. Each occurrence contributes to the normalizer.
+
 | `Float` method | Result for logits x |
 | --- | --- |
 | `checked_softmax` | Probabilities pᵢ = wᵢ/(1+r) |

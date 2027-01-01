@@ -76,6 +76,15 @@ fn partition<const ENTROPY: bool>(xs: &[Float], pivot: usize, w: u64) -> Result<
     Ok(log)
 }
 
+// Probe the two ends and middle of a row. Missing a run here only
+// changes the amount of work. Every compressed group is checked in full.
+fn has_runs(xs: &[Float]) -> bool {
+    xs.len() >= 8
+        && [0, (xs.len() - 8) / 2, xs.len() - 8]
+            .into_iter()
+            .any(|i| xs[i..i + 8].windows(2).any(|pair| pair[0] == pair[1]))
+}
+
 // Keep the pivot term 1 out of the tail. In particular, a tiny
 // cross-entropy and its gradient survive rounding of 1 + tail to 1.
 struct Mass {
@@ -90,17 +99,23 @@ impl Mass {
     fn new(xs: &[Float], pivot: usize, w: u64) -> Result<Self> {
         let mut weights = Vec::with_capacity(xs.len());
         let one = B::integer(1, w);
-        let mut ties = 1;
-        for (i, x) in xs.iter().enumerate() {
-            if i == pivot {
-                continue;
+        let mut ties = 0;
+        let mut tail = BoundsSum::default();
+        for x in xs {
+            if x == &xs[pivot] {
+                ties += 1;
+                weights.push(one.clone());
+            } else {
+                let weight = super::stable::shifted_exp(x, &xs[pivot], w)?;
+                tail.push(&weight)?;
+                weights.push(weight);
             }
-            ties += usize::from(x == &xs[pivot]);
-            weights.push(super::stable::shifted_exp(x, &xs[pivot], w)?);
         }
-        let tail = sum(&weights, w)?;
+        if ties > 1 {
+            tail.push(&B::integer((ties - 1) as u64, w.max(64)))?;
+        }
+        let tail = tail.finish(w)?;
         let total = one.add(&tail);
-        weights.insert(pivot, one);
         Ok(Self {
             pivot,
             ties,
@@ -108,6 +123,73 @@ impl Mass {
             tail,
             total,
         })
+    }
+
+    // For probabilities and the categorical loss, repeated logits can
+    // also share the final rounding. Split out the target as a singleton
+    // because only its gradient includes the subtraction of one.
+    fn categorical(
+        xs: &[Float],
+        pivot: usize,
+        target: Option<usize>,
+        w: u64,
+    ) -> Result<(Self, Vec<usize>)> {
+        if !has_runs(xs) {
+            return Ok((Self::new(xs, pivot, w)?, Vec::new()));
+        }
+        let one = B::integer(1, w);
+        let mut counts = Vec::new();
+        let mut weights = Vec::new();
+        let mut start = 0;
+        let mut ties = 0;
+        let mut tail = BoundsSum::default();
+        for group in xs.chunk_by(|a, b| a == b) {
+            let x = &group[0];
+            let weight = if x == &xs[pivot] {
+                ties += group.len();
+                one.clone()
+            } else {
+                let weight = super::stable::shifted_exp(x, &xs[pivot], w)?;
+                if group.len() == 1 {
+                    tail.push(&weight)?;
+                } else {
+                    tail.push_scaled(&weight, &Int::from(group.len()))?;
+                }
+                weight
+            };
+            let end = start + group.len();
+            if let Some(i) = target.filter(|i| (start..end).contains(i)) {
+                if start < i {
+                    counts.push(i - start);
+                    weights.push(weight.clone());
+                }
+                counts.push(1);
+                weights.push(weight.clone());
+                if i + 1 < end {
+                    counts.push(end - i - 1);
+                    weights.push(weight);
+                }
+            } else {
+                counts.push(group.len());
+                weights.push(weight);
+            }
+            start = end;
+        }
+        if ties > 1 {
+            tail.push(&B::integer((ties - 1) as u64, w.max(64)))?;
+        }
+        let tail = tail.finish(w)?;
+        let total = one.add(&tail);
+        Ok((
+            Self {
+                pivot,
+                ties,
+                weights,
+                tail,
+                total,
+            },
+            counts,
+        ))
     }
 
     // Average the differences from a reference component. This keeps
@@ -127,20 +209,27 @@ impl Mass {
     fn probabilities(
         &self,
         target: Option<usize>,
+        counts: &[usize],
         p: u64,
         m: RoundingMode,
     ) -> Result<Option<Vec<Float>>> {
-        let mut row = Vec::with_capacity(self.weights.len());
+        let len = if counts.is_empty() {
+            self.weights.len()
+        } else {
+            counts.iter().sum()
+        };
+        let mut row = Vec::with_capacity(len);
         let w = self.total.lo.precision();
         let one = B::integer(1, w);
         let minus_one = one.lo.neg();
         let reciprocal = one.div(&self.total)?;
-        let cap = if self.ties.is_power_of_two() && self.ties < self.weights.len() {
+        let cap = if self.ties.is_power_of_two() && self.ties < len {
             Some(one.hi.checked_ldexp(-i64::from(self.ties.ilog2()))?)
         } else {
             None
         };
-        for (i, weight) in self.weights.iter().enumerate() {
+        for (index, weight) in self.weights.iter().enumerate() {
+            let i = row.len();
             let is_target = target == Some(i);
             let b = if is_target {
                 if self.pivot == i && self.ties == 1 {
@@ -177,7 +266,12 @@ impl Mass {
             if lo != hi {
                 return Ok(None);
             }
-            row.push(if lo.is_zero() { Float::zero(p) } else { lo });
+            let value = if lo.is_zero() { Float::zero(p) } else { lo };
+            if counts.is_empty() {
+                row.push(value);
+            } else {
+                row.resize(i + counts[index], value);
+            }
         }
         Ok(Some(row))
     }
@@ -207,7 +301,10 @@ impl Float {
     pub fn checked_softmax(xs: &[Self], p: u64, m: RoundingMode) -> Result<Vec<Self>> {
         let i = maximum(xs)?;
         let p = p.max(1);
-        certify(p, |w| Mass::new(xs, i, w)?.probabilities(None, p, m))
+        certify(p, |w| {
+            let (mass, counts) = Mass::categorical(xs, i, None, w)?;
+            mass.probabilities(None, &counts, p, m)
+        })
     }
 
     /// Correctly rounded natural logarithms of softmax probabilities.
@@ -219,12 +316,21 @@ impl Float {
         certify(p, |w| {
             let log_total = partition::<false>(xs, i, w)?;
             let mut row = Vec::with_capacity(xs.len());
-            for x in xs {
-                let gap = difference(&xs[i], x, w)?;
-                let Some(value) = loss(&gap, &log_total, p, m, true)? else {
-                    return Ok(None);
-                };
-                row.push(value);
+            let evaluate = |x| loss(&difference(&xs[i], x, w)?, &log_total, p, m, true);
+            if has_runs(xs) {
+                for group in xs.chunk_by(|a, b| a == b) {
+                    let Some(value) = evaluate(&group[0])? else {
+                        return Ok(None);
+                    };
+                    row.resize(row.len() + group.len(), value);
+                }
+            } else {
+                for x in xs {
+                    let Some(value) = evaluate(x)? else {
+                        return Ok(None);
+                    };
+                    row.push(value);
+                }
             }
             Ok(Some(row))
         })
@@ -270,13 +376,13 @@ impl Float {
         let x = xs.get(target).ok_or(Error::Domain)?;
         let p = p.max(1);
         certify(p, |w| {
-            let mass = Mass::new(xs, i, w)?;
+            let (mass, counts) = Mass::categorical(xs, i, Some(target), w)?;
             let gap = difference(&xs[i], x, w)?;
             let Some(loss) = loss(&gap, &mass.log_total(w)?, p, m, false)? else {
                 return Ok(None);
             };
             Ok(mass
-                .probabilities(Some(target), p, m)?
+                .probabilities(Some(target), &counts, p, m)?
                 .map(|gradient| (loss, gradient)))
         })
     }

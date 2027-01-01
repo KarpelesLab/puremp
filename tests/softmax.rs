@@ -200,6 +200,20 @@ fn grouped_and_interleaved_logits() -> Result<()> {
                 ce,
                 F::checked_softmax_cross_entropy_with_gradient(&grouped, 1, p, m)?.0
             );
+            let order = [1, 3, 7, 0, 5, 2, 4, 6];
+            let probabilities = F::checked_softmax(&grouped, p, m)?;
+            let other = F::checked_softmax(&shuffled, p, m)?;
+            for (i, &j) in order.iter().enumerate() {
+                assert_eq!(probabilities[i], other[j]);
+                let (loss, gradient) =
+                    F::checked_softmax_cross_entropy_with_gradient(&grouped, i, p, m)?;
+                let (reference, rotated) =
+                    F::checked_softmax_cross_entropy_with_gradient(&shuffled, j, p, m)?;
+                assert_eq!(loss, reference);
+                for (k, &l) in order.iter().enumerate() {
+                    assert_eq!(gradient[k], rotated[l]);
+                }
+            }
             let log = F::checked_log_softmax(&grouped, p, m)?;
             assert_eq!(log[7], F::checked_log_softmax(&shuffled, p, m)?[2]);
         }

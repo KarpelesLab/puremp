@@ -69,6 +69,8 @@ test('web module initializes from a Wasm response and evaluates expressions', as
     assert.equal(logits.softmaxKlDivergenceWithGradients(logits, 72).dy.get(0).toNumber(), 0);
     assert.ok(logits.softmaxEntropyWithGradient(72).gradient.get(0).toNumber() < 0);
     assert.ok(logits.logSoftmaxVjp(logits, 72).get(0).toNumber() > 0);
+    assert.equal(logits.entmax15(72).get(1).toNumber(), 0);
+    assert.equal(logits.sparsemaxLossWithGradient(1, 72).gradient.get(1).toNumber(), -1);
     assert.equal(integrate(t => t.mul(t), new Float("0", 72), x, 72,
         new Float("0.00000001", 72)).value.toFixed(6), "0.333333");
     const d = Distribution.exponential(x);

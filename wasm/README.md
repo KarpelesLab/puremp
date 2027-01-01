@@ -396,6 +396,11 @@ the other arguments. Scalar methods default to the input precision.
   indices. The combined result exposes independent `loss` and `gradient`
   handles. For nonnegative class weights use `softmaxWeightedCrossEntropy`
   or `softmaxWeightedCrossEntropyWithGradient` with a second vector.
+- `sparsemax` and `entmax15` can give exact zero probabilities. Both have
+  `Jvp(direction, …)`, `Loss(target, …)` and `LossWithGradient(target, …)`
+  variants, for example `entmax15LossWithGradient(0, 80)`. At a support
+  boundary `sparsemaxJvp` throws. Use `sparsemaxDirectionalDerivative`
+  for the derivative from the right.
 - `softmaxEntropyWithGradient` exposes `loss` (entropy) and `gradient`.
   `softmaxKlDivergenceWithGradients(other, …)` and
   `cosineSimilarityWithGradients(other, …)` return `value` and independent

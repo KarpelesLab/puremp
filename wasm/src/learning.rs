@@ -31,6 +31,11 @@ macro_rules! vectors {
 }
 
 vectors! {
+    sparsemax => sparsemax: checked_sparsemax;
+    sparsemax_jvp => sparsemaxJvp: checked_sparsemax_jvp, direction:FloatVector;
+    sparsemax_directional => sparsemaxDirectionalDerivative: checked_sparsemax_directional_derivative, direction:FloatVector;
+    entmax15 => entmax15: checked_entmax15;
+    entmax15_jvp => entmax15Jvp: checked_entmax15_jvp, direction:FloatVector;
     softmax => softmax: checked_softmax;
     log_softmax => logSoftmax: checked_log_softmax;
     softmax_jvp => softmaxJvp: checked_softmax_jvp, direction:FloatVector;
@@ -59,6 +64,51 @@ impl LossGradient {
         self.1.copy()
     }
 }
+
+macro_rules! categorical {
+    ($loss:ident => $loss_js:ident: $one:ident, $pair:ident => $pair_js:ident: $both:ident) => {
+        #[wasm_bindgen]
+        impl FloatVector {
+            #[wasm_bindgen(js_name=$loss_js)]
+            pub fn $loss(
+                &self,
+                target: f64,
+                precision: f64,
+                mode: Option<String>,
+            ) -> JsResult<Float> {
+                Float::wrap(F::$one(
+                    &self.0,
+                    index(target)?,
+                    bits(precision)?,
+                    rounding(mode)?,
+                )?)
+            }
+            #[wasm_bindgen(js_name=$pair_js)]
+            pub fn $pair(
+                &self,
+                target: f64,
+                precision: f64,
+                mode: Option<String>,
+            ) -> JsResult<LossGradient> {
+                let (loss, g) =
+                    F::$both(&self.0, index(target)?, bits(precision)?, rounding(mode)?)?;
+                Ok(LossGradient(Float::wrap(loss)?, vector(g)?))
+            }
+        }
+    };
+}
+categorical!(
+    softmax_cross_entropy => softmaxCrossEntropy: checked_softmax_cross_entropy,
+    softmax_gradient => softmaxCrossEntropyWithGradient: checked_softmax_cross_entropy_with_gradient
+);
+categorical!(
+    sparsemax_loss => sparsemaxLoss: checked_sparsemax_loss,
+    sparsemax_gradient => sparsemaxLossWithGradient: checked_sparsemax_loss_with_gradient
+);
+categorical!(
+    entmax15_loss => entmax15Loss: checked_entmax15_loss,
+    entmax15_gradient => entmax15LossWithGradient: checked_entmax15_loss_with_gradient
+);
 
 /// A scalar and its two gradients, in input order.
 #[wasm_bindgen]
@@ -143,35 +193,6 @@ impl FloatVector {
             bits(precision)?,
             rounding(mode)?,
         )?)
-    }
-    #[wasm_bindgen(js_name=softmaxCrossEntropy)]
-    pub fn softmax_cross_entropy(
-        &self,
-        target: f64,
-        precision: f64,
-        mode: Option<String>,
-    ) -> JsResult<Float> {
-        Float::wrap(F::checked_softmax_cross_entropy(
-            &self.0,
-            index(target)?,
-            bits(precision)?,
-            rounding(mode)?,
-        )?)
-    }
-    #[wasm_bindgen(js_name=softmaxCrossEntropyWithGradient)]
-    pub fn softmax_gradient(
-        &self,
-        target: f64,
-        precision: f64,
-        mode: Option<String>,
-    ) -> JsResult<LossGradient> {
-        let (loss, g) = F::checked_softmax_cross_entropy_with_gradient(
-            &self.0,
-            index(target)?,
-            bits(precision)?,
-            rounding(mode)?,
-        )?;
-        Ok(LossGradient(Float::wrap(loss)?, vector(g)?))
     }
     #[wasm_bindgen(js_name=softmaxWeightedCrossEntropy)]
     pub fn weighted_loss(

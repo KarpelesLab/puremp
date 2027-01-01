@@ -1158,6 +1158,24 @@ test('Gaussian and logistic activations and stable categorical gradients', () =>
     assert.throws(() => x.softmax(0));
 });
 
+test('sparse predictions, support changes and loss gradients', () => {
+    const x = new FloatVector(), v = new FloatVector();
+    for (const y of [1, 0, 0]) x.push(f(y));
+    for (const y of [0, 1, 0]) v.push(f(y));
+    assert.equal(x.sparsemax(80).get(0).toNumber(), 1);
+    assert.throws(() => x.sparsemaxJvp(v, 80));
+    assert.equal(x.sparsemaxDirectionalDerivative(v, 80).get(0).toNumber(), -.5);
+    assert.equal(x.sparsemaxLoss(1, 80).toNumber(), 1);
+    assert.equal(x.sparsemaxLossWithGradient(1, 80).gradient.get(1).toNumber(), -1);
+    const result = x.entmax15LossWithGradient(0, 80);
+    assert.equal(result.loss.compare(x.entmax15Loss(0, 80)), 0);
+    const gradient = result.gradient;
+    result.free();
+    assert.equal(gradient.get(1).compare(x.entmax15(80).get(1)), 0);
+    assert.ok(x.entmax15Jvp(v, 80).get(1).toNumber() > 0);
+    assert.throws(() => x.entmax15Loss(3, 80));
+});
+
 test('normalization and probability Jacobian products', () => {
     const x = new FloatVector(), v = new FloatVector(), same = new FloatVector();
     for (const y of [3, 4]) x.push(f(y));

@@ -279,3 +279,130 @@ fn soft_targets_at_extreme_logits() -> Result<()> {
     assert_eq!(y[2], f(-0.25).round(53, Nearest).next_up());
     Ok(())
 }
+
+const MODES: [puremp::RoundingMode; 5] = [
+    Nearest,
+    TowardNegative,
+    TowardPositive,
+    TowardZero,
+    AwayFromZero,
+];
+
+#[test]
+fn log_softmax_pullback() -> Result<()> {
+    for m in MODES {
+        for p in [1, 5, 53, 173] {
+            for x in [
+                [1., 0., 3.],
+                [0.; 3],
+                [10000., 0., 0.],
+                [10000., 10000., 0.],
+            ] {
+                let x = x.map(f);
+                for i in 0..x.len() {
+                    let mut v = [0.; 3].map(f);
+                    v[i] = f(-1.);
+                    assert_eq!(
+                        F::checked_log_softmax_vjp(&x, &v, p, m)?,
+                        F::checked_softmax_cross_entropy_with_gradient(&x, i, p, m)?.1
+                    );
+                }
+                let v = [1., 2., -3.].map(f);
+                assert_eq!(
+                    F::checked_log_softmax_vjp(&x, &v, p, m)?,
+                    v.map(|z| z.round(p, m))
+                );
+            }
+            let x = [0.; 3].map(f);
+            let v = [6., 3., -2.].map(|z| f(z).ldexp(50000));
+            let expected = [11., 2., -13.].map(|z| f(z).div(&f(3.), p, m).ldexp(50000));
+            assert_eq!(F::checked_log_softmax_vjp(&x, &v, p, m)?, expected);
+        }
+    }
+    let v = [1., 0.5, 0.5].map(f);
+    let x = [10000., 10000., 0.].map(f);
+    let g = F::checked_log_softmax_vjp(&x, &v, 53, TowardNegative)?;
+    assert!(g[0] > f(0.) && g[0] < f(1.).ldexp(-14000));
+    assert_eq!(g[1], f(-0.5));
+    assert_eq!(g[2], f(0.5).round(53, Nearest).next_down());
+    Ok(())
+}
+
+#[test]
+fn entropy_and_kl_gradients() -> Result<()> {
+    let x = [1., 3., 0., 1.].map(f);
+    let y = [3., 1., 1., 0.].map(f);
+    for m in MODES {
+        for p in [2, 53, 144] {
+            let (h, g) = F::checked_softmax_entropy_with_gradient(&x, p, m)?;
+            assert_eq!(h, F::checked_softmax_entropy(&x, p, m)?);
+            assert_eq!(
+                g,
+                F::checked_softmax_jvp(&x, &x.clone().map(|z| z.neg()), p, m)?
+            );
+            let (kl, dx, dy) = F::checked_softmax_kl_divergence_with_gradients(&x, &y, p, m)?;
+            assert_eq!(kl, F::checked_softmax_kl_divergence(&x, &y, p, m)?);
+            let diff = [f(-2.), f(2.), f(-1.), f(1.)];
+            assert_eq!(dx, F::checked_softmax_jvp(&x, &diff, p, m)?);
+            let a = F::checked_softmax(&x, 300, Nearest)?;
+            let b = F::checked_softmax(&y, 300, Nearest)?;
+            for i in 0..x.len() {
+                assert_eq!(dy[i], b[i].sub(&a[i], p, m));
+            }
+            let shifted = [4., 6., 3., 4.].map(f);
+            let zeros = vec![F::zero(p); 4];
+            assert_eq!(
+                F::checked_softmax_kl_divergence_with_gradients(&x, &shifted, p, m)?,
+                (F::zero(p), zeros.clone(), zeros)
+            );
+            let permuted = [4., 3., 6., 4.].map(f);
+            let (_, _, grad) =
+                F::checked_softmax_kl_divergence_with_gradients(&x, &permuted, p, m)?;
+            assert_eq!(grad[0], F::zero(p));
+            assert!(!grad[0].is_sign_negative());
+            assert_eq!(grad[3], F::zero(p));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn kl_small_probability_differences() -> Result<()> {
+    let x = [10000., 10000., 0.].map(f);
+    let y = [10000., 10000., 1.].map(f);
+    for m in MODES {
+        let (d, dx, dy) = F::checked_softmax_kl_divergence_with_gradients(&x, &y, 53, m)?;
+        assert!(d > f(0.) && d < f(1.).ldexp(-14000));
+        assert!(dx[0] > f(0.) && dx[2] < f(0.));
+        assert!(dy[0] < f(0.) && dy[2] > f(0.));
+        assert_eq!(dy[0], dy[1]);
+        assert_eq!(d, F::checked_softmax_kl_divergence(&x, &y, 53, m)?);
+        let (h, g) = F::checked_softmax_entropy_with_gradient(&[f(10000.), f(0.)], 53, m)?;
+        assert!(h > f(0.) && g[0] < f(0.) && g[1] > f(0.));
+    }
+    Ok(())
+}
+
+#[test]
+fn gradient_validation() {
+    let x = [f(1.)];
+    let bad = [F::nan(50)];
+    for y in [&[][..], &bad] {
+        assert_eq!(
+            F::checked_log_softmax_vjp(&x, y, 53, Nearest),
+            Err(Error::Domain)
+        );
+        assert_eq!(
+            F::checked_softmax_entropy_with_gradient(y, 53, Nearest),
+            Err(Error::Domain)
+        );
+        assert_eq!(
+            F::checked_softmax_kl_divergence_with_gradients(&x, y, 53, Nearest),
+            Err(Error::Domain)
+        );
+    }
+    assert_eq!(
+        F::checked_log_softmax_vjp(&x, &x, u64::MAX, Nearest),
+        Err(Error::ResourceLimit)
+    );
+}

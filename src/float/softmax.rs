@@ -4,6 +4,7 @@ use crate::{Error, Int, Result, special::bounds::Bounds as B};
 use RoundingMode::{TowardNegative as Down, TowardPositive as Up};
 use alloc::vec::Vec;
 
+mod backward;
 mod targets;
 
 fn maximum(xs: &[Float]) -> Result<usize> {
@@ -200,6 +201,21 @@ impl Mass {
             terms.push(&weight.mul(x)?)?;
         }
         terms.finish(w)?.div(&self.total)
+    }
+
+    // Exclude all maxima, including tied ones. Subtracting the integer
+    // part from the rounded total could lose the entire remainder.
+    fn below_max(&self, xs: &[Float], w: u64) -> Result<B> {
+        if self.ties == 1 {
+            return Ok(self.tail.clone());
+        }
+        let mut tail = BoundsSum::default();
+        for (x, weight) in xs.iter().zip(&self.weights) {
+            if x != &xs[self.pivot] {
+                tail.push(weight)?;
+            }
+        }
+        tail.finish(w)
     }
 
     fn log_total(&self, w: u64) -> Result<B> {
@@ -428,28 +444,7 @@ impl Float {
         p: u64,
         m: RoundingMode,
     ) -> Result<Self> {
-        let i = maximum(xs)?;
-        let j = maximum(ys)?;
-        if xs.len() != ys.len() {
-            return Err(Error::Domain);
-        }
-        let p = p.max(1);
-        certify(p, |w| {
-            // Form the difference of the two shifted logits with
-            // one final rounding, including for large common offsets.
-            let mut gaps = Vec::with_capacity(xs.len());
-            for (x, y) in xs.iter().zip(ys) {
-                let terms = [x.clone(), xs[i].neg(), ys[j].clone(), y.neg()];
-                gaps.push(B::at(|r| Self::checked_sum(&terms, w, r))?);
-            }
-            if gaps.iter().all(|d| d.lo.is_zero() && d.hi.is_zero()) {
-                return Ok(Some(Self::zero(p)));
-            }
-            let a = Mass::new(xs, i, w)?;
-            let log_b = partition::<false>(ys, j, w)?;
-            let mean = a.mean(&gaps, w)?;
-            round(&mean.add(&log_b.sub(&a.log_total(w)?)), p, m)
-        })
+        backward::kl::<false>(xs, ys, p.max(1), m).map(|(loss, _, _)| loss)
     }
 }
 

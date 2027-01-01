@@ -57,17 +57,7 @@ impl Target {
         }
         let w = mass.total.lo.precision();
         let high = &xs[mass.pivot];
-        let tail = if mass.ties == 1 {
-            mass.tail.clone()
-        } else {
-            let mut tail = BoundsSum::default();
-            for (x, weight) in xs.iter().zip(&mass.weights) {
-                if x != high {
-                    tail.push(weight)?;
-                }
-            }
-            tail.finish(w)?
-        };
+        let tail = mass.below_max(xs, w)?;
         let total = B::point(&exact(&self.total));
         let denom = mass.total.mul(&total)?;
         let mut row = Vec::with_capacity(xs.len());

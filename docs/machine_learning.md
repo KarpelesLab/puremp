@@ -59,11 +59,26 @@ of equal maxima. Each occurrence contributes to the normalizer.
 | `checked_softmax_kl_divergence` | D(p ∥ q) where q is the softmax of a second logit vector |
 | `checked_softmax_jvp` | pᵢ (vᵢ − Σ pⱼvⱼ) for a direction v |
 | `checked_log_softmax_jvp` | vᵢ − Σ pⱼvⱼ |
+| `checked_log_softmax_vjp` | vᵢ − pᵢ Σ vⱼ |
+| `checked_softmax_entropy_with_gradient` | Entropy H and gradient −pᵢ (log pᵢ + H) |
+| `checked_softmax_kl_divergence_with_gradients` | Divergence D, then pᵢ (log(pᵢ/qᵢ) − D) and qᵢ − pᵢ |
 
 The softmax Jacobian is symmetric. Its Jacobian-vector product (JVP)
 therefore also gives the reverse-mode gradient for an upstream vector
 v and the Hessian-vector product of the categorical cross-entropy.
 Both products use linear storage. No dense Jacobian is formed.
+
+Log-softmax has a nonsymmetric Jacobian. Use its vector-Jacobian product
+(VJP) in a backward pass. The sum of the upstream derivatives is exact
+and subject to the alignment limits given below for normalization.
+Passing −1 at the target class and zero elsewhere gives the categorical
+cross-entropy gradient.
+
+For distillation, pass the teacher logits first to the KL function.
+The final vector is the gradient with respect to the student logits.
+A common shift of either input leaves the answer unchanged. On refinement,
+equal exponential terms cancel before the normalizers are subtracted,
+so permuted logits can give exact zero components.
 
 All classes are active. To omit a class, remove its logit and the
 corresponding direction entry before calling these functions. Invalid

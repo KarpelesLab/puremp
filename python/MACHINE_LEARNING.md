@@ -178,7 +178,10 @@ aligns and stores the data once. `apply_window` visits the last
 `width` keys through the current position without building a mask.
 `weights_window` lists probabilities from the oldest visible key,
 padding on the right with zeros to `min(width, plan.key_count)` columns.
-Both window methods accept `threads`.
+All plan evaluations accept `threads`. Use `jvp` and `vjp` to differentiate
+with a fixed mask, or `jvp_window` and `vjp_window` for a sliding window.
+Pass the full key and value directions. The returned key and value
+gradients include zeros for keys outside every window.
 
 ```pycon
 >>> plan = ml.AttentionPlan(k, v)
@@ -204,6 +207,10 @@ True
 >>> dq, dk, dv = ml.scaled_dot_product_attention_vjp(q, k, v, ones, causal_offset=0)
 >>> dq == dy, dk == zero, dv == FloatMatrix([[1.5], [.5]])
 (True, True, True)
+>>> plan.jvp_window(q, ones, zero, zero, 0, 2, threads=0) == dy
+True
+>>> plan.vjp_window(q, ones, 0, 2) == (dq, dk, dv)
+True
 
 ```
 

@@ -123,6 +123,28 @@ static void attention(PurempFMatrix *x, PurempFMatrix *v) {
     PurempFMatrix *y = puremp_fmatrix_scaled_dot_product_attention(x, v, v, mask, 4, SIZE_MAX, 53, 0, 0);
     assert(!puremp_attention_plan_new(NULL, v));
     PurempAttentionPlan *plan = puremp_attention_plan_new(v, v);
+    check(puremp_attention_plan_weights_parallel(plan, x, mask, 4, SIZE_MAX, 53, 0, 0),
+          2, 2, (double[]){0, 1, 1, 0});
+    check(puremp_attention_plan_jvp(plan, x, v, v, v, mask, 4, SIZE_MAX, 53, 0, 0),
+          2, 2, (double[]){0, 1, 1, 0});
+    check(puremp_attention_plan_jvp_window(plan, x, v, v, v, 0, 1, 53, 0, 1),
+          2, 2, (double[]){1, 0, 0, 1});
+    assert(!puremp_attention_plan_jvp(plan, x, v, v, NULL, mask, 4, SIZE_MAX, 53, 0, 0));
+    dk = x;
+    dv = v;
+    assert(!puremp_attention_plan_vjp(plan, x, v, mask, 3, SIZE_MAX, 53, 0, 0, &dk, &dv));
+    assert(!puremp_attention_plan_vjp(plan, x, v, mask, 4, SIZE_MAX, 53, 0, 0, &dk, &dk));
+    assert(!puremp_attention_plan_vjp_window(plan, x, v, 0, 0, 53, 0, 1, &dk, &dv));
+    assert(!puremp_attention_plan_vjp_window(plan, x, v, 0, 1, 53, 0, 1, NULL, &dv));
+    assert(dk == x && dv == v);
+    check(puremp_attention_plan_vjp(plan, x, v, mask, 4, SIZE_MAX, 53, 0, 1, &dk, &dv),
+          2, 2, (double[]){0, 0, 0, 0});
+    check(dk, 2, 2, (double[]){0, 0, 0, 0});
+    check(dv, 2, 2, (double[]){0, 1, 1, 0});
+    check(puremp_attention_plan_vjp_window(plan, x, v, 0, 1, 53, 0, 0, &dk, &dv),
+          2, 2, (double[]){0, 0, 0, 0});
+    check(dk, 2, 2, (double[]){0, 0, 0, 0});
+    check(dv, 2, 2, (double[]){1, 0, 0, 1});
     puremp_fmatrix_free(v);
     assert(plan && !puremp_attention_plan_apply_window(plan, x, 0, 0, 53, 0));
     assert(!puremp_attention_plan_weights(plan, x, mask, 3, SIZE_MAX, 53, 0));

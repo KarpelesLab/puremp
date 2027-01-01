@@ -48,6 +48,11 @@ _AP = _plan.ptr
 _plan.optional("new", _AP, _FM, _FM)
 _plan.optional("apply", _FM, _AP, _FM, *_mask_args, _Size)
 _plan.optional("weights", _FM, _AP, _FM, *_mask_args)
+_plan.optional("weights_parallel", _FM, _AP, _FM, *_mask_args, _Size)
+for _suffix, _args in (("", _mask_args), ("_window", (_Size, _Size, _U64, _CInt))):
+    _plan.optional("jvp" + _suffix, _FM, _AP, _FM, _FM, _FM, _FM, *_args, _Size)
+    _plan.optional("vjp" + _suffix, _FM, _AP, _FM, _FM, *_args, _Size,
+                   _ct.POINTER(_FM), _ct.POINTER(_FM))
 _plan.optional("apply_window", _FM, _AP, _FM, _Size, _Size, _U64, _CInt)
 for _name in ("apply_window_parallel", "weights_window"):
     _plan.optional(_name, _FM, _AP, _FM, _Size, _Size, _U64, _CInt, _Size)
@@ -319,16 +324,18 @@ class AttentionPlan(_Handle):
         object.__setattr__(obj, "_bits", max(keys.precision, values.precision))
         return obj
 
-    def _query(self, name, q, precision, rounding, *, mask=None, offset=None, width=None, after=()):
-        if not isinstance(q, FloatMatrix):
-            raise TypeError("expected FloatMatrix queries")
-        if name in ("apply_window", "apply_window_parallel", "weights_window"):
+    def _query(self, name, q, precision, rounding, *, mask=None, offset=None, width=None,
+               operands=(), after=()):
+        if not all(isinstance(x, FloatMatrix) for x in (q, *operands)):
+            raise TypeError("expected FloatMatrix operands")
+        if "_window" in name:
             args = _size(offset), _size(width)
         else:
             args = _mask_data(q.rows, self.key_count, mask, offset)
-        default = self._key_bits if name in ("weights", "weights_window") else self._bits
-        p = max(q.precision, default) if precision is None else _precision(precision)
-        ptr = _plan.require(name)(self, q, *args, p, _mode(rounding, RoundingMode), *after)
+        default = self._key_bits if name.startswith("weights") else self._bits
+        p = (max(default, q.precision, *(x.precision for x in operands))
+             if precision is None else _precision(precision))
+        ptr = _plan.require(name)(self, q, *operands, *args, p, _mode(rounding, RoundingMode), *after)
         return FloatMatrix._own(ptr, ValueError)
 
     def apply(self, queries, *, mask=None, causal_offset=None, precision=None,
@@ -338,9 +345,12 @@ class AttentionPlan(_Handle):
                            offset=causal_offset, after=(_size(threads),))
 
     def weights(self, queries, *, mask=None, causal_offset=None, precision=None,
-                rounding=RoundingMode.NEAREST):
+                rounding=RoundingMode.NEAREST, threads=1):
         """Query-by-key attention probabilities."""
-        return self._query("weights", queries, precision, rounding, mask=mask, offset=causal_offset)
+        threads = _size(threads)
+        name, after = ("weights", ()) if threads == 1 else ("weights_parallel", (threads,))
+        return self._query(name, queries, precision, rounding, mask=mask, offset=causal_offset,
+                           after=after)
 
     def apply_window(self, queries, offset, width, *, precision=None, rounding=RoundingMode.NEAREST,
                      threads=1):
@@ -356,6 +366,36 @@ class AttentionPlan(_Handle):
         """Window probabilities in increasing key order, with zero padding on the right."""
         return self._query("weights_window", queries, precision, rounding, offset=offset, width=width,
                            after=(_size(threads),))
+
+    def jvp(self, queries, dq, dk, dv, *, mask=None, causal_offset=None, precision=None,
+            rounding=RoundingMode.NEAREST, threads=1):
+        """Differentiate apply along full-size directions (dq, dk, dv)."""
+        return self._query("jvp", queries, precision, rounding, mask=mask, offset=causal_offset,
+                           operands=(dq, dk, dv), after=(_size(threads),))
+
+    def jvp_window(self, queries, dq, dk, dv, offset, width, *, precision=None,
+                   rounding=RoundingMode.NEAREST, threads=1):
+        """Differentiate apply_window along full-size directions (dq, dk, dv)."""
+        return self._query("jvp_window", queries, precision, rounding, offset=offset, width=width,
+                           operands=(dq, dk, dv), after=(_size(threads),))
+
+    def _reverse(self, name, queries, upstream, precision, rounding, threads, **kwargs):
+        dk, dv = _FM(), _FM()
+        dq = self._query(name, queries, precision, rounding, operands=(upstream,),
+                         after=(_size(threads), _ct.byref(dk), _ct.byref(dv)), **kwargs)
+        return dq, FloatMatrix._own(dk), FloatMatrix._own(dv)
+
+    def vjp(self, queries, upstream, *, mask=None, causal_offset=None, precision=None,
+            rounding=RoundingMode.NEAREST, threads=1):
+        """Return gradients (dq, dk, dv) for an upstream matrix shaped like the output."""
+        return self._reverse("vjp", queries, upstream, precision, rounding, threads,
+                             mask=mask, offset=causal_offset)
+
+    def vjp_window(self, queries, upstream, offset, width, *, precision=None,
+                   rounding=RoundingMode.NEAREST, threads=1):
+        """Return full-size gradients (dq, dk, dv) of apply_window."""
+        return self._reverse("vjp_window", queries, upstream, precision, rounding, threads,
+                             offset=offset, width=width)
 
 
 def attention_weights(queries, keys, *, mask=None, causal_offset=None, precision=None,

@@ -211,6 +211,37 @@ class LearningTests(unittest.TestCase):
         with self.assertRaises(TypeError):
             plan.weights([[]])
 
+    def test_cached_attention_gradients(self):
+        q = FloatMatrix([[0], [1]], 53)
+        k = FloatMatrix([[0], [0], [1]], 58)
+        v = FloatMatrix([[2, 3], [4, 7], [6, 11]], 92)
+        g = FloatMatrix([[1, 1], [0, 1]], 105)
+        dk = FloatMatrix([[1], [0], [.25]], 124)
+        plan = ml.AttentionPlan(k, v)
+        mask = [[1, 1, 0], [0, 1, 1]]
+        y = ml.scaled_dot_product_attention_jvp(q, k, v, q, dk, v, mask=mask)
+        grad = ml.scaled_dot_product_attention_vjp(q, k, v, g, mask=mask)
+        for n in {0, 1, min(2, parallel_threads())}:
+            self.assertEqual(plan.weights(q, mask=mask, threads=n), plan.weights(q, mask=mask))
+            self.assertEqual(plan.jvp(q, q, dk, v, mask=mask, threads=n), y)
+            a = plan.jvp_window(q, q, dk, v, 1, 2, threads=n)
+            self.assertEqual(a, y)
+            self.assertEqual(a.precision, 124)
+            self.assertEqual(plan.vjp(q, g, mask=mask, threads=n), grad)
+            result = plan.vjp_window(q, g, 1, 2, threads=n)
+            self.assertEqual(result, grad)
+            self.assertEqual([x.precision for x in result], [105] * 3)
+            self.assertEqual(plan.vjp(q, g, causal_offset=0, precision=61, threads=n),
+                             plan.vjp_window(q, g, 0, 3, precision=61))
+        with self.assertRaises(ValueError):
+            plan.jvp_window(q, q, dk, v, 0, 0)
+        with self.assertRaises(ValueError):
+            plan.vjp(q, v)
+        with self.assertRaises(TypeError):
+            plan.vjp_window(q, [[1]], 0, 1)
+        with self.assertRaises(TypeError):
+            plan.jvp(q, 1, dk, v)
+
     def test_attention_derivatives(self):
         q = FloatMatrix([[0], [1]], 70)
         k = FloatMatrix([[0], [0], [1]], 60)

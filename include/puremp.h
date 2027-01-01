@@ -2086,6 +2086,9 @@ void puremp_attention_plan_free(PurempAttentionPlan *plan);
 PurempFMatrix *puremp_attention_plan_weights(const PurempAttentionPlan *plan,
     const PurempFMatrix *queries, const uint8_t *mask, size_t count, size_t causal_offset,
     uint64_t precision, int rounding);
+PurempFMatrix *puremp_attention_plan_weights_parallel(const PurempAttentionPlan *plan,
+    const PurempFMatrix *queries, const uint8_t *mask, size_t count, size_t causal_offset,
+    uint64_t precision, int rounding, size_t threads);
 PurempFMatrix *puremp_attention_plan_apply(const PurempAttentionPlan *plan,
     const PurempFMatrix *queries, const uint8_t *mask, size_t count, size_t causal_offset,
     uint64_t precision, int rounding, size_t threads);
@@ -2112,6 +2115,25 @@ PurempFMatrix *puremp_fmatrix_scaled_dot_product_attention_vjp(const PurempFMatr
     const PurempFMatrix *keys, const PurempFMatrix *values, const PurempFMatrix *upstream,
     const uint8_t *mask, size_t count, size_t causal_offset, uint64_t precision, int rounding,
     PurempFMatrix **dk, PurempFMatrix **dv);
+
+/* Cached derivatives use the same direction, output and ownership rules
+ * as the uncached calls. Key and value directions and gradients always
+ * have their full shapes, even for windows. */
+PurempFMatrix *puremp_attention_plan_jvp(const PurempAttentionPlan *plan,
+    const PurempFMatrix *queries, const PurempFMatrix *dq, const PurempFMatrix *dk,
+    const PurempFMatrix *dv, const uint8_t *mask, size_t count, size_t causal_offset,
+    uint64_t precision, int rounding, size_t threads);
+PurempFMatrix *puremp_attention_plan_jvp_window(const PurempAttentionPlan *plan,
+    const PurempFMatrix *queries, const PurempFMatrix *dq, const PurempFMatrix *dk,
+    const PurempFMatrix *dv, size_t offset, size_t width, uint64_t precision,
+    int rounding, size_t threads);
+PurempFMatrix *puremp_attention_plan_vjp(const PurempAttentionPlan *plan,
+    const PurempFMatrix *queries, const PurempFMatrix *upstream, const uint8_t *mask,
+    size_t count, size_t causal_offset, uint64_t precision, int rounding, size_t threads,
+    PurempFMatrix **dk, PurempFMatrix **dv);
+PurempFMatrix *puremp_attention_plan_vjp_window(const PurempAttentionPlan *plan,
+    const PurempFMatrix *queries, const PurempFMatrix *upstream, size_t offset, size_t width,
+    uint64_t precision, int rounding, size_t threads, PurempFMatrix **dk, PurempFMatrix **dv);
 
 /* Matrix functions require square input. The principal real logarithm
  * excludes eigenvalues on the nonpositive real axis. max_steps limits

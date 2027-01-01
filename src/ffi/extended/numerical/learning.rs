@@ -472,18 +472,28 @@ pub unsafe extern "C" fn puremp_fmatrix_scaled_dot_product_attention_vjp(
             q.checked_scaled_dot_product_attention_vjp(k, v, g, mask, p, m)
                 .ok()
         };
-        let (a, b, c) = unsafe { with_mask(q, k.rows(), mask, count, causal_offset, f) }?;
-        let (a, b, c) = (
-            Box::new(PurempFMatrix(a)),
-            Box::new(PurempFMatrix(b)),
-            Box::new(PurempFMatrix(c)),
-        );
-        unsafe {
-            dk.write(Box::into_raw(b));
-            dv.write(Box::into_raw(c));
-        }
-        Some(Box::into_raw(a))
+        let gradients = unsafe { with_mask(q, k.rows(), mask, count, causal_offset, f) }?;
+        Some(unsafe { publish_gradients(gradients, dk, dv) })
     })
+}
+
+// Safety: dk and dv are distinct writable output locations.
+// Complete all allocations before publishing any handle.
+unsafe fn publish_gradients(
+    (a, b, c): (M, M, M),
+    dk: *mut *mut PurempFMatrix,
+    dv: *mut *mut PurempFMatrix,
+) -> *mut PurempFMatrix {
+    let (a, b, c) = (
+        Box::new(PurempFMatrix(a)),
+        Box::new(PurempFMatrix(b)),
+        Box::new(PurempFMatrix(c)),
+    );
+    unsafe {
+        dk.write(Box::into_raw(b));
+        dv.write(Box::into_raw(c));
+    }
+    Box::into_raw(a)
 }
 
 /// Aligned keys and values for repeated queries.
@@ -504,6 +514,19 @@ operation! {
     }
 }
 
+macro_rules! scheduled {
+    ($threads:expr, $plan:ident, $serial:ident, $parallel:ident, $($arg:expr),+) => {{
+        if $threads == 1 || (!cfg!(feature = "parallel") && $threads == 0) {
+            $plan.$serial($($arg),+).ok()
+        } else {
+            #[cfg(feature = "parallel")]
+            { crate::parallel::with_threads($threads, || $plan.$parallel($($arg),+).ok()) }
+            #[cfg(not(feature = "parallel"))]
+            { None }
+        }
+    }};
+}
+
 macro_rules! window {
     ($name:ident, $serial:ident, $parallel:ident) => {
         operation! {
@@ -511,14 +534,7 @@ macro_rules! window {
             fn $name(plan:PurempAttentionPlan,q:PurempFMatrix;
                 offset:usize,width:usize,p:u64,rounding:c_int,threads:usize)->PurempFMatrix{
                 let m = checked_mode(p, rounding)?;
-                if threads == 1 || (!cfg!(feature = "parallel") && threads == 0) {
-                    plan.$serial(q,offset,width,p,m).ok()
-                } else {
-                    #[cfg(feature = "parallel")]
-                    { crate::parallel::with_threads(threads, || plan.$parallel(q,offset,width,p,m).ok()) }
-                    #[cfg(not(feature = "parallel"))]
-                    { None }
-                }
+                scheduled!(threads,plan,$serial,$parallel,q,offset,width,p,m)
             }
         }
     };
@@ -559,15 +575,58 @@ pub unsafe extern "C" fn puremp_attention_plan_weights(
     })
 }
 
-/// Apply aligned keys and values with an optional explicit or causal mask.
+macro_rules! masked_plan {
+    ($name:ident, $serial:ident, $parallel:ident) => {
+        #[doc=concat!("Evaluate [`crate::AttentionPlan::",stringify!($serial),"`] with a thread limit.")]
+        ///
+        /// # Safety
+        /// Handles must be live or null. A non-null mask must have count readable
+        /// bytes, one per query/key pair, in row-major order.
+        #[unsafe(no_mangle)]
+        pub unsafe extern "C" fn $name(
+            plan:*const PurempAttentionPlan, queries:*const PurempFMatrix,
+            mask:*const u8, count:usize, causal_offset:usize, p:u64,rounding:c_int,threads:usize
+        )-> *mut PurempFMatrix {
+            catch_pointer(||{
+                let plan=&unsafe {plan.as_ref()}?.0;
+                let q=&unsafe {queries.as_ref()}?.0;
+                let m=checked_mode(p,rounding)?;
+                let f=|mask:AttentionMask<'_>|scheduled!(threads,plan,$serial,$parallel,q,mask,p,m);
+                let result=unsafe {with_mask(q,plan.key_count(),mask,count,causal_offset,f)}?;
+                Some(Box::into_raw(Box::new(PurempFMatrix(result))))
+            })
+        }
+    };
+}
+
+masked_plan!(puremp_attention_plan_apply, apply, apply_parallel);
+masked_plan!(
+    puremp_attention_plan_weights_parallel,
+    weights,
+    weights_parallel
+);
+
+operation! {
+    /// Directional derivative for a sliding window, with full-size directions.
+    fn puremp_attention_plan_jvp_window(plan:PurempAttentionPlan,q:PurempFMatrix,
+        dq:PurempFMatrix,dk:PurempFMatrix,dv:PurempFMatrix;
+        offset:usize,width:usize,p:u64,rounding:c_int,threads:usize)->PurempFMatrix{
+        let m=checked_mode(p,rounding)?;
+        scheduled!(threads,plan,jvp_window,jvp_window_parallel,q,(dq,dk,dv),offset,width,p,m)
+    }
+}
+
+/// Cached directional derivative for full, causal or explicit attention.
 ///
 /// # Safety
-/// Handles must be live or null. A non-null mask must have count readable
-/// bytes, one per query/key pair, in row-major order.
+/// All handles must be live or null. A non-null mask must have count readable bytes.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn puremp_attention_plan_apply(
+pub unsafe extern "C" fn puremp_attention_plan_jvp(
     plan: *const PurempAttentionPlan,
     queries: *const PurempFMatrix,
+    dq: *const PurempFMatrix,
+    dk: *const PurempFMatrix,
+    dv: *const PurempFMatrix,
     mask: *const u8,
     count: usize,
     causal_offset: usize,
@@ -578,21 +637,94 @@ pub unsafe extern "C" fn puremp_attention_plan_apply(
     catch_pointer(|| {
         let plan = &unsafe { plan.as_ref() }?.0;
         let q = &unsafe { queries.as_ref() }?.0;
+        let direction = (
+            &unsafe { dq.as_ref() }?.0,
+            &unsafe { dk.as_ref() }?.0,
+            &unsafe { dv.as_ref() }?.0,
+        );
         let m = checked_mode(p, rounding)?;
         let f = |mask: AttentionMask<'_>| {
-            if threads == 1 || (!cfg!(feature = "parallel") && threads == 0) {
-                return plan.apply(q, mask, p, m).ok();
-            }
-            #[cfg(feature = "parallel")]
-            {
-                crate::parallel::with_threads(threads, || plan.apply_parallel(q, mask, p, m).ok())
-            }
-            #[cfg(not(feature = "parallel"))]
-            {
-                None
-            }
+            scheduled!(threads, plan, jvp, jvp_parallel, q, direction, mask, p, m)
         };
         let result = unsafe { with_mask(q, plan.key_count(), mask, count, causal_offset, f) }?;
         Some(Box::into_raw(Box::new(PurempFMatrix(result))))
+    })
+}
+
+/// Cached reverse mode. Returns dQ and writes dK and dV on success.
+///
+/// # Safety
+/// Handles must be live or null. A non-null mask must have count readable
+/// bytes. Non-null outputs must be writable and disjoint from each other
+/// and from the input handles.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn puremp_attention_plan_vjp(
+    plan: *const PurempAttentionPlan,
+    queries: *const PurempFMatrix,
+    upstream: *const PurempFMatrix,
+    mask: *const u8,
+    count: usize,
+    causal_offset: usize,
+    p: u64,
+    rounding: c_int,
+    threads: usize,
+    dk: *mut *mut PurempFMatrix,
+    dv: *mut *mut PurempFMatrix,
+) -> *mut PurempFMatrix {
+    catch_pointer(|| {
+        if dk.is_null() || dv.is_null() || dk == dv {
+            return None;
+        }
+        let plan = &unsafe { plan.as_ref() }?.0;
+        let q = &unsafe { queries.as_ref() }?.0;
+        let g = &unsafe { upstream.as_ref() }?.0;
+        let m = checked_mode(p, rounding)?;
+        let f = |mask: AttentionMask<'_>| {
+            scheduled!(threads, plan, vjp, vjp_parallel, q, g, mask, p, m)
+        };
+        let gradients = unsafe { with_mask(q, plan.key_count(), mask, count, causal_offset, f) }?;
+        Some(unsafe { publish_gradients(gradients, dk, dv) })
+    })
+}
+
+/// Window reverse mode. Returns dQ and writes full-size dK and dV on success.
+///
+/// # Safety
+/// Handles must be live or null. Non-null outputs must be writable and
+/// disjoint from each other and from the input handles.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn puremp_attention_plan_vjp_window(
+    plan: *const PurempAttentionPlan,
+    queries: *const PurempFMatrix,
+    upstream: *const PurempFMatrix,
+    offset: usize,
+    width: usize,
+    p: u64,
+    rounding: c_int,
+    threads: usize,
+    dk: *mut *mut PurempFMatrix,
+    dv: *mut *mut PurempFMatrix,
+) -> *mut PurempFMatrix {
+    catch_pointer(|| {
+        if dk.is_null() || dv.is_null() || dk == dv {
+            return None;
+        }
+        let plan = &unsafe { plan.as_ref() }?.0;
+        let q = &unsafe { queries.as_ref() }?.0;
+        let g = &unsafe { upstream.as_ref() }?.0;
+        let m = checked_mode(p, rounding)?;
+        let gradients = scheduled!(
+            threads,
+            plan,
+            vjp_window,
+            vjp_window_parallel,
+            q,
+            g,
+            offset,
+            width,
+            p,
+            m
+        )?;
+        Some(unsafe { publish_gradients(gradients, dk, dv) })
     })
 }

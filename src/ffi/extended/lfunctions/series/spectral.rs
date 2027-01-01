@@ -15,6 +15,7 @@ enum Table {
 // The opaque handle already boxes each result. Indirection inside it
 // would add a second allocation to both variants.
 #[allow(clippy::large_enum_variant)]
+#[derive(Clone)]
 enum Comparison {
     Zeta(WeilComparison),
     Character(DirichletWeilComparison),
@@ -24,6 +25,9 @@ enum Comparison {
 pub struct PurempZeroTable(Table);
 /// Arithmetic and spectral enclosures including both error bounds.
 pub struct PurempWeilComparison(Comparison);
+/// One comparison per successive power, starting with the requested power.
+pub struct PurempWeilComparisonList(Vec<Comparison>);
+aggregate::release!(puremp_weil_comparison_list_free, PurempWeilComparisonList);
 /// A list of complex enclosures, in increasing prime-power order.
 pub struct PurempComplexIntervalList(Vec<Complex<Interval>>);
 aggregate::release!(puremp_zero_table_free, PurempZeroTable);
@@ -243,3 +247,32 @@ enclosure!(
     v,
     v.intersection().ok()?
 );
+
+operation! {
+    /// Compare both sides for all powers from first through last inclusive.
+    fn puremp_zero_table_compare_powers(t: PurempZeroTable; sigma:u32,first:u32,last:u32,through:usize) -> PurempWeilComparisonList {
+        let kernel=WeilKernel::new(sigma,first).ok()?;
+        Some(match t{
+            Table::Zeta(v)=>kernel.compare_powers(v,through,last).ok()?.into_iter().map(Comparison::Zeta).collect(),
+            Table::Character(v)=>kernel.compare_character_powers(v,through,last).ok()?.into_iter().map(Comparison::Character).collect(),
+        })
+    }
+}
+inspect!(
+    puremp_weil_comparison_list_len(v: PurempWeilComparisonList) -> usize,
+    usize::MAX,
+    v.len(),
+    "Number of comparisons, or SIZE_MAX on error."
+);
+operation! {
+    /// Independent copy of one comparison at a zero-based index.
+    fn puremp_weil_comparison_list_get(v:PurempWeilComparisonList; index:usize)->PurempWeilComparison{
+        v.get(index).cloned()
+    }
+}
+operation! {
+    /// Weighted finite series sums for consecutive powers.
+    fn puremp_dirichlet_series_weil_sums(a:PurempDirichletSeries; sigma:u32,first:u32,last:u32,precision:u64)->PurempIntervalList{
+        WeilKernel::new(sigma,first).ok()?.series_sums(a,last,precision).ok()
+    }
+}

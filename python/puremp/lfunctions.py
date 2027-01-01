@@ -604,6 +604,7 @@ _factor.optional("twist", _E, _E, _H, _Size)
 
 _series.optional("new", _S, _M)
 _series.optional("weil_sum", _V, _S, _U32, _U32, _U64)
+_series.optional("weil_sums", _interval_list.ptr, _S, _U32, _U32, _U32, _U64)
 for _name in ("unit", "zeta", "ramanujan_tau"):
     _series.optional(_name, _S, _Size)
 _series.optional("from_character", _S, _H, _Size)
@@ -962,6 +963,18 @@ class DirichletSeries(_Object):
 
     __slots__ = ()
     _api = _series
+
+    def weil_sums(self, sigma, first, last, precision=53):
+        """Finite smoothed sums for consecutive powers, inclusive at both ends."""
+        row = _series.require("weil_sums")(self, _integer(sigma, 32), _integer(first, 32),
+                                           _integer(last, 32), _precision(precision))
+        if not row:
+            raise ValueError("failed to evaluate smoothed series")
+        try:
+            return tuple(Interval._own(_interval_list.get(row, i))
+                         for i in range(_checked(_interval_list.len(row), _MAX_SIZE)))
+        finally:
+            _interval_list.free(row)
 
     def weil_sum(self, sigma, power, precision=53):
         """Finite smoothed sum of logarithmic derivative coefficients over this prefix."""
@@ -2542,6 +2555,10 @@ _zt.optional("exponential_sum", _box.ptr, _ZT, _F)
 _zt.optional("landau_sum", _box.ptr, _ZT, _F, _U64)
 _zt.optional("landau_coefficients", _boxes.ptr, _ZT, _F, _Size, _Size)
 _zt.optional("compare", _WC, _ZT, _U32, _U32, _Size)
+_comparisons = _API("weil_comparison_list", aggregate=True)
+_zt.optional("compare_powers", _comparisons.ptr, _ZT, _U32, _U32, _U32, _Size)
+_comparisons.optional("len", _Size, _comparisons.ptr)
+_comparisons.optional("get", _WC, _comparisons.ptr, _Size)
 _boxes.optional("len", _Size, _boxes.ptr)
 _boxes.optional("get", _box.ptr, _boxes.ptr, _Size)
 for _name in ("poles", "archimedean"):
@@ -2647,6 +2664,18 @@ class ZeroTable(_Object):
                          for i in range(_checked(_boxes.len(boxes), _MAX_SIZE)))
         finally:
             _boxes.free(boxes)
+
+    def compare_powers(self, sigma, first, last, through):
+        """Compare both sides for every power from first through last inclusive."""
+        row = _zt.require("compare_powers")(self, _integer(sigma, 32), _integer(first, 32),
+                                            _integer(last, 32), _size(through))
+        if not row:
+            raise ValueError("failed to compare consecutive powers")
+        try:
+            return tuple(WeilComparison._own(_comparisons.get(row, i))
+                         for i in range(_checked(_comparisons.len(row), _MAX_SIZE)))
+        finally:
+            _comparisons.free(row)
 
     def compare(self, sigma, power, through):
         """Compare the smoothed prime sum through an integer cutoff with the zero sum."""

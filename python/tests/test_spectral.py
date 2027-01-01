@@ -52,6 +52,21 @@ class Tables(unittest.TestCase):
         self.assertLess(c.intersection().imag.upper, 0)
         self.assertEqual(c.poles, Interval(0))
 
+    def test_powers(self):
+        t = ZeroTable.isolate(Interval(0, 30, 96), "1e-18")
+        comparisons = t.compare_powers(3, 2, 8, 128)
+        finite = DirichletSeries.zeta(128).weil_sums(3, 2, 8, 96)
+        self.assertEqual(len(comparisons), 7)
+        self.assertEqual(tuple(x.primes.real for x in comparisons), finite)
+        for i, x in enumerate(comparisons):
+            target = t.compare(3, 2 + i, 128).intersection()
+            self.assertLessEqual(target.real.lower, x.intersection().real.upper)
+            self.assertLessEqual(x.intersection().real.lower, target.real.upper)
+        with self.assertRaises(ValueError):
+            t.compare_powers(3, 4, 3, 128)
+        with self.assertRaises(ValueError):
+            DirichletSeries.zeta(128).weil_sums(3, 1, 257)
+
     def test_errors(self):
         t = ZeroTable.isolate(Interval(0, 10), 1e-12)
         self.assertEqual(len(t), 0)

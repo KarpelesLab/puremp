@@ -562,6 +562,8 @@ and `certified_through` checks completeness with a separate strip count.
 >>> verified = ZeroTable.from_brackets(table).certified_through(30)
 >>> len(verified), len(verified.landau_coefficients(2, 4, 30))
 (3, 4)
+>>> len(verified.compare_powers(sigma=6, first=2, last=8, through=512))
+7
 >>> terms = verified.compare(sigma=6, power=5, through=512)
 >>> 0.00005849 < terms.intersection().real.lower < 0.00005850
 True

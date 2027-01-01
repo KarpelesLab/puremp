@@ -1127,6 +1127,16 @@ PurempInterval *puremp_dirichlet_series_weil_sum(const PurempDirichletSeries *a,
     uint32_t sigma, uint32_t power, uint64_t precision);
 PurempWeilComparison *puremp_zero_table_compare(const PurempZeroTable *t,
     uint32_t sigma, uint32_t power, size_t through);
+/* Consecutive powers from first through last inclusive. get() returns
+ * an independent comparison at a zero-based index. */
+typedef struct PurempWeilComparisonList PurempWeilComparisonList;
+PurempWeilComparisonList *puremp_zero_table_compare_powers(const PurempZeroTable *t,
+    uint32_t sigma, uint32_t first, uint32_t last, size_t through);
+void puremp_weil_comparison_list_free(PurempWeilComparisonList *v);
+size_t puremp_weil_comparison_list_len(const PurempWeilComparisonList *v);
+PurempWeilComparison *puremp_weil_comparison_list_get(const PurempWeilComparisonList *v, size_t index);
+PurempIntervalList *puremp_dirichlet_series_weil_sums(const PurempDirichletSeries *a,
+    uint32_t sigma, uint32_t first, uint32_t last, uint64_t precision);
 void puremp_weil_comparison_free(PurempWeilComparison *c);
 PurempInterval *puremp_weil_comparison_poles(const PurempWeilComparison *c);
 PurempInterval *puremp_weil_comparison_archimedean(const PurempWeilComparison *c);

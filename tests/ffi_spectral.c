@@ -52,6 +52,12 @@ static void verify(PurempZeroTable *t, int character, const PurempFloat *height,
     assert(coefficient * 0.69 < a && coefficient * 0.70 > a);
 
     assert(!puremp_zero_table_compare(copy, 1, 4, 64));
+    assert(!puremp_zero_table_compare_powers(copy, 3, 4, 3, 64));
+    PurempWeilComparisonList *series = puremp_zero_table_compare_powers(copy, 3, 3, 5, 64);
+    assert(puremp_weil_comparison_list_len(series) == 3);
+    assert(!puremp_weil_comparison_list_get(series, 3));
+    PurempWeilComparison *middle = puremp_weil_comparison_list_get(series, 1);
+    puremp_weil_comparison_list_free(series);
     PurempWeilComparison *c = puremp_zero_table_compare(copy, 3, 4, 64);
     puremp_zero_table_free(copy);
     assert(c);
@@ -60,6 +66,8 @@ static void verify(PurempZeroTable *t, int character, const PurempFloat *height,
     assert(value(puremp_weil_comparison_prime_tail(c)) > 0);
     assert(value(puremp_weil_comparison_zero_tail(c)) > 0);
     double finite = component(puremp_weil_comparison_primes(c), 0);
+    assert(component(puremp_weil_comparison_primes(middle), 0) == finite);
+    puremp_weil_comparison_free(middle);
     assert(component(puremp_weil_comparison_zeros(c), 0) != 0);
     double a1 = component(puremp_weil_comparison_arithmetic(c), 0);
     double a2 = component(puremp_weil_comparison_spectral(c), 0);
@@ -69,6 +77,10 @@ static void verify(PurempZeroTable *t, int character, const PurempFloat *height,
     if (!character) {
         PurempDirichletSeries *s = puremp_dirichlet_series_zeta(64);
         assert(lower(puremp_dirichlet_series_weil_sum(s, 3, 4, 80)) == finite);
+        PurempIntervalList *row = puremp_dirichlet_series_weil_sums(s, 3, 3, 5, 80);
+        assert(puremp_interval_list_len(row) == 3);
+        assert(lower(puremp_interval_list_get(row, 1)) == finite);
+        puremp_interval_list_free(row);
         puremp_dirichlet_series_free(s);
     }
 }

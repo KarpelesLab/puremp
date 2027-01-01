@@ -26,6 +26,7 @@ mod approximation;
 mod complex;
 mod fourier;
 mod lattice;
+mod learning;
 #[cfg(feature = "lfunctions")]
 mod lfunctions;
 mod matrix;
@@ -494,6 +495,12 @@ float_methods! {
     cosm1 => cosm1: checked_cosm1;
     cospi_m1 => cospiM1: checked_cospi_m1;
     sigmoid => sigmoid: checked_sigmoid;
+    sigmoid_derivative => sigmoidDerivative: checked_sigmoid_derivative;
+    silu => silu: checked_silu;
+    silu_derivative => siluDerivative: checked_silu_derivative;
+    gelu => gelu: checked_gelu;
+    gelu_derivative => geluDerivative: checked_gelu_derivative;
+    binary_cross_entropy => binaryCrossEntropyWithLogits: checked_binary_cross_entropy_with_logits, target;
     softplus => softplus: checked_softplus;
     log_sigmoid => logSigmoid: checked_log_sigmoid;
     logit => logit: checked_logit;

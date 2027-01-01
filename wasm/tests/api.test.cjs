@@ -1114,3 +1114,98 @@ test('closest fractions own signed error bounds and preserve large denominator i
     assert.throws(() => bestRational('unknown', 10));
     assert.throws(() => bestRational('sin', 10), /domain/);
 });
+
+test('Gaussian and logistic activations and stable categorical gradients', () => {
+    assert.equal(f(0).siluDerivative(53).toNumber(), .5);
+    assert.equal(f(1).silu(53).toNumber(), f(1).sigmoid(53).toNumber());
+    assert.equal(f(1).gelu(53).toNumber(), 0.8413447460685429);
+    assert.equal(f(1).geluDerivative(53).toNumber(), 1.0833154705876864);
+    assert.equal(f(0).sigmoidDerivative(53).toNumber(), .25);
+    assert.ok(f(1000).binaryCrossEntropyWithLogits(f(1), 53).compare(f(0)) > 0);
+    assert.throws(() => f(1).binaryCrossEntropyWithLogits(f(2)));
+    const x = new FloatVector();
+    x.push(f(1000));
+    x.push(f(0));
+    assert.equal(x.softmax(53).get(0).toNumber(), 1);
+    assert.ok(x.logSoftmax(53).get(0).compare(f(0)) < 0);
+    const result = x.softmaxCrossEntropyWithGradient(0, 53);
+    const g = result.gradient;
+    assert.equal(x.softmaxCrossEntropy(0, 53).compare(result.loss), 0);
+    result.free();
+    assert.ok(g.get(0).compare(f(0)) < 0);
+    assert.equal(g.get(0).compare(g.get(1).neg()), 0);
+    assert.ok(x.softmaxEntropy(53).compare(f(0)) > 0);
+    assert.equal(x.softmaxKlDivergence(x, 53).toNumber(), 0);
+    assert.throws(() => x.softmaxCrossEntropy(0.5, 53));
+    assert.throws(() => x.softmaxCrossEntropy(2, 53));
+    assert.throws(() => x.softmax(0));
+});
+
+test('normalization and probability Jacobian products', () => {
+    const x = new FloatVector(), v = new FloatVector(), same = new FloatVector();
+    for (const y of [3, 4]) x.push(f(y));
+    for (const y of [1, 0]) v.push(f(y));
+    for (const y of [0, 0]) same.push(f(y));
+    assert.equal(x.l2Normalize(53).get(0).toNumber(), .6);
+    assert.equal(x.cosineSimilarity(v, 53).toNumber(), .6);
+    assert.equal(x.layerNorm(f(0), 53).get(0).toNumber(), -1);
+    assert.equal(v.rmsNorm(f(0), 53).get(0).toNumber(), Math.SQRT2);
+    assert.equal(x.l2NormalizeJvp(x, 53).norm(53).toNumber(), 0);
+    assert.equal(x.layerNormJvp(x, f(0), 53).norm(53).toNumber(), 0);
+    assert.equal(x.rmsNormJvp(x, f(0), 53).norm(53).toNumber(), 0);
+    assert.equal(same.softmaxJvp(v, 53).get(0).toNumber(), .25);
+    assert.equal(same.logSoftmaxJvp(v, 53).get(1).toNumber(), -.5);
+    assert.throws(() => same.l2Normalize(53));
+    assert.throws(() => x.layerNorm(f(-1), 53));
+});
+
+test('masked attention and both differentiation modes', () => {
+    const { AttentionMask } = require('..');
+    const q = matrix(2, 1, [1, 0]), k = matrix(2, 1, [2, 1]), v = matrix(2, 1, [4, 8]);
+    const ones = matrix(2, 1, [1, 1]), zero = matrix(2, 1, [0, 0]);
+    const causal = AttentionMask.causal(0);
+    const visible = AttentionMask.explicit(2, 2, Uint8Array.of(1, 0, 1, 1));
+    assert.equal(q.attentionWeights(k, visible, 53).get(0, 1).toNumber(), 0);
+    assert.equal(q.attentionWeights(k, AttentionMask.full(), 53).get(0, 0).toNumber(), 0.7310585786300049);
+    assert.equal(q.scaledDotProductAttention(k, v, causal, 53).get(1, 0).toNumber(), 6);
+    const y = q.scaledDotProductAttentionJvp(k, v, ones, zero, zero, causal, 53);
+    const g = q.scaledDotProductAttentionVjp(k, v, ones, visible, 53);
+    assert.equal(y.get(1, 0).toNumber(), -1);
+    assert.equal(g.queries.get(1, 0).compare(y.get(1, 0)), 0);
+    assert.equal(g.keys.get(0, 0).toNumber(), 0);
+    const values = g.values;
+    g.free();
+    assert.equal(values.get(0, 0).toNumber(), 1.5);
+    assert.throws(() => AttentionMask.causal(-1));
+    assert.throws(() => AttentionMask.explicit(1, 1, Uint8Array.of(2)));
+    assert.throws(() => q.attentionWeights(k, AttentionMask.explicit(2, 2, new Uint8Array(4)), 53));
+});
+
+test('direct rounding, finite decoding, and packed scaled products', () => {
+    const { FloatFormat, MxMatrix } = require('..');
+    const fp8 = new FloatFormat('e4m3fn'), fp4 = new FloatFormat('e2m1');
+    assert.equal(fp8.bitWidth, 8);
+    assert.equal(fp8.precision, 4);
+    assert.equal(fp8.encode(f('1.0625')), 0x38n);
+    assert.equal(fp8.encode(f('1.062500000000000000001')), 0x39n);
+    assert.equal(fp8.decode(0x39).toNumber(), 1.125);
+    assert.equal(fp8.quantize(f(700), 'nearest', 'saturate').toNumber(), 448);
+    assert.throws(() => fp8.decode(127n));
+    assert.throws(() => fp8.decode(256));
+    assert.throws(() => fp8.decode(-1n));
+    assert.throws(() => fp8.decode(1n << 64n));
+    assert.throws(() => fp8.quantize(f(700)));
+    assert.throws(() => fp4.encode(f(1), 'zero', 'bad'));
+    const full = new FloatFormat('binary64');
+    assert.equal(full.decode(full.encode(f(-2))).toNumber(), -2);
+    const a = new MxMatrix(fp8, matrix(1, 32, new Array(32).fill(2)));
+    const b = MxMatrix.withScales(fp4, matrix(2, 32, new Array(64).fill(1)), Uint8Array.of(127, 127));
+    const data = b.toBytes();
+    assert.equal(data.length, 34);
+    const copy = MxMatrix.fromBytes(b.format, b.rows, b.cols, data);
+    b.free();
+    assert.equal(copy.decode().get(0, 31).toNumber(), 1);
+    assert.equal(a.matmulTransposed(copy, 53, 'up').get(0, 1).toNumber(), 64);
+    assert.throws(() => MxMatrix.fromBytes(fp4, 2, 32, data.slice(1)));
+    assert.throws(() => new MxMatrix(fp8, matrix(1, 1, [2])));
+});

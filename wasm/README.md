@@ -347,6 +347,57 @@ total.free();
 values.free();
 ```
 
+### Machine learning
+
+The [machine learning guide](../docs/machine_learning.md) gives the
+formulas, limits and rounding guarantees. All functions below are in
+both builds. Use `precision` in bits and an optional rounding mode after
+the other arguments. Scalar methods default to the input precision.
+
+- `Float` has `silu`, `gelu`, `siluDerivative`, `geluDerivative`,
+  `sigmoidDerivative` and `binaryCrossEntropyWithLogits(target, …)`.
+- `FloatVector` has `softmax`, `logSoftmax`, `softmaxEntropy`,
+  `softmaxKlDivergence(other, …)`, `softmaxCrossEntropy(target, …)` and
+  `softmaxCrossEntropyWithGradient(target, …)`. Targets are zero-based
+  indices. The combined result exposes independent `loss` and `gradient`
+  handles.
+- Use `cosineSimilarity(other, …)`, `l2Normalize`, `layerNorm(epsilon, …)`
+  and `rmsNorm(epsilon, …)` on vectors. For a directional derivative use
+  `softmaxJvp`, `logSoftmaxJvp`, `l2NormalizeJvp`, `layerNormJvp` or
+  `rmsNormJvp`, passing the direction before any other arguments.
+
+For a single attention head, construct `AttentionMask.full()`,
+`AttentionMask.causal(offset)` or `AttentionMask.explicit(rows, cols, bytes)`.
+The latter takes a row-major `Uint8Array` with 1 for visible and 0 for
+hidden. With queries, keys and values stored as rows of `FloatMatrix`,
+use the following calls.
+
+```js
+const mask = AttentionMask.causal(0);
+const y = q.scaledDotProductAttention(k, v, mask, 96);
+const weights = q.attentionWeights(k, mask, 96);
+const dy = q.scaledDotProductAttentionJvp(k, v, dq, dk, dv, mask, 96);
+const grads = q.scaledDotProductAttentionVjp(k, v, upstream, mask, 96);
+const dKeys = grads.keys;
+grads.free(); // dKeys still owns its entries
+```
+
+The gradient result also has `queries` and `values` accessors.
+
+Use `new FloatFormat(name)` with `binary64`, `binary32`, `binary16`,
+`bfloat16`, `e5m2`, `e4m3fn`, `e3m2`, `e2m3` or `e2m1`.
+`format.encode(x, mode?, policy?)` returns a BigInt bit pattern.
+`format.decode(code)` and `format.quantize(x, mode?, policy?)` return
+finite floats and throw for nonfinite results. The default overflow
+policy is `"native"`. Use `"saturate"` to clamp at the largest magnitude.
+
+`new MxMatrix(format, matrix, mode?)` packs FP4, FP6 or FP8 rows of width
+divisible by 32. Supply one scale byte per block with
+`MxMatrix.withScales(format, matrix, scales, mode?)`. Use `toBytes()`
+and `MxMatrix.fromBytes(format, rows, cols, bytes)` to exchange the
+packed representation. `a.matmulTransposed(b, precision, mode?)`
+rounds each dot product once. Use `decode()` to inspect the inputs.
+
 ### Fourier transforms
 
 Create a `new FftPlan(length, bits)` for repeated transforms. The plan

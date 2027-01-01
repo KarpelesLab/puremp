@@ -49,7 +49,7 @@ impl FloatVector {
 pub struct FloatMatrix(pub(crate) M);
 
 impl FloatMatrix {
-    fn wrap(a: M) -> JsResult<Self> {
+    pub(crate) fn wrap(a: M) -> JsResult<Self> {
         if a.as_slice().iter().any(|x| {
             !x.is_finite()
                 || x.exponent()
